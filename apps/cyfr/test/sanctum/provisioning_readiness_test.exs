@@ -165,7 +165,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
     assert claim.entry_kind == "sign_in"
     assert claim.outcome == "failed"
     assert claim.outcome_detail =~ "seed"
-    assert String.starts_with?(claim.owner, Prima.Boot.id() <> "/")
+    assert String.starts_with?(claim.owner, activation() <> "/")
     refute Claims.live?(claim)
   end
 
@@ -320,5 +320,11 @@ defmodule Sanctum.ProvisioningReadinessTest do
   test "a context with no athanor is never ready" do
     assert Provisioning.provisioned?(%Sanctum.Context{}) == false
     assert :ok = Provisioning.start_provisioning(%Sanctum.Context{})
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

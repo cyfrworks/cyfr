@@ -279,7 +279,7 @@ defmodule Opus.Admission do
   registry had acknowledged before the row was read
   (`Compendium.acknowledged_projection_epoch/3`, after its barrier); a
   cached row answers only a read that finds that epoch still standing, so
-  a delete, a republish or a re-pull on any server of the cell is a miss
+  a delete, a republish or a re-pull on any server of the CYFR is a miss
   here from the read after it. An unresolvable reference answers
   Compendium's own refusal (`{:not_found, {:entry, reference}}` for
   one the registry does not hold), and a registry whose epoch cannot be
@@ -384,7 +384,7 @@ defmodule Opus.Admission do
   def admit(%Context{} = ctx, reference, input, opts)
       when is_binary(reference) and is_map(input) and is_list(opts) do
     # Every road into the engine — root, child, cron, webhook — is admitted
-    # here, so a member that holds no slot in the cell admits nothing. This
+    # here, so a member that holds no slot admits nothing. This
     # term read is the fast path only: the admitting transaction verifies
     # the slot on the database and refuses `:not_owner` as a barrier.
     if Arca.ControlPlane.held?() do
@@ -844,8 +844,8 @@ defmodule Opus.Admission do
   defp check_public_rate_buckets(_run, _authority, _limits), do: :ok
 
   # Buckets key on the {athanor, bucket} pair, so every credential of an
-  # athanor shares them — and so do the members of the cell, which is where the
-  # count lives. A rate authority that cannot answer refuses: a configured
+  # athanor shares them, in the CYFR's file, which is where the count
+  # lives. A rate authority that cannot answer refuses: a configured
   # limit must be enforceable. A refusal of the limit is recorded as a
   # policy denial of the run's reagent, naming the bucket that refused.
   defp check_rate(run, bucket, %Prima.Limits{} = limits) do

@@ -172,14 +172,14 @@ defmodule Aqua.ScheduleNotesTest do
     cadence = %{next_after: &{:ok, DateTime.add(&1, 3600, :second)}, missed_bound_ms: 600_000}
 
     {:ok, occurrence} =
-      ScheduleOccurrences.claim(%{schedule | next_run_at: due}, Prima.Boot.id(), cadence)
+      ScheduleOccurrences.claim(%{schedule | next_run_at: due}, activation(), cadence)
 
     execution_id = Prima.UUID7.execution_id()
     actor = Prima.Actor.in_athanor(schedule.athanor_id)
 
     {:ok, 1} =
       Arca.Repo.transaction(fn ->
-        ScheduleOccurrences.start!(actor, occurrence.id, Prima.Boot.id(), execution_id)
+        ScheduleOccurrences.start!(actor, occurrence.id, activation(), execution_id)
       end)
 
     # The schedule row as the scheduler reads it before the run.
@@ -711,6 +711,12 @@ defmodule Aqua.ScheduleNotesTest do
       )
 
     :ok
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end
 

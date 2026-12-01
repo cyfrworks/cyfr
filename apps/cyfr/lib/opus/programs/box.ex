@@ -23,7 +23,7 @@ defmodule Opus.Programs.Box do
 
   ## One claimed controller per owner
 
-  Exactly one member of the cell runs an owner: the `job_claims` row of kind
+  Exactly one opening of the CYFR runs an owner: the `job_claims` row of kind
   `mcp_backend` under the key `"<athanor_id>:<mcp_servers.id>"`
   (`Arca.JobClaims`, renewed every tick). A sync takes the row before it
   reads the store, resolves an env template or sends anything, so a member
@@ -33,7 +33,8 @@ defmodule Opus.Programs.Box do
 
   Four checks decide whether this controller may act for an owner: the
   claim's **fence** (every write is a compare-and-set on it), the claim's
-  **owner** (this member's boot id, `Prima.Boot.id/0`), the row's **epoch**
+  **owner** (the activation that holds the lease, `Arca.ControlPlane.owner/0`,
+  read as each claim is asked for), the row's **epoch**
   (a config change, a disable and a vault reconcile raise it, and an owner
   that fails that fence is released and its holders told to stand down),
   and this member's **generation** (it rises only when this member's slot
@@ -125,7 +126,7 @@ defmodule Opus.Programs.Box do
   admits a session by a ceiling the platform no longer names.
 
   Nothing is sent, and no claim renewed, while this member does not hold its
-  slot in the cell (`Arca.ControlPlane.held?/0`) or its generation cannot be
+  slot (`Arca.ControlPlane.held?/0`) or its generation cannot be
   read.
 
   A refusal is its code (`Prima.LocusBackends.classes/0`) as an atom, except
@@ -208,7 +209,7 @@ defmodule Opus.Programs.Box do
   alias Prima.LocusBackends
   alias Prima.VaultRef
 
-  # The cell's claim on one owner. Its key carries no epoch: a restart at a
+  # The CYFR's claim on one owner. Its key carries no epoch: a restart at a
   # new epoch is the same owner, and the claim carries across it.
   @claim_kind "mcp_backend"
 
@@ -1383,8 +1384,19 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  defp claim_spec(spec, state),
-    do: Map.merge(spec, %{claim_owner: state.cyfr_boot, claim_lease_ms: state.lease_ms})
+  # The claims' owner is the opening that holds the lease now, read for
+  # each claim asked for: the box lives across openings. nil with no
+  # opening, which claims nothing. `cyfr_boot` stays the BEAM's boot on
+  # the service's wire.
+  defp claim_spec(spec, state) do
+    owner =
+      case Arca.ControlPlane.owner() do
+        {:ok, activation} -> activation
+        :none -> nil
+      end
+
+    Map.merge(spec, %{claim_owner: owner, claim_lease_ms: state.lease_ms})
+  end
 
   # ============================================================================
   # Performing: store reads, vault reads and HTTP, in the task
@@ -1486,6 +1498,8 @@ defmodule Opus.Programs.Box do
     end
   end
 
+  defp claim_owner(%{claim_owner: nil}), do: {:error, :claim_unavailable}
+
   defp claim_owner(spec) do
     case JobClaims.claim(
            @claim_kind,
@@ -1507,6 +1521,8 @@ defmodule Opus.Programs.Box do
       {:error, :database_error} -> :unverified
     end
   end
+
+  defp retake_claim(_key, %{claim_owner: nil}), do: :unverified
 
   defp retake_claim(key, spec) do
     case JobClaims.claim(@claim_kind, claim_key(key), spec.claim_owner, spec.claim_lease_ms) do
@@ -2627,7 +2643,7 @@ defmodule Opus.Programs.Box do
   defp log_failure(what, result) do
     case refusal(result) do
       :claimed_elsewhere ->
-        Logger.info("[Opus.Programs] #{what} refused: another member of the cell holds the owner")
+        Logger.info("[Opus.Programs] #{what} refused: another opening holds the owner")
 
       :backends_refused_signature ->
         Logger.error(

@@ -3,21 +3,22 @@
 
 defmodule Aqua.SupervisorTest do
   @moduledoc """
-  The recovery of the threads holding an open turn is a one-shot task the
-  runner group keeps listed once it has run, so a restart of the group
-  runs it again over the fresh, empty runner supervisor.
+  The recovery of the threads holding an open turn runs at each opening of
+  the CYFR, not once at the server's start: the runner group keeps a
+  process that recovers the opening open at its start and every opening
+  announced after, each activation once.
   """
 
   use ExUnit.Case, async: false
 
-  import Prima.Test.Wait
+  alias Cyfr.Bus.InstanceEvent
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     :ok
   end
 
-  test "the recovery is transient, and listed without a process once it has run" do
+  test "the runner group keeps the recovery as a process of its own" do
     {:ok, {_flags, children}} = Aqua.Supervisor.init(thread_recovery: true, status_watch: true)
 
     %{start: {Supervisor, :start_link, [group, _opts]}} =
@@ -28,22 +29,29 @@ defmodule Aqua.SupervisorTest do
       |> Enum.map(&Supervisor.child_spec(&1, []))
       |> Enum.find(&(&1.id == Aqua.RunnerRecovery))
 
-    assert %{restart: :transient} = recovery
+    assert %{start: {Aqua.RunnerRecovery, :start_link, _}, restart: :permanent} = recovery
+  end
 
-    # Under a supervisor of the test's own: the suite's runner group holds
-    # the registry's and the runner supervisor's names.
-    {:ok, supervisor} = Supervisor.start_link([recovery], strategy: :one_for_one)
+  test "the open opening is recovered at the start, and each new opening once" do
+    test = self()
+    {:ok, open} = Arca.ControlPlane.owner()
 
-    wait_until(
-      fn ->
-        Supervisor.which_children(supervisor) == [
-          {Aqua.RunnerRecovery, :undefined, :worker, [Task]}
-        ]
-      end,
-      5_000,
-      "the recovery ran and stayed listed"
+    start_supervised!(
+      {Aqua.RunnerRecovery, name: nil, recover: fn -> send(test, {:recovered, self()}) end}
     )
 
-    Supervisor.stop(supervisor)
+    assert_receive {:recovered, _first}, 5_000
+
+    # The opening already recovered, announced again: nothing more.
+    instance = %Prima.Instance{id: Prima.Instance.new_id(), activation: open}
+    :ok = Cyfr.Bus.broadcast_global(Cyfr.Bus.instances(), InstanceEvent.new(:opened, instance))
+    refute_receive {:recovered, _again}, 200
+
+    # A new opening, as one that follows a lost lease: recovered once.
+    next = %{instance | activation: Prima.Instance.new_activation()}
+    :ok = Cyfr.Bus.broadcast_global(Cyfr.Bus.instances(), InstanceEvent.new(:closed, instance))
+    :ok = Cyfr.Bus.broadcast_global(Cyfr.Bus.instances(), InstanceEvent.new(:opened, next))
+    assert_receive {:recovered, _second}, 5_000
+    refute_receive {:recovered, _third}, 200
   end
 end

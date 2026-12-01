@@ -80,7 +80,7 @@ defmodule Aqua.Runner do
 
   ## Recovery
 
-  A runner starts only on a member that holds its slot in the cell
+  A runner starts only on a member that holds its slot
   (`Arca.ControlPlane.held?/0`) — started on demand or restarted after a
   crash alike — and only for a thread the row says nobody else is
   running. Finding no local runner is not finding no runner: the thread
@@ -172,7 +172,7 @@ defmodule Aqua.Runner do
 
   @doc """
   The runner for a thread, started if it is not running. A member that
-  holds no cell slot starts none (`{:error, :control_plane_lost}`), and
+  holds no slot starts none (`{:error, :control_plane_lost}`), and
   neither does one whose thread row says a live peer is running a turn
   there (`{:error, :held_elsewhere}`).
   """
@@ -190,7 +190,7 @@ defmodule Aqua.Runner do
     end
   end
 
-  # Does this member hold its slot in the cell? A term read and an integer
+  # Does this member hold its slot? A term read and an integer
   # comparison (`Arca.ControlPlane.held?/0`), asked again on every entry,
   # every loop result and every timer.
   defp held, do: if(Arca.ControlPlane.held?(), do: :ok, else: {:error, :control_plane_lost})

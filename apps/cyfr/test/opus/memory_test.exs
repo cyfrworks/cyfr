@@ -28,7 +28,7 @@ defmodule Opus.MemoryTest do
     admin = ShareFixtures.person!("Admin")
     {:ok, _mark} = Sanctum.TestContext.ensure_platform(admin.user.id)
 
-    {:ok, claim} = JobClaims.claim("memory", JobClaims.cell_key(), "boot_test", 60_000)
+    {:ok, claim} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_test", 60_000)
 
     {:ok, terry: terry, alice: alice, admin: %{admin.ctx | platform_admin: true}, claim: claim}
   end
@@ -205,7 +205,7 @@ defmodule Opus.MemoryTest do
     test "a claim taken by another member stores nothing and stops the poll",
          %{alice: alice, claim: claim} do
       :ok = JobClaims.release(claim)
-      {:ok, _peer} = JobClaims.claim("memory", JobClaims.cell_key(), "boot_peer", 60_000)
+      {:ok, _peer} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_peer", 60_000)
 
       page = once(report([counter(1, alice.actor.athanor_id, kind: "run", bytes: 10)]))
 

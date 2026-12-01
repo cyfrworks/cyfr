@@ -3,7 +3,7 @@
 
 defmodule Cyfr.RetentionSchedulerTest do
   @moduledoc """
-  The retention cycle is the cell's, not each member's: one claimant acts,
+  The retention cycle is the CYFR's: one claimant acts,
   a member that loses the claim stops where it stands, and the cursor it
   leaves on the row is what its successor carries on from.
 
@@ -25,7 +25,7 @@ defmodule Cyfr.RetentionSchedulerTest do
     # handle_continue(:first_run, ...) runs a cycle, which hits the DB
     Cyfr.Test.Sandbox.setup!(tags)
 
-    {:ok, key: "cell-retention-#{System.unique_integer([:positive])}"}
+    {:ok, key: "instance-retention-#{System.unique_integer([:positive])}"}
   end
 
   describe "init/1" do
@@ -48,7 +48,7 @@ defmodule Cyfr.RetentionSchedulerTest do
     end
   end
 
-  describe "the cell's claim" do
+  describe "the CYFR's claim" do
     test "two members on one sweep: one acts, and the loser can tell which case it is", %{
       key: key
     } do
@@ -75,7 +75,7 @@ defmodule Cyfr.RetentionSchedulerTest do
                  RetentionScheduler.handle_info(:run_cleanup, state)
                end)
 
-      assert {:error, :not_found} = JobClaims.read(@kind, JobClaims.cell_key())
+      assert {:error, :not_found} = JobClaims.read(@kind, JobClaims.instance_key())
     end
 
     test "a cycle that completes releases the row and records that it finished", %{key: key} do
@@ -301,12 +301,12 @@ defmodule Cyfr.RetentionSchedulerTest do
       |> Arca.Repo.update_all(set: [first_seen_at: two_hours_ago])
 
       Cyfr.Test.Settings.put("webhook_idempotency_ttl_seconds", 10_800)
-      cycle_key = "cell-retention-#{System.unique_integer([:positive])}"
+      cycle_key = "instance-retention-#{System.unique_integer([:positive])}"
       assert {:ok, _summary} = RetentionScheduler.cycle(key: cycle_key, owner: "member-a")
       assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(hook.id, "evt-old")
 
       Cyfr.Test.Settings.put("webhook_idempotency_ttl_seconds", 3_600)
-      cycle_key = "cell-retention-#{System.unique_integer([:positive])}"
+      cycle_key = "instance-retention-#{System.unique_integer([:positive])}"
       assert {:ok, summary} = RetentionScheduler.cycle(key: cycle_key, owner: "member-a")
       assert "webhooks" in summary.steps
       assert :fresh = Arca.WebhookDeliveryStorage.record(hook.id, "evt-old")
@@ -591,7 +591,7 @@ defmodule Cyfr.RetentionSchedulerTest do
     do: Sanctum.Tenancy.Athanors.list_active() |> Enum.map(& &1.id) |> Enum.sort()
 
   # This case's own bucket, counted rather than the table's size: the
-  # rate windows are cell-wide rows other files write too.
+  # rate windows are CYFR-wide rows other files write too.
   defp rows(bucket),
     do:
       Arca.Repo.aggregate(from(w in Arca.Schemas.RateWindow, where: w.bucket == ^bucket), :count)

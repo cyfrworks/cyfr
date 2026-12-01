@@ -48,7 +48,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       slot = claimant!()
       schedule = ctx |> create_schedule() |> due!()
       {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
-      boot = Prima.Boot.id()
+      boot = activation()
 
       # Claimed while the slot is this member's, as the scheduler claims.
       assert {:ok, occurrence} = ScheduleOccurrences.claim(row, boot, cadence())
@@ -250,5 +250,11 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       )
 
     :ok
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

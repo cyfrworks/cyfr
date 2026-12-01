@@ -11,7 +11,8 @@ defmodule Aqua.Supervisor do
 
   Options, given by the composition root, which reads the configuration:
   `thread_recovery` (whether the runners of the threads holding an open
-  turn are started once the tree is up) and `status_watch` (whether the
+  turn are started at each opening of the CYFR, `Aqua.RunnerRecovery`)
+  and `status_watch` (whether the
   status watch, `Aqua.Status`, starts).
   """
 
@@ -27,18 +28,19 @@ defmodule Aqua.Supervisor do
         # Keeps a completed schedule's outcome as a note when the schedule
         # asked for it, from the outbox records the finishes committed:
         # subscribed to the completions as wake-ups before the scheduler
-        # can fire, and draining at boot. 5 s: a drain cut short rolls its
-        # publication and receipt back together, and its claim lapses for
-        # the next member.
+        # can fire, and draining at its start and at each opening. 5 s: a
+        # drain cut short rolls its publication and receipt back together,
+        # and its claim lapses for the next opening.
         Supervisor.child_spec(Aqua.ScheduleNotes, shutdown: 5_000),
-        # Starts the turns of the Aqua lines this boot's scheduler claimed
-        # (`Aqua.ScheduleTurns`): woken by each claim, draining at boot and
-        # on a tick. 5 s: a send cut short leaves the claim for the next
-        # drain, and the occurrence's message id keeps it to one turn.
+        # Starts the turns of the Aqua lines the open activation's scheduler
+        # claimed (`Aqua.ScheduleTurns`): woken by each claim, draining at
+        # each opening and on a tick. 5 s: a send cut short leaves the
+        # claim for the next drain, and the occurrence's message id keeps
+        # it to one turn.
         Supervisor.child_spec(Aqua.ScheduleTurns, shutdown: 5_000),
         # Delivers the crew's requests and replies from the outbox records
         # their transactions committed (`Aqua.Crew`): woken by each commit,
-        # draining at boot and on a tick. 5 s for the same reason: a
+        # draining at each opening and on a tick. 5 s for the same reason: a
         # delivery cut short rolls its row and receipt back together.
         Supervisor.child_spec(Aqua.Crew, shutdown: 5_000),
         # Nudges quiet workspace threads and reminds of those that wait on
@@ -58,14 +60,13 @@ defmodule Aqua.Supervisor do
           Supervisor.child_spec({Task.Supervisor, name: Aqua.TaskSupervisor}, shutdown: 30_000)
         ]),
         # Thread runners: one process per thread with open turns, started on
-        # demand; the recovery task starts one for every thread holding an
-        # open turn when the server last stopped. It is transient, so it
-        # stays listed once it has run and runs again whenever the group
-        # restarts over a fresh, empty runner supervisor. The registry
-        # names each runner by its thread and each loop by the root turn it
-        # holds (`Aqua.Loop.holder/1`). Registry and the supervisor whose
-        # children register in it restart together; a runner's loop dies
-        # with the runner.
+        # demand; the recovery starts one for every thread holding an open
+        # turn at each opening (`Aqua.RunnerRecovery`), and again whenever
+        # the group restarts over a fresh, empty runner supervisor. The
+        # registry names each runner by its thread and each loop by the root
+        # turn it holds (`Aqua.Loop.holder/1`). Registry and the supervisor
+        # whose children register in it restart together; a runner's loop
+        # dies with the runner.
         group(Aqua.RunnerTree, [
           {Registry, keys: :unique, name: Aqua.RunnerRegistry},
           {DynamicSupervisor, name: Aqua.RunnerSupervisor, strategy: :one_for_one}
@@ -90,15 +91,7 @@ defmodule Aqua.Supervisor do
   end
 
   # Off in the test env: suites drive runners directly.
-  defp thread_recovery(true) do
-    [
-      Supervisor.child_spec(
-        {Task, &Aqua.Runner.recover_all/0},
-        id: Aqua.RunnerRecovery,
-        restart: :transient
-      )
-    ]
-  end
+  defp thread_recovery(true), do: [Supervisor.child_spec(Aqua.RunnerRecovery, shutdown: 5_000)]
 
   defp thread_recovery(false), do: []
 

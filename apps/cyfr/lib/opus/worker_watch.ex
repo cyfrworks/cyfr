@@ -93,7 +93,8 @@ defmodule Opus.WorkerWatch do
   `config :cyfr, :worker_watch_enabled` is true (the default). Started with
   `:workers`, as a test starts it, the watch polls those endpoints
   whatever the gate says; `:poll_ms`, `:misses`, `:lease_ms`, `:owner`
-  (the boot the claim is taken for, this one by default) and `:name`
+  (the owner the claim is taken for; by default the activation that holds
+  the lease, `Arca.ControlPlane.owner/0`, read as each poll lands) and `:name`
   (an atom, the process's) override the rest.
   """
 
@@ -135,7 +136,8 @@ defmodule Opus.WorkerWatch do
   `config :cyfr, :locus_runtime_workers`, and then only when the watch is enabled),
   `:poll_ms` and `:misses` (positive integers that fix the bound, read
   from its platform setting at every tick when absent), `:lease_ms`
-  (default twice the poll interval), `:owner` (default `Prima.Boot.id/0`) and `:name` (default
+  (default twice the poll interval), `:owner` (default the open activation,
+  read as each poll lands) and `:name` (default
   this module). `{:error, reason}` names the setting that refused the
   start.
   """
@@ -247,13 +249,21 @@ defmodule Opus.WorkerWatch do
     end)
   end
 
+  # Each landing names the claims it takes and compares for the opening
+  # that holds the lease now: the watch lives across openings, and a new
+  # one never takes an ended one's claim for its own.
   defp landed(state, id, answer) do
-    cond do
-      not Arca.ControlPlane.held?() -> state
-      heard?(answer, id) -> heard(state, id, elem(answer, 1))
-      true -> missed(state, id)
+    with true <- Arca.ControlPlane.held?(),
+         {:ok, owner} <- owner(state) do
+      state = %{state | owner: owner}
+      if heard?(answer, id), do: heard(state, id, elem(answer, 1)), else: missed(state, id)
+    else
+      _not_held -> state
     end
   end
+
+  defp owner(%{fixed_owner: nil}), do: Arca.ControlPlane.owner()
+  defp owner(%{fixed_owner: owner}), do: {:ok, owner}
 
   defp heard?({:ok, status}, id), do: WorkerAPI.valid_status?(status) and status.service == id
   defp heard?(_answer, _id), do: false
@@ -265,7 +275,7 @@ defmodule Opus.WorkerWatch do
   defp heard(state, id, %{boot: boot, attempts: attempts}) do
     state = put_seen(state, id, %{seen(state, id) | unheard: 0})
 
-    with {:ok, now} <- cell_now(),
+    with {:ok, now} <- store_now(),
          {:ok, row} <- row(id) do
       case take(state, row, id, now) do
         {:ok, claim} -> write_heard(state, id, claim, boot, attempts, now, 1)
@@ -353,7 +363,7 @@ defmodule Opus.WorkerWatch do
     seen = seen(state, id)
     state = put_seen(state, id, %{seen | unheard: seen.unheard + 1})
 
-    with {:ok, now} <- cell_now(),
+    with {:ok, now} <- store_now(),
          {:ok, row} <- row(id) do
       count(state, id, row, now)
     else
@@ -370,7 +380,7 @@ defmodule Opus.WorkerWatch do
   defp count(state, id, %{owner: owner} = row, now) do
     cond do
       owner != state.owner ->
-        # The watch is a peer's. Its count is the cell's; this member's
+        # The watch is a peer's. Its count is the store's; this member's
         # own unheard answers are its own business.
         adopt(state, id, row)
 
@@ -484,10 +494,10 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # The cell's clock, which decides whose lease stands. A store that
+  # The store's clock, which decides whose lease stands. A store that
   # cannot answer it stops this tick: a lease decision taken on a clock
   # that could not be read is the one thing that must not happen quietly.
-  defp cell_now do
+  defp store_now do
     {:ok, Arca.ServerMetaStorage.now!()}
   rescue
     _exception -> :unavailable
@@ -545,7 +555,7 @@ defmodule Opus.WorkerWatch do
   defp put_attempts(state, id, attempts),
     do: put_seen(state, id, %{seen(state, id) | attempts: attempts})
 
-  # The cell's record of this service, as the row reads now.
+  # The store's record of this service, as the row reads now.
   defp adopt(state, id, claim) do
     recorded = detail(claim)
 
@@ -558,7 +568,7 @@ defmodule Opus.WorkerWatch do
     })
   end
 
-  # This member holds no claim, and knows nothing of the cell's record.
+  # This member holds no claim, and knows nothing of the store's record.
   defp drop(state, id), do: put_seen(state, id, %{seen(state, id) | claimed: false})
 
   defp unheard,
@@ -587,7 +597,9 @@ defmodule Opus.WorkerWatch do
        bounded(%{
          name: name,
          fixed: fixed,
-         owner: Keyword.get_lazy(opts, :owner, &Prima.Boot.id/0),
+         fixed_owner: Keyword.get(opts, :owner),
+         # The owner the last landing named its claims for.
+         owner: nil,
          workers: workers
        })}
     end

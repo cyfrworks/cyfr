@@ -1018,7 +1018,7 @@ defmodule Opus.Schedules.SchedulerTest do
       schedule_id: schedule.id,
       scheduled_for: DateTime.add(now, -60, :second),
       state: "claimed",
-      claimed_by: Prima.Boot.id(),
+      claimed_by: activation(),
       claimed_at: now
     })
 
@@ -1090,7 +1090,7 @@ defmodule Opus.Schedules.SchedulerTest do
       schedule_id: schedule.id,
       scheduled_for: DateTime.add(DateTime.utc_now(), -60, :second),
       state: "claimed",
-      claimed_by: Prima.Boot.id(),
+      claimed_by: activation(),
       claimed_at: DateTime.utc_now()
     })
 
@@ -1366,7 +1366,7 @@ defmodule Opus.Schedules.SchedulerTest do
       schedule_id: schedule.id,
       scheduled_for: DateTime.add(now, -60, :second),
       state: "claimed",
-      claimed_by: Prima.Boot.id(),
+      claimed_by: activation(),
       claimed_at: now
     })
 
@@ -1897,7 +1897,7 @@ defmodule Opus.Schedules.SchedulerTest do
     end
 
     test "the missed bound is the larger of the jitter cap and the slot lease, with the delivery slack" do
-      assert Scheduler.missed_bound_ms() == max(30_000, Cyfr.Cell.lease_ms()) + 5_000
+      assert Scheduler.missed_bound_ms() == max(30_000, Cyfr.Instances.Lease.lease_ms()) + 5_000
     end
   end
 
@@ -2318,5 +2318,11 @@ defmodule Opus.Schedules.SchedulerTest do
       assert message == Prima.Refusal.message(:grant_expired)
       refute_received {:upstream, _sent}
     end
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end
