@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,5 +167,19 @@ func TestList_EmptySaysWhetherAFilterNarrowedIt(t *testing.T) {
 		if out != "Nothing installed matches the filter.\n" {
 			t.Errorf("cyfr list %v with no match printed:\n%s", filter, out)
 		}
+	}
+}
+
+// cyfr inspect prints the entry's digest, the one a reagent's embeds pins
+// a library at, from the entry tool's answer.
+func TestInspect_PrintsTheDigest(t *testing.T) {
+	forgetFlags(t, "inspect")
+	answer := `{"entry_ref":"r:local.indicators:0.1.0","kind":"r","digest":"sha256:716b"}`
+	out, err := runCLI(t, newCLIServer(t, "", answer), "inspect", "r:local.indicators:0.1.0")
+	if err != nil {
+		t.Fatalf("cyfr inspect: %v", err)
+	}
+	if want := fmt.Sprintf("%-20s %s", "digest:", "sha256:716b"); !slices.Contains(strings.Split(out, "\n"), want) {
+		t.Errorf("cyfr inspect printed no line %q:\n%s", want, out)
 	}
 }
