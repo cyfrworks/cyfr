@@ -14,11 +14,12 @@ defmodule Arca.SchemaBaselineTest do
   ones the roster names as not athanor-scoped or reached through a
   parent, the athanors themselves, and the server's people and door.
 
-  The cases that exercise a claim — the cell's member slots, its job
-  claims, a thread's active turn — are about rows this case made, under
-  keys nothing else in the suite uses. A shared, cross-node table is
-  measured by its own delta and never by an absolute count, or the case
-  would be testing the order the suite happened to run in.
+  The cases that exercise a claim — the file's one lease row, its job
+  claims, a thread's active turn — are about rows this case made: the
+  lease row, which the suite's own opening never takes, and the others
+  under keys nothing else in the suite uses. A shared table is measured
+  by its own delta and never by an absolute count, or the case would be
+  testing the order the suite happened to run in.
   """
 
   use ExUnit.Case, async: false
