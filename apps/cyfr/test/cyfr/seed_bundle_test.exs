@@ -325,7 +325,7 @@ defmodule Cyfr.Test.SeedBundleTest do
     assert length(refs) > 20
 
     for {path, ref} <- refs do
-      assert {:ok, %Prima.ComponentRef{kind: kind}} = Prima.ComponentRef.parse(ref),
+      assert {:ok, %Prima.EntryRef{kind: kind}} = Prima.EntryRef.parse(ref),
              "#{path}: #{ref}"
 
       assert kind in ["r", "t"], "#{path}: #{ref}"

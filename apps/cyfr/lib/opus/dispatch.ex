@@ -336,11 +336,14 @@ defmodule Opus.Dispatch do
   @doc """
   The worker service runs are dispatched to: the first entry of
   `config :cyfr, :locus_runtime_workers` (a `t:Prima.WorkerAPI.endpoint/0`, whose
-  `components` list names the name-level references it alone runs, or is
+  `reagents` list names the name-level references it alone runs, or is
   nil) whose status answers its configured id, with the boot that status
   names; an entry that does not answer, or answers as another service, is
   skipped. Each entry is asked for its status now. `worker/1` also
-  requires the entry to run `reference`.
+  requires the entry to run `reference`: a `reagents` of nil runs any, a
+  list runs its members, and an entry of any other shape runs none, so a
+  restriction written in a shape this module does not read never widens
+  to every reagent.
   `{:error, :execution_unavailable}` when no entry qualifies or answers.
   """
   @spec worker() :: {:ok, worker()} | {:error, :execution_unavailable}
@@ -352,8 +355,9 @@ defmodule Opus.Dispatch do
 
     select(fn entry ->
       case entry do
-        %{components: names} when is_list(names) -> name != nil and name in names
-        _ -> true
+        %{reagents: nil} -> true
+        %{reagents: names} when is_list(names) -> name != nil and name in names
+        _ -> false
       end
     end)
   end
@@ -371,7 +375,7 @@ defmodule Opus.Dispatch do
   end
 
   defp answering(%{id: id} = entry) do
-    endpoint = Map.put_new(entry, :components, nil)
+    endpoint = Map.put_new(entry, :reagents, nil)
 
     case WorkerClient.status(endpoint) do
       {:ok, %{service: ^id, boot: boot}} when is_binary(boot) ->
@@ -383,7 +387,7 @@ defmodule Opus.Dispatch do
   end
 
   defp name_of(reference) do
-    case Prima.ComponentRef.to_name_ref(reference) do
+    case Prima.EntryRef.to_name_ref(reference) do
       {:ok, name} -> name
       {:error, _reason} -> nil
     end

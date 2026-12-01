@@ -59,7 +59,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
         "private_ips" => []
       },
       "storage" => %{"paths" => ["data/"], "actions" => ["read", "write"]},
-      "tools" => ["execution.run", "component.*"],
+      "tools" => ["execution.run", "entry.*"],
       "limits" => %{
         "timeout" => "3m",
         "max_memory_bytes" => 67_108_864,
@@ -91,7 +91,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
         assert {:error, {:invalid_needs, {:invalid_type, "n", _}}} = Needs.validate(manifest)
       end
 
-      # A credential need names its hosts; a component-typed one takes none.
+      # A credential need names its hosts; a reagent-typed one takes none.
       for {good, extra} <- [
             {"api_key:anthropic.com", %{"hosts" => ["api.anthropic.com"]}},
             {"oauth:google", %{"hosts" => ["gmail.googleapis.com"]}},
@@ -332,7 +332,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
           )
         )
 
-      assert {:ok, component} =
+      assert {:ok, entry} =
                Compendium.Registry.publish_bytes(
                  ctx,
                  wasm,
@@ -340,7 +340,7 @@ defmodule Compendium.ManifestNeedsCapsTest do
                  unit_files: Cyfr.Test.Guests.unit_files(:reagent)
                )
 
-      assert is_binary(component.release_digest)
+      assert is_binary(entry.release_digest)
     end
   end
 
@@ -427,8 +427,8 @@ defmodule Compendium.ManifestNeedsCapsTest do
       assert :ok =
                Manifest.validate(%{
                  "dependencies" => %{
-                   "static" => ["catalyst:local.files", %{"ref" => "c:local.http"}],
-                   "dynamic" => %{"discovery" => "component.search"}
+                   "static" => ["x:local.files", %{"ref" => "c:local.http"}],
+                   "dynamic" => %{"discovery" => "entry.search"}
                  }
                })
 
@@ -436,10 +436,10 @@ defmodule Compendium.ManifestNeedsCapsTest do
                Manifest.validate(%{"dependencies" => %{"static" => [%{"nope" => true}]}})
 
       assert {:error, {:invalid_dependencies, _}} =
-               Manifest.validate(%{"dependencies" => %{"static" => "catalyst:local.files"}})
+               Manifest.validate(%{"dependencies" => %{"static" => "x:local.files"}})
 
       assert {:error, {:invalid_dependencies, _}} =
-               Manifest.validate(%{"dependencies" => ["catalyst:local.files"]})
+               Manifest.validate(%{"dependencies" => ["x:local.files"]})
     end
   end
 

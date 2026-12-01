@@ -38,7 +38,7 @@ end
 
 defmodule Compendium.ProjectionReconcilerTest do
   @moduledoc """
-  The component registry and the agent index follow the seeded roots:
+  The entry registry and the agent index follow the seeded roots:
   a read after a successful write observes it — with no notification
   delivered, no reconciler running, or one that crashed — or answers
   `{:error, :projection_unavailable}`, never a stale row. A replacement
@@ -105,7 +105,7 @@ defmodule Compendium.ProjectionReconcilerTest do
   end
 
   defp stored(actor, name) do
-    case Arca.ComponentStorage.get_component(actor, name, "1.0.0", "local", "r") do
+    case Arca.EntryStorage.get_entry(actor, name, "1.0.0", "local", "r") do
       {:ok, row} -> row.description
       {:error, :not_found} -> nil
     end
@@ -261,14 +261,14 @@ defmodule Compendium.ProjectionReconcilerTest do
       assert {:error, :projection_unavailable} = Registry.get(ctx, name, "1.0.0", "local", "r")
       assert {:error, :projection_unavailable} = Registry.search(ctx, %{})
 
-      # The component reads above the registry pass the refusal on as
+      # The entry reads above the registry pass the refusal on as
       # itself.
       reference = "r:local.#{name}:1.0.0"
 
       assert {:error, :projection_unavailable} =
-               Compendium.Component.resolve_component(ctx, reference)
+               Compendium.Entry.resolve_entry(ctx, reference)
 
-      assert {:error, :projection_unavailable} = Compendium.inspect_component(ctx, reference)
+      assert {:error, :projection_unavailable} = Compendium.inspect_entry(ctx, reference)
       refute caught_up?(actor)
 
       # The agent index is another root's projection, and stands.

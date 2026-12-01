@@ -10,7 +10,7 @@ defmodule Compendium.ShippedCanvasTest do
   """
   use ExUnit.Case, async: false
 
-  alias Compendium.Providers.Component
+  alias Compendium.Providers.Entry
 
   @repo_tinctures Path.expand("../../../../seed/entries/local/t", __DIR__)
   # The canvas and the one version the seed ships of it.
@@ -71,7 +71,7 @@ defmodule Compendium.ShippedCanvasTest do
   # The canvas's installed versions as `entries.changes` reads them:
   # {name, version, update_available}.
   defp canvases!(ctx) do
-    {:ok, items} = Component.installed(ctx, nil)
+    {:ok, items} = Entry.installed(ctx, nil)
 
     for %{ref: "t:" <> _, name: name} = item <- items, name in @names do
       {name, item.version, item.update_available}

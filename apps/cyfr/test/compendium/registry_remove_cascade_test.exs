@@ -32,12 +32,12 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   defp publish!(ctx, name, version) do
     wit = Cyfr.Test.Guests.unit_files(:reagent)
 
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(ctx, @wasm, %{name: name, version: version},
         unit_files: wit
       )
 
-    component
+    entry
   end
 
   defp seed_profile!(ctx, name_ref) do
@@ -321,7 +321,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     publish!(ctx, "cascade-twin", "1.0.0")
 
     tincture =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", "cascade-twin", "1.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "cascade-twin", "1.0.0",
         manifest: %{"name" => "cascade-twin", "version" => "1.0.0", "tincture" => %{}},
         files: [{"index.html", "<p>twin</p>"}]
       )

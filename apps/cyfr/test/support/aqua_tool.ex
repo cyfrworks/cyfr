@@ -68,7 +68,7 @@ defmodule Cyfr.Test.AquaTool do
 
   @doc """
   Every grant of Aqua's still standing taken by a removal, as the removal
-  of its component's last version takes them, never by its person.
+  of its entry's last version takes them, never by its person.
   """
   @spec remove!(Sanctum.Context.t()) :: :ok
   def remove!(ctx) do

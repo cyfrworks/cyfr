@@ -6,7 +6,7 @@ defmodule Prima.Semver do
   The one version ordering, for every side that orders versions.
 
   Registered versions are validated semver
-  (`Prima.ComponentRef.validate_version/1` at every ingress), so
+  (`Prima.EntryRef.validate_version/1` at every ingress), so
   unparsable input reaches ordering only from remote tag lists and seed
   directory names — and the order is total anyway: both parse →
   `Version.compare/2` (prereleases order correctly, `1.0.0-rc1 < 1.0.0`);
@@ -17,8 +17,8 @@ defmodule Prima.Semver do
   true only when BOTH sides parse — an unparsable seed directory name
   never supersedes anything.
 
-  The component domain spells it `Compendium.Semver`, which delegates
-  here; the identity domain reads it through `Prima.ComponentRow.latest_of/1`.
+  The Compendium spells it `Compendium.Semver`, which delegates
+  here; the identity domain reads it through `Prima.EntryRow.latest_of/1`.
   """
 
   @type comparison :: :lt | :eq | :gt

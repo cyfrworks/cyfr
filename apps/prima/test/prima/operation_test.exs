@@ -392,7 +392,7 @@ defmodule Prima.OperationTest do
 
     test "an account a call names is no resource kind" do
       assert_raise ArgumentError, ~r/a resource is/, fn ->
-        Operation.new("execution", "run", "Run a component", [Arg.new("connection", :string)],
+        Operation.new("execution", "run", "Run a reagent", [Arg.new("connection", :string)],
           kind: :execute,
           planes: [:external, :in_chain],
           resource: {"connection", :vault_entry}

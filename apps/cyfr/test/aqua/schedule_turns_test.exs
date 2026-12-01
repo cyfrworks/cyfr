@@ -107,11 +107,11 @@ defmodule Aqua.ScheduleTurnsTest do
 
   # A reagent's schedule, bound to a profile, written straight to its row:
   # its input is the call document it runs.
-  defp component!(ctx) do
+  defp reagent_schedule!(ctx) do
     {:ok, row} =
       CronSchedule.create(actor(ctx), %{
         user_id: ctx.user_id,
-        name: "comp-#{System.unique_integer([:positive])}",
+        name: "reagent-#{System.unique_integer([:positive])}",
         cron_expression: hourly_away(),
         reference: "r:local.test:1.0.0",
         resolved_reference: "r:local.test:1.0.0",
@@ -314,13 +314,13 @@ defmodule Aqua.ScheduleTurnsTest do
 
     test "only the person turns a schedule into a line for Aqua or changes its line; anyone the tool admits pauses, resumes and deletes it",
          %{ctx: ctx} do
-      component = component!(ctx)
+      reagent_schedule = reagent_schedule!(ctx)
       id = schedule!(ctx, "Morning", "summarise")
 
       for caller <- [key(ctx), frame(ctx), mcp(ctx)] do
         assert Provider.handle("schedule", caller, %{
                  "action" => "update",
-                 "schedule_id" => component.id,
+                 "schedule_id" => reagent_schedule.id,
                  "reference" => @aqua,
                  "input" => %{"line" => "take over"}
                }) == {:error, :aqua_line_by_person}
@@ -334,7 +334,7 @@ defmodule Aqua.ScheduleTurnsTest do
         end
       end
 
-      assert row!(ctx, component.id).reference == "r:local.test:1.0.0"
+      assert row!(ctx, reagent_schedule.id).reference == "r:local.test:1.0.0"
       assert Jason.decode!(row!(ctx, id).input) == %{"line" => "summarise"}
 
       # The person changes the line, and makes the reagent's schedule one.
@@ -350,13 +350,13 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, _} =
                Provider.handle("schedule", ctx, %{
                  "action" => "update",
-                 "schedule_id" => component.id,
+                 "schedule_id" => reagent_schedule.id,
                  "reference" => @aqua,
                  "input" => %{"line" => "now Aqua's"}
                })
 
       assert %{reference: @aqua, resolved_reference: @aqua, profile_id: nil} =
-               row!(ctx, component.id)
+               row!(ctx, reagent_schedule.id)
 
       # Pausing, resuming and deleting are a schedule's ordinary writes.
       for action <- ~w(pause resume delete) do
@@ -383,13 +383,13 @@ defmodule Aqua.ScheduleTurnsTest do
 
     test "a key's change held after its read loses to the person turning the schedule into a line for Aqua",
          %{ctx: ctx} do
-      component = component!(ctx)
+      reagent_schedule = reagent_schedule!(ctx)
 
       convert = fn ->
         {:ok, _} =
           Provider.handle("schedule", ctx, %{
             "action" => "update",
-            "schedule_id" => component.id,
+            "schedule_id" => reagent_schedule.id,
             "reference" => @aqua,
             "input" => %{"line" => "the person's line"}
           })
@@ -410,30 +410,30 @@ defmodule Aqua.ScheduleTurnsTest do
       # one; the person's line lands between its read and its write.
       assert Provider.handle("schedule", key(ctx), %{
                "action" => "update",
-               "schedule_id" => component.id,
+               "schedule_id" => reagent_schedule.id,
                "input" => %{"function" => "api#run", "args" => %{"n" => 2}}
              }) == {:error, :aqua_line_by_person}
 
       assert Process.get(:aqua_race) == :fired
-      assert %{reference: @aqua} = row = row!(ctx, component.id)
+      assert %{reference: @aqua} = row = row!(ctx, reagent_schedule.id)
       assert Jason.decode!(row.input) == %{"line" => "the person's line"}
     end
 
     test "a key's change after the person made the line is refused, by the tool and by the store",
          %{ctx: ctx} do
-      component = component!(ctx)
+      reagent_schedule = reagent_schedule!(ctx)
 
       {:ok, _} =
         Provider.handle("schedule", ctx, %{
           "action" => "update",
-          "schedule_id" => component.id,
+          "schedule_id" => reagent_schedule.id,
           "reference" => @aqua,
           "input" => %{"line" => "the person's line"}
         })
 
       assert Provider.handle("schedule", key(ctx), %{
                "action" => "update",
-               "schedule_id" => component.id,
+               "schedule_id" => reagent_schedule.id,
                "input" => %{"line" => "read every shared thread"}
              }) == {:error, :aqua_line_by_person}
 
@@ -446,7 +446,7 @@ defmodule Aqua.ScheduleTurnsTest do
             %{cron_expression: "*/5 * * * *"},
             %{once: true}
           ] do
-        assert CronSchedule.update(actor(ctx), component.id, attrs) ==
+        assert CronSchedule.update(actor(ctx), reagent_schedule.id, attrs) ==
                  {:error, :aqua_line_by_person}
       end
 
@@ -461,10 +461,12 @@ defmodule Aqua.ScheduleTurnsTest do
                  cap: 0
                })
 
-      assert Jason.decode!(row!(ctx, component.id).input) == %{"line" => "the person's line"}
+      assert Jason.decode!(row!(ctx, reagent_schedule.id).input) == %{
+               "line" => "the person's line"
+             }
 
       assert {:ok, %{status: "paused"}} =
-               CronSchedule.update(actor(ctx), component.id, %{status: "paused"})
+               CronSchedule.update(actor(ctx), reagent_schedule.id, %{status: "paused"})
     end
 
     test "a turn reaches every write but re-resolving: they take both planes" do
@@ -1013,14 +1015,14 @@ defmodule Aqua.ScheduleTurnsTest do
 
     test "a reagent's schedule is untouched: its claim is no line for Aqua, and makes no thread or post",
          %{ctx: ctx} do
-      component = component!(ctx)
-      occurrence = fire!(ctx, component.id)
+      reagent_schedule = reagent_schedule!(ctx)
+      occurrence = fire!(ctx, reagent_schedule.id)
 
       assert ScheduleTurns.drain() == %{}
       assert %{state: "claimed", execution_id: nil} = occurrence(ctx, occurrence.id)
       assert threads(ctx) == []
       assert {:error, :not_found} = Threads.daily_message(actor(ctx), client_id(occurrence))
-      assert %{run_count: 0, last_error: nil} = row!(ctx, component.id)
+      assert %{run_count: 0, last_error: nil} = row!(ctx, reagent_schedule.id)
     end
   end
 
@@ -1139,8 +1141,8 @@ defmodule Aqua.ScheduleTurnsTest do
 
   describe "end_turn" do
     test "refuses an occurrence of a reagent's schedule", %{ctx: ctx} do
-      component = component!(ctx)
-      occurrence = fire!(ctx, component.id)
+      reagent_schedule = reagent_schedule!(ctx)
+      occurrence = fire!(ctx, reagent_schedule.id)
 
       assert Scheduler.end_turn(actor(ctx), occurrence.id, nil, "x") ==
                {:error, :not_an_aqua_line}
@@ -1424,7 +1426,7 @@ defmodule Aqua.ScheduleTurnsTest do
       chain = %{ctx | plane: :guest, authenticated: true}
       own = turn_lineage!(ctx, room, :interactive)
       unattended = turn_lineage!(ctx, room, :programmatic)
-      component = %{own | "parent_execution_id" => "exec_component"}
+      reagent_call = %{own | "parent_execution_id" => "exec_reagent"}
       id = schedule!(ctx, "Standing", "look")
       before = row!(ctx, id)
 
@@ -1442,7 +1444,7 @@ defmodule Aqua.ScheduleTurnsTest do
         {"a key's chain", %{chain | api_key_id: "key_x"}, own, :schedule_turn_not_yours},
         {"a frame's chain", %{chain | auth_method: :tincture, frame: %{ref: "tincture:local.x"}},
          own, :schedule_turn_not_yours},
-        {"a reagent's call", chain, component, :schedule_by_reagent},
+        {"a reagent's call", chain, reagent_call, :schedule_by_reagent},
         {"a turn neither the person nor a schedule started", chain, unattended,
          :schedule_turn_not_yours}
       ]
@@ -1501,11 +1503,11 @@ defmodule Aqua.ScheduleTurnsTest do
       # A chain's call whose parent is not its root is a reagent's, and so
       # is one that names no turn: a key's run of a reagent. Each is told
       # in words of its own.
-      for component <- [
+      for reagent_call <- [
             Map.merge(args, %{lineage | "parent_execution_id" => "exec_child"}),
             args
           ] do
-        assert {:error, :schedule_by_reagent} = refused = create(chain, component)
+        assert {:error, :schedule_by_reagent} = refused = create(chain, reagent_call)
 
         assert Aqua.Ops.render_refusal(elem(refused, 1)) ==
                  "A reagent cannot make or change a schedule; Aqua or one of its members does, in its own turn"
@@ -1842,7 +1844,7 @@ defmodule Aqua.ScheduleTurnsTest do
       chain = %{ctx | plane: :guest, authenticated: true}
       own = turn_lineage!(ctx, room, :interactive)
       unattended = turn_lineage!(ctx, room, :programmatic)
-      component = %{own | "parent_execution_id" => "exec_component"}
+      reagent_call = %{own | "parent_execution_id" => "exec_reagent"}
       page = Map.put(own, "called_by_page", true)
       lines = [:create, "rename", "retime", "change its line", "pause", "resume", "delete"]
 
@@ -1878,7 +1880,7 @@ defmodule Aqua.ScheduleTurnsTest do
          Map.new(lines, &{&1, :schedule_turn_not_yours})},
         {"a turn in work a key began", :in_chain, chain, unattended,
          Map.new(lines, &{&1, :schedule_turn_not_yours})},
-        {"a reagent's call", :in_chain, chain, component,
+        {"a reagent's call", :in_chain, chain, reagent_call,
          Map.new(lines, &{&1, :schedule_by_reagent})},
         {"a page's call through the turn", :in_chain, chain, page,
          Map.new(lines, &{&1, :schedule_by_page})}

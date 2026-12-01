@@ -430,7 +430,7 @@ defmodule Opus.GuestStorageTest do
             "secrets/key.json",
             "agent/file.txt",
             "artifacts/build.wasm",
-            "components/catalysts/local/x/0.1.0/catalyst.wasm",
+            "reagents/local/x/0.1.0/reagent.wasm",
             "*"
           ] do
         assert {"storage_path_denied", message} =
@@ -471,7 +471,7 @@ defmodule Opus.GuestStorageTest do
             "data/notes.txt",
             "entries",
             "entries/local/r/x/0.1.0/reagent.wasm",
-            "components/catalysts/local/x/0.1.0/catalyst.wasm",
+            "reagents/local/x/0.1.0/reagent.wasm",
             "aqua/agent.json",
             "threads/thread_1",
             "guest/notes.txt",

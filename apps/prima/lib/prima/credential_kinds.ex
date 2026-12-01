@@ -6,7 +6,7 @@ defmodule Prima.CredentialKinds do
   The credential kinds, in one place.
 
   A manifest need of one of these kinds names a credential an entry meets;
-  every other need kind names a component, or, for a `login` need, a
+  every other need kind names a reagent, or, for a `login` need, a
   program row (`Prima.Manifest.Needs`). A person's vault entry holds any
   of them. A share offers a key or a bundle of fields: an OAuth account's
   dispense refreshes its token under its own athanor, so an OAuth account

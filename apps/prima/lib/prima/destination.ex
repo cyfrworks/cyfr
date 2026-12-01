@@ -4,7 +4,7 @@
 defmodule Prima.Destination do
   @moduledoc """
   Where a credential's material may go: the owner's restriction on the
-  account, a bound independent of the consuming component's egress grant.
+  account, a bound independent of the consuming reagent's egress grant.
   A request passes both.
 
   ## Shape

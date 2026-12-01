@@ -2,14 +2,14 @@
 # Copyright 2026 CYFR Works Inc.
 
 Code.require_file("support/nested_execution_helper.exs", __DIR__)
-Code.require_file("support/formula_host_helper.exs", __DIR__)
+Code.require_file("support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.BudgetChargeTest do
   @moduledoc """
   Every live child of a running root, a called one included, and every
   tool call it makes holds one slot of the root's invoke budget until it
   settles. Under a cap of 2, a reagent's attempt asks over the wire as its
-  runner asks (`Cyfr.Test.FormulaHost`): a child takes a slot and its
+  runner asks (`Cyfr.Test.CallerHost`): a child takes a slot and its
   charge row, a tool call made beside it runs and gives its slot back when
   it answers, a second child fills the budget, and then a tool call and a
   third child are each refused `invoke_budget_exhausted`. The
@@ -31,7 +31,7 @@ defmodule Cyfr.BudgetChargeTest do
 
   import Prima.Test.Wait
 
-  alias Cyfr.Test.{AttemptFixtures, FormulaHost, HostCaller, ScriptedWorker}
+  alias Cyfr.Test.{AttemptFixtures, CallerHost, HostCaller, ScriptedWorker}
   alias Cyfr.Test.NestedExecution, as: Probe
   alias Prima.Authority.Budget
   alias Prima.Authority.Transition
@@ -67,7 +67,7 @@ defmodule Cyfr.BudgetChargeTest do
     authority = %{authority | budget: Budget.new(@cap)}
 
     parent =
-      FormulaHost.attached!(ctx: ctx, authority: authority, component_ref: Probe.probe_ref())
+      CallerHost.attached!(ctx: ctx, authority: authority, entry_ref: Probe.probe_ref())
 
     {:ok, ctx: ctx, authority: authority, parent: parent}
   end
@@ -95,14 +95,14 @@ defmodule Cyfr.BudgetChargeTest do
     assert tool_refusal =~ Transition.deny_message(:invoke_budget_exhausted)
 
     assert {:error, "guest_error", %{"type" => "resource_limit", "message" => ^exhausted}} =
-             FormulaHost.admit_child(parent, Probe.probe_ref(), call(3))
+             CallerHost.admit_child(parent, Probe.probe_ref(), call(3))
 
     assert in_flight(authority) == @cap
     assert charged(ctx, authority) == @cap
 
     # The first child fails, and its slot comes back.
     outcome = AttemptFixtures.outcome(first, "failed", %{"error" => "stop", "abandoned" => false})
-    assert {:ok, _message} = FormulaHost.call(first, :fail, %{"outcome" => outcome})
+    assert {:ok, _message} = CallerHost.call(first, :fail, %{"outcome" => outcome})
     assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, first.execution_id)
     wait_until(fn -> in_flight(authority) == 1 and charged(ctx, authority) == 1 end)
 
@@ -111,7 +111,7 @@ defmodule Cyfr.BudgetChargeTest do
 
     for child <- [second, third] do
       outcome = AttemptFixtures.outcome(child, "completed", %{"output" => %{"echoed" => true}})
-      assert {:ok, _recorded} = FormulaHost.call(child, :complete, %{"outcome" => outcome})
+      assert {:ok, _recorded} = CallerHost.call(child, :complete, %{"outcome" => outcome})
     end
 
     wait_until(fn -> in_flight(authority) == 0 and charged(ctx, authority) == 0 end)
@@ -160,7 +160,7 @@ defmodule Cyfr.BudgetChargeTest do
       assert charged(ctx, budget) == 2
 
       assert {:error, "guest_error", %{"type" => "resource_limit", "message" => message}} =
-               FormulaHost.admit_child(run, Probe.probe_ref(), call(3))
+               CallerHost.admit_child(run, Probe.probe_ref(), call(3))
 
       assert message == "Invocation denied: " <> deny()
 
@@ -178,7 +178,7 @@ defmodule Cyfr.BudgetChargeTest do
         outcome = AttemptFixtures.outcome(child, "completed", %{"output" => %{"echoed" => true}})
 
         assert {:error, "ended", _fields} =
-                 FormulaHost.call(child, :complete, %{"outcome" => outcome})
+                 CallerHost.call(child, :complete, %{"outcome" => outcome})
       end
 
       assert in_flight(budget) == 0 and charged(ctx, budget) == 0
@@ -190,7 +190,7 @@ defmodule Cyfr.BudgetChargeTest do
       assert in_flight(budget) == 0
 
       assert {:error, "guest_error", %{"type" => "resource_limit", "message" => message}} =
-               FormulaHost.admit_child(run, Probe.probe_ref(), call(1))
+               CallerHost.admit_child(run, Probe.probe_ref(), call(1))
 
       assert message == "Invocation denied: " <> deny()
       assert charged(ctx, budget) == 0
@@ -276,7 +276,7 @@ defmodule Cyfr.BudgetChargeTest do
 
     assert reservation.cap == cap
 
-    {FormulaHost.current!(ctx.athanor_id, root_id), Budget.new(cap, reservation.id), task}
+    {CallerHost.current!(ctx.athanor_id, root_id), Budget.new(cap, reservation.id), task}
   end
 
   # A published page whose consent gives its root a budget of `cap`, with
@@ -345,7 +345,7 @@ defmodule Cyfr.BudgetChargeTest do
 
   # A child of the parent, admitted, as the runner it is handed to holds it.
   defp admit!(parent, n) do
-    assert {:ok, admitted} = FormulaHost.admit_child(parent, Probe.probe_ref(), call(n))
+    assert {:ok, admitted} = CallerHost.admit_child(parent, Probe.probe_ref(), call(n))
     HostCaller.child(parent, admitted)
   end
 
@@ -353,7 +353,7 @@ defmodule Cyfr.BudgetChargeTest do
   defp call(n), do: Probe.echo(%{"n" => n})
 
   defp search(parent),
-    do: FormulaHost.tool_call(parent, "entry", "search", %{"query" => "probe"})
+    do: CallerHost.tool_call(parent, "entry", "search", %{"query" => "probe"})
 
   defp in_flight(held), do: Sanctum.TestContext.invoke_budget(held).in_flight
 

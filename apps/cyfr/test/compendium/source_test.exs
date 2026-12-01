@@ -14,7 +14,7 @@ defmodule Compendium.SourceTest do
   alias Compendium.Source
 
   test "the roster is the scanner's and the pull's" do
-    assert Prima.ComponentSource.values() == ["filesystem", "oci"]
+    assert Prima.EntrySource.values() == ["filesystem", "oci"]
   end
 
   test "the predicate splits the roster" do

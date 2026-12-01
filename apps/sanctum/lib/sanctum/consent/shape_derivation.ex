@@ -57,11 +57,11 @@ defmodule Sanctum.Consent.ShapeDerivation do
   alias Prima.Manifest.Caps
   alias Prima.Manifest.Needs
   alias Prima.Manifest.Tincture
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Sanctum.Consent.ShapeDigest
   alias Prima.ToolPattern
 
-  require Components
+  require Entries
 
   @doc """
   The live shape digest for a source ref, or `{:error, reason}` when the
@@ -176,10 +176,10 @@ defmodule Sanctum.Consent.ShapeDerivation do
   end
 
   defp version_shape_key(ctx, source_ref, version, row) do
-    with {:ok, ref} <- Prima.ComponentRef.parse(source_ref),
+    with {:ok, ref} <- Prima.EntryRef.parse(source_ref),
          release when is_binary(release) and release != "" <-
            Map.get(row, :release_digest) do
-      live_shape_key(ctx, {Prima.ComponentRef.to_string(%{ref | version: version}), release})
+      live_shape_key(ctx, {Prima.EntryRef.to_string(%{ref | version: version}), release})
     else
       _unidentified -> nil
     end
@@ -310,11 +310,11 @@ defmodule Sanctum.Consent.ShapeDerivation do
   # resolve (`dependency_releases/3` says why).
   defp closure_graph(ctx, row, source_ref) do
     with {:ok, _manifest} <- manifest(row, source_ref) do
-      case Components.resolve(ctx, row) do
+      case Entries.resolve(ctx, row) do
         {:ok, %{graph: graph}} when is_map(graph) ->
           {:ok, graph}
 
-        {:error, reason} when Components.is_outage(reason) ->
+        {:error, reason} when Entries.is_outage(reason) ->
           {:error, {:unavailable, "The Compendium"}}
 
         _unresolvable ->
@@ -376,8 +376,8 @@ defmodule Sanctum.Consent.ShapeDerivation do
   # key that does not read as an agent's asks for no tool only an agent
   # asks for (`Prima.Manifest.Caps.agent_only_tools/0`).
   defp agent_only(caps, source_ref) do
-    case Prima.ComponentRef.parse(source_ref) do
-      {:ok, %Prima.ComponentRef{kind: "agent"}} -> caps
+    case Prima.EntryRef.parse(source_ref) do
+      {:ok, %Prima.EntryRef{kind: "agent"}} -> caps
       _other -> %{caps | tools: caps.tools -- [@provider_search | @exact_only]}
     end
   end
@@ -386,12 +386,12 @@ defmodule Sanctum.Consent.ShapeDerivation do
   # activation closure; `manifest_blocks/2` above keeps the narrower shape
   # its other callers read.
   defp manifest_row(ctx, source_ref, version) do
-    with {:ok, ref} <- Prima.ComponentRef.parse(source_ref),
+    with {:ok, ref} <- Prima.EntryRef.parse(source_ref),
          {:ok, row} <- row(ctx, ref, version),
          {:ok, manifest} <- manifest(row, source_ref) do
       {:ok, row, manifest}
     else
-      {:error, reason} when Components.is_outage(reason) ->
+      {:error, reason} when Entries.is_outage(reason) ->
         {:error, {:unavailable, "The Compendium"}}
 
       error ->
@@ -399,10 +399,10 @@ defmodule Sanctum.Consent.ShapeDerivation do
     end
   end
 
-  defp row(ctx, ref, :latest), do: Components.get_latest(ctx, ref.name, ref.namespace, ref.kind)
+  defp row(ctx, ref, :latest), do: Entries.get_latest(ctx, ref.name, ref.namespace, ref.kind)
 
   defp row(ctx, ref, version),
-    do: Components.get_component(ctx, ref.name, version, ref.namespace, ref.kind)
+    do: Entries.get_entry(ctx, ref.name, version, ref.namespace, ref.kind)
 
   @doc """
   Expand tool patterns against the registered tool catalog. Grants are

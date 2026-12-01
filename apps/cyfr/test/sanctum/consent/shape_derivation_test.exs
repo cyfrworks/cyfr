@@ -8,7 +8,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
   alias Prima.Manifest.Caps
   alias Sanctum.Consent.Bootstrap
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
   alias Sanctum.Consent.Loader
   alias Sanctum.Consent.ShapeDerivation
 
@@ -47,13 +47,13 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         "publisher" => "local"
       })
 
-    {:ok, component} =
+    {:ok, reagent} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    component
+    reagent
   end
 
   defp head!(ctx, source_ref) do
@@ -79,8 +79,8 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
   end
 
   defp live!(ctx, name) do
-    {:ok, component} = Compendium.Registry.get_latest(ctx, name, "local", "r")
-    {:ok, live} = Compendium.Activation.resolve_verified(ctx, component)
+    {:ok, reagent} = Compendium.Registry.get_latest(ctx, name, "local", "r")
+    {:ok, live} = Compendium.Activation.resolve_verified(ctx, reagent)
     live
   end
 
@@ -119,7 +119,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
       [row] =
         Arca.Repo.all(
-          Ecto.Query.from(c in Arca.Schemas.Component,
+          Ecto.Query.from(c in Arca.Schemas.Entry,
             where: c.name == "shape-work" and c.version == "1.0.0"
           )
         )
@@ -128,7 +128,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
       {1, _} =
         Arca.Repo.update_all(
-          Ecto.Query.from(c in Arca.Schemas.Component, where: c.id == ^row.id),
+          Ecto.Query.from(c in Arca.Schemas.Entry, where: c.id == ^row.id),
           set: [manifest: Jason.encode!(changed), release_digest: release]
         )
 
@@ -144,9 +144,9 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
        %{ctx: ctx} do
     row = publish!(ctx, "shape-unreadable", "1.0.0")
     ref = "r:local.shape-unreadable"
-    real = Components.impl!()
-    on_exit(fn -> Components.install!(real) end)
-    Sanctum.TestContext.uninstall_port(Components)
+    real = Entries.impl!()
+    on_exit(fn -> Entries.install!(real) end)
+    Sanctum.TestContext.uninstall_port(Entries)
 
     refusal = {:error, {:unavailable, "The Compendium"}}
     assert ShapeDerivation.dependency_releases(ctx, row, ref) == refusal
@@ -164,7 +164,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         }
       })
 
-    assert {:error, {:incomplete, _}} = Components.resolve(ctx, row)
+    assert {:error, {:incomplete, _}} = Entries.resolve(ctx, row)
 
     assert ShapeDerivation.dependency_releases(ctx, row, "r:local.shape-incomplete") ==
              {:ok, []}
@@ -495,7 +495,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       {:ok, release_digest} = Compendium.ReleaseDigest.compute(digest, manifest)
 
       assert {:ok, _} =
-               Arca.ComponentStorage.insert_component(Sanctum.Context.actor(ctx), %{
+               Arca.EntryStorage.insert_entry(Sanctum.Context.actor(ctx), %{
                  id: Ecto.UUID.generate(),
                  name: "spoof",
                  version: "1.0.0",
@@ -627,7 +627,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
 
       {1, _} =
         Arca.Repo.update_all(
-          Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == "shape-respelled"),
+          Ecto.Query.from(c in Arca.Schemas.Entry, where: c.name == "shape-respelled"),
           set: [manifest: stored]
         )
 
@@ -937,7 +937,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert bare_input.caps["tincture.connect"] == []
     end
 
-    test "a component that declares no origin names it as empty, so a shape without the key " <>
+    test "an entry that declares no origin names it as empty, so a shape without the key " <>
            "is another digest",
          %{ctx: ctx} do
       publish!(ctx, "shape-originless", "1.0.0", %{
@@ -993,7 +993,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
         assert {:error, {:invalid_argument, message} = reason} =
                  ShapeDerivation.shape_input(ctx, ref)
 
-        # The sentence names the component and the need, and renders as is.
+        # The sentence names the entry and the need, and renders as is.
         assert message =~ ref
         assert message =~ ~s("api_key")
 
@@ -1055,7 +1055,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
     # bytes as storage holds them.
     defp corrupt_manifest!(name) do
       {1, _} =
-        Ecto.Query.from(c in Arca.Schemas.Component, where: c.name == ^name)
+        Ecto.Query.from(c in Arca.Schemas.Entry, where: c.name == ^name)
         |> Arca.Repo.update_all(set: [manifest: ~s({"needs": {"api_key": )])
 
       :ok
@@ -1072,7 +1072,7 @@ defmodule Sanctum.Consent.ShapeDerivationTest do
       assert ShapeDerivation.manifest_blocks(ctx, ref) == refusal
       assert ShapeDerivation.live_digest(ctx, ref) == refusal
 
-      {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, "shape-corrupt", "local", "r")
+      {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, "shape-corrupt", "local", "r")
       assert ShapeDerivation.dependency_releases(ctx, row, ref) == refusal
 
       assert %Prima.Refusal{class: :corrupt, message: "The stored manifest is damaged."} =

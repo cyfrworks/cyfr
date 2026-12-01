@@ -57,7 +57,7 @@ defmodule Prima.WasmTest do
   end
 
   describe "validate/1" do
-    test "admits a component as large as a runner can fetch, and refuses one byte more" do
+    test "admits a reagent as large as a runner can fetch, and refuses one byte more" do
       max = Prima.HostAPI.max_artifact_bytes()
       seed = File.read!(@reagent)
 

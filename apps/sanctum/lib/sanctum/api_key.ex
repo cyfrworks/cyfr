@@ -704,7 +704,7 @@ defmodule Sanctum.ApiKey do
   def looks_like_key?(_), do: false
 
   @doc """
-  Whether the key a context acts with may start `target`: `{:component,
+  Whether the key a context acts with may start `target`: `{:reagent,
   reference}`, the reagent a run is rooted at, or `{:outside, name}`, an
   outside server's `server:tool`. The caller says which kind it starts;
   the name never decides it. A context of no key, and a key with no
@@ -713,13 +713,13 @@ defmodule Sanctum.ApiKey do
   written. A key whose row cannot be read now (revoked, suspended, gone)
   starts nothing.
   """
-  @spec admit_tool(Context.t(), {:component | :outside, String.t()}) ::
+  @spec admit_tool(Context.t(), {:reagent | :outside, String.t()}) ::
           :ok | {:error, :key_tool_not_named | :invalid_api_key | :database_error}
-  def admit_tool(%Context{api_key_id: nil}, {kind, _name}) when kind in [:component, :outside],
+  def admit_tool(%Context{api_key_id: nil}, {kind, _name}) when kind in [:reagent, :outside],
     do: :ok
 
   def admit_tool(%Context{api_key_id: api_key_id} = ctx, {kind, name} = target)
-      when is_binary(api_key_id) and kind in [:component, :outside] and is_binary(name) do
+      when is_binary(api_key_id) and kind in [:reagent, :outside] and is_binary(name) do
     case Arca.ApiKeyStorage.get_key_by_id(actor!(ctx), api_key_id) do
       {:ok, row} ->
         case stored_scope(row.scope) do
@@ -740,9 +740,9 @@ defmodule Sanctum.ApiKey do
   # whatever the version; an outside target only an outside entry, as
   # written. An outside server named like a kind letter has no entry
   # that can name it, so a narrowed key is refused its tools.
-  defp named(tools, {:component, reference}) do
-    with {:ok, name} <- Prima.ComponentRef.to_name_ref(reference),
-         true <- name in Enum.filter(tools, &component?/1) do
+  defp named(tools, {:reagent, reference}) do
+    with {:ok, name} <- Prima.EntryRef.to_name_ref(reference),
+         true <- name in Enum.filter(tools, &entry?/1) do
       :ok
     else
       _ -> {:error, :key_tool_not_named}
@@ -750,7 +750,7 @@ defmodule Sanctum.ApiKey do
   end
 
   defp named(tools, {:outside, name}) do
-    if name in Enum.reject(tools, &component?/1),
+    if name in Enum.reject(tools, &entry?/1),
       do: :ok,
       else: {:error, :key_tool_not_named}
   end
@@ -801,12 +801,12 @@ defmodule Sanctum.ApiKey do
   # outside server named like a kind cannot have its tools listed on a
   # key.
   defp versionless(tool) when is_binary(tool) do
-    if component?(tool) do
-      with {:ok, %Prima.ComponentRef{version: nil} = ref} <- Prima.ComponentRef.parse(tool),
-           :ok <- Prima.ComponentRef.validate_kind(ref.kind),
-           :ok <- Prima.ComponentRef.validate_namespace(ref.namespace),
-           :ok <- Prima.ComponentRef.validate_name(ref.name) do
-        {:ok, Prima.ComponentRef.to_name_ref(ref)}
+    if entry?(tool) do
+      with {:ok, %Prima.EntryRef{version: nil} = ref} <- Prima.EntryRef.parse(tool),
+           :ok <- Prima.EntryRef.validate_kind(ref.kind),
+           :ok <- Prima.EntryRef.validate_namespace(ref.namespace),
+           :ok <- Prima.EntryRef.validate_name(ref.name) do
+        {:ok, Prima.EntryRef.to_name_ref(ref)}
       else
         _ -> :error
       end
@@ -817,9 +817,9 @@ defmodule Sanctum.ApiKey do
 
   defp versionless(_), do: :error
 
-  defp component?(name) do
+  defp entry?(name) do
     case String.split(name, ":", parts: 2) do
-      [prefix, _rest] -> Prima.ComponentRef.kind_prefix?(prefix)
+      [prefix, _rest] -> Prima.EntryRef.kind_prefix?(prefix)
       _no_colon -> false
     end
   end

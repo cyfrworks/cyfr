@@ -16,12 +16,12 @@ defmodule Sanctum.Consent.ShapeCachePublicationWindowTest do
 
   use ExUnit.Case, async: false
 
-  alias Sanctum.Consent.{Components, ShapeDerivation, ShapeDigest}
+  alias Sanctum.Consent.{Entries, ShapeDerivation, ShapeDigest}
 
   defmodule ParkedFacts do
-    @behaviour Sanctum.Consent.Components
+    @behaviour Sanctum.Consent.Entries
 
-    for {name, arity} <- Components.behaviour_info(:callbacks), name != :resolve do
+    for {name, arity} <- Entries.behaviour_info(:callbacks), name != :resolve do
       args = Macro.generate_arguments(arity, __MODULE__)
 
       def unquote(name)(unquote_splicing(args)),
@@ -49,10 +49,10 @@ defmodule Sanctum.Consent.ShapeCachePublicationWindowTest do
     Cyfr.Test.Sandbox.setup!(tags)
     base = Path.join(System.tmp_dir!(), "shape_window_#{System.unique_integer([:positive])}")
     previous = Application.fetch_env(:arca, :base_path)
-    implementation = Components.impl!()
+    implementation = Entries.impl!()
 
     on_exit(fn ->
-      Components.install!(implementation)
+      Entries.install!(implementation)
 
       case previous do
         {:ok, value} -> Application.put_env(:arca, :base_path, value)
@@ -85,7 +85,7 @@ defmodule Sanctum.Consent.ShapeCachePublicationWindowTest do
     {:ok, old_input} = ShapeDerivation.shape_input(ctx, source, "1.0.0")
     {:ok, old_digest} = ShapeDigest.compute(old_input)
     Compendium.Registry.invalidate_executor_caches(ctx)
-    Components.install!(ParkedFacts)
+    Entries.install!(ParkedFacts)
     parent = self()
 
     reader =

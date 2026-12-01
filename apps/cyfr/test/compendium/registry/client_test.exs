@@ -54,10 +54,10 @@ defmodule Compendium.Registry.ClientTest do
     end
   end
 
-  describe "get_component/5 - error handling" do
+  describe "get_entry/5 - error handling" do
     test "returns %Errors{} naming the configured registry when it is unreachable", %{ctx: ctx} do
       {:error, %Errors{} = err} =
-        Client.get_component(ctx, "r", "cyfr", "data-processor", "1.0.0")
+        Client.get_entry(ctx, "r", "cyfr", "data-processor", "1.0.0")
 
       assert err.registry == @registry
       assert err.reason == :registry_unavailable
@@ -200,7 +200,7 @@ defmodule Compendium.Registry.ClientTest do
     # (`Prima.Operation.cast/2`) before the handler runs.
     test "rejects missing reference" do
       assert {:error, {:invalid_argument, "Missing required field: reference"}} =
-               Prima.Operation.cast(Compendium.Providers.Component.definition(), %{
+               Prima.Operation.cast(Compendium.Providers.Entry.definition(), %{
                  "action" => "yank"
                })
     end

@@ -117,14 +117,14 @@ defmodule Cyfr.ModelsCatalogueTest do
   defp install!(ctx) do
     models =
       for brain <- Aqua.Models.brains() do
-        {:ok, %{name: name}} = Prima.ComponentRef.parse(brain)
+        {:ok, %{name: name}} = Prima.EntryRef.parse(brain)
         SeedBundle.local_unit!(@seed_root, "r", name)
       end
 
     files = SeedBundle.local_unit!(@seed_root, "r", "files")
 
     for unit <- models ++ [files] do
-      segments = Compendium.ComponentPath.version_dir("r", "local", unit.name, unit.version)
+      segments = Compendium.EntryPath.version_dir("r", "local", unit.name, unit.version)
       :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), segments)
       {:ok, _} = Compendium.Registry.register_from_arca(ctx, segments)
     end

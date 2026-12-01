@@ -521,7 +521,7 @@ defmodule Aqua.LaunchTest do
 
     # The once is consumed by the launch's root under the named binding's
     # own key; the default's stands untouched.
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(probe)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(probe)
 
     {:ok, head} =
       Arca.ConsentStorage.head_consent(Sanctum.Context.actor(ctx), profile_id)
@@ -806,7 +806,7 @@ defmodule Aqua.LaunchTest do
     assert [[opened]] = args_of(calls, @attempt_open)
     assert opened[:execution_id] == execution_id
     assert opened[:authority].resources.vault.entry_id == work.id
-    {:ok, name_ref} = Prima.ComponentRef.to_name_ref(app)
+    {:ok, name_ref} = Prima.EntryRef.to_name_ref(app)
 
     assert opened[:authority].resources.vault.binding_key ==
              Prima.Authority.Blob.binding_key(name_ref, "@ingress", "Work")

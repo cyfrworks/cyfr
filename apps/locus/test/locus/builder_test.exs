@@ -225,7 +225,7 @@ defmodule Locus.BuilderTest do
       assert {:ok, tincture} =
                Builder.prepare(tincture(%{"package.json" => "{}", "package-lock.json" => "{}"}))
 
-      assert Enum.at(reagent.argv, 2) == File.read!(Path.join(@scripts, "component.sh"))
+      assert Enum.at(reagent.argv, 2) == File.read!(Path.join(@scripts, "reagent.sh"))
       assert Enum.at(tincture.argv, 2) == File.read!(Path.join(@scripts, "tincture.sh"))
       assert Enum.at(tincture.argv, 4) == File.read!(Path.join(@scripts, "notices.js"))
     end
@@ -676,8 +676,8 @@ defmodule Locus.BuilderTest do
     # is installed for these tests, and the VM's validator, held or not,
     # restored after each.
     setup do
-      Prima.Test.Env.erase_persistent_term({Prima.ComponentFeatures, :validator})
-      :ok = Prima.ComponentFeatures.install!()
+      Prima.Test.Env.erase_persistent_term({Prima.ReagentFeatures, :validator})
+      :ok = Prima.ReagentFeatures.install!()
     end
 
     # A reagent's own world, which includes CYFR's and exports one

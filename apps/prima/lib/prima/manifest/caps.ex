@@ -3,14 +3,14 @@
 
 defmodule Prima.Manifest.Caps do
   @moduledoc """
-  The manifest `caps` block: what a component *asks* to be allowed to do.
+  The manifest `caps` block: what an entry *asks* to be allowed to do.
 
   Unlike the `setup.policy` block it succeeds, `caps` is never applied to
   anything by itself — it is hashed into the release and shape digests,
   rendered on the consent sheet, and becomes edge resources only when a
   consent revision commits (`effective = cap ∩ operator choices ∩
   ceiling`). Declaring more here widens what the operator is *asked* for,
-  never what the component *gets*.
+  never what the entry *gets*.
 
   ## Shape
 
@@ -33,7 +33,7 @@ defmodule Prima.Manifest.Caps do
   (`{:agent_only_tool, tool}`), and no pattern grants one at expansion,
   so an agent holds one only by naming it exactly. A
   credential need's `hosts` (`Prima.Manifest.Needs`) fall within
-  `egress.domains`: a need speaks only where its component asks to reach.
+  `egress.domains`: a need speaks only where its reagent asks to reach.
   `limits` carries the `Prima.Limits` field names — suggestions under
   the platform ceiling, operator-adjustable at commit. `schemes` absent
   means `["https"]` at consent.
@@ -132,7 +132,7 @@ defmodule Prima.Manifest.Caps do
   @doc """
   Whether a storage grant's path is spelled as the storage door reaches
   it: `"*"` (the grant grammar's wildcard), or a path
-  `Prima.ComponentPath.door_path/1` answers unchanged. The one reading the
+  `Prima.EntryPath.door_path/1` answers unchanged. The one reading the
   manifest grammar, the consent loader and the stored-grant check share.
 
   ## Examples
@@ -154,7 +154,7 @@ defmodule Prima.Manifest.Caps do
   def canonical_storage_path?("*"), do: true
 
   def canonical_storage_path?(path) when is_binary(path),
-    do: Prima.ComponentPath.door_path(path) == path
+    do: Prima.EntryPath.door_path(path) == path
 
   def canonical_storage_path?(_path), do: false
 
@@ -195,7 +195,7 @@ defmodule Prima.Manifest.Caps do
   def from_manifest(_manifest, storage_path_ok?) when is_function(storage_path_ok?, 1), do: nil
 
   @doc """
-  The all-empty caps — what a component that declares none asks for.
+  The all-empty caps — what an entry that declares none asks for.
   Every key present with its empty default, so a consent sheet renders
   the same shape whether or not a manifest carried a `caps` block.
   """
@@ -339,7 +339,7 @@ defmodule Prima.Manifest.Caps do
   defp validate_limit("rate_limit", value),
     do: {:error, {:invalid_caps, {:invalid_limit, "rate_limit", value}}}
 
-  # A need's `hosts` (`Prima.Manifest.Needs`) name where the component
+  # A need's `hosts` (`Prima.Manifest.Needs`) name where the reagent
   # sends that need's credential, so each falls within what the manifest
   # asks to reach: an exact host matched by an egress domain, a wildcard
   # host covered by a wildcard domain at or above it. A manifest asking no

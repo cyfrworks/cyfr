@@ -1193,9 +1193,9 @@ fn assignment_json(read: &Assignment) -> Value {
         "athanor_id": read.athanor_id, "actor": read.actor.value(), "authority": read.authority.value(),
         "input_digest": read.input_digest, "timeout_ms": read.timeout_ms, "deadline": read.deadline,
         "lease_until": read.lease_until,
-        "component": {
-            "ref": read.component.reference, "digest": read.component.digest,
-            "declared_needs": read.component.declared_needs,
+        "reagent": {
+            "ref": read.reagent.reference, "digest": read.reagent.digest,
+            "declared_needs": read.reagent.declared_needs,
         },
     });
     let map = object.as_object_mut().expect("an object");
@@ -1211,10 +1211,10 @@ fn assignment_json(read: &Assignment) -> Value {
             serde_json::json!({ "id": step.id, "generation": step.generation }),
         );
     }
-    if let Some(digest) = &read.component.activation_digest {
-        map["component"]
+    if let Some(digest) = &read.reagent.activation_digest {
+        map["reagent"]
             .as_object_mut()
-            .expect("component")
+            .expect("reagent")
             .insert("activation_digest".to_owned(), digest.as_str().into());
     }
     object
@@ -1269,7 +1269,7 @@ fn auth_every_assignment_read_reads_as_its_payload_or_is_refused_with_its_reason
     }
     // The declared needs are taken at their bound, and refused one past it.
     let at_bound = cases(&reads["valid"], "valid").iter().any(|case| {
-        case["payload"]["component"]["declared_needs"]
+        case["payload"]["reagent"]["declared_needs"]
             .as_array()
             .map(Vec::len)
             == Some(assignment::MAX_LIST)

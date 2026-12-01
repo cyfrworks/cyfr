@@ -246,8 +246,8 @@ defmodule Compendium.Providers.AquaTest do
       {theirs_guest, theirs} = running_turn!(ctx, "running", "someone-else")
 
       for {who, caller, args} <- [
-            {"a component the turn started", guest,
-             Map.put(lineage, "parent_execution_id", "exe_component")},
+            {"a reagent the turn started", guest,
+             Map.put(lineage, "parent_execution_id", "exe_reagent")},
             {"a page through the turn", guest, Map.put(lineage, "called_by_page", true)},
             {"a call naming no turn", guest, %{}},
             {"a paused turn", paused_guest, paused},

@@ -206,7 +206,7 @@ defmodule Sanctum.Consent.AuthzTest do
   describe "a paired device" do
     setup [:checkout, :standing_session, :paired_device]
 
-    test "previews and grants a component's consent as its person's session does", %{
+    test "previews and grants an entry's consent as its person's session does", %{
       device_ctx: device_ctx
     } do
       assert device_ctx.auth_method == :device
@@ -511,7 +511,7 @@ defmodule Sanctum.Consent.AuthzTest do
   describe "interactive, in-chain" do
     # Inside a running chain every call is guest-planed, so the plane
     # conjunct is dropped for all of them; the surface conjunct is what
-    # keeps a key- or schedule-started run of the same formula out.
+    # keeps a key- or schedule-started run of the same reagent out.
     test "a :session chain gets through, guest plane and all" do
       assert Authz.authorize_interactive_in_chain(ctx(auth_method: :session, plane: :guest)) ==
                {:ok, :interactive}

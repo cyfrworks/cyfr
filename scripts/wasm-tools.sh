@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# The one pin of wasm-tools, the validator every component passes before it
-# is stored or compiled (`Prima.ComponentFeatures`), and the one installer
+# The one pin of wasm-tools, the validator every reagent passes before it
+# is stored or compiled (`Prima.ReagentFeatures`), and the one installer
 # every site runs: both images, CI and a checkout's own `_tools`.
 #
 #   scripts/wasm-tools.sh install DIR   install DIR/wasm-tools: the pinned

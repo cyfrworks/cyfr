@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-Code.require_file("support/formula_host_helper.exs", __DIR__)
+Code.require_file("support/caller_host_helper.exs", __DIR__)
 
 defmodule Cyfr.CredentialHolderTest do
   @moduledoc """
@@ -28,7 +28,7 @@ defmodule Cyfr.CredentialHolderTest do
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
-  alias Cyfr.Test.{FormulaHost, HostCaller, TwoServices}
+  alias Cyfr.Test.{CallerHost, HostCaller, TwoServices}
   alias Prima.Authority
   alias Prima.Authority.Blob
 
@@ -77,7 +77,7 @@ defmodule Cyfr.CredentialHolderTest do
   # attach-only. With `status:`, the entry is in that status when the
   # runner attaches.
   defp host!(ctx, disclose, token, opts \\ []) do
-    {:ok, _ref, reagent} = Opus.Admission.inspect_component(ctx, @self_ref)
+    {:ok, _ref, reagent} = Opus.Admission.inspect_entry(ctx, @self_ref)
     activation = reagent["release_digest"]
 
     {:ok, blob} =
@@ -118,7 +118,7 @@ defmodule Cyfr.CredentialHolderTest do
 
     if status = Keyword.get(opts, :status), do: set_status!(ctx, entry, status)
 
-    host = FormulaHost.attached!(ctx: ctx, authority: authority, component_ref: @self_ref)
+    host = CallerHost.attached!(ctx: ctx, authority: authority, entry_ref: @self_ref)
     Map.put(host, :entry, entry)
   end
 
@@ -146,11 +146,11 @@ defmodule Cyfr.CredentialHolderTest do
     refused = refused()
 
     for reference <- [@self_ref, @other_ref] do
-      assert {:error, "guest_error", ^refused} = FormulaHost.admit_child(host, reference),
+      assert {:error, "guest_error", ^refused} = CallerHost.admit_child(host, reference),
              "a child of #{reference}"
     end
 
-    assert {:error, "guest_error", ^refused} = FormulaHost.tool_call(host, "tools", "list")
+    assert {:error, "guest_error", ^refused} = CallerHost.tool_call(host, "tools", "list")
   end
 
   # A child CYFR admitted is handed to the runner the attempt presents,
@@ -160,14 +160,14 @@ defmodule Cyfr.CredentialHolderTest do
     child = HostCaller.child(host, admitted)
 
     assert {:ok, true} =
-             FormulaHost.call(host, :release_child, %{
+             CallerHost.call(host, :release_child, %{
                "child_key" => Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id).child_key
              })
 
     child
   end
 
-  defp token(host), do: FormulaHost.call(host, :oauth_token, %{"provider" => "google"})
+  defp token(host), do: CallerHost.call(host, :oauth_token, %{"provider" => "google"})
 
   # Everything that crossed to the hosts' runners in this test's one
   # recording: their attach, every answer on the wire, and every
@@ -269,14 +269,14 @@ defmodule Cyfr.CredentialHolderTest do
 
     # A call of itself keeps its cursor and binding; an edge-less child is
     # admitted inert.
-    assert {:ok, admitted} = FormulaHost.admit_child(host, @self_ref)
+    assert {:ok, admitted} = CallerHost.admit_child(host, @self_ref)
     self_child = release!(host, admitted)
     {:ok, assignment} = Prima.Assignment.read(admitted["assignment"])
     {:ok, self_authority} = Authority.from_wire(assignment.authority)
     assert self_authority.cursor == {:bound, @self_node}
     assert self_authority.resources.vault.entry_id == host.authority.resources.vault.entry_id
 
-    assert {:ok, admitted} = FormulaHost.admit_child(host, @other_ref)
+    assert {:ok, admitted} = CallerHost.admit_child(host, @other_ref)
     other_child = release!(host, admitted)
     {:ok, assignment} = Prima.Assignment.read(admitted["assignment"])
     assert {:ok, %{cursor: :unbound}} = Authority.from_wire(assignment.authority)
@@ -284,7 +284,7 @@ defmodule Cyfr.CredentialHolderTest do
     assert [self_child.execution_id, other_child.execution_id] |> Enum.sort() ==
              host.execution_id |> children() |> Enum.map(& &1.id) |> Enum.sort()
 
-    assert {:ok, _listed} = FormulaHost.tool_call(host, "tools", "list")
+    assert {:ok, _listed} = CallerHost.tool_call(host, "tools", "list")
 
     # A dispense of the attach-only entry is refused before it is unsealed.
     assert {:error, "guest_error", %{"type" => "oauth_error"}} = token(host)
@@ -306,9 +306,9 @@ defmodule Cyfr.CredentialHolderTest do
     assert host.secrets == %{}
 
     # Nothing reached it: it holds nothing and keeps its work.
-    assert {:ok, admitted} = FormulaHost.admit_child(host, @other_ref)
+    assert {:ok, admitted} = CallerHost.admit_child(host, @other_ref)
     release!(host, admitted)
-    assert {:ok, _listed} = FormulaHost.tool_call(host, "tools", "list")
+    assert {:ok, _listed} = CallerHost.tool_call(host, "tools", "list")
 
     # The entry is authorized again under the same binding, and the run is
     # handed its token: from that answer on, it holds a readable credential.

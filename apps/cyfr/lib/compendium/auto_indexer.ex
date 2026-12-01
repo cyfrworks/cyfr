@@ -39,7 +39,7 @@ defmodule Compendium.AutoIndexer do
 
   require Logger
 
-  alias Compendium.{ComponentPath, ProjectionReconciler}
+  alias Compendium.{EntryPath, ProjectionReconciler}
 
   @root "entries"
 
@@ -92,7 +92,7 @@ defmodule Compendium.AutoIndexer do
     # derived — as absent — and removed. A listing fault prunes nothing: the
     # discovered units still register, and the fault is reported.
     {rostered, prune_error} =
-      case Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
+      case Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
              source: Compendium.Source.filesystem(),
              limit: :none
            ) do
@@ -158,7 +158,7 @@ defmodule Compendium.AutoIndexer do
       elapsed_ms: elapsed,
       scanned_dirs: [
         %{
-          path: Enum.join(ComponentPath.base_prefix(), "/") <> "/",
+          path: Enum.join(EntryPath.base_prefix(), "/") <> "/",
           via: "Arca.list_recursive"
         }
       ]
@@ -250,12 +250,12 @@ defmodule Compendium.AutoIndexer do
   """
   @spec discover(Sanctum.Context.t()) :: {:ok, [[String.t()]]} | {:error, term()}
   def discover(ctx) do
-    root = Compendium.ComponentPath.base_prefix()
+    root = Compendium.EntryPath.base_prefix()
 
     with {:ok, leaves} <- Arca.list_recursive(Sanctum.Context.actor(ctx), root) do
       {:ok,
        leaves
-       |> Compendium.ComponentPath.manifest_leaves()
+       |> Compendium.EntryPath.manifest_leaves()
        # Drop the manifest filename to get the version directory.
        |> Enum.map(&Enum.drop(&1, -1))
        |> Enum.uniq()
@@ -266,9 +266,9 @@ defmodule Compendium.AutoIndexer do
   # A registrable version directory: the one parser accepts it whole, and
   # only the local namespace registers from the tree.
   defp allowed_segments?(segments) do
-    case Compendium.ComponentPath.parse(segments) do
+    case Compendium.EntryPath.parse(segments) do
       {:ok, %{rest: [], publisher: publisher}} ->
-        Compendium.ComponentPath.local_publisher?(publisher)
+        Compendium.EntryPath.local_publisher?(publisher)
 
       _not_a_version_dir ->
         false
@@ -276,7 +276,7 @@ defmodule Compendium.AutoIndexer do
   end
 
   defp extract_segment_metadata(segments) do
-    case Compendium.ComponentPath.parse(segments) do
+    case Compendium.EntryPath.parse(segments) do
       {:ok, %{rest: [], kind: kind, publisher: publisher, name: name, version: version}} ->
         {:ok, name, version, kind, publisher}
 

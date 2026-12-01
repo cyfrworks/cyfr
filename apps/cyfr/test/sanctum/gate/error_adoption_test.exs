@@ -70,7 +70,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # The reference grammar's sentences, each naming the fix, among them
     # the refusals of a long-form reference, of s: and of a kindless one:
     # one grammar, one error shape.
-    "apps/prima/lib/prima/component_ref.ex" => 21,
+    "apps/prima/lib/prima/entry_ref.ex" => 21,
     # An external MCP server's own faults, said to the operator: among
     # them a session id it issued that is not visible ASCII or too short
     # to keep, and a listing of more pages than the client reads. A connect
@@ -91,7 +91,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/opus/schedules/cron.ex" => 10,
     "apps/cyfr/lib/compendium/scaffold.ex" => 8,
     "apps/cyfr/lib/compendium/provider.ex" => 5,
-    "apps/cyfr/lib/compendium/providers/component.ex" => 6,
+    "apps/cyfr/lib/compendium/providers/entry.ex" => 6,
     # The entry rule's sentences, which the tincture validators return to
     # a publisher; the facade answers the same rule typed.
     "apps/cyfr/lib/compendium/tincture.ex" => 7,
@@ -104,7 +104,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # write — never a refusal on the wire; reached because the decision
     # provider renders decisions.
     "apps/prima/lib/prima/decision.ex" => 13,
-    "apps/cyfr/lib/compendium/component.ex" => 3,
+    "apps/cyfr/lib/compendium/entry.ex" => 3,
     "apps/cyfr/lib/compendium/providers/shared.ex" => 3,
     "apps/cyfr/lib/compendium/registry.ex" => 3,
     # The build orchestration behind `Compendium.Builds.Provider`, which
@@ -149,7 +149,7 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     # Configured provider modules that fail to load.
     "apps/sanctum/lib/sanctum/catalog.ex" => 2,
     # The installed port module.
-    "apps/sanctum/lib/sanctum/consent/components.ex" => 1,
+    "apps/sanctum/lib/sanctum/consent/entries.ex" => 1,
     # The installed port module.
     "apps/sanctum/lib/sanctum/proxy.ex" => 1
   }

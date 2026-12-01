@@ -149,7 +149,7 @@ defmodule Sanctum.Consent.Accounts do
   end
 
   defp name_level(source_ref) do
-    case Prima.ComponentRef.to_name_ref(source_ref) do
+    case Prima.EntryRef.to_name_ref(source_ref) do
       {:ok, name_ref} -> {:ok, name_ref}
       {:error, reason} -> {:error, {:invalid_reference, reason}}
     end

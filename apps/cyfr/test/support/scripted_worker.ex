@@ -188,11 +188,11 @@ defmodule Cyfr.Test.ScriptedWorker do
   any reference: what a test hands an attempt as its `:worker`.
   """
   @spec endpoint() :: Prima.WorkerAPI.endpoint()
-  def endpoint, do: %{id: @service, url: url(), components: nil}
+  def endpoint, do: %{id: @service, url: url(), reagents: nil}
 
   @doc """
   The `config :cyfr, :locus_runtime_workers` list that routes the scripted `refs` (any
-  form `Prima.ComponentRef.to_name_ref/1` reads) to this worker service and
+  form `Prima.EntryRef.to_name_ref/1` reads) to this worker service and
   every other reference to the worker services in `configured` (the list
   being replaced, with any earlier entry of this worker service dropped).
   """
@@ -201,14 +201,14 @@ defmodule Cyfr.Test.ScriptedWorker do
 
   defp entries(names, configured, url) do
     others = Enum.reject(configured || [], &(is_map(&1) and &1[:id] == @service))
-    [%{id: @service, url: url, components: names} | others]
+    [%{id: @service, url: url, reagents: names} | others]
   end
 
   defp names(refs) do
     refs
     |> List.wrap()
     |> Enum.map(fn ref ->
-      {:ok, name} = Prima.ComponentRef.to_name_ref(ref)
+      {:ok, name} = Prima.EntryRef.to_name_ref(ref)
       name
     end)
   end
@@ -381,7 +381,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   @impl true
   def handle_call({:start, token, input, sealed_keys}, _from, state) do
     with {:ok, assignment} <- Assignment.read(token),
-         true <- scripted?(state, assignment.component.ref),
+         true <- scripted?(state, assignment.reagent.ref),
          true <- assignment.service == @service and assignment.boot == state.boot,
          # A second start of an execution a runner here still holds is
          # refused, as the runtime's worker service refuses it.
@@ -611,7 +611,7 @@ defmodule Cyfr.Test.ScriptedWorker do
     do: Enum.any?(state.runners, fn {_pid, runner} -> runner.execution_id == execution_id end)
 
   defp scripted?(state, reference) do
-    case Prima.ComponentRef.to_name_ref(reference) do
+    case Prima.EntryRef.to_name_ref(reference) do
       {:ok, name} -> name in state.refs
       {:error, _} -> false
     end

@@ -16,7 +16,7 @@ defmodule Prima.RegistryRequestTest do
 
   use ExUnit.Case, async: true
 
-  alias Prima.{ComponentRef, Identity, RegistryRequest}
+  alias Prima.{EntryRef, Identity, RegistryRequest}
   alias Prima.Identity.{Encoding, State, WebAuthn}
 
   @vectors Path.expand("../../../../tests/fixtures/registry_wire.json", __DIR__)
@@ -315,9 +315,9 @@ defmodule Prima.RegistryRequestTest do
     now = valid["expires_at"] - 1
 
     for {kind, operation, key, grammar} <- [
-          {"handles", "handle.claim", "handle", &ComponentRef.valid_personal_slug?/1},
+          {"handles", "handle.claim", "handle", &EntryRef.valid_personal_slug?/1},
           {"publishers", "publisher.claim", "slug",
-           &(String.contains?(&1, ".") and ComponentRef.validate_namespace(&1) == :ok)}
+           &(String.contains?(&1, ".") and EntryRef.validate_namespace(&1) == :ok)}
         ],
         {verdict, spellings} <- v["slugs"][kind],
         spelling <- spellings do

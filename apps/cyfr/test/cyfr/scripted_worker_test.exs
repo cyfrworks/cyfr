@@ -4,7 +4,7 @@
 defmodule Cyfr.Test.ScriptedWorkerTest do
   @moduledoc """
   The scripted worker service runs a child's whole lifecycle for real but
-  its component. CYFR steps the chain and charges the invoke budget, admits
+  its reagent. CYFR steps the chain and charges the invoke budget, admits
   the run with its hold barrier and dispatches it over the wire, to the
   endpoint the worker service's listener answers on; the runner attaches
   with its signed assignment under the attempt's keys and claims the row;
@@ -86,7 +86,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
       Arca.Execution.admit(
         %{
           id: root_id,
-          reference: "#{AuthorityFixtures.formula_ref()}:1.0.0",
+          reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           function: "api#run",
@@ -480,7 +480,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   test "dispatch reaches the worker service at the endpoint its listener answers on" do
     start_supervised!({ScriptedWorker, ref: @scripted, script: []})
 
-    assert [%{id: "wrk_scripted", url: url, components: [@scripted]} | _rest] =
+    assert [%{id: "wrk_scripted", url: url, reagents: [@scripted]} | _rest] =
              Application.get_env(:cyfr, :locus_runtime_workers)
 
     assert url == ScriptedWorker.url()

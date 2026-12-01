@@ -135,7 +135,7 @@ defmodule Sanctum.Consent.RegistrationBinding do
   defp sentence(reason), do: "profile binding refused: " <> message(reason)
 
   defp name_level(target_ref) do
-    case Prima.ComponentRef.to_name_ref(target_ref) do
+    case Prima.EntryRef.to_name_ref(target_ref) do
       {:ok, name_ref} -> {:ok, name_ref}
       {:error, reason} -> {:error, {:invalid_target, reason}}
     end

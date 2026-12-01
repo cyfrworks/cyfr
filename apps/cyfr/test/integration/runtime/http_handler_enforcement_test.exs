@@ -23,15 +23,15 @@ defmodule Cyfr.EgressDenialTest do
     :ok
   end
 
-  # A real attached attempt for `component_ref`. The control plane's own
+  # A real attached attempt for `entry_ref`. The control plane's own
   # domain check runs before any resolution, so the attempt's authority
   # allows every host these calls name, for the resolver to be what decides.
-  defp attached(component_ref) do
+  defp attached(entry_ref) do
     egress = %{domains: ["*"], methods: [], schemes: [], private_ips: []}
 
     AttemptFixtures.attached!(
       ctx: Sanctum.TestContext.local(:api),
-      component_ref: component_ref,
+      entry_ref: entry_ref,
       authority: %{
         Prima.Authority.zero()
         | resources: %Prima.Authority.Blob.Edge{egress: egress}
@@ -49,7 +49,7 @@ defmodule Cyfr.EgressDenialTest do
     |> Prima.Actor.in_athanor()
     |> Arca.PolicyLog.list(limit: 50)
     |> then(fn {:ok, rows} -> rows end)
-    |> Enum.filter(&(&1.entry_ref == attempt.component_ref))
+    |> Enum.filter(&(&1.entry_ref == attempt.entry_ref))
   end
 
   test "a reported domain refusal records one domain_blocked enforcement row" do

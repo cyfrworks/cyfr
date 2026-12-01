@@ -105,7 +105,7 @@ defmodule Compendium.AgentSourceTest do
     assert Sanctum.Providers.System.handle("tools", ctx, %{
              "action" => "list",
              "entry_ref" => other
-           }) == {:error, {:not_found, {:component, other}}}
+           }) == {:error, {:not_found, {:entry, other}}}
   end
 
   # The tree's grammar is the roster: a Markdown file whose name the path

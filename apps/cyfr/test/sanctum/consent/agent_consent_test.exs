@@ -272,7 +272,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
       [tool, _action] = String.split(key, ".", parts: 2)
 
       key not in held and key not in Prima.Manifest.Caps.agent_only_tools() and
-        Sanctum.VirtualTools.catalyst_for(tool) == nil
+        Sanctum.VirtualTools.reagent_for(tool) == nil
     end)
   end
 
@@ -283,7 +283,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
   test "a reagent CYFR does not ship, installed, is granted by no walk, and Aqua's grant is " <>
          "minted all the same",
        %{ctx: ctx} do
-    unit = Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "made", "0.1.0")
+    unit = Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "made", "0.1.0")
     {:ok, _} = Compendium.Registry.register_from_arca(ctx, unit)
 
     {:ok, %{minted: minted, skipped: skipped}} = Bootstrap.run(ctx)
@@ -297,7 +297,7 @@ defmodule Sanctum.Consent.AgentConsentTest do
   test "a shipped brain whose newest release is a person's own is granted by no walk",
        %{ctx: ctx} do
     unit =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "r", "local", "openai", "9.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "openai", "9.0.0",
         manifest: %{"name" => "openai", "version" => "9.0.0", "publisher" => "local"}
       )
 

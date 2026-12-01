@@ -198,7 +198,7 @@ defmodule Cyfr.Test.Sandbox do
   End every LiveView the calling test mounted, and the work they started,
   as the test's last step, from the test process. Each view is stopped
   between two of its messages, so none holds the shared connection as it
-  goes; what the views started beside themselves (a load, a component
+  goes; what the views started beside themselves (a load, a reagent
   call whose answer no view now waits for) is awaited to its own end, and
   so is what that work starts in turn: the work is looked for again until
   two looks in a row find none.

@@ -14,7 +14,7 @@ defmodule Arca.Questions do
   Every function takes the actor first. Every read, answer and deletion is
   bound to the actor's athanor, and to the actor's person or the `user_id`
   it is handed; an actor with no person is `{:error, :no_person}`.
-  `lock_component!/3`, `lock_components!/2` and `delete_component!/4`
+  `lock_entry!/3`, `lock_entries!/2` and `delete_entry!/4`
   alone are bound to the athanor only: they are steps of an entry
   leaving the athanor, in the transaction that removes its releases,
   which may hold no person.
@@ -42,9 +42,9 @@ defmodule Arca.Questions do
   replaces the old one; a deny for any caller also deletes that action's
   allows for single callers, in the same transaction. An entry's answers
   go in the transaction that removes its last installed release of its
-  kind (`Arca.ComponentStorage`). Every write and deletion of an entry's
+  kind (`Arca.EntryStorage`). Every write and deletion of an entry's
   answers, and every removal of its releases, runs under the lock of its
-  publisher and name (`lock_component!/3`), one lock for every kind.
+  publisher and name (`lock_entry!/3`), one lock for every kind.
   """
 
   import Ecto.Query
@@ -372,8 +372,8 @@ defmodule Arca.Questions do
   # publisher and name must all be the entry's.
   defp asked_by?(ref, publisher, kind, name) do
     match?(
-      {:ok, %Prima.ComponentRef{kind: ^kind, namespace: ^publisher, name: ^name}},
-      Prima.ComponentRef.parse(ref)
+      {:ok, %Prima.EntryRef{kind: ^kind, namespace: ^publisher, name: ^name}},
+      Prima.EntryRef.parse(ref)
     )
   end
 
@@ -489,7 +489,7 @@ defmodule Arca.Questions do
   defp lock_standing!(actor, standing) do
     case {Map.get(standing, :publisher), Map.get(standing, :name)} do
       {publisher, name} when is_binary(publisher) and is_binary(name) ->
-        lock_component!(actor, publisher, name)
+        lock_entry!(actor, publisher, name)
 
       _incomplete ->
         :ok
@@ -521,7 +521,7 @@ defmodule Arca.Questions do
         # a removal under way has taken the row first or finds it gone.
         with %{publisher: publisher, name: name} <-
                owned |> select([a], %{publisher: a.publisher, name: a.name}) |> Arca.Repo.one(),
-             :ok <- lock_component!(actor, publisher, name),
+             :ok <- lock_entry!(actor, publisher, name),
              {1, _} <- Arca.Repo.delete_all(owned) do
           {:ok, :ok}
         else
@@ -548,7 +548,7 @@ defmodule Arca.Questions do
 
   Every write and deletion of an entry's standing answers takes it
   (`put_standing/3`, `answer/5` with a standing answer, `delete_standing/2`),
-  and so does every removal of its releases (`Arca.ComponentStorage`), so
+  and so does every removal of its releases (`Arca.EntryStorage`), so
   all of them run one at a time for one name, whatever answer rows exist
   yet: a removal decides whether a release of the kind remains, and
   deletes the answers, with no answer written or deleted beside it.
@@ -556,21 +556,21 @@ defmodule Arca.Questions do
   written locks nothing, and two writers that each hold one row of the
   name and want another deadlock. A transaction that takes several takes
   them in key order
-  (`lock_components!/2`). PostgreSQL takes a transaction-level advisory
+  (`lock_entries!/2`). PostgreSQL takes a transaction-level advisory
   lock; SQLite's write lock already serializes every writer.
   """
-  @spec lock_component!(Prima.Actor.t(), String.t(), String.t()) :: :ok
+  @spec lock_entry!(Prima.Actor.t(), String.t(), String.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
-  def lock_component!(actor, publisher, name)
+  def lock_entry!(actor, publisher, name)
       when athanor(actor) and is_binary(publisher) and is_binary(name),
-      do: lock_components!(actor, [{publisher, name}])
+      do: lock_entries!(actor, [{publisher, name}])
 
-  @doc "`lock_component!/3` for each `{publisher, name}` of `names`, in key order."
-  @spec lock_components!(Prima.Actor.t(), [{String.t(), String.t()}]) :: :ok
+  @doc "`lock_entry!/3` for each `{publisher, name}` of `names`, in key order."
+  @spec lock_entries!(Prima.Actor.t(), [{String.t(), String.t()}]) :: :ok
   # arca:db-raise-ok inside the caller's transaction
-  def lock_components!(actor, names) when athanor(actor) and is_list(names) do
+  def lock_entries!(actor, names) when athanor(actor) and is_list(names) do
     names
-    |> Enum.map(fn {publisher, name} -> component_key(actor.athanor_id, publisher, name) end)
+    |> Enum.map(fn {publisher, name} -> entry_key(actor.athanor_id, publisher, name) end)
     |> Enum.uniq()
     |> Enum.sort()
     |> Enum.each(&Arca.Repo.transaction_lock/1)
@@ -579,11 +579,11 @@ defmodule Arca.Questions do
   # The lock's key: 64 bits of a digest of the athanor, publisher and name,
   # none of which holds a NUL. Two names whose keys collide only wait for
   # each other.
-  defp component_key(athanor_id, publisher, name) do
+  defp entry_key(athanor_id, publisher, name) do
     <<key::signed-64, _rest::binary>> =
       :crypto.hash(
         :sha256,
-        Enum.join(["arca:question_component", athanor_id, publisher, name], <<0>>)
+        Enum.join(["arca:question_entry", athanor_id, publisher, name], <<0>>)
       )
 
     key
@@ -593,12 +593,12 @@ defmodule Arca.Questions do
   Delete every standing answer of the entry `publisher`, `kind` and
   `name` in the actor's athanor, whoever gave it, inside the caller's
   transaction: the transaction removed its last installed release of that
-  kind (`Arca.ComponentStorage`). Answers the count.
+  kind (`Arca.EntryStorage`). Answers the count.
   """
-  @spec delete_component!(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
+  @spec delete_entry!(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def delete_component!(actor, publisher, kind, name)
+  def delete_entry!(actor, publisher, kind, name)
       when athanor(actor) and is_binary(publisher) and is_binary(kind) and is_binary(name) do
     {count, _} = actor |> entry_answers(publisher, kind, name) |> Arca.Repo.delete_all()
     count

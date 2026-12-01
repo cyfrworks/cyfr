@@ -31,7 +31,7 @@ defmodule Compendium.PacksSettleTest do
     def creates_by_write?(_unit), do: true
   end
 
-  @locators %{"aqua" => AquaPath, "entries" => Compendium.ComponentPath}
+  @locators %{"aqua" => AquaPath, "entries" => Compendium.EntryPath}
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)

@@ -47,7 +47,7 @@ defmodule Sanctum.Namespace do
 
   Returns the slug when this server has recorded one for the person AND
   it still satisfies the canonical rule
-  (`Prima.ComponentRef.valid_personal_slug?/1`). Otherwise `nil`. Safe to
+  (`Prima.EntryRef.valid_personal_slug?/1`). Otherwise `nil`. Safe to
   call with `nil` / non-binary user_id (returns `nil`).
 
   Defense-in-depth: the rule is re-checked even though cyfr.run enforced it
@@ -104,7 +104,7 @@ defmodule Sanctum.Namespace do
       :miss ->
         case Users.get(user_id) do
           {:ok, %{namespace: slug}} when is_binary(slug) ->
-            if Prima.ComponentRef.valid_personal_slug?(slug) do
+            if Prima.EntryRef.valid_personal_slug?(slug) do
               Arca.Cache.put(key, slug, ttl)
               {:ok, slug}
             else

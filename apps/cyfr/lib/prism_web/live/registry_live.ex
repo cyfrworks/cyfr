@@ -4,7 +4,7 @@
 defmodule PrismWeb.RegistryLive do
   @moduledoc """
   Lists entries you've published to cyfr.run and lets you manage them
-  (deprecate, yank). Unlike `ComponentsLive`, the Compendium — which shows
+  (deprecate, yank). Unlike `CompendiumLive`, the Compendium — which shows
   the entries *installed locally* on this machine — this view is strictly
   the remote namespace state owned by the current user.
 
@@ -56,10 +56,10 @@ defmodule PrismWeb.RegistryLive do
   def mount(_params, _session, socket) do
     # Render instantly with the sidebar highlighted + a spinner in the main
     # panel; the registry's answer (`load_registry/1`) flips `:loading` to
-    # false and fills `:components`.
+    # false and fills `:entries`.
     if connected?(socket) do
       actor = Sanctum.Context.actor(socket.assigns[:context])
-      Cyfr.Bus.subscribe(actor, Cyfr.Bus.components(actor))
+      Cyfr.Bus.subscribe(actor, Cyfr.Bus.entries(actor))
     end
 
     socket =
@@ -67,7 +67,7 @@ defmodule PrismWeb.RegistryLive do
       |> assign(:page_title, "My Registry")
       |> assign(:active_nav, "registry")
       |> assign(:namespaces, [])
-      |> assign(:components, [])
+      |> assign(:entries, [])
       |> assign(:loading, true)
       |> assign(:error, nil)
       |> assign(:deprecate_pending, nil)
@@ -315,7 +315,7 @@ defmodule PrismWeb.RegistryLive do
     do: {:noreply, socket |> assign(:loading, true) |> load_registry()}
 
   @impl true
-  def handle_info(%Cyfr.Bus.Components{}, socket) do
+  def handle_info(%Cyfr.Bus.Entries{}, socket) do
     {:noreply, load_registry(socket)}
   end
 
@@ -574,19 +574,19 @@ defmodule PrismWeb.RegistryLive do
 
   defp read_registry(ctx, personal) do
     namespaces = owned_namespaces(ctx, personal)
-    %{terms: terms(ctx), namespaces: namespaces, components: fetch_components(ctx, namespaces)}
+    %{terms: terms(ctx), namespaces: namespaces, entries: fetch_entries(ctx, namespaces)}
   end
 
-  defp loaded(socket, %{terms: terms, namespaces: namespaces, components: components}) do
+  defp loaded(socket, %{terms: terms, namespaces: namespaces, entries: entries}) do
     socket =
       socket
       |> assign(:terms, terms)
       |> assign(:namespaces, namespaces)
       |> assign(:loading, false)
 
-    case components do
-      {:ok, components} -> socket |> assign(:components, components) |> assign(:error, nil)
-      {:error, err} -> socket |> assign(:components, []) |> assign(:error, error_message(err))
+    case entries do
+      {:ok, entries} -> socket |> assign(:entries, entries) |> assign(:error, nil)
+      {:error, err} -> socket |> assign(:entries, []) |> assign(:error, error_message(err))
     end
   end
 
@@ -614,9 +614,9 @@ defmodule PrismWeb.RegistryLive do
     |> Enum.sort()
   end
 
-  defp fetch_components(_ctx, []), do: {:ok, []}
+  defp fetch_entries(_ctx, []), do: {:ok, []}
 
-  defp fetch_components(ctx, namespaces) do
+  defp fetch_entries(ctx, namespaces) do
     results =
       Enum.map(namespaces, fn ns ->
         case call_tool(ctx, "entry/discover", %{"namespace" => ns}) do
@@ -631,14 +631,14 @@ defmodule PrismWeb.RegistryLive do
         {:error, err}
 
       nil ->
-        components =
+        entries =
           results
-          |> Enum.flat_map(fn {ns, {:ok, comps}} ->
-            Enum.map(comps, fn c -> Map.put(c, :_namespace, ns) end)
+          |> Enum.flat_map(fn {ns, {:ok, entries}} ->
+            Enum.map(entries, fn c -> Map.put(c, :_namespace, ns) end)
           end)
           |> Enum.sort_by(&sort_key/1)
 
-        {:ok, components}
+        {:ok, entries}
     end
   end
 
@@ -751,11 +751,11 @@ defmodule PrismWeb.RegistryLive do
           {@error}
         </div>
 
-        <div :if={@components == [] && @namespaces != [] && !@error}>
+        <div :if={@entries == [] && @namespaces != [] && !@error}>
           <.empty_state message="No entries published to your namespace(s) yet." />
         </div>
 
-        <.card :if={@components != []}>
+        <.card :if={@entries != []}>
           <table class="min-w-full">
             <thead>
               <tr class="text-left text-xs text-gray-500 uppercase border-b border-gray-800">
@@ -768,7 +768,7 @@ defmodule PrismWeb.RegistryLive do
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-800">
-              <tr :for={c <- @components} class="text-sm">
+              <tr :for={c <- @entries} class="text-sm">
                 <td class="px-3 py-2 font-mono text-gray-300">{c._namespace}</td>
                 <td class="px-3 py-2 text-gray-400">{kind_word(c[:kind])}</td>
                 <td class="px-3 py-2 text-gray-200">{c[:name]}</td>
@@ -1303,9 +1303,9 @@ defmodule PrismWeb.RegistryLive do
   defp role_label("member"), do: "Member"
 
   # cyfr.run's /v1/entries answer names each entry's kind by its letter,
-  # the reference's own (`Prima.ComponentRef`).
+  # the reference's own (`Prima.EntryRef`).
   defp reference_of(c),
-    do: Prima.ComponentRef.build(c[:kind], c._namespace, c[:name] || "", c[:version] || "")
+    do: Prima.EntryRef.build(c[:kind], c._namespace, c[:name] || "", c[:version] || "")
 
   defp kind_word("r"), do: "reagent"
   defp kind_word("t"), do: "tincture"

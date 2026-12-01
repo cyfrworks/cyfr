@@ -68,7 +68,7 @@ defmodule Sanctum.Gate.DispatchBoundaryTest do
 
   # `uncertain_message/2` dispatches nothing: it is the one definition, on
   # its producer, of the sentence an unanswered handler's call answers
-  # with, and only tests name it (the component guide's drift check,
+  # with, and only tests name it (the reagent guide's drift check,
   # `Cyfr.DocsDriftTest`). The beam scan above, which lets no production
   # module but `Sanctum.Gate` name `Sanctum.Dispatch`, is unchanged.
   test "the dispatch exports the two entries and the uncertain sentence, nothing else" do

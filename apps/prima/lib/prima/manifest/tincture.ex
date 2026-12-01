@@ -30,7 +30,7 @@ defmodule Prima.Manifest.Tincture do
   `from_manifest/1` reads the blocks' shapes, the part every manifest
   write holds them to (`Prima.Manifest.validate/2`). The rules over them —
   which capability names exist, which streams a desktop reads and which
-  operations its controls run — are the component domain's
+  operations its controls run — are the Compendium's
   (`Compendium.Tincture.Rules.validate_declaration/1`), which answers this
   struct.
 

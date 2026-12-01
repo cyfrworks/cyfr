@@ -3,7 +3,7 @@
 
 defmodule Compendium.Supervisor do
   @moduledoc """
-  The component domain's processes: the builds' and the athanor fills'
+  The entry domain's processes: the builds' and the athanor fills'
   task supervisors and the projection reconciler.
   `one_for_one`, because none of them holds a reference into another: each
   restarts alone.
@@ -26,7 +26,7 @@ defmodule Compendium.Supervisor do
         Supervisor.child_spec({Task.Supervisor, name: Compendium.Builds.TaskSupervisor},
           shutdown: 30_000
         ),
-        # Filling an athanor's component athanor: the background fills the
+        # Filling an athanor's entries: the background fills the
         # first-need hook and a sign-in ask for, and the registry pulls each
         # attempt runs under its own deadline. 30 s: the longest fill step
         # it lets finish.

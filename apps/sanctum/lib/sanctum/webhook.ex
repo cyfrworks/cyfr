@@ -55,8 +55,8 @@ defmodule Sanctum.Webhook do
   @default_signature_header Prima.Webhook.default_signature_header()
 
   alias Arca.WebhookStorage
-  alias Prima.ComponentRef
-  alias Sanctum.Consent.Components
+  alias Prima.EntryRef
+  alias Sanctum.Consent.Entries
   alias Sanctum.Context
 
   @slug_random_bytes 18
@@ -333,14 +333,14 @@ defmodule Sanctum.Webhook do
   one another caller disabled first is not among them. A ref that does not
   parse names no target, so nothing is disabled.
   """
-  @spec disable_for_component(Context.t(), String.t()) ::
+  @spec disable_for_entry(Context.t(), String.t()) ::
           {:ok, %{disabled: [String.t()]}} | {:error, :unavailable | :no_athanor}
-  def disable_for_component(%Context{} = ctx, target_ref) when is_binary(target_ref) do
+  def disable_for_entry(%Context{} = ctx, target_ref) when is_binary(target_ref) do
     actor = Context.actor(ctx)
 
-    with {:ok, name_ref} <- component_name_ref(target_ref),
+    with {:ok, name_ref} <- entry_name_ref(target_ref),
          {:ok, rows} <- enabled_webhooks(actor) do
-      ids = for row <- rows, component_name_ref(row.target_ref) == {:ok, name_ref}, do: row.id
+      ids = for row <- rows, entry_name_ref(row.target_ref) == {:ok, name_ref}, do: row.id
       disable_all(actor, ids)
     else
       {:error, :invalid_ref} -> {:ok, %{disabled: []}}
@@ -358,14 +358,14 @@ defmodule Sanctum.Webhook do
     end
   end
 
-  defp component_name_ref(ref) when is_binary(ref) do
-    case ComponentRef.to_name_ref(ref) do
+  defp entry_name_ref(ref) when is_binary(ref) do
+    case EntryRef.to_name_ref(ref) do
       {:ok, name_ref} -> {:ok, name_ref}
       {:error, _} -> {:error, :invalid_ref}
     end
   end
 
-  defp component_name_ref(_ref), do: {:error, :invalid_ref}
+  defp entry_name_ref(_ref), do: {:error, :invalid_ref}
 
   defp enabled_webhooks(actor) do
     case WebhookStorage.list_webhooks(actor) do
@@ -731,8 +731,8 @@ defmodule Sanctum.Webhook do
   # A webhook calls a reagent: its target is an `r:` reference, pinned or
   # at its name.
   defp target(target_ref) do
-    case ComponentRef.normalize_flexible(target_ref) do
-      {:ok, %ComponentRef{kind: "r"} = ref} ->
+    case EntryRef.normalize_flexible(target_ref) do
+      {:ok, %EntryRef{kind: "r"} = ref} ->
         {:ok, ref}
 
       {:ok, _not_a_reagent} ->
@@ -767,17 +767,17 @@ defmodule Sanctum.Webhook do
   # delivery, matching update semantics for reagents.
   #
   # The row is read through the entry-facts port
-  # (`Sanctum.Consent.Components`), which answers the exact version a
+  # (`Sanctum.Consent.Entries`), which answers the exact version a
   # pinned ref names and the newest otherwise — so a pinned target whose
   # own version is gone is refused rather than admitted on its name.
   defp target_exists(ctx, ref, target_ref) do
-    case Components.get_component(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
+    case Entries.get_entry(ctx, ref.name, ref.version, ref.namespace, ref.kind) do
       {:ok, _row} ->
         :ok
 
       {:error, :not_found} ->
         {:error,
-         "Reagent '#{ComponentRef.to_string(ref)}' is not in the Compendium. " <>
+         "Reagent '#{EntryRef.to_string(ref)}' is not in the Compendium. " <>
            "Register or pull it first."}
 
       {:error, reason} ->

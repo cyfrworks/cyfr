@@ -3,7 +3,7 @@
 
 //! The engine and what it reads, held to the vector files Prima's tests
 //! read: the refused features and their sentences
-//! (`component_features.json`), the authority an assignment carries
+//! (`reagent_features.json`), the authority an assignment carries
 //! (`authority_wire.json`), and the validator's version beside the one
 //! Prima's admission runs (`scripts/wasm-tools.sh`); and the probe that
 //! reads a run's WASI context, run in one that holds what a run's lacks.
@@ -48,7 +48,7 @@ fn case_bytes(case: &Value) -> Vec<u8> {
 
 #[test]
 fn the_refused_features_are_the_vectors() {
-    let v = support::fixture("component_features.json");
+    let v = support::fixture("reagent_features.json");
     let refused: Vec<&str> = engine::REFUSED.iter().map(|(name, _)| *name).collect();
     let expected: Vec<&str> = cases(&v["refused"], "refused").iter().map(text).collect();
     assert_eq!(refused, expected);
@@ -62,8 +62,8 @@ fn the_refused_features_are_the_vectors() {
 }
 
 #[test]
-fn every_component_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
-    let v = support::fixture("component_features.json");
+fn every_reagent_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
+    let v = support::fixture("reagent_features.json");
     let sentence =
         |name: &str, digest: &str| text(&v["sentences"][name]).replace("{digest}", digest);
     for case in cases(&v["cases"], "cases") {
@@ -81,11 +81,11 @@ fn every_component_is_classified_as_prima_classifies_it_in_prima_s_sentence() {
                     "{why}"
                 );
             }
-            "component_invalid" => {
+            "reagent_invalid" => {
                 assert_eq!(classified, Err(Unadmitted::Invalid), "{why}");
                 assert_eq!(
                     engine::unadmitted(Unadmitted::Invalid, &digest),
-                    sentence("component_invalid", &digest),
+                    sentence("reagent_invalid", &digest),
                     "{why}"
                 );
             }
@@ -165,7 +165,7 @@ fn the_engine_itself_refuses_every_refused_feature() {
     // Each refused feature's guest, compiled straight into the engine the
     // runner configures, with no classifier before it: the configuration,
     // not the classifier, is what refuses it.
-    let v = support::fixture("component_features.json");
+    let v = support::fixture("reagent_features.json");
     let engine = wasmtime::Engine::new(&engine::config()).expect("the engine");
     let mut refused: Vec<String> = Vec::new();
     for case in cases(&v["cases"], "cases") {

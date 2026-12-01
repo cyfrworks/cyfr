@@ -46,7 +46,7 @@ defmodule PrismWeb.ShellFrameTest do
     {:ok, conn: conn, user: user, athanor: athanor, ctx: ctx}
   end
 
-  # A tincture version in the athanor's tree and its component row, with
+  # A tincture version in the athanor's tree and its entry row, with
   # `frame` as its `tincture.frame` block, granted at revision 1 as the
   # person would grant it (`owner_profile!/3`) unless `granted: false`.
   # Answers the row's release digest.
@@ -58,7 +58,7 @@ defmodule PrismWeb.ShellFrameTest do
       "tincture" => %{"entry" => "index.html", "frame" => frame}
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
@@ -68,7 +68,7 @@ defmodule PrismWeb.ShellFrameTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",

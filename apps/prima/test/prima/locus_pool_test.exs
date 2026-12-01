@@ -69,7 +69,7 @@ defmodule Prima.LocusPoolTest do
   test "the pool's numbers are the plan's" do
     mib = 1024 * 1024
     # A runner's allowance and F: what the shipped runner holds at its most
-    # through a call of http, the largest shipped component, with room above it.
+    # through a call of http, the largest shipped reagent, with room above it.
     assert LocusPool.floor_bytes() == 40 * mib
     assert LocusPool.floor_bytes() == 41_943_040
     assert LocusPool.machine_bytes(8 * 1024 * mib) == 500 * mib

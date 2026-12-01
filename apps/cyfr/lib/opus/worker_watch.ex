@@ -650,7 +650,7 @@ defmodule Opus.WorkerWatch do
       %{id: id, url: url} = entry, {:ok, acc} when is_binary(id) and is_binary(url) ->
         if Map.has_key?(acc, id),
           do: {:halt, {:error, "worker watch: two worker entries name the service #{id}"}},
-          else: {:cont, {:ok, Map.put(acc, id, Map.put_new(entry, :components, nil))}}
+          else: {:cont, {:ok, Map.put(acc, id, Map.put_new(entry, :reagents, nil))}}
 
       _other, _acc ->
         {:halt, {:error, "worker watch: a worker entry is not an endpoint"}}

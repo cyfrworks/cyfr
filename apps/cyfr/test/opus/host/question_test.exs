@@ -137,7 +137,7 @@ defmodule Opus.Host.QuestionTest do
 
     AttemptFixtures.attached!(
       ctx: ctx,
-      component_ref: @node <> ":1.0.0",
+      entry_ref: @node <> ":1.0.0",
       release_digest: entry.release_digest
     )
   end
@@ -380,7 +380,7 @@ defmodule Opus.Host.QuestionTest do
 
     {1, _} =
       Arca.Repo.update_all(
-        from(c in Arca.Schemas.Component,
+        from(c in Arca.Schemas.Entry,
           where: c.athanor_id == ^ctx.athanor_id and c.name == "tables"
         ),
         set: [release_digest: "sha256:" <> String.duplicate("0", 64), manifest: reworded]

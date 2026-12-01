@@ -133,7 +133,7 @@ defmodule Locus.Builder do
   # definition while both builders exist. Each is read as this module
   # compiles, and a change to one recompiles it.
   @scripts Path.expand("../../keeper/internal/builds/scripts", __DIR__)
-  @external_resource Path.join(@scripts, "component.sh")
+  @external_resource Path.join(@scripts, "reagent.sh")
   @external_resource Path.join(@scripts, "tincture.sh")
   @external_resource Path.join(@scripts, "notices.js")
 
@@ -142,7 +142,7 @@ defmodule Locus.Builder do
 
   # $1 the reagent's file name as Cargo names it, $2 the Cargo seed ("" for
   # none), $3 "--locked" or "".
-  @rust_script File.read!(Path.join(@scripts, "component.sh"))
+  @rust_script File.read!(Path.join(@scripts, "reagent.sh"))
 
   # $1 the notices script, $2 the notices file's name. `npm ci` installs exactly what the lockfile
   # pins, and refuses a lockfile out of step with package.json; install

@@ -41,7 +41,7 @@ func (p *poolRig) run(athanor string, c []byte) *Handle {
 func TestAnAssignForAnotherAthanorIsRefusedByTheRunnerWhichIsTaintedAndNeverGivenAgain(t *testing.T) {
 	k := newPoolKeeper(t)
 	p := startPool(t, k, realRunner)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	h := p.run("ath_a", echo)
 	p.waitUntil("the runner idle", func() bool { return p.state(h) == "idle" })
 	if again := p.take("ath_a", "exec_again"); again != h {
@@ -73,7 +73,7 @@ func TestAHandlesPanicTaintsAndHoldsItsRunnerWhileASiblingsRunCompletes(t *testi
 	k.holdAll = true
 	var id atomic.Value
 	p := startPool(t, k, realRunner, panicOnce(RunnerMessage, &id))
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	x := p.fresh()
 	equal(t, "the panicking runner", id.Load(), x.ID())
 	wx, ax := p.work("ath_a", echo)

@@ -4,7 +4,7 @@
 ;; A reagent whose core module runs a legacy `try` block with a
 ;; `catch_all` and no tag, so it declares nothing of the exception-handling
 ;; proposal's own. Refused for `legacy-exceptions` alone
-;; (`Prima.ComponentFeatures`): the validator admits it with that feature
+;; (`Prima.ReagentFeatures`): the validator admits it with that feature
 ;; on and every other refused feature off. Its defaults leave the feature
 ;; off, so the check answers it as invalid WebAssembly. A component text,
 ;; built by `build.sh` (README.md).

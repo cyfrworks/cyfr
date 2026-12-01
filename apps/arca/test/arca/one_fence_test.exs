@@ -42,7 +42,7 @@ defmodule Arca.OneFenceTest do
   @fences %{
     {"arca/agent_storage.ex", "replace_projection/4"} =>
       "a projection replace under an attempt's provisioning claim, checked inside the projection's own transaction (`Arca.ProvisioningClaims.hold?/4`)",
-    {"arca/component_storage.ex", "under_claim/3"} =>
+    {"arca/entry_storage.ex", "under_claim/3"} =>
       "a row write under an attempt's provisioning claim, which holds the claim row and verifies its slot (`Arca.ProvisioningClaims.hold?/4`)",
     {"arca/consumer_receipts.ex", "record/4"} =>
       "a receipt under a job claim: the claim judged before and after the slot check, each loss refused as itself",

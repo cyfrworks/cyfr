@@ -75,7 +75,7 @@ defmodule Compendium.ResolverTest do
     test "resolves within the reference's kind: a reagent's name is no tincture", %{ctx: ctx} do
       register_reagent(ctx, "claude", "0.1.0")
 
-      assert {:error, {:not_found, {:component, "t:local.claude"}}} =
+      assert {:error, {:not_found, {:entry, "t:local.claude"}}} =
                Resolver.resolve(ctx, "t:local.claude")
     end
   end
@@ -97,7 +97,7 @@ defmodule Compendium.ResolverTest do
     end
 
     test "errors when the entry is not found", %{ctx: ctx} do
-      assert {:error, {:not_found, {:component, "r:local.nonexistent"}} = reason} =
+      assert {:error, {:not_found, {:entry, "r:local.nonexistent"}} = reason} =
                Resolver.resolve(ctx, "r:local.nonexistent")
 
       assert Prima.Refusal.message(reason) =~ "Entry not found"

@@ -56,7 +56,7 @@ defmodule Sanctum.Consent.AccountsTest do
       "caps" => %{"egress" => %{"domains" => ["api.example.com"]}}
     }
 
-    {:ok, _component} =
+    {:ok, _entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,

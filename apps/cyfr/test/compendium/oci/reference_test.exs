@@ -95,39 +95,39 @@ defmodule Compendium.OCI.ReferenceTest do
     end
   end
 
-  describe "from_component_ref/2" do
+  describe "from_entry_ref/2" do
     test "builds a reagent's repository, <namespace>/r/<name>" do
-      cref = %Prima.ComponentRef{
+      cref = %Prima.EntryRef{
         kind: "r",
         namespace: "cyfr",
         name: "data-processor",
         version: "1.2.0"
       }
 
-      assert {:ok, ref} = Reference.from_component_ref(cref, "ghcr.io")
+      assert {:ok, ref} = Reference.from_entry_ref(cref, "ghcr.io")
       assert ref.registry == "ghcr.io"
       assert ref.repository == "cyfr/r/data-processor"
       assert ref.tag == "1.2.0"
     end
 
     test "builds a tincture's repository, <namespace>/t/<name>" do
-      cref = %Prima.ComponentRef{kind: "t", namespace: "alice", name: "board", version: "2.0.0"}
+      cref = %Prima.EntryRef{kind: "t", namespace: "alice", name: "board", version: "2.0.0"}
 
-      assert {:ok, ref} = Reference.from_component_ref(cref, "registry.cyfr.run")
+      assert {:ok, ref} = Reference.from_entry_ref(cref, "registry.cyfr.run")
       assert ref.repository == "alice/t/board"
     end
 
     test "refuses a kind that is not an entry kind's letter" do
       for kind <- ["reagent", "s"] do
-        cref = %Prima.ComponentRef{kind: kind, namespace: "alice", name: "x", version: "1.0.0"}
+        cref = %Prima.EntryRef{kind: kind, namespace: "alice", name: "x", version: "1.0.0"}
 
-        assert {:error, msg} = Reference.from_component_ref(cref, "registry.cyfr.run")
+        assert {:error, msg} = Reference.from_entry_ref(cref, "registry.cyfr.run")
         assert msg =~ "an entry's kind is r for a reagent or t for a tincture"
       end
     end
   end
 
-  describe "to_component_ref/1" do
+  describe "to_entry_ref/1" do
     test "reads a reagent's repository" do
       ref = %Reference{
         registry: "registry.cyfr.run",
@@ -135,9 +135,9 @@ defmodule Compendium.OCI.ReferenceTest do
         tag: "1.2.0"
       }
 
-      assert Reference.to_component_ref(ref) ==
+      assert Reference.to_entry_ref(ref) ==
                {:ok,
-                %Prima.ComponentRef{
+                %Prima.EntryRef{
                   kind: "r",
                   namespace: "cyfr",
                   name: "data-processor",
@@ -148,9 +148,9 @@ defmodule Compendium.OCI.ReferenceTest do
     test "reads a tincture's repository" do
       ref = %Reference{registry: "registry.cyfr.run", repository: "alice/t/board", tag: "0.1.0"}
 
-      assert Reference.to_component_ref(ref) ==
+      assert Reference.to_entry_ref(ref) ==
                {:ok,
-                %Prima.ComponentRef{
+                %Prima.EntryRef{
                   kind: "t",
                   namespace: "alice",
                   name: "board",
@@ -163,7 +163,7 @@ defmodule Compendium.OCI.ReferenceTest do
     test "refuses a repository that names no entry" do
       for repository <- [
             # A plural word for a kind.
-            "alice/catalysts/x",
+            "alice/tinctures/x",
             "alice/reagents/x",
             # A letter that is no entry kind's.
             "alice/c/x",
@@ -180,7 +180,7 @@ defmodule Compendium.OCI.ReferenceTest do
           ] do
         ref = %Reference{registry: "registry.cyfr.run", repository: repository, tag: "1.0.0"}
 
-        assert {:error, msg} = Reference.to_component_ref(ref),
+        assert {:error, msg} = Reference.to_entry_ref(ref),
                "#{repository} was read as an entry"
 
         assert msg ==
@@ -191,17 +191,17 @@ defmodule Compendium.OCI.ReferenceTest do
   end
 
   describe "roundtrip" do
-    test "ComponentRef -> OCI Reference -> ComponentRef, for each entry kind" do
+    test "EntryRef -> OCI Reference -> EntryRef, for each entry kind" do
       for kind <- ["r", "t"] do
-        original = %Prima.ComponentRef{
+        original = %Prima.EntryRef{
           kind: kind,
           namespace: "cyfr",
           name: "sentiment",
           version: "1.0.0"
         }
 
-        assert {:ok, oci_ref} = Reference.from_component_ref(original, "ghcr.io")
-        assert Reference.to_component_ref(oci_ref) == {:ok, original}
+        assert {:ok, oci_ref} = Reference.from_entry_ref(original, "ghcr.io")
+        assert Reference.to_entry_ref(oci_ref) == {:ok, original}
       end
     end
 
@@ -220,7 +220,7 @@ defmodule Compendium.OCI.ReferenceTest do
     end
 
     test "returns false for local paths" do
-      refute Reference.oci_ref?("./components/test.wasm")
+      refute Reference.oci_ref?("./reagents/test.wasm")
       refute Reference.oci_ref?("/absolute/path/test.wasm")
     end
 

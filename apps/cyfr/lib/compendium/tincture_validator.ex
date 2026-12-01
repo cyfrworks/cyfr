@@ -39,7 +39,7 @@ defmodule Compendium.TinctureValidator do
   """
   @spec validate(String.t()) :: {:ok, map()} | {:error, String.t()}
   def validate(directory_path) do
-    manifest_path = Path.join(directory_path, Compendium.ComponentPath.manifest_name())
+    manifest_path = Path.join(directory_path, Compendium.EntryPath.manifest_name())
 
     with {:ok, raw} <- read_file(manifest_path),
          {:ok, manifest} <- decode_json(raw),
@@ -67,7 +67,7 @@ defmodule Compendium.TinctureValidator do
     files =
       Map.new(pairs, fn {segs, content} -> {Enum.join(segs, "/"), content} end)
 
-    with {:ok, raw} <- fetch_pair(files, Compendium.ComponentPath.manifest_name()),
+    with {:ok, raw} <- fetch_pair(files, Compendium.EntryPath.manifest_name()),
          {:ok, manifest} <- decode_json(raw),
          :ok <- check_entry_in_pairs(files, manifest),
          :ok <- check_reserved_dirs_in_pairs(files),
@@ -136,7 +136,7 @@ defmodule Compendium.TinctureValidator do
   defp read_file(path) do
     case File.read(path) do
       {:ok, content} -> {:ok, content}
-      {:error, :enoent} -> {:error, "#{Compendium.ComponentPath.manifest_name()} not found"}
+      {:error, :enoent} -> {:error, "#{Compendium.EntryPath.manifest_name()} not found"}
       {:error, reason} -> {:error, "cannot read manifest: #{:file.format_error(reason)}"}
     end
   end
@@ -250,7 +250,7 @@ defmodule Compendium.TinctureValidator do
   defp fetch_pair(files, key) do
     case Map.fetch(files, key) do
       {:ok, content} -> {:ok, content}
-      :error -> {:error, "#{Compendium.ComponentPath.manifest_name()} not found"}
+      :error -> {:error, "#{Compendium.EntryPath.manifest_name()} not found"}
     end
   end
 

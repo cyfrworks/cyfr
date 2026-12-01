@@ -1397,7 +1397,7 @@ defmodule Opus.ProgramsTest do
   # The session a brain's answer left on the thread (`Arca.TurnStorage`
   # keeps it there).
   # `session` kept on `thread`, stored with the program row `row_id` as a
-  # program brain's batch stores it, or with none, as a catalyst's is.
+  # program brain's batch stores it, or with none, as a reagent's is.
   defp keep_session!(thread, session, row_id \\ nil) do
     progress = if row_id, do: Jason.encode!(%{"row" => row_id, "epoch" => 1})
 
@@ -1570,9 +1570,9 @@ defmodule Opus.ProgramsTest do
       refute sentence =~ "backends"
     end
 
-    # A component in a chain is untrusted code: what its call of a program's
+    # A reagent in a chain is untrusted code: what its call of a program's
     # tool is told of a start refused for room names no program, size or sum.
-    test "a component's call of a program tool refused for room is told no name, size or sum",
+    test "a reagent's call of a program tool refused for room is told no name, size or sum",
          %{ctx: ctx, fake: fake} do
       start_controller(fake)
       other = mcp_row(ctx, "holder", %{"NODE_ENV" => "production"})

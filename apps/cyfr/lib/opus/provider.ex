@@ -123,7 +123,7 @@ defmodule Opus.Provider do
           status: Atom.to_string(record.status),
           reference: record.reference,
           function: record.function,
-          component_digest: record.component_digest,
+          reference_digest: record.reference_digest,
           started_at: DateTime.to_iso8601(record.started_at),
           completed_at: record.completed_at && DateTime.to_iso8601(record.completed_at),
           duration_ms: record.duration_ms,
@@ -230,7 +230,7 @@ defmodule Opus.Provider do
       "=== Execution #{record.id} ===",
       "Status: #{record.status}",
       "Function: #{record.function || "none"}",
-      "Digest: #{record.component_digest || "unknown"}",
+      "Digest: #{record.reference_digest || "unknown"}",
       "Started: #{Prima.Time.iso8601(record.started_at)}",
       "Completed: #{Prima.Time.iso8601(record.completed_at) || "N/A"}",
       "Duration: #{record.duration_ms || 0}ms",
@@ -651,7 +651,7 @@ defmodule Opus.Provider do
          duration_ms: record.duration_ms,
          error: record.error,
          function: record.function,
-         component_digest: record.component_digest,
+         reference_digest: record.reference_digest,
          reference: record.reference,
          input: record.input,
          output: record.output,
@@ -870,8 +870,8 @@ defmodule Opus.Provider do
   end
 
   defp ungranted(ctx, reference) do
-    with {:ok, entry_ref, _entry} <- Opus.Admission.inspect_component(ctx, reference),
-         {:ok, name_ref} <- Prima.ComponentRef.to_name_ref(entry_ref) do
+    with {:ok, entry_ref, _entry} <- Opus.Admission.inspect_entry(ctx, reference),
+         {:ok, name_ref} <- Prima.EntryRef.to_name_ref(entry_ref) do
       case Sanctum.Consent.ungranted(ctx, name_ref) do
         {:ok, cause} -> {:error, {:consent_required, %{cause: cause, ref: name_ref}}}
         {:error, _unanswered} -> {:error, {:unavailable, "Profiles"}}
@@ -949,9 +949,9 @@ defmodule Opus.Provider do
     do: refused
 
   defp format_root_result({:error, {:corrupt, {:profile, _id}}} = refused), do: refused
-  defp format_root_result({:error, {:corrupt, {:component_graph, _ref}}} = refused), do: refused
+  defp format_root_result({:error, {:corrupt, {:entry_graph, _ref}}} = refused), do: refused
 
-  # The chain wraps a ref-grammar refusal (`Prima.ComponentRef`'s crafted
+  # The chain wraps a ref-grammar refusal (`Prima.EntryRef`'s crafted
   # prose) — client-safe by construction.
   defp format_root_result({:error, {:invalid_reference, reason}}) when is_binary(reason) do
     {:error, "invalid_reference: #{reason}"}
@@ -1016,7 +1016,7 @@ defmodule Opus.Provider do
       execution_id: meta.execution_id,
       result: result.output,
       duration_ms: meta.duration_ms,
-      component_digest: meta.component_digest,
+      reference_digest: meta.reference_digest,
       user_id: meta.user_id,
       reference: reference,
       policy_applied: meta.policy_applied,

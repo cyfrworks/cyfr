@@ -25,7 +25,7 @@ defmodule Prima.RegistryRequest do
   Each operation's body holds exactly its keys:
 
     * `handle.claim` — `handle`, a personal slug
-      (`Prima.ComponentRef.valid_personal_slug?/1`).
+      (`Prima.EntryRef.valid_personal_slug?/1`).
     * `tokens.mint` — `label`, the device label: 1 to 64 printable ASCII
       characters.
     * `policy.accept` — `policy_version`, the version the registry
@@ -34,7 +34,7 @@ defmodule Prima.RegistryRequest do
       (text of at most 256 bytes) and `argument` (1 to 4000 bytes of UTF-8,
       not only spaces, tabs and line breaks).
     * `publisher.claim` — `slug`, a publisher namespace: one
-      `Prima.ComponentRef.validate_namespace/1` accepts that holds a dot.
+      `Prima.EntryRef.validate_namespace/1` accepts that holds a dot.
     * `publisher.verify` — `slug`, as `publisher.claim`'s, and `label`, as
       `tokens.mint`'s, for the founding member's token.
 
@@ -73,7 +73,7 @@ defmodule Prima.RegistryRequest do
   back to CYFR's name.
   """
 
-  alias Prima.ComponentRef
+  alias Prima.EntryRef
   alias Prima.Identity.{Encoding, Key, State, WebAuthn}
 
   @protocol "cyfr-registry-request/v2"
@@ -460,7 +460,7 @@ defmodule Prima.RegistryRequest do
     end
   end
 
-  defp valid?("handle", value), do: ComponentRef.valid_personal_slug?(value)
+  defp valid?("handle", value), do: EntryRef.valid_personal_slug?(value)
   defp valid?("label", value), do: is_binary(value) and Regex.match?(@label, value)
   defp valid?("policy_version", value), do: Encoding.text?(value, 128)
   defp valid?("action_type", value), do: value in ["takedown", "ban"]
@@ -473,7 +473,7 @@ defmodule Prima.RegistryRequest do
 
   defp valid?("slug", value) do
     is_binary(value) and String.contains?(value, ".") and
-      ComponentRef.validate_namespace(value) == :ok
+      EntryRef.validate_namespace(value) == :ok
   end
 
   defp expiry(expires_at, now) do

@@ -1008,7 +1008,7 @@ defmodule Opus.Schedules.Provider do
   # other refusal of its inspection (its stored manifest damaged, the
   # store unavailable) answers as itself, never as a missing reagent.
   defp verify_reagent_exists(ctx, resolved_reference) do
-    case Compendium.inspect_component(ctx, resolved_reference) do
+    case Compendium.inspect_entry(ctx, resolved_reference) do
       {:ok, _} ->
         :ok
 
@@ -1088,7 +1088,7 @@ defmodule Opus.Schedules.Provider do
       {:ok, turn, room}
     else
       {:error, :by_page} -> {:error, :schedule_by_page}
-      {:error, :by_component} -> {:error, :schedule_by_reagent}
+      {:error, :by_reagent} -> {:error, :schedule_by_reagent}
       {:error, reason} when reason in [:not_open, :not_found] -> {:error, :schedule_turn_ended}
       {:error, _unread} -> {:error, format_store_error(:database_error)}
     end

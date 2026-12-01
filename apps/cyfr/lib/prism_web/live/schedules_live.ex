@@ -100,7 +100,7 @@ defmodule PrismWeb.SchedulesLive do
       for topic <- [
             Cyfr.Bus.schedules(actor),
             Cyfr.Bus.executions(actor),
-            Cyfr.Bus.components(actor),
+            Cyfr.Bus.entries(actor),
             Cyfr.Bus.feeds(actor)
           ],
           do: Cyfr.Bus.subscribe(actor, topic)
@@ -326,7 +326,7 @@ defmodule PrismWeb.SchedulesLive do
   def handle_info(%Cyfr.Bus.Execution{}, socket), do: {:noreply, socket}
 
   # Refresh the reagent dropdown when the registry changes, whatever changed it
-  def handle_info(%Cyfr.Bus.Components{}, socket) do
+  def handle_info(%Cyfr.Bus.Entries{}, socket) do
     {:noreply, fetch_reagents(socket)}
   end
 

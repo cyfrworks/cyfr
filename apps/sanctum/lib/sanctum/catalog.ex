@@ -405,7 +405,7 @@ defmodule Sanctum.Catalog do
   annotation fails closed, mirroring `Sanctum.Gate.call_in_chain/5`.
 
   This is the authority-less plane view, for surfaces where no chain
-  authority applies (the `tools.list component_ref` preview). The in-chain
+  authority applies (the `tools.list entry_ref` preview). The in-chain
   catalogue a running chain sees is additionally grant-filtered in
   `prune_in_chain_discovery/5`.
   """

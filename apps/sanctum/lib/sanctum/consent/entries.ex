@@ -1,0 +1,285 @@
+# SPDX-License-Identifier: FSL-1.1-Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Sanctum.Consent.Entries do
+  @moduledoc """
+  The entry facts a consent decision rests on, and the filling of an
+  athanor with its entries.
+
+  A consent governs the shape of what a source may do, so deciding one
+  means reading what the athanor actually holds: the activation a ref
+  resolves to, the verified graph and its digest, the registry row a ref
+  names, the athanor's enabled agents, what the install media ships at
+  a row's path, the newer version it ships of a row's entry, and
+  whether a tincture's declaration reads as a desktop or an app under the
+  frame's rules. None of that is identity's to know, and all of it
+  lives in the Compendium — so the contract is written here, in the
+  domain that depends on it, and the Compendium implements it
+  (`Compendium.ConsentFacts`).
+
+  The *shapes* consent and the Compendium agree on are not here: a manifest's
+  `needs` and `caps` blocks, an entry path, an activation node key, the
+  ordering that picks a name's newest row and an agent ref are data both
+  sides read from
+  `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.EntryPath`,
+  `Prima.EntryRow` and `Prima.AgentRef`. Carrying them through a
+  callback would be an indirection around data that changes nothing.
+  What is here takes a context and reads state, except `fill/3`.
+
+  ## Filling an athanor
+
+  An athanor holds no entries until the Compendium fills it:
+  the seed bundle copied in and registered, the published closure pulled,
+  the agents indexed. Identity owns the athanor's claim, the baseline
+  consents the fill mints and the readiness written on the row
+  (`Sanctum.Provisioning`), and asks for the fill through `fill/3`, the
+  one upward call this port carries that writes. The implementation calls
+  back down into `Sanctum.Provisioning` for the claim and the consents, so
+  `fill/3` is asked with no transaction open and no lock held.
+
+  The implementation is written at boot: `Cyfr.Application` installs it
+  with `install!/1`, and `impl!/0` reads it.
+
+  ## Unavailable is not absent, and neither is denied
+
+  Every call answers `{:error, :entry_facts_unavailable}` when no
+  implementation is installed, which is a different word from
+  `{:error, :not_found}` (the athanor holds no such entry) and from
+  every refusal `Sanctum.Consent.Authz` renders (the consent does not
+  cover it). A decision taken while the facts cannot be read refuses, and
+  the caller can tell which of the three happened — an unreadable athanor
+  must never read as an entry that does not exist, and neither must
+  read as a denial. `impl!/0`, which a caller asks only when it needs
+  the module itself, raises `Sanctum.Consent.Entries.NotInstalledError`
+  instead, and so does `fill/3`: an athanor nothing can fill is a boot
+  that wired no port, not an athanor that failed.
+  """
+
+  alias Sanctum.Context
+
+  @doc "Whether an entry-facts read could not answer, distinct from absence or damage."
+  defguard is_outage(reason)
+           when reason in [
+                  :database_error,
+                  :unavailable,
+                  :projection_unavailable,
+                  :entry_facts_unavailable
+                ]
+
+  defmodule NotInstalledError do
+    @moduledoc """
+    Raised by `Sanctum.Consent.Entries.impl!/0` when nothing has
+    installed the entry-facts port.
+    """
+
+    defexception message:
+                   "Sanctum.Consent.Entries has no installed implementation: nothing " <>
+                     "called Sanctum.Consent.Entries.install!/1. The entry facts a " <>
+                     "consent rests on cannot be read until boot installs one."
+  end
+
+  # The port's own term, written once at boot.
+  @key {__MODULE__, :impl}
+
+  @typedoc "The activation of a source and its static closure."
+  @type activation :: %{digest: String.t(), graph: %{String.t() => String.t()}}
+
+  @typedoc "An activation with each node's stored release digest verified."
+  @type verified :: %{
+          digest: String.t(),
+          graph: %{String.t() => String.t()},
+          nodes: %{String.t() => %{release_digest: String.t(), integrity: :ok | :mismatch}}
+        }
+
+  @doc "The activation a source row's static closure resolves to."
+  @callback resolve(Context.t(), map()) :: {:ok, activation()} | {:error, term()}
+
+  @doc """
+  The activation, with each node's stored release digest recomputed from
+  its own inputs — the check that says a row was altered outside the
+  publish path rather than released anew.
+  """
+  @callback resolve_verified(Context.t(), map()) :: {:ok, verified()} | {:error, term()}
+
+  @doc """
+  The registry row a ref names: the exact version when `version` is one,
+  the newest published otherwise. One callback rather than two because a
+  pinned ref and a versionless one are the same question asked of the
+  same table, and a caller that checked only the newest would admit a
+  pinned ref whose own version is gone.
+  """
+  @callback get_entry(
+              Context.t(),
+              String.t(),
+              String.t() | nil,
+              String.t() | nil,
+              String.t() | nil
+            ) :: {:ok, map()} | {:error, term()}
+
+  @doc "The row of every enabled agent in the athanor's tree, the soul first."
+  @callback agent_rows(Context.t()) :: {:ok, [map()]} | {:error, term()}
+
+  @doc """
+  What the install media ships for each of `rows`, as a map from node key
+  to the release digest the *seed* holds — never the athanor's copy. A
+  row the seed does not ship, or ships edited, is absent from the map.
+
+  One callback rather than three because the answer is one fact — "did
+  the operator vouch for this, unchanged?" — and its three cases (an
+  agent file, a tincture's directory, a WASM unit) are the Compendium's
+  own layout, which consent must not learn.
+  """
+  @callback shipped_nodes(Context.t(), [map()]) :: {:ok, %{String.t() => String.t()}}
+
+  @doc """
+  The newest version the install media ships of `row`'s entry, when
+  it is strictly newer than the row's own; nil when the media ships none
+  newer, or none at all. What a consent offers as the update when a
+  reagent's need is one an older version reads itself.
+  """
+  @callback newer_shipped(Context.t(), map()) :: {:ok, String.t() | nil} | {:error, term()}
+
+  @doc """
+  What a tincture row's declaration is under the frame's rules:
+  `{:ok, :desktop}` for one that declares the desktop block, `{:ok, :app}`
+  for any other, or `{:error, :refused}` when those rules refuse the
+  declaration. The rules are the Compendium's, so consent asks for
+  this verdict rather than reading the raw manifest.
+  """
+  @callback tincture_kind(Context.t(), map()) :: {:ok, :desktop | :app} | {:error, term()}
+
+  @doc """
+  Fill `athanor` with its entries, acting as `acting_ctx` (the
+  person's context focused on the athanor, whose pull credential is used;
+  nil fills as the server).
+
+  `entry_kind` names who asked, as the athanor's claim records it.
+  `"provision"` is the explicit verb: the attempt runs in the caller's
+  process and the answer is the attempt's own — `{:ok, athanor}` filled,
+  `{:error, :provisioning_busy}` while another attempt holds the athanor,
+  `{:error, {:provisioning_failed, step, detail}}` with the failure on the
+  row. `"sign_in"` runs the fill's local half in the caller's process,
+  which waits on no registry, then starts the whole fill in the background,
+  and answers `:ok` whatever the half's outcome. Every other kind is a
+  hook no request path may wait on: the attempt is started in the
+  background and `:ok` answers at once.
+  """
+  @callback fill(map(), Context.t() | nil, String.t()) ::
+              :ok | {:ok, map()} | {:error, term()}
+
+  @doc """
+  Install the port's implementation. Called once by `Cyfr.Application` at
+  boot, before any consent is decided.
+
+  A module that does not export every callback is refused here, loudly,
+  at boot, and the port is left as it was.
+  """
+  @spec install!(module()) :: module()
+  def install!(module) when is_atom(module) do
+    missing =
+      for {name, arity} <- __MODULE__.behaviour_info(:callbacks),
+          not (Code.ensure_loaded?(module) and function_exported?(module, name, arity)),
+          do: "#{name}/#{arity}"
+
+    if missing != [] do
+      raise ArgumentError,
+            "#{inspect(module)} does not implement Sanctum.Consent.Entries: missing " <>
+              Enum.join(missing, ", ")
+    end
+
+    :persistent_term.put(@key, module)
+    module
+  end
+
+  @doc """
+  The installed implementation. Raises
+  `Sanctum.Consent.Entries.NotInstalledError` when there is none; the
+  calls below answer `{:error, :entry_facts_unavailable}` instead.
+  """
+  @spec impl!() :: module()
+  def impl! do
+    case installed() do
+      nil -> raise NotInstalledError
+      module -> module
+    end
+  end
+
+  @doc "The activation a source row's static closure resolves to."
+  @spec resolve(Context.t(), map()) :: {:ok, activation()} | {:error, term()}
+  def resolve(%Context{} = ctx, entry) when is_map(entry),
+    do: call(& &1.resolve(ctx, entry))
+
+  @doc "The verified activation of a source row's static closure."
+  @spec resolve_verified(Context.t(), map()) :: {:ok, verified()} | {:error, term()}
+  def resolve_verified(%Context{} = ctx, entry) when is_map(entry),
+    do: call(& &1.resolve_verified(ctx, entry))
+
+  @doc "The newest registry row for a name, publisher and kind (`r`, `t` or `agent`)."
+  @spec get_latest(Context.t(), String.t(), String.t() | nil, String.t() | nil) ::
+          {:ok, map()} | {:error, term()}
+  def get_latest(%Context{} = ctx, name, publisher, type) when is_binary(name),
+    do: get_entry(ctx, name, nil, publisher, type)
+
+  @doc """
+  The registry row a ref names — the exact version when it carries one,
+  the newest published otherwise.
+  """
+  @spec get_entry(
+          Context.t(),
+          String.t(),
+          String.t() | nil,
+          String.t() | nil,
+          String.t() | nil
+        ) :: {:ok, map()} | {:error, term()}
+  def get_entry(%Context{} = ctx, name, version, publisher, type) when is_binary(name),
+    do: call(& &1.get_entry(ctx, name, version, publisher, type))
+
+  @doc "The row of every enabled agent in the athanor's tree."
+  @spec agent_rows(Context.t()) :: {:ok, [map()]} | {:error, term()}
+  def agent_rows(%Context{} = ctx), do: call(& &1.agent_rows(ctx))
+
+  @doc "The release digest the install media ships for each of `rows`, by node key."
+  @spec shipped_nodes(Context.t(), [map()]) ::
+          {:ok, %{String.t() => String.t()}} | {:error, term()}
+  def shipped_nodes(%Context{} = ctx, rows) when is_list(rows),
+    do: call(& &1.shipped_nodes(ctx, rows))
+
+  @doc "The newest shipped version of `row`'s entry when newer than its own, else nil."
+  @spec newer_shipped(Context.t(), map()) :: {:ok, String.t() | nil} | {:error, term()}
+  def newer_shipped(%Context{} = ctx, row) when is_map(row),
+    do: call(& &1.newer_shipped(ctx, row))
+
+  @doc """
+  What a tincture row's declaration is under the frame's rules, a
+  desktop or an app, or `{:error, :refused}` when they refuse it.
+  `{:error, :entry_facts_unavailable}` when no implementation is
+  installed: a verdict that cannot be asked is never read as one that
+  was answered.
+  """
+  @spec tincture_kind(Context.t(), map()) :: {:ok, :desktop | :app} | {:error, term()}
+  def tincture_kind(%Context{} = ctx, row) when is_map(row),
+    do: call(& &1.tincture_kind(ctx, row))
+
+  @doc """
+  Fill `athanor`, as `c:fill/3` describes. Raises
+  `Sanctum.Consent.Entries.NotInstalledError` when no implementation is
+  installed.
+  """
+  @spec fill(map(), Context.t() | nil, String.t()) :: :ok | {:ok, map()} | {:error, term()}
+  def fill(%{id: athanor_id} = athanor, acting_ctx, entry_kind)
+      when is_binary(athanor_id) and (is_nil(acting_ctx) or is_struct(acting_ctx, Context)) and
+             is_binary(entry_kind),
+      do: impl!().fill(athanor, acting_ctx, entry_kind)
+
+  # An uninstalled port is an unreadable athanor, not an empty one: every
+  # caller refuses on this word, and none of them may mistake it for
+  # `:not_found`.
+  defp call(fun) do
+    case installed() do
+      nil -> {:error, :entry_facts_unavailable}
+      module -> fun.(module)
+    end
+  end
+
+  defp installed, do: :persistent_term.get(@key, nil)
+end

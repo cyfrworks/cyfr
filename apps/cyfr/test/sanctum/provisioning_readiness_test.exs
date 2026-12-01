@@ -6,7 +6,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
   What an athanor answers while it is being filled.
 
   The agent tree reads through the seed overlay from the moment the row
-  exists, so a roster is real straight away. A component listing is
+  exists, so a roster is real straight away. An entry listing is
   database rows and answers what is registered, which on a bare athanor is
   nothing until its scan lands. What provisioning adds is the baseline
   consent a turn pins, so a turn is what waits — and it says so, rather

@@ -3,7 +3,7 @@
 ;;
 ;; A reagent whose core module allocates a GC struct: valid WebAssembly
 ;; with every feature on, refused for the GC feature alone
-;; (`Prima.ComponentFeatures`). A component text, built by `build.sh`
+;; (`Prima.ReagentFeatures`). A component text, built by `build.sh`
 ;; (README.md).
 (component
   (core module $m

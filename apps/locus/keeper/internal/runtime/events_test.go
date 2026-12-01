@@ -70,7 +70,7 @@ func (e *eventsRig) writeRaw(data []byte) {
 // assign assigns the runner a subtree, and answers its root.
 func (e *eventsRig) assign() string {
 	e.t.Helper()
-	a := e.attempt(component(e.t, "echo.wasm"))
+	a := e.attempt(reagent(e.t, "echo.wasm"))
 	if err := e.h.Assign(e.work(a)); err != nil {
 		e.t.Fatal(err)
 	}

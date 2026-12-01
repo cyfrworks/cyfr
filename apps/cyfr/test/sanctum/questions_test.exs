@@ -25,7 +25,7 @@ defmodule Sanctum.QuestionsTest do
     [:cyfr, :sanctum, :question, :expired],
     [:cyfr, :sanctum, :question, :withdrawn]
   ]
-  @component "r:local.tables:1.0.0"
+  @reagent "r:local.tables:1.0.0"
   @asks [
     %{"name" => "delete_table", "title" => "delete a table"},
     %{"name" => "delete_rows", "title" => "delete rows from a table"}
@@ -50,7 +50,7 @@ defmodule Sanctum.QuestionsTest do
     Sanctum.Test.Newcomers.directory!()
 
     person = person!("questions")
-    component = ship!(person.ctx, "tables", "1.0.0", @asks)
+    reagent = ship!(person.ctx, "tables", "1.0.0", @asks)
     pid = self()
 
     :telemetry.attach_many(
@@ -64,7 +64,7 @@ defmodule Sanctum.QuestionsTest do
 
     on_exit(fn -> :telemetry.detach({__MODULE__, pid}) end)
 
-    Map.merge(person, %{release: component.release_digest})
+    Map.merge(person, %{release: reagent.release_digest})
   end
 
   # ---------------------------------------------------------------------------
@@ -118,13 +118,13 @@ defmodule Sanctum.QuestionsTest do
   defp ship!(ctx, name, version, asks) do
     manifest = %{"name" => name, "version" => version, "publisher" => "local", "asks" => asks}
 
-    {:ok, component} =
+    {:ok, reagent} =
       Arca.Test.UnitFixtures.ship_and_register!(ctx, "r", "local", name, version,
         manifest: manifest,
         wasm: Cyfr.Test.Guests.wasm(:reagent)
       )
 
-    component
+    reagent
   end
 
   # A running root of the reagent in the person's athanor, with its
@@ -142,7 +142,7 @@ defmodule Sanctum.QuestionsTest do
         %{
           id: id,
           root_execution_id: id,
-          reference: Keyword.get(opts, :reference, @component),
+          reference: Keyword.get(opts, :reference, @reagent),
           user_id: ctx.user_id,
           athanor_id: ctx.athanor_id,
           function: "api#run",
@@ -158,7 +158,7 @@ defmodule Sanctum.QuestionsTest do
       execution_id: id,
       attempt_id: attempt.attempt,
       root_execution_id: id,
-      reagent_ref: Keyword.get(opts, :reference, @component),
+      reagent_ref: Keyword.get(opts, :reference, @reagent),
       release_digest: Keyword.get(opts, :release, release),
       caller: Keyword.get(opts, :caller, "person"),
       deadline: Keyword.get(opts, :deadline, DateTime.add(DateTime.utc_now(), 600, :second))
@@ -442,13 +442,13 @@ defmodule Sanctum.QuestionsTest do
       assert [^ref] = rows(person.ctx)
     end
 
-    test "a retry is given its row even after the component left the athanor", person do
+    test "a retry is given its row even after the reagent left the athanor", person do
       run = run!(person)
       asked = request()
       assert {:pending, ref} = Questions.ask(asking(person.ctx), run, 1, asked)
 
       :ok =
-        Arca.ComponentStorage.delete_component(
+        Arca.EntryStorage.delete_entry(
           Context.actor(person.ctx),
           "tables",
           "1.0.0",
@@ -549,7 +549,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:pending, _ref} = Questions.ask(asking(person.ctx), run, 1, request())
     end
 
-    test "another action's, component's or person's covers nothing", person do
+    test "another action's, reagent's or person's covers nothing", person do
       put!(person.ctx, %{action: "delete_rows"})
       put!(person.ctx, %{name: "other"})
       other = person!("questions-other")
@@ -1039,7 +1039,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:pending, _ref} = Questions.ask(asking(person.ctx), v2_run, 1, request())
     end
 
-    test "are refused for another action's words, or the same words of another component",
+    test "are refused for another action's words, or the same words of another reagent",
          person do
       title = "delete the warehouse"
 
@@ -1064,13 +1064,13 @@ defmodule Sanctum.QuestionsTest do
       assert standing(person.ctx) == []
     end
 
-    test "are refused while the component facts cannot be read", person do
-      port = Sanctum.Consent.Components
+    test "are refused while the entry facts cannot be read", person do
+      port = Sanctum.Consent.Entries
 
       # The port with nothing installed, as before boot installs it, for
       # this one call; restored as it was however the test ends.
       Prima.Test.Env.without_persistent_term({port, :impl}, fn ->
-        assert {:error, :component_facts_unavailable} =
+        assert {:error, :entry_facts_unavailable} =
                  port.get_latest(person.ctx, "tables", "local", "r")
 
         assert {:error, :unavailable} =
@@ -1100,7 +1100,7 @@ defmodule Sanctum.QuestionsTest do
               :telemetry.detach(handler)
 
               :ok =
-                Arca.ComponentStorage.delete_component(
+                Arca.EntryStorage.delete_entry(
                   Context.actor(person.ctx),
                   "tables",
                   "1.0.0",
@@ -1154,7 +1154,7 @@ defmodule Sanctum.QuestionsTest do
       ])
 
       :ok =
-        Arca.ComponentStorage.delete_component(
+        Arca.EntryStorage.delete_entry(
           Context.actor(person.ctx),
           "tables",
           "1.0.0",
@@ -1256,7 +1256,7 @@ defmodule Sanctum.QuestionsTest do
           unit_files: Cyfr.Test.Guests.unit_files(:reagent)
         )
 
-      {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, "archive", "local", "r")
+      {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, "archive", "local", "r")
       row
     end
 
@@ -1274,7 +1274,7 @@ defmodule Sanctum.QuestionsTest do
         "covers" => "any_caller"
       }
 
-    test "a waiting card's lasting answer is refused once the component has left, and a reinstall asks again",
+    test "a waiting card's lasting answer is refused once the reagent has left, and a reinstall asks again",
          person do
       release = publish_archive!(person.ctx, "delete a table")
 
@@ -1352,7 +1352,7 @@ defmodule Sanctum.QuestionsTest do
                Questions.ask(asking(person.ctx), archive_run!(person, release), 1, request())
     end
 
-    test "a card whose component has left is still answered once, and leaves nothing standing",
+    test "a card whose reagent has left is still answered once, and leaves nothing standing",
          person do
       release = publish_archive!(person.ctx, "delete a table")
 
@@ -1509,7 +1509,7 @@ defmodule Sanctum.QuestionsTest do
     defp archive_answer!(ctx, attrs \\ %{}), do: put!(ctx, Map.put(attrs, :name, "archive"))
 
     defp unit(version),
-      do: Compendium.ComponentPath.version_dir("r", "local", "archive", version)
+      do: Compendium.EntryPath.version_dir("r", "local", "archive", version)
 
     # The reagent `local.archive` at `version` committed into the tree as
     # a unit lands, with `description`; the registry derives its row.
@@ -1524,8 +1524,8 @@ defmodule Sanctum.QuestionsTest do
 
       files =
         [
-          {[Compendium.ComponentPath.wasm_name()], Cyfr.Test.Guests.wasm(:reagent)},
-          {[Compendium.ComponentPath.manifest_name()], Jason.encode!(manifest)}
+          {[Compendium.EntryPath.wasm_name()], Cyfr.Test.Guests.wasm(:reagent)},
+          {[Compendium.EntryPath.manifest_name()], Jason.encode!(manifest)}
         ] ++ Cyfr.Test.Guests.unit_files(:reagent)
 
       {:ok, _written} =
@@ -1540,7 +1540,7 @@ defmodule Sanctum.QuestionsTest do
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       {:ok, _tincture} =
-        Arca.ComponentStorage.put_component(actor, %{
+        Arca.EntryStorage.put_entry(actor, %{
           id: "test_archive_page",
           name: "archive",
           version: "2.0.0",
@@ -1567,7 +1567,7 @@ defmodule Sanctum.QuestionsTest do
       assert answers(person.ctx) == []
 
       assert {:ok, _tincture} =
-               Arca.ComponentStorage.get_component(actor, "archive", "2.0.0", "local", "t")
+               Arca.EntryStorage.get_entry(actor, "archive", "2.0.0", "local", "t")
     end
 
     test "of one of two releases keeps them, and of the second deletes them", person do
@@ -1647,7 +1647,7 @@ defmodule Sanctum.QuestionsTest do
       assert {:error, :undone} =
                Arca.Repo.transaction(fn ->
                  :ok =
-                   Arca.ComponentStorage.delete_component(
+                   Arca.EntryStorage.delete_entry(
                      actor,
                      "archive",
                      "1.0.0",
@@ -1662,10 +1662,10 @@ defmodule Sanctum.QuestionsTest do
       assert [_kept] = answers(person.ctx)
 
       assert {:ok, _release} =
-               Arca.ComponentStorage.get_component(actor, "archive", "1.0.0", "local", "r")
+               Arca.EntryStorage.get_entry(actor, "archive", "1.0.0", "local", "r")
     end
 
-    test "in one athanor leaves another's answers for the same component", person do
+    test "in one athanor leaves another's answers for the same reagent", person do
       other = person!("other-athanor")
       publish!(person.ctx, "1.0.0")
       publish!(other.ctx, "1.0.0")
@@ -2043,7 +2043,7 @@ defmodule Sanctum.QuestionsTest do
       athanor = Sanctum.Test.People.athanor!(user)
       account = TestContext.account!(user.id, device: pub)
       {ctx, token} = session!(user, athanor)
-      component = ship!(ctx, "tables", "1.0.0", @asks)
+      reagent = ship!(ctx, "tables", "1.0.0", @asks)
 
       {:ok, device_key} = Prima.Identity.Key.new(alg: :ed25519, kind: :device, pub: pub)
       client_id = Prima.UUID7.generate_id("pcl")
@@ -2074,7 +2074,7 @@ defmodule Sanctum.QuestionsTest do
         athanor: athanor,
         ctx: ctx,
         token: token,
-        release: component.release_digest,
+        release: reagent.release_digest,
         device: device,
         key: key
       }

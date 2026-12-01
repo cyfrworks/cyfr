@@ -26,7 +26,7 @@ defmodule Compendium.OCI.ClientTest do
     test "oci_ref? rejects non-OCI references" do
       refute Reference.oci_ref?("r:local.claude:0.1.0")
       refute Reference.oci_ref?("local.claude:0.1.0")
-      refute Reference.oci_ref?("./components/test.wasm")
+      refute Reference.oci_ref?("./reagents/test.wasm")
       refute Reference.oci_ref?("/absolute/path.wasm")
     end
   end
@@ -86,7 +86,7 @@ defmodule Compendium.OCI.ClientTest do
                  unit_files: Cyfr.Test.Guests.unit_files(:reagent)
                )
 
-      wit_dir = Compendium.ComponentPath.wit_dir("alice", "bare-tool", "1.0.0")
+      wit_dir = Compendium.EntryPath.wit_dir("alice", "bare-tool", "1.0.0")
       :ok = Arca.delete_tree(Sanctum.Context.actor(a), wit_dir)
 
       assert {:error, reason} = Client.push(a, "r:alice.bare-tool:1.0.0", registry)
@@ -367,7 +367,7 @@ defmodule Compendium.OCI.ClientTest do
 
       assert {:ok, %{status: "pulled"}} = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
 
-      version = Compendium.ComponentPath.version_dir("r", "alice", "pinned", "1.0.0")
+      version = Compendium.EntryPath.version_dir("r", "alice", "pinned", "1.0.0")
       actor = Sanctum.Context.actor(a)
 
       assert {:ok, ^readme} = Arca.get(actor, version ++ ["README.md"])
@@ -597,7 +597,7 @@ defmodule Compendium.OCI.ClientTest do
                  reason: {:registry, :parse_error},
                  message:
                    "Unexpected response format from 127.0.0.1:#{port_of(ctx)} during " <>
-                     "get_latest_component. This may indicate a registry API version " <>
+                     "get_latest_entry. This may indicate a registry API version " <>
                      "mismatch. Check for updates."
                }
 
@@ -662,12 +662,12 @@ defmodule Compendium.OCI.ClientTest do
       assert pin == ctx.pin
       assert asked(ctx) == ["#{ctx.registry}/#{@repo}@#{ctx.pin}"]
 
-      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
-      assert component.signature_verified == true
+      assert {:ok, entry} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
+      assert entry.signature_verified == true
       # The answer's annotations claim a subject and issuer; a keyless
       # verification records neither.
-      assert component.signer_identity == nil
-      assert component.signer_issuer == nil
+      assert entry.signer_identity == nil
+      assert entry.signer_issuer == nil
     end
 
     @tag :capture_log
@@ -686,10 +686,10 @@ defmodule Compendium.OCI.ClientTest do
       assert asked(ctx) == ["#{ctx.registry}/#{@repo}@#{ctx.pin}"]
 
       fingerprint = :sha256 |> :crypto.hash(File.read!(key)) |> Base.encode16(case: :lower)
-      assert {:ok, component} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
-      assert component.signature_verified == true
-      assert component.signer_identity == "key:sha256:" <> fingerprint
-      assert component.signer_issuer == "key"
+      assert {:ok, entry} = Compendium.Registry.get(ctx.a, "pinned", "1.0.0", "alice", "r")
+      assert entry.signature_verified == true
+      assert entry.signer_identity == "key:sha256:" <> fingerprint
+      assert entry.signer_issuer == "key"
     end
 
     @tag :capture_log
@@ -886,7 +886,7 @@ defmodule Compendium.OCI.ClientTest do
 
       assert {1, _} =
                Arca.Repo.update_all(
-                 from(c in Arca.Schemas.Component,
+                 from(c in Arca.Schemas.Entry,
                    where: c.athanor_id == ^ctx.a.athanor_id and c.name == "pinned"
                  ),
                  set: [source: "published"]

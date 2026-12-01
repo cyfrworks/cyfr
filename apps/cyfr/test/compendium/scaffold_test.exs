@@ -57,7 +57,7 @@ defmodule Compendium.ScaffoldTest do
 
   describe "kind validation" do
     test "refuses anything but an entry's kind letter", %{ctx: ctx} do
-      for kind <- ["plugin", "reagent", "tincture", "catalyst", "s", "R"] do
+      for kind <- ["plugin", "reagent", "tincture", "entry", "s", "R"] do
         assert {:error, msg} = Scaffold.create(ctx, "test", kind, "0.1.0")
         assert msg == "an entry's kind is r for a reagent or t for a tincture, not #{kind}"
       end
@@ -102,8 +102,8 @@ defmodule Compendium.ScaffoldTest do
     end
 
     test "allows same name with different version", %{ctx: ctx} do
-      assert {:ok, _} = Scaffold.create(ctx, "my-comp", "r", "0.1.0")
-      assert {:ok, _} = Scaffold.create(ctx, "my-comp", "r", "0.2.0")
+      assert {:ok, _} = Scaffold.create(ctx, "my-entry", "r", "0.1.0")
+      assert {:ok, _} = Scaffold.create(ctx, "my-entry", "r", "0.2.0")
     end
 
     # A reagent and a tincture may share a name: the kind is part of the key.
@@ -135,7 +135,7 @@ defmodule Compendium.ScaffoldTest do
 
     test "the manifest lands last, so a crashed scaffold never reads complete", %{ctx: ctx} do
       assert {:ok, %{files: files}} = Scaffold.create(ctx, "ordered", "r", "0.1.0")
-      assert List.last(files) |> Path.basename() == Compendium.ComponentPath.manifest_name()
+      assert List.last(files) |> Path.basename() == Compendium.EntryPath.manifest_name()
     end
 
     test "what scaffold writes, media discovery finds", %{ctx: ctx} do
@@ -145,9 +145,9 @@ defmodule Compendium.ScaffoldTest do
       assert {:ok, _} = Scaffold.create(ctx, "branded", "t", "0.1.0")
 
       version_segs =
-        Compendium.ComponentPath.version_dir(
+        Compendium.EntryPath.version_dir(
           "t",
-          Compendium.ComponentPath.default_publisher(),
+          Compendium.EntryPath.default_publisher(),
           "branded",
           "0.1.0"
         )

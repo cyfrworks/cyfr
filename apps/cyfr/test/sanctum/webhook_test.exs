@@ -12,8 +12,8 @@ defmodule Sanctum.WebhookTest do
 
     # Webhook create/update validates that target_ref names a registered
     # reagent; register the refs these tests point at.
-    Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "r", %{})
-    Sanctum.Test.ComponentHelpers.register_test_component("h", "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
+    Sanctum.Test.EntryHelpers.register_test_entry("h", "1.0.0", "r", %{})
 
     # A webhook binds a consented profile at create; these tests focus on
     # other behaviour, so seed one owner profile per target.
@@ -66,7 +66,7 @@ defmodule Sanctum.WebhookTest do
     # A webhook must never be registered against a ref that does not
     # exist: it would go live the moment anyone published that name,
     # because delivery resolves the ref again at request time. The row is
-    # read through the component-facts port, which answers the exact
+    # read through the entry-facts port, which answers the exact
     # version a pinned ref names — so a target pinned to a version the
     # athanor no longer holds is refused on its own terms, not admitted on
     # its name.

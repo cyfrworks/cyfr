@@ -157,16 +157,16 @@ defmodule Emissary.Web.TinctureController do
   # release digest is the credential's; any other version, absent or not, is not
   # found.
   defp version(ctx, publisher, name, version, digest) do
-    with :ok <- Prima.ComponentRef.validate_ref_parts(publisher, name),
-         :ok <- Prima.ComponentRef.validate_version(version) do
-      reference = Prima.ComponentRef.build("t", publisher, name, version)
+    with :ok <- Prima.EntryRef.validate_ref_parts(publisher, name),
+         :ok <- Prima.EntryRef.validate_version(version) do
+      reference = Prima.EntryRef.build("t", publisher, name, version)
 
-      case Compendium.inspect_component(ctx, reference) do
+      case Compendium.inspect_entry(ctx, reference) do
         {:ok, %{"release_digest" => ^digest} = row} ->
           with {:ok, manifest} <- decode_manifest(row["manifest"]) do
             {:ok,
              %{
-               segments: Prima.ComponentPath.version_dir("t", publisher, name, version),
+               segments: Prima.EntryPath.version_dir("t", publisher, name, version),
                manifest: manifest
              }}
           end

@@ -304,7 +304,7 @@ defmodule PrismWeb.ChatOverlayLive do
       |> Enum.reject(&(&1 == ""))
       |> Enum.uniq()
 
-    case Enum.reject(names, &Prima.ComponentRef.valid_personal_slug?/1) do
+    case Enum.reject(names, &Prima.EntryRef.valid_personal_slug?/1) do
       [] ->
         {:ok, names}
 

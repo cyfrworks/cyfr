@@ -49,7 +49,7 @@ defmodule Opus.AdmissionTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
     admin_ctx = Sanctum.TestContext.local()
 
-    root_component =
+    root_entry =
       publish!(admin_ctx, %{
         name: "chain-root",
         version: "0.1.0",
@@ -57,7 +57,7 @@ defmodule Opus.AdmissionTest do
       })
 
     # Give the target a distinct manifest digest so the call cannot match self-invocation.
-    _target_component =
+    _target_entry =
       publish!(admin_ctx, %{
         name: "chain-target",
         version: "0.1.0",
@@ -78,7 +78,7 @@ defmodule Opus.AdmissionTest do
         else: Application.delete_env(:arca, :base_path)
     end)
 
-    {:ok, ctx: ctx, root: root_component}
+    {:ok, ctx: ctx, root: root_entry}
   end
 
   # The suite's reagent guest, published with its WIT folder, which
@@ -96,8 +96,8 @@ defmodule Opus.AdmissionTest do
     ctx: ctx
   } do
     reference = "#{@root_node}:0.1.0"
-    {:ok, _, old} = Admission.inspect_component(ctx, reference)
-    key = Arca.Cache.Keys.component_meta(Sanctum.Context.actor(ctx), reference)
+    {:ok, _, old} = Admission.inspect_entry(ctx, reference)
+    key = Arca.Cache.Keys.entry_meta(Sanctum.Context.actor(ctx), reference)
     {:ok, held} = Arca.Cache.get(key)
 
     assert {:ok, :deleted} =
@@ -125,7 +125,7 @@ defmodule Opus.AdmissionTest do
     # of its own cache reaches no peer's.
     :ok = Arca.Cache.put(key, held, :timer.minutes(5))
 
-    {:ok, _, current} = Admission.inspect_component(ctx, reference)
+    {:ok, _, current} = Admission.inspect_entry(ctx, reference)
     refute current["release_digest"] == old["release_digest"]
   end
 
@@ -133,17 +133,17 @@ defmodule Opus.AdmissionTest do
     ctx: ctx
   } do
     reference = "#{@root_node}:0.1.0"
-    assert {:ok, _, _} = Admission.inspect_component(ctx, reference)
+    assert {:ok, _, _} = Admission.inspect_entry(ctx, reference)
 
     {root, unit_key} =
       Arca.Storage.UnitLocator.unit_key(
-        Prima.ComponentPath.version_dir("r", "local", "chain-root", "0.1.0")
+        Prima.EntryPath.version_dir("r", "local", "chain-root", "0.1.0")
       )
 
     assert {:ok, _} =
              Arca.StorageProjectionChanges.begin_edit(Context.actor(ctx), root, unit_key)
 
-    assert {:error, :projection_unavailable} = Admission.inspect_component(ctx, reference)
+    assert {:error, :projection_unavailable} = Admission.inspect_entry(ctx, reference)
   end
 
   defp limits_map do
@@ -191,7 +191,7 @@ defmodule Opus.AdmissionTest do
     )
   end
 
-  defp consent(root_component, overrides \\ %{}) do
+  defp consent(root_entry, overrides \\ %{}) do
     Map.merge(
       %{
         id: "consent-chain",
@@ -202,7 +202,7 @@ defmodule Opus.AdmissionTest do
         shape_digest: "sha256:shape-chain",
         commit_digest: "sha256:commit-chain",
         resolved_policy: blob_json(),
-        activation: %{@root_node => root_component.release_digest},
+        activation: %{@root_node => root_entry.release_digest},
         vault_refs: []
       },
       overrides
@@ -371,7 +371,7 @@ defmodule Opus.AdmissionTest do
          %{ctx: ctx} do
       person = Sanctum.TestContext.local(:prism)
       %{ref: ref, default: default, work: work} = named_app!(person)
-      {:ok, name_ref} = Prima.ComponentRef.to_name_ref(ref)
+      {:ok, name_ref} = Prima.EntryRef.to_name_ref(ref)
 
       assert {:ok, %Authority{} = picked} =
                Admission.authority_for(ctx, :default, ref, connection: "Work")
@@ -661,7 +661,7 @@ defmodule Opus.AdmissionTest do
 
       assert decision.bound?
       assert decision.reference == "#{@target_node}:0.1.0"
-      assert decision.component["entry_ref"] == "#{@target_node}:0.1.0"
+      assert decision.entry["entry_ref"] == "#{@target_node}:0.1.0"
       assert decision.authority.cursor == {:bound, @target_node}
       assert decision.authority.chain == [@root_node, @target_node]
     end
@@ -814,7 +814,7 @@ defmodule Opus.AdmissionTest do
       })
 
       on_exit(fn ->
-        Arca.Cache.delete_match(Arca.Cache.Keys.match_component_meta(Context.actor(api)))
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Context.actor(api)))
         Prima.Test.Slots.clear_unreaped(Opus.Slots, api.athanor_id)
       end)
 
@@ -836,7 +836,7 @@ defmodule Opus.AdmissionTest do
 
       digests =
         Map.new([@account_root, @account_target], fn node ->
-          {:ok, _ref, entry} = Admission.inspect_component(api, node <> ":0.1.0")
+          {:ok, _ref, entry} = Admission.inspect_entry(api, node <> ":0.1.0")
           {node, entry["release_digest"]}
         end)
 
@@ -882,7 +882,7 @@ defmodule Opus.AdmissionTest do
       Cyfr.Test.AttemptFixtures.attached!(
         ctx: api,
         authority: authority,
-        component_ref: @account_root <> ":0.1.0",
+        entry_ref: @account_root <> ":0.1.0",
         worker: Cyfr.Test.ScriptedWorker.endpoint(),
         reservation: true
       )
@@ -984,7 +984,7 @@ defmodule Opus.AdmissionTest do
       })
 
       on_exit(fn ->
-        Arca.Cache.delete_match(Arca.Cache.Keys.match_component_meta(Context.actor(api)))
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Context.actor(api)))
         Prima.Test.Slots.clear_unreaped(Opus.Slots, api.athanor_id)
       end)
 
@@ -996,7 +996,7 @@ defmodule Opus.AdmissionTest do
     # The root reagent, attached under an open authority whose graph holds
     # no edge, so each child steps to a zero child of its own.
     defp stream_root!(api) do
-      {:ok, _ref, entry} = Admission.inspect_component(api, @stream_root <> ":0.1.0")
+      {:ok, _ref, entry} = Admission.inspect_entry(api, @stream_root <> ":0.1.0")
       limits = Prima.Test.AuthorityFixtures.limits_map()
 
       {:ok, blob} =
@@ -1022,7 +1022,7 @@ defmodule Opus.AdmissionTest do
       Cyfr.Test.AttemptFixtures.attached!(
         ctx: api,
         authority: authority,
-        component_ref: @stream_root <> ":0.1.0",
+        entry_ref: @stream_root <> ":0.1.0",
         worker: Cyfr.Test.ScriptedWorker.endpoint(),
         reservation: true
       )
@@ -1088,13 +1088,13 @@ defmodule Opus.AdmissionTest do
     end
   end
 
-  describe "inspect_component/2" do
+  describe "inspect_entry/2" do
     test "answers the registry row with string keys and its canonical reference, and serves " <>
            "it from the cache after",
          %{ctx: ctx} do
       reference = "#{@target_node}:0.1.0"
 
-      assert {:ok, entry_ref, entry} = Admission.inspect_component(ctx, reference)
+      assert {:ok, entry_ref, entry} = Admission.inspect_entry(ctx, reference)
       assert entry_ref == reference
       assert entry_ref == entry["entry_ref"]
       assert entry["kind"] == "r"
@@ -1102,12 +1102,12 @@ defmodule Opus.AdmissionTest do
 
       assert {:ok, :cached} = cached?(ctx, reference)
 
-      assert {:ok, ^entry_ref, ^entry} = Admission.inspect_component(ctx, reference)
+      assert {:ok, ^entry_ref, ^entry} = Admission.inspect_entry(ctx, reference)
     end
 
     test "an unresolvable reference answers Compendium's own refusal", %{ctx: ctx} do
-      assert {:error, {:not_found, {:component, "r:local.gone:1.0.0"}}} =
-               Admission.inspect_component(ctx, "r:local.gone:1.0.0")
+      assert {:error, {:not_found, {:entry, "r:local.gone:1.0.0"}}} =
+               Admission.inspect_entry(ctx, "r:local.gone:1.0.0")
     end
   end
 
@@ -1186,7 +1186,7 @@ defmodule Opus.AdmissionTest do
       # A tincture of the reagent's own name: the kind is part of the key,
       # so the reference's letter alone tells the two apart.
       admin = Sanctum.TestContext.local()
-      tincture = Prima.ComponentPath.version_dir("t", "local", "chain-target", "0.1.0")
+      tincture = Prima.EntryPath.version_dir("t", "local", "chain-target", "0.1.0")
 
       Arca.Test.UnitFixtures.lay_unit!(admin, tincture, [
         {"cyfr-manifest.json", Jason.encode!(%{"tincture" => %{"entry" => "index.html"}})},
@@ -1306,14 +1306,14 @@ defmodule Opus.AdmissionTest do
       actor = Sanctum.Context.actor(ctx)
 
       {:ok, row} =
-        Arca.ComponentStorage.get_component(actor, "chain-target", "0.1.0", "local", "r")
+        Arca.EntryStorage.get_entry(actor, "chain-target", "0.1.0", "local", "r")
 
       # The row altered outside the publish path: it now records a digest
       # its stored bytes do not hash to.
       digest = Prima.Digest.sha256("not the bytes the row's artifact holds")
 
       {1, _} =
-        Ecto.Query.from(c in Arca.Schemas.Component, where: c.id == ^row.id)
+        Ecto.Query.from(c in Arca.Schemas.Entry, where: c.id == ^row.id)
         |> Arca.Repo.update_all(set: [digest: digest])
 
       assert {:error, {:corrupt, {:artifact, ^digest}} = reason} =
@@ -1464,7 +1464,7 @@ defmodule Opus.AdmissionTest do
     @damage_answers [
       {:head_corrupt, "prof_own"},
       {:corrupt, {:profile, "prof_own"}},
-      {:corrupt, {:component_graph, @own_root}}
+      {:corrupt, {:entry_graph, @own_root}}
     ]
 
     # Neither Sanctum nor admission can read `Aqua`, so the loader's one
@@ -1582,7 +1582,7 @@ defmodule Opus.AdmissionTest do
   defp build(module, type), do: flunk("no value of #{inspect(module)}'s #{inspect(type)}")
 
   defp cached?(ctx, reference) do
-    case Arca.Cache.get(Arca.Cache.Keys.component_meta(Sanctum.Context.actor(ctx), reference)) do
+    case Arca.Cache.get(Arca.Cache.Keys.entry_meta(Sanctum.Context.actor(ctx), reference)) do
       {:ok, _} -> {:ok, :cached}
       :miss -> :miss
     end

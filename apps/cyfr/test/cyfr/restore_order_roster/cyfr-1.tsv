@@ -9,7 +9,7 @@ apps/cyfr/test/sanctum/consent/bootstrap_golden_test.exs	2	pending
 apps/cyfr/test/sanctum/consent/bootstrap_selection_test.exs	2	pending
 apps/cyfr/test/sanctum/consent/bootstrap_test.exs	1	pending
 apps/cyfr/test/sanctum/consent/commit_test.exs	2	pending
-apps/cyfr/test/sanctum/consent/components_test.exs	1	pending
+apps/cyfr/test/sanctum/consent/entries_test.exs	1	pending
 apps/cyfr/test/sanctum/consent/flow_test.exs	1	pending
 apps/cyfr/test/sanctum/consent/plan_test.exs	5	pending
 apps/cyfr/test/sanctum/consent/registration_binding_test.exs	1	pending

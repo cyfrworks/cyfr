@@ -9,7 +9,7 @@ defmodule Cyfr.MemoryBoundTest do
   the runner's own memory bound is reached, and the runner stays clean for
   its athanor's next run: a guest declaring a second linear memory, or a
   table past the bound, is refused at instantiation in the engine's words
-  ("Component instantiation failed: ...") in the run's row and the
+  ("Reagent instantiation failed: ...") in the run's row and the
   caller's result; a guest that grows its memory and its table
   reaches the consented total and the table bound exactly and is refused
   past them, and completes. Each run of the athanor here runs in the one
@@ -155,7 +155,7 @@ defmodule Cyfr.MemoryBoundTest do
     {result, row, runner} = run!(ctx, "extra_memory", 64 * @mib)
 
     refused =
-      "Component instantiation failed: resource limit exceeded: memory count too high at 2"
+      "Reagent instantiation failed: resource limit exceeded: memory count too high at 2"
 
     assert result == {:error, refused}
     assert row.status == "failed"
@@ -177,7 +177,7 @@ defmodule Cyfr.MemoryBoundTest do
 
     assert result ==
              {:error,
-              "Component instantiation failed: table minimum size of 20001 elements exceeds " <>
+              "Reagent instantiation failed: table minimum size of 20001 elements exceeds " <>
                 "table limits"}
 
     assert row.status == "failed"

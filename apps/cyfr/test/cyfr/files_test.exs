@@ -86,7 +86,7 @@ defmodule Arca.FilesTest do
     Application.put_env(:arca, :base_path, Path.join(base, "data"))
     Application.put_env(:arca, :seed_path, seed)
 
-    Arca.Test.UnitFixtures.seed_component!("r", "local", "shelf", "1.0.0",
+    Arca.Test.UnitFixtures.seed_entry!("r", "local", "shelf", "1.0.0",
       manifest: %{"version" => "1.0.0", "description" => "shipped"},
       wasm: @valid_wasm
     )
@@ -919,7 +919,7 @@ defmodule Arca.FilesTest do
 
     assert message ==
              "'entries/acme/r/theirs/1.0.0/notes.txt': " <>
-               Prima.ComponentNamespace.message(:not_local_namespace, "acme")
+               Prima.EntryNamespace.message(:not_local_namespace, "acme")
   end
 
   test "accepted custody survives the sender deleting the file, without overwriting recipient bytes" do

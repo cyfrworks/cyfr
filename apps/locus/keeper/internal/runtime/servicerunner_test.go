@@ -22,12 +22,12 @@ import (
 // The service with the checkout's runner, and what its status and log say.
 
 // A start for this boot runs a real runner, which reaches the host over the
-// wire as the attempt it was given: attach, its component, its completion,
+// wire as the attempt it was given: attach, its reagent, its completion,
 // each call naming its execution, the service and the boot; a clean
 // completion is not reported.
 func TestAStartRunsARealRunnerThatReachesTheHostAsItsAttempt(t *testing.T) {
 	r := startService(t, realRunners)
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	r.started(a)
 	r.waitUntil("the run's completion", func() bool { return len(r.host.Requests("complete")) == 1 })
 	var ops []string
@@ -53,7 +53,7 @@ func TestAStartRunsARealRunnerThatReachesTheHostAsItsAttempt(t *testing.T) {
 // here not_found.
 func TestAKillStopsARealRunnerItsExitIsReportedOnceAndTheKillIsIdempotent(t *testing.T) {
 	r := startService(t, realRunners)
-	a := r.attempt(component(t, "spin.wasm"))
+	a := r.attempt(reagent(t, "spin.wasm"))
 	r.started(a)
 	r.waitUntil("the runner attached its attempt", func() bool { return len(r.host.Requests("attach")) == 1 })
 	if status, answer := r.kill(a.Assignment.ExecutionID); status != 200 || answer != okAnswer {
@@ -70,14 +70,14 @@ func TestAKillStopsARealRunnerItsExitIsReportedOnceAndTheKillIsIdempotent(t *tes
 }
 
 // A host call whose answer is lost taints the real runner that made it,
-// which is never handed out again: its component's fetch answered with
+// which is never handed out again: its reagent's fetch answered with
 // nothing that opens, the runner closes its attempt failed, its completion
 // unclean, and the pool ends it; the completion is reported once, naming
 // the attempt CYFR already closed, as every unclean completion is. The
 // next start is run by a fresh runner.
 func TestAHostCallWhoseAnswerIsLostTaintsTheRealRunnerWhichIsNeverHandedOutAgain(t *testing.T) {
 	r := startService(t, realRunners)
-	echo := component(t, "echo.wasm")
+	echo := reagent(t, "echo.wasm")
 	r.host.Answer("fetch_artifact", runtimetest.Drop())
 	lost := r.fresh()
 	a := r.attempt(echo)
@@ -114,7 +114,7 @@ func TestAGuestStoppedAtItsTimeoutTaintsItsRealRunnerAndNoProcessIsLeft(t *testi
 	if pid <= 0 {
 		t.Fatalf("the fresh runner's process is %d", pid)
 	}
-	a := r.attempt(component(t, "spin.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = 500 * time.Millisecond })
+	a := r.attempt(reagent(t, "spin.wasm"), func(o *runtimetest.AttemptOptions) { o.Timeout = 500 * time.Millisecond })
 	r.started(a)
 	r.waitUntil("the attempt's fail", func() bool { return len(r.host.Requests("fail")) == 1 })
 	equal(t, "the runners that attached", attachRunners(r), []any{stopped.ID()})
@@ -144,7 +144,7 @@ func attachRunners(r *serviceRig) []any {
 // service's dispatch key, each on the runner control's roster (D7).
 func TestARealRunnersEventsReachTheHostInASignedBatch(t *testing.T) {
 	r := startService(t, realRunners)
-	r.started(r.attempt(component(t, "echo.wasm")))
+	r.started(r.attempt(reagent(t, "echo.wasm")))
 	r.waitUntil("a batch of events", func() bool { return len(r.host.Requests("report_events")) > 0 })
 	roster := map[string]bool{}
 	for _, e := range runnerwire.Roster() {
@@ -177,7 +177,7 @@ func TestTheStatusIsTheServicesState(t *testing.T) {
 	if len(runners) != 4 || runners["busy"] == nil || runners["idle"] == nil || runners["tainted"] == nil || runners["fresh"] == nil {
 		t.Fatalf("the runners counted are %v", runners)
 	}
-	a := r.attempt(component(t, "echo.wasm"))
+	a := r.attempt(reagent(t, "echo.wasm"))
 	r.running(a)
 	equal(t, "what the status holds", r.attempts(), []string{a.Assignment.Attempt})
 }
@@ -196,7 +196,7 @@ func TestAKeeperThatRefusesRunnersIsNamedInTheStatusAndAStartIsRefusedWithIt(t *
 	if refusal["reason"] != "memory_unavailable" || !strings.Contains(message, "writable-cgroups=true") || len(refusal) != 2 {
 		t.Fatalf("the status's refusal is %v", refusal)
 	}
-	status, answer := r.start(r.attempt(component(t, "echo.wasm")))
+	status, answer := r.start(r.attempt(reagent(t, "echo.wasm")))
 	if want := `{"v":4,"error":"unavailable","message":"` + message + `","reason":"memory_unavailable"}`; status != 503 || answer != want {
 		t.Fatalf("the start was answered %d %s", status, answer)
 	}
@@ -239,7 +239,7 @@ exec sleep 600`}
 			}
 		}
 		r = startService(t, answering)
-		a := r.attempt(component(t, "echo.wasm"))
+		a := r.attempt(reagent(t, "echo.wasm"))
 		r.started(a)
 		got := attemptsOf(r.report())
 		if !slices.Equal(sorted(got), sorted([]string{a.Assignment.Attempt, "att_child"})) {
@@ -252,7 +252,7 @@ exec sleep 600`}
 // a run, its kill, its report and a refused start among them.
 func TestNothingTheServiceLogsOrAnswersCarriesAKey(t *testing.T) {
 	r := startService(t, realRunners)
-	a := r.attempt(component(t, "spin.wasm"))
+	a := r.attempt(reagent(t, "spin.wasm"))
 	var answers []string
 	_, answer := r.start(a)
 	answers = append(answers, answer)
@@ -260,7 +260,7 @@ func TestNothingTheServiceLogsOrAnswersCarriesAKey(t *testing.T) {
 	_, answer = r.kill(a.Assignment.ExecutionID)
 	answers = append(answers, answer)
 	r.report()
-	refused := r.attempt(component(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Boot = "boot_other" })
+	refused := r.attempt(reagent(t, "echo.wasm"), func(o *runtimetest.AttemptOptions) { o.Boot = "boot_other" })
 	_, answer = r.start(refused)
 	answers = append(answers, answer)
 	said := strings.Join(append(r.log.all(), answers...), "\n")

@@ -544,7 +544,7 @@ defmodule Opus.Host do
 
   @doc """
   The needs the running node's manifest declares, read through
-  `Opus.Admission.inspect_component/2` at the attempt's pinned reference
+  `Opus.Admission.inspect_entry/2` at the attempt's pinned reference
   and held to the node's trusted digest: at a root the digest its
   consent's activation graph pins for it, at a child its reagent's
   release digest, which the child's transition was stepped with. `:error`
@@ -554,12 +554,12 @@ defmodule Opus.Host do
   @spec node_needs(Attempt.caller(), Attempt.chain()) ::
           {:ok, [map()]} | :error
   def node_needs(caller, chain) do
-    with {:ok, _ref, component} <-
-           Opus.Admission.inspect_component(chain.ctx, chain.component_ref),
+    with {:ok, _ref, entry} <-
+           Opus.Admission.inspect_entry(chain.ctx, chain.entry_ref),
          digest when is_binary(digest) and digest != "" <-
-           trusted_digest(caller, chain, component),
-         true <- component["release_digest"] == digest,
-         {:ok, manifest} <- Prima.Manifest.decode_strict(component["manifest"]),
+           trusted_digest(caller, chain, entry),
+         true <- entry["release_digest"] == digest,
+         {:ok, manifest} <- Prima.Manifest.decode_strict(entry["manifest"]),
          needs when is_list(needs) <- Prima.Manifest.Needs.from_manifest(manifest) do
       {:ok, needs}
     else
@@ -567,14 +567,14 @@ defmodule Opus.Host do
     end
   end
 
-  defp trusted_digest(caller, %{authority: authority} = chain, component) do
+  defp trusted_digest(caller, %{authority: authority} = chain, entry) do
     if caller.execution_id == chain.root_execution_id do
       case Prima.Authority.current_node(authority) do
         {:ok, node} -> Map.get(authority.activation, node)
         :unbound -> nil
       end
     else
-      component["release_digest"]
+      entry["release_digest"]
     end
   end
 

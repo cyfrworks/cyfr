@@ -220,14 +220,14 @@ func (h *Host) Answer(op string, a Answer) {
 	h.Script(op, func(map[string]any, Call) Answer { return a })
 }
 
-// Artifact registers a component's bytes, which fetch_artifact answers by
+// Artifact registers a reagent's bytes, which fetch_artifact answers by
 // their digest, and answers the digest.
-func (h *Host) Artifact(component []byte) string {
-	sum := sha256.Sum256(component)
+func (h *Host) Artifact(reagent []byte) string {
+	sum := sha256.Sum256(reagent)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.artifacts[digest] = component
+	h.artifacts[digest] = reagent
 	return digest
 }
 
@@ -390,7 +390,7 @@ func (h *Host) write(w http.ResponseWriter, req *http.Request, keys workerauth.A
 }
 
 // byDefault is what an operation with no script answers: enough for a
-// runner to attach, fetch its component, renew, emit and close.
+// runner to attach, fetch its reagent, renew, emit and close.
 func (h *Host) byDefault(op string, args map[string]any) Answer {
 	switch op {
 	case "attach":
@@ -421,12 +421,12 @@ func (h *Host) byDefault(op string, args map[string]any) Answer {
 	case "fetch_artifact":
 		digest, _ := args["digest"].(string)
 		h.mu.Lock()
-		component, ok := h.artifacts[digest]
+		reagent, ok := h.artifacts[digest]
 		h.mu.Unlock()
 		if !ok {
 			return Refuse("not_found", nil)
 		}
-		return Ok(base64.StdEncoding.EncodeToString(component))
+		return Ok(base64.StdEncoding.EncodeToString(reagent))
 	case "take_rate", "record_denial", "release_child":
 		return Ok(true)
 	case "egress_pin":
@@ -439,7 +439,7 @@ func (h *Host) byDefault(op string, args map[string]any) Answer {
 type AttemptOptions struct {
 	Service, Boot string
 	AthanorID     string
-	Component     []byte // its bytes, registered as an artifact
+	Reagent       []byte // its bytes, registered as an artifact
 	// Input is its input, the call document (Prima.Call) the runner calls
 	// its reagent with; when nil, compute called with the input "fixture",
 	// the one function echo, spin and the hostile guests export.
@@ -507,7 +507,7 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 		o.Service = o.Parent.Assignment.Service
 		o.Boot = o.Parent.Assignment.Boot
 	}
-	digest := h.Artifact(o.Component)
+	digest := h.Artifact(o.Reagent)
 	h.mu.Lock()
 	h.seq++
 	seq := h.seq
@@ -524,7 +524,7 @@ func (h *Host) Attempt(o AttemptOptions) Attempt {
 		"root_execution_id": root, "athanor_id": o.AthanorID,
 		"actor":        map[string]any{"authenticated": true, "user_id": "usr_01a09fee-0000-7000-8000-000000000003"},
 		"authority":    authorityOf(o),
-		"component":    map[string]any{"ref": "r:local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "digest": digest, "declared_needs": []any{}},
+		"reagent":      map[string]any{"ref": "r:local.fixture-" + strconv.Itoa(seq) + ":0.1.0", "digest": digest, "declared_needs": []any{}},
 		"input_digest": "sha256:" + hex.EncodeToString(inputSum[:]),
 		"timeout_ms":   uint64(o.Timeout.Milliseconds()), "deadline": now + uint64(o.Timeout.Milliseconds()),
 		"lease_until": now + 60_000,

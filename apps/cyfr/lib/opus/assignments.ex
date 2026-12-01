@@ -50,7 +50,7 @@ defmodule Opus.Assignments do
           required(:ctx) => Context.t(),
           required(:record) => Record.t(),
           required(:authority) => Authority.t(),
-          required(:component) => Assignment.component(),
+          required(:reagent) => Assignment.reagent(),
           required(:input) => Prima.Call.t(),
           required(:timeout_ms) => pos_integer(),
           required(:service) => String.t(),
@@ -114,7 +114,7 @@ defmodule Opus.Assignments do
       athanor_id: record.athanor_id,
       actor: actor(admitted.ctx),
       authority: Authority.to_wire(admitted.authority),
-      component: admitted.component,
+      reagent: admitted.reagent,
       input_digest: Prima.Digest.sha256(input),
       timeout_ms: admitted.timeout_ms,
       # The subtree deadline admission settled, already capped by the

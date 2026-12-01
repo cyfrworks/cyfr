@@ -248,7 +248,7 @@ defmodule Aqua.PageCallsTest do
     }
 
     unit =
-      Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+      Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
         manifest: manifest,
         files: [{"index.html", "<html><head></head><body>t</body></html>"}]
       )

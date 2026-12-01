@@ -279,7 +279,7 @@ defmodule Cyfr.RetentionSchedulerTest do
   describe "the webhook deliveries" do
     test "the sweep keeps a claim inside the idempotency window and drops one past it" do
       ctx = Sanctum.TestContext.local()
-      Sanctum.Test.ComponentHelpers.register_test_component("handler", "1.0.0", "r", %{})
+      Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
       profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.handler")
 
       {:ok, %{slug: slug}} =

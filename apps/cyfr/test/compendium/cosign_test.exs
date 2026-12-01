@@ -35,7 +35,7 @@ defmodule Compendium.CosignTest do
 
   # Keyless verification against `.*` identity and `.*` issuer accepts a
   # signature from anyone who can obtain a Sigstore certificate — while the
-  # component row it feeds records `signature_verified: true`. An operator
+  # entry row it feeds records `signature_verified: true`. An operator
   # who wants keyless has to say whose signature counts, and the refusal
   # comes before cosign runs.
   describe "a verification names a signer" do
@@ -192,7 +192,7 @@ defmodule Compendium.CosignTest do
         assert {:ok, signer} = Cosign.verify(@reference, @digest)
 
         row = %{
-          "source" => Prima.ComponentSource.oci(),
+          "source" => Prima.EntrySource.oci(),
           "signature_verified" => true,
           "signer_identity" => signer.identity,
           "signer_issuer" => signer.issuer

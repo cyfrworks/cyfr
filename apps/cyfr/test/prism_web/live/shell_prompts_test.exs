@@ -64,7 +64,7 @@ defmodule PrismWeb.ShellPromptsTest do
     {:ok, conn: conn, user: user, athanor: athanor, ctx: ctx}
   end
 
-  # A tincture version in the athanor's tree and its component row, with
+  # A tincture version in the athanor's tree and its entry row, with
   # `tincture` merged into its `tincture` block, granted as the person
   # would grant it (`Sanctum.Test.ConsentFixtures.grant_tincture!/3`).
   defp lay!(ctx, name, tincture, files) do
@@ -75,7 +75,7 @@ defmodule PrismWeb.ShellPromptsTest do
       "tincture" => tincture
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
       manifest: manifest,
       files: files
     )
@@ -85,7 +85,7 @@ defmodule PrismWeb.ShellPromptsTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",

@@ -101,7 +101,7 @@ export function decodeCredentialClosed(data, frame) {
 
 const FRAME_ID = /^[A-Za-z0-9_-]{8,64}$/
 // An entry's reference begins with its kind, one letter: r a reagent, t a
-// tincture. The rest is the server's to read (`Prima.ComponentRef`).
+// tincture. The rest is the server's to read (`Prima.EntryRef`).
 const ENTRY_REF = /^(r|t):\S+$/
 const MAX_TITLE = 120
 // A desktop control's or widget's id (`Prima.TinctureWire.control?/1`).

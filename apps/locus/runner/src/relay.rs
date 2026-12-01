@@ -85,7 +85,7 @@ pub const MAX_FETCHES: usize = 16;
 /// The most of those calls that guests' imports hold at once
 /// (`crate::host::Op::guest`): the other 16 places are only the runner's
 /// own calls', so no number of calls guests start keeps an attach, a
-/// renewal, a close, a fetch of a component, a denial's report or a
+/// renewal, a close, a fetch of a reagent, a denial's report or a
 /// release from a place; those wait only for each other.
 pub const MAX_GUEST_CALLS: usize = 48;
 
@@ -1508,7 +1508,7 @@ impl Relay {
     }
 
     /// Carry `attempt` too, another attempt of the subtree it carries (a
-    /// formula's child); whether it does: never on a relay that carries no
+    /// reagent's child); whether it does: never on a relay that carries no
     /// subtree or is closed.
     pub async fn admit(&self, attempt: &str) -> bool {
         let (reply, answer) = tokio::sync::oneshot::channel();

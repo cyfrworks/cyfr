@@ -339,7 +339,7 @@ defmodule Cyfr.ApplicationTest do
     # Builds run on the control plane's own task supervisor and nowhere
     # else: this server starts no builder, and a build's request, watcher and
     # registration stop before the bookkeeping they write through.
-    test "the builds' task supervisor starts under the component subtree, and no builder does" do
+    test "the builds' task supervisor starts under the Compendium subtree, and no builder does" do
       started = Compendium.Supervisor |> started_ids()
 
       assert Compendium.Builds.TaskSupervisor in started

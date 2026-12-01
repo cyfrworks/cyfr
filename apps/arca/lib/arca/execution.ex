@@ -523,7 +523,7 @@ defmodule Arca.Execution do
             :athanor_id,
             :request_id,
             :function,
-            :component_digest,
+            :reference_digest,
             :started_at,
             :completed_at,
             :duration_ms,

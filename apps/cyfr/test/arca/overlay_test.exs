@@ -220,16 +220,16 @@ defmodule Arca.OverlayTest do
   end
 
   describe "the locator wiring matches the entry path's shape" do
-    # The unit grammar is `Compendium.ComponentPath`'s to own; the boot
+    # The unit grammar is `Compendium.EntryPath`'s to own; the boot
     # installs it as the root's `Arca.Storage.UnitLocator` so `Arca` never
     # gains a compile dependency on Compendium. This witness is the link.
     test "an entry's path locates to its version_dir unit, manifest sentinel" do
-      vd = Compendium.ComponentPath.version_dir("r", "local", "n", "1.0.0")
+      vd = Compendium.EntryPath.version_dir("r", "local", "n", "1.0.0")
 
       assert Arca.Storage.locate(vd ++ ["src", "lib.rs"]) ==
-               {:dir, vd, Compendium.ComponentPath.manifest_name()}
+               {:dir, vd, Compendium.EntryPath.manifest_name()}
 
-      assert Arca.Storage.locate(vd) == {:dir, vd, Compendium.ComponentPath.manifest_name()}
+      assert Arca.Storage.locate(vd) == {:dir, vd, Compendium.EntryPath.manifest_name()}
       assert Arca.Storage.locate(Enum.take(vd, 4)) == :above_unit
       assert Arca.Storage.locate(["data", "x"]) == :not_overlaid
       assert Arca.Storage.locate([]) == :not_overlaid
@@ -2028,7 +2028,7 @@ defmodule Arca.OverlayTest do
     # holds in front of its reader.
     #
     # An entry version is a DIRECTORY unit whose sentinel is its
-    # manifest (`Compendium.ComponentPath.locate/1`), which is the
+    # manifest (`Compendium.EntryPath.locate/1`), which is the
     # load-bearing detail: a crashed write leaves the manifest absent, so
     # there is nothing to read even if the directory lists.
     test "a unit whose manifest never landed cannot be read", %{actor: actor} do

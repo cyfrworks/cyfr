@@ -24,23 +24,23 @@ defmodule Compendium.Provenance do
   (`seed/entries/local/{kind}/{name}/{version}/`).
   """
 
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Sanctum.Context
 
   @type t :: :bundled | :bundled_modified | :user | :remote
 
   @doc """
-  Classify one registry row (an `Arca.ComponentStorage` component map).
+  Classify one registry row (an `Arca.EntryStorage` entry map).
   A storage outage answers `{:error, term}` — provenance derived from a
   tree that cannot be read is not provenance.
   """
   @spec of(Context.t(), map()) :: {:ok, t()} | {:error, term()}
-  def of(%Context{} = ctx, component) do
-    if Compendium.Source.remote?(Map.get(component, :source)) do
+  def of(%Context{} = ctx, entry) do
+    if Compendium.Source.remote?(Map.get(entry, :source)) do
       {:ok, :remote}
     else
       with {:ok, status} <-
-             Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), version_dir(component)) do
+             Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), version_dir(entry)) do
         {:ok, of_status(status)}
       end
     end
@@ -76,11 +76,11 @@ defmodule Compendium.Provenance do
   @spec status(Context.t(), map()) ::
           {:ok, %{provenance: t(), drift: :pristine | {:modified, map()} | nil}}
           | {:error, term()}
-  def status(%Context{} = ctx, component) do
-    if Compendium.Source.remote?(Map.get(component, :source)) do
+  def status(%Context{} = ctx, entry) do
+    if Compendium.Source.remote?(Map.get(entry, :source)) do
       {:ok, %{provenance: :remote, drift: nil}}
     else
-      unit_dir = version_dir(component)
+      unit_dir = version_dir(entry)
 
       case Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), unit_dir) do
         {:ok, :shipped} ->
@@ -121,7 +121,7 @@ defmodule Compendium.Provenance do
           {:ok,
            [
              %{
-               component: map(),
+               entry: map(),
                provenance: t(),
                shipped_versions: [String.t()],
                superseded: boolean(),
@@ -132,7 +132,7 @@ defmodule Compendium.Provenance do
           | {:error, term()}
   def annotate(%Context{} = ctx, rows) when is_list(rows) do
     with {:ok, statuses} <-
-           Arca.Overlay.unit_statuses(Sanctum.Context.actor(ctx), ComponentPath.root()),
+           Arca.Overlay.unit_statuses(Sanctum.Context.actor(ctx), EntryPath.root()),
          {:ok, catalog} <- shipped_catalog(rows) do
       annotated =
         Enum.map(rows, fn row ->
@@ -159,7 +159,7 @@ defmodule Compendium.Provenance do
                 %{forked_from: forked, upstream_superseded: superseded}
             end
 
-          %{component: row} |> Map.merge(base) |> Map.merge(lineage)
+          %{entry: row} |> Map.merge(base) |> Map.merge(lineage)
         end)
 
       {:ok, annotated}
@@ -182,11 +182,11 @@ defmodule Compendium.Provenance do
             upstream_superseded: boolean()
           }
           | nil
-  def upstream_status(%Context{} = ctx, component) do
-    with forked when is_binary(forked) <- forked_from(component),
-         {:ok, %Prima.ComponentRef{} = cref} <- Prima.ComponentRef.parse(forked),
+  def upstream_status(%Context{} = ctx, entry) do
+    with forked when is_binary(forked) <- forked_from(entry),
+         {:ok, %Prima.EntryRef{} = cref} <- Prima.EntryRef.parse(forked),
          {:ok, rows} <-
-           Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx),
+           Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx),
              name: cref.name,
              publisher: cref.namespace,
              kind: cref.kind,
@@ -211,7 +211,7 @@ defmodule Compendium.Provenance do
   @spec overview(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def overview(%Context{} = ctx) do
     with {:ok, rows} <-
-           Arca.ComponentStorage.list_components(Sanctum.Context.actor(ctx), limit: :none) do
+           Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx), limit: :none) do
       annotate(ctx, rows)
     end
   end
@@ -264,7 +264,7 @@ defmodule Compendium.Provenance do
   """
   @spec shipped_versions(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def shipped_versions(kind, name) when is_binary(kind) and is_binary(name) do
-    prefix = seed_path(ComponentPath.name_dir(kind, ComponentPath.default_publisher(), name))
+    prefix = seed_path(EntryPath.name_dir(kind, EntryPath.default_publisher(), name))
 
     with :ok <- valid_kind(kind),
          {:ok, entries} <- Arca.list_typed(Prima.Actor.system(), prefix) do
@@ -275,7 +275,7 @@ defmodule Compendium.Provenance do
   defp sort_versions_desc(versions), do: Compendium.Semver.sort_desc(versions)
 
   defp valid_kind(kind) do
-    case Prima.ComponentRef.validate_kind(kind) do
+    case Prima.EntryRef.validate_kind(kind) do
       :ok -> :ok
       {:error, sentence} -> {:error, {:invalid_kind, sentence}}
     end
@@ -289,13 +289,13 @@ defmodule Compendium.Provenance do
   under a seed-only key: a version directory is immutable.
   """
   @spec shipped_release_digest(map()) :: {:ok, String.t()} | {:error, term()}
-  def shipped_release_digest(component) when is_map(component) do
-    publisher = ComponentPath.normalize_publisher(Map.get(component, :publisher))
-    name = Map.get(component, :name)
-    version = Map.get(component, :version)
+  def shipped_release_digest(entry) when is_map(entry) do
+    publisher = EntryPath.normalize_publisher(Map.get(entry, :publisher))
+    name = Map.get(entry, :name)
+    version = Map.get(entry, :version)
 
     cond do
-      Map.get(component, :kind) != "r" ->
+      Map.get(entry, :kind) != "r" ->
         {:error, :not_wasm_unit}
 
       not (is_binary(name) and name != "" and is_binary(version) and version != "") ->
@@ -320,12 +320,12 @@ defmodule Compendium.Provenance do
   end
 
   defp compute_seed_release(publisher, name, version) do
-    prefix = seed_path(ComponentPath.version_dir("r", publisher, name, version))
+    prefix = seed_path(EntryPath.version_dir("r", publisher, name, version))
 
     with {:ok, manifest} <-
-           Arca.get_json(Prima.Actor.system(), prefix ++ [ComponentPath.manifest_name()]),
+           Arca.get_json(Prima.Actor.system(), prefix ++ [EntryPath.manifest_name()]),
          {:ok, manifest} <- Prima.Manifest.decode_strict(manifest),
-         {:ok, bytes} <- Arca.get(Prima.Actor.system(), prefix ++ [ComponentPath.wasm_name()]) do
+         {:ok, bytes} <- Arca.get(Prima.Actor.system(), prefix ++ [EntryPath.wasm_name()]) do
       digest = Prima.Digest.sha256(bytes)
       Compendium.ReleaseDigest.compute(digest, manifest)
     else
@@ -336,12 +336,12 @@ defmodule Compendium.Provenance do
 
   @doc false
   @spec version_dir(map()) :: [String.t()]
-  def version_dir(component) do
-    ComponentPath.version_dir(
-      Map.fetch!(component, :kind),
-      Map.get(component, :publisher),
-      component.name,
-      component.version
+  def version_dir(entry) do
+    EntryPath.version_dir(
+      Map.fetch!(entry, :kind),
+      Map.get(entry, :publisher),
+      entry.name,
+      entry.version
     )
   end
 end

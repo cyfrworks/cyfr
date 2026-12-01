@@ -216,7 +216,7 @@ fn duration(text: &str) -> Option<Sign> {
 }
 
 // The fields the edge's vault projects from each entry it binds, by the
-// names the component reads them under: the default binding's and each
+// names the reagent reads them under: the default binding's and each
 // named account's. A vault given `via` a label or `provided` by its
 // publisher binds no entry and projects none.
 fn attached(edge: &Map<String, Value>) -> Result<BTreeSet<String>, Refused> {

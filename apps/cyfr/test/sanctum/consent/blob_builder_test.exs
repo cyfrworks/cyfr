@@ -68,7 +68,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   defp publish!(ctx, name, manifest) do
     manifest = Map.merge(manifest, %{"name" => name, "version" => "1.0.0"})
 
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         @wasm,
@@ -80,7 +80,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
         unit_files: Cyfr.Test.Guests.unit_files(:reagent)
       )
 
-    component
+    entry
   end
 
   defp preview(ctx, subset, ref \\ @ref), do: Commit.preview(ctx, %{ref: ref, subset: subset})
@@ -213,8 +213,8 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       {:ok, authority} = Opus.authority_for(ctx, :default, @ref)
       granted = Blob.Edge.paths(authority.resources)
 
-      assert Prima.ComponentPath.path_granted?("data", granted)
-      refute Prima.ComponentPath.path_granted?("data/reports/a.md", granted)
+      assert Prima.EntryPath.path_granted?("data", granted)
+      refute Prima.EntryPath.path_granted?("data/reports/a.md", granted)
     end
 
     test "a narrowing that leaves the ask as it is is not shown as narrowed", %{ctx: ctx} do
@@ -413,7 +413,7 @@ defmodule Sanctum.Consent.BlobBuilderTest do
       {:ok, [owner]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @ref)
       {:ok, staged} = Commit.stage_publish(ctx, %{profile_id: owner.id})
 
-      # The owner's grant, not the component's ask, is what a public twin
+      # The owner's grant, not the reagent's ask, is what a public twin
       # may narrow.
       wider = %{@ref => %{"egress" => %{"domains" => ["api.b.two.example"]}}}
 
@@ -770,9 +770,9 @@ defmodule Sanctum.Consent.BlobBuilderTest do
   # it records: the builder reads every node at the release the closure
   # resolved.
   defp graph!(ctx, root) do
-    {:ok, ref} = Prima.ComponentRef.parse(root)
-    {:ok, row} = Sanctum.Consent.Components.get_latest(ctx, ref.name, ref.namespace, ref.kind)
-    {:ok, %{graph: graph}} = Sanctum.Consent.Components.resolve(ctx, row)
+    {:ok, ref} = Prima.EntryRef.parse(root)
+    {:ok, row} = Sanctum.Consent.Entries.get_latest(ctx, ref.name, ref.namespace, ref.kind)
+    {:ok, %{graph: graph}} = Sanctum.Consent.Entries.resolve(ctx, row)
     graph
   end
 end

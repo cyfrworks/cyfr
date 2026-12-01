@@ -254,7 +254,7 @@ defmodule Cyfr.SecretAuditTest do
       execution_id: id,
       attempt: row.attempt,
       fence: row.fence,
-      entry_ref: assignment.component.ref,
+      entry_ref: assignment.reagent.ref,
       consent_id: authority.consent_id,
       runner: row.claimed_by,
       service: RuntimeService.service()
@@ -389,7 +389,7 @@ defmodule Cyfr.SecretAuditTest do
             "message" => "NOT_GRANTED",
             "execution_id" => other.execution_id,
             "athanor_id" => "ath_forged",
-            "entry_ref" => other.component_ref
+            "entry_ref" => other.entry_ref
           }
         })
 
@@ -399,7 +399,7 @@ defmodule Cyfr.SecretAuditTest do
       assert [entry] = of(entries, @denied, mine.execution_id)
       assert entry.metadata.field == "NOT_GRANTED"
       assert entry.metadata.athanor_id == mine.athanor_id
-      assert entry.metadata.entry_ref == mine.component_ref
+      assert entry.metadata.entry_ref == mine.entry_ref
       assert entry.metadata.attempt == mine.attempt
       assert of(entries, @denied, other.execution_id) == []
     end
@@ -500,7 +500,7 @@ defmodule Cyfr.SecretAuditTest do
                execution_id: id,
                attempt: row.attempt,
                fence: row.fence,
-               entry_ref: assignment.component.ref,
+               entry_ref: assignment.reagent.ref,
                consent_id: consent_id,
                runner: row.claimed_by,
                service: RuntimeService.service(),

@@ -76,7 +76,7 @@ defmodule Prima.JCS do
 
   @doc """
   Canonicalize and hash: `"sha256:" <> lowercase hex`, matching the digest
-  convention used for component artifacts.
+  convention used for entry artifacts.
   """
   @spec hash(value()) :: {:ok, String.t()} | {:error, error()}
   def hash(term) do

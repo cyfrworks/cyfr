@@ -185,16 +185,16 @@ func hostWIT(t *testing.T) map[string]string {
 	return out
 }
 
-// A reagent's plan runs the component script with its WASM's file name,
+// A reagent's plan runs the reagent script with its WASM's file name,
 // no seed and no lock; its archive holds its sources, the template where
 // it carries no Cargo.toml and cyfr:host's WIT.
-func TestARustPlanRunsTheComponentScriptOnItsSourcesTheTemplateAndTheWIT(t *testing.T) {
+func TestARustPlanRunsTheReagentScriptOnItsSourcesTheTemplateAndTheWIT(t *testing.T) {
 	withRust(t)
 	plan, err := Prepare(context.Background(), request("rust", "reagent", false, "src/lib.rs", "pub fn f() {}"), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"/bin/sh", "-c", componentScript, "locus-build", "cyfr_reagent.wasm", "", ""}; !slices.Equal(plan.argv, want) {
+	if want := []string{"/bin/sh", "-c", reagentScript, "locus-build", "cyfr_reagent.wasm", "", ""}; !slices.Equal(plan.argv, want) {
 		t.Fatalf("argv %q", plan.argv[3:])
 	}
 	want := hostWIT(t)
@@ -270,7 +270,7 @@ func TestATincturePlanRunsTheTinctureScriptOnItsSources(t *testing.T) {
 // disk, which Locus.Builder reads too: one definition while both builders
 // exist.
 func TestTheScriptsAreTheFilesBothBuildersRead(t *testing.T) {
-	for name, embedded := range map[string]string{"component.sh": componentScript, "tincture.sh": tinctureScript, "notices.js": noticesScript} {
+	for name, embedded := range map[string]string{"reagent.sh": reagentScript, "tincture.sh": tinctureScript, "notices.js": noticesScript} {
 		disk, err := os.ReadFile(filepath.Join("scripts", name))
 		if err != nil {
 			t.Fatal(err)
@@ -306,7 +306,7 @@ func TestAPlanCarriesTheBuildsThreeNamesAlone(t *testing.T) {
 // names it: the first `name = "…"` at a line's start, its whitespace
 // ASCII's six, vertical tab among them; hyphens as underscores;
 // cyfr_reagent, the template's crate, where the manifest names none.
-func TestTheComponentIsNamedAfterTheCrate(t *testing.T) {
+func TestTheReagentIsNamedAfterTheCrate(t *testing.T) {
 	for manifest, want := range map[string]string{
 		"[package]\nname = \"a-b-c\"\n":                                    "a_b_c",
 		"[package]\n\v name\t=\f\"vt\"\n":                                  "vt",

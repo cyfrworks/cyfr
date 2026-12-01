@@ -25,12 +25,12 @@
 //! **A reagent's bytes** are compiled in memory, on the compile thread,
 //! only after they hash to their digest. The engine's configuration is
 //! what refuses each refused feature; a compile it refuses is classified
-//! there, after it, in `Prima.ComponentFeatures`'s order (`classify`):
+//! there, after it, in `Prima.ReagentFeatures`'s order (`classify`):
 //! valid with the refused features off, the failure is the engine's own,
-//! "Component compilation failed: ..."; otherwise valid with the
+//! "Reagent compilation failed: ..."; otherwise valid with the
 //! validator's defaults it uses a refused feature, and invalid it is no
 //! WebAssembly, each in Prima's sentence
-//! (`tests/fixtures/component_features.json`). Nothing validates on the
+//! (`tests/fixtures/reagent_features.json`). Nothing validates on the
 //! runner's own thread, so an attempt's budget, its lease and both
 //! channels run on whatever the compile thread is doing. A compile is
 //! kept for 15 minutes by digest, and leaves when they pass.
@@ -44,7 +44,7 @@
 //! budget, so the posts the run makes reserve what is left. The run has
 //! one store, its limits the one authority over its memory, tables and
 //! instances (`crate::imports::Guest`): a refused growth answers the guest
-//! -1, and an instantiation the store refuses reads "Component
+//! -1, and an instantiation the store refuses reads "Reagent
 //! instantiation failed: " and the engine's words, as any other
 //! instantiation failure does. The store sets its hostcall fuel
 //! (`crate::budget::FUEL_BYTES`), which bounds what one crossing from the
@@ -55,7 +55,7 @@
 //! run together; it yields at every epoch tick (10 ms), so whoever awaits
 //! it may stop waiting and drop it, its store with it. Its result, the
 //! reagent's own whatever its type says, completes the run, written in its
-//! JSON form. A trap reads "Component call failed for <function>: " and
+//! JSON form. A trap reads "Reagent call failed for <function>: " and
 //! the trap's own text. When the store refused the run's memory a growth
 //! past the node's `max_memory_bytes` before the trap, a sentence follows
 //! saying so, and that the reagent most likely ran out of memory (an
@@ -88,7 +88,7 @@ pub const KEPT_FOR: Duration = Duration::from_secs(15 * 60);
 const COMPILE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The features a reagent may not use, by wasmparser's names
-/// (`Prima.ComponentFeatures.refused/0`).
+/// (`Prima.ReagentFeatures.refused/0`).
 pub const REFUSED: [(&str, WasmFeatures); 13] = [
     ("cm-async-stackful", WasmFeatures::CM_ASYNC_STACKFUL),
     (
@@ -154,7 +154,7 @@ pub fn classify(bytes: &[u8]) -> Result<(), Unadmitted> {
 }
 
 /// The sentence of a refusal of the reagent of `digest`
-/// (`Prima.Refusal`'s, held to `tests/fixtures/component_features.json`).
+/// (`Prima.Refusal`'s, held to `tests/fixtures/reagent_features.json`).
 pub fn unadmitted(refusal: Unadmitted, digest: &str) -> String {
     match refusal {
         Unadmitted::FeatureRefused => format!(
@@ -434,7 +434,7 @@ struct Compiler {
     jobs: std::sync::mpsc::Sender<Job>,
 }
 
-/// One compile: the component's digest and bytes, and where its compile
+/// One compile: the reagent's digest and bytes, and where its compile
 /// or sentence goes.
 type Job = (
     String,
@@ -457,7 +457,7 @@ impl Compiler {
                             Ok(()) => words::not_compiled(&format!("{error:#}")),
                             Err(refusal) => {
                                 crate::log_line!(
-                                    "cyfr-runner: the component {digest} is refused ({refusal:?})"
+                                    "cyfr-runner: the reagent {digest} is refused ({refusal:?})"
                                 );
                                 unadmitted(refusal, &digest)
                             }

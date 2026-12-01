@@ -651,7 +651,7 @@ defmodule Opus.HostTest do
     test "take_rate counts the node's consented rate, only under its own bucket" do
       limits = %{Prima.Limits.defaults() | rate_limit: %{requests: 1, window: "1m"}}
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), limits: limits)
-      bucket = "http:" <> fixture.component_ref
+      bucket = "http:" <> fixture.entry_ref
 
       assert %{"ok" => true} = AttemptFixtures.call(fixture, "take_rate", %{"bucket" => bucket})
 
@@ -1286,7 +1286,7 @@ defmodule Opus.HostTest do
       # Each refusal is a recorded denial of the attempt's reagent, by its
       # reference, naming no URL.
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-      denials = Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
+      denials = Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
       assert [_, _] = denials
 
       for denial <- denials do
@@ -1305,7 +1305,7 @@ defmodule Opus.HostTest do
       # What decides is host state; a request naming a policy, a digest or
       # a node of its own is no attached request.
       for {member, value} <- [
-            {"component_policy", "any"},
+            {"reagent_policy", "any"},
             {"activation_digest", "sha256:seed-openai"},
             {"node_ref", "r:local.openai:2.0.0"}
           ] do
@@ -1334,7 +1334,7 @@ defmodule Opus.HostTest do
                |> Jason.decode!()
 
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
-      assert Enum.filter(rows, &(&1.entry_ref == fixture.component_ref)) == []
+      assert Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref)) == []
     end
 
     @tag :capture_log
@@ -1513,7 +1513,7 @@ defmodule Opus.HostTest do
       # caches what it read of them for the athanor; a later test sending
       # the vectors' reference must not find this one's.
       on_exit(fn ->
-        Arca.Cache.delete_match(Arca.Cache.Keys.match_component_meta(Sanctum.Context.actor(ctx)))
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Sanctum.Context.actor(ctx)))
 
         Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
         File.rm_rf!(test_path)
@@ -1775,7 +1775,7 @@ defmodule Opus.HostTest do
 
     digests =
       Map.new([root, target], fn node ->
-        {:ok, _ref, entry} = Opus.Admission.inspect_component(ctx, node <> ":0.1.0")
+        {:ok, _ref, entry} = Opus.Admission.inspect_entry(ctx, node <> ":0.1.0")
         {node, entry["release_digest"]}
       end)
 
@@ -1829,7 +1829,7 @@ defmodule Opus.HostTest do
     AttemptFixtures.attached!(
       ctx: ctx,
       authority: authority,
-      component_ref: node <> ":0.1.0",
+      entry_ref: node <> ":0.1.0",
       worker: Cyfr.Test.ScriptedWorker.endpoint(),
       reservation: true
     )
@@ -1909,7 +1909,7 @@ defmodule Opus.HostTest do
   defp rebound("push_deltas", %{"deltas" => deltas}, fixture),
     do: %{"deltas" => Enum.map(deltas, &Map.merge(&1, names_of(fixture)))}
 
-  defp rebound("take_rate", _args, fixture), do: %{"bucket" => "http:" <> fixture.component_ref}
+  defp rebound("take_rate", _args, fixture), do: %{"bucket" => "http:" <> fixture.entry_ref}
 
   # The address the vector's host resolves to, as a literal, so the pin
   # resolves nothing on the network (`Opus.Host.EgressTest` resolves

@@ -16,7 +16,7 @@ defmodule Prima.TinctureUrl do
       names the person, the version and the window, so the path names
       nothing else; `path` is the file's path inside the version.
 
-  `tests/fixtures/component_refs.json` pins the served-file grammar.
+  `tests/fixtures/entry_refs.json` pins the served-file grammar.
   """
 
   @asset_prefix "_s"

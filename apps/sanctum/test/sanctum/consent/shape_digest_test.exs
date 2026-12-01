@@ -38,10 +38,10 @@ defmodule Sanctum.Consent.ShapeDigestTest do
     test "presentation-only differences do not change the digest" do
       # Order carries no meaning in a grant.
       a =
-        Map.merge(@base, %{tool_actions: ["storage.read", "component.search"], slots: ["b", "a"]})
+        Map.merge(@base, %{tool_actions: ["storage.read", "entry.search"], slots: ["b", "a"]})
 
       b =
-        Map.merge(@base, %{tool_actions: ["component.search", "storage.read"], slots: ["a", "b"]})
+        Map.merge(@base, %{tool_actions: ["entry.search", "storage.read"], slots: ["a", "b"]})
 
       assert digest!(a) == digest!(b)
 
@@ -270,7 +270,7 @@ defmodule Sanctum.Consent.ShapeDigestTest do
       assert canonical["provides"] == @provided
     end
 
-    test "a credential need without hosts is refused, and a component-typed need takes none" do
+    test "a credential need without hosts is refused, and a reagent-typed need takes none" do
       for type <- ["api_key:openai.com", "oauth:google", "bundle:acme.example"],
           hostless <- [Map.delete(@need, :hosts), Map.put(@need, :hosts, [])] do
         need = Map.put(hostless, :type, type)
@@ -280,8 +280,8 @@ defmodule Sanctum.Consent.ShapeDigestTest do
                "#{inspect(need)} was accepted"
       end
 
-      component = %{name: "source", type: "reagent:local.db"}
-      {:ok, canonical} = ShapeDigest.normalize(Map.put(@base, :needs, [component]))
+      reagent = %{name: "source", type: "reagent:local.db"}
+      {:ok, canonical} = ShapeDigest.normalize(Map.put(@base, :needs, [reagent]))
       assert [need] = canonical["needs"]
       refute Map.has_key?(need, "hosts")
     end

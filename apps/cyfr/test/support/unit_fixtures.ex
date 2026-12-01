@@ -4,7 +4,7 @@
 defmodule Arca.Test.UnitFixtures do
   @moduledoc """
   Lay entry units for tests WITHOUT spelling the physical layout: the
-  version-dir shape is `Compendium.ComponentPath`'s, and where a unit's
+  version-dir shape is `Compendium.EntryPath`'s, and where a unit's
   bytes are kept is `Arca.Overlay`'s — a committed revision's prefix,
   resolved through the unit's row. Tests that hand-build `["entries",
   ...]` trees, or read a unit's files off the disk, re-spell what those
@@ -21,10 +21,10 @@ defmodule Arca.Test.UnitFixtures do
   exercises the real ingress wants. Its files are read back through the
   facade too (`unit_file!/3`, `unit_exists?/3`), and edited through it
   (`unit_write!/4`). A seed unit is install media and lands on the disk
-  the overlay reads it from (`seed_component!/5`).
+  the overlay reads it from (`seed_entry!/5`).
   """
 
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Cyfr.Test.Guests
 
   @doc """
@@ -44,8 +44,8 @@ defmodule Arca.Test.UnitFixtures do
     * `files:` — extra `{relative_path, content}` entries, the path a
       string with `/` between its segments
   """
-  def tenant_component!(ctx, kind, publisher, name, version, opts \\ []) do
-    unit = ComponentPath.version_dir(kind, publisher, name, version)
+  def tenant_entry!(ctx, kind, publisher, name, version, opts \\ []) do
+    unit = EntryPath.version_dir(kind, publisher, name, version)
 
     {:ok, _written} =
       Arca.Overlay.commit_unit(
@@ -62,7 +62,7 @@ defmodule Arca.Test.UnitFixtures do
   Lay one unit at `unit` (its path segments) from `files` — `{relative,
   bytes}` pairs, the path a string with `/` between its segments, the
   unit's completion object among them — as one commit through the
-  facade. The shape-agnostic form of `tenant_component!/6`, for a test
+  facade. The shape-agnostic form of `tenant_entry!/6`, for a test
   that spells the files itself. Returns the unit's segments.
   """
   def lay_unit!(ctx, unit, files) when is_list(unit) and is_list(files) do
@@ -98,12 +98,12 @@ defmodule Arca.Test.UnitFixtures do
 
   @doc """
   Lay an entry unit in the SEED tree (`:seed_path`) — install media the
-  overlay reads through. Same options as `tenant_component!/6`. Returns
+  overlay reads through. Same options as `tenant_entry!/6`. Returns
   the unit's absolute directory in the seed tree.
   """
-  def seed_component!(kind, publisher, name, version, opts \\ []) do
+  def seed_entry!(kind, publisher, name, version, opts \\ []) do
     seed = Application.fetch_env!(:arca, :seed_path)
-    dir = Path.join([seed | ComponentPath.version_dir(kind, publisher, name, version)])
+    dir = Path.join([seed | EntryPath.version_dir(kind, publisher, name, version)])
     File.mkdir_p!(dir)
 
     for {rel, content} <- unit_files(kind, publisher, name, version, opts) do
@@ -120,8 +120,8 @@ defmodule Arca.Test.UnitFixtures do
   `:seed_path` must be a writable tree, not the tracked repo seed.
   """
   def ship_and_register!(ctx, kind, publisher, name, version, opts \\ []) do
-    seed_component!(kind, publisher, name, version, opts)
-    unit = ComponentPath.version_dir(kind, publisher, name, version)
+    seed_entry!(kind, publisher, name, version, opts)
+    unit = EntryPath.version_dir(kind, publisher, name, version)
     :ok = Arca.Overlay.pull_shipped(Sanctum.Context.actor(ctx), unit)
     Compendium.Registry.register_from_arca(ctx, unit)
   end
@@ -199,7 +199,7 @@ defmodule Arca.Test.UnitFixtures do
       case {kind, Keyword.get(opts, :wasm, Guests.wasm(:reagent))} do
         {"t", _} -> []
         {"r", false} -> []
-        {"r", bytes} -> [{[List.last(ComponentPath.wasm_path(publisher, name, version))], bytes}]
+        {"r", bytes} -> [{[List.last(EntryPath.wasm_path(publisher, name, version))], bytes}]
       end
 
     wit =
@@ -210,7 +210,7 @@ defmodule Arca.Test.UnitFixtures do
       end
 
     extras = for {rel, content} <- Keyword.get(opts, :files, []), do: {segments(rel), content}
-    [{[ComponentPath.manifest_name()], manifest}] ++ artifact ++ wit ++ extras
+    [{[EntryPath.manifest_name()], manifest}] ++ artifact ++ wit ++ extras
   end
 
   defp segments(relative), do: relative |> String.split("/") |> Enum.reject(&(&1 == ""))

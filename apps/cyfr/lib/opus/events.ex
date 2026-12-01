@@ -72,7 +72,7 @@ defmodule Opus.Events do
   the last durable event of the stream; answers the id it was given.
 
   `opts`: `:origin` (required) — `"guest"` (with `:node`, the emitting
-  component) for guest-authored events on the authority path, `"host"`
+  reagent) for guest-authored events on the authority path, `"host"`
   for events the host itself emits. A consumer still treats an
   origin-less event as untrusted.
 

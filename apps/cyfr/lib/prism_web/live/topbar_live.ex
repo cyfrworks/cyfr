@@ -226,7 +226,7 @@ defmodule PrismWeb.TopbarLive do
   defp app_name(call) do
     ref = call.tincture_ref || call.reference
 
-    case is_binary(ref) && Prima.ComponentRef.parse(ref) do
+    case is_binary(ref) && Prima.EntryRef.parse(ref) do
       {:ok, %{name: name}} -> name
       _unnamed -> ref || call.request_id
     end

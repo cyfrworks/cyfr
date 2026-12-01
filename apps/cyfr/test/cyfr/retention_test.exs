@@ -482,7 +482,7 @@ defmodule Arca.RetentionTest do
   end
 
   describe "cleanup/3 projection_tombstone_days" do
-    @root Compendium.ComponentPath.root()
+    @root Compendium.EntryPath.root()
 
     test "prunes only acknowledged, ready tombstones older than the cutoff, and keeps the epoch",
          %{actor: actor} do

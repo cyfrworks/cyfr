@@ -17,7 +17,7 @@ defmodule Cyfr.Providers.Attention do
 
   | kind | the record | `id` | `label` | `since` | enters, leaves |
   |---|---|---|---|---|---|
-  | `grant_request` | a frame's request of the person, waiting in the shell that presents it (`Cyfr.Requests`) | the request | the operation it asks for, or the component a grant names | asked | asked; decided, expired, or withdrawn with its frame |
+  | `grant_request` | a frame's request of the person, waiting in the shell that presents it (`Cyfr.Requests`) | the request | the operation it asks for, or the entry a grant names | asked | asked; decided, expired, or withdrawn with its frame |
   | `confirmation` | the person's open confirmation of a sensitive change | its ref | its operation | opened | opened; consumed, cancelled, voided or expired |
   | `question` | a reagent's open question to the person before an action (`Sanctum.Questions`) | its ref | the reagent's name and the action's title: "<name> wants to <title>" | opened | opened; answered, expired, or withdrawn with its run |
   | `failed_run` | the newest failed top-level run of a reference the person ran, that no later run of it ended after | the reference | the reference | its end | failed; the reference's next top-level run's end |

@@ -4,7 +4,7 @@
 defmodule Compendium.Resolver do
   @moduledoc """
   The string-in/string-out adapter over the one resolver
-  (`Compendium.Component.resolve_component/2`): callers that hold a ref
+  (`Compendium.Entry.resolve_entry/2`): callers that hold a ref
   STRING and want a pinned ref string plus audit metadata (the executor,
   schedules, webhooks) speak this shape; everything that touches the
   registry to answer it lives with the owner.
@@ -34,7 +34,7 @@ defmodule Compendium.Resolver do
   """
 
   alias Sanctum.Context
-  alias Prima.ComponentRef
+  alias Prima.EntryRef
 
   @type resolution_metadata :: %{
           resolved_from: String.t(),
@@ -55,11 +55,11 @@ defmodule Compendium.Resolver do
   @spec resolve(Context.t(), String.t()) ::
           {:ok, String.t(), resolution_metadata()} | {:error, term()}
   def resolve(%Context{} = ctx, ref) when is_binary(ref) do
-    case ComponentRef.normalize_flexible(ref) do
-      {:ok, %ComponentRef{version: nil}} ->
-        with {:ok, component, resolved} <- Compendium.Component.resolve_component(ctx, ref) do
+    case EntryRef.normalize_flexible(ref) do
+      {:ok, %EntryRef{version: nil}} ->
+        with {:ok, entry, resolved} <- Compendium.Entry.resolve_entry(ctx, ref) do
           resolved_to =
-            ComponentRef.build(resolved.kind, resolved.namespace, resolved.name, resolved.version)
+            EntryRef.build(resolved.kind, resolved.namespace, resolved.name, resolved.version)
 
           {:ok, resolved_to,
            %{
@@ -67,13 +67,13 @@ defmodule Compendium.Resolver do
              resolved_to: resolved_to,
              was_resolved: true,
              resolved_at: DateTime.utc_now(),
-             digest: component.digest
+             digest: entry.digest
            }}
         end
 
       {:ok, parsed} ->
         # Already pinned — pass through, no registry lookup.
-        resolved_to = ComponentRef.to_string(parsed)
+        resolved_to = EntryRef.to_string(parsed)
 
         {:ok, resolved_to,
          %{

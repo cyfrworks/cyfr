@@ -26,7 +26,7 @@ defmodule Opus.RatesTest do
 
     {:ok,
      actor: Prima.Actor.in_athanor("ath_rates_#{System.unique_integer([:positive])}"),
-     bucket: "local.test-component:1.0.0"}
+     bucket: "local.test-reagent:1.0.0"}
   end
 
   defp policy(requests, window), do: %{rate_limit: %{requests: requests, window: window}}

@@ -27,7 +27,7 @@ defmodule Sanctum.Handle do
   bounded to 10 seconds and 16 KiB, follows no redirect, sends no
   credential, and the answer is not cached.
 
-  Refusals: `:invalid_handle` (a spelling `Prima.ComponentRef` refuses as
+  Refusals: `:invalid_handle` (a spelling `Prima.EntryRef` refuses as
   a personal slug, before any request), `:not_found` (no one holds the
   handle, a reserved one
   included, or its account is gone), `:registry_unavailable` (the
@@ -154,7 +154,7 @@ defmodule Sanctum.Handle do
   end
 
   defp spelled(handle) do
-    if Prima.ComponentRef.valid_personal_slug?(handle),
+    if Prima.EntryRef.valid_personal_slug?(handle),
       do: :ok,
       else: {:error, :invalid_handle}
   end

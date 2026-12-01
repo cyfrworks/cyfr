@@ -3,7 +3,7 @@
 
 defmodule Compendium.Archive do
   @moduledoc """
-  Pure compression/tar mechanics for component transit — bounded gzip
+  Pure compression/tar mechanics for entry transit — bounded gzip
   inflation (the decompression-bomb guard the tincture ingress rides) and
   tarball creation (the OCI push's `src/` layer). Nothing here knows
   registries, manifests or Arca paths: callers own the limits and what

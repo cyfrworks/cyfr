@@ -159,7 +159,7 @@ defmodule Aqua.Intents do
   # its owner, or a bare dotted name.
 
   defp entry_focus_ref(ref) do
-    case Prima.ComponentRef.parse(ref) do
+    case Prima.EntryRef.parse(ref) do
       {:ok, _} -> :ok
       {:error, _} -> check_id_shape(ref, "ui.entry.focus", "ref")
     end

@@ -77,12 +77,12 @@ func TestNew_AsksForTheKindsLetter(t *testing.T) {
 
 	forgetFlags(t, "new")
 	srv := newCLIServer(t, "")
-	_, err := runCLI(t, srv, "new", "catalyst", "my-api")
-	if err == nil || err.Error() != `cyfr new makes a reagent or a tincture, not "catalyst": cyfr new reagent <name> or cyfr new tincture <name>` {
-		t.Errorf("cyfr new catalyst answered %v", err)
+	_, err := runCLI(t, srv, "new", "plugin", "my-api")
+	if err == nil || err.Error() != `cyfr new makes a reagent or a tincture, not "plugin": cyfr new reagent <name> or cyfr new tincture <name>` {
+		t.Errorf("cyfr new plugin answered %v", err)
 	}
 	if srv.count() != 0 {
-		t.Errorf("cyfr new catalyst asked the server %d times", srv.count())
+		t.Errorf("cyfr new plugin asked the server %d times", srv.count())
 	}
 }
 

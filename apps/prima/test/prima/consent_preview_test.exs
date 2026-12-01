@@ -7,7 +7,7 @@ defmodule Prima.ConsentPreviewTest do
   preview holding a row of every kind reads and writes back to itself; a
   row of an unknown kind, a sentence, a narrowed kind that cannot narrow
   and every other malformed row are refused, and so is a preview naming
-  who may start the component, which no grant says. A
+  who may start the entry, which no grant says. A
   credential row is one binding: its source, destination, disclosure,
   suggestion, choice, account, key and lifetime travel with it, and a row
   missing its source, its key or its lifetime is refused. A preview names
@@ -251,7 +251,7 @@ defmodule Prima.ConsentPreviewTest do
     assert ConsentPreview.decode("rows") == {:error, {:invalid_field, "preview"}}
   end
 
-  test "a credential row's fields map each field the component reads to the entry field that answers it" do
+  test "a credential row's fields map each field the reagent reads to the entry field that answers it" do
     {:ok, %ConsentPreview{rows: rows}} = ConsentPreview.decode(vectors()["preview"])
     credentials = for %Row{kind: :credential, values: values} <- rows, do: values
 

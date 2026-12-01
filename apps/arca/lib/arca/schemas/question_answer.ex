@@ -6,7 +6,7 @@ defmodule Arca.Schemas.QuestionAnswer do
   A person's standing answer to one action of one entry, named by its
   publisher, kind and name, for one caller's text (`Prima.Question.Caller`)
   or `any`: `allow` or `deny`, until a time or, with no `until`, always.
-  The kind is the entry's letter (`Prima.ComponentRef.kinds/0`), so an
+  The kind is the entry's letter (`Prima.EntryRef.kinds/0`), so an
   answer given for `r:alice.x` never answers `t:alice.x`. The
   declaration's digest is the action's name and title it was given under,
   and `question_ref` the question it was given on, if any. The identity is
@@ -69,7 +69,7 @@ defmodule Arca.Schemas.QuestionAnswer do
     %__MODULE__{}
     |> cast(attrs, @fields, empty_values: [])
     |> validate_required(@fields -- [:until, :question_ref])
-    |> validate_inclusion(:kind, Prima.ComponentRef.kinds())
+    |> validate_inclusion(:kind, Prima.EntryRef.kinds())
     |> validate_inclusion(:effect, @effects)
     |> validate_format(:declaration_digest, @digest)
     |> validate_change(:caller, fn :caller, caller ->

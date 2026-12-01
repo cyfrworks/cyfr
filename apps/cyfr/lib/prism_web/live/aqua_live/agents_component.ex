@@ -1703,9 +1703,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
   defp detect_provider_from_ref(ref) when is_binary(ref) do
     # The grammar's own parser. `~r/r:[^.]+\\.([^:]+)/` reads up to the
     # FIRST dot, so a publisher with one in it — `stripe.com` — gave
-    # "com.api" as the provider. `Prima.ComponentRef` exists because the
+    # "com.api" as the provider. `Prima.EntryRef` exists because the
     # split is the last dot, not the first.
-    case Prima.ComponentRef.parse(ref) do
+    case Prima.EntryRef.parse(ref) do
       {:ok, %{kind: "r", name: name}} -> name
       _ -> nil
     end

@@ -4,7 +4,7 @@
 defmodule Prima.ManifestCapsTest do
   @moduledoc """
   The `caps` block's storage paths are spelled as the storage door reaches
-  them (`Prima.ComponentPath.door_path/1`): a path with an empty segment, a
+  them (`Prima.EntryPath.door_path/1`): a path with an empty segment, a
   `.` or `..` segment, or a trailing form other than one `/` is refused at
   every manifest write, so the blob parse, the preview and the door read
   one spelling. `"*"` is the grant grammar's wildcard, not a path. The

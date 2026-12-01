@@ -914,7 +914,7 @@ defmodule Arca.Repo.Migrations.Baseline do
   # ==========================================================================
 
   # An entry of the Compendium, keyed by its publisher, kind, name and
-  # version: the kind is its letter (`Prima.ComponentRef.kinds/0`), `r` a
+  # version: the kind is its letter (`Prima.EntryRef.kinds/0`), `r` a
   # reagent and `t` a tincture, so a reagent and a tincture may share a
   # name.
   defp entries do
@@ -1251,7 +1251,7 @@ defmodule Arca.Repo.Migrations.Baseline do
       add :reference, :string, null: false
       add :input_hash, :string
       add :user_id, :string, null: false
-      add :component_digest, :string
+      add :reference_digest, :string
       # The canonical name of the function a reagent's run calls
       # (`Prima.Call`); null for a turn or a tool call.
       add :function, :string

@@ -245,7 +245,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
   defp expected(_row, "source", "share"), do: ["a key shared with you"]
 
   defp expected(row, "source", "provided") do
-    {:ok, %{namespace: publisher}} = Prima.ComponentRef.parse(row["node"])
+    {:ok, %{namespace: publisher}} = Prima.EntryRef.parse(row["node"])
     ["provided by #{publisher} as public configuration"]
   end
 
@@ -280,8 +280,8 @@ defmodule Cyfr.ConsentPreviewRenderTest do
       ]
   end
 
-  # A credential's field map: each field the component reads, from the
-  # entry field that answers it, sorted by the component's field.
+  # A credential's field map: each field the reagent reads, from the
+  # entry field that answers it, sorted by the reagent's field.
   defp expected(_row, "fields", fields) when map_size(fields) == 0, do: ["Fields: none"]
 
   defp expected(_row, "fields", %{} = fields) do

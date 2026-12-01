@@ -85,7 +85,7 @@ def sha256_hex(data):
 
 
 def digest(data):
-    """A component digest as CYFR spells it: `sha256:` and the lowercase hex."""
+    """A reagent's digest as CYFR spells it: `sha256:` and the lowercase hex."""
     return "sha256:" + sha256_hex(data)
 
 

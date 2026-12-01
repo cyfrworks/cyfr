@@ -4,7 +4,7 @@
 ;; `sync_lift` beside a `subtask.cancel` builtin marked `async`, a cancel
 ;; that may block and so lets the guest's task wait inside the host's
 ;; event loop. Refused for `cm-more-async-builtins`
-;; (`Prima.ComponentFeatures`). Every builtin that feature gates is a
+;; (`Prima.ReagentFeatures`). Every builtin that feature gates is a
 ;; component-model async builtin, so the validator admits it only with
 ;; `cm-async` on too, which the runner's engine admits; it uses no other
 ;; refused feature. The validator's defaults leave

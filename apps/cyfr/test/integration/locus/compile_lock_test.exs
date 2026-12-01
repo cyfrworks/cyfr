@@ -14,7 +14,7 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
   use ExUnit.Case, async: false
 
   alias Compendium.Builds.Provider
-  alias Compendium.ComponentPath
+  alias Compendium.EntryPath
   alias Cyfr.Test.LocusService
 
   @moduletag :requires_rust
@@ -24,7 +24,7 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
   @moduletag timeout: @timeout_ms, ownership_timeout: @timeout_ms
 
   @reference "r:local.locker:0.1.0"
-  @src ComponentPath.version_dir("r", "local", "locker", "0.1.0") ++ ["src"]
+  @src EntryPath.version_dir("r", "local", "locker", "0.1.0") ++ ["src"]
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)

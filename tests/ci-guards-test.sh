@@ -6,6 +6,7 @@
 # stamp check, scripts/ci/config-seam.sh,
 # scripts/ci/retry.sh, scripts/ci/world-checks.sh,
 # scripts/ci/self-test-scope.sh, scripts/ci/storage-diagrams.py,
+# scripts/ci/vocabulary.sh (against a worktree of the checkout's HEAD),
 # scripts/ci/cluster-cell.sh,
 # scripts/ci/main-run.py and scripts/ci/reds.py (the last two against a
 # stand-in gh, the last with the workflow that runs it),
@@ -34,7 +35,7 @@ scratch=$(mktemp -d "${tmp%/}/cyfr-ci-guards-test.XXXXXX") || {
   echo "FAIL: cannot create a temporary directory"
   exit 1
 }
-trap 'rm -rf "$scratch"' EXIT
+trap 'git -C "$root" worktree remove --force "$scratch/vocabulary" > /dev/null 2>&1; rm -rf "$scratch"' EXIT
 
 # Neither the host's nor the runner's git configuration reaches the cases:
 # no signing, no hooks, no default-branch advice.
@@ -84,7 +85,7 @@ check() { if "$@"; then pass "$label"; else fail "$label"; fi; }
 v1=seed/entries/local/r/demo/1.0.0
 v2=seed/entries/local/r/demo/1.0.1
 
-# Two shipped versions of one component, the base of every seed case.
+# Two shipped versions of one reagent, the base of every seed case.
 seed_repo() {
   new_repo
   mkdir -p "$v1" "$v2"
@@ -639,14 +640,14 @@ if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'aqua payloads dat
 label="storage-diagrams follows a root spelled by an attribute bound to another module's function"
 new_repo
 diagram_layout storage.ex
-sed -i.bak 's|^  @layout \[$|  @entries_root hd(Prima.ComponentPath.base_prefix())\n  @layout [\n    {@entries_root, :tenant, @entries_root, :overlay, :shaped},|' storage.ex && rm storage.ex.bak
+sed -i.bak 's|^  @layout \[$|  @entries_root hd(Prima.EntryPath.base_prefix())\n  @layout [\n    {@entries_root, :tenant, @entries_root, :overlay, :shaped},|' storage.ex && rm storage.ex.bak
 mkdir -p apps/prima/lib/prima
-printf 'defmodule Prima.ComponentPath do\n  @entries_root "entries"\n  def base_prefix, do: [@entries_root]\nend\n' > apps/prima/lib/prima/component_path.ex
+printf 'defmodule Prima.EntryPath do\n  @entries_root "entries"\n  def base_prefix, do: [@entries_root]\nend\n' > apps/prima/lib/prima/entry_path.ex
 run_diagrams --layout storage.ex --roster
 if [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$scratch/out")" = 'entries aqua payloads data ' ]; then pass "$label"; else fail "$label"; fi
 
 label="storage-diagrams refuses a root it cannot follow, rather than dropping it"
-rm apps/prima/lib/prima/component_path.ex
+rm apps/prima/lib/prima/entry_path.ex
 run_diagrams --layout storage.ex --roster
 if [ "$code" -eq 1 ] && out_has 'the @layout row rooted at @entries_root names no root this reader can follow'; then pass "$label"; else fail "$label"; fi
 
@@ -2538,6 +2539,69 @@ printf 'changed\n' > "$v1/a.txt"
 commit modify
 run scripts/release.sh 0.1.1 --notes "$scratch/notes.md"
 if [ "$code" -eq 1 ] && has_err "$v1/a.txt" && ! git rev-parse --verify --quiet 0.1.1 > /dev/null; then pass "$label"; else fail "$label"; fi
+
+# --- scripts/ci/vocabulary.sh ---
+
+# The script reads the whole tracked tree, so its cases run in a worktree
+# of the checkout's HEAD, where one word is planted and taken out again.
+vocabulary="$scratch/vocabulary"
+git -C "$root" worktree add -q --detach "$vocabulary" HEAD > /dev/null 2>&1 || {
+  echo "FAIL: cannot add a worktree of HEAD for vocabulary.sh"
+  exit 1
+}
+
+label="vocabulary.sh refuses a planted retired word for the unit (its positive control)"
+cd "$vocabulary" || exit 1
+# The planted word is spelled in two halves so this file spells none.
+printf '# A %s runs here.\n' "cata""lyst" >> config/config.exs
+run scripts/ci/vocabulary.sh
+if [ "$code" -eq 1 ] && grep -qF "retired word [Cc]atalyst" "$scratch/out" && grep -qF "config/config.exs:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+git checkout -q -- config/config.exs
+
+# Each further plant is one form the gate refuses, in the place it would
+# be written: a retired function name inside a longer identifier, the
+# camel-case form Go writes, and a retired word in a workflow, which the
+# scan reads as it reads the code. Each is spelled in two halves, as the
+# control is, and taken out after its case.
+plant_unit() {
+  label=$1
+  printf '%s\n' "$3" > "$2"
+  git add -N "$2"
+  run scripts/ci/vocabulary.sh
+  if [ "$code" -eq 1 ] && grep -qF "$2:1:" "$scratch/out"; then pass "$label"; else fail "$label"; fi
+  git rm -q --cached "$2"
+  rm -f "$2"
+}
+plant_unit "vocabulary.sh refuses a retired function name inside a longer identifier" \
+  config/vocabulary_plant.exs "entries = list_comp""onents_for_athanor(athanor)"
+plant_unit "vocabulary.sh refuses a retired name in camel case" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "var comp""onentMembers = map[string]bool{}"
+plant_unit "vocabulary.sh reads the workflows" \
+  .github/workflows/vocabulary-plant.yml "name: Build cata""lysts"
+plant_unit "vocabulary.sh refuses an exported Go name holding a retired function form" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "func mustGetComp""onentForAthanor() {}"
+plant_unit "vocabulary.sh refuses a retired function name in exported camel case" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "func GetComp""onent() {}"
+plant_unit "vocabulary.sh refuses a retired field name in exported camel case" \
+  apps/locus/keeper/internal/wire/vocabulary_plant.go "var Comp""onentMembers = map[string]bool{}"
+
+# A dependency's own name that holds a listed form as a prefix of a longer
+# word is not CYFR's: wit-component's embed_component_metadata passes.
+label="vocabulary.sh passes a dependency's name that holds a listed form inside a longer word"
+printf '%s\n' "fn embed() { wit_component::embed_comp""onent_metadata(); }" > apps/locus/runner/src/vocabulary_plant.rs
+git add -N apps/locus/runner/src/vocabulary_plant.rs
+run scripts/ci/vocabulary.sh
+check accepted
+git rm -q --cached apps/locus/runner/src/vocabulary_plant.rs
+rm -f apps/locus/runner/src/vocabulary_plant.rs
+
+label="vocabulary.sh passes HEAD's tree with the planted words taken out"
+run scripts/ci/vocabulary.sh
+check accepted
+
+cd "$root" || exit 1
+git worktree remove --force "$vocabulary" > /dev/null 2>&1
 
 cd "$root" || exit 1
 echo "$((cases - failures)) of $cases cases passed"

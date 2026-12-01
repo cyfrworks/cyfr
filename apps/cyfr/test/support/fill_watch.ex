@@ -3,7 +3,7 @@
 
 defmodule Cyfr.Test.FillWatch do
   @moduledoc """
-  The component-facts port as the host installs it, with every fill of a
+  The entry-facts port as the host installs it, with every fill of a
   watched athanor also told to the test watching it, as
   `{:fill_requested, athanor_id, entry_kind, in_transaction?}` — whether
   an Arca transaction was open in the process that asked.
@@ -12,27 +12,27 @@ defmodule Cyfr.Test.FillWatch do
   back when the test exits, so only a synchronous test may call it.
   """
 
-  @behaviour Sanctum.Consent.Components
+  @behaviour Sanctum.Consent.Entries
 
-  alias Sanctum.Consent.Components
+  alias Sanctum.Consent.Entries
 
   @real {__MODULE__, :real}
 
   @doc "Tell the calling test of every fill `athanor_id` is asked for."
   @spec watch!(String.t()) :: :ok
   def watch!(athanor_id) when is_binary(athanor_id) do
-    real = :persistent_term.get(@real, nil) || Components.impl!()
+    real = :persistent_term.get(@real, nil) || Entries.impl!()
     test = self()
 
     ExUnit.Callbacks.on_exit(fn ->
       :persistent_term.erase({__MODULE__, athanor_id})
-      Components.install!(real)
+      Entries.install!(real)
       :persistent_term.erase(@real)
     end)
 
     :persistent_term.put(@real, real)
     :persistent_term.put({__MODULE__, athanor_id}, test)
-    Components.install!(__MODULE__)
+    Entries.install!(__MODULE__)
     :ok
   end
 
@@ -47,12 +47,12 @@ defmodule Cyfr.Test.FillWatch do
   end
 
   @impl true
-  def resolve(ctx, component), do: real().resolve(ctx, component)
+  def resolve(ctx, entry), do: real().resolve(ctx, entry)
   @impl true
-  def resolve_verified(ctx, component), do: real().resolve_verified(ctx, component)
+  def resolve_verified(ctx, entry), do: real().resolve_verified(ctx, entry)
   @impl true
-  def get_component(ctx, name, version, publisher, type),
-    do: real().get_component(ctx, name, version, publisher, type)
+  def get_entry(ctx, name, version, publisher, type),
+    do: real().get_entry(ctx, name, version, publisher, type)
 
   @impl true
   def agent_rows(ctx), do: real().agent_rows(ctx)

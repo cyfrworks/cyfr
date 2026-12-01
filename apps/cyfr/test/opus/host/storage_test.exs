@@ -406,7 +406,7 @@ defmodule Opus.Host.StorageTest do
       # The attempt's own digest, with no artifact in the registry.
       assert %{"error" => "not_found"} =
                AttemptFixtures.call(other, "fetch_artifact", %{
-                 "digest" => Prima.Digest.sha256(other.component_ref)
+                 "digest" => Prima.Digest.sha256(other.entry_ref)
                })
 
       assert %{"error" => "lost"} =
@@ -417,7 +417,7 @@ defmodule Opus.Host.StorageTest do
   describe "record_denial" do
     defp rows(fixture) do
       {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 50)
-      Enum.filter(rows, &(&1.entry_ref == fixture.component_ref))
+      Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
     end
 
     test "records a policy refusal for the attempt's reagent, bounded, and ignores any other" do
@@ -468,13 +468,19 @@ defmodule Opus.Host.StorageTest do
 
       assert_received {:denied, %{field: "API_KEY", reason: "disclosure_refused"} = refused}
       assert refused.execution_id == fixture.execution_id
-      assert refused.entry_ref == fixture.component_ref
+      assert refused.entry_ref == fixture.entry_ref
       assert_received {:denied, secret}
       assert secret.field == "API_KEY" and not Map.has_key?(secret, :reason)
-      assert secret.entry_ref == fixture.component_ref
+      assert secret.entry_ref == fixture.entry_ref
 
-      for audit <- [refused, secret],
-          do: refute(Map.has_key?(audit, :component_ref))
+      # Each audit carries these members exactly; only a disclosure
+      # refusal adds its reason.
+      audit_keys =
+        ~w(athanor_id attempt consent_id entry_ref execution_id fence field runner service
+           user_id)a
+
+      assert Enum.sort(Map.keys(refused)) == Enum.sort([:reason | audit_keys])
+      assert Enum.sort(Map.keys(secret)) == audit_keys
 
       # The same field-name bound as a secret denial: a name that is no
       # field name is lost and audits nothing.

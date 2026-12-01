@@ -25,7 +25,7 @@
 //! started, and is given back. An execution the subtree runs already,
 //! admitted again, is not started again, and the running child is left as
 //! it is. A `cancel_child` naming a running child stops it: its
-//! component's call is dropped and it closes `abandoned`. So does a child
+//! reagent's call is dropped and it closes `abandoned`. So does a child
 //! whose waiter is gone (its parent's call or store), which is how
 //! nothing of a reagent's children outlives it. A cancel naming the root,
 //! or nothing running in the subtree, is ignored.
@@ -445,7 +445,7 @@ struct Ran {
 ///
 /// The loop and every attempt's watch (its budget, lease, stop and close)
 /// run on the thread that awaits this, in a `LocalSet` of its own; each
-/// attempt's component work is a task on the runtime's workers.
+/// attempt's reagent work is a task on the runtime's workers.
 pub async fn serve<R>(
     environment: Environment,
     engine: Arc<Engine>,

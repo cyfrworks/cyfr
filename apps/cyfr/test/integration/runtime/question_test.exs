@@ -616,7 +616,7 @@ defmodule Cyfr.QuestionTest do
   defp asked_below!(ctx, probe, root, task, depth) do
     question = opened!()
     row = question!(question)
-    {:ok, _entry_ref, entry} = Opus.Admission.inspect_component(ctx, probe <> ":1.0.0")
+    {:ok, _entry_ref, entry} = Opus.Admission.inspect_entry(ctx, probe <> ":1.0.0")
 
     assert row.root_execution_id == root
     assert row.release_digest == entry["release_digest"]

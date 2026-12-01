@@ -272,7 +272,7 @@ defmodule Opus.Programs.TurnSessionTest do
         )
 
       refused = [
-        # A component the turn started calls with its own execution as parent.
+        # A reagent the turn started calls with its own execution as parent.
         Map.put(lineage, "parent_execution_id", "exe_a_hand"),
         # No such root in that thread.
         Map.put(lineage, "root_execution_id", "exe_nobody"),

@@ -8,7 +8,7 @@
 //! runner is handed, `assignment`; the authority it carries, `authority`),
 //! and the engine that runs a subtree on them: the loop over a runner's
 //! assignments (`subtree`), one attempt from attach to close (`attempt`),
-//! the engine and its bounds (`engine`), what a component imports
+//! the engine and its bounds (`engine`), what a reagent imports
 //! (`imports`), the runner's own system-call filter (`filter`) and its
 //! own sentences (`words`).
 

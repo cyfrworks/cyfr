@@ -994,7 +994,7 @@ defmodule Opus.FeedsTest do
   end
 
   defp consented!(ctx) do
-    {:ok, component} =
+    {:ok, entry} =
       Compendium.Registry.publish_bytes(
         ctx,
         Cyfr.Test.Guests.wasm(:reagent),
@@ -1032,7 +1032,7 @@ defmodule Opus.FeedsTest do
               }
             }
           }),
-        activation: %{@reference => component.release_digest},
+        activation: %{@reference => entry.release_digest},
         vault_refs: []
       })
   end

@@ -306,7 +306,7 @@ defmodule Sanctum.Providers.Profile do
         )
       ],
       description:
-        "Grant, inspect and revoke profiles — the consent walk. plan stages the facts and candidates: each need, and each need of a dependency, answers its candidates (own entries, or keys shared with you, of its kind and provider), the one it has suggested, whether a choice_required, and its source (own, share, or provided by the component); preview renders exactly what would be granted and mints the proof, commit verifies the proof against a live recomputation and writes an immutable revision; list answers each profile's head_state — present, missing, damaged, or unavailable when the store could not answer — beside head_revision, which is set only when the head is present, and lists a profile row that is damaged as status corrupt with head_state damaged, its head not read; grants reads which grants reach a resource: it is refused unavailable when the stored heads, or a profile a grant borrows a key from, cannot be read, and corrupt when a head the store returns fails its digest, does not parse or disagrees with its stored references, or when a profile a grant borrows a key from is damaged; a head row that does not decode is not listed by the store, so grants does not read it. plan is refused unavailable when the components, the consent profiles, the vault or the shares offered to the person cannot be read, not_found when its component is not installed, and corrupt when its stored manifest is damaged or its profile's head row does not decode, fails its digest or does not parse. plan, preview, commit and grant are refused unavailable when the components, or a profile that would lend a dependency its key, cannot be read (for plan, or the entry that profile binds), and corrupt when that profile is damaged or when the head row of the profile they would revise does not decode, fails its digest or does not parse; preview, commit and grant are refused corrupt when a dependency's stored manifest is damaged, which plan answers as a closure unresolved with reason corrupt_manifest, so nothing is granted over it. Nothing is granted outside this walk.",
+        "Grant, inspect and revoke profiles — the consent walk. plan stages the facts and candidates: each need, and each need of a dependency, answers its candidates (own entries, or keys shared with you, of its kind and provider), the one it has suggested, whether a choice_required, and its source (own, share, or provided by the entry); preview renders exactly what would be granted and mints the proof, commit verifies the proof against a live recomputation and writes an immutable revision; list answers each profile's head_state — present, missing, damaged, or unavailable when the store could not answer — beside head_revision, which is set only when the head is present, and lists a profile row that is damaged as status corrupt with head_state damaged, its head not read; grants reads which grants reach a resource: it is refused unavailable when the stored heads, or a profile a grant borrows a key from, cannot be read, and corrupt when a head the store returns fails its digest, does not parse or disagrees with its stored references, or when a profile a grant borrows a key from is damaged; a head row that does not decode is not listed by the store, so grants does not read it. plan is refused unavailable when the entries, the consent profiles, the vault or the shares offered to the person cannot be read, not_found when its entry is not installed, and corrupt when its stored manifest is damaged or its profile's head row does not decode, fails its digest or does not parse. plan, preview, commit and grant are refused unavailable when the entries, or a profile that would lend a dependency its key, cannot be read (for plan, or the entry that profile binds), and corrupt when that profile is damaged or when the head row of the profile they would revise does not decode, fails its digest or does not parse; preview, commit and grant are refused corrupt when a dependency's stored manifest is damaged, which plan answers as a closure unresolved with reason corrupt_manifest, so nothing is granted over it. Nothing is granted outside this walk.",
       title: "Profiles & Consent"
     )
   end
@@ -557,7 +557,7 @@ defmodule Sanctum.Providers.Profile do
   # - a domain, as egress pins a host (`Prima.Network.domain_allowed?/2`),
   #   on an edge that also allows a method and a scheme;
   # - a path, as the storage door reads a grant
-  #   (`Prima.ComponentPath.path_granted?/2`), on an edge that allows an
+  #   (`Prima.EntryPath.path_granted?/2`), on an edge that allows an
   #   action. A loaded head spells every pattern as the door reaches it, so
   #   a pattern is matched as written;
   # - a vault entry, on every edge the load binds to it: the revision's own
@@ -784,7 +784,7 @@ defmodule Sanctum.Providers.Profile do
   defp edge_reach(%{storage: %{} = storage}, {:path, path}) do
     grant = %{paths: Map.get(storage, :paths, []), actions: Map.get(storage, :actions, [])}
 
-    if Prima.ComponentPath.path_granted?(path, grant.paths) and grant.actions != [],
+    if Prima.EntryPath.path_granted?(path, grant.paths) and grant.actions != [],
       do: %{storage: grant}
   end
 
@@ -980,7 +980,7 @@ defmodule Sanctum.Providers.Profile do
   # re-grant would keep (`Sanctum.Consent.Plan.head_narrowing/4`), the
   # corrupt profile; a source the athanor no longer holds; a store the
   # walk could not read (`{:unavailable, store}`: the Compendium at every
-  # verb, as the source's row is read, `Sanctum.Consent.Plan.fetch_component/2`,
+  # verb, as the source's row is read, `Sanctum.Consent.Plan.fetch_entry/2`,
   # and as its closure is resolved and walked, and the plan's other
   # stores); and a stored manifest that does not decode, the source's or a
   # dependency's the closure reads (`Sanctum.Consent.Plan.closure_rows/3`).
@@ -988,7 +988,7 @@ defmodule Sanctum.Providers.Profile do
   defp walk_refusal({:lender_unavailable, _dep} = unread), do: unread
   defp walk_refusal({:lender_corrupt, _dep, _profile_id} = damaged), do: damaged
   defp walk_refusal({:corrupt, {:profile, _profile_id}} = damaged), do: damaged
-  defp walk_refusal({:not_found, {:component, _ref}} = absent), do: absent
+  defp walk_refusal({:not_found, {:entry, _ref}} = absent), do: absent
   defp walk_refusal({:unavailable, store} = unread) when is_binary(store), do: unread
   defp walk_refusal({:corrupt, {:manifest, _ref}} = damaged), do: damaged
 
@@ -1118,7 +1118,7 @@ defmodule Sanctum.Providers.Profile do
 
   defp fmt(:grant_requires_owner_profile), do: "grant_requires_owner_profile"
   defp fmt(:profile_revoked), do: "profile_revoked"
-  defp fmt({:component_not_found, _reason}), do: "entry_not_found"
+  defp fmt({:entry_not_found, _reason}), do: "entry_not_found"
   defp fmt({:invalid_ref, reason}), do: "invalid_ref: #{reason}"
 
   defp fmt(reason) do

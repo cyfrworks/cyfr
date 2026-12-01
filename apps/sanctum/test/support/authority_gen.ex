@@ -322,7 +322,7 @@ defmodule Sanctum.Test.AuthorityGen do
     one_of([
       invoke,
       gen all(
-            tool <- member_of(["storage", "component", "execution"]),
+            tool <- member_of(["storage", "entry", "execution"]),
             action <- member_of(["read", "write", "run", "search"])
           ) do
         {:tool, %{tool: tool, action: action}}

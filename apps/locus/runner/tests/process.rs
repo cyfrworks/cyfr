@@ -285,7 +285,7 @@ fn failed(job: &Job) -> (Service, Value, Option<Value>) {
 
 /// A trap of `compute`, in its own words.
 const TRAP: &str =
-    "Component call failed for compute: wasm trap: wasm `unreachable` instruction executed";
+    "Reagent call failed for compute: wasm trap: wasm `unreachable` instruction executed";
 
 #[test]
 fn a_trap_closes_the_attempt_in_the_traps_own_words() {
@@ -319,7 +319,7 @@ fn a_trap_after_the_store_refused_memory_at_the_nodes_limit_says_so() {
         assert_eq!(
             fail.expect("a fail")["error"],
             format!(
-                "{TRAP}. Before the trap, the component asked for more memory than its {limit} \
+                "{TRAP}. Before the trap, the reagent asked for more memory than its {limit} \
                  limit and was refused, so it most likely ran out of memory."
             ),
             "{consent}"
@@ -365,7 +365,7 @@ fn the_store_refuses_a_second_memory_and_a_table_past_its_bound_in_the_engines_w
         assert_eq!(frame["clean"], true, "{name}");
         assert_eq!(
             fail.expect("a fail")["error"],
-            format!("Component instantiation failed: {words}"),
+            format!("Reagent instantiation failed: {words}"),
             "{name}"
         );
     }
@@ -413,7 +413,7 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
         assert_eq!(frame["clean"], true, "{name}");
         assert_eq!(
             fail.expect("a fail")["error"],
-            format!("Component instantiation failed: {words}"),
+            format!("Reagent instantiation failed: {words}"),
             "{name}"
         );
         assert_eq!(
@@ -425,7 +425,7 @@ fn the_store_holds_ten_tables_and_ten_instances_and_refuses_the_eleventh() {
 }
 
 #[test]
-fn a_components_bytes_run_only_when_they_are_its_digest() {
+fn a_reagents_bytes_run_only_when_they_are_its_digest() {
     let mut service = Service::start();
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(
@@ -440,12 +440,12 @@ fn a_components_bytes_run_only_when_they_are_its_digest() {
     service.frame(SOON);
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
-        "Execution error: the component's bytes do not match its digest"
+        "Execution error: the reagent's bytes do not match its digest"
     );
 }
 
 #[test]
-fn a_component_whose_bytes_are_not_answered_fails_to_fetch() {
+fn a_reagent_whose_bytes_are_not_answered_fails_to_fetch() {
     let mut service = Service::start();
     let job = guest(&test_wasm("echo"), "{}");
     service.assign(
@@ -458,7 +458,7 @@ fn a_component_whose_bytes_are_not_answered_fails_to_fetch() {
     service.frame(SOON);
     assert_eq!(
         service.calls_of("fail")[0].args["outcome"]["error"],
-        "Execution error: the component's bytes could not be fetched"
+        "Execution error: the reagent's bytes could not be fetched"
     );
 }
 
@@ -574,7 +574,7 @@ fn the_relays_end_while_a_guest_runs_ends_the_runner_at_once() {
         &job,
         Box::new(|call, job| match call.op.as_str() {
             "fetch_artifact" => Reply::OkThenEnd(Value::String(cyfr_runner::wire::encode_base64(
-                &job.component,
+                &job.reagent,
             ))),
             _ => standard(call, job),
         }),
@@ -916,7 +916,7 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
         service.calls_of("fail")[0].args["outcome"],
         json!({"attempt": job.attempt, "execution_id": job.execution_id, "fence": 2,
                "abandoned": false, "status": "failed", "uncertain": [],
-               "error": "Component returned output too large to record: its close is past the \
+               "error": "Reagent returned output too large to record: its close is past the \
                          1048576 bytes a host call carries, about 768 KiB of JSON"})
     );
 }
@@ -928,7 +928,7 @@ fn a_host_answer_at_the_depth_bound_is_read_and_one_past_it_ends_the_attempt() {
     for (depth, error) in [
         (
             MAX_DEPTH,
-            "Execution error: the component's bytes could not be fetched".to_owned(),
+            "Execution error: the reagent's bytes could not be fetched".to_owned(),
         ),
         (
             MAX_DEPTH + 1,
@@ -1433,8 +1433,8 @@ fn sentence(v: &Value, name: &str, digest: &str) -> String {
 }
 
 #[test]
-fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compile() {
-    let v = support::fixture("component_features.json");
+fn a_reagent_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_compile() {
+    let v = support::fixture("reagent_features.json");
     let refused: Vec<&str> = cyfr_runner::engine::REFUSED
         .iter()
         .map(|(name, _)| *name)
@@ -1455,7 +1455,7 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
     for case in cases {
         let why = case["why"].as_str().expect("a why");
         let mut job = guest(&test_wasm("echo"), "{}");
-        job.component = case_bytes(case);
+        job.reagent = case_bytes(case);
         let (service, _frame, fail) = failed(&job);
         assert_eq!(
             fail.expect("a fail")["error"],
@@ -1466,11 +1466,11 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
     }
     // Invalid: no WebAssembly with any feature.
     let mut job = guest(&test_wasm("echo"), "{}");
-    job.component = b"not wasm".to_vec();
+    job.reagent = b"not wasm".to_vec();
     let (_service, _frame, fail) = failed(&job);
     assert_eq!(
         fail.expect("a fail")["error"],
-        sentence(&v, "component_invalid", &job.digest())
+        sentence(&v, "reagent_invalid", &job.digest())
     );
     // Admitted, and not compiled: a core module is valid WebAssembly.
     let job = guest(&test_wasm("math"), "{}");
@@ -1479,22 +1479,19 @@ fn a_component_is_refused_for_a_feature_for_invalid_bytes_or_by_the_engines_comp
         .as_str()
         .expect("a sentence")
         .to_owned();
+    assert!(error.starts_with("Reagent compilation failed: "), "{error}");
     assert!(
-        error.starts_with("Component compilation failed: "),
-        "{error}"
-    );
-    assert!(
-        error.ends_with(". Ensure the component is compiled as a WASI P2 Component Model binary."),
+        error.ends_with(". Ensure the reagent is compiled as a WASI P2 Component Model binary."),
         "{error}"
     );
 }
 
 #[test]
-fn a_component_using_threads_is_refused_in_prima_s_sentence() {
+fn a_reagent_using_threads_is_refused_in_prima_s_sentence() {
     // An atomic instruction and a shared memory, each the threads feature
-    // (`tests/fixtures/component_features.json`), refused as Prima refuses
+    // (`tests/fixtures/reagent_features.json`), refused as Prima refuses
     // it at admission.
-    let v = support::fixture("component_features.json");
+    let v = support::fixture("reagent_features.json");
     let mut refused = Vec::new();
     for case in v["cases"].as_array().expect("the cases") {
         if case["feature"] != "threads" {
@@ -1523,7 +1520,7 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
     // call returns or traps; a core module is admitted and is no component
     // to run, and the engine's compile refuses it in its own words. The
     // cases whose answers are known are checked for them.
-    let v = support::fixture("component_features.json");
+    let v = support::fixture("reagent_features.json");
     let mut admitted = Vec::new();
     for case in v["cases"].as_array().expect("the cases") {
         if case["outcome"] != "admitted" {
@@ -1540,12 +1537,12 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
         let job = guest(path, "{}");
         let (service, frame, fail) = failed(&job);
         assert_eq!(frame["clean"], true, "{name}");
-        if !wasmtime::wasmparser::Parser::is_component(&job.component) {
+        if !wasmtime::wasmparser::Parser::is_component(&job.reagent) {
             let error = fail.expect("a fail")["error"].clone();
             assert!(
                 error
                     .as_str()
-                    .is_some_and(|error| error.starts_with("Component compilation failed: ")),
+                    .is_some_and(|error| error.starts_with("Reagent compilation failed: ")),
                 "{name}: {error}"
             );
             continue;
@@ -1553,7 +1550,7 @@ fn every_admitted_case_of_the_feature_vector_compiles_and_runs_in_the_runners_en
         if let Some(fail) = &fail {
             let error = fail["error"].as_str().expect("a sentence");
             assert!(
-                error.starts_with("Component call failed for "),
+                error.starts_with("Reagent call failed for "),
                 "{name} did not run: {error}"
             );
         }
@@ -1618,7 +1615,7 @@ fn a_digest_whose_compile_failed_is_fetched_and_compiled_again_by_its_next_attem
     assert!(
         errors[1]
             .as_str()
-            .is_some_and(|error| error.starts_with("Component compilation failed: ")),
+            .is_some_and(|error| error.starts_with("Reagent compilation failed: ")),
         "{errors:?}"
     );
 }
@@ -1881,7 +1878,7 @@ fn a_reagent_importing_wasis_own_http_is_refused_at_instantiation() {
     // the first of its exports it looked for and found missing.
     assert_eq!(
         fail.expect("a fail")["error"],
-        "Component instantiation failed: component imports instance `wasi:http/types@0.2.0`, \
+        "Reagent instantiation failed: component imports instance `wasi:http/types@0.2.0`, \
          but a matching implementation was not found in the linker: instance export \
          `outgoing-request` has the wrong type: resource implementation is missing"
     );

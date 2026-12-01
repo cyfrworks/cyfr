@@ -35,7 +35,7 @@ defmodule PrismWeb.CanvasChromeTest do
     {:ok, conn: conn, user: user, ctx: ctx}
   end
 
-  # A tincture version committed in the athanor's tree and its component
+  # A tincture version committed in the athanor's tree and its entry
   # row, with `tincture` its manifest's block.
   defp lay!(ctx, name, tincture) do
     manifest = %{
@@ -45,7 +45,7 @@ defmodule PrismWeb.CanvasChromeTest do
       "tincture" => tincture
     }
 
-    Arca.Test.UnitFixtures.tenant_component!(ctx, "t", "local", name, "1.0.0",
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", name, "1.0.0",
       manifest: manifest,
       files: [{"index.html", "<html><head></head><body>#{name}</body></html>"}]
     )
@@ -55,7 +55,7 @@ defmodule PrismWeb.CanvasChromeTest do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
     {:ok, _} =
-      Arca.ComponentStorage.put_component(Sanctum.Context.actor(ctx), %{
+      Arca.EntryStorage.put_entry(Sanctum.Context.actor(ctx), %{
         id: "cmp_#{name}_#{System.unique_integer([:positive])}",
         name: name,
         version: "1.0.0",

@@ -15,11 +15,11 @@ defmodule Prima.HandleAnswer do
   `Prima.RegistryRequest.refusal/1` reads.
 
   The grammars are the ones each value has everywhere: the handle
-  `Prima.ComponentRef.valid_personal_slug?/1`, the identifier and
+  `Prima.EntryRef.valid_personal_slug?/1`, the identifier and
   directory `Prima.Identity.Encoding`'s.
   """
 
-  alias Prima.{ComponentRef, RegistryRequest}
+  alias Prima.{EntryRef, RegistryRequest}
   alias Prima.Identity.Encoding
 
   @protocol "cyfr-handle/v1"
@@ -65,7 +65,7 @@ defmodule Prima.HandleAnswer do
          {:ok, @protocol} <- Encoding.check(answer, "protocol", &(&1 == @protocol)),
          {:ok, ^registry} <- Encoding.check(answer, "registry", &(&1 == registry)),
          {:ok, ^handle} <- Encoding.check(answer, "handle", &(&1 == handle)),
-         true <- Encoding.host?(registry) and ComponentRef.valid_personal_slug?(handle),
+         true <- Encoding.host?(registry) and EntryRef.valid_personal_slug?(handle),
          {:ok, identifier} <- Encoding.check(answer, "identifier", &Encoding.identifier?/1),
          {:ok, directory} <- Encoding.check(answer, "directory", &Encoding.directory_url?/1) do
       {:ok,

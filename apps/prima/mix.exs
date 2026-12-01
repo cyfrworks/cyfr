@@ -28,7 +28,7 @@ defmodule Prima.MixProject do
 
   # Pure contracts and the finite shared runtime primitive roster: Boot,
   # RateLimiter, LoggerContext, LogFilter, JsonFormatter, Slots, Caps and
-  # ComponentFeatures. This app starts no process; applications own process
+  # ReagentFeatures. This app starts no process; applications own process
   # instances, install the Caps port, the log filter and the component
   # validator.
   # A module lives in Prima only when a wire shape, a vector file, a trust

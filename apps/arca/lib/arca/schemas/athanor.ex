@@ -84,7 +84,7 @@ defmodule Arca.Schemas.Athanor do
     |> validate_inclusion(:status, @statuses)
     # The slug grammar is the namespace grammar: an athanor's slug is its
     # person's cyfr.run namespace.
-    |> validate_format(:slug, Prima.ComponentRef.personal_slug_regex(),
+    |> validate_format(:slug, Prima.EntryRef.personal_slug_regex(),
       message: "must be lowercase alphanumeric with single hyphens"
     )
     |> unique_constraint(:slug)

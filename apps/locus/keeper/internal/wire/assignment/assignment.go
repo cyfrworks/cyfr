@@ -51,9 +51,9 @@ type Step struct {
 	Generation uint64
 }
 
-// Component is the reagent an assignment runs: its reference, which names
+// Reagent is what an assignment runs: its reference, which names
 // its kind, the digest of its artifact, and the needs its manifest declares.
-type Component struct {
+type Reagent struct {
 	Ref, Digest      string
 	DeclaredNeeds    []string
 	ActivationDigest string // empty for none
@@ -79,7 +79,7 @@ type Assignment struct {
 	Step              *Step
 	AthanorID         string
 	Authority         authority.Authority
-	Component         Component
+	Reagent           Reagent
 	InputDigest       string
 	TimeoutMs         uint64
 	Deadline          uint64
@@ -90,11 +90,11 @@ var members = map[string]bool{
 	"v": true, "generation": true, "service": true, "boot": true, "member": true, "host_url": true,
 	"issued_at": true, "claim_by": true, "execution_id": true, "attempt": true, "fence": true,
 	"parent_execution_id": true, "root_execution_id": true, "step": true, "athanor_id": true,
-	"actor": true, "authority": true, "component": true, "input_digest": true, "timeout_ms": true,
+	"actor": true, "authority": true, "reagent": true, "input_digest": true, "timeout_ms": true,
 	"deadline": true, "lease_until": true,
 }
 
-var componentMembers = map[string]bool{"ref": true, "digest": true, "declared_needs": true, "activation_digest": true}
+var reagentMembers = map[string]bool{"ref": true, "digest": true, "declared_needs": true, "activation_digest": true}
 
 var (
 	digest = regexp.MustCompile(`\Asha256:[0-9a-f]{64}\z`)
@@ -229,35 +229,35 @@ func decode(wire map[string]any) (Assignment, bool) {
 		return Assignment{}, false
 	}
 	a.Authority = auth
-	component, ok := readComponent(wire["component"])
+	reagent, ok := readReagent(wire["reagent"])
 	if !ok {
 		return Assignment{}, false
 	}
-	a.Component = component
+	a.Reagent = reagent
 	return a, r.ok
 }
 
-func readComponent(v any) (Component, bool) {
+func readReagent(v any) (Reagent, bool) {
 	o, isObject := v.(map[string]any)
 	if !isObject {
-		return Component{}, false
+		return Reagent{}, false
 	}
 	for name := range o {
-		if !componentMembers[name] {
-			return Component{}, false
+		if !reagentMembers[name] {
+			return Reagent{}, false
 		}
 	}
 	ref, okRef := o["ref"].(string)
 	needs, okNeeds := o["declared_needs"].([]any)
 	if !okRef || !okNeeds || len(needs) > MaxList || !canonicalRef(ref) {
-		return Component{}, false
+		return Reagent{}, false
 	}
 	r := &reader{ok: true}
-	c := Component{Ref: ref, Digest: r.digest(o["digest"])}
+	c := Reagent{Ref: ref, Digest: r.digest(o["digest"])}
 	for _, n := range needs {
 		s, isText := n.(string)
 		if !isText || !need.MatchString(s) {
-			return Component{}, false
+			return Reagent{}, false
 		}
 		c.DeclaredNeeds = append(c.DeclaredNeeds, s)
 	}
@@ -267,11 +267,11 @@ func readComponent(v any) (Component, bool) {
 	return c, r.ok
 }
 
-// semver is a reference's version, strict semver as Prima.ComponentRef
+// semver is a reference's version, strict semver as Prima.EntryRef
 // reads it.
 var semver = regexp.MustCompile(`\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(\+[0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*)?\z`)
 
-// canonicalRef is whether ref names a reagent once, as Prima.ComponentRef
+// canonicalRef is whether ref names a reagent once, as Prima.EntryRef
 // spells it: its kind the one letter r, a namespace and a name split at
 // the last dot, and a version, when it has one, in strict semver. An
 // assignment runs a reagent, never a tincture or a grant source, and a

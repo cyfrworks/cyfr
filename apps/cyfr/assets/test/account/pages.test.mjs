@@ -1105,7 +1105,7 @@ describe("review regressions", () => {
       "handle.claim": {handle: "mira"},
       "policy.accept": {policy_version: "2026-11"},
       "tokens.mint": {label: "laptop token"},
-      "appeal.file": {action_type: "takedown", action_ref: "case-123", argument: "This names another component."},
+      "appeal.file": {action_type: "takedown", action_ref: "case-123", argument: "This names another entry."},
       "publisher.claim": {slug: "example.com"},
       "publisher.verify": {slug: "example.com", label: "founder token"}
     }

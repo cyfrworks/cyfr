@@ -579,9 +579,9 @@ defmodule Emissary.MCP.RouterTest do
     end
 
     # The kind of what a key starts is the caller's to say, never the
-    # name's: an outside tool whose name reads like a component matches no
-    # component entry, and no outside entry can name a server called like
-    # a component type, so a narrowed key is refused it.
+    # name's: an outside tool whose name reads like a reagent matches no
+    # Compendium entry, and no outside entry can name a server called like
+    # an entry's kind, so a narrowed key is refused it.
     test "a key narrowed to a reagent is refused, and not shown, an outside tool spelled like it",
          %{context: ctx} do
       outside_server(ctx, "r", stub_listing(["local.ship", "local.ship:1.0.0"]), %{
@@ -606,8 +606,8 @@ defmodule Emissary.MCP.RouterTest do
       refute_received {:tools_call, _}
 
       # The reagent it names is still the key's to run.
-      assert Sanctum.ApiKey.admit_tool(key, {:component, "r:local.ship:1.0.0"}) == :ok
-      assert Sanctum.ApiKey.admit_tool(key, {:component, "r:local.ship"}) == :ok
+      assert Sanctum.ApiKey.admit_tool(key, {:reagent, "r:local.ship:1.0.0"}) == :ok
+      assert Sanctum.ApiKey.admit_tool(key, {:reagent, "r:local.ship"}) == :ok
     end
 
     test "a key with execute and no tool list is shown and admitted as before",

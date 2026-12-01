@@ -120,7 +120,7 @@ defmodule Cyfr.Cluster.Boot do
     Application.put_env(
       :cyfr,
       :locus_runtime_workers,
-      Enum.map(endpoints, &Map.put(&1, :components, references))
+      Enum.map(endpoints, &Map.put(&1, :reagents, references))
     )
 
     :ok

@@ -845,8 +845,8 @@ defmodule Sanctum.TinctureAuth do
   # A tincture version by its publisher, name and exact version.
   defp tincture_version(%{publisher: publisher, name: name, version: version})
        when is_binary(publisher) and is_binary(name) and is_binary(version) do
-    with :ok <- Prima.ComponentRef.validate_ref_parts(publisher, name),
-         :ok <- Prima.ComponentRef.validate_version(version) do
+    with :ok <- Prima.EntryRef.validate_ref_parts(publisher, name),
+         :ok <- Prima.EntryRef.validate_version(version) do
       :ok
     else
       _ -> {:error, :invalid_reference}

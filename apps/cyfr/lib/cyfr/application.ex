@@ -43,18 +43,18 @@ defmodule Cyfr.Application do
     # roots' unit locators, asserted against the layout here before
     # Bootstrap or the tincture registry scans the union.
     Prima.Caps.install!(Sanctum.Tenancy.Caps)
-    Sanctum.Consent.Components.install!(Compendium.ConsentFacts)
+    Sanctum.Consent.Entries.install!(Compendium.ConsentFacts)
     Sanctum.Proxy.install!(Emissary.External.Proxy)
 
     Arca.Storage.UnitLocator.install!(%{
       "aqua" => Compendium.AquaPath,
-      Compendium.ComponentPath.root() => Compendium.ComponentPath
+      Compendium.EntryPath.root() => Compendium.EntryPath
     })
 
     # The validator every reagent passes before it is stored as
     # runnable: checked here, so a member that cannot validate does not
     # start.
-    :ok = Prima.ComponentFeatures.install!()
+    :ok = Prima.ReagentFeatures.install!()
 
     # The database is the one this release's schema built, and its tenant
     # roster covers that schema: checked before the settings, the boot's
