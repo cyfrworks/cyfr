@@ -102,10 +102,10 @@ func TestAnswers_NumbersPrintAsWritten(t *testing.T) {
 func TestRun_AsksForTheFunctionWithItsArgs(t *testing.T) {
 	forgetRunFlags(t)
 	srv := newCLIServer(t, "", `{"status":"completed","execution_id":"exec_1","result":"hi"}`)
-	if _, err := runCLI(t, srv, "run", "r:local.http:2.0.0", "api#read", "--args", `{"url":"https://example.com"}`); err != nil {
+	if _, err := runCLI(t, srv, "run", "r:local.http:2.0.1", "api#read", "--args", `{"url":"https://example.com"}`); err != nil {
 		t.Fatalf("cyfr run: %v", err)
 	}
-	want := map[string]any{"action": "run", "reference": "r:local.http:2.0.0", "function": "api#read",
+	want := map[string]any{"action": "run", "reference": "r:local.http:2.0.1", "function": "api#read",
 		"args": map[string]any{"url": "https://example.com"}}
 	if name, args := srv.call(0); name != "execution" || !reflect.DeepEqual(args, want) {
 		t.Fatalf("asked %s %v, want execution %v", name, args, want)
@@ -128,8 +128,8 @@ func TestRun_AsksForTheFunctionWithItsArgs(t *testing.T) {
 func TestRun_NamesTheFunctionAndTheKind(t *testing.T) {
 	forgetRunFlags(t)
 	srv := newCLIServer(t, "")
-	_, err := runCLI(t, srv, "run", "r:local.http:2.0.0", "--no-interactive")
-	if err == nil || err.Error() != "Name the function to run: cyfr run <reference> <function> --args <json> (cyfr inspect r:local.http:2.0.0 lists them)" {
+	_, err := runCLI(t, srv, "run", "r:local.http:2.0.1", "--no-interactive")
+	if err == nil || err.Error() != "Name the function to run: cyfr run <reference> <function> --args <json> (cyfr inspect r:local.http:2.0.1 lists them)" {
 		t.Fatalf("a run with no function answered %v", err)
 	}
 	if srv.count() != 0 {
@@ -137,8 +137,8 @@ func TestRun_NamesTheFunctionAndTheKind(t *testing.T) {
 	}
 
 	for ref, want := range map[string]string{
-		"local.http:2.0.0":   "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.http:2.0.0)",
-		"c:local.http:2.0.0": "c is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.http:2.0.0)",
+		"local.http:2.0.1":   "a reference begins with its kind: r: for a reagent, t: for a tincture (r:local.http:2.0.1)",
+		"c:local.http:2.0.1": "c is not a kind: a reference begins with r: for a reagent or t: for a tincture (r:local.http:2.0.1)",
 	} {
 		forgetRunFlags(t)
 		srv := newCLIServer(t, "")

@@ -1570,7 +1570,7 @@ func (args ExecutionRetryArgs) MarshalJSON() ([]byte, error) {
 
 // ExecutionRunArgs carries arguments for execution.run.
 type ExecutionRunArgs struct {
-	// The reagent's reference (e.g. 'r:local.http:2.0.0')
+	// The reagent's reference (e.g. 'r:local.http:2.0.1')
 	Reference string `json:"reference"`
 	// The function to call, by its canonical name: the exported interface's name, '#', then the function (e.g. 'api#fetch'), or the function's name alone when the reagent exports it itself
 	Function string `json:"function"`
@@ -1613,7 +1613,7 @@ func (args *ExecutionRunArgsVerify) UnmarshalJSON(data []byte) error {
 
 // ExecutionRunStreamArgs carries arguments for execution.run_stream.
 type ExecutionRunStreamArgs struct {
-	// The reagent's reference (e.g. 'r:local.http:2.0.0')
+	// The reagent's reference (e.g. 'r:local.http:2.0.1')
 	Reference string `json:"reference"`
 	// The function to call, by its canonical name: the exported interface's name, '#', then the function (e.g. 'api#fetch'), or the function's name alone when the reagent exports it itself
 	Function string `json:"function"`

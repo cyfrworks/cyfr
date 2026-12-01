@@ -2722,5 +2722,488 @@
         "why": "a log format with a tab inside it: shown as \\t"
       }
     ]
+  },
+  "backends": {
+    "comment": "The vectors pinning the backends role's settings, every name the Go backends role parses (role.Backends, held to every case by apps/locus/keeper/internal/role/backends_test.go). variables are the names in the order role.Backends reads them, the backends role's and then the log's: each its setting, what it accepts (a list is every value the setting takes, a sentence what the boot's refusal says it takes), and its default when unset, null for the key, which is required: without it the role serves nothing. The key's setting is keys: the configured key is held only within the role's keys, from which the control and seal keys are derived (locusbackends.NewKeys in Go, Prima.LocusBackends.control_key/1 and seal_key/1 in Elixir) and an owner's key wherever a header is verified, so a read names the control and seal keys and never the configured one. The port is read as the builds role reads its own: a decimal integer of any length, leading zeros and one sign before it allowed; the bind as a pin's ip is read (pinned.Family). The attach directory is the run folder KEEPER_RUN_DIR names, read as written, else /run/locus; no LOCUS_BACKENDS_ name sets it. environment is the environment every case starts from, and the key in it is a fixture's. reads are environments each read as its settings, every one of them (the control and seal keys as lowercase hexadecimal, the bind as written, the port as an integer, the attach directory, the log's level and format as their names); refusals are environments each refused with its message: where several values refuse, the message is the first in role.Backends' order, a control-plane name, a LOCUS_ name the role does not read, the key, the bind, the port, no key at all, the log's level, the log's format, then KEEPER_RUN_DIR. A setting's value is read with the white space around it trimmed, and a value of white space alone is unset; a name the role must not see refuses the boot whatever its value. A refused value is shown as the builds section's comment says. No message shows the key, and the no-key message names LOCUS_BACKENDS_KEY alone.",
+    "variables": [
+      {
+        "accepted": "64 hexadecimal digits (a 32-byte key)",
+        "default": null,
+        "name": "LOCUS_BACKENDS_KEY",
+        "required": true,
+        "setting": "keys"
+      },
+      {
+        "accepted": "an IPv4 or IPv6 address",
+        "default": "0.0.0.0",
+        "name": "LOCUS_BACKENDS_BIND",
+        "setting": "bind"
+      },
+      {
+        "accepted": "a port from 0 to 65535",
+        "default": 4101,
+        "max": 65535,
+        "min": 0,
+        "name": "LOCUS_BACKENDS_PORT",
+        "setting": "port"
+      },
+      {
+        "accepted": [
+          "error",
+          "info",
+          "debug",
+          "emergency",
+          "alert",
+          "critical",
+          "warning",
+          "notice"
+        ],
+        "default": "info",
+        "name": "LOCUS_LOG_LEVEL",
+        "setting": "log_level"
+      },
+      {
+        "accepted": [
+          "text",
+          "json"
+        ],
+        "default": "text",
+        "name": "LOCUS_LOG_FORMAT",
+        "setting": "log_format"
+      }
+    ],
+    "environment": {
+      "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "reads": [
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "the base environment alone: every setting its default"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "::",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "0",
+          "LOCUS_LOG_FORMAT": "json",
+          "LOCUS_LOG_LEVEL": "emergency"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "::",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "json",
+          "log_level": "emergency",
+          "port": 0,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "every setting at its range's low edge: a port of 0 is one the system chooses"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "127.0.0.1",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "65535",
+          "LOCUS_LOG_LEVEL": "debug"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "127.0.0.1",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "debug",
+          "port": 65535,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "the port at its range's high edge"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "a key in uppercase hexadecimal"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "\t10.0.0.5",
+          "LOCUS_BACKENDS_KEY": "  0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n",
+          "LOCUS_BACKENDS_PORT": " 4102 "
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "10.0.0.5",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4102,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "values with white space around them, trimmed"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": " ",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "   "
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "values of white space alone, unset"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "+04101"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "a port with a sign and leading zeros"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "fd00::1",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_LEVEL": "warning"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "fd00::1",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "warning",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "an IPv6 bind"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_FORMAT": "text",
+          "LOCUS_LOG_LEVEL": "notice"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "notice",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "the log at a level and format named"
+      },
+      {
+        "environment": {
+          "KEEPER_RUN_DIR": "/run/keeper/backends",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "settings": {
+          "attach_dir": "/run/keeper/backends",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "the keeper's run folder is the attach directory"
+      },
+      {
+        "environment": {
+          "HOME": "/root",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "PATH": "/usr/bin"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "names that are no LOCUS_ name are not read"
+      }
+    ],
+    "refusals": [
+      {
+        "environment": {
+          "CYFR_DATABASE_URL": "ecto://x",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "the locus release must not see CYFR_DATABASE_URL: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "why": "a control-plane name, whatever its value"
+      },
+      {
+        "environment": {
+          "CYFR_CRYPTO_KEYRING": "",
+          "CYFR_LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "the locus release must not see CYFR_CRYPTO_KEYRING, CYFR_LOCUS_BACKENDS_KEY: the database, the keyring, the runtime's root and the control plane's builds and backends keys are CYFR's",
+        "why": "two control-plane names, empty or not, in the control plane's order"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BUILDS_KEY is not a variable the locus release reads: remove it, or use the name .env.locus.example gives",
+        "why": "the builds role's key: a name this role does not read"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BUILDS_BIND": "0.0.0.0",
+          "LOCUS_RUNTIME_PORT": "4200"
+        },
+        "message": "LOCUS_BUILDS_BIND, LOCUS_RUNTIME_PORT are not a variable the locus release reads: remove it, or use the name .env.locus.example gives",
+        "why": "two names this role does not read, sorted"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKEND_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BACKEND_KEY is not a variable the locus release reads: remove it, or use the name .env.locus.example gives",
+        "why": "a misspelt name"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
+        },
+        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
+        "why": "a key of 63 digits"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0"
+        },
+        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
+        "why": "a key of 65 digits"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
+        "why": "a key with a letter that is no hexadecimal digit"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "localhost",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BACKENDS_BIND=\"localhost\" is not an IPv4 or IPv6 address.",
+        "why": "a bind that is a name"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "1.2.3",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BACKENDS_BIND=\"1.2.3\" is not an IPv4 or IPv6 address.",
+        "why": "a bind of three parts"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "0.0.0.0:4101",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BACKENDS_BIND=\"0.0.0.0:4101\" is not an IPv4 or IPv6 address.",
+        "why": "a bind with a port"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "65536"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"65536\" is not a port from 0 to 65535.",
+        "why": "a port over the range"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "-1"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"-1\" is not a port from 0 to 65535.",
+        "why": "a negative port"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "41a"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"41a\" is not a port from 0 to 65535.",
+        "why": "a port with a letter after its digits"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "+"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"+\" is not a port from 0 to 65535.",
+        "why": "a port of a sign alone"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "4101.0"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"4101.0\" is not a port from 0 to 65535.",
+        "why": "a port with a fraction"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "0x1005"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"0x1005\" is not a port from 0 to 65535.",
+        "why": "a port in hexadecimal"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "000000000000000000065536"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"000000000000000000065536\" is not a port from 0 to 65535.",
+        "why": "a port of 24 characters, leading zeros, over the range"
+      },
+      {
+        "environment": {},
+        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "why": "no key at all"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "   "
+        },
+        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "why": "a key of white space alone, unset"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_PORT": "4102"
+        },
+        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "why": "no key, every other setting read"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_LEVEL": "trace"
+        },
+        "message": "LOCUS_LOG_LEVEL=\"trace\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
+        "why": "a log level the log does not take"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_FORMAT": "xml"
+        },
+        "message": "LOCUS_LOG_FORMAT=\"xml\" is not a log format; use text or json.",
+        "why": "a log format the log does not take"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "nope",
+          "LOCUS_BACKENDS_PORT": "nope"
+        },
+        "message": "LOCUS_BACKENDS_KEY must be 64 hexadecimal digits (a 32-byte key).",
+        "why": "a bad key and a bad port: the key first"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "nope",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_BACKENDS_PORT": "nope"
+        },
+        "message": "LOCUS_BACKENDS_BIND=\"nope\" is not an IPv4 or IPv6 address.",
+        "why": "a bad bind and a bad port: the bind first"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_PORT": "nope"
+        },
+        "message": "LOCUS_BACKENDS_PORT=\"nope\" is not a port from 0 to 65535.",
+        "why": "a bad port and no key: the port first"
+      },
+      {
+        "environment": {
+          "LOCUS_LOG_LEVEL": "trace"
+        },
+        "message": "LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).",
+        "why": "no key and a bad log level: no key first"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "LOCUS_LOG_FORMAT": "xml",
+          "LOCUS_LOG_LEVEL": "trace"
+        },
+        "message": "LOCUS_LOG_LEVEL=\"trace\" is not a Logger level; use one of error, info, debug, emergency, alert, critical, warning, notice.",
+        "why": "a bad level and a bad format: the level first"
+      },
+      {
+        "environment": {
+          "KEEPER_RUN_DIR": "run/keeper",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "KEEPER_RUN_DIR must be a clean absolute directory path",
+        "why": "a relative run folder"
+      },
+      {
+        "environment": {
+          "KEEPER_RUN_DIR": "/run/keeper/",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "KEEPER_RUN_DIR must be a clean absolute directory path",
+        "why": "a run folder with a trailing slash"
+      },
+      {
+        "environment": {
+          "LOCUS_BACKENDS_BIND": "caf\u00e9",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "message": "LOCUS_BACKENDS_BIND=\"caf\u00e9\" is not an IPv4 or IPv6 address.",
+        "why": "a bind that is no address, shown as inspect/1 shows it"
+      }
+    ]
   }
 }

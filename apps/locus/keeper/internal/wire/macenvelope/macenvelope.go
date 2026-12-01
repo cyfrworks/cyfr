@@ -188,6 +188,18 @@ func Derive(key Key, label string) Key {
 	return keyOf(sum)
 }
 
+// DeriveFields is the key HMAC-SHA256 of key over label and the message's
+// fields derives, the label and each field's value one per line
+// (Prima.MacEnvelope.derive/4), or the InvalidField of a field that holds
+// no value of its type; from the zero Key, the zero Key.
+func DeriveFields(key Key, label string, fields []Field, m Message) (Key, error) {
+	text, err := lines(label, fields, m)
+	if err != nil {
+		return Key{}, err
+	}
+	return Derive(key, text), nil
+}
+
 // Type is a field's type.
 type Type int
 

@@ -38,6 +38,7 @@ var panicking = map[string]func(){
 	"Spawn.CloseRelay": func() { (*Spawn)(nil).CloseRelay() },
 	"Spawn.Release":    func() { (*Spawn)(nil).Release(0) },
 	"Spawn.Signal":     func() { _ = (*Spawn)(nil).Signal("TERM") },
+	"Spawn.Resize":     func() { _ = (*Spawn)(nil).Resize(24, 80) },
 }
 
 // A panic inside any method of the client ends the process, though its

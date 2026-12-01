@@ -16,6 +16,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/pinned"
 	"github.com/cyfr/locus/keeper/internal/wire/workerwire"
@@ -105,6 +106,16 @@ var buildsVariables = append([]Variable{
 	{Name: "LOCUS_BUILDS_TIMEOUT_MS", Setting: "timeout_ms", Accepted: "a whole number of milliseconds", Default: 270000, Min: 1000, Max: 600000, MaxLength: maxWholeLength},
 	{Name: "LOCUS_BUILDS_MAX_CONCURRENT", Setting: "max_concurrent", Accepted: "a whole number of builds", Default: 2, Min: 1, Max: 1024, MaxLength: maxWholeLength},
 	{Name: "LOCUS_BUILDS_CARGO_SEED", Setting: "cargo_seed", Accepted: "a directory"},
+}, logVariables...)
+
+// backendsVariables are the names the backends role reads, in the order
+// Backends reads them: the backends', then the log's. The port is read as
+// the builds role reads its own. tests/fixtures/locus_settings.json's
+// backends section holds each.
+var backendsVariables = append([]Variable{
+	{Name: "LOCUS_BACKENDS_KEY", Setting: "keys", Accepted: "64 hexadecimal digits (a 32-byte key)", Required: true},
+	{Name: "LOCUS_BACKENDS_BIND", Setting: "bind", Accepted: "an IPv4 or IPv6 address", Default: "0.0.0.0"},
+	{Name: "LOCUS_BACKENDS_PORT", Setting: "port", Accepted: "a port from 0 to 65535", Default: 4101, Min: 0, Max: 65535},
 }, logVariables...)
 
 // logVariables are the log's names, which every role reads after its own.
@@ -525,3 +536,81 @@ func appendHex(b []byte, n uint32, digits int) []byte {
 	}
 	return b
 }
+
+// BackendsSettings are the backends role's, read from its environment by
+// Backends: its keys, its listener, its keeper's attach directory and its
+// log's level and format. The configured key is held only within Keys,
+// which shows none of it: an owner's key is derived from it where a
+// header is verified (locusbackends).
+type BackendsSettings struct {
+	Keys      locusbackends.Keys
+	Bind      string // as written
+	Port      int
+	AttachDir string
+	LogLevel  string
+	LogFormat string
+}
+
+// String is the settings as their names read them, the keys as Keys shows
+// them, which is never their bytes.
+func (s BackendsSettings) String() string {
+	return fmt.Sprintf("{keys: %v, bind: %s, port: %d, attach_dir: %s, log_level: %s, log_format: %s}",
+		s.Keys, s.Bind, s.Port, s.AttachDir, s.LogLevel, s.LogFormat)
+}
+
+// Format is String under every verb.
+func (s BackendsSettings) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
+
+// Backends reads the backends role's settings from environ as Builds reads
+// the builds role's, or refuses them with the message the boot prints,
+// which names the variable and never the key. Where several values
+// refuse, the message is the first in this order: a control-plane name, a
+// LOCUS_ name the role does not read, the key, the bind, the port, no key
+// at all, the log's level, the log's format, the keeper's run folder
+// (KEEPER_RUN_DIR), which is the attach directory, else DefaultAttachDir.
+func Backends(environ []string) (BackendsSettings, error) {
+	env, err := environment(environ, backendsVariables)
+	if err != nil {
+		return BackendsSettings{}, err
+	}
+	named := func(name string) Variable { return variable(backendsVariables, name) }
+
+	var s BackendsSettings
+	text, keyed := trimmed(env, "LOCUS_BACKENDS_KEY")
+	if keyed {
+		root, ok := macenvelope.DecodeRoot(text)
+		if !ok {
+			return BackendsSettings{}, errors.New("LOCUS_BACKENDS_KEY must be " + named("LOCUS_BACKENDS_KEY").Accepted + ".")
+		}
+		s.Keys = locusbackends.NewKeys(root)
+	}
+	s.Bind = orDefault(env, backendsVariables, "LOCUS_BACKENDS_BIND")
+	if _, ok := pinned.Family(s.Bind); !ok {
+		return BackendsSettings{}, fmt.Errorf("LOCUS_BACKENDS_BIND=%s is not %s.", inspect(s.Bind), named("LOCUS_BACKENDS_BIND").Accepted)
+	}
+	port := named("LOCUS_BACKENDS_PORT")
+	s.Port = port.Default.(int)
+	if text, ok := trimmed(env, port.Name); ok {
+		if s.Port, ok = integerIn(text, port.Min, port.Max); !ok {
+			return BackendsSettings{}, fmt.Errorf("%s=%s is not %s.", port.Name, inspect(text), port.Accepted)
+		}
+	}
+	if !keyed {
+		return BackendsSettings{}, errNoBackendsKey
+	}
+	if s.LogLevel, s.LogFormat, err = logSettings(env); err != nil {
+		return BackendsSettings{}, err
+	}
+	s.AttachDir = DefaultAttachDir
+	if dir := env[protocol.RunDirEnv]; dir != "" {
+		if !cleanAbsolute(dir) {
+			return BackendsSettings{}, errors.New(protocol.RunDirEnv + " must be a clean absolute directory path")
+		}
+		s.AttachDir = dir
+	}
+	return s, nil
+}
+
+// errNoBackendsKey refuses a backends role given no key, which serves
+// nothing.
+var errNoBackendsKey = errors.New("LOCUS_BACKENDS_KEY is unset; the backends role serves with it (64 hexadecimal digits: the same key as CYFR_LOCUS_BACKENDS_KEY on the server).")

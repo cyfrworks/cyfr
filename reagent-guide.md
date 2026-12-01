@@ -1302,7 +1302,7 @@ athanor's own `entries/` tree, registers it and mints its baseline
 consent. From then on the copy is the athanor's — served from its tree,
 counted in its storage. The shipped reagents are `r:local.openai` and
 `r:local.openrouter` 2.0.0 (the [model reagents](#the-model-reagents-modelchat)),
-`r:local.http` 2.0.0 (reading the web: a page as Markdown, a raw request,
+`r:local.http` 2.0.1 (reading the web: a page as Markdown, a raw request,
 a page's links and its metadata) and `r:local.files` 1.0.0 (text, bytes,
 lines, edits, globbing, searching and a tree in the athanor's storage).
 The rules:
