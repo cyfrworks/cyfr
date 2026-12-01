@@ -82,8 +82,7 @@ if config_env() != :test do
   # service can authenticate to this server, so no reagent runs, and the
   # boot says so. A `mix` boot is no exception: it runs CYFR alone, and its
   # runtime is a container holding a key derived from this root
-  # (CONTRIBUTING.md, "Running from source"). This file never evaluates
-  # for the `locus` release, which `config/locus_runtime.exs` configures.
+  # (CONTRIBUTING.md, "Running from source").
   worker_root =
     case env_str.("CYFR_LOCUS_RUNTIME_ROOT", nil) do
       nil ->
@@ -511,9 +510,7 @@ if config_env() != :test do
     :postgres ->
       # A Postgres build carries no connection config from config.exs, so a
       # CYFR_DATABASE_URL is required — its absence is a hard boot error
-      # rather than a silent attempt against a default localhost. (The
-      # `locus` release never reads this file: it starts no Repo and must
-      # not be handed database credentials at all.)
+      # rather than a silent attempt against a default localhost.
       case Cyfr.RuntimeConfig.resolve_postgres(getenv) do
         {:ok, repo_opts} -> config :arca, Arca.Repo, repo_opts
         {:error, message} -> raise message

@@ -163,55 +163,6 @@ defmodule Prima.EnvValueTest do
     end
   end
 
-  describe "port/3" do
-    test "is a port within its range, or nil when unset" do
-      assert {:ok, nil} = EnvValue.port(env(%{}), "K", 1..65_535)
-      assert {:ok, 1} = EnvValue.port(env(%{"K" => "1"}), "K", 1..65_535)
-      assert {:ok, 4100} = EnvValue.port(env(%{"K" => " 4100 "}), "K", 1..65_535)
-      assert {:ok, 65_535} = EnvValue.port(env(%{"K" => "65535"}), "K", 1..65_535)
-      assert {:ok, 0} = EnvValue.port(env(%{"K" => "0"}), "K", 0..65_535)
-
-      for bad <- ~w(0 65536 -1 4100a http 4100.0) do
-        assert {:error, message} =
-                 EnvValue.port(env(%{"LOCUS_BUILDS_PORT" => bad}), "LOCUS_BUILDS_PORT", 1..65_535)
-
-        assert message =~ "LOCUS_BUILDS_PORT"
-        assert message =~ "port from 1 to 65535"
-      end
-
-      for bad <- ~w(65536 -1) do
-        assert {:error, message} = EnvValue.port(env(%{"K" => bad}), "K", 0..65_535)
-        assert message =~ "port from 0 to 65535"
-      end
-    end
-  end
-
-  describe "bind/2" do
-    test "is an IPv4 or IPv6 address as a pin's address is read, or nil when unset" do
-      assert {:ok, nil} = EnvValue.bind(env(%{}), "K")
-      assert {:ok, {0, 0, 0, 0}} = EnvValue.bind(env(%{"K" => "0.0.0.0"}), "K")
-      assert {:ok, {127, 0, 0, 1}} = EnvValue.bind(env(%{"K" => "127.0.0.1"}), "K")
-      assert {:ok, {0, 0, 0, 0, 0, 0, 0, 1}} = EnvValue.bind(env(%{"K" => "::1"}), "K")
-
-      for text <- ["::ffff:1.2.3.4", "fe80::1%lo", "fe80::1%1"] do
-        assert {:ok, address} = EnvValue.bind(env(%{"K" => text}), "K")
-        assert {:ok, address} === Prima.PinnedTarget.parse_ip(text), text
-      end
-
-      # The forms Erlang's loose reader takes and a pin's does not: two,
-      # one or no dots, a hexadecimal or octal field, leading zeros, a sign.
-      loose = ~w(127.1 10 0 4294967295 0x7f.0.0.1 0177.0.0.1 127.000.000.001 1.2.3.+4)
-
-      for bad <- ["builder", "127.0.0.1:4100", "http://127.0.0.1", "256.0.0.1"] ++ loose do
-        assert {:error, message} =
-                 EnvValue.bind(env(%{"LOCUS_BUILDS_BIND" => bad}), "LOCUS_BUILDS_BIND")
-
-        assert message =~ "LOCUS_BUILDS_BIND"
-        assert message =~ "IPv4 or IPv6 address"
-      end
-    end
-  end
-
   describe "url/2" do
     test "is a base URL with no path, without its trailing slash, or nil when unset" do
       assert {:ok, nil} = EnvValue.url(env(%{}), "K")

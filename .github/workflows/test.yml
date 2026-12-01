@@ -948,7 +948,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The four islands fetch the same deps from the one lock and build
+      # The three islands fetch the same deps from the one lock and build
       # nothing they keep, so they share one deps cache.
       - name: Cache deps
         uses: ./.github/actions/setup-elixir
@@ -998,7 +998,7 @@ jobs:
       CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The four islands fetch the same deps from the one lock and build
+      # The three islands fetch the same deps from the one lock and build
       # nothing they keep, so they share one deps cache.
       - name: Cache deps
         uses: ./.github/actions/setup-elixir
@@ -1035,7 +1035,7 @@ jobs:
       CYFR_DATABASE: sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The four islands fetch the same deps from the one lock and build
+      # The three islands fetch the same deps from the one lock and build
       # nothing they keep, so they share one deps cache.
       - name: Cache deps
         uses: ./.github/actions/setup-elixir
@@ -1118,9 +1118,9 @@ jobs:
   # Locus's test binaries, each beside its stamp: the runner's release
   # binary and the test build of the runtime role (scripts/locus-bins.sh
   # build), built for amd64 and on a native arm64 runner and uploaded
-  # together for every job that runs runners: the Elixir suites, the
-  # cluster's cells and the Locus island run the runtime role and its
-  # runners as these (.github/actions/locus-bins). A job apart from the
+  # together for every job that runs runners: the Elixir suites and the
+  # cluster's cells run the runtime role and its runners as these
+  # (.github/actions/locus-bins). A job apart from the
   # crate's check above, so those jobs wait for the build and the runtime
   # service's tests alone, not for the crate's.
   locus-bins:
@@ -1180,36 +1180,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
-
-  # On amd64 and on a native arm64 runner, each architecture the Locus
-  # image ships.
-  locus-independence:
-    name: Locus compiles and tests from its declared apps alone (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {arch: amd64, runner: ubuntu-latest}
-          - {arch: arm64, runner: ubuntu-24.04-arm}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The four islands fetch the same deps from the one lock and build
-      # nothing they keep, so they share one deps cache.
-      - name: Cache deps
-        uses: ./.github/actions/setup-elixir
-        with:
-          cache-key-prefix: mix-deps
-          build-cache: 'false'
-      - name: Install dependencies
-        run: |
-          scripts/ci/retry.sh mix deps.get
-          scripts/fetch-prebuilt-binaries.sh
-      # Locus compiled and tested from a copy holding only what it declares
-      # (the script's header lists it).
-      - name: Compile and test Locus from its declared apps alone
-        run: scripts/locus-island.sh
 
   s3-minio:
     name: S3 adapter vs MinIO

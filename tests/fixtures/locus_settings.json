@@ -2793,6 +2793,23 @@
       },
       {
         "environment": {
+          "CYFR_RETIRED_KNOB": "1",
+          "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "PATH": "/usr/bin"
+        },
+        "settings": {
+          "attach_dir": "/run/locus",
+          "bind": "0.0.0.0",
+          "control_key": "a13c5f9b483a20581d73130a042a314699c9a130d61deaba70eaea7a67866d52",
+          "log_format": "text",
+          "log_level": "info",
+          "port": 4101,
+          "seal_key": "c3669bc370ed6071ea0849db16af2389acc0c982bdea3f8afdf06b7cdba8a08a"
+        },
+        "why": "a name outside LOCUS_ and the control plane's: not read"
+      },
+      {
+        "environment": {
           "LOCUS_BACKENDS_BIND": "::",
           "LOCUS_BACKENDS_KEY": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
           "LOCUS_BACKENDS_PORT": "0",

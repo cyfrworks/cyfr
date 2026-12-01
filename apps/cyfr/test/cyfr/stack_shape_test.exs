@@ -533,7 +533,8 @@ defmodule Cyfr.StackShapeTest do
   # A role's variables, as its settings vector's text lists them: the
   # runtime's at its top, the builds and backends roles' in their sections.
   defp vector_variables(text, :runtime), do: Jason.decode!(text)["variables"]
-  defp vector_variables(text, role), do: Jason.decode!(text)[Atom.to_string(role)]["variables"]
+  defp vector_variables(text, :builds), do: Jason.decode!(text)["builds"]["variables"]
+  defp vector_variables(text, :backends), do: Jason.decode!(text)["backends"]["variables"]
 
   # The default a role's settings vector's text gives `variable`.
   defp vector_default(text, role, variable),
@@ -889,7 +890,7 @@ defmodule Cyfr.StackShapeTest do
   # argument's.
   defp spellings(release, role) do
     numbers = [role.uid, role.port, role.uids.first - 1 | Enum.to_list(role.uids)]
-    paths = [release.bin, release.home_root, release.run_dir, role.home_root, role.run_dir]
+    paths = [release.home_root, release.run_dir, role.home_root, role.run_dir]
 
     # The release's container is named as the keeper's binary is,
     # `cyfr-locus`, which a suite spells to run it, and its run root's size,
@@ -1668,9 +1669,9 @@ defmodule Cyfr.StackShapeTest do
       {"the runtime overlay giving the runtime the builds key",
        {runtime_overlay, release_grace, release_grace <> "      - LOCUS_BUILDS_KEY=${KEY:-}\n"},
        [{runtime_overlay, :service, :runtime}]},
-      {"the runtime overlay mounting another program over the release",
+      {"the runtime overlay mounting another program over the keeper",
        {runtime_overlay, "    pull_policy: never\n    environment:\n",
-        "    pull_policy: never\n    volumes:\n      - ./bin/locus:#{release.bin}:ro\n    environment:\n"},
+        "    pull_policy: never\n    volumes:\n      - ./bin/cyfr-locus:/usr/local/bin/cyfr-locus:ro\n    environment:\n"},
        [{runtime_overlay, :service, :runtime}]},
       {"the runtime's last overlay unconfining seccomp",
        {runtime_last_overlay, "      - seccomp=./keeper.seccomp.json\n",

@@ -24,7 +24,7 @@ defmodule Sanctum.Gate.DispatchBoundaryTest do
 
   @dispatch Sanctum.Dispatch
   @entry Sanctum.Gate
-  @apps ~w(prima arca sanctum locus cyfr)a
+  @apps ~w(prima arca sanctum cyfr)a
 
   test "only the gate names the dispatch" do
     beams = production_beams()

@@ -44,9 +44,6 @@ defmodule Cyfr.RefusalRenderingSeamTest do
   # The sites that inspect such a term and are not a rendering: each is
   # read only by a log line. `{file, function}` => why.
   @allowed %{
-    {"apps/locus/lib/locus/config.ex", :log_format} =>
-      "Locus's boot-time configuration error, which refuses the release's " <>
-        "start and reaches only its boot log",
     {"apps/sanctum/lib/sanctum/oauth/refresh_lock.ex", :describe_exit} =>
       "the refresh lock's exit description, interpolated only into its " <>
         "`Logger.warning`",
@@ -177,7 +174,7 @@ defmodule Cyfr.RefusalRenderingSeamTest do
     test "reaches every umbrella app's lib" do
       libs = Prima.Test.SourceTree.app_libs(@root)
 
-      for app <- ~w(arca cyfr locus prima sanctum) do
+      for app <- ~w(arca cyfr prima sanctum) do
         assert "apps/#{app}/lib" in libs, "the scan does not read apps/#{app}/lib"
       end
     end

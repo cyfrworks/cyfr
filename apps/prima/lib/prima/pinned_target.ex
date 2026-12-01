@@ -216,8 +216,7 @@ defmodule Prima.PinnedTarget do
   parser reads one (`:inet.parse_strict_address/1`), but with no sign in
   it. The parser reads a field's sign (`1.2.3.+4`), which no address CYFR
   writes (`:inet.ntoa/1`) carries and no other reader takes. A zone after
-  the address is its own text. A Locus role's bind is read by it
-  (`Prima.EnvValue.bind/2`).
+  the address is its own text.
   """
   @spec parse_ip(String.t()) :: {:ok, :inet.ip_address()} | :error
   def parse_ip(text) when is_binary(text) do

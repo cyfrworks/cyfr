@@ -3,9 +3,8 @@
 
 defmodule Prima.LocusRoles do
   @moduledoc """
-  The one table of the `locus` release's roles: each fact of a role that a
-  reader reads or a check holds, and the facts every role shares as the
-  release's. Data only: no process, no file and no environment.
+  The one table of Locus's roles: each fact of a role that a reader reads
+  or a check holds, and the facts every role shares as the release's. Data only: no process, no file and no environment.
 
   The release (`release/0`) is one compose service, `service`, in the
   container `container`, holding no network of its own: it shares the
@@ -18,9 +17,8 @@ defmodule Prima.LocusRoles do
   fixed address `host_api_address` on it, where its host API binds and
   where the guard lets the runtime's role process reach it. cyfr-locus
   runs as the container's root and starts one role process for each role
-  whose key is set: the runtime's and the builds' run cyfr-locus's own
-  executable as `cyfr-locus role runtime` and `cyfr-locus role builds`,
-  and the backends' runs `bin`; the role's
+  whose key is set, cyfr-locus's own executable as `cyfr-locus role NAME`;
+  the role's
   spawns' homes lie under `home_root`, the role's folder of it, and
   `run_dir`, a tmpfs of `run_size` owned by root, holds each role's run
   folder.
@@ -75,24 +73,18 @@ defmodule Prima.LocusRoles do
   every other role has none (`nil`).
 
   A role's `memory` is what its process holds of its own: the bounds of
-  what it counts (`Locus.Output` for the backends, the Go roles' count for
-  the runtime and the builds), `unread` (the backends role's alone,
+  what it counts (its count, and the backends' unread ledger), `unread` (the backends role's alone,
   `nil` for the others) and `answering`, and the figures of what it holds
   uncounted that an image suite's allowance reads. The runtime names one
   transport read of a pinned fetch (`fetch_read_bytes`), the larger read a
   fetch takes when its count has room for it and the receive queue behind
   it (`fetch_read_ahead_bytes`), the most of a fetch's head the HTTP
-  client reads (`fetch_head_bytes`) and the freed memory it keeps for
-  reuse (`freed_segments_bytes`); every other role names none of them
+  client reads (`fetch_head_bytes`); every other role names none of them
   (`nil`). The release's `memory` holds what every role's process shares:
-  the bytes of resident memory one byte it holds costs at most
-  (`byte_cost`), one read of a held keeper connection
-  (`keeper_read_bytes`) and the copies of it held at once
-  (`keeper_read_copies`), and the kernel's queues beside the process, a
-  relay connection's (`relay_queue_bytes`) and a TCP connection's send
-  queue (`socket_queue_bytes`). What each is, its cap and how many there
-  can be at once, is `Locus.Output`'s table ("What each role holds") for
-  the backends.
+  one frame of a held keeper connection, which a spawn's reader holds one
+  of at a time (`keeper_read_bytes`), and the kernel's queues beside the
+  process, a relay connection's (`relay_queue_bytes`) and a TCP
+  connection's send queue (`socket_queue_bytes`).
 
   Every spawn's space is a user, network, IPC, pid, mount and cgroup
   namespace of its own, so no spawn shares a loopback, an abstract unix
@@ -131,7 +123,6 @@ defmodule Prima.LocusRoles do
           subnet: String.t(),
           ip_range: String.t(),
           host_api_address: String.t(),
-          bin: String.t(),
           home_root: String.t(),
           run_dir: String.t(),
           run_size: String.t(),
@@ -146,9 +137,7 @@ defmodule Prima.LocusRoles do
           edge_caddy_address: String.t(),
           edge_tailscale_address: String.t(),
           memory: %{
-            byte_cost: float(),
             keeper_read_bytes: pos_integer(),
-            keeper_read_copies: pos_integer(),
             relay_queue_bytes: pos_integer(),
             socket_queue_bytes: pos_integer()
           }
@@ -183,8 +172,7 @@ defmodule Prima.LocusRoles do
             answering: pos_integer(),
             fetch_read_bytes: pos_integer() | nil,
             fetch_read_ahead_bytes: pos_integer() | nil,
-            fetch_head_bytes: pos_integer() | nil,
-            freed_segments_bytes: pos_integer() | nil
+            fetch_head_bytes: pos_integer() | nil
           }
         }
 
@@ -197,7 +185,6 @@ defmodule Prima.LocusRoles do
     subnet: "172.16.231.0/24",
     ip_range: "172.16.231.128/25",
     host_api_address: "172.16.231.2",
-    bin: "/app/bin/locus",
     home_root: "/var/lib/locus/homes",
     run_dir: "/run/locus",
     run_size: "1m",
@@ -212,9 +199,7 @@ defmodule Prima.LocusRoles do
     edge_caddy_address: "172.16.234.3",
     edge_tailscale_address: "172.16.234.4",
     memory: %{
-      byte_cost: 2.8,
       keeper_read_bytes: 65_541,
-      keeper_read_copies: 3,
       relay_queue_bytes: 233_167,
       socket_queue_bytes: 4_194_304
     }
@@ -249,8 +234,7 @@ defmodule Prima.LocusRoles do
         answering: 16_777_216,
         fetch_read_bytes: 65_536,
         fetch_read_ahead_bytes: 262_144,
-        fetch_head_bytes: 262_144,
-        freed_segments_bytes: 69_905_080
+        fetch_head_bytes: 262_144
       }
     },
     %{
@@ -281,8 +265,7 @@ defmodule Prima.LocusRoles do
         answering: 8_388_608,
         fetch_read_bytes: nil,
         fetch_read_ahead_bytes: nil,
-        fetch_head_bytes: nil,
-        freed_segments_bytes: nil
+        fetch_head_bytes: nil
       }
     },
     %{
@@ -313,8 +296,7 @@ defmodule Prima.LocusRoles do
         answering: 27_262_976,
         fetch_read_bytes: nil,
         fetch_read_ahead_bytes: nil,
-        fetch_head_bytes: nil,
-        freed_segments_bytes: nil
+        fetch_head_bytes: nil
       }
     }
   ]
@@ -348,7 +330,7 @@ defmodule Prima.LocusRoles do
       nil ->
         # The name is an atom the caller's code spells, never a value.
         raise ArgumentError,
-              ":#{name} is not a role of the locus release, whose roles are " <>
+              ":#{name} is not a role of Locus, whose roles are " <>
                 Enum.map_join(@names, ", ", &inspect/1)
 
       role ->

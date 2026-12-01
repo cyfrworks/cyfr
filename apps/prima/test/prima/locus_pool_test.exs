@@ -103,7 +103,6 @@ defmodule Prima.LocusPoolTest do
     end
 
     assert LocusPool.room_wait_ms() == Prima.LocusBackends.close_wait_ms()
-    assert Enum.sort(Map.keys(LocusPool.kinds())) == Enum.sort(Prima.KeeperProtocol.kinds())
   end
 
   test "the counters' numbers are the plan's" do
@@ -143,7 +142,6 @@ defmodule Prima.LocusPoolTest do
         assert Map.get(vector, "request_key_hex", Base.encode16(@key, case: :lower)) ==
                  Base.encode16(held, case: :lower)
 
-        assert LocusPool.held_pool_key(service, held) == pool_key
         assert pool_key == Prima.MacEnvelope.derive(held, vector["label"])
         assert vector["header"] == LocusPool.header(service, pool_key, @wire["ts"], @wire["body"])
       end

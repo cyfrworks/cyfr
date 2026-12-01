@@ -21,7 +21,7 @@ const theRoles = "--role runtime:10011:4200:runner:private:floor --role builds:1
 	"--home-root /var/lib/locus/homes --kept-homes /var/lib/locus/kept:40001-49999 --guard /run/g/guard.sock"
 
 func TestParseArgs(t *testing.T) {
-	cfg, err := ParseArgs(strings.Fields(theRoles + " -- /app/bin/locus start"))
+	cfg, err := ParseArgs(strings.Fields(theRoles + " -- /usr/local/bin/cyfr-guest relay"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestParseArgs(t *testing.T) {
 			{Name: "backends", UID: 10013, Port: 4101, Pool: "backends", Kept: true},
 		},
 		HomeRoot: "/var/lib/locus/homes",
-		Command:  []string{"/app/bin/locus", "start"},
+		Command:  []string{"/usr/local/bin/cyfr-guest", "relay"},
 		Kept:     &home.Kept{Root: "/var/lib/locus/kept", First: 40001, Last: 49999},
 		Guard:    "/run/g/guard.sock",
 	}
@@ -61,14 +61,14 @@ func TestParseArgs(t *testing.T) {
 // NAME`, and every other role the command after --; with every role named
 // no command is needed, and a role left with neither is refused.
 func TestASelfRoleRunsTheKeepersOwnExecutableAndTheOthersTheCommand(t *testing.T) {
-	cfg, err := ParseArgs(strings.Fields(theRoles + " --self-role runtime -- /app/bin/locus start"))
+	cfg, err := ParseArgs(strings.Fields(theRoles + " --self-role runtime -- /usr/local/bin/cyfr-guest relay"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, want := range [][]string{
 		{"/usr/local/bin/cyfr-locus", "role", "runtime"},
-		{"/app/bin/locus", "start"},
-		{"/app/bin/locus", "start"},
+		{"/usr/local/bin/cyfr-guest", "relay"},
+		{"/usr/local/bin/cyfr-guest", "relay"},
 	} {
 		if got := cfg.RoleArgv(cfg.Roles[i], "/usr/local/bin/cyfr-locus"); !reflect.DeepEqual(got, want) || cfg.Roles[i].Self != (i == 0) {
 			t.Errorf("role %s (self %t) runs %q, want %q", cfg.Roles[i].Name, cfg.Roles[i].Self, got, want)
@@ -338,7 +338,7 @@ func TestRunnerProcessorsAreAWholeNumberUpToTheCeiling(t *testing.T) {
 // given; anything else refused by the name and the range, never the value.
 func TestTheRunnersAreTheFirstUidsOfTheFloorsPoolUpToItsRange(t *testing.T) {
 	image := strings.Replace(theRoles, "runner:30101-30108:relay", "runner:30101-30164:relay", 1)
-	cfg, err := ParseArgs(strings.Fields(image + " -- /app/bin/locus start"))
+	cfg, err := ParseArgs(strings.Fields(image + " -- /usr/local/bin/cyfr-guest relay"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,12 +5,11 @@ name: License Lint
 
 # Check directory-based licensing: the `apps/sanctum` application uses
 # FSL-1.1-Apache-2.0; all other source uses Apache-2.0. The Locus image
-# is Apache-2.0 alone, so the apps it releases reach no FSL file.
+# is Apache-2.0 alone, so what it is built from reaches no FSL file.
 
 # Each paths list is exactly what the steps read: the first step's
 # `git ls-files` patterns (a git pathspec `*` crosses `/`), and the second
-# step's Dockerfile, root and app mix.exs and its whole-tree grep of
-# apps/locus and apps/prima.
+# step's Dockerfile and its whole-tree grep of apps/locus and wit.
 on:
   pull_request:
     paths:
@@ -20,11 +19,10 @@ on:
       - 'tests/locus-backends-image/**/*.py'
       - 'tests/locus-backends-image/**/*.mjs'
       - 'tests/fixtures/**/*.go'
-      - 'wit/**/*.wit'
+      - 'wit/**'
       - 'apps/cyfr/assets/js/**/*.js'
       - 'Dockerfile.locus'
       - 'apps/locus/**'
-      - 'apps/prima/**'
       - '.github/workflows/license-lint.yml'
   push:
     branches: [main]
@@ -35,11 +33,10 @@ on:
       - 'tests/locus-backends-image/**/*.py'
       - 'tests/locus-backends-image/**/*.mjs'
       - 'tests/fixtures/**/*.go'
-      - 'wit/**/*.wit'
+      - 'wit/**'
       - 'apps/cyfr/assets/js/**/*.js'
       - 'Dockerfile.locus'
       - 'apps/locus/**'
-      - 'apps/prima/**'
       - '.github/workflows/license-lint.yml'
   workflow_call:
 
@@ -117,13 +114,10 @@ jobs:
             exit 1
           fi
 
-      # The `locus` image is labelled Apache-2.0 alone, so what it releases
-      # must be: its release names the contracts and its own app and nothing
-      # else (root mix.exs), its app depends in the umbrella on the
-      # contracts alone, and no file of the app carries the FSL header. A
-      # reach into the control plane is a compile error in the island's own
-      # build (test.yml's independence jobs); this is the same boundary read
-      # as a licence.
+      # The `locus` image is labelled Apache-2.0 alone, so what it is built
+      # from must be: no file of Locus (apps/locus: the keeper and its
+      # roles, the runner and the guest) or of the WIT tree the runner
+      # embeds carries the FSL header.
       - name: Assert the Apache-2.0 image releases no FSL code
         run: |
           set -uo pipefail
@@ -132,17 +126,7 @@ jobs:
             echo "::error file=Dockerfile.locus::the locus image must be labelled Apache-2.0 alone"
             fail=1
           fi
-          roster="$(awk '$0 ~ "^      locus: \\[$" { inblk = 1; next } inblk && /applications: \[/ { inapps = 1; next } inapps && /\]/ { exit } inapps { sub(/^ +/, ""); sub(/:.*/, ""); print }' mix.exs | sort | tr '\n' ' ')"
-          if [ "$roster" != "locus prima " ]; then
-            echo "::error file=mix.exs::the locus release must hold prima and locus alone, found: ${roster:-nothing}"
-            fail=1
-          fi
-          deps="$(grep -oE '\{:[a-z_]+, in_umbrella: true' apps/locus/mix.exs | sed -E 's/^\{:([a-z_]+).*/\1/' | sort -u | tr '\n' ' ')"
-          if [ "$deps" != "prima " ]; then
-            echo "::error file=apps/locus/mix.exs::locus may depend in the umbrella on prima alone, found: ${deps:-nothing}"
-            fail=1
-          fi
-          fsl="$(grep -rlF 'SPDX-License-Identifier: FSL-1.1-Apache-2.0' apps/locus apps/prima || true)"
+          fsl="$(grep -rlF 'SPDX-License-Identifier: FSL-1.1-Apache-2.0' apps/locus wit || true)"
           if [ -n "$fsl" ]; then
             echo "::error::FSL-licensed files in what the locus image releases:"
             echo "$fsl"

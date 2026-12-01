@@ -1264,10 +1264,10 @@ begin 'the real table reads whole, the rows the pull request alone runs are name
 status=0; (cd "$ROOT" && scripts/stage.sh -n nightly) >"$S/real.out" 2>"$S/real.err" || status=$?
 [ "$status" = 0 ] || fail "the real table was refused: $(cat "$S/real.err")"
 grep -qxF 'would run janitor (1 quarter): scripts/janitor.sh' "$S/real.out" || fail "$(cat "$S/real.out")"
-# PostgreSQL, Dialyzer and Locus alone are the pull request's: no change
-# selects them, and --reproduce runs them.
+# PostgreSQL and Dialyzer are the pull request's: no change selects them,
+# and --reproduce runs them.
 named=$(awk -F'\t' '!/^#/ && $1 == "handoff" && $6 == "named" { print $2 }' "$ROOT/scripts/stages.tsv" | tr '\n' ' ')
-[ "$named" = 'compile-postgres tests-postgres arca-postgres dialyzer locus-alone ' ] || fail "the named rows are: $named"
+[ "$named" = 'compile-postgres tests-postgres arca-postgres dialyzer ' ] || fail "the named rows are: $named"
 guard() { # TABLE [WORKFLOWS]: prints each self-test a handoff row of TABLE runs that no pull-request workflow runs
   python3 -I - "${2:-$ROOT/.github/workflows}" "$1" <<'PY'
 import glob, os, re, sys, yaml
@@ -1567,14 +1567,11 @@ for spec in \
   'apps/locus/keeper/main.go|go-keeper' \
   'tests/fixtures/residue-canary.go|go-codex go-keeper' \
   'tests/link-proof/hold.go|link-proof-build' \
-  'apps/locus/lib/locus/x.ex|' \
   'stray.wasm|test-wasm' \
   'seed/entries/local/r/openai/2.0.0/src/src/chat.rs|js reagents' \
   'apps/cyfr/test/support/test_wasm/chat_fixture/chat_fixture.wasm|test-wasm' \
   'apps/prima/lib/prima/cargo_toml.ex|test-wasm builds-launch' \
   'wit/host.wit|test-wasm builds-launch' \
-  'config/locus_runtime.exs|' \
-  'scripts/locus-island.sh|' \
   'scripts/test-reagents.sh|reagents' \
   'mix.lock|' \
   'apps/prima/lib/prima/model.ex|' \
@@ -1590,7 +1587,7 @@ for spec in \
     if grep -q "^would run $check " "$S/real-rows.out"; then got+="$check "; fi
   done
   [ "$got" = "${want:+$want }" ] || fail "a change to $path runs '${got% }', not '$want'"
-  ! grep -q '^would run \(compile-postgres\|tests-postgres\|arca-postgres\|dialyzer\|locus-alone\) ' "$S/real-rows.out" ||
+  ! grep -q '^would run \(compile-postgres\|tests-postgres\|arca-postgres\|dialyzer\) ' "$S/real-rows.out" ||
     fail "a change to $path runs a named row: $(grep '^would run' "$S/real-rows.out")"
 done
 
@@ -1644,40 +1641,6 @@ mv "$rgdir/seed/entries" "$rgdir/seed/kept"
 run_reagents rg-none
 [ "$rc" = 1 ] && [ ! -s "$S/cargo-calls" ] && grep -qF 'no reagent crate matched' "$S/rg-none.err" ||
   fail "no crate gave $rc: $(cat "$S/rg-none.err")"
-
-begin "the Locus island script compiles and tests, in a folder of its own under TMPDIR that it removes alone, an island holding the lock, Locus, the deps, the WIT tree, the fixtures and the release's runtime configuration, and no runner pair or control plane"
-isle="$S/island-repo"
-mkdir -p "$isle/scripts" "$isle/bin" "$S/island-tmp/kept"
-cp "$ROOT/scripts/locus-island.sh" "$isle/scripts/"
-for f in mix.lock apps/prima/mix.exs apps/locus/mix.exs apps/cyfr/mix.exs deps/jason/mix.exs wit/host.wit \
-  tests/fixtures/toy_wire.json config/locus_runtime.exs rust-toolchain.toml _build/runner/release/cyfr-runner; do
-  put "$isle/$f" "$f"
-done
-cat >"$isle/bin/mix" <<'EOF'
-#!/usr/bin/env bash
-echo "${PWD#"$TMPDIR"/} ${MIX_ENV-} ${MIX_OS_CONCURRENCY_LOCK-} $*" >>"$MIX_CALLS"
-# What the island holds when the compile starts: its top level and apps/.
-[ "$1" != compile ] || (cd ../.. && { ls -A; ls -A apps | sed 's|^|apps/|'; }) >"$MIX_CALLS.tree"
-EOF
-chmod +x "$isle/bin/mix"
-: >"$S/island-mix"
-rc=0; (cd "$isle" && PATH="$isle/bin:$PATH" TMPDIR="$S/island-tmp" MIX_CALLS="$S/island-mix" scripts/locus-island.sh) >"$S/island.out" 2>&1 || rc=$?
-[ "$rc" = 0 ] || fail "the island exited $rc: $(cat "$S/island.out")"
-sed -E 's/^cyfr-locus-island\.[A-Za-z0-9]+/ISLAND/' "$S/island-mix" >"$S/island-mix.got"
-printf '%s\n' 'ISLAND/apps/locus test 0 compile --warnings-as-errors' 'ISLAND/apps/locus test 0 test' >"$S/want"
-diff "$S/want" "$S/island-mix.got" >/dev/null || fail "Mix ran as: $(tr '\n' ';' <"$S/island-mix")"
-[ "$(ls -A "$S/island-tmp")" = kept ] || fail "the island left or removed: $(ls -A "$S/island-tmp")"
-for want in mix.lock apps/locus deps wit tests config; do
-  grep -qx "$want" "$S/island-mix.tree" || fail "the island lacks $want: $(tr '\n' ' ' <"$S/island-mix.tree")"
-done
-for unwanted in apps/cyfr rust-toolchain.toml scripts _build; do
-  ! grep -qx "$unwanted" "$S/island-mix.tree" || fail "the island holds $unwanted: $(tr '\n' ' ' <"$S/island-mix.tree")"
-done
-rc=0; (cd "$isle" && scripts/locus-island.sh "$S/island-tmp/kept") >/dev/null 2>&1 || rc=$?
-[ "$rc" = 64 ] && [ -d "$S/island-tmp/kept" ] || fail "a directory argument gave $rc"
-rm "$isle/config/locus_runtime.exs"
-rc=0; (cd "$isle" && TMPDIR="$S/island-tmp" scripts/locus-island.sh) >"$S/island-missing.err" 2>&1 || rc=$?
-[ "$rc" = 69 ] && grep -qF 'config/locus_runtime.exs is missing' "$S/island-missing.err" || fail "a missing config/locus_runtime.exs gave $rc: $(cat "$S/island-missing.err")"
 
 begin "the real table's nightly runs the janitor, then the install, handle and update proofs, each on one quarter, one after another"
 status=0; (cd "$ROOT" && scripts/stage.sh -n nightly) >"$S/nightly-real.out" 2>"$S/nightly-real.err" || status=$?

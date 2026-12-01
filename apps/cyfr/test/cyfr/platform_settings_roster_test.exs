@@ -15,7 +15,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   pins, only the restart-scoped settings written to the application
   environment, every undeclared `CYFR_*` name refused by name, and a `mix`
   boot refusing the runtime's stray names through the runtime's own
-  declaration, while the `locus` release reads no roster.
+  declaration.
 
   The checks are functions of the entries, so each is also run on a
   planted violation it must refuse.
@@ -29,15 +29,16 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
   @root Path.expand("../../../..", __DIR__)
 
-  # The Go roles' names and the log names, as their vector holds them for
-  # every language that reads them: the runtime role's at its top, the
-  # builds role's in its builds section; Locus.Config's backends names stay
-  # its own.
+  # The Locus roles' names and the log names, as their vector holds them
+  # for every language that reads them: the runtime role's at its top, the
+  # builds and backends roles' in their sections.
   @locus_vector Path.join(@root, "tests/fixtures/locus_settings.json")
                 |> File.read!()
                 |> Jason.decode!()
   @locus_settings Enum.map(
-                    @locus_vector["variables"] ++ @locus_vector["builds"]["variables"],
+                    @locus_vector["variables"] ++
+                      @locus_vector["builds"]["variables"] ++
+                      @locus_vector["backends"]["variables"],
                     & &1["name"]
                   )
 
@@ -201,19 +202,12 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
   defp module_named(name, _source, _offset), do: name
 
-  # The island (Locus) reads none of the roster's settings: it declares its
-  # own under its own prefixes, and may name a key of its own alike
-  # (Locus's `:log_level`, the runtime's `:runtime`).
-  @islands ~w(apps/locus/)
-
   defp tree(glob) do
     for path <- Path.wildcard(Path.join(@root, glob)),
-        relative = Path.relative_to(path, @root),
-        not String.starts_with?(relative, @islands),
-        do: {relative, File.read!(path)}
+        do: {Path.relative_to(path, @root), File.read!(path)}
   end
 
-  # Every configuration the libraries read, islands included, as
+  # Every configuration the libraries read, as
   # `{app, head}`: the literal key, or the module a configuration is keyed
   # by.
   defp lib_reads(sources \\ lib_sources()) do
@@ -273,9 +267,8 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     |> List.flatten()
   end
 
-  # Every name a Locus role reads: the fixture's, and Locus.Config's for
-  # the backends, the release's one role.
-  defp locus_variables, do: Locus.Config.variables(:backends) ++ @locus_settings
+  # Every name a Locus role reads, as the settings vector holds them.
+  defp locus_variables, do: @locus_settings
 
   defp spelled(files) do
     for file <- files,
@@ -1167,36 +1160,6 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     test "unset, the CORS allowlist is the empty one" do
       with_env(%{"CYFR_CORS_ALLOWED_ORIGINS" => nil}, fn ->
         assert read_prod_config!()[:cyfr][:cors_allowed_origins] == []
-      end)
-    end
-  end
-
-  describe "the locus release" do
-    defp release_env(overrides),
-      do: Map.merge(%{"LOCUS_BACKENDS_KEY" => String.duplicate("ab", 32)}, overrides)
-
-    test "the locus release reads no roster: a stray CYFR_* name is not its to refuse" do
-      # The control plane's own variables a test run carries are refused by
-      # the release for what they are, so they are cleared here.
-      cleared =
-        Map.new(
-          ~w(CYFR_DATABASE_URL CYFR_CRYPTO_KEYRING CYFR_LOCUS_RUNTIME_ROOT CYFR_LOCUS_BUILDS_KEY
-             CYFR_LOCUS_BACKENDS_KEY),
-          &{&1, nil}
-        )
-
-      set = Map.merge(cleared, %{"RELEASE_NAME" => "locus", "CYFR_RETIRED_KNOB" => "1"})
-
-      with_env(release_env(set), fn ->
-        config =
-          Config.Reader.read!(Path.join(@root, "config/locus_runtime.exs"),
-            env: :prod,
-            imports: :disabled
-          )
-
-        assert Keyword.keys(config) == [:locus]
-
-        assert config[:locus][:backends_key] == :binary.copy(<<0xAB>>, 32)
       end)
     end
   end
