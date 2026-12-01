@@ -100,6 +100,98 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
+  # What a push publishes is the release registration proved: its bytes
+  # and the manifest it verified them against, never a manifest file
+  # edited in the version's folder since, which a pull would then refuse
+  # as naming what the bytes do not hold.
+  describe "a push of a registered reagent whose manifest file changed since" do
+    setup {RegistryStub, :start}
+
+    @embed Path.expand("../../../../../tests/wasm/embed", __DIR__)
+
+    defp embed(file), do: File.read!(Path.join(@embed, file))
+    defp embed_wit(crate), do: embed(Path.join([crate, "wit", crate <> ".wit"]))
+
+    defp averages(embeds) do
+      Jason.encode!(%{
+        "name" => "averages",
+        "version" => "0.1.0",
+        "description" => "Averages through its libraries",
+        "embeds" => embeds
+      })
+    end
+
+    defp pin(name, digest),
+      do: %{"reference" => "r:local.#{name}:0.1.0", "digest" => digest}
+
+    @tag :capture_log
+    test "uploads the row's manifest with the row's bytes, and its pull registers with its count",
+         ctx do
+      %{registry: registry, a: a, agent: agent} = ctx
+      {pusher, user} = Sanctum.TestContext.person!(a, %{email: "averages@example.com"})
+      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "alice")
+      :ok = CredentialStore.put_push_token(pusher, registry, "alice", "tok_a", "personal")
+      allow(agent, ["Bearer tok_a"])
+
+      bytes = embed("embedder.wasm")
+
+      pins =
+        for name <- ~w(indicators stats),
+            do: pin(name, Prima.Digest.sha256(embed(name <> ".wasm")))
+
+      unit = Compendium.EntryPath.version_dir("r", "local", "averages", "0.1.0")
+
+      Arca.Test.UnitFixtures.lay_unit!(pusher, unit, [
+        {Compendium.EntryPath.manifest_name(), averages(pins)},
+        {Compendium.EntryPath.wasm_name(), bytes},
+        {"wit/embedder.wit", embed_wit("embedder")},
+        {"wit/deps/embeds-1/indicators.wit", embed_wit("indicators")},
+        {"wit/deps/embeds-2/stats.wit", embed_wit("stats")}
+      ])
+
+      assert {:ok, _registered} = Compendium.Registry.register_from_arca(pusher, unit)
+      assert {:ok, row} = Compendium.Registry.get(pusher, "averages", "0.1.0", "local", "r")
+
+      # The file now names a library the bytes do not hold; the row stands.
+      missing = pin("stats", "sha256:" <> String.duplicate("0", 64))
+
+      :ok =
+        Arca.put(
+          Sanctum.Context.actor(pusher),
+          Compendium.EntryPath.manifest_path("r", "local", "averages", "0.1.0"),
+          averages([hd(pins), missing])
+        )
+
+      assert {:ok, _} =
+               Compendium.Providers.Entry.handle(pusher, %{
+                 "action" => "push",
+                 "reference" => "r:local.averages:0.1.0"
+               })
+
+      uploaded = RegistryStub.uploaded(agent, "averages", "0.1.0")
+
+      assert Jason.decode!(uploaded.config) ==
+               Map.merge(row.manifest, %{
+                 "publisher" => "alice",
+                 "name" => "averages",
+                 "version" => "0.1.0"
+               })
+
+      assert uploaded.content == bytes
+
+      assert {:ok, _} =
+               Compendium.Providers.Entry.handle(pusher, %{
+                 "action" => "pull",
+                 "reference" => "#{registry}/alice/r/averages:0.1.0"
+               })
+
+      assert {:ok, pulled} = Compendium.Registry.get(pusher, "averages", "0.1.0", "alice", "r")
+      assert pulled.digest == row.digest
+      assert [_, _] = libraries = Prima.Manifest.Embeds.from_manifest(pulled.manifest)
+      assert libraries == Prima.Manifest.Embeds.from_manifest(row.manifest)
+    end
+  end
+
   # ============================================================================
   # Digest-Pinned Manifest Verification
   # ============================================================================

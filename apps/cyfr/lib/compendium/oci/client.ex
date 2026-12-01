@@ -167,9 +167,10 @@ defmodule Compendium.OCI.Client do
   (`Compendium.OCI.Manifest`).
 
   Flow:
-  1. Read the local entry: its content (a reagent's component, a
-     tincture's tree as tar+gzip), a reagent's functions document and WIT
-     folder, and its cyfr-manifest.json
+  1. Read the local entry: its content (a reagent's component by the
+     row's digest, a tincture's tree as tar+gzip), a reagent's functions
+     document and WIT folder, and the row's manifest, the one its
+     registration verified, as the config
   2. Check blob existence (skip upload if present)
   3. Upload the content, a reagent's functions and WIT folder, the config
      and any README and source tree
@@ -240,7 +241,7 @@ defmodule Compendium.OCI.Client do
     with {:ok, entry} <- get_local_entry(ctx, cref),
          {:ok, content_bytes} <- get_entry_content(ctx, entry),
          {:ok, described} <- described_layers(ctx, entry),
-         {:ok, config_json} <- get_full_config(ctx, publisher, cref),
+         {:ok, config_json} <- registered_config(entry, publisher, cref),
          {:ok, oci_ref} <- Reference.from_entry_ref(push_cref, registry),
          {:ok, _content_digest} <-
            Blob.upload(ctx, oci_ref, content_bytes, Manifest.content_media_type(cref.kind)),
@@ -735,30 +736,24 @@ defmodule Compendium.OCI.Client do
     end
   end
 
-  # Read the full cyfr-manifest.json from the entry's filesystem
-  # directory. Every creation path writes it (scaffold, register, pull,
-  # tincture publish, fork), so a missing or unreadable manifest fails the
-  # push — synthesizing a config from the DB row would publish a second
-  # identity for the same artifact, and a transient storage error would do
-  # so silently. Its name, version and publisher are written as the
-  # repository and tag the push names.
-  defp get_full_config(ctx, publisher, cref) do
-    manifest_path =
-      Compendium.EntryPath.manifest_path(cref.kind, cref.namespace, cref.name, cref.version)
+  # The config is the manifest registration proved the row's bytes
+  # against: the row's own, never the manifest file of the version's
+  # folder, which may have been edited since and name what the bytes do
+  # not hold, so a pull would refuse the release. Its name, version and
+  # publisher are written as the repository and tag the push names. A
+  # stored manifest that does not decode is damage, refused before
+  # anything is sent.
+  defp registered_config(entry, publisher, cref) do
+    case Prima.Manifest.decode_strict(entry.manifest) do
+      {:ok, manifest} ->
+        manifest
+        |> Map.put("publisher", publisher)
+        |> Map.put("name", cref.name)
+        |> Map.put("version", cref.version)
+        |> Jason.encode()
 
-    with {:ok, content} <- Arca.get(Sanctum.Context.actor(ctx), manifest_path),
-         {:ok, manifest} <- Jason.decode(content),
-         updated =
-           manifest
-           |> Map.put("publisher", publisher)
-           |> Map.put("name", cref.name)
-           |> Map.put("version", cref.version),
-         {:ok, json} <- Jason.encode(updated) do
-      {:ok, json}
-    else
-      {:error, reason} ->
-        {:error,
-         "cannot read #{Compendium.EntryPath.manifest_name()} for #{cref.name}@#{cref.version}: #{failure_text(reason)}"}
+      {:error, :malformed_manifest} ->
+        {:error, {:corrupt, {:manifest, Prima.EntryRef.to_string(cref)}}}
     end
   end
 
