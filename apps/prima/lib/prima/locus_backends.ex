@@ -189,15 +189,16 @@ defmodule Prima.LocusBackends do
   homes runs, or another removal of its disk runs, nothing changed; an
   open held behind its key ("Session messages") and the service's own
   measure of a home are no such work. A removal admitted, past that
-  check, retires every owner of the athanor, running or draining, before
-  anything else ("Applying a control message"), so every answer it is
-  given but `conflict` leaves no owner of the athanor: a grant of one of
-  those owners already on the wire meets `unknown_owner` at the listener,
-  and its renewal `unknown`, and the controller syncs again. A removal
-  refused before it is applied (`stale_control` among the listener's
-  refusals) changes nothing. An owner of the athanor synced while the
-  removal runs is admitted, and every `open` of it is `unavailable` until
-  the removal is answered. Any
+  check, retires the owners of the athanor that exist as it begins,
+  running, draining or lapsed, before anything else ("Applying a control
+  message"), so every answer it is given but `conflict` leaves none of the
+  owners it found: a grant of one of them already on the wire meets
+  `unknown_owner` at the listener, and its renewal `unknown`, and the
+  controller syncs again. An owner of the athanor synced after the
+  removal began is admitted, every `open` of it is `unavailable` until the
+  removal has answered, and it stays afterwards. A removal refused before
+  it is applied (`stale_control` among the listener's refusals) changes
+  nothing. Any
   other answer, `unavailable` among them, says nothing of
   the disk: the keeper may have marked the removal, which it then goes
   on with, or not. `unavailable` is the answer where the
@@ -235,8 +236,8 @@ defmodule Prima.LocusBackends do
   | `sync` at it | its lease runs `lease_ms` from now, its idle period and athanor ceiling are the sync's; answered as its programs stand |
   | `sync` above it, or no owner routed | its environment opened; the routed owner retired, then the new one admitted, every program `idle` |
   | `renew` | each owner running at exactly the header's `g` and the entry's `e` with a live lease is `renewed` for `lease_ms`; every other entry `unknown` |
-  | `release` | each named owner running at or below the header's `g` and the entry's `e` is retired and answered `released` |
-  | `reconcile` | each running owner not at exactly the header's `g` and its `keep` entry's `e` is retired and answered `released` |
+  | `release` | each named owner, running or lapsed, at or below the header's `g` and the entry's `e` is retired and answered `released` |
+  | `reconcile` | each owner, running or lapsed, not at exactly the header's `g` and its `keep` entry's `e` is retired and answered `released`; an owner it keeps stays as it is, a lapsed one lapsed |
   | `status` | each named owner routed, running or draining, with its programs as their sessions stand |
 
   Two syncs define the same programs when they name the same programs in
@@ -250,7 +251,9 @@ defmodule Prima.LocusBackends do
   An owner retired leaves routing at once and its sessions end with the
   stop grace: its later messages are `stale_epoch` where a sync at a later
   version of its row retired it, and `unknown_owner` where a release, a
-  reconcile or a removal did. An owner whose lease has passed is lapsed:
+  reconcile or a removal did. An owner is lapsed from its lease's end, at
+  the very millisecond its sync's or renewal's instant plus `lease_ms`
+  names and after:
   it stays routed while its sessions end with the stop grace, its session
   messages and a sync at its version are answered `lapsed`, a renewal
   finds it `unknown` (a renewal renews a live lease alone) and a status
@@ -462,9 +465,15 @@ defmodule Prima.LocusBackends do
 
   A session keeps the last `stderr_tail_bytes/0` bytes of its process's
   stderr and `stderr_tail_slack_bytes/0` more. A status's `stderr_tail` is
-  those bytes masked whole (`mask/2`), then cut to their last
-  `stderr_tail_bytes/0` and made text, bytes that are not UTF-8 replaced,
-  so a credential the cut would split is masked before the cut. The
+  those bytes masked whole (`mask/2`); then, where the process wrote more
+  than is kept, so the kept bytes may begin within a credential that
+  masking cannot see whole, without the masked text's first bytes, as
+  many as the larger of `stderr_tail_slack_bytes/0` and the longest value
+  masked (no environment value is bounded at the slack: the keeper takes
+  one of up to its `max_value_bytes`, and a credential begun before the
+  kept bytes leaves at most its length less a byte); then cut to their
+  last `stderr_tail_bytes/0` and made text, bytes that are not UTF-8
+  replaced. A stream kept whole is shown whole. The
   bytes kept are those last bytes, at most the two bounds together; a
   status's `stderr_bytes` is every byte the process wrote to stderr, kept
   or not.

@@ -259,6 +259,8 @@ func codecDecides(k Keys, c sequenceCase, r request, route string, body []byte, 
 	switch {
 	case method != "POST" || route == "":
 		return "bad_request"
+	case len(auth) > 1:
+		return "unauthorized"
 	case route == "health" && size > MaxHealthBytes:
 		return "too_large"
 	case route == "health":
@@ -377,5 +379,45 @@ func TestAnOwnerASessionMessageReachesIsLiveAndALapsedOneIsNot(t *testing.T) {
 	}
 	if n < 50 {
 		t.Fatalf("only %d session messages past their owner's check", n)
+	}
+}
+
+// An answer a step says is still awaited is one sent before it, not
+// answered yet, and answered by a later step.
+func TestAnAwaitedAnswerIsOneSentAndAnsweredLater(t *testing.T) {
+	v := loadSequences(t)
+	n := 0
+	for _, cases := range [][]sequenceCase{v.Listener, v.Control, v.Session} {
+		for _, c := range cases {
+			sent, answered, awaited := map[string]bool{}, map[string]bool{}, map[string]bool{}
+			for _, raw := range c.Steps {
+				var s struct {
+					ID       string `json:"id"`
+					AnswerOf string `json:"answer_of"`
+					Awaiting string `json:"awaiting"`
+				}
+				_ = json.Unmarshal(raw, &s)
+				switch {
+				case s.Awaiting != "":
+					n++
+					if !sent[s.Awaiting] || answered[s.Awaiting] {
+						t.Errorf("%s: awaiting %s, not sent or answered already", c.Name, s.Awaiting)
+					}
+					awaited[s.Awaiting] = true
+				case s.AnswerOf != "":
+					answered[s.AnswerOf] = true
+				case s.ID != "":
+					sent[s.ID] = true
+				}
+			}
+			for id := range awaited {
+				if !answered[id] {
+					t.Errorf("%s: %s is awaited and never answered", c.Name, id)
+				}
+			}
+		}
+	}
+	if n < 4 {
+		t.Fatalf("only %d awaited answers", n)
 	}
 }

@@ -1085,28 +1085,41 @@ defmodule Prima.LocusBackendsTest do
 
         assert Map.keys(c["given"] || %{}) -- @given_keys == [], c["name"]
 
-        Enum.reduce(c["steps"], {0, MapSet.new()}, fn step, {clock, ids} ->
-          case step do
-            %{"route" => _, "now" => now} ->
-              assert now >= clock, "#{c["name"]}: a request before the service's clock"
-              assert step["method"] in [nil, "POST", "GET"], c["name"]
-              {now, if(id = step["id"], do: MapSet.put(ids, id), else: ids)}
+        # An answer awaited is one sent, not answered yet, and answered later.
+        {_clock, _ids, answered, awaited} =
+          Enum.reduce(c["steps"], {0, MapSet.new(), MapSet.new(), MapSet.new()}, fn step,
+                                                                                    {clock, ids,
+                                                                                     answered,
+                                                                                     awaited} ->
+            case step do
+              %{"route" => _, "now" => now} ->
+                assert now >= clock, "#{c["name"]}: a request before the service's clock"
+                assert step["method"] in [nil, "POST", "GET"], c["name"]
+                {now, if(id = step["id"], do: MapSet.put(ids, id), else: ids), answered, awaited}
 
-            %{"advance_ms" => ms} ->
-              assert ms > 0, c["name"]
-              {clock + ms, ids}
+              %{"advance_ms" => ms} ->
+                assert ms > 0, c["name"]
+                {clock + ms, ids, answered, awaited}
 
-            %{"answer_of" => id} ->
-              assert id in ids, "#{c["name"]}: the answer of #{id}, which was not sent"
-              {clock, ids}
+              %{"answer_of" => id} ->
+                assert id in ids, "#{c["name"]}: the answer of #{id}, which was not sent"
+                {clock, ids, MapSet.put(answered, id), awaited}
 
-            other ->
-              assert [kind] = Map.keys(other) -- ["session", "answer"], c["name"]
-              assert kind in @step_kinds, c["name"]
-              assert is_map_key(other, "answer") == (kind == "keeper_answers"), c["name"]
-              {clock, ids}
-          end
-        end)
+              %{"awaiting" => id} ->
+                assert id in ids and id not in answered,
+                       "#{c["name"]}: awaiting #{id}, which was not sent or is answered"
+
+                {clock, ids, answered, MapSet.put(awaited, id)}
+
+              other ->
+                assert [kind] = Map.keys(other) -- ["session", "answer"], c["name"]
+                assert kind in @step_kinds, c["name"]
+                assert is_map_key(other, "answer") == (kind == "keeper_answers"), c["name"]
+                {clock, ids, answered, awaited}
+            end
+          end)
+
+        assert MapSet.subset?(awaited, answered), "#{c["name"]}: an awaited answer never comes"
       end
 
       names = for c <- @sequence_cases, do: c["name"]
@@ -1191,6 +1204,9 @@ defmodule Prima.LocusBackendsTest do
       cond do
         (step["method"] || "POST") != "POST" or route == nil ->
           :bad_request
+
+        length(auth) > 1 ->
+          :unauthorized
 
         route == "health" and bytes > 4_096 ->
           :too_large
@@ -1584,15 +1600,38 @@ defmodule Prima.LocusBackendsTest do
           do: assert(LocusBackends.mask(c["input"], c["secrets"]) == c["output"], c["name"])
     end
 
-    test "a stderr tail is masked whole, then cut to its bound and made text" do
+    test "a stderr tail is masked whole, its cut front left out, then cut to its bound and made text" do
       for c <- @vectors["buffer"], c["kind"] == "tail" do
-        written = Enum.map_join(c["writes"], &text_of/1)
+        # What is kept is what was written since the kept stderr was last
+        # dropped, to the two bounds.
+        {since, written} =
+          Enum.reduce(c["writes"], {"", 0}, fn
+            %{"drop_stderr" => true}, {_since, n} -> {"", n}
+            w, {since, n} -> {since <> text_of(w), n + byte_size(text_of(w))}
+          end)
+
         keep = LocusBackends.stderr_tail_bytes() + LocusBackends.stderr_tail_slack_bytes()
-
-        kept =
-          binary_part(written, max(byte_size(written) - keep, 0), min(byte_size(written), keep))
-
+        kept = binary_part(since, max(byte_size(since) - keep, 0), min(byte_size(since), keep))
         masked = LocusBackends.mask(kept, c["secrets"])
+
+        longest =
+          c["secrets"]
+          |> Enum.flat_map(&[&1, &1 |> String.split(" ") |> List.last()])
+          |> Enum.map(&byte_size/1)
+          |> Enum.max(fn -> 0 end)
+
+        left_out = max(LocusBackends.stderr_tail_slack_bytes(), longest)
+
+        masked =
+          if written > byte_size(kept),
+            do:
+              binary_part(
+                masked,
+                min(left_out, byte_size(masked)),
+                max(byte_size(masked) - left_out, 0)
+              ),
+            else: masked
+
         tail_bytes = LocusBackends.stderr_tail_bytes()
 
         cut =
@@ -1608,8 +1647,9 @@ defmodule Prima.LocusBackendsTest do
                  text_of(want["text"]) <> text_of(want["then"] || "") <> (want["last"] || ""),
                c["name"]
 
-        assert c["expect"]["stderr_bytes"] == byte_size(written), c["name"]
-        assert c["expect"]["kept_bytes"] == byte_size(kept), c["name"]
+        assert {c["expect"]["stderr_bytes"], c["expect"]["kept_bytes"]} ==
+                 {written, byte_size(kept)},
+               c["name"]
       end
     end
 

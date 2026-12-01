@@ -820,6 +820,53 @@
     },
     {
       "expect": {
+        "kept_bytes": 27,
+        "stderr_bytes": 52,
+        "stderr_tail": {
+          "text": ""
+        }
+      },
+      "kind": "tail",
+      "name": "a_tail_kept_from_a_drop_shows_no_credentials_end",
+      "secrets": [
+        "sk-canary-0123456789abcdef"
+      ],
+      "writes": [
+        "error: token sk-canary-01",
+        {
+          "drop_stderr": true
+        },
+        "23456789abcdef was refused\n"
+      ]
+    },
+    {
+      "expect": {
+        "kept_bytes": 69632,
+        "stderr_bytes": 69668,
+        "stderr_tail": {
+          "text": "",
+          "then": {
+            "bytes": 60536,
+            "repeat": "z"
+          }
+        }
+      },
+      "kind": "tail",
+      "name": "a_tail_whose_window_begins_within_a_credential_shows_none_of_it",
+      "secrets": [
+        "Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+      ],
+      "writes": [
+        "token sk-012345678901234567890123456",
+        {
+          "bytes": 63259,
+          "repeat": "z",
+          "text": "7890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\nAuthorization: Bearer sk-0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+        }
+      ]
+    },
+    {
+      "expect": {
         "kept_bytes": 4,
         "stderr_bytes": 4,
         "stderr_tail": {
@@ -1001,7 +1048,7 @@
     "header": "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305249605 nonce=n_close_7d3e9a body=5c0e9b0dcf5c24316d78a0d1f3aca813f802db6a7419dee232f9d2eda4924077 mac=svnethe92bCFaHMBVYAUQTldqIk3tBz6TIiSI_oy4Vc",
     "mac": "svnethe92bCFaHMBVYAUQTldqIk3tBz6TIiSI_oy4Vc"
   },
-  "comment": "The vectors pinning Prima.LocusBackends, the backends wire between CYFR's programs controller and the backends service Locus serves; apps/prima/test/prima/locus_backends_test.exs consumes every section, Go's reader (apps/locus/keeper/internal/wire/locusbackends) every section it reads or writes, and the Locus service and the image probe the sections they name. Every consumer derives the control, seal and owner keys from the service key over the label, reproduces each control message's, each session message's and the close's canonical string, MAC and header, reads each control and session body and its answer to its members and writes them back to the same bytes, opens the sealed environment for its owner and lifetime only, parses every accepted header, refuses every malformed one as its kind and every one at another version token (v2) as unknown_version, refuses every invalid message with the error named and answers it with the refusal named, refuses every header under auth_rejected at its instant with its reason, and masks the input to the output. Integers are decimal in canonical strings and headers, and a header names its body's hex SHA-256 as body=, which an accepted header parses to as its body_hash. reserved_env_prefixes is Prima.KeeperProtocol's list, which the wire reserves. The fences are the service's, against state the wire does not hold: every fence_rejected vector runs against a fresh service at the boot the control vectors name, under the service key, each message presented at its now, with its headers beside its signature, and answered at its status until the refused one, which is the held message if one is held (its head sent and its body sent only once every later message is answered), else the last; it is refused with the code named, its body unread where read_body is false. advance_ms moves the service's lease clock; given names the pool its launcher answers (\"unavailable\" for none, 64 free uids otherwise), the live nonces the owner's cache already holds, and the stderr each program's process writes as it starts, which an open starts. The auth_rejected vectors are the envelope's alone: their bodies are bytes a signature covers, read as no message. The accepted sync's program names `hosts`, which every consumer reads back. A program may name `hosts`, the only hosts its processes reach beside the resolver and the deployment's private hosts, under Prima.KeeperProtocol's rule (1 to max_hosts distinct exact hostnames: the hosts_ vectors are refused); an open whose hosts resolve to no address is refused hosts_unresolved, and one the island's guard does not hold to them guard_unavailable. A hello and a status answer carry no memory: a session is admitted by the machine's one pool (Prima.LocusPool) alone. A sync may carry athanor_memory_bytes, a positive count of bytes (the *_athanor_memory vectors are refused): the ceiling of the owner's athanor in that pool, which the service names on each session's place. A sync's program names no memory bound: the keeper bounds every session alike, and a program naming memory_bytes is refused unknown_field (program_memory_bound). given's room is what holds the pool when it refuses every session's place for room (absent, the pool has room for every session the vector opens), under which the capacity_room vector's second open is refused capacity carrying that held, as capacity_held's body, while the uid pool has room. capacity_held is that refusal: its held read and written back to the same bytes; held on another code is refused unknown_field, and a held not of Prima.LocusPool's form invalid_field. A session is opened in mode run, whose lines the run vectors (open, send, recv) carry, or in mode terminal (open_terminal, naming rows and cols, each 1 to bounds.max_pty_size; input, output and resize), whose bytes travel as standard base64 with padding both ways, an input of 1 to bounds.max_chunk_bytes bytes, and whose output is buffered in chunks of at most that many: every consumer signs, reads and writes the terminal vectors back as the run's, and a message of one mode to a session of the other is refused bad_request. A run's lines are masked one by one (masking); a terminal's output is masked as a stream (masking_stream): each chunk in turn releases what released names, the end of a chunk that begins a secret held until later bytes settle it, and what is held when the output ends is end. A close is posted on routes.close with a body naming one lifetime (owner, e, program, home_id where the program's home is kept, key, mode and lifetime), signed as an invoke under the owner version that opened it: it needs no owner the service runs, so replay_close's first close, of a lifetime the service never held, is answered closed, and one that waits for its place back is answered within bounds.close_wait_ms. `packs_hold` and `packs_put` are the two packs session messages (a hold answered `missing`, a put's only part, `hello`, answered `held`) and `open_packs` an open naming its pack generation by `packs`, each signed as `open` is; a put's first part while another put of the person's is under way is refused `packs_busy` (409), which its holder meets by holding again, apart from `unavailable`. The sections listener, control_sequences and session_sequences are cases of a service run from outside, each a list of steps: a request (its method, route or path, now, headers, body, and the status, answer and whether the connection closes; a body given as {repeat, bytes} is that character that many times, sent chunked where chunked is true, and declared is a Content-Length that differs from its bytes), {advance_ms} on the service's clock, which reads each request's now, {process} for what the keeper reports of a session's spawn (stdout, stderr, its exit with code or signal and memory, its release, its relay lost or not_attached), {keeper_answers, answer} for an ask the keeper held, answered then with that answer (placed, made, or a disk's removed or removing), {answer_room} for the room the answering count has from then on, {answer_of} for the answer of a request sent earlier under its id, which has arrived by that step with the clock where the steps before left it, and {keeper_saw} for the keeper's account at that step (spawns asked, places held, releases asked, signals, resizes, packs and disk asks). A case's given names the boot (the vectors' unless named), the session ids the service mints in order, a service holding no key (keyless), the nonces its owner already holds, the answering count's room (answer_room; the role's bound by default), and what the keeper answers: pool, places and spawns in order (placed or spawned by default), home_measure, home_reset, home_list's pages, disk_remove, packs_hold and packs_put, each in order and held where it says held until a keeper_answers step, and homes false for a keeper keeping none. Prima's test and Go's hold every header to its signature, every body to its reader, every answer to its codec and every refusal the codec alone decides (a route, the one header, a bound, the body's hash, a body that does not read), and each owner a session message reaches past its owner's check to its lease; the backends role's listener test in K2 runs the steps, the answers an owner or the keeper decides among them. buffer, keeper_refusals, spawns and environments are function cases: a session's lines, chunks, answers taken within a bound with their cost (the first entry past after whatever it costs, then each that fits), its stderr tail, the holder that drops past the unread bound (over) and what a buffer drops to (drop: its oldest entries, then its kept stderr whole); a write given as {repeat_byte, bytes} is that byte that many times; the backends code of each keeper code refusing a spawn or a place; an open's keeper spawn request (without its id and attach, which the keeper's client adds); and an opened environment against the sync's programs, with the secrets it masks. invalid_closes are close bodies refused as invalid_messages are. masking_order holds the order values are masked in: longest first by their bytes, those of equal length in the order given. Every signed case is made with Prima.LocusBackends itself: a control header by control_header/3 under control_key/1 of key_hex, a session message's or a close's by invoke_header/3 under owner_key/2 of its owner version, each at its step's now from 1789305250000 and with the boot of sync.fields unless the case names another; bodies by encode_control/1, encode_session/1 and encode_close/1, answers by encode_answer/2, encode_session_answer/2, encode_close_answer/1 and encode_refusal/1, and each sync's environment sealed by seal/5 with seal.iv_hex.",
+  "comment": "The vectors pinning Prima.LocusBackends, the backends wire between CYFR's programs controller and the backends service Locus serves; apps/prima/test/prima/locus_backends_test.exs consumes every section, Go's reader (apps/locus/keeper/internal/wire/locusbackends) every section it reads or writes, and the Locus service and the image probe the sections they name. Every consumer derives the control, seal and owner keys from the service key over the label, reproduces each control message's, each session message's and the close's canonical string, MAC and header, reads each control and session body and its answer to its members and writes them back to the same bytes, opens the sealed environment for its owner and lifetime only, parses every accepted header, refuses every malformed one as its kind and every one at another version token (v2) as unknown_version, refuses every invalid message with the error named and answers it with the refusal named, refuses every header under auth_rejected at its instant with its reason, and masks the input to the output. Integers are decimal in canonical strings and headers, and a header names its body's hex SHA-256 as body=, which an accepted header parses to as its body_hash. reserved_env_prefixes is Prima.KeeperProtocol's list, which the wire reserves. The fences are the service's, against state the wire does not hold: every fence_rejected vector runs against a fresh service at the boot the control vectors name, under the service key, each message presented at its now, with its headers beside its signature, and answered at its status until the refused one, which is the held message if one is held (its head sent and its body sent only once every later message is answered), else the last; it is refused with the code named, its body unread where read_body is false. advance_ms moves the service's lease clock; given names the pool its launcher answers (\"unavailable\" for none, 64 free uids otherwise), the live nonces the owner's cache already holds, and the stderr each program's process writes as it starts, which an open starts. The auth_rejected vectors are the envelope's alone: their bodies are bytes a signature covers, read as no message. The accepted sync's program names `hosts`, which every consumer reads back. A program may name `hosts`, the only hosts its processes reach beside the resolver and the deployment's private hosts, under Prima.KeeperProtocol's rule (1 to max_hosts distinct exact hostnames: the hosts_ vectors are refused); an open whose hosts resolve to no address is refused hosts_unresolved, and one the island's guard does not hold to them guard_unavailable. A hello and a status answer carry no memory: a session is admitted by the machine's one pool (Prima.LocusPool) alone. A sync may carry athanor_memory_bytes, a positive count of bytes (the *_athanor_memory vectors are refused): the ceiling of the owner's athanor in that pool, which the service names on each session's place. A sync's program names no memory bound: the keeper bounds every session alike, and a program naming memory_bytes is refused unknown_field (program_memory_bound). given's room is what holds the pool when it refuses every session's place for room (absent, the pool has room for every session the vector opens), under which the capacity_room vector's second open is refused capacity carrying that held, as capacity_held's body, while the uid pool has room. capacity_held is that refusal: its held read and written back to the same bytes; held on another code is refused unknown_field, and a held not of Prima.LocusPool's form invalid_field. A session is opened in mode run, whose lines the run vectors (open, send, recv) carry, or in mode terminal (open_terminal, naming rows and cols, each 1 to bounds.max_pty_size; input, output and resize), whose bytes travel as standard base64 with padding both ways, an input of 1 to bounds.max_chunk_bytes bytes, and whose output is buffered in chunks of at most that many: every consumer signs, reads and writes the terminal vectors back as the run's, and a message of one mode to a session of the other is refused bad_request. A run's lines are masked one by one (masking); a terminal's output is masked as a stream (masking_stream): each chunk in turn releases what released names, the end of a chunk that begins a secret held until later bytes settle it, and what is held when the output ends is end. A close is posted on routes.close with a body naming one lifetime (owner, e, program, home_id where the program's home is kept, key, mode and lifetime), signed as an invoke under the owner version that opened it: it needs no owner the service runs, so replay_close's first close, of a lifetime the service never held, is answered closed, and one that waits for its place back is answered within bounds.close_wait_ms. `packs_hold` and `packs_put` are the two packs session messages (a hold answered `missing`, a put's only part, `hello`, answered `held`) and `open_packs` an open naming its pack generation by `packs`, each signed as `open` is; a put's first part while another put of the person's is under way is refused `packs_busy` (409), which its holder meets by holding again, apart from `unavailable`. The sections listener, control_sequences and session_sequences are cases of a service run from outside, each a list of steps: a request (its method, route or path, now, headers, body, and the status, answer and whether the connection closes; a body given as {repeat, bytes} is that character that many times, sent chunked where chunked is true, and declared is a Content-Length that differs from its bytes), {advance_ms} on the service's clock, which reads each request's now, {process} for what the keeper reports of a session's spawn (stdout, stderr, its exit with code or signal and memory, its release, its relay lost or not_attached), {keeper_answers, answer} for an ask the keeper held, answered then with that answer (placed, made, or a disk's removed or removing), {answer_room} for the room the answering count has from then on, {answer_of} for the answer of a request sent earlier under its id, which has arrived by that step with the clock where the steps before left it, {awaiting} for the answer of a request sent under its id that has not come by that step and comes later, and {keeper_saw} for the keeper's account at that step (spawns asked, places held, releases asked, signals, resizes, packs and disk asks). A case's given names the boot (the vectors' unless named), the session ids the service mints in order, a service holding no key (keyless), the nonces its owner already holds, the answering count's room (answer_room; the role's bound by default), and what the keeper answers: pool, places and spawns in order (placed or spawned by default), home_measure, home_reset, home_list's pages, disk_remove, packs_hold and packs_put, each in order and held where it says held until a keeper_answers step, and homes false for a keeper keeping none. Prima's test and Go's hold every header to its signature, every body to its reader, every answer to its codec and every refusal the codec alone decides (a route, the one header, a bound, the body's hash, a body that does not read), and each owner a session message reaches past its owner's check to its lease; the backends role's listener test in K2 runs the steps, the answers an owner or the keeper decides among them. buffer, keeper_refusals, spawns and environments are function cases: a session's lines, chunks, answers taken within a bound with their cost (the first entry past after whatever it costs, then each that fits), its stderr tail, the holder that drops past the unread bound (over) and what a buffer drops to (drop: its oldest entries, then its kept stderr whole); a write given as {repeat_byte, bytes} is that byte that many times; the backends code of each keeper code refusing a spawn or a place; an open's keeper spawn request (without its id and attach, which the keeper's client adds); and an opened environment against the sync's programs, with the secrets it masks. invalid_closes are close bodies refused as invalid_messages are. masking_order holds the order values are masked in: longest first by their bytes, those of equal length in the order given. Every signed case is made with Prima.LocusBackends itself: a control header by control_header/3 under control_key/1 of key_hex, a session message's or a close's by invoke_header/3 under owner_key/2 of its owner version, each at its step's now from 1789305250000 and with the boot of sync.fields unless the case names another; bodies by encode_control/1, encode_session/1 and encode_close/1, answers by encode_answer/2, encode_session_answer/2, encode_close_answer/1 and encode_refusal/1, and each sync's environment sealed by seal/5 with seal.iv_hex.",
   "control_key_hex": "466b3f00f5014372ba873d401976202e19b4ff8c3b403f0baf73bdb048f423fc",
   "control_sequences": [
     {
@@ -2130,6 +2177,9 @@
           "advance_ms": 121000
         },
         {
+          "awaiting": "r1"
+        },
+        {
           "answer": "removed",
           "keeper_answers": "disk_remove"
         },
@@ -2179,7 +2229,13 @@
           "route": "control"
         },
         {
-          "advance_ms": 180000
+          "advance_ms": 179999
+        },
+        {
+          "awaiting": "r1"
+        },
+        {
+          "advance_ms": 1
         },
         {
           "answer": "{\"error\":\"unavailable\",\"version\":9}",
@@ -2228,6 +2284,9 @@
         },
         {
           "advance_ms": 121000
+        },
+        {
+          "awaiting": "h1"
         },
         {
           "answer": "made",
@@ -2380,6 +2439,247 @@
         }
       ],
       "why": "a status naming max_status_owners owners is answered with those routed, and one naming one more is too_many_owners"
+    },
+    {
+      "name": "a_lapsed_owner_stays_draining_until_something_retires_it",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":1000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=452c810e1576ef3ed2d6f66b99ad246a3e61e7feb5abbbb1aed998c529dbe68b mac=QFh_YKm2ANnKk4rzWgvemip2szJeZ0OPf8bvRdz_IjQ"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 5000
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":0,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"draining\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255002 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=Z4Ak_sgM-4wIPZwB3epEoM6l97hUSiaKJBwHRHggpT0"
+            ]
+          ],
+          "now": 1789305255002,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"error\":\"lapsed\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255003 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=2VvmwAN2C8XhvrfoHQF97W4de3f5mvKVZqCuyjcAQmk"
+            ]
+          ],
+          "now": 1789305255003,
+          "route": "control",
+          "status": 409
+        }
+      ],
+      "why": "an owner whose lease passed with no session stays routed: a status reports it draining and a sync at its version is lapsed"
+    },
+    {
+      "name": "an_owner_is_lapsed_at_its_leases_own_end",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":1000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=452c810e1576ef3ed2d6f66b99ad246a3e61e7feb5abbbb1aed998c529dbe68b mac=QFh_YKm2ANnKk4rzWgvemip2szJeZ0OPf8bvRdz_IjQ"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 999
+        },
+        {
+          "answer": "{\"error\":\"lapsed\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": true,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305251001 nonce=n_1 body=723e6061401dbfc9a6b1b4bc69703a6e1e88a4ada7e7d03a89e7487ddfc830e6 mac=ruGD5LqaQ-Xo8ExtHkVg3zOeEBHAMxsMvKAQGDEwBQU"
+            ]
+          ],
+          "now": 1789305251001,
+          "route": "session",
+          "status": 409
+        }
+      ],
+      "why": "an owner is lapsed from the very millisecond its sync's instant plus lease_ms names"
+    },
+    {
+      "name": "a_release_retires_a_lapsed_owner",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":1000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=452c810e1576ef3ed2d6f66b99ad246a3e61e7feb5abbbb1aed998c529dbe68b mac=QFh_YKm2ANnKk4rzWgvemip2szJeZ0OPf8bvRdz_IjQ"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 5000
+        },
+        {
+          "answer": "{\"released\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"release\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255002 body=d295a0f469a936db4cdd9a6ccf87e9131d301350e440906b4ef15f5353b4fc32 mac=tN6FLJdwfoQBtBcjCZN5RWLG3zeIWuSEugdZBPFyefU"
+            ]
+          ],
+          "now": 1789305255002,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"owners\":[],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255003 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=9hEiyBnDwNDvZif7_4bQBjAAUf9fYqyIGWhMxzcpIFI"
+            ]
+          ],
+          "now": 1789305255003,
+          "route": "control",
+          "status": 200
+        }
+      ],
+      "why": "a release retires a lapsed owner it names at or below its version"
+    },
+    {
+      "name": "a_reconcile_that_does_not_keep_a_lapsed_owner_retires_it",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":1000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=452c810e1576ef3ed2d6f66b99ad246a3e61e7feb5abbbb1aed998c529dbe68b mac=QFh_YKm2ANnKk4rzWgvemip2szJeZ0OPf8bvRdz_IjQ"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 5000
+        },
+        {
+          "answer": "{\"released\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"version\":9}",
+          "body": "{\"keep\":[],\"type\":\"reconcile\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255002 body=d7ed333d58c6c27ba4d654243396f927e2aa4a0b0c301bbf14e871f5be50065a mac=5bHTVEiKetffVD_FsKSG4xe0oAtGliuYktgo1jIdpPo"
+            ]
+          ],
+          "now": 1789305255002,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"owners\":[],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255003 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=9hEiyBnDwNDvZif7_4bQBjAAUf9fYqyIGWhMxzcpIFI"
+            ]
+          ],
+          "now": 1789305255003,
+          "route": "control",
+          "status": 200
+        }
+      ],
+      "why": "a reconcile retires every owner it does not keep, a lapsed one among them"
+    },
+    {
+      "name": "a_reconcile_that_keeps_a_lapsed_owner_leaves_it_lapsed",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":1000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=452c810e1576ef3ed2d6f66b99ad246a3e61e7feb5abbbb1aed998c529dbe68b mac=QFh_YKm2ANnKk4rzWgvemip2szJeZ0OPf8bvRdz_IjQ"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "advance_ms": 5000
+        },
+        {
+          "answer": "{\"released\":[],\"version\":9}",
+          "body": "{\"keep\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"reconcile\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255002 body=fbb865210c67890343a6e90945bb3b3b2d623b1f1d7a8d3e64581e702e09dd3b mac=HmGyDUGdG-tn9RxvK2Dtad1byz5qJayWe1S_BlVjaqQ"
+            ]
+          ],
+          "now": 1789305255002,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":0,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\",\"state\":\"draining\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305255003 body=00f7a3c059a3ff438571bef1567b8cb2477a924c1cd95f264a1a484740c0e4e4 mac=9hEiyBnDwNDvZif7_4bQBjAAUf9fYqyIGWhMxzcpIFI"
+            ]
+          ],
+          "now": 1789305255003,
+          "route": "control",
+          "status": 200
+        }
+      ],
+      "why": "a reconcile that keeps a lapsed owner leaves it as it is, lapsed"
     }
   ],
   "domain": "cyfr-locus/v1",
@@ -5385,6 +5685,26 @@
           "path": "/locus/v1/backends/health",
           "route": "health",
           "status": 200
+        },
+        {
+          "answer": "{\"error\":\"unauthorized\",\"version\":9}",
+          "body": "{\"version\":9}",
+          "closes": true,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 a"
+            ],
+            [
+              "x-cyfr-auth",
+              "v1 b"
+            ]
+          ],
+          "method": "POST",
+          "now": 1789305250000,
+          "path": "/locus/v1/backends/health",
+          "route": "health",
+          "status": 401
         }
       ],
       "why": "SH: health past its bound, at another version or none, or with a member it lacks; health itself"
@@ -8349,21 +8669,22 @@
           "route": "session"
         },
         {
-          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000002\",\"status\":\"running\",\"version\":9}",
-          "body": "{\"argv\":[],\"e\":7,\"key\":\"other\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000003\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
-          "closes": false,
+          "advance_ms": 3000
+        },
+        {
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000003\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
           "headers": [
             [
               "x-cyfr-auth",
-              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 nonce=n_3 body=d1a68b2d3fa4a93c5c1e338c9d57d19a77f6695e07d5fe2c9cb324f3cd98a163 mac=zalhWHaEwAdr-vM5-Tgt_Y8uuNavjKYRFYqssEbejH8"
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-07cc-791f-a598-e7f90608c9e2 gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305253004 nonce=n_3 body=37ba0847ad6641c0ccbc98740c8ad8d5d9a7d4a1e7f1baef9361cd0a7dd40ccb mac=BCiOkCHxFRkKvkhSMcfu4eEKwZuxRrawJ2gOX33aspI"
             ]
           ],
-          "now": 1789305250004,
-          "route": "session",
-          "status": 200
+          "id": "o3",
+          "now": 1789305253004,
+          "route": "session"
         },
         {
-          "advance_ms": 7000
+          "advance_ms": 4000
         },
         {
           "process": {
@@ -8371,20 +8692,32 @@
               "code": 0
             },
             "released": true,
-            "session": "ss_00000000000000000000000000000002"
+            "session": "ss_00000000000000000000000000000001"
           }
         },
         {
-          "advance_ms": 10000
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000002\",\"status\":\"running\",\"version\":9}",
+          "answer_of": "o2",
+          "closes": false,
+          "status": 200
+        },
+        {
+          "advance_ms": 12999
+        },
+        {
+          "awaiting": "o3"
+        },
+        {
+          "advance_ms": 1
         },
         {
           "answer": "{\"error\":\"unavailable\",\"version\":9}",
-          "answer_of": "o2",
+          "answer_of": "o3",
           "closes": false,
           "status": 503
         }
       ],
-      "why": "a held open is asked again when a process of another key is released, held again, and still answered unavailable at close_wait_ms from its first arrival"
+      "why": "two opens wait behind one key: when its holder ends at 7 s the first takes the key, and the second, held again behind it, is answered unavailable at close_wait_ms from its own arrival"
     },
     {
       "given": {
@@ -9012,6 +9345,114 @@
         }
       ],
       "why": "a recv given no room to answer by the end of its wait answers no lines, the same after reading them later, and one given room within its wait answers them then"
+    },
+    {
+      "given": {
+        "keeper": {
+          "disk_remove": [
+            "held"
+          ]
+        },
+        "session_ids": [
+          "ss_00000000000000000000000000000001"
+        ]
+      },
+      "name": "an_owner_synced_during_a_removal_is_admitted_and_stays",
+      "steps": [
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6Slpqeoqaqr4Z_CbI7SNl21l05G0ZMY9he2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=1 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250001 body=62d75d0a23af03ef65bb55118becf7cc7dca22108770c8b8abe71a8f291524a4 mac=TzGkDSbf4zm7oNq2tDPzhEnAzShbse2EO7E5kcIcsDc"
+            ]
+          ],
+          "now": 1789305250001,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "body": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"type\":\"remove_disk\",\"version\":9}",
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=2 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250002 body=770b263c89b7b9e8d0333a868db90649dddc474c51fd23e83405b7efb1eb1f47 mac=FqstQ0vtPgRK4vJdy6ibr6z96hRDIj075KWClNSIVMk"
+            ]
+          ],
+          "id": "r1",
+          "now": 1789305250002,
+          "route": "control"
+        },
+        {
+          "answer": "{\"programs\":[{\"name\":\"fetch\",\"status\":\"idle\"}],\"status\":\"running\",\"version\":9}",
+          "body": "{\"e\":7,\"idle_ms\":600000,\"lease_ms\":30000,\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},\"programs\":[{\"command\":\"npx -y @modelcontextprotocol/server-fetch\",\"env_names\":[\"API_TOKEN\"],\"home\":\"scratch\",\"name\":\"fetch\"}],\"sealed\":\"oKGio6SlpqeoqaqrEM3nEtOVNF8trVTzVjWGAhe2pWi3q28spvh8DqL_Uv8ABZqNP0qqBG7d5sO5HfZ2qgy4eXct5mqmKnYRFVg\",\"type\":\"sync\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=3 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250003 body=27723deb5ea17af311ae4496beead7c8b32d2faef3c13774cefdd313a2c4fe87 mac=R18F4vwN9a5oZ8Et_dwEidYCC-ZEWIoVgOylsFrWNxQ"
+            ]
+          ],
+          "now": 1789305250003,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"error\":\"unavailable\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000001\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250004 nonce=n_1 body=79887868b8e6cc620688052f0a483e4e64f3d20b90d99fe9fd12c760646ed823 mac=nQifz3G2LOP5LOJMuOW1E7Yf-Orso3uKs89-fO9SauI"
+            ]
+          ],
+          "now": 1789305250004,
+          "route": "session",
+          "status": 503
+        },
+        {
+          "answer": "removed",
+          "keeper_answers": "disk_remove"
+        },
+        {
+          "answer": "{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"state\":\"removed\",\"version\":9}",
+          "answer_of": "r1",
+          "closes": false,
+          "status": 200
+        },
+        {
+          "answer": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"e\":7,\"g\":3,\"lease_ms_left\":29998,\"programs\":[{\"home\":\"scratch\",\"name\":\"fetch\",\"over_cap\":false,\"restarts\":0,\"sessions\":0,\"status\":\"idle\",\"stderr_tail\":\"\"}],\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\",\"state\":\"running\"}],\"version\":9}",
+          "body": "{\"owners\":[{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-07cc-791f-a598-e7f90608c9e2\"},{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"}],\"type\":\"status\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=control gen=3 seq=4 cyfr_boot=boot_01a09fea-f260-7d7d-9fa5-03bfc30f6653 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250005 body=78493b42c29465174b161387c03d60b9776be2211cd767cea5320c3ab6e1a5d0 mac=_OZgn36jga0K37yflcOvBQrcu68Md7_779vMUaY_GJ8"
+            ]
+          ],
+          "now": 1789305250005,
+          "route": "control",
+          "status": 200
+        },
+        {
+          "answer": "{\"resumed\":false,\"session\":\"ss_00000000000000000000000000000001\",\"status\":\"running\",\"version\":9}",
+          "body": "{\"argv\":[],\"e\":7,\"key\":\"mcp\",\"lifetime\":\"lt_3b4da9d6aa28e513d474b18ac4d4d29e_00000000000000000000000000000002\",\"mode\":\"run\",\"owner\":{\"athanor\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"server\":\"mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f\"},\"program\":\"fetch\",\"type\":\"open\",\"version\":9}",
+          "closes": false,
+          "headers": [
+            [
+              "x-cyfr-auth",
+              "v1 kind=invoke athanor=ath_01a09fee-045b-770b-b745-a62792bb8798 server=mcp_01a09fee-1b2c-7d3e-8f40-5a6b7c8d9e0f gen=3 epoch=7 boot=bb_4f3c2a1e9d8b7c6a5f4e3d2c1b0a9f8e ts=1789305250006 nonce=n_2 body=62bf532b7b4699419530a1c9ef4a1b7aaccf726e50b415ca2dc9ac05f8290706 mac=3r7BzraSPglWIeUmdGhcEr0z2JMPdYfTzlsBq_hRxkM"
+            ]
+          ],
+          "now": 1789305250006,
+          "route": "session",
+          "status": 200
+        }
+      ],
+      "why": "a removal retires the owners it found; an owner of the athanor synced after it began is admitted, its opens unavailable until the removal has answered, and it stays afterwards"
     }
   ],
   "spawns": [

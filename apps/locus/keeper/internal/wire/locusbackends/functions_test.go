@@ -302,6 +302,12 @@ func TestAStderrTailIsMaskedWholeThenCut(t *testing.T) {
 	for _, c := range bufferCases(t, "tail") {
 		b := NewBuffer(false)
 		for _, w := range c.Writes {
+			// A write {drop_stderr} is the unread bound dropping the kept
+			// stderr whole.
+			if strings.Contains(string(w), `"drop_stderr"`) {
+				b.DropTo(0)
+				continue
+			}
 			b.Stderr(text(t, w))
 		}
 		var want struct {
@@ -555,5 +561,39 @@ func TestPastTheUnreadBoundABufferDropsAsTheVectorsSay(t *testing.T) {
 		if b.Count() != want.Count || b.Dropped() != want.Dropped || b.Held() != want.Held || b.StderrKept() != want.Kept || b.StderrTail(Masked(c.Secrets)) != want.Tail {
 			t.Errorf("%s: %d entries, %d dropped, %d held, %d kept, tail %q", c.Name, b.Count(), b.Dropped(), b.Held(), b.StderrKept(), b.StderrTail(Masked(c.Secrets)))
 		}
+	}
+}
+
+// What the process writes after its kept stderr was dropped is kept from
+// the drop's instant, which can fall within a credential being written:
+// the tail leaves out the masked front of a stream it did not keep whole.
+func TestATailKeptFromADropShowsNoCredentialsEnd(t *testing.T) {
+	secret := "sk-canary-0123456789abcdef"
+	b := NewBuffer(false)
+	b.Stderr([]byte("error: token sk-canary-01"))
+	b.DropTo(b.Held() - 1)
+	b.Stderr([]byte("23456789abcdef was refused\n"))
+	if tail := b.StderrTail(Masked([]string{secret})); strings.Contains(tail, "23456789abcdef") {
+		t.Errorf("the tail after a drop is %q", tail)
+	}
+}
+
+// A kept window's front can begin within a credential, and masking the
+// window shortens it so its cut reaches back past the slack: the tail
+// leaves out the masked front, so none of that credential shows.
+func TestATailWhoseWindowBeginsWithinACredentialShowsNoneOfIt(t *testing.T) {
+	secret := "sk-" + strings.Repeat("0123456789", 10)
+	rest := strings.Repeat("\nAuthorization: Bearer "+secret, 50)
+	front := secret[30:]
+	b := NewBuffer(false)
+	b.Stderr([]byte("token " + secret[:30]))
+	b.Stderr([]byte(front + rest + strings.Repeat("z", StderrTailBytes+StderrTailSlackBytes-len(front)-len(rest))))
+	if tail := b.StderrTail(Masked([]string{"Bearer " + secret})); strings.Contains(tail, secret[30:60]) {
+		t.Errorf("the tail begins %q", tail[:80])
+	}
+	whole := NewBuffer(false)
+	whole.Stderr([]byte("short and whole"))
+	if got := whole.StderrTail(nil); got != "short and whole" {
+		t.Errorf("a stream kept whole shows %q", got)
 	}
 }

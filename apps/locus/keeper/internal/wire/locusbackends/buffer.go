@@ -87,12 +87,12 @@ type Lines struct {
 // NewLines is a framer masking with the owner's secrets.
 func NewLines(secrets []string) *Lines { return &Lines{values: Masked(secrets)} }
 
-// Write is the lines data completes, in order, and whether a line past its
-// bound kills the process; after a kill it frames nothing more.
 func (Lines) String() string             { return "Lines(..)" }
 func (Lines) GoString() string           { return "Lines(..)" }
 func (Lines) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Lines(..)") }
 
+// Write is the lines data completes, in order, and whether a line past its
+// bound kills the process; after a kill it frames nothing more.
 func (l *Lines) Write(data []byte) (lines []string, killed bool) {
 	if l.killed {
 		return nil, true
@@ -308,11 +308,29 @@ func (b *Buffer) StderrBytes() uint64 { return b.stderrBytes }
 func (b *Buffer) StderrKept() uint64 { return uint64(len(b.stderr)) }
 
 // StderrTail is a scratch program's stderr as a status reports it: what is
-// kept masked whole, then cut to its last StderrTailBytes and made text,
-// so a credential the cut would split is masked before the cut.
+// kept masked whole; then, where the process wrote more than is kept, so
+// the kept bytes may begin within a credential masking cannot see whole,
+// without the masked text's first leftOut bytes; then cut to its last
+// StderrTailBytes and made text. A stream kept whole is shown whole.
 func (b *Buffer) StderrTail(values []string) string {
 	masked := Mask(string(b.stderr), values)
+	if b.stderrBytes > uint64(len(b.stderr)) {
+		masked = masked[min(len(masked), leftOut(values)):]
+	}
 	return ValidText(last([]byte(masked), StderrTailBytes))
+}
+
+// leftOut is how much of a cut stream's masked front a tail leaves out:
+// the larger of StderrTailSlackBytes and the longest masked value, since a
+// credential begun before the cut leaves at most its length less a byte,
+// and an environment value may be longer than the slack (the keeper takes
+// one of up to protocol.MaxValueBytes).
+func leftOut(values []string) int {
+	n := StderrTailSlackBytes
+	for _, v := range values {
+		n = max(n, len(v))
+	}
+	return n
 }
 
 // last is the last keep bytes of data, copied to their own size.
