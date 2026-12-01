@@ -7,7 +7,7 @@
 
 wit_bindgen::generate!({ path: "wit", world: "reagent", generate_all });
 
-use exports::test::embedder::api::Guest;
+use exports::api::Guest;
 use test::indicators::api as indicators;
 use test::stats::api as stats;
 

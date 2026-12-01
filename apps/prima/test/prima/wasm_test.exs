@@ -107,7 +107,7 @@ defmodule Prima.WasmTest do
 
       {:ok, result} = Wasm.validate(File.read!(Path.join(embed, "embedder.wasm")))
 
-      assert result.exports == ["test:embedder/api@0.1.0"]
+      assert result.exports == ["api"]
       assert result.complete == true
       assert Enum.all?(result.imports, &String.starts_with?(&1, "wasi:"))
 
