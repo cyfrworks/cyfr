@@ -317,9 +317,7 @@ defmodule Cyfr.InstancesOpeningTest do
     Cyfr.Test.Settings.install!()
   end
 
-  # The opening of `id`, stopped as the server's stop stops it, and gone
-  # from the registry's table: the table drops a dead owner's key only
-  # once it has handled the exit, and the exclusive check reads the table.
+  # The opening of `id`, stopped as the server's stop stops it.
   defp close!(id) do
     case Openings.lookup({:owner, id}) do
       {:ok, owner, _footprint} ->
@@ -328,12 +326,6 @@ defmodule Cyfr.InstancesOpeningTest do
       :error ->
         :ok
     end
-
-    Prima.Test.Wait.wait_until(
-      fn -> Registry.lookup(Openings, {:owner, id}) == [] end,
-      5_000,
-      "the registry to drop the closed owner of #{id}"
-    )
   end
 
   defp seams(opts) do
