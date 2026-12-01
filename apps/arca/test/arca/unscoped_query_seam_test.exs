@@ -29,6 +29,14 @@ defmodule Arca.UnscopedQuerySeamTest do
   athanors they are in, and a select key reads the column back; neither
   narrows the query to one athanor. Anything else carries
   `# arca:unscoped-ok <why>` on or above the function head.
+
+  What it cannot see: a function whose head is not indented two spaces
+  (a nested module's functions among them); a schema reached through a
+  module attribute, a variable, an argument, `import`, `Module.concat` or
+  code a macro injects; scoping or a table that lives in a helper the
+  function calls, since scope and the tag are read once per function body;
+  `Arca.Repo` under another name; and, in a file the tokenizer or parser
+  refuses, anything past the plain reading of its text.
   """
   use ExUnit.Case, async: true
 
@@ -232,15 +240,16 @@ defmodule Arca.UnscopedQuerySeamTest do
   # the tenant schemas it may stand for: `alias Mod`, `alias Mod, as: Name`
   # `alias Mod.{A, B}` and `alias __MODULE__, as: Name`, a target relative
   # to the file's other aliases or to `__MODULE__` read both as written and
-  # resolved. A target that names one
-  # of the tree's modules is that module; one the tree does not define is
-  # read by its last segment, as a bare name in a body is. A file the
-  # parser refuses yields none, leaving the plain reading.
+  # resolved. `__MODULE__` in an alias is the module around that alias, a
+  # nested one by its full name. A target that names one of the tree's
+  # modules is that module; one the tree does not define is read by its
+  # last segment, as a bare name in a body is. A file the parser refuses
+  # yields none, leaving the plain reading.
   defp aliases(source, enclosing, tenant_schemas, by_short, modules) do
     declared =
       case Code.string_to_quoted(source, columns: false) do
         {:ok, ast} ->
-          {_, acc} = Macro.prewalk(ast, [], &collect_alias/2)
+          {_, {[], acc}} = Macro.traverse(ast, {[], []}, &enter/2, &leave/2)
           acc
 
         {:error, _} ->
@@ -259,7 +268,15 @@ defmodule Arca.UnscopedQuerySeamTest do
         do: {name, Enum.uniq(schemas)}
   end
 
-  defp collect_alias({:alias, _, [target | opts]} = node, acc) do
+  # The walk keeps the modules it is inside, innermost first, so an alias
+  # reads `__MODULE__` as the module that encloses it.
+  defp enter({:defmodule, _, [name | _]} = node, {modules, acc}) do
+    written = Enum.join(segments(name), ".")
+    full = if modules == [], do: written, else: hd(modules) <> "." <> written
+    {node, {[full | modules], acc}}
+  end
+
+  defp enter({:alias, _, [target | opts]} = node, {modules, acc}) do
     as =
       with [options | _] when is_list(options) <- opts,
            {:__aliases__, _, [name]} when is_atom(name) <- Keyword.get(options, :as) do
@@ -268,10 +285,20 @@ defmodule Arca.UnscopedQuerySeamTest do
         _ -> nil
       end
 
-    {node, alias_bindings(target, as) ++ acc}
+    bindings =
+      for {name, bound} <- alias_bindings(target, as),
+          do: {name, in_module(bound, List.first(modules))}
+
+    {node, {modules, bindings ++ acc}}
   end
 
-  defp collect_alias(node, acc), do: {node, acc}
+  defp enter(node, state), do: {node, state}
+
+  defp leave({:defmodule, _, _} = node, {[_ | modules], acc}), do: {node, {modules, acc}}
+  defp leave(node, state), do: {node, state}
+
+  defp in_module("__MODULE__" <> rest, module) when is_binary(module), do: module <> rest
+  defp in_module(target, _module), do: target
 
   defp alias_bindings({{:., _, [base, :{}]}, _, members}, _as) do
     Enum.flat_map(members, fn
@@ -546,6 +573,34 @@ defmodule Arca.UnscopedQuerySeamTest do
     found = offenders([planted_module("Schemas.DecisionLog", body)], tenant_schemas(), modules())
     assert length(found) == 1, "the query through alias __MODULE__ was not found"
     assert hd(found) =~ "(Arca.Schemas.DecisionLog)"
+  end
+
+  # Planted: `__MODULE__` is the module around the alias, when the schema
+  # is the second module of its file or one nested in another. (A nested
+  # module's functions are read only when their heads sit two spaces in.)
+  test "a query through an alias of an enclosing schema that is not the file's first is found" do
+    for {name, source} <- [
+          second: """
+          defmodule Arca.Header do
+          end
+          defmodule Arca.Schemas.DecisionLog do
+            alias __MODULE__, as: Model
+            def rows, do: Repo.all(Model)
+          end
+          """,
+          nested: """
+          defmodule Arca.Schemas do
+            defmodule DecisionLog do
+              alias __MODULE__, as: Model
+            def rows, do: Repo.all(Model)
+            end
+          end
+          """
+        ] do
+      found = offenders([{"apps/arca/lib/arca/#{name}.ex", source}], tenant_schemas(), modules())
+      assert length(found) == 1, "#{name}: the query through alias __MODULE__ was not found"
+      assert hd(found) =~ "(Arca.Schemas.DecisionLog)", "#{name}: #{hd(found)}"
+    end
   end
 
   # Planted: the alias reading only adds. Where an alias of a non-tenant
