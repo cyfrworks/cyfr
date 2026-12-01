@@ -29,14 +29,17 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
   @root Path.expand("../../../..", __DIR__)
 
-  # The runtime role's names and the release's log names, as their vector
-  # holds them for every language that reads them: the Go runtime role
-  # will parse them, and Locus.Config's other roles' names stay its own.
-  @locus_settings Path.join(@root, "tests/fixtures/locus_settings.json")
-                  |> File.read!()
-                  |> Jason.decode!()
-                  |> Map.fetch!("variables")
-                  |> Enum.map(& &1["name"])
+  # The Go roles' names and the log names, as their vector holds them for
+  # every language that reads them: the runtime role's at its top, the
+  # builds role's in its builds section; Locus.Config's backends names stay
+  # its own.
+  @locus_vector Path.join(@root, "tests/fixtures/locus_settings.json")
+                |> File.read!()
+                |> Jason.decode!()
+  @locus_settings Enum.map(
+                    @locus_vector["variables"] ++ @locus_vector["builds"]["variables"],
+                    & &1["name"]
+                  )
 
   # ---------------------------------------------------------------------------
   # The rules, as functions of the entries
@@ -270,10 +273,9 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     |> List.flatten()
   end
 
-  # Every name the locus release reads: the fixture's, and Locus.Config's
-  # for the roles that are not the runtime's.
-  defp locus_variables,
-    do: Enum.flat_map([:builds, :backends], &Locus.Config.variables/1) ++ @locus_settings
+  # Every name a Locus role reads: the fixture's, and Locus.Config's for
+  # the backends, the release's one role.
+  defp locus_variables, do: Locus.Config.variables(:backends) ++ @locus_settings
 
   defp spelled(files) do
     for file <- files,
@@ -1171,7 +1173,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
   describe "the locus release" do
     defp release_env(overrides),
-      do: Map.merge(%{"LOCUS_BUILDS_KEY" => String.duplicate("ab", 32)}, overrides)
+      do: Map.merge(%{"LOCUS_BACKENDS_KEY" => String.duplicate("ab", 32)}, overrides)
 
     test "the locus release reads no roster: a stray CYFR_* name is not its to refuse" do
       # The control plane's own variables a test run carries are refused by
@@ -1194,8 +1196,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
         assert Keyword.keys(config) == [:locus]
 
-        assert config[:locus][:request_key] ==
-                 Prima.BuilderProtocol.request_key(:binary.copy(<<0xAB>>, 32))
+        assert config[:locus][:backends_key] == :binary.copy(<<0xAB>>, 32)
       end)
     end
   end

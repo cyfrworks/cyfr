@@ -36,8 +36,8 @@ type Nonces interface {
 // ServiceOptions are what the builds service is made with.
 type ServiceOptions struct {
 	// Key is the key build requests are verified with
-	// (builderprotocol.RequestKey of the configured key); the zero Key, a
-	// service holding none, verifies nothing.
+	// (builderprotocol.RequestKey of the configured key, which the role
+	// never runs without).
 	Key macenvelope.Key
 	// TimeoutMs is a build's ceiling (LOCUS_BUILDS_TIMEOUT_MS), and Cap
 	// how many builds run at once (LOCUS_BUILDS_MAX_CONCURRENT).

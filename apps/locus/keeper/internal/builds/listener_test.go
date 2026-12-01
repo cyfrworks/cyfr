@@ -109,7 +109,6 @@ type buildsVectors struct {
 	} `json:"auth_rejected"`
 	Listener []struct {
 		Name     string            `json:"name"`
-		Keyless  bool              `json:"keyless"`
 		Requests []listenerRequest `json:"requests"`
 	} `json:"listener"`
 }
@@ -135,15 +134,12 @@ func vectorOf(t *testing.T, file string, v any) {
 }
 
 // vectorService is a builds service whose clock reads clock, its key the
-// vectors' (none where keyless), and no toolchain on its PATH, as the
-// Elixir service's vector cases run.
-func vectorService(t *testing.T, v buildsVectors, clock *atomic.Int64, keyless bool) *serviceRig {
+// vectors', and no toolchain on its PATH, as the vector's listener cases
+// say.
+func vectorService(t *testing.T, v buildsVectors, clock *atomic.Int64) *serviceRig {
 	t.Helper()
 	r := startService(t, func(o *ServiceOptions) {
 		o.Now = func() time.Time { return time.UnixMilli(clock.Load()) }
-		if keyless {
-			o.Key = macenvelope.Key{}
-		}
 	}, nil)
 	t.Setenv("PATH", t.TempDir())
 	return r
@@ -247,7 +243,7 @@ func TestEveryListenerCaseOfTheVectorsIsAnsweredAsItSays(t *testing.T) {
 		t.Run(lc.Name, func(t *testing.T) {
 			var clock atomic.Int64
 			clock.Store(v.Request.Ts)
-			r := vectorService(t, v, &clock, lc.Keyless)
+			r := vectorService(t, v, &clock)
 			c := dial(t, r.addr)
 			nonce := fmt.Sprintf("n_case_%d", i)
 			for j, req := range lc.Requests {
@@ -343,7 +339,7 @@ func TestTheVectorsRequestIsAnsweredItsLineThenReplayed(t *testing.T) {
 	v := loadBuilds(t)
 	var clock atomic.Int64
 	clock.Store(v.Request.Ts)
-	r := vectorService(t, v, &clock, false)
+	r := vectorService(t, v, &clock)
 	want := map[string]string{}
 	for _, l := range v.Lines.Refusals {
 		if l.Class == "unavailable" || l.Reason == "replayed" {
@@ -368,7 +364,7 @@ func TestEveryInvalidBodyIsAnsweredWithTheVectorsLine(t *testing.T) {
 	v := loadBuilds(t)
 	var clock atomic.Int64
 	clock.Store(v.Request.Ts)
-	r := vectorService(t, v, &clock, false)
+	r := vectorService(t, v, &clock)
 	if len(v.InvalidRequests) < 70 {
 		t.Fatalf("%d invalid requests", len(v.InvalidRequests))
 	}
@@ -416,7 +412,7 @@ func TestHealthIsAnsweredWithoutAKeyAndEveryInvalidHealthBodyRefused(t *testing.
 	v := loadBuilds(t)
 	var clock atomic.Int64
 	clock.Store(v.Request.Ts)
-	r := vectorService(t, v, &clock, false)
+	r := vectorService(t, v, &clock)
 	for _, c := range v.InvalidHealthRequests {
 		if status, answer := post(t, r.addr, builderprotocol.HealthRoute, []byte(c.Body)); status != c.Status || answer != c.Answer+"\n" {
 			t.Errorf("%s: answered %d %s, want %d %s", c.Name, status, answer, c.Status, c.Answer)
@@ -452,7 +448,7 @@ func TestHealthIsAnsweredWithoutAKeyAndEveryInvalidHealthBodyRefused(t *testing.
 func TestEveryRejectedHeaderAndEveryBackendsHeaderIsRefused(t *testing.T) {
 	v := loadBuilds(t)
 	var clock atomic.Int64
-	r := vectorService(t, v, &clock, false)
+	r := vectorService(t, v, &clock)
 	crossed := 0
 	for _, c := range v.AuthRejected {
 		clock.Store(c.Now)

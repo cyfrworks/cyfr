@@ -25,8 +25,7 @@ const contentType = "application/x-ndjson"
 // the status the wire gives a refusal's class; anything else is refused
 // malformed, as no operation of the service.
 //
-// A build, in order: a service holding no key refuses unauthorized bad_mac
-// before any header; then the one auth header, verified under the request
+// A build, in order: the one auth header, verified under the request
 // key and refused unauthorized and its reason; the header's nonce, kept
 // once the header verifies and only then, and refused replayed for as long
 // as the header could verify again; a declared length past the request's
@@ -88,10 +87,6 @@ func (h handler) build(w http.ResponseWriter, r *http.Request, now, arrived time
 	const op = "a build request"
 	unauthorized := func(reason string) {
 		h.refuseBeforeBody(w, r, op, builderprotocol.Unauthorized(reason))
-	}
-	if h.s.o.Key.Zero() {
-		unauthorized("bad_mac")
-		return
 	}
 	header, ok := listener.AuthHeader(r)
 	if !ok {

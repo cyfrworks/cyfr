@@ -2,8 +2,8 @@
 # Copyright 2026 CYFR Works Inc.
 
 # The configuration a standalone Locus build and test run boot with (`cd
-# apps/locus`). Builds and backends need none: every setting has its
-# default in `Locus.Config`. Umbrella builds supply the root application's
+# apps/locus`). Backends need none: every setting has its default in
+# `Locus.Config`. Umbrella builds supply the root application's
 # config, and the `locus` release reads every role's environment through
 # `config/locus_runtime.exs`.
 import Config

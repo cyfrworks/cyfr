@@ -6,9 +6,9 @@
 # directory.
 defmodule Locus.Keeper do
   @moduledoc """
-  The one client of cyfr-locus (`apps/locus/keeper`): every role of a
-  Locus node spawns through it. A build runs through it as the executor
-  (`run/2`), and a backend as a long-lived spawn (`Locus.Launcher`).
+  The one client of cyfr-locus (`apps/locus/keeper`) in this release:
+  the backends role spawns through it, a backend as a long-lived spawn
+  (`Locus.Launcher`).
 
   ## The channel
 
@@ -20,42 +20,6 @@ defmodule Locus.Keeper do
   attach socket every spawn's relay connects to; `Prima.KeeperProtocol`
   writes and reads every byte of both.
 
-  ## A run
-
-  `run/2` asks for a spawn in the pool `build`, which names no bound:
-  cyfr-locus runs the command under a pooled uid with a 0700 home,
-  `TMPDIR` inside it, an environment built from nothing but the command's
-  `env`, resource limits, and a cgroup of its own holding the memory and
-  the processor of a build (`Prima.LocusPool`), so a build is never run
-  without them. The spawn's relay, running as this node's
-  user, connects to the attach socket, presents the spawn's token and then
-  carries stdin, stdout and stderr as frames: a stream byte (0 stdin, 1
-  stdout, 2 stderr, 3 attach), a 4-byte big-endian length and the payload,
-  a zero-length frame ending its stream. The connection goes to the
-  caller, which reads its frames itself, one frame at a read
-  (`@read_bytes`, the socket's own buffer), and the next only once its
-  functions took what the last held (`Locus.Executor`): nothing of a
-  build's output is kept here, and a reader that does not take holds the
-  relay, the build's processes and everything behind them where they are.
-  When the command's leader exits, or on `release`, cyfr-locus kills every
-  process of the uid and removes everything the uid left, waits for the
-  relay to end, which is once its reader has taken the last byte or closed
-  its connection, then reports `released`; `run/2` answers only after that
-  report, however long it takes, so no process of a build outlives the
-  call. The reader closing its connection is what cuts the relay: a
-  deadline passed (the run's own, the reader's deadline), a stdout bound
-  exceeded, a cancel (`Locus.Executor.cancel/1`) or a function's refusal
-  closes it and releases the spawn with no grace, and a caller that dies
-  closes it by dying, its spawn released at once; a relay that attaches
-  once its reader has stopped has its connection closed as it attaches,
-  unread. A spawn cyfr-locus refuses after it made it never ran, and
-  `run/2` answers its refusal at that report too, asking for none; a
-  report not come within 60 s is logged and still waited for, so the
-  build's slot is held until cyfr-locus has freed its place. A run may
-  name an heir (`Locus.Executor`'s `:heir`), told as a long-lived spawn's
-  heir is, at that report whoever still reads the run; a run naming a
-  fenced tag is refused, as a spawn is.
-
   ## A long-lived spawn
 
   `spawn/2` (`Locus.Launcher`) asks for a spawn in the pool its spec names,
@@ -66,10 +30,9 @@ defmodule Locus.Keeper do
   `{:refused, code, handle}` at once and followed by that spawn id until
   its `released`, which frees its place and is cyfr-locus's word alone:
   its owner and its heir hear of its end only then, as of a started
-  spawn's, and no release is asked of it. A run answers its refusal at
-  that `released` ("A run"). A spawn whose caller stopped waiting for
-  its answer before this server took it is never written: its heir is
-  told it is released, nothing of it having started. The caller
+  spawn's, and no release is asked of it. A spawn whose caller stopped
+  waiting for its answer before this server took it is never written:
+  its heir is told it is released, nothing of it having started. The caller
   is its owner: this server holds the spawn's relay connection and sends
   the owner `{Locus.Keeper, ref, event}` for the relay attached, what
   each read of the connection carried, the leader's exit and the uid's
@@ -195,20 +158,11 @@ defmodule Locus.Keeper do
 
   A spawn that cannot stay under its bound loses every process at once,
   and the leader's `exited` says so (`memory` is `cap`), read by cyfr-locus
-  from the cgroup's own counters: `run/2` then answers
-  `{:error, {:memory, limit_bytes}}`, the build wire's `memory` refusal,
-  whatever else this side was doing when it heard. A kill for a limit
-  above the bound (`machine`) and one that cannot be laid to either
-  (`either`) are the same refusal naming the cause and no bytes,
-  `{:error, {:memory, :machine | :either}}`. Any other `exited` is a
-  build's status or signal like any other. A long-lived spawn's owner
-  hears which of the three it was with the exit. Where cyfr-locus cannot
-  give a spawn
-  such a cgroup it refuses the request as `memory_unavailable`, and `run/2`
-  answers the wire's `unavailable` refusal naming what the deployment
-  lacks: the builder's container needs the `writable-cgroups=true`
-  security option (Docker Engine 28 or later on a cgroup v2 host). No
-  build runs unbounded instead.
+  from the cgroup's own counters; a kill for a limit above the bound says
+  `machine`, and one that cannot be laid to either `either`. A spawn's
+  owner hears which of the three it was with the exit. Where cyfr-locus
+  cannot give a spawn such a cgroup it refuses the request as
+  `memory_unavailable`: no spawn runs unbounded instead.
 
   ## What leaves this client
 
@@ -231,12 +185,10 @@ defmodule Locus.Keeper do
 
   require Logger
 
-  @behaviour Locus.Executor
   @behaviour Locus.Launcher
 
   import Kernel, except: [send: 2]
 
-  alias Locus.Executor.Log
   alias Prima.KeeperProtocol
 
   @channel_fd 3
@@ -245,7 +197,6 @@ defmodule Locus.Keeper do
   # A home request runs a helper as its disk's uid; a reset or a retirement
   # first ends the home's sessions, each by its group within its grace.
   @home_timeout_ms 120_000
-  @pool "build"
   @attach_dir "/run/locus"
 
   # The bytes of a relay's attach frame: its header, an empty frame's
@@ -256,15 +207,11 @@ defmodule Locus.Keeper do
   # cyfr-locus bounds a stage and a relay's dial at 10 s each.
   @start_timeout_ms 15_000
   @attach_timeout_ms 10_000
-  # Retirement after a release: its grace, the kill loop, the wait for the
-  # uid's last zombies and the search for what it left.
-  @release_timeout_ms 60_000
   # A relay has ended by the time `released` is sent; its last frames are
-  # already on the socket. A run's reader has this long to read them, and
-  # a held spawn's owner, once its end is under way, this long to take
-  # what it was told before its connection is closed.
+  # already on the socket. A held spawn's owner, once its end is under way,
+  # has this long to take what it was told before its connection is closed.
   @drain_timeout_ms 5_000
-  # A run reads one frame at a time: its header and the largest payload.
+  # A held connection's one read: a frame's header and the largest payload.
   @read_bytes IO.iodata_length(KeeperProtocol.end_frame(:stdout)) +
                 KeeperProtocol.max_frame_bytes()
   @channel_send_timeout_ms 30_000
@@ -272,13 +219,6 @@ defmodule Locus.Keeper do
   # A relay that stops reading holds its writer, never this server: a
   # write it has not taken within the bound closes its connection.
   @relay_send_timeout_ms 5_000
-
-  # `memory_unavailable` is the keeper's word for any bound it cannot
-  # enforce, the memory's or the CPU's.
-  @memory_unavailable "cyfr-locus cannot bound a build's memory and CPU in this container, " <>
-                        "so it runs none: start the builder with the security option " <>
-                        "writable-cgroups=true (Docker Engine 28 or later on a cgroup v2 host " <>
-                        "whose memory and cpu controllers reach the container)"
 
   @doc false
   def child_spec(opts), do: %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}}
@@ -338,70 +278,6 @@ defmodule Locus.Keeper do
   @doc "Whether the client is running."
   @spec running?(GenServer.server()) :: boolean()
   def running?(server \\ __MODULE__), do: GenServer.whereis(server) != nil
-
-  @impl Locus.Executor
-  def run(command, opts), do: run(__MODULE__, command, opts)
-
-  @impl Locus.Executor
-  def place(id, whose), do: place(__MODULE__, id, whose, self())
-
-  @impl Locus.Executor
-  def drop(place), do: drop(__MODULE__, place)
-
-  @impl Locus.Executor
-  def fence(tag), do: fence(__MODULE__, tag)
-
-  @doc """
-  `run/2` through the client `server`. Beside the executor's options,
-  `:place` names the spawn's place, which the caller made (`place/3`).
-  """
-  @spec run(GenServer.server(), Locus.Executor.command(), keyword()) ::
-          {:ok, Locus.Executor.outcome()} | {:error, Locus.Executor.error()}
-  def run(server, %{argv: argv, env: env, stdin: stdin}, opts) do
-    monitor = Process.monitor(server)
-    bounds = %{place: Keyword.fetch!(opts, :place)}
-
-    try do
-      case GenServer.call(
-             server,
-             {:spawn, argv, env, bounds, Keyword.get(opts, :heir)},
-             @start_timeout_ms
-           ) do
-        {:ok, ref} ->
-          await(%{
-            phase: :running,
-            server: server,
-            ref: ref,
-            monitor: monitor,
-            deadline: Keyword.fetch!(opts, :deadline),
-            attach_by: now() + @start_timeout_ms + @attach_timeout_ms,
-            released_by: nil,
-            on_output: Keyword.get(opts, :on_output, fn _line -> :ok end),
-            taker: Keyword.get(opts, :on_stdout, {nil, fn _piece, acc -> {:ok, acc} end}),
-            max_stdout: Keyword.fetch!(opts, :max_stdout_bytes),
-            # A build's bound, which cyfr-locus sets by its kind.
-            memory_bytes: Prima.LocusPool.build_cap_bytes(),
-            memory: nil,
-            stdin: stdin,
-            conn: nil,
-            conn_open: false,
-            frames: "",
-            stdout_bytes: 0,
-            log: Log.new(),
-            exit: nil,
-            released: false,
-            failure: nil
-          })
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    catch
-      :exit, reason -> {:error, {:spawn_failed, {:keeper_unavailable, exit_kind(reason)}}}
-    after
-      Process.demonitor(monitor, [:flush])
-    end
-  end
 
   # ————— a long-lived spawn —————
 
@@ -632,272 +508,11 @@ defmodule Locus.Keeper do
   def exit_kind({reason, _call}) when is_atom(reason), do: reason
   def exit_kind(_reason), do: :down
 
-  # What ended the client under a run, by its kind alone: a crash's reason
-  # may carry the client's state.
+  # A reason by its kind alone: a crash's reason may carry the client's
+  # state.
   defp down_kind(reason) when is_atom(reason), do: reason
   defp down_kind({:shutdown, _detail}), do: :shutdown
   defp down_kind(_reason), do: :crashed
-
-  # ————— the caller's side of one run —————
-
-  defp await(%{phase: :done} = s), do: finish(s)
-
-  defp await(s) do
-    receive do
-      {__MODULE__, ref, message} when ref == s.ref ->
-        s |> on_keeper(message) |> advance() |> await()
-
-      {:tcp, conn, data} when conn == s.conn ->
-        s |> on_frames(data) |> reactivate() |> advance() |> await()
-
-      {:tcp_closed, conn} when conn == s.conn ->
-        %{s | conn_open: false} |> advance() |> await()
-
-      {:tcp_error, conn, _reason} when conn == s.conn ->
-        :gen_tcp.close(conn)
-        %{s | conn_open: false} |> advance() |> await()
-
-      {:DOWN, monitor, :process, _pid, reason} when monitor == s.monitor ->
-        finish(%{
-          s
-          | phase: :done,
-            failure: s.failure || {:spawn_failed, {:keeper_down, down_kind(reason)}}
-        })
-
-      {Locus.Executor, :cancel} ->
-        s |> stop(:cancelled) |> advance() |> await()
-    after
-      wait_ms(s) ->
-        s |> on_wait_expired() |> advance() |> await()
-    end
-  end
-
-  defp on_keeper(s, {:spawned, _uid, _pid}), do: s
-
-  # The reader has stopped: a relay that attaches now is cut as it comes,
-  # and the run ends at the spawn's release as any stopped run does.
-  defp on_keeper(%{failure: failure} = s, {:attached, conn}) when failure != nil do
-    :gen_tcp.close(conn)
-    %{s | conn: conn, conn_open: false}
-  end
-
-  defp on_keeper(s, {:attached, conn}) do
-    # One frame a read: what the socket holds past it stays in the kernel,
-    # and the relay waits behind it.
-    _ = :inet.setopts(conn, buffer: @read_bytes)
-    feed_stdin(conn, s.stdin)
-    reactivate(%{s | conn: conn, conn_open: true})
-  end
-
-  defp on_keeper(s, {:exited, exit, memory}), do: %{s | exit: exit, memory: memory}
-
-  defp on_keeper(s, :released), do: %{s | released: true, released_by: now() + @drain_timeout_ms}
-
-  defp on_keeper(s, {:error, "capacity"}), do: %{s | phase: :done, failure: :capacity}
-
-  defp on_keeper(s, {:error, "memory_unavailable"}),
-    do: %{s | phase: :done, failure: {:unavailable, @memory_unavailable}}
-
-  defp on_keeper(s, {:error, reason}), do: %{s | phase: :done, failure: {:spawn_failed, reason}}
-
-  # Refused after cyfr-locus made it: nothing of it ran, and what was made
-  # is cyfr-locus's until its `released`, which no request asks for.
-  defp on_keeper(s, {:error, code, :release_follows}),
-    do: %{
-      on_keeper(s, {:error, code})
-      | phase: :refused,
-        released_by: now() + @release_timeout_ms
-    }
-
-  # Stdin is written from a process of its own, so a command slow to read
-  # it never stops this one reading its output.
-  defp feed_stdin(conn, stdin) do
-    frames = [
-      KeeperProtocol.frames(:stdin, IO.iodata_to_binary(stdin)),
-      KeeperProtocol.end_frame(:stdin)
-    ]
-
-    Kernel.spawn(fn -> :gen_tcp.send(conn, frames) end)
-  end
-
-  # A read joined to the part of a frame the last left, copied only when
-  # one was left: a read that starts on a frame is parsed where it is.
-  defp joined("", data), do: data
-  defp joined(rest, data), do: rest <> data
-
-  # A relay carries the command's stdout and stderr; a frame on any other
-  # stream, or one the codec refuses, is its fault.
-  defp on_frames(s, data) do
-    case KeeperProtocol.parse_frames(joined(s.frames, data)) do
-      {:ok, frames, rest} -> each_frame(%{s | frames: rest}, frames)
-      {:error, _reason} -> relay_fault(s)
-    end
-  end
-
-  # A relay fault ends the frames after it.
-  defp each_frame(s, []), do: s
-
-  defp each_frame(s, [{stream, payload} | frames]) do
-    case on_frame(s, stream, payload) do
-      {:fault, s} -> s
-      s -> each_frame(s, frames)
-    end
-  end
-
-  defp on_frame(s, :stdout, ""), do: s
-  defp on_frame(s, :stderr, ""), do: s
-
-  # A piece is handed on and taken before the next is read; past the
-  # reader's deadline, or once the run is stopping, nothing more is.
-  defp on_frame(%{failure: nil} = s, :stdout, payload) do
-    bytes = s.stdout_bytes + byte_size(payload)
-    {acc, take} = s.taker
-
-    cond do
-      bytes > s.max_stdout ->
-        stop(s, {:output_too_large, s.max_stdout})
-
-      now() >= s.deadline ->
-        stop(s, :timeout)
-
-      true ->
-        case take.(payload, acc) do
-          {:ok, acc} -> %{s | stdout_bytes: bytes, taker: {acc, take}}
-          {:error, reason} -> stop(s, taker_failure(reason))
-        end
-    end
-  end
-
-  defp on_frame(%{failure: nil} = s, :stderr, payload) do
-    case Log.add(s.log, payload, s.on_output) do
-      {:ok, log} -> %{s | log: log}
-      {:error, reason} -> stop(s, taker_failure(reason))
-    end
-  end
-
-  defp on_frame(s, stream, _payload) when stream in [:stdout, :stderr], do: s
-
-  defp on_frame(s, _stream, _payload), do: {:fault, relay_fault(s)}
-
-  defp relay_fault(s), do: stop(s, {:spawn_failed, :relay_protocol})
-
-  # The run's own ends, a taker's word that it stopped, pass as they are;
-  # any other refusal of a taker is its own.
-  defp taker_failure(reason) when reason in [:timeout, :cancelled], do: reason
-  defp taker_failure(reason), do: {:taker, reason}
-
-  defp reactivate(%{conn_open: true, conn: conn} = s) do
-    case :inet.setopts(conn, active: :once) do
-      :ok -> s
-      {:error, _} -> %{s | conn_open: false}
-    end
-  end
-
-  defp reactivate(s), do: s
-
-  # The run is over once the uid is retired and the relay's connection has
-  # delivered its last frame and closed; a leader that exited is retired by
-  # cyfr-locus without a request. The relay has ended before `released` is
-  # sent, but its connection can reach this process after that report, so
-  # until the drain bound a missing connection is waited for.
-  defp advance(%{phase: :done} = s), do: s
-
-  # A refused spawn never ran, so no relay of it connects.
-  defp advance(%{phase: :refused, released: true} = s), do: %{s | phase: :done}
-
-  defp advance(%{released: true, conn: conn, conn_open: false} = s) when conn != nil,
-    do: %{s | phase: :done}
-
-  defp advance(%{released: true} = s), do: s
-
-  defp advance(%{phase: :running, exit: exit} = s) when exit != nil,
-    do: %{s | phase: :releasing, released_by: now() + @release_timeout_ms}
-
-  defp advance(s), do: s
-
-  # The reader stops taking: it closes its connection, which is what cuts
-  # the relay, and asks for the spawn's release, which cyfr-locus reports
-  # once the relay and everything else of the spawn are gone.
-  defp stop(%{failure: nil} = s, failure) do
-    if s.conn, do: :gen_tcp.close(s.conn)
-    GenServer.cast(s.server, {:release, s.ref, 0})
-
-    %{
-      s
-      | failure: failure,
-        phase: :releasing,
-        frames: "",
-        conn_open: false,
-        released_by: now() + @release_timeout_ms
-    }
-  end
-
-  defp stop(s, _failure), do: s
-
-  defp wait_ms(%{phase: :running} = s) do
-    until = if s.conn, do: s.deadline, else: min(s.deadline, s.attach_by)
-    max(until - now(), 0)
-  end
-
-  # Past the exit the reader still reads, until the stream ends or its own
-  # deadline, after which it takes no more.
-  defp wait_ms(%{phase: :releasing, conn_open: true, released: false} = s),
-    do: max(s.deadline - now(), 0)
-
-  defp wait_ms(%{released_by: nil}), do: :infinity
-  defp wait_ms(s), do: max(s.released_by - now(), 0)
-
-  defp on_wait_expired(%{phase: :running} = s) do
-    if s.conn == nil and now() >= s.attach_by and now() < s.deadline,
-      do: stop(s, {:spawn_failed, :attach_timeout}),
-      else: stop(s, :timeout)
-  end
-
-  defp on_wait_expired(%{phase: :releasing, conn_open: true, released: false} = s),
-    do: stop(s, :timeout)
-
-  # The build's slot is freed only once cyfr-locus says what it made of the
-  # refused spawn is gone, so the wait goes on past the bound.
-  defp on_wait_expired(%{phase: :refused} = s) do
-    Logger.error(
-      "[Locus.Keeper] a refused build's spawn was not reported released within " <>
-        "#{@release_timeout_ms} ms; the build waits for it"
-    )
-
-    %{s | released_by: nil}
-  end
-
-  # Only cyfr-locus's `released` says the build is gone: one not reported
-  # within the bound is logged once and still waited for. After the report
-  # the relay's connection is waited for only to its drain bound.
-  defp on_wait_expired(%{released: false} = s) do
-    Logger.error(
-      "[Locus.Keeper] a build's uid was not reported retired within " <>
-        "#{@release_timeout_ms} ms; the build waits for it"
-    )
-
-    %{s | released_by: nil}
-  end
-
-  defp on_wait_expired(s), do: %{s | phase: :done}
-
-  defp finish(s) do
-    if s.conn, do: :gen_tcp.close(s.conn)
-    GenServer.cast(s.server, {:done, s.ref})
-    # The log's last line, unended, is handed on however the run ended; a
-    # taker that has stopped answers at once.
-    _ = Log.finish(s.log, s.on_output)
-
-    # The kernel's own report of how the build ended comes first: a build
-    # ended for memory is that, whatever this side was doing when it heard.
-    cond do
-      s.memory == :cap -> {:error, {:memory, s.memory_bytes}}
-      s.memory != nil -> {:error, {:memory, s.memory}}
-      s.failure != nil -> {:error, s.failure}
-      s.exit == nil -> {:error, {:spawn_failed, :no_exit_reported}}
-      true -> {:ok, %{exit: s.exit, taken: elem(s.taker, 0)}}
-    end
-  end
 
   defp now, do: System.monotonic_time(:millisecond)
 
@@ -1016,9 +631,8 @@ defmodule Locus.Keeper do
     end
   end
 
-  # A relay's first frame is its spawn's token; the connection goes to the
-  # process that reads its frames: a run's caller, or this server for a
-  # long-lived spawn.
+  # A relay's first frame is its spawn's token; the connection goes to this
+  # server, which reads its frames.
   defp handshake(conn, server) do
     with {:ok, frame} <- :gen_tcp.recv(conn, @attach_frame_bytes, @attach_timeout_ms),
          {:ok, token} <- KeeperProtocol.decode_attach(frame),
@@ -1032,30 +646,8 @@ defmodule Locus.Keeper do
     :exit, _ -> :gen_tcp.close(conn)
   end
 
-  # A fence stands: every run naming its tag is refused, as every spawn is.
-  @impl GenServer
-  def handle_call({:spawn, _argv, _env, _bounds, {_pid, tag}}, _from, state)
-      when is_map_key(state.fences, tag) do
-    {:reply, {:error, {:spawn_failed, :fenced}}, state}
-  end
-
-  def handle_call({:spawn, argv, env, bounds, heir}, {owner, _tag}, state) do
-    request = Map.merge(%{pool: @pool, argv: argv, env: env}, bounds)
-
-    case start_spawn(state, request, %{kind: :run, owner: owner, from: nil, heir: heir}) do
-      {:ok, ref, state} ->
-        {:reply, {:ok, ref}, state}
-
-      {:error, :unencodable} ->
-        {:reply, {:error, {:spawn_failed, :unencodable_command}}, state}
-
-      {:error, reason} ->
-        {:stop, {:shutdown, {:channel_lost, reason}}, {:error, {:spawn_failed, :channel_lost}},
-         state}
-    end
-  end
-
   # A fence stands: every spawn naming its tag is refused, however many.
+  @impl GenServer
   def handle_call({:spawn_handle, _ref, _argv, _env, %{heir: {_pid, tag}}}, _from, state)
       when is_map_key(state.fences, tag) do
     {:reply, {:error, {:spawn_failed, :fenced}}, state}
@@ -1102,9 +694,6 @@ defmodule Locus.Keeper do
     state = %{state | tokens: tokens}
 
     case ref && state.requests[ref] do
-      %{kind: :run, owner: owner} when is_pid(owner) ->
-        {:reply, {:ok, owner, ref}, state}
-
       %{kind: :handle, owner: owner} when is_pid(owner) ->
         {:reply, {:ok, self(), ref}, state}
 
@@ -1235,15 +824,6 @@ defmodule Locus.Keeper do
 
       _ ->
         {:noreply, state}
-    end
-  end
-
-  # The caller's run is over. A spawn not yet reported retired is released
-  # and forgotten once it is.
-  def handle_cast({:done, ref}, state) do
-    case state.requests[ref] do
-      nil -> {:noreply, state}
-      entry -> {:noreply, abandon(state, ref, entry)}
     end
   end
 
@@ -1457,9 +1037,6 @@ defmodule Locus.Keeper do
 
   defp redact_message({:attach, _token}), do: {:attach, :redacted}
 
-  defp redact_message({:spawn, _argv, _env, bounds, heir}),
-    do: {:spawn, :redacted, :redacted, bounds, heir}
-
   defp redact_message({:spawn_handle, ref, _argv, _env, opts}),
     do: {:spawn_handle, ref, :redacted, :redacted, opts}
 
@@ -1612,8 +1189,8 @@ defmodule Locus.Keeper do
     do: %{ref: ref, spawn_id: spawn_id, uid: uid, pid: pid, server: self()}
 
   # Writes a spawn request and follows it: `extra` names its kind, its
-  # owner and, for a long-lived spawn, the caller its handle is answered to
-  # and the ref the caller chose.
+  # owner, the caller its handle is answered to and the ref the caller
+  # chose.
   defp start_spawn(state, request, extra) do
     id = Integer.to_string(state.next_id + 1)
     token = 32 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower)
@@ -1627,7 +1204,7 @@ defmodule Locus.Keeper do
 
     with {:ok, line} <- encode(request),
          :ok <- send_line(state, line) do
-      ref = Map.get(extra, :ref) || make_ref()
+      ref = extra.ref
       state = named(state, request.place)
 
       entry = %{
@@ -1815,13 +1392,8 @@ defmodule Locus.Keeper do
   # floor's role alone.
   defp on_reply(_reply, state), do: state
 
-  # A run's caller hears the spawn's uid and pid; a long-lived spawn's
-  # caller is answered its handle, and the relay has its bound to attach.
-  defp spawned(%{kind: :run} = entry, ref, _spawn_id, uid, pid) do
-    notify(entry, ref, {:spawned, uid, pid})
-    entry
-  end
-
+  # A long-lived spawn's caller is answered its handle, and the relay has
+  # its bound to attach.
   defp spawned(%{kind: :handle} = entry, ref, spawn_id, uid, pid) do
     if entry.from, do: GenServer.reply(entry.from, {:ok, handle(ref, spawn_id, uid, pid)})
 
@@ -1832,13 +1404,7 @@ defmodule Locus.Keeper do
   end
 
   # Where cyfr-locus made the spawn before refusing it, its owner is told
-  # its release follows: a long-lived spawn's caller is answered the handle
-  # it follows on, and a run's caller hears so.
-  defp refused(%{kind: :run} = entry, ref, code, nil), do: notify(entry, ref, {:error, code})
-
-  defp refused(%{kind: :run} = entry, ref, code, _made),
-    do: notify(entry, ref, {:error, code, :release_follows})
-
+  # its release follows: its caller is answered the handle it follows on.
   defp refused(%{kind: :handle, from: from}, _ref, code, nil) when from != nil,
     do: GenServer.reply(from, {:error, {:refused, code}})
 
@@ -1855,8 +1421,6 @@ defmodule Locus.Keeper do
     entry = %{entry | spawn_id: spawn_id, from: nil, release_sent: true, ending: true}
     %{put_entry(state, ref, entry) | spawns: Map.put(state.spawns, spawn_id, ref)}
   end
-
-  defp exited(%{kind: :run}, exit, memory), do: {:exited, exit, memory}
 
   # A long-lived spawn's owner hears the exit as `Locus.Launcher` spells it.
   defp exited(%{kind: :handle}, {:status, code}, memory), do: {:exited, code, nil, memory}
@@ -1950,25 +1514,13 @@ defmodule Locus.Keeper do
     with {:ok, line} <- encode(request), do: send_line(state, line)
   end
 
-  # A run's entry stays until its caller is done, so a relay connection
-  # that arrives after the report still reaches the caller. cyfr-locus
-  # reports a spawn released once its relay has ended, so what the relay
-  # wrote is all on a held connection: it is read to its end at once and
-  # handed to the owner without waiting for its word (`drain/3`), and only
-  # then the end of its streams, its exit and its release.
+  # cyfr-locus reports a spawn released once its relay has ended, so what
+  # the relay wrote is all on a held connection: it is read to its end at
+  # once and handed to the owner without waiting for its word (`drain/3`),
+  # and only then the end of its streams, its exit and its release.
   defp released(state, spawn_id) do
     with_request(state, state.spawns[spawn_id], fn ref, entry ->
       case entry do
-        %{kind: :run} ->
-          notify(entry, ref, :released)
-
-          if entry.owner,
-            do: %{
-              put_entry(state, ref, %{entry | released: true})
-              | spawns: Map.delete(state.spawns, spawn_id)
-            },
-            else: forget_request(state, ref)
-
         %{conn: nil} ->
           retired(state, ref, entry)
 
@@ -2260,6 +1812,11 @@ defmodule Locus.Keeper do
       {:error, _reason} -> relay_fault(state, ref, conn)
     end
   end
+
+  # A read joined to the part of a frame the last left, copied only when
+  # one was left: a read that starts on a frame is parsed where it is.
+  defp joined("", data), do: data
+  defp joined(rest, data), do: rest <> data
 
   # One read's frames reach the owner as one message a stream, in the
   # order the streams first come, each with that stream's payloads of the

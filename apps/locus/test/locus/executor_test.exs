@@ -3,9 +3,10 @@
 
 defmodule Locus.ExecutorTest do
   @moduledoc """
-  Which executor a build runs under, and that the unisolated one is the
-  test build's alone: only the test build's application environment names
-  a direct launcher, which only its test support compiles.
+  Which launcher a backend's spawn goes through, and that the unisolated
+  one is the test build's alone: only the test build's application
+  environment names a direct launcher, which only its test support
+  compiles.
   """
 
   # One case replaces the application environment the launcher is named by.
@@ -23,7 +24,7 @@ defmodule Locus.ExecutorTest do
     assert Executor.executor() == {:ok, Locus.DirectLauncher}
   end
 
-  test "a launcher the build does not compile is no launcher, and without one no build runs outside the keeper" do
+  test "a launcher the build does not compile is no launcher, and without one nothing runs outside the keeper" do
     previous = Application.get_env(:locus, :direct_launcher)
 
     try do
@@ -57,35 +58,5 @@ defmodule Locus.ExecutorTest do
           do: {Path.relative_to(path, @lib), String.trim(line)}
 
     assert named == []
-  end
-
-  test "a log arrives as lines: whole ones as they form, the last one at the end, a long one in pieces" do
-    {:ok, lines} = Agent.start_link(fn -> [] end)
-    emit = fn line -> Agent.update(lines, &[line | &1]) end
-
-    log = Executor.Log.new()
-    assert {:ok, log} = Executor.Log.add(log, "first\nsec", emit)
-    assert {:ok, log} = Executor.Log.add(log, "ond\n\nthi", emit)
-    assert Agent.get(lines, &Enum.reverse/1) == ["first", "second"]
-
-    assert {:ok, log} = Executor.Log.add(log, String.duplicate("x", 70_000), emit)
-    assert [long | _] = Agent.get(lines, & &1)
-    assert byte_size(long) == 70_003
-
-    assert {:ok, log} = Executor.Log.add(log, "rd", emit)
-    assert :ok = Executor.Log.finish(log, emit)
-    assert hd(Agent.get(lines, & &1)) == "rd"
-  end
-
-  test "a log taker's refusal stops the lines after it, and is answered" do
-    {:ok, lines} = Agent.start_link(fn -> [] end)
-
-    emit = fn
-      "stop" -> {:error, :cancelled}
-      line -> Agent.update(lines, &[line | &1])
-    end
-
-    assert {:error, :cancelled} = Executor.Log.add(Executor.Log.new(), "one\nstop\ntwo\n", emit)
-    assert Agent.get(lines, & &1) == ["one"]
   end
 end
