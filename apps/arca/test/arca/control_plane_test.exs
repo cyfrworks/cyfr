@@ -676,8 +676,10 @@ defmodule Arca.ControlPlaneLockTest do
   `Arca.ControlPlane.verify_held/1` under real connections, outside the
   sandbox: a verify that waited behind a release decides on the
   database's clock read after the wait, so it answers `:lost` rather
-  than passing on an instant taken before the slot was given up. The
-  release is the product's own, held open inside an outer transaction.
+  than passing on an instant taken before the slot was given up; and a
+  release that comes while a holder-only write (`Arca.Repo.owned/3`) has
+  verified its slot waits for that write to commit, after which the
+  released slot refuses the next one. The release is the product's own.
   """
 
   use ExUnit.Case, async: false
@@ -740,6 +742,51 @@ defmodule Arca.ControlPlaneLockTest do
     assert {:ok, :lost} = Task.await(verifier, 25_000)
   end
 
+  test "a release waits for a holder-only write that verified its slot, which then commits", %{
+    node: node
+  } do
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, "boot_a", 60_000) end)
+    test = self()
+
+    # Paused after its verification and before its first write.
+    writer =
+      Task.async(fn ->
+        unboxed(fn ->
+          Arca.Repo.owned("lock test", slot, fn ->
+            send(test, {:verified, self()})
+
+            receive do
+              :write -> :ok
+            end
+
+            mark!(node <> "-first")
+            {:ok, :written}
+          end)
+        end)
+      end)
+
+    assert_receive {:verified, writing}, 5_000
+    releaser = Task.async(fn -> unboxed(fn -> ControlPlane.release() end) end)
+
+    refute Task.yield(releaser, 300), "the release answered while a verified write was open"
+    send(writing, :write)
+    assert {:ok, :written} = Task.await(writer, 25_000)
+    assert :ok = Task.await(releaser, 25_000)
+    assert marked?(node <> "-first")
+
+    # The released slot refuses the next holder-only write, which writes
+    # nothing.
+    assert {:error, :not_owner} =
+             unboxed(fn ->
+               Arca.Repo.owned("lock test", slot, fn ->
+                 mark!(node <> "-second")
+                 {:ok, :written}
+               end)
+             end)
+
+    refute marked?(node <> "-second")
+  end
+
   # `step` inside an outer transaction held open until `:commit`: the
   # product's own take or release, whose lock on the row lasts as long.
   defp held_open(test, step) do
@@ -756,6 +803,29 @@ defmodule Arca.ControlPlaneLockTest do
       end)
     end)
   end
+
+  # A row of the lease table that names no slot, written under `name`.
+  defp mark!(name) do
+    now = Arca.ServerMetaStorage.now!()
+
+    {1, _} =
+      Arca.Repo.insert_all(CellLease, [
+        %{
+          node: name,
+          owner: "mark",
+          generation: 1,
+          fence: 1,
+          lease_until: now,
+          taken_at: now,
+          release: Prima.Version.current(),
+          inserted_at: now,
+          updated_at: now
+        }
+      ])
+  end
+
+  defp marked?(name),
+    do: unboxed(fn -> Arca.Repo.exists?(from(l in CellLease, where: l.node == ^name)) end)
 end
 
 defmodule Arca.ControlPlaneOneServerTest do

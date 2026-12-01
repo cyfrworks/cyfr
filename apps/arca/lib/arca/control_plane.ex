@@ -101,9 +101,10 @@ defmodule Arca.ControlPlane do
   refused take records nothing; a refused revival records the loss, as a
   renewal that finds its row taken does, so the server holds no slot and
   no generation and its next act is a take. The check and the write it
-  admits are one transaction, which holds the database's one write lock
-  from its start (`Arca.Repo.transaction_lock/1` on a key of the control
-  plane's own asserts it), and the database clock is read inside it: two
+  admits are one `Arca.Repo.locking_transaction/2`, which holds the
+  database's one write lock from its start (`Arca.Repo.transaction_lock/1`
+  on a key of the control plane's own asserts only that a transaction is
+  open), and the database clock is read inside it: two
   first takes under two node keys share no row, and the write lock makes
   the second see the first. Every renewal is such a transaction too, so a
   renewal of a standing lease cannot slip past a take that judged it run
@@ -350,7 +351,10 @@ defmodule Arca.ControlPlane do
   recorded BEFORE this function returns, so nothing is admitted between
   the discovery and the next gate.
 
-  It waits, as every write does, for the database's one write lock.
+  It waits, as every write does, for the database's one write lock: a
+  holder-only write that has verified its slot (`verify_held/1`) holds
+  that lock until it commits or rolls back, and the renewal waits for it
+  as a take-over and a release do.
 
   A lease that merely ran out is still renewed while the row reads this
   server: nobody has taken it, so it is still this server's. What the
