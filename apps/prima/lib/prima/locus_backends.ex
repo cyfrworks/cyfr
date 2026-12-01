@@ -469,9 +469,12 @@ defmodule Prima.LocusBackends do
   than is kept, so the kept bytes may begin within a credential that
   masking cannot see whole, without the masked text's first bytes, as
   many as the larger of `stderr_tail_slack_bytes/0` and the longest value
-  masked (no environment value is bounded at the slack: the keeper takes
-  one of up to its `max_value_bytes`, and a credential begun before the
-  kept bytes leaves at most its length less a byte); then cut to their
+  masked times ten over eight, rounded up (no environment value is bounded
+  at the slack: the keeper takes one of up to its `max_value_bytes`; a
+  credential begun before the kept bytes leaves at most its length less a
+  byte, and masking the values inside that part, each at least eight
+  bytes and replaced by the ten of `[REDACTED]` ("Masking"), grows it by
+  at most ten over eight); then cut to their
   last `stderr_tail_bytes/0` and made text, bytes that are not UTF-8
   replaced. A stream kept whole loses nothing from its front, and its
   tail is still cut to `stderr_tail_bytes/0`. The

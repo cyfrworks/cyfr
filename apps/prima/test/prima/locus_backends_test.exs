@@ -1620,7 +1620,9 @@ defmodule Prima.LocusBackendsTest do
           |> Enum.map(&byte_size/1)
           |> Enum.max(fn -> 0 end)
 
-        left_out = max(LocusBackends.stderr_tail_slack_bytes(), longest)
+        # A part of a credential grows by at most ten over eight as masked:
+        # every value masked is at least 8 bytes, its marker 10.
+        left_out = max(LocusBackends.stderr_tail_slack_bytes(), div(longest * 10 + 7, 8))
 
         masked =
           if written > byte_size(kept),

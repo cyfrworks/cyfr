@@ -322,14 +322,17 @@ func (b *Buffer) StderrTail(values []string) string {
 }
 
 // leftOut is how much of a cut stream's masked front a tail leaves out:
-// the larger of StderrTailSlackBytes and the longest masked value, since a
-// credential begun before the cut leaves at most its length less a byte,
-// and an environment value may be longer than the slack (the keeper takes
-// one of up to protocol.MaxValueBytes).
+// the larger of StderrTailSlackBytes and the longest masked value's length
+// times len(maskMarker) over minMaskedBytes, rounded up. A credential begun
+// before the kept bytes leaves at most its length less a byte, and masking
+// a value inside that part (at least minMaskedBytes, replaced by the
+// marker) grows it by at most that factor; an environment value may be
+// longer than the slack (the keeper takes one of up to
+// protocol.MaxValueBytes).
 func leftOut(values []string) int {
 	n := StderrTailSlackBytes
 	for _, v := range values {
-		n = max(n, len(v))
+		n = max(n, (len(v)*len(maskMarker)+minMaskedBytes-1)/minMaskedBytes)
 	}
 	return n
 }

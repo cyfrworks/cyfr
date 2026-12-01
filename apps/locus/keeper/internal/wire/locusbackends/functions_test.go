@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"math/rand"
 	"reflect"
 	"slices"
 	"sort"
@@ -595,5 +596,53 @@ func TestATailWhoseWindowBeginsWithinACredentialShowsNoneOfIt(t *testing.T) {
 	whole.Stderr([]byte("short and whole"))
 	if got := whole.StderrTail(nil); got != "short and whole" {
 		t.Errorf("a short stream kept whole shows %q", got)
+	}
+}
+
+// credentialOf is n bytes of a credential's alphabet, the same for a seed.
+func credentialOf(n int, seed int64) string {
+	r := rand.New(rand.NewSource(seed))
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = alphabet[r.Intn(len(alphabet))]
+	}
+	return string(b)
+}
+
+// partGrownTail is the tail of a stream cut one byte into a 9,000-byte
+// value that holds an 8-byte value of the same owner at each of at: the
+// part kept grows by two bytes for each as masked.
+func partGrownTail(seed int64, at []int) (string, string) {
+	short := "us-east1"
+	long := credentialOf(9_000, seed)
+	for _, i := range at {
+		long = long[:i] + short + long[i+len(short):]
+	}
+	log := long[1:] + "\n"
+	b := NewBuffer(false)
+	b.Stderr([]byte("t" + long[:1]))
+	b.Stderr([]byte(log + strings.Repeat("z", StderrTailBytes+StderrTailSlackBytes-len(log))))
+	return b.StderrTail(Masked([]string{long, short})), long
+}
+
+// A value masked inside a part of a credential lengthens it as masked, so
+// the tail leaves out enough for the longest value's part grown by ten
+// over eight: none of it shows, once or a hundred times over.
+func TestATailWhosePartGrowsByAValueMaskedInsideItShowsNoneOfIt(t *testing.T) {
+	tail, long := partGrownTail(2, []int{4_000})
+	if strings.Contains(tail, long[len(long)-1:]+"\n") {
+		t.Errorf("the tail begins %q: the long value's last byte", tail[:4])
+	}
+}
+
+func TestATailWhosePartGrowsByAHundredValuesShowsNoneOfIt(t *testing.T) {
+	at := make([]int, 100)
+	for i := range at {
+		at[i] = 100 + i*20
+	}
+	tail, long := partGrownTail(3, at)
+	if shown := strings.Index(tail, "\n"); shown > 0 && strings.HasSuffix(long, tail[:shown]) {
+		t.Errorf("the tail begins with the long value's last %d bytes", shown)
 	}
 }
