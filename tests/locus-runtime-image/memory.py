@@ -155,18 +155,21 @@ def figure(expression, names):
 
 def constants(source, names=None, prefix=""):
     """The constants of a Rust `source` the rig can read, by name with `prefix`, beside `names`. One written
-    otherwise is left out: budget() stops the case on one it needs, rather than misfill the share. A name defined
-    twice (a second definition behind a cfg, in a module) stops it too: the rig cannot tell which one runs."""
-    defined = re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:", source, re.M)
-    twice = sorted({name for name in defined if defined.count(name) > 1})
-    if twice:
-        raise ValueError(f"the runner's source defines {twice} more than once")
+    otherwise is left out: budget() stops the case on one it needs, rather than misfill the share. A name it reads
+    that is defined twice (a second definition behind a cfg, in a module) stops it too: the rig cannot tell which one
+    runs. Any other constant, a test's own among them, is no figure of the rig's and is not counted."""
     names = dict(names or {})
+    read = []
     for name, expression in re.findall(r"^(?:pub )?const ([A-Z][A-Z0-9_]*): (?:u64|usize) =\s*(.+?);", source, re.M | re.S):
         try:
             names[prefix + name] = figure(expression, names)
         except ValueError:
             continue
+        read.append(name)
+    defined = re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:", source, re.M)
+    twice = sorted({name for name in read if defined.count(name) > 1})
+    if twice:
+        raise ValueError(f"the runner's source defines {twice} more than once")
     return names
 
 

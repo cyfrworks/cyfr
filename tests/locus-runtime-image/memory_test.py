@@ -188,6 +188,10 @@ class FullShare(unittest.TestCase):
     def test_a_second_definition_of_what_the_rig_reads_stops_it(self):
         with self.assertRaisesRegex(ValueError, "A"):
             memory.constants("pub const A: u64 = 1;\nmod tests {\n    pub(crate) const A: u64 = 2;\n}\n")
+        # Two unrelated tests' local constants of one name are no figure of the rig's, and do not stop it.
+        self.assertEqual(memory.constants(
+            "pub const A: u64 = 1;\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn one() {\n        const EXPECTED: u64 = 2;\n"
+            "    }\n    #[test]\n    fn two() {\n        const EXPECTED: u64 = 3;\n    }\n}\n"), {"A": 1})
         room = "pub const fn call_room(lifted: u64, args_text: u64) -> u64 {\n    lifted + 6 * args_text + 4096\n}\n"
         self.assertEqual(memory.call_room_of(room), "lifted + 6 * args_text + 4096")
         for source in ("", room + "#[cfg(not(test))]\n" + room.replace("4096", "4097"),
