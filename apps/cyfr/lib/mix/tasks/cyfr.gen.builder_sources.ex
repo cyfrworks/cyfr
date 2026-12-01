@@ -8,7 +8,7 @@ defmodule Mix.Tasks.Cyfr.Gen.BuilderSources do
   Writes what a reagent's build is given beside its own sources into the
   Go builds role, `apps/locus/keeper/internal/builds/sources_gen.go`: the
   Cargo.toml a build writes where its sources carry none
-  (`Prima.CargoToml.template/0`, as `Locus.Builder` takes it) and
+  (`Prima.CargoToml.template/0`) and
   `cyfr:host`'s WIT files (`Prima.WIT.files/0`), each by its path under
   `wit/deps/cyfr-host/` (`Prima.WIT.deps_dir/0`). Go's `go:embed` reaches
   nothing outside the keeper's module, so the bytes are written into it

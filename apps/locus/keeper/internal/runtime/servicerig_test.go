@@ -53,7 +53,7 @@ type serviceRig struct {
 	nonces atomic.Int64
 }
 
-// testNonces is a nonce table by Locus.Listener's rule (role.Nonces, which
+// testNonces is a nonce table by worker_api.json's rule (role.Nonces, which
 // the runtime package cannot import), its window the header's.
 type testNonces struct {
 	mu    sync.Mutex

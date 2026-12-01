@@ -52,15 +52,16 @@ class CgroupFiles(unittest.TestCase):
             headroom.events(Exec(0, "oom 0\n"), "memory.events")
 
 
-class ReleaseSetting(unittest.TestCase):
-    """A setting is read from the release's eval, which must exit 0: a failed eval is no answer, even when it printed the marker."""
+class Concurrency(unittest.TestCase):
+    """The builds the role runs at once: the setting given, else its default in the settings vector, which the role reads."""
 
-    def test_a_failed_eval_is_no_answer_even_with_the_marker_printed(self):
-        with self.assertRaises(SystemExit):
-            headroom.setting(Exec(1, "<<<5>>>\n"), "max_concurrent")
+    def test_unset_or_white_space_is_the_vectors_default(self):
+        default = next(v["default"] for v in headroom.BUILDS_SETTINGS if v["name"] == "LOCUS_BUILDS_MAX_CONCURRENT")
+        self.assertEqual(headroom.max_concurrent({}), default)
+        self.assertEqual(headroom.max_concurrent({"LOCUS_BUILDS_MAX_CONCURRENT": " "}), default)
 
-    def test_the_setting_that_was_read_is_the_control(self):
-        self.assertEqual(headroom.setting(Exec(0, "<<<5>>>\n"), "max_concurrent"), 5)
+    def test_the_setting_given_is_the_control(self):
+        self.assertEqual(headroom.max_concurrent({"LOCUS_BUILDS_MAX_CONCURRENT": "5"}), 5)
 
 
 if __name__ == "__main__":

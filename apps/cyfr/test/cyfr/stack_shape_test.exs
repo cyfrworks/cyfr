@@ -106,11 +106,13 @@ defmodule Cyfr.StackShapeTest do
   @compose "docker-compose.yml"
   @health "apps/locus/health.sh"
   @config "apps/locus/lib/locus/config.ex"
-  # The runtime role's settings, the Go role's parser's vector: its
-  # variables and their defaults.
-  @runtime_settings "tests/fixtures/locus_settings.json"
-  # Where the runtime's service names the pool it spawns its runners in.
+  # The Go roles' settings, their parsers' vector: the runtime's variables
+  # and their defaults at its top, the builds role's in its builds section.
+  @settings "tests/fixtures/locus_settings.json"
+  # Where the runtime's service names the pool it spawns its runners in,
+  # and where the builds role's names the pool a build spawns in.
   @runtime_pool "apps/locus/keeper/internal/runtime/handle.go"
+  @builds_pool "apps/locus/keeper/internal/builds/run.go"
   @locus_lib "apps/locus/lib/"
 
   # Each role's image suites: their directory, and the harness that reads
@@ -133,7 +135,7 @@ defmodule Cyfr.StackShapeTest do
   # The roles the image runs as cyfr-locus's own `role NAME`
   # (`--self-role`); each other role runs the release. Which command a role
   # runs is the deployment's: Prima.LocusRoles holds none.
-  @self_roles [:runtime]
+  @self_roles [:runtime, :builds]
 
   defp read!(rel), do: File.read!(Path.join(@root, rel))
 
@@ -357,7 +359,7 @@ defmodule Cyfr.StackShapeTest do
     suites = for {_name, {dir, _harness}} <- @suites, path <- wildcard("#{dir}/*.py"), do: path
 
     paths =
-      [@dockerfile, @compose, @health, @runtime_settings, @runtime_pool | overlays] ++
+      [@dockerfile, @compose, @health, @settings, @runtime_pool, @builds_pool | overlays] ++
         suites ++ Map.keys(@suite_files) ++ wildcard("#{@locus_lib}**/*.ex")
 
     Map.new(paths, &{&1, read!(&1)})
@@ -388,8 +390,8 @@ defmodule Cyfr.StackShapeTest do
   # - `:port`: what the guard exposes, each role's probe in the image's
   #   health script, cyfr's address for each role, the port the runtime is
   #   told to listen on, the overlays' published ports, and
-  #   each role's listener default: `Locus.Config`'s, answered and
-  #   documented, and the runtime's settings vector's.
+  #   each role's listener default: the Go roles' settings vector's, and
+  #   the backends' `Locus.Config`'s, answered and documented.
   # - `:service`: the service's and the guard's container names, and
   #   everything else an overlay layers: its services and every other key
   #   it gives them (`overlay_drift/3`).
@@ -522,11 +524,10 @@ defmodule Cyfr.StackShapeTest do
   end
 
   # The one variable of a role's roster that names its listener's port:
-  # the runtime's of its settings vector, each other role's of
-  # `Locus.Config`'s.
-  defp port_variable(%{name: :runtime}) do
+  # a Go role's of its settings vector, the backends' of `Locus.Config`'s.
+  defp port_variable(%{name: name}) when name in @self_roles do
     [variable] =
-      for %{"name" => name} <- runtime_variables(read!(@runtime_settings)),
+      for %{"name" => name} <- vector_variables(read!(@settings), name),
           String.ends_with?(name, "_PORT"),
           do: name
 
@@ -538,26 +539,26 @@ defmodule Cyfr.StackShapeTest do
     variable
   end
 
-  # The runtime's variables, as its settings vector's text lists them.
-  defp runtime_variables(text), do: Jason.decode!(text)["variables"]
+  # A Go role's variables, as its settings vector's text lists them: the
+  # runtime's at its top, the builds role's in its builds section.
+  defp vector_variables(text, :runtime), do: Jason.decode!(text)["variables"]
+  defp vector_variables(text, :builds), do: Jason.decode!(text)["builds"]["variables"]
 
-  # The default the runtime's settings vector's text gives `variable`.
-  defp runtime_default(text, variable),
-    do: Enum.find_value(runtime_variables(text), &(&1["name"] == variable && &1["default"]))
+  # The default a Go role's settings vector's text gives `variable`.
+  defp vector_default(text, role, variable),
+    do: Enum.find_value(vector_variables(text, role), &(&1["name"] == variable && &1["default"]))
 
-  # The port the builds' and the backends' listeners take where their
-  # variable is unset, as `Locus.Config` answers a node holding both keys.
-  defp listener_defaults do
-    key = String.duplicate("ab", 32)
-    flat = %{"LOCUS_BUILDS_KEY" => key, "LOCUS_BACKENDS_KEY" => key}
+  # The port the backends' listener takes where its variable is unset, as
+  # `Locus.Config` answers a node holding the backends key.
+  defp backends_default do
+    flat = %{"LOCUS_BACKENDS_KEY" => String.duplicate("ab", 32)}
     {:ok, settings} = Locus.Config.from_env(&Map.get(flat, &1), Map.keys(flat))
-    %{builds: settings[:port], backends: settings[:backends_port]}
+    settings[:backends_port]
   end
 
   defp port_drift(texts, services, release, roles) do
     config = Map.fetch!(texts, @config)
     health = Map.fetch!(texts, @health)
-    defaults = listener_defaults()
     cyfr = List.wrap(get_in(services, ["cyfr", "environment"]))
     exposed = get_in(services, [release.guard, "expose"]) || []
     told = List.wrap(get_in(services, [release.service, "environment"]))
@@ -588,13 +589,13 @@ defmodule Cyfr.StackShapeTest do
                      &1 == "#{variable}=#{role.port}")
                )},
             {@health, health_probe?(health, role)},
-            if(role.name == :runtime,
+            if(role.name in @self_roles,
               do:
-                {@runtime_settings,
-                 runtime_default(Map.fetch!(texts, @runtime_settings), variable) == role.port},
+                {@settings,
+                 vector_default(Map.fetch!(texts, @settings), role.name, variable) == role.port},
               else:
                 {@config,
-                 defaults[role.name] == role.port and
+                 backends_default() == role.port and
                    documented_default(config, variable) == "#{role.port}"}
             )
           ],
@@ -954,11 +955,11 @@ defmodule Cyfr.StackShapeTest do
   end
 
   # A module of Locus's is a role's when it lies in the directory named for
-  # the role, and the builds role's otherwise (`Locus.Keeper`, its client,
-  # serves the builds).
+  # the role, and the backends role's otherwise (`Locus.Keeper`, its client,
+  # serves the backends).
   defp lib_role(path, roles) do
     [dir | _] = path |> String.replace_prefix("#{@locus_lib}locus/", "") |> Path.split()
-    Enum.find(roles, &(Atom.to_string(&1.name) == dir)) || role(roles, :builds)
+    Enum.find(roles, &(Atom.to_string(&1.name) == dir)) || role(roles, :backends)
   end
 
   @lib_spellings [
@@ -992,18 +993,20 @@ defmodule Cyfr.StackShapeTest do
     # run folder the keeper names.
     documented =
       for %{"name" => @attach_variable} = variable <-
-            runtime_variables(Map.fetch!(texts, @runtime_settings)),
+            vector_variables(Map.fetch!(texts, @settings), :runtime),
           variable["default_from"] != @run_dir_variable,
-          do: {@runtime_settings, :pool, :runtime}
+          do: {@settings, :pool, :runtime}
 
-    # The runtime's service names its runners' pool in Go.
+    # The runtime's service names its runners' pool in Go, and the builds
+    # role the pool a build spawns in.
     spelled =
       spelled ++
-        for [value] <-
-              Regex.scan(~r/^const RunnerPool = "([^"]*)"$/m, Map.fetch!(texts, @runtime_pool),
-                capture: :all_but_first
-              ),
-            do: {@runtime_pool, role(roles, :runtime), :pool, value}
+        for {path, name, pattern} <- [
+              {@runtime_pool, :runtime, ~r/^const RunnerPool = "([^"]*)"$/m},
+              {@builds_pool, :builds, ~r/^\tPool = "([^"]*)"$/m}
+            ],
+            [value] <- Regex.scan(pattern, Map.fetch!(texts, path), capture: :all_but_first),
+            do: {path, role(roles, name), :pool, value}
 
     wrong =
       for {path, role, kind, value} <- spelled,
@@ -1569,7 +1572,7 @@ defmodule Cyfr.StackShapeTest do
       {"a table moving the builds' port",
        {release, with_role.(:builds, &%{&1 | port: &1.port + 2})},
        [
-         {@config, :port, :builds},
+         {@settings, :port, :builds},
          {@compose, :port, :builds},
          {@dockerfile, :entrypoint, :release},
          {@health, :port, :builds},
@@ -1632,12 +1635,19 @@ defmodule Cyfr.StackShapeTest do
        {@config, "| 1..65535 | #{backends.port} |", "| 1..65535 | #{backends.port + 2} |"},
        [{@config, :port, :backends}]},
       {"the runtime's attach directory taken from another folder",
-       {@runtime_settings, ~s("default_from": "#{@run_dir_variable}"),
-        ~s("default_from": "HOME")}, [{@runtime_settings, :pool, :runtime}]},
+       {@settings, ~s("default_from": "#{@run_dir_variable}"), ~s("default_from": "HOME")},
+       [{@settings, :pool, :runtime}]},
+      {"the builds' settings defaulting another port",
+       {@settings, ~s("default": #{builds.port},\n        "max": 65535,),
+        ~s("default": #{builds.port + 2},\n        "max": 65535,)},
+       [{@settings, :port, :builds}]},
+      {"the builds role naming another pool",
+       {@builds_pool, ~s(\tPool = "#{builds.pool}"\n), ~s(\tPool = "#{builds.pool}x"\n)},
+       [{@builds_pool, :pool, :builds}]},
       {"the runtime's settings defaulting another port",
-       {@runtime_settings, ~s("default": #{runtime.port},\n      "max": 65535,),
+       {@settings, ~s("default": #{runtime.port},\n      "max": 65535,),
         ~s("default": #{runtime.port + 2},\n      "max": 65535,)},
-       [{@runtime_settings, :port, :runtime}]},
+       [{@settings, :port, :runtime}]},
       # An overlay is read whole, so no blank line, comment or spelling of
       # a key ends the reading early.
       {"the backends overlay publishing a second port after a blank line",
@@ -1763,12 +1773,11 @@ defmodule Cyfr.StackShapeTest do
   test "the release's example names every builds setting, and none of the control plane's" do
     example = read!(".env.locus.example")
 
-    # The release's settings are the rows of `Locus.Config`'s table.
+    # The builds role's settings are the builds section's rows of its
+    # settings vector, which its parser reads.
     knobs =
-      Regex.scan(~r/^  \| `(LOCUS_BUILDS_[A-Z_]+)` \|/m, read!("apps/locus/lib/locus/config.ex"),
-        capture: :all_but_first
-      )
-      |> List.flatten()
+      for %{"name" => "LOCUS_BUILDS_" <> _ = name} <- vector_variables(read!(@settings), :builds),
+          do: name
 
     assert "LOCUS_BUILDS_KEY" in knobs and "LOCUS_BUILDS_TIMEOUT_MS" in knobs
 
@@ -1784,7 +1793,7 @@ defmodule Cyfr.StackShapeTest do
 
     refute example =~ ~r/^#? ?(LOCUS_BUILDS_KEY|LOCUS_BUILDS_CPU_LIMIT)=/m
 
-    # No setting of the control plane's is offered here: `Locus.Config`
+    # No setting of the control plane's is offered here: the builds role
     # refuses to start with the database, the keyring, the runtime's root
     # or the control plane's builds and backends keys in its environment.
     refute example =~ ~r/^#? ?CYFR_[A-Z_]*=/m

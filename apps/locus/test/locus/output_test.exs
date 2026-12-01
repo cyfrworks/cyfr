@@ -67,10 +67,7 @@ defmodule Locus.OutputTest do
   test "the roles' bounds are 2.9's numbers" do
     mib = 1_048_576
 
-    assert Output.bounds() == %{
-             backends: %{unread: 64 * mib, answering: 26 * mib},
-             builds: %{unread: nil, answering: 8 * mib}
-           }
+    assert Output.bounds() == %{backends: %{unread: 64 * mib, answering: 26 * mib}}
   end
 
   describe "unread" do

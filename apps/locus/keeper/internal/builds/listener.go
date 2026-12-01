@@ -25,8 +25,7 @@ const contentType = "application/x-ndjson"
 // the status the wire gives a refusal's class; anything else is refused
 // malformed, as no operation of the service.
 //
-// A build, in order: a service holding no key refuses unauthorized bad_mac
-// before any header; then the one auth header, verified under the request
+// A build, in order: the one auth header, verified under the request
 // key and refused unauthorized and its reason; the header's nonce, kept
 // once the header verifies and only then, and refused replayed for as long
 // as the header could verify again; a declared length past the request's
@@ -49,10 +48,8 @@ const contentType = "application/x-ndjson"
 // starts and never already past: a progress or output line's by the time
 // left to the deadline; the terminal line's, and any line's once the
 // deadline has passed, by that time, none once past, and terminalBound
-// more, as Locus.BuilderService bounds them (an Erlang send timeout of 0
-// writes what the socket takes at once, where a Go write deadline already
-// past writes nothing). A write that fails ends the handler, and with it
-// the build's context: the client is gone.
+// more (a Go write deadline already past writes nothing). A write that fails
+// ends the handler, and with it the build's context: the client is gone.
 //
 // A handler's panic fails its request alone: net/http recovers it and
 // closes its connection, and its build's owner sees its client gone.
@@ -83,15 +80,11 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // build serves a build request that arrived at now, the listener's clock,
 // and at arrived: its deadline is fixed as it arrived, so the time its body
-// takes to come is spent from its budget (Locus.BuilderService).
+// takes to come is spent from its budget.
 func (h handler) build(w http.ResponseWriter, r *http.Request, now, arrived time.Time) {
 	const op = "a build request"
 	unauthorized := func(reason string) {
 		h.refuseBeforeBody(w, r, op, builderprotocol.Unauthorized(reason))
-	}
-	if h.s.o.Key.Zero() {
-		unauthorized("bad_mac")
-		return
 	}
 	header, ok := listener.AuthHeader(r)
 	if !ok {
@@ -278,11 +271,10 @@ func (h handler) refuse(w http.ResponseWriter, op string, refusal builderprotoco
 // refuseBeforeBody answers a request refused as op before its body was
 // read, on a connection that stays: answered at once, though its client may
 // wait for the answer before it sends the body, then the body read off up
-// to the request's bound (listener.Drain), as Locus.BuilderService reads
-// it, so a client that writes its whole body before it reads is answered
-// where net/http would close on a body past its own 256 KiB and reset the
-// client's write; a body read to its end leaves the connection to serve
-// the next request.
+// to the request's bound (listener.Drain), so a client that writes its whole
+// body before it reads is answered where net/http would close on a body past
+// its own 256 KiB and reset the client's write; a body read to its end
+// leaves the connection to serve the next request.
 func (h handler) refuseBeforeBody(w http.ResponseWriter, r *http.Request, op string, refusal builderprotocol.Refusal) {
 	_ = http.NewResponseController(w).EnableFullDuplex()
 	h.refuse(w, op, refusal)

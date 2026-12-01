@@ -3,11 +3,10 @@
 
 defmodule Locus.PoolRoute do
   @moduledoc """
-  The pool wire's one route (`Prima.LocusPool`, "The pool wire"), as each
-  service of this release serves it: the builds service and the backends
-  service mount it at `Prima.LocusPool.route/0`, each with its own
-  service's name, its own key and its way to ask its role's keeper for
-  the report.
+  The pool wire's one route (`Prima.LocusPool`, "The pool wire"), as the
+  service of this release serves it: the backends service mounts it at
+  `Prima.LocusPool.route/0`, with its own service's name, its own key and
+  its way to ask its role's keeper for the report.
 
   A request, in order:
 
@@ -19,10 +18,9 @@ defmodule Locus.PoolRoute do
      service holding no key verifies nothing (`:bad_mac`).
   2. **The body**, read within `Prima.LocusPool.max_request_bytes/0`
      (`{:too_large, :declared}` for a declared length past it, unread;
-     `{:too_large, :read}` for one that ran past it as it was read, which
-     the listener drains as its other routes do; each on a connection that
-     closes), must be the one the
-     header hashed (`{:unauthorized, :bad_mac}`).
+     `{:too_large, :read}` for one that ran past it as it was read; each on
+     a connection that closes), must be the one the header hashed
+     (`{:unauthorized, :bad_mac}`).
   3. **The request**, read strictly: `{:bad_body, :version}` for another
      version, `{:bad_body, :malformed}` for anything else.
   4. **The report** of the role's keeper after the rev the body names:

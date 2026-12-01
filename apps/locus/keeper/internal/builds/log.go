@@ -10,11 +10,10 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
 
-// A build's log as the builds wire carries it (Locus.Diagnostics): the
+// A build's log as the builds wire carries it (locus_builds.json's log): the
 // progress lines a build's answer streams, which the client keeps as the
-// build's diagnostics, each "stage: message". No terminal line carries
-// them again, and the builder keeps none of them once it has handed them
-// on.
+// build's diagnostics, each "stage: message". No terminal line carries them
+// again, and the builder keeps none of them once it has handed them on.
 //
 // The build writes the log, so nothing about it is trusted: its standard
 // error is cut into lines as it arrives (logLines), bytes that are not
@@ -44,7 +43,7 @@ const (
 	// outputShare is what a build's own lines may take of the log.
 	outputShare = builderprotocol.MaxLogBytes - reserveBytes
 	// maxLogLineBytes is the longest unended line of a build's standard
-	// error kept before it goes out as a line of its own (Locus.Executor.Log).
+	// error kept before it goes out as a line of its own.
 	maxLogLineBytes = 65_536
 )
 
@@ -62,7 +61,7 @@ type budget struct {
 // admit is the lines message makes at stage within what is left of the
 // budget, each an encoded progress line without its newline and charged
 // with it: none for an empty message or a spent budget, several for a long
-// one (Locus.Diagnostics.admit/3).
+// one.
 func (b *budget) admit(stage, message string) [][]byte {
 	var lines [][]byte
 	rest := builderprotocol.ReplaceInvalid(message)
@@ -119,10 +118,10 @@ func progress(stage, piece string) []byte {
 	return line
 }
 
-// logLines cuts a build's standard error into lines as it arrives
-// (Locus.Executor.Log): each whole line is handed on as it forms, an
-// unended one longer than maxLogLineBytes goes out as it is, and an empty
-// one is no line. Nothing is kept but the line not yet ended.
+// logLines cuts a build's standard error into lines as it arrives: each
+// whole line is handed on as it forms, an unended one longer than
+// maxLogLineBytes goes out as it is, and an empty one is no line. Nothing is
+// kept but the line not yet ended.
 type logLines struct {
 	partial string
 }

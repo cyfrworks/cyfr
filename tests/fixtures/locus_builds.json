@@ -1,5 +1,5 @@
 {
-  "comment": "The vectors pinning Prima.BuilderProtocol, the wire between CYFR's build client and the builds service, and the service's side of it (Locus.BuilderService until the swap, then Go's builds role: apps/locus/keeper/internal/wire/builderprotocol and pathsafety from B1, its listener from B3). Every reader derives the request key from the service key over the label (key_text are the texts a key is read from, Prima.MacEnvelope.decode_root/1), reproduces the request's canonical string, MAC and header, refuses every header under auth_rejected with its reason at its instant and verifies every header under auth_accepted at its instant to its ts and nonce, the header first and its body after it. Each reader runs every case of the sections it reads; none is one language's alone. Requests: request_reads are bodies each read to its fields (a deadline as its integer, any size, none cut; a request of more than four sources by sources_count and the sha256 of each path, a zero byte and its bytes, in the paths' byte order, one after another); invalid_requests are bodies each refused with its error, the refusal the service answers it with (class, reason, status) and the answer's line, its sentence cut as the service cuts one (log's sentences); invalid_health_requests the same of the health operation's body. health_request is the health operation's body as CYFR writes it, and also_read bodies it reads as well: a version given twice is its first, so 4 then 3 reads and 3 then 4 (invalid_health_requests) is refused. A body is read in this order: its size; a JSON object; its version, which is only the integer 4 (a positive integer of any size is named as the mismatch's client, anything else as null); exactly its members, an unknown member (one it does not take) before a missing one (one it lacks), an unknown one named the lesser in byte order of their names, a missing one the first in the shape's order; a member given twice is its first, on this wire as Prima's reader reads it, and neither end refuses one (CYFR's strict reading of a repeated member is its web layer's body parser, not this wire's); then athanor_id (1 to 256 bytes of printable ASCII without spaces), language, target_type, their pairing, resolve, deadline, sources: a list of 1 to 512 entries, every entry's members, path (Prima.PathSafety's relative paths) and name in the list's order, then every base64's text against the encoded bound, before any is decoded, then each decoded in order against the decoded bound. Past 32 members Prima names one of them in its map's order, which no other reader spells: the case unknown_past_32_members pins the kind and the names it lacks (unknown) and Go names the lesser at every size. Lines: lines are every line and refusal read to its fields and written back to its body, and every stream under streams read to its outputs and diagnostics or to the error named, reading nothing after its first terminal line (a stream that ends in a refusal keeps nothing); no terminal line carries diagnostics, a stream's diagnostics are its progress lines, each `stage: message`. invalid_lines are lines a reader refuses with the error named. writes are what each encoder writes of its input, its line's body (or for one past 4,096 bytes its bytes and sha256) or the error it refuses it with and that error's sentence: progress (stage, message), output (path, seq, and chunk, the base64 of its bytes), result (language, target_type, outputs), refusal (class, reason as the line carries it) and health (toolchains). In an input, a text given as an object {\"base64\": b} is the bytes b holds, which are no UTF-8, and one given as {\"synthesize\": s} is the text s makes. listener are requests met over HTTP, in order on one connection, by a service holding this file's key at the request's ts, with no toolchain on its PATH (a request that reads within its budget is answered unavailable for the rust toolchain; a keyless case holds no key): each request's method and path, its header (signed: under the request key at ts plus ts_offset_ms, with the case's one nonce, over the body; none; twice, the signed header two times; text, header_text; v2, the signed header at version token v2; other_key, signed under the backends request key), its body (text, or size bytes of x) sent whole, chunked, with tamper appended after it was signed, or not at all under a declared content_length; before_body, whether the answer comes before the body is sent (the body is then sent once the answer came, on a connection that stays open); its status, its answer's line (null for a health line) and whether the answer closes the connection. A connection that stays open after a case's last request then answers a health request. A deadline's budget is the time to it from the request's ts or the service's ceiling, whichever is less, and one of no time left is timeout with nothing placed. log is a build's log as the service makes it from what the build writes (Locus.Diagnostics): each case's lines admitted to one budget, each charged as its progress line with its newline, a message whose bytes are no UTF-8 replaced (one U+FFFD for each maximal invalid subpart), a message past piece_bytes sent in pieces cut between characters, the build's own (output) lines held to the log's bound less reserve_bytes behind one line cut_message, the builder's other lines kept from the reserve; its admitted lines (or their count and the sha256 of the lines joined by newlines) and the bytes charged; sentences are texts as a refusal's sentence, cut between characters within the line bound and never empty. paths are relative paths each safe (null) or refused with Prima.PathSafety's refusal, checked in its order: absolute; then, empty segments dropped, more than 32 segments, more than 1,024 bytes; then each segment: a dot segment, a null byte, a backslash, encoded dots (the segment percent-decoded until it changes no more is a dot segment or holds .. between separators, the pattern's end also matching before a final newline), more than 240 bytes. counted is what one build is granted in the builds role's count (Locus.Builder.held_bytes/0) and its parts. A synthesize entry is a large text made by one grammar: template with each @@, in order, replaced by its fill's item written times times joined by joiner, {n} in the item replaced by its count from 1, an item itself text or a template with fills; sha256 is the SHA-256 of the text made, which every reader checks before it uses it. Under invalid_requests and request_reads it is a request's body; under invalid_lines a line; under streams the stream's lines joined by newlines. File contents under fields and outputs are base64 of the bytes. A reagent build's result names reagent_wasm, at most reagent_lockfile, and its WIT files, each a path that begins with reagent_wit and a slash and ends .wit, and nothing else: any other path, or no reagent_wasm, is outputs' invalid_field; a tincture's names any files.",
+  "comment": "The vectors pinning Prima.BuilderProtocol, the wire between CYFR's build client and the builds service, and the service's side of it (Go's builds role: apps/locus/keeper/internal/wire/builderprotocol and pathsafety, and its listener, apps/locus/keeper/internal/builds). Every reader derives the request key from the service key over the label (key_text are the texts a key is read from, Prima.MacEnvelope.decode_root/1), reproduces the request's canonical string, MAC and header, refuses every header under auth_rejected with its reason at its instant and verifies every header under auth_accepted at its instant to its ts and nonce, the header first and its body after it. Each reader runs every case of the sections it reads; none is one language's alone. Requests: request_reads are bodies each read to its fields (a deadline as its integer, any size, none cut; a request of more than four sources by sources_count and the sha256 of each path, a zero byte and its bytes, in the paths' byte order, one after another); invalid_requests are bodies each refused with its error, the refusal the service answers it with (class, reason, status) and the answer's line, its sentence cut as the service cuts one (log's sentences); invalid_health_requests the same of the health operation's body. health_request is the health operation's body as CYFR writes it, and also_read bodies it reads as well: a version given twice is its first, so 4 then 3 reads and 3 then 4 (invalid_health_requests) is refused. A body is read in this order: its size; a JSON object; its version, which is only the integer 4 (a positive integer of any size is named as the mismatch's client, anything else as null); exactly its members, an unknown member (one it does not take) before a missing one (one it lacks), an unknown one named the lesser in byte order of their names, a missing one the first in the shape's order; a member given twice is its first, on this wire as Prima's reader reads it, and neither end refuses one (CYFR's strict reading of a repeated member is its web layer's body parser, not this wire's); then athanor_id (1 to 256 bytes of printable ASCII without spaces), language, target_type, their pairing, resolve, deadline, sources: a list of 1 to 512 entries, every entry's members, path (Prima.PathSafety's relative paths) and name in the list's order, then every base64's text against the encoded bound, before any is decoded, then each decoded in order against the decoded bound. Past 32 members Prima names one of them in its map's order, which no other reader spells: the case unknown_past_32_members pins the kind and the names it lacks (unknown) and Go names the lesser at every size. Lines: lines are every line and refusal read to its fields and written back to its body, and every stream under streams read to its outputs and diagnostics or to the error named, reading nothing after its first terminal line (a stream that ends in a refusal keeps nothing); no terminal line carries diagnostics, a stream's diagnostics are its progress lines, each `stage: message`. invalid_lines are lines a reader refuses with the error named. writes are what each encoder writes of its input, its line's body (or for one past 4,096 bytes its bytes and sha256) or the error it refuses it with and that error's sentence: progress (stage, message), output (path, seq, and chunk, the base64 of its bytes), result (language, target_type, outputs), refusal (class, reason as the line carries it) and health (toolchains). In an input, a text given as an object {\"base64\": b} is the bytes b holds, which are no UTF-8, and one given as {\"synthesize\": s} is the text s makes. listener are requests met over HTTP, in order on one connection, by a service holding this file's key at the request's ts, with no toolchain on its PATH (a request that reads within its budget is answered unavailable for the rust toolchain): each request's method and path, its header (signed: under the request key at ts plus ts_offset_ms, with the case's one nonce, over the body; none; twice, the signed header two times; text, header_text; v2, the signed header at version token v2; other_key, signed under the backends request key), its body (text, or size bytes of x) sent whole, chunked, with tamper appended after it was signed, or not at all under a declared content_length; before_body, whether the answer comes before the body is sent (the body is then sent once the answer came, on a connection that stays open); its status, its answer's line (null for a health line) and whether the answer closes the connection. A connection that stays open after a case's last request then answers a health request. A deadline's budget is the time to it from the request's ts or the service's ceiling, whichever is less, and one of no time left is timeout with nothing placed. log is a build's log as the service makes it from what the build writes (apps/locus/keeper/internal/builds/log.go): each case's lines admitted to one budget, each charged as its progress line with its newline, a message whose bytes are no UTF-8 replaced (one U+FFFD for each maximal invalid subpart), a message past piece_bytes sent in pieces cut between characters, the build's own (output) lines held to the log's bound less reserve_bytes behind one line cut_message, the builder's other lines kept from the reserve; its admitted lines (or their count and the sha256 of the lines joined by newlines) and the bytes charged; sentences are texts as a refusal's sentence, cut between characters within the line bound and never empty. paths are relative paths each safe (null) or refused with Prima.PathSafety's refusal, checked in its order: absolute; then, empty segments dropped, more than 32 segments, more than 1,024 bytes; then each segment: a dot segment, a null byte, a backslash, encoded dots (the segment percent-decoded until it changes no more is a dot segment or holds .. between separators, the pattern's end also matching before a final newline), more than 240 bytes. counted is what one build is granted in the builds role's count (builds.HeldBytes) and its parts. A synthesize entry is a large text made by one grammar: template with each @@, in order, replaced by its fill's item written times times joined by joiner, {n} in the item replaced by its count from 1, an item itself text or a template with fills; sha256 is the SHA-256 of the text made, which every reader checks before it uses it. Under invalid_requests and request_reads it is a request's body; under invalid_lines a line; under streams the stream's lines joined by newlines. File contents under fields and outputs are base64 of the bytes. A reagent build's result names reagent_wasm, at most reagent_lockfile, and its WIT files, each a path that begins with reagent_wit and a slash and ends .wit, and nothing else: any other path, or no reagent_wasm, is outputs' invalid_field; a tincture's names any files.",
   "version": 4,
   "domain": "cyfr-locus/v1",
   "service": "builds",
@@ -3427,7 +3427,6 @@
   ],
   "listener": [
     {
-      "keyless": false,
       "name": "b1_get",
       "requests": [
         {
@@ -3446,7 +3445,6 @@
       "why": "a method that is no operation"
     },
     {
-      "keyless": false,
       "name": "b1_other_path",
       "requests": [
         {
@@ -3465,7 +3463,6 @@
       "why": "a path that is no operation"
     },
     {
-      "keyless": false,
       "name": "b1_trailing_slash",
       "requests": [
         {
@@ -3484,26 +3481,6 @@
       "why": "a route with a trailing slash, matched as it is spelled"
     },
     {
-      "keyless": true,
-      "name": "b2_keyless",
-      "requests": [
-        {
-          "answer": "{\"class\":\"unauthorized\",\"reason\":\"bad_mac\",\"type\":\"refusal\",\"version\":4}",
-          "before_body": false,
-          "body": {
-            "text": "{\"athanor_id\":\"ath_01a09fee-045b-770b-b745-a62792bb8798\",\"deadline\":1789305519602,\"language\":\"rust\",\"resolve\":false,\"sources\":[{\"base64\":\"W3BhY2thZ2VdCm5hbWUgPSAidmVjdG9yIgp2ZXJzaW9uID0gIjAuMS4wIgo=\",\"path\":\"Cargo.toml\"},{\"base64\":\"Ly8gdGhlIHZlY3RvciByZWFnZW50Cg==\",\"path\":\"src/lib.rs\"}],\"target_type\":\"reagent\",\"version\":4}"
-          },
-          "closes": false,
-          "header": "none",
-          "method": "POST",
-          "path": "/locus/v1/builds/build",
-          "status": 401
-        }
-      ],
-      "why": "a service holding no key refuses bad_mac before any header"
-    },
-    {
-      "keyless": false,
       "name": "b3_no_header",
       "requests": [
         {
@@ -3522,7 +3499,6 @@
       "why": "no x-cyfr-auth header"
     },
     {
-      "keyless": false,
       "name": "b3_two_headers",
       "requests": [
         {
@@ -3541,7 +3517,6 @@
       "why": "two x-cyfr-auth headers"
     },
     {
-      "keyless": false,
       "name": "b3_not_a_header",
       "requests": [
         {
@@ -3561,7 +3536,6 @@
       "why": "a header that is none of the wire's"
     },
     {
-      "keyless": false,
       "name": "b4_other_version",
       "requests": [
         {
@@ -3580,7 +3554,6 @@
       "why": "a header at another version, answered before the body"
     },
     {
-      "keyless": false,
       "name": "b5_early",
       "requests": [
         {
@@ -3600,7 +3573,6 @@
       "why": "a timestamp before the window"
     },
     {
-      "keyless": false,
       "name": "b5_late",
       "requests": [
         {
@@ -3620,7 +3592,6 @@
       "why": "a timestamp after the window"
     },
     {
-      "keyless": false,
       "name": "b5_window_edge",
       "requests": [
         {
@@ -3640,7 +3611,6 @@
       "why": "a timestamp at the window's edge verifies"
     },
     {
-      "keyless": false,
       "name": "b6_other_key",
       "requests": [
         {
@@ -3659,7 +3629,6 @@
       "why": "a header under another service's key, answered before the body"
     },
     {
-      "keyless": false,
       "name": "b7_replayed",
       "requests": [
         {
@@ -3690,7 +3659,6 @@
       "why": "a nonce presented twice is replayed, whatever became of the first"
     },
     {
-      "keyless": false,
       "name": "b7b_spent_before_the_body",
       "requests": [
         {
@@ -3722,7 +3690,6 @@
       "why": "a verified header's nonce is spent before its body is checked"
     },
     {
-      "keyless": false,
       "name": "b8_declared_past_the_bound",
       "requests": [
         {
@@ -3742,7 +3709,6 @@
       "why": "a declared length past the bound, refused unread"
     },
     {
-      "keyless": false,
       "name": "b8_declared_at_the_bound",
       "requests": [
         {
@@ -3761,7 +3727,6 @@
       "why": "a declared length at the bound is read"
     },
     {
-      "keyless": false,
       "name": "b9_chunked_past_the_bound",
       "requests": [
         {
@@ -3781,7 +3746,6 @@
       "why": "a chunked body past the bound, refused and drained"
     },
     {
-      "keyless": false,
       "name": "b11_other_body",
       "requests": [
         {
@@ -3801,7 +3765,6 @@
       "why": "a body other than the signed one"
     },
     {
-      "keyless": false,
       "name": "b12_other_version",
       "requests": [
         {
@@ -3820,7 +3783,6 @@
       "why": "a body at another version"
     },
     {
-      "keyless": false,
       "name": "b12_no_version",
       "requests": [
         {
@@ -3839,7 +3801,6 @@
       "why": "a body at no version"
     },
     {
-      "keyless": false,
       "name": "b12_not_an_object",
       "requests": [
         {
@@ -3858,7 +3819,6 @@
       "why": "a body that is no object"
     },
     {
-      "keyless": false,
       "name": "b12_unknown_field",
       "requests": [
         {
@@ -3877,7 +3837,6 @@
       "why": "a body with a member more"
     },
     {
-      "keyless": false,
       "name": "bh_health",
       "requests": [
         {
@@ -3896,26 +3855,6 @@
       "why": "health, without a key"
     },
     {
-      "keyless": true,
-      "name": "bh_health_keyless",
-      "requests": [
-        {
-          "answer": null,
-          "before_body": false,
-          "body": {
-            "text": "{\"version\":4}"
-          },
-          "closes": false,
-          "header": "none",
-          "method": "POST",
-          "path": "/locus/v1/builds/health",
-          "status": 200
-        }
-      ],
-      "why": "health on a service holding no key"
-    },
-    {
-      "keyless": false,
       "name": "bh_at_its_bound",
       "requests": [
         {
@@ -3934,7 +3873,6 @@
       "why": "a health body at 4,096 bytes is read"
     },
     {
-      "keyless": false,
       "name": "bh_past_its_bound",
       "requests": [
         {
@@ -3953,7 +3891,6 @@
       "why": "a health body past 4,096 bytes, refused unread"
     },
     {
-      "keyless": false,
       "name": "bh_other_version",
       "requests": [
         {
@@ -3972,7 +3909,6 @@
       "why": "a health body at another version"
     },
     {
-      "keyless": false,
       "name": "bh_unknown_field",
       "requests": [
         {
@@ -3991,7 +3927,6 @@
       "why": "a health body with a member more"
     },
     {
-      "keyless": false,
       "name": "deadline_passed",
       "requests": [
         {
@@ -4010,7 +3945,6 @@
       "why": "a deadline already passed: nothing placed"
     },
     {
-      "keyless": false,
       "name": "deadline_now",
       "requests": [
         {
@@ -4029,7 +3963,6 @@
       "why": "a deadline at the instant the request arrives leaves no budget"
     },
     {
-      "keyless": false,
       "name": "deadline_zero",
       "requests": [
         {
@@ -4048,7 +3981,6 @@
       "why": "a deadline of 0"
     },
     {
-      "keyless": false,
       "name": "deadline_minus_zero",
       "requests": [
         {
@@ -4067,7 +3999,6 @@
       "why": "a deadline of -0 is 0"
     },
     {
-      "keyless": false,
       "name": "deadline_one_ms_left",
       "requests": [
         {
@@ -4086,7 +4017,6 @@
       "why": "a deadline 1 ms ahead is a budget of 1 ms: the build goes on"
     },
     {
-      "keyless": false,
       "name": "deadline_past_a_duration",
       "requests": [
         {
@@ -4105,7 +4035,6 @@
       "why": "a deadline further than a Go duration reaches: the budget is the ceiling"
     },
     {
-      "keyless": false,
       "name": "deadline_past_64_bits",
       "requests": [
         {
@@ -4124,7 +4053,6 @@
       "why": "a deadline past 64 bits: the budget is the ceiling"
     },
     {
-      "keyless": false,
       "name": "deadline_of_31_digits",
       "requests": [
         {
