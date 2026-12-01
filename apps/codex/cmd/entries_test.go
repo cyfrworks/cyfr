@@ -141,3 +141,29 @@ func TestListAndSearch_Embeddable(t *testing.T) {
 		t.Errorf("cyfr search --embeddable asked %s %v", name, args)
 	}
 }
+
+// An empty listing says nothing is installed only when nothing narrowed
+// it: under --kind or --embeddable it says nothing installed matches.
+func TestList_EmptySaysWhetherAFilterNarrowedIt(t *testing.T) {
+	empty := `{"entries":[],"total":0}`
+
+	forgetFlags(t, "list")
+	out, err := runCLI(t, newCLIServer(t, "", empty), "list")
+	if err != nil {
+		t.Fatalf("cyfr list: %v", err)
+	}
+	if !strings.HasPrefix(out, "Nothing is installed.\n") || strings.Contains(out, "matches") {
+		t.Errorf("cyfr list with nothing installed printed:\n%s", out)
+	}
+
+	for _, filter := range [][]string{{"--kind", "r"}, {"--embeddable"}, {"--kind", "t", "--embeddable"}} {
+		forgetFlags(t, "list")
+		out, err := runCLI(t, newCLIServer(t, "", empty), append([]string{"list"}, filter...)...)
+		if err != nil {
+			t.Fatalf("cyfr list %v: %v", filter, err)
+		}
+		if out != "Nothing installed matches the filter.\n" {
+			t.Errorf("cyfr list %v with no match printed:\n%s", filter, out)
+		}
+	}
+}
