@@ -672,7 +672,7 @@ loud: if an option is enabled but incompletely configured, the server
 refuses to start rather than silently falling back.
 
 The server's limits, windows and log level are **platform settings**: stored
-in the database, the same on every server, and changed by a platform admin
+in the database and changed by a platform admin
 on Prism's **Settings** page, a live one reaching
 new work within seconds. [configuration-guide.md](configuration-guide.md)
 lists every deployment variable and every platform setting with its
@@ -792,7 +792,7 @@ thread (archiving their pairs and every thread they leave empty) and withdraws t
 invitations that identifier was still holding; removing
 the deny, or allowing the identifier, lets them back in and reopens their own athanor — thread seats are not
 restored, someone in the thread adds them again. Work running in an athanor when it is
-archived stops for good, on every server, whether or not the server heard:
+archived stops for good, whether or not the server heard:
 a reopen admits only runs started after it.
 
 An archive keeps the person's disk whole: their files in `/work`, every
@@ -916,7 +916,7 @@ sweep twice. A server's lease on its database is 15 s, renewed every 5 s,
 so a server that stops without releasing is taken over within **20 s**; a
 clean stop releases at once.
 
-Before it admits any work, every server applies a declared restore under
+Before it admits any work, the server applies a declared restore under
 its own slot, and a transition that fails refuses the boot. The same holds
 after a restart inside a running server: when the database checks,
 the server's claim, the bus or anything else before that step

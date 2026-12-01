@@ -413,17 +413,6 @@ defmodule Cyfr.PlatformSettingsTest do
       assert Store.effective("locus_runtime_watch_misses") == {:ok, 7}
     end
 
-    test "each member's observed revision is kept, the highest heard" do
-      {pid, name} = start_process(claimed: false)
-
-      send(pid, SettingsChanged.new(:observed, member: "peer@test", revision: 9))
-      send(pid, SettingsChanged.new(:observed, member: "peer@test", revision: 8))
-      observed = GenServer.call(name, :observed)
-
-      assert observed["peer@test"] == 9
-      assert Map.has_key?(observed, "m@test")
-    end
-
     test "a member that missed the message converges on its poll" do
       {pid, _name} = start_process(claimed: true)
 

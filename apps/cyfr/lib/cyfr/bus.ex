@@ -572,7 +572,7 @@ defmodule Cyfr.Bus do
       consumers: ["Cyfr.Platform.Settings", "PrismWeb.SettingsLive"],
       reason:
         "the platform settings are the server's, not an athanor's: a committed write, " <>
-          "which the settings cache drops, and the revision the server has observed"
+          "which the settings cache drops"
     },
     %{
       key: :shares,
@@ -924,8 +924,7 @@ defmodule Cyfr.Bus do
   def crew_deliveries, do: "aqua:crew_deliveries"
 
   @doc """
-  A committed platform-settings write, or a member's observed store
-  revision (`Cyfr.Bus.SettingsChanged`).
+  A committed platform-settings write (`Cyfr.Bus.SettingsChanged`).
   """
   @spec settings_changed() :: String.t()
   def settings_changed, do: "cyfr:settings_changed"

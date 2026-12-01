@@ -1405,8 +1405,8 @@ relay `runner` pool and, as every role and spawn does, under the keeper's
 seccomp profile. CYFR lists the worker in
 `CYFR_LOCUS_RUNTIME_WORKERS` under its service id at the URL of this
 listener, and binds `CYFR_HOST_API_BIND` to an address the worker reaches
-at `LOCUS_RUNTIME_HOST_API_URL` — or, where several servers share the
-worker, at each server's own `CYFR_HOST_API_URL`.
+at `LOCUS_RUNTIME_HOST_API_URL`, or at `CYFR_HOST_API_URL` when that is
+set, since every assignment carries it.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

@@ -58,8 +58,8 @@ defmodule Cyfr.Platform.Settings do
   than the one it last applied is never applied over it, whether it
   arrives late or out of order. Where a claimant runs it also asks the
   store every `Arca.PlatformSettings.ttl_ms/0`, so a member that missed a
-  message converges within that bound, and publishes the revision it has
-  observed, which `list/0` reports per member.
+  message converges within that bound. `list/0` reports the revision it
+  has observed.
 
   ## Without the console
 
@@ -649,8 +649,7 @@ defmodule Cyfr.Platform.Settings do
       poll_ms: Keyword.get(opts, :poll_ms, Store.ttl_ms()),
       observed: boot_revision,
       level_revision: boot_revision,
-      level_from_row?: :persistent_term.get(@level_from_row, false),
-      members: %{}
+      level_from_row?: :persistent_term.get(@level_from_row, false)
     }
 
     state =
@@ -662,7 +661,7 @@ defmodule Cyfr.Platform.Settings do
         state
       end
 
-    {:ok, publish(state)}
+    {:ok, state}
   end
 
   @impl true
@@ -670,20 +669,15 @@ defmodule Cyfr.Platform.Settings do
     do: {:reply, :ok, observe(change, state)}
 
   def handle_call(:observed, _from, state),
-    do: {:reply, Map.put(state.members, state.member, state.observed), state}
+    do: {:reply, %{state.member => state.observed}, state}
 
   @impl true
   def handle_info(%SettingsChanged{kind: :changed} = change, state),
     do: {:noreply, observe(change, state)}
 
-  def handle_info(%SettingsChanged{kind: :observed, member: member, revision: revision}, state) do
-    {:noreply,
-     %{state | members: Map.update(state.members, member, revision, &max(&1, revision))}}
-  end
-
   def handle_info(:poll, state) do
     Process.send_after(self(), :poll, state.poll_ms)
-    {:noreply, state |> poll() |> publish()}
+    {:noreply, poll(state)}
   end
 
   def handle_info(msg, state) do
@@ -767,18 +761,9 @@ defmodule Cyfr.Platform.Settings do
   end
 
   defp advance(%{observed: observed} = state, revision) when revision > observed,
-    do: publish(%{state | observed: revision})
+    do: %{state | observed: revision}
 
   defp advance(state, _revision), do: state
-
-  defp publish(state) do
-    Cyfr.Bus.broadcast_global(
-      Cyfr.Bus.settings_changed(),
-      SettingsChanged.new(:observed, member: state.member, revision: state.observed)
-    )
-
-    state
-  end
 
   # Once this member holds its slot (its pins were recorded by the claim):
   # each value its environment pins is written as the deployment's row, so
