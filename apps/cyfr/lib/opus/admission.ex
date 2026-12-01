@@ -328,10 +328,14 @@ defmodule Opus.Admission do
   (`{:error, :not_standing}`); a version-less reference is resolved to
   the pinned one; the registry row must be a reagent's, its reference's
   letter `r` (a tincture is never run here, refused
-  `{:invalid_reference, sentence}` with no row); the node's consented
-  timeout must parse; the input's bytes (`Prima.Call.encode/1`) must fit
-  the node's `max_request_size`; the node's rate bucket (and, for a public
-  profile, the profile's and the caller's address buckets) must have room;
+  `{:invalid_reference, sentence}` with no row); the row's release
+  digest, a root's or a child's, must re-derive from its digest and
+  manifest, as each node of a root's static graph must when its consent
+  loads (refused `{:corrupt, {:entry_graph, ref}}` with no row, `ref` its
+  own reference); the node's consented timeout must parse; the input's
+  bytes (`Prima.Call.encode/1`) must fit the node's `max_request_size`;
+  the node's rate bucket (and, for a public profile, the profile's and
+  the caller's address buckets) must have room;
   the policy consultation is recorded; the bytes must match the registry
   digest and their attestation must satisfy `opts[:verify]` and the
   signed-pulls setting; the row is admitted with its barriers, the last
@@ -408,7 +412,8 @@ defmodule Opus.Admission do
          {:ok, grant} <- grant(ctx, opts),
          {:ok, pinned, resolution} <- resolve(ctx, reference),
          {:ok, entry_ref, entry} <- inspect_entry(ctx, pinned),
-         :ok <- reagent(entry_ref) do
+         :ok <- reagent(entry_ref),
+         :ok <- intact(entry_ref, entry) do
       record = new_record(ctx, pinned, call, opts, entry, resolution)
 
       Prima.LoggerContext.set_execution_id(record.id)
@@ -492,6 +497,28 @@ defmodule Opus.Admission do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  # The row a run is admitted from is the one its assignment is signed
+  # from, its count of libraries among it, so its release digest must
+  # re-derive from its digest and manifest (`Compendium.release_integrity/1`),
+  # the check the consent loader makes of each node of a root's static
+  # graph. A dynamic child lies outside that graph, so the row is checked
+  # here for every run, root and child alike; one that does not re-derive
+  # is the root's integrity alarm, the run's damaged graph of reagents.
+  defp intact(entry_ref, entry) do
+    case Compendium.release_integrity(activation_row(entry)) do
+      :ok ->
+        :ok
+
+      :mismatch ->
+        Logger.error(
+          "[Opus.Admission] activation integrity alarm: the release digest of " <>
+            "#{entry_ref} does not re-derive from its row"
+        )
+
+        {:error, {:corrupt, {:entry_graph, entry_ref}}}
     end
   end
 
@@ -1036,7 +1063,8 @@ defmodule Opus.Admission do
   # the reagent: the pins of the row's manifest, which registration
   # proved against this row's bytes before it wrote the row
   # (`Prima.Manifest.Embeds.verify/2`), read from the same row as the
-  # digest the runner fetches by. None is no member.
+  # digest the runner fetches by, whose release digest admission
+  # verified (`intact/2`). None is no member.
   defp assignment(run, input) do
     reagent = %{
       ref: run.entry_ref,
