@@ -79,6 +79,30 @@ defmodule Cyfr.CellTest do
     on_exit(fn -> Application.put_env(:arca, :control_plane_claim_enabled, previous) end)
   end
 
+  # A live row of another server under `node`-peer, written as its take
+  # would write it; a take here would record its standing in this process.
+  defp live_peer!(node) do
+    now = Arca.ServerMetaStorage.now!()
+    owner = "boot-peer"
+
+    {1, _} =
+      Arca.Repo.insert_all(CellLease, [
+        %{
+          node: node <> "-peer",
+          owner: owner,
+          generation: 1,
+          fence: 1,
+          lease_until: DateTime.add(now, 60_000, :millisecond),
+          taken_at: now,
+          release: Prima.Version.current(),
+          inserted_at: now,
+          updated_at: now
+        }
+      ])
+
+    owner
+  end
+
   defp expire(node) do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
@@ -199,7 +223,7 @@ defmodule Cyfr.CellTest do
       assert {:error, {%RuntimeError{message: message}, _stack}} =
                Cell.start_link(name: nil, node_name: node, lease_ms: 500, renew_ms: 60_000)
 
-      assert message =~ "another control plane (boot-live)"
+      assert message =~ "another control plane (boot-live on #{node})"
     end
 
     test "a slot whose holder stopped without releasing is waited out and taken", %{node: node} do
@@ -232,10 +256,64 @@ defmodule Cyfr.CellTest do
       assert message =~ "another control plane (boot-peer on #{peer})"
       assert message =~ "Stop the other one."
 
-      # The refused member gave its own slot back, so it left the row as
-      # it found it.
-      assert {:ok, %{lease_until: until}} = ControlPlane.slot(node)
-      assert DateTime.compare(until, Arca.ServerMetaStorage.now!()) != :gt
+      # The refused take wrote nothing, so it left the database as it
+      # found it.
+      assert ControlPlane.slot(node) == {:error, :not_found}
+    end
+
+    test "a member connected to another Erlang node refuses to start, before any take", %{
+      node: node
+    } do
+      claim_enabled(true)
+
+      assert {:error, {%RuntimeError{message: message}, _stack}} =
+               Cell.start_link(
+                 name: nil,
+                 node_name: node,
+                 lease_ms: 60_000,
+                 renew_ms: 60_000,
+                 nodes: fn -> [:"cyfr@other-host"] end
+               )
+
+      assert message =~ "connected to other Erlang nodes (1 in total)"
+      assert message =~ "never distributed"
+      assert ControlPlane.slot(node) == {:error, :not_found}
+    end
+
+    test "a member whose lease ran out while another server took the database stays fenced " <>
+           "on its renew tick and on a reclaim",
+         %{node: node} do
+      claim_enabled(true)
+      pid = start_cell!(name: nil, node_name: node, lease_ms: 60_000, renew_ms: 60_000)
+      assert {:ok, mine} = ControlPlane.held()
+
+      # The member's countdown ran out, its row lapsed, and another server
+      # took the database meanwhile.
+      ControlPlane.record(:lost)
+      expire(node)
+      peer = live_peer!(node)
+
+      # The renew is a revival, refused while the other server lives.
+      tick(pid)
+      refute ControlPlane.held?()
+      assert {:ok, %{owner: owner, fence: fence}} = ControlPlane.slot(node)
+      assert {owner, fence} == {mine.owner, mine.fence}
+
+      # A successor took this member's own row over and lapsed: the renew
+      # answers :taken and the reclaim's take is refused too.
+      past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+
+      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+        set: [owner: "boot-successor", fence: fence + 1, lease_until: past]
+      )
+
+      tick(pid)
+      refute ControlPlane.held?()
+      assert ControlPlane.held() == :none
+      assert {:ok, %{owner: "boot-successor"}} = ControlPlane.slot(node)
+      assert {:ok, %{owner: ^peer}} = ControlPlane.slot(node <> "-peer")
+
+      :ok = stop_supervised(Cell)
     end
 
     @tag :capture_log

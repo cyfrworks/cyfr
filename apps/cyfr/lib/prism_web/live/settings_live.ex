@@ -481,8 +481,6 @@ defmodule PrismWeb.SettingsLive do
     {:noreply, load_settings(socket)}
   end
 
-  def handle_info(%Cyfr.Bus.SettingsChanged{kind: :observed}, socket), do: {:noreply, socket}
-
   # Who used what is read again as often as CYFR asks for it.
   def handle_info(:memory, socket) do
     Process.send_after(self(), :memory, Prima.LocusPool.poll_ms())
@@ -1464,11 +1462,9 @@ defmodule PrismWeb.SettingsLive do
         <.card :if={@context.platform_admin and @platform_settings != []}>
           <h3 class="text-sm font-medium text-gray-400 mb-1">Platform settings</h3>
           <p class="text-xs text-gray-500 mb-1">
-            A live change reaches new and refreshed work, not work already in flight, on
-            every server within {bound_seconds(@settings_ttl_ms)}. A restart setting is
-            applied at each server's next start and is pending until then. The stream
-            limits (subscriptions and execution events) and the rate limits are counted
-            per server: each server admits up to the limit on its own.
+            A live change reaches new and refreshed work, not work already in flight,
+            within {bound_seconds(@settings_ttl_ms)}. A restart setting is applied at
+            the server's next start and is pending until then.
           </p>
           <p class="text-xs text-gray-500 mb-4" id="settings-revision">
             Store revision {@settings_revision || "-"} · observed:

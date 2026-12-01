@@ -16,10 +16,8 @@ defmodule Opus.WorkerWatchTest do
   Writing is claimed and reading is free. A miss records its count under
   the claim's fence and renews nothing, so a member that stops hearing a
   service loses the watch within one lease and what it wrote is inherited
-  at the next fence; a member that can hear the service takes the watch
-  over and puts the count back to zero, so a member cut off from a
-  service its peers can reach never reaches the threshold and lapses
-  nothing. A service no member has ever heard opens no claim at all.
+  at the next fence. A service no member has ever heard opens no claim at
+  all.
 
   Two terminal writers for one attempt leave one terminal row and give
   its capacity back once. The bounds are validated when the watch starts,
@@ -91,34 +89,6 @@ defmodule Opus.WorkerWatchTest do
         end
 
       send(test, {:status_asked, answer})
-      {:ok, answer}
-    end
-  end
-
-  # The same worker service as `Worker`, on a listener of its own: what a
-  # member that can still reach the service sees while another cannot.
-  defmodule Peer do
-    @moduledoc false
-    @behaviour Prima.WorkerAPI
-
-    def script!(test, items) when is_pid(test) and is_list(items) and items != [],
-      do: Agent.update(__MODULE__, fn _state -> %{test: test, script: items} end)
-
-    @impl true
-    def start(_token, _input, _sealed_keys), do: {:error, :malformed}
-
-    @impl true
-    def kill(_execution_id), do: {:error, :not_found}
-
-    @impl true
-    def status do
-      {test, answer} =
-        Agent.get_and_update(__MODULE__, fn
-          %{script: [answer]} = state -> {{state.test, answer}, state}
-          %{script: [answer | rest]} = state -> {{state.test, answer}, %{state | script: rest}}
-        end)
-
-      send(test, {:peer_status_asked, answer})
       {:ok, answer}
     end
   end
@@ -532,61 +502,6 @@ defmodule Opus.WorkerWatchTest do
       assert taken.owner == "member_b"
       assert taken.fence > released.fence
       assert claim_detail(taken) == claim_detail(released)
-    end
-
-    test "a member that hears the service takes the watch from one that cannot, and resets the count",
-         %{ctx: ctx} do
-      fixture = attached!(ctx, "boot_1")
-      :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
-      heard = status("boot_1", [fixture.attempt])
-
-      # One service, two members: each reaches it through a listener of
-      # its own, and only one of them keeps hearing it.
-      blind = serve!(Worker, [heard])
-      seeing = serve!(Peer, [heard])
-
-      # The case is the watch's own lease, two polls: a member that stops
-      # hearing loses the watch before its misses can reach the threshold.
-      # The polls are slower than the module's, so that a lease of two of
-      # them outlasts a claim and its renewal on a loaded host.
-      lease = [poll_ms: 200, lease_ms: 400]
-      cut_off = watch!(blind, [owner: "member_a", name: :watch_member_a] ++ lease)
-      wait_until(fn -> match?(%{owner: "member_a"}, claim_row()) end, @heard_ms)
-
-      Worker.script!(self(), [@not_a_status])
-      hearing = watch!(seeing, [owner: "member_b", name: :watch_member_b] ++ lease)
-
-      # Within one lease the watch moves to the member that can hear, and
-      # the count its predecessor left is reset rather than carried on.
-      wait_until(
-        fn -> match?(%{owner: "member_b"}, claim_row()) end,
-        @heard_ms,
-        "the member that hears the service to take the watch"
-      )
-
-      # The cut-off member goes on missing, well past the threshold of
-      # three, and lapses nothing: the count is the cell's, and the member
-      # that hears the service keeps putting it back to zero. Its misses are
-      # counted from the takeover, so each of them read the peer's row.
-      unheard = :sys.get_state(cut_off).seen[@service].unheard
-
-      wait_until(
-        fn -> :sys.get_state(cut_off).seen[@service].unheard >= unheard + 9 end,
-        @heard_ms,
-        "nine more unheard answers on the cut-off member"
-      )
-
-      assert %{claimed: false} = :sys.get_state(cut_off).seen[@service]
-      assert %{claimed: true, boot: "boot_1"} = :sys.get_state(hearing).seen[@service]
-
-      row = claim_row()
-      assert row.owner == "member_b"
-      assert claim_detail(row)["misses"] == 0
-      assert claim_detail(row)["lapsed"] == false
-
-      assert %{status: "running"} = row(fixture)
-      assert Process.alive?(fixture.pid)
-      refute_received %Cyfr.Bus.ExecutionEvent{type: "execution.lapsed"}
     end
   end
 

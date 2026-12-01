@@ -696,7 +696,13 @@ defmodule Compendium.CanvasTest do
       assert %{document: ^before, revision: ^revision} = versions!(ctx)
 
       # Lost after the document is read: the credential is spent, and the
-      # publication is refused.
+      # publication is refused. The successor's lease ran out first, since
+      # one server holds the database.
+      {1, _} =
+        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+          set: [lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)]
+        )
+
       slot = claimant!()
       lost_late = trial!(ctx, v1)
       hold_after_read!()

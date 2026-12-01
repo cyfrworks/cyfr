@@ -2326,7 +2326,9 @@ defmodule Arca.OverlayTest do
       assert {:error, :not_found} = Arca.get(actor, unit ++ ["late.txt"])
 
       # A member that holds its slot commits over it: the refused writer left
-      # neither its draft nor its staging in the way.
+      # neither its draft nor its staging in the way. The boot that took the
+      # row over has lapsed first, since one server holds the database.
+      :ok = lapse_slot!(slot)
       _successor = claimant!("successor")
 
       assert {:ok, _written} =
