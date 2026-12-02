@@ -38,11 +38,9 @@ defmodule Cyfr.InstancesTest do
 
   defp activation, do: %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
 
-  # A gate and a lease for `instance`, as an opening starts them, under the
+  # A lease and a gate for `instance`, as an opening starts them, under the
   # test's supervisor; temporary, so a lease that exits is not restarted.
   defp open!(instance, opts \\ []) do
-    start_supervised!(Supervisor.child_spec({Gate, {instance, []}}, id: {:gate, instance}))
-
     lease =
       start_supervised!(
         Supervisor.child_spec({Lease, {instance, [renew_ms: :timer.hours(1)] ++ opts}},
@@ -51,7 +49,7 @@ defmodule Cyfr.InstancesTest do
         )
       )
 
-    :ok = Gate.open(instance)
+    start_supervised!(Supervisor.child_spec({Gate, {instance, []}}, id: {:gate, instance}))
     lease
   end
 
@@ -412,6 +410,55 @@ defmodule Cyfr.InstancesOpeningTest do
 
       {:ok, slot} = ControlPlane.member_slot()
       assert {:ok, :ok} = Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(slot) end)
+    end
+
+    test "a piece's death ends admission before anything else of the opening stops, whatever " <>
+           "the lease's countdown says",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      description = description(suite, dir)
+
+      assert {:ok, instance} = Instances.open(description)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^instance}
+      assert {:ok, _ticket} = Gate.admit(instance)
+
+      {:ok, owner, _footprint} = Openings.lookup({:owner, description.id})
+      %{opening: opening} = :sys.get_state(owner)
+      lease = lease_of(instance)
+
+      # The file's supervisor holds its stop: the opening's teardown waits
+      # there, with every piece it stops before the file already stopped.
+      file = Process.whereis(Arca.Instance)
+      true = :erlang.suspend_process(file)
+
+      try do
+        # Killed, the lease runs no terminate: its countdown still holds.
+        Process.exit(lease, :kill)
+
+        Prima.Test.Wait.wait_until(
+          fn ->
+            {:messages, messages} = Process.info(file, :messages)
+            {:EXIT, opening, :shutdown} in messages
+          end,
+          5_000,
+          "the opening's teardown at the file's supervisor"
+        )
+
+        assert ControlPlane.held?()
+        assert {:error, :closed} = Gate.admit(instance)
+        assert Gate.state(instance) == :closed
+      after
+        # The killed lease never gave its row up: lapsed now, so the next
+        # opening takes it at once.
+        past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+        {1, _} = Arca.Repo.update_all(Arca.Schemas.Lease, set: [lease_until: past])
+        true = :erlang.resume_process(file)
+      end
+
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^instance}, 10_000
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 10_000
+      refute next.activation == instance.activation
     end
 
     test "a second caller joins the opening under way and gets its refusal: the file is held " <>
