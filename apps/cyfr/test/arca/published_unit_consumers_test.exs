@@ -13,17 +13,15 @@ defmodule Arca.PublishedUnitConsumersTest do
         "published_unit_consumers_#{System.unique_integer([:positive])}"
       )
 
-    previous = Application.fetch_env!(:arca, :base_path)
     ctx = Sanctum.TestContext.local()
     actor = Sanctum.Context.actor(ctx)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, previous)
       Arca.Usage.invalidate(actor)
       File.rm_rf!(base)
     end)
 
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     Arca.Usage.invalidate(actor)
     unit = ["entries", "local", "r", "review-sizes", "1.0.0"]
 
