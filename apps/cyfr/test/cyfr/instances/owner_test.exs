@@ -44,45 +44,48 @@ defmodule Cyfr.Instances.OwnerTest do
          %{tmp_dir: dir} do
       at = &Path.join(dir, &1)
 
-      for {open, opening, field} <- [
-            # A whole bucket and a prefix in it, both ways.
-            {s3(dir, "b", nil), s3(dir, "b", "cyfrs/x"), :storage},
-            {s3(dir, "b", "cyfrs/x"), s3(dir, "b", nil), :storage},
-            {s3(dir, "b", "/"), s3(dir, "b", "x"), :storage},
-            {s3(dir, "b", "cyfrs"), s3(dir, "b", "/cyfrs/x/"), :storage},
-            # The root holds every path, both ways.
-            {local(at.("a/cyfr.db"), "/"), local(at.("b/cyfr.db"), at.("b")), :database},
-            {local(at.("a/cyfr.db"), at.("a")), local(at.("b/cyfr.db"), "/"), :storage},
-            # A database inside the other's storage root, both ways.
-            {local(at.("a/cyfr.db"), at.("a")), local(at.("a/x/cyfr.db"), at.("b")), :database},
-            {local(at.("a/s/cyfr.db"), at.("a/t")), local(at.("b/cyfr.db"), at.("a/s")),
-             :storage},
-            # Equal paths, spelled apart.
-            {local(at.("a/cyfr.db"), at.("a/s")), local(at.("a/../a/cyfr.db"), at.("b")),
-             :database},
-            {local(at.("a/cyfr.db"), at.("s")), local(at.("b/cyfr.db"), at.("s/")), :storage},
-            {s3(dir, "b", "x"), s3(dir, "b", "/x/"), :storage}
-          ] do
-        assert holding(open, fn -> Cyfr.Instances.open(opening) end) ==
-                 {:error, {:shared, field}},
-               "#{inspect(opening.storage)} opened beside #{inspect(open.storage)}"
-      end
+      cases = [
+        # A whole bucket and a prefix in it, both ways.
+        {s3(dir, "b", nil), s3(dir, "b", "cyfrs/x"), :storage},
+        {s3(dir, "b", "cyfrs/x"), s3(dir, "b", nil), :storage},
+        {s3(dir, "b", "/"), s3(dir, "b", "x"), :storage},
+        {s3(dir, "b", "cyfrs"), s3(dir, "b", "/cyfrs/x/"), :storage},
+        # The root holds every path, both ways.
+        {local(at.("a/cyfr.db"), "/"), local(at.("b/cyfr.db"), at.("b")), :database},
+        {local(at.("a/cyfr.db"), at.("a")), local(at.("b/cyfr.db"), "/"), :storage},
+        # A database inside the other's storage root, both ways.
+        {local(at.("a/cyfr.db"), at.("a")), local(at.("a/x/cyfr.db"), at.("b")), :database},
+        {local(at.("a/s/cyfr.db"), at.("a/t")), local(at.("b/cyfr.db"), at.("a/s")), :storage},
+        # Equal paths, spelled apart.
+        {local(at.("a/cyfr.db"), at.("a/s")), local(at.("a/../a/cyfr.db"), at.("b")), :database},
+        {local(at.("a/cyfr.db"), at.("s")), local(at.("b/cyfr.db"), at.("s/")), :storage},
+        {s3(dir, "b", "x"), s3(dir, "b", "/x/"), :storage}
+      ]
+
+      # Every case's answer, so a case let through shows beside the rest.
+      assert answers(cases) ==
+               for(
+                 {open, opening, field} <- cases,
+                 do: answer(open, opening, {:error, {:shared, field}})
+               )
     end
 
     test "is not refused beside places that only share a string prefix or are elsewhere",
          %{tmp_dir: dir} do
       at = &Path.join(dir, &1)
 
-      for {open, opening} <- [
-            {local(at.("a/b/cyfr.db"), at.("a/b")), local(at.("a/bc/cyfr.db"), at.("a/bc"))},
-            {s3(dir, "b", "x/a"), s3(dir, "b", "x/ab")},
-            {s3(dir, "b", nil), s3(dir, "c", nil)}
-          ] do
-        # It reaches its owner's start, which the suite's own opening
-        # refuses: Arca's supervisor of a file runs for that CYFR.
-        assert {:error, {:already_running, _sentence}} =
-                 holding(open, fn -> Cyfr.Instances.open(opening) end)
-      end
+      cases = [
+        {local(at.("a/b/cyfr.db"), at.("a/b")), local(at.("a/bc/cyfr.db"), at.("a/bc")), nil},
+        {s3(dir, "b", "x/a"), s3(dir, "b", "x/ab"), nil},
+        {s3(dir, "b", nil), s3(dir, "c", nil), nil}
+      ]
+
+      # Each reaches its owner's start, which the suite's own opening
+      # refuses: Arca's supervisor of a file runs for that CYFR.
+      running = {:error, {:already_running, "Arca.Instance is already running for another CYFR"}}
+
+      assert answers(cases) ==
+               for({open, opening, nil} <- cases, do: answer(open, opening, running))
     end
   end
 
@@ -138,6 +141,16 @@ defmodule Cyfr.Instances.OwnerTest do
         storage: {:s3, options}
     }
   end
+
+  # Each case's opening answered beside its open CYFR, with the two
+  # storages that tell the cases apart.
+  defp answers(cases) do
+    for {open, opening, _expected} <- cases do
+      answer(open, opening, holding(open, fn -> Cyfr.Instances.open(opening) end))
+    end
+  end
+
+  defp answer(open, opening, result), do: {open.storage, opening.storage, result}
 
   # `fun` run while this process holds `open`'s footprint in the registry
   # under `open`'s id, as an open CYFR's owner holds it.
