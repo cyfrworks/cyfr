@@ -42,11 +42,14 @@ defmodule Cyfr.StorageReserveTest do
     # The free space the test sets, per path or for every path, and an
     # allocation that fails when the test says so; otherwise the real
     # allocation, so the reserve file is a real file of the real size.
+    # Every allocation's file is recorded, in order.
 
-    def start_link, do: Agent.start_link(fn -> %{free: nil, fail: false} end, name: __MODULE__)
+    def start_link,
+      do: Agent.start_link(fn -> %{free: nil, fail: false, made: []} end, name: __MODULE__)
 
     def set_free(free), do: Agent.update(__MODULE__, &%{&1 | free: free})
     def fail_allocation(fail?), do: Agent.update(__MODULE__, &%{&1 | fail: fail?})
+    def made, do: Agent.get(__MODULE__, &Enum.reverse(&1.made))
 
     def free_bytes(path) do
       case Agent.get(__MODULE__, & &1.free) do
@@ -57,6 +60,8 @@ defmodule Cyfr.StorageReserveTest do
     end
 
     def allocate(file, bytes) do
+      Agent.update(__MODULE__, &%{&1 | made: [file | &1.made]})
+
       if Agent.get(__MODULE__, & &1.fail),
         do: {:error, :enospc},
         else: Cyfr.StorageReserve.Disk.allocate(file, bytes)
@@ -598,7 +603,10 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
   With two CYFRs open in one BEAM (`Cyfr.Test.Instances`), holding the
   same local ids, each opening's monitor reads its own CYFR's
   filesystems and latches that CYFR alone: A's full filesystem refuses
-  A's writes and none of B's.
+  A's writes and none of B's. The reserve file is the host's, one for
+  the reserve directory's filesystem: A's root filling elsewhere leaves
+  it, and that filesystem's own shortage has it deleted once and made
+  again by one monitor.
   """
 
   # Each opening's latch is read by every write of it: one test at a time.
@@ -624,18 +632,25 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
     end)
 
     start_supervised!(%{id: Disk, start: {Disk, :start_link, []}})
-    {:ok, a: a, b: b}
+
+    # The reserve directory, under the runner's per-partition temp dir,
+    # its removal registered before it is made.
+    dir = Path.join(System.tmp_dir!(), "storage_reserve_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(dir) end)
+    File.mkdir_p!(dir)
+    {:ok, a: a, b: b, dir: dir}
   end
 
-  # `instance`'s monitor over its own root alone, polling only when asked.
-  defp monitor!(instance, root) do
+  # `instance`'s monitor over its own root alone, and the reserve
+  # directory when given, polling only when asked.
+  defp monitor!(instance, root, directory \\ nil) do
     start_supervised!(
       Supervisor.child_spec(
         {Cyfr.StorageReserve,
          instance: instance,
          name: {:global, {__MODULE__, instance.id}},
          bytes: @bytes,
-         directory: nil,
+         directory: directory,
          roots: [root],
          disk: Disk,
          interval: :infinity},
@@ -667,5 +682,50 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
     Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => @bytes - 1})
     assert {Cyfr.StorageReserve.poll(by_a), Cyfr.StorageReserve.poll(by_b)} == {:ok, :depleted}
     assert {Arca.StorageReserve.state(a), Arca.StorageReserve.state(b)} == {:ok, :depleted}
+  end
+
+  # Both monitors polled at once.
+  defp poll_both(by_a, by_b) do
+    [a, b] = Enum.map([by_a, by_b], &Task.async(fn -> Cyfr.StorageReserve.poll(&1) end))
+    {Task.await(a), Task.await(b)}
+  end
+
+  test "A's root on a full filesystem latches A and leaves the reserve file, and B writes",
+       %{a: a, b: b, dir: dir} do
+    Disk.set_free(%{dir => 10 * @bytes, "/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes})
+    by_a = monitor!(a, "/fs/a", dir)
+    by_b = monitor!(b, "/fs/b", dir)
+    file = Cyfr.StorageReserve.file(dir)
+
+    Disk.set_free(%{dir => 10 * @bytes, "/fs/a" => @bytes - 1, "/fs/b" => 10 * @bytes})
+
+    assert {Cyfr.StorageReserve.poll(by_a), Cyfr.StorageReserve.poll(by_b), File.stat!(file).size} ==
+             {:depleted, :ok, @bytes}
+
+    path = ["notes", "reserve.md"]
+    assert Arca.put(Arca.Test.Actor.local(instance: b), path, "b note") == :ok
+  end
+
+  test "the reserve directory's filesystem low frees the file once; with room one monitor makes it",
+       %{a: a, b: b, dir: dir} do
+    roomy = %{dir => 10 * @bytes, "/fs/a" => 10 * @bytes, "/fs/b" => 10 * @bytes}
+    Disk.set_free(roomy)
+    by_a = monitor!(a, "/fs/a", dir)
+    by_b = monitor!(b, "/fs/b", dir)
+    file = Cyfr.StorageReserve.file(dir)
+    made_at_boot = Disk.made()
+
+    Disk.set_free(%{roomy | dir => @bytes - 1})
+
+    assert {poll_both(by_a, by_b), File.exists?(file), Process.alive?(by_a), Process.alive?(by_b)} ==
+             {{:depleted, :depleted}, false, true, true}
+
+    # Room again: one of them makes the file; the other finds it made, or
+    # finds the maker's lock and stays depleted until its next poll.
+    Disk.set_free(roomy)
+    _first = poll_both(by_a, by_b)
+
+    assert {poll_both(by_a, by_b), File.stat!(file).size, Disk.made() -- made_at_boot} ==
+             {{:ok, :ok}, @bytes, [file <> ".part"]}
   end
 end

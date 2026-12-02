@@ -34,7 +34,7 @@ defmodule Arca.Test.LockWait do
     Prima.Test.Wait.wait_until(
       fn -> :global.set_lock(id, [node()], 0) and :global.del_lock(id, [node()]) end,
       timeout_ms,
-      "the node-local lock on #{Enum.join(unit, "/")} to be free"
+      "the in-server lock on #{Enum.join(unit, "/")} to be free"
     )
   end
 end
