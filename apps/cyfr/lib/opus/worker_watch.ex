@@ -6,7 +6,7 @@ defmodule Opus.WorkerWatch do
   Hears from each configured worker service, and lapses what a boot the
   server stopped hearing from, or saw replaced, was running.
 
-  Every poll interval (the `locus_runtime_watch_poll_ms` platform setting, 5 s by
+  Every poll interval (the operator's `CYFR_LOCUS_RUNTIME_WATCH_POLL_MS`, 5 s by
   default) the watch asks each worker service of `config :cyfr, :locus_runtime_workers`
   for its status (`Opus.WorkerClient.status/1`), every entry at
   once, each poll bounded by the client. A status of the contract's shape
@@ -91,10 +91,8 @@ defmodule Opus.WorkerWatch do
 
   Started by `Cyfr.Application` with no options, the watch reads its
   worker services from `config :cyfr, :locus_runtime_workers` and its bounds from
-  the `locus_runtime_watch_poll_ms` and `locus_runtime_watch_misses` platform settings,
-  through `Arca.PlatformSettings.effective/1` at every tick, so a change
-  reaches the next poll; both serve a stale value, so a store outage
-  keeps the last bounds read. It starts only when
+  the machine's environment, read at boot (`Cyfr.RuntimeConfig.worker_watch_poll_ms/0`,
+  `worker_watch_misses/0`). It starts only when
   `config :cyfr, :worker_watch_enabled` is true (the default). Started with
   `:workers`, as a test starts it, the watch polls those endpoints
   whatever the gate says; `:poll_ms`, `:misses`, `:lease_ms`, `:owner`
@@ -139,11 +137,11 @@ defmodule Opus.WorkerWatch do
   @doc """
   Start the watch. `opts`: `:workers` (the endpoints to poll; default
   `config :cyfr, :locus_runtime_workers`, and then only when the watch is enabled),
-  `:poll_ms` and `:misses` (positive integers that fix the bound, read
-  from its platform setting at every tick when absent), `:lease_ms`
+  `:poll_ms` and `:misses` (positive integers that fix the bound, the
+  operator's when absent), `:lease_ms`
   (default twice the poll interval), `:owner` (default the open activation,
   read as each poll lands) and `:name` (default
-  this module). `{:error, reason}` names the setting that refused the
+  this module). `{:error, reason}` names the option that refused the
   start.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
@@ -183,7 +181,6 @@ defmodule Opus.WorkerWatch do
 
   @impl true
   def handle_info(:poll, state) do
-    state = bounded(state)
     state = if match?({:ok, _activation}, Arca.ControlPlane.owner()), do: poll(state), else: state
     Process.send_after(self(), :poll, state.poll_ms)
     {:noreply, state}
@@ -608,9 +605,8 @@ defmodule Opus.WorkerWatch do
              end)
            ) do
       {:ok,
-       bounded(%{
+       bounded(fixed, %{
          name: name,
-         fixed: fixed,
          fixed_owner: Keyword.get(opts, :owner),
          # The owner the last landing named its claims for.
          owner: nil,
@@ -630,21 +626,16 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # The bounds this tick runs on: each one the caller fixed, else its
-  # platform setting as it reads now. The lease is twice the poll
-  # interval unless fixed, so a member that hears the worker renews with
-  # a whole poll of headroom and a member that stops hearing loses the
-  # watch after two polls at the most. See the module doc.
-  defp bounded(%{fixed: fixed} = state) do
-    poll_ms = Keyword.get_lazy(fixed, :poll_ms, fn -> setting("locus_runtime_watch_poll_ms") end)
-    misses = Keyword.get_lazy(fixed, :misses, fn -> setting("locus_runtime_watch_misses") end)
+  # The bounds the watch runs on, read once as it starts: each one the
+  # caller fixed, else the operator's, which the boot read. The lease is
+  # twice the poll interval unless fixed, so a member that hears the worker
+  # renews with a whole poll of headroom and a member that stops hearing
+  # loses the watch after two polls at the most. See the module doc.
+  defp bounded(fixed, state) do
+    poll_ms = Keyword.get_lazy(fixed, :poll_ms, &Cyfr.RuntimeConfig.worker_watch_poll_ms/0)
+    misses = Keyword.get_lazy(fixed, :misses, &Cyfr.RuntimeConfig.worker_watch_misses/0)
     lease_ms = Keyword.get(fixed, :lease_ms, poll_ms * 2)
     Map.merge(state, %{poll_ms: poll_ms, misses: misses, lease_ms: lease_ms})
-  end
-
-  defp setting(key) do
-    {:ok, value} = Arca.PlatformSettings.effective(key)
-    value
   end
 
   # The endpoints by id, each as `Opus.Dispatch` reads it.

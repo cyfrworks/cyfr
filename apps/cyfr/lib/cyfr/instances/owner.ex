@@ -251,7 +251,7 @@ defmodule Cyfr.Instances.Owner do
   defp pieces(instance, description) do
     List.flatten([
       Supervisor.child_spec(
-        {Arca.Instance, {instance, target(description)}},
+        {Arca.Instance, {instance, Description.target(description)}},
         shutdown: :infinity
       ),
       if(Arca.ControlPlane.claimed?(), do: [{Lease, {instance, []}}], else: []),
@@ -266,9 +266,6 @@ defmodule Cyfr.Instances.Owner do
       Supervisor.child_spec({Gate, {instance, []}}, restart: :permanent)
     ])
   end
-
-  defp target(%Description{database: database, storage: storage}),
-    do: %Arca.Instance.Target{database: database, storage: storage}
 
   # The storage reserve reads the filesystem of its directory (the
   # database's unless set) and of a local storage root; an S3 store is
@@ -307,10 +304,7 @@ defmodule Cyfr.Instances.Owner do
   defp keyring(%Description{keyring: %{ring: ring, accept: accept}}),
     do: Cyfr.KeyringFingerprint.verify!(ring, accept)
 
-  defp settings do
-    Cyfr.Platform.Settings.check_pins!()
-    Cyfr.Platform.Settings.apply()
-  end
+  defp settings, do: Cyfr.Platform.Settings.check_store!()
 
   defp addresses do
     case Sanctum.Session.retire_elsewhere() do

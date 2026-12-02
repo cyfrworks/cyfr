@@ -33,7 +33,7 @@ defmodule Arca.CipherRotation do
   table here — the audit walk (`ciphertext_page/4`) takes the same cursor,
   and reads every sealed column of a row, not the CAS column alone.
 
-  `swap/5` writes a row's re-sealed columns **only while the ciphertext
+  `swap/6` writes a row's re-sealed columns **only while the ciphertext
   the page read is still in the row's CAS column**, the table's primary
   sealed column. A concurrent legitimate write (a rotated webhook secret, a re-sealed vault
   payload) changes that column, the swap
@@ -86,14 +86,14 @@ defmodule Arca.CipherRotation do
 
   # A row id and a compare-and-set token both come out of a page row, so
   # neither is ever empty. An empty one would match no row rather than no
-  # head, and `swap/5` would report a race that never happened.
+  # head, and `swap/6` would report a race that never happened.
   defguardp is_token(token) when is_binary(token) and token != ""
 
   @typedoc """
   One row of a page: its id, the binding columns merged in flat, and
   `ciphertexts` — every non-null sealed column as `{column, bytes}`, CAS
   column first. The order is the contract: the head of the list is what a
-  `swap/5` compares against, so a caller must not sort or re-key it.
+  `swap/6` compares against, so a caller must not sort or re-key it.
   """
   @type row :: %{:id => String.t(), :ciphertexts => [{atom(), binary()}], atom() => term()}
 
@@ -197,19 +197,33 @@ defmodule Arca.CipherRotation do
   says a concurrent write beat this one, and an unresolved id answering it
   would report a race that never happened and leave the row unrotated with
   nothing to say so.
+
+  The rotation runs with the file held (`Arca.Instance.Offline.with_file/3`),
+  and `slot` is the slot that hold won: the write runs in a transaction
+  that verifies it first (`Arca.Repo.owned/3`), so once the row is
+  another's, or its lease has run out, it is `{:error, :not_owner}` with
+  nothing written. `:none` is `Arca.ControlPlane.verify_held/1`'s: no
+  claimant runs here.
   """
-  @spec swap(Prima.Actor.t(), atom(), String.t(), binary(), %{atom() => binary()}) ::
-          {:ok, :swapped | :stale} | {:error, :unknown_column} | refusal()
-  def swap(%Prima.Actor{scope: :platform}, table, id, cas, sealed)
+  @spec swap(
+          Prima.Actor.t(),
+          atom(),
+          String.t(),
+          binary(),
+          %{atom() => binary()},
+          Arca.ControlPlane.slot() | :none
+        ) ::
+          {:ok, :swapped | :stale} | {:error, :unknown_column | :not_owner} | refusal()
+  def swap(%Prima.Actor{scope: :platform}, table, id, cas, sealed, slot)
       when is_map_key(@tables, table) and is_token(id) and is_token(cas) and is_map(sealed) and
-             map_size(sealed) > 0 do
+             map_size(sealed) > 0 and (is_map(slot) or slot == :none) do
     spec = @tables[table]
 
     if Enum.all?(Map.keys(sealed), &(&1 in spec.sealed)) do
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
       set = Map.to_list(sealed) ++ [updated_at: now]
 
-      Arca.Repo.Errors.with_db_rescue("Arca.CipherRotation.swap", fn ->
+      Arca.Repo.owned("Arca.CipherRotation.swap", slot, fn ->
         case cas_update(table, id, cas, set) do
           {1, _} -> {:ok, :swapped}
           {0, _} -> {:ok, :stale}
@@ -220,12 +234,14 @@ defmodule Arca.CipherRotation do
     end
   end
 
-  def swap(%Prima.Actor{scope: :platform}, table, id, cas, sealed)
-      when is_token(id) and is_token(cas) and is_map(sealed) and map_size(sealed) > 0,
+  def swap(%Prima.Actor{scope: :platform}, table, id, cas, sealed, slot)
+      when is_token(id) and is_token(cas) and is_map(sealed) and map_size(sealed) > 0 and
+             (is_map(slot) or slot == :none),
       do: unknown(table)
 
-  def swap(%Prima.Actor{scope: scope}, _table, _id, _cas, _sealed) when scope != :platform,
-    do: {:error, :not_platform}
+  def swap(%Prima.Actor{scope: scope}, _table, _id, _cas, _sealed, _slot)
+      when scope != :platform,
+      do: {:error, :not_platform}
 
   # ---- queries ---------------------------------------------------------------
 
@@ -256,7 +272,7 @@ defmodule Arca.CipherRotation do
   defp after_cursor(query, cursor), do: where(query, [r], r.id > ^cursor)
 
   # arca:unscoped-ok one row of a cross-tenant rotation, addressed by its
-  # own id; the platform scope matched in `swap/5` is what admits it, and
+  # own id; the platform scope matched in `swap/6` is what admits it, and
   # the `where` is the compare-and-set that keeps a concurrent write to
   # the same row from being overwritten.
   defp cas_update(table, id, cas, set) do

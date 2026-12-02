@@ -163,8 +163,6 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:memory, :unread)
       |> assign(:memory_shown, @memory_days)
       |> assign(:settings_revision, nil)
-      |> assign(:settings_members, [])
-      |> assign(:settings_ttl_ms, nil)
       |> assign(:mode, Prism.Mode.default(socket.assigns.context))
       |> assign(:loading, true)
       |> assign(:identifier, nil)
@@ -861,8 +859,6 @@ defmodule PrismWeb.SettingsLive do
         socket
         |> assign(:platform_settings, settings)
         |> assign(:settings_revision, listing.revision)
-        |> assign(:settings_members, listing.members)
-        |> assign(:settings_ttl_ms, listing.ttl_ms)
 
       _ ->
         assign(socket, :platform_settings, [])
@@ -894,12 +890,9 @@ defmodule PrismWeb.SettingsLive do
   defp input_text(nil), do: ""
   defp input_text(value), do: setting_text(value)
 
-  defp source_color("deployment"), do: "yellow"
-  defp source_color("operator"), do: "blue"
+  defp source_color("environment"), do: "yellow"
+  defp source_color("administrator"), do: "blue"
   defp source_color(_default), do: "gray"
-
-  defp bound_seconds(nil), do: "-"
-  defp bound_seconds(ms), do: "#{div(ms, 1000)} s"
 
   defp load_prefs(socket) do
     ctx = socket.assigns.context
@@ -1462,15 +1455,10 @@ defmodule PrismWeb.SettingsLive do
         <.card :if={@context.platform_admin and @platform_settings != []}>
           <h3 class="text-sm font-medium text-gray-400 mb-1">Platform settings</h3>
           <p class="text-xs text-gray-500 mb-1">
-            A live change reaches new and refreshed work, not work already in flight,
-            within {bound_seconds(@settings_ttl_ms)}. A restart setting is applied at
-            the server's next start and is pending until then.
+            A change reaches new and refreshed work at once, not work already in flight.
           </p>
           <p class="text-xs text-gray-500 mb-4" id="settings-revision">
-            Store revision {@settings_revision || "-"} · observed:
-            <span :for={m <- @settings_members} class="mr-2">
-              {m.member} ({m.revision || "unknown"})
-            </span>
+            Store revision {@settings_revision || "-"}
           </p>
           <.table id="platform-settings" rows={@platform_settings}>
             <:col :let={s} label="Setting">
@@ -1482,30 +1470,26 @@ defmodule PrismWeb.SettingsLive do
             </:col>
             <:col :let={s} label="Value">
               {setting_text(s.value)}
-              <.badge :if={s.pending} color="yellow">pending {setting_text(s.desired)}</.badge>
             </:col>
             <:col :let={s} label="Default">{setting_text(s.default)}</:col>
             <:col :let={s} label="Source">
               <.badge color={source_color(s.source)}>{s.source}</.badge>
-              <span :if={s.divergent} class="block text-xs text-yellow-400">
-                pinned on {Enum.map_join(s.pins, ", ", & &1.member)} only
-              </span>
             </:col>
             <:col :let={s} label="Change">
-              <span :if={s.source == "deployment"} class="text-xs text-gray-500">
-                set by the deployment
+              <span :if={s.source == "environment"} class="text-xs text-gray-500">
+                set in this server's environment
               </span>
               <form
-                :if={s.source != "deployment"}
+                :if={s.source != "environment"}
                 id={"setting-" <> s.key}
                 phx-submit="setting_save"
                 class="flex gap-2 items-end"
               >
                 <input type="hidden" name="key" value={s.key} />
-                <.input name="value" value={input_text(s.desired)} />
+                <.input name="value" value={input_text(s.value)} />
                 <.button type="submit" variant="ghost">Save</.button>
                 <.button
-                  :if={s.source == "operator"}
+                  :if={s.source == "administrator"}
                   type="button"
                   variant="ghost"
                   phx-click="setting_reset"

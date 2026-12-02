@@ -331,7 +331,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
       {"CYFR_OPUS_EVENTS_MAX_MS", :opus_events_max_ms, 1}
     ]
 
-    test "unset pins nothing; set, the least value and above are pinned" do
+    test "unset pins and configures nothing; set, the least value and above are pinned, or for a machine setting configured" do
       with_env(Map.new(@floors, fn {name, _key, _least} -> {name, nil} end), fn ->
         cyfr = read_prod_config!()[:cyfr]
 
@@ -343,10 +343,18 @@ defmodule Cyfr.RuntimeConfigWiringTest do
         end
       end)
 
+      machine = for %{app: :cyfr, key: key} <- Cyfr.Platform.Settings.Roster.machine(), do: key
+
       for {name, key, least} <- @floors, value <- [least, least + 1] do
         with_env(%{name => Integer.to_string(value)}, fn ->
-          pinned = read_prod_config!()[:cyfr][:deployment_pinned]
-          assert {Atom.to_string(key), value} in pinned, "#{name}=#{value}"
+          cyfr = read_prod_config!()[:cyfr]
+
+          if key in machine do
+            assert cyfr[key] == value, "#{name}=#{value}"
+            assert cyfr[:deployment_pinned] == [], "#{name}=#{value} pins"
+          else
+            assert {Atom.to_string(key), value} in cyfr[:deployment_pinned], "#{name}=#{value}"
+          end
         end)
       end
     end
@@ -357,7 +365,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
         with_env(%{name => bad}, fn ->
           message = Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
 
-          assert message =~ "[Cyfr] FATAL: #{name}=#{inspect(bad)} must be a whole number",
+          assert message =~ "[Cyfr] FATAL: #{name} must be a whole number",
                  "#{name}=#{bad}: #{message}"
 
           assert message =~ "from #{least} to "
@@ -750,13 +758,13 @@ defmodule Cyfr.RuntimeConfigWiringTest do
       "CYFR_LOCUS_BACKENDS_IDLE_MS" => nil
     }
 
-    test "unset, none is configured; set, the URL without its trailing slash, the key's 32 bytes and each period pinned in milliseconds" do
+    test "unset, none is configured; set, the URL without its trailing slash, the key's 32 bytes and each period in milliseconds" do
       with_env(@backends_unset, fn ->
         cyfr = read_prod_config!()[:cyfr]
         assert cyfr[:locus_backends_url] == nil
         assert cyfr[:locus_backends_key] == nil
-        refute List.keymember?(cyfr[:deployment_pinned], "locus_backends_lease_ms", 0)
-        refute List.keymember?(cyfr[:deployment_pinned], "locus_backends_idle_ms", 0)
+        refute Keyword.has_key?(cyfr, :locus_backends_lease_ms)
+        refute Keyword.has_key?(cyfr, :locus_backends_idle_ms)
       end)
 
       with_env(
@@ -770,9 +778,9 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           cyfr = read_prod_config!()[:cyfr]
           assert cyfr[:locus_backends_url] == "http://locus:4101"
           assert cyfr[:locus_backends_key] == @backends_key
-          assert {"locus_backends_lease_ms", 5_000} in cyfr[:deployment_pinned]
-          assert {"locus_backends_idle_ms", 600_000} in cyfr[:deployment_pinned]
-          refute Keyword.has_key?(cyfr, :locus_backends_lease_ms)
+          assert cyfr[:locus_backends_lease_ms] == 5_000
+          assert cyfr[:locus_backends_idle_ms] == 600_000
+          assert cyfr[:deployment_pinned] == []
         end
       )
     end

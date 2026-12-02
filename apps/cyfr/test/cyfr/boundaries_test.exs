@@ -552,7 +552,7 @@ defmodule Cyfr.BoundariesTest do
         {"apps/cyfr/lib/cyfr/release.ex",
          CodeLines.aliases(~S'''
          defmodule Cyfr.Release do
-           def mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+           def mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
            def admins(actor), do: Arca.Users.list(actor)
          end
          ''')}
@@ -1216,9 +1216,9 @@ defmodule Cyfr.BoundariesTest do
              """
     end
 
-    test "the :setting class is the platform settings roster's keys, and nothing else" do
+    test "the :machine class is the machine settings roster's keys, and nothing else" do
       classes = Boundaries.config_key_classes(setting_config_keys())
-      settings = for {key, :setting} <- classes, into: MapSet.new(), do: key
+      settings = for {key, :machine} <- classes, into: MapSet.new(), do: key
 
       rostered =
         for {app, key} <- setting_config_keys(),
@@ -1227,14 +1227,27 @@ defmodule Cyfr.BoundariesTest do
             do: key
 
       assert settings == rostered
-      # Only the restart-scoped settings are read from the application
-      # environment; every other setting is read through
+      # The machine settings are read from the application environment,
+      # where the boot writes them; a platform setting is read through
       # `Arca.PlatformSettings.effective/1`, and none of its keys is set by
-      # a configuration file.
+      # a configuration file. The log level is Logger's, outside the schema.
       assert settings ==
-               MapSet.new([:opus_max_concurrent, :opus_max_concurrent_per_tenant])
+               MapSet.new([
+                 :opus_max_concurrent,
+                 :opus_max_concurrent_per_tenant,
+                 :locus_runtime_watch_poll_ms,
+                 :locus_runtime_watch_misses,
+                 :locus_backends_lease_ms,
+                 :locus_backends_idle_ms,
+                 :athanor_program_memory_bytes,
+                 :mcp_rate_limit_max,
+                 :mcp_rate_limit_window_ms,
+                 :api_rate_limit_max,
+                 :api_rate_limit_window_ms,
+                 :webhook_per_ip_rate_limit_max
+               ])
 
-      refute :caps in settings or :mcp_rate_limit_max in settings
+      refute :caps in settings or :session_ttl_hours in settings
 
       # No hand-written class shadows a setting's, and the hand-written ones
       # are all still there.
@@ -1280,8 +1293,8 @@ defmodule Cyfr.BoundariesTest do
       SourceTree.files!(Path.join(root(), "config/*.exs")) ++
         SourceTree.files!(Path.join(root(), "apps/*/config/*.exs"))
 
-    # `config/runtime.exs` writes each platform setting's key from the
-    # roster, in one loop over its entries, so the declaration is the
+    # `config/runtime.exs` writes each machine setting's key from the
+    # roster, in one loop over its declarations, so the declaration is the
     # roster's rather than a literal in the file.
     runtime = Path.join(root(), "config/runtime.exs")
 
@@ -1313,12 +1326,10 @@ defmodule Cyfr.BoundariesTest do
     ArgumentError -> false
   end
 
-  # The `{application, key}` pairs the platform settings are written
-  # under: the head of each entry's configuration path.
+  # The `{application, key}` pairs the machine settings are written under.
   defp setting_config_keys do
-    for %Cyfr.Platform.Settings.Roster.Entry{app: app, config: [key | _]} <-
-          Cyfr.Platform.Settings.Roster.entries(),
-        uniq: true,
+    for %Cyfr.Platform.Settings.Roster.Machine{app: app, key: key} <-
+          Cyfr.Platform.Settings.Roster.machine(),
         do: {app, key}
   end
 

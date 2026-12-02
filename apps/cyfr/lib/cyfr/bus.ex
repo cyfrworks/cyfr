@@ -589,10 +589,10 @@ defmodule Cyfr.Bus do
       match: {:exact, "cyfr:settings_changed"},
       template: "cyfr:settings_changed",
       producers: ["Cyfr.Platform.Settings"],
-      consumers: ["Cyfr.Platform.Settings", "PrismWeb.SettingsLive"],
+      consumers: ["PrismWeb.SettingsLive"],
       reason:
-        "the platform settings are the server's, not an athanor's: a committed write, " <>
-          "which the settings cache drops"
+        "the platform settings are a CYFR's, not an athanor's: a committed write, " <>
+          "which the Settings page lists again"
     },
     %{
       key: :shares,

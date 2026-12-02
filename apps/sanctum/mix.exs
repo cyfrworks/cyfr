@@ -75,6 +75,16 @@ defmodule Sanctum.MixProject do
   end
 
   defp aliases do
-    [test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"]]
+    [test: [&create_database/1, "test"]]
+  end
+
+  # The test database, made by its target when it does not exist
+  # (`mix arca.instance.create`), for the suite's CYFR: the id the suite's
+  # opening checks (`Arca.Test.SuiteBoot.instance_id/0`), read once the
+  # build is compiled and configured.
+  defp create_database(_args) do
+    Mix.Task.run("app.config")
+    instance = apply(Arca.Test.SuiteBoot, :instance_id, [])
+    Mix.Task.run("arca.instance.create", ["--quiet", "--instance", instance])
   end
 end

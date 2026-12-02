@@ -5,21 +5,27 @@ defmodule Cyfr.Platform.Settings.Roster do
   @moduledoc """
   Every name the `cyfr` boot reads from its environment, declared once.
 
-  Two planes. A **deployment variable** is read before the repo opens, or
+  Three planes. A **deployment variable** is read before the repo opens, or
   decides how the box is reachable, or is a security posture a stolen
   operator session must not change: `deployment/0` lists them, and they
-  stay in the environment. Everything else is a **platform setting**:
-  `entries/0` declares each one with its store key, its application, the
-  configuration path of the few read from there, its variable, type, default,
-  validator, group, scope, stale policy, apply function and, for the API
-  rate-limit pair, the mark that an absent value inherits the MCP pair.
+  stay in the environment. A **machine setting** is a policy that acts on
+  the whole machine (the log level, the execution slots, the worker
+  watch's polling, the backends' periods and the programs' memory ceiling,
+  the buckets that protect the machine from one client address):
+  `machine/0` declares each with its variable, configuration key, type,
+  default, validator and sentence; the operator sets it in the machine's
+  environment, `config/runtime.exs` reads it at boot, and no administrator
+  changes it. Everything else is a **platform setting**, a CYFR's own
+  policy: `entries/0` declares each one with its store key, its
+  application, its variable, type, default, validator, group and stale
+  policy.
 
-  Precedence is the environment when its variable is set (the boot records
-  that presence as a pin, `pinned/0`), then the stored row, then the
-  default. Arca stores the rows and answers them through
-  `Arca.PlatformSettings.effective/1`; the host hands it `defaults/0`,
-  plain values, and keeps every validator here, so no function crosses
-  downward.
+  A platform setting's precedence is the environment when its variable is
+  set (the boot records that presence as a pin, `pinned/0`), then the
+  stored row, then the default. Arca stores the rows and answers them
+  through `Arca.PlatformSettings.effective/1`; the host hands it
+  `defaults/0`, plain values with the pins, and keeps every validator
+  here, so no function crosses downward.
 
   Two more classes complete the inventory. `compose_only/0` is the names
   a deployment's `.env` carries that no release reads: those
@@ -27,8 +33,8 @@ defmodule Cyfr.Platform.Settings.Roster do
   the `CYFR_*` names other programs own (the CLI, the installer, the test
   harness), which a shell may export beside a server. `unknown/2` is the
   refusal: a `CYFR_*` name in the boot's `.env` files that none of the
-  first three classes declares, or one in its process environment that
-  none of the four declares, refuses the boot naming it: a name the server
+  first four classes declares, or one in its process environment that
+  none of the five declares, refuses the boot naming it: a name the server
   does not read is never set to no effect.
 
   Every declaration carries the sentence `configuration-guide.md` gives
@@ -44,18 +50,11 @@ defmodule Cyfr.Platform.Settings.Roster do
 
       * `key` — the store key (`platform_settings.key`), a string.
       * `app` — the application whose reader reads it: `:sanctum` for the
-        caps and Sanctum's windows, `:logger` for the log level, `:cyfr` for
-        the rest.
-      * `config` — the configuration path the value is written to for a
-        reader that takes it from the application environment: `[key]` for
-        a restart-scoped setting, which the boot and its apply write there
-        and its reader reads once, and `[:level]` for the log level, which
-        Logger holds. `nil` for every other setting, whose reader calls
+        caps and Sanctum's windows, `:cyfr` for the rest. Every reader calls
         `Arca.PlatformSettings.effective/1` on each use.
       * `variable` — the `CYFR_*` name that pins it.
-      * `type` — the value's shape: `:integer`, `:string`, `:duration_s`
-        (whole seconds) or `:atom` (a name from a closed set, stored as its
-        string).
+      * `type` — the value's shape: `:integer`, `:string` or `:duration_s`
+        (whole seconds).
       * `default` — the value when neither the environment nor a row sets it;
         `nil` is a value where the reader reads it as "none" (an unset cap,
         the hostname for the device label).
@@ -64,46 +63,52 @@ defmodule Cyfr.Platform.Settings.Roster do
         the form it must take (`"must be …"`), for a message that names the
         variable. Run at boot and by every later write; never installed
         into Arca.
-      * `group`, `scope` (`:live | :restart`), `stale` (`:refuse | :serve`).
-      * `apply` — `{module, function, 1}` for a restart-scoped entry and the
-        log level, `nil` for every other live entry.
-      * `inherit` — `true` for the API rate-limit pair alone: absent, the
-        pair takes the MCP pair's value.
+      * `group`, `stale` (`:refuse | :serve`).
       * `doc` — one sentence saying what the setting bounds or chooses, for
         `configuration-guide.md` (`mix cyfr.gen.configuration_guide`).
     """
 
-    @enforce_keys [:key, :app, :variable, :type, :default, :validator, :group, :scope, :stale]
-    defstruct [
-      :key,
-      :app,
-      :config,
-      :variable,
-      :type,
-      :default,
-      :validator,
-      :group,
-      :scope,
-      :stale,
-      apply: nil,
-      inherit: false,
-      doc: nil
-    ]
+    @enforce_keys [:key, :app, :variable, :type, :default, :validator, :group, :stale]
+    defstruct [:key, :app, :variable, :type, :default, :validator, :group, :stale, doc: nil]
 
     @type t :: %__MODULE__{
             key: String.t(),
-            app: :cyfr | :sanctum | :logger,
-            config: [atom()] | nil,
+            app: :cyfr | :sanctum,
             variable: String.t(),
-            type: :integer | :string | :duration_s | :atom,
+            type: :integer | :string | :duration_s,
             default: term(),
             validator: (term() -> {:ok, term()} | {:error, String.t()}),
             group: atom(),
-            scope: :live | :restart,
             stale: :refuse | :serve,
-            apply: {module(), atom(), 1} | nil,
-            inherit: boolean(),
             doc: String.t() | nil
+          }
+  end
+
+  defmodule Machine do
+    @moduledoc """
+    One machine setting: the operator's, read from the machine's
+    environment at boot and never stored.
+
+      * `variable` — the `CYFR_*` name that sets it, its only source.
+      * `app`, `key` — where `config/runtime.exs` writes a set value:
+        `{:logger, :level}` for the log level, `{:cyfr, key}` for the rest,
+        each read through its accessor in `Cyfr.RuntimeConfig`.
+      * `type`, `default`, `validator`, `doc` — as a platform setting's
+        (`Cyfr.Platform.Settings.Roster.Entry`); `nil` as a default is
+        "none", the API bucket's pair reading the MCP pair's value then.
+    """
+
+    @enforce_keys [:variable, :app, :key, :type, :default, :validator, :doc]
+    defstruct [:variable, :app, :key, :type, :default, :validator, :doc]
+
+    @type t :: %__MODULE__{
+            variable: String.t(),
+            app: :cyfr | :logger,
+            key: atom(),
+            type: :integer | :atom,
+            default: term(),
+            validator: (term() -> {:ok, term()} | {:error, String.t()}),
+            doc: String.t()
           }
   end
 
@@ -114,11 +119,6 @@ defmodule Cyfr.Platform.Settings.Roster do
 
   # The largest byte count a quota takes: 1 PiB.
   @max_bytes 1_125_899_906_842_624
-
-  # The host step that applies a restart-scoped value, and the log level's
-  # live apply, both run by the settings process.
-  @apply_log_level {Cyfr.Platform.Settings, :apply_log_level, 1}
-  @apply_execution_slots {Cyfr.Platform.Settings, :apply_execution_slots, 1}
 
   # Each deployment variable with the sentence `configuration-guide.md`
   # gives it, in name order.
@@ -138,7 +138,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_COSIGN_KEY",
      "Key-based OCI signature verification: the path of a file holding the cosign public key, readable by the server; a value that names no readable file (a KMS URI among them) refuses verification as `unreadable_key`."},
     {"CYFR_CRYPTO_KEYRING",
-     "The keyring sealing secrets at rest (vault entries, OAuth tokens, webhook secrets and registry tokens), from whose primary key this CYFR derives the key it signs its device certificates with, as JSON `{\"primary\":\"label\",\"keys\":{\"label\":\"<base64, at least 32 bytes>\"}}`. Required: `cyfr init` mints it into a new `.env`, 32 random bytes under their own label, nothing derives it, and a boot without it is refused naming it. A snapshot's key to its data is this setting alone. To rotate, keep the old labels listed and re-seal with `Cyfr.Release.rotate_cipher_keys/1`; under a new primary key each device renews its certificate over its channel. Losing it loses every secret it sealed; it holds no key of anyone's account."},
+     "The keyring sealing secrets at rest (vault entries, OAuth tokens, webhook secrets and registry tokens), from whose primary key this CYFR derives the key it signs its device certificates with, as JSON `{\"primary\":\"label\",\"keys\":{\"label\":\"<base64, at least 32 bytes>\"}}`. Required: `cyfr init` mints it into a new `.env`, 32 random bytes under their own label, nothing derives it, and a boot without it is refused naming it. A snapshot's key to its data is this setting alone. To rotate, keep the old labels listed, stop CYFR (`cyfr down`) and re-seal with `Cyfr.Release.rotate_cipher_keys/1`: it and `Cyfr.Release.cipher_audit/0` hold the database while they run, so a running CYFR refuses them; under a new primary key each device renews its certificate over its channel. Losing it loses every secret it sealed; it holds no key of anyone's account."},
     {"CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT",
      "The primary-key fingerprint the boot's refusal reports, set for one boot to accept a deliberate key change; re-seal, then unset it. It recovers nothing sealed with a key that is gone."},
     {"CYFR_DATABASE_PATH", "The SQLite file (default `cyfr.db` under `CYFR_DATA_PATH`)."},
@@ -318,19 +318,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       "Personal athanors minted per hour: how fast strangers can arrive while sign-in is open to strangers. Unset, no bound; 0 is refused, so `CYFR_MINT_PER_HOUR=0` stops the boot rather than turning the bound off. A stored value outside 1 to 1,000,000 refuses every stranger's mint as unavailable, while operators still mint their own, until the setting is reset.",
     "athanor_storage_bytes" =>
       "Bytes one athanor may hold, its whole tree including its copies of the shipped bundle. Unset, no ceiling, and 0 is the same; an administrator who wants one sets it.",
-    "opus_max_concurrent" =>
-      "Concurrent WASM executions on each server, at least 32 so the chain children's reserve holds a chain of the full depth.",
-    "opus_max_concurrent_per_tenant" =>
-      "Concurrent WASM executions one athanor may hold on each server.",
-    "mcp_rate_limit_max" =>
-      "Requests and stream opens per client address per window on the MCP endpoint; streams already open are unaffected.",
-    "mcp_rate_limit_window_ms" => "The MCP rate limit's window, in milliseconds.",
-    "api_rate_limit_max" =>
-      "Requests per client address per window on the API bucket (execution-event stream reconnects); unset, the MCP pair's value, counted separately.",
-    "api_rate_limit_window_ms" =>
-      "The API bucket's window, in milliseconds; unset, the MCP pair's.",
-    "webhook_per_ip_rate_limit_max" =>
-      "Inbound webhook deliveries per client address per minute across every slug, checked before and so capping each webhook's own limit.",
     "mcp_subscription_max_concurrent" =>
       "Concurrent MCP subscription streams per caller (athanor and credential).",
     "mcp_subscription_max_ms" =>
@@ -352,22 +339,10 @@ defmodule Cyfr.Platform.Settings.Roster do
       "Days the server keeps the admission decisions it made before any athanor was resolved; each athanor keeps its own under its retention settings.",
     "memory_retention_days" =>
       "Days the server keeps its record of who used what memory, by person, kind, program name and UTC day; a day older than this is deleted.",
-    "locus_runtime_watch_poll_ms" =>
-      "How often cyfr asks each worker service for its status, in milliseconds.",
-    "locus_runtime_watch_misses" =>
-      "Status polls a worker service may miss in a row before cyfr ends the runs of the boot it last heard from.",
-    "locus_backends_lease_ms" =>
-      "How long the backends service runs a program's backends without a renewal from cyfr, in milliseconds; cyfr renews every third of it.",
-    "athanor_program_memory_bytes" =>
-      "Bytes the program sessions of one athanor may hold on one machine together, as the memory all of Locus's work shares counts them: each at least 384 MiB for its first ten seconds, then what it uses, from its start until its process is gone. A start past it waits for room, up to 17 seconds, and is then refused. Unset, the machine's own memory is the only limit; 0 is refused.",
     "browser_idle_ms" =>
       "How long Aqua's browser runs with no action of Aqua's before it stops, in milliseconds; its profile stays in its folder, and Aqua's next action starts it again.",
     "program_silence_ms" =>
       "How long a program used as a brain may say nothing while it owes its work an answer before that work ends, in milliseconds; waits on a person or on CYFR are not counted, and no work has a limit of its own.",
-    "locus_backends_idle_ms" =>
-      "How long a stdio backend runs without a tool call before it is stopped and its slot freed, in milliseconds; its next call starts it again.",
-    "log_level" =>
-      "The Logger level, `emergency` to `debug`; debug output may include unredacted dependency messages.",
     "asset_credential_window_s" =>
       "How long a private tincture's asset credential stays one credential, in seconds.",
     "frame_credential_deadline_s" =>
@@ -416,73 +391,11 @@ defmodule Cyfr.Platform.Settings.Roster do
         default: nil,
         validator: byte_count(0..@max_bytes),
         group: :tenancy,
-        scope: :live,
         stale: :refuse
       },
 
-      # ——— execution slots, applied once at boot ———
-      %Entry{
-        key: "opus_max_concurrent",
-        app: :cyfr,
-        config: [:opus_max_concurrent],
-        variable: "CYFR_OPUS_MAX_CONCURRENT",
-        type: :integer,
-        default: Prima.Slots.default_max(),
-        # A quarter of the slots is the chain children's reserve, which must
-        # hold a chain of the full authority depth (8): below 32 a deep
-        # chain could wait on itself.
-        validator: whole(32..1_000_000, "executions"),
-        group: :execution,
-        scope: :restart,
-        stale: :serve,
-        apply: @apply_execution_slots
-      },
-      %Entry{
-        key: "opus_max_concurrent_per_tenant",
-        app: :cyfr,
-        config: [:opus_max_concurrent_per_tenant],
-        variable: "CYFR_OPUS_MAX_CONCURRENT_PER_TENANT",
-        type: :integer,
-        default: Prima.Slots.default_key_max(),
-        validator: whole(1..1_000_000, "executions"),
-        group: :execution,
-        scope: :restart,
-        stale: :serve,
-        apply: @apply_execution_slots
-      },
-
-      # ——— rate limits: served stale, so a store hiccup refuses nobody ———
-      limit(:mcp_rate_limit_max, "CYFR_MCP_RATE_LIMIT_MAX", 120, requests(), :rate_limits),
-      limit(
-        :mcp_rate_limit_window_ms,
-        "CYFR_MCP_RATE_LIMIT_WINDOW_MS",
-        60_000,
-        window(),
-        :rate_limits
-      ),
-      %{
-        limit(:api_rate_limit_max, "CYFR_API_RATE_LIMIT_MAX", nil, requests(), :rate_limits)
-        | inherit: true
-      },
-      %{
-        limit(
-          :api_rate_limit_window_ms,
-          "CYFR_API_RATE_LIMIT_WINDOW_MS",
-          nil,
-          window(),
-          :rate_limits
-        )
-        | inherit: true
-      },
-      limit(
-        :webhook_per_ip_rate_limit_max,
-        "CYFR_WEBHOOK_PER_IP_RATE_LIMIT_MAX",
-        6_000,
-        requests(),
-        :rate_limits
-      ),
-      # The one rate limit that refuses a stale value: it is the security
-      # bound on how fast strangers are minted an athanor, and a store that
+      # ——— the mint rate ———
+      # A rate that refuses a stale value: it is the security bound on how fast strangers are minted an athanor, and a store that
       # cannot answer must not open the door. It is not a capacity cap, so
       # 0 is refused rather than read as off.
       %Entry{
@@ -493,7 +406,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         default: nil,
         validator: whole(Sanctum.Provisioning.mint_per_hour_range(), "athanors"),
         group: :rate_limits,
-        scope: :live,
         stale: :refuse
       },
 
@@ -537,7 +449,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         default: 720,
         validator: whole(0..876_000, "hours"),
         group: :sessions,
-        scope: :live,
         stale: :refuse
       },
       %Entry{
@@ -548,7 +459,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         default: 300,
         validator: whole(1..86_400, "seconds"),
         group: :webhooks,
-        scope: :live,
         stale: :refuse
       },
       %Entry{
@@ -559,7 +469,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         default: 86_400,
         validator: whole(1..31_536_000, "seconds"),
         group: :webhooks,
-        scope: :live,
         stale: :refuse
       },
 
@@ -573,7 +482,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         default: nil,
         validator: &label/1,
         group: :registry,
-        scope: :live,
         stale: :serve
       },
       limit(
@@ -597,51 +505,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         whole(1..36_500, "days"),
         :retention
       ),
-      %Entry{
-        key: "locus_runtime_watch_poll_ms",
-        app: :cyfr,
-        variable: "CYFR_LOCUS_RUNTIME_WATCH_POLL_MS",
-        type: :integer,
-        default: 5_000,
-        validator: whole(1_000..60_000, "milliseconds"),
-        group: :workers,
-        scope: :live,
-        stale: :serve
-      },
-      %Entry{
-        key: "locus_runtime_watch_misses",
-        app: :cyfr,
-        variable: "CYFR_LOCUS_RUNTIME_WATCH_MISSES",
-        type: :integer,
-        default: 3,
-        validator: whole(1..100, "misses"),
-        group: :workers,
-        scope: :live,
-        stale: :serve
-      },
-      limit(
-        :locus_backends_lease_ms,
-        "CYFR_LOCUS_BACKENDS_LEASE_MS",
-        30_000,
-        whole(1_000..60_000, "milliseconds"),
-        :backends
-      ),
-      limit(
-        :locus_backends_idle_ms,
-        "CYFR_LOCUS_BACKENDS_IDLE_MS",
-        900_000,
-        whole(1_000..86_400_000, "milliseconds"),
-        :backends
-      ),
-      # Carried on every sync as the athanor's ceiling; unset, the sync
-      # names none and the athanor has no ceiling but the machine's memory.
-      limit(
-        :athanor_program_memory_bytes,
-        "CYFR_ATHANOR_PROGRAM_MEMORY_BYTES",
-        nil,
-        byte_count(1..@max_bytes),
-        :backends
-      ),
       # Read by `Opus.Browser` on each use.
       limit(
         :browser_idle_ms,
@@ -658,20 +521,6 @@ defmodule Cyfr.Platform.Settings.Roster do
         whole(60_000..86_400_000, "milliseconds"),
         :backends
       ),
-      %Entry{
-        key: "log_level",
-        app: :logger,
-        config: [:level],
-        variable: "CYFR_LOG_LEVEL",
-        type: :atom,
-        default: :info,
-        validator: &level/1,
-        group: :logging,
-        scope: :live,
-        stale: :serve,
-        apply: @apply_log_level
-      },
-
       # ——— the tincture credentials (read by Sanctum.TinctureAuth) and the per-frame rate (read by the tincture data routes) ———
       tincture(
         "asset_credential_window_s",
@@ -730,7 +579,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       default: default,
       validator: whole(0..1_000_000_000, unit),
       group: :tenancy,
-      scope: :live,
       stale: :refuse
     }
   end
@@ -744,7 +592,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       default: default,
       validator: validator,
       group: group,
-      scope: :live,
       stale: :serve
     }
   end
@@ -758,7 +605,6 @@ defmodule Cyfr.Platform.Settings.Roster do
       default: default,
       validator: validator,
       group: :tinctures,
-      scope: :live,
       stale: :serve
     }
   end
@@ -776,10 +622,165 @@ defmodule Cyfr.Platform.Settings.Roster do
       default: default,
       validator: validator,
       group: group,
-      scope: :live,
       stale: :refuse
     }
   end
+
+  @doc """
+  Every machine setting, in the order the boot reads them: the operator's,
+  read from the machine's environment at boot (`config/runtime.exs`) and
+  never stored, so no administrator changes one.
+  """
+  @spec machine() :: [Machine.t()]
+  def machine do
+    [
+      # The Logger level; a development boot without it logs at debug (`config/runtime.exs`).
+      %Machine{
+        variable: "CYFR_LOG_LEVEL",
+        app: :logger,
+        key: :level,
+        type: :atom,
+        default: :info,
+        validator: &level/1,
+        doc:
+          "The Logger level, `emergency` to `debug`; debug output may include unredacted dependency messages."
+      },
+      # The execution slots (`Opus.Slots`). A quarter of the slots is the
+      # chain children's reserve, which must hold a chain of the full
+      # authority depth (8): below 32 a deep chain could wait on itself.
+      %Machine{
+        variable: "CYFR_OPUS_MAX_CONCURRENT",
+        app: :cyfr,
+        key: :opus_max_concurrent,
+        type: :integer,
+        default: Prima.Slots.default_max(),
+        validator: whole(32..1_000_000, "executions"),
+        doc:
+          "Concurrent WASM executions on this machine, at least 32 so the chain children's reserve holds a chain of the full depth."
+      },
+      %Machine{
+        variable: "CYFR_OPUS_MAX_CONCURRENT_PER_TENANT",
+        app: :cyfr,
+        key: :opus_max_concurrent_per_tenant,
+        type: :integer,
+        default: Prima.Slots.default_key_max(),
+        validator: whole(1..1_000_000, "executions"),
+        doc: "Concurrent WASM executions one athanor may hold on this machine."
+      },
+      # The worker watch (`Opus.WorkerWatch`).
+      %Machine{
+        variable: "CYFR_LOCUS_RUNTIME_WATCH_POLL_MS",
+        app: :cyfr,
+        key: :locus_runtime_watch_poll_ms,
+        type: :integer,
+        default: 5_000,
+        validator: whole(1_000..60_000, "milliseconds"),
+        doc: "How often cyfr asks each worker service for its status, in milliseconds."
+      },
+      %Machine{
+        variable: "CYFR_LOCUS_RUNTIME_WATCH_MISSES",
+        app: :cyfr,
+        key: :locus_runtime_watch_misses,
+        type: :integer,
+        default: 3,
+        validator: whole(1..100, "misses"),
+        doc:
+          "Status polls a worker service may miss in a row before cyfr ends the runs of the boot it last heard from."
+      },
+      # The backends' periods and the programs' memory ceiling
+      # (`Opus.Programs.Box`), one value for every owner; the ceiling, unset,
+      # names none on a sync, and the athanor has no ceiling but the
+      # machine's memory.
+      %Machine{
+        variable: "CYFR_LOCUS_BACKENDS_LEASE_MS",
+        app: :cyfr,
+        key: :locus_backends_lease_ms,
+        type: :integer,
+        default: 30_000,
+        validator: whole(1_000..60_000, "milliseconds"),
+        doc:
+          "How long the backends service runs a program's backends without a renewal from cyfr, in milliseconds; cyfr renews every third of it."
+      },
+      %Machine{
+        variable: "CYFR_LOCUS_BACKENDS_IDLE_MS",
+        app: :cyfr,
+        key: :locus_backends_idle_ms,
+        type: :integer,
+        default: 900_000,
+        validator: whole(1_000..86_400_000, "milliseconds"),
+        doc:
+          "How long a stdio backend runs without a tool call before it is stopped and its slot freed, in milliseconds; its next call starts it again."
+      },
+      %Machine{
+        variable: "CYFR_ATHANOR_PROGRAM_MEMORY_BYTES",
+        app: :cyfr,
+        key: :athanor_program_memory_bytes,
+        type: :integer,
+        default: nil,
+        validator: byte_count(1..@max_bytes),
+        doc:
+          "Bytes the program sessions of one athanor may hold on one machine together, as the memory all of Locus's work shares counts them: each at least 384 MiB for its first ten seconds, then what it uses, from its start until its process is gone. A start past it waits for room, up to 17 seconds, and is then refused. Unset, the machine's own memory is the only limit; 0 is refused."
+      },
+      # The buckets keyed by a client address (`CyfrWeb.Plugs.MCPRateLimit`,
+      # `CyfrWeb.Plugs.WebhookRateLimit`); the API pair, unset, reads the
+      # MCP pair's value.
+      %Machine{
+        variable: "CYFR_MCP_RATE_LIMIT_MAX",
+        app: :cyfr,
+        key: :mcp_rate_limit_max,
+        type: :integer,
+        default: 120,
+        validator: requests(),
+        doc:
+          "Requests and stream opens per client address per window on the MCP endpoint; streams already open are unaffected."
+      },
+      %Machine{
+        variable: "CYFR_MCP_RATE_LIMIT_WINDOW_MS",
+        app: :cyfr,
+        key: :mcp_rate_limit_window_ms,
+        type: :integer,
+        default: 60_000,
+        validator: window(),
+        doc: "The MCP rate limit's window, in milliseconds."
+      },
+      %Machine{
+        variable: "CYFR_API_RATE_LIMIT_MAX",
+        app: :cyfr,
+        key: :api_rate_limit_max,
+        type: :integer,
+        default: nil,
+        validator: requests(),
+        doc:
+          "Requests per client address per window on the API bucket (execution-event stream reconnects); unset, the MCP pair's value, counted separately."
+      },
+      %Machine{
+        variable: "CYFR_API_RATE_LIMIT_WINDOW_MS",
+        app: :cyfr,
+        key: :api_rate_limit_window_ms,
+        type: :integer,
+        default: nil,
+        validator: window(),
+        doc: "The API bucket's window, in milliseconds; unset, the MCP pair's."
+      },
+      %Machine{
+        variable: "CYFR_WEBHOOK_PER_IP_RATE_LIMIT_MAX",
+        app: :cyfr,
+        key: :webhook_per_ip_rate_limit_max,
+        type: :integer,
+        default: 6_000,
+        validator: requests(),
+        doc:
+          "Inbound webhook deliveries per client address per minute across every slug, checked before and so capping each webhook's own limit."
+      }
+    ]
+  end
+
+  @doc "The machine setting written under `{app, key}`."
+  @spec machine(atom(), atom()) :: Machine.t()
+  def machine(app, key) when is_atom(app) and is_atom(key),
+    do:
+      Enum.find(machine(), &(&1.app == app and &1.key == key)) ||
+        raise(ArgumentError, "no machine setting is written under that application and key")
 
   defp requests, do: whole(1..1_000_000_000, "requests")
   defp window, do: whole(1..86_400_000, "milliseconds")
@@ -885,10 +886,22 @@ defmodule Cyfr.Platform.Settings.Roster do
 
   @doc """
   The installed data Arca's accessor reads (`Arca.PlatformSettings.install_defaults!/1`):
-  each key's default and stale policy, plain values.
+  each key's default and stale policy, and the value this boot's
+  environment pins it to (`pinned/0`), if any.
   """
-  @spec defaults() :: %{String.t() => %{default: term(), stale: :refuse | :serve}}
-  def defaults, do: Map.new(entries(), &{&1.key, %{default: &1.default, stale: &1.stale}})
+  @spec defaults() :: Arca.PlatformSettings.installed()
+  def defaults do
+    pins = Map.new(pinned())
+
+    Map.new(entries(), fn %Entry{key: key} = entry ->
+      declared = %{default: entry.default, stale: entry.stale}
+
+      case Map.fetch(pins, key) do
+        {:ok, value} -> {key, Map.put(declared, :pinned, value)}
+        :error -> {key, declared}
+      end
+    end)
+  end
 
   @doc """
   The settings this boot's environment pinned, as `config/runtime.exs`
@@ -902,12 +915,13 @@ defmodule Cyfr.Platform.Settings.Roster do
   # ---------------------------------------------------------------------------
 
   @doc """
-  `entry`'s value as `getenv` spells its variable: `{:ok, nil}` when unset
+  A platform or machine setting's value as `getenv` spells its variable: `{:ok, nil}` when unset
   or blank, the validated value when set, or the refusal naming the
-  variable and the form it must take.
+  variable and the form it must take, never the value refused: a secret
+  set in the wrong variable reaches no error and no log.
   """
-  @spec read(Entry.t(), getenv()) :: {:ok, term()} | {:error, String.t()}
-  def read(%Entry{variable: variable, validator: validator}, getenv)
+  @spec read(Entry.t() | Machine.t(), getenv()) :: {:ok, term()} | {:error, String.t()}
+  def read(%{variable: variable, validator: validator}, getenv)
       when is_function(getenv, 1) do
     case Prima.EnvValue.text(getenv, variable) do
       {:ok, nil} ->
@@ -916,21 +930,24 @@ defmodule Cyfr.Platform.Settings.Roster do
       {:ok, text} ->
         case validator.(text) do
           {:ok, value} -> {:ok, value}
-          {:error, form} -> {:error, "#{variable}=#{inspect(text)} #{form}."}
+          {:error, form} -> {:error, "#{variable} #{form}."}
         end
     end
   end
 
   @doc """
   The `CYFR_*` names the boot must refuse: those in `file_names` (every
-  name the `.env` files it sources assign) that no entry, deployment
+  name the `.env` files it sources assign) that no entry, machine setting, deployment
   variable or compose-only name declares, and those in `process_names`
   (its process environment) that none of those nor `foreign/0` declares.
   Sorted, each once.
   """
   @spec unknown([String.t()], [String.t()]) :: [String.t()]
   def unknown(file_names, process_names) when is_list(file_names) and is_list(process_names) do
-    declared = MapSet.new(variables() ++ deployment() ++ compose_only())
+    declared =
+      MapSet.new(
+        variables() ++ Enum.map(machine(), & &1.variable) ++ deployment() ++ compose_only()
+      )
 
     from_files = Enum.filter(file_names, &undeclared?(&1, declared))
 
@@ -944,8 +961,8 @@ defmodule Cyfr.Platform.Settings.Roster do
   @spec refusal([String.t(), ...]) :: String.t()
   def refusal([_ | _] = names) do
     "#{Enum.join(names, ", ")} #{if match?([_], names), do: "is", else: "are"} not a " <>
-      "variable this server reads: no platform setting, deployment variable or " <>
-      "compose-only name declares it. Remove it, or use the name `.env.example` gives."
+      "variable this server reads: no platform setting, machine setting, deployment " <>
+      "variable or compose-only name declares it. Remove it, or use the name `.env.example` gives."
   end
 
   defp undeclared?(name, declared),

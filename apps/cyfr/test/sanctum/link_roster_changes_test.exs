@@ -265,7 +265,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       {installed, installed_ref} = tracked!(hex(install_key))
       {invited, invited_ref} = tracked!(hex(invited_key))
 
-      {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+      {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
 
       {answer, _log} =
         ExUnit.CaptureLog.with_log(fn -> Cyfr.Instances.Owner.declare_restore() end)

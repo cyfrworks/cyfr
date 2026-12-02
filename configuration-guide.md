@@ -2,13 +2,15 @@
 
 # Configuration Guide
 
-The `cyfr` server has two kinds of configuration. A **deployment
+The `cyfr` server has three kinds of configuration. A **deployment
 variable** is read from the environment (`.env` in the compose stack)
 before the database opens, or decides how the server is reached, or is a
 security posture a stolen operator session must not change: it changes
-with a restart. A **platform setting** is stored in the database, and a
-platform admin changes it on Prism's Settings page or through the
-`settings` tool.
+with a restart. A **machine setting** is a policy that acts on the whole
+machine: the operator sets it in the environment, read at boot, and no
+administrator changes it. A **platform setting** is a CYFR's own policy,
+stored in its database, and a platform admin changes it on Prism's
+Settings page or through the `settings` tool.
 
 Several names below concern the reagents and tinctures the server runs and
 opens. A reagent is a small program CYFR runs for you in a sealed sandbox; it reaches only what you grant it.
@@ -42,7 +44,7 @@ value is literal throughout, an open `$(` included.
 | `CYFR_COSIGN_IDENTITY` | Keyless OCI signature verification: the regular expression the signing certificate's identity must match, with `CYFR_COSIGN_ISSUER`; a missing keyless constraint refuses verification. |
 | `CYFR_COSIGN_ISSUER` | Keyless OCI signature verification: the regular expression the signing certificate's issuer must match, with `CYFR_COSIGN_IDENTITY`. |
 | `CYFR_COSIGN_KEY` | Key-based OCI signature verification: the path of a file holding the cosign public key, readable by the server; a value that names no readable file (a KMS URI among them) refuses verification as `unreadable_key`. |
-| `CYFR_CRYPTO_KEYRING` | The keyring sealing secrets at rest (vault entries, OAuth tokens, webhook secrets and registry tokens), from whose primary key this CYFR derives the key it signs its device certificates with, as JSON `{"primary":"label","keys":{"label":"<base64, at least 32 bytes>"}}`. Required: `cyfr init` mints it into a new `.env`, 32 random bytes under their own label, nothing derives it, and a boot without it is refused naming it. A snapshot's key to its data is this setting alone. To rotate, keep the old labels listed and re-seal with `Cyfr.Release.rotate_cipher_keys/1`; under a new primary key each device renews its certificate over its channel. Losing it loses every secret it sealed; it holds no key of anyone's account. |
+| `CYFR_CRYPTO_KEYRING` | The keyring sealing secrets at rest (vault entries, OAuth tokens, webhook secrets and registry tokens), from whose primary key this CYFR derives the key it signs its device certificates with, as JSON `{"primary":"label","keys":{"label":"<base64, at least 32 bytes>"}}`. Required: `cyfr init` mints it into a new `.env`, 32 random bytes under their own label, nothing derives it, and a boot without it is refused naming it. A snapshot's key to its data is this setting alone. To rotate, keep the old labels listed, stop CYFR (`cyfr down`) and re-seal with `Cyfr.Release.rotate_cipher_keys/1`: it and `Cyfr.Release.cipher_audit/0` hold the database while they run, so a running CYFR refuses them; under a new primary key each device renews its certificate over its channel. Losing it loses every secret it sealed; it holds no key of anyone's account. |
 | `CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT` | The primary-key fingerprint the boot's refusal reports, set for one boot to accept a deliberate key change; re-seal, then unset it. It recovers nothing sealed with a key that is gone. |
 | `CYFR_DATABASE_PATH` | The SQLite file (default `cyfr.db` under `CYFR_DATA_PATH`). |
 | `CYFR_DATA_PATH` | The one runtime storage root: every athanor's tree, the caches and the SQLite database (default `data`, under the working directory: `/app/data` in the image). |
@@ -99,6 +101,29 @@ value is literal throughout, an open `$(` included.
 | `CYFR_WASM_TOOLS` | The absolute path of the pinned `wasm-tools` every reagent is validated with before it is stored or compiled (default `/usr/local/bin/wasm-tools`, where the image installs it; `scripts/wasm-tools.sh` installs the pinned release). A path that names no executable refuses the boot. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | The OTLP endpoint traces go to (default `http://localhost:4318`). Not under the prefix; listed so every name the boot reads is documented in one place. |
 
+## Machine settings
+
+Each is read from its variable at the server's start, its only source;
+unset, its default stands. A value outside its range, or of the wrong
+type, refuses the boot, naming the variable and the form it must take.
+The log level unset is `info` in a release and `debug` in development.
+
+| Variable | Type | Default | What it sets |
+|---|---|---|---|
+| `CYFR_LOG_LEVEL` | `atom` | `info` | The Logger level, `emergency` to `debug`; debug output may include unredacted dependency messages. |
+| `CYFR_OPUS_MAX_CONCURRENT` | `integer` | `128` | Concurrent WASM executions on this machine, at least 32 so the chain children's reserve holds a chain of the full depth. |
+| `CYFR_OPUS_MAX_CONCURRENT_PER_TENANT` | `integer` | `16` | Concurrent WASM executions one athanor may hold on this machine. |
+| `CYFR_LOCUS_RUNTIME_WATCH_POLL_MS` | `integer` | `5000` | How often cyfr asks each worker service for its status, in milliseconds. |
+| `CYFR_LOCUS_RUNTIME_WATCH_MISSES` | `integer` | `3` | Status polls a worker service may miss in a row before cyfr ends the runs of the boot it last heard from. |
+| `CYFR_LOCUS_BACKENDS_LEASE_MS` | `integer` | `30000` | How long the backends service runs a program's backends without a renewal from cyfr, in milliseconds; cyfr renews every third of it. |
+| `CYFR_LOCUS_BACKENDS_IDLE_MS` | `integer` | `900000` | How long a stdio backend runs without a tool call before it is stopped and its slot freed, in milliseconds; its next call starts it again. |
+| `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES` | `integer` | none | Bytes the program sessions of one athanor may hold on one machine together, as the memory all of Locus's work shares counts them: each at least 384 MiB for its first ten seconds, then what it uses, from its start until its process is gone. A start past it waits for room, up to 17 seconds, and is then refused. Unset, the machine's own memory is the only limit; 0 is refused. |
+| `CYFR_MCP_RATE_LIMIT_MAX` | `integer` | `120` | Requests and stream opens per client address per window on the MCP endpoint; streams already open are unaffected. |
+| `CYFR_MCP_RATE_LIMIT_WINDOW_MS` | `integer` | `60000` | The MCP rate limit's window, in milliseconds. |
+| `CYFR_API_RATE_LIMIT_MAX` | `integer` | the MCP pair's | Requests per client address per window on the API bucket (execution-event stream reconnects); unset, the MCP pair's value, counted separately. |
+| `CYFR_API_RATE_LIMIT_WINDOW_MS` | `integer` | the MCP pair's | The API bucket's window, in milliseconds; unset, the MCP pair's. |
+| `CYFR_WEBHOOK_PER_IP_RATE_LIMIT_MAX` | `integer` | `6000` | Inbound webhook deliveries per client address per minute across every slug, checked before and so capping each webhook's own limit. |
+
 ## Platform settings
 
 A setting's value is its variable's, when this server's environment sets
@@ -107,63 +132,51 @@ environment **pins** the setting: the Settings page shows the pin and
 refuses to change it, and a pinned value changes with the environment
 at the server's next start.
 
-A **live** setting's change reaches new and refreshed work within
-30 seconds, not work already in flight. A **restart** setting
-applies at the server's next start and is listed as pending until then.
+A change reaches new and refreshed work at once, not work already in
+flight.
 
-When the store cannot answer, the stale policy decides: **refuse**
-answers unavailable, so what the setting gates is refused rather than
-guessed; **serve** keeps the last value read, or the default.
+A pinned setting is read from the environment and never from the store.
+For an unpinned one, when the store cannot answer, the stale policy
+decides: **refuse** answers unavailable, so what the setting gates is
+refused rather than guessed; **serve** keeps the last value read, or the
+default.
 
 Every value passes the setting's validator, at boot and on every write:
 a whole number outside its range, or a value of the wrong type, is
 refused, naming the variable or key and the form it must take.
 
-| Variable | Key | Type | Default | Group | Scope | Stale | What it sets |
-|---|---|---|---|---|---|---|---|
-| `CYFR_MAX_ATHANORS` | `max_athanors` | `integer` | `10000` | `tenancy` | live | refuse | Active athanors on this server, each a person's; an archived one frees its place. Unset, 10,000, and 0 removes the ceiling. |
-| `CYFR_MAX_PAIRS_PER_PERSON` | `max_pairs_per_person` | `integer` | none | `tenancy` | live | refuse | Pairs one person may hold open, a pair being a shared thread of two; a pair is made for two, so either person at the cap refuses it, and an ended pair frees its place. Unset, no ceiling, and 0 is the same. |
-| `CYFR_MAX_SHARED_THREADS_PER_PERSON` | `max_shared_threads_per_person` | `integer` | none | `tenancy` | live | refuse | Shared threads one person may create, an archived one not counted (they may sit in more); unset, no ceiling, and 0 is the same. |
-| `CYFR_MAX_PEOPLE_PER_THREAD` | `max_people_per_thread` | `integer` | none | `tenancy` | live | refuse | People in one shared thread, invitations included; unset, no ceiling, and 0 is the same. |
-| `CYFR_MAX_SCHEDULES_PER_ATHANOR` | `max_schedules_per_athanor` | `integer` | `1000` | `tenancy` | live | refuse | Schedules one athanor may hold, a paused one included and a deleted one or a feed not; unset, 1,000, and 0 removes the ceiling. |
-| `CYFR_MAX_FEEDS_PER_ATHANOR` | `max_feeds_per_athanor` | `integer` | `1000` | `tenancy` | live | refuse | Live feeds one athanor may hold, a deleted one or a schedule not; unset, 1,000, and 0 removes the ceiling. |
-| `CYFR_MAX_EXTERNAL_SERVERS_PER_ATHANOR` | `max_external_servers_per_athanor` | `integer` | `1000` | `tenancy` | live | refuse | External MCP servers one athanor may register; unset, 1,000, and 0 removes the ceiling. |
-| `CYFR_ATHANOR_STORAGE_BYTES` | `athanor_storage_bytes` | `integer` | none | `tenancy` | live | refuse | Bytes one athanor may hold, its whole tree including its copies of the shipped bundle. Unset, no ceiling, and 0 is the same; an administrator who wants one sets it. |
-| `CYFR_OPUS_MAX_CONCURRENT` | `opus_max_concurrent` | `integer` | `128` | `execution` | restart | serve | Concurrent WASM executions on each server, at least 32 so the chain children's reserve holds a chain of the full depth. |
-| `CYFR_OPUS_MAX_CONCURRENT_PER_TENANT` | `opus_max_concurrent_per_tenant` | `integer` | `16` | `execution` | restart | serve | Concurrent WASM executions one athanor may hold on each server. |
-| `CYFR_MCP_RATE_LIMIT_MAX` | `mcp_rate_limit_max` | `integer` | `120` | `rate_limits` | live | serve | Requests and stream opens per client address per window on the MCP endpoint; streams already open are unaffected. |
-| `CYFR_MCP_RATE_LIMIT_WINDOW_MS` | `mcp_rate_limit_window_ms` | `integer` | `60000` | `rate_limits` | live | serve | The MCP rate limit's window, in milliseconds. |
-| `CYFR_API_RATE_LIMIT_MAX` | `api_rate_limit_max` | `integer` | the MCP pair's | `rate_limits` | live | serve | Requests per client address per window on the API bucket (execution-event stream reconnects); unset, the MCP pair's value, counted separately. |
-| `CYFR_API_RATE_LIMIT_WINDOW_MS` | `api_rate_limit_window_ms` | `integer` | the MCP pair's | `rate_limits` | live | serve | The API bucket's window, in milliseconds; unset, the MCP pair's. |
-| `CYFR_WEBHOOK_PER_IP_RATE_LIMIT_MAX` | `webhook_per_ip_rate_limit_max` | `integer` | `6000` | `rate_limits` | live | serve | Inbound webhook deliveries per client address per minute across every slug, checked before and so capping each webhook's own limit. |
-| `CYFR_MINT_PER_HOUR` | `mint_per_hour` | `integer` | none | `rate_limits` | live | refuse | Personal athanors minted per hour: how fast strangers can arrive while sign-in is open to strangers. Unset, no bound; 0 is refused, so `CYFR_MINT_PER_HOUR=0` stops the boot rather than turning the bound off. A stored value outside 1 to 1,000,000 refuses every stranger's mint as unavailable, while operators still mint their own, until the setting is reset. |
-| `CYFR_MCP_SUBSCRIPTION_MAX_CONCURRENT` | `mcp_subscription_max_concurrent` | `integer` | `8` | `streams` | live | serve | Concurrent MCP subscription streams per caller (athanor and credential). |
-| `CYFR_MCP_SUBSCRIPTION_MAX_MS` | `mcp_subscription_max_ms` | `integer` | `1800000` | `streams` | live | serve | How long one MCP subscription stream lives before the client reconnects, in milliseconds. |
-| `CYFR_OPUS_EVENTS_MAX_CONCURRENT` | `opus_events_max_concurrent` | `integer` | `8` | `streams` | live | serve | Concurrent execution-event streams per caller (athanor and credential). |
-| `CYFR_OPUS_EVENTS_MAX_MS` | `opus_events_max_ms` | `integer` | `1800000` | `streams` | live | serve | How long one execution-event stream lives before the client reconnects, in milliseconds. |
-| `CYFR_SESSION_TTL_HOURS` | `session_ttl_hours` | `integer` | `720` | `sessions` | live | refuse | Hours a session may sit idle before it ends; 0 never ends one. |
-| `CYFR_WEBHOOK_MAX_SKEW_SECONDS` | `webhook_max_skew_seconds` | `duration_s` | `300` | `webhooks` | live | refuse | How far a delivery's timestamp may sit from now before it is refused as a replay: how long a captured delivery stays replayable. |
-| `CYFR_WEBHOOK_IDEMPOTENCY_TTL_SECONDS` | `webhook_idempotency_ttl_seconds` | `duration_s` | `86400` | `webhooks` | live | refuse | How long delivered idempotency keys are kept: the window in which a retried delivery is recognised as a duplicate. |
-| `CYFR_DEVICE_LABEL` | `device_label` | `string` | none | `registry` | live | serve | The label recorded against the registry push tokens this server mints. Unset, the hostname. |
-| `CYFR_HEALTH_READY_CACHE_MS` | `health_ready_cache_ms` | `integer` | `5000` | `health` | live | serve | How long `/health/ready` reuses its last probe, in milliseconds; on S3 every uncached probe is a billable write. |
-| `CYFR_DECISION_RETENTION_DAYS` | `decision_retention_days` | `integer` | `365` | `retention` | live | serve | Days the server keeps the admission decisions it made before any athanor was resolved; each athanor keeps its own under its retention settings. |
-| `CYFR_MEMORY_RETENTION_DAYS` | `memory_retention_days` | `integer` | `90` | `retention` | live | serve | Days the server keeps its record of who used what memory, by person, kind, program name and UTC day; a day older than this is deleted. |
-| `CYFR_LOCUS_RUNTIME_WATCH_POLL_MS` | `locus_runtime_watch_poll_ms` | `integer` | `5000` | `workers` | live | serve | How often cyfr asks each worker service for its status, in milliseconds. |
-| `CYFR_LOCUS_RUNTIME_WATCH_MISSES` | `locus_runtime_watch_misses` | `integer` | `3` | `workers` | live | serve | Status polls a worker service may miss in a row before cyfr ends the runs of the boot it last heard from. |
-| `CYFR_LOCUS_BACKENDS_LEASE_MS` | `locus_backends_lease_ms` | `integer` | `30000` | `backends` | live | serve | How long the backends service runs a program's backends without a renewal from cyfr, in milliseconds; cyfr renews every third of it. |
-| `CYFR_LOCUS_BACKENDS_IDLE_MS` | `locus_backends_idle_ms` | `integer` | `900000` | `backends` | live | serve | How long a stdio backend runs without a tool call before it is stopped and its slot freed, in milliseconds; its next call starts it again. |
-| `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES` | `athanor_program_memory_bytes` | `integer` | none | `backends` | live | serve | Bytes the program sessions of one athanor may hold on one machine together, as the memory all of Locus's work shares counts them: each at least 384 MiB for its first ten seconds, then what it uses, from its start until its process is gone. A start past it waits for room, up to 17 seconds, and is then refused. Unset, the machine's own memory is the only limit; 0 is refused. |
-| `CYFR_BROWSER_IDLE_MS` | `browser_idle_ms` | `integer` | `1800000` | `backends` | live | serve | How long Aqua's browser runs with no action of Aqua's before it stops, in milliseconds; its profile stays in its folder, and Aqua's next action starts it again. |
-| `CYFR_PROGRAM_SILENCE_MS` | `program_silence_ms` | `integer` | `1800000` | `backends` | live | serve | How long a program used as a brain may say nothing while it owes its work an answer before that work ends, in milliseconds; waits on a person or on CYFR are not counted, and no work has a limit of its own. |
-| `CYFR_LOG_LEVEL` | `log_level` | `atom` | `info` | `logging` | live | serve | The Logger level, `emergency` to `debug`; debug output may include unredacted dependency messages. |
-| `CYFR_ASSET_CREDENTIAL_WINDOW_S` | `asset_credential_window_s` | `duration_s` | `3600` | `tinctures` | live | serve | How long a private tincture's asset credential stays one credential, in seconds. |
-| `CYFR_FRAME_CREDENTIAL_DEADLINE_S` | `frame_credential_deadline_s` | `duration_s` | `3600` | `tinctures` | live | serve | How long one frame credential lives before it is refused, in seconds; the shell renews a running frame's before then. |
-| `CYFR_FRAME_INVOCATION_MAX` | `frame_invocation_max` | `integer` | `120` | `tinctures` | live | serve | The invocations one tincture frame may make per window. |
-| `CYFR_FRAME_INVOCATION_WINDOW_MS` | `frame_invocation_window_ms` | `integer` | `60000` | `tinctures` | live | serve | The frame invocation limit's window, in milliseconds. |
-| `CYFR_IDENTITY_FRESHNESS_SECONDS` | `identity_freshness_seconds` | `duration_s` | `300` | `identity` | live | refuse | How long this CYFR acts on the keys it last read of an account before reading them again at its account service, in seconds: how long a removed key can still act here. Past it, with the account service unreachable, a public CYFR pauses that person's work and a local or tailnet one keeps the keys it last read. |
-| `CYFR_DEVICE_CERT_SECONDS` | `device_cert_seconds` | `duration_s` | `3600` | `devices` | live | refuse | How long a device certificate this CYFR issues lives, in seconds; a device renews at half of it over its channel. |
-| `CYFR_CLOCK_SKEW_SECONDS` | `clock_skew_seconds` | `duration_s` | `60` | `devices` | live | refuse | How far a certificate's not-before or a signed message's time may sit from this CYFR's clock, in seconds; it never extends a certificate's expiry. |
-| `CYFR_CONFIRMATION_SECONDS` | `confirmation_seconds` | `duration_s` | `300` | `confirmation` | live | refuse | How long a pending confirmation of a sensitive change stays open, in seconds. |
+| Variable | Key | Type | Default | Group | Stale | What it sets |
+|---|---|---|---|---|---|---|
+| `CYFR_MAX_ATHANORS` | `max_athanors` | `integer` | `10000` | `tenancy` | refuse | Active athanors on this server, each a person's; an archived one frees its place. Unset, 10,000, and 0 removes the ceiling. |
+| `CYFR_MAX_PAIRS_PER_PERSON` | `max_pairs_per_person` | `integer` | none | `tenancy` | refuse | Pairs one person may hold open, a pair being a shared thread of two; a pair is made for two, so either person at the cap refuses it, and an ended pair frees its place. Unset, no ceiling, and 0 is the same. |
+| `CYFR_MAX_SHARED_THREADS_PER_PERSON` | `max_shared_threads_per_person` | `integer` | none | `tenancy` | refuse | Shared threads one person may create, an archived one not counted (they may sit in more); unset, no ceiling, and 0 is the same. |
+| `CYFR_MAX_PEOPLE_PER_THREAD` | `max_people_per_thread` | `integer` | none | `tenancy` | refuse | People in one shared thread, invitations included; unset, no ceiling, and 0 is the same. |
+| `CYFR_MAX_SCHEDULES_PER_ATHANOR` | `max_schedules_per_athanor` | `integer` | `1000` | `tenancy` | refuse | Schedules one athanor may hold, a paused one included and a deleted one or a feed not; unset, 1,000, and 0 removes the ceiling. |
+| `CYFR_MAX_FEEDS_PER_ATHANOR` | `max_feeds_per_athanor` | `integer` | `1000` | `tenancy` | refuse | Live feeds one athanor may hold, a deleted one or a schedule not; unset, 1,000, and 0 removes the ceiling. |
+| `CYFR_MAX_EXTERNAL_SERVERS_PER_ATHANOR` | `max_external_servers_per_athanor` | `integer` | `1000` | `tenancy` | refuse | External MCP servers one athanor may register; unset, 1,000, and 0 removes the ceiling. |
+| `CYFR_ATHANOR_STORAGE_BYTES` | `athanor_storage_bytes` | `integer` | none | `tenancy` | refuse | Bytes one athanor may hold, its whole tree including its copies of the shipped bundle. Unset, no ceiling, and 0 is the same; an administrator who wants one sets it. |
+| `CYFR_MINT_PER_HOUR` | `mint_per_hour` | `integer` | none | `rate_limits` | refuse | Personal athanors minted per hour: how fast strangers can arrive while sign-in is open to strangers. Unset, no bound; 0 is refused, so `CYFR_MINT_PER_HOUR=0` stops the boot rather than turning the bound off. A stored value outside 1 to 1,000,000 refuses every stranger's mint as unavailable, while operators still mint their own, until the setting is reset. |
+| `CYFR_MCP_SUBSCRIPTION_MAX_CONCURRENT` | `mcp_subscription_max_concurrent` | `integer` | `8` | `streams` | serve | Concurrent MCP subscription streams per caller (athanor and credential). |
+| `CYFR_MCP_SUBSCRIPTION_MAX_MS` | `mcp_subscription_max_ms` | `integer` | `1800000` | `streams` | serve | How long one MCP subscription stream lives before the client reconnects, in milliseconds. |
+| `CYFR_OPUS_EVENTS_MAX_CONCURRENT` | `opus_events_max_concurrent` | `integer` | `8` | `streams` | serve | Concurrent execution-event streams per caller (athanor and credential). |
+| `CYFR_OPUS_EVENTS_MAX_MS` | `opus_events_max_ms` | `integer` | `1800000` | `streams` | serve | How long one execution-event stream lives before the client reconnects, in milliseconds. |
+| `CYFR_SESSION_TTL_HOURS` | `session_ttl_hours` | `integer` | `720` | `sessions` | refuse | Hours a session may sit idle before it ends; 0 never ends one. |
+| `CYFR_WEBHOOK_MAX_SKEW_SECONDS` | `webhook_max_skew_seconds` | `duration_s` | `300` | `webhooks` | refuse | How far a delivery's timestamp may sit from now before it is refused as a replay: how long a captured delivery stays replayable. |
+| `CYFR_WEBHOOK_IDEMPOTENCY_TTL_SECONDS` | `webhook_idempotency_ttl_seconds` | `duration_s` | `86400` | `webhooks` | refuse | How long delivered idempotency keys are kept: the window in which a retried delivery is recognised as a duplicate. |
+| `CYFR_DEVICE_LABEL` | `device_label` | `string` | none | `registry` | serve | The label recorded against the registry push tokens this server mints. Unset, the hostname. |
+| `CYFR_HEALTH_READY_CACHE_MS` | `health_ready_cache_ms` | `integer` | `5000` | `health` | serve | How long `/health/ready` reuses its last probe, in milliseconds; on S3 every uncached probe is a billable write. |
+| `CYFR_DECISION_RETENTION_DAYS` | `decision_retention_days` | `integer` | `365` | `retention` | serve | Days the server keeps the admission decisions it made before any athanor was resolved; each athanor keeps its own under its retention settings. |
+| `CYFR_MEMORY_RETENTION_DAYS` | `memory_retention_days` | `integer` | `90` | `retention` | serve | Days the server keeps its record of who used what memory, by person, kind, program name and UTC day; a day older than this is deleted. |
+| `CYFR_BROWSER_IDLE_MS` | `browser_idle_ms` | `integer` | `1800000` | `backends` | serve | How long Aqua's browser runs with no action of Aqua's before it stops, in milliseconds; its profile stays in its folder, and Aqua's next action starts it again. |
+| `CYFR_PROGRAM_SILENCE_MS` | `program_silence_ms` | `integer` | `1800000` | `backends` | serve | How long a program used as a brain may say nothing while it owes its work an answer before that work ends, in milliseconds; waits on a person or on CYFR are not counted, and no work has a limit of its own. |
+| `CYFR_ASSET_CREDENTIAL_WINDOW_S` | `asset_credential_window_s` | `duration_s` | `3600` | `tinctures` | serve | How long a private tincture's asset credential stays one credential, in seconds. |
+| `CYFR_FRAME_CREDENTIAL_DEADLINE_S` | `frame_credential_deadline_s` | `duration_s` | `3600` | `tinctures` | serve | How long one frame credential lives before it is refused, in seconds; the shell renews a running frame's before then. |
+| `CYFR_FRAME_INVOCATION_MAX` | `frame_invocation_max` | `integer` | `120` | `tinctures` | serve | The invocations one tincture frame may make per window. |
+| `CYFR_FRAME_INVOCATION_WINDOW_MS` | `frame_invocation_window_ms` | `integer` | `60000` | `tinctures` | serve | The frame invocation limit's window, in milliseconds. |
+| `CYFR_IDENTITY_FRESHNESS_SECONDS` | `identity_freshness_seconds` | `duration_s` | `300` | `identity` | refuse | How long this CYFR acts on the keys it last read of an account before reading them again at its account service, in seconds: how long a removed key can still act here. Past it, with the account service unreachable, a public CYFR pauses that person's work and a local or tailnet one keeps the keys it last read. |
+| `CYFR_DEVICE_CERT_SECONDS` | `device_cert_seconds` | `duration_s` | `3600` | `devices` | refuse | How long a device certificate this CYFR issues lives, in seconds; a device renews at half of it over its channel. |
+| `CYFR_CLOCK_SKEW_SECONDS` | `clock_skew_seconds` | `duration_s` | `60` | `devices` | refuse | How far a certificate's not-before or a signed message's time may sit from this CYFR's clock, in seconds; it never extends a certificate's expiry. |
+| `CYFR_CONFIRMATION_SECONDS` | `confirmation_seconds` | `duration_s` | `300` | `confirmation` | refuse | How long a pending confirmation of a sensitive change stays open, in seconds. |
 
 ## Compose-only variables
 
@@ -211,20 +224,24 @@ assigns one.
 ## Recovery without the console
 
 The settings functions are public, so an operator without the console
-reaches them through the release. `bin/cyfr rpc` changes the **running
-server**: the value is written, announced, and reaches the server as a
-change on the Settings page does.
+reaches them on the **running server** through the release: the value is
+written, announced, and reaches the server as a change on the Settings
+page does.
 
     bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list())'
-    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(), "log_level", "debug"))'
-    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(), "log_level"))'
+    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(), "session_ttl_hours", "24"))'
+    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(), "session_ttl_hours"))'
 
-`bin/cyfr eval` changes the **next boot**: with no server running, it
-starts the store's application, writes the value, and announces
-nothing; the next boot reads the store.
+A write names the revision it was made against or reads the current
+one, and a key the environment pins is refused (`{:error, :pinned}`).
 
-    bin/cyfr eval 'Application.ensure_all_started(:arca); IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(), "log_level"))'
-
-Either way a write names the revision it was made against or reads the
-current one, and a key the environment pins is refused (`{:error,
-:pinned}`): its value is changed in the environment.
+A stored value that keeps an administrator out, or keeps the server
+from serving, is overruled by the environment: set the setting's
+variable in `.env` and restart the server. The pin is read over the
+stored value, which the Settings page then shows as set in this
+server's environment, for as long as the variable stays in `.env`:
+keeping it is a complete recovery. Removing it brings the stored value
+back. To be rid of the stored value, remove the variable, restart, and
+at once run the reset above through `bin/cyfr rpc`, which needs no
+sign-in. If the server cannot serve with the stored value, keep the
+variable.

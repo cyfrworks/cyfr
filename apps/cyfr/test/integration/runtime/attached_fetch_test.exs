@@ -812,9 +812,10 @@ defmodule Cyfr.AttachedFetchTest do
     {pia, head, refs} = first_sign_in!("Pia")
     assert refs == model_bound(pia, head, %{id: model_share}, model)
 
-    # The restore is declared as `cyfr restore` declares it, and the
-    # opening's step before its gate opens applies it.
-    assert is_binary(Cyfr.Release.mark_restore())
+    # The restore is declared as `cyfr restore` declares it in a held
+    # file (`Cyfr.Release.mark_restore/1`), and the opening's step before
+    # its gate opens applies it.
+    assert {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
     assert :ok = Cyfr.Instances.Owner.declare_restore()
 
     # Both shares read revoked to their owner, nothing is offered to Alice,

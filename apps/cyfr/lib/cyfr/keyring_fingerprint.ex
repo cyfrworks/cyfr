@@ -19,8 +19,10 @@ defmodule Cyfr.KeyringFingerprint do
   reports, for one boot. Accepting records the new keyring; it does not
   restore decryptability. Rows sealed under a label the new keyring does
   not carry stay unreadable, which is why a rotation keeps the old label
-  among `keys`, boots with the flag, and re-seals every row under the new
-  primary (`Cyfr.Release.rotate_cipher_keys/1`) before the old label is dropped.
+  among `keys`, re-seals every row under the new primary with CYFR
+  stopped (`Cyfr.Release.rotate_cipher_keys/1`, which holds the database
+  while it runs), and boots with the flag, before the old label is
+  dropped.
   """
 
   require Logger
@@ -104,8 +106,10 @@ defmodule Cyfr.KeyringFingerprint do
       {:accepted, fingerprint, previous} ->
         Logger.warning(
           "[Cyfr] Accepted a different crypto keyring (#{fingerprint}, previously #{previous}). " <>
-            "Rows sealed under a label this keyring does not carry will not open; re-seal with " <>
-            "Cyfr.Release.rotate_cipher_keys/1 and then unset #{@accept_var}."
+            "Rows sealed under a label this keyring does not carry will not open. Unset " <>
+            "#{@accept_var}; rows not yet re-sealed are re-sealed with CYFR stopped " <>
+            "('cyfr down', then Cyfr.Release.rotate_cipher_keys/1), since the task holds " <>
+            "the database while it runs."
         )
 
         :ok
@@ -129,9 +133,10 @@ defmodule Cyfr.KeyringFingerprint do
       "recorded fingerprint #{previous}, this boot's #{fingerprint}.#{accept_note} " <>
       "Under a different key, rows sealed before would fail to open while new writes succeed. " <>
       "Restore the " <>
-      "keyring, or — for a deliberate rotation that keeps the old label among its keys — set " <>
-      "#{@accept_var}=#{fingerprint} for one boot, then re-seal every row " <>
-      "(Cyfr.Release.rotate_cipher_keys/1). Accepting does not restore " <>
+      "keyring, or — for a deliberate rotation that keeps the old label among its keys — " <>
+      "re-seal every row with CYFR stopped ('cyfr down', then " <>
+      "Cyfr.Release.rotate_cipher_keys/1, which holds the database while it runs) and set " <>
+      "#{@accept_var}=#{fingerprint} for one boot. Accepting does not restore " <>
       "decryptability."
   end
 

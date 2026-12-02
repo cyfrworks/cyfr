@@ -402,7 +402,7 @@ defmodule CyfrWeb.EndpointParsersTest.MCPTest do
 
   describe "a refusal before the body" do
     test "of a throttled request reads none of it", %{flood: flood} do
-      Settings.put("mcp_rate_limit_max", 1)
+      Settings.machine(:mcp_rate_limit_max, 1)
 
       assert json_body("tools/list", %{})
              |> mcp()

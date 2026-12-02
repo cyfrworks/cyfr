@@ -406,7 +406,7 @@ type restorer struct {
 	held     map[string][]byte
 	heldMode map[string]os.FileMode
 	// sqliteLive reports whether the restored configuration's SQLite file
-	// exists, so a member may hold a slot in it.
+	// exists, so a server may hold its lease.
 	sqliteLive bool
 	restoreID  string
 	// declared are the cyfr service's mounts as the restored compose file
@@ -1169,10 +1169,10 @@ func firstUnwritable(dirs []string) error {
 	return nil
 }
 
-// refuseLiveMembers reads the live slots of the database the restore writes,
-// offline in the snapshot's image, until none is live or the window closes.
-// Any live slot refuses, whatever its release: the restore replaces bytes
-// every member of the cell shares. A SQLite database that does not exist,
+// refuseLiveMembers reads who holds the database the restore writes
+// (Cyfr.Release.holders/0), offline in the snapshot's image, until no lease
+// is live or the window closes. Any live holder refuses, whatever its
+// release: the restore replaces the bytes it writes. A SQLite database that does not exist,
 // or is an empty file, holds no slot; one that does not answer when this
 // restore found its own bar up, this snapshot's, is one the same restore
 // cut short may have left half written, which the bar has kept every

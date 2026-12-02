@@ -201,7 +201,7 @@ defmodule Sanctum.PasskeysTest do
   } do
     [client] = clients(user.id)
 
-    {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+    {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
     assert {:ok, %{restore_id: _}} = Arca.SecurityTransitions.restore(slot: :none)
     assert Arca.Repo.get!(PairedClient, client.id).standing == "suspended"
     assert {:ok, []} = Pairing.list(ctx(user))

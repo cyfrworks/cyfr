@@ -175,9 +175,10 @@ if config_env() != :test do
 
   # Every platform setting whose variable is set: read by the strict
   # reader, validated by the roster's validator (a set value that does
-  # not pass refuses the boot naming it), and recorded as this member's
-  # environment pin. An unset variable pins nothing: the stored row or the
-  # default stands.
+  # not pass refuses the boot naming it), and recorded as this server's
+  # environment pin, which `Arca.PlatformSettings.effective/1` answers
+  # over the stored row. An unset variable pins nothing: the stored row or
+  # the default stands.
   settings =
     for entry <- roster.entries() do
       case roster.read(entry, getenv) do
@@ -190,21 +191,27 @@ if config_env() != :test do
          :deployment_pinned,
          Enum.sort(for({entry, value} <- settings, value != nil, do: {entry.key, value}))
 
-  # A restart-scoped setting (the execution slots) is read once at boot
-  # from the application environment, so a set value is written there
-  # too; unset, the stored row the boot applies or the roster's default
-  # stands. Every other setting is read through
-  # `Arca.PlatformSettings.effective/1`, which answers the pin once this
-  # member's settings process has stored it.
-  for {%{config: [key], app: app}, value} <- settings, app != :logger, value != nil do
-    config(app, key, value)
-  end
+  # Every machine setting, the operator's: its variable is its only
+  # source, read and validated here (a set value that does not pass
+  # refuses the boot naming it) and written where its accessor reads it
+  # (`Cyfr.RuntimeConfig`); unset, the roster's default stands. The log
+  # level unset is info in production and debug in development, the
+  # development default this file's.
+  for machine <- roster.machine() do
+    case roster.read(machine, getenv) do
+      {:ok, nil} when machine.app == :logger ->
+        config :logger, level: if(config_env() == :prod, do: machine.default, else: :debug)
 
-  # The log level: the set value, else info in production and debug in
-  # development. The development default is this file's, not the
-  # roster's, and pins nothing.
-  {_entry, log_level} = Enum.find(settings, fn {entry, _value} -> entry.key == "log_level" end)
-  config :logger, level: log_level || if(config_env() == :prod, do: :info, else: :debug)
+      {:ok, nil} ->
+        :ok
+
+      {:ok, value} ->
+        config(machine.app, [{machine.key, value}])
+
+      {:error, message} ->
+        raise "[Cyfr] FATAL: #{message}"
+    end
+  end
 
   # The at-rest keyring, this CYFR's own and never derived: required in
   # production, where unset refuses the boot naming it; development keeps

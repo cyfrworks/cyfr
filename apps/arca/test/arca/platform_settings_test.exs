@@ -4,9 +4,8 @@
 defmodule Arca.PlatformSettingsTest do
   @moduledoc """
   The platform settings store and its one accessor: uninstalled until the
-  host installs its declaration, then the default, then the row; writes
-  compare-and-set on the store revision; each member's pins retired by
-  member and generation; and, when the cache was invalidated and the store
+  host installs its declaration, then the pin, the row or the default;
+  writes compare-and-set on the store revision; and, when the cache was invalidated and the store
   cannot answer, a `:refuse` key refused and a `:serve` key served its
   last value with the catalogued event.
 
@@ -107,6 +106,106 @@ defmodule Arca.PlatformSettingsTest do
       assert PlatformSettings.effective("a_rate") == {:ok, 480}
     end
 
+    test "a pinned key is its pin, over its row and with the store gone" do
+      rev = revision()
+      {:ok, _} = PlatformSettings.put("a_cap", 7, rev, nil)
+
+      PlatformSettings.install_defaults!(%{
+        @defaults
+        | "a_cap" => %{default: 50, stale: :refuse, pinned: 5},
+          "a_level" => %{default: :info, stale: :serve, pinned: :debug}
+      })
+
+      assert PlatformSettings.effective("a_cap") == {:ok, 5}
+      # A pin reads in the shape a stored value takes, as a default does.
+      assert PlatformSettings.effective("a_level") == {:ok, "debug"}
+
+      break_store!()
+      assert PlatformSettings.effective("a_cap") == {:ok, 5}
+    end
+
+    # A cold read paused after the store answered it and before it caches
+    # what it read; a write commits and returns meanwhile. The read, let go,
+    # answers what it read, and caches nothing the write's invalidation
+    # does not already age: the next read answers the write.
+    test "a read begun before a write never caches its value over the write" do
+      test = self()
+      handler = {__MODULE__, :paused_read}
+
+      reader =
+        spawn_link(fn ->
+          receive do: (:start -> send(test, {:answered, PlatformSettings.effective("a_rate")}))
+        end)
+
+      # The query's event runs in the reader, once the store has answered.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, %{reader: reader} ->
+            if self() == reader and metadata[:source] == "platform_settings" do
+              send(test, {:read, self()})
+              receive do: (:go -> :ok)
+            end
+          end,
+          %{reader: reader}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      send(reader, :start)
+      assert_receive {:read, ^reader}, 5_000
+
+      assert {:ok, _} = PlatformSettings.put("a_rate", 77, revision(), "operator")
+
+      send(reader, :go)
+      assert_receive {:answered, {:ok, 120}}, 5_000
+
+      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+    end
+
+    test "a read begun before a write never replaces a newer read's value, which an outage then serves" do
+      test = self()
+      handler = {__MODULE__, :late_read}
+
+      reader =
+        spawn_link(fn ->
+          receive do: (:start -> send(test, {:answered, PlatformSettings.effective("a_rate")}))
+        end)
+
+      # The query's event runs in the reader, once the store has answered.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, %{reader: reader} ->
+            if self() == reader and metadata[:source] == "platform_settings" do
+              send(test, {:read, self()})
+              receive do: (:go -> :ok)
+            end
+          end,
+          %{reader: reader}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      send(reader, :start)
+      assert_receive {:read, ^reader}, 5_000
+
+      assert {:ok, _} = PlatformSettings.put("a_rate", 77, revision(), "operator")
+
+      # A read begun after the write caches the write's value.
+      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+
+      send(reader, :go)
+      assert_receive {:answered, {:ok, 120}}, 5_000
+
+      # The older read's late answer replaced nothing: with the store
+      # unable to answer, the last value read is the newer one.
+      break_store!()
+      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+    end
+
     test "installing again drops every cached value" do
       assert PlatformSettings.effective("a_cap") == {:ok, 50}
       PlatformSettings.install_defaults!(%{@defaults | "a_cap" => %{default: 60, stale: :refuse}})
@@ -200,46 +299,13 @@ defmodule Arca.PlatformSettingsTest do
     end
   end
 
-  describe "the pins" do
-    test "recorded per key and member, replaced by the member's later record" do
-      member = "cyfr@pin-#{System.unique_integer([:positive])}"
-
-      assert :ok = PlatformSettings.record_pin("a_cap", member, 3, 10)
-      assert :ok = PlatformSettings.record_pin("a_rate", member, 3, 240)
-      assert :ok = PlatformSettings.record_pin("a_cap", member, 4, 11)
-
-      assert {:ok, pins} = PlatformSettings.pins()
-
-      assert Enum.filter(pins, &(&1.member == member)) == [
-               %{key: "a_cap", member: member, generation: 4, value: 11},
-               %{key: "a_rate", member: member, generation: 3, value: 240}
-             ]
-    end
-
-    test "retired by member and generation: this member's older pins go, nothing else" do
-      member = "cyfr@a-#{System.unique_integer([:positive])}"
-      other = "cyfr@b-#{System.unique_integer([:positive])}"
-
-      :ok = PlatformSettings.record_pin("a_cap", member, 2, 10)
-      :ok = PlatformSettings.record_pin("a_rate", member, 5, 240)
-      :ok = PlatformSettings.record_pin("a_cap", other, 2, 10)
-
-      assert PlatformSettings.retire_pins(member, 2) == {:ok, 1}
-
-      {:ok, pins} = PlatformSettings.pins()
-      mine = for pin <- pins, pin.member in [member, other], do: {pin.key, pin.member}
-      assert Enum.sort(mine) == Enum.sort([{"a_rate", member}, {"a_cap", other}])
-
-      assert PlatformSettings.retire_pins(member, 5) == {:ok, 1}
-      assert PlatformSettings.retire_pins(member, 5) == {:ok, 0}
-    end
-  end
-
   describe "install_defaults!/1" do
     test "refuses a declaration that is not a default and a stale policy per key" do
       for bad <- [
             %{"k" => %{default: 1}},
             %{"k" => %{default: 1, stale: :maybe}},
+            %{"k" => %{default: 1, stale: :serve, pin: 2}},
+            %{"k" => %{default: 1, stale: :serve, pin: 2, pinned: 3}},
             %{k: %{default: 1, stale: :serve}},
             %{PlatformSettings.revision_key() => %{default: 1, stale: :serve}}
           ] do
@@ -253,17 +319,15 @@ defmodule Arca.PlatformSettingsTest do
   end
 
   describe "the tables" do
-    test "both are the fingerprinted baseline's and no athanor's" do
+    test "the settings' table is the fingerprinted baseline's and no athanor's" do
       [baseline] =
         Path.wildcard(Path.expand("../../priv/repo/migrations/*_baseline.exs", __DIR__))
 
       source = File.read!(baseline)
 
-      for table <- ~w(platform_settings settings_pins) do
-        assert source =~ "create table(:#{table}"
-        assert table in Arca.TenantTables.not_athanor_scoped()
-        refute table in Arca.TenantTables.roster()
-      end
+      assert source =~ "create table(:platform_settings"
+      assert "platform_settings" in Arca.TenantTables.not_athanor_scoped()
+      refute "platform_settings" in Arca.TenantTables.roster()
 
       assert :ok = Arca.SchemaFingerprint.verify()
     end

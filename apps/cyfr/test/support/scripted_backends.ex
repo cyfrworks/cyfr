@@ -492,6 +492,55 @@ defmodule Cyfr.Test.ScriptedBackends do
     end
   end
 
+  @doc """
+  Have one holder of each owner `controller` (`Opus.Programs.Box`) holds
+  ask for it again, as a holder does whose grant the service refused: the
+  controller syncs that owner again under the same boot. The grant that
+  sync answers is then handed to each holder as the controller hands the
+  grant of a sync it started itself (`{Opus.Programs, :owner, grant}`).
+  Run in the test, once the controller
+  has nothing in flight or queued: the syncs it heard before are then
+  dropped from its mailbox, so the next one it hears is this one.
+  """
+  def hold_again(controller) do
+    idle(controller, System.monotonic_time(:millisecond) + 3_000)
+    drop_syncs()
+
+    for {{athanor_id, server_id}, entry} <- :sys.get_state(controller).owners,
+        {holder, _ref} <- Enum.take(entry.holders, 1) do
+      owner = %{athanor_id: athanor_id, server_id: server_id, epoch: entry.epoch}
+      {:ok, grant} = GenServer.call(controller, {:hold, owner, holder}, 10_000)
+      for {pid, _ref} <- entry.holders, do: send(pid, {Opus.Programs, :owner, grant})
+    end
+
+    :ok
+  end
+
+  defp idle(controller, deadline) do
+    state = :sys.get_state(controller)
+
+    cond do
+      state.inflight == nil and :queue.is_empty(state.urgent) and :queue.is_empty(state.queue) ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        ExUnit.Assertions.flunk("timed out waiting for the controller to have nothing to send")
+
+      true ->
+        # sleep-ok: poll interval of a deadline-bounded wait for the controller to settle
+        Process.sleep(10)
+        idle(controller, deadline)
+    end
+  end
+
+  defp drop_syncs do
+    receive do
+      {:control, "sync", _message, _fields} -> drop_syncs()
+    after
+      0 -> :ok
+    end
+  end
+
   @doc "The tool names the program of `server` lists."
   def tools(%{agent: agent}, server, names),
     do: Agent.update(agent, &put_in(&1, [:tools, server], names))

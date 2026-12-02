@@ -214,17 +214,30 @@ defmodule Cyfr.Test.RuntimeServiceTest do
   end
 
   test "a line the role logs reaches this VM's log at its level" do
-    route = "/worker/v1/nothing_#{System.unique_integer([:positive])}"
+    # A header that was sent and does not verify is a refusal the role logs;
+    # each of its lines is JSON with its own timestamp, so the new one is
+    # told from any before it.
+    said = ~s(POST "/worker/v1/status" refused: malformed)
+    before = RuntimeService.lines()
+
+    new_refusal? = fn line ->
+      String.contains?(line, "/worker/v1/status") and
+        String.contains?(line, "refused: malformed")
+    end
 
     log =
       capture_log([level: :warning], fn ->
-        assert {:ok, %Req.Response{status: 404}} =
-                 Req.post(RuntimeService.url() <> route, body: "", retry: false)
+        assert {:ok, %Req.Response{status: 401}} =
+                 Req.post(RuntimeService.url() <> "/worker/v1/status",
+                   body: "",
+                   headers: [{"x-cyfr-auth", "not a header"}],
+                   retry: false
+                 )
 
-        wait_until(fn -> Enum.any?(RuntimeService.lines(), &String.contains?(&1, route)) end)
+        wait_until(fn -> Enum.any?(RuntimeService.lines() -- before, new_refusal?) end)
       end)
 
-    assert log =~ ~s([warning] [Locus] POST "#{route}" refused: not_found)
+    assert log =~ "[warning] [Locus] " <> said
   end
 
   test "a restart leaves no runner's home outside this VM's temp folder" do

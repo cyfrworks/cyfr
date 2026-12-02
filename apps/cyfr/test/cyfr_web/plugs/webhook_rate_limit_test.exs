@@ -91,10 +91,10 @@ defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
 
     # The per-IP bucket is checked FIRST, so it clamps whatever the row
     # configures, and one provider delivering from one stable address is
-    # the ordinary case: the ceiling is a platform setting an operator who
+    # the ordinary case: the ceiling is the operator's, and an operator who
     # sets a higher rate_limit raises with it.
     test "a per-slug limit above the per-IP ceiling is not silently clamped", %{ctx: ctx} do
-      Cyfr.Test.Settings.put("webhook_per_ip_rate_limit_max", 3)
+      Cyfr.Test.Settings.machine(:webhook_per_ip_rate_limit_max, 3)
 
       name = "rl-clamped-#{:rand.uniform(1_000_000)}"
       slug = create_webhook!(ctx, name, %{rate_limit: "50/1m"})

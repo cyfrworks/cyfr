@@ -33,13 +33,7 @@ defmodule Cyfr.TestSeamsTest do
   # The reads in any application's code whose application is not a literal
   # atom, by file and function, each with its reason. Exact: another such
   # read fails until someone decides it.
-  @unnamed_applications %{
-    {"apps/cyfr/lib/cyfr/platform/settings.ex", :configured} =>
-      "the platform settings' reader: each entry's application and key are the " <>
-        "settings roster's (`Cyfr.Platform.Settings.Roster`), which holds no seam's key",
-    {"apps/cyfr/lib/cyfr/release.ex", :repos} =>
-      "the release tasks' read of the repositories under `@app`, which is `:arca`"
-  }
+  @unnamed_applications %{}
 
   # The seams each application's code reads through the gate, each once. A
   # seam no read goes through any more is a key to drop from
@@ -135,8 +129,8 @@ defmodule Cyfr.TestSeamsTest do
     # A read names its application as a literal atom: one named by a
     # variable, an attribute or a call could be a gated application and
     # read a seam's key past every rule above. The exceptions are the list
-    # above; the settings reader's stays one because its roster names no
-    # seam's key.
+    # above. No machine setting, which the boot writes from the settings
+    # roster, is a seam's key either.
     unnamed_applications =
       for %{app: :unnamed_application, file: file, function: function} <- found,
           do: {file, function}
@@ -145,8 +139,8 @@ defmodule Cyfr.TestSeamsTest do
            "reads whose application is not a literal atom: #{inspect(unnamed_applications)}"
 
     rostered =
-      for %Cyfr.Platform.Settings.Roster.Entry{config: [key | _]} <-
-            Cyfr.Platform.Settings.Roster.entries(),
+      for %Cyfr.Platform.Settings.Roster.Machine{key: key} <-
+            Cyfr.Platform.Settings.Roster.machine(),
           key in seams,
           do: key
 

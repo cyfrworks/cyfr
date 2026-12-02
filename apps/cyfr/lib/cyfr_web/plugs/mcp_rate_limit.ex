@@ -16,19 +16,17 @@ defmodule CyfrWeb.Plugs.MCPRateLimit do
   ## Options
 
   - `:bucket` — counter namespace, `:mcp` (the default) or `:api`. Each
-    bucket reads its own `<bucket>_rate_limit_max` and
-    `<bucket>_rate_limit_window_ms` platform settings; the `:api` pair,
-    unset, is the MCP pair's value.
+    bucket reads its own maximum and window (`Cyfr.RuntimeConfig.rate_limit/1`);
+    the `:api` pair, unset, is the MCP pair's value.
   - `:errors` — rejection renderer, default `CyfrWeb.ApiError`. A JSON-RPC
     route passes its own renderer.
 
-  The limits are platform settings, read on each request through
-  `Arca.PlatformSettings.effective/1` (defaults are generous — legitimate
-  MCP clients make many calls in a row: 120 requests a minute), pinned by
+  The limits protect the machine from one client address, so they are the
+  operator's, set in the machine's environment and read at boot:
   `CYFR_MCP_RATE_LIMIT_MAX` / `CYFR_MCP_RATE_LIMIT_WINDOW_MS` and
-  `CYFR_API_RATE_LIMIT_MAX` / `CYFR_API_RATE_LIMIT_WINDOW_MS`. They serve a
-  stale value, so a store that cannot answer throttles by the last value
-  read and refuses no one for it.
+  `CYFR_API_RATE_LIMIT_MAX` / `CYFR_API_RATE_LIMIT_WINDOW_MS` (defaults are
+  generous — legitimate MCP clients make many calls in a row: 120 requests
+  a minute).
 
   Counters live in `Prima.RateLimiter` (ETS) — per member, same caveat as
   `CyfrWeb.Plugs.AuthRateLimit`.
@@ -52,8 +50,7 @@ defmodule CyfrWeb.Plugs.MCPRateLimit do
 
   def call(conn, opts) do
     bucket = Keyword.fetch!(opts, :bucket)
-    max_requests = limit(bucket, "_rate_limit_max")
-    window_ms = limit(bucket, "_rate_limit_window_ms")
+    {max_requests, window_ms} = Cyfr.RuntimeConfig.rate_limit(bucket)
 
     ip = Sanctum.ClientIp.resolve(conn)
     key = {:rate_limit, bucket, ip}
@@ -65,19 +62,5 @@ defmodule CyfrWeb.Plugs.MCPRateLimit do
       {:deny, retry_after} ->
         CyfrWeb.RateLimitRefusal.halt(conn, retry_after, Keyword.fetch!(opts, :errors))
     end
-  end
-
-  # The bucket's own setting, else (the `:api` pair, unset) the MCP pair's.
-  # Both serve a stale value, so a store outage answers the last one read.
-  defp limit(bucket, suffix) do
-    case setting("#{bucket}#{suffix}") do
-      nil -> setting("#{@default_bucket}#{suffix}")
-      value -> value
-    end
-  end
-
-  defp setting(key) do
-    {:ok, value} = Arca.PlatformSettings.effective(key)
-    value
   end
 end
