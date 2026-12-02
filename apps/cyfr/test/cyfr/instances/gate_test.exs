@@ -70,6 +70,44 @@ defmodule Cyfr.Instances.GateTest do
     assert {:error, :closed} = Gate.open(instance)
   end
 
+  test "an admission its caller stopped waiting for leaves no ticket out",
+       %{instance: instance, gate: gate} do
+    :ok = Gate.open(instance)
+    test = self()
+    :ok = :sys.suspend(gate)
+
+    # The caller lives on, so its death cannot return a ticket the gate
+    # issues once it hears the admission.
+    holder =
+      spawn_link(fn ->
+        send(test, {:admitted, Gate.admit(instance)})
+
+        receive do
+          :stop -> :ok
+        end
+      end)
+
+    assert_receive {:admitted, {:error, :closed}}, 10_000
+    :ok = :sys.resume(gate)
+    assert Gate.tickets(instance) == 0
+    send(holder, :stop)
+  end
+
+  test "shut answers once the gate has shut, and not before", %{instance: instance, gate: gate} do
+    :ok = Gate.open(instance)
+    :ok = :sys.suspend(gate)
+    shutting = Task.async(fn -> Gate.shut(instance) end)
+
+    # Past a call's default wait (5 s): the gate has not heard the shut.
+    assert Task.yield(shutting, 6_000) == nil
+    assert Gate.state(instance) == :open
+
+    :ok = :sys.resume(gate)
+    assert Task.await(shutting) == :ok
+    assert Gate.state(instance) == :closed
+    assert {:error, :closed} = Gate.admit(instance)
+  end
+
   test "a gate that is gone admits nothing", %{instance: instance} do
     :ok = Gate.open(instance)
     :ok = stop_supervised(Gate)
