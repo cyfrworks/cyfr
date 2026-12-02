@@ -1263,7 +1263,10 @@ defmodule Aqua.CrewTest do
       Phoenix.ConnTest.build_conn()
       |> Sanctum.ClientIp.put_ingress(:loopback)
       |> CyfrWeb.ConnCase.admitted(ctx.instance)
-      |> Plug.Test.init_test_session(%{CyfrWeb.SignInResponse.session_key() => session.token})
+      |> Plug.Test.init_test_session(%{
+        CyfrWeb.SignInResponse.session_key() => session.token,
+        instance: ctx.instance.id
+      })
 
     {:ok, pane, _html} =
       live_isolated(conn, PrismWeb.ThreadPaneLive,
@@ -2414,7 +2417,10 @@ defmodule Aqua.CrewTest do
         Phoenix.ConnTest.build_conn()
         |> Sanctum.ClientIp.put_ingress(:loopback)
         |> CyfrWeb.ConnCase.admitted(ctx.instance)
-        |> Plug.Test.init_test_session(%{CyfrWeb.SignInResponse.session_key() => session.token})
+        |> Plug.Test.init_test_session(%{
+          CyfrWeb.SignInResponse.session_key() => session.token,
+          instance: ctx.instance.id
+        })
 
       {:ok, pane, _html} =
         live_isolated(conn, PrismWeb.ThreadPaneLive,
@@ -2495,7 +2501,10 @@ defmodule Aqua.CrewTest do
       Phoenix.ConnTest.build_conn()
       |> Sanctum.ClientIp.put_ingress(:loopback)
       |> CyfrWeb.ConnCase.admitted(ctx.instance)
-      |> Plug.Test.init_test_session(%{CyfrWeb.SignInResponse.session_key() => session.token})
+      |> Plug.Test.init_test_session(%{
+        CyfrWeb.SignInResponse.session_key() => session.token,
+        instance: ctx.instance.id
+      })
 
     {:ok, athanor} = Sanctum.Tenancy.Athanors.get(Instances.a(), ctx.athanor_id)
     [ref] = refs_of(delivered)

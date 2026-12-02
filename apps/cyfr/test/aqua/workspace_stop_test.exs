@@ -74,10 +74,10 @@ defmodule Aqua.WorkspaceStopTest do
   # Run at the test's exit, in a process of its own: bound to the suite's
   # CYFR for the deletes.
   defp forget!(athanor_id, user_id) do
-    {:ok, _} =
-      Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(Instances.a(), athanor_id))
-
     Arca.Instance.bind(Instances.a(), fn ->
+      {:ok, _} =
+        Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(Instances.a(), athanor_id))
+
       Arca.Repo.delete_all(from(a in "athanors", where: a.id == ^athanor_id))
       Arca.Repo.delete_all(from(u in "users", where: u.id == ^user_id))
     end)
