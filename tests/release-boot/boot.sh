@@ -898,7 +898,7 @@ step "a database built from another version of the schema is refused as that, be
 # refusal deadline: a release that does not stop on its own is no refusal
 # (`boot_refused`'s rule on 124 and 137).
 staled="$(cell_cyfr "$COPY" eval '[d] = Cyfr.Instances.Configured.held()
-{:ok, :ok} = Arca.Instance.Offline.with_file(Cyfr.Instances.Description.target(d), d.id, fn instance ->
+{:ok, :ok} = Arca.Instance.Offline.with_file(Cyfr.Instances.Description.target(d), d.id, fn instance, _slot ->
   :ok = Arca.ServerMetaStorage.compare_and_put(instance, Arca.SchemaFingerprint.key(), Arca.SchemaFingerprint.current(), "an-older-schema")
   %{} = Arca.Repo.query!("ALTER TABLE leases DROP COLUMN release")
   :ok
