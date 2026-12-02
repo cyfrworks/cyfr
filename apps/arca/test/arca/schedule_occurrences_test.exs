@@ -153,7 +153,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-occ-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
@@ -538,7 +538,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
   test "a live member's freshly claimed occurrence is nobody else's to recover", %{actor: actor} do
     member = "node-live-#{System.unique_integer([:positive])}"
-    boot = member <> "#boot_a"
+    boot = Arca.Test.SuiteBoot.activation()
     assert {:ok, _} = Arca.ControlPlane.take(member, boot, 60_000)
 
     schedule = due!(actor)
@@ -562,16 +562,19 @@ defmodule Arca.ScheduleOccurrencesTest do
        %{actor: actor} do
     member = "node-next-#{System.unique_integer([:positive])}"
     ended = Prima.Instance.new_activation()
-    current = Prima.Instance.new_activation()
+    current = Arca.Test.SuiteBoot.activation()
 
-    assert {:ok, _} = Arca.ControlPlane.take(member, ended, 60_000)
-    {:ok, left} = ScheduleOccurrences.claim(due!(actor), ended, cadence())
-
-    # The opening ended; the next one, another activation in the same BEAM,
-    # takes the row over once its lease has run out.
-    expire(member)
     assert {:ok, _} = Arca.ControlPlane.take(member, current, 60_000)
+    {:ok, left} = ScheduleOccurrences.claim(due!(actor), current, cadence())
     {:ok, held} = ScheduleOccurrences.claim(due!(actor), current, cadence())
+
+    # One left as an ended opening of the same CYFR left it: only the open
+    # opening writes a claim, so its claimant is put in place by hand.
+    {1, _} =
+      Arca.Repo.update_all(
+        from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^left.id),
+        set: [claimed_by: ended]
+      )
 
     # The cutoff is behind both claims: only the claimant decides.
     cutoff = DateTime.add(now(), -60_000, :millisecond)
@@ -584,7 +587,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
   test "a claimant still on the roster but past the cutoff is recoverable", %{actor: actor} do
     member = "node-stuck-#{System.unique_integer([:positive])}"
-    boot = member <> "#boot_a"
+    boot = Arca.Test.SuiteBoot.activation()
     assert {:ok, _} = Arca.ControlPlane.take(member, boot, 60_000)
 
     schedule = due!(actor)
@@ -1225,7 +1228,9 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
     # A claimant runs, as a deployment's does, and this member holds its
     # slot under a lease long enough for the case's own setup.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot_a", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end

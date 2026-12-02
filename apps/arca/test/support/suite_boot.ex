@@ -75,6 +75,18 @@ defmodule Arca.Test.SuiteBoot do
     :ok
   end
 
+  @doc """
+  The activation of the opening that runs now: the owner a case takes the
+  lease under, as the opening's own lease process does, since a slot of
+  any other activation is not the opening's
+  (`Arca.ControlPlane.member_slot/0`).
+  """
+  @spec activation() :: Prima.Instance.activation()
+  def activation do
+    {:ok, %Prima.Instance{activation: activation}, _target} = Arca.Instance.current()
+    activation
+  end
+
   @doc "The id of the suite's CYFR, which its file records."
   @spec instance_id() :: Prima.Instance.id()
   def instance_id, do: @instance_id

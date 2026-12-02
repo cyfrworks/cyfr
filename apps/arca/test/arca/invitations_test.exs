@@ -355,7 +355,7 @@ defmodule Arca.InvitationsOwnerTest do
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "invitations-owner-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     {:ok, slot: slot}
   end
 

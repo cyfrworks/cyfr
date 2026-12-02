@@ -42,7 +42,7 @@ defmodule Arca.CronScheduleTest do
     # checks the slot live, and a case that loses it does so on purpose.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-feeds-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
     actor = %Prima.Actor{
       athanor_id: @athanor,
@@ -913,7 +913,9 @@ defmodule Arca.CronScheduleTakeoverTest do
     # A claimant runs, as a deployment's does, and this member holds its
     # slot under a lease long enough for the case's own setup.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot_a", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end

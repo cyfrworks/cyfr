@@ -43,11 +43,14 @@ defmodule Arca.Instance do
 
   While it runs, the opening it was started with is Arca's open instance
   (`current/0`), whose activation is the lease's owner
-  (`Arca.ControlPlane.owner/0`). Before it starts and once it has stopped
-  there is none. It is recorded in this supervisor's own `init/1`, before
-  any child starts, beside this supervisor's pid, so a supervisor that is
-  gone, however it went, leaves no instance behind: `current/0` answers
-  one only while the pid it was recorded with is alive.
+  (`Arca.ControlPlane.owner/0`) once it holds the lease and its owner has
+  declared it open. Before it starts and once it has stopped there is
+  none. It is recorded in this supervisor's own `init/1`, before any child
+  starts, beside this supervisor's pid, so a supervisor that is gone,
+  however it went, leaves no instance behind: `current/0` answers one only
+  while the pid it was recorded with is alive. The lease's cached standing
+  is cleared there first (`Arca.ControlPlane.reset/0`), so nothing an
+  ended opening cached is read as this one's.
   """
 
   use Supervisor
@@ -98,6 +101,7 @@ defmodule Arca.Instance do
 
   @impl true
   def init({instance, target}) do
+    :ok = Arca.ControlPlane.reset()
     :persistent_term.put(@current_key, {self(), instance, target})
 
     pool = [database: target.database]
