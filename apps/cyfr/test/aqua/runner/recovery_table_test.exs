@@ -8,8 +8,8 @@ defmodule Aqua.Runner.RecoveryTableTest do
   it and waits for its sender, the launch never dispatched again; a
   launch step never dispatched leaves the turn to continue, and a turn
   another process holds is left to it. A running turn whose take finds
-  this member's slot taken by a successor is left to the slot's holder,
-  with nothing written.
+  this member's slot taken by a successor refuses the plan as a lost
+  slot, with nothing written: its turns are the slot holder's.
   """
 
   use ExUnit.Case, async: false
@@ -249,21 +249,21 @@ defmodule Aqua.Runner.RecoveryTableTest do
 
   # This member still believes it holds its slot (its cached standing)
   # after a successor took it over: the take's own transaction finds the
-  # slot lost and writes nothing, and the turn is the slot holder's to
-  # recover, never given up here as one that could not be taken over.
+  # slot lost and writes nothing, and the plan is refused as a lost slot,
+  # never answered with the turn given up as one that could not be taken.
   describe "a slot a successor took" do
-    test "a running turn's takeover is left to the slot's holder, nothing written", %{ctx: ctx} do
+    test "a running turn's takeover refuses the plan, nothing written", %{ctx: ctx} do
       turn = started!(ctx)
       slot = Arca.Test.Lease.hold!()
       :ok = Arca.Test.Lease.take_over!(slot)
       before = rows(ctx, turn)
 
-      assert {:ok, []} = RecoveryTable.plan(ctx, turn.thread_id)
+      assert {:error, :control_plane_lost} = RecoveryTable.plan(ctx, turn.thread_id)
       assert rows(ctx, turn) == before
       assert {:ok, %{status: "running", recovery_attempts: 0}} = elem(before, 0)
     end
 
-    test "a running turn holding an unknown outcome is not set down, nothing written", %{
+    test "a running turn holding an unknown outcome is not set down: the plan is refused", %{
       ctx: ctx
     } do
       turn = started!(ctx)
@@ -272,7 +272,7 @@ defmodule Aqua.Runner.RecoveryTableTest do
       :ok = Arca.Test.Lease.take_over!(slot)
       before = rows(ctx, turn)
 
-      assert {:ok, []} = RecoveryTable.plan(ctx, turn.thread_id)
+      assert {:error, :control_plane_lost} = RecoveryTable.plan(ctx, turn.thread_id)
       assert rows(ctx, turn) == before
       assert {:ok, %{status: "running"}} = elem(before, 0)
       assert aborted(ctx, turn) == []

@@ -17,9 +17,13 @@ defmodule Aqua.Runner.RecoveryTable do
   none of these: it is answered held, and nothing is written for it. Every
   take is made from the fence the turn was read with; a turn whose fence
   moved, or which left the state it was read in, belongs to whoever moved
-  it and has no action, and so does a turn whose take finds this member's
-  slot lost (`:not_owner`): the take wrote nothing, and the turn is the
-  slot holder's to recover.
+  it and has no action.
+
+  A take whose own transaction finds this member's slot lost
+  (`:not_owner`) wrote nothing, and the plan is refused
+  `{:error, :control_plane_lost}` with nothing taken after it: the
+  thread's turns are the slot holder's to recover, and a runner that
+  lost its slot acts on none of them.
 
   Every take here goes through the thread's claim, in the transaction
   that counts the recovery (`Aqua.Tape.bump_recovery/2`,
@@ -38,13 +42,14 @@ defmodule Aqua.Runner.RecoveryTable do
           | {:held, Tape.turn(), pid()}
           | {:uncertain, Tape.turn(), String.t()}
 
-  # A take refused for one of these wrote nothing and leaves the turn to
-  # another: it moved since it was read, or this member lost its slot.
-  @not_ours [:superseded, :not_open, :not_running, :not_owner]
+  # A take refused for one of these found the turn moved since it was read.
+  @moved [:superseded, :not_open, :not_running]
 
   @doc """
   The action for every open root turn of the thread, oldest first.
-  A store that cannot answer refuses: no plan is not an empty plan.
+  A store that cannot answer refuses: no plan is not an empty plan. A
+  take that finds this member's slot lost refuses
+  `{:error, :control_plane_lost}`.
   """
   @spec plan(Context.t(), String.t()) :: {:ok, [action()]} | {:error, term()}
   def plan(%Context{} = ctx, thread_id), do: plan_turns(ctx, thread_id, fn _turn -> true end)
@@ -59,10 +64,14 @@ defmodule Aqua.Runner.RecoveryTable do
 
   defp plan_turns(ctx, thread_id, wanted?) do
     with {:ok, turns} <- Tape.open_turns(ctx, thread_id) do
-      {:ok,
-       turns
-       |> Enum.filter(wanted?)
-       |> Enum.flat_map(&List.wrap(action(ctx, &1)))}
+      turns
+      |> Enum.filter(wanted?)
+      |> Enum.reduce_while({:ok, []}, fn turn, {:ok, planned} ->
+        case action(ctx, turn) do
+          {:error, :control_plane_lost} = lost -> {:halt, lost}
+          action -> {:cont, {:ok, planned ++ List.wrap(action)}}
+        end
+      end)
     end
   end
 
@@ -107,7 +116,7 @@ defmodule Aqua.Runner.RecoveryTable do
            }) do
       classify(ctx, paused)
     else
-      {:error, reason} when reason in @not_ours ->
+      {:error, reason} when reason in @moved ->
         nil
 
       {:error, reason} ->
@@ -129,7 +138,10 @@ defmodule Aqua.Runner.RecoveryTable do
       {:ok, paused} ->
         {:wait, paused}
 
-      {:error, reason} when reason in @not_ours ->
+      {:error, :not_owner} ->
+        {:error, :control_plane_lost}
+
+      {:error, reason} when reason in @moved ->
         nil
 
       {:error, reason} ->
@@ -148,7 +160,10 @@ defmodule Aqua.Runner.RecoveryTable do
       {:error, :recovery_exhausted} ->
         {:uncertain, turn, "the turn was interrupted too many times"}
 
-      {:error, reason} when reason in @not_ours ->
+      {:error, :not_owner} ->
+        {:error, :control_plane_lost}
+
+      {:error, reason} when reason in @moved ->
         nil
 
       {:error, reason} ->
