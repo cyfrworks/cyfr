@@ -19,6 +19,7 @@ defmodule Sanctum.TwoCyfrsTest do
     FrameCredential,
     PairedClient,
     PersonIdentity,
+    ServerAllowlistEntry,
     Session,
     User
   }
@@ -351,7 +352,8 @@ defmodule Sanctum.TwoCyfrsTest do
   end
 
   # Every row of the person `user_id` a sign-in or a device's redemption
-  # reads, copied from A's file into B's.
+  # reads, copied from A's file into B's: the door's allow of their
+  # account among them.
   defp mirror_person!(user_id) do
     identifiers =
       Arca.Instance.bind(Instances.a(), fn ->
@@ -364,6 +366,11 @@ defmodule Sanctum.TwoCyfrsTest do
     mirror!(from(t in Athanor, where: t.owner_user_id == ^user_id))
     mirror!(from(i in PersonIdentity, where: i.user_id == ^user_id))
     mirror!(from(h in DirectoryHead, where: h.identifier in ^identifiers))
+
+    mirror!(
+      from(d in ServerAllowlistEntry, where: d.kind == "identifier" and d.value in ^identifiers)
+    )
+
     mirror!(from(c in PairedClient, where: c.user_id == ^user_id))
     mirror!(from(c in DeviceCertificate, where: c.user_id == ^user_id))
     mirror!(from(s in Session, where: s.user_id == ^user_id))
