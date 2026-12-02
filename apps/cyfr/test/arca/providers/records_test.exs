@@ -398,8 +398,10 @@ defmodule Arca.Providers.RecordsTest do
     end
 
     test "a kind whose store refuses renders as retention cleanup unavailable", %{ctx: ctx} do
-      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
-      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      instance = Arca.Test.SuiteBoot.instance()
+      cached = Arca.ControlPlane.cached_state(instance)
+      on_exit(fn -> Arca.ControlPlane.restore_cached_state(instance, cached) end)
+      Arca.ControlPlane.record(instance, :lost)
 
       assert {:error, {:unavailable, "Retention cleanup"} = reason} =
                MCP.handle("retention", actor(ctx), %{

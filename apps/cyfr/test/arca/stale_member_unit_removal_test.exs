@@ -31,12 +31,6 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   @sentinel "cyfr-manifest.json"
   @observer :stale_member_unit_removal_observer
 
-  @slot_keys [
-    {ControlPlane, :standing},
-    {ControlPlane, :generation},
-    {ControlPlane, :slot}
-  ]
-
   # A declared provider whose one operation removes a unit through the
   # facade, as `Compendium.Registry`'s cleanup does: it tells the test it
   # was admitted, then waits to be resumed.
@@ -283,15 +277,11 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   # slot: the umbrella's test configuration runs none. Restored when the
   # case ends, registered before anything changes.
   defp claimant!(name) do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
