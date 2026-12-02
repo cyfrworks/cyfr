@@ -8,8 +8,8 @@ defmodule Emissary.Web.HealthController do
   - `/api/health` — liveness probe (always 200)
   - `/api/health/ready` — readiness probe (checks DB + cache)
 
-  Readiness is the open opening's (`Arca.Instance.current/0`): between
-  openings it answers 503, `{"status": "not_ready", "opening": "none"}`,
+  Readiness is the live opening's (`Cyfr.Instances.open_instances/0`):
+  between openings it answers 503, `{"status": "not_ready", "opening": "none"}`,
   and reads nothing an opening owns. A probe's cached result is the
   activation's it was probed under, so it never outlives its opening.
   """
@@ -42,9 +42,9 @@ defmodule Emissary.Web.HealthController do
   end
 
   def ready(conn, _params) do
-    case Arca.Instance.current() do
-      {:ok, %Prima.Instance{activation: activation}, _target} -> ready_under(conn, activation)
-      :none -> no_opening(conn)
+    case Cyfr.Instances.open_instances() do
+      [%Prima.Instance{activation: activation} | _] -> ready_under(conn, activation)
+      [] -> no_opening(conn)
     end
   end
 
