@@ -30,6 +30,7 @@ defmodule Arca.ExecutionReadThreadsTest do
   defp admit!(attrs) do
     {:ok, %{execution: row}} =
       Execution.admit(
+        Arca.Test.Actor.instance(),
         Map.merge(
           %{
             id: "exec_threads_#{System.unique_integer([:positive])}",
@@ -153,6 +154,7 @@ defmodule Arca.ExecutionReadThreadsTest do
 
       assert {:error, :invalid_read_threads} =
                Execution.admit(
+                 Arca.Test.Actor.instance(),
                  %{
                    id: id,
                    root_execution_id: id,

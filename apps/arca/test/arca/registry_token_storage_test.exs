@@ -17,7 +17,7 @@ defmodule Arca.RegistryTokenStorageTest do
 
   defp put!(user, registry, slug, ct \\ "ciphertext") do
     :ok =
-      RegistryTokenStorage.put(%{
+      RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
         user_id: user,
         registry: registry,
         namespace_slug: slug,
@@ -28,7 +28,9 @@ defmodule Arca.RegistryTokenStorageTest do
   test "put/get round-trip stores ciphertext verbatim" do
     put!(@user, @reg, "alice", <<1, 2, 3>>)
 
-    assert {:ok, row} = RegistryTokenStorage.get(@user, @reg, "alice")
+    assert {:ok, row} =
+             RegistryTokenStorage.get(Arca.Test.SuiteBoot.instance(), @user, @reg, "alice")
+
     assert row.credential_ciphertext == <<1, 2, 3>>
     assert row.user_id == @user
     assert %DateTime{} = row.issued_at
@@ -38,15 +40,18 @@ defmodule Arca.RegistryTokenStorageTest do
     put!(@user, @reg, "alice", "first")
     put!(@user, @reg, "alice", "second")
 
-    assert {:ok, row} = RegistryTokenStorage.get(@user, @reg, "alice")
+    assert {:ok, row} =
+             RegistryTokenStorage.get(Arca.Test.SuiteBoot.instance(), @user, @reg, "alice")
+
     assert row.credential_ciphertext == "second"
 
-    assert {:ok, rows} = RegistryTokenStorage.list(@user, @reg)
+    assert {:ok, rows} = RegistryTokenStorage.list(Arca.Test.SuiteBoot.instance(), @user, @reg)
     assert length(rows) == 1
   end
 
   test "get misses are :not_found" do
-    assert {:error, :not_found} = RegistryTokenStorage.get(@user, @reg, "missing")
+    assert {:error, :not_found} =
+             RegistryTokenStorage.get(Arca.Test.SuiteBoot.instance(), @user, @reg, "missing")
   end
 
   test "list is scoped to user and registry, ordered by slug" do
@@ -55,7 +60,7 @@ defmodule Arca.RegistryTokenStorageTest do
     put!(@user, "other.registry", "alice")
     put!(@user2, @reg, "bob")
 
-    assert {:ok, rows} = RegistryTokenStorage.list(@user, @reg)
+    assert {:ok, rows} = RegistryTokenStorage.list(Arca.Test.SuiteBoot.instance(), @user, @reg)
     assert Enum.map(rows, & &1.namespace_slug) == ["alice", "stripe.com"]
   end
 
@@ -65,18 +70,42 @@ defmodule Arca.RegistryTokenStorageTest do
 
     # A token stored since the read is kept.
     put!(@user, @reg, "alice", "fresh")
-    assert :ok = RegistryTokenStorage.delete_if_unchanged(@user, @reg, "alice", "refused")
+
+    assert :ok =
+             RegistryTokenStorage.delete_if_unchanged(
+               Arca.Test.SuiteBoot.instance(),
+               @user,
+               @reg,
+               "alice",
+               "refused"
+             )
 
     assert {:ok, %{credential_ciphertext: "fresh"}} =
-             RegistryTokenStorage.get(@user, @reg, "alice")
+             RegistryTokenStorage.get(Arca.Test.SuiteBoot.instance(), @user, @reg, "alice")
 
-    assert :ok = RegistryTokenStorage.delete_if_unchanged(@user, @reg, "alice", "fresh")
-    assert {:error, :not_found} = RegistryTokenStorage.get(@user, @reg, "alice")
+    assert :ok =
+             RegistryTokenStorage.delete_if_unchanged(
+               Arca.Test.SuiteBoot.instance(),
+               @user,
+               @reg,
+               "alice",
+               "fresh"
+             )
+
+    assert {:error, :not_found} =
+             RegistryTokenStorage.get(Arca.Test.SuiteBoot.instance(), @user, @reg, "alice")
 
     # Another person's row of the same namespace is theirs.
     assert {:ok, %{credential_ciphertext: "refused"}} =
-             RegistryTokenStorage.get(@user2, @reg, "alice")
+             RegistryTokenStorage.get(Arca.Test.SuiteBoot.instance(), @user2, @reg, "alice")
 
-    assert :ok = RegistryTokenStorage.delete_if_unchanged(@user, @reg, "alice", "fresh")
+    assert :ok =
+             RegistryTokenStorage.delete_if_unchanged(
+               Arca.Test.SuiteBoot.instance(),
+               @user,
+               @reg,
+               "alice",
+               "fresh"
+             )
   end
 end

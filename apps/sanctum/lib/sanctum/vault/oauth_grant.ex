@@ -126,7 +126,7 @@ defmodule Sanctum.Vault.OAuthGrant do
         actor: Context.actor(ctx)
       }
 
-      Arca.Cache.put({ctx.instance.id, :vault_oauth_pending, state}, pending, @pending_ttl_ms)
+      Sanctum.CyfrCache.put(ctx.instance, {:vault_oauth_pending, state}, pending, @pending_ttl_ms)
 
       # Provider-specific knobs go UNDER the parameters this server minted:
       # `extra_params` is caller data (an entry's stored endpoints), and
@@ -355,7 +355,7 @@ defmodule Sanctum.Vault.OAuthGrant do
 
   defp fetch_pending(instance, state) do
     # Consume state atomically so replayed or concurrent callbacks fail.
-    case Arca.Cache.take({instance.id, :vault_oauth_pending, state}) do
+    case Sanctum.CyfrCache.take(instance, {:vault_oauth_pending, state}) do
       {:ok, pending} -> {:ok, pending}
       :miss -> {:error, :unknown_state}
     end

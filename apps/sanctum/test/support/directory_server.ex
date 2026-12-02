@@ -659,7 +659,7 @@ defmodule Sanctum.Test.DirectoryServer do
     binding = {:channel, "directory-server-proof"}
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:confirm, binding,
+      Sanctum.SignIn.request(ctx.instance, :confirm, binding,
         ctx: ctx,
         ref: Prima.Confirmation.ref(id),
         identifier: account.identifier,

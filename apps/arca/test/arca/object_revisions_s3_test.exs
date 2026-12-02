@@ -47,35 +47,40 @@ defmodule Arca.ObjectRevisionsS3Test do
 
   setup_all do
     prefix = S3Env.run_prefix("objectrevisions")
-    previous = S3Env.configure!(prefix: prefix)
+    put_s3_storage!(prefix)
     :ok = S3Env.create_bucket!()
-    on_exit(fn -> S3Env.restore(previous) end)
     S3Env.guard!(prefix)
 
     :ok
   end
 
+  # The object store this run's prefix names, as the bound storage every
+  # S3 call reads (`:test_storage`), put back when the suite ends.
+  defp put_s3_storage!(prefix) do
+    previous = Application.fetch_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:s3, S3Env.config(prefix: prefix)})
+
+    on_exit(fn ->
+      case previous do
+        {:ok, storage} -> Application.put_env(:arca, :test_storage, storage)
+        :error -> Application.delete_env(:arca, :test_storage)
+      end
+    end)
+  end
+
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    previous = Application.get_env(:arca, :storage_adapter)
     athanor_id = "ath_ors3_#{System.unique_integer([:positive])}"
     actor = Arca.Test.Actor.local(athanor_id: athanor_id)
 
-    on_exit(fn ->
-      Arca.Usage.invalidate(actor)
-      restore_adapter(previous)
-    end)
+    on_exit(fn -> Arca.Usage.invalidate(actor) end)
 
-    Application.put_env(:arca, :storage_adapter, Arca.Adapters.S3)
     Arca.Cache.init()
     Arca.Test.Actor.athanor!(athanor_id)
     Arca.Usage.invalidate(actor)
 
-    {:ok, actor: actor, previous_adapter: previous}
+    {:ok, actor: actor}
   end
-
-  defp restore_adapter(nil), do: Application.delete_env(:arca, :storage_adapter)
-  defp restore_adapter(previous), do: Application.put_env(:arca, :storage_adapter, previous)
 
   # ---------------------------------------------------------------------------
   # Helpers: one writer's steps, and the state a reader sees
@@ -281,12 +286,18 @@ defmodule Arca.ObjectRevisionsS3Test do
     assert [_one] = generations(actor, path)
 
     unknown = ["data", "unknown.txt"]
-    Application.put_env(:arca, :storage_adapter, Arca.ObjectRevisionsS3Test.UnknownStore)
+
+    Prima.Test.Env.put_app_env(
+      :arca,
+      :test_storage_adapter,
+      Arca.ObjectRevisionsS3Test.UnknownStore
+    )
+
     assert {:error, :unknown} = Arca.put_if_none_match(actor, unknown, "maybe", cap: :exempt)
     assert {:error, :not_found} = Arca.get(actor, unknown)
     refute Arca.exists?(actor, unknown)
 
-    Application.put_env(:arca, :storage_adapter, Arca.Adapters.S3)
+    Application.delete_env(:arca, :test_storage_adapter)
     assert :ok = Arca.put_if_none_match(actor, unknown, "sure")
     assert {:ok, "sure"} = Arca.get(actor, unknown)
   end
@@ -589,6 +600,7 @@ defmodule Arca.ObjectRevisionsS3Test do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        actor.instance,
         %{
           id: "exec_ors3_#{n}",
           reference: "r:local.files:0.1.0",
@@ -677,7 +689,12 @@ defmodule Arca.ObjectRevisionsS3Test do
   # released first, its attempts and write intents with it.
   defp purge!(w) do
     {:ok, []} = Arca.ExecutionPayloads.release(w.actor, [w.execution.id])
-    {:ok, 1} = Arca.Execution.delete_ids([w.execution.id], athanor_id: w.actor.athanor_id)
+
+    {:ok, 1} =
+      Arca.Execution.delete_ids(w.actor.instance, [w.execution.id],
+        athanor_id: w.actor.athanor_id
+      )
+
     assert {:error, :not_found} = Arca.Execution.read_threads(w.actor, w.execution.id)
   end
 

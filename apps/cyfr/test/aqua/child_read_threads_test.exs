@@ -52,7 +52,7 @@ defmodule Aqua.ChildReadThreadsTest do
     # is removed, and nothing else, when the test ends.
     ctx = ScriptedWorker.athanor!(Sanctum.TestContext.local(:prism))
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
     on_exit(fn -> File.rm_rf!(tree) end)
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))

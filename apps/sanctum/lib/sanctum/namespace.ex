@@ -38,7 +38,7 @@ defmodule Sanctum.Namespace do
   # never reads `:namespace_cache_ttl_ms`, a test seam only a test build
   # reads (`Prima.TestSeam.value/2`); the test config sets it to 0, since a sandbox
   # rollback is a write no invalidation sees. At 0 an entry is expired on
-  # arrival (`Arca.Cache.get/1` serves one only before its expiry), so every
+  # arrival (`Sanctum.CyfrCache.get/2` serves one only before its expiry), so every
   # read asks the row.
   @cache_ttl_ms 60_000
 
@@ -73,7 +73,7 @@ defmodule Sanctum.Namespace do
   """
   @spec invalidate(Prima.Instance.t(), String.t() | term()) :: :ok
   def invalidate(instance, user_id) when is_binary(user_id) do
-    Arca.Cache.invalidate({instance.id, :namespace_slug, user_id})
+    Sanctum.CyfrCache.invalidate(instance, {:namespace_slug, user_id})
     :ok
   end
 
@@ -90,14 +90,14 @@ defmodule Sanctum.Namespace do
   """
   @spec lookup_status(Prima.Instance.t(), String.t() | nil) :: status()
   def lookup_status(instance, user_id) when is_binary(user_id) and user_id != "" do
-    key = {instance.id, :namespace_slug, user_id}
+    key = {:namespace_slug, user_id}
     # The bound is a test seam only a test build reads.
     ttl =
       Prima.TestSeam.value(@cache_ttl_ms, fn ->
         Application.get_env(:sanctum, :namespace_cache_ttl_ms, @cache_ttl_ms)
       end)
 
-    case Arca.Cache.get(key) do
+    case Sanctum.CyfrCache.get(instance, key) do
       {:ok, slug} ->
         {:ok, slug}
 
@@ -105,7 +105,7 @@ defmodule Sanctum.Namespace do
         case Users.get(instance, user_id) do
           {:ok, %{namespace: slug}} when is_binary(slug) ->
             if Prima.EntryRef.valid_personal_slug?(slug) do
-              Arca.Cache.put(key, slug, ttl)
+              Sanctum.CyfrCache.put(instance, key, slug, ttl)
               {:ok, slug}
             else
               Logger.warning(

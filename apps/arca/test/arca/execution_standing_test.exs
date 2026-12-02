@@ -43,24 +43,38 @@ defmodule Arca.ExecutionStandingTest do
     grant = Actor.grant(actor.athanor_id)
 
     assert {:ok, %{attempt: %{athanor_generation: generation}}} =
-             Arca.Execution.admit(attrs(actor), Actor.standing(actor.athanor_id))
+             Arca.Execution.admit(
+               Arca.Test.Actor.instance(),
+               attrs(actor),
+               Actor.standing(actor.athanor_id)
+             )
 
     assert generation == grant.generation
 
     missing = attrs(actor)
-    assert {:error, :missing_grant} = Arca.Execution.admit(missing, [])
-    assert {:error, :missing_grant} = Arca.Execution.admit(missing, grant: grant)
-    assert {:error, :missing_grant} = Arca.Execution.admit(missing, verify: &Actor.admits/1)
 
     assert {:error, :missing_grant} =
-             Arca.Execution.admit(missing,
+             Arca.Execution.admit(Arca.Test.Actor.instance(), missing, [])
+
+    assert {:error, :missing_grant} =
+             Arca.Execution.admit(Arca.Test.Actor.instance(), missing, grant: grant)
+
+    assert {:error, :missing_grant} =
+             Arca.Execution.admit(Arca.Test.Actor.instance(), missing, verify: &Actor.admits/1)
+
+    assert {:error, :missing_grant} =
+             Arca.Execution.admit(Arca.Test.Actor.instance(), missing,
                grant: %{grant | generation: 0},
                verify: &Actor.admits/1
              )
 
     # A grant of another athanor is not this row's.
     assert {:error, :not_standing} =
-             Arca.Execution.admit(missing, Actor.standing("ath_other"))
+             Arca.Execution.admit(
+               Arca.Test.Actor.instance(),
+               missing,
+               Actor.standing("ath_other")
+             )
 
     refute Arca.Repo.get(Arca.Schemas.Execution, missing.id)
   end
@@ -70,17 +84,26 @@ defmodule Arca.ExecutionStandingTest do
     refused = attrs(actor)
 
     assert {:error, :unavailable} =
-             Arca.Execution.admit(refused, grant: grant, verify: unavailable())
+             Arca.Execution.admit(Arca.Test.Actor.instance(), refused,
+               grant: grant,
+               verify: unavailable()
+             )
 
     refute Arca.Repo.get(Arca.Schemas.Execution, refused.id)
 
     {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(attrs(actor), Actor.standing(actor.athanor_id))
+      Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
+        attrs(actor),
+        Actor.standing(actor.athanor_id)
+      )
 
     down = [grant: :stored, verify: unavailable()]
     later = DateTime.add(DateTime.utc_now(), 300, :second)
 
-    assert :unavailable = ExecutionAttempts.renew(attempt.attempt, later, down)
+    assert :unavailable =
+             ExecutionAttempts.renew(Arca.Test.Actor.instance(), attempt.attempt, later, down)
+
     assert {:error, :unavailable} = ExecutionAttempts.claim(actor, attempt.attempt, 1, "r", down)
     assert :ok = ExecutionAttempts.claim(actor, attempt.attempt, 1, "r", Actor.stored())
 
@@ -128,13 +151,19 @@ defmodule Arca.ExecutionStandingTest do
 
   test "a stamp that is not the attempt's own writes nothing", %{actor: actor} do
     {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(attrs(actor), Actor.standing(actor.athanor_id))
+      Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
+        attrs(actor),
+        Actor.standing(actor.athanor_id)
+      )
 
     grant = Actor.grant(actor.athanor_id)
     stale = [grant: %{grant | generation: grant.generation + 1}, verify: &Actor.admits/1]
     later = DateTime.add(DateTime.utc_now(), 300, :second)
 
-    assert :lost = ExecutionAttempts.renew(attempt.attempt, later, stale)
+    assert :lost =
+             ExecutionAttempts.renew(Arca.Test.Actor.instance(), attempt.attempt, later, stale)
+
     assert {:error, :lost} = ExecutionAttempts.claim(actor, attempt.attempt, 1, "r", stale)
     assert false == ExecutionAttempts.held?(actor, attempt.attempt, 1, "r", stale)
 
@@ -166,7 +195,11 @@ defmodule Arca.ExecutionStandingTest do
     actor: actor
   } do
     {:ok, %{execution: execution, attempt: attempt}} =
-      Arca.Execution.admit(attrs(actor), Actor.standing(actor.athanor_id))
+      Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
+        attrs(actor),
+        Actor.standing(actor.athanor_id)
+      )
 
     done = %{completed_at: DateTime.utc_now(), duration_ms: 1}
     grant = Actor.grant(actor.athanor_id)
@@ -207,20 +240,24 @@ defmodule Arca.ExecutionStandingTest do
 
   test "a child inherits its parent's stamp, and a successor its predecessor's", %{actor: actor} do
     {:ok, %{execution: parent, attempt: parent_attempt}} =
-      Arca.Execution.admit(attrs(actor), Actor.standing(actor.athanor_id))
+      Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
+        attrs(actor),
+        Actor.standing(actor.athanor_id)
+      )
 
     grant = Actor.grant(actor.athanor_id)
     child = attrs(actor, %{parent_execution_id: parent.id, root_execution_id: parent.id})
 
     assert {:error, :not_standing} =
-             Arca.Execution.admit(child,
+             Arca.Execution.admit(Arca.Test.Actor.instance(), child,
                parent_attempt: parent_attempt.attempt,
                grant: %{grant | generation: grant.generation + 1},
                verify: &Actor.admits/1
              )
 
     assert {:ok, %{attempt: %{athanor_generation: inherited}}} =
-             Arca.Execution.admit(child,
+             Arca.Execution.admit(Arca.Test.Actor.instance(), child,
                parent_attempt: parent_attempt.attempt,
                grant: grant,
                verify: &Actor.admits/1
@@ -262,7 +299,13 @@ defmodule Arca.ExecutionStandingLockTest do
   alias Arca.Test.Actor
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # The suite's pool, bound for `fun`'s length: the case's tasks are
+  # entered into no CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     athanor_id = Prima.UUID7.generate_id("ath")
@@ -360,7 +403,10 @@ defmodule Arca.ExecutionStandingLockTest do
     admitter =
       Task.async(fn ->
         unboxed(fn ->
-          Arca.Execution.admit(row, grant: grant, verify: holding(test, :admission))
+          Arca.Execution.admit(Arca.Test.Actor.instance(), row,
+            grant: grant,
+            verify: holding(test, :admission)
+          )
         end)
       end)
 
@@ -379,7 +425,7 @@ defmodule Arca.ExecutionStandingLockTest do
 
     unboxed(fn ->
       assert :lost =
-               Arca.ExecutionAttempts.renew(attempt.attempt, later,
+               Arca.ExecutionAttempts.renew(Arca.Test.Actor.instance(), attempt.attempt, later,
                  grant: :stored,
                  verify: &Actor.verify/1
                )
@@ -415,7 +461,12 @@ defmodule Arca.ExecutionStandingLockTest do
 
     admitter =
       Task.async(fn ->
-        unboxed(fn -> Arca.Execution.admit(row, grant: grant, verify: &Actor.verify/1) end)
+        unboxed(fn ->
+          Arca.Execution.admit(Arca.Test.Actor.instance(), row,
+            grant: grant,
+            verify: &Actor.verify/1
+          )
+        end)
       end)
 
     refute Task.yield(admitter, 300), "the admission decided while the archive held the athanor"

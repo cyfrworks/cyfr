@@ -527,7 +527,7 @@ defmodule Aqua.ProgramTest do
       [opening, _context] =
         String.split(start["system"], "\n\n---\n\n## Runtime Context\n\n", parts: 2)
 
-      {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent("aqua")
+      {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent(Instances.a(), "aqua")
 
       assert opening ==
                String.trim_trailing(prompt) <>
@@ -4117,7 +4117,7 @@ defmodule Aqua.ProgramTest do
          %{ctx: ctx, thread: thread, row: row, fake: fake} do
       %{first: first, other: other, kept: kept} = first_turn!(ctx, thread, row, fake)
       assert {:ok, _} = Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), row.name)
-      :ok = Opus.Programs.end_mounts(ctx.athanor_id, row.id)
+      :ok = Opus.Programs.end_mounts(Instances.a(), ctx.athanor_id, row.id)
 
       moved = brain_row!(ctx, "claude-next")
       next = accept!(ctx, thread, moved, "second")
@@ -4739,7 +4739,7 @@ defmodule Aqua.ProgramTest do
       committed!(ctx, thread, 4, "boot-two")
 
       assert {:ok, %{expired?: false, due_ms: due}} = Tape.brain_silence(ctx, thread.id)
-      assert due > Opus.Brain.silence_ms() - 60_000
+      assert due > Opus.Brain.silence_ms(Instances.a()) - 60_000
       say(fake, row, idle(next, [input.id]))
       assert :completed = Task.await(loop, 30_000)
     end
@@ -5158,7 +5158,7 @@ defmodule Aqua.ProgramTest do
           deliver: "post",
           row_id: cut.id,
           generation: 0,
-          silence_ms: Opus.Brain.silence_ms()
+          silence_ms: Opus.Brain.silence_ms(Instances.a())
         })
 
       Process.exit(attendant, :kill)
@@ -5679,7 +5679,7 @@ defmodule Aqua.ProgramTest do
           # one handed and held, the two lines after it are read as one.
           hold!(attendant)
           say(fake, row, text(turn, "msg_0", "still here", :none))
-          holder = Opus.Brain.whereis(ctx.athanor_id, thread.id)
+          holder = Opus.Brain.whereis(Instances.a(), ctx.athanor_id, thread.id)
 
           Prima.Test.Wait.wait_until(
             fn -> :sys.get_state(holder).handed == 6 end,
@@ -5709,7 +5709,7 @@ defmodule Aqua.ProgramTest do
       turn = accept!(ctx, thread, row, "work on it")
       %{loop: loop, input: input, start: first} = working!(ctx, thread, row, fake, turn)
       [{gone, _}] = running_sessions(fake, row)
-      Process.exit(Opus.Brain.whereis(ctx.athanor_id, thread.id), :kill)
+      Process.exit(Opus.Brain.whereis(Instances.a(), ctx.athanor_id, thread.id), :kill)
       assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 10_000
 
       Prima.Test.Wait.wait_until(
@@ -5770,7 +5770,7 @@ defmodule Aqua.ProgramTest do
       Scripted.end_sessions(fake, row.id)
 
       Prima.Test.Wait.wait_until(
-        fn -> Opus.Brain.whereis(ctx.athanor_id, thread.id) == nil end,
+        fn -> Opus.Brain.whereis(Instances.a(), ctx.athanor_id, thread.id) == nil end,
         10_000,
         "the dead driver's holder to end"
       )
@@ -5924,7 +5924,7 @@ defmodule Aqua.ProgramTest do
       [_first, steered] = inputs(ctx, turn)
 
       # The service has the post when its holder dies with the answer.
-      Process.exit(Opus.Brain.whereis(ctx.athanor_id, thread.id), :kill)
+      Process.exit(Opus.Brain.whereis(Instances.a(), ctx.athanor_id, thread.id), :kill)
       send(service, :go)
       assert %{"t" => "post", "id" => written} = sent()
       assert written == steered.id
@@ -6000,7 +6000,7 @@ defmodule Aqua.ProgramTest do
       # The holder dies and its close is out, so the replacement's open is
       # behind the key's last process until that close is answered.
       Scripted.hold(fake, "close", 30_000)
-      Process.exit(Opus.Brain.whereis(ctx.athanor_id, thread.id), :kill)
+      Process.exit(Opus.Brain.whereis(Instances.a(), ctx.athanor_id, thread.id), :kill)
       assert_receive {:held, "close", closing}, 10_000
       assert_receive {:session, "open", %{"mode" => "run"}, _fields}, 10_000
 
@@ -6197,7 +6197,10 @@ defmodule Aqua.ProgramTest do
           url: "https://127.0.0.1:9/mcp"
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop("github", ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(Instances.a(), "github", ctx.athanor_id)
+      end)
+
       grant_tool!(ctx, "github:search")
       turn = accept!(ctx, thread, row, "search for it")
       loop = run(ctx, turn)
@@ -7930,7 +7933,7 @@ defmodule Aqua.ProgramTest do
 
       # Declared now, by the client connected again.
       Agent.update(offers, fn _ -> ["tools", "resources"] end)
-      :ok = Emissary.External.ServerSupervisor.stop("docs", ctx.athanor_id)
+      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
       turn = api_turn!(ctx, thread, "read them", [answer("Never.")])
       assert {:failed, _} = Task.await(run(ctx, turn), 60_000)
       assert {:ok, %{status: "failed", error: @stale}} = Tape.turn(ctx, turn.id)
@@ -7963,7 +7966,7 @@ defmodule Aqua.ProgramTest do
       # Declared now, by the client connected again, and the turn's loop
       # gone: another takes the turn over.
       Agent.update(offers, fn _ -> ["tools", "resources"] end)
-      :ok = Emissary.External.ServerSupervisor.stop("docs", ctx.athanor_id)
+      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
       quiet!(loop.pid)
       Task.shutdown(loop, :brutal_kill)
 
@@ -8141,7 +8144,7 @@ defmodule Aqua.ProgramTest do
       # Granted while it answered; silent now, and the client's next
       # connect, its first since, finds it so.
       Agent.update(silent, fn _ -> true end)
-      :ok = Emissary.External.ServerSupervisor.stop("docs", ctx.athanor_id)
+      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
       turn = api_turn!(ctx, thread, "read them", [answer("It does not answer.")])
       assert :completed = Task.await(run(ctx, turn), 60_000)
       assert model_rounds(ctx, turn) == 1
@@ -8156,7 +8159,7 @@ defmodule Aqua.ProgramTest do
 
       # Answering again, at the client's next connect.
       Agent.update(silent, fn _ -> false end)
-      :ok = Emissary.External.ServerSupervisor.stop("docs", ctx.athanor_id)
+      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
 
       turn =
         api_turn!(ctx, thread, "read them", [
@@ -8222,7 +8225,7 @@ defmodule Aqua.ProgramTest do
       {:ok, _} =
         Arca.McpServerStorage.update(actor, "gh", %{url: "http://127.0.0.1:#{stub.port}/b"})
 
-      :ok = Emissary.External.ServerSupervisor.stop("slow", ctx.athanor_id)
+      :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "slow", ctx.athanor_id)
       Agent.update(hold, fn _ -> true end)
       {:ok, authority} = Opus.authority_for(ctx, :default, Prima.AgentRef.soul_ref())
       offered = Aqua.Offered.resolve(["gh:search", "slow:probe"], {:ok, false})
@@ -8633,7 +8636,10 @@ defmodule Aqua.ProgramTest do
         config_json: Jason.encode!(Keyword.get(opts, :config, %{}))
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(Instances.a(), name, ctx.athanor_id)
+    end)
+
     row
   end
 
@@ -8707,7 +8713,9 @@ defmodule Aqua.ProgramTest do
         url: "http://127.0.0.1:#{stub.port}/unasked"
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("unasked", ctx.athanor_id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(Instances.a(), "unasked", ctx.athanor_id)
+    end)
   end
 
   # `docs`, a server of the athanor's over HTTP, declaring `:offers` (a
@@ -8759,7 +8767,9 @@ defmodule Aqua.ProgramTest do
         config_json: Jason.encode!(if(silent, do: %{"timeout_ms" => 500}, else: %{}))
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("docs", ctx.athanor_id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
+    end)
 
     unless Keyword.has_key?(opts, :offers) do
       unasked!(ctx)
@@ -9434,7 +9444,7 @@ defmodule Aqua.ProgramTest do
 
     Arca.PlatformSettings.invalidate(Instances.a(), "program_silence_ms")
     on_exit(fn -> Arca.PlatformSettings.invalidate(Instances.a(), "program_silence_ms") end)
-    assert Opus.Brain.silence_ms() == ms
+    assert Opus.Brain.silence_ms(Instances.a()) == ms
   end
 
   # A post the person writes into the open turn `turn`, with `payload`
@@ -9527,7 +9537,7 @@ defmodule Aqua.ProgramTest do
 
     offer!(ctx, ["docs:@resources"])
     turn = api_turn!(ctx, thread, "read the list", [answer("Never.")])
-    :ok = Emissary.External.ServerSupervisor.stop("docs", ctx.athanor_id)
+    :ok = Emissary.External.ServerSupervisor.stop(Instances.a(), "docs", ctx.athanor_id)
     Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
     Agent.update(armed, fn _ -> true end)
     loop = run(ctx, turn)
@@ -10425,7 +10435,7 @@ defmodule Aqua.ProgramTest do
     {:ok, [%{thread_id: ^thread_id}] = forgotten} =
       Arca.ThreadStorage.forget_sessions(Sanctum.Context.actor(ctx), row.id)
 
-    Opus.Brain.forgotten(ctx.athanor_id, forgotten)
+    Opus.Brain.forgotten(Instances.a(), ctx.athanor_id, forgotten)
   end
 
   # The next read of the steps fails, once, in `reader`: the table is away

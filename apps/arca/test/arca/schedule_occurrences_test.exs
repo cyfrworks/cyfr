@@ -9,31 +9,19 @@ defmodule Arca.ScheduleOccurrencesTest do
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
 
-  # Taking the lease row for a stand-in opening writes this VM's one standing
-  # record, which every gate in the suite reads: each case puts back what
-  # it found rather than deciding another file's run.
-  @standing_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
+  # Taking the lease row for a stand-in opening writes the suite's CYFR's
+  # cached standing, which every gate in the suite reads: each case puts
+  # back what it found rather than deciding another file's run.
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
-    saved = for key <- @standing_keys, do: {key, :persistent_term.get(key, :absent)}
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-    end)
+    cached = Arca.ControlPlane.cached_state(inst())
+    on_exit(fn -> :ok = Arca.ControlPlane.restore_cached_state(inst(), cached) end)
 
     {:ok, actor: Arca.Test.Actor.local()}
   end
+
+  defp inst, do: Arca.Test.SuiteBoot.instance()
 
   defp due!(actor, attrs \\ %{}) do
     {:ok, schedule} =
@@ -111,7 +99,7 @@ defmodule Arca.ScheduleOccurrencesTest do
   end
 
   defp cursor!(id) do
-    {:ok, row} = CronSchedule.get_for_daemon(id)
+    {:ok, row} = CronSchedule.get_for_daemon(inst(), id)
     row.next_run_at
   end
 
@@ -154,9 +142,9 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-occ-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(inst(), node, 60_000)
     # The opening's checks have passed: it is the owner claims are made for.
-    :ok = Arca.ControlPlane.declare_open(slot.owner)
+    :ok = Arca.ControlPlane.declare_open(inst())
     slot
   end
 
@@ -177,7 +165,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     results =
       for node <- ["node-a", "node-b", "node-c"] do
-        ScheduleOccurrences.claim(schedule, node, cadence(advanced_to))
+        ScheduleOccurrences.claim(inst(), schedule, node, cadence(advanced_to))
       end
 
     assert [{:ok, %{state: "claimed", claimed_by: winner}}] =
@@ -193,7 +181,7 @@ defmodule Arca.ScheduleOccurrencesTest do
              ScheduleOccurrences.list(actor, schedule.id)
 
     assert DateTime.compare(due_for, schedule.next_run_at) == :eq
-    assert :held = ScheduleOccurrences.claim(schedule, "node-d", cadence())
+    assert :held = ScheduleOccurrences.claim(inst(), schedule, "node-d", cadence())
   end
 
   test "an occurrence not yet due, or a schedule without a cursor, is not claimed", %{
@@ -209,6 +197,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     assert :held =
              ScheduleOccurrences.claim(
+               inst(),
                %{schedule | next_run_at: future},
                "node-a",
                cadence()
@@ -216,6 +205,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     assert :held =
              ScheduleOccurrences.claim(
+               inst(),
                %{schedule | next_run_at: nil},
                "node-a",
                cadence()
@@ -230,7 +220,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     # Each schedule has an occurrence open, and its next one already due.
     for schedule <- [forbid, allow] do
-      {:ok, occurrence} = ScheduleOccurrences.claim(schedule, "node-a", cadence())
+      {:ok, occurrence} = ScheduleOccurrences.claim(inst(), schedule, "node-a", cadence())
 
       assert 1 =
                ScheduleOccurrences.start!(
@@ -244,14 +234,14 @@ defmodule Arca.ScheduleOccurrencesTest do
     forbid = due_again!(forbid)
     allow = due_again!(allow)
 
-    assert :overlapping = ScheduleOccurrences.claim(forbid, "node-a", cadence())
+    assert :overlapping = ScheduleOccurrences.claim(inst(), forbid, "node-a", cadence())
     assert DateTime.compare(cursor!(forbid.id), forbid.next_run_at) == :eq
 
     assert {:ok, [%{state: "started"}]} =
              ScheduleOccurrences.list(actor, forbid.id)
 
     assert {:ok, %{state: "claimed"}} =
-             ScheduleOccurrences.claim(allow, "node-a", cadence())
+             ScheduleOccurrences.claim(inst(), allow, "node-a", cadence())
 
     assert {:ok, [_, _]} = ScheduleOccurrences.list(actor, allow.id)
 
@@ -262,18 +252,18 @@ defmodule Arca.ScheduleOccurrencesTest do
              ScheduleOccurrences.finish(actor, open.id, "node-a", open.execution_id, "completed")
 
     assert {:ok, %{state: "claimed"}} =
-             ScheduleOccurrences.claim(forbid, "node-a", cadence())
+             ScheduleOccurrences.claim(inst(), forbid, "node-a", cadence())
   end
 
   test "the claim decides on the row's concurrency, never on the caller's copy", %{actor: actor} do
     forbid = due!(actor, %{concurrency: "forbid"})
-    {:ok, open} = ScheduleOccurrences.claim(forbid, "node-a", cadence())
+    {:ok, open} = ScheduleOccurrences.claim(inst(), forbid, "node-a", cadence())
     assert 1 = ScheduleOccurrences.start!(actor, open.id, "node-a", "exec_#{open.id}")
 
     # A stale or forged copy that says `allow` is read for its id, its
     # athanor and the cursor it saw; the row still forbids an overlap.
     forged = %{due_again!(forbid) | concurrency: "allow"}
-    assert :overlapping = ScheduleOccurrences.claim(forged, "node-a", cadence())
+    assert :overlapping = ScheduleOccurrences.claim(inst(), forged, "node-a", cadence())
     assert {:ok, [_only]} = ScheduleOccurrences.list(actor, forbid.id)
   end
 
@@ -281,7 +271,7 @@ defmodule Arca.ScheduleOccurrencesTest do
     actor: actor
   } do
     schedule = due!(actor)
-    {:ok, occurrence} = ScheduleOccurrences.claim(schedule, "node-a", cadence())
+    {:ok, occurrence} = ScheduleOccurrences.claim(inst(), schedule, "node-a", cadence())
 
     assert 1 = ScheduleOccurrences.start!(actor, occurrence.id, "node-a", "exec_1")
     assert 0 = ScheduleOccurrences.start!(actor, occurrence.id, "node-a", "exec_2")
@@ -327,7 +317,7 @@ defmodule Arca.ScheduleOccurrencesTest do
     # runner names the execution it would have started or none; only its
     # own claimant ends it.
     later = due!(actor)
-    {:ok, claimed} = ScheduleOccurrences.claim(later, "node-a", cadence())
+    {:ok, claimed} = ScheduleOccurrences.claim(inst(), later, "node-a", cadence())
 
     assert {:error, :stale} =
              ScheduleOccurrences.settle_dead(actor, claimed.id, "node-b", "exec_3")
@@ -337,7 +327,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     # And a finish naming no execution ends only one never started.
     last = due!(actor)
-    {:ok, unstarted} = ScheduleOccurrences.claim(last, "node-a", cadence())
+    {:ok, unstarted} = ScheduleOccurrences.claim(inst(), last, "node-a", cadence())
 
     assert {:ok, 1} =
              ScheduleOccurrences.finish(actor, unstarted.id, "node-a", nil, "failed")
@@ -357,7 +347,7 @@ defmodule Arca.ScheduleOccurrencesTest do
     actor: actor
   } do
     schedule = due!(actor)
-    {:ok, occurrence} = ScheduleOccurrences.claim(schedule, "node-a", cadence())
+    {:ok, occurrence} = ScheduleOccurrences.claim(inst(), schedule, "node-a", cadence())
 
     assert 0 = ScheduleOccurrences.start!(actor, occurrence.id, "node-b", "exec_other")
 
@@ -372,7 +362,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
   test "a finish naming no claimant ends only an occurrence that names none", %{actor: actor} do
     schedule = due!(actor)
-    {:ok, claimed} = ScheduleOccurrences.claim(schedule, "node-a", cadence())
+    {:ok, claimed} = ScheduleOccurrences.claim(inst(), schedule, "node-a", cadence())
 
     # A row with a claimant is not one that names none: nothing moves.
     assert {:error, :stale} = ScheduleOccurrences.finish(actor, claimed.id, nil, nil, "failed")
@@ -403,16 +393,17 @@ defmodule Arca.ScheduleOccurrencesTest do
   test "recovery names what a dead scheduler left: claimed never invoked, started with its execution gone",
        %{actor: actor} do
     schedule = due!(actor)
-    {:ok, claimed} = ScheduleOccurrences.claim(schedule, "node-a", cadence())
+    {:ok, claimed} = ScheduleOccurrences.claim(inst(), schedule, "node-a", cadence())
 
     # Admission starts only the admitting boot's claim.
     running = due!(actor)
 
     {:ok, started} =
-      ScheduleOccurrences.claim(running, Arca.Test.SuiteBoot.activation(), cadence())
+      ScheduleOccurrences.claim(inst(), running, Arca.Test.SuiteBoot.activation(), cadence())
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        inst(),
         %{
           id: "exec_live",
           reference: "r:local.test:1.0.0",
@@ -429,7 +420,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     # Still running: not recoverable.
     assert {:ok, %{never_invoked: [%{id: claimed_id}], lapsed: []}} =
-             ScheduleOccurrences.recoverable(now())
+             ScheduleOccurrences.recoverable(inst(), now())
 
     assert claimed_id == claimed.id
 
@@ -443,7 +434,7 @@ defmodule Arca.ScheduleOccurrencesTest do
         Arca.Test.Actor.stored()
       )
 
-    assert {:ok, %{lapsed: [%{id: started_id}]}} = ScheduleOccurrences.recoverable(now())
+    assert {:ok, %{lapsed: [%{id: started_id}]}} = ScheduleOccurrences.recoverable(inst(), now())
     assert started_id == started.id
   end
 
@@ -451,15 +442,16 @@ defmodule Arca.ScheduleOccurrencesTest do
        %{actor: actor} do
     # This boot holds a live slot, so what it claims is a live member's.
     member = "node-ending-#{System.unique_integer([:positive])}"
-    assert {:ok, _} = Arca.ControlPlane.take(member, Arca.Test.SuiteBoot.activation(), 60_000)
+    assert {:ok, _} = Arca.ControlPlane.take(inst(), member, 60_000)
 
     schedule = due!(actor)
 
     {:ok, started} =
-      ScheduleOccurrences.claim(schedule, Arca.Test.SuiteBoot.activation(), cadence())
+      ScheduleOccurrences.claim(inst(), schedule, Arca.Test.SuiteBoot.activation(), cadence())
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        inst(),
         %{
           id: "exec_ending",
           reference: "r:local.test:1.0.0",
@@ -479,7 +471,9 @@ defmodule Arca.ScheduleOccurrencesTest do
     cutoff = DateTime.add(now(), -60_000, :millisecond)
 
     answered = fn ->
-      {:ok, %{lapsed: lapsed, lapsed_live: live}} = ScheduleOccurrences.recoverable(cutoff)
+      {:ok, %{lapsed: lapsed, lapsed_live: live}} =
+        ScheduleOccurrences.recoverable(inst(), cutoff)
+
       {started.id in Enum.map(lapsed, & &1.id), started.id in Enum.map(live, & &1.id)}
     end
 
@@ -520,11 +514,11 @@ defmodule Arca.ScheduleOccurrencesTest do
     actor: actor
   } do
     member = "node-orphan-#{System.unique_integer([:positive])}"
-    assert {:ok, _} = Arca.ControlPlane.take(member, Arca.Test.SuiteBoot.activation(), 60_000)
+    assert {:ok, _} = Arca.ControlPlane.take(inst(), member, 60_000)
     schedule = due!(actor)
 
     {:ok, orphan} =
-      ScheduleOccurrences.claim(schedule, Arca.Test.SuiteBoot.activation(), cadence())
+      ScheduleOccurrences.claim(inst(), schedule, Arca.Test.SuiteBoot.activation(), cadence())
 
     {1, _} =
       Arca.Repo.update_all(
@@ -535,12 +529,12 @@ defmodule Arca.ScheduleOccurrencesTest do
     age_claim!(orphan.id)
     cutoff = DateTime.add(now(), -60_000, :millisecond)
 
-    {:ok, %{lapsed: lapsed, lapsed_live: live}} = ScheduleOccurrences.recoverable(cutoff)
+    {:ok, %{lapsed: lapsed, lapsed_live: live}} = ScheduleOccurrences.recoverable(inst(), cutoff)
     refute orphan.id in Enum.map(lapsed, & &1.id)
     assert orphan.id in Enum.map(live, & &1.id)
 
     expire(member)
-    {:ok, %{lapsed: lapsed, lapsed_live: live}} = ScheduleOccurrences.recoverable(cutoff)
+    {:ok, %{lapsed: lapsed, lapsed_live: live}} = ScheduleOccurrences.recoverable(inst(), cutoff)
     assert orphan.id in Enum.map(lapsed, & &1.id)
     refute orphan.id in Enum.map(live, & &1.id)
   end
@@ -548,21 +542,27 @@ defmodule Arca.ScheduleOccurrencesTest do
   test "a live member's freshly claimed occurrence is nobody else's to recover", %{actor: actor} do
     member = "node-live-#{System.unique_integer([:positive])}"
     boot = Arca.Test.SuiteBoot.activation()
-    assert {:ok, _} = Arca.ControlPlane.take(member, boot, 60_000)
+    assert {:ok, _} = Arca.ControlPlane.take(inst(), member, 60_000)
 
     schedule = due!(actor)
-    {:ok, fresh} = ScheduleOccurrences.claim(schedule, boot, cadence())
+    {:ok, fresh} = ScheduleOccurrences.claim(inst(), schedule, boot, cadence())
 
     # The cutoff is behind the claim, and the claimant is on the roster:
     # the occurrence is that member's work in hand.
     cutoff = DateTime.add(now(), -60_000, :millisecond)
-    assert {:ok, %{never_invoked: never_invoked}} = ScheduleOccurrences.recoverable(cutoff)
+
+    assert {:ok, %{never_invoked: never_invoked}} =
+             ScheduleOccurrences.recoverable(inst(), cutoff)
+
     refute fresh.id in Enum.map(never_invoked, & &1.id)
 
     # The member's opening ends, and the same row is recoverable
     # without the cutoff moving at all.
     expire(member)
-    assert {:ok, %{never_invoked: never_invoked}} = ScheduleOccurrences.recoverable(cutoff)
+
+    assert {:ok, %{never_invoked: never_invoked}} =
+             ScheduleOccurrences.recoverable(inst(), cutoff)
+
     assert fresh.id in Enum.map(never_invoked, & &1.id)
   end
 
@@ -573,9 +573,9 @@ defmodule Arca.ScheduleOccurrencesTest do
     ended = Prima.Instance.new_activation()
     current = Arca.Test.SuiteBoot.activation()
 
-    assert {:ok, _} = Arca.ControlPlane.take(member, current, 60_000)
-    {:ok, left} = ScheduleOccurrences.claim(due!(actor), current, cadence())
-    {:ok, held} = ScheduleOccurrences.claim(due!(actor), current, cadence())
+    assert {:ok, _} = Arca.ControlPlane.take(inst(), member, 60_000)
+    {:ok, left} = ScheduleOccurrences.claim(inst(), due!(actor), current, cadence())
+    {:ok, held} = ScheduleOccurrences.claim(inst(), due!(actor), current, cadence())
 
     # One left as an ended opening of the same CYFR left it: only the open
     # opening writes a claim, so its claimant is put in place by hand.
@@ -587,7 +587,10 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     # The cutoff is behind both claims: only the claimant decides.
     cutoff = DateTime.add(now(), -60_000, :millisecond)
-    assert {:ok, %{never_invoked: never_invoked}} = ScheduleOccurrences.recoverable(cutoff)
+
+    assert {:ok, %{never_invoked: never_invoked}} =
+             ScheduleOccurrences.recoverable(inst(), cutoff)
+
     ids = Enum.map(never_invoked, & &1.id)
 
     assert left.id in ids
@@ -597,20 +600,20 @@ defmodule Arca.ScheduleOccurrencesTest do
   test "a claimant still on the roster but past the cutoff is recoverable", %{actor: actor} do
     member = "node-stuck-#{System.unique_integer([:positive])}"
     boot = Arca.Test.SuiteBoot.activation()
-    assert {:ok, _} = Arca.ControlPlane.take(member, boot, 60_000)
+    assert {:ok, _} = Arca.ControlPlane.take(inst(), member, 60_000)
 
     schedule = due!(actor)
-    {:ok, stuck} = ScheduleOccurrences.claim(schedule, boot, cadence())
+    {:ok, stuck} = ScheduleOccurrences.claim(inst(), schedule, boot, cadence())
 
     assert {:ok, %{never_invoked: never_invoked}} =
-             ScheduleOccurrences.recoverable(DateTime.add(now(), 1_000, :millisecond))
+             ScheduleOccurrences.recoverable(inst(), DateTime.add(now(), 1_000, :millisecond))
 
     assert stuck.id in Enum.map(never_invoked, & &1.id)
   end
 
   test "of two recoverers of one abandoned occurrence, exactly one re-runs it", %{actor: actor} do
     schedule = due!(actor)
-    {:ok, abandoned} = ScheduleOccurrences.claim(schedule, "boot-gone", cadence())
+    {:ok, abandoned} = ScheduleOccurrences.claim(inst(), schedule, "boot-gone", cadence())
 
     # Both read the same row and both take it from the same claimant; the
     # statement names the claimant it was read under, so the second
@@ -701,7 +704,7 @@ defmodule Arca.ScheduleOccurrencesTest do
       assert {:ok, [_]} = ScheduleOccurrences.recent(actor, limit: 20)
 
       take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(inst())
       assert {:error, :not_owner} = ScheduleOccurrences.recent(actor, limit: 20)
     end
   end
@@ -712,22 +715,23 @@ defmodule Arca.ScheduleOccurrencesTest do
       slot = claimant!()
       feed = due_feed!(actor)
       schedule = due!(actor)
-      before = for row <- [feed, schedule], do: CronSchedule.get_for_daemon(row.id)
+      before = for row <- [feed, schedule], do: CronSchedule.get_for_daemon(inst(), row.id)
 
       # A successor takes the slot over; this member's cached standing
       # still says it holds it, so only the claim's own check stands
       # between it and the row, whatever the row's kind.
       take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(inst())
 
       for row <- [feed, schedule] do
         assert {:error, :not_owner} =
-                 ScheduleOccurrences.claim(row, "boot-stale", cadence())
+                 ScheduleOccurrences.claim(inst(), row, "boot-stale", cadence())
 
         assert {:ok, []} = ScheduleOccurrences.list(actor, row.id)
       end
 
-      assert before == for(row <- [feed, schedule], do: CronSchedule.get_for_daemon(row.id))
+      assert before ==
+               for(row <- [feed, schedule], do: CronSchedule.get_for_daemon(inst(), row.id))
     end
 
     test "a schedule and a feed are claimed while the member holds its slot", %{actor: actor} do
@@ -737,17 +741,17 @@ defmodule Arca.ScheduleOccurrencesTest do
         advanced_to = next_occurrence()
 
         assert {:ok, %{state: "claimed", claimed_by: ^owner}} =
-                 ScheduleOccurrences.claim(row, owner, cadence(advanced_to))
+                 ScheduleOccurrences.claim(inst(), row, owner, cadence(advanced_to))
 
         assert DateTime.compare(cursor!(row.id), advanced_to) == :eq
-        assert :held = ScheduleOccurrences.claim(row, owner, cadence())
+        assert :held = ScheduleOccurrences.claim(inst(), row, owner, cadence())
       end
     end
 
     test "a recoverer of an ended opening takes nothing over", %{actor: actor} do
       %{owner: owner} = claimant!()
       ended = Prima.Instance.new_activation()
-      {:ok, occurrence} = ScheduleOccurrences.claim(due!(actor), owner, cadence())
+      {:ok, occurrence} = ScheduleOccurrences.claim(inst(), due!(actor), owner, cadence())
 
       assert {:error, :not_owner} =
                ScheduleOccurrences.recover(actor, occurrence.id, owner, ended)
@@ -761,11 +765,11 @@ defmodule Arca.ScheduleOccurrencesTest do
       ended = Prima.Instance.new_activation()
 
       for row <- [due_feed!(actor), due!(actor)] do
-        before = CronSchedule.get_for_daemon(row.id)
+        before = CronSchedule.get_for_daemon(inst(), row.id)
 
-        assert {:error, :not_owner} = ScheduleOccurrences.claim(row, ended, cadence())
+        assert {:error, :not_owner} = ScheduleOccurrences.claim(inst(), row, ended, cadence())
         assert {:ok, []} = ScheduleOccurrences.list(actor, row.id)
-        assert CronSchedule.get_for_daemon(row.id) == before
+        assert CronSchedule.get_for_daemon(inst(), row.id) == before
       end
     end
   end
@@ -818,7 +822,7 @@ defmodule Arca.ScheduleOccurrencesTest do
     end
 
     defp row!(id) do
-      {:ok, row} = CronSchedule.get_for_daemon(id)
+      {:ok, row} = CronSchedule.get_for_daemon(inst(), id)
       row
     end
 
@@ -833,7 +837,7 @@ defmodule Arca.ScheduleOccurrencesTest do
       schedule = missed!(actor, next_after, 10, %{})
       assert row!(schedule.id).missed_runs == "skip"
 
-      assert :skipped = ScheduleOccurrences.claim(schedule, "node-a", policy(next_after))
+      assert :skipped = ScheduleOccurrences.claim(inst(), schedule, "node-a", policy(next_after))
       assert fired(actor, schedule) == []
 
       row = row!(schedule.id)
@@ -859,7 +863,7 @@ defmodule Arca.ScheduleOccurrencesTest do
         row = row!(schedule.id)
 
         assert {:ok, %{scheduled_for: due_for}} =
-                 ScheduleOccurrences.claim(row, "node-a", policy(next_after))
+                 ScheduleOccurrences.claim(inst(), row, "node-a", policy(next_after))
 
         assert DateTime.compare(due_for, DateTime.add(first, (n - 1) * 3_600, :second)) == :eq
 
@@ -882,7 +886,8 @@ defmodule Arca.ScheduleOccurrencesTest do
       for _ <- 1..3,
           do:
             assert(
-              :held = ScheduleOccurrences.claim(row!(schedule.id), "node-a", policy(next_after))
+              :held =
+                ScheduleOccurrences.claim(inst(), row!(schedule.id), "node-a", policy(next_after))
             )
 
       assert length(fired(actor, schedule)) == 3
@@ -903,6 +908,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
         assert {:ok, %{scheduled_for: ^due_for}} =
                  ScheduleOccurrences.claim(
+                   inst(),
                    %{schedule | next_run_at: due_for},
                    "node-a",
                    policy(next_after)
@@ -918,10 +924,11 @@ defmodule Arca.ScheduleOccurrencesTest do
          %{actor: actor} do
       next_after = hourly()
       schedule = missed!(actor, next_after, 5, %{missed_runs: "catch_up", catch_up_limit: 4})
-      {:ok, _first} = ScheduleOccurrences.claim(schedule, "node-a", policy(next_after))
+      {:ok, _first} = ScheduleOccurrences.claim(inst(), schedule, "node-a", policy(next_after))
       before = row!(schedule.id)
 
-      assert :overlapping = ScheduleOccurrences.claim(before, "node-a", policy(next_after))
+      assert :overlapping =
+               ScheduleOccurrences.claim(inst(), before, "node-a", policy(next_after))
 
       assert Map.take(row!(schedule.id), [:next_run_at, :catch_up_until, :catch_up_left]) ==
                Map.take(before, [:next_run_at, :catch_up_until, :catch_up_left])
@@ -939,7 +946,7 @@ defmodule Arca.ScheduleOccurrencesTest do
         )
 
       {:ok, %{scheduled_for: fired_at}} =
-        ScheduleOccurrences.claim(row!(schedule.id), "node-a", policy(next_after))
+        ScheduleOccurrences.claim(inst(), row!(schedule.id), "node-a", policy(next_after))
 
       # What a write computed on a clock set back leaves: the cursor names
       # the time just fired.
@@ -948,7 +955,9 @@ defmodule Arca.ScheduleOccurrencesTest do
           set: [next_run_at: fired_at]
         )
 
-      assert :held = ScheduleOccurrences.claim(row!(schedule.id), "node-b", policy(next_after))
+      assert :held =
+               ScheduleOccurrences.claim(inst(), row!(schedule.id), "node-b", policy(next_after))
+
       assert fired(actor, schedule) == [fired_at]
       assert DateTime.compare(row!(schedule.id).next_run_at, fired_at) == :gt
     end
@@ -1012,6 +1021,7 @@ defmodule Arca.ScheduleOccurrencesTest do
     # this boot claimed.
     defp admit(actor, schedule, occurrence, id) do
       Arca.Execution.admit(
+        inst(),
         %{
           id: id,
           reference: "r:local.test:1.0.0",
@@ -1031,7 +1041,7 @@ defmodule Arca.ScheduleOccurrencesTest do
       schedule = due!(actor, attrs)
 
       {:ok, occurrence} =
-        ScheduleOccurrences.claim(schedule, Arca.Test.SuiteBoot.activation(), cadence())
+        ScheduleOccurrences.claim(inst(), schedule, Arca.Test.SuiteBoot.activation(), cadence())
 
       {schedule, occurrence}
     end
@@ -1176,11 +1186,12 @@ defmodule Arca.ScheduleOccurrencesTest do
 
   test "an execution admitted for an occurrence nobody claimed is refused", %{actor: actor} do
     schedule = due!(actor)
-    {:ok, occurrence} = ScheduleOccurrences.claim(schedule, "node-a", cadence())
+    {:ok, occurrence} = ScheduleOccurrences.claim(inst(), schedule, "node-a", cadence())
     assert 1 = ScheduleOccurrences.start!(actor, occurrence.id, "node-a", "exec_first")
 
     assert {:error, :occurrence_not_claimed} =
              Arca.Execution.admit(
+               inst(),
                %{
                  id: "exec_second",
                  reference: "r:local.test:1.0.0",
@@ -1205,7 +1216,7 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   stale with no clock drift and no edit to the lease row: the member's
   cached standing passes, its write waits, its lease runs out on the
   database's clock, a successor takes the slot through
-  `Arca.ControlPlane.take/3`, and only then does the write go on.
+  `Arca.ControlPlane.take_row/3`, and only then does the write go on.
 
   The writes run on connections of their own, outside the sandbox. The
   takeover commits first and the write runs while this member's cached
@@ -1230,15 +1241,8 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   # a long lease, which the member then renews to this.
   @lease_ms 300
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   setup do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = ControlPlane.cached_state(inst())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     athanor = "ath_occ_fence_#{System.unique_integer([:positive])}"
     node = "node-occ-fence-#{System.unique_integer([:positive])}"
@@ -1252,11 +1256,7 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
         Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node))
       end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = ControlPlane.restore_cached_state(inst(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -1268,10 +1268,10 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(inst(), node, 60_000) end)
 
     # The opening's checks have passed: it is the owner claims are made for.
-    :ok = ControlPlane.declare_open(slot.owner)
+    :ok = ControlPlane.declare_open(inst())
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end
@@ -1279,15 +1279,15 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   test "an ordinary schedule's claim after a takeover is refused :not_owner, with nothing moved",
        %{actor: actor, slot: slot} do
     schedule = unboxed(fn -> due!(actor) end)
-    before = unboxed(fn -> CronSchedule.get_for_daemon(schedule.id) end)
+    before = unboxed(fn -> CronSchedule.get_for_daemon(inst(), schedule.id) end)
 
     answer =
       stale_write(slot, fn ->
-        ScheduleOccurrences.claim(schedule, slot.owner, cadence())
+        ScheduleOccurrences.claim(inst(), schedule, slot.owner, cadence())
       end)
 
     assert answer == {:error, :not_owner}
-    assert unboxed(fn -> CronSchedule.get_for_daemon(schedule.id) end) == before
+    assert unboxed(fn -> CronSchedule.get_for_daemon(inst(), schedule.id) end) == before
     assert {:ok, []} = unboxed(fn -> ScheduleOccurrences.list(actor, schedule.id) end)
   end
 
@@ -1297,7 +1297,7 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
       schedule = unboxed(fn -> due!(actor) end)
 
       {:ok, occurrence} =
-        unboxed(fn -> ScheduleOccurrences.claim(schedule, slot.owner, cadence()) end)
+        unboxed(fn -> ScheduleOccurrences.claim(inst(), schedule, slot.owner, cadence()) end)
 
       successor = slot.node <> "#boot_b"
 
@@ -1377,7 +1377,7 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   # `then` commit first. Answers what `write` answered.
   defp stale_write(slot, write, then \\ fn -> :ok end) do
     slot = expiring!(slot)
-    assert ControlPlane.held?()
+    assert ControlPlane.held?(inst())
     taken_over!(slot)
     unboxed(then)
     unboxed(write)
@@ -1386,27 +1386,27 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   # The member renews to a short lease, a write of its own, and its
   # cached standing is held whatever the lease then does.
   defp expiring!(slot) do
-    {:ok, renewed} = unboxed(fn -> ControlPlane.renew(@lease_ms) end)
+    {:ok, renewed} = unboxed(fn -> ControlPlane.renew(inst(), @lease_ms) end)
     assert renewed.generation == slot.generation
     hold_cached(renewed)
     renewed
   end
 
   defp hold_cached(slot) do
-    ControlPlane.record_slot(slot)
-    ControlPlane.record_generation(slot.generation)
-    ControlPlane.record({:held, 60_000})
+    ControlPlane.record_slot(inst(), slot)
+    ControlPlane.record_generation(inst(), slot.generation)
+    ControlPlane.record(inst(), {:held, 60_000})
   end
 
   # The lease runs out on the database's clock with no edit to its row, and a
-  # successor takes the slot over through `take/3`. `take/3` records what
-  # it won in this VM's standing; the successor is another member, so this
-  # member's own standing is put back.
+  # successor, another activation, takes the slot over through the row's
+  # own take (`take_row/3`, the transition `take/4` makes, recording nothing
+  # in this opening's standing); this member's own standing is put back.
   defp taken_over!(slot) do
     await_expiry(slot.node)
 
     assert {:ok, %{generation: generation}} =
-             unboxed(fn -> ControlPlane.take(slot.node, slot.node <> "#boot_b", 60_000) end)
+             unboxed(fn -> ControlPlane.take_row(slot.node, slot.node <> "#boot_b", 60_000) end)
 
     assert generation == slot.generation + 1
     hold_cached(slot)
@@ -1418,7 +1418,7 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   defp await_expiry(node, tries) do
     expired? =
       unboxed(fn ->
-        {:ok, %{lease_until: lease_until}} = ControlPlane.slot()
+        {:ok, %{lease_until: lease_until}} = ControlPlane.slot(inst())
         DateTime.compare(lease_until, Arca.ServerMetaStorage.now!()) != :gt
       end)
 
@@ -1430,5 +1430,12 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
     end
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp inst, do: Arca.Test.SuiteBoot.instance()
+
+  # Outside the sandbox's owner: the run is on the suite's pool, bound to
+  # the suite's CYFR in whichever process runs it.
+  defp unboxed(fun) do
+    {:ok, pool} = Arca.Instance.pool(inst())
+    Sandbox.unboxed_run(pool, fn -> Arca.Instance.bind(inst(), fun) end)
+  end
 end

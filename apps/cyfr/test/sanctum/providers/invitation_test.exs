@@ -38,6 +38,7 @@ defmodule Sanctum.Providers.InvitationTest do
 
   defp ctx(user_id, opts \\ []) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user_id,
       athanor_id: Keyword.get(opts, :athanor_id, Sanctum.TestContext.athanor_id()),
       provider: "github",
@@ -61,7 +62,7 @@ defmodule Sanctum.Providers.InvitationTest do
     assert {:ok, %{invitation: invitation, code: code, invitation_url: link} = created} =
              call(ctx(alice), %{"action" => "create", "thread_id" => thread.id})
 
-    assert link == Sanctum.shared_address() <> "/invite#" <> code
+    assert link == Sanctum.shared_address(Arca.Test.SuiteBoot.instance()) <> "/invite#" <> code
     assert %{state: "pending", thread_id: thread_id, thread_title: title} = invitation
     assert {thread_id, title} == {thread.id, thread.title}
     assert nulls(created) == []
@@ -103,17 +104,17 @@ defmodule Sanctum.Providers.InvitationTest do
   test "create says when the link opens only on this computer, and says nothing where it opens elsewhere",
        %{ops: ops} do
     admin = ctx(ops, platform_admin: true)
-    private = Sanctum.private_address()
+    private = Sanctum.private_address(admin.instance)
 
     # With no browser address the link is at the private address, which
     # names this computer alone.
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
+    Cyfr.Test.SanctumValues.browser!(nil)
 
     assert {:ok, %{local_only: true, invitation_url: ^private <> "/invite#" <> _}} =
              call(admin, %{"action" => "create"})
 
     # A browser invitation is at the browser address, as before.
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example.com")
+    Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
 
     assert {:ok, %{invitation_url: "https://cyfr.example.com/invite#" <> _} = created} =
              call(admin, %{"action" => "create"})

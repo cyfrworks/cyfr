@@ -27,6 +27,7 @@ defmodule Arca.CredentialBindingsTest do
 
     :ok =
       Arca.SessionStorage.create_session(
+        Arca.Test.SuiteBoot.instance(),
         hash,
         %{
           user_id: "usr_bound",
@@ -112,7 +113,12 @@ defmodule Arca.CredentialBindingsLockTest do
   alias Arca.Schemas.{Athanor, Session, User}
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
   defp server, do: Arca.Test.Actor.platform()
 
   setup do
