@@ -15,6 +15,7 @@ defmodule Opus.MemoryTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.JobClaims
+  alias Arca.Test.SuiteBoot
   alias Cyfr.Test.ShareFixtures
 
   @boot String.duplicate("c", 32)
@@ -28,7 +29,14 @@ defmodule Opus.MemoryTest do
     admin = ShareFixtures.person!("Admin")
     {:ok, _mark} = Sanctum.TestContext.ensure_platform(admin.user.id)
 
-    {:ok, claim} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_test", 60_000)
+    {:ok, claim} =
+      JobClaims.claim(
+        SuiteBoot.instance(),
+        "memory",
+        JobClaims.instance_key(),
+        "boot_test",
+        60_000
+      )
 
     {:ok, terry: terry, alice: alice, admin: %{admin.ctx | platform_admin: true}, claim: claim}
   end
@@ -122,7 +130,7 @@ defmodule Opus.MemoryTest do
         )
 
       assert %{"wrk_local" => {:ok, 1}, "local" => {:ok, 3}} =
-               Opus.Memory.poll([runtime, backends], claim, :none)
+               Opus.Memory.poll(SuiteBoot.instance(), [runtime, backends], claim, :none)
 
       assert {:ok, %{machines: [machine], days: days}} = Opus.Memory.read(alice.ctx, :mine)
       assert machine.machine == "wrk_local"
@@ -159,7 +167,12 @@ defmodule Opus.MemoryTest do
       end
 
       assert %{"builds" => {:ok, 513}} =
-               Opus.Memory.poll([endpoint("builds", :builds, pages)], claim, :none)
+               Opus.Memory.poll(
+                 SuiteBoot.instance(),
+                 [endpoint("builds", :builds, pages)],
+                 claim,
+                 :none
+               )
 
       assert_received {:asked, "builds", 0}
       assert_received {:asked, "builds", 256}
@@ -170,7 +183,12 @@ defmodule Opus.MemoryTest do
 
       # The next poll asks after the last rev stored.
       assert %{"builds" => {:ok, 513}} =
-               Opus.Memory.poll([endpoint("builds", :builds, once(report([])))], claim, :none)
+               Opus.Memory.poll(
+                 SuiteBoot.instance(),
+                 [endpoint("builds", :builds, once(report([])))],
+                 claim,
+                 :none
+               )
 
       assert_received {:asked, "builds", 513}
     end
@@ -181,7 +199,12 @@ defmodule Opus.MemoryTest do
       first = report([counter(9, athanor, kind: "run", bytes: 10)])
 
       assert %{"wrk_local" => {:ok, 9}} =
-               Opus.Memory.poll([endpoint("wrk_local", :runtime, once(first))], claim, :none)
+               Opus.Memory.poll(
+                 SuiteBoot.instance(),
+                 [endpoint("wrk_local", :runtime, once(first))],
+                 claim,
+                 :none
+               )
 
       restarted = fn
         # Asked past 9 of the old boot, the new boot answers its own
@@ -191,7 +214,12 @@ defmodule Opus.MemoryTest do
       end
 
       assert %{"wrk_local" => {:ok, 1}} =
-               Opus.Memory.poll([endpoint("wrk_local", :runtime, restarted)], claim, :none)
+               Opus.Memory.poll(
+                 SuiteBoot.instance(),
+                 [endpoint("wrk_local", :runtime, restarted)],
+                 claim,
+                 :none
+               )
 
       assert_received {:asked, "wrk_local", 9}
       assert_received {:asked, "wrk_local", 0}
@@ -204,13 +232,22 @@ defmodule Opus.MemoryTest do
 
     test "a claim taken by another member stores nothing and stops the poll",
          %{alice: alice, claim: claim} do
-      :ok = JobClaims.release(claim)
-      {:ok, _peer} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_peer", 60_000)
+      :ok = JobClaims.release(SuiteBoot.instance(), claim)
+
+      {:ok, _peer} =
+        JobClaims.claim(
+          SuiteBoot.instance(),
+          "memory",
+          JobClaims.instance_key(),
+          "boot_peer",
+          60_000
+        )
 
       page = once(report([counter(1, alice.actor.athanor_id, kind: "run", bytes: 10)]))
 
       assert %{"wrk_local" => {:lost, :taken}} =
                Opus.Memory.poll(
+                 SuiteBoot.instance(),
                  [endpoint("wrk_local", :runtime, page), endpoint("builds", :builds, page)],
                  claim,
                  :none
@@ -225,7 +262,12 @@ defmodule Opus.MemoryTest do
 
       Prima.Test.Env.with_app_env(:arca, :control_plane_claim_enabled, true, fn ->
         assert %{"wrk_local" => {:lost, :not_owner}} =
-                 Opus.Memory.poll([endpoint("wrk_local", :runtime, page)], claim, :none)
+                 Opus.Memory.poll(
+                   SuiteBoot.instance(),
+                   [endpoint("wrk_local", :runtime, page)],
+                   claim,
+                   :none
+                 )
       end)
 
       assert {:ok, %{machines: [], days: []}} = Opus.Memory.read(alice.ctx, :mine)
@@ -242,10 +284,21 @@ defmodule Opus.MemoryTest do
         once(report([counter(rev, athanor, subject: tool.id, bytes: 300, mib_ms: rev)]))
       end
 
-      Opus.Memory.poll([endpoint("local", :backends, page.(1))], claim, :none)
+      Opus.Memory.poll(
+        SuiteBoot.instance(),
+        [endpoint("local", :backends, page.(1))],
+        claim,
+        :none
+      )
 
       {:ok, _gone} = Arca.McpServerStorage.delete(alice.actor, "github")
-      Opus.Memory.poll([endpoint("local", :backends, page.(2))], claim, :none)
+
+      Opus.Memory.poll(
+        SuiteBoot.instance(),
+        [endpoint("local", :backends, page.(2))],
+        claim,
+        :none
+      )
 
       assert {:ok, %{days: [%{name: "github", kind: :tool, mib_ms: 2}]}} =
                Opus.Memory.read(alice.ctx, :mine)
@@ -274,7 +327,7 @@ defmodule Opus.MemoryTest do
           ])
         )
 
-      Opus.Memory.poll([endpoint("local", :backends, page)], claim, :none)
+      Opus.Memory.poll(SuiteBoot.instance(), [endpoint("local", :backends, page)], claim, :none)
 
       assert {:ok, %{machines: [alices]}} = Opus.Memory.read(alice.ctx, :mine)
 
@@ -327,6 +380,7 @@ defmodule Opus.MemoryTest do
       end
 
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [
           endpoint("local", :backends, once(report(one.(5, 50)))),
           endpoint("wrk_two", :runtime, once(report(one.(6, 70), boot: @new_boot)))
@@ -358,6 +412,7 @@ defmodule Opus.MemoryTest do
       # Each poll asks both endpoints: one not asked is forgotten.
       polled = fn local, wrk ->
         Opus.Memory.poll(
+          SuiteBoot.instance(),
           [
             endpoint("local", :backends, once(report(local))),
             endpoint("wrk_local", :runtime, once(report(wrk)))
@@ -465,7 +520,8 @@ defmodule Opus.MemoryTest do
         %{name: worker.id, service: :runtime, ask: &Opus.WorkerClient.pool(worker, &1)}
       ]
 
-      assert %{"wrk_local" => {:ok, 4}} = Opus.Memory.poll(endpoints, claim, :none)
+      assert %{"wrk_local" => {:ok, 4}} =
+               Opus.Memory.poll(SuiteBoot.instance(), endpoints, claim, :none)
 
       assert {:ok, %{machines: [%{holders: [%{kind: :run, bytes: 12}]}]}} =
                Opus.Memory.read(alice.ctx, :mine)
@@ -478,6 +534,7 @@ defmodule Opus.MemoryTest do
       athanor = alice.actor.athanor_id
 
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [
           endpoint(
             "wrk_gone",
@@ -491,6 +548,7 @@ defmodule Opus.MemoryTest do
 
       # From here on the poller asks only wrk_local, on another boot.
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [
           endpoint(
             "wrk_local",
@@ -512,6 +570,7 @@ defmodule Opus.MemoryTest do
       tool = row!(alice, "github", "mcp")
 
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [
           endpoint(
             "wrk_local",
@@ -556,6 +615,7 @@ defmodule Opus.MemoryTest do
          %{admin: admin, alice: alice, claim: claim} do
       ask = fn programs ->
         Opus.Memory.poll(
+          SuiteBoot.instance(),
           [
             endpoint("wrk_local", :runtime, once(report([], wall: :lacking))),
             endpoint("local", :backends, once(programs))
@@ -593,6 +653,7 @@ defmodule Opus.MemoryTest do
     test "the programs' wall is never another endpoint's: a runtime answering given beside programs lacking reads lacking",
          %{admin: admin, alice: alice, claim: claim} do
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [
           endpoint("wrk_local", :runtime, once(report([], wall: :given))),
           endpoint("local", :backends, once(report([], wall: :lacking)))
@@ -608,6 +669,7 @@ defmodule Opus.MemoryTest do
     test "with no programs service nothing is said of the programs' wall, and a programs service never heard is not yet known",
          %{admin: admin, claim: claim} do
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [endpoint("wrk_local", :runtime, once(report([], wall: :given)))],
         claim,
         :none
@@ -634,6 +696,7 @@ defmodule Opus.MemoryTest do
       claim: claim
     } do
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [
           endpoint(
             "wrk_local",
@@ -654,7 +717,9 @@ defmodule Opus.MemoryTest do
 
       assert {:error, :forbidden} =
                Opus.Memory.read(
-                 Sanctum.Context.internal(athanor_id: alice.actor.athanor_id),
+                 Sanctum.Context.internal(SuiteBoot.instance(),
+                   athanor_id: alice.actor.athanor_id
+                 ),
                  :mine
                )
 
@@ -665,6 +730,7 @@ defmodule Opus.MemoryTest do
     test ":everyone believes no mark a context carries: one of no person, or bound to a key, is refused",
          %{terry: terry, admin: admin, claim: claim} do
       Opus.Memory.poll(
+        SuiteBoot.instance(),
         [
           endpoint(
             "wrk_local",
@@ -677,7 +743,7 @@ defmodule Opus.MemoryTest do
       )
 
       for claimer <- [
-            Sanctum.Context.build(platform_admin: true),
+            Sanctum.Context.build(instance: SuiteBoot.instance(), platform_admin: true),
             %{terry.ctx | user_id: nil, platform_admin: true},
             %{terry.ctx | auth_method: :api_key, platform_admin: true},
             %{admin | auth_method: :api_key},

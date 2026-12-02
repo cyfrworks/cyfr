@@ -13,10 +13,13 @@ defmodule Opus.EventsTest do
     :ok
   end
 
-  # An execution row, so durable events have a counter to take numbers from.
+  # An execution row, so durable events have a counter to take numbers from,
+  # with the CYFR it was admitted in: a producer names the stream's CYFR and
+  # athanor both, as an `Opus.Record` does.
   defp execution!(athanor_id) do
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.evt:0.1.0",
@@ -28,12 +31,17 @@ defmodule Opus.EventsTest do
         Cyfr.Test.AttemptFixtures.standing(athanor_id)
       )
 
-    execution
+    Map.put(execution, :instance, instance())
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp durable!(record, type, data) do
     {:ok, row} =
-      Arca.ExecutionEvents.append(Prima.Actor.in_athanor(record.athanor_id), record.id, type,
+      Arca.ExecutionEvents.append(
+        Prima.Actor.in_athanor(instance(), record.athanor_id),
+        record.id,
+        type,
         data: data
       )
 
@@ -57,14 +65,14 @@ defmodule Opus.EventsTest do
     # Replay under the record's athanor sees the events; another athanor's
     # key does not.
     assert [%{type: "execution.started"}, %{type: "execution.completed", durable: ^seq}] =
-             Events.since(record.id, {0, 0}, "ath_evt_x")
+             Events.since(instance(), record.id, {0, 0}, "ath_evt_x")
 
-    assert [] = Events.since(record.id, {0, 0}, "ath_other")
+    assert [] = Events.since(instance(), record.id, {0, 0}, "ath_other")
   end
 
   test "a Sanctum.Context routes identically to record coordinates" do
     record = execution!("ath_evt_x")
-    ctx = %Sanctum.Context{athanor_id: "ath_evt_x"}
+    ctx = %Sanctum.Context{instance: instance(), athanor_id: "ath_evt_x"}
     Events.subscribe(record.id, ctx)
 
     assert {:ok, "1.1"} =
@@ -91,9 +99,11 @@ defmodule Opus.EventsTest do
   test "replay and subscription refuse a missing athanor" do
     exec_id = "exec_evt_nil_#{System.unique_integer([:positive])}"
 
-    assert_raise ArgumentError, fn -> Events.since(exec_id, {0, 0}, nil) end
+    assert_raise ArgumentError, fn -> Events.since(instance(), exec_id, {0, 0}, nil) end
     # A context whose athanor is unresolved: the platform's own.
-    assert_raise ArgumentError, fn -> Events.subscribe(exec_id, Sanctum.Context.internal()) end
+    assert_raise ArgumentError, fn ->
+      Events.subscribe(exec_id, Sanctum.Context.internal(instance()))
+    end
   end
 
   describe "numbering — durable rows and the deltas under them" do
@@ -115,8 +125,8 @@ defmodule Opus.EventsTest do
       # Replay from a cursor: the rows after it in order, each with the
       # deltas under it; from the tip, only the deltas not yet seen.
       ids = fn cursor ->
-        record.id
-        |> Events.since(cursor, "ath_evt_x")
+        instance()
+        |> Events.since(record.id, cursor, "ath_evt_x")
         |> Enum.map(& &1.sequence)
       end
 
@@ -131,38 +141,38 @@ defmodule Opus.EventsTest do
       a = execution!("ath_evt_x")
       b = execution!("ath_evt_x")
 
-      outer = for _ <- 1..3, do: Sequence.next(a.id, 1)
-      inner = for _ <- 1..3, do: Sequence.next(a.id, 1)
+      outer = for _ <- 1..3, do: Sequence.next(instance(), a.id, 1)
+      inner = for _ <- 1..3, do: Sequence.next(instance(), a.id, 1)
       assert outer == [1, 2, 3]
       assert inner == [4, 5, 6]
 
-      assert Sequence.next(b.id, 1) == 1
-      assert Sequence.next(a.id, 2) == 1
+      assert Sequence.next(instance(), b.id, 1) == 1
+      assert Sequence.next(instance(), a.id, 2) == 1
     end
 
     test "a terminal publication retires every prefix of the stream" do
       record = execution!("ath_evt_x")
-      assert Sequence.next(record.id, 1) == 1
-      assert Sequence.next(record.id, 1) == 2
+      assert Sequence.next(instance(), record.id, 1) == 1
+      assert Sequence.next(instance(), record.id, 1) == 2
 
       seq = durable!(record, "execution.completed", %{"status" => "completed"})
       assert seq == 2
-      assert Sequence.next(record.id, 1) == 1
+      assert Sequence.next(instance(), record.id, 1) == 1
     end
 
     test "a floor raises a counter that is below it and never lowers one" do
       exec_id = "exec_evt_floor_#{System.unique_integer([:positive])}"
-      assert Sequence.next(exec_id, 1) == 1
+      assert Sequence.next(instance(), exec_id, 1) == 1
 
-      assert :ok = Sequence.reseed(exec_id, 1, 5)
-      assert Sequence.next(exec_id, 1) == 6
+      assert :ok = Sequence.reseed(instance(), exec_id, 1, 5)
+      assert Sequence.next(instance(), exec_id, 1) == 6
 
-      assert :ok = Sequence.reseed(exec_id, 1, 3)
-      assert Sequence.next(exec_id, 1) == 7
+      assert :ok = Sequence.reseed(instance(), exec_id, 1, 3)
+      assert Sequence.next(instance(), exec_id, 1) == 7
 
-      assert :ok = Sequence.reseed(exec_id, 2, 4)
-      assert Sequence.next(exec_id, 2) == 5
-      Sequence.forget(exec_id)
+      assert :ok = Sequence.reseed(instance(), exec_id, 2, 4)
+      assert Sequence.next(instance(), exec_id, 2) == 5
+      Sequence.forget(instance(), exec_id)
     end
   end
 
@@ -176,12 +186,12 @@ defmodule Opus.EventsTest do
     test "numbering raises while the table is absent, and retiring answers :ok" do
       without_sequence(fn ->
         exec_id = "exec_evt_seq_#{System.unique_integer([:positive])}"
-        assert_raise ArgumentError, fn -> Sequence.next(exec_id, 1) end
-        assert_raise ArgumentError, fn -> Sequence.reseed(exec_id, 1, 3) end
-        assert :ok = Sequence.forget(exec_id)
+        assert_raise ArgumentError, fn -> Sequence.next(instance(), exec_id, 1) end
+        assert_raise ArgumentError, fn -> Sequence.reseed(instance(), exec_id, 1, 3) end
+        assert :ok = Sequence.forget(instance(), exec_id)
       end)
 
-      assert Sequence.next("exec_evt_seq_back", 1) == 1
+      assert Sequence.next(instance(), "exec_evt_seq_back", 1) == 1
     end
 
     # Readers retire in a loop until the table is gone, while its owner is
@@ -242,6 +252,7 @@ defmodule Opus.EventsTest do
   defp child!(parent) do
     {:ok, %{execution: child}} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.evt-child:0.1.0",
@@ -252,20 +263,20 @@ defmodule Opus.EventsTest do
           root_execution_id: parent.execution_id
         },
         grant: parent.grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
       )
 
     child
   end
 
   defp retire_until_gone(test) do
-    :ok = Sequence.forget("exec_evt_retiring")
+    :ok = Sequence.forget(instance(), "exec_evt_retiring")
     send(test, {:retiring, self()})
     retiring()
   end
 
   defp retiring do
-    :ok = Sequence.forget("exec_evt_retiring")
+    :ok = Sequence.forget(instance(), "exec_evt_retiring")
     if :ets.whereis(Sequence) != :undefined, do: retiring(), else: :ok
   end
 
@@ -299,15 +310,15 @@ defmodule Opus.EventsTest do
     idle_stop_buffer(record.id)
 
     # Simulate the counter table having restarted mid-run.
-    Sequence.forget(record.id)
+    Sequence.forget(instance(), record.id)
 
     # The next emit restarts the buffer, which floors the counter from
     # what the cache saw, and the stream continues.
     assert {:ok, "1.3"} = Events.push(record.id, %{"n" => 3}, record, origin: "host")
 
     assert ["1.1", "1.2", "1.3"] =
-             record.id
-             |> Events.since({1, 0}, "ath_evt_x")
+             instance()
+             |> Events.since(record.id, {1, 0}, "ath_evt_x")
              |> Enum.map(& &1.sequence)
   end
 
@@ -324,8 +335,8 @@ defmodule Opus.EventsTest do
     assert {:ok, "1.3"} = Events.push(record.id, %{"n" => 3}, record, origin: "host")
 
     assert ["1.1", "1.2", "1.3"] =
-             record.id
-             |> Events.since({1, 0}, "ath_evt_x")
+             instance()
+             |> Events.since(record.id, {1, 0}, "ath_evt_x")
              |> Enum.map(& &1.sequence)
   end
 
@@ -334,7 +345,9 @@ defmodule Opus.EventsTest do
       record = execution!("ath_evt_x")
       assert {:ok, "1.1"} = Events.push(record.id, %{"n" => 1}, record, origin: "host")
       [{buffer, _}] = Registry.lookup(Opus.Events.Registry, record.id)
-      key = Arca.Cache.Keys.exec_events(Prima.Actor.in_athanor("ath_evt_x"), record.id)
+
+      key =
+        Arca.Cache.Keys.exec_events(Prima.Actor.in_athanor(instance(), "ath_evt_x"), record.id)
 
       # The buffer writes the next delta into its window, as its own write
       # does, and stops before it answers: the push asks again, of a fresh
@@ -359,8 +372,8 @@ defmodule Opus.EventsTest do
       assert_receive {:DOWN, ^ref, :process, ^buffer, :shutdown}, 5_000
 
       assert ["1.1", "1.2"] =
-               record.id
-               |> Events.since({1, 0}, "ath_evt_x")
+               instance()
+               |> Events.since(record.id, {1, 0}, "ath_evt_x")
                |> Enum.map(& &1.sequence)
     end
 
@@ -389,8 +402,8 @@ defmodule Opus.EventsTest do
       assert {:ok, "2.1"} = Events.push(record.id, %{"n" => 3}, record, origin: "host")
 
       assert ["1.1", "2", "2.1"] =
-               record.id
-               |> Events.since({1, 0}, "ath_evt_x")
+               instance()
+               |> Events.since(record.id, {1, 0}, "ath_evt_x")
                |> Enum.map(& &1.sequence)
     end
   end

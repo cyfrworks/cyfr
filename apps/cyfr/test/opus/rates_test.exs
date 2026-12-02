@@ -25,7 +25,11 @@ defmodule Opus.RatesTest do
     Arca.Cache.init()
 
     {:ok,
-     actor: Prima.Actor.in_athanor("ath_rates_#{System.unique_integer([:positive])}"),
+     actor:
+       Prima.Actor.in_athanor(
+         Arca.Test.SuiteBoot.instance(),
+         "ath_rates_#{System.unique_integer([:positive])}"
+       ),
      bucket: "local.test-reagent:1.0.0"}
   end
 
@@ -110,8 +114,13 @@ defmodule Opus.RatesTest do
     end
 
     test "athanors and buckets each keep their own allowance", %{bucket: bucket} do
-      mine = Prima.Actor.in_athanor("ath_rates_mine_#{System.unique_integer([:positive])}")
-      theirs = Prima.Actor.in_athanor("ath_rates_theirs_#{System.unique_integer([:positive])}")
+      instance = Arca.Test.SuiteBoot.instance()
+
+      mine =
+        Prima.Actor.in_athanor(instance, "ath_rates_mine_#{System.unique_integer([:positive])}")
+
+      theirs =
+        Prima.Actor.in_athanor(instance, "ath_rates_theirs_#{System.unique_integer([:positive])}")
 
       assert {:ok, 0} = Rates.check(mine, bucket, policy(1, "1m"))
       assert {:error, :rate_limited, _} = Rates.check(mine, bucket, policy(1, "1m"))
@@ -223,7 +232,12 @@ defmodule Opus.RatesTest do
   describe "refusals stay apart" do
     @tag :capture_log
     test "an unresolved athanor is refused before any claim", %{bucket: bucket} do
-      for actor <- [%Prima.Actor{athanor_id: nil}, %Prima.Actor{athanor_id: ""}] do
+      instance = Arca.Test.SuiteBoot.instance()
+
+      for actor <- [
+            %Prima.Actor{instance: instance, athanor_id: nil},
+            %Prima.Actor{instance: instance, athanor_id: ""}
+          ] do
         assert {:error, :missing_tenant} = Rates.check(actor, bucket, policy(10, "1m"))
 
         # Even with no limit to enforce: a bucket without a tenant would

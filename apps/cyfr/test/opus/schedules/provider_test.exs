@@ -23,8 +23,8 @@ defmodule Opus.Schedules.ProviderTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_cron_mcp_test_#{:rand.uniform(100_000)}")
     File.mkdir_p!(test_dir)
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    prev_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
 
@@ -46,7 +46,10 @@ defmodule Opus.Schedules.ProviderTest do
     Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.test", profile_id: "prof-cron")
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
+      if prev_storage,
+        do: Application.put_env(:arca, :test_storage, prev_storage),
+        else: Application.delete_env(:arca, :test_storage)
+
       File.rm_rf!(test_dir)
     end)
 
@@ -322,7 +325,8 @@ defmodule Opus.Schedules.ProviderTest do
       assert {:ok, %{default: 1_000}} =
                Cyfr.Platform.Settings.Roster.fetch("max_schedules_per_athanor")
 
-      assert {:ok, 1_000} = Arca.PlatformSettings.effective("max_schedules_per_athanor")
+      assert {:ok, 1_000} =
+               Arca.PlatformSettings.effective(ctx.instance, "max_schedules_per_athanor")
 
       Cyfr.Test.Settings.put("max_schedules_per_athanor", 1)
       assert {:ok, _} = Provider.handle("schedule", ctx, schedule_args("ceiling-1"))
@@ -488,26 +492,13 @@ defmodule Opus.Schedules.ProviderTest do
 
   describe "a member that lost its slot" do
     # Switches the claimant on and takes a slot through `Arca.ControlPlane`,
-    # the process-wide standing record and the application environment;
+    # the suite's CYFR's cached standing and the application environment;
     # both are restored.
-    setup do
-      keys = [
-        {Arca.ControlPlane, :standing},
-        {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot},
-        {Arca.ControlPlane, :declared}
-      ]
-
-      saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
+    setup %{ctx: ctx} do
+      :ok = Cyfr.Test.Lease.keep!(ctx.instance)
       claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
       on_exit(fn ->
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
-
         if is_nil(claim),
           do: Application.delete_env(:arca, :control_plane_claim_enabled),
           else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -515,8 +506,8 @@ defmodule Opus.Schedules.ProviderTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-schedules-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      :ok = Arca.ControlPlane.declare_open(slot.owner)
+      {:ok, slot} = Arca.ControlPlane.take(ctx.instance, node, 60_000)
+      :ok = Arca.ControlPlane.declare_open(ctx.instance)
       {:ok, slot: slot}
     end
 
@@ -532,7 +523,7 @@ defmodule Opus.Schedules.ProviderTest do
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
         )
 
-      before = Arca.CronSchedule.get_for_daemon(id)
+      before = Arca.CronSchedule.get_for_daemon(ctx.instance, id)
 
       assert {:error, :not_owner} =
                Provider.handle("schedule", ctx, schedule_args("fenced-again"))
@@ -546,7 +537,7 @@ defmodule Opus.Schedules.ProviderTest do
         assert {:error, :not_owner} = Provider.handle("schedule", ctx, action), inspect(action)
       end
 
-      assert Arca.CronSchedule.get_for_daemon(id) == before
+      assert Arca.CronSchedule.get_for_daemon(ctx.instance, id) == before
       assert {:ok, 1} = Arca.Test.CronSlots.occupied(Context.actor(ctx), "schedule")
     end
   end

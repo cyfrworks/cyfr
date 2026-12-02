@@ -365,7 +365,13 @@ defmodule Opus.BrainTest do
 
     test "a holder handed a grant of a boot the service has left opens under the one it runs",
          %{fake: fake, row: row, binding: binding} do
-      owner = %{athanor_id: row.athanor_id, server_id: row.id, epoch: row.epoch}
+      owner = %{
+        instance: binding.ctx.instance,
+        athanor_id: row.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
       # A live owner answers the brain's hold at once, with the boot it was synced under.
       assert {:ok, %{boot: "bb_first"}} = Opus.Programs.hold(owner)
       Scripted.restart(fake, "bb_second")
@@ -990,7 +996,7 @@ defmodule Opus.BrainTest do
     end
 
     test "the row's change ends it", %{ctx: ctx, row: row, brain: {_pid, ref}} do
-      :ok = Opus.Programs.end_mounts(ctx.athanor_id, row.id)
+      :ok = Opus.Programs.end_mounts(ctx.instance, ctx.athanor_id, row.id)
       assert_receive {Brain, ^ref, {:ended, :row_changed}}, 5_000
     end
 
@@ -1318,7 +1324,10 @@ defmodule Opus.BrainTest do
       assert Task.await(opening, 10_000) == {:error, {:not_admitted, :superseded}}
       assert_receive {:successor, {:ok, {holder, _ref}}}, 10_000
       assert Process.alive?(holder)
-      assert Brain.whereis(binding.ctx.athanor_id, binding.thread_id) == holder
+
+      assert Brain.whereis(binding.ctx.instance, binding.ctx.athanor_id, binding.thread_id) ==
+               holder
+
       send(successor, :done)
     end
 
@@ -1327,7 +1336,7 @@ defmodule Opus.BrainTest do
       Scripted.hold(fake, "opened")
       opening = Task.async(fn -> Brain.open(binding) end)
       assert_receive {:held, "opened", service}, 5_000
-      holder = Brain.whereis(binding.ctx.athanor_id, binding.thread_id)
+      holder = Brain.whereis(binding.ctx.instance, binding.ctx.athanor_id, binding.thread_id)
       monitor = Process.monitor(holder)
 
       set_turn(turn, fence: turn.fence + 1)
@@ -1359,7 +1368,7 @@ defmodule Opus.BrainTest do
 
       assert home == row.id
       assert [{second, %{running: true}}] = running_sessions(fake, row)
-      assert Brain.whereis(ctx.athanor_id, thread.id) == holder
+      assert Brain.whereis(ctx.instance, ctx.athanor_id, thread.id) == holder
 
       # And back: Aqua's next turn ends the planner's holder the same way.
       aqua_again =
@@ -1371,7 +1380,7 @@ defmodule Opus.BrainTest do
       assert [{"close", %{"session" => ^second}}, {"open", _open}] = opens_and_closes(2)
       assert [{third, %{running: true}}] = running_sessions(fake, row)
       assert third not in [first, second]
-      assert Brain.whereis(ctx.athanor_id, thread.id) == again
+      assert Brain.whereis(ctx.instance, ctx.athanor_id, thread.id) == again
     end
 
     test "a stale open ends no holder: the successor's session stays",
@@ -1450,7 +1459,7 @@ defmodule Opus.BrainTest do
       asker = spawn(fn -> send(test, {:asked, Brain.models(ctx, row.id)}) end)
       %{"t" => "models", "id" => id} = once_driver!(fake, row)
       written_and_reading!()
-      holder = Brain.whereis(ctx.athanor_id, id)
+      holder = Brain.whereis(ctx.instance, ctx.athanor_id, id)
       assert is_pid(holder)
       {asker, holder, id}
     end
@@ -1491,9 +1500,9 @@ defmodule Opus.BrainTest do
 
       # A claim given up is the row, its lease over.
       assert {:ok, claim} =
-               Arca.JobClaims.read("mcp_backend", ctx.athanor_id <> ":" <> row.id)
+               Arca.JobClaims.read(ctx.instance, "mcp_backend", ctx.athanor_id <> ":" <> row.id)
 
-      refute Arca.JobClaims.live?(claim)
+      refute Arca.JobClaims.live?(ctx.instance, claim)
     end
 
     # A one command brought to each of its ends, the caller telling the
@@ -1537,7 +1546,7 @@ defmodule Opus.BrainTest do
           answered!(fake, row, id)
 
         :row_ended ->
-          :ok = Opus.Programs.end_mounts(ctx.athanor_id, row.id)
+          :ok = Opus.Programs.end_mounts(ctx.instance, ctx.athanor_id, row.id)
 
         :stand_down ->
           send(holder, {Opus.Programs, :stand_down, {ctx.athanor_id, row.id}})
@@ -1570,8 +1579,20 @@ defmodule Opus.BrainTest do
     # A holder of its own and the discovery `until` is the deadline of.
     defp one_command!(ctx, row, until) do
       id = "mdl_#{System.unique_integer([:positive])}"
-      {:ok, holder} = DynamicSupervisor.start_child(Brain.Holders, {Brain, {ctx.athanor_id, id}})
-      owner = %{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch}
+
+      {:ok, holder} =
+        DynamicSupervisor.start_child(
+          Brain.Holders,
+          {Brain, {ctx.instance, {ctx.athanor_id, id}}}
+        )
+
+      owner = %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
       {holder, {:once, owner, %{"t" => "models", "id" => id}, until}}
     end
 
@@ -1669,7 +1690,7 @@ defmodule Opus.BrainTest do
       task =
         Task.async(fn ->
           Process.put(:cleanup_held, true)
-          Brain.forget(record)
+          Brain.forget(ctx.instance, record)
         end)
 
       assert_receive {:row_read, cleanup}, 5_000
@@ -1715,9 +1736,9 @@ defmodule Opus.BrainTest do
     test "a successor that opens while the cleanup holds the key waits for its end",
          %{fake: fake, ctx: ctx, row: row, thread: thread, binding: binding} do
       record = owed!(ctx, thread.id, row)
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
       assert %{"t" => "forget", "id" => id, "session" => @session} = once_driver!(fake, row)
-      cleanup = Brain.whereis(ctx.athanor_id, thread.id)
+      cleanup = Brain.whereis(ctx.instance, ctx.athanor_id, thread.id)
       assert is_pid(cleanup)
 
       # The forget is written; a successor's open waits on the cleanup's
@@ -1738,7 +1759,7 @@ defmodule Opus.BrainTest do
     test "cleanup forgets the session the stored record names and nothing else",
          %{fake: fake, ctx: ctx, row: row, thread: thread} do
       record = owed!(ctx, thread.id, row)
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
 
       assert %{"t" => "forget", "id" => "obx_" <> _ = id, "session" => @session} =
                forget = once_driver!(fake, row)
@@ -1750,7 +1771,7 @@ defmodule Opus.BrainTest do
       assert running_sessions(fake, row) == []
 
       # Every try of one record names the same id.
-      again = Task.async(fn -> Brain.forget(record) end)
+      again = Task.async(fn -> Brain.forget(ctx.instance, record) end)
       assert %{"id" => ^id} = once_driver!(fake, row)
       say(fake, row, %{"t" => "forgot", "id" => id, "session" => @session})
       assert Task.await(again, 10_000) == :forgot
@@ -1768,7 +1789,7 @@ defmodule Opus.BrainTest do
         )
 
       record = owed!(ctx, thread.id, codex)
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
       assert %{"t" => "forget", "id" => id, "session" => @session} = once_driver!(fake, codex)
       say(fake, codex, %{"t" => "forgot", "id" => id, "session" => @session})
       assert Task.await(task, 10_000) == :forgot
@@ -1787,7 +1808,7 @@ defmodule Opus.BrainTest do
             {fn _id -> %{"t" => "forgot", "id" => "obx_other", "session" => @session} end,
              {:error, :unreadable}}
           ] do
-        task = Task.async(fn -> Brain.forget(record) end)
+        task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
         %{"id" => id} = once_driver!(fake, row)
         say(fake, row, answer.(id))
         assert Task.await(task, 10_000) == expected
@@ -1799,20 +1820,20 @@ defmodule Opus.BrainTest do
          %{fake: fake, ctx: ctx, row: row, thread: thread} do
       record = owed!(ctx, thread.id, row)
 
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
       _forget = once_driver!(fake, row)
       Scripted.end_sessions(fake, row.id)
       assert Task.await(task, 10_000) == {:error, :lost}
 
       Scripted.set(fake, :reset_send, true)
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
       assert_receive {:session, "open", _open, _fields}, 5_000
       first_read!()
       say(fake, row, hello())
       assert Task.await(task, 70_000) == {:error, :lost}
 
       Scripted.down(fake)
-      assert {:error, _away} = Brain.forget(record)
+      assert {:error, _away} = Brain.forget(ctx.instance, record)
       Scripted.up(fake)
     end
 
@@ -1828,19 +1849,20 @@ defmodule Opus.BrainTest do
           generation: 0
         })
 
-      assert Brain.forget(made_up) == {:error, :not_owed}
+      assert Brain.forget(ctx.instance, made_up) == {:error, :not_owed}
 
       # A stored one whose copy names another session: the stored one is
       # what is forgotten.
       stored = owed!(ctx, thread.id, row)
       altered = put_in(stored.snapshot["session"], "2b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")
-      task = Task.async(fn -> Brain.forget(altered) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, altered) end)
       assert %{"session" => @session, "id" => id} = once_driver!(fake, row)
       say(fake, row, %{"t" => "forgot", "id" => id, "session" => @session})
       assert Task.await(task, 10_000) == :forgot
 
       # One receipted is owed no more.
-      {:ok, claim} = Arca.JobClaims.claim("brain_cleanup", ctx.athanor_id, "boot_test", 60_000)
+      {:ok, claim} =
+        Arca.JobClaims.claim(ctx.instance, "brain_cleanup", ctx.athanor_id, "boot_test", 60_000)
 
       :ok =
         Arca.ConsumerReceipts.record(
@@ -1853,7 +1875,7 @@ defmodule Opus.BrainTest do
           })
         )
 
-      assert Brain.forget(stored) == {:error, :not_owed}
+      assert Brain.forget(ctx.instance, stored) == {:error, :not_owed}
       refute_received {:session, "open", _open, _fields}
     end
 
@@ -1866,7 +1888,7 @@ defmodule Opus.BrainTest do
           set: [brain_session: @session, brain_generation: 1]
         )
 
-      assert Brain.forget(record) == {:error, :successor}
+      assert Brain.forget(ctx.instance, record) == {:error, :successor}
       refute_received {:session, "open", _open, _fields}
     end
 
@@ -1910,7 +1932,7 @@ defmodule Opus.BrainTest do
             {gone, {:error, :row_gone}}
           ] do
         record = owed!(ctx, "thr_#{target.name}", target)
-        assert Brain.forget(record) == expected
+        assert Brain.forget(ctx.instance, record) == expected
       end
 
       refute_received {:session, "open", _open, _fields}
@@ -1949,7 +1971,8 @@ defmodule Opus.BrainTest do
 
     # A drain of the athanor's removals, run beside the test, which plays
     # the row's driver.
-    defp draining(ctx), do: Task.async(fn -> Opus.Brain.Cleanup.drain(ctx.athanor_id) end)
+    defp draining(ctx),
+      do: Task.async(fn -> Opus.Brain.Cleanup.drain(ctx.instance, ctx.athanor_id) end)
 
     test "a deletion after a turn addressed another agent ends the session's holder and its " <>
            "driver process before the removal is sent",
@@ -1965,7 +1988,7 @@ defmodule Opus.BrainTest do
       {:ok, [record]} = Arca.Outbox.pending(actor, "brain_cleanup", "brain_forget")
       flush_opens_and_closes()
       flush_reads()
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
 
       # Read as the cleanup's process opens, before its hello, which the
       # scripted service writes into every session of the row.
@@ -1986,7 +2009,7 @@ defmodule Opus.BrainTest do
       [{old, %{running: true}}] = running_sessions(fake, row)
       record = owed!(ctx, thread.id, row, generation: binding.generation)
       flush_reads()
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
 
       # The old holder ends, and the process that ran the session is
       # closed before the forget is written, on a process of the driver of
@@ -2006,7 +2029,7 @@ defmodule Opus.BrainTest do
       # the removal waits.
       set_generation(thread, binding.generation + 1)
       {:ok, {pid, ref}} = Brain.open(%{binding | generation: binding.generation + 1})
-      assert Brain.forget(record) == {:error, :busy}
+      assert Brain.forget(ctx.instance, record) == {:error, :busy}
       assert Process.alive?(pid)
       refute_received {Brain, ^ref, {:ended, _reason}}
     end
@@ -2017,12 +2040,12 @@ defmodule Opus.BrainTest do
       binding = %{binding | generation: 1}
       {pid, ref} = started!(fake, row, binding, %{}, 1)
       older = %{thread_id: thread.id, generation: 0}
-      assert :ok = Brain.forgotten(ctx.athanor_id, [older])
+      assert :ok = Brain.forgotten(ctx.instance, ctx.athanor_id, [older])
       assert Process.alive?(pid)
       refute_received {Brain, ^ref, {:ended, _reason}}
 
       owed = %{thread_id: thread.id, generation: 1}
-      assert :ok = Brain.forgotten(ctx.athanor_id, [owed])
+      assert :ok = Brain.forgotten(ctx.instance, ctx.athanor_id, [owed])
       assert_receive {Brain, ^ref, {:ended, :forgotten}}, 5_000
       assert_receive {:session, "close", _close, _fields}, 5_000
       refute Process.alive?(pid)
@@ -2141,9 +2164,9 @@ defmodule Opus.BrainTest do
          %{fake: fake, ctx: ctx, row: row, thread: thread} do
       record = owed!(ctx, thread.id, row)
       Scripted.hold(fake, "opened")
-      asker = spawn(fn -> Brain.forget(record) end)
+      asker = spawn(fn -> Brain.forget(ctx.instance, record) end)
       assert_receive {:held, "opened", service}, 5_000
-      holder = Brain.whereis(ctx.athanor_id, thread.id)
+      holder = Brain.whereis(ctx.instance, ctx.athanor_id, thread.id)
 
       # The driver's hello stands before the open answers: what is read
       # first, the hello or the caller's death, decides the write.
@@ -2167,7 +2190,7 @@ defmodule Opus.BrainTest do
          %{fake: fake, ctx: ctx, row: row} do
       {_asker, holder, _id} = discovering!(fake, ctx, row)
       Scripted.hold(fake, "close")
-      :ok = Opus.Programs.end_mounts(ctx.athanor_id, row.id)
+      :ok = Opus.Programs.end_mounts(ctx.instance, ctx.athanor_id, row.id)
       assert_receive {:held, "close", closer}, 1_000
       refute_received {:asked, _answer}
       send(closer, :go)
@@ -2184,7 +2207,13 @@ defmodule Opus.BrainTest do
           set: [epoch: row.epoch + 1]
         )
 
-      changed = %{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch + 1}
+      changed = %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch + 1
+      }
+
       ended = Process.monitor(holder)
       reading = Process.monitor(:sys.get_state(holder).reader)
 
@@ -2309,10 +2338,10 @@ defmodule Opus.BrainTest do
     test "a holder of one command shows neither its command nor its grant's key in its status",
          %{fake: fake, ctx: ctx, row: row, thread: thread} do
       record = owed!(ctx, thread.id, row)
-      task = Task.async(fn -> Brain.forget(record) end)
+      task = Task.async(fn -> Brain.forget(ctx.instance, record) end)
       assert %{"t" => "forget", "id" => id, "session" => @session} = once_driver!(fake, row)
       written_and_reading!()
-      holder = Brain.whereis(ctx.athanor_id, thread.id)
+      holder = Brain.whereis(ctx.instance, ctx.athanor_id, thread.id)
 
       status =
         inspect(:sys.get_status(holder, 1_000), limit: :infinity, printable_limit: :infinity)
@@ -2398,7 +2427,12 @@ defmodule Opus.BrainTest do
           set: [epoch: row.epoch + 1]
         )
 
-      changed = %{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch + 1}
+      changed = %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch + 1
+      }
 
       successor =
         confirmed_unheard!(fake, holder, fn ->
@@ -2500,7 +2534,7 @@ defmodule Opus.BrainTest do
         task =
           case unquote(path) do
             :models -> Task.async(fn -> Brain.models(ctx, row.id) end)
-            :forget -> Task.async(fn -> Brain.forget(record) end)
+            :forget -> Task.async(fn -> Brain.forget(ctx.instance, record) end)
           end
 
         %{"id" => id} = once_driver!(fake, row)
@@ -2700,7 +2734,7 @@ defmodule Opus.BrainTest do
                seq: 1,
                row_id: row.id,
                epoch: row.epoch,
-               silence_ms: Opus.Brain.silence_ms(),
+               silence_ms: Opus.Brain.silence_ms(actor.instance),
                session: session
              }}
         })
@@ -2781,6 +2815,7 @@ defmodule Opus.BrainTest do
 
     {:ok, grant} =
       Opus.Programs.hold(%{
+        instance: binding.ctx.instance,
         athanor_id: binding.ctx.athanor_id,
         server_id: row.id,
         epoch: row.epoch

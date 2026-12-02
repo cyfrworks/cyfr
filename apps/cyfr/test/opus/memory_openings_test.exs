@@ -30,7 +30,10 @@ defmodule Opus.MemoryOpeningsTest do
     poller = start_supervised!({Opus.Memory, endpoints: [], name: :memory_openings_test})
     # Its first poll, sent at its start, has run once its state reads.
     _state = :sys.get_state(poller)
-    assert {:ok, %{owner: owner} = held} = JobClaims.read("memory", JobClaims.instance_key())
+
+    assert {:ok, %{owner: owner} = held} =
+             JobClaims.read(first, "memory", JobClaims.instance_key())
+
     assert owner == first.activation
 
     close!(description.id)
@@ -38,11 +41,11 @@ defmodule Opus.MemoryOpeningsTest do
     assert second.activation != first.activation
 
     # The ended activation's claim given up, as its lease would lapse.
-    :ok = JobClaims.release(held)
+    :ok = JobClaims.release(second, held)
     send(poller, :poll)
     _state = :sys.get_state(poller)
 
-    assert {:ok, %{owner: owner}} = JobClaims.read("memory", JobClaims.instance_key())
+    assert {:ok, %{owner: owner}} = JobClaims.read(second, "memory", JobClaims.instance_key())
     assert owner == second.activation
   end
 
@@ -62,7 +65,7 @@ defmodule Opus.MemoryOpeningsTest do
           do: DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, left)
 
       :ignore = Cyfr.Application.open_at_boot()
-      :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      :ok = Arca.Test.SuiteBoot.manual!(Arca.Test.SuiteBoot.instance())
     end)
 
     close!(Cyfr.RuntimeConfig.instance_description().id)

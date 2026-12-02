@@ -144,8 +144,12 @@ defmodule Opus.Host.EgressTest do
     end)
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp denials(fixture) do
-    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
+    {:ok, rows} =
+      Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
+
     Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
 
@@ -178,7 +182,7 @@ defmodule Opus.Host.EgressTest do
   defp read_threads(fixture) do
     {:ok, threads} =
       Arca.Execution.read_threads(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
         fixture.execution_id
       )
 
@@ -190,18 +194,18 @@ defmodule Opus.Host.EgressTest do
     dir =
       Path.join(System.tmp_dir!(), "host_egress_threads_#{System.unique_integer([:positive])}")
 
-    previous = Application.get_env(:arca, :base_path)
+    previous = Application.get_env(:arca, :test_storage)
 
     on_exit(fn ->
       File.rm_rf!(dir)
 
       if previous,
-        do: Application.put_env(:arca, :base_path, previous),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, previous),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     File.mkdir_p!(dir)
-    Application.put_env(:arca, :base_path, dir)
+    Application.put_env(:arca, :test_storage, {:local, dir})
   end
 
   # An edge for a run that writes `data/`: egress to `domains` and every
@@ -233,11 +237,13 @@ defmodule Opus.Host.EgressTest do
   # The run's execution row gone, as retention's purge takes it: its
   # payloads released first, its attempts and write intents with it.
   defp purge!(fixture) do
-    actor = Prima.Actor.in_athanor(fixture.athanor_id)
+    actor = Prima.Actor.in_athanor(instance(), fixture.athanor_id)
     {:ok, []} = Arca.ExecutionPayloads.release(actor, [fixture.execution_id])
 
     {:ok, 1} =
-      Arca.Execution.delete_ids([fixture.execution_id], athanor_id: fixture.athanor_id)
+      Arca.Execution.delete_ids(instance(), [fixture.execution_id],
+        athanor_id: fixture.athanor_id
+      )
 
     assert {:error, :not_found} = Arca.Execution.read_threads(actor, fixture.execution_id)
   end
@@ -291,7 +297,7 @@ defmodule Opus.Host.EgressTest do
 
       :ok =
         Arca.Execution.join_threads(
-          Prima.Actor.in_athanor(fixture.athanor_id),
+          Prima.Actor.in_athanor(instance(), fixture.athanor_id),
           fixture.execution_id,
           ["thr_read"]
         )
@@ -320,7 +326,7 @@ defmodule Opus.Host.EgressTest do
 
       Process.put(
         {GrowingResolver, :execution},
-        {Prima.Actor.in_athanor(fixture.athanor_id), fixture.execution_id}
+        {Prima.Actor.in_athanor(instance(), fixture.athanor_id), fixture.execution_id}
       )
 
       assert {:ok, %PinnedTarget{}} =
@@ -340,7 +346,7 @@ defmodule Opus.Host.EgressTest do
 
       :ok =
         Arca.Execution.join_threads(
-          Prima.Actor.in_athanor(writer.athanor_id),
+          Prima.Actor.in_athanor(instance(), writer.athanor_id),
           writer.execution_id,
           ["thr_note"]
         )
@@ -363,15 +369,15 @@ defmodule Opus.Host.EgressTest do
     @tag :capture_log
     test "an uncertain overwrite by a run that read a thread is never read: a clean append and a later read carry the clean object and its suffix" do
       storage_root!()
-      previous = Application.get_env(:arca, :storage_adapter)
+      previous = Application.get_env(:arca, :test_storage_adapter)
 
       on_exit(fn ->
         if previous,
-          do: Application.put_env(:arca, :storage_adapter, previous),
-          else: Application.delete_env(:arca, :storage_adapter)
+          do: Application.put_env(:arca, :test_storage_adapter, previous),
+          else: Application.delete_env(:arca, :test_storage_adapter)
       end)
 
-      Application.put_env(:arca, :storage_adapter, Opus.Host.EgressTest.UncertainStore)
+      Application.put_env(:arca, :test_storage_adapter, Opus.Host.EgressTest.UncertainStore)
       Resolver.script("api.example.test", :inet, [{203, 0, 113, 10}])
       actor = Sanctum.Context.actor(Sanctum.TestContext.local(:api))
 
