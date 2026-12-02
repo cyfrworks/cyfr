@@ -25,23 +25,13 @@ defmodule Arca.PairedClientsTest do
   alias Arca.PairedClients
   alias Arca.Schemas.{Lease, PairedClient}
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -51,7 +41,7 @@ defmodule Arca.PairedClientsTest do
     # A claimant runs, and this member holds its slot.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-pcl-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
 
     athanor = "ath_pcl_#{System.unique_integer([:positive])}"
     {:ok, actor: Arca.Test.Actor.in_athanor(athanor), slot: slot}
@@ -358,7 +348,7 @@ defmodule Arca.PairedClientsTest do
       hash = :crypto.hash(:sha256, "device-session-#{row.id}")
 
       :ok =
-        Arca.SessionStorage.reserve_client_session(id, %{
+        Arca.SessionStorage.reserve_client_session(Arca.Test.SuiteBoot.instance(), id, %{
           client_id: row.id,
           user_id: "usr_pcl",
           address: "http://h-xeypbemm44chehc5.localhost:4002",
@@ -367,6 +357,7 @@ defmodule Arca.PairedClientsTest do
 
       :ok =
         Arca.SessionStorage.activate_client_session(
+          Arca.Test.SuiteBoot.instance(),
           hash,
           %{
             id: id,
@@ -380,7 +371,8 @@ defmodule Arca.PairedClientsTest do
       assert {:ok, %{standing: "revoked", revoked_session_hashes: [^hash]}} =
                PairedClients.revoke(actor, row.id)
 
-      assert {:error, :not_found} = Arca.SessionStorage.get_session(hash)
+      assert {:error, :not_found} =
+               Arca.SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
   end
 
@@ -665,13 +657,11 @@ defmodule Arca.PairedClientsRaceTest do
   alias Arca.Schemas.{Lease, PairedClient, User}
   alias Ecto.Adapters.SQL.Sandbox
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     hold_slot!()
@@ -704,23 +694,19 @@ defmodule Arca.PairedClientsRaceTest do
   # reads the lease; the lease row and the process-wide standing are given
   # back after the case, the claim switch by `Prima.Test.Env`.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     node = "node-pcl-race-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
     end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, _slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000) end)
   end
 
   defp attrs(user_id, key) do

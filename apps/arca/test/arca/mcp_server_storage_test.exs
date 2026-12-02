@@ -3,7 +3,7 @@
 
 defmodule Arca.McpServerStorageTest do
   # Takes a member slot through `Arca.ControlPlane`, which writes the
-  # process-wide standing; each case saves and restores it.
+  # suite's CYFR's cached standing; each case saves and restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -12,27 +12,16 @@ defmodule Arca.McpServerStorageTest do
   alias Arca.McpServerStorage
   alias Arca.Schemas.Lease
 
-  @standing [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@standing, &{&1, :persistent_term.get(&1, :absent)})
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-    end)
+    cached = ControlPlane.cached_state(instance())
+    on_exit(fn -> ControlPlane.restore_cached_state(instance(), cached) end)
 
     # The epoch's raise is published under this member's slot.
     node = "node-mcp-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
     {:ok, actor: Arca.Test.Actor.local(), slot: slot}
   end
 
@@ -404,7 +393,7 @@ defmodule Arca.McpServerStorageTest do
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1, fence: 9]
         )
 
-      assert ControlPlane.held?()
+      assert ControlPlane.held?(instance())
       assert {:error, :not_owner} = McpServerStorage.bump_epoch(actor, id)
       assert {:error, :not_owner} = McpServerStorage.bump_epoch(actor, id, 1)
       assert {:ok, %{epoch: 1, revision: 0}} = McpServerStorage.get_by_id(actor, id)
@@ -439,9 +428,9 @@ defmodule Arca.McpServerStorageTest do
       end)
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
-      ControlPlane.forget()
-      ControlPlane.forget_generation()
-      ControlPlane.record(:unclaimed)
+      ControlPlane.forget(instance())
+      ControlPlane.forget_generation(instance())
+      ControlPlane.record(instance(), :unclaimed)
 
       assert {:error, :not_owner} = McpServerStorage.bump_epoch(actor, id)
       assert {:ok, %{epoch: 1}} = McpServerStorage.get_by_id(actor, id)
@@ -555,7 +544,7 @@ defmodule Arca.McpServerStorageTest do
         })
 
       assert {:ok, rows} =
-               McpServerStorage.fenced([
+               McpServerStorage.fenced(instance(), [
                  {actor_a.athanor_id, a.id},
                  {actor_a.athanor_id, b.id},
                  {actor_b.athanor_id, b.id}
@@ -569,7 +558,7 @@ defmodule Arca.McpServerStorageTest do
     end
   end
 
-  describe "standing/1" do
+  describe "standing/2" do
     test "names each id's athanor and whether it keeps a home, across athanors, an archived one's alike" do
       actor_a = Arca.Test.Actor.local(athanor_id: "ath_a", user_id: "user_a")
       actor_b = Arca.Test.Actor.local(athanor_id: "ath_b", user_id: "user_b")
@@ -598,7 +587,7 @@ defmodule Arca.McpServerStorageTest do
       Arca.Test.Actor.archive!("ath_b")
 
       ids = [kept.id, scratch.id, http.id, archived.id, "mcp_no-such-row"]
-      assert {:ok, standing} = McpServerStorage.standing(ids)
+      assert {:ok, standing} = McpServerStorage.standing(instance(), ids)
 
       assert standing == %{
                kept.id => %{athanor_id: "ath_a", kept: true},
@@ -607,7 +596,7 @@ defmodule Arca.McpServerStorageTest do
                archived.id => %{athanor_id: "ath_b", kept: true}
              }
 
-      assert {:ok, %{}} = McpServerStorage.standing([])
+      assert {:ok, %{}} = McpServerStorage.standing(instance(), [])
     end
   end
 
@@ -751,7 +740,13 @@ defmodule Arca.McpServerStorageCapRaceTest do
   @cap 3
   @creates 8
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # A connection outside the sandbox, on the suite's pool, with the
+  # calling process bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     athanor = "ath_mcp_cap_race_#{System.unique_integer([:positive])}"

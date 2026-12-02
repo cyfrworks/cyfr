@@ -49,11 +49,14 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     on_exit(fn ->
-      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
+
+    # The lease the unavailable case loses is put back first, before the
+    # registry reloads under it (on_exit runs last registered first).
+    Cyfr.Test.Lease.keep!()
 
     {:ok,
      conn: conn,
@@ -164,7 +167,9 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     assert {:ok, %{athanor_id: athanor_id, version_digest: ^release_digest}} =
              Sanctum.TinctureAuth.verify_asset_credential(
                Arca.Test.SuiteBoot.instance(),
-               credential, entry: :loopback)
+               credential,
+               entry: :loopback
+             )
 
     assert athanor_id == athanor.id
 
@@ -230,7 +235,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
 
     # The session row behind the mounted view is gone; nothing has told the
     # view yet, and the mint rereads the row.
-    {:ok, _} = Arca.SessionStorage.delete_by_user(user.user_id)
+    {:ok, _} = Arca.SessionStorage.delete_by_user(Arca.Test.SuiteBoot.instance(), user.user_id)
 
     send(view.pid, :tinctures_refreshed)
     html = render_click(view, "select_tincture", %{"tincture" => @window_id})
@@ -247,7 +252,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     bound!(0)
     {view, _html} = mount_desktop(conn)
 
-    {:ok, _} = Arca.SessionStorage.delete_by_user(user.user_id)
+    {:ok, _} = Arca.SessionStorage.delete_by_user(Arca.Test.SuiteBoot.instance(), user.user_id)
 
     assert {:error, {:redirect, %{to: "/login"}}} =
              render_click(view, "select_tincture", %{"tincture" => @window_id})

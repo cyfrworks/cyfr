@@ -39,10 +39,15 @@ defmodule Sanctum.PasskeysTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
 
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, @origin)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+
+    Sanctum.TestContext.change_values!(
+      &%{
+        put_in(&1.addresses.browser, {:domain, @origin})
+        | setup_token: @token,
+          exposure: :public
+      }
+    )
 
     # The installation holds no person inside this test's transaction: the
     # first person is setup's.

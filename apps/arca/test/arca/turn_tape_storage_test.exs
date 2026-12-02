@@ -35,6 +35,7 @@ defmodule Arca.TurnTapeStorageTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
@@ -844,9 +845,15 @@ defmodule Arca.TurnTapeStorageTest do
 
       # Neither the sweeper nor retention sees a paused root.
       assert [] =
-               Arca.Execution.list_stale_running(DateTime.add(DateTime.utc_now(), 3600, :second))
+               Arca.Execution.list_stale_running(
+                 Arca.Test.Actor.instance(),
+                 DateTime.add(DateTime.utc_now(), 3600, :second)
+               )
 
-      assert {:ok, []} = Arca.Execution.stale_ids(0, athanor_id: actor.athanor_id)
+      assert {:ok, []} =
+               Arca.Execution.stale_ids(Arca.Test.Actor.instance(), 0,
+                 athanor_id: actor.athanor_id
+               )
 
       assert {:error, :not_running} = TurnStorage.pause(actor, turn.id, %{fence: turn.fence})
 
@@ -936,7 +943,13 @@ defmodule Arca.TurnTapeStorageTest do
           set: [lease_until: lapsed]
         )
 
-      {:ok, _} = ExecutionAttempts.lapse(root.attempt.attempt, lapsed, Arca.Test.Actor.stored())
+      {:ok, _} =
+        ExecutionAttempts.lapse(
+          Arca.Test.Actor.instance(),
+          root.attempt.attempt,
+          lapsed,
+          Arca.Test.Actor.stored()
+        )
 
       assert {:ok, taken} =
                TurnStorage.takeover(actor, turn.id, %{

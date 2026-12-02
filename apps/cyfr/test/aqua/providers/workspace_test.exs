@@ -89,7 +89,7 @@ defmodule Aqua.Providers.WorkspaceTest do
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
     Process.put({__MODULE__, :athanor, ctx.athanor_id}, athanor)
     ctx

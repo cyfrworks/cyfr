@@ -33,7 +33,13 @@ defmodule Arca.ApiKeyStorageTest do
   describe "create_key/1 and get_key/2" do
     test "stores and retrieves a key", %{athanor_id: athanor_id} do
       attrs = key_attrs("test-key", athanor_id)
-      assert :ok = ApiKeyStorage.create_key(attrs, Arca.Test.Actor.issuance())
+
+      assert :ok =
+               ApiKeyStorage.create_key(
+                 Arca.Test.SuiteBoot.instance(),
+                 attrs,
+                 Arca.Test.Actor.issuance()
+               )
 
       assert {:ok, key} =
                ApiKeyStorage.get_key(Arca.Test.Actor.in_athanor(athanor_id), "test-key")
@@ -50,32 +56,63 @@ defmodule Arca.ApiKeyStorageTest do
 
     test "duplicate name returns already_exists", %{athanor_id: athanor_id} do
       attrs = key_attrs("dup-key", athanor_id)
-      :ok = ApiKeyStorage.create_key(attrs, Arca.Test.Actor.issuance())
+
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          attrs,
+          Arca.Test.Actor.issuance()
+        )
 
       assert {:error, :already_exists} =
-               ApiKeyStorage.create_key(attrs, Arca.Test.Actor.issuance())
+               ApiKeyStorage.create_key(
+                 Arca.Test.SuiteBoot.instance(),
+                 attrs,
+                 Arca.Test.Actor.issuance()
+               )
     end
   end
 
   describe "get_key_by_hash/1" do
     test "retrieves key by hash", %{athanor_id: athanor_id} do
       attrs = key_attrs("hash-key", athanor_id)
-      :ok = ApiKeyStorage.create_key(attrs, Arca.Test.Actor.issuance())
 
-      assert {:ok, key} = ApiKeyStorage.get_key_by_hash(attrs.key_hash)
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          attrs,
+          Arca.Test.Actor.issuance()
+        )
+
+      assert {:ok, key} =
+               ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), attrs.key_hash)
+
       assert key.name == "hash-key"
     end
 
     test "returns not_found for unknown hash" do
       unknown_hash = :crypto.hash(:sha256, "unknown_key")
-      assert {:error, :not_found} = ApiKeyStorage.get_key_by_hash(unknown_hash)
+
+      assert {:error, :not_found} =
+               ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), unknown_hash)
     end
   end
 
   describe "list_keys/2" do
     test "lists non-revoked keys", %{athanor_id: athanor_id} do
-      :ok = ApiKeyStorage.create_key(key_attrs("list-a", athanor_id), Arca.Test.Actor.issuance())
-      :ok = ApiKeyStorage.create_key(key_attrs("list-b", athanor_id), Arca.Test.Actor.issuance())
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("list-a", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("list-b", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
 
       {:ok, keys} = ApiKeyStorage.list_keys(Arca.Test.Actor.in_athanor(athanor_id))
       names = Enum.map(keys, & &1.name)
@@ -92,7 +129,11 @@ defmodule Arca.ApiKeyStorageTest do
   describe "revoke_key/3" do
     test "revokes a key so it's no longer retrievable", %{athanor_id: athanor_id} do
       :ok =
-        ApiKeyStorage.create_key(key_attrs("revoke-me", athanor_id), Arca.Test.Actor.issuance())
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("revoke-me", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
 
       assert :ok = ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-me")
 
@@ -107,7 +148,11 @@ defmodule Arca.ApiKeyStorageTest do
 
     test "revoked key excluded from list", %{athanor_id: athanor_id} do
       :ok =
-        ApiKeyStorage.create_key(key_attrs("revoke-list", athanor_id), Arca.Test.Actor.issuance())
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("revoke-list", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
 
       :ok = ApiKeyStorage.revoke_key(Arca.Test.Actor.in_athanor(athanor_id), "revoke-list")
 
@@ -119,7 +164,11 @@ defmodule Arca.ApiKeyStorageTest do
   describe "rotate_key/5" do
     test "updates hash and prefix", %{athanor_id: athanor_id} do
       :ok =
-        ApiKeyStorage.create_key(key_attrs("rotate-me", athanor_id), Arca.Test.Actor.issuance())
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("rotate-me", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
 
       new_hash = :crypto.hash(:sha256, "rotated_key")
       new_prefix = "cyfr_sk_rotated"
@@ -133,7 +182,7 @@ defmodule Arca.ApiKeyStorageTest do
                  Arca.Test.Actor.issuance()
                )
 
-      {:ok, key} = ApiKeyStorage.get_key_by_hash(new_hash)
+      {:ok, key} = ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), new_hash)
       assert key.name == "rotate-me"
       assert key.key_prefix == new_prefix
     end
@@ -156,12 +205,17 @@ defmodule Arca.ApiKeyStorageTest do
     test "different athanors cannot see each other's keys" do
       :ok =
         ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
           key_attrs("shared-name", "ath_alpha"),
           Arca.Test.Actor.issuance()
         )
 
       :ok =
-        ApiKeyStorage.create_key(key_attrs("shared-name", "ath_beta"), Arca.Test.Actor.issuance())
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("shared-name", "ath_beta"),
+          Arca.Test.Actor.issuance()
+        )
 
       {:ok, key_a} = ApiKeyStorage.get_key(Arca.Test.Actor.in_athanor("ath_alpha"), "shared-name")
       {:ok, key_b} = ApiKeyStorage.get_key(Arca.Test.Actor.in_athanor("ath_beta"), "shared-name")
@@ -204,18 +258,34 @@ defmodule Arca.ApiKeyStorageTest do
       athanor_id: athanor_id
     } do
       attrs = key_attrs("held", athanor_id)
-      :ok = ApiKeyStorage.create_key(attrs, Arca.Test.Actor.issuance())
+
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          attrs,
+          Arca.Test.Actor.issuance()
+        )
+
       actor = Arca.Test.Actor.in_athanor(athanor_id)
       key = suspend!(athanor_id, "held")
 
       assert key.suspended == true
-      assert {:ok, %{suspended: true}} = ApiKeyStorage.get_key_by_hash(attrs.key_hash)
+
+      assert {:ok, %{suspended: true}} =
+               ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), attrs.key_hash)
+
       assert {:ok, [%{name: "held", suspended: true}]} = ApiKeyStorage.list_keys(actor)
       assert {:error, :not_found} = ApiKeyStorage.get_key_by_id(actor, key.id)
     end
 
     test "is not rotated, so no successor stands unsuspended", %{athanor_id: athanor_id} do
-      :ok = ApiKeyStorage.create_key(key_attrs("held", athanor_id), Arca.Test.Actor.issuance())
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("held", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+
       key = suspend!(athanor_id, "held")
       new_hash = :crypto.hash(:sha256, "successor")
 
@@ -228,14 +298,22 @@ defmodule Arca.ApiKeyStorageTest do
                  Arca.Test.Actor.issuance()
                )
 
-      assert {:error, :not_found} = ApiKeyStorage.get_key_by_hash(new_hash)
+      assert {:error, :not_found} =
+               ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), new_hash)
+
       assert %{suspended: true, revoked: false} = stored(key.id)
     end
   end
 
   describe "reenable/4" do
     setup %{athanor_id: athanor_id} do
-      :ok = ApiKeyStorage.create_key(key_attrs("held", athanor_id), Arca.Test.Actor.issuance())
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("held", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+
       %{key: suspend!(athanor_id, "held"), actor: Arca.Test.Actor.in_athanor(athanor_id)}
     end
 
@@ -315,7 +393,13 @@ defmodule Arca.ApiKeyStorageTest do
 
       assert %{revoked: true} = stored(key.id)
 
-      :ok = ApiKeyStorage.create_key(key_attrs("live", athanor_id), Arca.Test.Actor.issuance())
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("live", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+
       {:ok, live} = ApiKeyStorage.get_key(actor, "live")
 
       assert {:error, :not_suspended} =
@@ -325,7 +409,13 @@ defmodule Arca.ApiKeyStorageTest do
 
   describe "get_created_key/3" do
     test "reads the person's own key in any state, and no one else's", %{athanor_id: athanor_id} do
-      :ok = ApiKeyStorage.create_key(key_attrs("mine", athanor_id), Arca.Test.Actor.issuance())
+      :ok =
+        ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
+          key_attrs("mine", athanor_id),
+          Arca.Test.Actor.issuance()
+        )
+
       actor = Arca.Test.Actor.in_athanor(athanor_id)
       {:ok, key} = ApiKeyStorage.get_key(actor, "mine")
       :ok = ApiKeyStorage.revoke_key(actor, "mine")

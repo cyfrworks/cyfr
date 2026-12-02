@@ -56,7 +56,11 @@ defmodule Sanctum.CallerTest do
 
   # A session made at `address`, the private address by default: the
   # loopback entry's.
-  defp session_for(user, attrs \\ [], address \\ Sanctum.private_address()) do
+  defp session_for(
+         user,
+         attrs \\ [],
+         address \\ Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+       ) do
     ctx =
       Context.build(
         Keyword.merge(
@@ -164,7 +168,10 @@ defmodule Sanctum.CallerTest do
     @browser_address "https://cyfr.example"
 
     setup do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, @browser_address)
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, @browser_address})
+      )
+
       :ok
     end
 
@@ -343,7 +350,11 @@ defmodule Sanctum.CallerTest do
 
       assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
 
-      {:ok, :removed} = Arca.SessionStorage.delete_session(hash, Sanctum.private_address())
+      {:ok, :removed} =
+        Arca.SessionStorage.delete_session(
+          hash,
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
 
       # The window the TTL exists to bound: the row is gone and this
       # member has heard nothing.
@@ -373,7 +384,12 @@ defmodule Sanctum.CallerTest do
       assert left > 0 and left < 2_000
 
       # A row removed below the memo, with no invalidation: the memo answers.
-      {:ok, :removed} = Arca.SessionStorage.delete_session(hash, Sanctum.private_address())
+      {:ok, :removed} =
+        Arca.SessionStorage.delete_session(
+          hash,
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       assert {:ok, %Context{user_id: user_id}} = Caller.establish(session.token, entry: :loopback)
       assert user_id == ctx.user_id
     end
@@ -389,7 +405,12 @@ defmodule Sanctum.CallerTest do
       assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
       assert Arca.Cache.match(Arca.Cache.Keys.match_established(hash)) == []
 
-      {:ok, :removed} = Arca.SessionStorage.delete_session(hash, Sanctum.private_address())
+      {:ok, :removed} =
+        Arca.SessionStorage.delete_session(
+          hash,
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       assert {:error, :unauthenticated} = Caller.establish(session.token, entry: :loopback)
     end
   end

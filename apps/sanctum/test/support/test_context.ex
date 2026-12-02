@@ -64,6 +64,28 @@ defmodule Sanctum.TestContext do
       })
   end
 
+  @doc """
+  Apply `change`, a function of the opening's values (`Sanctum.Values.t()`)
+  answering new ones, to `instance`'s opening for the calling test: hand
+  Sanctum the changed values again, as a restart under that description
+  would, after registering the restore of the values it found, so one
+  test's changes unwind in reverse order when it exits. An opening that
+  ended meanwhile is no one's and is left alone. The suite's opening is
+  the BEAM's: a test that changes it runs with `async: false`.
+  """
+  @spec change_values!(Prima.Instance.t(), (Sanctum.Values.t() -> Sanctum.Values.t())) :: :ok
+  def change_values!(%Prima.Instance{} = instance \\ SuiteBoot.instance(), change)
+      when is_function(change, 1) do
+    {:ok, found} = Sanctum.Values.fetch(instance)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      if match?({:ok, _}, Sanctum.Values.fetch(instance)),
+        do: :ok = Sanctum.open(instance, found)
+    end)
+
+    :ok = Sanctum.open(instance, change.(found))
+  end
+
   @doc "Two contexts working in different athanors."
   @spec two_contexts() :: {Context.t(), Context.t()}
   def two_contexts do

@@ -44,10 +44,15 @@ defmodule Sanctum.SignInTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
 
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, @origin)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+
+    Sanctum.TestContext.change_values!(
+      &%{
+        put_in(&1.addresses.browser, {:domain, @origin})
+        | setup_token: @token,
+          exposure: :public
+      }
+    )
 
     # The installation holds no person inside this test's transaction: the
     # first person is setup's question.
@@ -134,8 +139,8 @@ defmodule Sanctum.SignInTest do
       before = length(sessions(user.id))
 
       {private, _url} = minted(:sign_in, @browser, entry: :loopback)
-      assert private.audience == Sanctum.private_address()
-      assert private.return == Sanctum.private_address() <> "/login"
+      assert private.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      assert private.return == Sanctum.private_address(Arca.Test.SuiteBoot.instance()) <> "/login"
 
       assert {:error, :answer_refused} =
                answered(answer(private, account), @browser, entry: :proxy)
@@ -160,13 +165,16 @@ defmodule Sanctum.SignInTest do
 
       # Each session records the address it was made at.
       assert user.id |> sessions() |> Enum.map(& &1.address) |> Enum.frequencies() ==
-               Map.new([{Sanctum.private_address(), 1}, {@origin, 1 + before}])
+               Map.new([
+                 {Sanctum.private_address(Arca.Test.SuiteBoot.instance()), 1},
+                 {@origin, 1 + before}
+               ])
     end
 
     test "a request at no entry, or at the proxy entry of a server with no browser address, " <>
            "is not minted" do
       assert {:error, :unavailable} = SignIn.request(:sign_in, @browser, [])
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
+      Sanctum.TestContext.change_values!(&put_in(&1.addresses.browser, nil))
       assert {:error, :unavailable} = SignIn.request(:sign_in, @browser, entry: :proxy)
     end
 
@@ -437,7 +445,9 @@ defmodule Sanctum.SignInTest do
 
       # The same request held, while this CYFR now answers at another origin:
       # the request's audience is no longer this CYFR's.
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://another.example")
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://another.example"})
+      )
 
       assert {:error, :answer_refused} = answered(answer(request, account), @browser)
       assert length(sessions(user.id)) == before
@@ -761,10 +771,14 @@ defmodule Sanctum.SignInTest do
 
       # To a request this CYFR minted under another address.
       {elsewhere, _url} = minted(:sign_in, other)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://other.example")
+
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://other.example"})
+      )
+
       {answer, _passkey} = offer(elsewhere, account)
       assert {:error, :answer_refused} = answered(answer, other)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, @origin)
+      Sanctum.TestContext.change_values!(&put_in(&1.addresses.browser, {:domain, @origin}))
 
       assert {:ok, []} = SignIn.waiting(ctx, nil)
     end

@@ -43,8 +43,10 @@ defmodule Arca.PlatformSettingsTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp revision do
-    {:ok, %{revision: revision}} = PlatformSettings.all()
+    {:ok, %{revision: revision}} = PlatformSettings.all(instance())
     revision
   end
 
@@ -57,37 +59,42 @@ defmodule Arca.PlatformSettingsTest do
       PlatformSettings.uninstall()
 
       assert PlatformSettings.installed() == nil
-      assert PlatformSettings.effective("a_cap") == {:error, :uninstalled}
-      assert PlatformSettings.effective("anything") == {:error, :uninstalled}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:error, :uninstalled}
+      assert PlatformSettings.effective(instance(), "anything") == {:error, :uninstalled}
     end
   end
 
-  describe "effective/1" do
+  describe "effective/2" do
     test "a key the declaration does not name is unknown" do
-      assert PlatformSettings.effective("not_a_setting") == {:error, :unknown_key}
-      assert PlatformSettings.effective(PlatformSettings.revision_key()) == {:error, :unknown_key}
+      assert PlatformSettings.effective(instance(), "not_a_setting") == {:error, :unknown_key}
+
+      assert PlatformSettings.effective(instance(), PlatformSettings.revision_key()) ==
+               {:error, :unknown_key}
     end
 
     test "a key with no row is its default, in the shape a stored value takes" do
-      assert PlatformSettings.effective("a_cap") == {:ok, 50}
-      assert PlatformSettings.effective("a_label") == {:ok, nil}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 50}
+      assert PlatformSettings.effective(instance(), "a_label") == {:ok, nil}
       # An atom default reads as its name, as it would once stored.
-      assert PlatformSettings.effective("a_level") == {:ok, "info"}
+      assert PlatformSettings.effective(instance(), "a_level") == {:ok, "info"}
     end
 
     test "a row is the value, and a reset reads the default again" do
       rev = revision()
-      assert {:ok, next} = PlatformSettings.put("a_cap", 7, rev, "operator@example.com")
-      assert next == rev + 1
-      assert PlatformSettings.effective("a_cap") == {:ok, 7}
 
-      assert {:ok, after_reset} = PlatformSettings.delete("a_cap", next)
+      assert {:ok, next} =
+               PlatformSettings.put(instance(), "a_cap", 7, rev, "operator@example.com")
+
+      assert next == rev + 1
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 7}
+
+      assert {:ok, after_reset} = PlatformSettings.delete(instance(), "a_cap", next)
       assert after_reset == next + 1
-      assert PlatformSettings.effective("a_cap") == {:ok, 50}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 50}
     end
 
     test "a cached value is answered until it is invalidated" do
-      assert PlatformSettings.effective("a_rate") == {:ok, 120}
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 120}
 
       # A write from another member reaches this one's cache only through
       # the invalidation or the cache's lifetime.
@@ -96,19 +103,19 @@ defmodule Arca.PlatformSettingsTest do
           %{key: "a_rate", value: "240", revision: 99, set_at: DateTime.utc_now()}
         ])
 
-      assert PlatformSettings.effective("a_rate") == {:ok, 120}
-      assert :ok = PlatformSettings.invalidate("a_rate")
-      assert PlatformSettings.effective("a_rate") == {:ok, 240}
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 120}
+      assert :ok = PlatformSettings.invalidate(instance(), "a_rate")
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 240}
 
       {1, _} = Arca.Repo.update_all(row("a_rate"), set: [value: "480"])
-      assert PlatformSettings.effective("a_rate") == {:ok, 240}
-      assert :ok = PlatformSettings.invalidate(:all)
-      assert PlatformSettings.effective("a_rate") == {:ok, 480}
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 240}
+      assert :ok = PlatformSettings.invalidate(instance(), :all)
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 480}
     end
 
     test "a pinned key is its pin, over its row and with the store gone" do
       rev = revision()
-      {:ok, _} = PlatformSettings.put("a_cap", 7, rev, nil)
+      {:ok, _} = PlatformSettings.put(instance(), "a_cap", 7, rev, nil)
 
       PlatformSettings.install_defaults!(%{
         @defaults
@@ -116,12 +123,12 @@ defmodule Arca.PlatformSettingsTest do
           "a_level" => %{default: :info, stale: :serve, pinned: :debug}
       })
 
-      assert PlatformSettings.effective("a_cap") == {:ok, 5}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 5}
       # A pin reads in the shape a stored value takes, as a default does.
-      assert PlatformSettings.effective("a_level") == {:ok, "debug"}
+      assert PlatformSettings.effective(instance(), "a_level") == {:ok, "debug"}
 
       break_store!()
-      assert PlatformSettings.effective("a_cap") == {:ok, 5}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 5}
     end
 
     # A cold read paused after the store answered it and before it caches
@@ -134,7 +141,8 @@ defmodule Arca.PlatformSettingsTest do
 
       reader =
         spawn_link(fn ->
-          receive do: (:start -> send(test, {:answered, PlatformSettings.effective("a_rate")}))
+          receive do: (:start ->
+                         send(test, {:answered, PlatformSettings.effective(instance(), "a_rate")}))
         end)
 
       # The query's event runs in the reader, once the store has answered.
@@ -156,12 +164,12 @@ defmodule Arca.PlatformSettingsTest do
       send(reader, :start)
       assert_receive {:read, ^reader}, 5_000
 
-      assert {:ok, _} = PlatformSettings.put("a_rate", 77, revision(), "operator")
+      assert {:ok, _} = PlatformSettings.put(instance(), "a_rate", 77, revision(), "operator")
 
       send(reader, :go)
       assert_receive {:answered, {:ok, 120}}, 5_000
 
-      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 77}
     end
 
     test "a read begun before a write never replaces a newer read's value, which an outage then serves" do
@@ -170,7 +178,8 @@ defmodule Arca.PlatformSettingsTest do
 
       reader =
         spawn_link(fn ->
-          receive do: (:start -> send(test, {:answered, PlatformSettings.effective("a_rate")}))
+          receive do: (:start ->
+                         send(test, {:answered, PlatformSettings.effective(instance(), "a_rate")}))
         end)
 
       # The query's event runs in the reader, once the store has answered.
@@ -192,10 +201,10 @@ defmodule Arca.PlatformSettingsTest do
       send(reader, :start)
       assert_receive {:read, ^reader}, 5_000
 
-      assert {:ok, _} = PlatformSettings.put("a_rate", 77, revision(), "operator")
+      assert {:ok, _} = PlatformSettings.put(instance(), "a_rate", 77, revision(), "operator")
 
       # A read begun after the write caches the write's value.
-      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 77}
 
       send(reader, :go)
       assert_receive {:answered, {:ok, 120}}, 5_000
@@ -203,21 +212,21 @@ defmodule Arca.PlatformSettingsTest do
       # The older read's late answer replaced nothing: with the store
       # unable to answer, the last value read is the newer one.
       break_store!()
-      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 77}
     end
 
     test "installing again drops every cached value" do
-      assert PlatformSettings.effective("a_cap") == {:ok, 50}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 50}
       PlatformSettings.install_defaults!(%{@defaults | "a_cap" => %{default: 60, stale: :refuse}})
-      assert PlatformSettings.effective("a_cap") == {:ok, 60}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 60}
     end
 
     test "an invalidated :refuse key whose store cannot answer is unavailable, never stale" do
-      assert PlatformSettings.effective("a_cap") == {:ok, 50}
-      assert :ok = PlatformSettings.invalidate("a_cap")
+      assert PlatformSettings.effective(instance(), "a_cap") == {:ok, 50}
+      assert :ok = PlatformSettings.invalidate(instance(), "a_cap")
       break_store!()
 
-      assert PlatformSettings.effective("a_cap") == {:error, :unavailable}
+      assert PlatformSettings.effective(instance(), "a_cap") == {:error, :unavailable}
     end
 
     test "an invalidated :serve key whose store cannot answer serves its last value and says so" do
@@ -225,18 +234,18 @@ defmodule Arca.PlatformSettingsTest do
       on_exit(fn -> :telemetry.detach(ref) end)
 
       rev = revision()
-      {:ok, _} = PlatformSettings.put("a_rate", 240, rev, nil)
-      assert PlatformSettings.effective("a_rate") == {:ok, 240}
-      assert :ok = PlatformSettings.invalidate("a_rate")
+      {:ok, _} = PlatformSettings.put(instance(), "a_rate", 240, rev, nil)
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 240}
+      assert :ok = PlatformSettings.invalidate(instance(), "a_rate")
       break_store!()
 
-      assert PlatformSettings.effective("a_rate") == {:ok, 240}
+      assert PlatformSettings.effective(instance(), "a_rate") == {:ok, 240}
 
       assert_received {[:cyfr, :platform_settings, :stale_served], ^ref, %{count: 1},
                        %{key: "a_rate"}}
 
       # Never read before the store went, a :serve key serves its default.
-      assert PlatformSettings.effective("a_label") == {:ok, nil}
+      assert PlatformSettings.effective(instance(), "a_label") == {:ok, nil}
 
       assert_received {[:cyfr, :platform_settings, :stale_served], ^ref, %{count: 1},
                        %{key: "a_label"}}
@@ -248,54 +257,61 @@ defmodule Arca.PlatformSettingsTest do
       rev = revision()
       assert rev >= 0
 
-      assert {:ok, r1} = PlatformSettings.put("a_cap", 1, rev, nil)
-      assert {:ok, r2} = PlatformSettings.put("a_rate", 2, r1, "someone")
-      assert {:ok, r3} = PlatformSettings.delete("a_label", r2)
+      assert {:ok, r1} = PlatformSettings.put(instance(), "a_cap", 1, rev, nil)
+      assert {:ok, r2} = PlatformSettings.put(instance(), "a_rate", 2, r1, "someone")
+      assert {:ok, r3} = PlatformSettings.delete(instance(), "a_label", r2)
       assert [r1, r2, r3] == [rev + 1, rev + 2, rev + 3]
 
-      assert {:ok, %{revision: ^r3, settings: settings}} = PlatformSettings.all()
+      assert {:ok, %{revision: ^r3, settings: settings}} = PlatformSettings.all(instance())
       assert Enum.map(settings, & &1.key) == ["a_cap", "a_rate"]
 
-      assert {:ok, %{value: 1, revision: ^r1, set_by: nil}} = PlatformSettings.get("a_cap")
-      assert {:ok, %{value: 2, revision: ^r2, set_by: "someone"}} = PlatformSettings.get("a_rate")
-      assert PlatformSettings.get("a_label") == {:error, :not_found}
+      assert {:ok, %{value: 1, revision: ^r1, set_by: nil}} =
+               PlatformSettings.get(instance(), "a_cap")
+
+      assert {:ok, %{value: 2, revision: ^r2, set_by: "someone"}} =
+               PlatformSettings.get(instance(), "a_rate")
+
+      assert PlatformSettings.get(instance(), "a_label") == {:error, :not_found}
     end
 
     test "a write that read an older revision changes nothing" do
       rev = revision()
-      assert {:ok, next} = PlatformSettings.put("a_cap", 1, rev, nil)
+      assert {:ok, next} = PlatformSettings.put(instance(), "a_cap", 1, rev, nil)
 
-      assert PlatformSettings.put("a_cap", 2, rev, nil) == {:error, :stale}
-      assert PlatformSettings.delete("a_cap", rev) == {:error, :stale}
+      assert PlatformSettings.put(instance(), "a_cap", 2, rev, nil) == {:error, :stale}
+      assert PlatformSettings.delete(instance(), "a_cap", rev) == {:error, :stale}
       assert revision() == next
-      assert {:ok, %{value: 1}} = PlatformSettings.get("a_cap")
+      assert {:ok, %{value: 1}} = PlatformSettings.get(instance(), "a_cap")
     end
 
     test "a deleted key set again cannot make an old revision current" do
       rev = revision()
-      {:ok, r1} = PlatformSettings.put("a_cap", 1, rev, nil)
-      {:ok, r2} = PlatformSettings.delete("a_cap", r1)
-      {:ok, r3} = PlatformSettings.put("a_cap", 3, r2, nil)
+      {:ok, r1} = PlatformSettings.put(instance(), "a_cap", 1, rev, nil)
+      {:ok, r2} = PlatformSettings.delete(instance(), "a_cap", r1)
+      {:ok, r3} = PlatformSettings.put(instance(), "a_cap", 3, r2, nil)
 
-      assert {:ok, %{revision: ^r3}} = PlatformSettings.get("a_cap")
-      assert PlatformSettings.put("a_cap", 9, r1, nil) == {:error, :stale}
+      assert {:ok, %{revision: ^r3}} = PlatformSettings.get(instance(), "a_cap")
+      assert PlatformSettings.put(instance(), "a_cap", 9, r1, nil) == {:error, :stale}
     end
 
     test "the reserved row is no setting's, and a value JSON cannot hold is refused" do
       key = PlatformSettings.revision_key()
       rev = revision()
 
-      assert PlatformSettings.get(key) == {:error, :reserved}
-      assert PlatformSettings.put(key, 1, rev, nil) == {:error, :reserved}
-      assert PlatformSettings.delete(key, rev) == {:error, :reserved}
-      assert PlatformSettings.put("a_cap", {:not, :json}, rev, nil) == {:error, :unencodable}
+      assert PlatformSettings.get(instance(), key) == {:error, :reserved}
+      assert PlatformSettings.put(instance(), key, 1, rev, nil) == {:error, :reserved}
+      assert PlatformSettings.delete(instance(), key, rev) == {:error, :reserved}
+
+      assert PlatformSettings.put(instance(), "a_cap", {:not, :json}, rev, nil) ==
+               {:error, :unencodable}
+
       assert revision() == rev
     end
 
     test "the store cannot answer: a database error, not a stale write" do
       rev = revision()
       break_store!()
-      assert PlatformSettings.put("a_cap", 1, rev, nil) == {:error, :database_error}
+      assert PlatformSettings.put(instance(), "a_cap", 1, rev, nil) == {:error, :database_error}
     end
   end
 

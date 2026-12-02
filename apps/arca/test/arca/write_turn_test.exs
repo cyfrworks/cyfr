@@ -170,7 +170,8 @@ defmodule Arca.WriteTurnTest do
     end
 
     test "the node's arbiter holds as many audit requests as the decision log has writers" do
-      assert WriteTurn.status().capacity == Arca.DecisionLog.max_writers()
+      server = Arca.Instance.via(Arca.Test.SuiteBoot.instance(), WriteTurn)
+      assert WriteTurn.status(server).capacity == Arca.DecisionLog.max_writers()
     end
   end
 
@@ -386,14 +387,9 @@ defmodule Arca.WriteTurnLockTest do
   alias Arca.WriteTurn
   alias Ecto.Adapters.SQL.Sandbox
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = instance()
+    saved = ControlPlane.cached_state(instance)
     pool = Application.get_env(:arca, :control_plane_pool)
     turn = Application.get_env(:arca, :write_turn)
     repo = Application.get_env(:arca, Arca.Repo)
@@ -401,47 +397,47 @@ defmodule Arca.WriteTurnLockTest do
 
     # Every process takes a real connection of its own, as a deployment's
     # does; the suite's mode is put back after.
-    Sandbox.mode(Arca.Repo, :auto)
+    {:ok, main} = Arca.Instance.pool(instance)
+    Sandbox.mode(main, :auto)
 
     on_exit(fn ->
       Application.put_env(:arca, Arca.Repo, repo)
       Application.put_env(:arca, :control_plane_pool, pool)
       Application.put_env(:arca, :write_turn, turn)
       run(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
-      Sandbox.mode(Arca.Repo, :manual)
-
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      Arca.Test.SuiteBoot.manual!(instance)
+      ControlPlane.restore_cached_state(instance, saved)
     end)
 
     # Outside the sandbox, the control plane on its own pool and the
     # writers taking turns, as a deployment's are.
     Application.put_env(:arca, :control_plane_pool, true)
     Application.put_env(:arca, :write_turn, true)
-    start_supervised!(ControlPlane.pool_spec(pool: DBConnection.ConnectionPool))
+    start_supervised!(ControlPlane.pool_spec(instance, pool: DBConnection.ConnectionPool))
     {:ok, node: node}
   end
 
   # After that one transaction, ahead of the audit writers queued before.
   test "an audit writer paused with its turn: a renewal asking then comes next",
        %{node: node} do
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
     test = self()
 
     holder =
       spawn_link(fn ->
-        {:ok, _} = WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 10_000)
+        {:ok, _} =
+          WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 10_000, server())
+
         send(test, :issued)
         receive do: (:resume -> :ok)
 
         {:ok, _} =
-          Arca.Repo.locking_transaction(
-            fn -> Arca.Repo.query!(lock_statement(), [], log: false) end,
-            write_turn: :audit
-          )
+          Arca.Instance.bind(instance(), fn ->
+            Arca.Repo.locking_transaction(
+              fn -> Arca.Repo.query!(lock_statement(), [], log: false) end,
+              write_turn: :audit
+            )
+          end)
 
         WriteTurn.release()
         send(test, {:released, System.monotonic_time(:millisecond)})
@@ -454,7 +450,7 @@ defmodule Arca.WriteTurnLockTest do
     waiter(:a2, :audit)
     await_waiting(audit: 2)
 
-    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(60_000) end) end)
+    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(instance(), 60_000) end) end)
     await_waiting(audit: 2, control_plane: 1)
 
     # The audit writers hold what they are issued until told, so a
@@ -473,7 +469,9 @@ defmodule Arca.WriteTurnLockTest do
 
     holder =
       spawn_link(fn ->
-        {:ok, _} = WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 10_000)
+        {:ok, _} =
+          WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 10_000, server())
+
         send(test, :issued)
         receive do: (:release -> WriteTurn.release())
         send(test, :released)
@@ -519,8 +517,11 @@ defmodule Arca.WriteTurnLockTest do
   test "a holder killed inside the driver: its native call is cancelled and a renewal " <>
          "behind it succeeds within the lease",
        %{node: node} do
-    {:ok, _} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 5_000)
-    {:held, standing} = :persistent_term.get({Arca.ControlPlane, :standing})
+    {:ok, _} = ControlPlane.take(instance(), node, 5_000)
+
+    {_id, _activation, {:held, standing}, _generation, _slot, _declared} =
+      ControlPlane.cached_state(instance())
+
     marker = -System.unique_integer([:positive])
     on_exit(fn -> delete_marker(marker) end)
 
@@ -528,7 +529,7 @@ defmodule Arca.WriteTurnLockTest do
     monitor = Process.monitor(zombie)
     refute lock_free?()
 
-    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(60_000) end) end)
+    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(instance(), 60_000) end) end)
     a1 = waiter(:a1, :audit)
     await_waiting(audit: 1, control_plane: 1)
 
@@ -545,8 +546,8 @@ defmodule Arca.WriteTurnLockTest do
     assert renewed < standing,
            "the renewal came #{renewed - standing} ms after the member's standing ran out"
 
-    assert ControlPlane.held?()
-    assert {:ok, _slot} = ControlPlane.member_slot()
+    assert ControlPlane.held?(instance())
+    assert {:ok, _slot} = ControlPlane.member_slot(instance())
     assert_receive {:issued, :a1}, 1_000
     send(a1, :release)
 
@@ -565,19 +566,22 @@ defmodule Arca.WriteTurnLockTest do
   # and once the holder is done the slot it held is gone.
   test "a live holder's native call outlasting the lease: the renewal fails, nothing admitted",
        %{node: node} do
-    {:ok, slot} = ControlPlane.take(node, "boot_a", 1_500)
+    {:ok, slot} = ControlPlane.take(instance(), node, 1_500)
     test = self()
     statement = long_statement(5_000)
 
     holder =
       spawn_link(fn ->
-        {:ok, _} = WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 10_000)
+        {:ok, _} =
+          WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 10_000, server())
 
-        Arca.Repo.checkout(fn ->
-          Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
-          send(test, :holding)
-          Arca.Repo.query!(statement, [], log: false, timeout: 30_000)
-          Arca.Repo.query!("ROLLBACK", [], log: false)
+        Arca.Instance.bind(instance(), fn ->
+          Arca.Repo.checkout(fn ->
+            Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
+            send(test, :holding)
+            Arca.Repo.query!(statement, [], log: false, timeout: 30_000)
+            Arca.Repo.query!("ROLLBACK", [], log: false)
+          end)
         end)
 
         WriteTurn.release()
@@ -593,15 +597,18 @@ defmodule Arca.WriteTurnLockTest do
     # and gives up only once that deadline has passed: it spends it
     # waiting for the turn the holder keeps.
     busy_timeout(1_000)
-    assert {{:error, :database_error}, ms, _} = timed(fn -> ControlPlane.renew(1_500) end)
+
+    assert {{:error, :database_error}, ms, _} =
+             timed(fn -> ControlPlane.renew(instance(), 1_500) end)
+
     busy_timeout(:restore)
     assert ms >= 1_000
 
     # It ran out behind a call still running for a holder still alive.
     assert Process.alive?(holder)
     assert stepping?(holder)
-    refute ControlPlane.held?()
-    assert {:error, :not_owner} = ControlPlane.member_slot()
+    refute ControlPlane.held?(instance())
+    assert {:error, :not_owner} = ControlPlane.member_slot(instance())
 
     assert_receive :holder_released, 15_000
     assert lock_free?()
@@ -611,7 +618,7 @@ defmodule Arca.WriteTurnLockTest do
                Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(slot) end)
              end)
 
-    refute ControlPlane.held?()
+    refute ControlPlane.held?(instance())
   end
 
   # The holder keeps its turn past its own deadline, the waiters ask each
@@ -620,23 +627,25 @@ defmodule Arca.WriteTurnLockTest do
   # the opening holds nothing after it.
   test "the arbiter killed twice while a holder's native call runs and requests wait",
        %{node: node} do
-    {:ok, _} = ControlPlane.take(node, "boot_a", 2_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 2_000)
     test = self()
-    first = WriteTurn.status().generation
+    first = WriteTurn.status(server()).generation
 
     # An audit writer of the first generation, in a native call holding
     # the lock well past its own deadline.
     holder =
       spawn_link(fn ->
         deadline = System.monotonic_time(:millisecond) + 500
-        {:ok, _} = WriteTurn.acquire(:audit, deadline)
+        {:ok, _} = WriteTurn.acquire(:audit, deadline, server())
 
-        Arca.Repo.checkout(fn ->
-          Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
-          send(test, :holding)
-          Arca.Repo.query!(long_statement(3_000), [], log: false, timeout: 30_000)
-          send(test, {:native_done, System.monotonic_time(:millisecond), deadline})
-          Arca.Repo.query!("ROLLBACK", [], log: false)
+        Arca.Instance.bind(instance(), fn ->
+          Arca.Repo.checkout(fn ->
+            Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
+            send(test, :holding)
+            Arca.Repo.query!(long_statement(3_000), [], log: false, timeout: 30_000)
+            send(test, {:native_done, System.monotonic_time(:millisecond), deadline})
+            Arca.Repo.query!("ROLLBACK", [], log: false)
+          end)
         end)
 
         WriteTurn.release()
@@ -647,7 +656,7 @@ defmodule Arca.WriteTurnLockTest do
     waiter(:a1, :audit, 10_000)
     # A lease long enough to outlast the renewal's own wait: the countdown
     # it publishes is counted from before that wait.
-    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(60_000) end) end)
+    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(instance(), 60_000) end) end)
     await_waiting(audit: 1, control_plane: 1)
 
     second = restart!(first)
@@ -659,8 +668,8 @@ defmodule Arca.WriteTurnLockTest do
 
     # The lease's countdown runs out while the holder's native call keeps
     # the lock: the member admits nothing, though its renewal is asked.
-    await(fn -> not ControlPlane.held?() end, 3_000)
-    assert {:error, :not_owner} = ControlPlane.member_slot()
+    await(fn -> not ControlPlane.held?(instance()) end, 3_000)
+    assert {:error, :not_owner} = ControlPlane.member_slot(instance())
     assert Task.yield(renewal, 0) == nil
 
     assert_receive {:native_done, native_done, holder_deadline}, 10_000
@@ -668,8 +677,8 @@ defmodule Arca.WriteTurnLockTest do
     assert_receive :holder_released, 5_000
     assert {:lost, _ms, renewed} = Task.await(renewal, 15_000)
     assert renewed >= native_done
-    refute ControlPlane.held?()
-    assert {:error, :not_owner} = ControlPlane.member_slot()
+    refute ControlPlane.held?(instance())
+    assert {:error, :not_owner} = ControlPlane.member_slot(instance())
     assert is_pid(holder)
   end
 
@@ -689,7 +698,7 @@ defmodule Arca.WriteTurnLockTest do
 
     pid =
       spawn(fn ->
-        case WriteTurn.acquire(kind, System.monotonic_time(:millisecond) + wait_ms) do
+        case WriteTurn.acquire(kind, System.monotonic_time(:millisecond) + wait_ms, server()) do
           {:ok, _turn} ->
             send(test, {:issued, tag})
             receive do: (:release -> WriteTurn.release())
@@ -714,7 +723,7 @@ defmodule Arca.WriteTurnLockTest do
   end
 
   defp restart!(previous) do
-    Process.exit(Process.whereis(WriteTurn), :kill)
+    Process.exit(Arca.Instance.whereis(instance(), WriteTurn), :kill)
     await(fn -> match?(%{generation: g} when g != previous, status()) end)
     status().generation
   end
@@ -759,7 +768,9 @@ defmodule Arca.WriteTurnLockTest do
     pid =
       spawn(fn ->
         Arca.Repo.put_dynamic_repo(pool)
-        {:ok, _} = WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 60_000)
+
+        {:ok, _} =
+          WriteTurn.acquire(:audit, System.monotonic_time(:millisecond) + 60_000, server())
 
         Arca.Repo.checkout(
           fn ->
@@ -857,11 +868,23 @@ defmodule Arca.WriteTurnLockTest do
 
   # ---- helpers ------------------------------------------------------------------
 
-  defp run(fun), do: fun |> Task.async() |> Task.await(:infinity)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  # The node's arbiter as it stands, or nil between generations.
+  # The suite's opening's arbiter, by the name each generation registers.
+  defp server, do: Arca.Instance.via(instance(), WriteTurn)
+
+  # `fun` in a process of its own, bound to the suite's CYFR.
+  defp run(fun) do
+    instance = instance()
+
+    fn -> Arca.Instance.bind(instance, fun) end
+    |> Task.async()
+    |> Task.await(:infinity)
+  end
+
+  # The opening's arbiter as it stands, or nil between generations.
   defp status do
-    WriteTurn.status()
+    WriteTurn.status(server())
   catch
     :exit, _reason -> nil
   end

@@ -33,12 +33,25 @@ defmodule Arca.Adapters.S3MinioTest do
 
   setup_all do
     prefix = S3Env.run_prefix("minio")
-    previous = S3Env.configure!(prefix: prefix)
+    put_s3_storage!(prefix)
     :ok = S3Env.create_bucket!()
-    on_exit(fn -> S3Env.restore(previous) end)
     S3Env.guard!(prefix)
 
     :ok
+  end
+
+  # The object store this run's prefix names, as the bound storage every
+  # S3 call reads (`:test_storage`), put back when the suite ends.
+  defp put_s3_storage!(prefix) do
+    previous = Application.fetch_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:s3, S3Env.config(prefix: prefix)})
+
+    on_exit(fn ->
+      case previous do
+        {:ok, storage} -> Application.put_env(:arca, :test_storage, storage)
+        :error -> Application.delete_env(:arca, :test_storage)
+      end
+    end)
   end
 
   setup do
@@ -175,23 +188,23 @@ defmodule Arca.Adapters.S3MinioTest do
   end
 
   test "a configured key prefix scopes every object", %{actor: actor} do
-    prev = Application.fetch_env!(:arca, :s3)
+    {:s3, prev} = Application.fetch_env!(:arca, :test_storage)
     nested = prev[:prefix] <> "/tenants/it"
-    on_exit(fn -> Application.put_env(:arca, :s3, prev) end)
+    on_exit(fn -> Application.put_env(:arca, :test_storage, {:s3, prev}) end)
 
-    Application.put_env(:arca, :s3, Keyword.put(prev, :prefix, nested))
+    Application.put_env(:arca, :test_storage, {:s3, Keyword.put(prev, :prefix, nested)})
     assert :ok = S3.put(actor, ["data", "prefixed.txt"], "p")
     assert {:ok, "p"} = S3.get(actor, ["data", "prefixed.txt"])
     assert [key] = S3Env.keys(nested)
     assert String.ends_with?(key, "/data/prefixed.txt")
 
     # Without the prefix the object is elsewhere in the bucket.
-    Application.put_env(:arca, :s3, prev)
+    Application.put_env(:arca, :test_storage, {:s3, prev})
     assert {:error, :not_found} = S3.get(actor, ["data", "prefixed.txt"])
 
-    Application.put_env(:arca, :s3, Keyword.put(prev, :prefix, nested))
+    Application.put_env(:arca, :test_storage, {:s3, Keyword.put(prev, :prefix, nested)})
     assert :ok = S3.delete(actor, ["data", "prefixed.txt"])
     assert [] = S3Env.keys(nested)
-    Application.put_env(:arca, :s3, prev)
+    Application.put_env(:arca, :test_storage, {:s3, prev})
   end
 end

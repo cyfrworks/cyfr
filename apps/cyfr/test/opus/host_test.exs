@@ -566,7 +566,7 @@ defmodule Opus.HostTest do
           Prima.Actor.in_athanor(instance(), fixture.athanor_id),
           fixture.execution_id,
           boot_id: Arca.Test.SuiteBoot.activation(),
-          lease_until: Arca.ExecutionAttempts.lease_until(),
+          lease_until: Arca.ExecutionAttempts.lease_until(instance()),
           grant: :stored,
           verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
         )

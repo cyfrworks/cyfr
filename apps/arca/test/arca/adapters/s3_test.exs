@@ -17,14 +17,17 @@ defmodule Arca.Adapters.S3Test do
   alias Arca.Adapters.S3
 
   setup do
-    Application.put_env(:arca, :s3,
-      bucket: "test-bucket",
-      region: "us-east-1",
-      endpoint: "http://localhost:9000",
-      access_key_id: "AKIATEST",
-      secret_access_key: "secret/test+key",
-      prefix: nil,
-      path_style: true
+    Prima.Test.Env.put_app_env(
+      :arca,
+      :test_storage,
+      {:s3,
+       bucket: "test-bucket",
+       region: "us-east-1",
+       endpoint: "http://localhost:9000",
+       access_key_id: "AKIATEST",
+       secret_access_key: "secret/test+key",
+       prefix: nil,
+       path_style: true}
     )
 
     # Stub Req so adapter HTTP calls are intercepted in-process.
@@ -48,12 +51,16 @@ defmodule Arca.Adapters.S3Test do
 
     Req.default_options(plug: {Req.Test, :s3})
 
-    on_exit(fn ->
-      Req.default_options([])
-      Application.delete_env(:arca, :s3)
-    end)
+    on_exit(fn -> Req.default_options([]) end)
 
     {:ok, actor: Arca.Test.Actor.local()}
+  end
+
+  # One option of the object store the setup names, changed for this test
+  # (the setup registered the restore).
+  defp put_s3_option(key, value) do
+    {:s3, options} = Application.fetch_env!(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:s3, Keyword.put(options, key, value)})
   end
 
   defp read_body(conn) do
@@ -148,11 +155,7 @@ defmodule Arca.Adapters.S3Test do
     end
 
     test "applies CYFR_S3_PREFIX when configured", %{actor: actor} do
-      Application.put_env(
-        :arca,
-        :s3,
-        Application.get_env(:arca, :s3) |> Keyword.put(:prefix, "tenants/prod")
-      )
+      put_s3_option(:prefix, "tenants/prod")
 
       assert :ok = S3.put(actor, ["data", "x.txt"], "content")
 
@@ -649,11 +652,7 @@ defmodule Arca.Adapters.S3Test do
     defp point_at(port) do
       Req.default_options([])
 
-      Application.put_env(
-        :arca,
-        :s3,
-        Application.get_env(:arca, :s3) |> Keyword.put(:endpoint, "http://127.0.0.1:#{port}")
-      )
+      put_s3_option(:endpoint, "http://127.0.0.1:#{port}")
     end
 
     test "a reset after the request was sent is :unknown, for a create and a replace",

@@ -51,16 +51,9 @@ defmodule Arca.CopyTreeTest do
     bundle = Path.join(seed, "entries")
     File.mkdir_p!(bundle)
 
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    prev_seed = Application.fetch_env!(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
-    Application.put_env(:arca, :seed_path, seed)
-
-    on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
-      Application.put_env(:arca, :seed_path, prev_seed)
-      File.rm_rf!(base)
-    end)
+    on_exit(fn -> File.rm_rf!(base) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
 
     {:ok, bundle: bundle}
   end
@@ -97,14 +90,7 @@ defmodule Arca.CopyTreeTest do
   end
 
   test "a file that vanishes between the walk and its read is skipped, not fatal" do
-    prev_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Arca.CopyTreeTest.VanishingAdapter)
-
-    on_exit(fn ->
-      if prev_adapter,
-        do: Application.put_env(:arca, :storage_adapter, prev_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Arca.CopyTreeTest.VanishingAdapter)
 
     actor = Arca.Test.Actor.local()
     :ok = Arca.put(actor, ["data", "src", "a.txt"], "A")
@@ -129,14 +115,7 @@ defmodule Arca.CopyTreeTest do
     File.mkdir_p!(version_dir)
     File.write!(Path.join(version_dir, "cyfr-manifest.json"), "{}")
 
-    prev_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Arca.CopyTreeTest.RecordingAdapter)
-
-    on_exit(fn ->
-      if prev_adapter,
-        do: Application.put_env(:arca, :storage_adapter, prev_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Arca.CopyTreeTest.RecordingAdapter)
 
     Process.register(self(), :copy_tree_recorder)
 

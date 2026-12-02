@@ -577,7 +577,13 @@ defmodule Arca.SharesConcurrencyTest do
     {:ok, made: made}
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Unboxed on the suite's pool, the calling process (the test's or a
+  # task's) bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   # A person and their own athanor, recorded for the purge.
   defp owned!(made) do
@@ -768,8 +774,21 @@ defmodule Arca.SharesConcurrencyTest do
             refs = [Fixture.share_ref(share.id)]
 
             case write do
-              :revise -> Arca.ConsentStorage.insert_revision(attrs, refs, nil)
-              :mint -> Arca.ConsentStorage.mint_profile_with_revision(profile, attrs, refs)
+              :revise ->
+                Arca.ConsentStorage.insert_revision(
+                  Arca.Test.SuiteBoot.instance(),
+                  attrs,
+                  refs,
+                  nil
+                )
+
+              :mint ->
+                Arca.ConsentStorage.mint_profile_with_revision(
+                  Arca.Test.SuiteBoot.instance(),
+                  profile,
+                  attrs,
+                  refs
+                )
             end
           end)
         end)
