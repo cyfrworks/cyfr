@@ -13,7 +13,8 @@ defmodule Sanctum.OAuth.RefreshLock do
 
   ## Two locks, because they answer two different questions
 
-    * **This BEAM's `Registry`** serializes the callers of ONE opening.
+    * **This BEAM's `Registry`**, keyed by the CYFR's id, serializes one
+      CYFR's callers in this BEAM.
       Each call runs in a supervised task that tries to register the key.
       The winner (leader) goes on; a loser (follower) monitors the
       leader's task and, when it goes down, reports back so the caller can

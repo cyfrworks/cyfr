@@ -177,12 +177,16 @@ defmodule Sanctum.TwoCyfrsTest do
       {:ok, %{credential: at_a}} = TinctureAuth.mint_asset_credential(ctx_a, @digest)
       {:ok, %{credential: at_b}} = TinctureAuth.mint_asset_credential(ctx_b, @digest)
 
-      assert {:ok, %{user_id: user_id}} = TinctureAuth.verify_asset_credential(b, at_b, @at)
-      assert user_id == ctx_a.user_id
+      user_id = ctx_a.user_id
+      assert opened(:user_id, TinctureAuth.verify_asset_credential(b, at_b, @at)) == user_id
 
-      assert {:error, :invalid_credential} = TinctureAuth.verify_asset_credential(b, at_a, @at)
-      assert {:error, :invalid_credential} = TinctureAuth.verify_asset_credential(a, at_b, @at)
-      assert {:ok, %{user_id: ^user_id}} = TinctureAuth.verify_asset_credential(a, at_a, @at)
+      assert shape(TinctureAuth.verify_asset_credential(b, at_a, @at)) ==
+               {:error, :invalid_credential}
+
+      assert shape(TinctureAuth.verify_asset_credential(a, at_b, @at)) ==
+               {:error, :invalid_credential}
+
+      assert opened(:user_id, TinctureAuth.verify_asset_credential(a, at_a, @at)) == user_id
     end
 
     test "A's frame credential is refused at B before any row is read, though B holds its row",
@@ -194,12 +198,13 @@ defmodule Sanctum.TwoCyfrsTest do
       at_b = Prima.Actor.in_athanor(b, ctx_a.athanor_id)
       assert {:ok, %{state: "active"}} = Arca.FrameCredentials.get(at_b, id)
 
-      assert {:error, :invalid_credential} = TinctureAuth.verify_frame_credential(b, bearer, @at)
+      assert shape(TinctureAuth.verify_frame_credential(b, bearer, @at)) ==
+               {:error, :invalid_credential}
 
-      assert {:error, :invalid_credential} =
-               TinctureAuth.verify_frame_credential(b, bearer, [held: true] ++ @at)
+      assert shape(TinctureAuth.verify_frame_credential(b, bearer, [held: true] ++ @at)) ==
+               {:error, :invalid_credential}
 
-      assert {:ok, %{id: ^id}} = TinctureAuth.verify_frame_credential(a, bearer, @at)
+      assert opened(:id, TinctureAuth.verify_frame_credential(a, bearer, @at)) == id
     end
   end
 
@@ -302,7 +307,7 @@ defmodule Sanctum.TwoCyfrsTest do
 
       signed_in = SignIn.answer(a, signed, @browser, entry: :loopback)
       assert shape(signed_in) == :ok
-      assert match?({:ok, %{user: %{id: id}}} when id == device.user.id, signed_in)
+      assert signed_in_user(signed_in) == device.user.id
     end
   end
 
@@ -377,9 +382,19 @@ defmodule Sanctum.TwoCyfrsTest do
   end
 
   # What a failed assertion may print of an answer: its tag, never a
-  # session token or a ticket it carries.
+  # session token, a ticket or a source's hash it carries. Each case
+  # compares a projection with `==`: ExUnit prints a call's arguments
+  # and a match's whole right side.
   defp shape({:ok, _answer}), do: :ok
   defp shape(other), do: other
+
+  # The one field of an answer a case compares: the opened authority's
+  # `field`, or the signed-in person's id; anything else as `shape/1`.
+  defp opened(field, {:ok, %{} = authority}), do: Map.get(authority, field)
+  defp opened(_field, other), do: shape(other)
+
+  defp signed_in_user({:ok, %{user: %{id: id}}}), do: id
+  defp signed_in_user(other), do: shape(other)
 
   # The rows `query` reads in A's file, written as they are into B's.
   defp mirror!(%Ecto.Query{from: %{source: {_table, schema}}} = query) do
