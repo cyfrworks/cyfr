@@ -14,14 +14,15 @@
 # .github/workflows/release.yml, which runs before an image is published.
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
-# Six live in npm's bundled dependencies, pinned by npm's lockfile. The
-# image's npm is the one Node 24.22.1, the newest Node 24 LTS, bundles:
-# 11.19.1, measured (2026-10-24) carrying brace-expansion 5.0.9 and undici
-# 6.28.0. npm 12.2.1, the newest release, was measured the same day
-# carrying brace-expansion 5.0.12 and undici 6.29.0, and no Node 24 LTS
-# release bundles it; both were still the newest on 2026-10-28. npm's own
-# dependencies name make-fetch-happen and npm-registry-fetch for its
-# fetches and not undici, which a bundled dependency carries.
+# Seven live in npm's bundled dependencies, pinned by npm's lockfile. The
+# image's npm is the one Node 24.22.1 bundles: 11.19.1, measured
+# (2026-12-02) carrying brace-expansion 5.0.9, undici 6.28.0 and tar
+# 7.5.22. Node 24.23.0, the newest Node 24 LTS, bundles npm 11.21.3, and
+# npm 12.2.3 is the newest release: both measured the same day carrying
+# brace-expansion 5.0.12, undici 6.29.1 and tar 7.5.22, and every npm
+# release names tar ^7.5.22 or older. npm's own dependencies name
+# make-fetch-happen and npm-registry-fetch for its fetches and not undici,
+# which a bundled dependency carries.
 # Patching a dependency inside npm's own tree is not something an image
 # should do to itself, and npm cannot be removed —
 # the backends service launches its backends through `npx` and the builds
@@ -109,6 +110,17 @@ vulnerabilities:
     paths:
       - "usr/local/lib/node_modules/npm/node_modules/undici/package.json"
     statement: npm's bundled undici; no npm release ships the fix.
+
+  # tar 7.5.22: denial of service, node-tar's UnpackSync never completing
+  # a sync-stream extraction, fixed at 8.0.0, which no npm release bundles
+  # (12.2.3 and 11.21.3 carry 7.5.22). Lift once the npm the image's Node
+  # bundles carries 8.0.0 or later.
+  - id: CVE-2026-140252
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release ships the fix.
 
   # golang.org/x/net v0.61.0 inside cosign v3.1.4: denial of service in the
   # HTML parser on crafted input, fixed at v0.62.0. Lift by moving
