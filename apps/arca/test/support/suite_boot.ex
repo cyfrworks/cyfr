@@ -19,6 +19,7 @@ defmodule Arca.Test.SuiteBoot do
   import ExUnit.Callbacks, only: [on_exit: 1]
 
   @cleanup_key {__MODULE__, :roots}
+  @seed_key {__MODULE__, :seed}
 
   # The suite's CYFR: one id for every run, since the suite's file records
   # the id its first opening was given and refuses every other.
@@ -29,9 +30,13 @@ defmodule Arca.Test.SuiteBoot do
 
   Options:
 
-  - `:seed` (required) — a zero-arity function committing the athanor rows
-    the fixtures name by hand (`Arca.Test.Actor.seed_athanors!/0`,
-    `Sanctum.TestContext.seed_athanors!/0`).
+  - `:seed` (required) — a function of an opening committing the athanor
+    rows the fixtures name by hand into its file
+    (`Arca.Test.Actor.seed_athanors!/1`,
+    `Sanctum.TestContext.seed_athanors!/1`), called with the calling
+    process bound to that opening (`Arca.Instance.bind/3`). It is kept, so
+    a second CYFR opened beside the suite's is seeded with the same local
+    ids (`seed!/1`).
   - `:stand_ins` — when true (arca's and sanctum's own builds, which have
     no host), mint the boot identity and install the persistence suite's
     unit locators when nothing has. Default false: in cyfr's suite the
@@ -58,7 +63,8 @@ defmodule Arca.Test.SuiteBoot do
     open_instance!(base_path)
 
     # The athanor rows the fixtures name by hand, committed once for the run.
-    seed.()
+    :persistent_term.put(@seed_key, seed)
+    :ok = seed!(instance())
 
     register_cleanup!(base_path, seed_path)
   end
@@ -75,6 +81,22 @@ defmodule Arca.Test.SuiteBoot do
     File.rm_rf(base_path)
     File.rm_rf(seed_path)
     :ok
+  end
+
+  @doc """
+  Commit the suite's seed (`boot!/1`'s `:seed`) into `instance`'s file:
+  the suite's own at boot, and a second CYFR's opened beside it, which so
+  holds the same local ids under its own CYFR. The seed runs bound to
+  `instance`; it commits outside every sandbox.
+  """
+  @spec seed!(Prima.Instance.t()) :: :ok
+  def seed!(%Prima.Instance{} = instance) do
+    seed = :persistent_term.get(@seed_key)
+
+    case Arca.Instance.bind(instance, fn -> seed.(instance) end) do
+      {:error, :instance_closed} -> raise "the CYFR #{instance.id} to seed has no opening running"
+      _seeded -> :ok
+    end
   end
 
   @doc """
@@ -125,18 +147,27 @@ defmodule Arca.Test.SuiteBoot do
   every connection is lent by a test's sandbox owner.
   """
   @spec start_opening!({Prima.Instance.t(), Arca.Instance.Target.t()}) :: :ok
-  def start_opening!(opening) do
+  def start_opening!({instance, _target} = opening) do
     case Supervisor.start_child(Arca.Supervisor, {Arca.Instance, opening}) do
       {:ok, _pid} -> :ok
       refused -> raise "the suite's file was refused: #{inspect(refused)}"
     end
 
-    # Every connection is lent by a test's sandbox owner, and never taken
-    # by a process on its own: in the pool's default automatic mode a
-    # process no test allowed (the decision log's writer, spawned from an
-    # asynchronous test) is handed a real connection and its rows commit
-    # for the tests after it to see.
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+    manual!(instance)
+  end
+
+  @doc """
+  Put the main pool of `instance`'s opening in the sandbox's manual mode.
+  Every connection is lent by a test's sandbox owner, and never taken by a
+  process on its own: in the pool's default automatic mode a process no
+  test allowed (the decision log's writer, spawned from an asynchronous
+  test) is handed a real connection and its rows commit for the tests
+  after it to see.
+  """
+  @spec manual!(Prima.Instance.t()) :: :ok
+  def manual!(%Prima.Instance{} = instance) do
+    {:ok, pool} = Arca.Instance.pool(instance)
+    :ok = Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
   end
 
   @doc """
@@ -174,7 +205,7 @@ defmodule Arca.Test.SuiteBoot do
         on_exit(fn ->
           :ok = stop_opening!()
           {:ok, _started} = Application.ensure_all_started(host)
-          Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+          manual!(instance())
         end)
 
         :ok = Application.stop(host)
@@ -185,7 +216,8 @@ defmodule Arca.Test.SuiteBoot do
   # The application whose supervisor runs the opening, when it is not
   # `:arca`'s own: the umbrella's host.
   defp host_of_opening do
-    with pid when is_pid(pid) <- Process.whereis(Arca.Instance),
+    with {:ok, instance} <- Arca.Instance.lookup(@instance_id),
+         pid when is_pid(pid) <- Arca.Instance.whereis(instance, Arca.Instance),
          {:ok, host} when host != :arca <- :application.get_application(pid) do
       host
     else
@@ -201,9 +233,9 @@ defmodule Arca.Test.SuiteBoot do
   end
 
   defp open_instance!(base_path) do
-    case Arca.Instance.current() do
+    case Arca.Instance.lookup(@instance_id) do
       :none -> start_opening!(opening(base_path))
-      {:ok, _instance, _target} -> Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      {:ok, instance} -> manual!(instance)
     end
   end
 
