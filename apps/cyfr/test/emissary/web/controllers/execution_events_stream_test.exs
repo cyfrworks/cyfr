@@ -26,6 +26,7 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
   defp admit!(ctx) do
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.sse:0.1.0",
@@ -42,7 +43,7 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
 
   defp durable!(exec, type, data) do
     {:ok, row} =
-      Arca.ExecutionEvents.append(Prima.Actor.in_athanor(exec.athanor_id), exec.id, type,
+      Arca.ExecutionEvents.append(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), exec.athanor_id), exec.id, type,
         data: data
       )
 

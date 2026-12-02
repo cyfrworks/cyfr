@@ -114,7 +114,7 @@ defmodule Emissary.External.ProviderTest do
       key = "max_external_servers_per_athanor"
 
       assert {:ok, %{default: 1_000}} = Cyfr.Platform.Settings.Roster.fetch(key)
-      assert {:ok, 1_000} = Arca.PlatformSettings.effective(key)
+      assert {:ok, 1_000} = Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), key)
     end
 
     test "a server ceiling the store cannot answer refuses the create", %{ctx: ctx} do
@@ -147,7 +147,7 @@ defmodule Emissary.External.ProviderTest do
     setup %{ctx: ctx} do
       on_exit(fn ->
         for name <- ["kept", "absent"],
-            do: Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id)
+            do: Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id)
       end)
     end
 
@@ -261,7 +261,7 @@ defmodule Emissary.External.ProviderTest do
     setup %{ctx: ctx} do
       on_exit(fn ->
         for name <- ["relay", "local", "kept"],
-            do: Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id)
+            do: Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id)
       end)
 
       {:ok, openai} =
@@ -485,7 +485,7 @@ defmodule Emissary.External.ProviderTest do
           destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => stub.port}
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop("echo", ctx.athanor_id) end)
+      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "echo", ctx.athanor_id) end)
       {:ok, stub: stub, url: "http://127.0.0.1:#{stub.port}/mcp"}
     end
 
@@ -668,8 +668,8 @@ defmodule Emissary.External.ProviderTest do
       # The control plane the controller takes is put back however the test
       # ends, registered before it is taken.
       on_exit(fn ->
-        :persistent_term.erase({Arca.ControlPlane, :generation})
-        Arca.ControlPlane.record(:unclaimed)
+        Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       end)
 
       root = :crypto.strong_rand_bytes(32)
@@ -769,8 +769,8 @@ defmodule Emissary.External.ProviderTest do
       })
 
       {:ok, %{epoch: epoch}} = Arca.McpServerStorage.get(actor, "kept")
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, :not_owner} =
                Provider.handle("mcp_servers", ctx, %{"action" => "restart", "name" => "kept"})
@@ -963,7 +963,7 @@ defmodule Emissary.External.ProviderTest do
           })
       end
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop("hdr-vault", ctx.athanor_id) end)
+      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "hdr-vault", ctx.athanor_id) end)
 
       {:ok, _} =
         Provider.handle("mcp_servers", ctx, %{
@@ -1085,7 +1085,7 @@ defmodule Emissary.External.ProviderTest do
 
       refute new_pid == old_pid
       refute Process.alive?(old_pid)
-      Emissary.External.ServerSupervisor.stop("reborn", ctx.athanor_id)
+      Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "reborn", ctx.athanor_id)
     end
   end
 

@@ -30,7 +30,7 @@ defmodule Emissary.External.ServerEraTest do
   # Connection is lazy — the first request for tools is what triggers it, so
   # that is also what exercises era negotiation.
   defp connect(url, name) do
-    config = [name: name, url: url, athanor_id: "ath_test"]
+    config = [name: name, url: url, instance: Arca.Test.SuiteBoot.instance(), athanor_id: "ath_test"]
     pid = start_supervised!({Server, config}, id: name)
     result = GenServer.call(pid, :get_tools, 5_000)
     {pid, result}
@@ -245,7 +245,7 @@ defmodule Emissary.External.ServerEraTest do
             trickle(conn, %{"jsonrpc" => "2.0", "id" => body["id"], "result" => %{"tools" => []}})
       end)
 
-      config = [name: "trickled-list-peer", url: url, athanor_id: "ath_test", timeout_ms: 300]
+      config = [name: "trickled-list-peer", url: url, instance: Arca.Test.SuiteBoot.instance(), athanor_id: "ath_test", timeout_ms: 300]
       pid = start_supervised!({Server, config})
 
       assert {:error, reason} = GenServer.call(pid, :get_tools, 10_000)
@@ -274,7 +274,7 @@ defmodule Emissary.External.ServerEraTest do
         end
       end)
 
-      config = [name: "slow-peer", url: url, athanor_id: "ath_test", timeout_ms: 1_000]
+      config = [name: "slow-peer", url: url, instance: Arca.Test.SuiteBoot.instance(), athanor_id: "ath_test", timeout_ms: 1_000]
       pid = start_supervised!({Server, config})
 
       assert {:error, reason} = GenServer.call(pid, :get_tools, 10_000)
@@ -465,7 +465,7 @@ defmodule Emissary.External.ServerEraTest do
       config = [
         name: "configured-session-peer",
         url: url,
-        athanor_id: "ath_test",
+        instance: Arca.Test.SuiteBoot.instance(), athanor_id: "ath_test",
         headers: %{"Mcp-Session-Id" => "configured-session"}
       ]
 
@@ -541,6 +541,7 @@ defmodule Emissary.External.ServerEraTest do
       config = [
         name: "vault-session-peer",
         url: url,
+        instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         headers: %{"mcp-session-id" => "vault:era-session-header"}
       ]
@@ -564,7 +565,7 @@ defmodule Emissary.External.ServerEraTest do
           else: trickle(conn, %{"jsonrpc" => "2.0", "id" => body["id"], "result" => %{}})
       end)
 
-      config = [name: "trickled-init-peer", url: url, athanor_id: "ath_test", timeout_ms: 300]
+      config = [name: "trickled-init-peer", url: url, instance: Arca.Test.SuiteBoot.instance(), athanor_id: "ath_test", timeout_ms: 300]
       pid = start_supervised!({Server, config})
 
       assert {:error, _reason} = GenServer.call(pid, :get_tools, 10_000)

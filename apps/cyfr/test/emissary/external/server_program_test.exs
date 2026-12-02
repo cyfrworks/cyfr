@@ -17,7 +17,6 @@ defmodule Emissary.External.ServerProgramTest do
 
   @root :crypto.strong_rand_bytes(32)
   @secret "ghp_program-test-secret-0123456789"
-  @generation_key {Arca.ControlPlane, :generation}
   @tools ~w(search issues pulls)
 
   setup do
@@ -28,8 +27,8 @@ defmodule Emissary.External.ServerProgramTest do
     fake = Scripted.start(self(), @root)
 
     on_exit(fn ->
-      :persistent_term.erase(@generation_key)
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.forget_generation(Arca.Test.SuiteBoot.instance())
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     end)
 
     Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
@@ -108,11 +107,11 @@ defmodule Emissary.External.ServerProgramTest do
     pid = server_pid(ctx, row)
     assert_receive {:session, "open", _wire, _fields}, 2_000
     Scripted.end_sessions(fake, row.id)
-    Arca.ControlPlane.record(:lost)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
     assert {:error, _sentence} = Emissary.External.Server.call_tool(pid, "search", %{})
     refute_received {:session, "open", _wire, _fields}
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
   end
 
   test "a listing paged one tool a page is followed to its last page", %{ctx: ctx, row: row} do
@@ -336,7 +335,7 @@ defmodule Emissary.External.ServerProgramTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(issuer, %{name: name, scope: ["execute"], tools: tools})
 
-      {:ok, key} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw}, client_ip: "127.0.0.1")
       key
     end
 
@@ -355,7 +354,7 @@ defmodule Emissary.External.ServerProgramTest do
       Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(row.name, ctx.athanor_id)
+        Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), row.name, ctx.athanor_id)
         Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
       end)
     end

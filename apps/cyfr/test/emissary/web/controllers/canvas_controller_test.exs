@@ -57,7 +57,7 @@ defmodule Emissary.Web.CanvasControllerTest do
 
     issuer = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, source} = Sanctum.Caller.establish(session.token, entry: :loopback)
+    {:ok, source} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
 
     digest = canvas!(source, "page-canvas")
     lay!(source, "page-canvas", @files)
@@ -553,7 +553,7 @@ defmodule Emissary.Web.CanvasControllerTest do
       theirs = "frm_page_theirs_#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Arca.FrameCredentials.mint(Prima.Actor.in_athanor(source.athanor_id), %{
+        Arca.FrameCredentials.mint(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), source.athanor_id), %{
           user_id: "usr_page_bystander",
           publisher: "local",
           name: "page-canvas",
@@ -570,7 +570,7 @@ defmodule Emissary.Web.CanvasControllerTest do
       elsewhere = "frm_page_elsewhere_#{System.unique_integer([:positive])}"
 
       {:ok, _} =
-        Arca.FrameCredentials.mint(Prima.Actor.in_athanor("ath_page_elsewhere"), %{
+        Arca.FrameCredentials.mint(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), "ath_page_elsewhere"), %{
           user_id: source.user_id,
           publisher: "local",
           name: "page-canvas",

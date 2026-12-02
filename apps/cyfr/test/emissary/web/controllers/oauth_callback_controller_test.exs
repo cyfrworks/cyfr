@@ -57,7 +57,7 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
 
     person = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
     {:ok, session} = Sanctum.Session.create(person, address: Sanctum.private_address())
-    {:ok, ctx} = Caller.establish(session.token, entry: :loopback)
+    {:ok, ctx} = Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
 
     :ok =
       Sanctum.TestContext.put_provider_credentials(
@@ -87,7 +87,7 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
           destination: ~s({"hosts":["gmail.googleapis.com"],"scheme":"https"}),
           attach_only: true
         },
-        redirect_uri: OAuthGrant.redirect_uri(),
+        redirect_uri: OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance()),
         code_verifier: "verifier-1",
         context: ctx,
         actor: Context.actor(ctx)
@@ -129,7 +129,7 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
        %{conn: conn, ctx: ctx} do
     Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
     %URI{port: port} = URI.parse(Sanctum.private_address())
-    assert OAuthGrant.redirect_uri() == "http://localhost:#{port}/auth/oauth/callback"
+    assert OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance()) == "http://localhost:#{port}/auth/oauth/callback"
 
     name = "Mail #{System.unique_integer([:positive])}"
     state = pending!(ctx, name)
@@ -175,18 +175,18 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
   } do
     name = "Mail #{System.unique_integer([:positive])}"
     state = pending!(ctx, name)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
     # The slot goes while the provider answers, after the request was
     # admitted, so the grant's write is the one refused.
-    token_endpoint(fn -> Arca.ControlPlane.record(:lost) end)
+    token_endpoint(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost) end)
 
     conn = get(conn, "/auth/oauth/callback", %{"code" => "code-4", "state" => state})
 
     assert conn.status == 409
     assert conn.resp_body =~ Prima.Refusal.message(:not_owner)
     refute conn.resp_body =~ "at-1"
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     refute entry_named?(ctx, name)
   end
 

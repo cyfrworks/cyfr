@@ -4,6 +4,13 @@
 defmodule Emissary.Web.HealthControllerTest do
   use CyfrWeb.ConnCase, async: false
 
+  # A probe's result is cached under its CYFR's id.
+  defp bust_ready_cache,
+    do:
+      Arca.Cache.invalidate(
+        {{Emissary.Web.HealthController, :ready_cache}, Arca.Test.SuiteBoot.instance().id}
+      )
+
   describe "GET /api/health" do
     test "returns ok status", %{conn: conn} do
       conn = get(conn, "/api/health")
@@ -62,7 +69,7 @@ defmodule Emissary.Web.HealthControllerTest do
       # A freshly migrated node has a schema and no rows. The probe asks
       # the database for a value it computes itself, so "nothing stored
       # yet" never reaches it — and a healthy node stays in rotation.
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      bust_ready_cache()
       Arca.Repo.delete_all(Arca.Schemas.BuildRecord)
 
       response = json_response(get(conn, "/api/health/ready"), 200)
@@ -75,18 +82,19 @@ defmodule Emissary.Web.HealthControllerTest do
       # the node cannot reach looks like from here. What must not happen is
       # a 200 or the word "ready": either one puts a broken node back in
       # front of traffic.
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      bust_ready_cache()
 
       on_exit(fn ->
-        Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+        bust_ready_cache()
       end)
 
       # The probe reads its cache window first, a setting served from the
       # accessor's cache; read it now, while the pool still answers, since
       # a pool that hands out nothing raises rather than answering as an
       # unreachable database does.
-      {:ok, _window} = Arca.PlatformSettings.effective("health_ready_cache_ms")
-      Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      {:ok, _window} = Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "health_ready_cache_ms")
+      {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
+      Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
 
       response = json_response(get(conn, "/api/health/ready"), 503)
       assert response["status"] == "not_ready"
@@ -98,20 +106,20 @@ defmodule Emissary.Web.HealthControllerTest do
       # rotation: the endpoint answers 503 to everything but this probe
       # until the claim is won back, and the probe must not answer "ready"
       # meanwhile. It reads the cached standing, so it costs no query.
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
-      Arca.ControlPlane.record(:lost)
+      bust_ready_cache()
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       on_exit(fn ->
-        Arca.ControlPlane.record(:unclaimed)
-        Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+        bust_ready_cache()
       end)
 
       response = json_response(get(conn, "/api/health/ready"), 503)
       assert response["status"] == "not_ready"
       assert response["checks"]["control_plane"] == "failed"
 
-      Arca.ControlPlane.record(:unclaimed)
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+      bust_ready_cache()
 
       response = json_response(get(conn, "/api/health/ready"), 200)
       assert response["status"] == "ready"
@@ -122,19 +130,19 @@ defmodule Emissary.Web.HealthControllerTest do
       # The window is read when a probe's result is stored: a long one keeps
       # answering the stored result while the standing it recorded changes.
       Cyfr.Test.Settings.put("health_ready_cache_ms", 60_000)
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      bust_ready_cache()
 
       on_exit(fn ->
-        Arca.ControlPlane.record(:unclaimed)
-        Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+        bust_ready_cache()
       end)
 
       assert json_response(get(conn, "/api/health/ready"), 200)["status"] == "ready"
 
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
       assert json_response(get(conn, "/api/health/ready"), 200)["status"] == "ready"
 
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      bust_ready_cache()
       assert json_response(get(conn, "/api/health/ready"), 503)["status"] == "not_ready"
     end
 
@@ -144,10 +152,10 @@ defmodule Emissary.Web.HealthControllerTest do
       # Boot writes the table before any listener, so this is a probe that
       # finds it unwritten. The table refuses every read by name until it is
       # loaded, and the probe answers that as not written, never a crash.
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      bust_ready_cache()
 
       on_exit(fn ->
-        Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+        bust_ready_cache()
       end)
 
       terms =
@@ -165,7 +173,7 @@ defmodule Emissary.Web.HealthControllerTest do
           ExUnit.CaptureLog.with_log(fn -> json_response(get(conn, "/api/health/ready"), 503) end)
         after
           restore.()
-          Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+          bust_ready_cache()
         end
 
       assert response["status"] == "not_ready"
@@ -180,9 +188,9 @@ defmodule Emissary.Web.HealthControllerTest do
       # deletes it: a failed delete strands at most one object, which the
       # next probe's write overwrites. Bust the result cache so this
       # request runs a real probe.
-      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      bust_ready_cache()
 
-      ctx = Sanctum.Context.internal(user_id: "_test", permissions: [:storage_write])
+      ctx = Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), user_id: "_test", permissions: [:storage_write])
 
       :ok =
         Arca.put(
