@@ -30,28 +30,16 @@ defmodule Cyfr.KeyringRotationRunbookTest do
 
   @athanor "ath_runbook"
 
+  setup tags do
+    Cyfr.Test.Sandbox.setup!(tags)
+    {:ok, instance: Arca.Test.SuiteBoot.instance()}
+  end
+
   # The keyring is the one the suite's opening handed Sanctum
   # (`Sanctum.open/2`): each step hands it over again with another ring and
   # the opening's other values unchanged, as a restart under a new
-  # configuration does, and the opening's own values are handed back when
-  # the test ends, registered before the first change. An opening that
-  # ended meanwhile is no one's to restore.
-  setup tags do
-    Cyfr.Test.Sandbox.setup!(tags)
-
-    instance = Arca.Test.SuiteBoot.instance()
-    values = Sanctum.Values.fetch!(instance)
-
-    on_exit(fn ->
-      if match?({:ok, _}, Sanctum.Values.fetch(instance)),
-        do: :ok = Sanctum.open(instance, values)
-    end)
-
-    {:ok, instance: instance, values: values}
-  end
-
-  defp put(%{instance: instance, values: values}, kr),
-    do: :ok = Sanctum.open(instance, %{values | keyring: kr})
+  # configuration does (`Cyfr.Test.SanctumValues.change!/2`).
+  defp put(instance, kr), do: Cyfr.Test.SanctumValues.change!(instance, &%{&1 | keyring: kr})
 
   defp only_old, do: %{primary: "old", keys: %{"old" => @old}}
   defp both, do: %{primary: "new", keys: %{"new" => @new, "old" => @old}}
@@ -87,9 +75,9 @@ defmodule Cyfr.KeyringRotationRunbookTest do
   end
 
   test "the documented order works, and the order an operator guesses does not",
-       %{instance: instance} = opening do
+       %{instance: instance} do
     # 1. Running under the old key: rows are sealed, the fingerprint recorded.
-    put(opening, only_old())
+    put(instance, only_old())
     aad = seal_webhook!(instance, "runbook", "s3cret")
     assert {:recorded, old_fp} = KeyringFingerprint.verify(instance, only_old(), nil)
 
@@ -101,7 +89,7 @@ defmodule Cyfr.KeyringRotationRunbookTest do
     # 2. Point `primary` at the new key, KEEPING the old label so the rows
     #    stay decryptable. The next boot refuses: the recorded fingerprint is
     #    the old primary's.
-    put(opening, both())
+    put(instance, both())
     new_fp = KeyringFingerprint.compute(both())
     assert {:error, message} = KeyringFingerprint.verify(instance, both(), nil)
     assert message =~ "CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT=#{new_fp}"
@@ -118,7 +106,7 @@ defmodule Cyfr.KeyringRotationRunbookTest do
 
     # 5. Drop the old label. The rows are still readable, which is the whole
     #    point of having done step 4 before this one.
-    put(opening, only_new())
+    put(instance, only_new())
     assert :ok = KeyringFingerprint.verify(instance, only_new(), nil)
 
     [ciphertext] =
@@ -133,15 +121,15 @@ defmodule Cyfr.KeyringRotationRunbookTest do
   end
 
   test "dropping the old label without re-sealing first loses the rows",
-       %{instance: instance} = opening do
-    put(opening, only_old())
+       %{instance: instance} do
+    put(instance, only_old())
     aad = seal_webhook!(instance, "skipped", "s3cret")
     assert {:recorded, _} = KeyringFingerprint.verify(instance, only_old(), nil)
 
     # Straight to the new keyring with no re-seal and no old label: the
     # fingerprint accepts, and the rows do not come back. Accepting a keyring
     # records it; it never restores decryptability.
-    put(opening, only_new())
+    put(instance, only_new())
     only_new_fp = KeyringFingerprint.compute(only_new())
 
     assert {:accepted, ^only_new_fp, _old} =
