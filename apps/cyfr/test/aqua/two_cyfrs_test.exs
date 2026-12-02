@@ -342,7 +342,11 @@ defmodule Aqua.TwoCyfrsTest do
 
     spawn_link(fn ->
       {:ok, _} =
-        Registry.register(Opus.Browser.Registry, {@page_athanor, @page_user, chrome}, instance)
+        Registry.register(
+          Opus.Browser.Registry,
+          Opus.Attempt.registry_key(instance, {@page_athanor, @page_user, chrome}),
+          instance
+        )
 
       send(test, {:browser, chrome})
       holding(test)
