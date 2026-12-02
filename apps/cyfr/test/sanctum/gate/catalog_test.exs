@@ -710,7 +710,7 @@ defmodule Sanctum.Gate.CatalogTest do
 
         # The task registers itself before its handler runs, so the entry is
         # there by the handler's first message.
-        assert :ets.lookup(Sanctum.RunningTasks, "req_tracked") == [{"req_tracked", handler_pid}]
+        assert running_row("req_tracked") == [{"req_tracked", handler_pid}]
 
         # The gate runs the handler under its own task supervisor.
         assert handler_pid in Task.Supervisor.children(Sanctum.Gate.TaskSupervisor)
@@ -756,14 +756,14 @@ defmodule Sanctum.Gate.CatalogTest do
 
         assert_receive {:handler_running, handler_pid}, 5_000
         ref = Process.monitor(handler_pid)
-        assert [{^handle, ^handler_pid}] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
+        assert [{^handle, ^handler_pid}] = handle_row(handle)
 
         assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), handle)
         assert_receive {:DOWN, ^ref, :process, _, :cancelled}, 5_000
         assert_receive {:result, {:error, {:uncertain, "Tool " <> _}}}, 5_000
 
         assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), handle)
-        assert [] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
+        assert [] = handle_row(handle)
       end)
     end
 
@@ -801,8 +801,8 @@ defmodule Sanctum.Gate.CatalogTest do
         assert_receive {:DOWN, ^waiter_ref, :process, ^waiter, _}, 5_000
         assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
         :sys.get_state(Sanctum.RunningTasks)
-        assert [] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
-        assert [] = :ets.lookup(Sanctum.RunningTasks, ctx.request_id)
+        assert [] = handle_row(handle)
+        assert [] = running_row(ctx.request_id)
       end)
     end
 
@@ -828,7 +828,7 @@ defmodule Sanctum.Gate.CatalogTest do
         args = %{"action" => "block", "release" => true}
         assert {:ok, %{ran_on: pid}} = Sanctum.Gate.call_external(@blocking_tool, ctx, args)
         assert pid == self()
-        assert [] = :ets.lookup(Sanctum.RunningTasks, "req_inline")
+        assert [] = running_row("req_inline")
       end)
     end
 
@@ -1373,6 +1373,19 @@ defmodule Sanctum.Gate.CatalogTest do
     assert {:monitored_by, by} = Process.info(pid, :monitored_by)
     assert self() in by
     ref
+  end
+
+  # The running-task rows of the suite's CYFR (keyed by the CYFR's id and
+  # activation, then the request id or the handle), named by that alone.
+  defp running_row(request_id), do: rows(Sanctum.RunningTasks, request_id)
+
+  defp handle_row(handle), do: rows(Sanctum.RunningTasks.Handles, handle)
+
+  defp rows(table, name) do
+    %Prima.Instance{id: id, activation: activation} = Arca.Test.SuiteBoot.instance()
+
+    for {{^id, ^activation, ^name}, value} <- :ets.lookup(table, {id, activation, name}),
+        do: {name, value}
   end
 
   defp following?(name) do

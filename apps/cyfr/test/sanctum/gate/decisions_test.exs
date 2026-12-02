@@ -62,7 +62,9 @@ defmodule Sanctum.Gate.DecisionsTest do
   defp hold_every_writer(held) do
     idle = fn -> receive do: (:done -> :ok) end
 
-    case Task.Supervisor.start_child(Arca.DecisionLog.Writers, idle) do
+    writers = Arca.Instance.whereis(Arca.Test.SuiteBoot.instance(), Arca.DecisionLog)
+
+    case Task.Supervisor.start_child(writers, idle) do
       {:ok, pid} -> hold_every_writer([pid | held])
       {:error, :max_children} -> held
     end

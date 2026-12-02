@@ -3259,7 +3259,13 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     "scheme" => "https"
   }
 
-  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox's owner, on the suite's CYFR: this module's setup
+  # and its racing writers run on connections of their own.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     Arca.Cache.init()

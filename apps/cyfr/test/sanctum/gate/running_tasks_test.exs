@@ -590,7 +590,15 @@ defmodule Sanctum.Gate.RunningTasksTest do
   end
 
   defp handle, do: {:turn, System.unique_integer([:positive])}
-  defp row(handle), do: :ets.lookup(Sanctum.RunningTasks.Handles, handle)
+  # The handle's row in the suite's CYFR (rows are keyed by the CYFR's id
+  # and activation, then the handle), named by the handle alone.
+  defp row(handle) do
+    %Prima.Instance{id: id, activation: activation} = instance()
+
+    for {{^id, ^activation, ^handle}, status} <-
+          :ets.lookup(Sanctum.RunningTasks.Handles, {id, activation, handle}),
+        do: {handle, status}
+  end
 
   # A monitor request is a signal: `Process.monitor/1` returns before the
   # process has taken it, and an exit sent on another path (the registry
