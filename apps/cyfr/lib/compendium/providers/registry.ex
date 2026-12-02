@@ -588,7 +588,7 @@ defmodule Compendium.Providers.Registry do
   defp succeeded(ctx, "tokens.mint", _body, answer) do
     with {:ok, %{personal: personal, memberships: memberships}} <- minted(answer),
          {:ok, fresh} <- still_standing(ctx),
-         :ok <- record_personal(fresh.user_id, personal),
+         :ok <- record_personal(ctx.instance, fresh.user_id, personal),
          :ok <- store_tokens(fresh, List.wrap(personal) ++ memberships) do
       {:ok,
        %{
@@ -899,11 +899,11 @@ defmodule Compendium.Providers.Registry do
   defp token?(token), do: is_binary(token) and token != ""
 
   # The personal namespace a mint answers, recorded on the person's row
-  # (`Sanctum.SignIn.record_namespace/2`) before its token is stored.
-  defp record_personal(_user_id, nil), do: :ok
+  # (`Sanctum.SignIn.record_namespace/3`) before its token is stored.
+  defp record_personal(_instance, _user_id, nil), do: :ok
 
-  defp record_personal(user_id, {slug, _token, _role}) do
-    case Sanctum.SignIn.record_namespace(user_id, slug) do
+  defp record_personal(instance, user_id, {slug, _token, _role}) do
+    case Sanctum.SignIn.record_namespace(instance, user_id, slug) do
       {:ok, _user} ->
         :ok
 
