@@ -1,6 +1,6 @@
 # CYFR architecture
 
-This document outlines CYFR's architecture in the present tense of its end state, and why. A **Not built yet** line names what the code lacks, so a sentence without one describes the code as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must both keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
+This document outlines CYFR's architecture in the present tense of its end state, and why. A **Not built yet** line names what the code lacks, so a sentence without one describes the code as built. A sentence belongs here only if it says who owns a thing, who may reach or trust whom, which channel joins two parts, or a guarantee two parts must keep; the rest lives once, in its owner's documentation. Names, directories, binaries and prefixes are in [`README.md`'s glossary](README.md#glossary).
 
 ## 1. Purpose and principles
 
@@ -10,7 +10,7 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 ### 1.2 Principles
 
-- **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from it and checked against it.
+- **One owner per fact.** Each schema, policy, operation, topic, protocol shape and setting has one authoritative module, and everything else is derived from and checked against it.
 - **Downward calls are direct; upward needs are ports; reactions are events** (§4).
 - **Three guards, each with one owner.** Sanctum's gate admits operations, Arca scopes rows by the actor, and security rows have one reader (§6.2).
 - **Fail closed.** Identity, standing, consent, ownership and catalog completeness are settled before work is admitted, and a control that cannot answer refuses.
@@ -19,9 +19,9 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 
 ### 1.3 What CYFR trusts
 
-- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the platform administrator; the home's store; a person's passkey or a protected device's local unlock (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code like any site a passkey lives on.
+- **Trusted:** the home's own code, with the system layer and the command line that runs its machine; the machine's operator; the platform administrator; the home's store; a person's passkey or a protected device's local unlock (§9.3); and the directory, for consistently ordered logs alone, with its account pages, trusted browser code like any site a passkey lives on.
 - **Not trusted:** models and their output, reagents and tinctures, untrusted processes, another person's session, another home's word, and anything a guest hands back.
-- **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until the key is removed from the account. A private server that cannot reach the directory keeps admitting the people it holds on the keys it last read, so a removed key keeps working there until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
+- **Stated limits.** Fresh confirmation protects against a stolen session, not a compromised administrator. A recovery code, a backup or a session is authority to whoever holds it, and malware on an unlocked device can use its key until it is removed from the account. A private server that cannot reach the directory admits its people on the keys it last read, so a removed key works until it reconnects. The gate decides CYFR's operations: a program harness's own tools run inside its box, bounded by its isolation (§5.7), not by the gate.
 - **The trusted computing base** is the control plane, which holds the decrypted credentials; Locus is the process boundary for untrusted code.
 - **Clock trust.** Expiry, leases and freshness are read on the deciding home's clock, and a server's lease on its database's.
 
@@ -234,7 +234,7 @@ Only Sanctum reads security rows, and only Sanctum and Arca name the stores that
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read both still hold, each writer verifying its live slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are three numbers kept apart.
+A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying that ownership in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are three numbers kept apart.
 
 ### 6.4 Decision audit
 
@@ -254,7 +254,7 @@ One baseline migration is the schema, and a file opens only under the release an
 
 ### 6.8 Configuration and settings
 
-Configuration is parsed explicitly, an invalid security-relevant value refused, and each CYFR's keyring its own, never derived. An unreadable settings store refuses the opening. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's `cyfr` writes them, and the boot refuses a setting that contradicts it.
+Configuration is parsed explicitly, an invalid security-relevant value refused, and each CYFR's keyring its own, never derived. The machine's policies are its operator's, set in its environment; a CYFR's, its administrator's settings, whose unreadable store refuses an opening. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's `cyfr` writes them, and the boot refuses a setting that contradicts it.
 
 ### 6.9 Backup, runtime and budgets
 
@@ -278,7 +278,7 @@ Prism is one screen in two layers: the canvas and the other tinctures, in frames
 
 ## 8. Homes, glasses and hubs
 
-- A home is the one installation that decides for an athanor, and every athanor has exactly one, served by one opening of its file (§6.1); a node is the home of every athanor its store holds.
+- A home is the one installation that decides for an athanor, and every athanor has one, served by one opening of its file (§6.1); a node is the home of every athanor its store holds.
 - The glass is the client: display, input and one key of its person's account that it never exports.
 - A hub is the always-on home of shared threads, and a door is a home's own rule for whom it admits (`Sanctum.Door`).
 - Home, glass, hub, node and door are this document's words, a home is an instance in code, and nothing a person reads uses them (`scripts/ci/vocabulary.sh`).
@@ -321,6 +321,6 @@ Consented work runs unattended under its grant; a person is asked only about wha
 
 ## 12. How the architecture is held
 
-Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in the dev and prod builds; a test build compiles without it. What no compiler can express is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
+Edges between applications are Mix dependencies. Edges inside `arca`, `sanctum` and `cyfr` are Boundary declarations, which the compiler checks in every build but the test build. What no compiler can express is a roster of `Cyfr.Boundaries`, each row with its reason, held by scans of the source and the compiled modules. Seam tests hold actor-first arguments, the markers and the security-read seam. Drift tests hold every derived view to its owner. One vector file per protocol two languages implement is read by a test on every side, and containment suites run the shipped image in each role.
 
 A change to a principle, a layer edge, a port, a channel or an invariant two or more parts keep changes this document in the same change. A change to one part's behaviour changes that part's documentation and leaves this document alone.

@@ -24,7 +24,6 @@ defmodule Cyfr.ApplicationTest do
     Arca.AuditHandler => 5_000,
     Cyfr.StandingWatch => 5_000,
     Cyfr.TelemetryBridge => 5_000,
-    Cyfr.Platform.Settings => 5_000,
     Cyfr.RetentionScheduler => 5_000,
     Sanctum.RunningTasks => 5_000,
     Sanctum.Gate.TaskSupervisor => 30_000,

@@ -672,12 +672,16 @@ carries the common choices commented out) and read at boot, and fails
 loud: if an option is enabled but incompletely configured, the server
 refuses to start rather than silently falling back.
 
-The server's limits, windows and log level are **platform settings**: stored
-in the database and changed by a platform admin
-on Prism's **Settings** page, a live one reaching
-new work within seconds. [configuration-guide.md](configuration-guide.md)
-lists every deployment variable and every platform setting with its
-default, and says how to change a setting on a server with no console.
+What acts on the whole machine is a **machine setting**, the operator's:
+the log level, the execution slots, the worker watch's polling, the
+backends' periods and the programs' memory ceiling, and the rate limits
+that protect the machine from one client address, each set in `.env` and
+read at boot. A CYFR's own limits and windows are **platform settings**:
+stored in its database and changed by a platform admin on Prism's
+**Settings** page, reaching new work at once.
+[configuration-guide.md](configuration-guide.md) lists every deployment
+variable, machine setting and platform setting with its default, and says
+how to change a platform setting on a server with no console.
 
 ### CORS allowlist
 
@@ -973,9 +977,10 @@ All four required vars must be set or the server refuses to start.
   client IPs resolve to the proxy address and API-key IP allowlists fail
   closed. A count outside 0 to 16, or a `CYFR_TRUSTED_PROXY_CIDRS` entry
   that is neither an address nor a CIDR, refuses the boot, naming it.
-- The rate limits, stream limits and execution concurrency caps are
-  platform settings ([configuration-guide.md](configuration-guide.md) has
-  each with its default and range). The container CPU quota
+- The rate limits keyed by a client address and the execution
+  concurrency caps are machine settings, set in `.env`; the stream limits
+  are platform settings ([configuration-guide.md](configuration-guide.md)
+  has each with its default and range). The container CPU quota
   (`CYFR_CPU_LIMIT`, default 4) bounds the `cyfr` container's CPU use; reagents run
   in Locus's runtime role, which has its own bound (`LOCUS_RUNTIME_CPU_LIMIT`).
 
@@ -1261,7 +1266,7 @@ Every setting of the control plane is a `CYFR_` variable; a part named with a pr
 
 | Document | Description |
 |----------|-------------|
-| [Configuration Guide](configuration-guide.md) | Every deployment variable and platform setting, with its default |
+| [Configuration Guide](configuration-guide.md) | Every deployment variable, machine setting and platform setting, with its default |
 | [Integration Guide](integration-guide.md) | How to use CYFR as your application backend |
 | [Reagent Guide](reagent-guide.md) | Practical guide to building reagents |
 | [Tincture Guide](tincture-guide.md) | Practical guide to building tinctures |

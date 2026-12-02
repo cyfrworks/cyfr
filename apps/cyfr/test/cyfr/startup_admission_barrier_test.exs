@@ -66,10 +66,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   @gate [:open_at_boot]
 
   # A supervisor the census describes is `{id, children}`, in start order.
-  # The settings process first: after the opening that read the rows it
-  # caches, before every consumer.
   @post_gate [
-    Cyfr.Platform.Settings,
     Cyfr.RetentionScheduler,
     CyfrWeb.SSE.Registry,
     {Sanctum.Gate.Supervisor, [Sanctum.RunningTasks, Sanctum.Gate.TaskSupervisor]},
@@ -162,7 +159,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   # The order a stop of the whole tree stops every lasting child in: the
   # web tier, the seed offer, the console, the schedule pair, then the
   # domains in reverse (the host API listener before the attempt tree it
-  # reaches), the settings process, the CYFRs' owners, and the
+  # reaches), the CYFRs' owners, and the
   # foundations.
   @stop_order [
     CyfrWeb.Endpoint,
@@ -219,7 +216,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Sanctum.RunningTasks,
     CyfrWeb.SSE.Registry,
     Cyfr.RetentionScheduler,
-    Cyfr.Platform.Settings,
     Cyfr.Instances.Supervisor,
     Cyfr.Instances.Registry,
     Cyfr.TelemetryBridge,
@@ -295,17 +291,13 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       # precedes it, joining an opening still live; a refusal it returns is
       # the supervisor's failure to start. The owners' supervisor waits for
       # each owner, which releases its lease within its own bound. The
-      # settings process stops within its bound. The offer is temporary: it
-      # runs once, at boot.
+      # offer is temporary: it runs once, at boot.
       assert %{restart: :transient, start: {Cyfr.Application, :open_at_boot, []}} =
                infra |> Enum.find(&(shape(&1) == :open_at_boot)) |> spec()
 
       owners = infra |> Enum.find(&(shape(&1) == Cyfr.Instances.Supervisor)) |> spec()
       assert %{type: :supervisor} = owners
       assert Map.get(owners, :shutdown, :infinity) == :infinity
-
-      assert %{shutdown: 5_000} =
-               infra |> Enum.find(&(shape(&1) == Cyfr.Platform.Settings)) |> spec()
 
       assert %{restart: :temporary} = infra |> Enum.find(&(shape(&1) == Cyfr.SeedOffer)) |> spec()
     end

@@ -727,7 +727,7 @@ defmodule Opus.Programs.TerminalTest do
          %{ctx: ctx, row: row, fake: fake, controller: controller} do
       {id, _session} = start!(ctx, row)
       {:ok, _} = Programs.attach(ctx, id)
-      Cyfr.Test.Settings.put("athanor_program_memory_bytes", 2_147_483_648)
+      Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 2_147_483_648)
       send(controller, :tick)
       assert_receive {:control, "sync", %{"athanor_memory_bytes" => 2_147_483_648}, _}, 2_000
       eventually(fn -> :sys.get_state(controller).inflight == nil end, "the sync to settle")

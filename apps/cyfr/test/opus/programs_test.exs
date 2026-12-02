@@ -739,11 +739,31 @@ defmodule Opus.ProgramsTest do
     end
   end
 
-  test "the configured lease, idle period and athanor ceiling are what a sync asks for, renewed every third of the lease",
+  test "the operator's lease, idle period and athanor ceiling are what a sync asks for, renewed every third of the lease",
        %{ctx: ctx, fake: fake} do
-    Cyfr.Test.Settings.put("locus_backends_lease_ms", 6_000)
-    Cyfr.Test.Settings.put("locus_backends_idle_ms", 120_000)
-    Cyfr.Test.Settings.put("athanor_program_memory_bytes", 536_870_912)
+    # Rows an earlier release stored under the old settings' names are no
+    # period and no ceiling: the machine's environment is their one source.
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
+
+    {2, _} =
+      Arca.Repo.insert_all(Arca.PlatformSettings.Row, [
+        %{
+          key: "locus_backends_lease_ms",
+          value: "9000",
+          revision: revision,
+          set_at: DateTime.utc_now()
+        },
+        %{
+          key: "athanor_program_memory_bytes",
+          value: "1",
+          revision: revision,
+          set_at: DateTime.utc_now()
+        }
+      ])
+
+    Cyfr.Test.Settings.machine(:locus_backends_lease_ms, 6_000)
+    Cyfr.Test.Settings.machine(:locus_backends_idle_ms, 120_000)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 536_870_912)
 
     controller = supervise_controller(url: fake.url, root: @root)
 
@@ -3014,13 +3034,13 @@ defmodule Opus.ProgramsTest do
 
     test "a close while the caller's open waits behind a ceiling's sync is confirmed, and that open is never sent",
          %{fake: fake, row: row} do
-      Cyfr.Test.Settings.put("athanor_program_memory_bytes", 2_147_483_648)
+      Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 2_147_483_648)
       controller = start_controller(fake)
       holder = box_holder(row)
       assert {:ok, _} = box_open(holder, "before")
       flush_sessions()
 
-      Cyfr.Test.Settings.put("athanor_program_memory_bytes", 1)
+      Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 1)
       Scripted.hold(fake, "sync")
       send(controller, :tick)
       assert_receive {:held, "sync", held}, 2_000
@@ -3591,12 +3611,12 @@ defmodule Opus.ProgramsTest do
 
   test "a changed athanor ceiling reaches already synced owners on the next tick",
        %{ctx: ctx, fake: fake} do
-    Cyfr.Test.Settings.put("athanor_program_memory_bytes", 536_870_912)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 536_870_912)
     controller = start_controller(fake)
     vault_entry(ctx)
     connect(ctx, mcp_row(ctx, "ceiling-refresh"))
     assert_receive {:control, "sync", %{"athanor_memory_bytes" => 536_870_912}, _}, 2_000
-    Cyfr.Test.Settings.put("athanor_program_memory_bytes", 268_435_456)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 268_435_456)
     tick(controller)
     assert :sys.get_state(controller).athanor_memory_bytes == 268_435_456
     assert_receive {:control, "renew", _, _}, 2_000
@@ -3604,13 +3624,13 @@ defmodule Opus.ProgramsTest do
   end
 
   test "an open waits for the sync that carries a changed ceiling", %{ctx: ctx, fake: fake} do
-    Cyfr.Test.Settings.put("athanor_program_memory_bytes", 2_147_483_648)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 2_147_483_648)
     controller = start_controller(fake)
     row = driven_row(ctx, "ceiling-open")
     holder = box_holder(row)
     assert {:ok, _} = box_open(holder, "before")
     assert_receive {:session, "open", %{"key" => "before"}, _}, 2_000
-    Cyfr.Test.Settings.put("athanor_program_memory_bytes", 1)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 1)
     Scripted.hold(fake, "sync")
     send(controller, :tick)
     assert_receive {:held, "sync", held}, 2_000
@@ -3634,13 +3654,13 @@ defmodule Opus.ProgramsTest do
 
   test "a ceiling read while the member lacks its slot is sent once it holds the slot again",
        %{ctx: ctx, fake: fake} do
-    Cyfr.Test.Settings.put("athanor_program_memory_bytes", 536_870_912)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 536_870_912)
     controller = start_controller(fake)
     vault_entry(ctx)
     connect(ctx, mcp_row(ctx, "ceiling-lost-slot"))
     assert_receive {:control, "sync", %{"athanor_memory_bytes" => 536_870_912}, _}, 2_000
     Arca.ControlPlane.record(:lost)
-    Cyfr.Test.Settings.put("athanor_program_memory_bytes", 268_435_456)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 268_435_456)
     tick(controller)
     assert :sys.get_state(controller).athanor_memory_bytes == 268_435_456
     Arca.ControlPlane.record(:unclaimed)

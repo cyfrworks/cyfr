@@ -11,7 +11,7 @@ defmodule Cyfr.DocsDriftTest do
   use ExUnit.Case, async: true
 
   alias Cyfr.Platform.Settings.Roster
-  alias Cyfr.Platform.Settings.Roster.Entry
+  alias Cyfr.Platform.Settings.Roster.{Entry, Machine}
   alias Mix.Tasks.Cyfr.Gen.ConfigurationGuide
   alias Prima.Test.SourceTree
 
@@ -1393,7 +1393,11 @@ defmodule Cyfr.DocsDriftTest do
     read =
       MapSet.union(
         spelled_by_readers(),
-        MapSet.new(Roster.compose_only() ++ Roster.deployment() ++ Roster.variables())
+        MapSet.new(
+          Roster.compose_only() ++
+            Roster.deployment() ++
+            Roster.variables() ++ Enum.map(Roster.machine(), & &1.variable)
+        )
       )
 
     unread =
@@ -1475,9 +1479,12 @@ defmodule Cyfr.DocsDriftTest do
     exact_foreign =
       for {name, _owner} <- Roster.foreign(), not String.ends_with?(name, "*"), do: name
 
+    machine = Enum.map(Roster.machine(), & &1.variable)
+
     assert Enum.sort(listed) ==
              Enum.sort(
-               Roster.deployment() ++ Roster.variables() ++ Roster.compose_only() ++ exact_foreign
+               Roster.deployment() ++
+                 machine ++ Roster.variables() ++ Roster.compose_only() ++ exact_foreign
              )
 
     for {name, doc} <- Roster.deployment_docs() ++ Roster.compose_only_docs() do
@@ -1493,7 +1500,18 @@ defmodule Cyfr.DocsDriftTest do
         Enum.find(lines, &String.starts_with?(&1, "| `#{entry.variable}` | `#{entry.key}` |")) ||
           flunk("configuration-guide.md has no row for #{entry.key}")
 
-      assert row =~ "| `#{entry.group}` | #{entry.scope} | #{entry.stale} | #{entry.doc} |"
+      assert row =~ "| `#{entry.group}` | #{entry.stale} | #{entry.doc} |"
+    end
+
+    for %Machine{} = machine <- Roster.machine() do
+      row =
+        Enum.find(
+          lines,
+          &String.starts_with?(&1, "| `#{machine.variable}` | `#{machine.type}` |")
+        ) ||
+          flunk("configuration-guide.md has no row for #{machine.variable}")
+
+      assert String.ends_with?(row, "| #{machine.doc} |")
     end
 
     [_, recovery] = String.split(text, "## Recovery without the console\n", parts: 2)

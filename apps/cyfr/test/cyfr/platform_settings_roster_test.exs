@@ -4,18 +4,19 @@
 defmodule Cyfr.PlatformSettingsRosterTest do
   @moduledoc """
   The one declaration of every name the `cyfr` boot reads
-  (`Cyfr.Platform.Settings.Roster`), held to the tree: each setting
-  complete, restart-scoped only with an apply, stale-served only where a
-  stale value refuses no one, and read through
-  `Arca.PlatformSettings.effective/1`: no reader takes a live setting from
-  the application environment, and no test puts one there. The
-  compose-only class derived from `docker-compose.yml` and the tunnel key's minting owner; every documented
-  and every read name declared. Then the boot itself, evaluated from
-  `config/runtime.exs` the way a release evaluates it: presence recorded as
-  pins, only the restart-scoped settings written to the application
-  environment, every undeclared `CYFR_*` name refused by name, and a `mix`
-  boot refusing the runtime's stray names through the runtime's own
-  declaration, while the `locus` release reads no roster.
+  (`Cyfr.Platform.Settings.Roster`), held to the tree: each platform
+  setting complete, stale-served only where a stale value refuses no one,
+  and read through `Arca.PlatformSettings.effective/1`: no reader takes one
+  from the application environment, and no test puts one there; each
+  machine setting the operator's, written by the boot under the
+  application its accessor reads it under. The compose-only class derived
+  from `docker-compose.yml` and the tunnel key's minting owner; every
+  documented and every read name declared. Then the boot itself, evaluated
+  from `config/runtime.exs` the way a release evaluates it: a platform
+  setting's presence recorded as a pin, a machine setting's value written
+  where its accessor reads it, every undeclared `CYFR_*` name refused by
+  name, and a `mix` boot refusing the runtime's stray names through the
+  runtime's own declaration, while the `locus` release reads no roster.
 
   The checks are functions of the entries, so each is also run on a
   planted violation it must refuse.
@@ -25,7 +26,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Platform.Settings.Roster
-  alias Cyfr.Platform.Settings.Roster.Entry
+  alias Cyfr.Platform.Settings.Roster.{Entry, Machine}
 
   @root Path.expand("../../../..", __DIR__)
 
@@ -45,26 +46,6 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   # The rules, as functions of the entries
   # ---------------------------------------------------------------------------
 
-  # A setting with neither a variable nor a default has no value anywhere
-  # before someone stores one.
-  # A restart-scoped setting is applied at boot by one host step, so it
-  # names one; the log level is the one live setting that does. Anything
-  # else is no apply story, or one that nothing runs.
-  defp apply_violations(entries) do
-    Enum.flat_map(entries, fn %Entry{key: key, scope: scope, apply: apply} ->
-      cond do
-        scope not in [:live, :restart] -> [{key, :scope}]
-        scope == :restart and not mfa?(apply) -> [{key, :restart_without_apply}]
-        scope == :live and apply != nil and key != "log_level" -> [{key, :live_with_apply}]
-        apply != nil and not mfa?(apply) -> [{key, :apply_not_an_mfa}]
-        true -> []
-      end
-    end)
-  end
-
-  defp mfa?({module, function, 1}) when is_atom(module) and is_atom(function), do: true
-  defp mfa?(_other), do: false
-
   # Caps that gate a creation and the security windows refuse a stale
   # value, and so does the mint rate, the
   # security bound on how fast strangers are minted an athanor; the other
@@ -83,30 +64,22 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         do: {key, stale}
   end
 
-  # A setting written to the application environment (a restart-scoped
-  # one) is written under the application its reader reads it under, found
-  # in the code as a literal read of `{app, key}`.
-  defp misplaced(entries, reads) do
-    for %Entry{app: app, config: [head | _], key: key} <- entries,
+  # A machine setting is written under the application its accessor reads
+  # it under, found in the code as a literal read of `{app, key}`; the log
+  # level is Logger's own.
+  defp misplaced(machines, reads) do
+    for %Machine{app: app, key: key, variable: variable} <- machines,
         app != :logger,
-        not MapSet.member?(reads, {Atom.to_string(app), name_of(head)}),
-        do: {key, app, head}
+        not MapSet.member?(reads, {Atom.to_string(app), name_of(key)}),
+        do: {variable, app, key}
   end
 
   # A configuration key's name, or a module's as source spells it.
   defp name_of(atom), do: atom |> Atom.to_string() |> String.replace_prefix("Elixir.", "")
 
-  # Restart-scoped settings are read once at boot from the application
-  # environment, where the boot wrote a pinned value and the setting's
-  # apply a stored one: `Arca.PlatformSettings.effective/1` answers the
-  # stored row, which may be a value saved for the next boot and not the
-  # one running, so these alone are read there.
-  @restart_read ~w(opus_max_concurrent opus_max_concurrent_per_tenant)
-
-  # The keywords a group of settings would be read under whole: the caps
-  # under Sanctum and the worker watch's bounds (`locus_runtime_watch_*`)
-  # under the host.
-  @keywords ~w(caps locus_runtime_watch)
+  # The keyword a group of settings would be read under whole: the caps
+  # under Sanctum.
+  @keywords ~w(caps)
 
   # Every use of a live setting's value in the application environment,
   # under any application, by one of `verbs`: `{path, app, key}`. The key
@@ -122,10 +95,9 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         do: {path, app, key}
   end
 
-  defp live_names,
-    do:
-      for(%Entry{key: key} <- Roster.entries(), key not in @restart_read, do: key) ++
-        @keywords
+  defp live_names, do: Enum.map(Roster.entries(), & &1.key) ++ @keywords
+
+  defp machine_variables, do: Enum.map(Roster.machine(), & &1.variable)
 
   # The `{app, key}` pairs `source` reaches through `Application` by one of
   # `verbs` (`config_uses/2`).
@@ -255,6 +227,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       MapSet.new(
         spelled(~w(config/runtime.exs apps/cyfr/lib/cyfr/runtime_config.ex)) ++
           Roster.variables() ++
+          machine_variables() ++
           Roster.deployment() ++
           locus_variables()
       )
@@ -309,11 +282,16 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
       foreign = Enum.map(Roster.foreign(), &elem(&1, 0))
 
+      machine = machine_variables()
+      assert machine == Enum.uniq(machine)
+      assert Enum.all?(machine, &String.starts_with?(&1, "CYFR_"))
+
       for {a, b} <- [
-            {variables, Roster.deployment()},
-            {variables, Roster.compose_only()},
+            {variables, machine},
+            {variables ++ machine, Roster.deployment()},
+            {variables ++ machine, Roster.compose_only()},
             {Roster.deployment(), Roster.compose_only()},
-            {variables ++ Roster.deployment(), foreign}
+            {variables ++ machine ++ Roster.deployment(), foreign}
           ] do
         assert MapSet.disjoint?(MapSet.new(a), MapSet.new(b))
       end
@@ -326,16 +304,11 @@ defmodule Cyfr.PlatformSettingsRosterTest do
                  max_shared_threads_per_person max_people_per_thread
                  max_schedules_per_athanor max_feeds_per_athanor
                  max_external_servers_per_athanor mint_per_hour athanor_storage_bytes
-                 opus_max_concurrent opus_max_concurrent_per_tenant
-                 mcp_rate_limit_max mcp_rate_limit_window_ms api_rate_limit_max
-                 api_rate_limit_window_ms webhook_per_ip_rate_limit_max
                  mcp_subscription_max_concurrent mcp_subscription_max_ms
                  opus_events_max_concurrent opus_events_max_ms
                  session_ttl_hours webhook_max_skew_seconds webhook_idempotency_ttl_seconds
                  device_label health_ready_cache_ms decision_retention_days memory_retention_days
-                 locus_runtime_watch_poll_ms locus_runtime_watch_misses locus_backends_lease_ms
-                 locus_backends_idle_ms athanor_program_memory_bytes
-                 browser_idle_ms program_silence_ms log_level
+                 browser_idle_ms program_silence_ms
                  asset_credential_window_s frame_credential_deadline_s
                  frame_invocation_max frame_invocation_window_ms
                  identity_freshness_seconds
@@ -345,12 +318,11 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       for key <- ~w(asset_credential_window_s frame_credential_deadline_s) do
         {:ok, entry} = Roster.fetch(key)
         assert {entry.type, entry.default, entry.stale} == {:duration_s, 3_600, :serve}
-        assert entry.config == nil, "#{key} is read live, not from the application environment"
       end
 
       for key <- ~w(frame_invocation_max frame_invocation_window_ms) do
         {:ok, entry} = Roster.fetch(key)
-        assert entry.stale == :serve and entry.config == nil
+        assert entry.stale == :serve
       end
     end
 
@@ -366,8 +338,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         {:ok, entry} = Roster.fetch(key)
         assert {entry.type, entry.default} == {type, default}, key
 
-        assert {entry.app, entry.scope, entry.stale, entry.config} ==
-                 {:sanctum, :live, :refuse, nil}
+        assert {entry.app, entry.stale} == {:sanctum, :refuse}
 
         assert entry.variable == "CYFR_" <> String.upcase(key)
       end
@@ -404,7 +375,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         {:ok, entry} = Roster.fetch(key)
 
         assert {entry.type, entry.default, entry.group} == {:integer, 1_000, :tenancy}
-        assert {entry.app, entry.scope, entry.stale, entry.config} == {:cyfr, :live, :refuse, nil}
+        assert {entry.app, entry.stale} == {:cyfr, :refuse}
         assert entry.variable == "CYFR_" <> String.upcase(key)
         assert entry.doc =~ "unset, 1,000, and 0 removes the ceiling"
 
@@ -440,8 +411,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       assert {entry.app, entry.variable, entry.type, entry.default} ==
                {:sanctum, "CYFR_MINT_PER_HOUR", :integer, nil}
 
-      assert {entry.group, entry.scope, entry.stale, entry.config, entry.apply} ==
-               {:rate_limits, :live, :refuse, nil, nil}
+      assert {entry.group, entry.stale} == {:rate_limits, :refuse}
 
       assert entry.doc =~ "Unset, no bound"
       assert entry.doc =~ "0 is refused"
@@ -477,45 +447,93 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       assert {:mint_per_hour_range, 0} in provisioning
     end
 
-    test "absent, only the API rate-limit pair inherits (the MCP pair's value)" do
-      inheriting = for %Entry{inherit: true, key: key} <- Roster.entries(), do: key
-      assert Enum.sort(inheriting) == ["api_rate_limit_max", "api_rate_limit_window_ms"]
+    test "what acts on the whole machine is the operator's: a machine setting, none a platform setting" do
+      machine = for %Machine{app: app, key: key} <- Roster.machine(), do: {app, key}
 
-      for key <- inheriting do
-        {:ok, entry} = Roster.fetch(key)
-        assert entry.default == nil and entry.variable != nil
+      assert machine == [
+               {:logger, :level},
+               {:cyfr, :opus_max_concurrent},
+               {:cyfr, :opus_max_concurrent_per_tenant},
+               {:cyfr, :locus_runtime_watch_poll_ms},
+               {:cyfr, :locus_runtime_watch_misses},
+               {:cyfr, :locus_backends_lease_ms},
+               {:cyfr, :locus_backends_idle_ms},
+               {:cyfr, :athanor_program_memory_bytes},
+               {:cyfr, :mcp_rate_limit_max},
+               {:cyfr, :mcp_rate_limit_window_ms},
+               {:cyfr, :api_rate_limit_max},
+               {:cyfr, :api_rate_limit_window_ms},
+               {:cyfr, :webhook_per_ip_rate_limit_max}
+             ]
+
+      for %Machine{key: key, variable: variable, doc: doc} <- Roster.machine() do
+        assert Roster.fetch(Atom.to_string(key)) == :error, "#{key} is a platform setting"
+        refute variable in Roster.variables()
+        assert is_binary(doc) and doc != ""
       end
+
+      # The variable that pinned each is its only source now, with today's
+      # default and validator.
+      assert %Machine{variable: "CYFR_LOG_LEVEL", default: :info} =
+               Roster.machine(:logger, :level)
+
+      assert %Machine{variable: "CYFR_OPUS_MAX_CONCURRENT_PER_TENANT"} =
+               Roster.machine(:cyfr, :opus_max_concurrent_per_tenant)
+
+      assert %Machine{default: 30_000} = Roster.machine(:cyfr, :locus_backends_lease_ms)
+      assert %Machine{default: nil} = Roster.machine(:cyfr, :athanor_program_memory_bytes)
+      assert %Machine{default: 6_000} = Roster.machine(:cyfr, :webhook_per_ip_rate_limit_max)
+      assert_raise ArgumentError, fn -> Roster.machine(:cyfr, :session_ttl_hours) end
     end
 
-    test "only the restart-scoped settings and the log level have a configuration path" do
-      configured = for %Entry{config: [_ | _], key: key} <- Roster.entries(), do: key
-      assert Enum.sort(configured) == Enum.sort(["log_level" | @restart_read])
+    test "unset, the API bucket's pair reads the MCP pair's value; each set, its own" do
+      keys = ~w(mcp_rate_limit_max mcp_rate_limit_window_ms api_rate_limit_max
+                api_rate_limit_window_ms)a
 
-      restart = for %Entry{scope: :restart, key: key} <- Roster.entries(), do: key
-      assert Enum.sort(restart) == Enum.sort(@restart_read)
+      before = for key <- keys, do: {key, Application.fetch_env(:cyfr, key)}
 
-      {:ok, cap} = Roster.fetch("max_athanors")
-      assert {cap.app, cap.config} == {:sanctum, nil}
+      on_exit(fn ->
+        for {key, found} <- before do
+          case found do
+            {:ok, value} -> Application.put_env(:cyfr, key, value)
+            :error -> Application.delete_env(:cyfr, key)
+          end
+        end
+      end)
+
+      for key <- keys, do: Application.delete_env(:cyfr, key)
+
+      assert %Machine{default: nil} = Roster.machine(:cyfr, :api_rate_limit_max)
+      assert %Machine{default: nil} = Roster.machine(:cyfr, :api_rate_limit_window_ms)
+      assert Cyfr.RuntimeConfig.rate_limit(:mcp) == {120, 60_000}
+      assert Cyfr.RuntimeConfig.rate_limit(:api) == {120, 60_000}
+
+      Application.put_env(:cyfr, :mcp_rate_limit_max, 240)
+      assert Cyfr.RuntimeConfig.rate_limit(:api) == {240, 60_000}
+
+      Application.put_env(:cyfr, :api_rate_limit_max, 30)
+      Application.put_env(:cyfr, :api_rate_limit_window_ms, 1_000)
+      assert Cyfr.RuntimeConfig.rate_limit(:api) == {30, 1_000}
+      assert Cyfr.RuntimeConfig.rate_limit(:mcp) == {240, 60_000}
     end
 
-    test "each setting written to the application environment is written under the application its reader reads it under" do
+    test "each machine setting is written under the application its accessor reads it under" do
       reads = lib_reads()
-      assert misplaced(Roster.entries(), reads) == []
+      assert misplaced(Roster.machine(), reads) == []
 
-      {:ok, slots} = Roster.fetch("opus_max_concurrent")
-      assert {slots.app, slots.config} == {:cyfr, [:opus_max_concurrent]}
+      slots = Roster.machine(:cyfr, :opus_max_concurrent)
 
       # The slots under Sanctum would be written where nothing reads them.
       wrong = %{slots | app: :sanctum}
 
       assert misplaced([wrong], reads) == [
-               {"opus_max_concurrent", :sanctum, :opus_max_concurrent}
+               {"CYFR_OPUS_MAX_CONCURRENT", :sanctum, :opus_max_concurrent}
              ]
 
       # Configured under a module, the slots are read where the module's
       # configuration is read, under `__MODULE__` or the module's name.
-      keyed = %{slots | config: [Opus.Planted, :max]}
-      assert misplaced([keyed], reads) == [{"opus_max_concurrent", :cyfr, Opus.Planted}]
+      keyed = %{slots | key: Opus.Planted}
+      assert misplaced([keyed], reads) == [{"CYFR_OPUS_MAX_CONCURRENT", :cyfr, Opus.Planted}]
 
       for read <- [
             "def max, do: Application.get_env(:cyfr, __MODULE__)[:max]",
@@ -546,29 +564,29 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       planted = [
         {"apps/sanctum/lib/planted.ex",
          "Keyword.get(Application.get_env(:sanctum, :caps, []), k)"},
-        {"apps/cyfr/lib/planted.ex", "Application.fetch_env!(:cyfr, :mcp_rate_limit_max)"},
+        {"apps/cyfr/lib/planted.ex", "Application.fetch_env!(:cyfr, :frame_invocation_max)"},
         {"apps/arca/lib/planted.ex", "Application.get_env(:arca, :session_ttl_hours)"},
         {"apps/cyfr/lib/slots.ex", "Application.get_env(:cyfr, :opus_max_concurrent)"},
-        {"apps/cyfr/lib/opus/planted.ex", "Application.get_env(:cyfr, :locus_runtime_watch, [])"},
+        {"apps/cyfr/lib/opus/planted.ex", "Application.get_env(:cyfr, :program_silence_ms, 0)"},
         # Keyed by a module: indexed, piped, passed, and given as a default.
         {"apps/cyfr/lib/indexed.ex",
-         "Application.get_env(:cyfr, Cyfr.RateLimit)[:mcp_rate_limit_max]"},
+         "Application.get_env(:cyfr, Cyfr.RateLimit)[:frame_invocation_max]"},
         {"apps/arca/lib/piped.ex",
          "Application.fetch_env!(:arca, __MODULE__) |> Keyword.get(:session_ttl_hours)"},
         {"apps/cyfr/lib/passed.ex",
-         "Keyword.get(Application.get_env(:cyfr, __MODULE__, []), :locus_runtime_watch, [])"},
+         "Keyword.get(Application.get_env(:cyfr, __MODULE__, []), :browser_idle_ms, 0)"},
         {"apps/sanctum/lib/default.ex",
          "Application.get_env(:sanctum, Sanctum.Planted, caps: [])"}
       ]
 
       assert env_reads(planted, ~w(get_env fetch_env!?)) == [
                {"apps/sanctum/lib/planted.ex", "sanctum", "caps"},
-               {"apps/cyfr/lib/planted.ex", "cyfr", "mcp_rate_limit_max"},
+               {"apps/cyfr/lib/planted.ex", "cyfr", "frame_invocation_max"},
                {"apps/arca/lib/planted.ex", "arca", "session_ttl_hours"},
-               {"apps/cyfr/lib/opus/planted.ex", "cyfr", "locus_runtime_watch"},
-               {"apps/cyfr/lib/indexed.ex", "cyfr", "mcp_rate_limit_max"},
+               {"apps/cyfr/lib/opus/planted.ex", "cyfr", "program_silence_ms"},
+               {"apps/cyfr/lib/indexed.ex", "cyfr", "frame_invocation_max"},
                {"apps/arca/lib/piped.ex", "arca", "session_ttl_hours"},
-               {"apps/cyfr/lib/passed.ex", "cyfr", "locus_runtime_watch"},
+               {"apps/cyfr/lib/passed.ex", "cyfr", "browser_idle_ms"},
                {"apps/sanctum/lib/default.ex", "sanctum", "caps"}
              ]
     end
@@ -594,12 +612,12 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       planted = [
         {"apps/arca/test/planted_test.exs", "Application.put_env(:arca, :session_ttl_hours, 1)"},
         {"apps/cyfr/test/keyed_test.exs",
-         "Application.put_env(:cyfr, Cyfr.RateLimit, mcp_rate_limit_max: 1)"}
+         "Application.put_env(:cyfr, Cyfr.RateLimit, frame_invocation_max: 1)"}
       ]
 
       assert env_reads(planted, ~w(put_env)) == [
                {"apps/arca/test/planted_test.exs", "arca", "session_ttl_hours"},
-               {"apps/cyfr/test/keyed_test.exs", "cyfr", "mcp_rate_limit_max"}
+               {"apps/cyfr/test/keyed_test.exs", "cyfr", "frame_invocation_max"}
              ]
     end
 
@@ -612,47 +630,20 @@ defmodule Cyfr.PlatformSettingsRosterTest do
                Enum.sort(for %Entry{app: :sanctum, key: key} <- Roster.entries(), do: key)
     end
 
-    test "a restart-scoped setting names its apply; of the live ones, the log level alone" do
-      assert apply_violations(Roster.entries()) == []
-
-      restart = for %Entry{scope: :restart, key: key} <- Roster.entries(), do: key
-
-      assert Enum.sort(restart) == [
-               "opus_max_concurrent",
-               "opus_max_concurrent_per_tenant"
-             ]
-
-      {:ok, level} = Roster.fetch("log_level")
-      assert level.apply == {Cyfr.Platform.Settings, :apply_log_level, 1}
-
-      {:ok, slots} = Roster.fetch("opus_max_concurrent")
-      assert slots.apply == {Cyfr.Platform.Settings, :apply_execution_slots, 1}
-
-      assert apply_violations([%{slots | apply: nil}]) == [
-               {"opus_max_concurrent", :restart_without_apply}
-             ]
-
-      {:ok, rate} = Roster.fetch("mcp_rate_limit_max")
-
-      assert apply_violations([%{rate | apply: {Cyfr.Platform.Settings, :x, 1}}]) == [
-               {"mcp_rate_limit_max", :live_with_apply}
-             ]
-    end
-
     test "a cap or a security window refuses stale; every limit and cache bound serves" do
       assert stale_violations(Roster.entries()) == []
 
       {:ok, cap} = Roster.fetch("max_athanors")
-      {:ok, rate} = Roster.fetch("mcp_rate_limit_max")
+      {:ok, rate} = Roster.fetch("frame_invocation_max")
 
       assert stale_violations([%{cap | stale: :serve}, %{rate | stale: :refuse}]) == [
                {"max_athanors", :serve},
-               {"mcp_rate_limit_max", :refuse}
+               {"frame_invocation_max", :refuse}
              ]
     end
 
     test "each validator takes the environment's text and a typed value, and names the form" do
-      {:ok, rate} = Roster.fetch("mcp_rate_limit_max")
+      {:ok, rate} = Roster.fetch("frame_invocation_max")
       assert rate.validator.("240") == {:ok, 240}
       assert rate.validator.(240) == {:ok, 240}
 
@@ -661,14 +652,14 @@ defmodule Cyfr.PlatformSettingsRosterTest do
                  rate.validator.(bad)
       end
 
-      {:ok, slots} = Roster.fetch("opus_max_concurrent")
+      slots = Roster.machine(:cyfr, :opus_max_concurrent)
       assert {:error, _} = slots.validator.("31")
       assert slots.validator.("32") == {:ok, 32}
 
       {:ok, bytes} = Roster.fetch("athanor_storage_bytes")
       assert bytes.validator.("1099511627776") == {:ok, 1_099_511_627_776}
 
-      {:ok, level} = Roster.fetch("log_level")
+      level = Roster.machine(:logger, :level)
       assert level.validator.("debug") == {:ok, :debug}
       assert level.validator.(:warning) == {:ok, :warning}
       assert {:error, "must be a Logger level: " <> _} = level.validator.("loud")
@@ -678,17 +669,31 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       assert {:error, _} = label.validator.(String.duplicate("a", 256))
     end
 
-    test "the installed data is each key's default and stale policy, plain values" do
+    test "the installed data is each key's default and stale policy, and the environment's pin" do
+      pinned = Application.get_env(:cyfr, :deployment_pinned)
+
+      on_exit(fn ->
+        if pinned,
+          do: Application.put_env(:cyfr, :deployment_pinned, pinned),
+          else: Application.delete_env(:cyfr, :deployment_pinned)
+      end)
+
+      Application.put_env(:cyfr, :deployment_pinned, [])
       defaults = Roster.defaults()
 
       assert map_size(defaults) == length(Roster.entries())
       assert defaults["max_athanors"] == %{default: 10_000, stale: :refuse}
-      assert defaults["log_level"] == %{default: :info, stale: :serve}
+      assert defaults["device_label"] == %{default: nil, stale: :serve}
 
       for {_key, declared} <- defaults do
         assert Map.keys(declared) |> Enum.sort() == [:default, :stale]
         refute is_function(declared.default)
       end
+
+      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
+
+      assert Roster.defaults()["max_athanors"] == %{default: 10_000, stale: :refuse, pinned: 5}
+      assert Roster.defaults()["max_feeds_per_athanor"] == %{default: 1_000, stale: :refuse}
     end
   end
 
@@ -715,6 +720,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       declared =
         MapSet.new(
           Roster.variables() ++
+            machine_variables() ++
             Roster.deployment() ++
             Roster.compose_only() ++
             locus_variables()
@@ -929,34 +935,36 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   end
 
   describe "config/runtime.exs" do
-    test "a set setting is recorded as a pin; only a restart-scoped one is configured too" do
+    test "a set platform setting is recorded as a pin; a set machine setting is written where its accessor reads it" do
       with_env(
         %{
           "CYFR_MCP_RATE_LIMIT_MAX" => "240",
           "CYFR_SESSION_TTL_HOURS" => "0",
-          "CYFR_OPUS_MAX_CONCURRENT" => "64"
+          "CYFR_OPUS_MAX_CONCURRENT" => "64",
+          "CYFR_LOCUS_BACKENDS_LEASE_MS" => "5000",
+          "CYFR_ATHANOR_PROGRAM_MEMORY_BYTES" => "1073741824",
+          "CYFR_LOG_LEVEL" => "debug"
         },
         fn ->
           config = read_prod_config!()
 
-          assert config[:cyfr][:deployment_pinned] == [
-                   {"mcp_rate_limit_max", 240},
-                   {"opus_max_concurrent", 64},
-                   {"session_ttl_hours", 0}
-                 ]
-
-          # A live setting is read through the accessor, which answers the pin.
-          refute Keyword.has_key?(config[:cyfr], :mcp_rate_limit_max)
+          # A platform setting is read through the accessor, which answers the pin.
+          assert config[:cyfr][:deployment_pinned] == [{"session_ttl_hours", 0}]
           refute Keyword.has_key?(config[:sanctum] || [], :session_ttl_hours)
 
-          # The slots are read once at boot, where the pin is written.
+          # A machine setting pins nothing: its variable is its only source.
+          assert config[:cyfr][:mcp_rate_limit_max] == 240
           assert config[:cyfr][:opus_max_concurrent] == 64
+          assert config[:cyfr][:locus_backends_lease_ms] == 5_000
+          assert config[:cyfr][:athanor_program_memory_bytes] == 1_073_741_824
+          assert config[:logger][:level] == :debug
+          refute Keyword.has_key?(config[:cyfr], :locus_runtime_watch_poll_ms)
         end
       )
     end
 
-    test "nothing set pins nothing, and the production log level is info" do
-      unset = Map.new(Roster.variables(), &{&1, nil})
+    test "nothing set pins nothing, and the production log level is info; CYFR_LOG_LEVEL sets it" do
+      unset = Map.new(Roster.variables() ++ machine_variables(), &{&1, nil})
 
       with_env(unset, fn ->
         config = read_prod_config!()
@@ -966,11 +974,13 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         refute Keyword.has_key?(config[:cyfr], :mcp_rate_limit_max)
       end)
 
-      with_env(Map.put(unset, "CYFR_LOG_LEVEL", "warning"), fn ->
-        config = read_prod_config!()
-        assert config[:logger][:level] == :warning
-        assert config[:cyfr][:deployment_pinned] == [{"log_level", :warning}]
-      end)
+      for level <- ~w(warning debug) do
+        with_env(Map.put(unset, "CYFR_LOG_LEVEL", level), fn ->
+          config = read_prod_config!()
+          assert config[:logger][:level] == String.to_existing_atom(level)
+          assert config[:cyfr][:deployment_pinned] == []
+        end)
+      end
     end
 
     test "a cap set is a pin, and nothing writes the caps to the application environment" do
@@ -989,6 +999,9 @@ defmodule Cyfr.PlatformSettingsRosterTest do
             {"CYFR_MAX_ATHANORS", "-1"},
             {"CYFR_SESSION_TTL_HOURS", "a day"},
             {"CYFR_LOG_LEVEL", "loud"},
+            {"CYFR_MCP_RATE_LIMIT_MAX", "0"},
+            {"CYFR_LOCUS_RUNTIME_WATCH_POLL_MS", "10"},
+            {"CYFR_OPUS_MAX_CONCURRENT", "31"},
             {"CYFR_WEBHOOK_MAX_SKEW_SECONDS", "0"},
             {"CYFR_ASSET_CREDENTIAL_WINDOW_S", "1h"}
           ] do
@@ -1119,7 +1132,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         ],
         fn ->
           config = read_prod_config!()
-          assert {"mcp_rate_limit_max", 240} in config[:cyfr][:deployment_pinned]
+          assert config[:cyfr][:mcp_rate_limit_max] == 240
           assert config[:sanctum][:private_address] == address
         end
       )

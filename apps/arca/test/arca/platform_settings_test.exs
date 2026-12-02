@@ -4,9 +4,8 @@
 defmodule Arca.PlatformSettingsTest do
   @moduledoc """
   The platform settings store and its one accessor: uninstalled until the
-  host installs its declaration, then the default, then the row; writes
-  compare-and-set on the store revision; each member's pins retired by
-  member and generation; and, when the cache was invalidated and the store
+  host installs its declaration, then the pin, the row or the default;
+  writes compare-and-set on the store revision; and, when the cache was invalidated and the store
   cannot answer, a `:refuse` key refused and a `:serve` key served its
   last value with the catalogued event.
 
@@ -107,6 +106,24 @@ defmodule Arca.PlatformSettingsTest do
       assert PlatformSettings.effective("a_rate") == {:ok, 480}
     end
 
+    test "a pinned key is its pin, over its row and with the store gone" do
+      rev = revision()
+      {:ok, _} = PlatformSettings.put("a_cap", 7, rev, nil)
+
+      PlatformSettings.install_defaults!(%{
+        @defaults
+        | "a_cap" => %{default: 50, stale: :refuse, pinned: 5},
+          "a_level" => %{default: :info, stale: :serve, pinned: :debug}
+      })
+
+      assert PlatformSettings.effective("a_cap") == {:ok, 5}
+      # A pin reads in the shape a stored value takes, as a default does.
+      assert PlatformSettings.effective("a_level") == {:ok, "debug"}
+
+      break_store!()
+      assert PlatformSettings.effective("a_cap") == {:ok, 5}
+    end
+
     test "installing again drops every cached value" do
       assert PlatformSettings.effective("a_cap") == {:ok, 50}
       PlatformSettings.install_defaults!(%{@defaults | "a_cap" => %{default: 60, stale: :refuse}})
@@ -200,46 +217,12 @@ defmodule Arca.PlatformSettingsTest do
     end
   end
 
-  describe "the pins" do
-    test "recorded per key and member, replaced by the member's later record" do
-      member = "cyfr@pin-#{System.unique_integer([:positive])}"
-
-      assert :ok = PlatformSettings.record_pin("a_cap", member, 3, 10)
-      assert :ok = PlatformSettings.record_pin("a_rate", member, 3, 240)
-      assert :ok = PlatformSettings.record_pin("a_cap", member, 4, 11)
-
-      assert {:ok, pins} = PlatformSettings.pins()
-
-      assert Enum.filter(pins, &(&1.member == member)) == [
-               %{key: "a_cap", member: member, generation: 4, value: 11},
-               %{key: "a_rate", member: member, generation: 3, value: 240}
-             ]
-    end
-
-    test "retired by member and generation: this member's older pins go, nothing else" do
-      member = "cyfr@a-#{System.unique_integer([:positive])}"
-      other = "cyfr@b-#{System.unique_integer([:positive])}"
-
-      :ok = PlatformSettings.record_pin("a_cap", member, 2, 10)
-      :ok = PlatformSettings.record_pin("a_rate", member, 5, 240)
-      :ok = PlatformSettings.record_pin("a_cap", other, 2, 10)
-
-      assert PlatformSettings.retire_pins(member, 2) == {:ok, 1}
-
-      {:ok, pins} = PlatformSettings.pins()
-      mine = for pin <- pins, pin.member in [member, other], do: {pin.key, pin.member}
-      assert Enum.sort(mine) == Enum.sort([{"a_rate", member}, {"a_cap", other}])
-
-      assert PlatformSettings.retire_pins(member, 5) == {:ok, 1}
-      assert PlatformSettings.retire_pins(member, 5) == {:ok, 0}
-    end
-  end
-
   describe "install_defaults!/1" do
     test "refuses a declaration that is not a default and a stale policy per key" do
       for bad <- [
             %{"k" => %{default: 1}},
             %{"k" => %{default: 1, stale: :maybe}},
+            %{"k" => %{default: 1, stale: :serve, pin: 2}},
             %{k: %{default: 1, stale: :serve}},
             %{PlatformSettings.revision_key() => %{default: 1, stale: :serve}}
           ] do
@@ -253,17 +236,15 @@ defmodule Arca.PlatformSettingsTest do
   end
 
   describe "the tables" do
-    test "both are the fingerprinted baseline's and no athanor's" do
+    test "the settings' table is the fingerprinted baseline's and no athanor's" do
       [baseline] =
         Path.wildcard(Path.expand("../../priv/repo/migrations/*_baseline.exs", __DIR__))
 
       source = File.read!(baseline)
 
-      for table <- ~w(platform_settings settings_pins) do
-        assert source =~ "create table(:#{table}"
-        assert table in Arca.TenantTables.not_athanor_scoped()
-        refute table in Arca.TenantTables.roster()
-      end
+      assert source =~ "create table(:platform_settings"
+      assert "platform_settings" in Arca.TenantTables.not_athanor_scoped()
+      refute "platform_settings" in Arca.TenantTables.roster()
 
       assert :ok = Arca.SchemaFingerprint.verify()
     end

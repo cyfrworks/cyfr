@@ -60,9 +60,9 @@ defmodule Cyfr.Application do
     # start.
     :ok = Prima.ReagentFeatures.install!()
 
-    # The platform settings' defaults, the host's and read by every CYFR:
-    # the roster's defaults installed into Arca's accessor. A CYFR's own
-    # rows are read at its opening (`Cyfr.Instances.Owner`).
+    # The platform settings' defaults and this server's environment pins,
+    # the host's and read by every CYFR: installed into Arca's accessor. A
+    # CYFR's own rows are read through it once it opens (`Cyfr.Instances.Owner`).
     Cyfr.Platform.Settings.install!()
 
     # The operation table and its resource index, built from the
@@ -581,11 +581,7 @@ defmodule Cyfr.Application do
   # supervisor, then the opening of every CYFR the resolver names for the
   # boot (`open_at_boot/0`), synchronous and a checked success or no boot.
   # Each opening makes the checks the boot made before its gate opens, in
-  # the same order (`Cyfr.Instances.Owner`). Then this server's settings
-  # process, after the opening that recorded the pins it writes to the
-  # store and read the rows it caches, and before every consumer: it drops
-  # a cached setting on each committed change and applies the log level in
-  # store-revision order. 5 s: its stop, which holds no work in flight.
+  # the same order (`Cyfr.Instances.Owner`).
   defp instances do
     [
       Cyfr.Instances.Registry,
@@ -595,8 +591,7 @@ defmodule Cyfr.Application do
         start: {__MODULE__, :open_at_boot, []},
         restart: :transient,
         type: :worker
-      },
-      Supervisor.child_spec(Cyfr.Platform.Settings, shutdown: 5_000)
+      }
     ]
   end
 
@@ -664,10 +659,8 @@ defmodule Cyfr.Application do
       # it stops accepting. The programs controller's local box is the
       # backends service `.env` names (`CYFR_LOCUS_BACKENDS_URL`,
       # `CYFR_LOCUS_BACKENDS_KEY`).
-      # The caps are read at the subtree's start, once the opening has
-      # applied the stored restart-scoped settings.
       {Opus.Supervisor,
-       slot_caps: {__MODULE__, :execution_slot_caps, []},
+       slot_caps: Cyfr.RuntimeConfig.execution_slots(),
        bind: Cyfr.RuntimeConfig.host_api_bind(),
        port: Cyfr.RuntimeConfig.host_api_port(),
        drain_ms: 5_000,
@@ -747,34 +740,15 @@ defmodule Cyfr.Application do
   defp boot_work?, do: Cyfr.Instances.Owner.boot_work?()
 
   # The execution slots (`Opus.Slots`) boot on the caps the operator
-  # configured (`CYFR_OPUS_MAX_CONCURRENT`,
-  # `CYFR_OPUS_MAX_CONCURRENT_PER_TENANT`), else the shipped ones. The
-  # ratio warning is said once here, at boot, where an operator can act
-  # on it.
+  # configured (`Cyfr.RuntimeConfig.execution_slots/0`). The ratio warning
+  # is said once here, at boot, where an operator can act on it.
   defp warn_if_one_athanor_fills_the_slots do
-    {max, key_max} = execution_slot_caps()
+    {max, key_max} = Cyfr.RuntimeConfig.execution_slots()
 
     case execution_slot_footprint(max, key_max) do
       :ok -> :ok
       {:warn, message} -> Logger.warning(message)
     end
-  end
-
-  @doc false
-  # The caps the execution slots boot with: the total, and the roots one
-  # athanor may hold. Restart-scoped settings, read once here from the
-  # application environment, where the boot wrote a pinned value and
-  # `Cyfr.Platform.Settings.apply/0` a stored one, and never through
-  # `Arca.PlatformSettings.effective/1`: that answers the stored row,
-  # which may be a value saved for the next boot and not the one running.
-  @spec execution_slot_caps() :: {pos_integer(), pos_integer()}
-  def execution_slot_caps do
-    {Application.get_env(:cyfr, :opus_max_concurrent, Prima.Slots.default_max()),
-     Application.get_env(
-       :cyfr,
-       :opus_max_concurrent_per_tenant,
-       Prima.Slots.default_key_max()
-     )}
   end
 
   @doc """

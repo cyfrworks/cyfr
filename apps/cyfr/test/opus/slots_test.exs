@@ -21,7 +21,7 @@ defmodule Opus.SlotsTest do
   @slots Opus.Slots
 
   test "the instance runs on the configured caps, as the execution subtree's child" do
-    {max, key_max} = Cyfr.Application.execution_slot_caps()
+    {max, key_max} = Cyfr.RuntimeConfig.execution_slots()
 
     assert max == Application.get_env(:cyfr, :opus_max_concurrent, Slots.default_max())
 
@@ -50,7 +50,7 @@ defmodule Opus.SlotsTest do
   # (or the cap grew); do not weaken the assertion.
   test "the authority depth cap fits inside the child reserve, shipped and configured" do
     cap = Prima.Authority.depth_cap()
-    {configured, _key_max} = Cyfr.Application.execution_slot_caps()
+    {configured, _key_max} = Cyfr.RuntimeConfig.execution_slots()
 
     assert cap <= Slots.child_reserve(Slots.default_max())
     assert cap <= Slots.child_reserve(configured)

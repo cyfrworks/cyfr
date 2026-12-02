@@ -114,9 +114,7 @@ defmodule Arca.TenantTables do
   # athanor's credential in its `key` is a mutual-exclusion token and grants
   # no reach into that athanor, so it is not the athanor's row to delete.
   #
-  # `platform_settings` and `settings_pins` are the CYFR's settings and
-  # each member's environment pins of them: node facts every member reads
-  # alike, which no athanor owns.
+  # `platform_settings` are the CYFR's settings, which no athanor owns.
   #
   # `person_identities` and `directory_heads` are a person's identity,
   # which is not an athanor's to delete: a person's identifier outlives
@@ -141,7 +139,6 @@ defmodule Arca.TenantTables do
     "leases",
     "job_claims",
     "platform_settings",
-    "settings_pins",
     "person_identities",
     "directory_heads",
     "request_rate_windows",

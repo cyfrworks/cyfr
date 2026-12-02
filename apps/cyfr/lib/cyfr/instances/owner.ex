@@ -225,10 +225,7 @@ defmodule Cyfr.Instances.Owner do
   defp keyring(%Description{keyring: %{ring: ring, accept: accept}}),
     do: Cyfr.KeyringFingerprint.verify!(ring, accept)
 
-  defp settings do
-    Cyfr.Platform.Settings.check_pins!()
-    Cyfr.Platform.Settings.apply()
-  end
+  defp settings, do: Cyfr.Platform.Settings.check_store!()
 
   defp addresses do
     case Sanctum.Session.retire_elsewhere() do

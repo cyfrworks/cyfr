@@ -187,6 +187,90 @@ defmodule Cyfr.RuntimeConfig do
   @spec tincture_rate_window_ms() :: pos_integer()
   def tincture_rate_window_ms, do: 60_000
 
+  # ---------------------------------------------------------------------------
+  # The machine's settings: the operator's, read from the machine's
+  # environment at boot (`Cyfr.Platform.Settings.Roster.machine/0`), each
+  # its roster default where the environment does not set it.
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  The execution slots' caps (`Opus.Slots`), `{max, key_max}`: the total
+  (`CYFR_OPUS_MAX_CONCURRENT`) and the roots one athanor may hold
+  (`CYFR_OPUS_MAX_CONCURRENT_PER_TENANT`).
+  """
+  @spec execution_slots() :: {pos_integer(), pos_integer()}
+  def execution_slots do
+    {Application.get_env(:cyfr, :opus_max_concurrent) || default(:opus_max_concurrent),
+     Application.get_env(:cyfr, :opus_max_concurrent_per_tenant) ||
+       default(:opus_max_concurrent_per_tenant)}
+  end
+
+  @doc "How often the worker watch asks each worker service for its status (`CYFR_LOCUS_RUNTIME_WATCH_POLL_MS`)."
+  @spec worker_watch_poll_ms() :: pos_integer()
+  def worker_watch_poll_ms do
+    Application.get_env(:cyfr, :locus_runtime_watch_poll_ms) ||
+      default(:locus_runtime_watch_poll_ms)
+  end
+
+  @doc "The polls a worker service may miss in a row (`CYFR_LOCUS_RUNTIME_WATCH_MISSES`)."
+  @spec worker_watch_misses() :: pos_integer()
+  def worker_watch_misses do
+    Application.get_env(:cyfr, :locus_runtime_watch_misses) ||
+      default(:locus_runtime_watch_misses)
+  end
+
+  @doc "How long the backends service runs a program's backends unrenewed (`CYFR_LOCUS_BACKENDS_LEASE_MS`)."
+  @spec backends_lease_ms() :: pos_integer()
+  def backends_lease_ms do
+    Application.get_env(:cyfr, :locus_backends_lease_ms) || default(:locus_backends_lease_ms)
+  end
+
+  @doc "How long a stdio backend runs without a tool call (`CYFR_LOCUS_BACKENDS_IDLE_MS`)."
+  @spec backends_idle_ms() :: pos_integer()
+  def backends_idle_ms do
+    Application.get_env(:cyfr, :locus_backends_idle_ms) || default(:locus_backends_idle_ms)
+  end
+
+  @doc """
+  The bytes the program sessions of one athanor may hold together, one
+  value for every owner (`CYFR_ATHANOR_PROGRAM_MEMORY_BYTES`); `nil`, none.
+  """
+  @spec athanor_program_memory_bytes() :: pos_integer() | nil
+  def athanor_program_memory_bytes do
+    Application.get_env(:cyfr, :athanor_program_memory_bytes) ||
+      default(:athanor_program_memory_bytes)
+  end
+
+  @doc """
+  A bucket keyed by a client address, `{max, window_ms}`: `:mcp`'s
+  (`CYFR_MCP_RATE_LIMIT_MAX`, `CYFR_MCP_RATE_LIMIT_WINDOW_MS`), or
+  `:api`'s (`CYFR_API_RATE_LIMIT_MAX`, `CYFR_API_RATE_LIMIT_WINDOW_MS`),
+  each of whose pair, unset, is the MCP pair's value.
+  """
+  @spec rate_limit(:mcp | :api) :: {pos_integer(), pos_integer()}
+  def rate_limit(:mcp) do
+    {Application.get_env(:cyfr, :mcp_rate_limit_max) || default(:mcp_rate_limit_max),
+     Application.get_env(:cyfr, :mcp_rate_limit_window_ms) || default(:mcp_rate_limit_window_ms)}
+  end
+
+  def rate_limit(:api) do
+    {mcp_max, mcp_window} = rate_limit(:mcp)
+
+    {Application.get_env(:cyfr, :api_rate_limit_max) || mcp_max,
+     Application.get_env(:cyfr, :api_rate_limit_window_ms) || mcp_window}
+  end
+
+  @doc "Webhook deliveries one client address may make per minute across every slug (`CYFR_WEBHOOK_PER_IP_RATE_LIMIT_MAX`)."
+  @spec webhook_per_ip_rate_limit_max() :: pos_integer()
+  def webhook_per_ip_rate_limit_max do
+    Application.get_env(:cyfr, :webhook_per_ip_rate_limit_max) ||
+      default(:webhook_per_ip_rate_limit_max)
+  end
+
+  # A machine setting's default where the environment does not set it:
+  # the roster's, its one declaration.
+  defp default(key), do: Cyfr.Platform.Settings.Roster.machine(:cyfr, key).default
+
   @doc """
   Check a key base: `CYFR_SECRET_KEY_BASE` as `config/runtime.exs` reads
   it, which signs sessions and credentials and is no key to data at rest.

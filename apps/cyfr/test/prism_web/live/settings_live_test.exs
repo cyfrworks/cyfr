@@ -503,34 +503,36 @@ defmodule PrismWeb.SettingsLiveTest do
     {view, html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
 
     assert html =~ "Platform settings"
-    assert html =~ "reaches new and refreshed work"
-    assert html =~ "within 30 s"
+    assert html =~ "reaches new and refreshed work at once"
+    # What acts on the whole machine is the operator's: no row offers it.
+    refute has_element?(view, "#setting-log_level")
+    refute has_element?(view, "#setting-mcp_rate_limit_max")
 
     # A pinned key is the deployment's: no form, and the card says so.
     refute has_element?(view, "#setting-max_athanors")
     assert html =~ "set by the deployment"
 
-    view |> form("#setting-mcp_rate_limit_max", %{"value" => "240"}) |> render_submit()
-    assert Arca.PlatformSettings.effective("mcp_rate_limit_max") == {:ok, 240}
-    assert render(view) =~ "mcp_rate_limit_max saved."
+    view |> form("#setting-frame_invocation_max", %{"value" => "240"}) |> render_submit()
+    assert Arca.PlatformSettings.effective("frame_invocation_max") == {:ok, 240}
+    assert render(view) =~ "frame_invocation_max saved."
 
     # A value under the floor is refused with its range, and nothing moves.
-    view |> form("#setting-mcp_rate_limit_max", %{"value" => "0"}) |> render_submit()
+    view |> form("#setting-frame_invocation_max", %{"value" => "0"}) |> render_submit()
     assert render(view) =~ "from 1 to 1000000000"
-    assert Arca.PlatformSettings.effective("mcp_rate_limit_max") == {:ok, 240}
+    assert Arca.PlatformSettings.effective("frame_invocation_max") == {:ok, 240}
 
     # A write this card has not heard of since it listed refuses its next
     # change, and the card lists again, so the one after goes through.
     {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
     {:ok, _} = Arca.PlatformSettings.put("device_label", "elsewhere", revision, "other")
 
-    reset = "button[phx-click=setting_reset][phx-value-key=mcp_rate_limit_max]"
+    reset = "button[phx-click=setting_reset][phx-value-key=frame_invocation_max]"
     view |> element(reset) |> render_click()
     assert render(view) =~ "changed since they were read"
-    assert Arca.PlatformSettings.effective("mcp_rate_limit_max") == {:ok, 240}
+    assert Arca.PlatformSettings.effective("frame_invocation_max") == {:ok, 240}
 
     view |> element(reset) |> render_click()
-    assert Arca.PlatformSettings.get("mcp_rate_limit_max") == {:error, :not_found}
+    assert Arca.PlatformSettings.get("frame_invocation_max") == {:error, :not_found}
   end
 
   test "the mode preference is written to the person's row", %{conn: conn} do

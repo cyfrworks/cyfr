@@ -114,16 +114,17 @@ defmodule Opus.Programs.Box do
       wire's bounds, never cut.
 
   Every sync asks the service to end a session with no `send` and no `recv`
-  for the idle period (the `locus_backends_idle_ms` platform setting), and
+  for the idle period (the operator's `CYFR_LOCUS_BACKENDS_IDLE_MS`), and
   names the ceiling of the owner's athanor on the memory its sessions on
-  the box may hold (`athanor_memory_bytes`, the `athanor_program_memory_bytes`
-  platform setting; unset, the sync names none and the athanor has no
-  ceiling but the machine's memory). The lease and idle periods and the
-  ceiling are read at every tick. Each owner keeps the ceiling the service
-  last confirmed on its sync; while it differs from the one read, the
-  owner is synced again at every tick this member holds its slot, and a
-  session open of it waits for that sync's answer, so the service never
-  admits a session by a ceiling the platform no longer names.
+  the box may hold (`athanor_memory_bytes`, the operator's
+  `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES`, one value for every owner; unset,
+  the sync names none and the athanor has no ceiling but the machine's
+  memory). The lease and idle periods and the ceiling are the machine's,
+  read at boot (`Cyfr.RuntimeConfig`). Each owner keeps the ceiling the
+  service last confirmed on its sync; while it differs from the one read,
+  the owner is synced again at every tick this member holds its slot, and
+  a session open of it waits for that sync's answer, so the service never
+  admits a session by a ceiling it has not confirmed.
 
   Nothing is sent, and no claim renewed, while this member does not hold its
   slot (`Arca.ControlPlane.held?/0`) or its generation cannot be
@@ -342,9 +343,9 @@ defmodule Opus.Programs.Box do
     * `:url`, `:root` — the service's base URL (a trailing `/` dropped) and
       its 32-byte key, from which the control and seal keys derive.
     * `:lease_ms`, `:idle_ms`, `:athanor_memory_bytes` — fixed for the
-      controller's life when given; otherwise the `locus_backends_lease_ms`,
-      `locus_backends_idle_ms` and `athanor_program_memory_bytes` platform
-      settings as they read at every tick.
+      controller's life when given; otherwise the operator's
+      (`Cyfr.RuntimeConfig.backends_lease_ms/0`, `backends_idle_ms/0` and
+      `athanor_program_memory_bytes/0`).
     * `:tick_ms` — the renewal cadence; default a third of the lease.
     * `:generation` — the zero-arity function this member's generation is
       read from: `{:ok, generation}`, `:none` (generation 1) or anything
@@ -2553,23 +2554,25 @@ defmodule Opus.Programs.Box do
   defp refusal(other), do: {:unexpected, other}
 
   defp periods(%State{fixed: fixed} = state) do
-    lease_ms = Keyword.get_lazy(fixed, :lease_ms, fn -> setting("locus_backends_lease_ms") end)
+    lease_ms = Keyword.get_lazy(fixed, :lease_ms, &Cyfr.RuntimeConfig.backends_lease_ms/0)
 
     %{
       state
       | lease_ms: lease_ms,
-        idle_ms: Keyword.get_lazy(fixed, :idle_ms, fn -> setting("locus_backends_idle_ms") end),
+        idle_ms: Keyword.get_lazy(fixed, :idle_ms, &Cyfr.RuntimeConfig.backends_idle_ms/0),
         athanor_memory_bytes:
-          Keyword.get_lazy(fixed, :athanor_memory_bytes, fn ->
-            setting("athanor_program_memory_bytes")
-          end),
+          Keyword.get_lazy(
+            fixed,
+            :athanor_memory_bytes,
+            &Cyfr.RuntimeConfig.athanor_program_memory_bytes/0
+          ),
         tick_ms: Keyword.get(fixed, :tick_ms, div(lease_ms, 3))
     }
   end
 
   # The athanor ceiling reaches the service only on a sync, so every live
   # owner whose confirmed ceiling is not the one read is synced again ahead
-  # of the queue, however long ago the ceiling changed.
+  # of the queue.
   defp resync_stale_ceilings(state) do
     state
     |> live_keys()
@@ -2633,11 +2636,6 @@ defmodule Opus.Programs.Box do
       _none ->
         state
     end
-  end
-
-  defp setting(key) do
-    {:ok, value} = Arca.PlatformSettings.effective(key)
-    value
   end
 
   defp log_failure(what, result) do

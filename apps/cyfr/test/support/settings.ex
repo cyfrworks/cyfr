@@ -5,7 +5,8 @@ defmodule Cyfr.Test.Settings do
   @moduledoc """
   The suite's one way to set a platform setting: a row in the store, as an
   operator's write leaves it, read back through
-  `Arca.PlatformSettings.effective/1` like every reader reads it.
+  `Arca.PlatformSettings.effective/1` like every reader reads it; and to
+  set a machine setting, where the boot writes it (`machine/2`).
 
   `install!/0` installs the roster's defaults with the suite's own values
   over them (`suite/0`): the test helper calls it once, after the boot
@@ -74,6 +75,38 @@ defmodule Cyfr.Test.Settings do
     {:ok, %{revision: revision}} = Store.all()
     {:ok, _next} = Store.put(key, validated, revision, "test")
     Store.invalidate(key)
+  end
+
+  @doc """
+  Set the machine setting written under `{:cyfr, key}`
+  (`Cyfr.Platform.Settings.Roster.machine/0`) to `value` for the rest of
+  the calling test, where the boot writes the operator's value and its
+  accessor (`Cyfr.RuntimeConfig`) reads it. A value the roster's validator
+  refuses fails the test. Its restore is registered before the change.
+  Only a synchronous test, which runs alone, may call it.
+  """
+  @spec machine(atom(), term()) :: :ok
+  def machine(key, value) when is_atom(key) do
+    %{validator: validator} = Roster.machine(:cyfr, key)
+
+    validated =
+      case validator.(value) do
+        {:ok, validated} -> validated
+        {:error, form} -> flunk("#{key}=#{inspect(value)} #{form}")
+      end
+
+    previous = Application.fetch_env(:cyfr, key)
+
+    # Unnamed, so a second set in one test restores the first's value and
+    # the first's restore, run after it, the value before the test.
+    ExUnit.Callbacks.on_exit(fn ->
+      case previous do
+        {:ok, kept} -> Application.put_env(:cyfr, key, kept)
+        :error -> Application.delete_env(:cyfr, key)
+      end
+    end)
+
+    Application.put_env(:cyfr, key, validated)
   end
 
   @doc "Age `key`'s cached value past its lifetime (`Sanctum.Test.Settings.expire/1`)."

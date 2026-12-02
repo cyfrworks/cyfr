@@ -8,14 +8,15 @@ defmodule Cyfr.Providers.Settings do
   and the release's remote shell are adapters over the same three
   actions of `Cyfr.Platform.Settings`.
 
-  `list` shows every setting with its value, default, source (`deployment
-  | operator | default`), whether a restart-scoped value is pending, the
-  desired store revision and the revision each member last observed.
+  `list` shows every setting with its value, default and source
+  (`deployment | operator | default`), and the store revision.
   `set` validates the value through the setting's own validator and
   writes it; `reset` removes the stored value so the default applies.
   Both carry the store revision the change was made against, as `list`
   answered it, and a write made since refuses the change. A key the
-  deployment's environment pins cannot be changed here.
+  deployment's environment pins cannot be changed here. What acts on the
+  whole machine is the operator's and no platform setting, so a name of
+  one is answered as an unknown setting.
   """
 
   @behaviour Prima.Provider
@@ -71,9 +72,8 @@ defmodule Cyfr.Providers.Settings do
           )
         ],
         description:
-          "The server's platform settings — platform admins only. A live change reaches new " <>
-            "and refreshed work within the settings cache's bound, not work in flight; a " <>
-            "restart setting applies at the server's next start. A setting the " <>
+          "This CYFR's platform settings — platform admins only. A change reaches new " <>
+            "and refreshed work at once, not work in flight. A setting the " <>
             "deployment's environment pins is read-only here.",
         title: "Platform Settings"
       )

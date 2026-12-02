@@ -8,18 +8,15 @@ defmodule CyfrWeb.Plugs.MCPRateLimitTest do
   alias CyfrWeb.Plugs.MCPRateLimit
 
   setup tags do
-    # The settings rows are written, and the plug reads them, on this
-    # test's own connection. Without one, the sandbox hands this process
-    # the connection of whichever test last set the shared mode, until it
-    # hears that test's owner exit: a row written there is rolled back
-    # with it, and a read there fails.
+    # The limits are the machine's, which no row changes: a case that
+    # writes a row or breaks the store does it on its own connection.
     Cyfr.Test.Sandbox.setup!(tags)
     Prima.Test.RateLimiter.reset!()
 
     original_trust = Application.fetch_env(:sanctum, :proxy_trust)
 
-    Settings.put("mcp_rate_limit_max", 3)
-    Settings.put("mcp_rate_limit_window_ms", 60_000)
+    Settings.machine(:mcp_rate_limit_max, 3)
+    Settings.machine(:mcp_rate_limit_window_ms, 60_000)
 
     on_exit(fn ->
       case original_trust do
@@ -82,13 +79,22 @@ defmodule CyfrWeb.Plugs.MCPRateLimitTest do
     refute Map.has_key?(body, "jsonrpc")
   end
 
-  test "a limit set takes the next request, with no restart" do
+  test "the bucket's maximum comes from its variable alone: a stored row of the old setting is no limit" do
     ip = {127, 0, 0, 20}
+
+    # A row an earlier release stored under the old setting's name.
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
+
+    {1, _} =
+      Arca.Repo.insert_all(Arca.PlatformSettings.Row, [
+        %{key: "mcp_rate_limit_max", value: "1", revision: revision, set_at: DateTime.utc_now()}
+      ])
 
     for _ <- 1..3, do: refute(limit(conn_from(ip)).halted)
     assert limit(conn_from(ip)).halted
 
-    Settings.put("mcp_rate_limit_max", 5)
+    # The operator's value, where the boot writes it, is the next request's.
+    Settings.machine(:mcp_rate_limit_max, 5)
 
     for _ <- 1..2, do: refute(limit(conn_from(ip)).halted)
     assert limit(conn_from(ip)).halted
@@ -101,13 +107,8 @@ defmodule CyfrWeb.Plugs.MCPRateLimitTest do
     for _ <- 1..3, do: refute(MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted)
     assert MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted
 
-    Settings.put("api_rate_limit_max", 4)
+    Settings.machine(:api_rate_limit_max, 4)
     refute MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted
-    assert MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted
-
-    # Reset deletes the row: absent again, the pair inherits once more.
-    Settings.reset("api_rate_limit_max")
-    assert Arca.PlatformSettings.get("api_rate_limit_max") == {:error, :not_found}
     assert MCPRateLimit.call(conn_from(ip, "/api/x"), api).halted
   end
 
@@ -118,20 +119,17 @@ defmodule CyfrWeb.Plugs.MCPRateLimitTest do
   end
 
   @tag :capture_log
-  test "a store that cannot answer throttles by the last value read, and says so" do
+  test "a store that cannot answer changes nothing: the limits are never read from it" do
     ref = :telemetry_test.attach_event_handlers(self(), [Arca.PlatformSettings.stale_event()])
     on_exit(fn -> :telemetry.detach(ref) end)
 
     ip = {127, 0, 0, 22}
-    Settings.expire("mcp_rate_limit_max")
-    Settings.expire("mcp_rate_limit_window_ms")
     Settings.break_store!()
 
     for _ <- 1..3, do: refute(limit(conn_from(ip)).halted)
     assert limit(conn_from(ip)).status == 429
 
-    assert_received {[:cyfr, :platform_settings, :stale_served], ^ref, %{count: 1},
-                     %{key: "mcp_rate_limit_max"}}
+    refute_received {[:cyfr, :platform_settings, :stale_served], ^ref, _, _}
   end
 
   test "different client IPs have independent buckets" do

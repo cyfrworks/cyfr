@@ -4,44 +4,36 @@
 defmodule Cyfr.PlatformSettingsTest do
   @moduledoc """
   The platform settings as the host runs them (`Cyfr.Platform.Settings`):
-  the boot's apply, the compare-and-set writes and their refusals, the
-  listing, the pins a claim records and retires, and the settings process
-  that applies the log level in store-revision order.
+  the opening's read, the compare-and-set writes and their refusals, the
+  listing, and the environment's pins, which Arca's accessor answers over
+  a stored row. What acts on the whole machine is no platform setting: a
+  name of one is unknown, and a row of one left in a file is ignored.
 
-  The log level, the execution-slot caps, the pins and the claim switch
-  are process-wide, so this file runs alone and puts each back.
+  The pins and the installed declaration are process-wide, so this file
+  runs alone and puts each back.
   """
 
   use ExUnit.Case, async: false
 
-  import Ecto.Query, only: [from: 2]
-
   alias Arca.PlatformSettings, as: Store
-  alias Cyfr.Bus.SettingsChanged
   alias Cyfr.Platform.Settings
 
-  @terms [
-    {Settings, :active},
-    {Settings, :boot_revision},
-    {Settings, :level_from_row}
-  ]
+  # The names that left the platform settings for the machine's
+  # environment (`Cyfr.Platform.Settings.Roster.machine/0`).
+  @machine ~w(log_level opus_max_concurrent opus_max_concurrent_per_tenant
+              locus_runtime_watch_poll_ms locus_runtime_watch_misses
+              locus_backends_lease_ms locus_backends_idle_ms athanor_program_memory_bytes
+              mcp_rate_limit_max mcp_rate_limit_window_ms api_rate_limit_max
+              api_rate_limit_window_ms webhook_per_ip_rate_limit_max)
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
-    level = Logger.level()
     pinned = Application.get_env(:cyfr, :deployment_pinned)
-    claim = Application.get_env(:arca, :control_plane_claim_enabled)
-    slots = Application.get_env(:cyfr, :opus_max_concurrent)
-    terms = for key <- @terms, do: {key, :persistent_term.get(key, :absent)}
 
     on_exit(fn ->
-      Logger.configure(level: level)
       restore(:cyfr, :deployment_pinned, pinned)
-      restore(:arca, :control_plane_claim_enabled, claim)
-      restore(:cyfr, :opus_max_concurrent, slots)
-      for {key, value} <- terms, do: restore(key, value)
-      Store.invalidate(:all)
+      Cyfr.Test.Settings.install!()
     end)
 
     Application.put_env(:cyfr, :deployment_pinned, [])
@@ -60,8 +52,6 @@ defmodule Cyfr.PlatformSettingsTest do
     {:ok, ctx: ctx}
   end
 
-  defp restore(key, :absent), do: :persistent_term.erase(key)
-  defp restore(key, value), do: :persistent_term.put(key, value)
   defp restore(app, key, nil), do: Application.delete_env(app, key)
   defp restore(app, key, value), do: Application.put_env(app, key, value)
 
@@ -70,93 +60,70 @@ defmodule Cyfr.PlatformSettingsTest do
     revision
   end
 
-  defp listed(key) do
-    {:ok, %{settings: settings}} = Settings.list()
-    Enum.find(settings, &(&1.key == key))
-  end
-
-  # A row changed behind the accessor's back, as a peer's write is: the
-  # cache here is not told.
-  defp write_behind(key, value) do
-    from(r in "platform_settings", where: r.key == ^key)
-    |> Arca.Repo.update_all(set: [value: Jason.encode!(value)])
-  end
-
-  # A settings process of the suite's own beside the boot's, under a name
-  # of its own: each test starts at most one and stops it as it ends.
-  @instance __MODULE__.Instance
-
-  defp start_process(opts) do
-    name = @instance
-
-    pid =
-      start_supervised!(
-        {Settings, Keyword.merge([name: name, member: "m@test", poll_ms: 3_600_000], opts)}
-      )
-
-    {pid, name}
-  end
-
-  # The file's one lease row, held by `node`'s opening at `generation`,
-  # replacing whichever holder it named.
-  defp lease!(node, generation) do
+  # A row written behind the settings' back, as an earlier release left
+  # one: no validator and no roster in between.
+  defp row!(key, value) do
     now = DateTime.utc_now()
 
-    row = %{
-      id: 1,
-      node: node,
-      owner: "boot-" <> node,
-      generation: generation,
-      fence: 1,
-      lease_until: DateTime.add(now, 60, :second),
-      taken_at: now,
-      release: Prima.Version.current(),
-      inserted_at: now,
-      updated_at: now
-    }
-
     {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.Lease, [row],
-        on_conflict: {:replace, [:node, :owner, :generation, :lease_until, :taken_at]},
-        conflict_target: :id
-      )
+      Arca.Repo.insert_all(Store.Row, [
+        %{key: key, value: Jason.encode!(value), revision: revision(), set_by: "ops", set_at: now}
+      ])
+
+    :ok
   end
 
   describe "set and reset" do
     test "set validates through the roster, records who, and raises the revision", %{ctx: ctx} do
       before = revision()
 
-      assert {:ok, %{key: "mcp_rate_limit_max", value: 240, revision: next, pending: false}} =
-               Settings.set(ctx, "mcp_rate_limit_max", "240")
+      assert {:ok, %{key: "health_ready_cache_ms", value: 240, revision: next}} =
+               Settings.set(ctx, "health_ready_cache_ms", "240")
 
       assert next == before + 1
 
       assert {:ok, %{value: 240, set_by: set_by, revision: ^next}} =
-               Store.get("mcp_rate_limit_max")
+               Store.get("health_ready_cache_ms")
 
       assert set_by == ctx.user_id
-      assert Store.effective("mcp_rate_limit_max") == {:ok, 240}
+      assert Store.effective("health_ready_cache_ms") == {:ok, 240}
     end
 
     test "a value under a limit's floor is refused naming its range, and nothing is written",
          %{ctx: ctx} do
       before = revision()
 
-      assert Settings.set(ctx, "opus_max_concurrent", "31") ==
+      assert Settings.set(ctx, "decision_retention_days", "0") ==
                {:error,
-                {:invalid, "opus_max_concurrent",
-                 "must be a whole number of executions from 32 to 1000000"}}
+                {:invalid, "decision_retention_days",
+                 "must be a whole number of days from 1 to 36500"}}
 
-      assert {:error, {:invalid, "mcp_rate_limit_max", _form}} =
-               Settings.set(ctx, "mcp_rate_limit_max", "0")
+      assert {:error, {:invalid, "frame_invocation_max", _form}} =
+               Settings.set(ctx, "frame_invocation_max", "0")
 
-      assert Store.get("opus_max_concurrent") == {:error, :not_found}
+      assert Store.get("decision_retention_days") == {:error, :not_found}
       assert revision() == before
     end
 
     test "a key the roster does not declare is refused", %{ctx: ctx} do
       assert Settings.set(ctx, "no_such_setting", "1") == {:error, :unknown_key}
       assert Settings.reset(ctx, "no_such_setting") == {:error, :unknown_key}
+    end
+
+    test "what acts on the whole machine is no setting: each name is unknown, and nothing is written",
+         %{ctx: ctx} do
+      level = Logger.level()
+      before = revision()
+
+      for key <- @machine do
+        assert Settings.set(ctx, key, "1") == {:error, :unknown_key}
+        assert Settings.reset(ctx, key) == {:error, :unknown_key}
+        assert Store.get(key) == {:error, :not_found}
+      end
+
+      assert Settings.set(ctx, "log_level", "debug") == {:error, :unknown_key}
+      assert Logger.level() == level
+      assert revision() == before
     end
 
     test "a key the environment pins is refused for set and reset", %{ctx: ctx} do
@@ -191,22 +158,6 @@ defmodule Cyfr.PlatformSettingsTest do
       assert Store.effective("session_ttl_hours") == {:ok, 720}
     end
 
-    test "a reset of an inheriting key deletes its row rather than writing what it inherits",
-         %{ctx: ctx} do
-      assert {:ok, _} = Settings.set(ctx, "mcp_rate_limit_max", "300")
-      assert {:ok, _} = Settings.set(ctx, "api_rate_limit_max", "500")
-      before = revision()
-
-      assert {:ok, %{value: nil, revision: next}} = Settings.reset(ctx, "api_rate_limit_max")
-      assert next == before + 1
-      assert Store.get("api_rate_limit_max") == {:error, :not_found}
-      assert Store.effective("api_rate_limit_max") == {:ok, nil}
-
-      # A reset of a key with no row still raises the revision.
-      assert {:ok, %{revision: again}} = Settings.reset(ctx, "api_rate_limit_max")
-      assert again == next + 1
-    end
-
     test "a cap set refuses the next creation over it, with no restart", %{ctx: ctx} do
       {:ok, count} = Sanctum.Tenancy.Athanors.count()
 
@@ -221,7 +172,7 @@ defmodule Cyfr.PlatformSettingsTest do
         })
       end
 
-      assert {:ok, %{pending: false}} = Settings.set(ctx, "max_athanors", count + 1)
+      assert {:ok, _} = Settings.set(ctx, "max_athanors", count + 1)
       assert {:ok, _} = mint.()
 
       assert {:error, {:limit_reached, :max_athanors, cap}} = mint.()
@@ -230,16 +181,6 @@ defmodule Cyfr.PlatformSettingsTest do
       # Reset reads the default again, which is no cap.
       assert {:ok, _} = Settings.reset(ctx, "max_athanors")
       assert {:ok, _} = mint.()
-    end
-
-    test "a restart-scoped set is answered pending and applies nothing now", %{ctx: ctx} do
-      running = Application.get_env(:cyfr, :opus_max_concurrent)
-
-      assert {:ok, %{pending: true, value: 64}} =
-               Settings.set(ctx, "opus_max_concurrent", "64")
-
-      assert Application.get_env(:cyfr, :opus_max_concurrent) == running
-      assert %{pending: true, desired: 64, source: "operator"} = listed("opus_max_concurrent")
     end
 
     test "a store that cannot write refuses the set and leaves the running value", %{ctx: ctx} do
@@ -260,34 +201,40 @@ defmodule Cyfr.PlatformSettingsTest do
   end
 
   describe "list" do
-    test "each setting's source, the desired revision and this member", %{ctx: ctx} do
+    test "each setting's value and source, and the store revision", %{ctx: ctx} do
       Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
-      assert {:ok, _} = Settings.set(ctx, "mcp_rate_limit_max", "240")
+      assert {:ok, _} = Settings.set(ctx, "health_ready_cache_ms", "240")
 
       assert {:ok, listing} = Settings.list()
       assert listing.revision == revision()
-      assert listing.ttl_ms == Store.ttl_ms()
       assert length(listing.settings) == length(Cyfr.Platform.Settings.Roster.entries())
-
-      me = Atom.to_string(node())
-      assert [%{member: ^me, revision: observed}] = listing.members
-      assert is_integer(observed)
 
       by_key = Map.new(listing.settings, &{&1.key, &1})
 
-      assert %{source: "deployment", value: 5, desired: 5, pins: [%{member: ^me, value: 5}]} =
-               by_key["max_athanors"]
+      assert %{source: "deployment", value: 5} = by_key["max_athanors"]
 
       assert %{source: "operator", value: 240, set_by: set_by, revision: at} =
-               by_key["mcp_rate_limit_max"]
+               by_key["health_ready_cache_ms"]
 
       assert set_by == ctx.user_id and at == listing.revision
 
-      assert %{source: "default", value: 1000, default: 1000, pending: false, divergent: false} =
+      assert %{source: "default", value: 1000, default: 1000} =
                by_key["max_schedules_per_athanor"]
 
-      assert %{value: level} = by_key["log_level"]
-      assert level == Atom.to_string(Logger.level())
+      for key <- @machine, do: refute(Map.has_key?(by_key, key))
+    end
+
+    test "a stored row of a name that left the settings is ignored: listed nowhere, read by nothing" do
+      level = Logger.level()
+      :ok = row!("log_level", "debug")
+      :ok = row!("mcp_rate_limit_max", 1)
+
+      assert Settings.check_store!() == :ok
+      assert {:ok, %{settings: settings}} = Settings.list()
+      refute Enum.any?(settings, &(&1.key in ["log_level", "mcp_rate_limit_max"]))
+      assert Store.effective("log_level") == {:error, :unknown_key}
+      assert Logger.level() == level
+      assert Cyfr.RuntimeConfig.rate_limit(:mcp) == {120, 60_000}
     end
 
     test "a store that cannot answer is unavailable" do
@@ -299,213 +246,29 @@ defmodule Cyfr.PlatformSettingsTest do
     end
   end
 
-  describe "the boot's apply" do
-    test "applies restart rows and the log level, keeps a pin, refuses an invalid row" do
-      at = revision()
-      {:ok, at} = Store.put("opus_max_concurrent", 64, at, "ops")
-      {:ok, at} = Store.put("opus_max_concurrent_per_tenant", 0, at, "ops")
-      {:ok, _at} = Store.put("log_level", "error", at, "ops")
-      Application.put_env(:cyfr, :deployment_pinned, [{"opus_max_concurrent_per_tenant", 3}])
+  describe "the environment's pins" do
+    test "a pinned key reads its pin through the accessor, over a stored row", %{ctx: ctx} do
+      assert {:ok, _} = Settings.set(ctx, "max_schedules_per_athanor", "7")
+      assert Store.effective("max_schedules_per_athanor") == {:ok, 7}
 
-      assert Settings.apply() == :ok
+      Application.put_env(:cyfr, :deployment_pinned, [{"max_schedules_per_athanor", 3}])
+      Settings.install!()
 
-      assert Application.get_env(:cyfr, :opus_max_concurrent) == 64
-      assert Logger.level() == :error
-      assert %{value: 64, pending: false} = listed("opus_max_concurrent")
-
-      assert %{value: 3, desired: 3, source: "deployment"} =
-               listed("opus_max_concurrent_per_tenant")
-
-      # A row the validator refuses is logged and the configured value kept.
-      Application.put_env(:cyfr, :deployment_pinned, [])
-      {:ok, _} = Store.put("opus_max_concurrent", 5, revision(), "ops")
-
-      log =
-        ExUnit.CaptureLog.capture_log([level: :error], fn ->
-          assert Settings.apply() == :ok
-        end)
-
-      assert log =~ "opus_max_concurrent must be a whole number"
-      assert Application.get_env(:cyfr, :opus_max_concurrent) == 64
-      assert %{value: 64, desired: 5, pending: true} = listed("opus_max_concurrent")
+      assert Store.effective("max_schedules_per_athanor") == {:ok, 3}
+      assert Store.effective("max_feeds_per_athanor") == {:ok, 1000}
     end
+  end
 
-    test "an unreadable store refuses the boot" do
+  describe "the opening's read" do
+    test "reads the store, and an unreadable store refuses the opening" do
+      assert Settings.check_store!() == :ok
       Arca.Repo.query!("DROP TABLE platform_settings")
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert_raise RuntimeError, ~r/platform settings could not be read/, &Settings.apply/0
+        assert_raise RuntimeError,
+                     ~r/platform settings could not be read/,
+                     &Settings.check_store!/0
       end)
-    end
-  end
-
-  describe "the settings process" do
-    test "applies the log level in store-revision order, never an older over a newer" do
-      {pid, name} = start_process(claimed: false)
-      base = revision() + 100
-
-      send(
-        pid,
-        SettingsChanged.new(:changed,
-          setting: "log_level",
-          revision: base + 2,
-          op: :put,
-          value: "error"
-        )
-      )
-
-      _ = :sys.get_state(pid)
-      assert Logger.level() == :error
-
-      # Late, and older than what it runs at: dropped.
-      send(
-        pid,
-        SettingsChanged.new(:changed,
-          setting: "log_level",
-          revision: base + 1,
-          op: :put,
-          value: "debug"
-        )
-      )
-
-      _ = :sys.get_state(pid)
-      assert Logger.level() == :error
-
-      # Another key's newer change moves the observed revision, not the level.
-      send(
-        pid,
-        SettingsChanged.new(:changed,
-          setting: "device_label",
-          revision: base + 3,
-          op: :put,
-          value: "x"
-        )
-      )
-
-      assert GenServer.call(name, :observed)["m@test"] == base + 3
-      assert Logger.level() == :error
-
-      send(
-        pid,
-        SettingsChanged.new(:changed, setting: "log_level", revision: base + 4, op: :delete)
-      )
-
-      _ = :sys.get_state(pid)
-      # A reset applies the default effective/1 answers, not the level this
-      # member booted with (the suite boots at :warning).
-      assert Logger.level() == :info
-    end
-
-    test "a change it hears drops the cached value, whatever its revision" do
-      {:ok, _} = Store.put("locus_runtime_watch_misses", 4, revision(), "ops")
-      assert Store.effective("locus_runtime_watch_misses") == {:ok, 4}
-
-      write_behind("locus_runtime_watch_misses", 7)
-      assert Store.effective("locus_runtime_watch_misses") == {:ok, 4}
-
-      {pid, _name} = start_process(claimed: false)
-
-      send(
-        pid,
-        SettingsChanged.new(:changed,
-          setting: "locus_runtime_watch_misses",
-          revision: 1,
-          op: :put,
-          value: 7
-        )
-      )
-
-      _ = :sys.get_state(pid)
-
-      assert Store.effective("locus_runtime_watch_misses") == {:ok, 7}
-    end
-
-    test "a member that missed the message converges on its poll" do
-      {pid, _name} = start_process(claimed: true)
-
-      {:ok, at} = Store.put("log_level", "error", revision(), "ops")
-      send(pid, :poll)
-      _ = :sys.get_state(pid)
-      assert Logger.level() == :error
-
-      {:ok, _at} = Store.delete("log_level", at)
-      send(pid, :poll)
-      _ = :sys.get_state(pid)
-      # A reset applies the default effective/1 answers, not the level this
-      # member booted with (the suite boots at :warning).
-      assert Logger.level() == :info
-    end
-
-    test "writes this member's pinned values as the deployment's rows, and clears one no pin holds" do
-      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 7}])
-      {_pid, _name} = start_process(claimed: true)
-
-      assert {:ok, %{value: 7, set_by: "deployment"}} = Store.get("max_athanors")
-      assert Store.effective("max_athanors") == {:ok, 7}
-
-      Application.put_env(:cyfr, :deployment_pinned, [])
-      stop_supervised!(Settings)
-      {_pid, _name} = start_process(claimed: true)
-
-      assert Store.get("max_athanors") == {:error, :not_found}
-    end
-  end
-
-  describe "pins" do
-    test "the claim retires its slot's earlier pins and a dead member's, and records its own" do
-      me = "me-#{System.unique_integer([:positive])}@h"
-      peer = "peer-#{System.unique_integer([:positive])}@h"
-      dead = "dead-#{System.unique_integer([:positive])}@h"
-      lease!(peer, 4)
-
-      :ok = Store.record_pin("log_level", me, 1, "debug")
-      :ok = Store.record_pin("log_level", peer, 4, "debug")
-      :ok = Store.record_pin("log_level", dead, 2, "debug")
-      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
-
-      assert Settings.claimed(%{node: me, generation: 2}) == :ok
-
-      {:ok, pins} = Store.pins()
-
-      held =
-        for pin <- pins, pin.member in [me, peer, dead], do: {pin.member, pin.key, pin.generation}
-
-      assert Enum.sort(held) == Enum.sort([{me, "max_athanors", 2}, {peer, "log_level", 4}])
-    end
-
-    test "a live member's different pin refuses the boot naming both; agreement boots" do
-      Application.put_env(:arca, :control_plane_claim_enabled, true)
-      peer = "peer-#{System.unique_integer([:positive])}@h"
-      lease!(peer, 1)
-      :ok = Store.record_pin("log_level", peer, 1, "debug")
-
-      Application.put_env(:cyfr, :deployment_pinned, [{"log_level", :error}])
-
-      error = assert_raise RuntimeError, &Settings.check_pins!/0
-      assert error.message =~ "CYFR_LOG_LEVEL pins log_level"
-      assert error.message =~ peer
-      assert error.message =~ Atom.to_string(node())
-
-      Application.put_env(:cyfr, :deployment_pinned, [{"log_level", :debug}])
-      assert Settings.check_pins!() == :ok
-
-      # A pin on a peer and none here is a divergence, not a refusal.
-      Application.put_env(:cyfr, :deployment_pinned, [])
-      assert Settings.check_pins!() == :ok
-
-      # This member's own earlier pin is never a conflict.
-      me = Atom.to_string(node())
-      lease!(me, 2)
-      :ok = Store.record_pin("log_level", me, 2, "warning")
-      Application.put_env(:cyfr, :deployment_pinned, [{"log_level", :debug}])
-      assert Settings.check_pins!() == :ok
-
-      # A pin recorded under a generation the row's holder no longer holds
-      # is not live.
-      stale = "stale-#{System.unique_integer([:positive])}@h"
-      lease!(stale, 3)
-      :ok = Store.record_pin("log_level", stale, 2, "info")
-      assert Settings.check_pins!() == :ok
     end
   end
 end

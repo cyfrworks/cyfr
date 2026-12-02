@@ -301,8 +301,8 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   end
 
   def mcp_rate_limited(conn, _ctx) do
-    Cyfr.Test.Settings.put("mcp_rate_limit_max", 1)
-    Cyfr.Test.Settings.put("mcp_rate_limit_window_ms", 60_000)
+    Cyfr.Test.Settings.machine(:mcp_rate_limit_max, 1)
+    Cyfr.Test.Settings.machine(:mcp_rate_limit_window_ms, 60_000)
     Prima.Test.RateLimiter.reset!()
 
     first = mcp_call(conn, "system", %{"action" => "status"})
@@ -477,7 +477,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   end
 
   def webhook_rate_limited(conn, ctx) do
-    Cyfr.Test.Settings.put("webhook_per_ip_rate_limit_max", 1)
+    Cyfr.Test.Settings.machine(:webhook_per_ip_rate_limit_max, 1)
     Prima.Test.RateLimiter.reset!()
     %{slug: slug, secret: secret} = hook!(ctx, %{replay_protection: "none"})
 

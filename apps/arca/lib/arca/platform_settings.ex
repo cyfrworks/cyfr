@@ -3,13 +3,15 @@
 
 defmodule Arca.PlatformSettings do
   @moduledoc """
-  The platform settings: their rows, their environment pins, and
-  `effective/1`, the one accessor every reader in every layer uses.
+  The platform settings: their rows and `effective/1`, the one accessor
+  every reader in every layer uses.
 
   The host declares the settings (their keys, defaults, stale policies and
   validators); this module stores values and answers them, and names no
   setting. The host hands it the declaration's plain data once at boot,
-  `install_defaults!/1`, as it installs a port. Until then `effective/1`
+  `install_defaults!/1`, as it installs a port: each key's default, its
+  stale policy and, where the server's environment sets the key, the
+  value that pins it. Until then `effective/1`
   answers `{:error, :uninstalled}`, so no Arca or Sanctum child can read a
   setting at its own start.
 
@@ -21,14 +23,7 @@ defmodule Arca.PlatformSettings do
   Both are compare-and-set on it, so two writers serialize through that
   row, and a key deleted and set again cannot make an old revision
   current. Each row records the revision that last wrote it. A key with
-  no row is its default.
-
-  `settings_pins` holds the server's environment pins: the value its
-  environment set for a key, under the server's name (`member`) and the
-  generation of its slot, retired by whoever next takes or expires that
-  slot (`retire_pins/2`).
-
-  Both tables are node facts: no athanor owns them.
+  no row is its default. No athanor owns the table.
 
   ## Values
 
@@ -39,7 +34,8 @@ defmodule Arca.PlatformSettings do
 
   ## The accessor
 
-  `effective/1` answers from a `:persistent_term` cache that lives thirty
+  `effective/1` answers a pinned key's pin, never asking the store. Every
+  other key it answers from a `:persistent_term` cache that lives thirty
   seconds (`ttl_ms/0`, the bound within which a cache that missed an
   invalidation converges), then asks the store again. When the store
   cannot answer, the key's stale policy decides: `:refuse` answers
@@ -52,7 +48,7 @@ defmodule Arca.PlatformSettings do
 
   require Logger
 
-  alias Arca.PlatformSettings.{Pin, Row}
+  alias Arca.PlatformSettings.Row
 
   defmodule Row do
     @moduledoc false
@@ -65,20 +61,6 @@ defmodule Arca.PlatformSettings do
       field :revision, :integer
       field :set_by, :string
       field :set_at, :utc_datetime_usec
-    end
-  end
-
-  defmodule Pin do
-    @moduledoc false
-    use Ecto.Schema
-
-    @primary_key false
-
-    schema "settings_pins" do
-      field :key, :string, primary_key: true
-      field :member, :string, primary_key: true
-      field :generation, :integer
-      field :value, :string
     end
   end
 
@@ -102,11 +84,17 @@ defmodule Arca.PlatformSettings do
           set_at: DateTime.t()
         }
 
-  @typedoc "One server's environment pin."
-  @type pin :: %{key: key(), member: String.t(), generation: non_neg_integer(), value: value()}
-
-  @typedoc "The installed data: each key's default and stale policy."
-  @type installed :: %{key() => %{default: term(), stale: :refuse | :serve}}
+  @typedoc """
+  The installed data: each key's default and stale policy, and the value
+  that pins it where the server's environment sets it.
+  """
+  @type installed :: %{
+          key() => %{
+            required(:default) => term(),
+            required(:stale) => :refuse | :serve,
+            optional(:pinned) => term()
+          }
+        }
 
   @doc "The row reserved for the store revision, which no setting may use."
   @spec revision_key() :: String.t()
@@ -125,7 +113,7 @@ defmodule Arca.PlatformSettings do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The value `key` takes now: its row, else its default.
+  The value `key` takes now: its pin, else its row, else its default.
 
   `{:error, :uninstalled}` before the host installed the defaults,
   `{:error, :unknown_key}` for a key they do not name, and
@@ -135,13 +123,20 @@ defmodule Arca.PlatformSettings do
   @spec effective(key()) :: {:ok, value()} | {:error, :uninstalled | :unavailable | :unknown_key}
   def effective(key) when is_binary(key) do
     with {:ok, installed} <- installed_map(),
-         {:ok, %{default: default, stale: stale}} <- declared(installed, key) do
-      now = System.monotonic_time(:millisecond)
-
-      case :persistent_term.get(cache_key(key), nil) do
-        {value, read_at} when now - read_at < @ttl_ms -> {:ok, value}
-        cached -> refresh(key, default, stale, cached, now)
+         {:ok, declared} <- declared(installed, key) do
+      case declared do
+        %{pinned: pinned} -> {:ok, pinned}
+        %{default: default, stale: stale} -> cached(key, default, stale)
       end
+    end
+  end
+
+  defp cached(key, default, stale) do
+    now = System.monotonic_time(:millisecond)
+
+    case :persistent_term.get(cache_key(key), nil) do
+      {value, read_at} when now - read_at < @ttl_ms -> {:ok, value}
+      cached -> refresh(key, default, stale, cached, now)
     end
   end
 
@@ -193,23 +188,26 @@ defmodule Arca.PlatformSettings do
 
   @doc """
   Install the host's declaration: `%{key => %{default: term, stale: :refuse
-  | :serve}}`, plain values. Replaces any earlier installation and drops
-  every cached value. Raises on a malformed declaration or a default JSON
-  cannot hold.
+  | :serve}}`, plain values, a pinned key's map carrying `pinned: term`
+  too. Replaces any earlier installation and drops every cached value.
+  Raises on a malformed declaration or a value JSON cannot hold.
   """
   @spec install_defaults!(installed()) :: :ok
   def install_defaults!(defaults) when is_map(defaults) do
     installed =
       Map.new(defaults, fn
-        {key, %{default: default, stale: stale}}
+        {key, %{default: default, stale: stale} = declared}
         when is_binary(key) and key != @revision_key and stale in [:refuse, :serve] ->
-          {key, %{default: default |> Jason.encode!() |> Jason.decode!(), stale: stale}}
+          plain = %{default: plain(default), stale: stale}
+
+          case declared do
+            %{pinned: pinned} -> {key, Map.put(plain, :pinned, plain(pinned))}
+            %{} when map_size(declared) == 2 -> {key, plain}
+            _other -> malformed!()
+          end
 
         _entry ->
-          raise ArgumentError,
-                "[Arca.PlatformSettings] a declaration maps each setting's name, a string " <>
-                  "other than the reserved revision key, to %{default: value, stale: " <>
-                  ":refuse | :serve}"
+          malformed!()
       end)
 
     # The earlier installation's cached values go with it, and so do the
@@ -217,6 +215,15 @@ defmodule Arca.PlatformSettings do
     drop_cached()
     :persistent_term.put(@installed, installed)
     drop_cached()
+  end
+
+  defp plain(value), do: value |> Jason.encode!() |> Jason.decode!()
+
+  defp malformed! do
+    raise ArgumentError,
+          "[Arca.PlatformSettings] a declaration maps each setting's name, a string " <>
+            "other than the reserved revision key, to %{default: value, stale: " <>
+            ":refuse | :serve}, and a pinned one's to its pin as well, pinned: value"
   end
 
   @doc "The installed declaration, or `nil` before `install_defaults!/1`."
@@ -378,81 +385,6 @@ defmodule Arca.PlatformSettings do
     # This server reads its own write at once.
     if match?({:ok, _}, result), do: invalidate(key)
     result
-  end
-
-  # ---------------------------------------------------------------------------
-  # The pins
-  # ---------------------------------------------------------------------------
-
-  @doc "Every recorded environment pin, by key and server (`member`)."
-  @spec pins() :: {:ok, [pin()]} | {:error, :database_error}
-  def pins do
-    Arca.Repo.Errors.with_db_rescue("Arca.PlatformSettings.pins", fn ->
-      from(p in Pin, order_by: [p.key, p.member])
-      |> Arca.Repo.all()
-      |> Enum.reduce_while({:ok, []}, fn pin, {:ok, acc} ->
-        case Jason.decode(pin.value) do
-          {:ok, value} ->
-            {:cont,
-             {:ok,
-              [
-                %{key: pin.key, member: pin.member, generation: pin.generation, value: value}
-                | acc
-              ]}}
-
-          {:error, _reason} ->
-            {:halt, undecodable(pin.key)}
-        end
-      end)
-      |> case do
-        {:ok, pins} -> {:ok, Enum.reverse(pins)}
-        error -> error
-      end
-    end)
-  end
-
-  @doc """
-  Record that `member`'s environment, at the slot generation `generation`,
-  pins `key` to `value`, replacing what that server recorded for it before.
-  """
-  @spec record_pin(key(), String.t(), non_neg_integer(), term()) ::
-          :ok | {:error, :unencodable | :database_error}
-  def record_pin(key, member, generation, value)
-      when is_binary(key) and is_binary(member) and is_integer(generation) and generation >= 0 do
-    case Jason.encode(value) do
-      {:ok, encoded} ->
-        Arca.Repo.Errors.with_db_rescue("Arca.PlatformSettings.record_pin", fn ->
-          Arca.Repo.insert_all(
-            Pin,
-            [%{key: key, member: member, generation: generation, value: encoded}],
-            on_conflict: {:replace, [:generation, :value]},
-            conflict_target: [:key, :member]
-          )
-
-          :ok
-        end)
-
-      {:error, _reason} ->
-        {:error, :unencodable}
-    end
-  end
-
-  @doc """
-  Retire every pin `member` recorded at `generation` or before: the step
-  whoever next takes or expires that server's slot runs. A pin the server
-  recorded under a later generation stays. Answers how many went.
-  """
-  @spec retire_pins(String.t(), non_neg_integer()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def retire_pins(member, generation)
-      when is_binary(member) and is_integer(generation) and generation >= 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.PlatformSettings.retire_pins", fn ->
-      {count, _} =
-        from(p in Pin, where: p.member == ^member and p.generation <= ^generation)
-        |> Arca.Repo.delete_all()
-
-      {:ok, count}
-    end)
   end
 
   defp project(%Row{} = row) do
