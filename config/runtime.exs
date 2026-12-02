@@ -215,6 +215,15 @@ if config_env() != :test do
     {:error, message} -> raise "[Cyfr] FATAL: #{message}"
   end
 
+  # This CYFR's id, minted once by `cyfr init`, handed to its description
+  # as written: the description refuses it missing or of another form when
+  # the CYFR opens (`Cyfr.RuntimeConfig.instance_description/0`), so a cold
+  # `bin/cyfr eval` needs none. Unset, development keeps its config file's.
+  case getenv.("CYFR_INSTANCE_ID") do
+    nil -> :ok
+    id -> config :cyfr, :instance_id, id
+  end
+
   # Accept a keyring whose primary differs from the one this database was
   # sealed with, by naming its fingerprint — one boot, on purpose. See
   # `Cyfr.KeyringFingerprint`: accepting records the change, it does not
@@ -350,6 +359,15 @@ if config_env() != :test do
     proxy -> config :cyfr, CyfrWeb.Endpoint, proxy: listener.(proxy)
   end
 
+  # Whether this CYFR's link is on, and its tunnel key's public half:
+  # its description's `link` (`Cyfr.RuntimeConfig.instance_description/0`).
+  config :cyfr,
+         :link,
+         if(access.listeners.tunnel == :none,
+           do: :off,
+           else: {:on, Cyfr.RuntimeConfig.link_public(sourced["CYFR_LINK_PUBLIC"])}
+         )
+
   # The link (CYFR_LINK): while it is on, the endpoint serves its tunnel
   # listener on the Unix socket the link service reaches it at
   # (CYFR_LINK_SOCKET, `CyfrWeb.Ingress`), and opens its control channel
@@ -447,6 +465,10 @@ if config_env() != :test do
 
   config :arca, :base_path, paths.base_path
   config :arca, :seed_path, paths.seed_path
+
+  # This CYFR's database file, its description's (`Cyfr.Instances.Description`),
+  # which its opening hands to Arca.
+  config :cyfr, :database, paths.database_path
 
   # The database file and its pool. SQLite's busy timeout is config.exs's:
   # it is the pool's lock-wait deadline (`Arca.Repo.busy_timeout_ms/0`),
@@ -574,13 +596,16 @@ if config_env() != :test do
 
   # Storage backend. Unset/`local` keeps the filesystem default from config.exs;
   # `s3` flips the adapter and requires the S3 credentials (fail loud if partial).
+  # Its description's storage too: the local tree under the data root, or
+  # the bucket.
   case Cyfr.RuntimeConfig.resolve_storage(getenv) do
     {:ok, :local} ->
-      :ok
+      config :cyfr, :storage, {:local, paths.base_path}
 
     {:ok, {:s3, s3_opts}} ->
       config :arca, :storage_adapter, Arca.Adapters.S3
       config :arca, :s3, s3_opts
+      config :cyfr, :storage, {:s3, s3_opts}
 
     {:error, message} ->
       raise message

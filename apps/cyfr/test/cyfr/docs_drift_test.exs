@@ -202,9 +202,9 @@ defmodule Cyfr.DocsDriftTest do
     assert part_words(sample) == [{"One", 13}, {"Two", 4}]
   end
 
-  test "ARCHITECTURE.md's four ports are the port roster" do
+  test "ARCHITECTURE.md's five ports are the port roster" do
     [section] =
-      Regex.run(~r/^### 4\.2 The four ports\n(.*?)(?=^### )/ms, SourceTree.read(@architecture),
+      Regex.run(~r/^### 4\.2 The five ports\n(.*?)(?=^### )/ms, SourceTree.read(@architecture),
         capture: :all_but_first
       )
 
@@ -222,7 +222,7 @@ defmodule Cyfr.DocsDriftTest do
         {port.behaviour, String.upcase(first) <> rest}
       end)
 
-    assert length(documented) == 4
+    assert length(documented) == 5
 
     assert Enum.sort(documented) == Enum.sort(rostered),
            "ARCHITECTURE.md documents the ports #{inspect(documented)}; " <>
@@ -1408,7 +1408,7 @@ defmodule Cyfr.DocsDriftTest do
   # mints, writes or completes, and the browser address every deployment
   # decides, `none` until `cyfr init` or `cyfr access browser` writes another.
   @deployment_file_assignments ~w(
-    CYFR_SECRET_KEY_BASE CYFR_CRYPTO_KEYRING CYFR_BROWSER CYFR_HOST CYFR_PORT CYFR_LINK_KEY
+    CYFR_SECRET_KEY_BASE CYFR_CRYPTO_KEYRING CYFR_INSTANCE_ID CYFR_BROWSER CYFR_HOST CYFR_PORT CYFR_LINK_KEY
     CYFR_LINK_PUBLIC CYFR_LINK CYFR_LINK_SECRET CYFR_CORS_ALLOWED_ORIGINS CYFR_PRIVATE_EGRESS_TARGETS CYFR_LOCUS_RUNTIME_ROOT
     LOCUS_RUNTIME_KEY CYFR_LOCUS_BACKENDS_KEY
     CYFR_LOCUS_BUILDS_KEY CYFR_LOCUS_APPARMOR CYFR_LOCUS_KVM CYFR_LOCUS_TUN CYFR_SETUP_TOKEN

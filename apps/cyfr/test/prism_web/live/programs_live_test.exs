@@ -2112,11 +2112,11 @@ defmodule PrismWeb.ProgramsLiveTest do
     @mib 1_048_576
     @boot String.duplicate("e", 32)
 
-    # A page of the record as the poller stores it, under the cell's
+    # A page of the record as the poller stores it, under the CYFR's
     # claim, for one endpoint.
     defp recorded!(counters, names \\ %{}, endpoint \\ "wrk_page") do
       {:ok, claim} =
-        Arca.JobClaims.claim("memory", Arca.JobClaims.cell_key(), "boot_page", 60_000)
+        Arca.JobClaims.claim("memory", Arca.JobClaims.instance_key(), "boot_page", 60_000)
 
       report = %{
         boot: @boot,

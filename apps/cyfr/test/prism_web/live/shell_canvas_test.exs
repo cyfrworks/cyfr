@@ -556,14 +556,14 @@ defmodule PrismWeb.ShellCanvasTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-shell-canvas-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
   # A successor takes the slot over; this member still believes it holds it.
   defp take_over!(slot) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 

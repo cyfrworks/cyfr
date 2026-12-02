@@ -10,7 +10,7 @@ defmodule Arca.McpServerStorageTest do
 
   alias Arca.ControlPlane
   alias Arca.McpServerStorage
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
 
   @standing [
     {Arca.ControlPlane, :standing},
@@ -32,7 +32,7 @@ defmodule Arca.McpServerStorageTest do
 
     # The epoch's raise is published under this member's slot.
     node = "node-mcp-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     {:ok, actor: Arca.Test.Actor.local(), slot: slot}
   end
 
@@ -400,7 +400,7 @@ defmodule Arca.McpServerStorageTest do
 
       # The member still believes it holds the slot; the row says otherwise.
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1, fence: 9]
         )
 
@@ -418,7 +418,7 @@ defmodule Arca.McpServerStorageTest do
       past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [lease_until: past]
         )
 

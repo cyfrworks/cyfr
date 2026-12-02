@@ -12,7 +12,7 @@ defmodule Opus.ProgramsTest do
   lifetime, and speaks MCP over a session per backend signed with its owner
   key; a session is read only while a call is outstanding, so one left
   alone is ended by idle and the next call opens and initializes it again,
-  and one that ends fails the call awaiting it; one member of the cell
+  and one that ends fails the call awaiting it; one opening of the CYFR
   holds each owner's claim, a member that loses it tells its holders to
   stand down without revoking what a peer now runs, and a claim that only
   lapsed is asked for again; every stop path releases the owner; renewal
@@ -45,7 +45,7 @@ defmodule Opus.ProgramsTest do
   @root :crypto.strong_rand_bytes(32)
   @secret "ghp_backends-test-secret-0123456789"
   @generation_key {Arca.ControlPlane, :generation}
-  # A member of the cell that is not this one. Every claim assertion below
+  # An owner that is not the open activation. Every claim assertion below
   # reads the one row of a freshly inserted server id, so it measures this
   # test's own delta on a key nothing else in the suite writes.
   @peer "peer@cell#boot_0199a000-0000-7000-8000-00000000cell"
@@ -301,7 +301,7 @@ defmodule Opus.ProgramsTest do
 
       assert_receive {:control, "sync", %{"e" => 1}, _fields}, 2_000
       assert %{owner: owner} = taken = claim_row(ctx, row)
-      assert owner == Prima.Boot.id()
+      assert owner == activation()
       assert JobClaims.live?(taken)
 
       # And giving the owner up here gives the row up with it, lease run
@@ -332,7 +332,7 @@ defmodule Opus.ProgramsTest do
       {:status, _pid, _module, items} = :sys.get_status(controller)
       assert %Opus.Programs.Box.State{claims: held} = status_state(items, Opus.Programs.Box.State)
       assert [%{owner: owner}] = Map.values(held)
-      assert owner == Prima.Boot.id()
+      assert owner == activation()
     end
 
     test "a member that loses its claim stops the backend here and revokes nothing a peer now runs",
@@ -367,6 +367,35 @@ defmodule Opus.ProgramsTest do
       refute_receive {:control, "release", _release, _fields}, 200
     end
 
+    # The box lives across openings. What it cached for one that has ended
+    # is that opening's: the row stands as the ended opening left it, to
+    # run out, and the owner under it stands down here.
+    test "a claim cached for an opening that has ended is not renewed, and its backend stands down",
+         %{ctx: ctx, fake: fake} do
+      controller = start_controller(fake)
+      vault_entry(ctx)
+      row = mcp_row(ctx, "ended-opening")
+      pid = connect(ctx, row)
+      assert_receive {:control, "sync", _sync, _fields}, 2_000
+      watched = Process.monitor(pid)
+      key = {ctx.athanor_id, row.id}
+
+      # The claim as an ended opening's box held it: the row taken under
+      # that activation, live, and cached here for it.
+      assert :ok = JobClaims.release(claim_row(ctx, row))
+      ended = Prima.Instance.new_activation()
+      assert {:ok, cached} = JobClaims.claim("mcp_backend", claim_key(ctx, row), ended, 30_000)
+      :sys.replace_state(controller, &%{&1 | claims: Map.put(&1.claims, key, cached)})
+
+      tick(controller)
+
+      assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
+      assert claim_row(ctx, row) == cached
+      state = await_idle(controller)
+      assert state.owners == %{}
+      assert state.claims == %{}
+    end
+
     # Only the claim lapses: its row's lease is run out here, as a member
     # that could not write its renewal leaves it, while the service still
     # holds the owner under the lease its sync set. A wait for the claim's
@@ -391,7 +420,7 @@ defmodule Opus.ProgramsTest do
       tick(controller)
 
       assert %{owner: owner, fence: fence} = retaken = claim_row(ctx, row)
-      assert owner == Prima.Boot.id()
+      assert owner == activation()
       assert fence > held.fence
       assert JobClaims.live?(retaken)
       assert Process.alive?(pid)
@@ -407,7 +436,7 @@ defmodule Opus.ProgramsTest do
       pid = connect(ctx, row)
       assert_receive {:control, "sync", %{"e" => 1}, _fields}, 2_000
       first = claim_row(ctx, row)
-      assert first.owner == Prima.Boot.id()
+      assert first.owner == activation()
 
       watched = Process.monitor(pid)
       {:ok, _} = Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), row.id)
@@ -417,7 +446,7 @@ defmodule Opus.ProgramsTest do
       assert_released(row, 1)
 
       given_up = claim_row(ctx, row)
-      assert given_up.owner == Prima.Boot.id()
+      assert given_up.owner == activation()
       assert given_up.fence > first.fence
       refute JobClaims.live?(given_up)
 
@@ -427,7 +456,7 @@ defmodule Opus.ProgramsTest do
       connect(ctx, moved)
       assert_receive {:control, "sync", %{"e" => 2}, _fields}, 2_000
       taken = claim_row(ctx, row)
-      assert taken.owner == Prima.Boot.id()
+      assert taken.owner == activation()
       assert taken.fence > given_up.fence
       assert JobClaims.live?(taken)
     end
@@ -494,7 +523,7 @@ defmodule Opus.ProgramsTest do
       assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
       before = claim_row(ctx, row)
 
-      Prima.Test.Env.put_persistent_term(@generation_key, 2)
+      :ok = next_generation!()
       tick(controller)
 
       assert_receive {:control, "hello", %{"g" => 2}, %{generation: 2}}, 2_000
@@ -826,7 +855,7 @@ defmodule Opus.ProgramsTest do
     pid = connect(ctx, row)
     assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
 
-    Prima.Test.Env.put_persistent_term(@generation_key, 2)
+    :ok = next_generation!()
     tick(controller)
 
     assert_receive {:control, "hello", %{"g" => 2}, %{generation: 2}}, 2_000
@@ -3713,5 +3742,36 @@ defmodule Opus.ProgramsTest do
     tick(controller)
     assert_receive {:control, "renew", _, _}, 2_000
     assert_receive {:control, "sync", %{"athanor_memory_bytes" => 268_435_456}, _}, 2_000
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
+  end
+
+  # The open opening takes its lease row twice, the second time once the
+  # first ran out, so it holds a slot at generation 2: a member that won its
+  # slot back. The generation is the slot's, and only the open opening's
+  # slot is a member's, so a generation with no slot behind it names none.
+  # Each cached term's restore is registered before it changes.
+  defp next_generation! do
+    for term <- [:standing, :generation, :slot, :declared],
+        do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, term})
+
+    node = "node-regen-#{System.unique_integer([:positive])}"
+
+    {:ok, %{generation: 1}} =
+      Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+
+    {1, _} =
+      Arca.Repo.update_all(Arca.Schemas.Lease,
+        set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
+      )
+
+    {:ok, %{generation: 2}} =
+      Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+
+    :ok
   end
 end

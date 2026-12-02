@@ -25,7 +25,7 @@ defmodule Arca.SchemaKeysTest do
 
     # The catalog answered: an empty read is never a pass.
     assert Enum.any?(keys, &match?({"turns", "id", _}, &1))
-    assert Enum.any?(keys, &match?({"cell_leases", "node", _}, &1))
+    assert Enum.any?(keys, &match?({"leases", "id", _}, &1))
 
     nullable = for {table, column, false} <- keys, do: "#{table}.#{column}"
 

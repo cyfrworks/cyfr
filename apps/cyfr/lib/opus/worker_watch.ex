@@ -80,9 +80,14 @@ defmodule Opus.WorkerWatch do
   The poll interval is a bounded local timer on `System.monotonic_time/1`,
   because it only decides how long the watch waits before asking again.
 
-  A tick polls only while this server holds its slot
-  (`Arca.ControlPlane.held?/0`), and an answer landing after that standing
-  lapsed counts for nothing: the rows are the holder's to settle.
+  A tick polls only while an opening acts (`Arca.ControlPlane.owner/0`),
+  and an answer landing when none acts counts for nothing: the rows are
+  the holder's to settle. The watch lives across openings: each landing
+  names its claims for the opening that acts then, and what it held for
+  an ended one is not its own any more. The row an ended opening of this
+  CYFR left is a predecessor's like any other: its count and its grace
+  stand, so a worker that stays down across a reopening is lapsed when it
+  would have been.
 
   Started by `Cyfr.Application` with no options, the watch reads its
   worker services from `config :cyfr, :locus_runtime_workers` and its bounds from
@@ -93,7 +98,8 @@ defmodule Opus.WorkerWatch do
   `config :cyfr, :worker_watch_enabled` is true (the default). Started with
   `:workers`, as a test starts it, the watch polls those endpoints
   whatever the gate says; `:poll_ms`, `:misses`, `:lease_ms`, `:owner`
-  (the boot the claim is taken for, this one by default) and `:name`
+  (the owner the claim is taken for; by default the activation that holds
+  the lease, `Arca.ControlPlane.owner/0`, read as each poll lands) and `:name`
   (an atom, the process's) override the rest.
   """
 
@@ -135,7 +141,8 @@ defmodule Opus.WorkerWatch do
   `config :cyfr, :locus_runtime_workers`, and then only when the watch is enabled),
   `:poll_ms` and `:misses` (positive integers that fix the bound, read
   from its platform setting at every tick when absent), `:lease_ms`
-  (default twice the poll interval), `:owner` (default `Prima.Boot.id/0`) and `:name` (default
+  (default twice the poll interval), `:owner` (default the open activation,
+  read as each poll lands) and `:name` (default
   this module). `{:error, reason}` names the setting that refused the
   start.
   """
@@ -177,7 +184,7 @@ defmodule Opus.WorkerWatch do
   @impl true
   def handle_info(:poll, state) do
     state = bounded(state)
-    state = if Arca.ControlPlane.held?(), do: poll(state), else: state
+    state = if match?({:ok, _activation}, Arca.ControlPlane.owner()), do: poll(state), else: state
     Process.send_after(self(), :poll, state.poll_ms)
     {:noreply, state}
   end
@@ -247,13 +254,29 @@ defmodule Opus.WorkerWatch do
     end)
   end
 
+  # Each landing names the claims it takes and compares for the opening
+  # that holds the lease now: the watch lives across openings, and a new
+  # one never takes an ended one's claim for its own.
   defp landed(state, id, answer) do
-    cond do
-      not Arca.ControlPlane.held?() -> state
-      heard?(answer, id) -> heard(state, id, elem(answer, 1))
-      true -> missed(state, id)
+    with {:ok, _acting} <- Arca.ControlPlane.owner(),
+         {:ok, owner} <- owner(state) do
+      state = named_for(state, owner)
+      if heard?(answer, id), do: heard(state, id, elem(answer, 1)), else: missed(state, id)
+    else
+      _none_acts -> state
     end
   end
+
+  # A new owner holds none of the claims the last one did.
+  defp named_for(%{owner: owner} = state, owner), do: state
+
+  defp named_for(state, owner) do
+    seen = Map.new(state.seen, fn {id, seen} -> {id, %{seen | claimed: false}} end)
+    %{state | owner: owner, seen: seen}
+  end
+
+  defp owner(%{fixed_owner: nil}), do: Arca.ControlPlane.owner()
+  defp owner(%{fixed_owner: owner}), do: {:ok, owner}
 
   defp heard?({:ok, status}, id), do: WorkerAPI.valid_status?(status) and status.service == id
   defp heard?(_answer, _id), do: false
@@ -265,7 +288,7 @@ defmodule Opus.WorkerWatch do
   defp heard(state, id, %{boot: boot, attempts: attempts}) do
     state = put_seen(state, id, %{seen(state, id) | unheard: 0})
 
-    with {:ok, now} <- cell_now(),
+    with {:ok, now} <- store_now(),
          {:ok, row} <- row(id) do
       case take(state, row, id, now) do
         {:ok, claim} -> write_heard(state, id, claim, boot, attempts, now, 1)
@@ -353,7 +376,7 @@ defmodule Opus.WorkerWatch do
     seen = seen(state, id)
     state = put_seen(state, id, %{seen | unheard: seen.unheard + 1})
 
-    with {:ok, now} <- cell_now(),
+    with {:ok, now} <- store_now(),
          {:ok, row} <- row(id) do
       count(state, id, row, now)
     else
@@ -361,27 +384,28 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # A miss never takes a watch this member does not already hold: taking
-  # one is what a member that CAN hear the worker does, and a member that
-  # took the watch on a miss could count against a peer that is hearing
-  # the worker perfectly well.
+  # A miss never takes a live watch, nor one inside its grace: taking one
+  # is what a member that CAN hear the worker does, and a member that took
+  # the watch on a miss could count against a peer that is hearing the
+  # worker perfectly well. Nor does it open a watch no status ever opened.
   defp count(state, id, nil, _now), do: drop(state, id)
 
   defp count(state, id, %{owner: owner} = row, now) do
     cond do
-      owner != state.owner ->
-        # The watch is a peer's. Its count is the cell's; this member's
-        # own unheard answers are its own business.
-        adopt(state, id, row)
+      owner == state.owner and live?(row, now) ->
+        bump(state, id, row)
 
       live?(row, now) ->
-        bump(state, id, row)
+        # The watch is a peer's, live. Its count is the store's; this
+        # member's own unheard answers are its own business.
+        adopt(state, id, row)
 
       # Past the lease, and past a whole further lease of grace. No peer
       # that can hear this worker has taken the row in two poll intervals,
-      # so there is none: this member takes its own row back, inherits the
-      # count from `detail` and goes on raising it. Without this a worker
-      # nobody can reach would never be lapsed.
+      # so there is none: this member takes the row back, its own or the
+      # one an earlier opening of this CYFR left, inherits the count from
+      # `detail` and goes on raising it. Without this a worker nobody can
+      # reach would never be lapsed.
       past_grace?(row, now, state.lease_ms) ->
         case JobClaims.claim(@kind, id, state.owner, state.lease_ms) do
           {:ok, again} -> bump(state, id, again)
@@ -484,10 +508,10 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # The cell's clock, which decides whose lease stands. A store that
+  # The store's clock, which decides whose lease stands. A store that
   # cannot answer it stops this tick: a lease decision taken on a clock
   # that could not be read is the one thing that must not happen quietly.
-  defp cell_now do
+  defp store_now do
     {:ok, Arca.ServerMetaStorage.now!()}
   rescue
     _exception -> :unavailable
@@ -545,7 +569,7 @@ defmodule Opus.WorkerWatch do
   defp put_attempts(state, id, attempts),
     do: put_seen(state, id, %{seen(state, id) | attempts: attempts})
 
-  # The cell's record of this service, as the row reads now.
+  # The store's record of this service, as the row reads now.
   defp adopt(state, id, claim) do
     recorded = detail(claim)
 
@@ -558,7 +582,7 @@ defmodule Opus.WorkerWatch do
     })
   end
 
-  # This member holds no claim, and knows nothing of the cell's record.
+  # This member holds no claim, and knows nothing of the store's record.
   defp drop(state, id), do: put_seen(state, id, %{seen(state, id) | claimed: false})
 
   defp unheard,
@@ -587,7 +611,9 @@ defmodule Opus.WorkerWatch do
        bounded(%{
          name: name,
          fixed: fixed,
-         owner: Keyword.get_lazy(opts, :owner, &Prima.Boot.id/0),
+         fixed_owner: Keyword.get(opts, :owner),
+         # The owner the last landing named its claims for.
+         owner: nil,
          workers: workers
        })}
     end

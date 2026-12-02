@@ -13,7 +13,7 @@ defmodule Opus.Brain.Cleanup do
   (`Arca.JobClaims`, kind `brain_cleanup`, keyed by the athanor id), so of
   the members that hear of the same work exactly one does it. It drains
   when it is told the athanor owes removals (`wake/1`, after a forgetting
-  transaction commits), at boot, and on a tick, which is how a record
+  transaction commits), at each opening, and on a tick, which is how a record
   owed while the box was away is tried again once it answers. Each record
   is sent to the holder's cleanup path (`Opus.Brain.forget/1`), which
   reads it again from the store and asks the row's driver to forget that
@@ -103,6 +103,9 @@ defmodule Opus.Brain.Cleanup do
 
   @impl true
   def init(opts) do
+    # Each opening drains as the first one does: this process lives across
+    # them.
+    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
     send(self(), :drain_all)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
@@ -114,6 +117,13 @@ defmodule Opus.Brain.Cleanup do
   end
 
   @impl true
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
+    _ = drain_all()
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
+
   def handle_info(:drain_all, state) do
     _ = drain_all()
     Process.send_after(self(), :drain_all, state.tick_ms)
@@ -158,7 +168,10 @@ defmodule Opus.Brain.Cleanup do
   outcomes before it. The claim is given up when the drain ends. Never
   raises.
 
-  `opts`: `:owner`, the claim's owner, this boot by default.
+  `opts`: `:owner`, the claim's owner, by default the activation that
+  holds the lease (`Arca.ControlPlane.owner/0`), read at each drain;
+  with no opening the drain claims nothing and answers
+  `{:error, :not_owner}`.
   """
   @spec drain(String.t(), keyword()) ::
           {:ok, %{String.t() => non_neg_integer()}}
@@ -166,10 +179,10 @@ defmodule Opus.Brain.Cleanup do
           | {:stopped, term()}
           | {:error, term()}
   def drain(athanor_id, opts \\ []) when is_binary(athanor_id) and athanor_id != "" do
-    owner = Keyword.get(opts, :owner, Prima.Boot.id())
     actor = Prima.Actor.in_athanor(athanor_id)
 
     with {:ok, [_ | _]} <- Arca.Outbox.pending(actor, @consumer, @kind),
+         {:ok, owner} <- owner(opts),
          {:ok, claim} <- JobClaims.claim(@consumer, athanor_id, owner, @lease_ms) do
       under_claim(actor, claim)
     else
@@ -185,6 +198,13 @@ defmodule Opus.Brain.Cleanup do
       )
 
       {:error, :crashed}
+  end
+
+  # The claim's owner: a test's own, or the open activation.
+  defp owner(opts) do
+    with :error <- Keyword.fetch(opts, :owner),
+         :none <- Arca.ControlPlane.owner(),
+         do: {:error, :not_owner}
   end
 
   # The newest claim is given up at the end, whatever the drain did.

@@ -42,6 +42,10 @@ config :arca, Arca.Repo, show_sensitive_data_on_connection_error: true
 config :sanctum,
   secret_key_base: "dev_secret_key_base_min_64_chars_for_aes256_key_derivation_padding!"
 
+# The development CYFR's id, unless CYFR_INSTANCE_ID sets another
+# (config/runtime.exs): its file records it.
+config :cyfr, :instance_id, "devdevdevdevdev2"
+
 config :sanctum, :crypto_keyring, %{
   primary: "dev",
   keys: %{"dev" => :crypto.hash(:sha256, "cyfr-dev-keyring")}

@@ -399,7 +399,7 @@ defmodule Arca.ExecutionAttemptsTest do
         fn parent, _attempt ->
           {:ok, _} =
             ExecutionAttempts.takeover(actor, parent.id,
-              boot_id: Prima.Boot.id(),
+              boot_id: Arca.Test.SuiteBoot.activation(),
               lease_until: ExecutionAttempts.lease_until(),
               grant: :stored,
               verify: &Arca.Test.Actor.admits/1

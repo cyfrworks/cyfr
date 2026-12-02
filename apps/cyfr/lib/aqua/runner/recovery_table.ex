@@ -19,6 +19,12 @@ defmodule Aqua.Runner.RecoveryTable do
   moved, or which left the state it was read in, belongs to whoever moved
   it and has no action.
 
+  A take whose own transaction finds this member's slot lost
+  (`:not_owner`) wrote nothing, and the plan is refused
+  `{:error, :control_plane_lost}` with nothing taken after it: the
+  thread's turns are the slot holder's to recover, and a runner that
+  lost its slot acts on none of them.
+
   Every take here goes through the thread's claim, in the transaction
   that counts the recovery (`Aqua.Tape.bump_recovery/2`,
   `pause_recovered/3`), so a member that did not take the claim cannot
@@ -41,7 +47,9 @@ defmodule Aqua.Runner.RecoveryTable do
 
   @doc """
   The action for every open root turn of the thread, oldest first.
-  A store that cannot answer refuses: no plan is not an empty plan.
+  A store that cannot answer refuses: no plan is not an empty plan. A
+  take that finds this member's slot lost refuses
+  `{:error, :control_plane_lost}`.
   """
   @spec plan(Context.t(), String.t()) :: {:ok, [action()]} | {:error, term()}
   def plan(%Context{} = ctx, thread_id), do: plan_turns(ctx, thread_id, fn _turn -> true end)
@@ -56,10 +64,14 @@ defmodule Aqua.Runner.RecoveryTable do
 
   defp plan_turns(ctx, thread_id, wanted?) do
     with {:ok, turns} <- Tape.open_turns(ctx, thread_id) do
-      {:ok,
-       turns
-       |> Enum.filter(wanted?)
-       |> Enum.flat_map(&List.wrap(action(ctx, &1)))}
+      turns
+      |> Enum.filter(wanted?)
+      |> Enum.reduce_while({:ok, []}, fn turn, {:ok, planned} ->
+        case action(ctx, turn) do
+          {:error, :control_plane_lost} = lost -> {:halt, lost}
+          action -> {:cont, {:ok, planned ++ List.wrap(action)}}
+        end
+      end)
     end
   end
 
@@ -126,6 +138,9 @@ defmodule Aqua.Runner.RecoveryTable do
       {:ok, paused} ->
         {:wait, paused}
 
+      {:error, :not_owner} ->
+        {:error, :control_plane_lost}
+
       {:error, reason} when reason in @moved ->
         nil
 
@@ -144,6 +159,9 @@ defmodule Aqua.Runner.RecoveryTable do
 
       {:error, :recovery_exhausted} ->
         {:uncertain, turn, "the turn was interrupted too many times"}
+
+      {:error, :not_owner} ->
+        {:error, :control_plane_lost}
 
       {:error, reason} when reason in @moved ->
         nil

@@ -44,7 +44,6 @@ defmodule CyfrWeb do
       Plugs.BrowserCSP,
       Plugs.CORS,
       Plugs.CallIdentity,
-      Plugs.ControlPlaneOwnership,
       Plugs.FrameRequest,
       Plugs.MCPOrigin,
       Plugs.MCPRateLimit,

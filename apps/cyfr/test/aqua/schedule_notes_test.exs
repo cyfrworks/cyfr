@@ -172,14 +172,14 @@ defmodule Aqua.ScheduleNotesTest do
     cadence = %{next_after: &{:ok, DateTime.add(&1, 3600, :second)}, missed_bound_ms: 600_000}
 
     {:ok, occurrence} =
-      ScheduleOccurrences.claim(%{schedule | next_run_at: due}, Prima.Boot.id(), cadence)
+      ScheduleOccurrences.claim(%{schedule | next_run_at: due}, activation(), cadence)
 
     execution_id = Prima.UUID7.execution_id()
     actor = Prima.Actor.in_athanor(schedule.athanor_id)
 
     {:ok, 1} =
       Arca.Repo.transaction(fn ->
-        ScheduleOccurrences.start!(actor, occurrence.id, Prima.Boot.id(), execution_id)
+        ScheduleOccurrences.start!(actor, occurrence.id, activation(), execution_id)
       end)
 
     # The schedule row as the scheduler reads it before the run.
@@ -536,7 +536,7 @@ defmodule Aqua.ScheduleNotesTest do
 
       with_between(context)
       node = "node-sched-#{System.unique_integer([:positive])}"
-      {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       {:ok, slot: slot}
     end
 
@@ -695,7 +695,7 @@ defmodule Aqua.ScheduleNotesTest do
 
   defp take_over!(%{node: node, generation: generation, fence: fence}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1, fence: fence + 1]
       )
 
@@ -706,11 +706,17 @@ defmodule Aqua.ScheduleNotesTest do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [lease_until: past]
       )
 
     :ok
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end
 

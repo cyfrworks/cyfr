@@ -63,7 +63,7 @@ defmodule Aqua.Nudge do
 
   ## The tick
 
-  Every minute this process reads the cell's workspace threads that read
+  Every minute this process reads the CYFR's workspace threads that read
   working, needs you or error, a page at a time
   (`Arca.TurnStorage.nudge_candidates/2`), and works each page's
   athanors in turn under each one's job claim (`Arca.JobClaims`, kind
@@ -179,7 +179,7 @@ defmodule Aqua.Nudge do
       %{}
   end
 
-  # The cell's candidates a page at a time, each page's athanors worked as
+  # The CYFR's candidates a page at a time, each page's athanors worked as
   # they come: what one landed stays landed whatever a later page does,
   # and a page not read ends the tick.
   defp pages(cursor, answers) do
@@ -209,19 +209,18 @@ defmodule Aqua.Nudge do
   defp merged(_first, second), do: second
 
   # One athanor's candidates, under its claim, given up when the work
-  # ends.
+  # ends. The claim is the open activation's (`Arca.ControlPlane.owner/0`),
+  # read at each claim; with no opening nothing is claimed.
   defp athanor(athanor_id, threads) do
-    case JobClaims.claim("aqua_nudge", athanor_id, Prima.Boot.id(), @lease_ms) do
-      {:ok, claim} ->
-        {answer, last} = work(Prima.Actor.in_athanor(athanor_id), threads, claim)
-        _ = JobClaims.release(last)
-        answer
-
-      {:busy, _claim} ->
-        :busy
-
-      {:error, reason} ->
-        {:stopped, reason}
+    with {:ok, owner} <- Arca.ControlPlane.owner(),
+         {:ok, claim} <- JobClaims.claim("aqua_nudge", athanor_id, owner, @lease_ms) do
+      {answer, last} = work(Prima.Actor.in_athanor(athanor_id), threads, claim)
+      _ = JobClaims.release(last)
+      answer
+    else
+      :none -> {:stopped, :not_owner}
+      {:busy, _claim} -> :busy
+      {:error, reason} -> {:stopped, reason}
     end
   end
 

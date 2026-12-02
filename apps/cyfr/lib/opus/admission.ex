@@ -279,7 +279,7 @@ defmodule Opus.Admission do
   registry had acknowledged before the row was read
   (`Compendium.acknowledged_projection_epoch/3`, after its barrier); a
   cached row answers only a read that finds that epoch still standing, so
-  a delete, a republish or a re-pull on any server of the cell is a miss
+  a delete, a republish or a re-pull on any server of the CYFR is a miss
   here from the read after it. An unresolvable reference answers
   Compendium's own refusal (`{:not_found, {:entry, reference}}` for
   one the registry does not hold), and a registry whose epoch cannot be
@@ -316,7 +316,7 @@ defmodule Opus.Admission do
   Admit one run of `reference` with `input`, its call document
   (`Prima.Call`), in `ctx`, under `opts[:authority]`.
 
-  In order: this boot must believe it owns the control plane, from its
+  In order: this opening must believe it holds the lease, from its
   cached standing alone (`Arca.ControlPlane.held?/0`, a fast path that
   refuses `{:error, :control_plane_lost}` with no query); the input must
   be a call document, exactly `function`, a canonical function name, and
@@ -384,7 +384,7 @@ defmodule Opus.Admission do
   def admit(%Context{} = ctx, reference, input, opts)
       when is_binary(reference) and is_map(input) and is_list(opts) do
     # Every road into the engine — root, child, cron, webhook — is admitted
-    # here, so a member that holds no slot in the cell admits nothing. This
+    # here, so a member that holds no slot admits nothing. This
     # term read is the fast path only: the admitting transaction verifies
     # the slot on the database and refuses `:not_owner` as a barrier.
     if Arca.ControlPlane.held?() do
@@ -844,8 +844,8 @@ defmodule Opus.Admission do
   defp check_public_rate_buckets(_run, _authority, _limits), do: :ok
 
   # Buckets key on the {athanor, bucket} pair, so every credential of an
-  # athanor shares them — and so do the members of the cell, which is where the
-  # count lives. A rate authority that cannot answer refuses: a configured
+  # athanor shares them, in the CYFR's file, which is where the count
+  # lives. A rate authority that cannot answer refuses: a configured
   # limit must be enforceable. A refusal of the limit is recorded as a
   # policy denial of the run's reagent, naming the bucket that refused.
   defp check_rate(run, bucket, %Prima.Limits{} = limits) do
@@ -998,11 +998,38 @@ defmodule Opus.Admission do
     :ok
   end
 
+  # The opening the run is admitted for is read once, here: the admission
+  # verifies it in its own transaction (`Arca.Execution.admit/2`: the
+  # holder of an attempt held here, the claimant of a dispatched one), and
+  # the attempt acts for that same activation, never for one read again
+  # after the commit. With no opening acting the run is refused as a lost
+  # slot, with nothing written.
   defp admit_row(run) do
-    with :ok <- Record.write_started(run.ctx, run.close.record, run.close.admission) do
+    with {:ok, activation} <- acting(),
+         :ok <-
+           Record.write_started(
+             run.ctx,
+             run.close.record,
+             held_by(run.close.admission, activation)
+           ) do
       Telemetry.execute_start(run.close.record)
-      {:ok, put_in(run, [:close, Access.key!(:started)], true)}
+
+      {:ok,
+       run |> put_in([:close, Access.key!(:started)], true) |> Map.put(:activation, activation)}
     end
+  end
+
+  defp acting do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> {:ok, activation}
+      :none -> {:error, :not_owner}
+    end
+  end
+
+  defp held_by(admission, activation) do
+    if Keyword.get(admission, :service_id),
+      do: Keyword.put(admission, :claimant, activation),
+      else: Keyword.put_new(admission, :boot_id, activation)
   end
 
   # The attempt opens last, once nothing after it can refuse the run.
@@ -1030,7 +1057,8 @@ defmodule Opus.Admission do
         step_spans: run.opts[:step_spans],
         worker: run.opts[:worker],
         service_id: run.opts[:service_id],
-        boot_id: run.opts[:boot_id] || Record.boot_id(),
+        boot_id: run.opts[:boot_id] || run.activation,
+        activation: run.activation,
         deadline: run.deadline,
         digest: run.entry["digest"],
         # The release admitted, as the row the executable was selected from
@@ -1087,7 +1115,7 @@ defmodule Opus.Admission do
       deadline: run.deadline,
       step: run.opts[:step],
       service: run.opts[:service_id],
-      boot: run.opts[:boot_id] || Record.boot_id()
+      boot: run.opts[:boot_id] || run.activation
     }
   end
 

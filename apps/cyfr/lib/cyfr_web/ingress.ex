@@ -67,6 +67,39 @@ defmodule CyfrWeb.Ingress do
   listener sends, success, error and a refusal made before any pipeline
   alike, its own socket refusal among them.
 
+  ## The CYFR a request reaches
+
+  Straight after the tag, before the endpoint reads anything of the
+  request, a cookie among it, and before the origin check, the route (the listener, the request's host as its routing
+  key and, on the tunnel, the peer, `Cyfr.Instances.Route`) is resolved
+  through the port (`Cyfr.Instances.Resolver.acquire/1`), and the
+  request takes a ticket of that opening's gate
+  (`Cyfr.Instances.Gate.admit/1`), returned when the endpoint's call
+  returns and kept by an upgraded connection for its socket's life. A
+  route no CYFR here answers to is refused 404 with a body that names
+  nothing; one whose CYFR is closing 503 with `Retry-After: 5`, "This
+  CYFR is resting. Try again in a moment."; one whose CYFR cannot be
+  served now 503, "This CYFR is being looked after. Try again later.",
+  a refusal logged as the admission decision a lost lease always made
+  (class `not_owner`, under request and call ids minted here). While an
+  opening is live and its gate is shut, the decision is recorded in its
+  file; between openings this server holds no file and writes nothing to
+  one, so the refusal is counted (`[:cyfr, :sanctum, :decision, :lost]`)
+  and logged, and no row is written.
+  On the proxy listener the host is the one the trusted proxy forwards,
+  so a request for any host but a CYFR's browser address is refused
+  there, and one whose request target names another host than its `Host`
+  header (an absolute-form target), or whose host has an empty label, is
+  refused 404 before any CYFR is asked. The one request no CYFR is chosen
+  for is the machine's health on the loopback listener (`/api/health` and below), which a probe reads
+  whatever is open: it takes no ticket and says why it is not ready
+  rather than being refused. On the proxy and tunnel listeners health is
+  resolved like every other request. Choosing the CYFR discharges no other check: the origin check
+  above and the tunnel's below run after it. A socket's connect is
+  admitted as a request is, from its `connect_info` (`admit_connect/1`):
+  its process takes a ticket of the gate of the CYFR the connect reaches
+  and holds it for the socket's life.
+
   ## The tunnel listener
 
   The tunnel listener decides every request before it routes it, a
@@ -96,11 +129,13 @@ defmodule CyfrWeb.Ingress do
 
   @behaviour Plug
 
-  import Plug.Conn, only: [get_req_header: 2, register_before_send: 2]
+  import Plug.Conn,
+    only: [get_req_header: 2, halt: 1, put_resp_header: 3, register_before_send: 2, send_resp: 3]
 
   require Logger
 
-  alias CyfrWeb.Plugs.ApiSecurityHeaders
+  alias Cyfr.Instances.{Gate, Resolver, Route}
+  alias CyfrWeb.Plugs.{ApiSecurityHeaders, CallIdentity}
 
   # The proxy and tunnel listeners' child ids under the endpoint's
   # supervisor, the names the admission roster and the listener census
@@ -113,6 +148,16 @@ defmodule CyfrWeb.Ingress do
   @setup_pages [["setup"], ["login"]]
   @setup_sockets [["live", "websocket"], ["device", "websocket"]]
   @static_paths CyfrWeb.static_paths()
+
+  # How many lines a minute a refusal's warning writes per key: a client's
+  # flood of refused requests cannot fill the log.
+  @refusals_logged 5
+
+  # The ticket a socket's connect took inside the request that carries
+  # its upgrade, in that request's process: kept for the socket's life
+  # when the request ends upgraded, returned with the request's own
+  # ticket when it does not (`holding/3`).
+  @connect_ticket {__MODULE__, :connect_ticket}
 
   @doc false
   # Phoenix's adapter callback: the endpoint's listeners as children of
@@ -304,29 +349,191 @@ defmodule CyfrWeb.Ingress do
   @impl Plug
   def call(conn, {:tunnel, module, opts, sockets}) do
     conn = Sanctum.ClientIp.put_ingress(conn, :tunnel)
+    peered = Sanctum.ClientIp.put_peer(conn)
 
-    case conn.path_info do
-      ["link", "control"] ->
-        CyfrWeb.Ingress.LinkControl.call(conn)
+    peer =
+      case peered do
+        {:ok, peered} -> Sanctum.ClientIp.peer(peered)
+        _none_or_invalid -> nil
+      end
 
-      path ->
-        case Sanctum.ClientIp.put_peer(conn) do
-          {:ok, conn} -> tunnel(conn, path, module, opts, sockets)
-          _none_or_invalid -> CyfrWeb.ApiError.halt(conn, 400, :link_peer_invalid, nil)
-        end
-    end
+    # The CYFR is chosen first; the link's own checks run after the
+    # choice, as they ran before it.
+    admitted(conn, Route.new(:tunnel, conn.host, peer), fn conn ->
+      case {conn.path_info, peered} do
+        {["link", "control"], _peered} ->
+          CyfrWeb.Ingress.LinkControl.call(conn)
+
+        {path, {:ok, conn}} ->
+          tunnel(conn, path, module, opts, sockets)
+
+        {_path, _none_or_invalid} ->
+          CyfrWeb.ApiError.halt(conn, 400, :link_peer_invalid, nil)
+      end
+    end)
   end
 
   def call(conn, {ingress, module, opts, sockets}) do
     conn = conn |> Sanctum.ClientIp.put_ingress(ingress) |> listener(ingress)
 
-    case socket_origin(conn, ingress, sockets) do
-      :ok ->
+    cond do
+      machine_health?(ingress, conn.path_info) ->
         module.call(conn, opts)
 
-      {:refused, origin} ->
-        refuse_origin(conn, ingress, origin)
+      route = route(conn, ingress) ->
+        admitted(conn, route, fn conn ->
+          case socket_origin(conn, ingress, sockets) do
+            :ok ->
+              module.call(conn, opts)
+
+            {:refused, origin} ->
+              refuse_origin(conn, ingress, origin)
+          end
+        end)
+
+      true ->
+        refuse_route(conn, :unknown)
     end
+  end
+
+  # The route a request names. On the proxy listener its host is the one
+  # the trusted proxy forwards: the one `Host` header, whose routing key
+  # an absolute-form request target's authority (the host Bandit chose)
+  # must share. A host with no key (`Cyfr.Instances.Route.routing_host/1`:
+  # an empty label, a malformed authority) is no browser address's.
+  # Either refusal is `nil`: no CYFR is asked.
+  defp route(conn, :loopback), do: Route.new(:loopback, conn.host)
+
+  defp route(conn, :proxy) do
+    route = Route.new(:proxy, conn.host)
+
+    with [forwarded] <- get_req_header(conn, "host"),
+         key when is_binary(key) and key != "" <- route.host,
+         ^key <- Route.routing_host(forwarded) do
+      route
+    else
+      _disagrees_or_no_key -> nil
+    end
+  end
+
+  # The machine's health, asked on its own listener: answered whatever
+  # CYFR is open, with no ticket, so a probe reads why it is not ready (the
+  # lease lost, no opening live) and not a refusal. Elsewhere health is a
+  # CYFR's request like any other.
+  defp machine_health?(:loopback, ["api", "health" | _rest]), do: true
+  defp machine_health?(_ingress, _path), do: false
+
+  @doc """
+  Admit a socket's connect, as a request is admitted: the CYFR its
+  `connect_info` reaches (the listener's tag in `:x_headers`, the
+  request's `:uri` and, on the tunnel, the peer), and a ticket of that
+  opening's gate for the calling process, the socket's, which holds it
+  for the socket's life (its death returns it). Inside a listener's
+  request the ticket is the upgrade's: a request that does not end
+  upgraded, its upgrade failing after the connect, returns it when the
+  endpoint's call returns. Answers the instance the
+  connect was admitted for, or why none: a `connect_info` that names no
+  listener or no host reaches no CYFR, and a gate that admits nothing
+  (shut, or its lease past its countdown) refuses the connect though the
+  route still names its opening.
+  """
+  @spec admit_connect(map()) ::
+          {:ok, Prima.Instance.t()}
+          | {:error, Cyfr.Instances.Resolver.refusal() | :closing | :closed}
+  def admit_connect(connect_info) when is_map(connect_info) do
+    with entry when entry != nil <- Sanctum.ClientIp.ingress_from_connect_info(connect_info),
+         %URI{host: host} when is_binary(host) <- Map.get(connect_info, :uri),
+         route = Route.new(entry, host, Sanctum.ClientIp.peer_from_connect_info(connect_info)),
+         {:ok, instance} <- Resolver.acquire(route),
+         {:ok, ticket} <- Gate.admit(instance) do
+      Process.put(@connect_ticket, ticket)
+      {:ok, instance}
+    else
+      {:error, refusal} -> {:error, refusal}
+      _no_listener_or_host -> {:error, :unknown}
+    end
+  end
+
+  # The route's CYFR and a ticket of its gate, then `serve`, before any
+  # plug reads a cookie; or the refusal a person reads, the endpoint
+  # untouched. A gate that ended between the choice and the ticket is
+  # refused as unavailable: the next opening serves.
+  defp admitted(conn, route, serve) do
+    with {:ok, instance} <- Resolver.acquire(route),
+         {:ok, ticket} <- Gate.admit(instance) do
+      holding(conn, ticket, serve)
+    else
+      {:error, reason} when reason in [:closed, :unavailable] ->
+        conn |> not_admitting(route.entry) |> refuse_route(:unavailable)
+
+      {:error, reason} ->
+        refuse_route(conn, reason)
+    end
+  end
+
+  # No opening admits the request: the lease is lost, or no opening is
+  # live. That is an admission refusal made before any pipeline, so it is
+  # logged, and recorded once while an opening is live and its gate shut,
+  # as the stale owner's refusal always was, under a request and call id
+  # minted here: class not_owner, no actor, a null tenant
+  # (`CyfrWeb.Plugs.CallIdentity`). Between openings no decision writer
+  # runs, since no file is held: the refusal is counted and logged, and
+  # no row is written. A host no CYFR answers to records nothing.
+  defp not_admitting(conn, ingress) do
+    if Prima.RateLimiter.check({__MODULE__, :not_admitting, ingress}, @refusals_logged, 60_000) ==
+         :ok do
+      Logger.warning(
+        "[CyfrWeb.Ingress] refused a request on the #{ingress} listener: no opening of " <>
+          "this CYFR admits it now (its lease is lost, or no opening is live)"
+      )
+    end
+
+    conn
+    |> CallIdentity.mint()
+    |> CallIdentity.refused(Sanctum.Refusals.classify(:control_plane_lost))
+  end
+
+  # The ticket is returned when the endpoint's call returns, a raise
+  # among the ways it returns, with the one a socket's connect took in
+  # the request. An upgraded connection keeps both: its process lives as
+  # long as its socket, and its death returns them.
+  defp holding(conn, ticket, serve) do
+    conn =
+      try do
+        serve.(conn)
+      catch
+        kind, reason ->
+          release([ticket | List.wrap(Process.delete(@connect_ticket))])
+          :erlang.raise(kind, reason, __STACKTRACE__)
+      end
+
+    tickets = [ticket | List.wrap(Process.delete(@connect_ticket))]
+    if conn.state != :upgraded, do: release(tickets)
+    conn
+  end
+
+  defp release(tickets), do: Enum.each(tickets, &Gate.release/1)
+
+  # The three answers a route can be refused with, as a person reads
+  # them. The 404 names nothing, so a host that is no CYFR's learns
+  # nothing of the ones that are.
+  defp refuse_route(conn, :unknown), do: refusal(conn, 404, "Not found.")
+
+  defp refuse_route(conn, :closing) do
+    conn
+    |> put_resp_header("retry-after", "5")
+    |> refusal(503, "This CYFR is resting. Try again in a moment.")
+  end
+
+  defp refuse_route(conn, :unavailable),
+    do: refusal(conn, 503, "This CYFR is being looked after. Try again later.")
+
+  defp refusal(conn, status, sentence) do
+    conn
+    |> put_resp_header("content-type", "text/plain; charset=utf-8")
+    |> put_resp_header("cache-control", "no-store")
+    |> send_resp(status, sentence)
+    |> halt()
   end
 
   # A tunnel peer's request, decided before it is routed: a peer on the
@@ -389,7 +596,6 @@ defmodule CyfrWeb.Ingress do
     CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
   end
 
-  @refusals_logged 5
   @origin_bytes 200
 
   @doc """

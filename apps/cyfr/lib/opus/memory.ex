@@ -23,7 +23,7 @@ defmodule Opus.Memory do
   ## The poller
 
   Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint, while
-  it holds its slot (`Arca.ControlPlane.held?/0`) and the `memory` claim
+  an opening acts (`Arca.ControlPlane.owner/0`) and holds the `memory` claim
   (`Arca.JobClaims`), leased for three polls. It
   asks after the rev the endpoint's row last stored and pages by rev, at
   most `Prima.LocusPool.max_counters/0` counters of one endpoint in one
@@ -329,7 +329,9 @@ defmodule Opus.Memory do
   @doc """
   Start the poller. `opts`: `:programs` (`Opus.Programs.start_link/1`'s
   options, whose local box's URL and key it asks), `:endpoints` (the endpoints a test asks instead of the
-  configured ones), `:owner` (default `Prima.Boot.id/0`) and `:name`. It
+  configured ones), `:owner` (the claim's owner; by default the activation
+  that holds the lease, `Arca.ControlPlane.owner/0`, read at each poll)
+  and `:name`. It
   starts only when `:memory_enabled` (default true) or `:endpoints` is
   given.
   """
@@ -418,7 +420,7 @@ defmodule Opus.Memory do
      %{
        endpoints:
          Keyword.get_lazy(opts, :endpoints, fn -> endpoints(Keyword.get(opts, :programs, [])) end),
-       owner: Keyword.get(opts, :owner, Prima.Boot.id()),
+       owner: Keyword.get(opts, :owner),
        claim: nil,
        failing: %{}
      }}
@@ -446,8 +448,9 @@ defmodule Opus.Memory do
   def terminate(_reason, _state), do: :ok
 
   defp tick(state) do
-    with true <- Arca.ControlPlane.held?(),
-         {:ok, claim} <- claim(state.owner),
+    with {:ok, _acting} <- Arca.ControlPlane.owner(),
+         {:ok, owner} <- owner(state),
+         {:ok, claim} <- claim(owner),
          {:ok, slot} <- Arca.ControlPlane.member_slot() do
       outcomes = poll(state.endpoints, claim, slot)
       %{state | claim: claim, failing: failing(outcomes, state.failing)}
@@ -472,10 +475,15 @@ defmodule Opus.Memory do
     end
   end
 
+  # The claim's owner: a test's own, or the open activation, read at each
+  # poll since the poller lives across openings.
+  defp owner(%{owner: nil}), do: Arca.ControlPlane.owner()
+  defp owner(%{owner: owner}), do: {:ok, owner}
+
   # The claim, its lease moved three polls on: a live claim of this owner
   # answers itself unchanged, so it is renewed here.
   defp claim(owner) do
-    with {:ok, claim} <- JobClaims.claim(@kind, JobClaims.cell_key(), owner, @lease_ms) do
+    with {:ok, claim} <- JobClaims.claim(@kind, JobClaims.instance_key(), owner, @lease_ms) do
       JobClaims.renew(claim, @lease_ms)
     end
   end

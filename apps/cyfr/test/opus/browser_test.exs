@@ -2951,6 +2951,7 @@ defmodule Opus.BrowserTest do
   # Review round two, finding 8: a watch is a page's alone.
   describe "a watch from no page" do
     test "a paired device's call is refused, admits no watch and starts nothing", %{ctx: ctx} do
+      CyfrWeb.ServedInstance.serve()
       work = workspace!(ctx)
       paired = Sanctum.Test.Devices.paired!(ctx.user_id, "127.0.0.1")
       channel = Emissary.Web.DeviceChannel
@@ -2958,7 +2959,11 @@ defmodule Opus.BrowserTest do
 
       {:ok, state} =
         channel.connect(%{
-          connect_info: %{peer_data: peer, x_headers: [{"x-cyfr-ingress", "loopback"}]}
+          connect_info: %{
+            peer_data: peer,
+            x_headers: [{"x-cyfr-ingress", "loopback"}],
+            uri: URI.parse("http://localhost/device/websocket")
+          }
         })
 
       {:ok, state} = channel.init(state)

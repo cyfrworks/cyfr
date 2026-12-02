@@ -170,6 +170,8 @@ defmodule Arca do
       Files,
       Health,
       InstallationClaims,
+      Instance,
+      Instance.Target,
       Invitations,
       JobClaims,
       Layouts,

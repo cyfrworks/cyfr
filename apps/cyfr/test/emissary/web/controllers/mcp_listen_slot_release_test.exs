@@ -15,12 +15,12 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
     Cyfr.Test.Settings.put("mcp_subscription_max_ms", 50)
     on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
 
-    # The lease can be lost after the endpoint's ownership check. Separate
-    # authentication from controller dispatch to put that loss between them.
+    # The lease can be lost after the ingress admitted the request.
+    # Separate authentication from controller dispatch to put that loss
+    # between them.
     authenticated =
       conn
       |> CyfrWeb.Plugs.CallIdentity.call([])
-      |> CyfrWeb.Plugs.ControlPlaneOwnership.call([])
       |> CyfrWeb.Plugs.Authenticate.call(
         CyfrWeb.Plugs.Authenticate.init(errors: Emissary.Web.MCPError)
       )
@@ -29,6 +29,20 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
     assert authenticated.assigns.context.authenticated
     assert is_binary(authenticated.assigns.context.session_token_hash)
 
+    test = self()
+    lost = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        lost,
+        [:cyfr, :sanctum, :decision, :lost],
+        fn _event, measurements, metadata, _config ->
+          send(test, {:lost, measurements, metadata})
+        end,
+        nil
+      )
+
+    on_exit(fn -> :telemetry.detach(lost) end)
     Arca.ControlPlane.record(:lost)
     first = Emissary.Web.MCPController.handle(authenticated, message())
 
@@ -39,7 +53,11 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
 
     assert [request_id] = get_resp_header(first, "x-request-id")
 
-    assert [%{tool: "stream:mcp_servers.changes", admission: "refused"}] =
+    # Made without the slot, the refusal writes nothing to the file this
+    # member no longer holds: it is counted lost, and no row is written.
+    assert_receive {:lost, %{count: 1}, %{stage: :append}}, 1_000
+
+    assert [] =
              Arca.Repo.all(
                from(d in Arca.Schemas.DecisionLog,
                  where: d.request_id == ^request_id,

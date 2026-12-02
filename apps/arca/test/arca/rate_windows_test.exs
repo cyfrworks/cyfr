@@ -3,7 +3,7 @@
 
 defmodule Arca.RateWindowsTest do
   @moduledoc """
-  The consented rate, claimed in the row the cell shares: two adjacent
+  The consented rate, claimed in the row the CYFR shares: two adjacent
   windows weighted at the boundary, a compare-and-set that lets two
   members increment one count only once, and a refusal whenever the row
   cannot be read.
@@ -47,7 +47,7 @@ defmodule Arca.RateWindowsTest do
     )
   end
 
-  # The cell's clock moves `ms` on for this bucket: its stored window
+  # The database's clock moves `ms` on for this bucket: its stored window
   # starts that much earlier, which is what a claim `ms` later reads. The
   # real clock moves on a few milliseconds between steps as well, so the
   # cases below use windows wide enough that such a drift decides nothing.
@@ -342,7 +342,7 @@ defmodule Arca.RateWindowsTest do
       assert {:ok, _} = RateWindows.claim(actor, live, 5, 60_000)
 
       # This case's own delta: it counts at least its two, whatever else
-      # the cell left behind.
+      # the suite left behind.
       assert RateWindows.purge_expired() >= 2
 
       assert row(actor, dead_narrow) == nil

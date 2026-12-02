@@ -79,6 +79,8 @@ defmodule Emissary.Web.DeviceChannelTest do
   @token String.duplicate("7a", 32)
 
   setup context do
+    # A connect is admitted first (`CyfrWeb.Ingress.admit_connect/1`).
+    CyfrWeb.ServedInstance.serve()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
     if context[:account], do: :ok, else: {:ok, glass: glass()}
@@ -93,7 +95,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert [{"/device", DeviceChannel, opts}] =
                Enum.filter(CyfrWeb.Endpoint.__sockets__(), &match?({"/device", _, _}, &1))
 
-      assert opts[:websocket][:connect_info] == [:peer_data, :x_headers]
+      assert opts[:websocket][:connect_info] == [:peer_data, :x_headers, :uri]
       assert opts[:longpoll] == false
     end
 
@@ -1740,13 +1742,29 @@ defmodule Emissary.Web.DeviceChannelTest do
       handler = "device-channel-test-lose-slot-#{System.unique_integer([:positive])}"
       :ok = :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.lose_slot/4, me)
       on_exit(fn -> :telemetry.detach(handler) end)
+      lost = "device-channel-test-lost-#{System.unique_integer([:positive])}"
+
+      :ok =
+        :telemetry.attach(
+          lost,
+          [:cyfr, :sanctum, :decision, :lost],
+          fn _event, measurements, metadata, _config ->
+            send(me, {:lost, measurements, metadata})
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(lost) end)
       result = send_frame(state, answer_message(request, key))
       :telemetry.detach(handler)
       assert_received :slot_lost
       # The slot is this member's again for what the test reads back.
       Arca.ControlPlane.record(:unclaimed)
 
-      assert_told(result, 1013, "unavailable", Prima.Refusal.message(:unavailable))
+      # Made without the slot, the refusal writes nothing to the file this
+      # member no longer holds: it is counted lost, and no row is written.
+      assert_told_unrecorded(result, 1013, "unavailable", Prima.Refusal.message(:unavailable))
+      assert_receive {:lost, %{count: 1}, %{stage: :append}}, 1_000
 
       assert Arca.Repo.all(
                from(c in Arca.Schemas.PairedClient,
@@ -2742,7 +2760,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       params: params,
       connect_info: %{
         peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
-        x_headers: [{"x-cyfr-ingress", Atom.to_string(entry)}]
+        x_headers: [{"x-cyfr-ingress", Atom.to_string(entry)}],
+        uri: URI.parse("http://localhost/device/websocket")
       }
     }
   end
@@ -3028,6 +3047,20 @@ defmodule Emissary.Web.DeviceChannelTest do
     state
   end
 
+  # A refusal made after the member lost its slot: told as `assert_told/4`
+  # tells it, with no decision row, since nothing is written to a file the
+  # member no longer holds.
+  defp assert_told_unrecorded(result, code, class, sentences) do
+    assert {:stop, :normal, {^code, ^class}, [{:text, json}], state} = result
+
+    assert {:ok, {:refused, %{error: %{"class" => ^class, "message" => sentence}}}} =
+             Device.decode(Jason.decode!(json), :home)
+
+    assert sentence in List.wrap(sentences)
+    assert_closed(state, 0)
+    state
+  end
+
   # A hello's or its answer's refusal: `refused` first, its class and the
   # refusal table's sentence (one of `sentences` when a list), then the
   # close in that class, one decision naming the same sentence, and a
@@ -3064,7 +3097,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   # Closed for good: every timer cancelled, and a frame of any kind, a
   # control frame or a timer the transport still delivers is acted on and
   # recorded never, and stops the connection.
-  defp assert_closed(state) do
+  defp assert_closed(state, recorded \\ 1) do
     assert state.closed == true
     assert is_nil(state.deadline) and is_nil(state.expiry) and is_nil(state.keepalive)
 
@@ -3085,7 +3118,7 @@ defmodule Emissary.Web.DeviceChannelTest do
     end
 
     refusals = Enum.filter(decisions_of(state.ctx.request_id), &(&1.admission == "refused"))
-    assert [_one] = refusals
+    assert length(refusals) == recorded
   end
 
   # One refusal for the connection, counted by its request id, and it is

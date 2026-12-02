@@ -1,0 +1,879 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Cyfr.InstancesTest do
+  @moduledoc """
+  The one file's owner: the opening the boot makes from the environment's
+  description, its lease under the opening's activation, and what losing
+  that lease does.
+
+  The lease writes the process-wide standing record, so this file runs
+  alone and puts back what it found; each case starts from erased.
+  """
+
+  use ExUnit.Case, async: false
+
+  import Ecto.Query, only: [from: 1]
+
+  alias Arca.ControlPlane
+  alias Cyfr.Instances
+  alias Cyfr.Instances.{Gate, Lease}
+  alias Prima.Instance
+
+  @standing_key {Arca.ControlPlane, :standing}
+  @generation_key {Arca.ControlPlane, :generation}
+  @slot_key {Arca.ControlPlane, :slot}
+  @declared_key {Arca.ControlPlane, :declared}
+
+  setup tags do
+    Arca.Test.Sandbox.setup!(tags)
+    Process.flag(:trap_exit, true)
+
+    for key <- keys(), do: Prima.Test.Env.erase_persistent_term(key)
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+
+    :ok
+  end
+
+  defp keys, do: [@standing_key, @generation_key, @slot_key, @declared_key]
+
+  # An opening of the file that is open: its lease is taken under the open
+  # file's activation, since a slot of any other is not the opening's
+  # (`Arca.ControlPlane.member_slot/0`), and its gate under an id of its
+  # own, beside the suite's.
+  defp opening,
+    do: %Instance{id: Instance.new_id(), activation: Arca.Test.SuiteBoot.activation()}
+
+  # Another opening's activation, which the open file is not.
+  defp activation, do: %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
+
+  # A lease, declared open, and a gate for `instance`, as an opening starts
+  # them, under the test's supervisor.
+  defp open!(instance, opts \\ []) do
+    lease = lease!(instance, opts)
+    :ok = ControlPlane.declare_open(instance.activation)
+    start_supervised!(Supervisor.child_spec({Gate, {instance, []}}, id: {:gate, instance}))
+    lease
+  end
+
+  # Temporary, so a lease that exits is not restarted.
+  defp lease!(instance, opts \\ []) do
+    start_supervised!(
+      Supervisor.child_spec({Lease, {instance, [renew_ms: :timer.hours(1)] ++ opts}},
+        id: {:lease, instance},
+        restart: :temporary
+      )
+    )
+  end
+
+  # One renew tick, sent and waited on: the lease's own timer is set
+  # beyond every case here.
+  defp tick(pid) do
+    ref = Process.monitor(pid)
+    send(pid, :renew)
+
+    try do
+      _ = :sys.get_state(pid)
+      Process.demonitor(ref, [:flush])
+      :running
+    catch
+      :exit, _gone ->
+        receive do
+          {:DOWN, ^ref, :process, ^pid, reason} -> {:stopped, reason}
+        end
+    end
+  end
+
+  defp row!, do: Arca.Repo.one!(from(l in Arca.Schemas.Lease))
+
+  defp expire! do
+    past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+    {1, _} = Arca.Repo.update_all(from(l in Arca.Schemas.Lease), set: [lease_until: past])
+    :ok
+  end
+
+  describe "the boot's opening" do
+    test "opens exactly the environment's description, once" do
+      description = Cyfr.RuntimeConfig.instance_description()
+      assert Cyfr.Instances.Configured.boot() == [description]
+      assert [%Instance{id: id} = open] = Instances.open_instances()
+      assert id == description.id
+      assert {:ok, ^open} = Instances.fetch(id)
+
+      # The file the opening holds is the description's, under its
+      # activation.
+      assert {:ok, ^open, target} = Arca.Instance.current()
+      assert target.database == description.database
+      assert target.storage == description.storage
+    end
+
+    test "a second caller in this BEAM joins the opening and gets its instance" do
+      [open] = Instances.open_instances()
+      assert {:ok, ^open} = Instances.open(Cyfr.RuntimeConfig.instance_description())
+      assert Instances.open_instances() == [open]
+    end
+
+    test "another CYFR sharing the open one's database is refused before anything starts" do
+      shared = %{Cyfr.RuntimeConfig.instance_description() | id: Instance.new_id()}
+      assert {:error, {:shared, :database}} = Instances.open(shared)
+    end
+  end
+
+  describe "the lease" do
+    test "is taken under the opening's activation and released at its stop" do
+      instance = opening()
+      lease = open!(instance)
+
+      assert %{owner: owner, generation: generation} = row!()
+      assert owner == instance.activation
+      assert ControlPlane.held?()
+
+      :ok = stop_supervised({:lease, instance})
+      refute Process.alive?(lease)
+      assert DateTime.compare(row!().lease_until, Arca.ServerMetaStorage.now!()) != :gt
+      assert row!().generation == generation
+    end
+
+    test "a renewal that finds the row taken ends the activation: its gate admits nothing" do
+      first = opening()
+      lease = open!(first)
+      {:ok, _ticket} = Gate.admit(first)
+
+      # Another holder took the row over: its fence moved under this one.
+      {1, _} =
+        Arca.Repo.update_all(from(l in Arca.Schemas.Lease),
+          inc: [fence: 1, generation: 1],
+          set: [owner: Instance.new_activation()]
+        )
+
+      assert {:stopped, {:lease_lost, _}} = tick(lease)
+      assert Gate.state(first) == :closed
+      assert {:error, :closed} = Gate.admit(first)
+      refute ControlPlane.held?()
+    end
+
+    test "the next opening is another activation, which takes the row over once it lapsed" do
+      first = opening()
+      lease = open!(first)
+      %{generation: generation, fence: fence} = row!()
+      {:ok, ended_slot} = ControlPlane.member_slot()
+
+      # The first opening's lease ran out without a renewal; its successor
+      # takes the row over, one generation on.
+      expire!()
+      assert {:stopped, {:lease_lost, _}} = tick(lease)
+
+      # The ended opening's gate goes with it, as its owner stops it.
+      :ok = stop_supervised({:gate, first})
+      next = %Instance{first | activation: Instance.new_activation()}
+      refute Instance.same?(first, next)
+      _lease = lease!(next)
+
+      assert %{owner: owner, generation: taken, fence: taken_fence} = row!()
+      assert owner == next.activation
+      assert taken == generation + 1
+      assert taken_fence > fence
+
+      # A write made with the ended activation's slot is refused in its
+      # own transaction.
+      assert {:ok, :lost} =
+               Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(ended_slot) end)
+    end
+
+    test "with the database out of reach, the opening ends at the lease's known expiry and " <>
+           "admits nothing after it" do
+      instance = opening()
+      lease = open!(instance)
+      assert {:ok, _ticket} = Gate.admit(instance)
+
+      # The row cannot be reached: a renewal before the known expiry
+      # records nothing and asks again, and the opening goes on.
+      Arca.Repo.query!("DROP TABLE leases")
+      assert tick(lease) == :running
+      assert {:ok, _ticket} = Gate.admit(instance)
+
+      # The known expiry passes on the opening's own countdown: admission
+      # ends at that instant, before any renewal, and the next renewal
+      # that cannot reach the row ends the opening.
+      :ok = ControlPlane.record({:held, 0})
+      refute ControlPlane.held?()
+      assert {:error, :closed} = Gate.admit(instance)
+
+      assert {:stopped, {:lease_lost, :expired}} = tick(lease)
+      assert Gate.state(instance) == :closed
+    end
+
+    test "an independent claimant of a held file is refused, and nothing is written" do
+      holder = opening()
+      _lease = open!(holder)
+
+      # The holder's row stands beyond a lease of the claimant's own, so
+      # the claimant does not wait it out.
+      until = DateTime.add(Arca.ServerMetaStorage.now!(), 60_000, :millisecond)
+      {1, _} = Arca.Repo.update_all(from(l in Arca.Schemas.Lease), set: [lease_until: until])
+      before = row!()
+
+      assert {:error, :held_elsewhere} =
+               Lease.start_link({activation(), [renew_ms: :timer.hours(1)]})
+
+      assert row!() == before
+    end
+
+    test "a server connected to another Erlang node refuses to start, before any take" do
+      assert {:error, {%RuntimeError{message: message}, _stack}} =
+               Lease.start_link({activation(), [nodes: fn -> [:other@host] end]})
+
+      assert message =~ "never distributed"
+      refute message =~ "node"
+      assert Arca.Repo.aggregate(from(l in Arca.Schemas.Lease), :count) == 0
+    end
+  end
+end
+
+defmodule Cyfr.InstancesOpeningTest do
+  @moduledoc """
+  The owner's opening, whole: `Cyfr.Instances.open/1` on a description of
+  a file of the case's own, with every step the suite's own boot leaves
+  out turned on (the lease, the database checks, the declared restore and
+  the storage reserve), and what each step that fails does to it.
+
+  One opening of a file runs in a BEAM at a time (`Arca.Instance` and the
+  pools are registered by name), and the suite runs its own. So each case
+  stops the suite's opening, opens CYFRs of its own on files in a folder
+  of its own, and at its end stops them, puts back every setting and
+  process-wide record it changed, and opens the suite's CYFR again, as the
+  boot opened it.
+  """
+
+  # Stops the suite's opening, which every other case's pool is: alone.
+  use ExUnit.Case, async: false
+
+  alias Arca.ControlPlane
+  alias Cyfr.Instances
+  alias Cyfr.Instances.{Description, Gate}
+  alias Cyfr.Instances.Registry, as: Openings
+  alias Prima.Instance
+
+  @moduletag :tmp_dir
+
+  @terms [
+    {Arca.ControlPlane, :standing},
+    {Arca.ControlPlane, :generation},
+    {Arca.ControlPlane, :slot}
+  ]
+
+  setup %{tmp_dir: dir} do
+    suite = Cyfr.RuntimeConfig.instance_description()
+    reserve = Arca.StorageReserve.state()
+
+    # Registered first, so it runs last: every setting and term a case
+    # changes is put back first (`Prima.Test.Env`, whose restores register
+    # after this).
+    on_exit(fn -> reopen!(suite, reserve) end)
+
+    :ok = close!(suite.id)
+    assert Arca.Instance.current() == :none
+
+    # Every case starts with no slot recorded and no claimant: each turns
+    # on what its opening needs.
+    for key <- @terms, do: Prima.Test.Env.erase_persistent_term(key)
+    seams(claim: false, checks: false, boot_work: false)
+
+    {:ok, dir: dir, suite: suite}
+  end
+
+  defp reopen!(suite, reserve) do
+    for {_id, owner, _type, _modules} <- DynamicSupervisor.which_children(Instances.Supervisor),
+        is_pid(owner),
+        do: DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
+
+    :ok = Arca.StorageReserve.put(reserve)
+
+    # As the boot opened it, then as the suite's helper left its pool and
+    # its settings (`Arca.Test.SuiteBoot`, `Cyfr.Test.Settings`).
+    {:ok, _instance} = Instances.open(suite)
+    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+    Arca.PlatformSettings.invalidate(:all)
+    Cyfr.Test.Settings.install!()
+  end
+
+  # The opening of `id`, stopped as the server's stop stops it.
+  defp close!(id) do
+    case Openings.lookup({:owner, id}) do
+      {:ok, owner, _footprint} ->
+        :ok = DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
+
+      :error ->
+        :ok
+    end
+  end
+
+  defp seams(opts) do
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, Keyword.fetch!(opts, :claim))
+    Prima.Test.Env.put_app_env(:cyfr, :database_checks_enabled, Keyword.fetch!(opts, :checks))
+
+    Prima.Test.Env.put_app_env(
+      :cyfr,
+      :provisioning_boot_enabled,
+      Keyword.fetch!(opts, :boot_work)
+    )
+  end
+
+  # A CYFR of the case's own: the suite's description with another id, a
+  # file and a storage root in the case's folder.
+  defp description(suite, dir, overrides \\ []) do
+    storage = Path.join(dir, "storage")
+    File.mkdir_p!(storage)
+
+    struct!(
+      suite,
+      [id: Instance.new_id(), database: Path.join(dir, "cyfr.db"), storage: {:local, storage}] ++
+        overrides
+    )
+  end
+
+  defp keyring(label) do
+    %{ring: %{primary: label, keys: %{label => :crypto.strong_rand_bytes(32)}}, accept: nil}
+  end
+
+  # What a refused opening leaves: no opening of the CYFR, no owner, no
+  # file open in this BEAM, so nothing is served.
+  defp serves_nothing!(%Description{id: id}) do
+    assert Instances.open_instances() == []
+    assert Instances.fetch(id) == :error
+    assert Openings.lookup({:owner, id}) == :error
+    assert Arca.Instance.current() == :none
+  end
+
+  # The file read and written on a connection of its own, with no opening
+  # of it running, as an operator's tool reaches it.
+  defp sql!(database, statement, params \\ []) do
+    {:ok, conn} = Exqlite.Sqlite3.open(database)
+
+    try do
+      {:ok, prepared} = Exqlite.Sqlite3.prepare(conn, statement)
+      :ok = Exqlite.Sqlite3.bind(prepared, params)
+      {:ok, rows} = Exqlite.Sqlite3.fetch_all(conn, prepared)
+      :ok = Exqlite.Sqlite3.release(conn, prepared)
+      rows
+    after
+      Exqlite.Sqlite3.close(conn)
+    end
+  end
+
+  # The opening's lease process, as its owner's opening supervises it.
+  defp lease_of(%Instance{id: id}) do
+    {:ok, owner, _footprint} = Openings.lookup({:owner, id})
+    %{opening: opening} = :sys.get_state(owner)
+
+    Enum.find_value(Supervisor.which_children(opening), fn
+      {Cyfr.Instances.Lease, pid, _type, _modules} when is_pid(pid) -> pid
+      _other -> nil
+    end)
+  end
+
+  defp lease_row!,
+    do: Arca.Repo.one!(Arca.Schemas.Lease)
+
+  # Each of `calls` made in a task of its own while the owners' supervisor
+  # is held still, so none can register an owner: the supervisor goes on
+  # once every task waits on the call it made and at least `starts` starts
+  # of an owner wait at the supervisor. Then every answer, in `calls`'
+  # order.
+  defp queued(calls, starts) do
+    owners = Process.whereis(Instances.Supervisor)
+    :ok = :sys.suspend(owners)
+
+    tasks =
+      try do
+        tasks = Enum.map(calls, &Task.async/1)
+
+        Prima.Test.Wait.wait_until(
+          fn ->
+            Enum.all?(tasks, &(Process.info(&1.pid, :status) == {:status, :waiting})) and
+              starts_waiting(owners) >= starts
+          end,
+          5_000,
+          "every call made and #{starts} owner starts waiting"
+        )
+
+        tasks
+      after
+        :sys.resume(owners)
+      end
+
+    Task.await_many(tasks, 20_000)
+  end
+
+  defp starts_waiting(owners) do
+    {:messages, messages} = Process.info(owners, :messages)
+    Enum.count(messages, &match?({:"$gen_call", _from, {:start_child, _child}}, &1))
+  end
+
+  @doc false
+  # Holds the opening's settings step at its read of the settings, in the
+  # opening's own process (the parent of its file's supervisor), once the
+  # file and the lease are up; it goes on when the case sends `:go`.
+  def hold_settings_read(_event, _measurements, %{source: "platform_settings"}, {test, handler}) do
+    me = self()
+
+    with file when is_pid(file) <- Process.whereis(Arca.Instance),
+         {:parent, ^me} <- Process.info(file, :parent) do
+      :telemetry.detach(handler)
+      send(test, {:holding, me})
+
+      receive do
+        :go -> :ok
+      after
+        30_000 -> :ok
+      end
+    end
+  end
+
+  def hold_settings_read(_event, _measurements, _metadata, _config), do: :ok
+
+  describe "the lease, through the opening" do
+    test "a renewal that finds the row taken ends the activation; the next opening is another, " <>
+           "which takes the row over once it lapsed",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      description = description(suite, dir)
+
+      assert {:ok, first} = Instances.open(description)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^first}
+      assert %{owner: owner, generation: generation} = lease_row!()
+      assert owner == first.activation
+
+      # The slot a writer of this activation would name, captured now.
+      {:ok, ended_slot} = ControlPlane.member_slot()
+
+      # Another holder takes the row for a moment: its fence moves under
+      # this opening, and its lease runs out a second from now.
+      until = DateTime.add(Arca.ServerMetaStorage.now!(), 1_000, :millisecond)
+
+      {1, _} =
+        Arca.Repo.update_all(Arca.Schemas.Lease,
+          set: [owner: "another", lease_until: until],
+          inc: [generation: 1, fence: 1]
+        )
+
+      send(lease_of(first), :renew)
+
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^first}, 5_000
+      assert {:error, :closed} = Gate.admit(first)
+
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 10_000
+      assert next.id == first.id
+      refute next.activation == first.activation
+      assert Instances.open_instances() == [next]
+
+      # The next activation waited the other holder out and took the row
+      # over, one generation on.
+      assert %{owner: owner, generation: taken} = lease_row!()
+      assert owner == next.activation
+      assert taken == generation + 2
+
+      # A write made with the ended activation's slot is refused in its
+      # own transaction; the next activation's own is not.
+      assert {:ok, :lost} =
+               Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(ended_slot) end)
+
+      {:ok, slot} = ControlPlane.member_slot()
+      assert {:ok, :ok} = Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(slot) end)
+    end
+
+    test "a piece's death ends admission before anything else of the opening stops, whatever " <>
+           "the lease's countdown says",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      description = description(suite, dir)
+
+      assert {:ok, instance} = Instances.open(description)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^instance}
+      assert {:ok, _ticket} = Gate.admit(instance)
+
+      {:ok, owner, _footprint} = Openings.lookup({:owner, description.id})
+      %{opening: opening} = :sys.get_state(owner)
+      lease = lease_of(instance)
+
+      # The file's supervisor holds its stop: the opening's teardown waits
+      # there, with every piece it stops before the file already stopped.
+      file = Process.whereis(Arca.Instance)
+      true = :erlang.suspend_process(file)
+
+      try do
+        # Killed, the lease runs no terminate: its countdown still holds.
+        Process.exit(lease, :kill)
+
+        Prima.Test.Wait.wait_until(
+          fn ->
+            {:messages, messages} = Process.info(file, :messages)
+            {:EXIT, opening, :shutdown} in messages
+          end,
+          5_000,
+          "the opening's teardown at the file's supervisor"
+        )
+
+        assert ControlPlane.held?()
+        assert {:error, :closed} = Gate.admit(instance)
+        assert Gate.state(instance) == :closed
+      after
+        # The killed lease never gave its row up: lapsed now, so the next
+        # opening takes it at once.
+        past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+        {1, _} = Arca.Repo.update_all(Arca.Schemas.Lease, set: [lease_until: past])
+        true = :erlang.resume_process(file)
+      end
+
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^instance}, 10_000
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 10_000
+      refute next.activation == instance.activation
+    end
+
+    test "a lease killed just after its renewal hands the next opening nothing: while that " <>
+           "opening waits out the row, no activation acts and a claimant claims nothing",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      description = description(suite, dir)
+
+      assert {:ok, first} = Instances.open(description)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^first}
+      ended = first.activation
+
+      # Renewed, then killed: it runs no terminate, so its row stands a
+      # whole lease and its cached standing, generation and slot stay.
+      lease = lease_of(first)
+      send(lease, :renew)
+      _state = :sys.get_state(lease)
+      Process.exit(lease, :kill)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^first}, 10_000
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          match?(
+            {:ok, %Instance{activation: activation}, _target} when activation != ended,
+            Arca.Instance.current()
+          )
+        end,
+        10_000,
+        "the next opening's file"
+      )
+
+      # Its file's supervisor answers once its pools are up.
+      _children = Supervisor.which_children(Arca.Instance)
+
+      # A claimant that lives across openings polls while the next
+      # opening's lease waits out the row (`Opus.Memory`, whose poll reads
+      # `owner/0` as every claimant does, and claims without a worker).
+      poller = start_supervised!({Opus.Memory, endpoints: [], name: :instances_opening_test})
+      _state = :sys.get_state(poller)
+      assert Arca.JobClaims.read("memory", Arca.JobClaims.instance_key()) == {:error, :not_found}
+      assert ControlPlane.owner() == :none
+      assert ControlPlane.member_slot() == {:error, :not_owner}
+      assert lease_row!().owner == ended
+
+      # The next opening takes the row once it lapsed, and acts from then.
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 25_000
+      refute next.activation == ended
+      assert ControlPlane.owner() == {:ok, next.activation}
+    end
+
+    test "a lease lost while the opening runs its checks refuses that opening before its gate " <>
+           "starts",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      description = description(suite, dir)
+      handler = {__MODULE__, :hold_settings_read}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          &__MODULE__.hold_settings_read/4,
+          {self(), handler}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      opening = Task.async(fn -> Instances.open(description) end)
+      assert_receive {:holding, step}, 10_000
+      {:ok, %Instance{} = instance, _target} = Arca.Instance.current()
+
+      # Another owner holds the row, and the standing records the loss, as
+      # the lease's renewal records it on finding the row taken.
+      until = DateTime.add(DateTime.utc_now(), 5_000, :millisecond)
+
+      sql!(
+        description.database,
+        "UPDATE leases SET owner = ?1, lease_until = ?2, generation = generation + 1, " <>
+          "fence = fence + 1",
+        ["another", DateTime.to_iso8601(until)]
+      )
+
+      :ok = ControlPlane.record(:lost)
+      send(step, :go)
+
+      assert Task.await(opening, 10_000) ==
+               {:error, {:declared_open, "its file's lease was lost while it opened"}}
+
+      refute_received %Cyfr.Bus.InstanceEvent{kind: :opened}
+      assert Gate.state(instance) == :closed
+      assert {:error, :closed} = Gate.admit(instance)
+      serves_nothing!(description)
+    end
+
+    test "a second caller joins the opening under way and gets its refusal: the file is held " <>
+           "elsewhere",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      description = description(suite, dir)
+
+      # Built once, then held by an opening this BEAM does not run, whose
+      # lease runs out within a lease of the next opening's own, so the
+      # next one waits it out once before it takes the row.
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      until = DateTime.add(DateTime.utc_now(), 2_000, :millisecond)
+
+      sql!(description.database, "UPDATE leases SET owner = ?1, lease_until = ?2", [
+        "elsewhere",
+        DateTime.to_iso8601(until)
+      ])
+
+      first = Task.async(fn -> Instances.open(description) end)
+
+      Prima.Test.Wait.wait_until(
+        fn -> match?({:ok, _, _}, Openings.lookup({:owner, description.id})) end,
+        5_000,
+        "the first caller's owner"
+      )
+
+      {:ok, owner, _footprint} = Openings.lookup({:owner, description.id})
+      second = Task.async(fn -> Instances.open(description) end)
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          {:messages, messages} = Process.info(owner, :messages)
+          Enum.any?(messages, &match?({:"$gen_call", {_pid, _ref}, :instance}, &1))
+        end,
+        5_000,
+        "the second caller waiting on the opening"
+      )
+
+      # The other holder renews while the opening waits: it is live.
+      renewed = DateTime.add(DateTime.utc_now(), 60_000, :millisecond)
+
+      sql!(description.database, "UPDATE leases SET lease_until = ?1", [
+        DateTime.to_iso8601(renewed)
+      ])
+
+      assert Task.await(first, 10_000) == {:error, :held_elsewhere}
+      assert Task.await(second, 10_000) == {:error, :held_elsewhere}
+      serves_nothing!(description)
+      assert [["elsewhere"]] = sql!(description.database, "SELECT owner FROM leases")
+    end
+  end
+
+  describe "callers that ask before an opening registers" do
+    test "for one id make one attempt between them, and each gets its refusal",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: true)
+      description = description(suite, dir)
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      # A declared restore that cannot complete: each attempt runs it and
+      # logs its refusal once.
+      sql!(
+        description.database,
+        "INSERT INTO server_meta (key, value, updated_at) VALUES " <>
+          "('restore_pending', 'rst_declared', '2026-12-01T00:00:00Z')"
+      )
+
+      sql!(description.database, "DROP TABLE users")
+      open = fn -> Instances.open(description) end
+
+      {answers, log} = ExUnit.CaptureLog.with_log(fn -> queued([open, open], 1) end)
+
+      refusal = {:error, {:declared_restore, {:restore_refused, :database_error}}}
+      assert answers == [refusal, refusal]
+      assert length(String.split(log, "declared restore refused")) == 2
+      serves_nothing!(description)
+    end
+
+    test "for two ids sharing a database open one, and the other is refused before it starts",
+         %{dir: dir, suite: suite} do
+      first = description(suite, dir)
+      second = %{first | id: Instance.new_id()}
+
+      answers =
+        queued([fn -> Instances.open(first) end, fn -> Instances.open(second) end], 2)
+
+      assert [{:ok, opened}] = for({:ok, _instance} = opened <- answers, do: opened)
+      assert {:error, {:shared, :database}} in answers
+      assert Instances.open_instances() == [opened]
+    end
+  end
+
+  describe "an opening check that fails refuses the opening, and nothing is served" do
+    test "a file of another schema", %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      sql!(description.database, "UPDATE server_meta SET value = 'other' WHERE key = ?1", [
+        Arca.SchemaFingerprint.key()
+      ])
+
+      assert {:error, {:wrong_schema, sentence}} = Instances.open(description)
+      assert sentence =~ description.database
+      serves_nothing!(description)
+    end
+
+    test "a file of another CYFR", %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      other = %{description | id: Instance.new_id()}
+      assert {:error, :wrong_instance} = Instances.open(other)
+      serves_nothing!(other)
+
+      assert [[recorded]] =
+               sql!(description.database, "SELECT value FROM server_meta WHERE key = ?1", [
+                 Arca.Instance.instance_key()
+               ])
+
+      assert recorded == description.id
+    end
+
+    test "a keyring that is not the file's", %{dir: dir, suite: suite} do
+      seams(claim: false, checks: true, boot_work: false)
+      description = description(suite, dir, keyring: keyring("first"))
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      other = %{description | keyring: keyring("second")}
+      assert {:error, {:keyring, sentence}} = Instances.open(other)
+      assert sentence =~ "not the one this database was sealed with"
+      serves_nothing!(other)
+
+      # The file's own keyring opens it again.
+      assert {:ok, _instance} = Instances.open(description)
+    end
+
+    test "a settings store that cannot be read", %{dir: dir, suite: suite} do
+      description = description(suite, dir)
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      sql!(description.database, "DROP TABLE platform_settings")
+
+      assert {:error, {:settings, sentence}} = Instances.open(description)
+      assert sentence =~ "platform settings could not be read"
+      serves_nothing!(description)
+    end
+
+    test "a declared restore that cannot complete keeps its marker for the next opening",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: true)
+      description = description(suite, dir)
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      # `cyfr restore` declared it; the transition's first statement then
+      # finds no table to answer it.
+      sql!(
+        description.database,
+        "INSERT INTO server_meta (key, value, updated_at) VALUES " <>
+          "('restore_pending', 'rst_declared', '2026-12-01T00:00:00Z')"
+      )
+
+      sql!(description.database, "DROP TABLE users")
+
+      assert {:error, {:declared_restore, {:restore_refused, :database_error}}} =
+               ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end) |> elem(0)
+
+      serves_nothing!(description)
+
+      assert [["rst_declared"]] =
+               sql!(description.database, "SELECT value FROM server_meta WHERE key = ?1", [
+                 "restore_pending"
+               ])
+    end
+  end
+
+  describe "the opening's addresses" do
+    test "an opening on other addresses retires the sessions of the old and keeps the new's",
+         %{dir: dir, suite: suite} do
+      seams(claim: false, checks: true, boot_work: false)
+      private = suite.addresses.private
+
+      Prima.Test.Env.put_app_env(:sanctum, :browser, :domain)
+      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+
+      description =
+        description(suite, dir,
+          addresses: %{private: private, browser: {:domain, "https://cyfr.example"}}
+        )
+
+      assert {:ok, _first} = Instances.open(description)
+
+      ctx =
+        Sanctum.Context.build(
+          user_id: "github|https://github.com|opening-#{System.unique_integer([:positive])}",
+          email: "opening@example.com",
+          provider: "github",
+          permissions: [:execute, :read]
+        )
+        |> Sanctum.TestContext.issuer!()
+
+      {:ok, browser} = Sanctum.Session.create(ctx, address: "https://cyfr.example")
+      {:ok, at_private} = Sanctum.Session.create(ctx, address: private)
+      :ok = close!(description.id)
+
+      # The same addresses: nothing ends.
+      assert {:ok, _same} = Instances.open(description)
+      assert {:ok, _ctx} = Sanctum.Session.load(browser.token)
+      :ok = close!(description.id)
+
+      # The browser address moved: what was signed in at the old one ends,
+      # and what was signed in at the private address stands.
+      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://elsewhere.example")
+
+      moved = %{
+        description
+        | addresses: %{private: private, browser: {:domain, "https://elsewhere.example"}}
+      }
+
+      assert {:ok, _moved} = Instances.open(moved)
+      assert {:error, :invalid_session} = Sanctum.Session.load(browser.token)
+      assert {:ok, _ctx} = Sanctum.Session.load(at_private.token)
+    end
+  end
+
+  describe "the storage reserve" do
+    test "an opening on a depleted filesystem opens, with the reserve latched",
+         %{dir: dir, suite: suite} do
+      seams(claim: false, checks: false, boot_work: true)
+
+      # A mark above any free space the storage root's filesystem can
+      # report: the reading is below it.
+      Prima.Test.Env.put_app_env(:cyfr, :storage_reserve_bytes, Bitwise.bsl(1, 62))
+      Prima.Test.Env.put_app_env(:cyfr, :storage_reserve_path, nil)
+      description = description(suite, dir)
+
+      assert {:ok, instance} =
+               ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end) |> elem(0)
+
+      assert Gate.state(instance) == :open
+      assert Arca.StorageReserve.depleted?()
+      assert {:ok, _ticket} = Gate.admit(instance)
+    end
+  end
+end

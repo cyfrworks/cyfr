@@ -26,7 +26,7 @@ defmodule Prism.CanvasValidationTest do
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
   alias Prism.CanvasValidation
   alias Prism.Frames
 
@@ -217,14 +217,14 @@ defmodule Prism.CanvasValidationTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-validation-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
   # A successor takes the slot over; this member still believes it holds it.
   defp take_over!(slot) do
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(Lease,
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 

@@ -1326,6 +1326,88 @@ defmodule Arca.ExecutionTest do
     end
   end
 
+  describe "the admission's holder" do
+    defp admit_root(opts) do
+      Arca.Test.Actor.athanor!()
+      actor = Arca.Test.Actor.local()
+      id = "exec_holder_#{System.unique_integer([:positive])}"
+
+      answer =
+        Execution.admit(
+          %{
+            id: id,
+            reference: "r:local.demo:1.0.0",
+            user_id: actor.user_id,
+            athanor_id: actor.athanor_id,
+            function: "api#run",
+            origin: :programmatic
+          },
+          [grant: Arca.Test.Actor.grant(actor.athanor_id), verify: &Arca.Test.Actor.admits/1] ++
+            opts
+        )
+
+      {answer, id}
+    end
+
+    defp nothing_written!(id) do
+      assert Arca.Repo.get(Row, id) == nil
+
+      assert [] =
+               Arca.Repo.all(
+                 Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt, where: a.execution_id == ^id)
+               )
+    end
+
+    test "an attempt held here is held by the owner of the slot the admission verified" do
+      slot = Arca.Test.Lease.hold!()
+      assert {{:ok, %{attempt: attempt}}, _id} = admit_root([])
+      assert attempt.boot_id == slot.owner
+    end
+
+    test "an attempt held here for an ended opening is refused, and nothing is written" do
+      Arca.Test.Lease.hold!()
+      {answer, id} = admit_root(boot_id: Prima.Instance.new_activation())
+
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+    end
+
+    test "a dispatched admission acts for the opening it names: an ended one is refused, " <>
+           "nothing written, the open one admitted" do
+      slot = Arca.Test.Lease.hold!()
+      dispatched = [service_id: "svc_dispatch", boot_id: "worker-boot"]
+
+      {answer, id} = admit_root([claimant: Prima.Instance.new_activation()] ++ dispatched)
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+
+      assert {{:ok, %{attempt: attempt}}, _id} = admit_root([claimant: slot.owner] ++ dispatched)
+      assert attempt.boot_id == "worker-boot"
+      assert attempt.service_id == "svc_dispatch"
+    end
+
+    test "an opening that holds the lease and is not yet declared open admits nothing" do
+      on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      node = "node-undeclared-#{System.unique_integer([:positive])}"
+      {:ok, _slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+
+      {answer, id} = admit_root([])
+
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+    end
+
+    test "between openings, with no owner, admission is refused and raises nothing" do
+      Arca.Test.Lease.hold!()
+      :ok = Arca.ControlPlane.record(:lost)
+      {answer, id} = admit_root([])
+
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+    end
+  end
+
   describe "an admission for a schedule's occurrence" do
     test "a claimant whose claim a recoverer took over starts nothing: refused, nothing written" do
       actor = Arca.Test.Actor.local()
@@ -1354,16 +1436,20 @@ defmodule Arca.ExecutionTest do
       next = DateTime.add(DateTime.utc_now(), 300, :second)
 
       {:ok, occurrence} =
-        Arca.ScheduleOccurrences.claim(%{schedule | next_run_at: past}, Prima.Boot.id(), %{
-          next_after: fn _instant -> {:ok, next} end,
-          missed_bound_ms: :timer.hours(1)
-        })
+        Arca.ScheduleOccurrences.claim(
+          %{schedule | next_run_at: past},
+          Arca.Test.SuiteBoot.activation(),
+          %{
+            next_after: fn _instant -> {:ok, next} end,
+            missed_bound_ms: :timer.hours(1)
+          }
+        )
 
       assert :ok =
                Arca.ScheduleOccurrences.recover(
                  actor,
                  occurrence.id,
-                 Prima.Boot.id(),
+                 Arca.Test.SuiteBoot.activation(),
                  "boot-recoverer"
                )
 
@@ -1450,7 +1536,7 @@ defmodule Arca.ExecutionTakeoverTest do
   @moduledoc """
   A stale member's admission of a feed's run, in the sequence that makes
   one stale with no clock drift and no edit to the lease row: the member's
-  cached standing passes, the member's lease runs out on the cell's
+  cached standing passes, the member's lease runs out on the database's
   clock, a successor takes the slot
   through `Arca.ControlPlane.take/3`, and only then does the admission go
   on. Admission verifies the member's slot in its own transaction, under
@@ -1470,7 +1556,7 @@ defmodule Arca.ExecutionTakeoverTest do
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, CronSchedule, ScheduleOccurrences}
-  alias Arca.Schemas.{CellLease, ExecutionAttempt, ScheduleOccurrence}
+  alias Arca.Schemas.{Lease, ExecutionAttempt, ScheduleOccurrence}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
   alias Arca.Schemas.Execution, as: Row
   alias Ecto.Adapters.SQL.Sandbox
@@ -1482,7 +1568,8 @@ defmodule Arca.ExecutionTakeoverTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   setup do
@@ -1505,7 +1592,7 @@ defmodule Arca.ExecutionTakeoverTest do
         Arca.Repo.delete_all(from(o in ScheduleOccurrence, where: o.athanor_id == ^athanor))
         Arca.Repo.delete_all(from(s in ScheduleRow, where: s.athanor_id == ^athanor))
         Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor))
-        Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node))
+        Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node))
       end)
 
       for {key, value} <- saved do
@@ -1522,7 +1609,12 @@ defmodule Arca.ExecutionTakeoverTest do
     # A claimant runs, as a deployment's does, and this member holds its
     # slot under a lease long enough for the case's own setup.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot_a", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+
+    # The opening's checks have passed: it is the owner claims are made for.
+    :ok = ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end
@@ -1567,7 +1659,7 @@ defmodule Arca.ExecutionTakeoverTest do
       assert {:ok, %{state: "claimed", execution_id: nil, attempts: 0, claimed_by: claimant}} =
                ScheduleOccurrences.get(actor, occurrence.id)
 
-      assert claimant == Prima.Boot.id()
+      assert claimant == Arca.Test.SuiteBoot.activation()
     end)
   end
 
@@ -1606,7 +1698,7 @@ defmodule Arca.ExecutionTakeoverTest do
     # Claimed as this boot, the boot admission starts an occurrence for.
     # A bound under which the cursor put a minute back is an ordinary due time.
     cadence = %{next_after: fn _instant -> {:ok, next} end, missed_bound_ms: :timer.hours(1)}
-    {:ok, occurrence} = ScheduleOccurrences.claim(feed, Prima.Boot.id(), cadence)
+    {:ok, occurrence} = ScheduleOccurrences.claim(feed, Arca.Test.SuiteBoot.activation(), cadence)
     {feed, occurrence}
   end
 
@@ -1637,7 +1729,7 @@ defmodule Arca.ExecutionTakeoverTest do
     ControlPlane.record({:held, 60_000})
   end
 
-  # The lease runs out on the cell's clock with no edit to its row, and a
+  # The lease runs out on the database's clock with no edit to its row, and a
   # successor takes the slot over through `take/3`. `take/3` records what
   # it won in this VM's standing; the successor is another member, so this
   # member's own standing is put back.
@@ -1657,7 +1749,7 @@ defmodule Arca.ExecutionTakeoverTest do
   defp await_expiry(node, tries) do
     expired? =
       unboxed(fn ->
-        {:ok, %{lease_until: lease_until}} = ControlPlane.slot(node)
+        {:ok, %{lease_until: lease_until}} = ControlPlane.slot()
         DateTime.compare(lease_until, Arca.ServerMetaStorage.now!()) != :gt
       end)
 

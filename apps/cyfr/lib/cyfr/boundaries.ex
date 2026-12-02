@@ -68,7 +68,7 @@ defmodule Cyfr.Boundaries do
 
   And the registers:
 
-    * `ports/0` — the four ports of `ARCHITECTURE.md`; `sanctum_behaviours/0`
+    * `ports/0` — the five ports of `ARCHITECTURE.md`; `sanctum_behaviours/0`
       names those Sanctum declares.
     * `admission_entries/0` — every site that decides a request before, or
       instead of, the gate and records the decision itself.
@@ -321,9 +321,9 @@ defmodule Cyfr.Boundaries do
 
   # The host files that run the declared restore's two halves through
   # `Arca.SecurityTransitions`, each a release-time entry with no person's
-  # context to call Sanctum under: the composition root, which consumes the
-  # marker at boot, and the release task that writes it.
-  @restore_entries ["apps/cyfr/lib/cyfr/application.ex", "apps/cyfr/lib/cyfr/release.ex"]
+  # context to call Sanctum under: a CYFR's opening, which consumes the
+  # marker before its gate opens, and the release task that writes it.
+  @restore_entries ["apps/cyfr/lib/cyfr/instances/owner.ex", "apps/cyfr/lib/cyfr/release.ex"]
 
   @surfaces [
     # --- the auth domain's callers ---
@@ -499,7 +499,7 @@ defmodule Cyfr.Boundaries do
           "store. " <>
           "`Sanctum.Shares` is " <>
           "`Cyfr.RetentionScheduler`'s periodic sweep of share usage days (`sweep_usage/0`), " <>
-          "which names no share and no person; and the composition root's announcement of " <>
+          "which names no share and no person; and an opening's announcement of " <>
           "the shares a declared restore revoked, from what its transition answered " <>
           "(`announce_each/3`). " <>
           "`Sanctum.Decisions` is `Cyfr.RetentionScheduler`'s purge of the host's own " <>
@@ -1154,8 +1154,8 @@ defmodule Cyfr.Boundaries do
       into: "CyfrWeb",
       depth: 3,
       allow: ~w(
-        CyfrWeb.ApiError CyfrWeb.ContextGuard CyfrWeb.ErrorRenderer CyfrWeb.MinimalPage
-        CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
+        CyfrWeb.ApiError CyfrWeb.ContextGuard CyfrWeb.ErrorRenderer CyfrWeb.Ingress
+        CyfrWeb.MinimalPage CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
         CyfrWeb.Plugs.Authenticate CyfrWeb.Plugs.CORS CyfrWeb.Plugs.CallIdentity
         CyfrWeb.Plugs.FrameRequest CyfrWeb.Plugs.MCPOrigin CyfrWeb.Plugs.MCPRateLimit
         CyfrWeb.Plugs.ParserErrors CyfrWeb.Plugs.RawBodyReader
@@ -1167,7 +1167,9 @@ defmodule Cyfr.Boundaries do
         "Emissary's adapters read the host's shared web tier and never its root router, " <>
           "its endpoint or another adapter: the HTTP API renders its refusals " <>
           "(`CyfrWeb.ApiError`) and the OAuth grant callback its no-session page " <>
-          "(`CyfrWeb.MinimalPage`). The MCP pipeline parses its body behind the transport's " <>
+          "(`CyfrWeb.MinimalPage`). The device channel's connect asks the ingress which " <>
+          "CYFR its upgrade reached and takes its gate's ticket " <>
+          "(`CyfrWeb.Ingress.admit_connect/1`), as every socket connect is admitted. The MCP pipeline parses its body behind the transport's " <>
           "rate limit and authentication with the host's one parser definition " <>
           "(`CyfrWeb.Plugs.ParserErrors` under `CyfrWeb.Plugs.RawBodyReader`'s options and " <>
           "caps), which the endpoint parses every other body with. " <>
@@ -1241,8 +1243,8 @@ defmodule Cyfr.Boundaries do
       reason:
         "the declared restore runs at release time with no person's context: the " <>
           "release task (`Cyfr.Release.mark_restore/0`) writes its marker before the " <>
-          "application starts, and the composition root (`Cyfr.Application`) consumes it under " <>
-          "its slot before the gate opens, each through the transitions that own it " <>
+          "application starts, and a CYFR's opening (`Cyfr.Instances.Owner`) consumes it " <>
+          "under its lease before its gate opens, each through the transitions that own it " <>
           "(`Arca.SecurityTransitions.mark_restore/1`, `restore/1`). Every other security " <>
           "store stays Sanctum's to read from these files too. " <>
           "Boundary's exports are global and its membership is by name, so no declaration " <>
@@ -1410,15 +1412,6 @@ defmodule Cyfr.Boundaries do
   ]
 
   @surface_reads [
-    %{
-      from: "CyfrWeb.Plugs.ControlPlaneOwnership",
-      into: "Arca.ControlPlane",
-      functions: [:held?],
-      reason:
-        "a server that does not hold its control-plane slot answers no request: the " <>
-          "plug asks whether this server holds the slot right now, which reads the " <>
-          "server's own lease state and no row."
-    },
     %{
       from: "CyfrWeb.Plugs.MCPRateLimit",
       into: "Arca.PlatformSettings",
@@ -1902,7 +1895,6 @@ defmodule Cyfr.Boundaries do
       validate_arguments: 2,
       waits?: 2
     ],
-    "Sanctum.Cipher" => [keyring!: 0],
     "Sanctum.Cipher.Rotation" => [audit: 0, reencrypt_all: 1],
     "Sanctum.ClientIp" => [
       from_connect_info: 1,
@@ -2449,6 +2441,10 @@ defmodule Cyfr.Boundaries do
     # Test seams: a hook a test sets and no release does.
     tenancy_resolver_override: :seam,
     record_sink_inline: :seam,
+    # Pauses a test holds Arca's lease standing and a job claim's stages
+    # at, to place a renewal or a reopening inside a takeover.
+    control_plane_before_standing: :seam,
+    job_claims_pause: :seam,
     # The directory client's resolver and trusted certificates
     # (`Sanctum.Directory.Client`), which a suite sets to reach its
     # scripted directory through paths that pass no options; a caller's
@@ -2719,11 +2715,18 @@ defmodule Cyfr.Boundaries do
       declared_by: :arca,
       implemented_by: "Compendium.EntryPath and Compendium.AquaPath",
       written_at_boot_by: @boot_writer
+    },
+    %{
+      behaviour: "Cyfr.Instances.Resolver",
+      what: "which CYFR a route reaches",
+      declared_by: :cyfr,
+      implemented_by: "Cyfr.Instances.Configured",
+      written_at_boot_by: @boot_writer
     }
   ]
 
   @doc """
-  The four ports of `ARCHITECTURE.md`, and only these. A fifth is an
+  The five ports of `ARCHITECTURE.md`, and only these. A sixth is an
   architecture change. A port's implementation is written at boot and read
   from `:persistent_term`, so Boundary sees no edge from the declaring
   module to it.
@@ -2774,10 +2777,11 @@ defmodule Cyfr.Boundaries do
       plane: :external,
       origin: :none
     },
-    # The endpoint's ownership plug: a stale owner refusing is an admission
-    # refusal, class not_owner.
+    # The ingress: a request no opening admits, its gate shut by a lost
+    # lease or no opening live, is the lost lease's admission refusal,
+    # class not_owner, recorded before the endpoint reads anything.
     %{
-      module: CyfrWeb.Plugs.ControlPlaneOwnership,
+      module: CyfrWeb.Ingress,
       site: :call,
       plane: :external,
       origin: :none

@@ -479,19 +479,32 @@ defmodule Aqua.Loop do
   since a cancelled child answers the call waiting on it. The local holder
   and its workers are confirmed stopped before settlement. A failed fence,
   shutdown or storage transition is returned to the caller.
+
+  `activation` is the opening the abort acts for, the runner's own
+  (`Aqua.Runner`), by default the one acting as it starts: each write of
+  the abort is taken only while that opening still acts
+  (`Arca.ControlPlane.owner?/1`), `{:error, :control_plane_lost}`
+  otherwise.
   """
-  @spec abort(Context.t(), Tape.turn(), String.t(), (-> term())) ::
+  @spec abort(
+          Context.t(),
+          Tape.turn(),
+          String.t(),
+          (-> term()),
+          Prima.Instance.activation() | nil
+        ) ::
           {:ok, Tape.turn()} | {:error, term()}
-  def abort(%Context{} = ctx, turn, reason, stop \\ fn -> :ok end) when is_function(stop, 0) do
+  def abort(%Context{} = ctx, turn, reason, stop \\ fn -> :ok end, activation \\ acting())
+      when is_function(stop, 0) do
     guest = Context.enter_guest(ctx)
     holder = holder(turn.id)
 
-    with :ok <- held(),
+    with :ok <- acting(activation),
          {:ok, superseded} <- Tape.supersede(guest, turn),
          :ok <- stop_harness(turn.id),
          :ok <- stop_aborted(stop, holder),
-         :ok <- held(),
-         :ok <- settle_aborted(ctx, superseded, reason),
+         :ok <- acting(activation),
+         :ok <- settle_aborted(ctx, superseded, reason, activation),
          {:ok, _} <- Tape.append_aborted(guest, superseded, reason) do
       {:ok, superseded}
     end
@@ -527,22 +540,22 @@ defmodule Aqua.Loop do
     end
   end
 
-  defp settle_aborted(ctx, turn, reason) do
+  defp settle_aborted(ctx, turn, reason, activation) do
     guest = Context.enter_guest(ctx)
 
-    with :ok <- held(),
+    with :ok <- acting(activation),
          {:ok, steps} <- Tape.steps(guest, turn),
-         :ok <- settle_aborted_steps(ctx, turn, steps, reason),
+         :ok <- settle_aborted_steps(ctx, turn, steps, reason, activation),
          {:ok, _} <- Tape.skip_steps(guest, turn, reason) do
       :ok
     end
   end
 
-  defp settle_aborted_steps(ctx, turn, steps, reason) do
+  defp settle_aborted_steps(ctx, turn, steps, reason, activation) do
     steps
     |> Enum.filter(&(&1.dispatch_state == "dispatched"))
     |> Enum.reduce_while(:ok, fn step, :ok ->
-      with :ok <- held(),
+      with :ok <- acting(activation),
            :ok <- cancel_dispatched(ctx, turn, step) do
         guest = Context.enter_guest(ctx)
 
@@ -962,11 +975,11 @@ defmodule Aqua.Loop do
   # one refused so leaves the turn to whoever took it, this loop cancelled.
   # Nothing of a turn the engine ends is left proposed or dispatched: what
   # its harness left open is settled first with its true outcome, as an
-  # abort settles it (`settle_aborted/3`). The sentence is written before
+  # abort settles it (`settle_aborted/4`). The sentence is written before
   # the turn's end, and one not kept, or a settling not kept, is an end that
   # could not be written: its end is then not written either.
   defp harness_failed(%State{} = state, sentence) do
-    with :ok <- settle_aborted(ctx(state), state.turn, sentence),
+    with :ok <- settle_aborted(ctx(state), state.turn, sentence, acting()),
          {:ok, _row} <- system_row(state, sentence) do
       {:halt, {:failed, sentence}, state}
     else
@@ -3021,13 +3034,23 @@ defmodule Aqua.Loop do
 
   def turn_words(reason), do: describe(reason)
 
-  # This member still holds its slot in the cell. Asked again at each point
-  # of the abort that would write, never once for the whole of it: a
-  # member that lost its slot between two writes must not take the second,
-  # and the rows are the holder's to settle.
-  defp held do
-    if Arca.ControlPlane.held?(), do: :ok, else: {:error, :control_plane_lost}
+  # The opening that acts now (`Arca.ControlPlane.owner/0`), nil with
+  # none, for which nothing is written.
+  defp acting do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> activation
+      :none -> nil
+    end
   end
+
+  # The opening the abort acts for still acts. Asked again at each point of
+  # the abort that would write, never once for the whole of it: an opening
+  # that ended between two writes must not take the second, and the rows
+  # are the holder's to settle.
+  defp acting(nil), do: {:error, :control_plane_lost}
+
+  defp acting(activation),
+    do: if(Arca.ControlPlane.owner?(activation), do: :ok, else: {:error, :control_plane_lost})
 
   defp guest(%State{spec: %Turn{guest: guest}}), do: guest
   defp ctx(%State{spec: %Turn{ctx: ctx}}), do: ctx

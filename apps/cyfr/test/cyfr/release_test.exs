@@ -2,8 +2,8 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Cyfr.ReleaseTest do
-  # The release task sees the same migrations the boot path runs; on a
-  # current schema there is nothing pending.
+  # The release tasks, run here on the suite's database: on a current
+  # schema, migrate/0 runs nothing.
   use ExUnit.Case, async: false
 
   setup tags do
@@ -11,55 +11,57 @@ defmodule Cyfr.ReleaseTest do
     :ok
   end
 
-  test "the test database is current — nothing pending" do
-    assert Cyfr.Release.pending() == []
-  end
-
   test "migrate/0 on a current schema is a no-op that returns :ok" do
     assert :ok = Cyfr.Release.migrate()
   end
 
-  # `cyfr update` reads the cell's slots with the server stopped and goes on
-  # only on an empty answer. The cell's table is shared, so the case reads
-  # only the rows it wrote.
+  # `cyfr update` reads the file's lease with the server stopped and goes
+  # on only on an empty answer. The suite's own opening holds no lease, so
+  # the row is the case's own, rolled back with it.
   describe "live_slots/0" do
-    test "answers every slot whose lease stands on the database clock, and no lapsed one" do
-      prefix = "node-live-slots-#{System.unique_integer([:positive])}"
+    test "answers the lease while it stands on the database clock, and nothing once it lapsed" do
+      node = "node-live-slots-#{System.unique_integer([:positive])}"
       now = Arca.ServerMetaStorage.now!()
+      until = DateTime.add(now, 60_000, :millisecond)
+      slot!(node, "1.2.3", until, now)
 
-      slot!(prefix <> "-live", "1.2.3", DateTime.add(now, 60_000, :millisecond), now)
-      slot!(prefix <> "-lapsed", "1.2.3", DateTime.add(now, -1_000, :millisecond), now)
+      slots = Cyfr.Release.live_slots()
 
-      slots =
-        Cyfr.Release.live_slots()
-        |> Enum.filter(&String.starts_with?(&1.node, prefix))
-        |> Enum.sort_by(& &1.node)
-
-      assert [%{node: live, owner: live_owner, release: "1.2.3", lease_until: until}] = slots
-
-      assert live == prefix <> "-live"
-      assert live_owner == live <> "#boot"
-      assert {:ok, _, 0} = DateTime.from_iso8601(until)
+      assert slots == [
+               %{
+                 node: node,
+                 owner: node <> "#boot",
+                 release: "1.2.3",
+                 lease_until: DateTime.to_iso8601(until)
+               }
+             ]
 
       # What `cyfr update` reads it through.
-      assert %{"node" => ^live, "release" => "1.2.3"} =
-               slots |> JSON.encode!() |> JSON.decode!() |> hd()
+      assert [%{"node" => ^node, "release" => "1.2.3"}] =
+               slots |> JSON.encode!() |> JSON.decode!()
+
+      {1, _} =
+        Arca.Repo.update_all(Arca.Schemas.Lease,
+          set: [lease_until: DateTime.add(now, -1_000, :millisecond)]
+        )
+
+      assert Cyfr.Release.live_slots() == []
     end
 
-    test "a cell whose members all stopped answers none of them" do
-      prefix = "node-live-slots-#{System.unique_integer([:positive])}"
+    test "a file whose opening stopped answers none" do
       now = Arca.ServerMetaStorage.now!()
 
       # A clean stop leaves the row with its lease run out
       # (`Arca.ControlPlane.release/0`).
-      slot!(prefix <> "-stopped", "1.2.3", now, now)
+      slot!("node-live-slots-#{System.unique_integer([:positive])}", "1.2.3", now, now)
 
-      assert Enum.filter(Cyfr.Release.live_slots(), &String.starts_with?(&1.node, prefix)) == []
+      assert Cyfr.Release.live_slots() == []
     end
   end
 
-  # `cyfr restore` declares a restore with the cell stopped; the boot's
-  # step before the gate consumes it (`Cyfr.Application.declared_restore/0`).
+  # `cyfr restore` declares a restore with the server stopped; the next
+  # opening's step before its gate consumes it
+  # (`Cyfr.Instances.Owner.declare_restore/0`).
   describe "mark_restore/0" do
     test "declares one restore, which a second run answers again" do
       restore_id = Cyfr.Release.mark_restore()
@@ -71,12 +73,11 @@ defmodule Cyfr.ReleaseTest do
     test "the boot's step consumes it before the gate, once, and then finds none" do
       restore_id = Cyfr.Release.mark_restore()
 
-      assert :ignore = Cyfr.Application.declared_restore()
+      assert :ok = Cyfr.Instances.Owner.declare_restore()
       assert {:error, :not_found} = Arca.ServerMetaStorage.get("restore_pending")
 
-      # A restart of what precedes the gate runs the step again: no marker,
-      # nothing applied.
-      assert :ignore = Cyfr.Application.declared_restore()
+      # The next opening runs the step again: no marker, nothing applied.
+      assert :ok = Cyfr.Instances.Owner.declare_restore()
 
       assert {:error, :not_found} = Arca.ServerMetaStorage.get("restore_pending")
 
@@ -92,7 +93,7 @@ defmodule Cyfr.ReleaseTest do
       _restore_id = Cyfr.Release.mark_restore()
 
       Sanctum.Test.ShareAnnouncements.listen()
-      assert :ignore = Cyfr.Application.declared_restore()
+      assert :ok = Cyfr.Instances.Owner.declare_restore()
 
       share_id = share.id
 
@@ -112,15 +113,18 @@ defmodule Cyfr.ReleaseTest do
           "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
       )
 
-      assert {:error, {:restore_refused, :database_error}} = Cyfr.Application.declared_restore()
+      assert {:error, {:restore_refused, :database_error}} =
+               Cyfr.Instances.Owner.declare_restore()
+
       assert {:ok, ^restore_id} = Arca.ServerMetaStorage.get("restore_pending")
     end
   end
 
   defp slot!(node, release, lease_until, now) do
     {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.CellLease, [
+      Arca.Repo.insert_all(Arca.Schemas.Lease, [
         %{
+          id: 1,
           node: node,
           owner: node <> "#boot",
           generation: 1,
@@ -140,7 +144,7 @@ defmodule Cyfr.ReleaseTest do
     _ = :logger.remove_primary_filter(:prima_log_filter)
     on_exit(fn -> :ok = Prima.LogFilter.install() end)
 
-    assert Cyfr.Release.pending() == []
+    assert Cyfr.Release.live_slots() == []
 
     filters = Enum.map(:logger.get_primary_config().filters, &elem(&1, 0))
     assert :prima_log_filter in filters

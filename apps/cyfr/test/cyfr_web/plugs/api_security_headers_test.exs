@@ -28,6 +28,9 @@ defmodule CyfrWeb.Plugs.ApiSecurityHeadersTest do
     on_exit(fn -> Application.put_env(:cyfr, :hsts, original) end)
 
     Application.put_env(:cyfr, :hsts, :endpoint_on_proxy)
+    # Every route reaches one live CYFR, whatever its host: what the
+    # listener refuses by host is `CyfrWeb.IngressInstanceTest`'s.
+    CyfrWeb.ServedInstance.serve()
 
     address = [ip: {127, 0, 0, 1}, port: 0]
 

@@ -164,7 +164,7 @@ defmodule Cyfr.RetentionStagedRevisionsTest do
     tick!()
     # Without the slot the tick does nothing at all: it does not even ask
     # for the cycle's claim.
-    assert {:error, :not_found} = Arca.JobClaims.read("retention", Arca.JobClaims.cell_key())
+    assert {:error, :not_found} = Arca.JobClaims.read("retention", Arca.JobClaims.instance_key())
     assert staged(ctx, unit) == [old]
 
     ControlPlane.record(:unclaimed)

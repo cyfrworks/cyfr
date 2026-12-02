@@ -335,13 +335,13 @@ defmodule Arca.InvitationsOwnerTest do
   is refused `:not_owner`, runs no `also:`, and the invitation stays open.
   """
 
-  # Takes the cell's slot, which is process-wide; the case restores it.
+  # Takes the lease row, which is process-wide; the case restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
 
   alias Arca.{ControlPlane, Invitations}
-  alias Arca.Schemas.{CellLease, Invitation}
+  alias Arca.Schemas.{Lease, Invitation}
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -355,7 +355,7 @@ defmodule Arca.InvitationsOwnerTest do
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "invitations-owner-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     {:ok, slot: slot}
   end
 
@@ -398,7 +398,7 @@ defmodule Arca.InvitationsOwnerTest do
     test = self()
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
         set: [owner: "someone-else", generation: slot.generation + 1]
       )
 

@@ -138,6 +138,9 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/cyfr/bus.ex" => 2,
     # A payload module and the kinds it declares.
     "apps/cyfr/lib/cyfr/bus/payload.ex" => 3,
+    # The resolver module the composition root installs, a literal of
+    # `Cyfr.Application`.
+    "apps/cyfr/lib/cyfr/instances/resolver.ex" => 1,
     # The installed port module.
     "apps/prima/lib/prima/caps.ex" => 1,
     # The provider module whose declaration is malformed.

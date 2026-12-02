@@ -1554,7 +1554,7 @@ defmodule Sanctum.ProvisioningTest do
       end)
 
       node = "node-provisioning-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       athanor_id = "ath_prov_slot_#{System.unique_integer([:positive])}"
       {:ok, slot: slot, athanor_id: athanor_id, actor: %Prima.Actor{athanor_id: athanor_id}}
     end
@@ -1805,19 +1805,24 @@ defmodule Sanctum.ProvisioningTest do
     defp own_units({:ok, statuses}),
       do: {:ok, Map.reject(statuses, fn {_unit, status} -> status == :available end)}
 
-    # A member that holds its slot: the boot that took the lost member's
-    # row over, since one server holds the database and no other node takes
-    # a slot beside it.
-    defp successor_slot!(%{node: node}) do
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_b", 60_000)
-      slot
+    # A member that holds its slot: the open opening, taking the row over
+    # once the one that took it from the lost member has run out, since one
+    # server holds the database, no other node takes a slot beside it, and
+    # only the open opening's slot is a member's.
+    defp successor_slot!(slot) do
+      replace_lease!(slot, lease_until: DateTime.add(DateTime.utc_now(), -60, :second))
+
+      {:ok, successor} =
+        Arca.ControlPlane.take(slot.node, Arca.Test.SuiteBoot.activation(), 60_000)
+
+      successor
     end
 
     defp replace_lease!(%{node: node}, set) do
       import Ecto.Query, only: [from: 2]
 
       {1, _} =
-        Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node), set: set)
+        Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node), set: set)
 
       :ok
     end

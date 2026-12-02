@@ -131,7 +131,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
   # One occurrence of the schedule, due a moment ago, claimed by `boot` as
   # the scheduler claims it.
-  defp fire!(ctx, id, boot \\ Prima.Boot.id()) do
+  defp fire!(ctx, id, boot \\ activation()) do
     due = DateTime.add(DateTime.utc_now(), -2, :second)
 
     {1, _} =
@@ -501,7 +501,7 @@ defmodule Aqua.ScheduleTurnsTest do
       athanor_id = ctx.athanor_id
       assert_receive %ScheduleTurnDue{kind: :due, athanor_id: ^athanor_id}, 15_000
 
-      boot = Prima.Boot.id()
+      boot = activation()
 
       assert {:ok, [%{state: "claimed", claimed_by: ^boot, execution_id: nil}]} =
                ScheduleOccurrences.list(actor(ctx), id)
@@ -956,7 +956,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       {:ok, %{turn_id: refused}} =
         Runner.send_message(person, thread_id, "summarise",
-          client_id: "#{occurrence.id}:#{Prima.Boot.id()}",
+          client_id: "#{occurrence.id}:#{activation()}",
           schedule: %{schedule_id: id, occurrence_id: occurrence.id}
         )
 
@@ -1169,7 +1169,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       {:ok, 1} =
         Arca.Repo.transaction(fn ->
-          ScheduleOccurrences.start!(actor(ctx), started.id, Prima.Boot.id(), running)
+          ScheduleOccurrences.start!(actor(ctx), started.id, activation(), running)
         end)
 
       assert Scheduler.end_turn(actor(ctx), started.id, running, nil) == {:error, :running}
@@ -1599,7 +1599,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, occurrence} =
                ScheduleOccurrences.claim(
                  %{row!(ctx, id) | next_run_at: late},
-                 Prima.Boot.id(),
+                 activation(),
                  cadence
                )
 
@@ -2150,7 +2150,7 @@ defmodule Aqua.ScheduleTurnsTest do
     }
 
     wait_until(
-      fn -> match?({:ok, _}, ScheduleOccurrences.claim(row, Prima.Boot.id(), cadence)) end,
+      fn -> match?({:ok, _}, ScheduleOccurrences.claim(row, activation(), cadence)) end,
       10_000,
       "the resumed wake is claimed"
     )
@@ -2207,5 +2207,11 @@ defmodule Aqua.ScheduleTurnsTest do
       )
 
     execution.id
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

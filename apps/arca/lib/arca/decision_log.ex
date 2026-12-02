@@ -67,6 +67,16 @@ defmodule Arca.DecisionLog do
   caller was told `:timeout` is the same row a repeat would write, which
   idempotence makes harmless.
 
+  ## The file's holder
+
+  A decision is written to the file only by the opening that holds its
+  lease: each write verifies this opening's slot inside its own
+  transaction, first, as every host-owned write does
+  (`Arca.ControlPlane.verify_member!/0`). A refusal an opening makes while
+  it still waits for the lease, or after it lost it, writes nothing and is
+  answered `:not_owner`, which the caller counts as a lost record. Where
+  no claimant runs, there is no slot and the write goes ahead.
+
   ## Idempotence
 
   A decision is keyed by its call id. Appending the identical admission
@@ -115,7 +125,8 @@ defmodule Arca.DecisionLog do
   defmodule AuditFailure do
     @moduledoc """
     Why a decision was not written: `:timeout` (the budget ran out),
-    `:unavailable` (the store could not answer), `:capacity` (every
+    `:unavailable` (the store could not answer), `:not_owner` (this
+    opening does not hold the file's lease), `:capacity` (every
     writer this node runs was busy, so none was started),
     `:storage_reserve` (the home's storage reserve is depleted, so nothing
     was written), `:conflict` (the
@@ -128,7 +139,13 @@ defmodule Arca.DecisionLog do
     defstruct [:kind, :stage]
 
     @type kind ::
-            :timeout | :unavailable | :capacity | :storage_reserve | :conflict | :not_found
+            :timeout
+            | :unavailable
+            | :not_owner
+            | :capacity
+            | :storage_reserve
+            | :conflict
+            | :not_found
     @type stage :: :append | :finish
     @type t :: %__MODULE__{kind: kind(), stage: stage()}
   end
@@ -149,7 +166,7 @@ defmodule Arca.DecisionLog do
   def max_writers, do: @max_writers
 
   @doc """
-  The writer supervisor, a child of `Arca.Supervisor` started after
+  The writer supervisor, a child of `Arca.Instance` started after
   `Arca.WriteTurn`, so it stops, draining its writers, while the turn and
   the pool are still up.
   """
@@ -317,6 +334,8 @@ defmodule Arca.DecisionLog do
 
     Arca.Repo.locking_transaction(
       fn ->
+        :ok = Arca.ControlPlane.verify_member!()
+
         case Arca.Repo.insert_all(Row, [row],
                on_conflict: :nothing,
                conflict_target: [:call_id],
@@ -355,6 +374,8 @@ defmodule Arca.DecisionLog do
 
     Arca.Repo.locking_transaction(
       fn ->
+        :ok = Arca.ControlPlane.verify_member!()
+
         case Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout()) do
           nil ->
             Arca.Repo.rollback(:not_found)
@@ -517,7 +538,7 @@ defmodule Arca.DecisionLog do
     else
       case write.() do
         {:ok, :ok} = ok -> ok
-        {:error, kind} when kind in [:conflict, :not_found] -> {:error, kind}
+        {:error, kind} when kind in [:conflict, :not_found, :not_owner] -> {:error, kind}
         {:error, :rollback} -> rolled_back(stage, deadline)
       end
     end
@@ -548,7 +569,7 @@ defmodule Arca.DecisionLog do
   defp timed_out?(%DBConnection.ConnectionError{}, deadline),
     do: System.monotonic_time(:millisecond) >= deadline
 
-  # The write asks for no rollback but these two, so `{:error, :rollback}` is
+  # The write asks for no rollback but these three, so `{:error, :rollback}` is
   # the transaction's own: the pool took the connection back after the
   # statements answered and before the commit, and nothing committed. Past
   # the deadline it is the deadline's, as a connection error is.

@@ -32,7 +32,8 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
   @keys [
     {ControlPlane, :standing},
     {ControlPlane, :generation},
-    {ControlPlane, :slot}
+    {ControlPlane, :slot},
+    {ControlPlane, :declared}
   ]
 
   setup do
@@ -48,7 +49,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       slot = claimant!()
       schedule = ctx |> create_schedule() |> due!()
       {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
-      boot = Prima.Boot.id()
+      boot = activation()
 
       # Claimed while the slot is this member's, as the scheduler claims.
       assert {:ok, occurrence} = ScheduleOccurrences.claim(row, boot, cadence())
@@ -115,49 +116,55 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       assert outcomes(occurrence.id) == []
     end
 
-    test "a stale member's recovery moves only the claim: it ends nothing under it, and the successor's end stands",
+    test "a stale member's recovery takes nothing and ends nothing, and the successor's end stands",
          %{actor: actor, occurrence: occurrence, boot: boot, slot: slot} do
-      # Recovery is not an end: the stale member can move the claim ...
-      assert :ok = ScheduleOccurrences.recover(actor, occurrence.id, boot, "stale-recoverer")
+      # The stale member's slot was taken over: its recovery is refused in
+      # its own transaction, for itself or for any claimant it names ...
+      for claimant <- [boot, "stale-recoverer"] do
+        assert {:error, :not_owner} =
+                 ScheduleOccurrences.recover(actor, occurrence.id, boot, claimant)
+      end
 
-      assert {:ok, %{state: "claimed", claimed_by: "stale-recoverer", ended_at: nil}} =
+      assert {:ok, %{state: "claimed", claimed_by: ^boot, ended_at: nil}} =
                ScheduleOccurrences.get(actor, occurrence.id)
 
-      # ... but ends nothing under it and files no outcome.
+      # ... and it ends nothing under its claim and files no outcome.
       assert {:error, :not_owner} =
-               ScheduleOccurrences.finish(
-                 actor,
-                 occurrence.id,
-                 "stale-recoverer",
-                 nil,
-                 "completed"
-               )
+               ScheduleOccurrences.finish(actor, occurrence.id, boot, nil, "completed")
 
       assert {:error, :not_owner} =
-               ScheduleOccurrences.settle_dead(actor, occurrence.id, "stale-recoverer", nil)
+               ScheduleOccurrences.settle_dead(actor, occurrence.id, boot, nil)
 
       assert outcomes(occurrence.id) == []
 
-      # The successor, holding the slot, recovers the claim and ends it ...
-      successor = %{slot | owner: slot.node <> "#boot_b", generation: slot.generation + 1}
+      # The successor, holding the slot, recovers the claim and ends it: the
+      # open opening, which takes the row back at the next generation, since
+      # only the open opening's slot is a member's. A claimant that is not
+      # its slot's owner it cannot name ...
+      successor = %{slot | generation: slot.generation + 2}
+
+      {1, _} =
+        Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^slot.node),
+          set: [owner: successor.owner, generation: successor.generation]
+        )
+
       ControlPlane.record_slot(successor)
       ControlPlane.record_generation(successor.generation)
 
-      assert :ok =
-               ScheduleOccurrences.recover(
-                 actor,
-                 occurrence.id,
-                 "stale-recoverer",
-                 successor.owner
-               )
+      assert {:error, :not_owner} =
+               ScheduleOccurrences.recover(actor, occurrence.id, boot, "stale-recoverer")
+
+      assert :ok = ScheduleOccurrences.recover(actor, occurrence.id, boot, successor.owner)
 
       assert {:ok, 1} =
                ScheduleOccurrences.finish(actor, occurrence.id, successor.owner, nil, "completed")
 
-      # ... and a later recovery by the stale member cannot take the ended row.
+      # ... and a later recovery by the stale member takes nothing.
       ControlPlane.record_slot(slot)
       ControlPlane.record_generation(slot.generation)
-      assert :held = ScheduleOccurrences.recover(actor, occurrence.id, successor.owner, boot)
+
+      assert {:error, :not_owner} =
+               ScheduleOccurrences.recover(actor, occurrence.id, successor.owner, boot)
 
       owner = successor.owner
 
@@ -237,7 +244,8 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-end-fence-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = ControlPlane.declare_open(slot.owner)
     slot
   end
 
@@ -245,10 +253,13 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
   # lease does; this member's cached standing does not hear of it.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 
     :ok
   end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation, do: Arca.Test.SuiteBoot.activation()
 end

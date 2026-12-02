@@ -74,7 +74,9 @@ defmodule CyfrWeb.Endpoint do
 
   # `:peer_data` and `:x_headers` are what `Sanctum.ClientIp.from_connect_info/1`
   # needs: the peer, the forwarded header and the listener's ingress tag,
-  # which `CyfrWeb.Ingress` sets as a header for this reason. This socket
+  # which `CyfrWeb.Ingress` sets as a header for this reason. `:uri`'s
+  # host and the tag are the route a connect is admitted by
+  # (`CyfrWeb.Ingress.admit_connect/1`). This socket
   # is handled here, before the router, so it passes no rate-limit plug and
   # a LiveView that starts an anonymous flow (sign-in, registry appeal) has
   # to budget by IP itself. `:user_agent` is what a sign-in's session
@@ -82,6 +84,7 @@ defmodule CyfrWeb.Endpoint do
   @live_connect_info [
     :peer_data,
     :x_headers,
+    :uri,
     :user_agent,
     session: {__MODULE__, :session_options, []}
   ]
@@ -105,15 +108,16 @@ defmodule CyfrWeb.Endpoint do
     longpoll: false
 
   # A paired glass's device channel: the device protocol over a raw
-  # WebSocket at `/device/websocket`. It carries the caller's address and
-  # its listener's tag (`Sanctum.ClientIp.from_connect_info/1`) and no
+  # WebSocket at `/device/websocket`. It carries the caller's address,
+  # its listener's tag (`Sanctum.ClientIp.from_connect_info/1`) and the
+  # request's `:uri`, whose host the connect resolves its CYFR by, and no
   # session, so a cookie the browser holds never chooses the person.
   # A frame is capped at twice the largest valid glass message (a maximal
   # intent, 65,840 bytes), and the idle timeout sits above the channel's
   # 60-second proof deadline, so before a proof the deadline decides first.
   socket "/device", Emissary.Web.DeviceChannel,
     websocket: [
-      connect_info: [:peer_data, :x_headers],
+      connect_info: [:peer_data, :x_headers, :uri],
       max_frame_size: 131_072,
       timeout: 90_000
     ],
@@ -202,16 +206,14 @@ defmodule CyfrWeb.Endpoint do
 
   # A private tincture's asset credential travels in its path (`/_s/…`).
   # Redacted from `conn.request_path` before anything names the request by
-  # it — the endpoint's telemetry span, Phoenix's request log line, a
-  # refusal of the ownership plug — while routing still reads `path_info`.
+  # it (the endpoint's telemetry span, Phoenix's request log line) while
+  # routing still reads `path_info`.
   plug(CyfrWeb.Plugs.ScrubTinctureCredentials)
   # The host's own metrics export (`/metrics`), the one adapter behind the
   # endpoint that is neither Emissary's nor Prism's: every route the
   # composition router serves is one of theirs.
   plug(CyfrWeb.MetricsPlug)
   plug(Plug.RequestId)
-  # A boot that lost the control plane serves nothing but health.
-  plug(CyfrWeb.Plugs.ControlPlaneOwnership)
   plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])
 
   # Plug.Parsers behind the wrapper that refuses a multipart body before

@@ -3,7 +3,7 @@
 
 defmodule Sanctum.OAuth.RefreshLock do
   @moduledoc """
-  Cell-wide single-flight serializer for OAuth token refresh.
+  CYFR-wide single-flight serializer for OAuth token refresh.
 
   The refresh race lives at the *provider*: two concurrent refreshes present
   the same refresh token, and a provider that rotates refresh tokens on use
@@ -20,7 +20,8 @@ defmodule Sanctum.OAuth.RefreshLock do
       re-read the freshly stored token. The Registry entry dies with the
       leader's task, so a crashed refresh never leaves a stuck lock. It is
       also what makes the claim below meaningful: `Arca.JobClaims` admits
-      one *owner*, and every caller on one member shares this boot's id.
+      one *owner*, and every caller in one opening shares its activation
+      (`Arca.ControlPlane.owner/0`).
 
     * **The `oauth_refresh` claim row** (`Arca.JobClaims`, key
       `"<athanor_id>:<credential_id>"`, a 30 s one-shot lease released as
@@ -52,7 +53,7 @@ defmodule Sanctum.OAuth.RefreshLock do
 
   Keys are `{kind, athanor_id, subject_id}` triples: the local registry
   takes the whole term, and the claim row takes
-  `"<athanor_id>:<subject_id>"`, which is what the cell's roster of
+  `"<athanor_id>:<subject_id>"`, which is what the CYFR's roster of
   singleton jobs names an OAuth refresh by.
   """
 
@@ -74,7 +75,7 @@ defmodule Sanctum.OAuth.RefreshLock do
   @doc """
   Run `refresh_fun` under the single-flight lock for `key`.
 
-  `key` is `{kind, athanor_id, subject_id}`; the claim row the cell
+  `key` is `{kind, athanor_id, subject_id}`; the claim row the CYFR
   serializes on is `"<athanor_id>:<subject_id>"`.
 
   `recheck_fun` is invoked when another caller's refresh completed first; it
@@ -134,7 +135,7 @@ defmodule Sanctum.OAuth.RefreshLock do
       {:ok, {:leader, {:done, result}}} ->
         result
 
-      # The peer that held the cell's claim gave it up without leaving a
+      # The peer that held the CYFR's claim gave it up without leaving a
       # fresh bundle behind. Ask again as leader, bounded as a follower's
       # `:stale` is.
       {:ok, {:leader, :retry}} ->
@@ -170,19 +171,25 @@ defmodule Sanctum.OAuth.RefreshLock do
     end
   end
 
-  # This member's turn on its own; now the cell's. The claim is released
+  # This member's turn on its own; now the CYFR's. The claim is released
   # whatever the refresh answered, including a raise, so the next member
   # waits on a provider call and never on a lease.
   defp claimed(key, refresh_fun, recheck_fun, timeout_ms) do
     claim_key = claim_key(key)
 
-    case JobClaims.claim(@kind, claim_key, Prima.Boot.id(), @claim_lease_ms) do
-      {:ok, claim} ->
-        try do
-          {:done, refresh_fun.()}
-        after
-          JobClaims.release(claim)
-        end
+    with {:ok, owner} <- Arca.ControlPlane.owner(),
+         {:ok, claim} <- JobClaims.claim(@kind, claim_key, owner, @claim_lease_ms) do
+      try do
+        {:done, refresh_fun.()}
+      after
+        JobClaims.release(claim)
+      end
+    else
+      # No opening acts, or the one read here ended before the claim: the
+      # store that holds the claim and the bundle is not this opening's,
+      # and nothing is refreshed.
+      refused when refused in [:none, {:error, :not_owner}] ->
+        {:done, {:error, :database_error}}
 
       {:busy, _peer} ->
         await_peer(claim_key, recheck_fun, System.monotonic_time(:millisecond) + timeout_ms)
@@ -195,7 +202,7 @@ defmodule Sanctum.OAuth.RefreshLock do
     end
   end
 
-  # A peer holds the cell's claim. Read what it writes rather than POSTing
+  # A peer holds the CYFR's claim. Read what it writes rather than POSTing
   # beside it; give up the wait at the deadline, and take the claim once
   # the row is free.
   defp await_peer(claim_key, recheck_fun, deadline) do

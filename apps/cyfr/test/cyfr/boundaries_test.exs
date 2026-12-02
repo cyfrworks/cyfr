@@ -841,8 +841,8 @@ defmodule Cyfr.BoundariesTest do
     # A share is Sanctum's to administer and resolve through declared
     # operations and its own attach path: the host reaches it for the
     # retention cycle's usage sweep, which names no share and no person,
-    # and for the composition root's announcement of the shares a declared
-    # restore revoked.
+    # and for an opening's announcement of the shares a declared restore
+    # revoked.
     test "the host reaches the shares for the usage sweep and the restore's announcement alone" do
       assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [announce_each: 3, sweep_usage: 0]
 
@@ -854,7 +854,7 @@ defmodule Cyfr.BoundariesTest do
             do: {module_name(path), function, arity}
 
       assert Enum.sort(reached) == [
-               {"Cyfr.Application", :announce_each, 3},
+               {"Cyfr.Instances.Owner", :announce_each, 3},
                {"Cyfr.RetentionScheduler", :sweep_usage, 0}
              ]
 
@@ -1341,7 +1341,7 @@ defmodule Cyfr.BoundariesTest do
   defp restore_entries_seam do
     Enum.find(
       Boundaries.surfaces(),
-      &(&1.from == ["apps/cyfr/lib/cyfr/application.ex", "apps/cyfr/lib/cyfr/release.ex"])
+      &(&1.from == ["apps/cyfr/lib/cyfr/instances/owner.ex", "apps/cyfr/lib/cyfr/release.ex"])
     ) || flunk("no surface row holds the declared restore's entries")
   end
 
@@ -1965,9 +1965,9 @@ defmodule Cyfr.BoundariesTest do
   # ---------------------------------------------------------------------------
 
   describe "the ports" do
-    test "there are four, and only four" do
-      assert length(Boundaries.ports()) == 4,
-             "a fifth port is an architecture change, not a catalog edit"
+    test "there are five, and only five" do
+      assert length(Boundaries.ports()) == 5,
+             "a sixth port is an architecture change, not a catalog edit"
     end
 
     test "every behaviour Sanctum declares is a listed port" do
@@ -1981,7 +1981,7 @@ defmodule Cyfr.BoundariesTest do
              Sanctum declares #{inspect(Enum.sort(declared))}; the catalog allows
              #{inspect(Boundaries.sanctum_behaviours())}.
 
-             A behaviour the identity domain declares is one of the four ports of
+             A behaviour the identity domain declares is one of the five ports of
              `ARCHITECTURE.md`: something above it implements and the boot writes
              in. Anything else is a fifth port, which is an architecture change.
              """
@@ -2033,7 +2033,7 @@ defmodule Cyfr.BoundariesTest do
              """
     end
 
-    test "the boot installs the four in order, before its supervisor starts" do
+    test "the boot installs the five in order, before its supervisor starts" do
       source = SourceTree.read(Path.join(root(), "apps/cyfr/lib/cyfr/application.ex"))
       calls = for {_behaviour, call, _file} <- Boundaries.boot_writes(), do: call
 
@@ -2051,12 +2051,13 @@ defmodule Cyfr.BoundariesTest do
                "Prima.Caps",
                "Sanctum.Consent.Entries",
                "Sanctum.Proxy",
-               "Arca.Storage.UnitLocator"
+               "Arca.Storage.UnitLocator",
+               "Cyfr.Instances.Resolver"
              ]
 
       for port <- Boundaries.ports() do
         assert is_binary(port.what) and is_binary(port.implemented_by)
-        assert port.declared_by in [:prima, :arca, :sanctum]
+        assert port.declared_by in [:prima, :arca, :sanctum, :cyfr]
         assert port.written_at_boot_by == "Cyfr.Application"
       end
 
@@ -2088,7 +2089,8 @@ defmodule Cyfr.BoundariesTest do
                {"Sanctum.Consent.Entries", Compendium.ConsentFacts},
                {"Sanctum.Proxy", Emissary.External.Proxy},
                {"Arca.Storage.UnitLocator",
-                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.EntryPath}}
+                %{"aqua" => Compendium.AquaPath, "entries" => Compendium.EntryPath}},
+               {"Cyfr.Instances.Resolver", Cyfr.Instances.Configured}
              ]
     end
   end
@@ -2786,7 +2788,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "compendium/boundary_plant.ex",
       """
       defmodule Compendium.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all()
+        def plant, do: Aqua.Runner.recover_all("activation")
       end
       """,
       [
@@ -2945,7 +2947,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "cyfr/boundary_plant.ex",
       """
       defmodule Cyfr.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all()
+        def plant, do: Aqua.Runner.recover_all("activation")
       end
       """,
       [

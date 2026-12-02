@@ -253,6 +253,9 @@ class CyfrStack(Stack):
                     {"primary": "k1", "keys": {"k1": base64.b64encode(secrets.token_bytes(32)).decode()}},
                     separators=(",", ":"),
                 ),
+                # The CYFR's id `cyfr init` mints: 10 random bytes in
+                # lowercase base32, which the server's boot requires.
+                "CYFR_INSTANCE_ID=" + base64.b32encode(secrets.token_bytes(10)).decode().lower(),
                 f"CYFR_LOCUS_BACKENDS_KEY={self.key.hex()}",
                 f"CYFR_LOCUS_RUNTIME_ROOT={secrets.token_hex(32)}",
                 "CYFR_LOCUS_BUILDS_KEY=",

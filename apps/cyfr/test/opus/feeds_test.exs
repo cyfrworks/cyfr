@@ -53,7 +53,8 @@ defmodule Opus.FeedsTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   setup do
@@ -1172,7 +1173,8 @@ defmodule Opus.FeedsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-feeds-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
     slot
   end
 
@@ -1181,7 +1183,7 @@ defmodule Opus.FeedsTest do
   # between it and the row.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 

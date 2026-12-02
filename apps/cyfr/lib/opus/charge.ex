@@ -51,7 +51,9 @@ defmodule Opus.Charge do
   @doc """
   Take the charge row for `opts[:charge]`, or `:ok` when there is none. A
   row the reservation refuses gives back the slot its step took under
-  `slot`, and the run is refused.
+  `slot`, and the run is refused; a charge whose transaction finds this
+  member's slot lost gives it back too and is refused `{:error,
+  :not_owner}`, as the child's admission refuses a lost slot.
   """
   @spec take(Authority.t(), Sanctum.Authority.BudgetGuard.key(), keyword()) ::
           :ok | {:error, term()}
@@ -67,7 +69,7 @@ defmodule Opus.Charge do
           # release takes the guard with it, so the holder's later death
           # gives back nothing twice.
           Sanctum.Authority.release_invoke(budget.id, slot)
-          {:error, {:invoke_denied, refusal_reason(refusal)}}
+          refused(refusal)
       end
     else
       _ -> :ok
@@ -95,6 +97,11 @@ defmodule Opus.Charge do
         nil
     end
   end
+
+  # A lost slot is no denial of the chain's authority: it is refused as
+  # admission's barrier refuses it (`Arca.Execution.admit/2`).
+  defp refused({:error, :not_owner} = lost), do: lost
+  defp refused(refusal), do: {:error, {:invoke_denied, refusal_reason(refusal)}}
 
   defp refusal_reason(:exhausted), do: :invoke_budget_exhausted
   defp refusal_reason(:stale_attempt), do: :stale_attempt

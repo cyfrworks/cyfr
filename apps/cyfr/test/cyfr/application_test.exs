@@ -21,10 +21,10 @@ defmodule Cyfr.ApplicationTest do
   # task supervisor's longest task, the scheduler's timers. A supervisor
   # waits for its own children and keeps `:infinity`.
   @shutdowns %{
-    Cyfr.Cell => 5_000,
     Arca.AuditHandler => 5_000,
     Cyfr.StandingWatch => 5_000,
     Cyfr.TelemetryBridge => 5_000,
+    Cyfr.Instances.Opener => 5_000,
     Cyfr.Platform.Settings => 5_000,
     Cyfr.RetentionScheduler => 5_000,
     Sanctum.RunningTasks => 5_000,
@@ -212,19 +212,21 @@ defmodule Cyfr.ApplicationTest do
       refute CyfrWeb.Endpoint in ids
     end
 
-    # The persistence layer's own tree: the pool, the write-behind that
-    # drains through it, and the shared cache table's owner. Shutdown is
-    # reverse start order, so "after the repo" is what makes the
-    # bookkeeping sink stop BEFORE it: the rows `terminate/2` drains are
-    # written through a pool that is still open. Started the other way
-    # round, every row buffered at shutdown would be lost silently.
-    test "the repo, its write-behind and the cache owner live under the arca tree" do
-      started = Arca.Supervisor |> started_ids()
+    # The persistence layer's trees: the shared cache table's owner is the
+    # `arca` application's; the pool and the write-behind that drains
+    # through it are the opening's (`Arca.Instance`). Shutdown is reverse
+    # start order, so "after the repo" is what makes the bookkeeping sink
+    # stop BEFORE it: the rows `terminate/2` drains are written through a
+    # pool that is still open. Started the other way round, every row
+    # buffered at shutdown would be lost silently.
+    test "the cache owner lives under the arca tree, the repo and its write-behind under the opening" do
+      assert Arca.Supervisor |> started_ids() == [Arca.Cache.Sweeper]
+
+      started = Arca.Instance |> started_ids()
       at = fn id -> Enum.find_index(started, &(&1 == id)) end
 
       assert is_integer(at.(Arca.Repo))
       assert is_integer(at.(Arca.RecordSink))
-      assert is_integer(at.(Arca.Cache.Sweeper))
 
       assert at.(Arca.RecordSink) > at.(Arca.Repo),
              "the record sink must start after Arca.Repo so it drains before the repo goes down"
@@ -398,15 +400,17 @@ defmodule Cyfr.ApplicationTest do
     end
 
     # Each child is stopped within its stated bound, read from the child
-    # spec its running supervisor holds. The suite's boot omits the cell
-    # (`:control_plane_claim_enabled`); the admission barrier test reads
-    # its bound from the census.
+    # spec its running supervisor holds. The boot's opening is a step that
+    # answers `:ignore` once every CYFR opened, and never lives to be
+    # stopped. An opening's own pieces (its lease, its reserve) are its
+    # owner's, outside the census (`instances_test.exs`).
     test "every long-running child in the census stops within its stated bound" do
       children =
         for {id, _, _, _} = tier <- Cyfr.Application.tiers(),
             {^id, pid, :supervisor, _} =
               List.keyfind(Supervisor.which_children(Cyfr.Supervisor), id, 0),
             child <- running_specs(tier, pid),
+            child.id != :open_at_boot,
             do: child
 
       for %{id: id, shutdown: shutdown, type: type, written?: written?} <- children do
@@ -422,7 +426,7 @@ defmodule Cyfr.ApplicationTest do
       end
 
       assert Enum.sort(Map.keys(@shutdowns) -- Enum.map(children, & &1.id)) ==
-               [Cyfr.Cell, Cyfr.SeedOffer]
+               [Cyfr.SeedOffer]
     end
 
     # The seed offer is boot work, which the suite's boot omits, so the

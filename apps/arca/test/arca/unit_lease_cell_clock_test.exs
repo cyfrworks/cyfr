@@ -4,14 +4,14 @@
 defmodule Arca.UnitLeaseCellClockTest do
   @moduledoc """
   The unit draft lease — unit publication's one write lease — is judged on
-  the cell's clock (`Arca.ServerMetaStorage.now!/0`), as every lease in
-  the cell is (ARCHITECTURE.md §1.3: a cell's leases are on its
+  the database's clock (`Arca.ServerMetaStorage.now!/0`), as every lease of
+  a CYFR is (ARCHITECTURE.md §1.3: a CYFR's leases are on its
   database's clock), never on a member's wall clock: the instant a draft
   is registered, taken, given back or retired is written from it and
   compared against it by `Arca.StorageUnits`, and the collector judges a
   draft's life and the grace on it (`Arca.StorageGC`).
 
-  One host has one wall clock, which is the cell's clock too,
+  One host has one wall clock, which is the database's clock too,
   so no run here can put a member's clock twenty minutes ahead of the
   database's. The scan reads the two owners' syntax trees instead: a
   wall-clock read creeping back into either fails here, a comment or a
@@ -24,12 +24,12 @@ defmodule Arca.UnitLeaseCellClockTest do
   @lib Path.expand("../../lib/arca", __DIR__)
   @owners ["storage_units.ex", "storage_gc.ex"]
 
-  test "the unit lease's owners read the cell's clock and never a member's wall clock" do
+  test "the unit lease's owners read the database's clock and never a member's wall clock" do
     for file <- @owners do
       reads = clock_reads(File.read!(Path.join(@lib, file)))
 
-      assert :cell in reads, "#{file} reads no cell clock — the scan is not reading"
-      assert Enum.reject(reads, &(&1 == :cell)) == [], "#{file} reads a member's wall clock"
+      assert :database in reads, "#{file} reads no database clock — the scan is not reading"
+      assert Enum.reject(reads, &(&1 == :database)) == [], "#{file} reads a member's wall clock"
     end
   end
 
@@ -43,7 +43,7 @@ defmodule Arca.UnitLeaseCellClockTest do
         def called, do: DateTime.utc_now()
         def captured(opts), do: Keyword.get_lazy(opts, :now, &NaiveDateTime.utc_now/0)
         def system, do: System.system_time(:millisecond)
-        def cell(opts), do: Keyword.get_lazy(opts, :now, &Arca.ServerMetaStorage.now!/0)
+        def database(opts), do: Keyword.get_lazy(opts, :now, &Arca.ServerMetaStorage.now!/0)
       end
       ''')
 
@@ -52,7 +52,7 @@ defmodule Arca.UnitLeaseCellClockTest do
                {:DateTime, :utc_now},
                {:NaiveDateTime, :utc_now},
                {:System, :system_time},
-               :cell
+               :database
              ])
   end
 
@@ -63,8 +63,8 @@ defmodule Arca.UnitLeaseCellClockTest do
     {:System, :system_time}
   ]
 
-  # Every clock the source reads, called or captured: `:cell` for the
-  # cell's clock, `{module, function}` for a wall clock.
+  # Every clock the source reads, called or captured: `:database` for the
+  # database's clock, `{module, function}` for a wall clock.
   defp clock_reads(source) do
     {:ok, ast} = Code.string_to_quoted(source)
 
@@ -80,6 +80,6 @@ defmodule Arca.UnitLeaseCellClockTest do
     reads
   end
 
-  defp read(:ServerMetaStorage, :now!, acc), do: [:cell | acc]
+  defp read(:ServerMetaStorage, :now!, acc), do: [:database | acc]
   defp read(mod, fun, acc), do: if({mod, fun} in @wall, do: [{mod, fun} | acc], else: acc)
 end

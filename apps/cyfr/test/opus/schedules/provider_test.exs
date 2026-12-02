@@ -494,7 +494,8 @@ defmodule Opus.Schedules.ProviderTest do
       keys = [
         {Arca.ControlPlane, :standing},
         {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot}
+        {Arca.ControlPlane, :slot},
+        {Arca.ControlPlane, :declared}
       ]
 
       saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
@@ -514,7 +515,8 @@ defmodule Opus.Schedules.ProviderTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-schedules-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      :ok = Arca.ControlPlane.declare_open(slot.owner)
       {:ok, slot: slot}
     end
 
@@ -526,7 +528,7 @@ defmodule Opus.Schedules.ProviderTest do
       # A successor takes the slot over after this member read it.
       {1, _} =
         Arca.Repo.update_all(
-          Ecto.Query.from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          Ecto.Query.from(l in Arca.Schemas.Lease, where: l.node == ^slot.node),
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
         )
 

@@ -11,8 +11,8 @@ defmodule CyfrWeb.SSE do
   settings (`mcp_subscription_*` for `subscriptions/listen`,
   `opus_events_*` for execution events), read through
   `Arca.PlatformSettings.effective/1` when a stream opens: a change
-  reaches the streams opened after it. Slots are counted per member, in
-  this member's registry, so a caller's budget is per member of the cell.
+  reaches the streams opened after it. Slots are counted in this server's
+  registry.
   A slot is released when the stream releases it (`release_slot/2`) or
   when the connection process exits. A claim counts the key's slots and
   registers its own under one lock on the key (`claim_slot/3`), so

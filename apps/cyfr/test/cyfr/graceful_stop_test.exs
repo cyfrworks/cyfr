@@ -33,9 +33,12 @@ defmodule Cyfr.GracefulStopTest do
   @endpoint CyfrWeb.Endpoint
 
   # `CyfrWeb.LiveSocket`'s drain mark: only the application's start clears
-  # it, so each test clears it itself.
+  # it, so each test clears it itself. Each request and connect reaches one
+  # live CYFR (`CyfrWeb.ServedInstance`).
   setup do
     on_exit(fn -> LiveSocket.undrain() end)
+    CyfrWeb.ServedInstance.serve()
+    :ok
   end
 
   defmodule HoldPlug do
@@ -122,10 +125,14 @@ defmodule Cyfr.GracefulStopTest do
 
   defp websocket_upgrade do
     # `Plug.Conn` keeps the host out of the headers; the upgrade's
-    # validation reads it from them, as a real request carries it.
+    # validation reads it from them, as a real request carries it. The
+    # endpoint is called without its listener, so the request carries the
+    # loopback listener's tag as that listener sets it (`CyfrWeb.Ingress`),
+    # which the connect's route is read from.
     conn = build_conn()
 
     %{conn | req_headers: [{"host", "localhost"} | conn.req_headers]}
+    |> put_req_header("x-cyfr-ingress", "loopback")
     |> put_req_header("connection", "upgrade")
     |> put_req_header("upgrade", "websocket")
     |> put_req_header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")

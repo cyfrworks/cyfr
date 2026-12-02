@@ -5,8 +5,6 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   # Removal revokes profiles and disables registrations while retaining consents and vault entries.
   use ExUnit.Case, async: false
 
-  import Ecto.Query, only: [from: 2]
-
   @wasm Cyfr.Test.Guests.wasm(:reagent)
 
   setup tags do
@@ -270,7 +268,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-cascade-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
@@ -299,7 +297,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
       Arca.Repo.update_all(
-        from(l in Arca.Schemas.CellLease, where: l.node == ^node),
+        Arca.Schemas.Lease,
         set: [owner: node <> "#boot_b", generation: generation + 1]
       )
 

@@ -75,7 +75,7 @@ defmodule Aqua.NotesStoreTest do
 
   alias Aqua.Notes
   alias Aqua.NotesTest.Interleave
-  alias Arca.Schemas.CellLease
+  alias Arca.Schemas.Lease
 
   @standing [
     {Arca.ControlPlane, :standing},
@@ -210,7 +210,7 @@ defmodule Aqua.NotesStoreTest do
 
       # The lease row's table goes after the read: the publication's own
       # ownership check is the statement that cannot be answered.
-      Interleave.plant(fn -> Arca.Repo.query!("DROP TABLE cell_leases") end)
+      Interleave.plant(fn -> Arca.Repo.query!("DROP TABLE leases") end)
       assert {:error, {:unavailable, "Notes"}} = Notes.keep(ctx, "plan", "v2")
 
       assert %{revision: 1} = Arca.FencedPublication.document(actor, "notes/plan.md")
@@ -433,24 +433,24 @@ defmodule Aqua.NotesStoreTest do
   # This member's slot, taken and recorded as the claimant takes it.
   defp member! do
     node = "node-notes-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
   defp take_over!(%{node: node, generation: generation, fence: fence}) do
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Lease,
         set: [owner: node <> "#boot_b", generation: generation + 1, fence: fence + 1]
       )
 
     :ok
   end
 
-  defp expire!(%{node: node}) do
+  defp expire!(%{node: _node}) do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^node),
+      Arca.Repo.update_all(Lease,
         set: [lease_until: past]
       )
 

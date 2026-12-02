@@ -91,6 +91,8 @@ defmodule Cyfr.AdmissionOriginTest do
   }
 
   setup do
+    # The device channel's connect resolves its CYFR first.
+    CyfrWeb.ServedInstance.serve()
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     _athanor = Sanctum.TestContext.athanor!()
@@ -335,7 +337,8 @@ defmodule Cyfr.AdmissionOriginTest do
           params: %{"origin" => origin},
           connect_info: %{
             peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
-            x_headers: [{"x-cyfr-ingress", "loopback"}]
+            x_headers: [{"x-cyfr-ingress", "loopback"}],
+            uri: URI.parse("http://localhost/device/websocket")
           }
         })
 
@@ -1049,7 +1052,8 @@ defmodule Cyfr.AdmissionOriginTest do
         params: %{},
         connect_info: %{
           peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
-          x_headers: [{"x-cyfr-ingress", "loopback"}]
+          x_headers: [{"x-cyfr-ingress", "loopback"}],
+          uri: URI.parse("http://localhost/device/websocket")
         }
       })
 

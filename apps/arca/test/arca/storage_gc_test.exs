@@ -78,7 +78,7 @@ defmodule Arca.StorageGCTest do
   What the collector keeps and what it takes: the pointer and a live
   draft keep a staged revision, read again immediately before its
   deletion; everything else goes after the grace, marker last. Every age
-  is judged on the cell's clock unless a case names the instant.
+  is judged on the database's clock unless a case names the instant.
   Repair proves the revision a row names against the journal and gives
   back a dead writer's draft; it writes no object, and objects alone
   never make a pointer.
@@ -341,21 +341,21 @@ defmodule Arca.StorageGCTest do
       assert {:error, :not_found} = pointer(actor, unit)
     end
 
-    test "is judged on the cell's clock it was registered on, which only a clock twenty minutes ahead would read as dead",
+    test "is judged on the database's clock it was registered on, which only a clock twenty minutes ahead would read as dead",
          %{actor: actor, unit: unit} do
       writer_dies_staging(actor, unit, "one")
       assert [{revision, [".in-progress" | _half]}] = Map.to_list(staged(actor, unit))
 
-      # Registered just now on the cell's clock, the draft is live to a
+      # Registered just now on the database's clock, the draft is live to a
       # collector reading that clock, however short the grace.
       assert {:kept, :live_draft} =
                StorageGC.collect(actor, candidate(unit, revision), grace_ms: 0)
 
       assert %StorageUnit{draft_writer_token: "wrt_" <> _} = row(actor, unit)
 
-      # Judged on a clock twenty minutes ahead of the cell's — a member's
+      # Judged on a clock twenty minutes ahead of the database's — a member's
       # own, drifted — the same draft is dead past its lifetime and taken
-      # from its writer: the skew the cell's clock keeps out.
+      # from its writer: the skew the database's clock keeps out.
       skewed = DateTime.add(Arca.ServerMetaStorage.now!(), 20, :minute)
 
       assert :collected =

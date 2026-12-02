@@ -3,10 +3,10 @@
 
 defmodule Cyfr.ControlPlaneWorkersTest do
   @moduledoc """
-  Background work runs only while this member holds its cell slot, and is
-  asked on every tick: once the slot lapses under a running worker, its
-  next tick writes nothing, and once the slot is won back the work goes
-  on.
+  Background work runs only while this opening holds its CYFR's lease,
+  and is asked on every tick: once the lease lapses under a running
+  worker, its next tick writes nothing, and once the opening holds again
+  the work goes on.
   """
 
   # Flips the process-wide standing record.
@@ -46,7 +46,7 @@ defmodule Cyfr.ControlPlaneWorkersTest do
     tick!()
     # Without the slot the tick does nothing at all: it does not even ask
     # for the cycle's claim.
-    assert {:error, :not_found} = Arca.JobClaims.read("retention", Arca.JobClaims.cell_key())
+    assert {:error, :not_found} = Arca.JobClaims.read("retention", Arca.JobClaims.instance_key())
     assert sessions(hash) == 1
 
     ControlPlane.record(:unclaimed)
@@ -66,7 +66,8 @@ defmodule Cyfr.ControlPlaneWorkersTest do
       thread_id = "thr_#{System.unique_integer([:positive])}"
 
       assert {:error, :control_plane_lost} = Aqua.Runner.ensure(thread_id, "ath_test")
-      assert :ignore = Aqua.Runner.start_link({thread_id, "ath_test"})
+      {:ok, %Prima.Instance{activation: open}, _target} = Arca.Instance.current()
+      assert :ignore = Aqua.Runner.start_link({thread_id, "ath_test", open})
       assert Aqua.Runner.whereis(thread_id) == nil
     end
   end

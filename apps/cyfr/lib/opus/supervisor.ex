@@ -16,7 +16,8 @@ defmodule Opus.Supervisor do
   child after it.
 
   Options, given by the composition root, which reads the configuration:
-  `slot_caps` (`{max, key_max}`, the execution slots' caps), `bind` and
+  `slot_caps` (the `{module, function, args}` that answers the execution
+  slots' caps, `{max, key_max}`, at this start), `bind` and
   `port` (where the host API listener binds), and `drain_ms` (how long
   the listener lets an open host call finish once it stops accepting) and
   `programs` (`Opus.Programs.start_link/1`'s options: the local box's URL
@@ -30,13 +31,16 @@ defmodule Opus.Supervisor do
 
   @impl true
   def init(opts) do
-    {max, key_max} = Keyword.fetch!(opts, :slot_caps)
+    # Read at this start, not when the composition root built its tree:
+    # a stored setting the CYFR's opening applied counts.
+    {module, function, args} = Keyword.fetch!(opts, :slot_caps)
+    {max, key_max} = apply(module, function, args)
 
     Supervisor.init(
       [
         # Execution admission: the slots a member's own work holds, keyed
         # by athanor. The consented rate has no child here — its window is
-        # a row every member of the cell claims in (`Arca.RateWindows`), so
+        # a row of the CYFR's database (`Arca.RateWindows`), so
         # there is nothing in this boot to start, own or lose. 5 s: its
         # terminate reporting the holdings it drops.
         Supervisor.child_spec({Prima.Slots, name: Opus.Slots, max: max, key_max: key_max},

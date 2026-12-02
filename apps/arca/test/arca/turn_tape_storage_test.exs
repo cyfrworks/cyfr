@@ -115,9 +115,9 @@ defmodule Arca.TurnTapeStorageTest do
     row
   end
 
-  # One live member of the cell that is not this boot, under a node name
-  # nothing else writes: the row's own slot, so the case measures its own
-  # delta rather than whatever the suite left in a shared table. The row is
+  # Another live opening holding the row, not this one: the row is the
+  # case's own, so the case measures its own delta rather than whatever
+  # the suite left in a shared table. The row is
   # the sandbox's and goes with it: a delete on another connection would
   # wait behind the owner's write lock until the owner stops.
   defp peer_member!(lease_ms \\ 60_000) do
@@ -125,8 +125,9 @@ defmodule Arca.TurnTapeStorageTest do
     owner = "#{node}#boot_#{System.unique_integer([:positive])}"
 
     {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.CellLease, [
+      Arca.Repo.insert_all(Arca.Schemas.Lease, [
         %{
+          id: 1,
           node: node,
           owner: owner,
           generation: 1,
@@ -140,6 +141,34 @@ defmodule Arca.TurnTapeStorageTest do
       ])
 
     %{node: node, owner: owner}
+  end
+
+  # The row held, live, by the opening `owner`.
+  defp holder!(owner) do
+    now = DateTime.utc_now()
+
+    {1, _} =
+      Arca.Repo.insert_all(
+        Arca.Schemas.Lease,
+        [
+          %{
+            id: 1,
+            node: "node-holder-#{System.unique_integer([:positive])}",
+            owner: owner,
+            generation: 1,
+            fence: 1,
+            lease_until: DateTime.add(now, 60, :second),
+            taken_at: now,
+            release: "0.0.0-test",
+            inserted_at: now,
+            updated_at: now
+          }
+        ],
+        on_conflict: :replace_all,
+        conflict_target: :id
+      )
+
+    :ok
   end
 
   defp execution(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
@@ -235,7 +264,7 @@ defmodule Arca.TurnTapeStorageTest do
       assert turn.status == "accepted"
       assert turn.message_id == message.id
       assert turn.fence != ""
-      assert turn.runner_id == Prima.Boot.id()
+      assert turn.runner_id == Arca.Test.SuiteBoot.activation()
 
       assert {:ok, %{turn_seq: 1, agent: "aqua"}} = Threads.get(actor, thread.id)
 
@@ -404,9 +433,8 @@ defmodule Arca.TurnTapeStorageTest do
       %{turn: turn} = accept_turn!(actor, thread, "@aqua go")
       {started, _root} = start!(actor, turn)
 
-      # The turn moves to a peer: its boot, and a cell slot of that peer's
-      # own that has not lapsed. The slot is keyed by a node name nothing
-      # else in the suite writes, and the delta is this turn's alone.
+      # The turn moves to another opening, which holds the row unlapsed;
+      # the row is the case's own, and the delta is this turn's alone.
       peer = peer_member!()
 
       {1, _} =
@@ -433,12 +461,12 @@ defmodule Arca.TurnTapeStorageTest do
       after_count = Arca.Repo.get!(Arca.Schemas.Turn, turn.id).recovery_attempts
       assert after_count == before_count
 
-      # Once the peer's slot has lapsed the same turn is taken over, which
-      # is what makes the refusal above the liveness of the slot and not the
-      # name in the row.
+      # Once the other opening's lease has lapsed the same turn is taken
+      # over, which is what makes the refusal above the liveness of the row
+      # and not the name in the turn.
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^peer.node),
+          from(l in Arca.Schemas.Lease, where: l.node == ^peer.node),
           set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
         )
 
@@ -452,6 +480,45 @@ defmodule Arca.TurnTapeStorageTest do
                })
 
       assert taken.recovery_attempts == before_count + 1
+    end
+
+    test "a turn this opening holds is its own to recover, and one an ended opening held is " <>
+           "taken while the next opening holds the row",
+         %{actor: actor, thread: thread} do
+      %{turn: turn} = accept_turn!(actor, thread, "@aqua go")
+      {started, _root} = start!(actor, turn)
+
+      # The turn names this opening's activation, which holds the row.
+      assert Arca.Repo.get!(Arca.Schemas.Turn, turn.id).runner_id ==
+               Arca.Test.SuiteBoot.activation()
+
+      holder!(Arca.Test.SuiteBoot.activation())
+
+      assert {:ok, %{live_peer?: false}} = Threads.claim_holder(actor, thread.id)
+
+      assert {:ok, taken} =
+               TurnStorage.takeover(actor, turn.id, %{
+                 grant: :stored,
+                 verify: &Arca.Test.Actor.admits/1,
+                 fence: started.fence
+               })
+
+      # The turn moves to an ended opening of the same CYFR: never live
+      # again, while this one holds the row.
+      {1, _} =
+        Arca.Repo.update_all(
+          from(t in Arca.Schemas.Turn, where: t.id == ^turn.id),
+          set: [runner_id: Prima.Instance.new_activation()]
+        )
+
+      assert {:ok, %{live_peer?: false}} = Threads.claim_holder(actor, thread.id)
+
+      assert {:ok, _again} =
+               TurnStorage.takeover(actor, turn.id, %{
+                 grant: :stored,
+                 verify: &Arca.Test.Actor.admits/1,
+                 fence: taken.fence
+               })
     end
   end
 

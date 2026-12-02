@@ -3,72 +3,74 @@
 
 defmodule Cyfr.StartupAdmissionBarrierTest do
   @moduledoc """
-  Startup order is the admission barrier: the gate — the declared
-  restore's step, then the storage reserve (`Cyfr.StorageReserve`) — sits
-  between the children a declared restore's transition needs and every
-  child that admits work, and only the step's checked success lets the
-  rest of the tree — and the endpoint after it — start.
+  Startup order is the admission barrier: the opening of every CYFR the
+  resolver names for the boot (`Cyfr.Application.open_at_boot/0`) sits
+  between the host's own children and every child that admits work, and
+  only its checked success lets the rest of the tree, and the endpoint
+  after it, start. Each opening runs the checks today's boot made before
+  its gate, the declared restore and the storage reserve among them
+  (`Cyfr.Instances.Owner`, proved in `instances_test.exs`).
 
   The census is read from `Cyfr.Application.tiers/0`, the tree the boot
   starts down through every subtree, and pinned exactly: a child added
-  before the gate, or moved across it or between subtrees, fails here
+  before the opening, or moved across it or between subtrees, fails here
   until someone decides where it belongs.
 
   The barrier is exercised on that same list under a supervisor of the
-  test's own. The step runs the product's own
-  (`Cyfr.Application.declared_restore/0`) against the database, in the
+  test's own. The step runs the product's own (`open_at_boot/0`) in the
   tier's process as the product runs it, paused behind a barrier the test
   lifts; every other child is a stand-in that records being started and
   stopped, under supervisors built with the product's strategies and
   intensities, because the running suite's own tree already holds those
-  names. With a due schedule, an open turn, an enabled backend, a
-  person's session and a declared restore's marker in the database,
-  nothing after the gate starts, nothing is dispensed and nothing is
-  published until the transition has committed — and when the step
-  refuses (a lost slot, a member holding no slot, a tier killed
-  mid-step), nothing after it ever does, and the marker stays for the
-  next start.
+  names. With a due schedule, an open turn, an enabled backend and a
+  person's session in the database, nothing after the step starts,
+  nothing is dispensed and nothing is published until it has returned;
+  and when the opening is refused (a CYFR that shares an open one's file)
+  or the tier is killed mid-step, nothing after it ever does.
 
-  The same holds after boot. A stand-in killed before the gate restarts
-  everything after it, the gate first; one killed after the gate restarts
+  The same holds after boot. A stand-in killed before the opening restarts
+  everything after it, the opening first; one killed after it restarts
   only what follows it; a refused rerun fails the tier and then the root;
   an endpoint in a crash loop exhausts the web tier alone; and a dead
   programs box restarts alone.
 
-  A stop is the start backwards: the endpoint first, the cell last, and
-  every child that holds a claim stopped before its tier returns.
+  A stop is the start backwards: the endpoint first, the CYFRs' owners
+  after every child that admits work, and every child that holds a claim
+  stopped before its tier returns.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
 
-  # Every switch that can add a child, on — the census is the full tree a
-  # database-checked production boot starts.
+  # Every switch that can add a child to the tiers, on: the census is the
+  # full tree a production boot starts.
   @flags [
     {:cyfr, :provisioning_boot_enabled, true},
-    {:cyfr, :database_checks_enabled, true},
-    {:cyfr, :thread_recovery, true},
-    {:arca, :control_plane_claim_enabled, true}
+    {:cyfr, :thread_recovery, true}
   ]
 
+  # Before the opening: the host's own processes, the openings' registry,
+  # their owners' supervisor and the decider of openings.
   @pre_gate [
-    Cyfr.KeyringFingerprint.Check,
-    Cyfr.Cell,
     Arca.AuditHandler,
     CyfrWeb.Telemetry,
     Phoenix.PubSub.Supervisor,
     Cyfr.StandingWatch,
     Cyfr.TelemetryBridge,
-    Cyfr.Platform.Settings
+    Cyfr.Instances.Registry,
+    Cyfr.Instances.Supervisor,
+    Cyfr.Instances.Opener
   ]
 
-  # The gate: the declared restore's step, then the storage reserve, which
-  # derives its latch before anything admits work.
-  @gate [:declared_restore, Cyfr.StorageReserve]
+  # The barrier: every CYFR the resolver names for the boot, opened.
+  @gate [:open_at_boot]
 
   # A supervisor the census describes is `{id, children}`, in start order.
+  # The settings process first: after the opening that read the rows it
+  # caches, before every consumer.
   @post_gate [
+    Cyfr.Platform.Settings,
     Cyfr.RetentionScheduler,
     CyfrWeb.SSE.Registry,
     {Sanctum.Gate.Supervisor, [Sanctum.RunningTasks, Sanctum.Gate.TaskSupervisor]},
@@ -161,7 +163,8 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   # The order a stop of the whole tree stops every lasting child in: the
   # web tier, the seed offer, the console, the schedule pair, then the
   # domains in reverse (the host API listener before the attempt tree it
-  # reaches), and the foundations down to the cell.
+  # reaches), the settings process, the decider of openings, the CYFRs'
+  # owners, and the foundations.
   @stop_order [
     CyfrWeb.Endpoint,
     Emissary.Web.TaskSupervisor,
@@ -178,6 +181,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Emissary.External.ServerRegistry,
     Aqua.Status,
     Aqua.PageCalls,
+    Aqua.RunnerRecovery,
     Aqua.RunnerSupervisor,
     Aqua.RunnerRegistry,
     Aqua.TaskSupervisor,
@@ -216,41 +220,37 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Sanctum.RunningTasks,
     CyfrWeb.SSE.Registry,
     Cyfr.RetentionScheduler,
-    Cyfr.StorageReserve,
     Cyfr.Platform.Settings,
+    Cyfr.Instances.Opener,
+    Cyfr.Instances.Supervisor,
+    Cyfr.Instances.Registry,
     Cyfr.TelemetryBridge,
     Cyfr.StandingWatch,
     Phoenix.PubSub.Supervisor,
     CyfrWeb.Telemetry,
-    Arca.AuditHandler,
-    Cyfr.Cell
+    Arca.AuditHandler
   ]
 
-  # The children that hold a claim or a slot row while they run.
+  # The children that hold a claim or a lease row while they run: the
+  # owners' supervisor holds each opening, and each opening its lease.
   @claim_holders [
     Cyfr.SeedOffer,
-    Cyfr.Cell,
+    Cyfr.Instances.Supervisor,
     Cyfr.RetentionScheduler,
     Opus.WorkerWatch,
     Opus.Memory,
     {Opus.Programs.Box, "local"}
   ]
 
-  # The leaves the product starts no lasting process for: the one-shot
-  # checks and the declared restore's step answer `:ignore`, and the
-  # recovery task exits once it has run.
-  # Their stand-ins leave no process either. The seed
-  # offer is not among them: it runs after its start has returned, holding
-  # its claim until it ends or is stopped.
-  @no_process [
-    Cyfr.KeyringFingerprint.Check,
-    :declared_restore,
-    Aqua.RunnerRecovery
-  ]
+  # The leaves the product starts no lasting process for: the opening's
+  # step answers `:ignore`, and its stand-in leaves no process either. The
+  # seed offer is not among them: it runs after its start has returned,
+  # holding its claim until it ends or is stopped.
+  @no_process [:open_at_boot]
 
-  # The children a rest_for_one restart from `Cyfr.Cell` starts before the
-  # declared restore's step, in order.
-  @from_cell Enum.drop_while(@pre_gate, &(&1 != Cyfr.Cell))
+  # The children a rest_for_one restart from the openings' registry starts
+  # before the opening's step, in order.
+  @from_owners Enum.drop_while(@pre_gate, &(&1 != Cyfr.Instances.Registry))
 
   @credential_events [
     [:cyfr, :sanctum, :provider_credentials, :fetch],
@@ -259,17 +259,10 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     [:cyfr, :opus, :secret, :dispensed]
   ]
 
-  @control_plane_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     saved_env = for {app, key, _} <- @flags, do: {app, key, Application.fetch_env(app, key)}
-    saved_terms = Map.new(@control_plane_keys, &{&1, :persistent_term.get(&1, :absent)})
 
     on_exit(fn ->
       for {app, key, saved} <- saved_env do
@@ -277,12 +270,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
           {:ok, value} -> Application.put_env(app, key, value)
           :error -> Application.delete_env(app, key)
         end
-      end
-
-      for {key, value} <- saved_terms do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
       end
     end)
 
@@ -292,38 +279,40 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   end
 
   describe "the census" do
-    test "only the declared restore's needs start before the gate; everything that admits work after it" do
+    test "only the host's own children start before the opening; everything that admits work after it" do
       tiers = Cyfr.Application.tiers()
 
       [{Cyfr.InfraSupervisor, _, _, infra}, {Cyfr.WebSupervisor, _, _, web}] = tiers
       ids = Enum.map(infra, &shape/1)
 
-      {pre, post} = Enum.split_while(ids, &(&1 != :declared_restore))
+      {pre, post} = Enum.split_while(ids, &(&1 != :open_at_boot))
 
       assert pre == @pre_gate
       assert post == @gate ++ @post_gate
       assert Enum.map(web, &shape/1) == @web
       assert Map.new(Enum.flat_map(tiers, &strategies/1)) == @supervisors
 
-      # The declared restore's step is transient: it answers once and
-      # leaves no process, stays listed, and runs again on every restart of
-      # what precedes it, finding no marker; a refusal it returns is the
-      # supervisor's failure to start. The reserve stops within its bound.
-      # The offer is temporary: it runs once, at boot.
-      assert %{restart: :transient, start: {Cyfr.Application, :declared_restore, []}} =
-               infra |> Enum.find(&(shape(&1) == :declared_restore)) |> spec()
+      # The opening's step is transient: it answers once and leaves no
+      # process, stays listed, and runs again on every restart of what
+      # precedes it, joining an opening still live; a refusal it returns is
+      # the supervisor's failure to start. The owners' supervisor waits for
+      # each owner, which releases its lease within its own bound. The
+      # settings process stops within its bound. The offer is temporary: it
+      # runs once, at boot.
+      assert %{restart: :transient, start: {Cyfr.Application, :open_at_boot, []}} =
+               infra |> Enum.find(&(shape(&1) == :open_at_boot)) |> spec()
+
+      owners = infra |> Enum.find(&(shape(&1) == Cyfr.Instances.Supervisor)) |> spec()
+      assert %{type: :supervisor} = owners
+      assert Map.get(owners, :shutdown, :infinity) == :infinity
 
       assert %{shutdown: 5_000} =
-               infra |> Enum.find(&(shape(&1) == Cyfr.StorageReserve)) |> spec()
+               infra |> Enum.find(&(shape(&1) == Cyfr.Platform.Settings)) |> spec()
 
       assert %{restart: :temporary} = infra |> Enum.find(&(shape(&1) == Cyfr.SeedOffer)) |> spec()
-
-      # The cell, which the suite's own boot omits, releases its slot row
-      # within its stated bound.
-      assert %{shutdown: 5_000} = infra |> Enum.find(&(shape(&1) == Cyfr.Cell)) |> spec()
     end
 
-    test "only a test build with boot work switched off omits the gate" do
+    test "a test build with boot work switched off omits the seed offer and still opens its CYFR" do
       # A build without the permission (`Prima.TestSeam.value/3`), every
       # release, answers the shipped value and never reads the switch.
       unread = fn -> flunk("a build without the test permission read the switch") end
@@ -334,18 +323,14 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       Application.put_env(:cyfr, :provisioning_boot_enabled, false)
       [{_, _, _, infra}, _web] = Cyfr.Application.tiers()
       ids = Enum.map(infra, &shape/1)
-      refute :declared_restore in ids
-      refute Cyfr.StorageReserve in ids
+      assert :open_at_boot in ids
       refute Cyfr.SeedOffer in ids
     end
   end
 
   describe "the barrier" do
     setup do
-      slot = hold_slot!()
       rows = admitting_rows!()
-      restored = declared_restore!()
-
       test = self()
       handler = "barrier-#{System.unique_integer([:positive])}"
 
@@ -360,11 +345,11 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
 
       for topic <- rows.topics, do: :ok = Cyfr.Bus.subscribe(rows.actor, topic)
 
-      {:ok, slot: slot, rows: rows, restored: restored}
+      {:ok, rows: rows}
     end
 
-    test "nothing that admits work starts, is dispensed or is published until the gate returns",
-         %{rows: rows, restored: restored} do
+    test "nothing that admits work starts, is dispensed or is published until the CYFR has opened",
+         %{rows: rows} do
       starter = start_tree!()
       assert_receive {:paused, gate}, 5_000
 
@@ -374,52 +359,37 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       refute_receive {:tree, _, _}
       untouched!(rows)
 
-      assert restore_state(restored) == %{marker: true, session: true},
-             "the transition committed before its barrier lifted"
-
       send(gate, {:lift, real(self())})
       assert_receive {:answered, :ignore}, 10_000
 
       assert_receive {:tree, ^starter, {:ok, _root}}, 10_000
-      # The reserve derives its latch before anything that admits work,
-      # and the endpoint is last: it starts only after the gate returned
+      # The endpoint is last: it starts only after the opening returned
       # and every child that admits work is up.
-      assert started() == [Cyfr.StorageReserve | leaves(@post_gate)] ++ @web
-
-      assert restore_state(restored) == %{marker: false, session: false}
+      assert started() == leaves(@post_gate) ++ @web
       refute_receive {:credential, _}
       stop_tree(starter)
     end
 
-    test "a lost slot or a member holding none refuses the boot, keeps the marker, and nothing after starts",
-         %{slot: slot, restored: restored} do
-      refusals = [
-        slot_lost: fn -> expire_slot!(slot) end,
-        slot_not_held: fn -> Arca.ControlPlane.record(:lost) end
-      ]
+    @tag :capture_log
+    test "a CYFR that does not open refuses the boot, and nothing after starts", %{rows: rows} do
+      refusing!()
+      starter = start_tree!()
+      assert_receive {:paused, gate}, 5_000
+      assert started() == @pre_gate
+      refute_receive {:started, _}, 200
 
-      for {class, lose} <- refusals do
-        starter = start_tree!()
-        assert_receive {:paused, gate}, 5_000
-        assert started() == @pre_gate
-        refute_receive {:started, _}, 200
+      send(gate, {:lift, real(self())})
 
-        lose.()
-        send(gate, {:lift, real(self())})
-        assert_receive {:answered, {:error, {:restore_refused, ^class}}}, 10_000
-        assert_receive {:tree, ^starter, {:error, reason}}, 10_000
-        assert refused(reason) == class
-        refute_receive {:started, _}, 100
-        refute_receive {:credential, _}
-        stop_tree(starter)
-
-        # The transition rolled back whole: the next boot finds the marker.
-        assert restore_state(restored) == %{marker: true, session: true}
-      end
+      assert_receive {:answered, {:error, {:not_opened, _id, {:shared, :database}}}}, 10_000
+      assert_receive {:tree, ^starter, {:error, reason}}, 10_000
+      assert refused(reason) == {:shared, :database}
+      refute_receive {:started, _}, 100
+      refute_receive {:credential, _}
+      untouched!(rows)
+      stop_tree(starter)
     end
 
-    test "a tier killed mid-step starts nothing, and the next start runs the step first",
-         %{restored: restored} do
+    test "a tier killed mid-step starts nothing, and the next start runs the step first" do
       starter = start_tree!()
       assert_receive {:paused, gate}, 5_000
       assert started() == @pre_gate
@@ -427,11 +397,9 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       Process.exit(gate, :kill)
       assert_receive {:tree, ^starter, {:error, _reason}}, 10_000
       refute_receive {:started, _}, 200
-      assert restore_state(restored) == %{marker: true, session: true}
       stop_tree(starter)
 
-      # The restarted tree runs the step again from the start, and finds
-      # the marker its dead predecessor left.
+      # The restarted tree runs the step again from the start.
       starter = start_tree!()
       assert_receive {:paused, gate}, 5_000
       assert started() == @pre_gate
@@ -440,17 +408,14 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       send(gate, {:lift, real(self())})
       assert_receive {:answered, :ignore}, 10_000
       assert_receive {:tree, ^starter, {:ok, _root}}, 10_000
-      assert started() == [Cyfr.StorageReserve | leaves(@post_gate)] ++ @web
-      assert restore_state(restored) == %{marker: false, session: false}
+      assert started() == leaves(@post_gate) ++ @web
       stop_tree(starter)
     end
   end
 
   describe "a restart after boot" do
     setup do
-      slot = hold_slot!()
-      rows = admitting_rows!()
-      {:ok, slot: slot, rows: rows}
+      {:ok, rows: admitting_rows!()}
     end
 
     @tag :capture_log
@@ -480,12 +445,12 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       operations = Sanctum.Catalog.operations()
       {starter, root} = booted!()
 
-      kill!(root, [:barrier_infra, Cyfr.Cell])
-      next_started!(@from_cell)
+      kill!(root, [:barrier_infra, Cyfr.Instances.Registry])
+      next_started!(@from_owners)
       assert_receive {:paused, gate}, 5_000
       send(gate, {:lift, real(self())})
       assert_receive {:answered, :ignore}, 5_000
-      next_started!([Cyfr.StorageReserve | restarting(@post_gate)])
+      next_started!(restarting(@post_gate))
 
       assert Sanctum.Catalog.operations() === operations
       assert :persistent_term.get({Sanctum.Gate, :operations}) === operations
@@ -515,36 +480,35 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     end
 
     @tag :capture_log
-    test "a partial infra restart reruns the gate before anything that admits work", %{
-      slot: slot,
+    test "a partial infra restart reruns the opening before anything that admits work", %{
       rows: rows
     } do
       {starter, root} = booted!()
       infra = pid_at(root, [:barrier_infra])
 
-      # From the cell down: nothing before it restarts, the step reruns
-      # before anything after it — in the tier's own process — and while
-      # it is paused nothing acts.
-      kill!(root, [:barrier_infra, Cyfr.Cell])
-      next_started!(@from_cell)
+      # From the openings' registry down: nothing before it restarts, the
+      # step reruns before anything after it, in the tier's own process,
+      # and while it is paused nothing acts.
+      kill!(root, [:barrier_infra, Cyfr.Instances.Registry])
+      next_started!(@from_owners)
       assert_receive {:paused, ^infra}, 5_000
       quiet!()
       untouched!(rows)
 
       send(infra, {:lift, real(self())})
       assert_receive {:answered, :ignore}, 5_000
-      next_started!([Cyfr.StorageReserve | restarting(@post_gate)])
+      next_started!(restarting(@post_gate))
       quiet!()
 
       # The step is the product's transient child: once its rerun has
       # answered it stays listed, with no process, for the next cascade.
-      assert {:ok, %{restart: :transient}} = :supervisor.get_childspec(infra, :declared_restore)
+      assert {:ok, %{restart: :transient}} = :supervisor.get_childspec(infra, :open_at_boot)
 
-      assert {:declared_restore, :undefined, :worker, _} =
-               infra |> Supervisor.which_children() |> List.keyfind(:declared_restore, 0)
+      assert {:open_at_boot, :undefined, :worker, _} =
+               infra |> Supervisor.which_children() |> List.keyfind(:open_at_boot, 0)
 
-      # From a domain after the gate: only what follows it restarts, and
-      # the gate does not run.
+      # From a domain after the opening: only what follows it restarts, and
+      # the opening's step does not run.
       kill!(root, [:barrier_infra, Compendium.Supervisor])
 
       next_started!(
@@ -554,13 +518,13 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       quiet!()
       refute_received {:paused, _}
 
-      # A rerun that keeps refusing — the slot lapsed — fails the tier,
-      # whose restart by the root runs the step in the tier's own start and
-      # fails it again, until the root gives up too.
-      expire_slot!(slot)
+      # A rerun that keeps refusing, its CYFR sharing an open one's file,
+      # fails the tier, whose restart by the root runs the step in the
+      # tier's own start and fails it again, until the root gives up too.
+      refusing!()
       infra_ref = Process.monitor(infra)
-      kill!(root, [:barrier_infra, Cyfr.Cell])
-      next_started!(@from_cell)
+      kill!(root, [:barrier_infra, Cyfr.Instances.Registry])
+      next_started!(@from_owners)
 
       {reason, tiers} = refuse_until_root_exits(starter)
       assert reason == :shutdown
@@ -568,31 +532,29 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
       assert infra in tiers
       assert Enum.any?(tiers, &(&1 != infra)), "the root never restarted the infra tier"
       assert_received {:stopped, CyfrWeb.Endpoint}
-      assert Enum.all?(started(), &(&1 in @pre_gate)), "a child after the gate started"
+      assert Enum.all?(started(), &(&1 in @pre_gate)), "a child after the opening started"
       stop_tree(starter)
     end
 
     @tag :capture_log
-    test "a rerun under a lapsed slot refuses, and a cascade keeps this boot's id", %{
-      slot: slot
-    } do
+    test "a refused rerun is tried again, and a cascade keeps this boot's id" do
       boot = Prima.Boot.id()
       {starter, root} = booted!()
 
-      kill!(root, [:barrier_infra, Cyfr.Cell])
-      next_started!(@from_cell)
+      kill!(root, [:barrier_infra, Cyfr.Instances.Registry])
+      next_started!(@from_owners)
       assert_receive {:paused, gate}, 5_000
       send(gate, {:lift, real(self())})
       assert_receive {:answered, :ignore}, 5_000
-      next_started!([Cyfr.StorageReserve | restarting(@post_gate)])
+      next_started!(restarting(@post_gate))
       assert Prima.Boot.id() == boot
 
-      expire_slot!(slot)
-      kill!(root, [:barrier_infra, Cyfr.Cell])
-      next_started!(@from_cell)
+      refusing!()
+      kill!(root, [:barrier_infra, Cyfr.Instances.Registry])
+      next_started!(@from_owners)
       assert_receive {:paused, gate}, 5_000
       send(gate, {:lift, real(self())})
-      assert_receive {:answered, {:error, {:restore_refused, :slot_lost}}}, 5_000
+      assert_receive {:answered, {:error, {:not_opened, _id, {:shared, :database}}}}, 5_000
 
       # The tier tries the step again; nothing after it starts meanwhile.
       assert_receive {:paused, retry}, 5_000
@@ -623,18 +585,14 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   end
 
   describe "a stop" do
-    setup do
-      {:ok, slot: hold_slot!()}
-    end
-
     test "runs the start backwards, and every claim holder is down before its tier returns" do
       {starter, root} = booted!()
       infra = pid_at(root, [:barrier_infra])
 
       # The step answered and left no process: nothing of it is left to
       # stop.
-      assert {:declared_restore, :undefined, :worker, _} =
-               infra |> Supervisor.which_children() |> List.keyfind(:declared_restore, 0)
+      assert {:open_at_boot, :undefined, :worker, _} =
+               infra |> Supervisor.which_children() |> List.keyfind(:open_at_boot, 0)
 
       infra_ref = Process.monitor(infra)
       :ok = Supervisor.stop(root)
@@ -659,7 +617,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   end
 
   # ---------------------------------------------------------------------------
-  # The tree, with stand-ins for every child but the declared restore's step
+  # The tree, with stand-ins for every child but the opening's step
   # ---------------------------------------------------------------------------
 
   defmodule StandIn do
@@ -686,17 +644,9 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   end
 
   @doc false
-  # The stand-in of a leaf that leaves no process: records that the
-  # supervisor started it, and answers `:ignore`.
-  def probe(id, test) do
-    send(test, {:started, id})
-    :ignore
-  end
-
-  @doc false
-  # The declared restore's step as the tier starts it, in the tier's own
-  # process: it says it is paused and runs the work the test hands it — the
-  # product's step (`real/1`) — answering what that answers.
+  # The opening's step as the tier starts it, in the tier's own process: it
+  # says it is paused and runs the work the test hands it, the product's
+  # step (`real/1`), answering what that answers.
   def paused_step(test) do
     send(test, {:paused, self()})
 
@@ -769,15 +719,15 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     end
   end
 
-  # A tree whose step ran the product's (no restore declared), with every
-  # start drained.
+  # A tree whose step ran the product's, joining the suite's own opening,
+  # with every start drained.
   defp booted! do
     starter = start_tree!()
     assert_receive {:paused, gate}, 5_000
     send(gate, {:lift, real(self())})
     assert_receive {:answered, :ignore}, 5_000
     assert_receive {:tree, ^starter, {:ok, root}}, 10_000
-    assert started() == @pre_gate ++ [Cyfr.StorageReserve | leaves(@post_gate)] ++ @web
+    assert started() == @pre_gate ++ leaves(@post_gate) ++ @web
     {starter, root}
   end
 
@@ -860,7 +810,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     receive do
       {:paused, tier} ->
         send(tier, {:lift, real(self())})
-        assert_receive {:answered, {:error, {:restore_refused, _class}}}, 5_000
+        assert_receive {:answered, {:error, {:not_opened, _id, _reason}}}, 5_000
         refuse_until_root_exits(starter, [tier | tiers])
 
       {:tree_exit, ^starter, reason} ->
@@ -885,16 +835,14 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     }
   end
 
-  # A leaf keeps the product's id, restart and shutdown: the declared
-  # restore's step is the paused product step, a leaf the product leaves
-  # no process for is the probe, and every other leaf is a live stand-in.
+  # A leaf keeps the product's id, restart and shutdown: the opening's step
+  # is the paused product step, and every other leaf is a live stand-in.
   defp stand_in(child, test) do
     spec = child |> spec() |> Map.take([:id, :restart, :shutdown, :type])
 
     start =
       case spec.id do
-        :declared_restore -> {__MODULE__, :paused_step, [test]}
-        id when id in @no_process -> {__MODULE__, :probe, [id, test]}
+        :open_at_boot -> {__MODULE__, :paused_step, [test]}
         id -> {StandIn, :start_link, [id, test]}
       end
 
@@ -935,7 +883,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   # reads it.
   defp real(test) do
     fn ->
-      answer = Cyfr.Application.declared_restore()
+      answer = Cyfr.Application.open_at_boot()
       send(test, {:answered, answer})
       answer
     end
@@ -944,30 +892,44 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   defp refused(
          {:shutdown,
           {:failed_to_start_child, :barrier_infra,
-           {:shutdown, {:failed_to_start_child, :declared_restore, {:restore_refused, class}}}}}
+           {:shutdown, {:failed_to_start_child, :open_at_boot, {:not_opened, _id, reason}}}}}
        ),
-       do: class
+       do: reason
+
+  # The resolver this test installs for its refusals, until it ends: its
+  # boot names a second CYFR on the suite's own file, whose opening is
+  # refused before anything of it starts.
+  defmodule Refusing do
+    @moduledoc false
+    @behaviour Cyfr.Instances.Resolver
+
+    @impl true
+    def boot, do: [shared()]
+
+    @impl true
+    def held, do: [shared()]
+
+    @impl true
+    def acquire(_route), do: {:error, :unknown}
+
+    defp shared do
+      suite = Map.from_struct(Cyfr.RuntimeConfig.instance_description())
+      {:ok, shared} = Cyfr.Instances.Description.new(%{suite | id: "sharedsharedshar"})
+      shared
+    end
+  end
+
+  defp refusing! do
+    Cyfr.Instances.Resolver.install!(Refusing)
+
+    on_exit(fn ->
+      Cyfr.Instances.Resolver.install!(Application.fetch_env!(:cyfr, :instance_resolver))
+    end)
+  end
 
   # ---------------------------------------------------------------------------
   # The rows a post-gate child would act on
   # ---------------------------------------------------------------------------
-
-  defp hold_slot! do
-    node = "node-barrier-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, "boot-#{node}", 60_000)
-    slot
-  end
-
-  defp expire_slot!(slot) do
-    past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
-
-    {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
-        set: [lease_until: past]
-      )
-
-    :ok
-  end
 
   defp admitting_rows! do
     ctx = Sanctum.TestContext.local(:prism)
@@ -1033,46 +995,5 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     refute_receive %Cyfr.Bus.Execution{kind: :started}
     refute_receive %Cyfr.Bus.ScheduleRun{kind: :fired}
     refute_receive %Cyfr.Bus.ThreadEvent{}
-  end
-
-  # A person's session, and the declared restore `cyfr restore` marked
-  # once the backup's parts were back: the transition the step runs deletes
-  # every session and the marker with it.
-  defp declared_restore! do
-    {:ok, person} =
-      Sanctum.Test.People.linked(%{
-        id: "github|https://github.com|barrier-#{System.unique_integer([:positive])}",
-        provider: "github",
-        verified: true
-      })
-
-    {:ok, session} =
-      Sanctum.TestContext.create_session(
-        Sanctum.Context.build(
-          user_id: person.id,
-          athanor_id: Sanctum.Test.People.athanor!(person).id,
-          provider: "github",
-          permissions: [:*],
-          scope: :athanor,
-          auth_method: :session,
-          authenticated: true
-        )
-      )
-
-    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
-    %{restore_id: restore_id, token: session.token}
-  end
-
-  # Whether the marker still names the restore, and the session still loads.
-  defp restore_state(%{restore_id: restore_id, token: token}) do
-    %{
-      marker:
-        Arca.Repo.exists?(
-          from(m in Arca.Schemas.ServerMeta,
-            where: m.key == "restore_pending" and m.value == ^restore_id
-          )
-        ),
-      session: match?({:ok, _}, Sanctum.Session.load(token))
-    }
   end
 end

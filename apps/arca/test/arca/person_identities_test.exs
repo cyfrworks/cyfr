@@ -10,7 +10,7 @@ defmodule Arca.PersonIdentitiesTest do
   only by the platform's own actor.
   """
 
-  # Takes the cell's slot, which is process-wide; each case restores it.
+  # Takes the lease row, which is process-wide; each case restores it.
   use ExUnit.Case, async: false
 
   alias Arca.PersonIdentities
@@ -48,7 +48,7 @@ defmodule Arca.PersonIdentitiesTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 

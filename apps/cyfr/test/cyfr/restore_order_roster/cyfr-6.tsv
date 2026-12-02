@@ -2,8 +2,7 @@
 # Copyright 2026 CYFR Works Inc.
 apps/cyfr/test/cyfr/admission_entries_seam_test.exs	2	pending
 apps/cyfr/test/cyfr/admission_origin_test.exs	2	pending
-apps/cyfr/test/cyfr/application_boot_test.exs	8	pending
-apps/cyfr/test/cyfr/cell_test.exs	4	pending
+apps/cyfr/test/cyfr/application_boot_test.exs	3	pending
 apps/cyfr/test/cyfr/env_files_test.exs	4	pending
 apps/cyfr/test/cyfr/files_test.exs	5	pending
 apps/cyfr/test/cyfr/genserver_catchall_test.exs	2	pending

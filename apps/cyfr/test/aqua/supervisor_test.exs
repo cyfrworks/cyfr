@@ -3,21 +3,22 @@
 
 defmodule Aqua.SupervisorTest do
   @moduledoc """
-  The recovery of the threads holding an open turn is a one-shot task the
-  runner group keeps listed once it has run, so a restart of the group
-  runs it again over the fresh, empty runner supervisor.
+  The recovery of the threads holding an open turn runs at each opening of
+  the CYFR, not once at the server's start: the runner group keeps a
+  process that recovers the opening acting at its start and every opening
+  announced after, each activation once its scan has run.
   """
 
   use ExUnit.Case, async: false
 
-  import Prima.Test.Wait
+  alias Cyfr.Bus.InstanceEvent
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     :ok
   end
 
-  test "the recovery is transient, and listed without a process once it has run" do
+  test "the runner group keeps the recovery as a process of its own" do
     {:ok, {_flags, children}} = Aqua.Supervisor.init(thread_recovery: true, status_watch: true)
 
     %{start: {Supervisor, :start_link, [group, _opts]}} =
@@ -28,22 +29,53 @@ defmodule Aqua.SupervisorTest do
       |> Enum.map(&Supervisor.child_spec(&1, []))
       |> Enum.find(&(&1.id == Aqua.RunnerRecovery))
 
-    assert %{restart: :transient} = recovery
-
-    # Under a supervisor of the test's own: the suite's runner group holds
-    # the registry's and the runner supervisor's names.
-    {:ok, supervisor} = Supervisor.start_link([recovery], strategy: :one_for_one)
-
-    wait_until(
-      fn ->
-        Supervisor.which_children(supervisor) == [
-          {Aqua.RunnerRecovery, :undefined, :worker, [Task]}
-        ]
-      end,
-      5_000,
-      "the recovery ran and stayed listed"
-    )
-
-    Supervisor.stop(supervisor)
+    # A process that lives as long as the group, restarted whenever it
+    # stops: a child spec's restart is permanent unless it says otherwise.
+    assert %{start: {Aqua.RunnerRecovery, :start_link, _}} = recovery
+    assert Map.get(recovery, :restart, :permanent) == :permanent
   end
+
+  test "the acting opening is recovered at the start, and each new opening once its scan runs" do
+    test = self()
+    {:ok, open} = Arca.ControlPlane.owner()
+
+    # The real recovery, reported: the activation it was asked for and
+    # what it answered, a scan that ran (`:ok`) or one its activation did
+    # not act for (`:not_owner`).
+    recover = fn activation ->
+      answer = Aqua.Runner.recover_all(activation)
+      send(test, {:recovered, activation, answer})
+      answer
+    end
+
+    recovery = start_supervised!({Aqua.RunnerRecovery, name: nil, recover: recover})
+    assert_receive {:recovered, ^open, :ok}, 5_000
+    settled!(recovery)
+
+    # The opening already recovered, announced again: nothing more.
+    instance = %Prima.Instance{id: Prima.Instance.new_id(), activation: open}
+    announce!(:opened, instance)
+    refute_receive {:recovered, _activation, _again}, 200
+
+    # An opening announced while it does not act (still waiting for its
+    # lease, or ended at once): its scan does not run, and nothing is
+    # recorded, so its next announcement scans again.
+    next = %{instance | activation: Prima.Instance.new_activation()}
+    announce!(:closed, instance)
+    announce!(:opened, next)
+    assert_receive {:recovered, activation, :not_owner}, 5_000
+    assert activation == next.activation
+    settled!(recovery)
+
+    announce!(:opened, next)
+    assert_receive {:recovered, activation, :not_owner}, 5_000
+    assert activation == next.activation
+  end
+
+  defp announce!(kind, instance),
+    do: :ok = Cyfr.Bus.broadcast_global(Cyfr.Bus.instances(), InstanceEvent.new(kind, instance))
+
+  # The recovery has heard its scan's answer.
+  defp settled!(recovery),
+    do: Prima.Test.Wait.wait_until(fn -> :sys.get_state(recovery).running == nil end, 5_000)
 end

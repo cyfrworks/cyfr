@@ -97,22 +97,29 @@ defmodule Cyfr.PlatformSettingsTest do
     {pid, name}
   end
 
+  # The file's one lease row, held by `node`'s opening at `generation`,
+  # replacing whichever holder it named.
   defp lease!(node, generation) do
     now = DateTime.utc_now()
 
-    Arca.Repo.insert_all(Arca.Schemas.CellLease, [
-      %{
-        node: node,
-        owner: "boot-" <> node,
-        generation: generation,
-        fence: 1,
-        lease_until: DateTime.add(now, 60, :second),
-        taken_at: now,
-        release: Prima.Version.current(),
-        inserted_at: now,
-        updated_at: now
-      }
-    ])
+    row = %{
+      id: 1,
+      node: node,
+      owner: "boot-" <> node,
+      generation: generation,
+      fence: 1,
+      lease_until: DateTime.add(now, 60, :second),
+      taken_at: now,
+      release: Prima.Version.current(),
+      inserted_at: now,
+      updated_at: now
+    }
+
+    {1, _} =
+      Arca.Repo.insert_all(Arca.Schemas.Lease, [row],
+        on_conflict: {:replace, [:node, :owner, :generation, :lease_until, :taken_at]},
+        conflict_target: :id
+      )
   end
 
   describe "set and reset" do
@@ -486,16 +493,18 @@ defmodule Cyfr.PlatformSettingsTest do
       Application.put_env(:cyfr, :deployment_pinned, [])
       assert Settings.check_pins!() == :ok
 
-      # This member's own earlier pin is never a conflict, and a pin
-      # recorded under a generation its member's slot no longer holds is
-      # not live.
+      # This member's own earlier pin is never a conflict.
       me = Atom.to_string(node())
       lease!(me, 2)
       :ok = Store.record_pin("log_level", me, 2, "warning")
+      Application.put_env(:cyfr, :deployment_pinned, [{"log_level", :debug}])
+      assert Settings.check_pins!() == :ok
+
+      # A pin recorded under a generation the row's holder no longer holds
+      # is not live.
       stale = "stale-#{System.unique_integer([:positive])}@h"
       lease!(stale, 3)
       :ok = Store.record_pin("log_level", stale, 2, "info")
-      Application.put_env(:cyfr, :deployment_pinned, [{"log_level", :debug}])
       assert Settings.check_pins!() == :ok
     end
   end

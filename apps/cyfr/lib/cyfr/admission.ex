@@ -89,6 +89,7 @@ defmodule Cyfr.Admission do
   ]
 
   @endpoint_entries [
+    "CyfrWeb.Ingress",
     "Sanctum.Gate",
     "Emissary.MCP.Router",
     "Emissary.Web.MCPController",
@@ -103,7 +104,6 @@ defmodule Cyfr.Admission do
     "PrismWeb.DeviceUnlockController",
     "CyfrWeb.Plugs.AuthRateLimit",
     "CyfrWeb.Plugs.Authenticate",
-    "CyfrWeb.Plugs.ControlPlaneOwnership",
     "CyfrWeb.Plugs.FrameRequest",
     "CyfrWeb.Plugs.MCPOrigin",
     "CyfrWeb.Plugs.MCPRateLimit",
@@ -113,7 +113,9 @@ defmodule Cyfr.Admission do
     "CyfrWeb.Plugs.WebhookRateLimit"
   ]
 
-  @endpoint_reason "its pipelines' plugs, controllers and the MCP router refuse before " <>
+  @endpoint_reason "the ingress refuses a request no opening of this CYFR admits, as " <>
+                     "the lost lease's refusal, before the endpoint reads it; " <>
+                     "its pipelines' plugs, controllers and the MCP router refuse before " <>
                      "the gate, and every operation and stream they admit, and every one " <>
                      "the console's LiveView socket dispatches, enters through the " <>
                      "gate's external heads, but at the entries that admit for " <>

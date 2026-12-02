@@ -165,7 +165,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
     assert claim.entry_kind == "sign_in"
     assert claim.outcome == "failed"
     assert claim.outcome_detail =~ "seed"
-    assert String.starts_with?(claim.owner, Prima.Boot.id() <> "/")
+    assert String.starts_with?(claim.owner, activation() <> "/")
     refute Claims.live?(claim)
   end
 
@@ -297,7 +297,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
     end
   end
 
-  test "a member that holds no slot in the cell starts no fill", %{ctx: ctx, athanor: athanor} do
+  test "a member that holds no slot starts no fill", %{ctx: ctx, athanor: athanor} do
     # The standing is read from `Arca.ControlPlane`, which answers from a
     # term and a monotonic countdown: no query, so a reader's path pays
     # nothing for asking on the way in.
@@ -320,5 +320,11 @@ defmodule Sanctum.ProvisioningReadinessTest do
   test "a context with no athanor is never ready" do
     assert Provisioning.provisioned?(%Sanctum.Context{}) == false
     assert :ok = Provisioning.start_provisioning(%Sanctum.Context{})
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

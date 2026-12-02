@@ -36,9 +36,9 @@ defmodule Sanctum.Provisioning do
   ## Entry points
 
   Everything that fills or heals an athanor holds the athanor's one claim
-  row (`Arca.ProvisioningClaims`) while it works: an owner — this boot and
-  the attempt's own token, so a restarted boot never resumes another's
-  claim — an entry kind, a lease a keeper task renews on a tick, and a
+  row (`Arca.ProvisioningClaims`) while it works: an owner — the open
+  activation and the attempt's own token, so a new opening never resumes
+  an ended one's claim — an entry kind, a lease a keeper task renews on a tick, and a
   fence. What differs per entry point is what it does when the claim is
   held:
 
@@ -66,7 +66,7 @@ defmodule Sanctum.Provisioning do
       and `sync_seeds/0` (`seed_sync`) take the claim through
       `under_claim/3` and `await_claim/5` here.
 
-  The claim is taken under this member's own slot in the cell
+  The claim is taken under the open activation's own slot
   (`Arca.ControlPlane.member_slot/0`), verified live in the claim's
   transaction: a member that lost its slot takes no athanor, and the take
   answers `{:error, :not_owner}` as a claim that failed. The athanor's
@@ -376,9 +376,16 @@ defmodule Sanctum.Provisioning do
 
   # ---- the claim -------------------------------------------------------------
 
-  # The owner a claim is taken under: this boot, and a token of the
-  # attempt's own — never another boot's, and never another attempt's.
-  defp owner, do: Prima.Boot.id() <> "/" <> Prima.UUID7.generate_id("own")
+  # The owner a claim is taken under: the open activation
+  # (`Arca.ControlPlane.owner/0`, read at each take), and a token of the
+  # attempt's own — never another opening's, and never another attempt's.
+  # With no opening nothing is taken.
+  defp owner do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> {:ok, activation <> "/" <> Prima.UUID7.generate_id("own")}
+      :none -> {:error, :not_owner}
+    end
+  end
 
   @doc """
   The actor a claim on `athanor_id` is taken under. The claim is the
@@ -409,8 +416,9 @@ defmodule Sanctum.Provisioning do
   @spec take_claim(String.t(), String.t()) ::
           {:ok, claim()} | {:error, :provisioning_busy | :not_owner} | {:error, term()}
   def take_claim(athanor_id, entry_kind) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot() do
-      case Claims.claim(actor(athanor_id), owner(), entry_kind, @lease_ms, slot) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+         {:ok, owner} <- owner() do
+      case Claims.claim(actor(athanor_id), owner, entry_kind, @lease_ms, slot) do
         {:ok, claim} -> {:ok, Map.put(claim, :slot, slot)}
         {:busy, _claim} -> {:error, :provisioning_busy}
         {:error, _} = error -> error
@@ -430,16 +438,19 @@ defmodule Sanctum.Provisioning do
   def await_claim(athanor_id, entry_kind, wait_ms, poll_ms, fun) when is_function(fun, 1) do
     actor = actor(athanor_id)
 
-    case wait_for_claim(actor, owner(), entry_kind, now_ms() + wait_ms, poll_ms) do
-      {:ok, claim} -> held(actor, claim, fun)
-      {:error, _} = error -> error
+    with {:ok, claim} <- wait_for_claim(actor, entry_kind, now_ms() + wait_ms, poll_ms) do
+      held(actor, claim, fun)
     end
   end
 
-  # The slot is asked again on every round: a member that loses it while
-  # waiting stops waiting. The round that wins keeps the slot it won under.
-  defp wait_for_claim(actor, owner, entry_kind, deadline, poll_ms) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot() do
+  # The slot and the owner are asked again on every round: a member that
+  # loses its slot while waiting, or whose opening ended, stops waiting
+  # (`{:error, :not_owner}`, the claim's refusal of an owner its slot is
+  # not), and a round never names an earlier opening's owner. The round
+  # that wins keeps the slot and the owner it won under.
+  defp wait_for_claim(actor, entry_kind, deadline, poll_ms) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+         {:ok, owner} <- owner() do
       case Claims.claim(actor, owner, entry_kind, @lease_ms, slot) do
         {:ok, claim} ->
           {:ok, Map.put(claim, :slot, slot)}
@@ -447,7 +458,7 @@ defmodule Sanctum.Provisioning do
         {:busy, _claim} ->
           if now_ms() < deadline do
             Process.sleep(poll_ms)
-            wait_for_claim(actor, owner, entry_kind, deadline, poll_ms)
+            wait_for_claim(actor, entry_kind, deadline, poll_ms)
           else
             {:error, :provisioning_busy}
           end

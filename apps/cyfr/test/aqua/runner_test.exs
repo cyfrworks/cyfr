@@ -1357,6 +1357,75 @@ defmodule Aqua.RunnerTest do
     assert Enum.any?(rows, &(&1.content == "taken over"))
   end
 
+  # A runner lives under the opening it was started for. Its opening
+  # ended, the next one's recovery finds it registered, suspended mid
+  # turn: it is not adopted, and nothing it had in flight lands.
+  test "a runner of an ended opening is stopped, not adopted, and the next opening takes its turn over",
+       %{ctx: ctx, thread: thread} do
+    script!([{:hold, self()}, reply("taken over")])
+
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    pids = running!(thread)
+    {:ok, before} = Tape.turn(ctx, turn_id)
+
+    # The runner has told the loop all it will, and the loop waits on its
+    # call. Then its opening ends: the activation it acts for is not the
+    # one that acts now.
+    _ = :sys.get_state(pids.runner)
+    idle!(pids.loop)
+    ended = Prima.Instance.new_activation()
+
+    :sys.replace_state(pids.runner, fn state ->
+      {_new, _old} = Registry.update_value(Aqua.RunnerRegistry, thread.id, fn _ -> ended end)
+      Map.put(state, :activation, ended)
+    end)
+
+    runner_ref = Process.monitor(pids.runner)
+    :ok = :sys.suspend(pids.runner)
+
+    {:ok, acting} = Arca.ControlPlane.owner()
+    assert Runner.recover_all(acting) == :ok
+    assert_receive {:DOWN, ^runner_ref, :process, _, :killed}, 5_000
+    refute Runner.whereis(thread.id) in [nil, pids.runner]
+
+    assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
+
+    # Released now, the ended opening's call would have answered with the
+    # reply the successor already took.
+    send(pids.call, :continue)
+
+    assert {:ok, %{status: "completed", recovery_attempts: 1} = turn} = Tape.turn(ctx, turn_id)
+    assert turn.fence > before.fence
+    agent = Arca.Schemas.Message.agent_author()
+
+    assert ["taken over"] =
+             for(
+               %{author: ^agent, turn_id: ^turn_id} = row <-
+                 Threads.messages(Sanctum.Context.actor(ctx), thread.id),
+               do: row.content
+             )
+
+    assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 2
+  end
+
+  # The opening acts on its cached standing; a successor took the row in
+  # the database. The acceptance's own transaction is what finds the slot
+  # lost, and the runner writes nothing more and retires.
+  test "a send whose acceptance finds the slot lost retires the runner, writing nothing",
+       %{ctx: ctx, thread: thread} do
+    {:ok, runner} = Runner.ensure(thread.id, ctx.athanor_id)
+    ref = Process.monitor(runner)
+    before = Threads.messages(Sanctum.Context.actor(ctx), thread.id)
+
+    slot = Arca.Test.Lease.hold!()
+    :ok = Arca.Test.Lease.take_over!(slot)
+    assert Arca.ControlPlane.owner?(Arca.Test.SuiteBoot.activation())
+
+    assert {:error, :control_plane_lost} = Runner.send_message(ctx, thread.id, "@aqua go")
+    assert_receive {:DOWN, ^ref, :process, ^runner, :normal}, 5_000
+    assert Threads.messages(Sanctum.Context.actor(ctx), thread.id) == before
+  end
+
   test "a pause on an unknown outcome keeps the thread's claim", %{ctx: ctx, thread: thread} do
     script_http!([fetch("c1"), {:crash, :before_response}])
 

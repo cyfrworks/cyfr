@@ -3,7 +3,7 @@
 
 defmodule Sanctum.OAuth.RefreshLockTest do
   @moduledoc """
-  The refresh single flight across the cell: the `oauth_refresh` claim is
+  The refresh single flight across the CYFR: the `oauth_refresh` claim is
   what stops two members POSTing the same refresh token at once, and it is
   given up as soon as the refresh returns rather than held for its lease.
 
@@ -42,14 +42,14 @@ defmodule Sanctum.OAuth.RefreshLockTest do
      claim_key: "#{athanor_id}:#{credential_id}"}
   end
 
-  test "the leader claims the cell's row and gives it up as soon as the refresh returns", %{
+  test "the leader claims the CYFR's row and gives it up as soon as the refresh returns", %{
     key: key,
     claim_key: claim_key
   } do
     assert {:ok, "fresh"} = RefreshLock.run(key, fn -> {:ok, "fresh"} end, fn -> :stale end)
 
     assert {:ok, row} = JobClaims.read(@kind, claim_key)
-    assert row.owner == Prima.Boot.id()
+    assert row.owner == activation()
 
     refute JobClaims.live?(row),
            "a one-shot claim held past its refresh makes the next member wait out a lease"
@@ -103,7 +103,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     assert {:ok, "the peer's"} = RefreshLock.run(key, refresh, fn -> {:ok, "the peer's"} end)
 
     assert :counters.get(posted, 1) == 0,
-           "this member POSTed beside the member that held the cell's claim"
+           "this member POSTed beside the member that held the CYFR's claim"
 
     # The peer's claim is untouched: a live claim is never taken.
     assert {:ok, still_held} = JobClaims.read(@kind, claim_key)
@@ -136,7 +136,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     assert :counters.get(posted, 1) == 1
 
     assert {:ok, row} = JobClaims.read(@kind, claim_key)
-    assert row.owner == Prima.Boot.id()
+    assert row.owner == activation()
     refute JobClaims.live?(row)
   end
 
@@ -157,5 +157,34 @@ defmodule Sanctum.OAuth.RefreshLockTest do
 
     assert detail =~ "concurrent token refresh"
     assert :counters.get(posted, 1) == 0
+  end
+
+  # An opening that waits for the file: another BEAM holds its lease,
+  # live, and this one has taken nothing yet. It does not act, so it
+  # refreshes nothing and takes no claim, whatever the key. The control
+  # plane is put in a claimant's state, nothing recorded, each term's
+  # restore registered before it changes.
+  test "an opening waiting for the file's lease runs no refresh and claims nothing", %{
+    key: key,
+    claim_key: claim_key
+  } do
+    for term <- [:standing, :slot, :generation, :declared],
+        do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, term})
+
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+    assert {:ok, _open, _target} = Arca.Instance.current()
+    test = self()
+
+    assert {:error, :database_error} =
+             RefreshLock.run(key, fn -> send(test, :refreshed) end, fn -> :stale end)
+
+    refute_received :refreshed
+    assert {:error, :not_found} = JobClaims.read(@kind, claim_key)
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

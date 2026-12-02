@@ -8,7 +8,6 @@ defmodule Emissary.External.ReconcilerTest do
   # resolved by name, and its destination is not what these cases test.
   @destination %{"hosts" => ["api.example.com"]}
 
-  import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
   alias Emissary.External.Reconciler
@@ -199,7 +198,7 @@ defmodule Emissary.External.ReconcilerTest do
       on_exit(fn -> :telemetry.detach(handler_id) end)
 
       node = "node-reconciler-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
       {:ok, entry} =
         Sanctum.TestContext.create_vault(ctx, %{
@@ -239,7 +238,7 @@ defmodule Emissary.External.ReconcilerTest do
       # The row names a successor; this member still believes it holds.
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          Arca.Schemas.Lease,
           set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1, fence: 9]
         )
 
@@ -254,16 +253,39 @@ defmodule Emissary.External.ReconcilerTest do
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
     end
 
+    # The open opening holds the row and has not passed its checks: a
+    # reopening before its declaration. The signal and the sweep tick both
+    # find no opening acting, and nothing is raised.
+    test "a reopening that holds the lease and is not yet declared open raises nothing", %{
+      ctx: ctx,
+      entry: entry
+    } do
+      Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, :declared})
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.owner() == :none
+
+      {:ok, _} = Vault.revoke(ctx, entry.id)
+      send(Reconciler, :sweep)
+
+      assert %{pending: pending} = sync_reconciler()
+      assert Map.has_key?(pending, {ctx.athanor_id, entry.id})
+      refute_received {:reconciled, %{server: "slotsrv"}}
+
+      assert {:ok, %{epoch: 1, revision: 0}} =
+               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
+    end
+
     test "a slot that ran out with no successor raises nothing", %{
       ctx: ctx,
       entry: entry,
-      slot: slot
+      slot: _slot
     } do
       past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
 
       {1, _} =
         Arca.Repo.update_all(
-          from(l in Arca.Schemas.CellLease, where: l.node == ^slot.node),
+          Arca.Schemas.Lease,
           set: [lease_until: past]
         )
 

@@ -68,6 +68,30 @@ defmodule Arca.Repo do
     end
   end
 
+  @doc """
+  Run `fun` with a read-only connection of its own to the file at
+  `database`, outside every pool, and close it after: how a file is read
+  before any pool opens it, since a pool's first connection turns its
+  journal to WAL and so rewrites its header (`Arca.Instance` judging a
+  file it may refuse). Answers what `fun` answers, or `{:error, reason}`
+  for a file that could not be opened.
+  """
+  @spec read_unopened(Path.t(), (Exqlite.Sqlite3.db() -> result)) :: result | {:error, term()}
+        when result: term()
+  def read_unopened(database, fun) when is_binary(database) and is_function(fun, 1) do
+    case Exqlite.Sqlite3.open(database, mode: :readonly) do
+      {:ok, conn} ->
+        try do
+          fun.(conn)
+        after
+          Exqlite.Sqlite3.close(conn)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
   # The write lock: how long one lock-taking statement may wait inside
   # the driver, the jitter between attempts, the option that marks a read
   # transaction for `prepare_transaction/2`, and the one that carries a

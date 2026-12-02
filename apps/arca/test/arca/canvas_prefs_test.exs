@@ -23,7 +23,7 @@ defmodule Arca.CanvasPrefsTest do
   alias Arca.CanvasPrefs
   alias Arca.ControlPlane
   alias Arca.PublicationContract.Faults
-  alias Arca.Schemas.{CellLease, FencedDocument, StorageStaging}
+  alias Arca.Schemas.{Lease, FencedDocument, StorageStaging}
 
   @slot_keys [
     {Arca.ControlPlane, :standing},
@@ -57,7 +57,7 @@ defmodule Arca.CanvasPrefsTest do
     for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-prf-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
@@ -287,7 +287,7 @@ defmodule Arca.CanvasPrefsTest do
     {:ok, %{revision: 1, document: stored}} = write(actor, user, widget("clock", %{}), 0)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
         set: [owner: "someone-else", generation: slot.generation + 1]
       )
 

@@ -442,7 +442,7 @@ defmodule Opus.ProviderRetryTest do
       missed_bound_ms: Scheduler.missed_bound_ms()
     }
 
-    {:ok, occurrence} = ScheduleOccurrences.claim(row, Prima.Boot.id(), cadence)
+    {:ok, occurrence} = ScheduleOccurrences.claim(row, activation(), cadence)
 
     result =
       Opus.run_root(%{ctx | origin: :schedule}, {:id, @profile_id}, @pinned, @input,
@@ -530,5 +530,11 @@ defmodule Opus.ProviderRetryTest do
         activation: %{@reference => release_digest},
         vault_refs: []
       })
+  end
+
+  # The open activation: the lease's owner every claimant names.
+  defp activation do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
   end
 end

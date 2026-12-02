@@ -15,7 +15,7 @@ defmodule Arca.ScheduleOccurrences do
   claimed only under the server's live slot, checked in the same
   transaction (`:not_owner` otherwise). The execution's admission moves
   the occurrence to `started` inside its own transaction (`start!/4`,
-  from `Arca.Execution.admit/2`), and only for the boot that claims it:
+  from `Arca.Execution.admit/2`), and only for the opening that claims it:
   a claimant whose claim a recoverer took over (`recover/4`) starts
   nothing, so only the recoverer's re-run runs. A `claimed` occurrence is
   one nothing ever invoked, and the run's end closes it (`finish/6`).
@@ -31,10 +31,11 @@ defmodule Arca.ScheduleOccurrences do
   successor recovered and started ends nothing of the successor's
   (`:stale`).
 
-  `claimed_by` names the BOOT that took the occurrence (`Prima.Boot.id/0`),
-  not its node: an occurrence is held while its claimant is a live boot
-  (`Arca.ControlPlane.live_member?/1`), and a restarted node is a
-  different boot whose work a successor may take. Whether the occurrence
+  `claimed_by` names the OPENING that took the occurrence, its activation
+  (`Arca.ControlPlane.owner/0`): an occurrence is held while its claimant
+  holds the lease (`Arca.ControlPlane.live_member?/1`), and the next
+  opening of the same CYFR is another activation, whose recovery may take
+  the ended opening's work. Whether the occurrence
   is due, and when it was claimed, are decided on DATABASE time
   (`Arca.ServerMetaStorage.now!/0`).
 
@@ -63,8 +64,8 @@ defmodule Arca.ScheduleOccurrences do
   def open_states, do: @open
 
   @doc """
-  Take the occurrence `schedule.next_run_at` names for the boot
-  `claimant`, and move the cursor past it: `{:ok, occurrence}` when this
+  Take the occurrence `schedule.next_run_at` names for the opening
+  `claimant` (its activation), and move the cursor past it: `{:ok, occurrence}` when this
   call won it, `:skipped` when the due time was missed and the schedule
   declares `skip` (the cursor moved on, nothing fired), `:held` when it
   was not due or another claimant advanced the cursor first,
@@ -111,10 +112,11 @@ defmodule Arca.ScheduleOccurrences do
   `(schedule_id, scheduled_for)` stands behind both.
 
   Every row, a schedule's and a feed's alike, is claimed only under the
-  server's live slot: the slot is checked inside the claim's locking
-  transaction before the cursor moves (`Arca.CronSchedule.slot_fence/0`),
-  so a server that lost its slot, even while it waited for the
-  transaction's write lock, is answered
+  server's live slot, and only for its owner: the slot is checked inside
+  the claim's locking transaction before the cursor moves, and
+  `claimant` must be its owner (`Arca.ControlPlane.claimant!/1`), so a
+  server that lost its slot, even while it waited for the transaction's
+  write lock, and a claimant of another opening are answered
   `{:error, :not_owner}` with the cursor unmoved and no occurrence
   written.
   """
@@ -138,64 +140,68 @@ defmodule Arca.ScheduleOccurrences do
       )
       when is_binary(id) and is_binary(claimant) and is_function(next_after, 1) and
              is_integer(bound_ms) and bound_ms >= 0 do
-    athanor_id = Map.fetch!(schedule, :athanor_id)
+    with :ok <- Arca.ControlPlane.claimable() do
+      athanor_id = Map.fetch!(schedule, :athanor_id)
 
-    Errors.with_db_rescue("ScheduleOccurrences.claim", fn ->
-      now = Arca.ServerMetaStorage.now!()
+      Errors.with_db_rescue("ScheduleOccurrences.claim", fn ->
+        now = Arca.ServerMetaStorage.now!()
 
-      Arca.Repo.locking_transaction(fn ->
-        # The slot is checked once the transaction holds the write lock,
-        # so a server whose slot was taken over while it waited for the
-        # lock moves nothing.
-        lock_schedule(athanor_id, id)
+        Arca.Repo.locking_transaction(fn ->
+          # The slot is checked once the transaction holds the write lock,
+          # so a server whose slot was taken over while it waited for the
+          # lock moves nothing.
+          lock_schedule(athanor_id, id)
 
-        with {:error, reason} <- Arca.CronSchedule.slot_fence(),
-             do: Arca.Repo.rollback(reason)
+          # The claimant is the owner of the slot verified here, or the
+          # claim is refused: a scheduler that read an ended opening's
+          # activation before a reopening claims nothing for it.
+          claimant = Arca.ControlPlane.claimant!(claimant)
 
-        row = due_row(athanor_id, id, due_for, now) || Arca.Repo.rollback(:held)
-        horizon = DateTime.add(now, -bound_ms, :millisecond)
+          row = due_row(athanor_id, id, due_for, now) || Arca.Repo.rollback(:held)
+          horizon = DateTime.add(now, -bound_ms, :millisecond)
 
-        case advance(row, due_for, horizon, next_after) do
-          {:skip, cursor} ->
-            move_cursor(athanor_id, id, cursor)
-            :skipped
+          case advance(row, due_for, horizon, next_after) do
+            {:skip, cursor} ->
+              move_cursor(athanor_id, id, cursor)
+              :skipped
 
-          {:fire, cursor} ->
-            cond do
-              # A cursor naming a time that already fired (a clock set
-              # back behind a write that computed it) moves past it and
-              # fires nothing: each time is fired once.
-              fired?(athanor_id, id, due_for) ->
-                move_cursor(athanor_id, id, cursor)
-                :fired
+            {:fire, cursor} ->
+              cond do
+                # A cursor naming a time that already fired (a clock set
+                # back behind a write that computed it) moves past it and
+                # fires nothing: each time is fired once.
+                fired?(athanor_id, id, due_for) ->
+                  move_cursor(athanor_id, id, cursor)
+                  :fired
 
-              # Due and won, but another occurrence of the schedule is
-              # still open: the cursor and the episode stay where they
-              # were, and the occurrence waits.
-              row.concurrency == "forbid" and open?(athanor_id, id) ->
-                Arca.Repo.rollback(:overlapping)
+                # Due and won, but another occurrence of the schedule is
+                # still open: the cursor and the episode stay where they
+                # were, and the occurrence waits.
+                row.concurrency == "forbid" and open?(athanor_id, id) ->
+                  Arca.Repo.rollback(:overlapping)
 
-              true ->
-                move_cursor(athanor_id, id, cursor)
-                insert_occurrence(athanor_id, id, due_for, row.once, claimant, now)
-            end
+                true ->
+                  move_cursor(athanor_id, id, cursor)
+                  insert_occurrence(athanor_id, id, due_for, row.once, claimant, now)
+              end
 
-          :none ->
-            # The expression names no later time: nothing is claimed
-            # rather than an occurrence nothing can advance past.
-            Arca.Repo.rollback(:held)
+            :none ->
+              # The expression names no later time: nothing is claimed
+              # rather than an occurrence nothing can advance past.
+              Arca.Repo.rollback(:held)
+          end
+        end)
+        |> case do
+          {:ok, :skipped} -> :skipped
+          {:ok, :fired} -> :held
+          {:ok, row} -> {:ok, row}
+          {:error, :held} -> :held
+          {:error, :overlapping} -> :overlapping
+          {:error, other} -> {:error, other}
         end
       end)
-      |> case do
-        {:ok, :skipped} -> :skipped
-        {:ok, :fired} -> :held
-        {:ok, row} -> {:ok, row}
-        {:error, :held} -> :held
-        {:error, :overlapping} -> :overlapping
-        {:error, other} -> {:error, other}
-      end
-    end)
-    |> Arca.Data.project()
+      |> Arca.Data.project()
+    end
   end
 
   # The row, read only while it is active, its cursor is the one the
@@ -314,13 +320,13 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc """
   Move a `claimed` occurrence to `started` for `execution_id`, counting
-  the attempt, only while `claimed_by` (the admitting boot) is its
+  the attempt, only while `claimed_by` (the admitting opening) is its
   claimant: the state and the claimant are checked in the one guarded
   statement that moves it, and nothing else is read: an occurrence's own
   state is the one answer to whether it may start. Answers the rows
   moved: 0 when the occurrence is not claimed (a pause or a delete of its
   schedule ended it, `end_unstarted!/2`, or it ended otherwise), or is
-  claimed by another boot since a recoverer took it over, so the
+  claimed by another opening since a recoverer took it over, so the
   admission it runs inside rolls back.
   """
   @spec start!(Prima.Actor.t(), String.t(), String.t(), String.t()) :: non_neg_integer()
@@ -917,9 +923,9 @@ defmodule Arca.ScheduleOccurrences do
   started ones whose execution has ended or was swept while the occurrence
   stayed open (the run's outcome is unknown here: uncertain).
 
-  A started occurrence is answered by whose it is. One whose claimant is no
-  live boot has no task left to end it, and is `lapsed`, to be ended
-  now. One whose claimant is a live boot is `lapsed_live`: a run closes
+  A started occurrence is answered by whose it is. One whose claimant does
+  not hold the lease has no task left to end it, and is `lapsed`, to be
+  ended now. One whose claimant holds it is `lapsed_live`: a run closes
   its execution before its task ends the occurrence, so the caller gives
   that task its grace, timed on the caller's own clock
   (`Opus.Schedules.Scheduler`), and no server's wall clock is read
@@ -927,13 +933,13 @@ defmodule Arca.ScheduleOccurrences do
   gone; when it ended is never compared.
 
   An occurrence is ABANDONED, and only then recoverable, when its
-  `claimed_by` is not a live server's boot
-  (`Arca.ControlPlane.live_member?/1`, read here as one statement against
-  `cell_leases`) or it was claimed before `claimed_before` — the caller's
+  `claimed_by` is not the lease's live owner
+  (`Arca.ControlPlane.live_owners/1`, read here as one statement against
+  `leases`) or it was claimed before `claimed_before` — the caller's
   clock less twice its own tick, so a claimant that is alive but has
   stopped making progress is still reached.
 
-  The liveness test is a subquery over the live slots rather than a
+  The liveness test is a subquery over the live row rather than a
   round trip per row: every occurrence is judged against one instant of
   database time.
   All three reads seek the occurrences' `(state, claimed_at)` index, so a pass
@@ -946,7 +952,7 @@ defmodule Arca.ScheduleOccurrences do
   # acted on under its own schedule's actor.
   def recoverable(%DateTime{} = claimed_before) do
     Errors.with_db_rescue("ScheduleOccurrences.recoverable", fn ->
-      live = live_owners()
+      live = Arca.ControlPlane.live_owners(Arca.ServerMetaStorage.now!())
       abandoned = abandoned(claimed_before, live)
 
       never_invoked = Arca.Repo.all(from(o in abandoned, where: o.state == "claimed"))
@@ -983,31 +989,46 @@ defmodule Arca.ScheduleOccurrences do
   read under: the loser matches nothing and is answered `:held`. The
   claim's clock moves with it, so the winner's re-run is not itself
   abandoned on the next pass.
+
+  `claimant` must be the owner of the server's slot, verified in the same
+  locking transaction (`Arca.ControlPlane.claimant!/1`): a server that
+  lost its slot, or a claimant of another opening, takes nothing,
+  `{:error, :not_owner}`.
   """
   @spec recover(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          :ok | :held | {:error, :no_athanor | :database_error}
+          :ok | :held | {:error, :not_owner | :no_athanor | :database_error}
   def recover(%Prima.Actor{athanor_id: athanor_id}, occurrence_id, previous, claimant)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(previous) and
              is_binary(claimant) do
-    Errors.with_db_rescue("ScheduleOccurrences.recover", fn ->
-      from(o in ScheduleOccurrence,
-        where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
-        where: o.state == "claimed" and o.claimed_by == ^previous
-      )
-      |> Arca.Repo.update_all(
-        set: [claimed_by: claimant, claimed_at: Arca.ServerMetaStorage.now!()]
-      )
-      |> case do
-        {1, _} -> :ok
-        {0, _} -> :held
-      end
-    end)
+    with :ok <- Arca.ControlPlane.claimable() do
+      Errors.with_db_rescue("ScheduleOccurrences.recover", fn ->
+        Arca.Repo.locking_transaction(fn ->
+          claimant = Arca.ControlPlane.claimant!(claimant)
+
+          from(o in ScheduleOccurrence,
+            where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
+            where: o.state == "claimed" and o.claimed_by == ^previous
+          )
+          |> Arca.Repo.update_all(
+            set: [claimed_by: claimant, claimed_at: Arca.ServerMetaStorage.now!()]
+          )
+          |> case do
+            {1, _} -> :ok
+            {0, _} -> :held
+          end
+        end)
+        |> case do
+          {:ok, answer} -> answer
+          {:error, :not_owner} -> {:error, :not_owner}
+        end
+      end)
+    end
   end
 
   def recover(%Prima.Actor{}, _occurrence_id, _previous, _claimant), do: {:error, :no_athanor}
 
-  # Occurrences no live boot is holding: the claimant's boot is not in
-  # the live roster, or the claim is older than the caller's window
+  # Occurrences no live opening is holding: the claimant is not the
+  # lease's live owner, or the claim is older than the caller's window
   # whoever made it. `claimed_by` is never null for a row `claim/3` wrote;
   # one that is has no claimant to be alive. The query is built here and
   # run by `recoverable/1`, which carries the tenancy marker for it.
@@ -1016,14 +1037,6 @@ defmodule Arca.ScheduleOccurrences do
       where:
         o.claimed_at < ^claimed_before or is_nil(o.claimed_by) or
           o.claimed_by not in subquery(live)
-    )
-  end
-
-  # The boots the live slots name, at one instant of database time.
-  defp live_owners do
-    from(l in Arca.Schemas.CellLease,
-      where: l.lease_until > ^Arca.ServerMetaStorage.now!(),
-      select: l.owner
     )
   end
 

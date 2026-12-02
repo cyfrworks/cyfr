@@ -467,7 +467,7 @@ defmodule Arca.TurnTransitionContractTest do
       assert {:error, {:execution_not_in, ["running", "paused", "failed"]}} =
                Arca.Repo.transaction(fn ->
                  ExecutionAttempts.takeover!(actor, root.execution.id,
-                   boot_id: Prima.Boot.id(),
+                   boot_id: Arca.Test.SuiteBoot.activation(),
                    lease_until: ExecutionAttempts.lease_until(),
                    grant: Arca.ExecutionStanding.stored(actor, root.attempt.attempt)
                  )

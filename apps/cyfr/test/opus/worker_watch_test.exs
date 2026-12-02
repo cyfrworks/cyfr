@@ -4,13 +4,13 @@
 defmodule Opus.WorkerWatchTest do
   @moduledoc """
   The worker watch hears from each configured worker service every poll
-  interval and lapses what a boot the cell stopped hearing from, or saw
+  interval and lapses what a boot the CYFR stopped hearing from, or saw
   replaced, was running: three misses in a row lapse the recorded boot's
   running attempts once, publishing `execution.lapsed`, and lapse nothing
   more until a status names a boot again; a status naming a new boot
   lapses the old boot's attempts once; a status heard between misses
   lapses nothing; a status of another service, of another shape or none
-  at all is a miss; and a member that holds no slot in the cell polls
+  at all is a miss; and a member that holds no slot polls
   nothing.
 
   Writing is claimed and reading is free. A miss records its count under
@@ -370,7 +370,7 @@ defmodule Opus.WorkerWatchTest do
       endpoint = %{id: id, url: "http://127.0.0.1:19", reagents: nil}
       watch = watch!(endpoint, misses: 2)
 
-      # This member's own unheard answers rise; the cell's count does not,
+      # This member's own unheard answers rise; the store's count does not,
       # because a miss never takes a watch. There is no boot to lapse and
       # no member that ever heard one, so no row is opened at all — the
       # key is this test's own, so what is measured is this test's run.
@@ -502,6 +502,37 @@ defmodule Opus.WorkerWatchTest do
       assert taken.owner == "member_b"
       assert taken.fence > released.fence
       assert claim_detail(taken) == claim_detail(released)
+    end
+  end
+
+  describe "a reopening" do
+    # The watch lives across openings and names its claims for the one
+    # that acts at each landing; a reopening is that name changing under
+    # it. The row the ended opening left is a predecessor's: its count and
+    # its grace stand.
+    test "a worker that stays down across it is lapsed when it would have been", %{ctx: ctx} do
+      fixture = attached!(ctx, "boot_1")
+      endpoint = serve!([status("boot_1", [fixture.attempt])])
+      watch = watch!(endpoint, owner: "opening_a", lease_ms: 300)
+
+      wait_until(
+        fn -> match?(%{boot: "boot_1", misses: 0, claimed: true}, seen(watch)) end,
+        @heard_ms
+      )
+
+      :sys.replace_state(watch, &%{&1 | fixed_owner: "opening_b"})
+      Worker.script!(self(), [@not_a_status])
+
+      # Past the ended opening's lease and its grace, the next opening
+      # takes the row over and goes on counting from what it inherits.
+      assert {:error, {:uncertain, @lapsed}} = AttemptWaiter.await(fixture.pid, fixture.close)
+      assert %{state: "lapsed", outcome: "uncertain", boot_id: "boot_1"} = attempt_row(fixture)
+
+      row = claim_row()
+      assert row.owner == "opening_b"
+      assert %{"boot" => "boot_1", "lapsed" => true, "misses" => misses} = claim_detail(row)
+      assert misses >= 3
+      assert %{boot: "boot_1", lapsed: true, claimed: true} = seen(watch)
     end
   end
 

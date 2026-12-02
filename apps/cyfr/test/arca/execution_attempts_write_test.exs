@@ -120,7 +120,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
   defp takeover!(%{actor: actor, execution: execution}) do
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(actor, execution.id,
-        boot_id: Prima.Boot.id(),
+        boot_id: Arca.Test.SuiteBoot.activation(),
         lease_until: ExecutionAttempts.lease_until(),
         grant: :stored,
         verify: &Arca.Test.Actor.admits/1

@@ -17,6 +17,8 @@ defmodule Cyfr.Test.Sandbox do
 
   The supervisors are every dynamic supervisor the applications of this
   repository start (`supervisors/0`, pinned by `Cyfr.Test.SandboxTest`),
+  but the openings' own, which holds owners and no work
+  (`openings_supervisors/0`), with those of the open opening below it,
   stopped in order: what starts work before the work it started — runners
   (whose loops die with them), then the tasks that wait on runs, then the
   runs' attempts, then the runtime's runners, then the event buffers
@@ -146,6 +148,17 @@ defmodule Cyfr.Test.Sandbox do
   @doc "The supervisors a sync test's work is swept from, in the order they are stopped."
   @spec supervisors() :: [atom()]
   def supervisors, do: @supervisors
+
+  @doc """
+  The dynamic supervisors the sweep never stops: they hold each CYFR's
+  opening, its owner, and no test's work. What a test can leave behind
+  under an opening is on the opening's own dynamic supervisors (the
+  decision log's writers, below `Arca.Instance`), which `supervisors/0`
+  names and the sweep stops in their turn while the owner still holds the
+  connection.
+  """
+  @spec openings_supervisors() :: [atom()]
+  def openings_supervisors, do: [Cyfr.Instances.Supervisor]
 
   @doc """
   Start this test's sandbox owner (shared unless the test is async), let

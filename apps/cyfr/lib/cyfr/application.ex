@@ -33,15 +33,17 @@ defmodule Cyfr.Application do
     # start serves `/live` again.
     :ok = CyfrWeb.LiveSocket.undrain()
 
-    # The four ports' one write each, before every domain this
+    # The five ports' one write each, before every domain this
     # application starts: each declaring module reads its implementation
     # from the term written here, and an uninstalled port raises where it
     # is asked rather than answering as though nothing were there. The
     # storage and counted caps, asked on the first tenant byte; the
     # entry facts a consent rests on; the proxied `server:tool` tools
-    # the table resolves on a miss and a grant names; and the overlaid
+    # the table resolves on a miss and a grant names; the overlaid
     # roots' unit locators, asserted against the layout here before
-    # Bootstrap or the tincture registry scans the union.
+    # Bootstrap or the tincture registry scans the union; and the
+    # resolver of the CYFRs this release holds, before the endpoint
+    # routes anything to one.
     Prima.Caps.install!(Sanctum.Tenancy.Caps)
     Sanctum.Consent.Entries.install!(Compendium.ConsentFacts)
     Sanctum.Proxy.install!(Emissary.External.Proxy)
@@ -51,38 +53,17 @@ defmodule Cyfr.Application do
       Compendium.EntryPath.root() => Compendium.EntryPath
     })
 
+    Cyfr.Instances.Resolver.install!(Application.fetch_env!(:cyfr, :instance_resolver))
+
     # The validator every reagent passes before it is stored as
     # runnable: checked here, so a member that cannot validate does not
     # start.
     :ok = Prima.ReagentFeatures.install!()
 
-    # The database is the one this release's schema built, and its tenant
-    # roster covers that schema: checked before the settings, the boot's
-    # first read of a row, so a database built from another version of the
-    # schema is refused here naming the database to recreate, and never as
-    # the settings' failed read of a column it lacks. The `arca`
-    # application opened the pool and migrated before this one started;
-    # the check reads through it and runs whether or not this boot
-    # migrated.
-    schema_check!()
-
-    # The platform settings, before the tree and so before the execution
-    # slots' pool or any other consumer reads one, whether or not this
-    # boot migrated: the roster's defaults installed into Arca's accessor,
-    # this member's environment pins checked against the live members'
-    # recorded ones (a disagreement refuses the boot naming both), and
-    # each restart-scoped row and the log level's applied once. An
-    # unreadable settings table refuses the boot.
+    # The platform settings' defaults, the host's and read by every CYFR:
+    # the roster's defaults installed into Arca's accessor. A CYFR's own
+    # rows are read at its opening (`Cyfr.Instances.Owner`).
     Cyfr.Platform.Settings.install!()
-    Cyfr.Platform.Settings.check_pins!()
-    Cyfr.Platform.Settings.apply()
-
-    # The server's addresses, read once the settings are and before the
-    # endpoint serves anything: every session and device certificate made
-    # at an address the server no longer has is retired, so adding,
-    # changing or removing the browser address signs out only what was
-    # signed in there.
-    addresses_check!()
 
     # The operation table and its resource index, built from the
     # configured providers and written once into the gate's term — after
@@ -133,9 +114,6 @@ defmodule Cyfr.Application do
     # an unauthenticated caller may send; refused here, not clamped.
     validate_webhook_max_body_bytes!()
 
-    # Say (don't block) how a CYFR with no person yet is set up.
-    notice_if_no_person()
-
     # Attach OTEL tenant handler if OpenTelemetry is enabled
     if Application.get_env(:cyfr, :opentelemetry_enabled, false) do
       Cyfr.OtelTenantHandler.attach()
@@ -147,19 +125,18 @@ defmodule Cyfr.Application do
     # consumer).
     attach_webhook_verify_failed_logger()
 
-    warn_if_one_athanor_fills_the_slots()
-
     # Two tiers under a :rest_for_one root so each has its own restart budget:
     # a crash-looping endpoint exhausts only the web tier (infra keeps running,
     # then the root restarts just the web tier), while an infra collapse
     # restarts infra AND the web tier so endpoints rebind to fresh
-    # PubSub and registries instead of holding dead references. The repo is
-    # the `arca` application's and restarts under its own supervisor;
-    # everything here reaches it by name. Shutdown is reverse start order:
+    # PubSub and registries instead of holding dead references. The
+    # database's pools are an opening's (`Cyfr.Instances.Owner`), started
+    # in the infra tier before every child that reads a row; everything
+    # here reaches them by name. Shutdown is reverse start order:
     # endpoints drain before infra goes down, and every child that holds a
-    # claim has stopped before this tree returns, so the `arca`
-    # application, which this one depends on and which stops after it,
-    # still has its pool open for every claim they release. Every
+    # claim stops before the openings do, so each opening still has its
+    # pools open for every claim they release, and releases its lease
+    # before its pools close. Every
     # long-running child states its stop bound (`shutdown:`) in the spec
     # that declares it; a supervisor waits for its own children and keeps
     # `:infinity`.
@@ -542,12 +519,12 @@ defmodule Cyfr.Application do
   # children in start order.
   defp layout do
     [
-      # Every child after the claim holds something before it: the cell's
-      # generation, a subscription in `Cyfr.PubSub`, the gate's verdict. So
-      # a restart takes down everything after the child and starts it again
-      # in order, and the gate reruns before the first child that admits work.
+      # Every child holds something a later one needs: a subscription in
+      # `Cyfr.PubSub`, the open CYFR, its settings. So a restart takes down
+      # everything after the child and starts it again in order, and the
+      # CYFR is opened again before the first child that admits work.
       {Cyfr.InfraSupervisor, :rest_for_one, {10, 60},
-       List.flatten([pre_gate(), gate(), post_gate(), seed_offer()])},
+       List.flatten([pre_gate(), instances(), post_gate(), seed_offer()])},
       {Cyfr.WebSupervisor, :one_for_one, {10, 60}, web()}
     ]
   end
@@ -569,23 +546,12 @@ defmodule Cyfr.Application do
     ]
   end
 
-  # Before the gate: only what a declared restore's transition needs, what
-  # must hear its announcements, and the settings every later child reads. None
-  # of these runs tenant work, projects a credential, dispatches to a
-  # provider, starts a backend or recovers anything; each only answers
-  # once something else calls it, but for the settings process's own node
-  # facts: this member's pinned values and the store revision it polls.
+  # Before the CYFRs open: only what an opening's declared restore needs,
+  # and what must hear its announcements. None of these runs tenant work,
+  # projects a credential, dispatches to a provider, starts a backend or
+  # recovers anything; each only answers once something else calls it.
   defp pre_gate do
     [
-      # The database's keyring is the one this boot was configured with
-      # (`CYFR_CRYPTO_KEYRING`) — before any worker reads a row or seals
-      # one under a different key wearing the same label. The schema check
-      # ran in `start/2`, before the settings' first read.
-      database_checks(),
-      # This server's slot — claimed before anything that assumes it is
-      # the only one holding this database, and the slot a declared
-      # restore's transition runs under.
-      cell_claim(),
       # The audit roster is the catalog's, read here and handed down: an
       # event is audited exactly when `Cyfr.Telemetry.Catalog` names
       # `:audit` among its consumers. The storage layer holds the handler
@@ -607,131 +573,79 @@ defmodule Cyfr.Application do
       # The host's telemetry-to-bus bridge, attached before the gate
       # announces a revocation, so the announcement reaches mounted views.
       # 5 s: its stop, which holds no work in flight.
-      Supervisor.child_spec(Cyfr.TelemetryBridge, shutdown: 5_000),
-      # This member's settings process: after the claim, which recorded
-      # the pins it writes to the store, and the bus it hears changes on;
-      # before every consumer. It drops a cached setting on each committed
-      # change and applies the log level in store-revision order. 5 s: its
-      # stop, which holds no work in flight.
+      Supervisor.child_spec(Cyfr.TelemetryBridge, shutdown: 5_000)
+    ]
+  end
+
+  # The CYFRs this release holds: the openings' registry, their owners'
+  # supervisor and the one decider of openings (5 s: its stop, which waits
+  # for no decision), then the opening of every CYFR the resolver names
+  # for the boot (`open_at_boot/0`), synchronous and a checked success or
+  # no boot.
+  # Each opening makes the checks the boot made before its gate opens, in
+  # the same order (`Cyfr.Instances.Owner`). Then this server's settings
+  # process, after the opening that recorded the pins it writes to the
+  # store and read the rows it caches, and before every consumer: it drops
+  # a cached setting on each committed change and applies the log level in
+  # store-revision order. 5 s: its stop, which holds no work in flight.
+  defp instances do
+    [
+      Cyfr.Instances.Registry,
+      Cyfr.Instances.Supervisor,
+      Supervisor.child_spec(Cyfr.Instances.Opener, shutdown: 5_000),
+      %{
+        id: :open_at_boot,
+        start: {__MODULE__, :open_at_boot, []},
+        restart: :transient,
+        type: :worker
+      },
       Supervisor.child_spec(Cyfr.Platform.Settings, shutdown: 5_000)
     ]
   end
 
-  # The gate: synchronous, and a checked success or no boot. A declared
-  # restore's transition runs first, under this member's slot
-  # (`declared_restore/0`), so every child after it reads the store the
-  # transition left; a refusal stops the supervisor's start, so nothing
-  # after it ever starts. Then the storage reserve derives its latch
-  # (`Cyfr.StorageReserve`), so a home below the reserve's mark, or one
-  # restarted while depleted, admits nothing but reads and
-  # authority-reducing changes from its first request; the transition takes
-  # authority away and writes rows, which the latch never refuses. A
-  # reserve directory the boot cannot use stops its start, and the boot.
-  # Only the sandboxed test boot omits both, where no process may write
-  # before a test checks out the sandbox — see `boot_work?/0`.
-  defp gate do
-    if boot_work?(),
-      do: [
-        %{
-          id: :declared_restore,
-          start: {__MODULE__, :declared_restore, []},
-          restart: :transient,
-          type: :worker
-        },
-        # 5 s: its stop, which holds no work in flight.
-        Supervisor.child_spec(Cyfr.StorageReserve, shutdown: 5_000)
-      ],
-      else: []
-  end
-
   @doc """
-  The declared restore's step before the gate (`ARCHITECTURE.md` §6.9):
-  when `cyfr restore` left the marker `restore_pending`, its transition
-  (`Arca.SecurityTransitions.restore/1`) runs in one transaction under
-  this member's slot, and only its commit lets the gate start. Answers
-  `:ignore` once it committed or when there was no marker, so the
-  supervisor starts the gate next and keeps nothing running for it; a
-  restart of the cell's claimant or of anything before it runs it again,
-  finding no marker. A member that should hold a slot and does not, a
-  lost slot, a postcondition that did not hold, a store that cannot
-  answer or a raise answer `{:error, {:restore_refused, class}}`, so the
-  supervisor's start fails and the application does not boot: the marker
-  stays for the next boot, and nothing admits work over a half-restored
-  store.
+  Open every CYFR the resolver names for the boot
+  (`Cyfr.Instances.Resolver.boot/0`), then say how a CYFR with no person
+  yet is set up and whether one athanor can fill the execution slots.
+  Answers `:ignore` once each opened, so the supervisor starts the next
+  child and keeps nothing running for it; a restart of the openings'
+  supervisor runs it again, joining an opening still live. A refusal
+  answers `{:error, {:not_opened, id, reason}}` after logging the
+  refusal's sentence, so the supervisor's start fails and the application
+  does not boot, and nothing admits work over a CYFR that did not open.
   """
-  @spec declared_restore() :: :ignore | {:error, {:restore_refused, atom()}}
-  def declared_restore do
-    with {:ok, slot} <- restore_slot(),
-         {:ok, change} <- Arca.SecurityTransitions.restore(slot: slot) do
-      restored(change)
-    else
-      {:error, reason} -> restore_refused(reason)
-    end
-  rescue
-    e -> restore_refused({:exception, e})
-  catch
-    kind, _reason -> restore_refused({:exception, kind})
-  end
+  @spec open_at_boot() :: :ignore | {:error, {:not_opened, String.t(), term()}}
+  def open_at_boot do
+    Enum.reduce_while(Cyfr.Instances.Resolver.boot(), :ignore, fn description, :ignore ->
+      case Cyfr.Instances.open(description) do
+        {:ok, _instance} ->
+          {:cont, :ignore}
 
-  # The slot this member holds (`Arca.ControlPlane.member_slot/0`): a
-  # deployment where no member claims one has nothing to fence, and runs
-  # the transition under none; one that should hold a slot and does not
-  # runs nothing.
-  defp restore_slot do
-    case Arca.ControlPlane.member_slot() do
-      {:ok, slot} -> {:ok, slot}
-      {:error, :not_owner} -> {:error, :slot_not_held}
+        {:error, reason} ->
+          Logger.error("[Cyfr] FATAL: CYFR #{description.id} did not open: " <> refusal(reason))
+          {:halt, {:error, {:not_opened, description.id, reason}}}
+      end
+    end)
+    |> case do
+      :ignore ->
+        notice_if_no_person()
+        warn_if_one_athanor_fills_the_slots()
+        :ignore
+
+      refused ->
+        refused
     end
   end
 
-  defp restored(:none), do: :ignore
+  # The sentence an opening's refusal is read by: a check's own, an
+  # exception's message, else the reason's shape alone, never its value.
+  defp refusal({_step, sentence}) when is_binary(sentence), do: sentence
+  defp refusal(sentence) when is_binary(sentence), do: sentence
+  defp refusal({%{__exception__: true} = e, _stack}), do: Exception.message(e)
+  defp refusal(%{__exception__: true} = e), do: Exception.message(e)
+  defp refusal(reason), do: Prima.LoggerContext.shape(reason)
 
-  defp restored(%{restore_id: restore_id} = change) do
-    Logger.warning(
-      "[Cyfr.Application] declared restore #{restore_id} applied: " <>
-        "#{length(change.revoked_session_hashes)} sessions retired, " <>
-        "#{length(change.suspended_api_key_ids)} keys, " <>
-        "#{length(change.suspended_webhook_ids)} webhooks and " <>
-        "#{length(change.suspended_paired_client_ids)} devices and passkeys suspended, " <>
-        "#{length(change.revoked_device_certificate_ids)} device certificates revoked, " <>
-        "#{length(change.failed_execution_ids)} runs and " <>
-        "#{length(change.uncertain_turn_ids)} turns ended uncertain"
-    )
-
-    # The restore suspended every install row and ended every open
-    # invitation, so the link's roster is empty: what the link memoized or
-    # holds open is ended, and only the machine's own entry reaches.
-    :ok = Sanctum.Link.changed_all()
-
-    # From the committed answer: the recipients of every share it revoked,
-    # in other athanors, read what they are offered again.
-    Sanctum.Shares.announce_each(nil, :revoked, change.revoked_share_ids)
-    :ignore
-  end
-
-  defp restore_refused({class, %{__exception__: true, __struct__: module}}) do
-    Logger.error(
-      "[Cyfr.Application] declared restore refused: #{class} (#{inspect(module)}); " <>
-        "this member admits no work"
-    )
-
-    {:error, {:restore_refused, class}}
-  end
-
-  defp restore_refused({:exception, kind}) when is_atom(kind),
-    do: restore_refused(:exception)
-
-  defp restore_refused(reason) when is_atom(reason) do
-    Logger.error(
-      "[Cyfr.Application] declared restore refused: #{reason}; this member admits no work"
-    )
-
-    {:error, {:restore_refused, reason}}
-  end
-
-  defp restore_refused(_reason), do: restore_refused(:exception)
-
-  # After the gate: everything that admits work — fires a schedule,
+  # After the CYFRs open: everything that admits work — fires a schedule,
   # recovers a turn, starts a backend, serves a host call, dispenses a
   # credential or publishes a result.
   defp post_gate do
@@ -753,8 +667,10 @@ defmodule Cyfr.Application do
       # it stops accepting. The programs controller's local box is the
       # backends service `.env` names (`CYFR_LOCUS_BACKENDS_URL`,
       # `CYFR_LOCUS_BACKENDS_KEY`).
+      # The caps are read at the subtree's start, once the opening has
+      # applied the stored restart-scoped settings.
       {Opus.Supervisor,
-       slot_caps: execution_slot_caps(),
+       slot_caps: {__MODULE__, :execution_slot_caps, []},
        bind: Cyfr.RuntimeConfig.host_api_bind(),
        port: Cyfr.RuntimeConfig.host_api_port(),
        drain_ms: 5_000,
@@ -829,15 +745,9 @@ defmodule Cyfr.Application do
     Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/0}, restart: :temporary)
   end
 
-  # The boot gate, the seed offer and the no-person notice: a test seam
-  # (`Prima.TestSeam.value/2`), so only a build compiled with the test permission
-  # (`config/test.exs` alone sets it) omits them, when its switch turns
-  # boot work off; a release runs them whatever its configuration says.
-  defp boot_work?,
-    do:
-      Prima.TestSeam.value(true, fn ->
-        Application.get_env(:cyfr, :provisioning_boot_enabled, true)
-      end)
+  # The seed offer and the no-person notice are boot work, which a test
+  # build may turn off with the opening's own (`Cyfr.Instances.Owner.boot_work?/0`).
+  defp boot_work?, do: Cyfr.Instances.Owner.boot_work?()
 
   # The execution slots (`Opus.Slots`) boot on the caps the operator
   # configured (`CYFR_OPUS_MAX_CONCURRENT`,
@@ -947,44 +857,6 @@ defmodule Cyfr.Application do
     :ok
   end
 
-  # The two checks of the database at boot read the repo outside any
-  # test's sandbox; the suite turns them off and exercises
-  # `Arca.SchemaFingerprint`, `Arca.TenantTables` and
-  # `Cyfr.KeyringFingerprint` directly. The schema check is a call in
-  # `start/2`; the keyring check is the tree's one-shot child. The switch
-  # is a test seam (`Prima.TestSeam.value/2`): a release runs both checks whatever its
-  # configuration says.
-  defp schema_check! do
-    if database_checks?() do
-      Arca.SchemaFingerprint.verify!()
-      Arca.TenantTables.verify_roster!()
-    end
-
-    :ok
-  end
-
-  defp database_checks do
-    if database_checks?(), do: [Cyfr.KeyringFingerprint.Check], else: []
-  end
-
-  # Read the store outside any test's sandbox, as the schema check does:
-  # the suite turns it off and calls it directly
-  # (`Sanctum.Session.retire_elsewhere/0`).
-  defp addresses_check! do
-    if database_checks?() do
-      case Sanctum.Session.retire_elsewhere() do
-        {:ok, _ended} ->
-          :ok
-
-        {:error, :unavailable} ->
-          raise "[Cyfr] FATAL: the sessions of an address this CYFR no longer has could not " <>
-                  "be retired: the database did not answer. Nothing started."
-      end
-    end
-
-    :ok
-  end
-
   # With the link on, the endpoint makes the tunnel listener's socket in a
   # folder the image makes: a boot whose folder is missing, or not this
   # server's to write, is refused before anything starts, in a sentence
@@ -1000,22 +872,6 @@ defmodule Cyfr.Application do
           {:error, sentence} -> raise "[Cyfr] FATAL: " <> sentence
         end
     end
-  end
-
-  defp database_checks?,
-    do:
-      Prima.TestSeam.value(true, fn ->
-        Application.get_env(:cyfr, :database_checks_enabled, true)
-      end)
-
-  # The claimant is a permanent GenServer with a DB lease; the test
-  # suite's sandbox cannot lend it a connection, so the suite turns it off
-  # and exercises `Arca.ControlPlane`'s writes and `Cyfr.Cell` directly.
-  defp cell_claim do
-    # 5 s: its terminate releasing this member's slot row.
-    if Arca.ControlPlane.claimed?(),
-      do: [Supervisor.child_spec(Cyfr.Cell, shutdown: 5_000)],
-      else: []
   end
 
   defp attach_webhook_verify_failed_logger do

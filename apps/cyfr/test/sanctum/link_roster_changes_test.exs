@@ -268,9 +268,9 @@ defmodule Sanctum.LinkRosterChangesTest do
       {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
 
       {answer, _log} =
-        ExUnit.CaptureLog.with_log(fn -> Cyfr.Application.declared_restore() end)
+        ExUnit.CaptureLog.with_log(fn -> Cyfr.Instances.Owner.declare_restore() end)
 
-      assert answer == :ignore
+      assert answer == :ok
 
       assert_receive {:DOWN, ^installed_ref, :process, ^installed, :killed}
       assert_receive {:DOWN, ^invited_ref, :process, ^invited, :killed}

@@ -23,7 +23,7 @@ defmodule Arca.PairedClientsTest do
 
   alias Arca.ControlPlane
   alias Arca.PairedClients
-  alias Arca.Schemas.{CellLease, PairedClient}
+  alias Arca.Schemas.{Lease, PairedClient}
 
   @keys [
     {Arca.ControlPlane, :standing},
@@ -51,7 +51,7 @@ defmodule Arca.PairedClientsTest do
     # A claimant runs, and this member holds its slot.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-pcl-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
     athanor = "ath_pcl_#{System.unique_integer([:positive])}"
     {:ok, actor: Prima.Actor.in_athanor(athanor), slot: slot}
@@ -171,7 +171,7 @@ defmodule Arca.PairedClientsTest do
 
     test "a stale owner records nothing", %{actor: actor, slot: slot} do
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: "someone-else", generation: slot.generation + 1]
         )
 
@@ -615,7 +615,7 @@ defmodule Arca.PairedClientsTest do
       assert standing(device.id) == "removed"
 
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: "someone-else", generation: slot.generation + 1]
         )
 
@@ -635,7 +635,7 @@ defmodule Arca.PairedClientsTest do
       row = record!(actor)
 
       {1, _} =
-        Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+        Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: "someone-else", generation: slot.generation + 1]
         )
 
@@ -657,7 +657,7 @@ defmodule Arca.PairedClientsRaceTest do
   import Ecto.Query
 
   alias Arca.{ControlPlane, PairedClients}
-  alias Arca.Schemas.{CellLease, PairedClient, User}
+  alias Arca.Schemas.{Lease, PairedClient, User}
   alias Ecto.Adapters.SQL.Sandbox
 
   @slot_keys [
@@ -703,7 +703,7 @@ defmodule Arca.PairedClientsRaceTest do
     node = "node-pcl-race-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
-      unboxed(fn -> Arca.Repo.delete_all(from(l in CellLease, where: l.node == ^node)) end)
+      unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
       for {key, value} <- saved do
         if value == :absent,
@@ -713,7 +713,9 @@ defmodule Arca.PairedClientsRaceTest do
     end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, _slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot", 60_000) end)
+
+    {:ok, _slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
   end
 
   defp attrs(user_id, key) do

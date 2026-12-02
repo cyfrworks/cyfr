@@ -22,6 +22,7 @@ defmodule Cyfr.GenServerCatchallTest do
     {Arca.Cache.Sweeper, "Sweeper"},
     {Cyfr.TelemetryBridge, "TelemetryBridge"},
     {Cyfr.StandingWatch, "StandingWatch"},
+    {Cyfr.Instances.Opener, "Instances.Opener"},
     {Cyfr.Platform.Settings, "Platform.Settings"},
     {Arca.AuditHandler, "AuditHandler"},
     {Prism.TinctureRegistry, "TinctureRegistry"},
@@ -44,10 +45,11 @@ defmodule Cyfr.GenServerCatchallTest do
     Aqua.Nudge => "gated by :nudge_enabled; probed on an instance below",
     Aqua.ScheduleTurns => "gated by :schedule_turns_enabled; probed on an instance below",
     Opus.Brain.Cleanup => "gated by :brain_cleanup_enabled; probed on an instance below",
+    Aqua.RunnerRecovery => "gated by :thread_recovery",
     Aqua.Status => "gated by :status_watch_enabled; probed on an instance in its own test",
-    Cyfr.Cell => "gated by :control_plane_claim_enabled",
+    Cyfr.Instances.Lease => "gated by :control_plane_claim_enabled; probed in instances_test.exs",
     Cyfr.StorageReserve =>
-      "started before the gate, which the sandboxed test boot omits; probed on an instance in its own test",
+      "started by an opening, which the sandboxed test boot leaves out; probed on an instance in its own test",
     Opus.Sweeper => "gated by :execution_sweeper_enabled",
     Opus.ArchiveWatch => "gated by :execution_archive_watch_enabled",
     Opus.WorkerWatch => "gated by :worker_watch_enabled",
@@ -273,7 +275,8 @@ defmodule Cyfr.GenServerCatchallTest do
                 entry_ref: "r:local.catchall:0.1.0",
                 close: %Opus.Close{ctx: ctx, record: record, admission: []},
                 worker: Cyfr.Test.AttemptFixtures.unreachable_worker("wrk_catchall"),
-                boot_id: Opus.Record.boot_id()
+                boot_id: Arca.Test.SuiteBoot.activation(),
+                activation: Arca.Test.SuiteBoot.activation()
               )
 
             send(test, {:opened, pid})

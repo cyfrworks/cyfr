@@ -459,7 +459,11 @@ defmodule Emissary.External.ProxyTest do
       assert %{"envelope" => "v1", "server" => "rowed", "tool" => "probe", "keys" => ["x"]} =
                Jason.decode!(row.input)
 
-      assert %{state: "failed", outcome: "error"} =
+      # Held by this BEAM, not dispatched: its holder is the opening that
+      # holds the lease, so a new opening finds it abandoned.
+      {:ok, activation} = Arca.ControlPlane.owner()
+
+      assert %{state: "failed", outcome: "error", service_id: nil, boot_id: ^activation} =
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), row.id)
 
       Emissary.External.ServerSupervisor.stop("rowed", ctx.athanor_id)

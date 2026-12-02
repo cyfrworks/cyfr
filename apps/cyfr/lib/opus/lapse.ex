@@ -43,8 +43,11 @@ defmodule Opus.Lapse do
   @spec lapse(map()) :: boolean()
   def lapse(record), do: lapse(record, nil)
 
+  # Its callers are timers (`Opus.Sweeper`): it lapses only while an
+  # opening acts, never for one that holds the lease before its checks
+  # pass.
   defp lapse(record, memory) do
-    Arca.ControlPlane.held?() and lapse_owned(record, memory)
+    match?({:ok, _activation}, Arca.ControlPlane.owner()) and lapse_owned(record, memory)
   end
 
   @doc """

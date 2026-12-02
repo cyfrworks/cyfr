@@ -135,26 +135,6 @@ defmodule Cyfr.KeyringFingerprint do
       "decryptability."
   end
 
-  defmodule Check do
-    @moduledoc false
-    # The boot step: `verify!/2` against the resolved keyring, then
-    # `:ignore` — like the declared restore's gate step, so the supervisor
-    # only proceeds once the answer is in and no process lingers.
-    use GenServer
-
-    def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
-
-    @impl true
-    def init(_opts) do
-      Cyfr.KeyringFingerprint.verify!(
-        Sanctum.Cipher.keyring!(),
-        Application.get_env(:cyfr, :crypto_keyring_fingerprint_accept)
-      )
-
-      :ignore
-    end
-  end
-
   defp store_refusal(reason) do
     Logger.error("[Cyfr] the keyring fingerprint store answered: #{inspect(reason)}")
 

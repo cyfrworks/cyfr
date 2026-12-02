@@ -3,10 +3,10 @@
 
 defmodule Cyfr.RetentionScheduler do
   @moduledoc """
-  Periodic retention cleanup, run by one member of the cell at a time.
+  Periodic retention cleanup, run by one opening of the CYFR at a time.
 
-  Each tick asks for the cell's `retention` claim
-  (`Arca.JobClaims`, key `"cell"`) and, holding it, runs one cycle: every
+  Each tick asks for the CYFR's `retention` claim
+  (`Arca.JobClaims`, key `"instance"`) and, holding it, runs one cycle: every
   kind in `Arca.Retention.kinds/0` inside every active athanor, each
   under its own settings, plus the declared sweeps below — among them the
   host's own decisions, the ones made before any tenant was resolved,
@@ -30,12 +30,15 @@ defmodule Cyfr.RetentionScheduler do
 
   ## Only a current claimant acts
 
-  A tick does nothing unless this server holds its slot
-  (`Arca.ControlPlane.held?/0` — a term read, no query) *and* wins the
-  claim row. A boot that finds another live boot holding it answers
-  `{:busy, owner}` and does nothing; it does not take a live claim. The
-  claim is leased for five minutes and renewed about once a minute, so a
-  boot that dies mid-cycle is succeeded within a lease and one tick.
+  A tick does nothing unless an opening acts (`Arca.ControlPlane.owner/0` —
+  a term read, no query: it holds the lease and has passed its checks)
+  *and* wins the claim row, taken for that activation. The cycle acts for
+  that activation alone, and stops at the next step once it no longer
+  acts (`Arca.ControlPlane.owner?/1`), a cycle that spans a reopening
+  included. An opening that finds another live owner holding it answers
+  `{:busy, owner}` and does nothing; it does not take a live claim. The claim is leased for five minutes and
+  renewed about once a minute, so an opening that ends mid-cycle is
+  succeeded within a lease and one tick.
 
   Losing the claim stops the cycle where it stands rather than letting it
   finish under a claim somebody else holds. The two ways to lose mean
@@ -55,7 +58,7 @@ defmodule Cyfr.RetentionScheduler do
       {"cycle": "2026-09-22T09:00:00.000000Z", "step": "retention",
        "athanor": "ath_01K…"}
 
-    * `cycle` — the cell's clock when this cycle began.
+    * `cycle` — the store's clock when this cycle began.
     * `step` — the next step to run, or `null` once the cycle finished.
     * `athanor` — inside the `retention` step, the last athanor whose
       cleanup completed; `null` before the first.
@@ -163,10 +166,13 @@ defmodule Cyfr.RetentionScheduler do
   end
 
   @doc """
-  Run one retention cycle under the cell's `retention` claim.
+  Run one retention cycle under the CYFR's `retention` claim.
 
-  `opts`: `:key` (the claim key, `"cell"` by default), `:owner` (the
-  member the claim is taken for, this boot by default), `:renew_ms` and
+  `opts`: `:key` (the claim key, `"instance"` by default), `:owner` (the
+  owner the claim is taken for, the acting activation by default; with no
+  opening acting nothing is claimed and the answer is
+  `{:error, :not_owner}`),
+  `:renew_ms` and
   `:interval` (how old a recorded cycle may be and still be resumed).
 
   The four answers are different facts, and a caller must tell them
@@ -178,15 +184,24 @@ defmodule Cyfr.RetentionScheduler do
           {:ok, summary()}
           | {:busy, String.t()}
           | {:stopped, stopped(), summary()}
-          | {:error, :database_error}
+          | {:error, :database_error | :not_owner}
   def cycle(opts \\ []) when is_list(opts) do
-    key = Keyword.get(opts, :key, JobClaims.cell_key())
-    owner = Keyword.get(opts, :owner, Prima.Boot.id())
+    key = Keyword.get(opts, :key, JobClaims.instance_key())
 
-    case JobClaims.claim(@kind, key, owner, @lease_ms) do
-      {:ok, claim} -> open(claim, opts, @lease_ms)
+    with {:ok, activation} <- acting(),
+         {:ok, claim} <-
+           JobClaims.claim(@kind, key, Keyword.get(opts, :owner, activation), @lease_ms) do
+      open(claim, activation, opts, @lease_ms)
+    else
       {:busy, %{owner: peer}} -> {:busy, peer}
-      {:error, :database_error} = unavailable -> unavailable
+      {:error, _reason} = unavailable -> unavailable
+    end
+  end
+
+  defp acting do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> {:ok, activation}
+      :none -> {:error, :not_owner}
     end
   end
 
@@ -195,18 +210,20 @@ defmodule Cyfr.RetentionScheduler do
   # ---------------------------------------------------------------------------
 
   defp tick(%{interval: interval}) do
-    if Arca.ControlPlane.held?() do
+    if match?({:ok, _activation}, Arca.ControlPlane.owner()) do
       report(cycle(interval: interval))
     end
   end
 
-  defp open(claim, opts, lease_ms) do
-    case cell_now() do
+  defp open(claim, activation, opts, lease_ms) do
+    case store_now() do
       {:ok, now} ->
         cursor = resume(claim, now, Keyword.get(opts, :interval, @interval_ms))
 
         walk(%{
           claim: claim,
+          # The opening this cycle acts for, and only while it acts.
+          activation: activation,
           lease_ms: lease_ms,
           renew_ms: Keyword.get(opts, :renew_ms, @renew_ms),
           due: System.monotonic_time(:millisecond) + Keyword.get(opts, :renew_ms, @renew_ms),
@@ -221,7 +238,7 @@ defmodule Cyfr.RetentionScheduler do
         })
 
       :unavailable ->
-        # The cell's clock decides which cycle the recorded cursor belongs
+        # The store's clock decides which cycle the recorded cursor belongs
         # to. A cycle started without reading it would resume a walk it
         # cannot date, or restart one it should have finished.
         {:stopped, :unavailable,
@@ -263,10 +280,11 @@ defmodule Cyfr.RetentionScheduler do
 
   defp walk(state) do
     cond do
-      not Arca.ControlPlane.held?() ->
-        # This member's slot in the cell lapsed under it. The rows are the
-        # holder's to settle, so it gives the claim up rather than going
-        # on: a successor takes it at once and resumes from the cursor.
+      not Arca.ControlPlane.owner?(state.activation) ->
+        # This opening's slot lapsed under it, or it ended. The rows are
+        # the holder's to settle, so it gives the claim up rather than
+        # going on: a successor takes it at once and resumes from the
+        # cursor.
         _ = JobClaims.release(state.claim)
         {:stopped, :not_held, state.summary}
 
@@ -312,7 +330,7 @@ defmodule Cyfr.RetentionScheduler do
 
   defp sweep_athanors(state, [athanor_id | rest]) do
     cond do
-      not Arca.ControlPlane.held?() ->
+      not Arca.ControlPlane.owner?(state.activation) ->
         _ = JobClaims.release(state.claim)
         {:stopped, :not_held, state.summary}
 
@@ -425,8 +443,8 @@ defmodule Cyfr.RetentionScheduler do
   # reclaims its own athanor's dead rows, which bounds a tenant that is
   # still claiming; this is the same delete across every athanor and
   # width, and it is what covers one that has gone quiet and left rows
-  # behind. Cell-wide work, so it runs under the cell's claim like every
-  # other step rather than on every member at once.
+  # behind. CYFR-wide work, so it runs under the CYFR's claim like every
+  # other step.
   defp sweep_rate_windows do
     case Arca.RateWindows.purge_expired() do
       0 -> :ok
@@ -729,10 +747,10 @@ defmodule Cyfr.RetentionScheduler do
   defp athanor_of(%{"athanor" => id}) when is_binary(id) and id != "", do: id
   defp athanor_of(_recorded), do: nil
 
-  # The cell's clock, which dates the cycle every member reads. A store
+  # The store's clock, which dates the cycle every member reads. A store
   # that cannot answer it stops the tick rather than dating a walk on a
   # clock it could not read.
-  defp cell_now do
+  defp store_now do
     {:ok, Arca.ServerMetaStorage.now!()}
   rescue
     _exception -> :unavailable
@@ -775,6 +793,9 @@ defmodule Cyfr.RetentionScheduler do
     Logger.warning("[RetentionScheduler] The retention claim could not be read this tick")
     :ok
   end
+
+  # No opening holds the lease: nothing to clean this tick.
+  defp report({:error, :not_owner}), do: :ok
 
   defp reclaimed(%{deleted: deleted, athanors: athanors}) do
     cleaned = for {kind, count} <- Enum.sort(deleted), count > 0, do: "#{count} #{kind}"

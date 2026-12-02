@@ -20,7 +20,7 @@ defmodule Arca.CanvasVersionsTest do
 
   alias Arca.CanvasVersions
   alias Arca.ControlPlane
-  alias Arca.Schemas.{CellLease, FencedDocument, StorageStaging}
+  alias Arca.Schemas.{Lease, FencedDocument, StorageStaging}
 
   @keys [
     {Arca.ControlPlane, :standing},
@@ -53,7 +53,7 @@ defmodule Arca.CanvasVersionsTest do
   defp hold_slot! do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-cnv-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
@@ -142,7 +142,7 @@ defmodule Arca.CanvasVersionsTest do
     assert {:ok, 1} = CanvasVersions.publish(actor, name, document(%{allocated: "0.1.0"}), 0)
 
     {1, _} =
-      Arca.Repo.update_all(from(l in CellLease, where: l.node == ^slot.node),
+      Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
         set: [owner: "someone-else", generation: slot.generation + 1]
       )
 

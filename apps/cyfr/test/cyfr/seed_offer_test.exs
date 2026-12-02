@@ -52,7 +52,7 @@ defmodule Cyfr.SeedOfferTest do
 
     # `job_claims` is shared, cross-node state; each case claims under a
     # key of its own.
-    {:ok, key: "cell-seed-#{System.unique_integer([:positive])}"}
+    {:ok, key: "instance-seed-#{System.unique_integer([:positive])}"}
   end
 
   test "the offer runs under its own claim and gives it up for the next boot", %{key: key} do
@@ -68,7 +68,15 @@ defmodule Cyfr.SeedOfferTest do
     refute JobClaims.live?(row), "seed_release was left claimed"
   end
 
-  test "the seed offer is the cell's: a member that loses it does not wait", %{key: key} do
+  test "the claim is the open activation's by default", %{key: key} do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    pid = offer!(key: key, sync: fn -> :ok end)
+
+    assert_receive {:EXIT, ^pid, {:shutdown, :ok}}, 5_000
+    assert {:ok, %{owner: ^activation}} = JobClaims.read("seed_release", key)
+  end
+
+  test "the seed offer is the CYFR's: a member that loses it does not wait", %{key: key} do
     {:ok, _peer} = JobClaims.claim("seed_release", key, "member-b", 60_000)
 
     began = System.monotonic_time(:millisecond)
@@ -81,6 +89,18 @@ defmodule Cyfr.SeedOfferTest do
     assert waited < 1_000
     assert {:ok, %{owner: "member-b"}} = JobClaims.read("seed_release", key)
     refute_received {:event, _, _, _}
+  end
+
+  # A claimant runs, the open opening holds the lease and acts, and the
+  # offer names another owner: the claim is refused it in the take, and
+  # the offer ends as it does with no opening acting.
+  test "an owner that is not the acting opening's is refused the claim, and the offer ends",
+       %{key: key} do
+    _slot = Arca.Test.Lease.hold!()
+    pid = offer!(key: key, owner: "member-b", sync: fn -> flunk("synced without a claim") end)
+
+    assert_receive {:EXIT, ^pid, {:shutdown, {:error, :not_owner}}}, 5_000
+    assert {:error, :not_found} = JobClaims.read("seed_release", key)
   end
 
   @tag :capture_log
@@ -110,18 +130,10 @@ defmodule Cyfr.SeedOfferTest do
     end
   end
 
-  test "after the gate's declared-restore step answers, a failing offer still leaves the boot standing",
-       %{key: key} do
+  test "a failing offer leaves the boot standing", %{key: key} do
     {:ok, supervisor} =
       Supervisor.start_link(
         [
-          # The gate's step as the boot starts it: it answers and leaves no
-          # process, so the offer after it starts.
-          %{
-            id: :declared_restore,
-            start: {Cyfr.Application, :declared_restore, []},
-            restart: :temporary
-          },
           Supervisor.child_spec({SeedOffer, key: key, sync: fn -> raise "boom" end},
             restart: :temporary
           ),
@@ -277,6 +289,38 @@ defmodule Cyfr.SeedOfferTest do
       assert died_then_released(pid, sync) == [:task_down]
       assert {:ok, ^peer} = JobClaims.read("seed_release", key)
       assert JobClaims.live?(peer)
+    end
+  end
+
+  describe "an offer whose opening ends" do
+    @tag :capture_log
+    test "stops its sync at the next renewal and leaves the ended opening's claim to its lease",
+         %{key: key} do
+      test = self()
+      trace_releases!()
+
+      {pid, sync} = running!(key, test)
+      ref = Process.monitor(pid)
+      1 = :erlang.trace(pid, true, [:receive, :call])
+      sync_ref = Process.monitor(sync)
+
+      # The opening the offer began under ends, and the next one holds the
+      # file: the offer is not that one's work. The offer is held between
+      # two messages meanwhile, so the row read is the last it wrote.
+      :ok = :sys.suspend(pid)
+      _next = Cyfr.Test.Lease.held_by_another!()
+      {:ok, held} = JobClaims.read("seed_release", key)
+      :ok = :sys.resume(pid)
+
+      assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:error, :claim_lost}}}, 5_000
+      assert_receive {:DOWN, ^sync_ref, :process, ^sync, :killed}, 5_000
+      assert_received {:event, [:cyfr, :seed_offer, :aborted], _, %{reason: :claim_lost}}
+      refute_received {:synced, ^sync}
+
+      # Neither renewed nor given back under the next opening: the row is
+      # as the ended opening last wrote it.
+      assert died_then_released(pid, sync) == [:task_down]
+      assert {:ok, ^held} = JobClaims.read("seed_release", key)
     end
   end
 

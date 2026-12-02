@@ -446,7 +446,10 @@ defmodule Opus.Record do
   `:consent_id` (the consent revision its authority was loaded at), and
   the worker side holding the attempt: `:service_id`, the worker service it
   is dispatched to (absent when this control plane holds it), and
-  `:boot_id`, the boot holding it (`boot_id/0` when absent).
+  `:boot_id`, the worker service's boot holding it. Absent, the attempt is
+  this control plane's, and its holder is the owner of the slot the
+  admission's transaction verifies (`Arca.Execution.admit/2`), never an
+  activation read before it.
 
   The row keeps an input envelope — the reference, digest, sizes,
   top-level keys — and the input itself is the
@@ -556,7 +559,6 @@ defmodule Opus.Record do
            Keyword.merge(
              [
                attempt: record.attempt,
-               boot_id: boot_id(),
                reservation: Keyword.get(opts, :reservation),
                payloads: payloads,
                grant: grant,
@@ -568,7 +570,8 @@ defmodule Opus.Record do
                :parent_attempt,
                :occurrence_id,
                :service_id,
-               :boot_id
+               :boot_id,
+               :claimant
              ])
            )
          ) do
@@ -594,14 +597,6 @@ defmodule Opus.Record do
 
   defp stage(ctx, %__MODULE__{} = record, kind, bytes, class),
     do: Arca.ExecutionPayloads.stage(Sanctum.Context.actor(ctx), record.id, kind, bytes, class)
-
-  @doc """
-  This boot's id: the `boot_id` of an attempt this control plane holds
-  itself (a turn root's) and of a row admitted with no `:boot_id`. Each
-  restart has a different id.
-  """
-  @spec boot_id() :: String.t()
-  def boot_id, do: Prima.Boot.id()
 
   @doc "A fresh lease expiry from now."
   def lease_until, do: Arca.ExecutionAttempts.lease_until()

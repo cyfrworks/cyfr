@@ -177,6 +177,12 @@ config :arca, Arca.Repo,
 
 config :arca, ecto_repos: [Arca.Repo]
 
+# Which CYFRs this release holds and how a route reaches one
+# (`Cyfr.Instances.Resolver`): the ordinary release's one CYFR, the one its
+# environment describes. A hosting release names its own through a config
+# provider; no setting chooses a mode.
+config :cyfr, :instance_resolver, Cyfr.Instances.Configured
+
 # Tenant storage on the local filesystem. Its roots, `:base_path` and
 # `:seed_path`, are `config/runtime.exs`'s
 # (`Cyfr.RuntimeConfig.resolve_paths/1`) and `config/test.exs`'s.

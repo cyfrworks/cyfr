@@ -16,7 +16,13 @@ defmodule Arca.Test.SuiteBoot do
   the callback list holds it more than once.
   """
 
+  import ExUnit.Callbacks, only: [on_exit: 1]
+
   @cleanup_key {__MODULE__, :roots}
+
+  # The suite's CYFR: one id for every run, since the suite's file records
+  # the id its first opening was given and refuses every other.
+  @instance_id "arcasuitearcasui"
 
   @doc """
   Prepare the suite's process-wide state and its database.
@@ -46,17 +52,10 @@ defmodule Arca.Test.SuiteBoot do
 
     {base_path, seed_path} = make_roots!(Keyword.get(opts, :seed_templates, []))
 
-    # A suite database built from a different schema would run stale,
-    # since the baseline still reads as applied; refuse it before any test
-    # touches it.
-    Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, &Arca.SchemaFingerprint.verify!/0)
-
-    # Every connection is lent by a test's sandbox owner, and never taken
-    # by a process on its own: in the pool's default automatic mode a
-    # process no test allowed (the decision log's writer, spawned from an
-    # asynchronous test) is handed a real connection and its rows commit
-    # for the tests after it to see.
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+    # The suite's file opened as its CYFR's is: checked for its schema and
+    # its id, its pools and writers started (`Arca.Instance`), unless an
+    # opening already runs in this VM.
+    open_instance!(base_path)
 
     # The athanor rows the fixtures name by hand, committed once for the run.
     seed.()
@@ -78,11 +77,124 @@ defmodule Arca.Test.SuiteBoot do
     :ok
   end
 
+  @doc """
+  The activation of the opening that runs now: the owner a case takes the
+  lease under, as the opening's own lease process does, since a slot of
+  any other activation is not the opening's
+  (`Arca.ControlPlane.member_slot/0`).
+  """
+  @spec activation() :: Prima.Instance.activation()
+  def activation do
+    {:ok, %Prima.Instance{activation: activation}, _target} = Arca.Instance.current()
+    activation
+  end
+
+  @doc "The id of the suite's CYFR, which its file records."
+  @spec instance_id() :: Prima.Instance.id()
+  def instance_id, do: @instance_id
+
+  @doc """
+  The opening `boot!/1` starts: the suite's CYFR under a new activation,
+  on the file and the storage root the test configuration names.
+  """
+  @spec opening(Path.t()) :: {Prima.Instance.t(), Arca.Instance.Target.t()}
+  def opening(base_path \\ Application.fetch_env!(:arca, :base_path)) do
+    instance = %Prima.Instance{id: @instance_id, activation: Prima.Instance.new_activation()}
+
+    target = %Arca.Instance.Target{
+      database: Application.fetch_env!(:arca, Arca.Repo)[:database],
+      storage: {:local, base_path}
+    }
+
+    {instance, target}
+  end
+
+  @doc """
+  Start `opening` under the `:arca` application's supervisor, so it
+  outlives every test, and put its pool in the sandbox's manual mode:
+  every connection is lent by a test's sandbox owner.
+  """
+  @spec start_opening!({Prima.Instance.t(), Arca.Instance.Target.t()}) :: :ok
+  def start_opening!(opening) do
+    case Supervisor.start_child(Arca.Supervisor, {Arca.Instance, opening}) do
+      {:ok, _pid} -> :ok
+      refused -> raise "the suite's file was refused: #{inspect(refused)}"
+    end
+
+    # Every connection is lent by a test's sandbox owner, and never taken
+    # by a process on its own: in the pool's default automatic mode a
+    # process no test allowed (the decision log's writer, spawned from an
+    # asynchronous test) is handed a real connection and its rows commit
+    # for the tests after it to see.
+    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+  end
+
+  @doc """
+  Stop the opening the `:arca` application's supervisor runs, so a case
+  can start its own; `start_opening!/1` puts one back.
+  """
+  @spec stop_opening!() :: :ok
+  def stop_opening! do
+    case Supervisor.terminate_child(Arca.Supervisor, Arca.Instance) do
+      :ok -> :ok = Supervisor.delete_child(Arca.Supervisor, Arca.Instance)
+      {:error, :not_found} -> :ok
+    end
+  end
+
+  @doc """
+  Make the running opening this suite's own for the calling module, from
+  its `setup_all`. In an umbrella's VM the host application is running
+  when this suite starts, and the opening of the suite's file is the
+  host's, under a supervisor that opens the file again whenever its
+  opening ends: a case that stops the opening to start one of its own
+  would race it. So the host's application stops for the module, this
+  suite's opening starts in its place, and afterwards the application
+  starts again, which opens the file again. What puts it back is
+  registered (`ExUnit.Callbacks.on_exit/1`) before anything stops, so it
+  runs however the stop or the start ends. Where the opening is already
+  this suite's, nothing changes.
+  """
+  @spec own_opening!() :: :ok
+  def own_opening! do
+    case host_of_opening() do
+      nil ->
+        :ok
+
+      host ->
+        on_exit(fn ->
+          :ok = stop_opening!()
+          {:ok, _started} = Application.ensure_all_started(host)
+          Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+        end)
+
+        :ok = Application.stop(host)
+        :ok = start_opening!(opening())
+    end
+  end
+
+  # The application whose supervisor runs the opening, when it is not
+  # `:arca`'s own: the umbrella's host.
+  defp host_of_opening do
+    with pid when is_pid(pid) <- Process.whereis(Arca.Instance),
+         {:ok, host} when host != :arca <- :application.get_application(pid) do
+      host
+    else
+      _suites -> nil
+    end
+  end
+
   @doc "How many times the cleanup is registered in this VM: 1 after any boot."
   @spec cleanups() :: non_neg_integer()
   def cleanups do
     cleanup = &__MODULE__.cleanup/1
     :ex_unit |> Application.get_env(:after_suite, []) |> Enum.count(&(&1 == cleanup))
+  end
+
+  defp open_instance!(base_path) do
+    case Arca.Instance.current() do
+      :none -> start_opening!(opening(base_path))
+      {:ok, _instance, _target} -> Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+    end
   end
 
   # Independent app suites have no host: preserve an umbrella boot's

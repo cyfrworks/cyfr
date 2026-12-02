@@ -1387,7 +1387,7 @@ defmodule Opus.AdmissionTest do
     end
   end
 
-  describe "the cell's standing" do
+  describe "the opening's standing" do
     test "a member that holds no slot admits nothing, and asking costs no query", %{ctx: ctx} do
       Arca.ControlPlane.record(:lost)
       on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
@@ -1460,7 +1460,8 @@ defmodule Opus.AdmissionTest do
   @standing_keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   # A claimant runs, as a deployment's does, and this member holds its
@@ -1485,7 +1486,8 @@ defmodule Opus.AdmissionTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-admission-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(slot.owner)
     slot
   end
 
@@ -1493,7 +1495,7 @@ defmodule Opus.AdmissionTest do
   # standing is left as it was.
   defp take_over!(%{node: node, generation: generation}) do
     {1, _} =
-      Ecto.Query.from(l in Arca.Schemas.CellLease, where: l.node == ^node)
+      Ecto.Query.from(l in Arca.Schemas.Lease, where: l.node == ^node)
       |> Arca.Repo.update_all(set: [owner: node <> "#boot_b", generation: generation + 1])
 
     :ok
