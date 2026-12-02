@@ -581,7 +581,7 @@ defmodule CyfrWeb.IngressInstanceTest do
       {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
       owner = Ecto.Adapters.SQL.Sandbox.start_owner!(pool, shared: true)
       assert {"HTTP/1.1 200 OK", %{"status" => "ready"}} = ready(port)
-      :ok = Ecto.Adapters.SQL.Sandbox.stop_owner(owner)
+      :ok = Arca.Test.Sandbox.stop_owner(pool, owner)
 
       close_the_suites_opening()
 
