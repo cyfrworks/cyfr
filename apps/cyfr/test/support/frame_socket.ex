@@ -23,11 +23,15 @@ defmodule Cyfr.Test.FrameSocket do
   @doc """
   A connection opened on `path` (`:shared` or `{:canvas, frame_id}`),
   answering the calling process; it ends with it. Its upgrade's request id
-  is `request_id`, a fresh one by default.
+  is `request_id`, a fresh one by default. Options: `:instance`, the CYFR
+  it was admitted for (the suite's by default), and `:entry`, the
+  listener it came in by (`:loopback` by default).
   """
-  @spec connect(FrameSocket.path(), String.t()) :: pid()
-  def connect(path \\ :shared, request_id \\ Prima.UUID7.request_id()) do
+  @spec connect(FrameSocket.path(), String.t(), keyword()) :: pid()
+  def connect(path \\ :shared, request_id \\ Prima.UUID7.request_id(), opts \\ []) do
     test = self()
+    instance = Keyword.get_lazy(opts, :instance, &Arca.Test.SuiteBoot.instance/0)
+    entry = Keyword.get(opts, :entry, :loopback)
 
     pid =
       spawn_link(fn ->
@@ -35,9 +39,9 @@ defmodule Cyfr.Test.FrameSocket do
           FrameSocket.init(%{
             path: path,
             client_ip: "127.0.0.1",
-            entry: :loopback,
+            entry: entry,
             request_id: request_id,
-            instance: Arca.Test.SuiteBoot.instance()
+            instance: instance
           })
 
         loop(test, state)
