@@ -570,7 +570,8 @@ defmodule Opus.Record do
                :parent_attempt,
                :occurrence_id,
                :service_id,
-               :boot_id
+               :boot_id,
+               :claimant
              ])
            )
          ) do
