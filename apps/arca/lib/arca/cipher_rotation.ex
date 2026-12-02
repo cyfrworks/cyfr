@@ -20,8 +20,10 @@ defmodule Arca.CipherRotation do
   :platform` in the head. A rotation retires a key everywhere or nowhere,
   so its walk crosses every athanor by construction; the one authority a
   `Prima.Actor` carries for a read that is not scoped to a tenant is the
-  platform scope (`Prima.Actor.system/0` holds it, and the operator's
-  `bin/cyfr eval` runs as the server). An athanor-scoped actor is refused
+  platform scope (`Prima.Actor.system/1` holds it, and the operator's
+  `bin/cyfr eval` runs as the server). The actor's instance is the one
+  the file is held as (`Arca.Instance.Offline.with_file/3`), so every
+  query here reaches that file through the hold's binding. An athanor-scoped actor is refused
   with `{:error, :not_platform}` before any query, so walking every
   tenant's sealed rows is not something a tenant's own caller can ask for.
 
@@ -97,7 +99,8 @@ defmodule Arca.CipherRotation do
   """
   @type row :: %{:id => String.t(), :ciphertexts => [{atom(), binary()}], atom() => term()}
 
-  @type refusal :: {:error, :not_platform | :database_error | {:unknown_table, term()}}
+  @type refusal ::
+          {:error, :not_platform | :database_error | :instance_closed | {:unknown_table, term()}}
 
   @doc "The tables this module knows how to walk."
   @spec tables() :: [atom()]
@@ -117,11 +120,11 @@ defmodule Arca.CipherRotation do
   """
   @spec page(Prima.Actor.t(), atom(), String.t() | nil, pos_integer()) ::
           {:ok, [row()]} | refusal()
-  def page(%Prima.Actor{scope: :platform}, table, cursor, limit)
+  def page(%Prima.Actor{scope: :platform} = actor, table, cursor, limit)
       when is_map_key(@tables, table) and is_cursor(cursor) and is_page_limit(limit) do
     spec = @tables[table]
 
-    Arca.Repo.Errors.with_db_rescue("Arca.CipherRotation.page", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.CipherRotation.page", fn ->
       rows =
         table
         |> load([:id | spec.binding ++ spec.sealed], cursor, limit)
@@ -154,11 +157,11 @@ defmodule Arca.CipherRotation do
   """
   @spec ciphertext_page(Prima.Actor.t(), atom(), String.t() | nil, pos_integer()) ::
           {:ok, [%{id: String.t(), ciphertexts: [{atom(), binary()}]}]} | refusal()
-  def ciphertext_page(%Prima.Actor{scope: :platform}, table, cursor, limit)
+  def ciphertext_page(%Prima.Actor{scope: :platform} = actor, table, cursor, limit)
       when is_map_key(@tables, table) and is_cursor(cursor) and is_page_limit(limit) do
     sealed = @tables[table].sealed
 
-    Arca.Repo.Errors.with_db_rescue("Arca.CipherRotation.ciphertext_page", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.CipherRotation.ciphertext_page", fn ->
       rows =
         table
         |> load([:id | sealed], cursor, limit)
@@ -200,7 +203,7 @@ defmodule Arca.CipherRotation do
 
   The rotation runs with the file held (`Arca.Instance.Offline.with_file/3`),
   and `slot` is the slot that hold won: the write runs in a transaction
-  that verifies it first (`Arca.Repo.owned/3`), so once the row is
+  that verifies it first (`Arca.Repo.owned/4`), so once the row is
   another's, or its lease has run out, it is `{:error, :not_owner}` with
   nothing written. `:none` is `Arca.ControlPlane.verify_held/1`'s: no
   claimant runs here.
@@ -214,7 +217,7 @@ defmodule Arca.CipherRotation do
           Arca.ControlPlane.slot() | :none
         ) ::
           {:ok, :swapped | :stale} | {:error, :unknown_column | :not_owner} | refusal()
-  def swap(%Prima.Actor{scope: :platform}, table, id, cas, sealed, slot)
+  def swap(%Prima.Actor{scope: :platform} = actor, table, id, cas, sealed, slot)
       when is_map_key(@tables, table) and is_token(id) and is_token(cas) and is_map(sealed) and
              map_size(sealed) > 0 and (is_map(slot) or slot == :none) do
     spec = @tables[table]
@@ -223,7 +226,7 @@ defmodule Arca.CipherRotation do
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
       set = Map.to_list(sealed) ++ [updated_at: now]
 
-      Arca.Repo.owned("Arca.CipherRotation.swap", slot, fn ->
+      Arca.Repo.owned(actor.instance, "Arca.CipherRotation.swap", slot, fn ->
         case cas_update(table, id, cas, set) do
           {1, _} -> {:ok, :swapped}
           {0, _} -> {:ok, :stale}

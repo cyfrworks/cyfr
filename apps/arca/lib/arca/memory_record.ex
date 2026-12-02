@@ -25,10 +25,11 @@ defmodule Arca.MemoryRecord do
 
   ## Storing a page
 
-  `store/7` writes one page of one endpoint's report in one locking
-  transaction, under the server's slot and the poller's claim: the slot
-  verified live as every holder-only write is (`Arca.Repo.owned/3`), then
-  the claim held (`Arca.JobClaims.hold/1`) and judged on the clock read
+  `store/8` writes one page of one endpoint's report on a CYFR's file in
+  one locking transaction, under the server's slot and the poller's
+  claim: the slot verified live as every holder-only write is
+  (`Arca.Repo.owned/4`), then the claim held (`Arca.JobClaims.hold/2`)
+  and judged on the clock read
   under the transaction's write lock. A lost claim or slot stores and
   advances nothing. Then the endpoint's row:
 
@@ -60,7 +61,7 @@ defmodule Arca.MemoryRecord do
   platform actor. `others_bytes/1` answers, for each endpoint, what every
   other athanor's counters of its current boot hold now, as one sum and
   nothing else. `purge/2` deletes the counters of days before a day, in
-  every athanor, for a platform actor alone. `forget/3` deletes, under
+  every athanor, for a platform actor alone. `forget/4` deletes, under
   the poller's claim and slot, the endpoints it no longer asks.
   """
 
@@ -130,7 +131,7 @@ defmodule Arca.MemoryRecord do
 
   @doc """
   Store `report`, the page `endpoint` answered to an ask after `after`,
-  under `claim` and the server's `slot`, with `names` for the subjects
+  on `instance`'s file under `claim` and the server's `slot`, with `names` for the subjects
   CYFR read rows of. Answers the `after` the next ask follows and how
   many counters were stored and dropped; `boot: :new` when the page was
   of another boot than an old cursor's and stored nothing. `:taken` and
@@ -139,6 +140,7 @@ defmodule Arca.MemoryRecord do
   written; `{:error, :moved}` that another writer moved the cursor.
   """
   @spec store(
+          Prima.Instance.t(),
           Arca.JobClaims.held(),
           map() | :none,
           String.t(),
@@ -151,16 +153,24 @@ defmodule Arca.MemoryRecord do
            %{after: non_neg_integer(), stored: non_neg_integer(), dropped: non_neg_integer()}}
           | {:ok, %{after: 0, boot: :new}}
           | Arca.JobClaims.lost()
-          | {:error, :not_owner | :moved | :database_error}
-  def store(%{} = claim, slot, endpoint, after_rev, %{boot: boot} = report, names, keep_days)
+          | {:error, :not_owner | :moved | :database_error | :instance_closed}
+  def store(
+        %Prima.Instance{} = instance,
+        %{} = claim,
+        slot,
+        endpoint,
+        after_rev,
+        %{boot: boot} = report,
+        names,
+        keep_days
+      )
       when is_binary(endpoint) and endpoint != "" and is_integer(after_rev) and after_rev >= 0 and
              is_binary(boot) and is_map(names) and is_integer(keep_days) and keep_days > 0 do
     # The server's slot first, as every holder-only write is fenced
-    # (`Arca.Repo.owned/3`), then the claim, judged on the clock read under
+    # (`Arca.Repo.owned/4`), then the claim, judged on the clock read under
     # the transaction's write lock.
-    "Arca.MemoryRecord.store"
-    |> Arca.Repo.owned(slot, fn ->
-      store!(claim, endpoint, after_rev, report, names, keep_days)
+    Arca.Repo.owned(instance, "Arca.MemoryRecord.store", slot, fn ->
+      store!(instance, claim, endpoint, after_rev, report, names, keep_days)
     end)
     |> case do
       {:ok, stored} -> {:ok, stored}
@@ -170,8 +180,8 @@ defmodule Arca.MemoryRecord do
   end
 
   # arca:db-raise-ok a step inside the store's own transaction; a refusal rolls it back.
-  defp store!(claim, endpoint, after_rev, report, names, keep_days) do
-    with {:ok, _held} <- Arca.JobClaims.hold(claim) do
+  defp store!(instance, claim, endpoint, after_rev, report, names, keep_days) do
+    with {:ok, _held} <- Arca.JobClaims.hold(instance, claim) do
       now = Arca.ServerMetaStorage.now!()
       today = DateTime.to_date(now)
       window = Date.range(Date.add(today, -(keep_days - 1)), Date.add(today, 1))
@@ -313,19 +323,21 @@ defmodule Arca.MemoryRecord do
   end
 
   @doc """
-  Delete, under `claim` and the server's `slot` as `store/7` writes, every
+  Delete, on `instance`'s file under `claim` and the server's `slot` as
+  `store/8` writes, every
   endpoint's row whose name is not in `asked`: the endpoints the poller no
   longer asks, so none of them is read as a machine. Their counters stay
   as their days, until the purge. Answers how many went, or the claim or
   slot lost, with nothing deleted.
   """
-  @spec forget(Arca.JobClaims.held(), map() | :none, [String.t()]) ::
+  @spec forget(Prima.Instance.t(), Arca.JobClaims.held(), map() | :none, [String.t()]) ::
           {:ok, non_neg_integer()}
           | Arca.JobClaims.lost()
-          | {:error, :not_owner | :database_error}
-  def forget(%{} = claim, slot, asked) when is_list(asked) do
-    "Arca.MemoryRecord.forget"
-    |> Arca.Repo.owned(slot, fn -> forget!(claim, asked) end)
+          | {:error, :not_owner | :database_error | :instance_closed}
+  def forget(%Prima.Instance{} = instance, %{} = claim, slot, asked) when is_list(asked) do
+    Arca.Repo.owned(instance, "Arca.MemoryRecord.forget", slot, fn ->
+      forget!(instance, claim, asked)
+    end)
     |> case do
       {:ok, count} -> {:ok, count}
       {:error, lost} when lost in [:taken, :lapsed] -> lost
@@ -334,8 +346,8 @@ defmodule Arca.MemoryRecord do
   end
 
   # arca:unscoped-ok the host's own rows of the endpoints the poller no longer asks.
-  defp forget!(claim, asked) do
-    with {:ok, _held} <- Arca.JobClaims.hold(claim) do
+  defp forget!(instance, claim, asked) do
+    with {:ok, _held} <- Arca.JobClaims.hold(instance, claim) do
       {count, _} =
         Arca.Repo.delete_all(from(e in MemoryEndpoint, where: e.endpoint not in ^asked))
 
@@ -358,7 +370,7 @@ defmodule Arca.MemoryRecord do
   def endpoints(%Prima.Actor{} = actor, bound_ms)
       when (platform(actor) or resolved(actor.athanor_id)) and is_integer(bound_ms) and
              bound_ms > 0 do
-    Errors.with_db_rescue("Arca.MemoryRecord.endpoints", fn ->
+    Errors.on_file(actor, "Arca.MemoryRecord.endpoints", fn ->
       {:ok, judged_endpoints(bound_ms)}
     end)
   end
@@ -384,7 +396,7 @@ defmodule Arca.MemoryRecord do
   """
   @spec counters(Prima.Actor.t()) :: {:ok, [counter()]} | {:error, :no_athanor | term()}
   def counters(%Prima.Actor{} = actor) when platform(actor) do
-    Errors.with_db_rescue("Arca.MemoryRecord.counters", fn ->
+    Errors.on_file(actor, "Arca.MemoryRecord.counters", fn ->
       # arca:unscoped-ok a platform actor reads every athanor's counters, the administrator's
       # widening ARCHITECTURE.md §5.1 names; `Opus.Memory.read/2` builds one only for a person
       # whose standing as the administrator it read from their row at the call.
@@ -392,8 +404,8 @@ defmodule Arca.MemoryRecord do
     end)
   end
 
-  def counters(%Prima.Actor{athanor_id: athanor_id}) when resolved(athanor_id) do
-    Errors.with_db_rescue("Arca.MemoryRecord.counters", fn ->
+  def counters(%Prima.Actor{athanor_id: athanor_id} = actor) when resolved(athanor_id) do
+    Errors.on_file(actor, "Arca.MemoryRecord.counters", fn ->
       rows =
         from(c in MemoryCounter, order_by: [desc: c.day])
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -412,8 +424,8 @@ defmodule Arca.MemoryRecord do
   """
   @spec others_bytes(Prima.Actor.t()) ::
           {:ok, %{String.t() => non_neg_integer()}} | {:error, :no_athanor | term()}
-  def others_bytes(%Prima.Actor{athanor_id: athanor_id}) when resolved(athanor_id) do
-    Errors.with_db_rescue("Arca.MemoryRecord.others_bytes", fn ->
+  def others_bytes(%Prima.Actor{athanor_id: athanor_id} = actor) when resolved(athanor_id) do
+    Errors.on_file(actor, "Arca.MemoryRecord.others_bytes", fn ->
       # arca:unscoped-ok one sum per endpoint of every other athanor's current bytes, a person's
       # widening ARCHITECTURE.md §5.1 names: no other athanor's row leaves it.
       sums =
@@ -441,7 +453,7 @@ defmodule Arca.MemoryRecord do
           {:ok, non_neg_integer()} | {:error, :cross_tenant | term()}
   # arca:unscoped-ok the record's days, purged by age alone: a day past retention is no athanor's to keep.
   def purge(actor, %Date{} = before) when platform(actor) do
-    Errors.with_db_rescue("Arca.MemoryRecord.purge", fn ->
+    Errors.on_file(actor, "Arca.MemoryRecord.purge", fn ->
       since = DateTime.new!(before, ~T[00:00:00.000000], "Etc/UTC")
       {counters, _} = Arca.Repo.delete_all(from(c in MemoryCounter, where: c.day < ^before))
       {endpoints, _} = Arca.Repo.delete_all(from(e in MemoryEndpoint, where: e.heard_at < ^since))

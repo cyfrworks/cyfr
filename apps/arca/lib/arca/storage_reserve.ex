@@ -3,8 +3,8 @@
 
 defmodule Arca.StorageReserve do
   @moduledoc """
-  The home's storage-reserve latch, `ok` or `depleted`, as the layers that
-  admit and write read it (`ARCHITECTURE.md` §6.9).
+  The storage-reserve latch, `ok` or `depleted`, as the layers that
+  admit and write read it for a CYFR (`ARCHITECTURE.md` §6.9).
 
   The host's monitor (`Cyfr.StorageReserve`) is the one writer: it reads
   the free space of the filesystems this server writes to, keeps the
@@ -23,6 +23,8 @@ defmodule Arca.StorageReserve do
   monitor derives it before the gate opens.
   """
 
+  use Prima.InstanceParticipant
+
   @key {__MODULE__, :latch}
 
   @typedoc "The latch's two states."
@@ -32,9 +34,13 @@ defmodule Arca.StorageReserve do
   @spec state() :: state()
   def state, do: :persistent_term.get(@key, :ok)
 
-  @doc "Whether the latch reads `depleted`."
-  @spec depleted?() :: boolean()
-  def depleted?, do: state() == :depleted
+  @doc """
+  Whether the latch reads `depleted` for `instance`'s writes. One latch
+  serves every CYFR of this server for now; the reader names its CYFR so
+  that a latch of its own changes no caller.
+  """
+  @spec depleted?(Prima.Instance.t()) :: boolean()
+  def depleted?(%Prima.Instance{}), do: state() == :depleted
 
   @doc """
   Set the latch: the monitor's alone (`Cyfr.StorageReserve`). An unchanged
@@ -52,14 +58,15 @@ defmodule Arca.StorageReserve do
   def refusal, do: {:unavailable, :storage_reserve}
 
   @doc """
-  The local filesystem roots this server's storage adapter writes: the
-  storage root under the Local adapter, none under the object store, which
-  is outside the reserve.
+  The local filesystem roots `instance`'s storage writes: its storage root
+  where it is local, none where it is the object store, which is outside
+  the reserve, and none for an opening that is not open here.
   """
-  @spec local_roots() :: [Path.t()]
-  def local_roots do
-    if Arca.Storage.configured_adapter() == Arca.Adapters.Local,
-      do: [Arca.Adapters.Local.base_path()],
-      else: []
+  @spec local_roots(Prima.Instance.t()) :: [Path.t()]
+  def local_roots(%Prima.Instance{} = instance) do
+    case Arca.Instance.target(instance) do
+      {:ok, %Arca.Instance.Target{storage: {:local, root}}} -> [root]
+      _object_store_or_closed -> []
+    end
   end
 end

@@ -3,7 +3,8 @@
 
 defmodule Arca.RecordSink do
   @moduledoc """
-  The write-behind for the hot path's bookkeeping rows.
+  The write-behind for the hot path's bookkeeping rows, one per opening
+  of a file (`Arca.Instance`), registered under it (`Arca.Instance.via/2`).
 
   Batches bookkeeping writes every 250 ms or 200 items in one transaction:
   allowed policy checks and vault last-used timestamps. Denials remain
@@ -11,7 +12,16 @@ defmodule Arca.RecordSink do
   projections of admission decisions, written in the decision's own
   transaction (`Arca.DecisionLog`).
 
-  `flush/0` drains synchronously (the retention scheduler runs it before a
+  An item is queued with the `%Prima.Instance{}` it was made under, and
+  goes to that opening's sink. A batch is written as a write only that
+  opening's holder makes (`Arca.Repo.owned/3`): bound to that opening's
+  file, with its slot checked inside the writing transaction. So an item
+  of an ended activation is never written: queued after its opening
+  stopped, it finds no sink and is shed; drained after its slot was
+  taken over, its batch is refused and shed. A shed item is counted
+  (`[:cyfr, :record_sink, :dropped]`), never logged one by one.
+
+  `flush/1` drains an opening's sink synchronously (the retention scheduler runs it before a
   sweep; tests use it for ordering); `terminate/2` drains the buffered
   items — casts still in the mailbox at shutdown are lost, which is the
   write-behind's honest cost. With `config :arca, record_sink_inline:
@@ -33,9 +43,9 @@ defmodule Arca.RecordSink do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   require Logger
-  require Arca.Repo.Errors
   require Prima.TestSeam
   import Ecto.Query
 
@@ -59,29 +69,33 @@ defmodule Arca.RecordSink do
           {:policy_log, map()}
           | {:vault_touch, String.t(), String.t()}
 
-  def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  @doc false
+  def child_spec(%Prima.Instance{} = instance),
+    do: %{id: __MODULE__, start: {__MODULE__, :start_link, [instance]}}
+
+  @doc "Start `instance`'s sink, registered under its opening (`Arca.Instance.via/2`)."
+  @spec start_link(Prima.Instance.t()) :: GenServer.on_start()
+  def start_link(%Prima.Instance{} = instance) do
+    GenServer.start_link(__MODULE__, instance, name: Arca.Instance.via(instance, __MODULE__))
   end
 
-  @doc "Queue one row write. Never raises; never blocks on the database."
-  @spec enqueue(item()) :: :ok
-  def enqueue(item) do
+  @doc """
+  Queue one row write of `instance`'s file. Never raises; never blocks on
+  the database. With no sink of that opening running, its opening has
+  ended (or never began here), and the item is shed.
+  """
+  @spec enqueue(Prima.Instance.t(), item()) :: :ok
+  def enqueue(%Prima.Instance{} = instance, item) do
     if inline?() do
-      write([item])
-      :ok
+      write(instance, [item])
     else
-      case Process.whereis(__MODULE__) do
-        nil ->
-          # Not started (a bare script, an early boot): write now rather than
-          # lose the row.
-          write([item])
-          :ok
-
-        pid ->
-          if backlogged?(pid), do: shed(item), else: GenServer.cast(pid, {:enqueue, item})
-          :ok
+      case Arca.Instance.whereis(instance, __MODULE__) do
+        nil -> shed(item)
+        pid -> if backlogged?(pid), do: shed(item), else: GenServer.cast(pid, {:enqueue, item})
       end
     end
+
+    :ok
   end
 
   defp backlogged?(pid) do
@@ -98,10 +112,11 @@ defmodule Arca.RecordSink do
     :ok
   end
 
-  @doc "Write everything queued so far, synchronously."
-  @spec flush() :: :ok
-  def flush do
-    case Process.whereis(__MODULE__) do
+  @doc "Write everything `instance`'s sink queued so far, synchronously."
+  @impl Prima.InstanceParticipant
+  @spec flush(Prima.Instance.t()) :: :ok
+  def flush(%Prima.Instance{} = instance) do
+    case Arca.Instance.whereis(instance, __MODULE__) do
       nil -> :ok
       pid -> GenServer.call(pid, :flush, 30_000)
     end
@@ -116,9 +131,9 @@ defmodule Arca.RecordSink do
   # ---------------------------------------------------------------------------
 
   @impl true
-  def init(_opts) do
+  def init(%Prima.Instance{} = instance) do
     Process.flag(:trap_exit, true)
-    {:ok, %{items: [], count: 0, timer: nil}}
+    {:ok, %{instance: instance, items: [], count: 0, timer: nil}}
   end
 
   @impl true
@@ -157,7 +172,7 @@ defmodule Arca.RecordSink do
   defp drain(%{items: []} = state), do: cancel_timer(state)
 
   defp drain(state) do
-    state.items |> Enum.reverse() |> write()
+    write(state.instance, Enum.reverse(state.items))
     cancel_timer(%{state | items: [], count: 0})
   end
 
@@ -173,55 +188,34 @@ defmodule Arca.RecordSink do
   # ---------------------------------------------------------------------------
 
   @doc false
-  def write([]), do: :ok
+  def write(%Prima.Instance{}, []), do: :ok
 
-  def write(items) when is_list(items) do
+  def write(%Prima.Instance{} = instance, items) when is_list(items) do
     grouped = Enum.group_by(items, &elem(&1, 0))
 
-    Arca.Repo.transaction(fn ->
+    Arca.Repo.owned(instance, "Arca.RecordSink", fn ->
       write_policy_logs(Map.get(grouped, :policy_log, []))
       write_vault_touches(Map.get(grouped, :vault_touch, []))
+      {:ok, :ok}
     end)
     |> case do
-      {:ok, _} ->
+      {:ok, :ok} ->
         :ok
 
-      # Retry each row separately after a batch rollback and count
-      # persistent failures as shed records.
-      {:error, reason} ->
-        Logger.error("[Arca.RecordSink] batch rolled back: #{inspect(reason)}")
+      # Not this opening's file to write any more: its activation ended, or
+      # its slot was taken over. Nothing of the batch is written.
+      {:error, reason} when reason in [:instance_closed, :not_owner] ->
+        Enum.each(items, &shed/1)
 
-        if length(items) > 1 do
-          Enum.each(items, &write_single/1)
-        else
-          Enum.each(items, &shed/1)
-        end
-
-        :ok
+      # A batch the store refused, logged by `owned/3` under its tag: one
+      # bad row must not take the batch with it, so the rest are written
+      # singly. A lone row that failed is already its own retry, so it is
+      # shed, counted rather than dropped silently.
+      {:error, _reason} ->
+        if length(items) > 1,
+          do: Enum.each(items, &write(instance, [&1])),
+          else: Enum.each(items, &shed/1)
     end
-  rescue
-    # Database errors only: bookkeeping is best-effort during an outage,
-    # but a structurally-bad queued item is a bug and must crash loudly —
-    # never be dropped twice with :ok.
-    e in Arca.Repo.Errors.db_errors() ->
-      Logger.error("[Arca.RecordSink] batch write failed: #{Exception.message(e)}")
-
-      # One bad row must not take the batch with it: write the rest
-      # singly. A lone row that raised is already its own retry, so it is
-      # shed — counted, like the rollback path, rather than dropped
-      # silently.
-      if length(items) > 1,
-        do: Enum.each(items, &write_single/1),
-        else: Enum.each(items, &shed/1)
-
-      :ok
-  end
-
-  defp write_single(item) do
-    write([item])
-  rescue
-    e in Arca.Repo.Errors.db_errors() ->
-      Logger.error("[Arca.RecordSink] row write failed: #{Exception.message(e)}")
   end
 
   # Every row still passes the schema's changeset — a batch bypasses

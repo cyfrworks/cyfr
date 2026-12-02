@@ -51,17 +51,22 @@ defmodule Arca.CredentialBindings do
 
   `verify` answers `:ok`, `{:ok, value}` or `{:error, reason}`; the check
   answers the same. A store that cannot answer is
-  `{:error, :database_error}` — never a verdict either way.
+  `{:error, :database_error}`, and the actor's CYFR not open here
+  `{:error, :instance_closed}` — never a verdict either way.
   """
   @spec check(Prima.Actor.t(), binding(), keyword()) ::
           :ok | {:ok, term()} | {:error, term()}
-  def check(%Prima.Actor{scope: :platform, system: true}, %{user_id: user_id} = binding, opts)
+  def check(
+        %Prima.Actor{scope: :platform, system: true} = actor,
+        %{user_id: user_id} = binding,
+        opts
+      )
       when is_binary(user_id) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.CredentialBindings.check", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.CredentialBindings.check", fn ->
       fn ->
-        case verify.(Issuance.locked(binding)) do
+        case verify.(Issuance.locked(actor.instance, binding)) do
           :ok -> :ok
           {:ok, value} -> {:ok, value}
           {:error, reason} -> Arca.Repo.rollback(reason)

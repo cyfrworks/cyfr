@@ -93,10 +93,10 @@ defmodule Arca.StorageProjectionRoots do
   store cannot answer.
   """
   @spec epoch(Prima.Actor.t(), String.t()) ::
-          {:ok, standing()} | {:error, :no_athanor | :unavailable}
+          {:ok, standing()} | {:error, :no_athanor | :unavailable | :instance_closed}
   def epoch(%Prima.Actor{} = actor, root) when is_binary(root) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("epoch", fn ->
+      rescuing_db(actor, "epoch", fn ->
         Arca.Repo.read_transaction(fn -> standing(athanor, root) end)
       end)
     end
@@ -169,8 +169,9 @@ defmodule Arca.StorageProjectionRoots do
     end
   end
 
-  defp rescuing_db(entry, fun) do
-    case Arca.Repo.Errors.with_db_rescue("Arca.StorageProjectionRoots.#{entry}", fun) do
+  # Bound to the actor's CYFR, whose file holds the rows.
+  defp rescuing_db(actor, entry, fun) do
+    case Arca.Repo.Errors.on_file(actor, "Arca.StorageProjectionRoots.#{entry}", fun) do
       {:error, :database_error} -> {:error, :unavailable}
       answer -> answer
     end

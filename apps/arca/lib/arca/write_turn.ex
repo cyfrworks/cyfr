@@ -7,8 +7,9 @@ defmodule Arca.WriteTurn do
   lock: the decision log's audit writers (`:audit`) and the control
   plane's claim, renewal and release (`:control_plane`), so that audit
   traffic cannot consume the capacity renewal needs (`ARCHITECTURE.md`
-  §6.4). One process per server, and one server to a database, so that is
-  the whole order.
+  §6.4). One process per opening of a file (`Arca.Instance`), registered
+  under that opening (`Arca.Instance.via/2`), so that is the file's whole
+  order; a writer asks the arbiter of the opening it is bound to.
 
   ## What a turn is
 
@@ -115,21 +116,26 @@ defmodule Arca.WriteTurn do
   end
 
   @doc false
-  def child_spec(opts) do
+  def child_spec(arg) do
     %{
-      id: Keyword.get(opts, :name, __MODULE__),
-      start: {__MODULE__, :start_link, [opts]},
+      id: __MODULE__,
+      start: {__MODULE__, :start_link, [arg]},
       shutdown: 5_000
     }
   end
 
   @doc """
-  Start the arbiter. `:name` (default `#{inspect(__MODULE__)}`) and
-  `:capacity`, the audit queue's (default `Arca.DecisionLog.max_writers/0`).
+  Start the arbiter of `instance`'s opening, registered under it
+  (`Arca.Instance.via/2`). A test starts one of its own from options
+  instead: `:name`, required, and `:capacity`, the audit queue's (default
+  `Arca.DecisionLog.max_writers/0`).
   """
-  @spec start_link(keyword()) :: GenServer.on_start()
-  def start_link(opts \\ []) do
-    name = Keyword.get(opts, :name, __MODULE__)
+  @spec start_link(Prima.Instance.t() | keyword()) :: GenServer.on_start()
+  def start_link(%Prima.Instance{} = instance),
+    do: start_link(name: Arca.Instance.via(instance, __MODULE__))
+
+  def start_link(opts) when is_list(opts) do
+    name = Keyword.fetch!(opts, :name)
     capacity = Keyword.get(opts, :capacity, Arca.DecisionLog.max_writers())
     GenServer.start_link(__MODULE__, capacity, name: name)
   end
@@ -149,7 +155,8 @@ defmodule Arca.WriteTurn do
 
   @doc """
   Ask for a turn and wait for it until `deadline`, an absolute instant on
-  `System.monotonic_time(:millisecond)`. The turn is kept in the calling
+  `System.monotonic_time(:millisecond)`, of `server`, the arbiter of the
+  opening the caller is bound to. The turn is kept in the calling
   process until `release/0`; a process that already holds one is answered
   it again.
 
@@ -160,7 +167,7 @@ defmodule Arca.WriteTurn do
   """
   @spec acquire(kind(), integer(), GenServer.server()) ::
           {:ok, turn()} | {:error, :timeout | :capacity}
-  def acquire(kind, deadline, server \\ __MODULE__)
+  def acquire(kind, deadline, server)
       when kind in @kinds and is_integer(deadline) do
     case Process.get(@held) do
       nil -> ask(kind, deadline, server)
@@ -195,7 +202,7 @@ defmodule Arca.WriteTurn do
           waiting: %{audit: non_neg_integer(), control_plane: non_neg_integer()},
           capacity: pos_integer()
         }
-  def status(server \\ __MODULE__), do: GenServer.call(server, :status)
+  def status(server), do: GenServer.call(server, :status)
 
   # The request goes to the generation running now, under a monitor that is
   # also the reply's alias: once the monitor goes, so does the alias, and a

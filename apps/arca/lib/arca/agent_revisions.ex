@@ -23,11 +23,11 @@ defmodule Arca.AgentRevisions do
   revision already kept is left as it is.
   """
   @spec put(Prima.Actor.t(), binary()) :: {:ok, String.t()} | {:error, term()}
-  def put(%Prima.Actor{athanor_id: athanor_id}, bytes)
+  def put(%Prima.Actor{athanor_id: athanor_id} = actor, bytes)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(bytes) do
     digest = Prima.Digest.sha256(bytes)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.AgentRevisions.put", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.AgentRevisions.put", fn ->
       row = %{
         id: Prima.UUID7.generate_id("agr"),
         athanor_id: athanor_id,
@@ -56,9 +56,9 @@ defmodule Arca.AgentRevisions do
   """
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, binary()} | {:error, :no_athanor | :not_found | :corrupt | term()}
-  def get(%Prima.Actor{athanor_id: athanor_id}, digest)
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, digest)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(digest) do
-    Arca.Repo.Errors.with_db_rescue("Arca.AgentRevisions.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.AgentRevisions.get", fn ->
       case Arca.Repo.one(
              from(r in AgentRevision, where: r.athanor_id == ^athanor_id and r.digest == ^digest)
            ) do

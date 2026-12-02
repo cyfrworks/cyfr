@@ -34,7 +34,7 @@ defmodule Arca.SecurityTransitions do
   outlives a change of it. A paired client its person removed stays
   removed through every transition (`Arca.PairedClients.revoke_all/1`).
 
-  A declared restore (`restore/1`) consumes the marker `cyfr restore`
+  A declared restore (`restore/2`) consumes the marker `cyfr restore`
   writes (`mark_restore/2`): it raises every person's and athanor's
   standing, retires every session, suspends every key, webhook and active
   paired client, revokes every device certificate and every open
@@ -123,7 +123,7 @@ defmodule Arca.SecurityTransitions do
   ## The slot
 
   A denial and an allow run under this server's slot (`slot:`, as
-  `Arca.ControlPlane.member_slot/0` answers it), verified on the
+  `Arca.ControlPlane.member_slot/1` answers it), verified on the
   database's clock as the transaction's first step
   (`Arca.ControlPlane.verify_held/1`): a server whose slot a successor
   took or that lapsed is refused `:not_owner` with no standing changed,
@@ -177,7 +177,7 @@ defmodule Arca.SecurityTransitions do
   # (the moduledoc's "The deadline").
   @deadline_ms 60_000
   @open_confirmation ~w(pending confirmed)
-  # The declared restore's marker (`mark_restore/2`, `restore/1`).
+  # The declared restore's marker (`mark_restore/2`, `restore/2`).
   @restore_marker "restore_pending"
 
   @typedoc "The caller's policy over the locked rows."
@@ -220,17 +220,19 @@ defmodule Arca.SecurityTransitions do
   never the last).
   """
   @spec deny_user(Prima.Actor.t(), String.t(), keyword()) :: {:ok, change()} | {:error, term()}
-  def deny_user(%Prima.Actor{scope: :platform, system: true}, user_id, opts)
+  def deny_user(%Prima.Actor{scope: :platform, system: true} = actor, user_id, opts)
       when is_binary(user_id) and user_id != "" and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
     slot = Keyword.fetch!(opts, :slot)
 
-    case run("Arca.SecurityTransitions.deny_user", slot, fn -> deny(user_id, verify) end) do
+    case run(actor, "Arca.SecurityTransitions.deny_user", slot, fn ->
+           deny(actor, user_id, verify)
+         end) do
       {:ok, change} ->
         # The offers the denial ended release their snapshots and announce
         # themselves only once it committed.
         {ended, change} = Map.pop(change, :ended_offers, [])
-        Arca.FileOffers.after_end(ended)
+        Arca.FileOffers.after_end(actor.instance, ended)
         {:ok, change}
 
       refusal ->
@@ -247,23 +249,23 @@ defmodule Arca.SecurityTransitions do
   invitations the denial took stay taken.
   """
   @spec allow_user(Prima.Actor.t(), String.t(), keyword()) :: {:ok, change()} | {:error, term()}
-  def allow_user(%Prima.Actor{scope: :platform, system: true}, user_id, opts)
+  def allow_user(%Prima.Actor{scope: :platform, system: true} = actor, user_id, opts)
       when is_binary(user_id) and user_id != "" and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
     slot = Keyword.fetch!(opts, :slot)
-    run("Arca.SecurityTransitions.allow_user", slot, fn -> allow(user_id, verify) end)
+    run(actor, "Arca.SecurityTransitions.allow_user", slot, fn -> allow(user_id, verify) end)
   end
 
   def allow_user(%Prima.Actor{}, _user_id, _opts), do: {:error, :cross_tenant}
 
   # ---- the runner ------------------------------------------------------------
 
-  # One transaction within `@deadline_ms` whose first step verifies
-  # `slot`; a raised database error rolls it back and answers
-  # `:database_error`.
-  defp run(tag, slot, body) do
-    tag
-    |> Arca.Repo.Errors.with_db_rescue(fn ->
+  # One transaction on the file of `actor`'s CYFR within `@deadline_ms`
+  # whose first step verifies `slot`; a raised database error rolls it
+  # back and answers `:database_error`.
+  defp run(actor, tag, slot, body) do
+    actor
+    |> Arca.Repo.Errors.on_file(tag, fn ->
       Arca.Repo.locking_transaction(
         fn ->
           case Arca.ControlPlane.verify_held(slot) do
@@ -286,7 +288,7 @@ defmodule Arca.SecurityTransitions do
 
   # ---- deny ------------------------------------------------------------------
 
-  defp deny(user_id, verify) do
+  defp deny(actor, user_id, verify) do
     :ok = Arca.Users.lock_admins()
 
     result =
@@ -324,7 +326,7 @@ defmodule Arca.SecurityTransitions do
           ended_offers = Arca.FileOffers.end_for_person!(user_id, retire)
           {left, ended} = leave_shared_threads(user_id, identifier, threads, now)
 
-          with {:ok, share_ids} <- revoke_shares(retire),
+          with {:ok, share_ids} <- revoke_shares(actor.instance, retire),
                :ok <- deny_holds(user_id, retire) do
             %{
               empty_change()
@@ -429,10 +431,10 @@ defmodule Arca.SecurityTransitions do
   # Every share of the athanors `athanor_ids` revoked and their dependents
   # blocked, last in the transition, after every row the standing order
   # takes before the shares.
-  defp revoke_shares(athanor_ids) do
+  defp revoke_shares(instance, athanor_ids) do
     Enum.reduce_while(athanor_ids, {:ok, []}, fn athanor_id, {:ok, acc} ->
       case Arca.Shares.revoke_by_athanor(
-             Prima.Actor.in_athanor(athanor_id),
+             Prima.Actor.in_athanor(instance, athanor_id),
              StatusTransitions.blocked_profile_status()
            ) do
         {:ok, %{share_ids: ids}} -> {:cont, {:ok, acc ++ ids}}
@@ -680,22 +682,22 @@ defmodule Arca.SecurityTransitions do
   `Cyfr.Release.mark_restore/0` once the backup's parts are back and
   before the server starts, under the slot its hold on the file won
   (`Arca.Instance.Offline.with_file/3`); the next opening consumes it
-  (`restore/1`). The marker is written in a transaction that verifies
+  (`restore/2`). The marker is written in a transaction that verifies
   `slot` first (`Arca.Repo.owned/3`): once the row is another's, or its
   lease has run out, it is `{:error, :not_owner}` with nothing written.
   `:none` is `Arca.ControlPlane.verify_held/1`'s: no claimant runs here.
   """
   @spec mark_restore(Prima.Actor.t(), Arca.ControlPlane.slot() | :none) ::
           {:ok, String.t()} | {:error, term()}
-  def mark_restore(%Prima.Actor{scope: :platform, system: true}, slot)
+  def mark_restore(%Prima.Actor{scope: :platform, system: true} = actor, slot)
       when is_map(slot) or slot == :none do
     restore_id = Prima.UUID7.generate_id("rst")
 
-    case Arca.Repo.owned("Arca.SecurityTransitions.mark_restore", slot, fn ->
+    case Arca.Repo.owned(actor.instance, "Arca.SecurityTransitions.mark_restore", slot, fn ->
            Arca.ServerMetaStorage.put_new(@restore_marker, restore_id)
          end) do
       {:ok, :recorded} -> {:ok, restore_id}
-      {:error, :exists} -> Arca.ServerMetaStorage.get(@restore_marker)
+      {:error, :exists} -> Arca.ServerMetaStorage.get(actor.instance, @restore_marker)
       {:error, _unwritten} = refusal -> refusal
     end
   end
@@ -703,8 +705,8 @@ defmodule Arca.SecurityTransitions do
   def mark_restore(%Prima.Actor{}, _slot), do: {:error, :cross_tenant}
 
   @doc """
-  Consume the declared restore's marker, when there is one, in one
-  transaction under this server's slot (`opts[:slot]`, checked on the
+  Consume the declared restore's marker of `instance`'s file, when there
+  is one, in one transaction under this server's slot (`opts[:slot]`, checked on the
   database's clock first and again before commit), or answer
   `{:ok, :none}` with nothing written.
 
@@ -744,14 +746,17 @@ defmodule Arca.SecurityTransitions do
 
   Every statement's postcondition is read before commit; a survivor rolls
   the whole transition back as `:postcondition_failed`. A lost slot is
-  `:slot_lost`; a store that cannot answer, `:database_error`.
+  `:slot_lost`; a store that cannot answer, `:database_error`; an opening
+  not open here, `:instance_closed`.
   """
-  @spec restore(keyword()) :: {:ok, map() | :none} | {:error, term()}
-  def restore(opts) when is_list(opts) do
+  @spec restore(Prima.Instance.t(), keyword()) :: {:ok, map() | :none} | {:error, term()}
+  def restore(%Prima.Instance{} = instance, opts) when is_list(opts) do
     slot = Keyword.fetch!(opts, :slot)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.SecurityTransitions.restore", fn ->
-      Arca.Repo.locking_transaction(fn -> declared_restore(slot) end, timeout: @deadline_ms)
+    Arca.Repo.Errors.on_file(instance, "Arca.SecurityTransitions.restore", fn ->
+      Arca.Repo.locking_transaction(fn -> declared_restore(instance, slot) end,
+        timeout: @deadline_ms
+      )
     end)
     |> Arca.Data.project()
   end
@@ -764,10 +769,10 @@ defmodule Arca.SecurityTransitions do
   never a hash, a secret or sealed bytes.
   """
   @spec restore_checklist(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :cross_tenant | :database_error}
-  def restore_checklist(%Prima.Actor{scope: :platform, system: true}, user_id)
+          {:ok, map()} | {:error, :cross_tenant | :database_error | :instance_closed}
+  def restore_checklist(%Prima.Actor{scope: :platform, system: true} = actor, user_id)
       when is_binary(user_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.SecurityTransitions.restore_checklist", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SecurityTransitions.restore_checklist", fn ->
       {:ok, checklist(user_id)}
     end)
     |> Arca.Data.project()
@@ -775,14 +780,14 @@ defmodule Arca.SecurityTransitions do
 
   def restore_checklist(%Prima.Actor{}, _user_id), do: {:error, :cross_tenant}
 
-  defp declared_restore(slot) do
+  defp declared_restore(instance, slot) do
     with :ok <- slot_holds(slot) do
       case lock_marker() do
         nil ->
           :none
 
         %ServerMeta{value: restore_id} ->
-          change = restore_rows(restore_id)
+          change = restore_rows(instance, restore_id)
 
           with :ok <- restore_holds(),
                :ok <- slot_holds(slot) do
@@ -813,7 +818,7 @@ defmodule Arca.SecurityTransitions do
   # off them in the standing order (the moduledoc's), then the runs.
   # Nothing else takes the marker's row, so taking it first adds no cycle.
   # arca:unscoped-ok a declared restore moves every person, athanor and credential of the server.
-  defp restore_rows(restore_id) do
+  defp restore_rows(instance, restore_id) do
     now = Arca.ServerMetaStorage.now!()
     _user_ids = lock_all(User)
     _athanor_ids = lock_all(Athanor)
@@ -880,7 +885,7 @@ defmodule Arca.SecurityTransitions do
 
     # Restored authority never re-enables itself: every share ends, and
     # its owner shares the entry again once they have rotated it.
-    {:ok, share_ids} = Arca.Shares.revoke_all(Prima.Actor.system())
+    {:ok, share_ids} = Arca.Shares.revoke_all(Prima.Actor.system(instance))
 
     runs = settle_runs(now)
 

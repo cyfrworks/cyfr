@@ -7,8 +7,8 @@ defmodule Arca.McpServerStorage do
 
   Follows the same tenant-scoped patterns as the other `Arca.*Storage`
   modules. All queries are scoped via `where_tenant(actor)`, except
-  `fenced/1`, which reads named rows across athanors for the backends
-  controller and matches each row to its athanor itself.
+  `fenced/2`, which reads named rows across a CYFR's athanors for the
+  backends controller and matches each row to its athanor itself.
 
   ## Schema
 
@@ -115,7 +115,7 @@ defmodule Arca.McpServerStorage do
   @spec list(Prima.Actor.t()) :: {:ok, [map()]} | {:error, term()}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.McpServerStorage.list", fn ->
       query =
         from(s in McpServer, order_by: [asc: s.name])
         |> where_tenant(actor)
@@ -131,10 +131,10 @@ defmodule Arca.McpServerStorage do
   Get a single MCP server config by name, scoped to the given tenant.
   """
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def get(%Prima.Actor{athanor_id: athanor_id} = actor, name)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) do
-    Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.McpServerStorage.get", fn ->
       query =
         from(s in McpServer, where: s.name == ^name, limit: 1)
         |> where_tenant(actor)
@@ -153,10 +153,10 @@ defmodule Arca.McpServerStorage do
   Get a single MCP server config by its row id, scoped to the given tenant.
   """
   @spec get_by_id(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def get_by_id(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.get_by_id", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.McpServerStorage.get_by_id", fn ->
       query =
         from(s in McpServer, where: s.id == ^id, limit: 1)
         |> where_tenant(actor)
@@ -198,6 +198,7 @@ defmodule Arca.McpServerStorage do
              | :not_found
              | :no_athanor
              | :database_error
+             | :instance_closed
              | {:validation, %{atom() => [String.t()]}}}
   def insert(%Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_map(attrs) do
@@ -218,7 +219,7 @@ defmodule Arca.McpServerStorage do
         |> Map.put_new(:inserted_at, now)
         |> Map.put(:updated_at, now)
 
-      Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.insert", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.McpServerStorage.insert", fn ->
         capped_insert(actor, row, cap)
       end)
       |> Arca.Data.project()
@@ -242,12 +243,13 @@ defmodule Arca.McpServerStorage do
   since, is `{:error, :stale_epoch}` and nothing is written.
   """
   @spec delete(Prima.Actor.t(), String.t(), expected() | nil) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :stale_epoch | :database_error}
+          {:ok, map()}
+          | {:error, :no_athanor | :not_found | :stale_epoch | :database_error | :instance_closed}
   def delete(actor, name, expected \\ nil)
 
   def delete(%Prima.Actor{athanor_id: athanor_id} = actor, name, expected)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) do
-    Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.delete", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.McpServerStorage.delete", fn ->
       Arca.Repo.locking_transaction(fn ->
         with %McpServer{id: id} = row <- locked(actor, name) || {:error, :not_found},
              :ok <- as_expected(row, expected),
@@ -330,12 +332,13 @@ defmodule Arca.McpServerStorage do
              | :stale_epoch
              | :driver_fixed
              | :folder_kept
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def update(actor, name, updates, expected \\ nil)
 
   def update(%Prima.Actor{athanor_id: athanor_id} = actor, name, updates, expected)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(name) and is_map(updates) do
-    Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.update", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.McpServerStorage.update", fn ->
       written = Map.take(updates, [:transport, :url, :config_json, :enabled | @program_columns])
       set = written |> Map.put(:updated_at, now()) |> Enum.to_list()
 
@@ -365,8 +368,8 @@ defmodule Arca.McpServerStorage do
   else changed, and answer the row as the publication wrote it.
 
   A host-owned write: the row is read, and its raised epoch published
-  under this server's slot (`Arca.ControlPlane.member_slot/0`) over the
-  revision read (`Arca.FencedPublication.publish/3`). With
+  under this server's slot (`Arca.ControlPlane.member_slot/1`) over the
+  revision read (`Arca.FencedPublication.publish/5`). With
   `expected_epoch`, the row must also still be at that epoch; the
   revision compare-and-set carries that read to the publication.
 
@@ -387,12 +390,13 @@ defmodule Arca.McpServerStorage do
              | :stale
              | :not_owner
              | :budget
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def bump_epoch(actor, id, expected_epoch \\ nil)
 
   def bump_epoch(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected_epoch)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
          {:ok, server} <- get_by_id(actor, id),
          :ok <- at_epoch(server, expected_epoch) do
       publish_epoch(actor, server, expected_epoch, slot)
@@ -415,7 +419,7 @@ defmodule Arca.McpServerStorage do
       attrs: attrs
     }
 
-    case Arca.FencedPublication.publish(change, server.revision, slot) do
+    case Arca.FencedPublication.publish(actor.instance, change, server.revision, slot) do
       {:ok, revision} ->
         {:ok, server |> Map.merge(attrs) |> Map.put(:revision, revision)}
 
@@ -437,18 +441,18 @@ defmodule Arca.McpServerStorage do
   end
 
   @doc """
-  The named rows, read in one statement with the status of each row's
-  athanor, for the backends controller's fence: each `{athanor_id,
+  The named rows of `instance`'s file, read in one statement with the
+  status of each row's athanor, for the backends controller's fence: each `{athanor_id,
   server_id}` pair maps to the row when the row exists in that athanor,
   along with whether that athanor is active (not archived). A pair with no
   such row is absent from the map.
   """
-  @spec fenced([{String.t(), String.t()}]) ::
+  @spec fenced(Prima.Instance.t(), [{String.t(), String.t()}]) ::
           {:ok, %{{String.t(), String.t()} => %{row: map(), athanor_active: boolean()}}}
-          | {:error, :database_error}
+          | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok each row read is matched to the athanor its pair names before it is answered.
-  def fenced(pairs) when is_list(pairs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.fenced", fn ->
+  def fenced(%Prima.Instance{} = instance, pairs) when is_list(pairs) do
+    Arca.Repo.Errors.on_file(instance, "Arca.McpServerStorage.fenced", fn ->
       ids = pairs |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
       wanted = MapSet.new(pairs)
 
@@ -474,18 +478,18 @@ defmodule Arca.McpServerStorage do
   end
 
   @doc """
-  Where the rows `ids` stand, whatever athanor holds each, for the
+  Where the rows `ids` of `instance`'s file stand, whatever athanor holds each, for the
   programs controller's sweep of the kept homes a box holds: each id that
   names a row maps to its athanor and whether it is a program with a kept
   home. An id that names no row is absent. Nothing of a row's definition
   is read.
   """
-  @spec standing([String.t()]) ::
+  @spec standing(Prima.Instance.t(), [String.t()]) ::
           {:ok, %{String.t() => %{athanor_id: String.t(), kept: boolean()}}}
-          | {:error, :database_error}
+          | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok a box names its kept homes by row id alone, so the sweep reads each id's own athanor back and answers no definition.
-  def standing(ids) when is_list(ids) do
-    Arca.Repo.Errors.with_db_rescue("Arca.McpServerStorage.standing", fn ->
+  def standing(%Prima.Instance{} = instance, ids) when is_list(ids) do
+    Arca.Repo.Errors.on_file(instance, "Arca.McpServerStorage.standing", fn ->
       rows =
         Arca.Repo.all(
           from(s in McpServer,
