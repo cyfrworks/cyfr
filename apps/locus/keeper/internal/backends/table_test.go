@@ -549,18 +549,23 @@ func TestAPacksRequestWhoseCallerLeftStopsWaiting(t *testing.T) {
 	}
 }
 
-// A home's change names an id this boot has not made or found for its
-// athanor: the keeper is asked to make it for that athanor first, which
-// it refuses for a home another athanor's disk holds.
-func TestAHomeChangeOfAnIDNotHeldThisBootMakesItForItsAthanorFirst(t *testing.T) {
-	r := newOwnerRig(t, given{})
-	if a := r.c.Control(t, "home", map[string]any{"op": "reset", "athanor": "ath_a", "home_id": "vlt_one"}); a.Status != 200 {
-		t.Fatalf("reset: %s", a.Raw)
+// A home's change asks the keeper the change alone, for its athanor, and
+// makes nothing first: a reset the keeper answers home_retired, of a home
+// no disk holds, is empty with nothing made; a change the keeper refuses
+// as another athanor's is conflict, its entry forgotten, so the athanor
+// whose disk holds the home may name it next.
+func TestAHomeChangeAsksTheKeeperForItsAthanorAndMakesNothingFirst(t *testing.T) {
+	r := newOwnerRig(t, given{Keeper: keeperGiven{"home_reset": json.RawMessage(`["retired", "bad_request", "made"]`)}})
+	for _, m := range []struct{ athanor, state, code string }{{"ath_a", "empty", ""}, {"ath_a", "", "conflict"}, {"ath_b", "empty", ""}} {
+		a := r.c.Control(t, "home", map[string]any{"op": "reset", "athanor": m.athanor, "home_id": "vlt_one"})
+		if m.code != "" && a.Code() != m.code || m.code == "" && (a.Status != 200 || a.Body["state"] != m.state) {
+			t.Fatalf("a reset of %s answered %s", m.athanor, a.Raw)
+		}
 	}
 	r.keeper.mu.Lock()
 	asks := strings.Join(r.keeper.homeAsks, ", ")
 	r.keeper.mu.Unlock()
-	if want := "home_make vlt_one ath_a, home_reset vlt_one"; asks != want {
+	if want := "home_reset vlt_one ath_a, home_reset vlt_one ath_a, home_reset vlt_one ath_b"; asks != want {
 		t.Fatalf("the keeper was asked %q, not %q", asks, want)
 	}
 }

@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 CYFR Works Inc.
-apps/locus/test/locus/application_test.exs	3	pending
-apps/locus/test/locus/config_test.exs	11	pending
-apps/locus/test/locus/direct_launcher_path_test.exs	2	pending
-apps/locus/test/locus/executor_test.exs	2	pending
-apps/locus/test/locus/keeper_env_test.exs	2	pending

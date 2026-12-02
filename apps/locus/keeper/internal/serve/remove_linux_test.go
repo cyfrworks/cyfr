@@ -246,7 +246,7 @@ func TestARemovalWhoseVMOutlivesItsBoundIsFinishedAtItsRelease(t *testing.T) {
 	if m := k.next(t); m["type"] != "error" || m["id"] != "p2" || m["code"] != protocol.CodeUnavailable {
 		t.Fatalf("a place of a person whose disk is being removed answered %v", m)
 	}
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "vlt_a1"); m["code"] != protocol.CodeUnavailable {
+	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1"); m["code"] != protocol.CodeUnavailable {
 		t.Fatalf("a folder's reset on a disk being removed answered %v", m)
 	}
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: "vlt_a9", Athanor: "ath_a"})
@@ -378,7 +378,7 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 	k := newVMKeeper(t)
 	k.disk(t, "ath_a", "vlt_a1")
 	givePacks(t, k.kept, "ath_a")
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "vlt_a1"); m["type"] != protocol.TypeHomeMade {
+	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1"); m["type"] != protocol.TypeHomeMade {
 		t.Fatalf("the folder's reset that boots the person's VM answered %v", m)
 	}
 	vmA := k.guest.booted()[0]
@@ -479,7 +479,7 @@ func TestEveryStepOfARemovalLeavesAnotherPersonStartingAndRunning(t *testing.T) 
 			if m := k.expect(t, protocol.TypeReleased); m["spawn_id"] != last.id {
 				t.Errorf("at the step %s, %s's session's end answered %v", step, last.athanor, m)
 			}
-			if m := k.homeOp(t, protocol.TypeHomeReset, "r-"+step, last.folder); m["type"] != protocol.TypeHomeMade {
+			if m := k.homeOp(t, protocol.TypeHomeReset, "r-"+step, last.athanor, last.folder); m["type"] != protocol.TypeHomeMade {
 				t.Errorf("at the step %s, %s's folder's reset answered %v", step, last.athanor, m)
 			}
 			last.charge = last.charge + othersCharged() - before

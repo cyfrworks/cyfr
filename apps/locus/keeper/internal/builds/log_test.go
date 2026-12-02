@@ -251,8 +251,7 @@ func TestEverySentenceOfTheLogIsTheVectors(t *testing.T) {
 }
 
 // A log arrives as lines: whole ones as they form, the last one at the
-// end, a long one whole once it passes the bound, an empty one never
-// (executor_test.exs:62).
+// end, a long one whole once it passes the bound, an empty one never.
 func TestALogArrivesAsLines(t *testing.T) {
 	var l logLines
 	var got []string
@@ -285,8 +284,7 @@ func TestALogArrivesAsLines(t *testing.T) {
 	}
 }
 
-// A log taker's refusal stops the lines after it, and is answered
-// (executor_test.exs:80).
+// A log taker's refusal stops the lines after it, and is answered.
 func TestALogTakersRefusalStopsTheLinesAfterIt(t *testing.T) {
 	var l logLines
 	stop := errors.New("stop")

@@ -18,7 +18,7 @@ defmodule Cyfr.Boundaries do
   compiler holds whole is not here: its plant in
   `Cyfr.BoundariesTest.CompilerPlants` is its
   proof. The catalog holds what that compiler cannot see: the edges out of
-  Prima and the islands, which run no Boundary compiler, and out of a
+  Prima, which runs no Boundary compiler, and out of a
   foundation, whose build does not see the boundaries above it; a roster
   narrower than its target's exports, since Boundary's exports are global,
   the security stores among them; a name in a route provider's or the
@@ -35,8 +35,7 @@ defmodule Cyfr.Boundaries do
     * `applications/0` — what each umbrella application may depend on, as
       its `mix.exs` declares it, and the layer each module namespace sits
       in. This is the dependency check: `arca` names nothing above the
-      contracts, `sanctum` nothing above Arca, the host names neither
-      island, and each island names nothing of the control plane. Beside
+      contracts and `sanctum` nothing above Arca. Beside
       it, `adapter_names/0`: no application but Arca names a database
       adapter module.
     * `surfaces/0` — the directed reaches inside an application, which a
@@ -112,7 +111,7 @@ defmodule Cyfr.Boundaries do
   # ---------------------------------------------------------------------------
 
   @typedoc "A layer of the dependency graph, or `:outside` for everything else."
-  @type layer :: :prima | :arca | :sanctum | :host | :locus | :outside
+  @type layer :: :prima | :arca | :sanctum | :host | :outside
 
   @applications [
     %{
@@ -142,17 +141,9 @@ defmodule Cyfr.Boundaries do
       lib: "apps/cyfr/lib",
       umbrella_deps: [:arca, :prima, :sanctum],
       note:
-        "the host and everything above it. It does not declare the island: " <>
-          "`Opus` is the seam to Locus's runtime, and `Prima.BuilderProtocol` and " <>
-          "`Prima.LocusBackends` to its builds and backends"
-    },
-    %{
-      app: :locus,
-      layer: :locus,
-      lib: "apps/locus/lib",
-      umbrella_deps: [:prima],
-      note: "the island's Elixir: backends, which CYFR reaches over its wire alone",
-      dependency_roots: ~w(Jason Plug Bandit)
+        "the host and everything above it. Locus is no application of the umbrella: " <>
+          "`Opus` is the seam to its runtime, and `Prima.BuilderProtocol` and " <>
+          "`Prima.LocusBackends` to its builds and backends, each reached over its wire"
     }
   ]
 
@@ -165,22 +156,10 @@ defmodule Cyfr.Boundaries do
   and of nothing else product-side. Boundary cannot hold it: a build does
   not see the boundaries of an application it does not depend on, whose
   call is an undefined-module warning naming no boundary and whose bare
-  name compiles, and Prima and the islands run no Boundary compiler.
+  name compiles, and Prima runs no Boundary compiler.
   """
   @spec applications() :: [map()]
   def applications, do: @applications
-
-  @doc """
-  The islands: the applications whose releases carry the contracts alone,
-  and whose code is therefore held to a closed world — its own modules,
-  the contracts, Elixir and OTP, and the roots of the libraries its
-  `mix.exs` declares. `dependency_roots` is that last roster, and a root
-  it names must be a module of a declared dependency and must still be
-  reached; Elixir's own modules are not rostered, because naming `Enum` is
-  not a dependency decision.
-  """
-  @spec islands() :: [atom()]
-  def islands, do: for(row <- @applications, Map.has_key?(row, :dependency_roots), do: row.app)
 
   @doc "The application row for `app`."
   @spec application!(atom()) :: map()
@@ -231,7 +210,6 @@ defmodule Cyfr.Boundaries do
       MapSet.member?(prima, module) -> :prima
       root?(module, "Sanctum") -> :sanctum
       root?(module, "Arca") -> :arca
-      root?(module, "Locus") -> :locus
       (module |> String.split(".") |> hd()) in @product_roots -> :host
       true -> :outside
     end
@@ -1099,7 +1077,6 @@ defmodule Cyfr.Boundaries do
     %{
       from: [
         "apps/prima/lib/**/*.ex",
-        "apps/locus/lib/**/*.ex",
         "apps/arca/lib/**/*.ex",
         "apps/cyfr/lib/compendium/**/*.ex",
         "apps/cyfr/lib/compendium.ex",
@@ -1113,14 +1090,13 @@ defmodule Cyfr.Boundaries do
         "an engine does not depend on a user interface. A shared primitive both the " <>
           "engine and the console need lives in Prima, as `Prima.UUID7` does, or in " <>
           "the host's glue, as `Cyfr.Bus` does. " <>
-          "Prima and the islands run no Boundary compiler, and a foundation's build does not " <>
+          "Prima runs no Boundary compiler, and a foundation's build does not " <>
           "see the host's boundaries: a call is an undefined-module warning that names none, " <>
           "and a bare name compiles."
     },
     %{
       from: [
         "apps/prima/lib/**/*.ex",
-        "apps/locus/lib/**/*.ex",
         "apps/arca/lib/**/*.ex",
         "apps/cyfr/lib/compendium/**/*.ex",
         "apps/cyfr/lib/compendium.ex",
@@ -1133,14 +1109,13 @@ defmodule Cyfr.Boundaries do
       reason:
         "the console is two namespaces and an engine may name neither: `Prism` is " <>
           "its domain and `PrismWeb` its LiveViews, layouts and hooks. " <>
-          "Prima and the islands run no Boundary compiler, and a foundation's build does not " <>
+          "Prima runs no Boundary compiler, and a foundation's build does not " <>
           "see the host's boundaries: a call is an undefined-module warning that names none, " <>
           "and a bare name compiles."
     },
     %{
       from: [
         "apps/prima/lib/**/*.ex",
-        "apps/locus/lib/**/*.ex",
         "apps/arca/lib/**/*.ex",
         "apps/sanctum/lib/**/*.ex",
         "apps/cyfr/lib/compendium/**/*.ex",
@@ -1156,7 +1131,7 @@ defmodule Cyfr.Boundaries do
           "response with. A domain hands a " <>
           "surface plain data and a typed refusal and never names the adapter " <>
           "that renders it. " <>
-          "Prima and the islands run no Boundary compiler, and a foundation's build does not " <>
+          "Prima runs no Boundary compiler, and a foundation's build does not " <>
           "see the host's boundaries: a call is an undefined-module warning that names none, " <>
           "and a bare name compiles."
     },
@@ -1274,20 +1249,6 @@ defmodule Cyfr.Boundaries do
           "store stays Sanctum's to read from these files too. " <>
           "Boundary's exports are global and its membership is by name, so no declaration " <>
           "exports the transitions to two files alone."
-    },
-
-    # --- the host names nothing of the island ---
-    %{
-      from: ["apps/cyfr/lib/**/*.ex"],
-      into: "Locus",
-      allow: [],
-      reason:
-        "`apps/cyfr/mix.exs` declares no dependency on `locus`: `Opus` is the seam to " <>
-          "the runtime, which a run reaches over `Prima.WorkerWire`, and " <>
-          "`Prima.BuilderProtocol` and `Prima.LocusBackends` are the seams to builds and " <>
-          "backends, which CYFR reaches over their wires. " <>
-          "`Locus` is no boundary and `cyfr` does not depend on it: the pruned code path " <>
-          "makes a call an undefined-module warning, and a bare name compiles."
     }
   ]
 

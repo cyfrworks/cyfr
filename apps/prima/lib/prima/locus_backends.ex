@@ -76,8 +76,7 @@ defmodule Prima.LocusBackends do
   header (`bad_request`). It asks nothing of the owner's standing ("A
   close").
 
-  A health body is exactly `{"version": 9}`
-  (`read_health/1`), answered `{"version": 9}` with no
+  A health body is exactly `{"version": 9}`, answered `{"version": 9}` with no
   authentication; another version, or none, is refused `version`, and
   anything else `bad_request`.
 
@@ -102,7 +101,7 @@ defmodule Prima.LocusBackends do
   read as `{:error, {:version, presented}}` before its `type` is, and
   refused `version` (`refusal_for/1`). Each type has exactly its members:
 
-  | Type | Members | Answer (`encode_answer/2`, `read_answer/2`) |
+  | Type | Members | Answer (`read_answer/2`) |
   |---|---|---|
   | `hello` | `g`, `cyfr_boot` | `boot`, `pool{size, free}` |
   | `reconcile` | `keep[{athanor, server, e}]` | `released[{athanor, server, g, e}]` |
@@ -285,7 +284,7 @@ defmodule Prima.LocusBackends do
   `terminal`. Each message names its owner and epoch, which must be the
   ones its signature names:
 
-  | Type | Members | Answer (`encode_session_answer/2`, `read_session_answer/2`) |
+  | Type | Members | Answer (`read_session_answer/2`) |
   |---|---|---|
   | `open` | `owner`, `e`, `program`, `home_id?`, `key`, `mode`, `lifetime`, `argv[]`, `rows?`, `cols?`, `packs?` | `status`, `session`, `resumed` |
   | `send` | `owner`, `e`, `session`, `lines[]` | `status`, `ended_by?` |
@@ -438,7 +437,7 @@ defmodule Prima.LocusBackends do
   In mode `run` the process's stdout is split on `\\n`; a line's trailing
   `\\r`s are dropped, its bytes that are not UTF-8 are replaced, each
   maximal invalid subpart with one U+FFFD (`String.replace_invalid/1`),
-  and it is masked (`mask/2`) as it is buffered, so what is buffered is
+  and it is masked ("Masking") as it is buffered, so what is buffered is
   what is answered. A line is bounded twice by `max_line_bytes/0`: as
   written, its `\\r`s counted, whether its newline has come or not, so
   the bound holds whatever the writes' pieces; and as answered, made text
@@ -448,9 +447,9 @@ defmodule Prima.LocusBackends do
   The part with no newline left once the process is gone is a line of its
   own, under the same bounds. In mode
   `terminal` what the process writes passes through the session's masker
-  (`masker/1`) and is buffered as it comes, in chunks of at most
-  `max_chunk_bytes/0` bytes; what the masker holds once the process is
-  gone is buffered as `mask_end/1` answers it.
+  ("Masking") and is buffered as it comes, in chunks of at most
+  `max_chunk_bytes/0` bytes; what the masker still holds once the process
+  is gone is buffered as `[REDACTED]`.
 
   Each line or chunk is numbered from 1 and charged its bytes and
   `line_charge_bytes/0`. What it costs an answer is its text as JSON
@@ -471,7 +470,7 @@ defmodule Prima.LocusBackends do
 
   A session keeps the last `stderr_tail_bytes/0` bytes of its process's
   stderr and `stderr_tail_slack_bytes/0` more. A status's `stderr_tail` is
-  those bytes masked whole (`mask/2`); then, where the process wrote more
+  those bytes masked whole ("Masking"); then, where the process wrote more
   than is kept, so the kept bytes may begin within a credential that
   masking cannot see whole, without the masked text's first bytes, as
   many as the larger of `stderr_tail_slack_bytes/0` and the longest value
@@ -524,18 +523,18 @@ defmodule Prima.LocusBackends do
 
   A kept home's id belongs, in each boot of the service, to the athanor
   that first named it in an `open` or a `home` message, until the home is
-  retired, its disk removed, or the keeper refused to make it for that
-  athanor. A `home` message naming it under another athanor meanwhile is
-  refused `conflict`, asking the keeper nothing and changing nothing of
-  the home or its sessions; an `open` naming it under another athanor is
-  refused `bad_request`, as a `home_id` its program may not use, where an
-  open meets a home over its cap ("Opening a session"), asking the keeper
+  retired, its disk removed, or the keeper refused it to that athanor. A
+  `home` message naming it under another athanor meanwhile is refused
+  `conflict`, asking the keeper nothing and changing nothing of the home
+  or its sessions; an `open` naming it under another athanor is refused
+  `bad_request`, as a `home_id` its program may not use, where an open
+  meets a home over its cap ("Opening a session"), asking the keeper
   nothing, and so is an `open` whose home the keeper will not make for its
-  athanor because another athanor's disk holds it. A `home` message
-  naming a home the service has not made or found for its athanor in this
-  boot has the keeper make it for that athanor first, which the keeper
-  refuses, and the message is `conflict`, where another athanor's disk
-  holds it.
+  athanor because another athanor's disk holds it. Every ask of the keeper
+  of a home names its athanor, and the keeper refuses one whose home
+  another athanor's disk holds, changing nothing: a `home` message so
+  refused is `conflict`. A `home` message naming a home no disk holds
+  makes nothing: a `retire` is answered `absent` and a `reset` `empty`.
 
   ## A lifetime
 
@@ -570,8 +569,8 @@ defmodule Prima.LocusBackends do
   It ends that lifetime, whether its open has arrived or not: no open of
   it is admitted afterwards, those waiting are refused, those being
   prepared are refused once that work has settled, and its process is
-  ended. It answers `{"status": "closed"}` (`encode_close_answer/1`,
-  `read_close_answer/1`) once nothing of the lifetime is held, so `closed`
+  ended. It answers `{"status": "closed"}` (`read_close_answer/1`) once
+  nothing of the lifetime is held, so `closed`
   means that its place is back and stays so. One whose place is not back
   within `close_wait_ms/0`, the stop grace (`stop_grace_ms/0`) and the
   release bound, `close_wait_ms/0` less the grace, together,
@@ -596,8 +595,8 @@ defmodule Prima.LocusBackends do
   session messages and is the only key the owner holds. A signature is
   `Prima.MacEnvelope`'s with the label as its prefix, carried in the
   `x-cyfr-auth` header (`auth_header/0`); the header names the body's
-  hash, so it verifies before the body is read (`verify_header/4`, then
-  `verify_body/3`). The kinds are `control` (`generation`, `seq`,
+  hash, so it verifies before the body is read, and the body then against
+  that hash (`verify/5` does both). The kinds are `control` (`generation`, `seq`,
   `cyfr_boot`, `boot`, `ts`) and `invoke` (`athanor`, `server`,
   `generation`, `epoch`, `boot`, `ts`, `nonce`), in that order, with
   `generation` written `gen` in the header; a session message and a close
@@ -615,10 +614,10 @@ defmodule Prima.LocusBackends do
   whole and after a scheme prefix (`Bearer <token>`), is replaced with
   `[REDACTED]`, the values taken longest first by their bytes, those of
   equal length in the order given, so a value that holds another is
-  masked whole. A `run` session's lines and a status's stderr tail pass
-  through `mask/2`, line by line. A `terminal` session's bytes pass
-  through one `masker/1` for the session's life (`mask_chunk/2`, then
-  `mask_end/1`), which holds back the end of a chunk that begins a
+  masked whole. A `run` session's lines and a status's stderr tail are
+  masked line by line. A `terminal` session's bytes pass through one
+  masker for the session's life, which holds back the end of a chunk that
+  begins a
   credential value until the bytes after it settle whether the value
   follows, so a value split across chunks is masked as one; what is held
   when the process ends is replaced whole. A prompt whose last bytes
@@ -845,9 +844,6 @@ defmodule Prima.LocusBackends do
   @lifetime_text ~r/\Alt_[0-9a-f]{32}_[0-9a-f]{32}\z/
   @key_text ~r/\A[A-Za-z0-9][A-Za-z0-9._:@-]*\z/
   @env_name ~r/\A[A-Z_][A-Z0-9_]{0,63}\z/
-
-  @min_masked_bytes 8
-  @mask_marker "[REDACTED]"
 
   @owner_fields [athanor: :string, server: :string, generation: :integer, epoch: :integer]
   @seal_fields @owner_fields ++ [boot: :string]
@@ -1241,15 +1237,6 @@ defmodule Prima.LocusBackends do
   @spec routes() :: %{operation() => String.t()}
   def routes, do: @routes
 
-  @doc "The operation a path names, or `:error` for a path that is no route."
-  @spec operation(String.t()) :: {:ok, operation()} | :error
-  def operation(path) when is_binary(path) do
-    case Enum.find(@routes, fn {_operation, route} -> route == path end) do
-      {operation, _route} -> {:ok, operation}
-      nil -> :error
-    end
-  end
-
   @doc "The HTTP status a refusal is answered at."
   @spec status(refusal()) :: pos_integer()
   def status(refusal), do: Map.fetch!(@statuses, code(refusal))
@@ -1264,29 +1251,13 @@ defmodule Prima.LocusBackends do
   @spec classes() :: [code()]
   def classes, do: @classes
 
-  @doc "The control message types."
-  @spec control_types() :: [control_type()]
-  def control_types, do: @control_types
-
   @doc "The session message types."
   @spec session_types() :: [session_type()]
   def session_types, do: @session_types
 
-  @doc "What a status reports a program as: `idle`, `running` or `failed`."
-  @spec program_statuses() :: [program_status()]
-  def program_statuses, do: @program_statuses
-
-  @doc "A program's home modes: `scratch`, scrubbed at retirement, and `kept`."
-  @spec homes() :: [home()]
-  def homes, do: @homes
-
   @doc "An open's modes: `run`, in lines, and `terminal`, in bytes on a pseudo-terminal."
   @spec modes() :: [mode()]
   def modes, do: @modes
-
-  @doc "The form a kept home's id takes: its program row's id."
-  @spec home_id_pattern() :: Regex.t()
-  def home_id_pattern, do: @home_id
 
   @doc "Whether `id` is a kept home's id."
   @spec home_id?(term()) :: boolean()
@@ -1564,35 +1535,6 @@ defmodule Prima.LocusBackends do
     end
   end
 
-  @doc """
-  A request's authenticated fields and the body hash its header names,
-  verified before the body is read: the same refusals as `verify/5`, in the
-  same order, over the header alone. `verify_body/3` then checks the body
-  read afterwards, and the pair refuses exactly what `verify/5` refuses.
-  """
-  @spec verify_header(kind(), binary(), term(), integer()) ::
-          {:ok, map(), body_hash()} | {:error, auth_refusal()}
-  def verify_header(kind, key, header, now)
-      when is_map_key(@envelopes, kind) and byte_size(key) == 32 and is_integer(now) do
-    envelope = Map.fetch!(@envelopes, kind)
-
-    with {:ok, fields, mac, signing_key} <- parsed(kind, key, header, now),
-         :ok <- authentic(MacEnvelope.verify_header(envelope, signing_key, fields, mac)) do
-      {:ok, Map.delete(fields, :body_hash), fields.body_hash}
-    end
-  end
-
-  @doc "Whether `body` is the one a verified header of `kind` named; another is `{:error, :bad_mac}`."
-  @spec verify_body(kind(), body_hash(), binary()) :: :ok | {:error, :bad_mac}
-  def verify_body(kind, body_hash, body)
-      when is_map_key(@envelopes, kind) and is_binary(body_hash) and is_binary(body) do
-    envelope = Map.fetch!(@envelopes, kind)
-
-    if MacEnvelope.verify_body(envelope, %{body_hash: body_hash}, body),
-      do: :ok,
-      else: {:error, :bad_mac}
-  end
-
   defp parsed(kind, key, header, now) do
     with {:ok, fields, mac} <- MacEnvelope.parse(Map.fetch!(@envelopes, kind), header),
          :ok <- within_window(fields.ts, now),
@@ -1654,22 +1596,6 @@ defmodule Prima.LocusBackends do
   @doc "The health probe's body: `{\"version\": #{@version}}`."
   @spec health_body() :: binary()
   def health_body, do: Jason.encode!(%{"version" => @version})
-
-  @doc """
-  A health probe's body, read strictly: exactly `{"version": #{@version}}`. Another
-  version, or none, is `{:error, {:version, presented}}`; anything else
-  `:not_json` or `{:unknown_field, name}`.
-  """
-  @spec read_health(binary()) :: :ok | {:error, read_error()}
-  def read_health(body) when is_binary(body) do
-    with {:ok, wire} <- object(body),
-         :ok <- current_version(wire),
-         :ok <- exact(wire, ~w(version), "") do
-      :ok
-    end
-  end
-
-  # ————— control messages —————
 
   @doc "The body of a control message, checked as `read_control/1` will check it."
   @spec encode_control(control_message()) :: {:ok, binary()} | {:error, read_error()}
@@ -1923,19 +1849,6 @@ defmodule Prima.LocusBackends do
   defp env_names(_names, at), do: {:error, {:invalid_field, at}}
 
   # ————— control answers —————
-
-  @doc "The body of the answer to a control message of `type`, checked as `read_answer/2` will check it."
-  @spec encode_answer(control_type(), answer()) :: {:ok, binary()} | {:error, read_error()}
-  def encode_answer(type, answer) when type in @control_types and is_map(answer) do
-    wire = answer |> wire() |> Map.put("version", @version)
-
-    with :ok <- exact(wire, Map.fetch!(@answer_fields, type), ""),
-         {:ok, _answer} <- read_answer_typed(type, wire),
-         body = Jason.encode!(wire),
-         :ok <- admit_answer(type, byte_size(body)) do
-      {:ok, body}
-    end
-  end
 
   @doc "The answer to a control message of `type`, read strictly: its size, its version, then every member."
   @spec read_answer(control_type(), binary()) :: {:ok, answer()} | {:error, read_error()}
@@ -2397,31 +2310,6 @@ defmodule Prima.LocusBackends do
 
   # ————— session answers —————
 
-  @doc "The body of the answer to a session message of `type`, checked as `read_session_answer/2` will check it."
-  @spec encode_session_answer(session_type(), session_answer()) ::
-          {:ok, binary()} | {:error, read_error()}
-  def encode_session_answer(type, answer) when type in @session_types and is_map(answer) do
-    answer =
-      if is_list(answer[:chunks]),
-        do: %{answer | chunks: Enum.map(answer.chunks, &base64(&1, :bytes))},
-        else: answer
-
-    wire = answer |> wire() |> Map.put("version", @version)
-
-    with :ok <-
-           exact(
-             wire,
-             Map.fetch!(@session_answer_fields, type),
-             Map.get(@session_answer_optional, type, []),
-             ""
-           ),
-         {:ok, _answer} <- read_session_answer_typed(type, wire),
-         body = Jason.encode!(wire),
-         :ok <- admit(byte_size(body), :session, @max_session_bytes) do
-      {:ok, body}
-    end
-  end
-
   @doc "The answer to a session message of `type`, read strictly: its size, its version, then every member."
   @spec read_session_answer(session_type(), binary()) ::
           {:ok, session_answer()} | {:error, read_error()}
@@ -2608,14 +2496,6 @@ defmodule Prima.LocusBackends do
     end
   end
 
-  @doc "The body of a close's answer, checked as `read_close_answer/1` will check it."
-  @spec encode_close_answer(%{status: :closed}) :: {:ok, binary()} | {:error, read_error()}
-  def encode_close_answer(%{} = answer) do
-    wire = answer |> wire() |> Map.put("version", @version)
-
-    with {:ok, _answer} <- read_close_answer_wire(wire), do: {:ok, Jason.encode!(wire)}
-  end
-
   @doc "A close's answer, read strictly: its size, its version, then every member."
   @spec read_close_answer(binary()) :: {:ok, %{status: :closed}} | {:error, read_error()}
   def read_close_answer(body) when is_binary(body) do
@@ -2695,161 +2575,6 @@ defmodule Prima.LocusBackends do
   def refusal_for({:too_large, :status_answer, _bytes, _max}), do: :status_too_large
   def refusal_for({:too_many, :owners, _count, _max}), do: :too_many_owners
   def refusal_for(_error), do: :bad_request
-
-  @doc "Why a body did not read, as a sentence."
-  @spec describe(read_error()) :: String.t()
-  def describe(:not_json), do: "the body is not a JSON object"
-  def describe({:version, nil}), do: "the body names no protocol version"
-
-  def describe({:version, presented}),
-    do: "the body speaks protocol #{inspect(presented)}, not #{@version}"
-
-  def describe({:unknown_type, type}), do: "#{inspect(type)} is not a message type"
-  def describe({:unknown_field, name}), do: "#{name} is not a field of this message"
-  def describe({:missing_field, name}), do: "#{name} is required"
-  def describe({:invalid_field, name}), do: "#{name} is not of the form this message takes"
-
-  def describe({:too_large, :command, bytes, max}),
-    do: "a command is #{bytes} bytes; at most #{max} are accepted"
-
-  def describe({:too_large, :line, bytes, max}),
-    do: "a line is #{bytes} bytes; at most #{max} are accepted"
-
-  def describe({:too_large, :chunk, bytes, max}),
-    do: "an input is #{bytes} bytes; at most #{max} are accepted"
-
-  def describe({:too_large, what, bytes, max}),
-    do: "the #{what} body is #{bytes} bytes; at most #{max} are read"
-
-  def describe({:too_many, what, count, max}),
-    do: "the message names #{count} #{what}; at most #{max} are accepted"
-
-  def describe({:out_of_range, name, value, max}),
-    do: "#{name} is #{value}; at most #{max} is accepted"
-
-  def describe({:duplicate, name}), do: "#{name} is named twice"
-  def describe({:vault_reference, name}), do: "#{name} names a vault reference"
-
-  def describe({:reserved_env_name, name}),
-    do: "#{name} is a variable name no program may define"
-
-  # ————— masking —————
-
-  @doc """
-  `value` with every one of `secrets` replaced, in every string of it and
-  every map key, recursively. Each secret is replaced whole and, for a
-  scheme-prefixed value (`Bearer <token>`), as its last space-separated
-  part; a value or part under eight bytes is not replaced. Longer values
-  are replaced first, so one containing another is replaced whole.
-  """
-  @spec mask(term(), [String.t()]) :: term()
-  def mask(value, secrets) when is_list(secrets), do: replace(value, masked_values(secrets))
-
-  defp masked_values(secrets) do
-    secrets
-    |> Enum.flat_map(fn secret when is_binary(secret) ->
-      [secret, secret |> String.split(" ") |> List.last()]
-    end)
-    |> Enum.filter(&(byte_size(&1) >= @min_masked_bytes))
-    |> Enum.uniq()
-    |> Enum.sort_by(&byte_size/1, :desc)
-  end
-
-  defp replace(value, []), do: value
-
-  defp replace(text, secrets) when is_binary(text),
-    do: Enum.reduce(secrets, text, &String.replace(&2, &1, @mask_marker))
-
-  defp replace(list, secrets) when is_list(list), do: Enum.map(list, &replace(&1, secrets))
-
-  defp replace(%{} = map, secrets) when not is_struct(map),
-    do: Map.new(map, fn {key, value} -> {replace(key, secrets), replace(value, secrets)} end)
-
-  defp replace(value, _secrets), do: value
-
-  @typedoc """
-  A terminal session's masker: its owner's credential values and the bytes
-  of the output it holds back. It holds credentials: nothing shows it.
-  """
-  @opaque masker :: %{
-            values: [binary()],
-            pattern: term(),
-            longest: non_neg_integer(),
-            firsts: MapSet.t(),
-            held: binary()
-          }
-
-  @doc "A masker of `secrets` with nothing held: one per terminal session, for its life."
-  @spec masker([String.t()]) :: masker()
-  def masker(secrets) when is_list(secrets) do
-    values = masked_values(secrets)
-
-    %{
-      values: values,
-      pattern: if(values != [], do: :binary.compile_pattern(values)),
-      longest: values |> Enum.map(&byte_size/1) |> Enum.max(fn -> 0 end),
-      firsts: MapSet.new(values, &:binary.first/1),
-      held: ""
-    }
-  end
-
-  @doc """
-  The next bytes of a terminal's output, masked: every credential value
-  they complete replaced with `[REDACTED]`, as `mask/2` replaces it, and
-  the end of them that begins one held back until later bytes settle it.
-  Answers the bytes to release, possibly none, and the masker.
-  """
-  @spec mask_chunk(masker(), binary()) :: {binary(), masker()}
-  def mask_chunk(%{values: []} = masker, bytes) when is_binary(bytes), do: {bytes, masker}
-
-  def mask_chunk(masker, bytes) when is_binary(bytes) do
-    {released, held} = release(masker.held <> bytes, masker, [])
-    {IO.iodata_to_binary(released), %{masker | held: held}}
-  end
-
-  @doc """
-  What a masker still holds when its terminal's output ends: nothing, or
-  `[REDACTED]` in place of a credential value's beginning, which is never
-  released.
-  """
-  @spec mask_end(masker()) :: binary()
-  def mask_end(%{held: ""}), do: ""
-  def mask_end(_masker), do: @mask_marker
-
-  # Leftmost, and longest at one position, every value whose occurrence
-  # starts before the held end is replaced; the held end is the longest
-  # suffix that is a proper prefix of a value, so no value it begins can be
-  # released in part.
-  defp release(buffer, masker, acc) do
-    hold = hold_from(buffer, masker)
-
-    case :binary.match(buffer, masker.pattern) do
-      {at, length} when at < hold ->
-        rest = binary_part(buffer, at + length, byte_size(buffer) - at - length)
-        release(rest, masker, [acc, binary_part(buffer, 0, at), @mask_marker])
-
-      _ ->
-        {[acc, binary_part(buffer, 0, hold)], binary_part(buffer, hold, byte_size(buffer) - hold)}
-    end
-  end
-
-  defp hold_from(buffer, masker) do
-    size = byte_size(buffer)
-    from = max(size - masker.longest + 1, 0)
-
-    Enum.find(from..(size - 1)//1, size, fn at ->
-      MapSet.member?(masker.firsts, :binary.at(buffer, at)) and
-        begins_value?(binary_part(buffer, at, size - at), masker.values)
-    end)
-  end
-
-  defp begins_value?(tail, values) do
-    length = byte_size(tail)
-
-    Enum.any?(values, fn value ->
-      byte_size(value) > length and binary_part(value, 0, length) == tail
-    end)
-  end
 
   # ————— reading —————
 

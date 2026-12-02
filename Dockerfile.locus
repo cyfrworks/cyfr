@@ -7,22 +7,22 @@
 # (Prima.WorkerAPI, Prima.HostAPI); holding LOCUS_BUILDS_KEY, its own
 # `role builds` compiles reagents and tinctures over the build wire
 # (Prima.BuilderProtocol), sources in a signed request and artifacts in its
-# answer; holding LOCUS_BACKENDS_KEY the release runs the stdio MCP servers CYFR
-# registers over the backends wire (Prima.LocusBackends). No role sees
-# another's key, variables, processes, files, port or spawns. The app image (Dockerfile) carries no compilers, engine
-# or backend; this one carries no endpoint of the product's, no database
-# and no tenant state, and the release holds only the shared contracts and
-# Locus (`mix release locus`). Compose runs it once as locus, behind its
+# answer; holding LOCUS_BACKENDS_KEY, its own `role backends` runs the stdio
+# MCP servers CYFR registers over the backends wire (Prima.LocusBackends).
+# No role sees another's key, variables, processes, files, port or spawns.
+# The app image (Dockerfile) carries no compilers, engine or backend; this
+# one carries no endpoint of the product's, no database, no tenant state
+# and no Erlang runtime. Compose runs it once as locus, behind its
 # egress guard, and once more as that guard (`cyfr-locus guard-control`,
 # apps/locus/keeper/guard): the guard holds NET_ADMIN alone,
 # installs the egress rules in a network namespace of its own, which locus
 # then shares, makes each role process's and each spawn's one route, and
-# runs no release.
+# runs no role.
 #
 # Process model: cyfr-locus runs as root holding only SETUID, SETGID and
 # KILL (it refuses to start with any other capability) and starts, for each
-# role whose key it holds, its own `role NAME` or, for the backends, the
-# locus release, as that role's user in a space of its own: locus-runtime (10011), locus-builds (10012) and
+# role whose key it holds, its own `role NAME`, as that role's user in a
+# space of its own: locus-runtime (10011), locus-builds (10012) and
 # locus-backends (10013), each with a run folder of its own under
 # /run/locus and an environment holding its own variables alone. It runs
 # every runner, build or backend under a pooled uid of its own — runners
@@ -194,47 +194,6 @@ RUN mkdir -p /out && if [ "$TARGETARCH" != amd64 ]; then exit 0; fi \
     && install -m 0644 arch/x86/entry/syscalls/syscall_64.tbl /out/syscall_64.tbl \
     && cd / && rm -rf /tmp/linux /tmp/*.tar.xz /tmp/*.tgz
 
-# ---- The release build ----
-FROM hexpm/elixir:1.20.4-erlang-29.1.1-debian-trixie-20261005@sha256:fd5f8520b3836b8b1e5d5e6dd890d1fda394e4e378bbc0cbc67cd618f321e29b AS relbuilder
-
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV MIX_ENV=prod
-# Mix through 1.20 can wait forever on its own build lock the second time a
-# fresh lock directory is taken, and every build step starts one fresh. One
-# Mix process at a time builds here, so the lock is off.
-ENV MIX_OS_CONCURRENCY_LOCK=0
-
-WORKDIR /app
-
-RUN mix local.hex --force && mix local.rebar --force
-
-# The release is built from the two apps it holds: the umbrella here is
-# the contracts and Locus alone, so nothing of the control plane is
-# fetched, compiled or present in this stage.
-COPY mix.exs mix.lock ./
-COPY apps/prima/mix.exs apps/prima/mix.exs
-COPY apps/locus/mix.exs apps/locus/mix.exs
-
-# The deps' precompiled NIFs are fetched into the cache their compiles
-# read (elixir_make's) before the deps compile, which cannot download them
-# itself (scripts/fetch-prebuilt-binaries.sh says why).
-COPY scripts/fetch-prebuilt-binaries.sh scripts/fetch-prebuilt-binaries.sh
-RUN mix deps.get --only prod && scripts/fetch-prebuilt-binaries.sh && mix deps.compile
-
-COPY config/ config/
-COPY apps/prima/ apps/prima/
-COPY apps/locus/ apps/locus/
-# Prima.WIT embeds the whole WIT tree at COMPILE time, and the
-# runtime never reads it from disk: a release without its ABI fails the
-# build here instead.
-COPY wit/ wit/
-
-RUN mix do compile + release locus --no-compile
-
 # ---- The toolchain runtime ----
 FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
 
@@ -269,7 +228,6 @@ RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
     bash /tmp/apt-key.sh --update "${APT_REFRESH}" && apt-get upgrade -y && apt-get install -y \
     libstdc++6 \
     openssl \
-    libncurses6 \
     ca-certificates \
     curl \
     locales \
@@ -362,7 +320,7 @@ RUN ln -s /usr/local/cargo/bin/* /usr/local/bin/
 # The three role users, the runner pool, the build pool and the backend
 # pool: each user is alone in its own group and belongs to no other. The
 # locus group, which has no member, shares the kept homes' root. /run/locus
-# is root's, 0711, holding a 0700 folder of each role's own: the release's
+# is root's, 0711, holding a 0700 folder of each role's own: the role's
 # temporary files and the socket its spawns' relays connect to. The home
 # root holds a folder of each role's, where each spawn of the role makes
 # its 0700 home; compose mounts a tmpfs of mode 1733 over each.
@@ -404,9 +362,6 @@ RUN groupadd -r -g 10001 locus \
 ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
-ENV ELIXIR_ERL_OPTIONS="+fnu"
-
-WORKDIR /app
 
 COPY --from=keeper /out/cyfr-locus /usr/local/bin/cyfr-locus
 # A person's machine: the guest agent, which a guest's kernel runs as its
@@ -460,7 +415,6 @@ COPY apps/locus/keeper/seccomp/keeper.json /etc/cyfr/keeper.json
 COPY apps/codex/internal/apparmor/name /etc/cyfr/apparmor-profile
 # The container's health probe, each role whose key it holds (HEALTHCHECK).
 COPY --chmod=0755 apps/locus/health.sh /usr/local/bin/locus-health
-COPY --from=relbuilder /app/_build/prod/rel/locus ./
 # The WASM runner the runtime's service starts every runner as (the Go
 # runtime's RunnerCommand).
 COPY --from=runner /out/cyfr-runner /usr/local/bin/cyfr-runner
@@ -468,8 +422,9 @@ COPY --from=runner /out/cyfr-runner /usr/local/bin/cyfr-runner
 # Rust toolchain's commands are: a reagent that embeds libraries is
 # composed with it (apps/locus/keeper/internal/builds).
 COPY --from=runner /out/wac/wac /usr/local/bin/wac
-COPY LICENSE FAIR_SOURCE.md /app/
-COPY LICENSES/ /app/LICENSES/
+# The licences, where Debian keeps a package's.
+COPY LICENSE FAIR_SOURCE.md /usr/share/doc/cyfr-locus/
+COPY LICENSES/ /usr/share/doc/cyfr-locus/LICENSES/
 
 # The crates every scaffolded reagent depends on, fetched once into
 # a root-owned Cargo home; each build copies its registry cache into the
@@ -489,13 +444,6 @@ RUN mkdir -p /tmp/cargo-seed/src && : > /tmp/cargo-seed/src/lib.rs \
 # (package vm's ImageDigest and Programs).
 RUN cyfr-locus image-digest > /etc/cyfr/image-digest
 
-# The release starts no Erlang distribution: a listener any guest, build
-# or backend could reach, authenticated by a cookie any of them could read.
-# Each role process's temporary files go in its own run folder, which the
-# keeper names as its RELEASE_TMP; a runner is no release, and writes only
-# under the home the keeper gives it.
-ENV RELEASE_DISTRIBUTION=none
-
 # Every role whose key the container holds answers at its port, each at
 # its wire's version (apps/locus/health.sh); none held, it is unhealthy.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
@@ -511,9 +459,9 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
 # whose key (LOCUS_<NAME>_KEY) is set: the runtime's, private, reaching
 # core's host API, whose runners the warm floor keeps, cyfr-locus's own
 # `role runtime` (--self-role); the builds', cyfr-locus's own `role
-# builds` (--self-role); and the backends', whose programs keep their
-# homes under --kept-homes, each uid of 40001-49999 a person's disk's for
-# its life, shared by all that person's homes and given to no pool and to
-# no other person's disk. The backends' runs the release (the command
-# after --).
-ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30164:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--", "/app/bin/locus", "start"]
+# builds` (--self-role); and the backends', cyfr-locus's own `role
+# backends` (--self-role), whose programs keep their homes under
+# --kept-homes, each uid of 40001-49999 a person's disk's for its life,
+# shared by all that person's homes and given to no pool and to no other
+# person's disk. Every role is a self role, so no command follows.
+ENTRYPOINT ["cyfr-locus", "serve", "--role", "runtime:10011:4200:runner:private:floor", "--role", "builds:10012:4100:build", "--role", "backends:10013:4101:backends:kept", "--pool", "runner:30101-30164:relay", "--pool", "build:30001-30016:routed", "--pool", "backends:20001-20032:routed", "--home-root", "/var/lib/locus/homes", "--kept-homes", "/var/lib/locus/kept:40001-49999", "--guard", "/run/cyfr-guard-control/guard.sock", "--self-role", "runtime", "--self-role", "builds", "--self-role", "backends"]

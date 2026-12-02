@@ -6,6 +6,7 @@ package serve
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,10 +15,11 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
-// homeOp asks k's keeper the operation typ of home and answers its reply.
-func (k *vmKeeper) homeOp(t *testing.T, typ, id, home string) map[string]any {
+// homeOp asks k's keeper the operation typ of athanor's home and answers
+// its reply.
+func (k *vmKeeper) homeOp(t *testing.T, typ, id, athanor, home string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: typ, ID: id, Home: home})
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: typ, ID: id, Home: home, Athanor: athanor})
 	return k.next(t)
 }
 
@@ -39,7 +41,7 @@ func TestAFoldersOperationBootsItsPersonsVMAndLeavesItIdle(t *testing.T) {
 	log := &lockedLog{}
 	k.s.log = logx.NewWriter(log, "cyfr-locus", false)
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2")
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "vlt_a1"); m["type"] != "home_made" || m["uid"] != float64(os.Getuid()) {
+	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1"); m["type"] != "home_made" || m["uid"] != float64(os.Getuid()) {
 		t.Fatalf("a folder's reset answered %v", m)
 	}
 	if n := len(k.guest.booted()); n != 1 {
@@ -58,7 +60,7 @@ func TestAFoldersOperationBootsItsPersonsVMAndLeavesItIdle(t *testing.T) {
 	if !slices.Contains(k.guest.requests(), protocol.TypeHomeReset) {
 		t.Fatalf("the guest read %v, no reset", k.guest.requests())
 	}
-	if m := k.homeOp(t, protocol.TypeHomeRetire, "r2", "vlt_a2"); m["type"] != "home_retired" {
+	if m := k.homeOp(t, protocol.TypeHomeRetire, "r2", "ath_a", "vlt_a2"); m["type"] != "home_retired" {
 		t.Fatalf("a folder's retirement answered %v", m)
 	}
 	if n := len(k.guest.booted()); n != 1 {
@@ -67,6 +69,15 @@ func TestAFoldersOperationBootsItsPersonsVMAndLeavesItIdle(t *testing.T) {
 	if k.recorded("ath_a", "vlt_a2") || !k.recorded("ath_a", "vlt_a1") {
 		t.Fatalf("the disk's record holds vlt_a1 %t and vlt_a2 %t after vlt_a2's retirement", k.recorded("ath_a", "vlt_a1"), k.recorded("ath_a", "vlt_a2"))
 	}
+	// The guest's keeper finds a home only for its person's athanor, which
+	// every home ask of it names.
+	k.guest.mu.Lock()
+	for _, r := range k.guest.seen {
+		if typ, _ := r["type"].(string); strings.HasPrefix(typ, "home_") && r["athanor"] != "ath_a" {
+			t.Errorf("the guest was asked %v, not for the person's athanor", r)
+		}
+	}
+	k.guest.mu.Unlock()
 	idleFor(t, 0)
 	k.s.endIdleMachines()
 	vmEventually(t, "the idle VM's end", k.guest.booted()[0].ended)
@@ -79,7 +90,7 @@ func TestAFoldersOperationWithNoRoomChangesNothing(t *testing.T) {
 	k := newVMKeeper(t)
 	k.s.ledger = admission.New(admission.MachineBytes(k.s.machineGuest())-1, false)
 	k.disk(t, "ath_a", "vlt_a1")
-	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "vlt_a1"); m["type"] != "error" || m["code"] != protocol.CodeCapacity {
+	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "ath_a", "vlt_a1"); m["type"] != "error" || m["code"] != protocol.CodeCapacity {
 		t.Fatalf("a retirement with no room for its VM answered %v", m)
 	}
 	if n := len(k.guest.booted()); n != 0 || !k.recorded("ath_a", "vlt_a1") || k.machineOfAthanor("ath_a") != nil {
@@ -95,7 +106,7 @@ func TestAFoldersSessionsInTheVMEndBeforeItsReset(t *testing.T) {
 	k.disk(t, "ath_a", "vlt_a1", "vlt_a2")
 	k.session(t, "s1", "ath_a", "vlt_a1", nil)
 	s2, _ := k.session(t, "s2", "ath_a", "vlt_a2", nil)
-	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1"})
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 	var seen []string
 	for {
 		m := k.next(t)
@@ -137,7 +148,7 @@ func TestAFoldersOperationOverAGuestOfAnotherBootSettlesNothing(t *testing.T) {
 	f.mu.Unlock()
 	_ = control.Close()
 	k.expect(t, "released")
-	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "vlt_a2"); m["type"] != "error" {
+	if m := k.homeOp(t, protocol.TypeHomeRetire, "r1", "ath_a", "vlt_a2"); m["type"] != "error" {
 		t.Fatalf("a retirement over a guest of another boot answered %v", m)
 	}
 	if !k.recorded("ath_a", "vlt_a2") || slices.Contains(k.guest.requests(), protocol.TypeHomeRetire) {
@@ -161,7 +172,7 @@ func TestAFoldersOperationWaitsForItsVMsRoom(t *testing.T) {
 	if m := k.next(t); m["type"] != "placed" {
 		t.Fatalf("the place that fills the pool answered %v", m)
 	}
-	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1"})
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 	vmEventually(t, "the VM's wait for room", func() bool {
 		m := k.machineOfAthanor("ath_a")
 		k.s.mu.Lock()

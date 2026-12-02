@@ -7,10 +7,10 @@ Driven only by requests signed as CYFR signs them (harness.py):
 
 - cyfr-locus holds exactly SETUID, SETGID and KILL and no inet socket; the
   backends role, cyfr-locus's own `role backends`, runs as locus with no
-  capability; the image's release refuses to serve backends when started
-  without cyfr-locus, and to start at all with a control-plane variable in
-  its environment; the root is read-only, and an unsigned control or
-  session message is refused.
+  capability, refuses to serve backends when started without cyfr-locus,
+  and refuses to start at all with a control-plane variable in its
+  environment; the root is read-only, and an unsigned control or session
+  message is refused.
 - Each program's process runs under its own pooled uid, alone in its
   group, in a 0700 home, with an environment of its sealed block and the
   keeper's own variables alone, under the keeper's resource limits; one
@@ -81,7 +81,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import (  # noqa: E402
     CONNECT_PROBE, ENDPOINT_ADDRESS, GUARD, HOME_ROOT, KEEPER_CAPS, KEPT_FIRST, KEPT_LAST, KEPT_ROOT, NETWORK,
     POOL_FIRST, POOL_LAST, PORT,
-    PROBE, PROJECT_PREFIX, REFUSED, RELEASE, RELEASE_BIN, RELEASE_UID, RELEASE_USER, ROLE, ROUTES, RUN_DIR, SERVICE,
+    PROBE, PROJECT_PREFIX, REFUSED, RELEASE, ROLE, ROLE_UID, ROLE_USER, ROUTES, RUN_DIR, SERVICE,
     VERSION, Controller, Stack, disk_of, eventually, expect, owner_of, owner_key, pool_user, post, probe,
     require_docker, run, image_user_name, wait_healthy, wire_json,
 )
@@ -508,7 +508,7 @@ def keeper_and_role(stack, target=None):
     does not run."""
     procs = stack.processes(target)
     keeper = next((p for p in procs if p["cmd"].startswith("cyfr-locus serve")), None)
-    role = next((p for p in procs if p["uids"] == [RELEASE_UID] * 4 and imagesuite.self_role(p["cmd"], "backends")),
+    role = next((p for p in procs if p["uids"] == [ROLE_UID] * 4 and imagesuite.self_role(p["cmd"], "backends")),
                 None)
     return keeper, role
 
@@ -531,26 +531,27 @@ def main():
                and keeper["cap_bnd"] == KEEPER_CAPS and keeper["no_new_privs"],
                "cyfr-locus holds exactly SETUID, SETGID and KILL, with no_new_privs", keeper)
         expect(role["cap_eff"] == NO_CAPS and role["cap_prm"] == NO_CAPS and role["no_new_privs"],
-               f"the backends role runs as {RELEASE_USER} with no capability", role)
+               f"the backends role runs as {ROLE_USER} with no capability", role)
 
         # The image's environment holds another role's settings (the builds role's Cargo seed), which the keeper
-        # hands that role alone: the release started alone is given its own role's names, as the keeper gives them.
+        # hands that role alone: the role started alone is given its own role's names, as the keeper gives them.
         foreign = [kv.split("=", 1)[0] for kv in json.loads(run("docker", "image", "inspect", image).stdout)[0]["Config"]["Env"]
                    if kv.startswith("LOCUS_") and not kv.startswith(("LOCUS_BACKENDS_", "LOCUS_LOG_"))]
 
         def start_alone(name, *env):
             return run("docker", "run", "--rm", "--name", f"{PROJECT_PREFIX}{stack.project}-alone-{name}-{os.getpid()}",
                        "-e", f"LOCUS_BACKENDS_KEY={stack.key.hex()}", *env, "--entrypoint", "env", image,
-                       *[arg for variable in foreign for arg in ("-u", variable)], RELEASE_BIN, "start",
+                       *[arg for variable in foreign for arg in ("-u", variable)], "cyfr-locus", "role", "backends",
                        check=False, timeout=120)
 
         refused = start_alone("alone")
-        expect(refused.returncode != 0 and "only through cyfr-locus" in refused.stdout + refused.stderr,
-               "the release refuses to serve backends when started without cyfr-locus", refused.stdout + refused.stderr)
+        expect(refused.returncode == 78 and "a Locus role runs only under cyfr-locus" in refused.stdout + refused.stderr,
+               "the backends role refuses to serve backends when started without cyfr-locus",
+               refused.stdout + refused.stderr)
         refused = start_alone("keyring", "-e", "CYFR_CRYPTO_KEYRING=not-a-backends")
         expect(refused.returncode != 0 and "must not see CYFR_CRYPTO_KEYRING" in refused.stdout + refused.stderr
                and "not-a-backends" not in refused.stdout + refused.stderr,
-               "the release refuses to start with a control-plane variable in its environment",
+               "the backends role refuses to start with a control-plane variable in its environment",
                refused.stdout + refused.stderr)
 
         fds = imagesuite.read_output(inspect_pid(stack, image, f"ls -l /proc/{keeper['pid']}/fd"),
@@ -566,7 +567,7 @@ def main():
             expect(not re.search(rf"\b{inode}\b", inet) and re.search(rf"\b{inode}\b", unix),
                    f"cyfr-locus's socket {inode} is a unix socket, not an inet one")
 
-        write = stack.exec("touch /app/planted 2>&1; echo status=$?")
+        write = stack.exec("touch /planted 2>&1; echo status=$?")
         expect("Read-only file system" in write.stdout, "the root is read-only", write.stdout)
         body = wire_json({**OPEN, "owner": {"athanor": ALPHA["athanor"], "server": ALPHA["server"]}, "e": 1,
                           "version": VERSION})
@@ -617,7 +618,7 @@ def main():
 
         # ————— no reach across —————
         relays = [p for p in stack.processes() if p["cmd"].startswith("cyfr-locus relay")]
-        expect(len(relays) == 2 and all(p["uids"] == [RELEASE_UID] * 4 for p in relays),
+        expect(len(relays) == 2 and all(p["uids"] == [ROLE_UID] * 4 for p in relays),
                "one relay per backend, each the role's user", relays)
         for self_owner, other in [(ALPHA, beta), (BETA, alpha)]:
             def refused(tool, args, code, owner=self_owner):

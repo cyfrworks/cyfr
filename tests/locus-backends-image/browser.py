@@ -159,7 +159,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    BOUNDS, KEPT_FIRST, KEPT_LAST, PORT, RELEASE_UID, ROOT, SERVICE, Stack, disk_of, eventually, expect, home_of,
+    BOUNDS, KEPT_FIRST, KEPT_LAST, PORT, ROLE_UID, ROOT, SERVICE, Stack, disk_of, eventually, expect, home_of,
     owner_of, probe,
     require_docker, unb64,
 )
@@ -1884,7 +1884,7 @@ def main():
         # The service listens in its role's space, and the browser's
         # session in a space of its own: each namespace's own table is read.
         service = next(p["pid"] for p in stack.processes()
-                       if p["uids"][0] == RELEASE_UID and imagesuite.self_role(p["cmd"], "backends"))
+                       if p["uids"][0] == ROLE_UID and imagesuite.self_role(p["cmd"], "backends"))
         listening = tcp_listeners(stack, service)
         expect(any(port == PORT for port, _ in listening), "the TCP tables show the service's own listener", listening)
         listening = tcp_listeners(stack, main_chrome["pid"])

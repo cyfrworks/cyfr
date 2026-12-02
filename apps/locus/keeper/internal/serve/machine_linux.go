@@ -1083,7 +1083,8 @@ func (s *server) measureInMachine(c *client, req *protocol.Request, at keptAt) {
 	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: randomHex(16), Home: req.Home,
 		Athanor: at.athanor}, l.guestWait)
 	if err == nil && answer.Type == "home_made" {
-		answer, err = l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: randomHex(16), Home: req.Home}, l.guestWait)
+		answer, err = l.ask(protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: randomHex(16), Home: req.Home,
+			Athanor: at.athanor}, l.guestWait)
 	}
 	switch {
 	case err != nil:
@@ -1130,7 +1131,8 @@ func (s *server) homeInMachine(c *client, req *protocol.Request, at keptAt) {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeInternal))
 		return
 	}
-	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: req.Type, ID: randomHex(16), Home: req.Home}, l.guestWait)
+	answer, err := l.ask(protocol.Request{V: protocol.Version, Type: req.Type, ID: randomHex(16), Home: req.Home,
+		Athanor: at.athanor}, l.guestWait)
 	switch {
 	case err != nil:
 		s.loseMachine(m, fmt.Sprintf("its guest did not answer %s %s: %v", req.Type, req.ID, err))

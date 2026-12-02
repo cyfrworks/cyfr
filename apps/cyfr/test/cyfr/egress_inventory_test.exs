@@ -33,12 +33,12 @@ defmodule Cyfr.EgressInventoryTest do
   CYFR's host API are its own tests', and its space reaches what the
   guard's route for it allows.
 
-  The Locus backends service (`Locus.Backends.Service`) is its own egress
-  arm: it runs stdio MCP backends (`Locus.Backends.Backend`) under the
-  keeper, which reach the network as their commands do, and speaks to them
-  only over their stdio. The service itself sends no HTTP, so the scan
-  finds nothing there; it is called out so this inventory is honest about
-  its edge. CYFR reaches the service through `Sanctum.Egress`.
+  The backends role is a Go process too (`cyfr-locus role backends`), its
+  own egress arm: it spawns each stdio MCP program under the keeper
+  (`locusbackends.Spawn`), whose processes reach the network as their
+  commands do, and speaks to them only over their stdio. The role itself
+  sends no HTTP; it is called out so this inventory is honest about its
+  edge. CYFR reaches the role through `Sanctum.Egress`.
   """
 
   use ExUnit.Case, async: true
@@ -190,10 +190,23 @@ defmodule Cyfr.EgressInventoryTest do
     assert "apps/sanctum/lib/sanctum/network.ex" in sites(@operator_targets)
   end
 
-  test "the backends service's egress arm is where this inventory says" do
-    for path <-
-          ~w(apps/locus/lib/locus/backends/service.ex apps/locus/lib/locus/backends/backend.ex) do
-      assert File.exists?(Path.join(root(), path)), path
-    end
+  test "the backends role's egress arm is where this inventory says, and sends no HTTP itself" do
+    keeper = Path.join(root(), "apps/locus/keeper/internal")
+    spawn = File.read!(Path.join(keeper, "wire/locusbackends/spawn.go"))
+    assert spawn =~ ~s("/bin/sh", "-c") and spawn =~ ~r/Pool:\s+Pool,/
+    assert File.read!(Path.join(keeper, "backends/session.go")) =~ "t.keeper.Spawn("
+
+    sends_http = ~r/http\.(Client|Get|Post|NewRequest)|net\.Dial/
+    # The pattern finds the runtime role's own calls, so its silence below
+    # is a finding.
+    assert File.read!(Path.join(keeper, "runtime/upstream.go")) =~ sends_http
+
+    sending =
+      for path <- Path.wildcard(Path.join(keeper, "backends/*.go")),
+          not String.ends_with?(path, "_test.go"),
+          File.read!(path) =~ sends_http,
+          do: Path.relative_to(path, root())
+
+    assert sending == []
   end
 end

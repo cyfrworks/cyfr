@@ -6,15 +6,14 @@ defmodule Cyfr.MixProject do
   def project do
     [
       apps_path: "apps",
-      apps: [:prima, :arca, :sanctum, :cyfr, :locus],
+      apps: [:prima, :arca, :sanctum, :cyfr],
       version: "0.6.0-alpha.15",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
       releases: releases(),
       dialyzer: dialyzer(),
-      # The code reloader's compile listener serves the dev server alone; a
-      # build of the Locus image's umbrella has no Phoenix to start it.
+      # The code reloader's compile listener serves the dev server alone.
       listeners: if(Mix.env() == :dev, do: [Phoenix.CodeReloader], else: [])
     ]
   end
@@ -98,8 +97,7 @@ defmodule Cyfr.MixProject do
 
   defp releases do
     [
-      # The control plane. Backends run in the `locus` release, and the
-      # runtime and builds in cyfr-locus's own Go roles beside it, each role
+      # The control plane. Locus's roles are cyfr-locus's own Go roles, each
       # reached over its wire; the control plane starts none of them.
       cyfr: [
         applications: [
@@ -108,16 +106,6 @@ defmodule Cyfr.MixProject do
           sanctum: :permanent,
           cyfr: :permanent
         ]
-      ],
-      # The island's backends role: Locus on the shared contracts, and
-      # nothing of the control plane, reached by CYFR over the backends
-      # wire. It reads its settings through its own runtime configuration.
-      locus: [
-        applications: [
-          prima: :permanent,
-          locus: :permanent
-        ],
-        runtime_config_path: "config/locus_runtime.exs"
       ]
     ]
   end

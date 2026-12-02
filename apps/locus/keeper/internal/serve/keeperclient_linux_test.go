@@ -912,19 +912,19 @@ func TestAHomeIsMadeMeasuredListedResetAndRetiredByAsk(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ck.keptPath(id), "kept"), bytes.Repeat([]byte("k"), 1<<16), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id}).(protocol.HomeMeasured); !ok || m.Bytes < 1<<16 {
+	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMeasured); !ok || m.Bytes < 1<<16 {
 		t.Fatalf("home_measure answered %+v", m)
 	}
 	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || !slices.Equal(l.IDs, []string{id}) || l.Next != "" {
 		t.Fatalf("home_list answered %+v", l)
 	}
-	if r, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeReset, Home: id}).(protocol.HomeMade); !ok || r.UID != testKeptFirst {
+	if r, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeReset, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMade); !ok || r.UID != testKeptFirst {
 		t.Fatalf("home_reset answered %+v", r)
 	}
-	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id}).(protocol.HomeMeasured); !ok || m.Bytes >= 1<<16 {
+	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMeasured); !ok || m.Bytes >= 1<<16 {
 		t.Fatalf("after its reset the home measured %+v", m)
 	}
-	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeRetire, Home: id}).(protocol.HomeRetired); !ok {
+	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeRetire, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeRetired); !ok {
 		t.Fatal("home_retire was not answered home_retired")
 	}
 	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.IDs) != 0 {

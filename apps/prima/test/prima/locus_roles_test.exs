@@ -25,16 +25,15 @@ defmodule Prima.LocusRolesTest do
            |> File.read!()
            |> Jason.decode!()
 
-  @release_keys ~w(bin container edge_address edge_caddy_address edge_ip_range edge_network
+  @release_keys ~w(container edge_address edge_caddy_address edge_ip_range edge_network
                    edge_subnet edge_tailscale_address endpoint_address endpoint_ip_range
                    endpoint_network endpoint_subnet guard guard_container home_root
                    host_api_address ip_range memory network run_dir run_size service subnet)
   @role_keys ~w(first_uid floor guest_root guest_volume home_root home_size kept_first_uid kept_gid
                 kept_group kept_last_uid kept_root kept_volume key last_uid memory name pool port
                 private reach run_dir run_size uid user user_prefix)
-  @release_memory_keys ~w(byte_cost keeper_read_bytes keeper_read_copies relay_queue_bytes
-                          socket_queue_bytes)
-  @role_memory_keys ~w(answering fetch_head_bytes fetch_read_ahead_bytes fetch_read_bytes freed_segments_bytes unread)
+  @release_memory_keys ~w(keeper_read_bytes relay_queue_bytes socket_queue_bytes)
+  @role_memory_keys ~w(answering fetch_head_bytes fetch_read_ahead_bytes fetch_read_bytes unread)
 
   # The file's spelling of a value of the module: atoms as their names, a
   # map under its keys' names, a uid range as its first and last uid.
@@ -85,7 +84,7 @@ defmodule Prima.LocusRolesTest do
 
     for role <- roles, do: assert(LocusRoles.role!(role.name) == role)
 
-    assert_raise ArgumentError, ~r/:workers is not a role of the locus release/, fn ->
+    assert_raise ArgumentError, ~r/:workers is not a role of Locus/, fn ->
       LocusRoles.role!(:workers)
     end
   end
@@ -214,26 +213,17 @@ defmodule Prima.LocusRolesTest do
   end
 
   # The backends role alone keeps output unread; only the runtime fetches
-  # for its runners, so only it names a fetch's figures and the segments
-  # its VM keeps of the largest answers it relays.
+  # for its runners, so only it names a fetch's figures.
   test "the backends role alone has an unread bound, the runtime alone a fetch's figures" do
     for role <- LocusRoles.roles() do
       memory = role.memory
       assert is_integer(memory.answering) and memory.answering > 0, "#{role.name}'s answering"
       assert memory.unread != nil == (role.name == :backends), "#{role.name}'s unread"
 
-      for figure <- [
-            :fetch_read_bytes,
-            :fetch_read_ahead_bytes,
-            :fetch_head_bytes,
-            :freed_segments_bytes
-          ] do
+      for figure <- [:fetch_read_bytes, :fetch_read_ahead_bytes, :fetch_head_bytes] do
         assert memory[figure] != nil == (role.name == :runtime), "#{role.name}'s #{figure}"
       end
     end
-
-    # A held byte costs at least itself.
-    assert LocusRoles.release().memory.byte_cost >= 1.0
   end
 
   test "every reach is one the keeper knows" do

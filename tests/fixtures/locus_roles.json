@@ -1,5 +1,5 @@
 {
-  "comment": "The table of the locus release's roles, Prima.LocusRoles, for the readers that cannot call it: apps/prima/test/prima/locus_roles_test.exs holds this file to the module value by value, and the image suites' harnesses (tests/builder-image/stack.py, tests/locus-backends-image/harness.py, tests/locus-runtime-image/stack.py) read their role and the release here, so no suite spells a fact of either. The Go runtime role's reader (apps/locus/keeper/internal/wire/locusroles) holds the runtime row, every member of it, as the Go service is that role. release is what every role shares: the compose service and container that run the one Locus, its egress guard's service and container, whose network namespace the service shares, the one network the guard and cyfr join (its subnet and dynamic range) with cyfr's fixed address there, where its host API binds, the binary the backends' role process runs (the runtime's and the builds' run cyfr-locus's own executable as role runtime and role builds), the root of the role folders of every spawn's home, the run directory and the size of its tmpfs, and the endpoint network's and the edge network's names, subnets and dynamic ranges with the fixed addresses of cyfr's loopback listener, its proxy listener, Caddy and Tailscale on them. Each role, in the module's order, names the key variable that starts it, the user and uid its process runs as (its gid the same), its listener's port, whether its space reaches private addresses and core's host API (private), whether its runners are the warm floor's, its spawns' groups beside the pool's rest (floor), its run folder and the size of its tmpfs, its spawns' homes' root and the size of their tmpfs, its uid pool, the prefix of its pooled users' names, its first and last pooled uid and the reach of its spawns' spaces (relay or routed, the keeper's --pool suffix). A role whose programs keep their folders names their root, the compose volume mounted there, the uid range the keeper's --kept-homes flag draws from and the group the root is shared with and its gid (kept_root, kept_volume, kept_first_uid, kept_last_uid, kept_group, kept_gid); every other role names none (null). The role whose sessions run in a person's machine names the machines' folder and the compose volume mounted there (guest_root, guest_volume); every other role names none (null). Each role's memory and the release's are what a role's process holds of its own (Prima.LocusRoles; Locus.Output's table for the backends, the Go roles' count for the runtime and the builds): a role's counted bounds (unread, null for a role that keeps none, and answering) and the runtime's uncounted figures (one pinned fetch's transport read, the larger read a fetch takes with its count's room, the most of a fetch's head the HTTP client reads, the freed segments its VM keeps; null for every other role), and the release's factor of resident bytes to a byte held, one held keeper read and its copies, and the kernel's queues of a relay connection and of a TCP connection's sends, from which each image suite computes its allowance.",
+  "comment": "The table of Locus's roles, Prima.LocusRoles, for the readers that cannot call it: apps/prima/test/prima/locus_roles_test.exs holds this file to the module value by value, and the image suites' harnesses (tests/builder-image/stack.py, tests/locus-backends-image/harness.py, tests/locus-runtime-image/stack.py) read their role and the release here, so no suite spells a fact of either. The Go runtime role's reader (apps/locus/keeper/internal/wire/locusroles) holds the runtime row, every member of it, as the Go service is that role. release is what every role shares: the compose service and container that run the one Locus, its egress guard's service and container, whose network namespace the service shares, the one network the guard and cyfr join (its subnet and dynamic range) with cyfr's fixed address there, where its host API binds, the root of the role folders of every spawn's home, the run directory and the size of its tmpfs, and the endpoint network's and the edge network's names, subnets and dynamic ranges with the fixed addresses of cyfr's loopback listener, its proxy listener, Caddy and Tailscale on them. Each role, in the module's order, names the key variable that starts it, the user and uid its process runs as (its gid the same), its listener's port, whether its space reaches private addresses and core's host API (private), whether its runners are the warm floor's, its spawns' groups beside the pool's rest (floor), its run folder and the size of its tmpfs, its spawns' homes' root and the size of their tmpfs, its uid pool, the prefix of its pooled users' names, its first and last pooled uid and the reach of its spawns' spaces (relay or routed, the keeper's --pool suffix). A role whose programs keep their folders names their root, the compose volume mounted there, the uid range the keeper's --kept-homes flag draws from and the group the root is shared with and its gid (kept_root, kept_volume, kept_first_uid, kept_last_uid, kept_group, kept_gid); every other role names none (null). The role whose sessions run in a person's machine names the machines' folder and the compose volume mounted there (guest_root, guest_volume); every other role names none (null). Each role's memory and the release's are what a role's process holds of its own (Prima.LocusRoles): a role's counted bounds (unread, null for a role that keeps none, and answering) and the runtime's uncounted figures (one pinned fetch's transport read, the larger read a fetch takes with its count's room, the most of a fetch's head the HTTP client reads; null for every other role), and the release's one held keeper frame and the kernel's queues of a relay connection and of a TCP connection's sends, from which each image suite computes its allowance.",
   "release": {
     "service": "locus",
     "container": "cyfr-locus",
@@ -9,7 +9,6 @@
     "subnet": "172.16.231.0/24",
     "ip_range": "172.16.231.128/25",
     "host_api_address": "172.16.231.2",
-    "bin": "/app/bin/locus",
     "home_root": "/var/lib/locus/homes",
     "run_dir": "/run/locus",
     "run_size": "1m",
@@ -24,9 +23,7 @@
     "edge_caddy_address": "172.16.234.3",
     "edge_tailscale_address": "172.16.234.4",
     "memory": {
-      "byte_cost": 2.8,
       "keeper_read_bytes": 65541,
-      "keeper_read_copies": 3,
       "relay_queue_bytes": 233167,
       "socket_queue_bytes": 4194304
     }
@@ -62,8 +59,7 @@
         "answering": 16777216,
         "fetch_read_bytes": 65536,
         "fetch_read_ahead_bytes": 262144,
-        "fetch_head_bytes": 262144,
-        "freed_segments_bytes": 69905080
+        "fetch_head_bytes": 262144
       }
     },
     {
@@ -96,8 +92,7 @@
         "answering": 8388608,
         "fetch_read_bytes": null,
         "fetch_read_ahead_bytes": null,
-        "fetch_head_bytes": null,
-        "freed_segments_bytes": null
+        "fetch_head_bytes": null
       }
     },
     {
@@ -130,8 +125,7 @@
         "answering": 27262976,
         "fetch_read_bytes": null,
         "fetch_read_ahead_bytes": null,
-        "fetch_head_bytes": null,
-        "freed_segments_bytes": null
+        "fetch_head_bytes": null
       }
     }
   ]
