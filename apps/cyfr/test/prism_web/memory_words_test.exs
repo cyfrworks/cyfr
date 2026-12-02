@@ -6,6 +6,43 @@ defmodule PrismWeb.MemoryWordsTest do
 
   alias PrismWeb.MemoryWords
 
+  test "the person's own small computer is a line of its own, last, which says when it stops where no program of theirs runs" do
+    mib = 1024 * 1024
+
+    running = [
+      %{kind: :computer, name: nil, bytes: 368 * mib},
+      %{kind: :program, name: "openai-codex", bytes: 239 * mib}
+    ]
+
+    assert MemoryWords.holders(running) == [
+             %{name: "openai-codex", text: "openai-codex uses 239.0 MB"},
+             %{
+               name: nil,
+               text: "The small computer of your own, where your programs run, uses 368.0 MB."
+             }
+           ]
+
+    assert MemoryWords.holders([%{kind: :computer, name: nil, bytes: 370 * mib}]) == [
+             %{
+               name: nil,
+               text:
+                 "The small computer of your own, where your programs run, uses 370.0 MB. It stops " <>
+                   "ten minutes after the last of your programs ends, or sooner when this machine " <>
+                   "runs short of memory."
+             }
+           ]
+
+    # A run or a build of theirs is no program in the computer.
+    assert [_run, %{text: "The small computer" <> idle}] =
+             MemoryWords.holders([
+               %{kind: :run, name: nil, bytes: 40 * mib},
+               %{kind: :computer, name: nil, bytes: 370 * mib}
+             ])
+
+    assert idle =~ "It stops ten minutes after"
+    assert MemoryWords.kind(:computer) == "small computer"
+  end
+
   test "a length of time is said in words" do
     assert Enum.map(
              [0, 999, 1_000, 49_999, 60_000, 179_000, 3_600_000, 3_660_000, 7_500_000],

@@ -272,13 +272,13 @@ func readHeld(v any) (*Held, bool) {
 // Valid is whether h is a held Prima.LocusPool.read_held/1 reads, the one
 // rule of a held every reader and writer of one holds it to: each count of
 // bytes within a reading's bound (maxMeasuredBytes), each holding's kind
-// one of kinds, and its subject, where it has one, of the id grammar.
+// one of counterKinds, and its subject, where it has one, of the id grammar.
 func (h Held) Valid() bool {
 	if h.Need > maxMeasuredBytes || h.Free > maxMeasuredBytes || h.Others > maxMeasuredBytes {
 		return false
 	}
 	for _, m := range h.Mine {
-		if !slices.Contains(kinds, m.Kind) || m.Bytes > maxMeasuredBytes ||
+		if !slices.Contains(counterKinds, m.Kind) || m.Bytes > maxMeasuredBytes ||
 			(m.Subject != "" && !idPattern.MatchString(m.Subject)) {
 			return false
 		}

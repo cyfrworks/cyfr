@@ -27,7 +27,7 @@ defmodule Prima.LocusPoolTest do
 
   test "the vector file holds the module's numbers and nothing else" do
     assert Map.keys(@vectors) |> Enum.sort() ==
-             ~w(allowance_bytes allowance_ms cap_bytes comment counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms wire)
+             ~w(allowance_bytes allowance_ms cap_bytes comment counter_kinds counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms wire)
 
     assert @vectors["counters"] == %{
              "max_counters" => LocusPool.max_counters(),
@@ -53,6 +53,12 @@ defmodule Prima.LocusPoolTest do
 
     assert @vectors["kinds"] ==
              Map.new(LocusPool.kinds(), fn {k, c} -> {k, Atom.to_string(c)} end)
+
+    # A counter's and a holding's kinds: every place's, and an athanor's
+    # computer, which no place may be.
+    assert @vectors["counter_kinds"] == LocusPool.counter_kinds()
+    assert LocusPool.counter_kinds() -- Map.keys(LocusPool.kinds()) == ["computer"]
+    refute Map.has_key?(LocusPool.kinds(), "computer")
 
     assert @vectors["allowance_bytes"] ==
              Map.new(@classes, &{Atom.to_string(&1), LocusPool.allowance_bytes(&1)})
@@ -272,18 +278,18 @@ defmodule Prima.LocusPoolTest do
     test "a body is exactly v and after, a whole number to 2^53 - 1, its version read first" do
       max = 9_007_199_254_740_991
       assert LocusPool.read_request_body(LocusPool.request_body(max)) == {:ok, max}
-      assert LocusPool.read_request_body(~s({"after":0,"v":1})) == {:ok, 0}
+      assert LocusPool.read_request_body(~s({"after":0,"v":2})) == {:ok, 0}
 
-      for body <- [~s({"v":2,"after":0}), ~s({"after":0}), ~s({"v":"1","after":0})],
+      for body <- [~s({"v":1,"after":0}), ~s({"after":0}), ~s({"v":"2","after":0})],
           do: assert(LocusPool.read_request_body(body) == {:error, :version})
 
       for body <- [
-            ~s({"v":1}),
-            ~s({"v":1,"after":-1}),
-            ~s({"v":1,"after":"0"}),
-            ~s({"v":1,"after":1.5}),
-            ~s({"v":1,"after":#{max + 1}}),
-            ~s({"v":1,"after":0,"role":"builds"}),
+            ~s({"v":2}),
+            ~s({"v":2,"after":-1}),
+            ~s({"v":2,"after":"0"}),
+            ~s({"v":2,"after":1.5}),
+            ~s({"v":2,"after":#{max + 1}}),
+            ~s({"v":2,"after":0,"role":"builds"}),
             "[]",
             "not json"
           ],
@@ -383,8 +389,14 @@ defmodule Prima.LocusPoolTest do
         assert LocusPool.encode_held(held) == wire
       end
 
-      assert {:ok, %{mine: [%{subject: "mcp_one"}, %{kind: "run", subject: nil}]}} =
-               LocusPool.read_held(hd(@keeper_held))
+      assert {:ok,
+              %{
+                mine: [
+                  %{subject: "mcp_one"},
+                  %{kind: "computer", subject: nil},
+                  %{kind: "run", subject: nil}
+                ]
+              }} = LocusPool.read_held(hd(@keeper_held))
     end
 
     test "a holding with no subject is written without one, never as null" do
@@ -521,6 +533,29 @@ defmodule Prima.LocusPoolTest do
                    "#{Prima.Bytes.format(own.bytes)}. Others use " <>
                    "#{Prima.Bytes.format(held.others_bytes)}. Stop one on the Programs page, or wait."
       end
+    end
+
+    test "names the person's own small computer after their programs, by its own words" do
+      held = %{
+        need: 384 * @mib,
+        free: 100 * @mib,
+        mine: [
+          %{kind: "program", subject: "mcp_codex", bytes: 239 * @mib},
+          %{kind: "computer", subject: nil, bytes: 368 * @mib}
+        ],
+        others_bytes: 3 * @gib
+      }
+
+      assert plain!(LocusPool.refusal_sentence(held, %{"mcp_codex" => "openai-codex"})) ==
+               "This CYFR has not enough memory free. Of yours, openai-codex uses 239.0 MB " <>
+                 "and the small computer of your own uses 368.0 MB. Others use 3.0 GB. " <>
+                 "Stop one on the Programs page, or wait."
+
+      idle = %{held | mine: [%{kind: "computer", subject: nil, bytes: 370 * @mib}]}
+
+      assert plain!(LocusPool.refusal_sentence(idle)) ==
+               "This CYFR has not enough memory free. Of yours, the small computer of your own " <>
+                 "uses 370.0 MB. Others use 3.0 GB. Wait, or try again later."
     end
 
     test "with nothing of the person's own, says what is under way uses it and never others or yours" do

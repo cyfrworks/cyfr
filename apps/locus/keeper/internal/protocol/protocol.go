@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 11` and a `type`.
+// one JSON object per line, each carrying `"v": 12` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,44 +15,44 @@
 //
 // Client to keeper:
 //
-//	{"v":11,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":11,"type":"drop","place":…}
-//	{"v":11,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":11,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":11,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":11,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":11,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":11,"type":"measure","id":…,"place":…}
-//	{"v":11,"type":"pool","id":…,"pool":…}
-//	{"v":11,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":11,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":11,"type":"home_reset","id":…,"home":…,"athanor":…}
-//	{"v":11,"type":"home_retire","id":…,"home":…,"athanor":…}
-//	{"v":11,"type":"home_list","id":…,"after":…}
-//	{"v":11,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":11,"type":"report","id":…,"after":…}
-//	{"v":11,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":11,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":12,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":12,"type":"drop","place":…}
+//	{"v":12,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":12,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":12,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":12,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":12,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":12,"type":"measure","id":…,"place":…}
+//	{"v":12,"type":"pool","id":…,"pool":…}
+//	{"v":12,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":12,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":12,"type":"home_reset","id":…,"home":…,"athanor":…}
+//	{"v":12,"type":"home_retire","id":…,"home":…,"athanor":…}
+//	{"v":12,"type":"home_list","id":…,"after":…}
+//	{"v":12,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":12,"type":"report","id":…,"after":…}
+//	{"v":12,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":12,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
 //
 // Keeper to client:
 //
-//	{"v":11,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":11,"type":"assigned","id":…}
-//	{"v":11,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":11,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":11,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":11,"type":"give_way","place":…}
-//	{"v":11,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":11,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
-//	{"v":11,"type":"released","spawn_id":…}
-//	{"v":11,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":11,"type":"home_made","id":…,"uid":…}
-//	{"v":11,"type":"home_measured","id":…,"bytes":…}
-//	{"v":11,"type":"home_retired","id":…}
-//	{"v":11,"type":"homes","id":…,"ids":[…],"next":…}
-//	{"v":11,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":11,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":11,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":12,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":12,"type":"assigned","id":…}
+//	{"v":12,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":12,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":12,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":12,"type":"give_way","place":…}
+//	{"v":12,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":12,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
+//	{"v":12,"type":"released","spawn_id":…}
+//	{"v":12,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":12,"type":"home_made","id":…,"uid":…}
+//	{"v":12,"type":"home_measured","id":…,"bytes":…}
+//	{"v":12,"type":"home_retired","id":…}
+//	{"v":12,"type":"homes","id":…,"ids":[…],"next":…}
+//	{"v":12,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":12,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":12,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -352,6 +352,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -359,7 +360,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 11
+const Version = 12
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -373,6 +374,14 @@ const (
 
 // kinds are every kind a place may be.
 var kinds = []string{KindWarm, KindRun, KindBuild, KindProgram, KindTerminal}
+
+// KindComputer is the kind of an athanor's computer, its person's VM, in a
+// Counter and a Holding: no place's kind, so no `place` may name it.
+const KindComputer = "computer"
+
+// counterKinds are every kind a Counter or a Holding may carry: a place's
+// and KindComputer (Prima.LocusPool.counter_kinds/0).
+var counterKinds = append(slices.Clone(kinds), KindComputer)
 
 // An `exited`'s `memory` values beside null.
 const (
@@ -1357,7 +1366,10 @@ type Held struct {
 }
 
 // Holding is one place of the asking place's athanor in a Held: its kind,
-// its subject only where the place is the asking role's, and its charge.
+// its subject only where the place is the asking role's, and its charge;
+// or the athanor's computer, its person's VM (kind KindComputer, no
+// subject), holding its charge less its sessions' readings, beside which
+// each of those sessions holds its reading.
 type Holding struct {
 	Kind    string `json:"kind"`
 	Subject string `json:"subject,omitempty"`
@@ -1572,7 +1584,9 @@ type Report struct {
 
 // Counter is what the keeper counted of one role's places of one kind,
 // athanor and subject on one UTC day ("YYYY-MM-DD"), as of its last change,
-// Rev.
+// Rev: their readings. Kind KindComputer, with no subject, is an athanor's
+// computer, its person's VM: its charge less its sessions' readings, which
+// are counted under their own kinds and subjects.
 type Counter struct {
 	Rev        uint64 `json:"rev"`
 	Day        string `json:"day"`

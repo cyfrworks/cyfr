@@ -7,13 +7,13 @@
 // answer written for CYFR. Prima's module is the one definition, and
 // tests/fixtures/locus_pool.json's wire holds this package to it.
 //
-// A request is POST Route, its body {"v": 1, "after": rev} within
+// A request is POST Route, its body {"v": 2, "after": rev} within
 // MaxRequestBytes, signed in macenvelope.AuthHeader as Prima.MacEnvelope
 // signs: the prefix cyfr-locus/v1/SERVICE/pool, the kind pool, the field
 // ts within WindowMs of the listener's clock, and the body's hash, under
 // the service's pool key, derived over the same label from the key the
 // service holds (HeldPoolKey). No nonce is kept: the call reads only. The
-// answer is {"v": 1, "report": report}, plain.
+// answer is {"v": 2, "report": report}, plain.
 package locuspool
 
 import (
@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the pool wire's version, every body's and answer's v.
-	Version = 1
+	Version = 2
 	// Route is the pool wire's one route, on each service.
 	Route = "/locus/v1/pool"
 	// MaxRequestBytes is the most bytes a request body may be.
@@ -133,7 +133,7 @@ type Counter struct {
 	Rev, Bytes, MibMs, MeasuredMs, PeakBytes, Cap, Machine, Either uint64
 	// Day is the counter's UTC day, YYYY-MM-DD.
 	Day string
-	// Kind is a place's kind (Prima.LocusPool.kinds/0).
+	// Kind is one of kinds.
 	Kind string
 	// Athanor and Subject are none when empty.
 	Athanor, Subject string
@@ -159,9 +159,10 @@ var (
 	athanor = regexp.MustCompile(`\A[\x21-\x7e]{1,256}\z`)
 	// subject is the keeper's id grammar (Prima.KeeperProtocol.id?/1).
 	subject = regexp.MustCompile(`\A[A-Za-z0-9._:-]{1,64}\z`)
-	// kinds are a place's kinds (Prima.LocusPool.kinds/0), held to
-	// locus_pool.json's kinds.
-	kinds   = map[string]bool{"warm": true, "run": true, "build": true, "program": true, "terminal": true}
+	// kinds are a counter's kinds (Prima.LocusPool.counter_kinds/0), held
+	// to locus_pool.json's counter_kinds: a place's, and an athanor's
+	// computer, its person's VM.
+	kinds   = map[string]bool{"warm": true, "run": true, "build": true, "program": true, "terminal": true, "computer": true}
 	numbers = []string{"rev", "bytes", "mib_ms", "measured_ms", "peak_bytes", "cap", "machine", "either"}
 	members = []string{"boot", "budget", "work", "floor", "used", "wall", "counters"}
 	// walls are a report's wall values (Prima.LocusPool.t:wall/0): the
@@ -178,7 +179,7 @@ func whole(v any) (uint64, bool) { return wirejson.Uint(v, math.MaxUint64) }
 // Prima.LocusPool.read_report/1 refuses one, and nil otherwise: boot 32
 // lowercase hexadecimal digits; wall one of walls; every number at most
 // 2^53 − 1; at most ReportCounters counters in ascending rev, each rev
-// from 1, its day a date, its kind a place's kind, its athanor and
+// from 1, its day a date, its kind one of kinds, its athanor and
 // subject, where it has them, of their grammars. ReadReport and Answer
 // both go through it.
 func valid(r Report) error {

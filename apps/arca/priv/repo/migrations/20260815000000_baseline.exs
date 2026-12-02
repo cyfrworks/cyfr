@@ -2897,13 +2897,17 @@ defmodule Arca.Repo.Migrations.Baseline do
   # stored, kept after the row is gone. Rows of days past the
   # `memory_retention_days` platform setting go.
   defp memory_record do
-    # The keeper's kinds (`Prima.LocusPool.kinds/0`) and what a person
+    # The keeper's counter kinds (`Prima.LocusPool.counter_kinds/0`) and what a person
     # reads each as (`Arca.MemoryRecord.shown/0`).
     counter_kind =
-      known("memory_counters_kind_known", "kind", ~w(warm run build program terminal))
+      known("memory_counters_kind_known", "kind", ~w(warm run build program terminal computer))
 
     counter_shown =
-      known("memory_counters_shown_known", "shown", ~w(run build program terminal browser tool))
+      known(
+        "memory_counters_shown_known",
+        "shown",
+        ~w(run build program terminal browser tool computer)
+      )
 
     create table(:memory_counters, primary_key: false) do
       add :athanor_id, :string, primary_key: true, null: false

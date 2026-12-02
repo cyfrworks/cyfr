@@ -75,9 +75,10 @@ defmodule Arca.MemoryRecord do
     "run" => "run",
     "build" => "build",
     "program" => "program",
-    "terminal" => "terminal"
+    "terminal" => "terminal",
+    "computer" => "computer"
   }
-  @shown_names ~w(run build program terminal browser tool)
+  @shown_names ~w(run build program terminal browser tool computer)
   @numbers ~w(bytes mib_ms measured_ms peak_bytes cap machine either)a
 
   defguardp resolved(athanor_id) when is_binary(athanor_id) and athanor_id != ""

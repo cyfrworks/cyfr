@@ -83,7 +83,9 @@ ALLOWANCE_MS = _POOL["allowance_ms"]
 # route each service serves its role's report on, the header its requests
 # are signed in, and each place's kind by the role whose places they are.
 POOL_WIRE = _POOL["wire"]
-ROLE_KINDS = {"runtime": {"warm", "run"}, "builds": {"build"}, "backends": {"program", "terminal"}}
+# The kinds of each role's counters: its places' kinds, and the backends role's a person's computer too, the VM its
+# sessions run in (Prima.LocusPool.counter_kinds/0).
+ROLE_KINDS = {"runtime": {"warm", "run"}, "builds": {"build"}, "backends": {"program", "terminal", "computer"}}
 # A report's wall values (Prima.LocusPool.t:wall/0): the keeper's own decision at its start.
 POOL_WALLS = ("given", "no_room", "lacking")
 

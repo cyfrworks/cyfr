@@ -20,11 +20,16 @@ defmodule PrismWeb.MemoryWords do
   end
 
   @doc """
-  What holds a machine's memory now, a line each: a named holder by its
-  name, its holdings on that machine as one, then the rest by kind and
-  count in `Prima.LocusPool.holder_kinds/0`'s order. A line keeps its place
-  when a size changes, so a control under the pointer stays where it is.
-  Each line carries the name it is for, or nil.
+  What holds a machine's memory now, a line each, as the person's own page
+  says it: a named holder by its name, its holdings on that machine as
+  one, then the rest by kind and count in `Prima.LocusPool.holder_kinds/0`'s
+  order, the small computer of the person's own last. Where that computer
+  holds memory and no program of theirs runs on the machine, its line says
+  when it stops: ten minutes after their last program ends (the keeper's
+  idle bound), or sooner when the machine runs short of memory (an idle
+  computer gives way first). A line keeps its place when a size changes,
+  so a control under the pointer stays where it is. Each line carries the
+  name it is for, or nil.
   """
   @spec holders([map()]) :: [%{name: String.t() | nil, text: String.t()}]
   def holders(holders) do
@@ -44,10 +49,24 @@ defmodule PrismWeb.MemoryWords do
 
     (by_name ++ by_kind)
     |> Enum.map(fn
+      {nil, bytes, {:computer, _one}} -> %{name: nil, text: computer(bytes, holders)}
       {name, bytes, nil} -> %{name: name, text: "#{name} uses #{size(bytes)}"}
       {nil, bytes, {kind, 1}} -> %{name: nil, text: "A #{kind(kind)} uses #{size(bytes)}"}
       {nil, bytes, {kind, n}} -> %{name: nil, text: "#{n} #{kinds(kind)} use #{size(bytes)}"}
     end)
+  end
+
+  # The person's own small computer, where their programs run; and, with no
+  # program of theirs running there, when it stops.
+  defp computer(bytes, holders) do
+    line = "The #{kind(:computer)} of your own, where your programs run, uses #{size(bytes)}."
+
+    if Enum.any?(holders, &(&1.kind in [:program, :terminal, :browser, :tool])),
+      do: line,
+      else:
+        line <>
+          " It stops ten minutes after the last of your programs ends, or sooner " <>
+          "when this machine runs short of memory."
   end
 
   @doc """

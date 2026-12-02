@@ -4,7 +4,6 @@
 package admission
 
 import (
-	"math/bits"
 	"slices"
 	"time"
 )
@@ -27,20 +26,17 @@ type Entry struct {
 	Ref any
 	// Machine is the place of the person's VM a session runs in (NewMachine),
 	// whose one charge holds it: the session is charged nothing of its own,
-	// and its readings, the guest's, are counted under its subject alone.
-	// nil for a place on the host.
+	// its readings, the guest's, are counted under its subject alone, and
+	// the VM's charge beyond them is the VM's own (ComputerKind). nil for a
+	// place on the host.
 	Machine *Entry
 
 	// vm says the place is a person's VM's own (NewMachine): the keeper's,
 	// of no kind, counted in no counter, admitted with its first session.
 	vm bool
 	// own is, for a VM's place, its own allowance (MachineBytes of its
-	// guest's size), which its first session's start holds beside its own;
-	// kind its last session's kind, a program's before any (a VM placed
-	// alone for a folder's operation, whose folders are programs'), which
-	// a refusal names it by once it holds none.
-	own  uint64
-	kind string
+	// guest's size), which its first session's start holds beside its own.
+	own uint64
 	// holds counts, for a VM's place, the folder operations that hold it
 	// (Hold): a VM held is not at rest.
 	holds int
@@ -77,15 +73,18 @@ func (e *Entry) Admitted() bool { return e.admitted }
 // athanor run in: each such session's place names it as its Machine before
 // it is placed. It may be placed alone, for a folder's reset or
 // retirement: then it waits for its own allowance's room as any start
-// waits, and its sessions join it after. It is no role's kind and is in no counter: the host is
-// charged once for the VM, by its reading, and its sessions' readings are
-// subjects under it, never added to it. It is admitted with the first of
+// waits, and its sessions join it after. Its kind is ComputerKind, which
+// is no place's kind (Kinds): the host is charged once for the VM, by its
+// reading, its sessions' readings are subjects under it, never added to
+// it, and its own counter and a refusal's holding of it are its charge
+// less those readings (computerBytes), so the person's counters together
+// are the VM's charge. It is admitted with the first of
 // its sessions that is, its own allowance, MachineBytes of guest, its
 // guest's memory, beside that session's, charged from then until
 // AllowanceFor after its Spawned, the VMM's start; Drop takes it out at the
 // VM's release.
 func NewMachine(role, athanor string, guest uint64, ref any) *Entry {
-	return &Entry{Role: role, Athanor: athanor, Ref: ref, vm: true, own: MachineBytes(guest), kind: "program"}
+	return &Entry{Role: role, Kind: ComputerKind, Athanor: athanor, Ref: ref, vm: true, own: MachineBytes(guest)}
 }
 
 // IsMachine says the place is a person's VM's own.
@@ -244,6 +243,21 @@ func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
 	return max(reading, held)
 }
 
+// computerBytes is what the VM m holds at now beyond its sessions'
+// readings: its charge less them, never under 0. Their readings are the
+// guest's, of their own groups there; what the guest holds besides, its
+// own system and the pages its sessions map, is the VM's own, as is a
+// start's allowance it holds while its time runs.
+func (l *Ledger) computerBytes(m *Entry, now time.Time) uint64 {
+	var readings uint64
+	for _, e := range l.admitted {
+		if e.Machine == m {
+			readings += e.reading
+		}
+	}
+	return sub(l.charge(m, now), readings)
+}
+
 // sessionsIn is how many places are admitted in the VM m.
 func (l *Ledger) sessionsIn(m *Entry) int {
 	n := 0
@@ -363,7 +377,7 @@ func (l *Ledger) admit(e *Entry, now time.Time) {
 			m.admitted, m.admittedAt, m.assignedAt = true, now, now
 			l.admitted = append(l.admitted, m)
 		}
-		e.base, m.kind = m.reading, e.Kind
+		e.base = m.reading
 	}
 	e.admitted, e.admittedAt = true, now
 	l.admitted = append(l.admitted, e)
@@ -419,19 +433,20 @@ func (l *Ledger) Spawned(e *Entry, now time.Time) { e.spawnedAt = now }
 
 // Read stores e's reading and counts it: the time since its last reading
 // is measured where it is within ReadingGap, and a first reading measures
-// none.
-// A VM's reading is its charge's alone, in no counter.
+// none. A VM's reading is its charge's, and its counter counts what the VM
+// holds beyond its sessions' readings (computerBytes).
 func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, now time.Time) {
-	if e.vm {
-		e.reading, e.lesser, e.readAt = bytes, lesser, now
-		e.last = l.charge(e, now)
-		return
-	}
 	var gap time.Duration
 	if !e.readAt.IsZero() {
 		if since := now.Sub(e.readAt); since > 0 && since <= ReadingGap {
 			gap = since
 		}
+	}
+	if e.vm {
+		e.reading, e.lesser, e.readAt = bytes, lesser, now
+		e.last = l.charge(e, now)
+		l.counters.read(e, l.computerBytes(e, now), gap, now)
+		return
 	}
 	l.counters.read(e, bytes, gap, now)
 	e.reading, e.lesser, e.readAt = bytes, lesser, now
@@ -463,8 +478,16 @@ func (l *Ledger) Killed(e *Entry, cause string, now time.Time) {
 
 // Report is the role's counters whose rev is past after, by rev, at most
 // ReportCounters, beside the machine's numbers at now. Another role's
-// counters are never in it.
+// counters are never in it. Each VM's counter is first brought to now,
+// measuring nothing (computerBytes): its sessions' readings and its charge
+// move between the VM's own readings, and a report holds the person's
+// counters of a VM to its charge.
 func (l *Ledger) Report(role string, after uint64, now time.Time) Report {
+	for _, m := range l.admitted {
+		if m.vm && !m.ending {
+			l.counters.read(m, l.computerBytes(m, now), 0, now)
+		}
+	}
 	page, next := l.counters.report(role, after)
 	return Report{Work: l.work, Floor: l.floor(), Used: l.used(l.inFloor(), now), Counters: page, Next: next}
 }
@@ -591,66 +614,32 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 	return asked
 }
 
-// held is the account of the pool a refusal of e carries. A VM is no
-// holding of its own while it holds a session: each session in it holds its
-// reading and its even share of what the VM's charge holds beyond its
-// sessions' readings, so the VM's sessions together hold its charge. A VM
-// at rest or ending with no session left holds its charge itself, as its
-// person's, by its last session's kind.
+// held is the account of the pool a refusal of e carries: each place of
+// e's athanor by its charge, a session in a VM by its reading and the VM by
+// what it holds beyond its sessions' readings (computerBytes), so the
+// person's holdings of a VM together are its charge; everyone else's as
+// one sum.
 func (l *Ledger) held(e *Entry, in map[*Entry]bool, now time.Time) Held {
 	h := Held{Need: l.need(e, in), Free: l.free(in, now), Mine: []Holding{}}
 	var mine uint64
 	for _, o := range l.admitted {
-		if in[o] || o == e || o.vm && l.sessionsIn(o) > 0 {
+		if in[o] || o == e || e.Athanor == "" || o.Athanor != e.Athanor {
 			continue
 		}
 		c := l.charge(o, now)
-		if o.Machine != nil {
-			c = l.shareOf(o, now)
+		switch {
+		case o.vm:
+			c = l.computerBytes(o, now)
+		case o.Machine != nil:
+			c = o.reading
 		}
-		if e.Athanor != "" && o.Athanor == e.Athanor {
-			kind := o.Kind
-			if o.vm {
-				kind = o.kind
-			}
-			holding := Holding{Kind: kind, Bytes: c}
-			if o.Role == e.Role {
-				holding.Subject = o.Subject
-			}
-			h.Mine = append(h.Mine, holding)
-			mine += c
+		holding := Holding{Kind: o.Kind, Bytes: c}
+		if o.Role == e.Role && !o.vm {
+			holding.Subject = o.Subject
 		}
+		h.Mine = append(h.Mine, holding)
+		mine += c
 	}
 	h.Others = sub(l.used(in, now), mine)
 	return h
-}
-
-// shareOf is what the session o holds of its VM's charge: its own reading
-// and an even share of the rest, the first of the VM's sessions taking
-// what does not divide; or, where their readings pass the charge, its part
-// of the charge by its reading. The VM's sessions together hold its charge.
-func (l *Ledger) shareOf(o *Entry, now time.Time) uint64 {
-	var readings uint64
-	var in []*Entry
-	for _, e := range l.admitted {
-		if e.Machine == o.Machine {
-			readings += e.reading
-			in = append(in, e)
-		}
-	}
-	total := l.charge(o.Machine, now)
-	n := uint64(len(in))
-	parts := make([]uint64, len(in))
-	var given uint64
-	for i, e := range in {
-		if readings <= total {
-			parts[i] = e.reading + (total-readings)/n
-		} else {
-			hi, lo := bits.Mul64(e.reading, total)
-			parts[i], _ = bits.Div64(hi, lo, readings)
-		}
-		given += parts[i]
-	}
-	parts[0] += total - given
-	return parts[slices.Index(in, o)]
 }
