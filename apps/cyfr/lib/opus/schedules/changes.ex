@@ -17,7 +17,7 @@ defmodule Opus.Schedules.Changes do
   schedule's person it no longer waits for them (`Cyfr.Bus.Attention`'s
   `removed`, its id the schedule's and its outcome `withdrawn`), so a
   failing schedule deleted leaves their attention stream. Both run under
-  the schedule's lock (`Cyfr.Bus.Schedules.serialized/2`), so once
+  the schedule's lock (`Cyfr.Bus.Schedules.serialized/3`), so once
   `removed` has left, a later `changed` reads the deleted row and
   announces nothing. Under the lock the row is read only while this
   member holds its slot (`Arca.CronSchedule.get_held/2`): a member that
@@ -31,7 +31,7 @@ defmodule Opus.Schedules.Changes do
   @doc "The row `schedule_id` as it reads now, announced as `changed`."
   @spec changed(Prima.Actor.t(), String.t()) :: :ok
   def changed(%Prima.Actor{} = actor, schedule_id) when is_binary(schedule_id) do
-    Schedules.serialized(schedule_id, fn ->
+    Schedules.serialized(actor.instance, schedule_id, fn ->
       case Arca.CronSchedule.get_held(actor, schedule_id) do
         {:ok, %{kind: "schedule", status: status} = row} when status != "deleted" ->
           broadcast(actor, payload(actor, :changed, row))
@@ -58,7 +58,7 @@ defmodule Opus.Schedules.Changes do
   """
   @spec removed(Prima.Actor.t(), map()) :: :ok
   def removed(%Prima.Actor{} = actor, %{id: id, kind: "schedule"} = row) do
-    Schedules.serialized(id, fn ->
+    Schedules.serialized(actor.instance, id, fn ->
       case Arca.CronSchedule.get_held(actor, id) do
         {:ok, _held} ->
           broadcast(actor, payload(actor, :removed, row))

@@ -136,7 +136,7 @@ defmodule Compendium.Cascade do
   # schedule's lock and only while this member holds its slot. A feed's
   # row is not a schedule's.
   defp announce_removed(actor, %{kind: "schedule"} = removed) do
-    Schedules.serialized(removed.id, fn ->
+    Schedules.serialized(actor.instance, removed.id, fn ->
       payload =
         Schedules.new(actor, :removed, Schedules.row_fields(removed))
 

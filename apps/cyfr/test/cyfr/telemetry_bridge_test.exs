@@ -225,7 +225,7 @@ defmodule Cyfr.TelemetryBridgeTest do
 
   defp listen(topic) do
     case topic do
-      "tenant:" <> _ -> :ok = Bus.subscribe(actor(), topic)
+      "i:" <> _ -> :ok = Bus.subscribe(actor(), topic)
       _global -> :ok = Bus.subscribe_global(instance(), topic)
     end
   end
@@ -313,6 +313,27 @@ defmodule Cyfr.TelemetryBridgeTest do
         # Anything else the same event put on this topic.
         flush()
       end
+    end
+
+    # An opening that has ended, as the bridge meets it once its CYFR is
+    # open again: the same id under another activation than the live one.
+    # Each event is dropped before it is read or built, so the topics of
+    # the CYFR's live opening, which carry its id alone, hear nothing.
+    test "an event of an opening that has ended reaches none of its CYFR's topics" do
+      %Prima.Instance{} = live = instance()
+      assert Cyfr.Instances.live?(live)
+      ended = %{live | activation: Prima.Instance.new_activation()}
+      refute Cyfr.Instances.live?(ended)
+
+      count_drops(self())
+      for {_event, _metadata, topic, _expected} <- cases(), do: listen(topic)
+
+      for {event, metadata, _topic, _expected} <- cases() do
+        :telemetry.execute(event, %{count: 1}, %{metadata | instance: ended})
+        assert_received {:dropped, %{count: 1}, %{event: ^event}}
+      end
+
+      refute_received %_{instance: %Prima.Instance{}}
     end
 
     # An archive names no person: the thread is read when its message is
