@@ -34,7 +34,7 @@ fn args ->
       ["admit", identifier] ->
         directory = Sanctum.directory_url()
 
-        with {:ok, token} <- Application.fetch_env(:sanctum, :setup_token),
+        with token when is_binary(token) <- Sanctum.setup_token(instance),
              {:ok, head} <- Sanctum.IdentityFreshness.fresh!(instance, identifier, directory: directory),
              {:ok, %{person: person}} <-
                Sanctum.Newcomer.admit(instance, {:setup, token}, %{

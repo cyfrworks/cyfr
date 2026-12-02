@@ -66,7 +66,7 @@
 #       from the request alone.
 #
 #   clock
-#       The database's time (`Arca.ServerMetaStorage.now!/1`): the start of
+#       The database's time (`Arca.ServerMetaStorage.now!/0`): the start of
 #       a window a stored time is held to.
 #
 #   shared USER_ID REF SHARE_ID
@@ -325,7 +325,7 @@ fn args ->
         answer.(%{destination: binding.destination, binding_digest: digest})
 
       ["clock"] ->
-        answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!(instance))})
+        answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!())})
 
       ["shared", user_id, ref, share_id] ->
         ctx = person_ctx.(user_id)
@@ -348,7 +348,7 @@ fn args ->
         usage =
           rows_of.(Ecto.Query.from(u in Arca.Schemas.ShareUsage, where: u.share_id == ^share_id))
 
-        now = Arca.ServerMetaStorage.now!(instance)
+        now = Arca.ServerMetaStorage.now!()
 
         answer.(%{
           bindings: bindings,

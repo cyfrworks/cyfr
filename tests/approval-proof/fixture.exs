@@ -18,7 +18,7 @@
 # the proof wrote, by path, so nothing of it rides the command line.
 #
 #   clock
-#       The database's time (`Arca.ServerMetaStorage.now!/1`).
+#       The database's time (`Arca.ServerMetaStorage.now!/0`).
 #
 #   publish SESSION_TOKEN DIR NAME VERSION
 #       The tincture under DIR committed into the person's athanor as the
@@ -212,7 +212,7 @@ fn args ->
 
     case args do
       ["clock"] ->
-        answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!(instance))})
+        answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!())})
 
       ["publish", token, dir, name, version] ->
         {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
@@ -356,7 +356,7 @@ fn args ->
 
         # The database's time once every row is read: the end of the window a
         # stored time is held to.
-        now = Arca.ServerMetaStorage.now!(instance)
+        now = Arca.ServerMetaStorage.now!()
 
         answer.(%{
           now: DateTime.to_iso8601(now),

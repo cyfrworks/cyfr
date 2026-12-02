@@ -12,7 +12,7 @@
 # here and never serialized.
 #
 #   clock
-#       The database's time (`Arca.ServerMetaStorage.now!/1`): the start of
+#       The database's time (`Arca.ServerMetaStorage.now!/0`): the start of
 #       the run's window, which every stored time is held to.
 #
 #   state ANA_SESSION_TOKEN|- BEA_USER_ID|- PAYLOAD_DIGESTS_JSON
@@ -173,7 +173,7 @@ fn args ->
       end
     end
 
-    today = fn -> DateTime.to_date(Arca.ServerMetaStorage.now!(instance)) end
+    today = fn -> DateTime.to_date(Arca.ServerMetaStorage.now!()) end
 
     # A row as its table holds it: every column, read by its schema.
     stored = fn schema, id ->
@@ -313,7 +313,7 @@ fn args ->
 
     case args do
       ["clock"] ->
-        answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!(instance))})
+        answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!())})
 
       ["state", ana_token, bea_id, payload_digests] ->
         # Every row of each table, whole, none picked out. The owner's reads
@@ -400,7 +400,7 @@ fn args ->
 
         # The database's time once every row is read: the end of the window a
         # stored time is held to, and the today a use row's day is.
-        now = Arca.ServerMetaStorage.now!(instance)
+        now = Arca.ServerMetaStorage.now!()
 
         answer.(%{
           now: DateTime.to_iso8601(now),

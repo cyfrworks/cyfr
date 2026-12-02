@@ -469,16 +469,16 @@ fn args ->
             client_id =
               if first? do
                 token = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
-                configured = Application.fetch_env(:sanctum, :setup_token)
-                Application.put_env(:sanctum, :setup_token, token)
+                # The opening's own setup token for this one hello: the
+                # values the CYFR handed Sanctum, the token alone replaced,
+                # then put back whatever the hello did.
+                {:ok, opened} = Sanctum.Values.fetch(instance)
+                :ok = Sanctum.open(instance, %{opened | setup_token: token})
 
                 try do
                   hello.(account, seed, {:setup, token})
                 after
-                  case configured do
-                    {:ok, value} -> Application.put_env(:sanctum, :setup_token, value)
-                    :error -> Application.delete_env(:sanctum, :setup_token)
-                  end
+                  :ok = Sanctum.open(instance, opened)
                 end
               else
                 hello.(account, seed, nil)
