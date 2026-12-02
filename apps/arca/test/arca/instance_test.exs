@@ -403,6 +403,32 @@ defmodule Arca.InstanceTest do
              ]
     end
 
+    test "an SQLite file of something else is refused as another schema, byte for byte as " <>
+           "it was",
+         %{dir: dir} do
+      {instance, target} = opening(dir, "inventory.db")
+      {:ok, conn} = Exqlite.Sqlite3.open(target.database)
+      :ok = Exqlite.Sqlite3.execute(conn, "CREATE TABLE inventory (value TEXT)")
+      :ok = Exqlite.Sqlite3.execute(conn, "INSERT INTO inventory VALUES ('kept')")
+      :ok = Exqlite.Sqlite3.close(conn)
+      before = File.read!(target.database)
+
+      assert {:error, {:wrong_schema, sentence}} = Arca.Instance.start_link({instance, target})
+      assert sentence =~ target.database
+      assert sentence =~ "not a CYFR's database"
+      refute sentence =~ "Delete"
+      assert File.read!(target.database) == before
+      refute Process.whereis(Arca.Instance)
+    end
+
+    test "an empty file is built as a fresh one", %{dir: dir} do
+      {instance, target} = opening(dir)
+      File.write!(target.database, "")
+
+      start_supervised!({Arca.Instance, {instance, target}})
+      assert read_meta(target.database, "instance_id") == instance.id
+    end
+
     test "a file it cannot make is refused, with nothing started", %{dir: dir} do
       blocker = Path.join(dir, "not-a-folder")
       File.write!(blocker, "")
