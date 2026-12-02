@@ -19,8 +19,8 @@ defmodule Opus.Host.Question do
   the runner takes once for each call of the guest's `ask`. Its request's
   digest (`request_digest/3`) is taken before masking. In order:
 
-    1. Two admissions of one key are serialized on this member, the one
-       that issued the attempt and so receives all of its calls.
+    1. Two admissions of one key are serialized in this BEAM, the one
+       whose opening issued the attempt and so receives all of its calls.
     2. `Sanctum.Questions.find/4` by the key: an ask already admitted, a
        retry's or the first of two at once, answers what its row holds,
        its decision or the same wait, and spends nothing; the same number

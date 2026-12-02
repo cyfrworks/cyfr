@@ -78,8 +78,8 @@ defmodule Opus.Browser do
   ## A window whose thread is put away
 
   A window stands while its thread does. The holder hears its person's
-  list of threads (`Cyfr.Bus.threads/2`, `Cyfr.Bus.ThreadListed`) on
-  whatever member it runs, and each announcement that a thread was
+  list of threads (`Cyfr.Bus.threads/2`, `Cyfr.Bus.ThreadListed`), and
+  each announcement that a thread was
   archived or left the list (deleted) makes it read, then, every window
   it holds: one whose thread is gone or archived, or a crew member's
   thread's window whose room is gone or archived, is closed by a request
@@ -797,7 +797,7 @@ defmodule Opus.Browser do
     owner = self()
     browser = Programs.browser(instance, athanor_id, user_id)
     actor = Prima.Actor.in_athanor(instance, athanor_id)
-    # Its person's list of threads, on every member: what puts a thread
+    # Its person's list of threads: what puts a thread
     # away is announced there (the moduledoc's "A window whose thread is
     # put away").
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.threads(actor, user_id))

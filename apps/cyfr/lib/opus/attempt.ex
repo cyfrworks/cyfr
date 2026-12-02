@@ -219,7 +219,7 @@ defmodule Opus.Attempt do
   @nonce_ttl_ms 60_000
 
   @owner_check_ms 1_000
-  # A root's asks a minute on this member, shared by every run under it.
+  # A root's asks a minute in this BEAM, shared by every run under it.
   @asks_per_window 60
   @ask_window_ms 60_000
 
@@ -584,7 +584,7 @@ defmodule Opus.Attempt do
     ask's `texts` (its `summary` and `operation`) it also masks them with
     the attempt's masking set and takes one ask from the root's allowance
     (`Prima.RateLimiter`, #{@asks_per_window} a minute under every run of
-    the root on this member); with nil it takes nothing, so the host can
+    the root in this BEAM); with nil it takes nothing, so the host can
     check the attempt is live around a wait.
   - `{:complete, outcome}` closes the run with the outcome's output:
     `{:ok, masked_output}`, or `{:error, {:failed, message}}` when the close
@@ -1937,7 +1937,7 @@ defmodule Opus.Attempt do
     })
   end
 
-  # A root's asks are paced on this member, shared by every run under it:
+  # A root's asks are paced in this BEAM, shared by every run under it:
   # a flood guard on its own work, as a root's emit budget is, not an
   # authority. The limiter answers whole seconds; the wire carries
   # milliseconds.
