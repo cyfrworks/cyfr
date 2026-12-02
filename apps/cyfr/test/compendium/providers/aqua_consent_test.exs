@@ -641,7 +641,7 @@ defmodule Compendium.Providers.AquaConsentTest do
 
     framed =
       for(name <- names, do: %{"name" => name, "body" => body, "files" => []})
-      |> Aqua.Reader.scrolls(Aqua.Reader.token())
+      |> Aqua.Reader.scrolls(Aqua.Reader.token(ctx.instance))
       |> byte_size()
 
     assert Enum.sum(Enum.map(names, &(byte_size(&1) + byte_size(body)))) < 131_072

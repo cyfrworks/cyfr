@@ -287,7 +287,9 @@ defmodule Compendium.AgentSourceTest do
           url: "https://127.0.0.1:9/#{name}"
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
+      end)
     end
 
     write_agent!(ctx, "aqua", &%{&1 | tools: ["gh:search", "gh:issues", "wiki:read" | &1.tools]})

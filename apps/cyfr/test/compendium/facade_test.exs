@@ -40,6 +40,7 @@ defmodule Compendium.FacadeTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Arca.Test.SuiteBoot.instance(),
         %{name: "Facade #{n}", owner_user_id: user, created_by: user},
         ["facade-#{n}"]
       )

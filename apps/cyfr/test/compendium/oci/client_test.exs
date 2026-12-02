@@ -121,7 +121,10 @@ defmodule Compendium.OCI.ClientTest do
 
     setup %{registry: registry, a: a, agent: agent} do
       {pusher, user} = Sanctum.TestContext.person!(a, %{email: "averages@example.com"})
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "alice")
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, "alice")
+
       :ok = CredentialStore.put_push_token(pusher, registry, "alice", "tok_a", "personal")
       allow(agent, ["Bearer tok_a"])
 

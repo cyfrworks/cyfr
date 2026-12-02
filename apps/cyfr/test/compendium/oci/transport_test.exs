@@ -153,7 +153,7 @@ defmodule Compendium.OCI.TransportTest do
     # the repository's first segment — sealed around `plaintext`.
     defp plant!(%Sanctum.Context{user_id: user_id}, plaintext) do
       aad = Sanctum.CipherAAD.registry_token(user_id, @registry, "testns")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt(plaintext, aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), plaintext, aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{

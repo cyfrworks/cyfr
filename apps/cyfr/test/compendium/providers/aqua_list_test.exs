@@ -95,6 +95,7 @@ defmodule Compendium.Providers.AquaListTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Arca.Test.SuiteBoot.instance(),
         %{name: "Aqua list #{n}", owner_user_id: user, created_by: user},
         ["aqua-list-#{n}"]
       )

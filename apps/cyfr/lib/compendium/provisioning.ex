@@ -310,8 +310,8 @@ defmodule Compendium.Provisioning do
 
   # Where an attempt stopped, recorded on the row under the claim it
   # holds; a claim a successor took records nothing.
-  defp failed(instance, _claim, %{id: athanor_id}, {:error, :claim_lost}),
-    do: Athanor.lost(instance, athanor_id)
+  defp failed(_instance, _claim, %{id: athanor_id}, {:error, :claim_lost}),
+    do: Athanor.lost(athanor_id)
 
   defp failed(instance, claim, athanor, {:error, {:closure, detail}}),
     do: Athanor.record_failure(instance, claim, athanor, :closure, detail)
@@ -357,7 +357,7 @@ defmodule Compendium.Provisioning do
            :ok <- Athanor.bootstrap_consents_for(ctx, claim, pulled.entry_ref) do
         {:ok, pulled}
       else
-        {:error, :claim_lost} -> Athanor.lost(instance, athanor_id)
+        {:error, :claim_lost} -> Athanor.lost(athanor_id)
         other -> other
       end
     end)
@@ -463,11 +463,11 @@ defmodule Compendium.Provisioning do
       :ok ->
         case Athanor.holding(instance, athanor.id, claim) do
           :ok -> bootstrap_synced(ctx, claim, athanor.id)
-          {:error, :claim_lost} -> Athanor.lost(instance, athanor.id)
+          {:error, :claim_lost} -> Athanor.lost(athanor.id)
         end
 
       {:error, :claim_lost} ->
-        Athanor.lost(instance, athanor.id)
+        Athanor.lost(athanor.id)
     end
 
     :ok
@@ -554,7 +554,7 @@ defmodule Compendium.Provisioning do
   defp bootstrap_synced(ctx, claim, athanor_id) do
     case Athanor.bootstrap_consents(ctx, claim) do
       {:error, :claim_lost} ->
-        Athanor.lost(ctx.instance, athanor_id)
+        Athanor.lost(athanor_id)
 
       {:ok, %{minted: minted, revised: revised}} when minted != [] or revised != [] ->
         Logger.info(
