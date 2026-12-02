@@ -56,6 +56,7 @@ defmodule Cyfr.Application do
     Cyfr.Instances.install_participants!(
       Cyfr.participants() ++
         CyfrWeb.participants() ++
+        Emissary.Web.participants() ++
         Opus.participants() ++
         Aqua.participants() ++
         Compendium.participants() ++
