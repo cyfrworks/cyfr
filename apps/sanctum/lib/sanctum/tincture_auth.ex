@@ -297,7 +297,7 @@ defmodule Sanctum.TinctureAuth do
              | :ip_not_allowed
              | :identity_stale
              | :unavailable}
-  def verify_asset_credential(instance, credential, opts \\ [])
+  def verify_asset_credential(%Prima.Instance{} = instance, credential, opts \\ [])
       when is_binary(credential) and is_list(opts) do
     with {:ok, claims, version_digest, expires} <- asset_claims(credential),
          {:ok, %{now: now}} <-
@@ -591,7 +591,7 @@ defmodule Sanctum.TinctureAuth do
              | :ip_not_allowed
              | :identity_stale
              | :unavailable}
-  def verify_frame_credential(instance, bearer, opts \\ [])
+  def verify_frame_credential(%Prima.Instance{} = instance, bearer, opts \\ [])
       when is_binary(bearer) and is_list(opts) do
     held? = Keyword.get(opts, :held, false)
 

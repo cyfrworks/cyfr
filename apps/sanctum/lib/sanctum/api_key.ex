@@ -491,7 +491,7 @@ defmodule Sanctum.ApiKey do
       iex> meta.name
       "my-key"
   """
-  def validate(instance, key, opts \\ []) when is_binary(key) do
+  def validate(%Prima.Instance{} = instance, key, opts \\ []) when is_binary(key) do
     client_ip = Keyword.get(opts, :client_ip)
 
     if looks_like_key?(key) do
