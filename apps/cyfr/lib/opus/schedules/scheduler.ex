@@ -875,6 +875,10 @@ defmodule Opus.Schedules.Scheduler do
             else: rerun_claimed(occurrence, acc, generation)
         end)
 
+      # Closed since its slot was read: its next opening recovers it.
+      {:error, :instance_closed} ->
+        state
+
       {:error, :database_error} ->
         recover_later(state)
     end
@@ -929,6 +933,10 @@ defmodule Opus.Schedules.Scheduler do
       :held ->
         # A peer took the occurrence between this member's read and its
         # take: theirs to run, and nothing is written here.
+        state
+
+      # Closed since its slot was read: its next opening recovers it.
+      {:error, :instance_closed} ->
         state
 
       {:error, :database_error} ->
@@ -1025,6 +1033,10 @@ defmodule Opus.Schedules.Scheduler do
   defp fire_schedule(instance, schedule_id, state) do
     case CronSchedule.get_for_daemon(instance, schedule_id) do
       {:error, :not_found} ->
+        state
+
+      # Closed since its slot was read: its next opening arms the row.
+      {:error, :instance_closed} ->
         state
 
       {:error, :database_error} ->
@@ -1137,6 +1149,10 @@ defmodule Opus.Schedules.Scheduler do
             # member that lost its slot wrote nothing and recorded no
             # error, and defers as a lost generation does.
             defer_occurrence(instance, schedule.id, state)
+
+          # Closed before the claim reached its file: nothing was claimed.
+          {:error, :instance_closed} ->
+            state
 
           {:error, :database_error} ->
             # The claim's commit may have happened, leaving this member's
