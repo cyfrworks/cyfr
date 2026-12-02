@@ -399,6 +399,27 @@ defmodule Arca.PlatformSettingsTest do
                {{:ok, 480}, {:ok, 120}}
     end
 
+    test "an installation of the defaults ages A's and B's cached values at once",
+         %{a: a, b: b} do
+      assert {PlatformSettings.effective(a, "a_rate"), PlatformSettings.effective(b, "a_rate")} ==
+               {{:ok, 120}, {:ok, 120}}
+
+      # The same row behind each cache, then the host installs again.
+      for instance <- [a, b] do
+        {1, _} =
+          Arca.Instance.bind(instance, fn ->
+            Arca.Repo.insert_all(PlatformSettings.Row, [
+              %{key: "a_rate", value: "480", revision: 99, set_at: DateTime.utc_now()}
+            ])
+          end)
+      end
+
+      PlatformSettings.install_defaults!(@defaults)
+
+      assert {PlatformSettings.effective(a, "a_rate"), PlatformSettings.effective(b, "a_rate")} ==
+               {{:ok, 480}, {:ok, 480}}
+    end
+
     test "a cached value goes with its opening: a later opening of the CYFR reads its store",
          %{a: a} do
       assert PlatformSettings.effective(a, "a_rate") == {:ok, 120}

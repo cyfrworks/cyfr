@@ -282,7 +282,6 @@ defmodule Arca.Cache.Keys do
   """
   @spec match_every(atom()) :: tuple()
   def match_every(:established), do: {:established, :_, :_, :_}
-  def match_every(:identity_unreachable), do: {:identity_unreachable, :_, :_}
 
   def match_every(kind) when is_map_key(@athanor_kinds, kind),
     do: {:_, List.to_tuple([kind | List.duplicate(:_, @athanor_kinds[kind] - 1)])}

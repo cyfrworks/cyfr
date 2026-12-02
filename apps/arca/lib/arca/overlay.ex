@@ -1811,7 +1811,7 @@ defmodule Arca.Overlay do
   facade write, so the storage cap applies as for any write — or
   `{:error, reason}` to write nothing and answer that.
 
-  Serialized against EVERY writer of the object, on every node: the read
+  Serialized against EVERY writer of the object: the read
   answers the object's precondition
   (`c:Arca.Storage.get_for_update/2`) and the write carries it
   (`c:Arca.Storage.put_if_match/4`), so the bytes `fun` was given are

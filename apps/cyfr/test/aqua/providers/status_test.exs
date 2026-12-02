@@ -12,8 +12,9 @@ defmodule Aqua.Providers.StatusTest do
   channel.
   """
 
-  # The storage reserve's latch is the node's, a platform setting is
-  # cached per node, and the status watch is the named one.
+  # The storage reserve's latch is the suite's opening's, which every test
+  # of it shares, a platform setting is cached per opening, and the status
+  # watch is the named one.
   use ExUnit.Case, async: false
 
   alias Aqua.Providers.Status, as: Provider

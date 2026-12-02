@@ -45,19 +45,22 @@ defmodule Cyfr.StorageReserve do
       path and renames it into place, so the path holds a whole reserve
       or none. A monitor that finds the lock taken stays `depleted` for
       that poll and finds the file there on its next. A failed allocation
-      stays `depleted`.
+      stays `depleted`. A whole file already there, made by this monitor
+      or another, has taken the reserve's bytes: a `depleted` monitor that
+      finds it comes back as `ok` does, at the mark. So two CYFRs on one
+      filesystem come back together, and a root on another filesystem
+      comes back at the mark while the file is there.
 
   The last opening's close leaves the file: it is the host's. Nothing
-  stores the latch; each boot derives it. A file of the reserve's size
-  present at boot means the reserve is held: it is allocated again in
-  place, a no-op for one already allocated, and the latch is `ok` when
-  every reading is at the mark. Without the file — a monitor freed it,
-  or it was never made — the boot takes the `depleted` rule: the file is
-  made, and the latch is `ok`, only above the mark plus the reserve. So a
-  restart while `depleted` stays `depleted` until space is freed, and a
-  crash that lost the file's directory entry (no directory is synced)
-  reads as no file, never as a reserve held. A boot below the mark, or
-  one whose reading fails, is `depleted`.
+  stores the latch; each boot derives it, by the `depleted` rule, and
+  writes the file only as a maker: a whole file present at boot means the
+  reserve is held, and the latch is `ok` when every reading is at the
+  mark. Without the file — a monitor freed it, or it was never made — the
+  file is made, and the latch is `ok`, only above the mark plus the
+  reserve. So a restart while `depleted` stays `depleted` until space is
+  freed, and a crash that lost the file's directory entry (no directory
+  is synced) reads as no file, never as a reserve held. A boot below the
+  mark, or one whose reading fails, is `depleted`.
 
   Without a directory, as the test suite starts it, no file is kept and
   the local storage roots alone are read, with the same mark and the same
@@ -214,33 +217,12 @@ defmodule Cyfr.StorageReserve do
   # The latch
   # ---------------------------------------------------------------------------
 
-  defp boot(state) do
-    latch = if held?(state), do: steady(state), else: recover(state)
-    settle(state, latch)
-  end
+  # A boot takes the `depleted` rule: it writes the file only through
+  # `make/1`, as every opening's boot may run at once.
+  defp boot(state), do: settle(state, recover(state))
 
   defp polled(%{latch: :ok} = state), do: settle(state, steady(state))
   defp polled(%{latch: :depleted} = state), do: settle(state, recover(state))
-
-  # A reserve file of the reserve's size, allocated again in place. One of
-  # another size, or one that cannot be, is removed, and the boot takes the
-  # `depleted` rule.
-  defp held?(%{directory: nil}), do: false
-
-  defp held?(%{directory: directory, bytes: bytes, disk: disk}) do
-    file = file(directory)
-
-    case File.stat(file) do
-      {:ok, %File.Stat{type: :regular, size: ^bytes}} ->
-        disk.allocate(file, bytes) == :ok or remove(file)
-
-      {:ok, _other} ->
-        remove(file)
-
-      {:error, _absent} ->
-        false
-    end
-  end
 
   # `ok`: every reading at the mark, and the file there. Another opening's
   # monitor may have freed it: its freed bytes are not this one's headroom.
@@ -252,9 +234,17 @@ defmodule Cyfr.StorageReserve do
     end
   end
 
-  # `depleted`: every reading above the mark plus the reserve, and the
-  # file allocated and synced where there is a directory.
-  defp recover(state) do
+  # `depleted`: a whole file there takes the `steady` rule, since its maker,
+  # this monitor or another, has already taken the reserve's bytes; without
+  # one, every reading above the mark plus the reserve, and the file made
+  # where there is a directory.
+  defp recover(%{directory: directory} = state) when is_binary(directory) do
+    if present?(state), do: steady(state), else: replenish(state)
+  end
+
+  defp recover(state), do: replenish(state)
+
+  defp replenish(state) do
     case lowest(state) do
       :unguarded -> :ok
       {:ok, free} when free > 2 * state.bytes -> allocate(state)

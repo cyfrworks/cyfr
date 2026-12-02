@@ -226,18 +226,28 @@ defmodule Arca.CacheTest do
       end
     end
 
+    # Each kind's rows, put under its own key function, are what
+    # match_every/1 of that kind finds: the patterns' arities agree with
+    # the key functions for every kind.
     test "match_every/1 matches a kind's rows of every athanor and CYFR", %{a: a, b: b} do
-      on_exit(fn -> for key <- every_key(a) ++ every_key(b), do: Cache.invalidate(key) end)
+      keys = every_key(a) ++ every_key(b)
+      on_exit(fn -> for key <- keys, do: Cache.invalidate(key) end)
 
-      for key <- every_key(a) ++ every_key(b), do: :ok = Cache.put(key, :row)
+      for key <- keys, do: :ok = Cache.put(key, :row)
+      by_kind = Enum.group_by(keys, fn {_id, inner} -> elem(inner, 0) end)
+      ours = [a.instance.id, b.instance.id]
 
-      assert Cache.match(Keys.match_every(:scope_usage)) |> Enum.map(&elem(&1, 0)) |> Enum.sort() ==
-               Enum.sort([
-                 Keys.scope_usage_bytes(a, "public"),
-                 Keys.scope_usage_files(a, "public"),
-                 Keys.scope_usage_bytes(b, "public"),
-                 Keys.scope_usage_files(b, "public")
-               ])
+      # Of the rows matched, this test's two CYFRs' (other tests cache too).
+      matched = fn kind ->
+        for {{id, _inner} = key, _value} <- Cache.match(Keys.match_every(kind)),
+            id in ours,
+            do: key
+      end
+
+      assert Map.new(by_kind, fn {kind, _keys} -> {kind, Enum.sort(matched.(kind))} end) ==
+               Map.new(by_kind, fn {kind, keys} -> {kind, Enum.sort(keys)} end)
+
+      assert map_size(by_kind) == 11
 
       :ok = Cache.delete_match(Keys.match_every(:entry_meta))
 

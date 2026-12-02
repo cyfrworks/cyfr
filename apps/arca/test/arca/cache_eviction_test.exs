@@ -74,9 +74,7 @@ defmodule Arca.CacheEvictionTest do
       [
         {instance.id, {:vault_oauth_pending, "state_same"}},
         {instance.id, {:device_ticket, "digest_same"}},
-        {instance.id, {:sign_in_request, "challenge_same"}},
         {instance.id, {:sign_in_registry_nonce, "nonce_same"}},
-        {instance.id, {:sign_in_new_passkey, "per_same", "ref_same"}},
         Arca.Cache.Keys.established(instance, "hash_same", "focus_same"),
         Arca.Cache.Keys.tincture_scan_running(actor)
       ]
@@ -100,7 +98,44 @@ defmodule Arca.CacheEvictionTest do
 
     Arca.Cache.Sweeper.sweep()
 
-    assert Enum.map(protected, &Arca.Cache.get/1) == List.duplicate({:ok, :held}, 15)
+    assert Enum.map(protected, &Arca.Cache.get/1) == List.duplicate({:ok, :held}, 11)
     assert Enum.map(evictable, &Arca.Cache.get/1) == [:miss, :miss]
+  end
+
+  # A sign-in request and its new-passkey wait are what the login, setup
+  # and invitation pages hold for whoever asks, with no account: bounded
+  # per address alone, so they stay evictable, and the cap bounds the
+  # table however many addresses ask. Evicted, the person is asked again.
+  test "a stranger's sign-in requests past the cap leave the table at its cap, and the protected kinds stay" do
+    table = Arca.Cache.table_name()
+    instance = Arca.Test.SuiteBoot.instance()
+    max = Arca.Cache.max_entries()
+
+    protected = [
+      {instance.id, {:vault_oauth_pending, "state_held"}},
+      {instance.id, {:device_ticket, "digest_held"}},
+      {instance.id, {:sign_in_registry_nonce, "nonce_held"}},
+      {:login_passkey_ticket, "ticket_held"},
+      Arca.Cache.Keys.established(instance, "hash_held", "focus_held"),
+      Arca.Cache.Keys.tincture_scan_running(Prima.Actor.in_athanor(instance, "ath_held"))
+    ]
+
+    asked =
+      for i <- 1..(max + 500) do
+        if rem(i, 2) == 0,
+          do: {instance.id, {:sign_in_request, "challenge_#{i}"}},
+          else: {instance.id, {:sign_in_new_passkey, "per_#{i}", "ref_#{i}"}}
+      end
+
+    on_exit(fn -> for key <- protected ++ asked, do: Arca.Cache.invalidate(key) end)
+
+    # The protected rows nearest to expiry: without the spare they would go first.
+    for key <- protected, do: :ok = Arca.Cache.put(key, :held, 30_000)
+    for key <- asked, do: :ok = Arca.Cache.put(key, %{request: :held}, 300_000)
+
+    Arca.Cache.Sweeper.sweep()
+
+    assert {:ets.info(table, :size) <= max, Enum.map(protected, &Arca.Cache.get/1)} ==
+             {true, List.duplicate({:ok, :held}, 6)}
   end
 end

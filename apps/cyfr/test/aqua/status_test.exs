@@ -11,7 +11,8 @@ defmodule Aqua.StatusTest do
   which every read sees at once.
   """
 
-  # The latch is the node's and the watch is the named one.
+  # The latch is the suite's opening's, which every test of it shares, and
+  # the watch is the named one.
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.Instances

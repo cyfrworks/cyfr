@@ -277,7 +277,8 @@ defmodule Arca.PlatformSettings do
   @doc """
   Install the host's declaration: `%{key => %{default: term, stale: :refuse
   | :serve}}`, plain values, a pinned key's map carrying `pinned: term`
-  too. Replaces any earlier installation and drops every cached value.
+  too. Replaces any earlier installation and ages every opening's cached
+  values: each is read from its store again.
   Raises on a malformed declaration or a value JSON cannot hold.
   """
   @spec install_defaults!(installed()) :: :ok
@@ -303,8 +304,8 @@ defmodule Arca.PlatformSettings do
           malformed!()
       end)
 
-    # The earlier installation's cached values go with it, and so do the
-    # ones cached under this one's keys.
+    # Every value cached before, under the earlier installation or read
+    # meanwhile under this one's keys, ages before and after the swap.
     drop_cached()
     :persistent_term.put(@installed, installed)
     drop_cached()
@@ -355,8 +356,10 @@ defmodule Arca.PlatformSettings do
     ArgumentError -> :ok
   end
 
-  # Every opening's cached values age at once; an opening's table holds
-  # them until it goes or a read replaces them, and none is answered again.
+  # Every opening's cached values age at once. An opening's table holds
+  # them until it goes or a read replaces them: none is answered as fresh
+  # again, but a `:serve` key whose store cannot answer falls back to its
+  # aged value, an earlier installation's default included.
   defp drop_cached do
     :atomics.add(installation(), 1, 1)
     :ok
