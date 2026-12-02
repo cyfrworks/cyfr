@@ -15,16 +15,15 @@ defmodule Cyfr.Bus do
 
   ## Scopes
 
-    * `:tenant` — prefixed `tenant:<athanor_id>:` (`prefix/1`), built from
-      an actor. `broadcast/3` publishes only when the topic's prefix, the
-      actor's athanor and the payload's athanor agree and the payload is
+    * `:tenant` — prefixed `i:<instance_id>:tenant:<athanor_id>:`
+      (`prefix/1`), built from an actor: its CYFR and its athanor.
+      `broadcast/3` publishes only when the topic's prefix, the actor's
+      CYFR and athanor and the payload's athanor agree and the payload is
       the struct declared for the topic; otherwise it answers
       `{:error, :cross_tenant}` and emits `[:cyfr, :bus, :publish_refused]`.
       `subscribe/2` refuses a topic outside the actor's own prefix.
     * `:global` — deliberately unscoped by athanor, each with the reason
-      its row gives (`topics/0`), and one CYFR's: PubSub carries each
-      under `"i:" <> id <> ":"`, which this module alone puts, while the
-      rows and every caller name the topic without it. Only those topics pass
+      its row gives (`topics/0`). Only those topics pass
       `broadcast_global/3`, `subscribe_global/2` and
       `unsubscribe_global/2`.
     * `:page` — one page instance talking to the views nested beside it,
@@ -32,6 +31,15 @@ defmodule Cyfr.Bus do
     * `:host` — the host's own topics, which carry no CYFR (`instances`,
       `health_check:<nonce>`): `broadcast_host/2`, `subscribe_host/1` and
       `unsubscribe_host/1`.
+
+  A tenant or global topic is one CYFR's, under `"i:" <> id <> ":"`, the
+  id of the instance the actor or the call names, which this module alone
+  puts: a tenant topic's builder takes it from the actor (`prefix/1`), and
+  a global topic's caller names the topic without it, the bus putting it
+  on as it reaches PubSub. The roster's templates name each topic within
+  its CYFR. Two CYFRs that hold the same athanor id hold two topics, so a
+  process subscribed to both hears each message once, on its CYFR's
+  topic.
 
   ## The CYFR a message is about
 
@@ -375,7 +383,7 @@ defmodule Cyfr.Bus do
       consumers: ["PrismWeb.ShellLive"],
       reason:
         "one person's layout was published, on that person's own topic, so their open " <>
-          "shells read it again and no other member's hear it"
+          "shells read it again and no other person's hear it"
     },
     %{
       key: :thread,
@@ -399,7 +407,7 @@ defmodule Cyfr.Bus do
       consumers: ["stream:prompt.changes"],
       reason:
         "a record that waits on one person moved, on that person's own topic, so no other " <>
-          "member learns of it; it carries the record's kind and ref, what happened to it " <>
+          "person learns of it; it carries the record's kind and ref, what happened to it " <>
           "(its fact) and its expiry, and a client reads the record from its owner under " <>
           "its own session"
     },
@@ -412,7 +420,7 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.TelemetryBridge", "Opus.Schedules.Changes"],
       consumers: ["stream:attention.changes"],
       reason:
-        "what waits for one person, on that person's own topic, so no other member learns " <>
+        "what waits for one person, on that person's own topic, so no other person learns " <>
           "of it: a reference to a record its owner keeps, never a second record"
     },
     %{
@@ -437,7 +445,7 @@ defmodule Cyfr.Bus do
       consumers: ["PrismWeb.ProgramsLive", "PrismWeb.ShellLive"],
       reason:
         "one person's running program sessions moved, on that person's own topic, so their " <>
-          "pages list them and no other member learns what they run; it carries what " <>
+          "pages list them and no other person learns what they run; it carries what " <>
           "`Opus.Programs.running/1` answers and nothing a program printed or was typed"
     },
     # --- global: unscoped on purpose ---
@@ -475,7 +483,7 @@ defmodule Cyfr.Bus do
       template: "sanctum:caller_invalidated",
       producers: ["Cyfr.TelemetryBridge"],
       consumers: ["Cyfr.StandingWatch", "CyfrWeb.ContextGuard"],
-      reason: "drops a cached authorization decision on every member"
+      reason: "drops a session's cached authorization decision wherever its CYFR holds one"
     },
     %{
       key: :sessions,
@@ -497,7 +505,7 @@ defmodule Cyfr.Bus do
       consumers: ["Emissary.Web.FrameSocket"],
       reason:
         "the subject is the person whose frame it is: a frame's stream connection " <>
-          "ends its subscriptions at once on every member when its frame credential " <>
+          "ends its subscriptions at once when its frame credential " <>
           "is suspended or revoked"
     },
     %{
@@ -564,8 +572,8 @@ defmodule Cyfr.Bus do
       producers: ["Opus.Schedules.Scheduler"],
       consumers: ["Aqua.ScheduleNotes"],
       reason:
-        "a committed completion heard on every member; only the issuing member's " <>
-          "subscriber acts, so a peer's delivery writes nothing twice"
+        "a committed completion of any athanor's schedule; it only wakes the consumer, " <>
+          "which drains that athanor's notes"
     },
     %{
       key: :schedule_turns,
@@ -576,7 +584,7 @@ defmodule Cyfr.Bus do
       producers: ["Opus.Schedules.Scheduler"],
       consumers: ["Aqua.ScheduleTurns"],
       reason:
-        "a committed claim of an Aqua line heard on every member; it only wakes the " <>
+        "a committed claim of an Aqua line of any athanor; it only wakes the " <>
           "consumer, which starts only the claims its own boot holds"
     },
     %{
@@ -589,8 +597,8 @@ defmodule Cyfr.Bus do
       consumers: ["Aqua.PageCalls"],
       reason:
         "a page's call is held where the person's browser runs, and the runner of its " <>
-          "thread may run on another member: every member hears it, and the thread's " <>
-          "claim decides which runner takes it"
+          "thread hears it from outside that page: the thread's claim decides which " <>
+          "runner takes it"
     },
     %{
       key: :crew_deliveries,
@@ -601,8 +609,8 @@ defmodule Cyfr.Bus do
       producers: ["Aqua.Tape"],
       consumers: ["Aqua.Crew"],
       reason:
-        "a committed crew record heard on every member; it only wakes the consumer, " <>
-          "whose job claim lets one member deliver it"
+        "a committed crew record of any athanor; it only wakes the consumer, " <>
+          "whose job claim delivers it once"
     },
     %{
       key: :settings_changed,
@@ -747,18 +755,26 @@ defmodule Cyfr.Bus do
   end
 
   @doc """
-  The tenant prefix of `actor`'s athanor: `tenant:<athanor_id>:`. An actor
-  with a nil or empty athanor is a bug and raises; there is no default
-  tenant to route to.
+  The tenant prefix of `actor`'s athanor in its CYFR:
+  `i:<instance_id>:tenant:<athanor_id>:`. An actor with no instance, or
+  with a nil or empty athanor, is a bug and raises; there is no default
+  CYFR or tenant to route to.
   """
   @spec prefix(Actor.t()) :: String.t()
-  def prefix(%Actor{athanor_id: athanor_id}) when is_binary(athanor_id) and athanor_id != "",
-    do: @tenant <> athanor_id <> ":"
+  def prefix(%Actor{instance: %Prima.Instance{} = instance, athanor_id: athanor_id})
+      when is_binary(athanor_id) and athanor_id != "",
+      do: of(instance, @tenant <> athanor_id <> ":")
 
-  def prefix(%Actor{athanor_id: athanor_id}) do
+  def prefix(%Actor{instance: %Prima.Instance{}, athanor_id: athanor_id}) do
     raise ArgumentError,
           "a tenant topic requires an actor with a non-empty athanor_id, " <>
             "got #{Prima.LoggerContext.shape(athanor_id)}"
+  end
+
+  def prefix(%Actor{instance: instance}) do
+    raise ArgumentError,
+          "a tenant topic requires an actor of a CYFR, " <>
+            "got #{Prima.LoggerContext.shape(instance)}"
   end
 
   def prefix(other) do
@@ -1022,7 +1038,7 @@ defmodule Cyfr.Bus do
     committed!("broadcast/3")
 
     with {:ok, athanor_id} <- tenant_of(actor),
-         {:ok, row} <- tenant_row(topic, athanor_id),
+         {:ok, row} <- tenant_row(topic, actor),
          true <- row.struct == module,
          true <- Map.get(payload, :athanor_id) == athanor_id,
          {:ok, payload} <- named(payload, actor.instance) do
@@ -1131,8 +1147,9 @@ defmodule Cyfr.Bus do
   defp named(_payload, _instance), do: :error
 
   @doc """
-  Subscribe the calling process to the tenant topic `topic`, which must
-  lie under `actor`'s prefix: `{:error, :cross_tenant}` otherwise.
+  Subscribe the calling process to the tenant topic `topic` of `actor`'s
+  CYFR, which must lie under `actor`'s prefix: `{:error, :cross_tenant}`
+  otherwise.
   """
   @spec subscribe(Actor.t(), String.t()) :: :ok | {:error, term()}
   def subscribe(%Actor{} = actor, topic) when is_binary(topic) do
@@ -1202,10 +1219,11 @@ defmodule Cyfr.Bus do
 
   defp standing_topics, do: [sessions(), caller_invalidated_global(), athanor_archived_global()]
 
-  # The PubSub topic of `instance`'s global topic `topic`: one per CYFR,
-  # so one CYFR's subscribers hear only its facts and its close
-  # unsubscribes no other's. The catalog and every caller name the topic
-  # without it; this module alone builds it.
+  # The PubSub topic of `instance`'s global topic `topic`, and the head of
+  # each of its tenant topics (`prefix/1`): one per CYFR, so one CYFR's
+  # subscribers hear only its facts and its close unsubscribes no other's.
+  # The catalog and every caller of a global topic name it without the
+  # head; this module alone builds it.
   defp of(%Prima.Instance{id: id}, topic) when is_binary(id), do: "i:" <> id <> ":" <> topic
 
   # A process's subscription to `topic`, once: PubSub keeps one entry of
@@ -1223,23 +1241,26 @@ defmodule Cyfr.Bus do
   # Classification
   # ---------------------------------------------------------------------------
 
-  defp tenant_of(%Actor{athanor_id: athanor_id}) when is_binary(athanor_id) and athanor_id != "",
-    do: {:ok, athanor_id}
+  # A tenant topic is its CYFR's: an actor of no instance has none.
+  defp tenant_of(%Actor{instance: %Prima.Instance{}, athanor_id: athanor_id})
+       when is_binary(athanor_id) and athanor_id != "",
+       do: {:ok, athanor_id}
 
   defp tenant_of(_actor), do: :error
 
   defp own_topic(actor, topic) do
-    with {:ok, athanor_id} <- tenant_of(actor),
-         {:ok, row} <- tenant_row(topic, athanor_id) do
+    with {:ok, _athanor_id} <- tenant_of(actor),
+         {:ok, row} <- tenant_row(topic, actor) do
       {:ok, row}
     else
       _ -> {:error, :cross_tenant}
     end
   end
 
-  # The tenant row `topic` names under `athanor_id`'s own prefix.
-  defp tenant_row(topic, athanor_id) do
-    own = @tenant <> athanor_id <> ":"
+  # The tenant row `topic` names under `actor`'s own prefix, its CYFR's and
+  # its athanor's.
+  defp tenant_row(topic, actor) do
+    own = prefix(actor)
 
     if String.starts_with?(topic, own),
       do:
@@ -1300,6 +1321,13 @@ defmodule Cyfr.Bus do
     })
 
     {:error, :cross_tenant}
+  end
+
+  defp topic_key("i:" <> rest) do
+    case String.split(rest, ":", parts: 2) do
+      [_instance, @tenant <> _ = topic] -> topic_key(topic)
+      _ -> nil
+    end
   end
 
   defp topic_key(@tenant <> rest) do

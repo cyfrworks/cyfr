@@ -75,7 +75,9 @@ defmodule CyfrWeb.SSE do
 
   The key carries the credential, not only the person: API-key callers
   share a nil `user_id`, and each key has its own budget, so one chatty
-  integration never starves the others of its athanor.
+  integration never starves the others of its athanor. It carries the
+  CYFR's id first: two CYFRs that hold the same athanor, person and
+  credential ids hold separate budgets, each under its own setting.
 
   A claim is one reservation: the slots held under the key are counted
   and the new one registered under one lock on the key, so two claims
@@ -106,8 +108,9 @@ defmodule CyfrWeb.SSE do
   def release_slot(tag, %Context{} = ctx) when is_atom(tag),
     do: CyfrWeb.SSE.Registry.unregister(slot_key(tag, ctx))
 
-  defp slot_key(tag, %Context{} = ctx),
-    do: {tag, ctx.athanor_id, ctx.user_id, ctx.api_key_id || ctx.session_token_hash}
+  defp slot_key(tag, %Context{instance: %Prima.Instance{id: instance_id}} = ctx),
+    do:
+      {instance_id, {tag, ctx.athanor_id, ctx.user_id, ctx.api_key_id || ctx.session_token_hash}}
 
   @doc """
   The monotonic deadline for a stream opened now, from `instance`'s

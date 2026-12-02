@@ -458,7 +458,9 @@ defmodule Emissary.Web.MCPTransportTest do
 
     cond do
       is_binary(topic) ->
-        ["tenant", athanor_id, "progress", "request", request_id] = String.split(topic, ":")
+        ["i", _instance, "tenant", athanor_id, "progress", "request", request_id] =
+          String.split(topic, ":")
+
         actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id)
 
         for phase <- phases do
