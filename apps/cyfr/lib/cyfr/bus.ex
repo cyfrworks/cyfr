@@ -529,9 +529,13 @@ defmodule Cyfr.Bus do
       producers: ["Cyfr.Instances.Owner"],
       consumers: [
         "Aqua.Crew",
+        "Aqua.PageCalls",
         "Aqua.RunnerRecovery",
         "Aqua.ScheduleNotes",
         "Aqua.ScheduleTurns",
+        "Cyfr.StandingWatch",
+        "Emissary.External.Reconciler",
+        "Opus.ArchiveWatch",
         "Opus.Brain.Cleanup",
         "Opus.Schedules.Scheduler"
       ],

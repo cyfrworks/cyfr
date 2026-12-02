@@ -216,7 +216,12 @@ defmodule Emissary.Web.MCPTransportTest do
       Cyfr.Test.Settings.put("mcp_subscription_max_ms", 5_000)
 
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
+
+      {:ok, session} =
+        Sanctum.Session.create(ctx,
+          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       {:ok, ctx: ctx, session: session}
     end
 
@@ -265,7 +270,7 @@ defmodule Emissary.Web.MCPTransportTest do
     # refresh past its bound, and a session of theirs.
     defp remote_session! do
       n = System.unique_integer([:positive])
-      Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+      Cyfr.Test.SanctumValues.exposure!(:public)
 
       {:ok, user} =
         Sanctum.Test.People.linked(%{
@@ -310,7 +315,7 @@ defmodule Emissary.Web.MCPTransportTest do
       task = open_listen(conn, session.token, 11)
       await_open(task)
 
-      {:ok, _} = Sanctum.Session.revoke_all_for_user(ctx.user_id)
+      {:ok, _} = Sanctum.Session.revoke_all_for_user(ctx.instance, ctx.user_id)
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert elapsed < 4_000

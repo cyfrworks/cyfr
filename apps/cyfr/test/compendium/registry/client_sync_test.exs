@@ -507,8 +507,8 @@ defmodule Compendium.Registry.ClientSyncTest do
         )
 
       entitle!(credential_key(c.ctx, c.ref), c)
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, :not_owner} =
                Provider.handle("entry", c.ctx, %{
@@ -658,7 +658,7 @@ defmodule Compendium.Registry.ClientSyncTest do
       {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
           user_id: ctx.user_id,
           registry: registry,
           namespace_slug: "alice",

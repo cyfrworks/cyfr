@@ -532,11 +532,11 @@ defmodule Opus.Host.ChildrenTest do
       assert Prima.Slots.status(Opus.Slots).child_active == children_before
 
       # A repeat finds it ended and is harmless; the child's own host calls
-      # are lost, its attempt having stopped in every CYFR.
+      # are answered ended, its row having ended under its runner's claim.
       assert %{"ok" => true} =
                AttemptFixtures.call(fixture, "release_child", %{"child_key" => key})
 
-      assert %{"v" => 4, "error" => "lost"} == fail!(child, "late")
+      assert %{"v" => 4, "error" => "ended"} == fail!(child, "late")
     end
 
     test "another parent's child, a key no child carries, or a name that is no key, is lost",
@@ -578,19 +578,15 @@ defmodule Opus.Host.ChildrenTest do
   end
 
   describe "a calling attempt that is ending" do
-    test "once cancelled, its attempt stops, and a tool call and a child asked after are lost",
+    test "once cancelled, answers a tool call and a child ended, and its attempt stops",
          %{ctx: ctx} do
       fixture = caller!(ctx, authority(tools: ["tools.list"]))
 
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, fixture.execution_id)
 
-      # The cancel's stop reaches the attempt before any call, and its
-      # runner's kill finds nothing on the scripted service: it stops, and
-      # with no live attempt of the run in any CYFR each call is refused
-      # before its body.
+      assert %{"v" => 4, "error" => "ended"} == tool(fixture, "tools", %{"action" => "list"})
       wait_until(fn -> not Process.alive?(fixture.pid) end)
-      assert %{"v" => 4, "error" => "lost"} == tool(fixture, "tools", %{"action" => "list"})
-      assert %{"v" => 4, "error" => "lost"} == admit(fixture, "#{@target}:1.0.0", %{})
+      assert %{"v" => 4, "error" => "ended"} == admit(fixture, "#{@target}:1.0.0", %{})
     end
   end
 

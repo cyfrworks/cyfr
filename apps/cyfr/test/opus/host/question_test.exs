@@ -108,19 +108,16 @@ defmodule Opus.Host.QuestionTest do
     assert no_questions?(ctx)
   end
 
-  test "an attempt whose row a cancel ended answers its ask ended and stops, its wait after " <>
-         "is lost, and nothing is recorded",
+  test "an attempt whose row a cancel ended is answered ended, its ask and its wait, and " <>
+         "nothing is recorded",
        %{ctx: ctx} do
     fixture = AttemptFixtures.attached!(ctx: ctx)
     assert {:ok, _} = Opus.cancel(ctx, fixture.execution_id)
 
     assert AttemptFixtures.call(fixture, "question_ask", @ask) == %{"v" => 4, "error" => "ended"}
 
-    # No open CYFR holds a live attempt of the run: refused before its body.
-    Prima.Test.Wait.wait_until(fn -> not Process.alive?(fixture.pid) end)
-
     assert AttemptFixtures.call(fixture, "question_wait", %{"ask_no" => 1, "max_wait_ms" => 0}) ==
-             %{"v" => 4, "error" => "lost"}
+             %{"v" => 4, "error" => "ended"}
 
     assert no_questions?(ctx)
   end

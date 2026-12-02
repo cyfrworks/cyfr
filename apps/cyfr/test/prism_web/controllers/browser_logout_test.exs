@@ -141,10 +141,11 @@ defmodule PrismWeb.BrowserLogoutTest do
 
   test "a sign-out at the other address lands signed out there and leaves the session standing",
        %{conn: conn} do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+    Cyfr.Test.Instances.route_hosts!()
+    Cyfr.Test.SanctumValues.browser!({:proxy, Cyfr.Test.Instances.origin(:a)})
     browser = signed_in!(conn)
 
-    elsewhere = sign_out(Sanctum.ClientIp.put_ingress(build_conn(), :proxy), browser)
+    elsewhere = sign_out(CyfrWeb.ConnCase.at(build_conn(), :a), browser)
 
     assert redirected_to(elsewhere) == "/login?error=signed_out"
     assert signs_in?(browser.cookie)

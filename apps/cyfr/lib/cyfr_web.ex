@@ -58,6 +58,7 @@ defmodule CyfrWeb do
       SSE,
       SSE.Registry,
       SafeRedirect,
+      SessionCookie,
       SignInResponse,
       Telemetry
     ],

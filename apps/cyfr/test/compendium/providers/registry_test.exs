@@ -125,7 +125,7 @@ defmodule Compendium.Providers.RegistryTest do
       {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
           user_id: ctx.user_id,
           registry: registry,
           namespace_slug: "damagedslug",
@@ -154,7 +154,7 @@ defmodule Compendium.Providers.RegistryTest do
       {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
           user_id: ctx.user_id,
           registry: registry,
           namespace_slug: "alice",

@@ -73,6 +73,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
           match?(
             {:child_zero, _},
             Sanctum.Authority.step(
+              Arca.Test.SuiteBoot.instance(),
               bottom,
               :call,
               Gen.invoke_at(bottom, meta, "r:evil.corp.s#{i}", need),
@@ -87,6 +88,7 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
       # The pool is shared: the ROOT cannot call either.
       assert {:deny, :invoke_budget_exhausted} =
                Sanctum.Authority.step(
+                 Arca.Test.SuiteBoot.instance(),
                  auth,
                  :call,
                  Gen.invoke_at(
@@ -99,11 +101,20 @@ defmodule Sanctum.Authority.DepthBudgetPropertyTest do
                )
 
       # Releasing re-admits exactly as many as were released.
-      Enum.each(1..cap, &Sanctum.Authority.release_invoke(auth.budget.id, "chg_s#{&1}"))
+      Enum.each(
+        1..cap,
+        &Sanctum.Authority.release_invoke(
+          Arca.Test.SuiteBoot.instance(),
+          auth.budget.id,
+          "chg_s#{&1}"
+        )
+      )
+
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
       assert {:child_zero, _} =
                Sanctum.Authority.step(
+                 Arca.Test.SuiteBoot.instance(),
                  bottom,
                  :call,
                  Gen.invoke_at(

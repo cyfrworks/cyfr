@@ -43,6 +43,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     {:ok, consent} =
       Arca.ConsentStorage.mint_profile_with_revision(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: profile_id,
           athanor_id: ctx.athanor_id,

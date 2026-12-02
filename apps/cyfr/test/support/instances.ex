@@ -19,8 +19,10 @@ defmodule Cyfr.Test.Instances do
 
   Routing: `route_hosts!/0` installs `Cyfr.Test.Instances.Resolver` for
   the calling test, which answers the proxy listener's host
-  `a.cyfr.test` with A and `b.cyfr.test` with B, and everything else
-  `:unknown`; the resolver the test found is put back when it exits.
+  `a.cyfr.test` with A and `b.cyfr.test` with B, the loopback listener
+  with A as the configured resolver answers it with its one CYFR, and
+  everything else `:unknown`; the resolver the test found is put back
+  when it exits.
 
   The database: `checkout!/1` checks a connection out of each opening's
   pool for the test (`Arca.Test.Sandbox.owner!/2`) and binds the test's
@@ -156,8 +158,10 @@ end
 defmodule Cyfr.Test.Instances.Resolver do
   @moduledoc """
   The resolver `Cyfr.Test.Instances.route_hosts!/0` installs: the proxy
-  listener's `a.cyfr.test` is A, `b.cyfr.test` is B, and every other
-  route is `:unknown`. It opens nothing at boot and holds no file.
+  listener's `a.cyfr.test` is A, `b.cyfr.test` is B, the loopback
+  listener is A (the suite's CYFR, as the configured resolver answers
+  loopback with its one), and every other route is `:unknown`. It opens
+  nothing at boot and holds no file.
   """
 
   @behaviour Cyfr.Instances.Resolver
@@ -174,6 +178,8 @@ defmodule Cyfr.Test.Instances.Resolver do
 
   def acquire(%Cyfr.Instances.Route{entry: :proxy, host: "b.cyfr.test"}),
     do: {:ok, Cyfr.Test.Instances.b()}
+
+  def acquire(%Cyfr.Instances.Route{entry: :loopback}), do: {:ok, Cyfr.Test.Instances.a()}
 
   def acquire(%Cyfr.Instances.Route{}), do: {:error, :unknown}
 end

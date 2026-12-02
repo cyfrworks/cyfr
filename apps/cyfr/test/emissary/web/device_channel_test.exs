@@ -188,7 +188,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       assert challenge.purpose == :connect
       # This home as certificates name it.
-      assert challenge.home == Sanctum.private_address()
+      assert challenge.home == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
       assert challenge.athanor == glass.cert.athanor
       assert challenge.client_id == glass.client_id
       assert challenge.device_key == glass.pub
@@ -380,7 +380,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       state = proven(device)
 
       # The denial archives the person's own athanor.
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(Arca.Test.SuiteBoot.instance(), user)
 
       assert_refused_answering(
         send_frame(state, intent_message("int_1", "pairing.list", %{})),
@@ -734,7 +734,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
     test "on a public CYFR with the directory unreachable it pauses: closed 1013 unavailable, the pairing standing",
          %{device: device, user: user, dir: dir, account: account} do
-      Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+      Cyfr.Test.SanctumValues.exposure!(:public)
       state = proven(device)
       {token, _timer} = state.keepalive
 
@@ -834,7 +834,9 @@ defmodule Emissary.Web.DeviceChannelTest do
       {state, ticket, session_id} = unlock!(state, device)
       assert state.sessions == [session_id]
 
-      {:ok, %{token: token}} = Sanctum.DeviceUnlock.redeem(ticket, :loopback, nil)
+      {:ok, %{token: token}} =
+        Sanctum.DeviceUnlock.redeem(Arca.Test.SuiteBoot.instance(), ticket, :loopback, nil)
+
       before = Arca.Repo.get!(Arca.Schemas.Session, session_id).expires_at
       # sleep-ok: the clock ticks so the slide's expiry comes after the one read before it
       Process.sleep(5)
@@ -847,14 +849,18 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       DeviceChannel.terminate(:normal, state)
       assert Arca.Repo.get(Arca.Schemas.Session, session_id) == nil
-      assert {:error, :invalid_session} = Sanctum.Session.load(token)
+
+      assert {:error, :invalid_session} =
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token)
     end
 
     test "a channel that stays open but stops reporting slides nothing, and its session ends at the bound",
          %{session_ctx: session_ctx} do
       device = protected!(session_ctx)
       {state, ticket, session_id} = unlock!(proven(device), device)
-      {:ok, %{token: token}} = Sanctum.DeviceUnlock.redeem(ticket, :loopback, nil)
+
+      {:ok, %{token: token}} =
+        Sanctum.DeviceUnlock.redeem(Arca.Test.SuiteBoot.instance(), ticket, :loopback, nil)
 
       # The device was last heard now; its session ends a second later
       # unless it reports again.
@@ -876,14 +882,18 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       # sleep-ok: the session's one-second bound (soon, above) passes with no report
       Process.sleep(1_100)
-      assert {:error, :invalid_session} = Sanctum.Session.load(token)
+
+      assert {:error, :invalid_session} =
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token)
     end
 
     test "a ticket the channel's end leaves unspent redeems nothing", %{session_ctx: session_ctx} do
       device = protected!(session_ctx)
       {state, ticket, _session_id} = unlock!(proven(device), device)
       DeviceChannel.terminate({:shutdown, :closed}, state)
-      assert {:error, :invalid_ticket} = Sanctum.DeviceUnlock.redeem(ticket, :loopback, nil)
+
+      assert {:error, :invalid_ticket} =
+               Sanctum.DeviceUnlock.redeem(Arca.Test.SuiteBoot.instance(), ticket, :loopback, nil)
     end
 
     test "the storage report is held for the person's devices, and two states of one volume are refused",
@@ -897,7 +907,11 @@ defmodule Emissary.Web.DeviceChannelTest do
       assert {:ok, state} = send_frame(state, report)
 
       assert %{root: :unencrypted, data: :encrypted} =
-               Sanctum.DeviceUnlock.storage(state.client.athanor_id, device.client_id)
+               Sanctum.DeviceUnlock.storage(
+                 state.client.instance,
+                 state.client.athanor_id,
+                 device.client_id
+               )
 
       contradictory =
         Device.encode({:capabilities, %{capabilities: ["root_encrypted", "root_unknown"]}})
@@ -1279,7 +1293,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       {grant_id, _grant, state} = open_stream!(state, "s1")
 
       # The denial archives the person's own athanor, and says so.
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(Arca.Test.SuiteBoot.instance(), user)
 
       assert_receive %Cyfr.Bus.AthanorArchived{} = announcement, 2_000
 
@@ -1554,7 +1568,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       assert {:sign_in_request, %{request: request}} = decoded(json)
       assert request.purpose == :sign_in
-      assert request.audience == Sanctum.private_address()
+      assert request.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
       assert {:asked, "pcl_" <> _, ^request} = state.hello
 
       # The wait is the request's own, not the challenge's: what is left of
@@ -1906,7 +1920,13 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       {state, device} = admitted
       assert state.hello == :admitted
-      {:ok, user} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+
+      {:ok, user} =
+        Sanctum.Tenancy.Users.get_by_identifier(
+          Arca.Test.SuiteBoot.instance(),
+          account.identifier
+        )
+
       assert device.cert.identifier == account.identifier
 
       assert [
@@ -1954,7 +1974,12 @@ defmodule Emissary.Web.DeviceChannelTest do
         assert invitations() == before
         assert device_clients() == devices
         assert installs() == listed
-        assert {:error, :not_found} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+
+        assert {:error, :not_found} =
+                 Sanctum.Tenancy.Users.get_by_identifier(
+                   Arca.Test.SuiteBoot.instance(),
+                   account.identifier
+                 )
       end
     end
 
@@ -1982,7 +2007,12 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       assert invitations() == before
       assert device_clients() == [] and installs() == []
-      assert {:error, :not_found} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+
+      assert {:error, :not_found} =
+               Sanctum.Tenancy.Users.get_by_identifier(
+                 Arca.Test.SuiteBoot.instance(),
+                 account.identifier
+               )
     end
 
     # Decided (#4406): the device road admits no one the page's road at the
@@ -2006,14 +2036,19 @@ defmodule Emissary.Web.DeviceChannelTest do
         )
 
       peer = hex(install_key)
-      assert Sanctum.Link.reach(peer) == {:standing, install.id}
+      assert Sanctum.Link.reach(Arca.Test.SuiteBoot.instance(), peer) == {:standing, install.id}
       {:ok, %{invitation: browser, code: code}} = Sanctum.Invitations.create(ctx, nil)
       listed = installs()
 
       {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
       {state, device} = admitted(state, request, key)
       assert state.hello == :admitted
-      {:ok, %{id: user_id}} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+
+      {:ok, %{id: user_id}} =
+        Sanctum.Tenancy.Users.get_by_identifier(
+          Arca.Test.SuiteBoot.instance(),
+          account.identifier
+        )
 
       assert [%{user_id: ^user_id, id: client_id}] = device_clients()
       assert client_id == device.client_id
@@ -2127,12 +2162,19 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       {state, request} = asked(hello_message(account, key, {:invitation, code}), tunneled(peer))
       {_state, _device} = admitted(state, request, key)
-      {:ok, %{id: user_id}} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+
+      {:ok, %{id: user_id}} =
+        Sanctum.Tenancy.Users.get_by_identifier(
+          Arca.Test.SuiteBoot.instance(),
+          account.identifier
+        )
+
       before = invitations()
       listed = installs()
       {:ok, hash} = Sanctum.Invitations.code_hash(code)
 
-      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(code, peer)
+      assert {:error, :invitation_invalid} =
+               Sanctum.Invitations.lookup(Arca.Test.SuiteBoot.instance(), code, peer)
 
       assert {:ok, %{user: %{id: ^user_id}, session_token: _token}} =
                page_sign_in(account, {:invitation, hash}, peer)
@@ -2636,7 +2678,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   # account at a scripted directory with one device key, not yet admitted
   # here.
   defp account(_context) do
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Arca.Repo.delete_all(Arca.Schemas.User)
     tls = DirectoryServer.tls()
     DirectoryServer.listen!()
@@ -2800,7 +2842,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   # the first person made from an installation's request.
   defp invited(_context) do
     first = Sanctum.Test.People.first!()
-    on_exit(fn -> Sanctum.Link.changed_all() end)
+    on_exit(fn -> Sanctum.Link.changed_all(Arca.Test.SuiteBoot.instance()) end)
     :ok = Sanctum.Link.channel_open("cyfr://link/1/4000/device-channel-test")
     tunnel_key = :crypto.strong_rand_bytes(32)
     ctx = admin_of(first.id)
@@ -2839,6 +2881,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
     {:ok, _admitted} =
       Sanctum.Newcomer.admit(
+        Arca.Test.SuiteBoot.instance(),
         {:invitation, hash},
         %{identifier: other.identifier, directory_url: dir.url, head_hash: head.head_hash},
         peer: peer
@@ -2879,10 +2922,17 @@ defmodule Emissary.Web.DeviceChannelTest do
     binding = {:browser, "channel-#{System.unique_integer([:positive])}"}
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:sign_in, binding, admission: admission, entry: :tunnel)
+      Sanctum.SignIn.request(Arca.Test.SuiteBoot.instance(), :sign_in, binding,
+        admission: admission,
+        entry: :tunnel
+      )
 
     answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
-    Sanctum.SignIn.answer(answer, binding, entry: :tunnel, peer: peer)
+
+    Sanctum.SignIn.answer(Arca.Test.SuiteBoot.instance(), answer, binding,
+      entry: :tunnel,
+      peer: peer
+    )
   end
 
   # The account's person held here, and the invitation's installation as
@@ -2917,7 +2967,9 @@ defmodule Emissary.Web.DeviceChannelTest do
   # The account's person, held here before its hello: let in by an open
   # door with the account's device, which is paired.
   defp held!(%{account: account, key: key, first: first}) do
-    {:ok, _allow} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+    {:ok, _allow} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", first.id)
+
     Sanctum.Test.Devices.admitted!(account, key).user
   end
 

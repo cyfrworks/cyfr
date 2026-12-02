@@ -124,12 +124,15 @@ defmodule Sanctum.Decisions do
   (required) and may name `:call_id` (`call_id!/1`), `:request_id`
   (default the context's), `:parent_call_id`, `:tool` and `:action`. The
   identity is the context's when one exists and none otherwise: a refusal
-  before authentication has no actor and a null tenant. `inserted_at` is
+  before authentication, given the route's instance, has no actor and a
+  null tenant, and is filed under that CYFR. `inserted_at` is
   now. `open/3` records it.
   """
-  @spec refused(Context.t() | nil, term(), keyword()) :: Decision.t()
+  @spec refused(Context.t() | Prima.Instance.t() | nil, term(), keyword()) :: Decision.t()
   def refused(ctx, reason, fields)
-      when (is_nil(ctx) or is_struct(ctx, Context)) and is_list(fields) do
+      when (is_nil(ctx) or is_struct(ctx, Context) or is_struct(ctx, Prima.Instance)) and
+             is_list(fields) do
+    ctx = if is_struct(ctx, Context), do: ctx, else: nil
     fields = Map.new(fields)
     refusal = Sanctum.Refusals.classify(reason)
 
@@ -150,18 +153,29 @@ defmodule Sanctum.Decisions do
   end
 
   @doc """
-  Append `decision` under the context's actor — or under none, for a
-  refusal before any caller was established — with the request-log row
+  Append `decision` under the context's actor — or under the route's
+  instance alone, for a refusal before any caller was established — with the request-log row
   that projects it (`Sanctum.RequestLog.opened/3`; `projection` names
   its `:method` and `:input`), then emit the decision's event whether or
   not the append landed, and the loss event when it did not. Always
   `:ok`.
+
+  `nil` is a request no CYFR admitted: its decision has no file to be
+  written to, so it is emitted, counted lost (`kind: :unavailable`) and
+  logged, and written to none.
   """
-  @spec open(Context.t() | nil, Decision.t(), map()) :: :ok
+  @spec open(Context.t() | Prima.Instance.t() | nil, Decision.t(), map()) :: :ok
   def open(ctx, decision, projection \\ %{})
 
+  def open(nil, %Decision{} = decision, projection) when is_map(projection) do
+    decision = stored(decision)
+    emit(decision)
+    Logger.warning("[Sanctum.Decisions] a refusal no CYFR admitted is written to no file")
+    lost(%AuditFailure{kind: :unavailable, stage: :append})
+  end
+
   def open(ctx, %Decision{} = decision, projection)
-      when (is_nil(ctx) or is_struct(ctx, Context)) and is_map(projection) do
+      when (is_struct(ctx, Context) or is_struct(ctx, Prima.Instance)) and is_map(projection) do
     decision = stored(decision)
     appended = append(ctx, decision, projection)
     emit(decision)
@@ -184,9 +198,9 @@ defmodule Sanctum.Decisions do
   and `:failed` otherwise. The loss event when it cannot be written.
   Always `:ok`.
   """
-  @spec close(Context.t() | nil, String.t(), map()) :: :ok
+  @spec close(Context.t() | Prima.Instance.t(), String.t(), map()) :: :ok
   def close(ctx, call_id, %{result: result} = completion)
-      when (is_nil(ctx) or is_struct(ctx, Context)) and is_binary(call_id) do
+      when (is_struct(ctx, Context) or is_struct(ctx, Prima.Instance)) and is_binary(call_id) do
     case finish(ctx, call_id, result, completion) do
       :ok -> :ok
       {:error, %AuditFailure{} = failure} -> lost(failure)
@@ -305,7 +319,9 @@ defmodule Sanctum.Decisions do
     }
   end
 
-  defp actor(nil), do: nil
+  # A refusal before any caller is filed under the route's instance alone
+  # (`Arca.DecisionLog.append/3` takes an actor or an instance).
+  defp actor(%Prima.Instance{} = instance), do: instance
   defp actor(%Context{} = ctx), do: Context.actor(ctx)
 
   defp tenant?(%Context{athanor_id: id}), do: is_binary(id) and id != ""

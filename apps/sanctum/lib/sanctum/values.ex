@@ -46,7 +46,7 @@ defmodule Sanctum.Values do
   def put(%Prima.Instance{id: id, activation: activation}, values) do
     # A new activation of the same CYFR replaces the last one's values, and
     # no key derived under the last one survives it.
-    :ets.match_delete(@keys, {{id, :_, :_, :_}, :_})
+    :ets.match_delete(@keys, {{id, :_, :_, :_, :_}, :_})
     :ets.insert(@values, {id, activation, values})
     :ok
   end
@@ -55,7 +55,7 @@ defmodule Sanctum.Values do
   @spec drop(Prima.Instance.t()) :: :ok
   def drop(%Prima.Instance{id: id, activation: activation}) do
     :ets.match_delete(@values, {id, activation, :_})
-    :ets.match_delete(@keys, {{id, activation, :_, :_}, :_})
+    :ets.match_delete(@keys, {{id, activation, :_, :_, :_}, :_})
     :ok
   end
 
@@ -87,10 +87,20 @@ defmodule Sanctum.Values do
   end
 
   @doc false
-  # A derived cipher key of `instance`, memoized for its activation.
-  @spec derived(Prima.Instance.t(), String.t(), atom(), (-> binary())) :: binary()
-  def derived(%Prima.Instance{id: id, activation: activation}, label, purpose, derive) do
-    key = {id, activation, label, purpose}
+  # A derived cipher key of `instance`, memoized for its activation and for
+  # the master it was derived from, so a key derived from one keyring is
+  # never answered for another handed over under the same activation. A key
+  # derived while the opening closes is not kept past its `drop/1`: the row
+  # is put and the activation checked after, and taken back when it ended.
+  @spec derived(Prima.Instance.t(), String.t(), atom(), binary(), (-> binary())) :: binary()
+  def derived(
+        %Prima.Instance{id: id, activation: activation} = instance,
+        label,
+        purpose,
+        master,
+        derive
+      ) do
+    key = {id, activation, label, purpose, :crypto.hash(:sha256, master)}
 
     case :ets.lookup(@keys, key) do
       [{^key, dk}] ->
@@ -99,6 +109,7 @@ defmodule Sanctum.Values do
       [] ->
         dk = derive.()
         :ets.insert(@keys, {key, dk})
+        if fetch(instance) == :error, do: :ets.delete(@keys, key)
         dk
     end
   end

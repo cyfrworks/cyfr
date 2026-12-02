@@ -608,13 +608,13 @@ defmodule Emissary.External.Proxy do
 
     with {:ok, grant} <- inherited_grant(ctx, attrs.parent_execution_id),
          admission =
-           [grant: grant, verify: &Sanctum.ExecutionStanding.verify/1]
+           [grant: grant, verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)]
            |> maybe_put(:charge, Keyword.get(opts, :hold))
            |> maybe_put(:step, Keyword.get(opts, :step)),
          {:ok, staged} <- stage(ctx, id, "input", input, class),
          {:ok, attempt} <-
            admit(ctx.instance, attrs, [{:payloads, [staged]} | admission], staged) do
-      {:ok, watch} = Opus.start_lease_watch(id, attempt)
+      {:ok, watch} = Opus.start_lease_watch(ctx.instance, id, attempt)
 
       try do
         answer = call.()
@@ -724,7 +724,7 @@ defmodule Emissary.External.Proxy do
                Map.put(attrs, :payloads, [staged]),
                attempt,
                grant: grant,
-               verify: &Sanctum.ExecutionStanding.verify/1
+               verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
              ) do
           {:ok, _} ->
             result

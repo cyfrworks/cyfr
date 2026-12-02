@@ -156,7 +156,7 @@ defmodule Compendium.OCI.TransportTest do
       {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), plaintext, aad)
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
           user_id: user_id,
           registry: @registry,
           namespace_slug: "testns",

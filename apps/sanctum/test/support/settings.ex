@@ -59,10 +59,13 @@ defmodule Sanctum.Test.Settings do
   @doc "Store `value` under `key` for the rest of the calling test."
   @spec put(String.t(), term()) :: :ok
   def put(key, value) when is_binary(key) do
-    ExUnit.Callbacks.on_exit({__MODULE__, key}, fn -> Store.invalidate(key) end)
-    {:ok, %{revision: revision}} = Store.all()
-    {:ok, _next} = Store.put(key, value, revision, "test")
-    Store.invalidate(key)
+    ExUnit.Callbacks.on_exit({__MODULE__, key}, fn ->
+      Store.invalidate(Arca.Test.SuiteBoot.instance(), key)
+    end)
+
+    {:ok, %{revision: revision}} = Store.all(Arca.Test.SuiteBoot.instance())
+    {:ok, _next} = Store.put(Arca.Test.SuiteBoot.instance(), key, value, revision, "test")
+    Store.invalidate(Arca.Test.SuiteBoot.instance(), key)
   end
 
   @doc """
@@ -71,8 +74,8 @@ defmodule Sanctum.Test.Settings do
   """
   @spec expire(String.t()) :: :ok
   def expire(key) when is_binary(key) do
-    {:ok, _value} = Store.effective(key)
-    Store.invalidate(key)
+    {:ok, _value} = Store.effective(Arca.Test.SuiteBoot.instance(), key)
+    Store.invalidate(Arca.Test.SuiteBoot.instance(), key)
   end
 
   @doc """
@@ -82,7 +85,10 @@ defmodule Sanctum.Test.Settings do
   """
   @spec break_store!() :: :ok
   def break_store! do
-    ExUnit.Callbacks.on_exit({__MODULE__, :break_store}, fn -> Store.invalidate(:all) end)
+    ExUnit.Callbacks.on_exit({__MODULE__, :break_store}, fn ->
+      Store.invalidate(Arca.Test.SuiteBoot.instance(), :all)
+    end)
+
     Arca.Repo.query!("ALTER TABLE platform_settings RENAME TO platform_settings_away")
     :ok
   end
@@ -90,8 +96,8 @@ defmodule Sanctum.Test.Settings do
   @doc "Delete `key`'s row, so it reads its installed default again."
   @spec reset(String.t()) :: :ok
   def reset(key) when is_binary(key) do
-    {:ok, %{revision: revision}} = Store.all()
-    {:ok, _next} = Store.delete(key, revision)
-    Store.invalidate(key)
+    {:ok, %{revision: revision}} = Store.all(Arca.Test.SuiteBoot.instance())
+    {:ok, _next} = Store.delete(Arca.Test.SuiteBoot.instance(), key, revision)
+    Store.invalidate(Arca.Test.SuiteBoot.instance(), key)
   end
 end

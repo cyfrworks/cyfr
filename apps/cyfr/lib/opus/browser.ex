@@ -1556,11 +1556,11 @@ defmodule Opus.Browser do
     {reply, state} =
       case text && Jason.decode(text) do
         {:ok, %{"ok" => %{} = answer}} ->
-          {{:ok, answer}, windows(state, request, :ok)}
+          {{:ok, answer}, track_windows(state, request, :ok)}
 
         {:ok, %{"error" => %{"code" => code, "message" => sentence}}}
         when is_binary(code) and is_binary(sentence) ->
-          {{:error, {:driver, code, sentence}}, windows(state, request, code)}
+          {{:error, {:driver, code, sentence}}, track_windows(state, request, code)}
 
         _unreadable ->
           {{:error, :unavailable}, state}
@@ -1577,7 +1577,7 @@ defmodule Opus.Browser do
   # A put that succeeded is kept, and the window's other puts are
   # forgotten: the driver shows one put of a window at a time, the one it
   # answered last.
-  defp windows(state, %{op: "page", window: window, id: id} = request, :ok) do
+  defp track_windows(state, %{op: "page", window: window, id: id} = request, :ok) do
     state = closed(state, window)
 
     %{
@@ -1587,13 +1587,13 @@ defmodule Opus.Browser do
     }
   end
 
-  defp windows(state, %{op: op, window: window}, :ok) when op in @openers,
+  defp track_windows(state, %{op: op, window: window}, :ok) when op in @openers,
     do: %{state | windows: MapSet.put(state.windows, window)}
 
-  defp windows(state, %{op: "close", window: window}, :ok), do: closed(state, window)
-  defp windows(state, %{window: window}, "no_window"), do: closed(state, window)
+  defp track_windows(state, %{op: "close", window: window}, :ok), do: closed(state, window)
+  defp track_windows(state, %{window: window}, "no_window"), do: closed(state, window)
 
-  defp windows(state, _request, _answered), do: state
+  defp track_windows(state, _request, _answered), do: state
 
   defp closed(state, window),
     do: %{
