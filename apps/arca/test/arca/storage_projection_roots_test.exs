@@ -189,7 +189,13 @@ defmodule Arca.StorageProjectionRootsTest do
       :ok
     end
 
-    defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+    # A connection outside the sandbox, from any process: the test's, a
+    # Task's or the exit callback's, each bound to the suite's CYFR for it.
+    defp unboxed(fun) do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, pool} = Arca.Instance.pool(instance)
+      Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+    end
 
     test "an advance waits for a replacement holding the root, then takes the next epoch", %{
       actor: actor
