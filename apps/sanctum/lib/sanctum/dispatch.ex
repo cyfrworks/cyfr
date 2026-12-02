@@ -259,7 +259,7 @@ defmodule Sanctum.Dispatch do
        when is_binary(attempt) and is_binary(parent) do
     case Arca.ExecutionAttempts.standing?(Context.actor(ctx), attempt, parent,
            grant: :stored,
-           verify: &Sanctum.ExecutionStanding.verify/2
+           verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
          ) do
       true ->
         :ok
