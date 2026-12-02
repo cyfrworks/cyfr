@@ -23,18 +23,9 @@ defmodule Sanctum.Gate.BulkContentRefusalLogTest do
         "bulk_refusal_log_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       )
 
-    previous = Application.fetch_env(:arca, :base_path)
+    on_exit(fn -> File.rm_rf!(base) end)
 
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:arca, :base_path, value)
-        :error -> Application.delete_env(:arca, :base_path)
-      end
-
-      File.rm_rf!(base)
-    end)
-
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     {:ok, ctx: Sanctum.TestContext.local(:prism)}

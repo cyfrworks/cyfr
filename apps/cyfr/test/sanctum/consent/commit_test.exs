@@ -27,7 +27,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
-    defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
+    defdelegate fill(instance, athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
     defdelegate resolve(ctx, row), to: Compendium.ConsentFacts
@@ -78,15 +78,10 @@ defmodule Sanctum.Consent.CommitTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "consent_commit_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
@@ -3264,15 +3259,20 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
     "scheme" => "https"
   }
 
-  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox's owner, on the suite's CYFR: this module's setup
+  # and its racing writers run on connections of their own.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     Arca.Cache.init()
     n = System.unique_integer([:positive])
     athanor = "ath_commit_race_#{n}"
     test_path = Path.join(System.tmp_dir!(), "consent_commit_race_#{n}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     unboxed(fn ->
       Arca.Test.Actor.ensure_athanor_row(athanor, name: "Commit race #{n}", slug: "race-#{n}")
@@ -3280,15 +3280,15 @@ defmodule Sanctum.Consent.CommitRebindRaceTest do
 
     on_exit(fn ->
       unboxed(fn ->
-        {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor))
+        {:ok, _} =
+          Arca.Test.TenantTables.delete_all_for(
+            Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor)
+          )
+
         Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor))
       end)
 
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     ctx = Sanctum.TestContext.via(%{Sanctum.TestContext.local() | athanor_id: athanor}, :prism)

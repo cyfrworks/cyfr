@@ -881,15 +881,19 @@ defmodule Cyfr.InstancesOpeningTest do
 
       assert {:ok, first} = Instances.open(description)
 
+      # The person is made in the opening's own file: test support mints
+      # in the CYFR the caller is bound to.
       ctx =
-        Sanctum.Context.build(
-          instance: first,
-          user_id: "github|https://github.com|opening-#{System.unique_integer([:positive])}",
-          email: "opening@example.com",
-          provider: "github",
-          permissions: [:execute, :read]
-        )
-        |> Sanctum.TestContext.issuer!()
+        Arca.Instance.bind(first, fn ->
+          Sanctum.Context.build(
+            instance: first,
+            user_id: "github|https://github.com|opening-#{System.unique_integer([:positive])}",
+            email: "opening@example.com",
+            provider: "github",
+            permissions: [:execute, :read]
+          )
+          |> Sanctum.TestContext.issuer!()
+        end)
 
       {:ok, browser} = Sanctum.Session.create(ctx, address: "https://cyfr.example")
       {:ok, at_private} = Sanctum.Session.create(ctx, address: private)
@@ -910,6 +914,7 @@ defmodule Cyfr.InstancesOpeningTest do
       assert {:ok, opened} = Instances.open(moved)
       assert {:error, :invalid_session} = Sanctum.Session.load(opened, browser.token)
       assert {:ok, _ctx} = Sanctum.Session.load(opened, at_private.token)
+      :ok = close!(description.id)
     end
   end
 

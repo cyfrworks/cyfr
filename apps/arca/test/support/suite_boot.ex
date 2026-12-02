@@ -12,14 +12,15 @@ defmodule Arca.Test.SuiteBoot do
   registered by the first helper runs after every later app's suite too.
   So the storage roots are made by every boot, since the cleanup after the
   previous app's suite removed them, and the cleanup is registered once
-  per VM, under a `:persistent_term` key; `boot!/1` refuses to go on when
-  the callback list holds it more than once.
+  per VM; `boot!/1` refuses to go on when the callback list holds it more
+  than once. One `:persistent_term` key holds what the VM's boots leave:
+  the roots its first boot made, which that cleanup removes, and the seed
+  of the app booted last (`seed!/1`).
   """
 
   import ExUnit.Callbacks, only: [on_exit: 1]
 
-  @cleanup_key {__MODULE__, :roots}
-  @seed_key {__MODULE__, :seed}
+  @boot_key {__MODULE__, :boot}
 
   # The suite's CYFR: one id for every run, since the suite's file records
   # the id its first opening was given and refuses every other.
@@ -62,11 +63,10 @@ defmodule Arca.Test.SuiteBoot do
     # opening already runs in this VM.
     open_instance!(base_path)
 
-    # The athanor rows the fixtures name by hand, committed once for the run.
-    :persistent_term.put(@seed_key, seed)
-    :ok = seed!(instance())
+    remember!(base_path, seed_path, seed)
 
-    register_cleanup!(base_path, seed_path)
+    # The athanor rows the fixtures name by hand, committed once for the run.
+    :ok = seed!(instance())
   end
 
   @doc """
@@ -77,7 +77,7 @@ defmodule Arca.Test.SuiteBoot do
   """
   @spec cleanup(term()) :: :ok
   def cleanup(_suite_result) do
-    {base_path, seed_path} = :persistent_term.get(@cleanup_key)
+    %{roots: {base_path, seed_path}} = :persistent_term.get(@boot_key)
     File.rm_rf(base_path)
     File.rm_rf(seed_path)
     :ok
@@ -91,7 +91,7 @@ defmodule Arca.Test.SuiteBoot do
   """
   @spec seed!(Prima.Instance.t()) :: :ok
   def seed!(%Prima.Instance{} = instance) do
-    seed = :persistent_term.get(@seed_key)
+    %{seed: seed} = :persistent_term.get(@boot_key)
 
     case Arca.Instance.bind(instance, fn -> seed.(instance) end) do
       {:error, :instance_closed} -> raise "the CYFR #{instance.id} to seed has no opening running"
@@ -290,11 +290,20 @@ defmodule Arca.Test.SuiteBoot do
 
   defp repository_seed, do: Path.expand("../../../../seed", __DIR__)
 
-  defp register_cleanup!(base_path, seed_path) do
-    unless :persistent_term.get(@cleanup_key, nil) do
-      :persistent_term.put(@cleanup_key, {base_path, seed_path})
-      ExUnit.after_suite(&__MODULE__.cleanup/1)
-    end
+  # The VM's first boot registers the cleanup of the roots it made; every
+  # boot records its app's seed beside them.
+  defp remember!(base_path, seed_path, seed) do
+    roots =
+      case :persistent_term.get(@boot_key, nil) do
+        nil ->
+          ExUnit.after_suite(&__MODULE__.cleanup/1)
+          {base_path, seed_path}
+
+        %{roots: roots} ->
+          roots
+      end
+
+    :persistent_term.put(@boot_key, %{roots: roots, seed: seed})
 
     case cleanups() do
       1 -> :ok

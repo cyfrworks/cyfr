@@ -272,7 +272,7 @@ defmodule Arca.Instance do
   """
   @spec lookup(Prima.Instance.id()) :: {:ok, Prima.Instance.t()} | :none
   def lookup(id) when is_binary(id) do
-    with [{_pid, activation}] <- Registry.lookup(Arca.Instance.Registry, {id, :main}),
+    with {:ok, _pid, activation} <- live({id, :main}),
          true <- is_binary(activation) do
       {:ok, %Prima.Instance{id: id, activation: activation}}
     else
@@ -306,8 +306,8 @@ defmodule Arca.Instance do
   end
 
   defp opening(%Prima.Instance{id: id, activation: activation}) do
-    case Registry.lookup(Arca.Instance.Registry, {id, @opening}) do
-      [{_pid, {^activation, target, table}}] -> {:ok, target, table}
+    case live({id, @opening}) do
+      {:ok, _pid, {^activation, target, table}} -> {:ok, target, table}
       _none -> :none
     end
   end
@@ -315,9 +315,22 @@ defmodule Arca.Instance do
   # The process registered under `key` for `instance`'s CYFR, while it is
   # that activation's.
   defp registered(%Prima.Instance{id: id, activation: activation}, key) do
-    case Registry.lookup(Arca.Instance.Registry, {id, key}) do
-      [{pid, ^activation}] -> {:ok, pid, activation}
+    case live({id, key}) do
+      {:ok, pid, ^activation} -> {:ok, pid, activation}
       _none -> :none
+    end
+  end
+
+  # Every read of the registry, for whether an opening or a piece of one
+  # runs here: an entry counts only while its holder is alive. The
+  # registry drops a dead holder's entry when its partition has handled
+  # the exit, which can be after the stop that ended the opening has
+  # returned; until then the entry would name an opening that has ended,
+  # and its pool's pid would be a dead one. The holders are this node's.
+  defp live(key) do
+    case Registry.lookup(Arca.Instance.Registry, key) do
+      [{pid, value}] -> if Process.alive?(pid), do: {:ok, pid, value}, else: :none
+      [] -> :none
     end
   end
 
@@ -357,8 +370,8 @@ defmodule Arca.Instance do
   """
   @spec whereis(Prima.Instance.t(), term()) :: pid() | nil
   def whereis(%Prima.Instance{id: id, activation: activation}, name) do
-    case Registry.lookup(Arca.Instance.Registry, {id, name}) do
-      [{pid, ^activation}] -> pid
+    case live({id, name}) do
+      {:ok, pid, ^activation} -> pid
       _none -> nil
     end
   end
