@@ -64,7 +64,8 @@ defmodule CyfrWeb.SessionCookieTest do
     assert redirected_to(conn) == "/login?error=signed_out"
     assert %{max_age: 0} = conn.resp_cookies["_cyfr_key"]
 
-    assert {:ok, %Sanctum.Context{}} = Sanctum.Session.load_by_hash(b, Sanctum.Session.token_hash(token))
+    assert {:ok, %Sanctum.Context{}} =
+             Sanctum.Session.load_by_hash(b, Sanctum.Session.token_hash(token))
   end
 
   # The session cookie `instance`'s sign-in writes for `token`, signed as
