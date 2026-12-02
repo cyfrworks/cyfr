@@ -147,7 +147,7 @@ defmodule Aqua.ScheduleTurnsTest do
     }
 
     {:ok, occurrence} =
-      ScheduleOccurrences.claim(%{row!(ctx, id) | next_run_at: due}, boot, cadence)
+      ScheduleOccurrences.claim(Instances.a(), %{row!(ctx, id) | next_run_at: due}, boot, cadence)
 
     occurrence
   end
@@ -1602,6 +1602,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       assert {:ok, occurrence} =
                ScheduleOccurrences.claim(
+                 Instances.a(),
                  %{row!(ctx, id) | next_run_at: late},
                  activation(),
                  cadence
@@ -2154,7 +2155,9 @@ defmodule Aqua.ScheduleTurnsTest do
     }
 
     wait_until(
-      fn -> match?({:ok, _}, ScheduleOccurrences.claim(row, activation(), cadence)) end,
+      fn ->
+        match?({:ok, _}, ScheduleOccurrences.claim(Instances.a(), row, activation(), cadence))
+      end,
       10_000,
       "the resumed wake is claimed"
     )
@@ -2197,6 +2200,7 @@ defmodule Aqua.ScheduleTurnsTest do
   defp running_execution!(ctx) do
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: @aqua,

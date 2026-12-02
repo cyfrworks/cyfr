@@ -117,6 +117,7 @@ defmodule Aqua.LaunchTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_launch_#{System.unique_integer([:positive])}",
           reference: @soul,

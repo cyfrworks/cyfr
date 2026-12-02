@@ -1020,6 +1020,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       {:ok, %{execution: execution, attempt: attempt}} =
         Arca.Execution.admit(
+          Instances.a(),
           %{
             id: "exec_tool_#{System.unique_integer([:positive])}",
             reference: "agent:local.aqua",

@@ -839,6 +839,7 @@ defmodule Aqua.StreamsTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_streams_#{n}",
           reference: "agent:local.#{turn.agent}",

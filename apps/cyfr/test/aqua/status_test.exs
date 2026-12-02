@@ -25,7 +25,7 @@ defmodule Aqua.StatusTest do
   alias Sanctum.Context
 
   setup tags do
-    on_exit(fn -> Arca.StorageReserve.put(Instances.a(), :ok) end)
+    on_exit(fn -> Arca.StorageReserve.put(:ok) end)
     Cyfr.Test.Sandbox.setup!(tags)
     ctx = person!()
     actor = Context.actor(ctx)
@@ -77,7 +77,7 @@ defmodule Aqua.StatusTest do
     tick(watch)
     refute_received %SystemStatus{}
 
-    Arca.StorageReserve.put(Instances.a(), :depleted)
+    Arca.StorageReserve.put(:depleted)
     tick(watch)
     assert_received %SystemStatus{kind: :changed, health: "low_storage"} = told
     assert said(told) == said(%{opened | health: "low_storage"})
@@ -86,7 +86,7 @@ defmodule Aqua.StatusTest do
     tick(watch)
     refute_received %SystemStatus{}
 
-    Arca.StorageReserve.put(Instances.a(), :ok)
+    Arca.StorageReserve.put(:ok)
     tick(watch)
     assert_received %SystemStatus{} = back
     assert said(back) == said(opened)
@@ -103,7 +103,7 @@ defmodule Aqua.StatusTest do
     # opening, which reaches it as a cast.
     :sys.get_state(watch)
 
-    Arca.StorageReserve.put(Instances.a(), :depleted)
+    Arca.StorageReserve.put(:depleted)
 
     for name <- ~w(a b c) do
       :ok =
@@ -126,7 +126,7 @@ defmodule Aqua.StatusTest do
     settled(watch)
     refute_received %SystemStatus{}
 
-    Arca.StorageReserve.put(Instances.a(), :ok)
+    Arca.StorageReserve.put(:ok)
     :ok = Bus.broadcast(actor, Bus.entries(actor), Entries.new(actor, :changed))
     assert_receive %SystemStatus{} = back, 5_000
     assert said(back) == said(opened)
@@ -141,7 +141,7 @@ defmodule Aqua.StatusTest do
     {:ok, [_opened]} = Provider.status(ctx, nil)
     refute_receive %SystemStatus{}, 100
 
-    Arca.StorageReserve.put(Instances.a(), :depleted)
+    Arca.StorageReserve.put(:depleted)
     {:ok, [newer]} = Provider.status(ctx, nil)
     assert_receive ^newer, 5_000
     assert newer.health == "low_storage"
@@ -157,7 +157,7 @@ defmodule Aqua.StatusTest do
     tick(watch)
     assert :sys.get_state(watch).watched == %{}
 
-    Arca.StorageReserve.put(Instances.a(), :depleted)
+    Arca.StorageReserve.put(:depleted)
     :ok = Bus.broadcast(actor, Bus.entries(actor), Entries.new(actor, :changed))
     tick(watch)
     refute_receive %SystemStatus{}, 1_500

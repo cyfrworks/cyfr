@@ -1202,6 +1202,7 @@ defmodule Aqua.TurnReadThreadsTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_src_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",

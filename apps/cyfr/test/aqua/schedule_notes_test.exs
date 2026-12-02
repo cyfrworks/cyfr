@@ -175,7 +175,12 @@ defmodule Aqua.ScheduleNotesTest do
     cadence = %{next_after: &{:ok, DateTime.add(&1, 3600, :second)}, missed_bound_ms: 600_000}
 
     {:ok, occurrence} =
-      ScheduleOccurrences.claim(%{schedule | next_run_at: due}, activation(), cadence)
+      ScheduleOccurrences.claim(
+        Instances.a(),
+        %{schedule | next_run_at: due},
+        activation(),
+        cadence
+      )
 
     execution_id = Prima.UUID7.execution_id()
     actor = Prima.Actor.in_athanor(Instances.a(), schedule.athanor_id)

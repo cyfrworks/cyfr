@@ -516,7 +516,7 @@ defmodule Aqua.NotesRunReadTest do
       })
 
     cadence = %{next_after: &{:ok, DateTime.add(&1, 3600, :second)}, missed_bound_ms: 600_000}
-    {:ok, occurrence} = ScheduleOccurrences.claim(schedule, "boot_read", cadence)
+    {:ok, occurrence} = ScheduleOccurrences.claim(Instances.a(), schedule, "boot_read", cadence)
     execution_id = Prima.UUID7.execution_id()
 
     {:ok, 1} =

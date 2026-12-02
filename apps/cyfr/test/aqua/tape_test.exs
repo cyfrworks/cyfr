@@ -29,6 +29,7 @@ defmodule Aqua.TapeTest do
   defp root!(ctx, turn) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_tape_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",

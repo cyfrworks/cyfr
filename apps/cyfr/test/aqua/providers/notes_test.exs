@@ -31,6 +31,7 @@ defmodule Aqua.Providers.NotesTest do
   use ExUnit.Case, async: false
 
   alias Aqua.Providers.Notes, as: Tool
+  alias Cyfr.Test.Instances
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Sanctum.Context
@@ -470,6 +471,7 @@ defmodule Aqua.Providers.NotesTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_tool_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
