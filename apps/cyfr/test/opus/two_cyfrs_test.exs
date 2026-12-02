@@ -49,6 +49,24 @@ defmodule Opus.TwoCyfrsTest do
 
   defp execution_id, do: "exe_two_cyfrs_#{System.unique_integer([:positive])}"
 
+  # The athanors differ: the replay window's cache key names the athanor
+  # and not the CYFR (`Arca.Cache.Keys.exec_events/2`).
+  test "a run of the same id in each CYFR streams through a buffer and a numbering of its own",
+       %{a: a, b: b} do
+    id = execution_id()
+    by_a = %{instance: a, athanor_id: "ath_two_cyfrs_events_a"}
+    by_b = %{instance: b, athanor_id: "ath_two_cyfrs_events_b"}
+
+    assert {:ok, "0.1"} = Opus.Events.push(id, %{"from" => "a"}, by_a, origin: "host")
+    assert {:ok, "0.1"} = Opus.Events.push(id, %{"from" => "b"}, by_b, origin: "host")
+
+    assert [%{sequence: "0.1", data: %{"from" => "a"}}] =
+             Opus.Events.since(a, id, {0, 0}, by_a.athanor_id)
+
+    assert [%{sequence: "0.1", data: %{"from" => "b"}}] =
+             Opus.Events.since(b, id, {0, 0}, by_b.athanor_id)
+  end
+
   test "an attempt is found in the CYFR it runs in and in no other", %{a: a, b: b} do
     id = execution_id()
     pid = registered!(Opus.Attempt.Registry, id, {a, "att_two_cyfrs"})

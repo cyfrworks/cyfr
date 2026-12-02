@@ -53,6 +53,26 @@ defmodule Opus.EventsTest do
   # (Aqua LiveView, SSE replay) subscribe and replay with the record's
   # athanor, so a misrouted event is invisible to them.
 
+  # A buffer started by an opening of this CYFR that has since ended still
+  # idles under the run's id: the open opening's events go through a
+  # buffer of its own, numbered under its own file's last durable event.
+  test "an opening's events for a run go through its own buffer while an ended opening's idles" do
+    record = execution!("ath_evt_x")
+    actor = Prima.Actor.in_athanor(instance(), record.athanor_id)
+    {:ok, row} = Arca.ExecutionEvents.append(actor, record.id, "execution.started", data: %{})
+
+    %Prima.Instance{} = open = instance()
+    ended = %{open | activation: "act_evt_ended"}
+    by_ended = %{instance: ended, athanor_id: record.athanor_id}
+    assert {:ok, "0.1"} = Events.push(record.id, %{"from" => "ended"}, by_ended, origin: "host")
+
+    sequence = "#{row.seq}.1"
+    assert {:ok, ^sequence} = Events.push(record.id, %{"from" => "open"}, record, origin: "host")
+
+    assert [%{sequence: ^sequence, data: %{"from" => "open"}}] =
+             Events.since(instance(), record.id, {row.seq, 0}, record.athanor_id)
+  end
+
   test "the record's athanor routes the broadcast and the replay", %{} do
     record = execution!("ath_evt_x")
     Events.subscribe(record.id, record)
@@ -344,7 +364,7 @@ defmodule Opus.EventsTest do
     test "a delta whose buffer stopped after writing it, before answering, is replayed once" do
       record = execution!("ath_evt_x")
       assert {:ok, "1.1"} = Events.push(record.id, %{"n" => 1}, record, origin: "host")
-      [{buffer, _}] = Registry.lookup(Opus.Events.Registry, record.id)
+      [{buffer, _}] = Registry.lookup(Opus.Events.Registry, {instance(), record.id})
 
       key =
         Arca.Cache.Keys.exec_events(Prima.Actor.in_athanor(instance(), "ath_evt_x"), record.id)
@@ -433,7 +453,7 @@ defmodule Opus.EventsTest do
   # Registry entry is cleared — the entry is cleaned asynchronously after
   # the DOWN.
   defp idle_stop_buffer(exec_id) do
-    [{pid, _}] = Registry.lookup(Opus.Events.Registry, exec_id)
+    [{pid, _}] = Registry.lookup(Opus.Events.Registry, {instance(), exec_id})
     ref = Process.monitor(pid)
     send(pid, :timeout)
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 5_000
@@ -441,7 +461,8 @@ defmodule Opus.EventsTest do
     assert Enum.any?(1..200, fn _ ->
              # sleep-ok: poll interval of a bounded wait (200 tries) for the registry to drop
              # the stopped buffer
-             Registry.lookup(Opus.Events.Registry, exec_id) == [] or (Process.sleep(10) && false)
+             Registry.lookup(Opus.Events.Registry, {instance(), exec_id}) == [] or
+               (Process.sleep(10) && false)
            end),
            "the idle-stopped buffer's registry entry never cleared"
   end
