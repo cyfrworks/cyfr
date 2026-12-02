@@ -37,7 +37,7 @@ defmodule Cyfr.Test.QuestionFixtures do
       File.rm_rf!(base)
     end)
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     Cyfr.Test.SeedBundle.isolate!()
     :ok
   end
