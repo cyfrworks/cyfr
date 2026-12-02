@@ -39,8 +39,8 @@ defmodule Cyfr.Platform.Settings do
   ## Without the console
 
   `reset/3` and `set/4` are public functions, so an operator without the
-  console reaches them on a running node through the release's remote
-  shell:
+  console reaches them on a running server through the release's
+  remote shell:
 
       bin/cyfr rpc 'Cyfr.Platform.Settings.reset(Sanctum.system_context(hd(Cyfr.Instances.open_instances())), "session_ttl_hours")'
 
