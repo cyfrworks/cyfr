@@ -734,9 +734,9 @@ cached="$(cell_cyfr "$ORIGIN" rpc '
     {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance, user, "release-boot-backup")
     key = {:namespace_slug, "'"$user_id"'"}
     Application.put_env(:sanctum, :namespace_cache_ttl_ms, 0)
-    :ok = Arca.Cache.invalidate(key)
+    :ok = Sanctum.Namespace.invalidate(instance, "'"$user_id"'")
     {:ok, slug} = Sanctum.Namespace.lookup_status(instance, "'"$user_id"'")
-    IO.puts("CYFR_NAMESPACE_CACHED=" <> to_string(Arca.Cache.get(key) == {:ok, slug}))
+    IO.puts("CYFR_NAMESPACE_CACHED=" <> to_string(Sanctum.CyfrCache.get(instance, key) == {:ok, slug}))
     Application.delete_env(:sanctum, :namespace_cache_ttl_ms)
   end)' |
   sed -n 's/^CYFR_NAMESPACE_CACHED=//p' | tail -1)"
