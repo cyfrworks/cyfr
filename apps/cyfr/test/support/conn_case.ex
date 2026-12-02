@@ -82,15 +82,20 @@ defmodule CyfrWeb.ConnCase do
   @doc """
   `conn` sent to `side`'s CYFR of the two `Cyfr.Test.Instances` holds: on
   the proxy listener, at that CYFR's host, which the test resolver
-  (`Cyfr.Test.Instances.route_hosts!/0`) routes to it.
+  (`Cyfr.Test.Instances.route_hosts!/0`) routes to it. A CYFR the conn
+  was admitted for before (`admitted/2`, a sign-in's) is taken off it, so
+  the seam admits the one its new route reaches.
   """
   @spec at(Plug.Conn.t(), Cyfr.Test.Instances.side()) :: Plug.Conn.t()
   def at(%Plug.Conn{} = conn, side) when side in [:a, :b] do
     host = Cyfr.Test.Instances.host(side)
 
     # The request's host is `conn.host`, which the test adapter sends as
-    # the Host header; Plug refuses a host put as a request header.
-    Sanctum.ClientIp.put_ingress(%{conn | host: host}, :proxy)
+    # the Host header; Plug refuses a host put as a request header. The
+    # admitted CYFR is the private key `CyfrWeb.Ingress.put_instance/2`
+    # writes.
+    %{conn | host: host, private: Map.delete(conn.private, :cyfr_instance)}
+    |> Sanctum.ClientIp.put_ingress(:proxy)
   end
 
   @doc """

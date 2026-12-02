@@ -771,7 +771,10 @@ defmodule PrismWeb.CompendiumLiveTest do
         fn _event, _measurements, meta, _config ->
           if self() == pid and meta[:tool] == "entry" and meta[:action] == "setup_plan" do
             :telemetry.detach(handler)
-            Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+            # The view's process is not bound to a CYFR outside its calls.
+            Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+              Arca.Repo.query!("ALTER TABLE entries RENAME TO entries_unavailable")
+            end)
           end
         end,
         nil

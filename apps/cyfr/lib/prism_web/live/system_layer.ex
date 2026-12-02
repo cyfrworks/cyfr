@@ -865,7 +865,13 @@ defmodule PrismWeb.SystemLayer do
     {:ok, socket}
   end
 
-  def update(%{expire: ref}, socket), do: {:ok, expire(socket, ref)}
+  # An expiry may settle the frame's request through the context
+  # (`confirmation_ended/3`): inside the guard, as every update that acts
+  # on it.
+  def update(%{expire: ref}, socket) do
+    {:noreply, socket} = CyfrWeb.ContextGuard.guard(socket, &{:noreply, expire(&1, ref)})
+    {:ok, socket}
+  end
 
   # The grant's walk as the sheet holds it now (`walk/2`).
   def update(%{walk: walk}, socket), do: {:ok, walk(socket, walk)}
