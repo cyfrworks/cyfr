@@ -113,7 +113,10 @@ defmodule Cyfr.BusTest do
             Bus.shares(),
             Bus.file_offers("user_1")
           ] do
-        refute String.starts_with?(topic, "tenant:"), "#{topic} should be global"
+        # Neither a CYFR's head nor a tenant's: the bus puts the CYFR on
+        # as the topic reaches PubSub (`subscribe_global/2`).
+        refute String.starts_with?(topic, "i:"), "#{topic} should be global"
+        refute String.contains?(topic, "tenant:"), "#{topic} should be global"
       end
     end
 
@@ -432,7 +435,7 @@ defmodule Cyfr.BusTest do
 
       :ok = Bus.unsubscribe(b, Bus.vault_entries(b))
       :ok = Bus.broadcast(b, Bus.vault_entries(b), VaultEntry.new(b, :removed, name: "b"))
-      refute_receive %VaultEntry{}, 100
+      refute_received %VaultEntry{}
 
       :ok = Bus.broadcast(a, Bus.vault_entries(a), VaultEntry.new(a, :removed, name: "a"))
       assert_receive %VaultEntry{instance: ^a_instance}
@@ -495,7 +498,10 @@ defmodule Cyfr.BusTest do
                Bus.subscribe(actor("ath_a"), Bus.executions(actor("ath_b")))
 
       assert {:error, :cross_tenant} = Bus.subscribe(actor("ath_a"), Bus.sessions())
-      assert {:error, :cross_tenant} = Bus.subscribe(actor("ath_a"), "tenant:ath_a:not_a_topic")
+
+      assert {:error, :cross_tenant} =
+               Bus.subscribe(actor("ath_a"), Bus.prefix(actor("ath_a")) <> "not_a_topic")
+
       assert Registry.keys(Cyfr.PubSub, self()) == []
     end
   end
