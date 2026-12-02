@@ -610,7 +610,8 @@ defmodule Aqua.ScheduleNotesTest do
       assert Process.whereis(ScheduleNotes) == keeper
     end
 
-    test "is subscribed again after a restart" do
+    test "hears a completion again after a restart", %{athanor: athanor, ctx: ctx} = context do
+      schedule = keeping(context)
       before = keeper!()
       ref = Process.monitor(before)
       Process.exit(before, :kill)
@@ -623,8 +624,19 @@ defmodule Aqua.ScheduleNotesTest do
           "the notes keeper to restart"
         )
 
+      # The restart's own drain is done, and its tick is an hour away: the
+      # run finished after it reaches the keeper only as a completion heard.
       restarted = Process.whereis(ScheduleNotes)
-      assert Cyfr.Bus.schedule_completions() in Registry.keys(Cyfr.PubSub, restarted)
+      :sys.get_state(restarted)
+      ran!(schedule, 60, "heard again")
+
+      completion =
+        ScheduleCompleted.new(Prima.Actor.in_athanor(Instances.a(), athanor.id))
+
+      :ok = Cyfr.Bus.broadcast_global(Instances.a(), Cyfr.Bus.schedule_completions(), completion)
+      :sys.get_state(restarted)
+
+      assert {:ok, %{revision: 1, note: %{content: "heard again"}}} = note(ctx, schedule.id)
     end
 
     test "survives a completion that names an athanor with nothing to keep" do
