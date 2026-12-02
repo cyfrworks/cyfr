@@ -449,7 +449,12 @@ defmodule Opus.Host.AttachedFetch do
   # The value joins the attempt's masking set before the request is made,
   # so a failure message is masked against it as well.
   defp masked(caller, value) do
-    case Attempt.call(caller.instance, caller.execution_id, step(caller, "attached"), {:attached, value}) do
+    case Attempt.call(
+           caller.instance,
+           caller.execution_id,
+           step(caller, "attached"),
+           {:attached, value}
+         ) do
       :ok -> :ok
       {:error, reason} when reason in [:lost, :unavailable] -> {:error, reason}
       {:error, _other} -> {:error, :lost}
