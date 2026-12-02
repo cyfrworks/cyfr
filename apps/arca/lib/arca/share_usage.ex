@@ -69,9 +69,9 @@ defmodule Arca.ShareUsage do
              | :not_found
              | :no_athanor
              | term()}
-  def claim(%Prima.Actor{athanor_id: athanor_id}, share_id, user_id, %{} = admitted)
+  def claim(%Prima.Actor{athanor_id: athanor_id} = actor, share_id, user_id, %{} = admitted)
       when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ShareUsage.claim", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.claim", fn ->
       Arca.Repo.locking_transaction(fn ->
         with {:ok, {person_cap, total_cap}} <- claimable(athanor_id, share_id, admitted) do
           day = DateTime.to_date(Arca.ServerMetaStorage.now!())
@@ -135,9 +135,9 @@ defmodule Arca.ShareUsage do
              totals: [%{day: Date.t(), count: non_neg_integer()}]
            }}
           | {:error, :no_athanor | term()}
-  def usage(%Prima.Actor{athanor_id: athanor_id}, share_id, days)
+  def usage(%Prima.Actor{athanor_id: athanor_id} = actor, share_id, days)
       when resolved(athanor_id) and is_binary(share_id) and is_integer(days) and days > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.ShareUsage.usage", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.usage", fn ->
       today = DateTime.to_date(Arca.ServerMetaStorage.now!())
       since = Date.add(today, -(days - 1))
 
@@ -170,9 +170,9 @@ defmodule Arca.ShareUsage do
   """
   @spec used_today(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, non_neg_integer()} | {:error, :no_athanor | term()}
-  def used_today(%Prima.Actor{athanor_id: athanor_id}, share_id, user_id)
+  def used_today(%Prima.Actor{athanor_id: athanor_id} = actor, share_id, user_id)
       when resolved(athanor_id) and is_binary(share_id) and is_binary(user_id) and user_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ShareUsage.used_today", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.used_today", fn ->
       day = DateTime.to_date(Arca.ServerMetaStorage.now!())
 
       count =
@@ -200,7 +200,7 @@ defmodule Arca.ShareUsage do
   # arca:unscoped-ok the use counts of every athanor's shares, swept by age
   # alone: a day past the window is no owner's to keep.
   def sweep(actor) when platform(actor) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ShareUsage.sweep", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ShareUsage.sweep", fn ->
       cutoff = Date.add(DateTime.to_date(Arca.ServerMetaStorage.now!()), -@kept_days)
       {count, _} = Arca.Repo.delete_all(from(u in Usage, where: u.day < ^cutoff))
       {:ok, count}

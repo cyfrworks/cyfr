@@ -18,8 +18,8 @@ defmodule Arca.PersonIdentities do
   session exists, which only the platform's actor makes. Refusals are
   `:not_found`, `:cross_tenant`, `:conflict` (a person already has a row,
   or the identifier is another person's), `{:invalid, errors}`,
-  `:not_owner` (a server that no longer owns its slot) and
-  `:database_error`. Rows are plain maps (`Arca.Data`).
+  `:not_owner` (a server that no longer owns its slot), `:database_error`
+  and `:instance_closed`. Rows are plain maps (`Arca.Data`).
   """
 
   import Ecto.Query
@@ -28,7 +28,7 @@ defmodule Arca.PersonIdentities do
 
   # A write that widens what a person may sign: its transaction first proves
   # this server still owns its slot on the database's clock
-  # (`Arca.Repo.owned/2`), so a stale owner writes nothing.
+  # (`Arca.Repo.owned/3`), so a stale owner writes nothing.
 
   @typedoc "A person's identity row, as a plain map."
   @type row :: map()
@@ -45,10 +45,16 @@ defmodule Arca.PersonIdentities do
   """
   @spec create(Prima.Actor.t(), map()) ::
           {:ok, row()}
-          | {:error, :conflict | :cross_tenant | :not_owner | :database_error | {:invalid, map()}}
-  def create(%Prima.Actor{scope: :platform}, attrs) when is_map(attrs) do
+          | {:error,
+             :conflict
+             | :cross_tenant
+             | :not_owner
+             | :database_error
+             | :instance_closed
+             | {:invalid, map()}}
+  def create(%Prima.Actor{scope: :platform} = actor, attrs) when is_map(attrs) do
     with {:ok, row} <- build(Map.new(attrs)) do
-      Arca.Repo.owned("Arca.PersonIdentities.create", fn -> insert(row) end)
+      Arca.Repo.owned(actor.instance, "Arca.PersonIdentities.create", fn -> insert(row) end)
     end
   end
 
@@ -56,10 +62,10 @@ defmodule Arca.PersonIdentities do
 
   @doc "The identity row of the person `user_id`: their own, or any for the platform's actor."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error}
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
   def get(%Prima.Actor{} = actor, user_id) when is_binary(user_id) and user_id != "" do
     if reads?(actor, user_id) do
-      Arca.Repo.Errors.with_db_rescue("Arca.PersonIdentities.get", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.PersonIdentities.get", fn ->
         found(Arca.Repo.one(from(p in PersonIdentity, where: p.user_id == ^user_id)))
       end)
       |> Arca.Data.project()
@@ -75,12 +81,13 @@ defmodule Arca.PersonIdentities do
   session exists: only the platform's own actor asks.
   """
   @spec lookup_identifier(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error}
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok the door resolves an identifier to its person before any
   # session exists: the identifier is the only key there is, and the platform's
   # actor matched in the head is the only one that asks.
-  def lookup_identifier(%Prima.Actor{scope: :platform}, identifier) when is_binary(identifier) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PersonIdentities.lookup_identifier", fn ->
+  def lookup_identifier(%Prima.Actor{scope: :platform} = actor, identifier)
+      when is_binary(identifier) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PersonIdentities.lookup_identifier", fn ->
       found(Arca.Repo.one(from(p in PersonIdentity, where: p.identifier == ^identifier)))
     end)
     |> Arca.Data.project()

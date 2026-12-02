@@ -69,10 +69,17 @@ defmodule Arca.DecisionLog do
 
   ## The file's holder
 
+  Each opening of a file runs its own writers (`child_spec/1`, registered
+  under the opening, `Arca.Instance.via/2`), and a write goes to the
+  writers of the opening its actor, or the instance it is given, names. A
+  writer binds to that opening (`Arca.Instance.bind/2`) before its write,
+  so a writer that runs after its opening ended, the next activation
+  included, writes nothing and is answered `:not_owner`.
+
   A decision is written to the file only by the opening that holds its
-  lease: each write verifies this opening's slot inside its own
+  lease: each write verifies that opening's slot inside its own
   transaction, first, as every host-owned write does
-  (`Arca.ControlPlane.verify_member!/0`). A refusal an opening makes while
+  (`Arca.ControlPlane.verify_member!/1`). A refusal an opening makes while
   it still waits for the lease, or after it lost it, writes nothing and is
   answered `:not_owner`, which the caller counts as a lost record. Where
   no claimant runs, there is no slot and the write goes ahead.
@@ -89,13 +96,15 @@ defmodule Arca.DecisionLog do
   ## Tenancy
 
   The row's tenant and person are the actor's. A refusal made before any
-  caller was established is appended with no actor and is the host's row,
-  with neither. The tenant readers take the actor first and never answer
+  caller was established is appended under the bare instance and is the
+  host's row, with neither. The tenant readers take the actor first and never answer
   a row without a tenant; the global readers are the platform admin's.
   Tenant rows go with the athanor (`Arca.TenantTables`), tenant retention
   is `Arca.Retention.Decisions`, and the host purges the rows without a
   tenant under its own claim (`purge_global/2`).
   """
+
+  use Prima.InstanceParticipant
 
   import Ecto.Query
 
@@ -110,8 +119,7 @@ defmodule Arca.DecisionLog do
   @default_limit 50
   @max_limit 500
 
-  # The writer supervisor, and how many writers it runs at once.
-  @writers Arca.DecisionLog.Writers
+  # How many writers an opening runs at once.
   @max_writers 16
 
   # Above the lock-wait bound, so that a writer that reaches the
@@ -151,7 +159,7 @@ defmodule Arca.DecisionLog do
   end
 
   @type result :: :ok | {:error, AuditFailure.t()}
-  @type read_refusal :: :no_athanor | :not_found | :database_error
+  @type read_refusal :: :no_athanor | :not_found | :database_error | :instance_closed
 
   @doc "The database waiting budget of one append or finish, in milliseconds."
   @spec budget_ms() :: pos_integer()
@@ -161,26 +169,29 @@ defmodule Arca.DecisionLog do
         Application.get_env(:arca, :decision_log_budget_ms, @budget_ms)
       end)
 
-  @doc "How many writers this node runs at once; a write past them is `:capacity`."
+  @doc "How many writers an opening runs at once; a write past them is `:capacity`."
   @spec max_writers() :: pos_integer()
   def max_writers, do: @max_writers
 
   @doc """
-  The writer supervisor, a child of `Arca.Instance` started after
+  The writer supervisor of `instance`'s opening, registered under it
+  (`Arca.Instance.via/2`): a child of `Arca.Instance` started after
   `Arca.WriteTurn`, so it stops, draining its writers, while the turn and
   the pool are still up.
   """
-  @spec child_spec(term()) :: Supervisor.child_spec()
-  def child_spec(_arg) do
-    Supervisor.child_spec({Task.Supervisor, name: @writers, max_children: @max_writers},
-      id: @writers
+  @spec child_spec(Prima.Instance.t()) :: Supervisor.child_spec()
+  def child_spec(%Prima.Instance{} = instance) do
+    Supervisor.child_spec(
+      {Task.Supervisor,
+       name: Arca.Instance.via(instance, __MODULE__), max_children: @max_writers},
+      id: __MODULE__
     )
   end
 
-  @doc "How many writers are running now. For measurement and tests."
-  @spec writers() :: non_neg_integer()
-  def writers do
-    case Process.whereis(@writers) do
+  @doc "How many writers `instance`'s opening runs now. For measurement and tests."
+  @spec writers(Prima.Instance.t()) :: non_neg_integer()
+  def writers(%Prima.Instance{} = instance) do
+    case Arca.Instance.whereis(instance, __MODULE__) do
       nil -> 0
       supervisor -> DynamicSupervisor.count_children(supervisor).active
     end
@@ -191,8 +202,9 @@ defmodule Arca.DecisionLog do
   # ============================================================================
 
   @doc """
-  Append the admission `decision` under the actor, or under no actor for a
-  refusal before any caller was established.
+  Append the admission `decision` under the actor, or, for a refusal
+  before any caller was established, under the bare instance whose
+  request it refused: the host's row of that CYFR.
 
   `mcp_log:` — the attributes of an `Arca.McpLog` row that projects this
   decision, written in the same transaction; its tenant is the actor's,
@@ -202,14 +214,14 @@ defmodule Arca.DecisionLog do
   vocabulary, one naming another tenant or person than the actor's, or a
   projection that is not a row.
   """
-  @spec append(Prima.Actor.t() | nil, Decision.t(), keyword()) :: result()
-  def append(actor, decision, opts \\ [])
+  @spec append(Prima.Actor.t() | Prima.Instance.t(), Decision.t(), keyword()) :: result()
+  def append(actor_or_instance, decision, opts \\ [])
 
-  def append(actor, %Decision{} = decision, opts)
-      when (is_nil(actor) or is_struct(actor, Prima.Actor)) and is_list(opts) do
+  def append(actor_or_instance, %Decision{} = decision, opts) when is_list(opts) do
+    {instance, actor} = whose(actor_or_instance)
     row = admission_row!(actor, decision)
     projection = projection!(actor, Keyword.get(opts, :mcp_log))
-    budgeted(:append, fn -> write_admission(row, projection) end)
+    budgeted(instance, :append, fn -> write_admission(instance, row, projection) end)
   end
 
   @doc """
@@ -222,18 +234,26 @@ defmodule Arca.DecisionLog do
 
   A row outside the actor's tenant is `:not_found`, as is no row.
   """
-  @spec finish(Prima.Actor.t() | nil, String.t(), map(), keyword()) :: result()
-  def finish(actor, call_id, completion, opts \\ [])
+  @spec finish(Prima.Actor.t() | Prima.Instance.t(), String.t(), map(), keyword()) :: result()
+  def finish(actor_or_instance, call_id, completion, opts \\ [])
 
-  def finish(actor, call_id, %{} = completion, opts)
-      when (is_nil(actor) or is_struct(actor, Prima.Actor)) and is_binary(call_id) and
-             is_list(opts) do
+  def finish(actor_or_instance, call_id, %{} = completion, opts)
+      when is_binary(call_id) and is_list(opts) do
+    {instance, actor} = whose(actor_or_instance)
     record = completion_row!(completion)
     projection = completion_projection!(actor, Keyword.get(opts, :mcp_log))
     tenant = tenant_of(actor)
 
-    budgeted(:finish, fn -> write_completion(tenant, call_id, record, projection) end)
+    budgeted(instance, :finish, fn ->
+      write_completion(instance, tenant, call_id, record, projection)
+    end)
   end
+
+  # The opening a write goes to and the actor it is attributed to: the
+  # actor's own instance, or the bare instance of a refusal made before
+  # any caller, attributed to no one.
+  defp whose(%Prima.Actor{instance: %Prima.Instance{} = instance} = actor), do: {instance, actor}
+  defp whose(%Prima.Instance{} = instance), do: {instance, nil}
 
   # The admission's columns, attributed to the actor. A decision that names
   # a tenant or person is held to the actor's: attribution is the actor's
@@ -329,12 +349,12 @@ defmodule Arca.DecisionLog do
   # arca:unscoped-ok the row and its projection are stamped with the actor's athanor by
   # admission_row!/2 and projection!/2, and the conflict read is the stamped athanor's
   # (call_row/2 by owner/1).
-  defp write_admission(row, projection) do
+  defp write_admission(instance, row, projection) do
     {pool_ms, pool_deadline} = pool_bound()
 
     Arca.Repo.locking_transaction(
       fn ->
-        :ok = Arca.ControlPlane.verify_member!()
+        :ok = Arca.ControlPlane.verify_member!(instance)
 
         case Arca.Repo.insert_all(Row, [row],
                on_conflict: :nothing,
@@ -369,12 +389,12 @@ defmodule Arca.DecisionLog do
   # athanor's, or the host's rows without one.
   # arca:unscoped-ok every read and write is of the tenant's own rows: the decision row by
   # call_row/2, its MCP projection by project_completion/4's athanor and call id.
-  defp write_completion(tenant, call_id, record, projection) do
+  defp write_completion(instance, tenant, call_id, record, projection) do
     {pool_ms, pool_deadline} = pool_bound()
 
     Arca.Repo.locking_transaction(
       fn ->
-        :ok = Arca.ControlPlane.verify_member!()
+        :ok = Arca.ControlPlane.verify_member!(instance)
 
         case Arca.Repo.one(call_row(tenant, call_id), timeout: db_timeout()) do
           nil ->
@@ -468,17 +488,19 @@ defmodule Arca.DecisionLog do
   # which a request process tolerates. The worker is not linked to the
   # caller: the caller's death does not stop a write already under way, and
   # the write's crash is an answer. No worker free is `:capacity` at once.
-  defp budgeted(stage, write) do
-    if Arca.StorageReserve.depleted?(),
+  defp budgeted(instance, stage, write) do
+    if Arca.StorageReserve.depleted?(instance),
       do: {:error, failure(stage, :storage_reserve)},
-      else: write_budgeted(stage, write)
+      else: write_budgeted(instance, stage, write)
   end
 
-  defp write_budgeted(stage, write) do
+  defp write_budgeted(instance, stage, write) do
     deadline = System.monotonic_time(:millisecond) + budget_ms()
     reply = Process.alias([:reply])
 
-    case start_writer(fn -> send(reply, {reply, attempt(stage, write, deadline)}) end) do
+    case start_writer(instance, fn ->
+           send(reply, {reply, attempt(instance, stage, write, deadline)})
+         end) do
       {:ok, pid} ->
         monitor = Process.monitor(pid)
 
@@ -506,20 +528,31 @@ defmodule Arca.DecisionLog do
   # The task supervisor gives the worker the caller's `$callers`, through
   # which the sandbox finds its owner. The worker traps exits so that the
   # supervisor's stop at shutdown waits for its write rather than cutting
-  # it off mid-statement; the stop's bound covers the writer's own.
-  defp start_writer(fun) do
+  # it off mid-statement; the stop's bound covers the writer's own. The
+  # writers are the opening's own: with none of that activation running,
+  # it is not open here and nothing is started.
+  defp start_writer(instance, fun) do
     worker = fn ->
       Process.flag(:trap_exit, true)
       fun.()
     end
 
-    case Task.Supervisor.start_child(@writers, worker, restart: :temporary, shutdown: drain_ms()) do
-      {:ok, pid} -> {:ok, pid}
-      {:error, :max_children} -> {:error, :capacity}
-      {:error, _reason} -> {:error, :unavailable}
+    case Arca.Instance.whereis(instance, __MODULE__) do
+      nil ->
+        {:error, :not_owner}
+
+      writers ->
+        case Task.Supervisor.start_child(writers, worker,
+               restart: :temporary,
+               shutdown: drain_ms()
+             ) do
+          {:ok, pid} -> {:ok, pid}
+          {:error, :max_children} -> {:error, :capacity}
+          {:error, _reason} -> {:error, :unavailable}
+        end
     end
   catch
-    # No supervisor to ask: the node is starting or stopping.
+    # The supervisor stopped as it was asked: its opening is stopping.
     :exit, _reason -> {:error, :unavailable}
   end
 
@@ -531,13 +564,17 @@ defmodule Arca.DecisionLog do
   defp answer(_stage, {:ok, :ok}), do: :ok
   defp answer(stage, {:error, kind}) when is_atom(kind), do: {:error, failure(stage, kind)}
 
-  defp attempt(stage, write, deadline) do
+  # The writer binds to the opening it was handed before its write: one
+  # whose activation has ended, the next one's included, is not open to it,
+  # and its write is the lost holder's `:not_owner`, checking nothing out.
+  defp attempt(instance, stage, write, deadline) do
     # A writer that starts past its deadline asks the pool for nothing.
     if left(deadline) == 0 do
       {:error, :timeout}
     else
-      case write.() do
+      case Arca.Instance.bind(instance, write) do
         {:ok, :ok} = ok -> ok
+        {:error, :instance_closed} -> {:error, :not_owner}
         {:error, kind} when kind in [:conflict, :not_found, :not_owner] -> {:error, kind}
         {:error, :rollback} -> rolled_back(stage, deadline)
       end
@@ -620,7 +657,7 @@ defmodule Arca.DecisionLog do
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, Decision.t()} | {:error, read_refusal()}
   def get(%Prima.Actor{athanor_id: id} = actor, call_id)
       when is_binary(id) and id != "" and is_binary(call_id) do
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.get", fn ->
       from(r in Row, where: r.call_id == ^call_id)
       |> Arca.QueryHelpers.where_tenant(actor)
       |> Arca.Repo.one()
@@ -636,12 +673,12 @@ defmodule Arca.DecisionLog do
   `:admission`, `:refusal_class`, `:tool`, `:user_id` and `:since`.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
-          {:ok, [Decision.t()]} | {:error, :no_athanor | :database_error}
+          {:ok, [Decision.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list(actor, opts \\ [])
 
   def list(%Prima.Actor{athanor_id: id} = actor, opts)
       when is_binary(id) and id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.list", fn ->
       rows =
         Row
         |> Arca.QueryHelpers.where_tenant(actor)
@@ -661,10 +698,10 @@ defmodule Arca.DecisionLog do
   `request_id` — a chain's calls — oldest first.
   """
   @spec correlate(Prima.Actor.t(), String.t()) ::
-          {:ok, [Decision.t()]} | {:error, :no_athanor | :database_error}
+          {:ok, [Decision.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def correlate(%Prima.Actor{athanor_id: id} = actor, request_id)
       when is_binary(id) and id != "" and is_binary(request_id) do
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.correlate", fn ->
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.correlate", fn ->
       rows =
         from(r in Row,
           where: r.request_id == ^request_id,
@@ -696,10 +733,11 @@ defmodule Arca.DecisionLog do
   decision is `:not_found` here, as a missing one is.
   """
   @spec get_global(Prima.Actor.t(), String.t()) ::
-          {:ok, Decision.t()} | {:error, :forbidden | :not_found | :database_error}
+          {:ok, Decision.t()}
+          | {:error, :forbidden | :not_found | :database_error | :instance_closed}
   # arca:unscoped-ok platform-admin audit read of the host's own rows, which name no athanor
-  def get_global(%Prima.Actor{platform_admin: true}, call_id) when is_binary(call_id) do
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.get_global", fn ->
+  def get_global(%Prima.Actor{platform_admin: true} = actor, call_id) when is_binary(call_id) do
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.get_global", fn ->
       from(r in Row, where: r.call_id == ^call_id)
       |> host_rows()
       |> Arca.Repo.one()
@@ -715,12 +753,12 @@ defmodule Arca.DecisionLog do
   `list/2`'s.
   """
   @spec list_global(Prima.Actor.t(), keyword()) ::
-          {:ok, [Decision.t()]} | {:error, :forbidden | :database_error}
+          {:ok, [Decision.t()]} | {:error, :forbidden | :database_error | :instance_closed}
   def list_global(actor, opts \\ [])
 
   # arca:unscoped-ok platform-admin audit read of the host's own rows, which name no athanor
-  def list_global(%Prima.Actor{platform_admin: true}, opts) when is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.list_global", fn ->
+  def list_global(%Prima.Actor{platform_admin: true} = actor, opts) when is_list(opts) do
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.list_global", fn ->
       rows =
         Row
         |> host_rows()
@@ -765,14 +803,15 @@ defmodule Arca.DecisionLog do
 
   @doc """
   Delete one athanor's decisions made before `cutoff` (`:athanor_id`
-  required): the tenant kind's cleanup (`Arca.Retention.Decisions`).
+  required) from `instance`'s file: the tenant kind's cleanup
+  (`Arca.Retention.Decisions`).
   """
-  @spec delete_before(DateTime.t(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def delete_before(%DateTime{} = cutoff, opts) do
+  @spec delete_before(Prima.Instance.t(), DateTime.t(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def delete_before(%Prima.Instance{} = instance, %DateTime{} = cutoff, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.delete_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "DecisionLog.delete_before", fn ->
       {count, _} =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -783,13 +822,13 @@ defmodule Arca.DecisionLog do
     end)
   end
 
-  @doc "How many rows `delete_before/2` would remove — the dry-run count."
-  @spec count_before(DateTime.t(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def count_before(%DateTime{} = cutoff, opts) do
+  @doc "How many rows `delete_before/3` would remove — the dry-run count."
+  @spec count_before(Prima.Instance.t(), DateTime.t(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def count_before(%Prima.Instance{} = instance, %DateTime{} = cutoff, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.count_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "DecisionLog.count_before", fn ->
       count =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -804,18 +843,18 @@ defmodule Arca.DecisionLog do
   Delete the host's decisions — the rows without a tenant — made before
   `cutoff`. The host's responsibility under its held retention claim
   (`Cyfr.Boundaries.system_responsibilities/0`), so only the platform
-  system actor (`Prima.Actor.system/0`) may; any other is `:forbidden`
+  system actor (`Prima.Actor.system/1`) may; any other is `:forbidden`
   before any query. Never touches a tenant's row.
   """
   @spec purge_global(Prima.Actor.t(), DateTime.t()) ::
-          {:ok, non_neg_integer()} | {:error, :forbidden | :database_error}
+          {:ok, non_neg_integer()} | {:error, :forbidden | :database_error | :instance_closed}
   # arca:unscoped-ok the host's own decision rows, which carry no tenant,
   # purged under its held retention claim (Cyfr.Boundaries.system_responsibilities/0)
   def purge_global(
-        %Prima.Actor{system: true, scope: :platform, athanor_id: nil},
+        %Prima.Actor{system: true, scope: :platform, athanor_id: nil} = actor,
         %DateTime{} = cutoff
       ) do
-    Arca.Repo.Errors.with_db_rescue("DecisionLog.purge_global", fn ->
+    Arca.Repo.Errors.on_file(actor, "DecisionLog.purge_global", fn ->
       {count, _} =
         from(r in Row, where: is_nil(r.athanor_id))
         |> Arca.QueryHelpers.where_before(:inserted_at, cutoff)

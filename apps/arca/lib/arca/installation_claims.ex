@@ -57,9 +57,9 @@ defmodule Arca.InstallationClaims do
   never authority.
   """
   @spec setup(Prima.Actor.t()) ::
-          {:ok, :first | :closed} | {:error, :cross_tenant | :database_error}
-  def setup(%Prima.Actor{scope: :platform}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.InstallationClaims.setup", fn ->
+          {:ok, :first | :closed} | {:error, :cross_tenant | :database_error | :instance_closed}
+  def setup(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.InstallationClaims.setup", fn ->
       case decide("setup") do
         :first -> {:ok, :first}
         {:error, _closed} -> {:ok, :closed}

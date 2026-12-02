@@ -11,7 +11,7 @@ defmodule Arca.WebhookDeliveryStorage do
   and the caller treats it as a duplicate.
 
   The claim status tracks work that outlives the HTTP response. Tasks
-  call `settle/3`: success retains the claim, a run whose outcome is
+  call `settle/4`: success retains the claim, a run whose outcome is
   unknown retains it too, and failure permits retry.
 
   Rows are swept UNCONDITIONALLY on the `Cyfr.RetentionScheduler` cadence
@@ -33,11 +33,11 @@ defmodule Arca.WebhookDeliveryStorage do
       with its outcome unknown, so it may have taken effect).
     * `{:error, reason}` for unexpected DB errors.
   """
-  @spec record(String.t(), String.t()) ::
+  @spec record(Prima.Instance.t(), String.t(), String.t()) ::
           :fresh | {:duplicate, DateTime.t() | binary()} | {:error, term()}
-  def record(webhook_id, idempotency_key)
+  def record(%Prima.Instance{} = instance, webhook_id, idempotency_key)
       when is_binary(webhook_id) and is_binary(idempotency_key) do
-    Arca.Repo.Errors.with_db_rescue("WebhookDeliveryStorage.record", fn ->
+    Arca.Repo.Errors.on_file(instance, "WebhookDeliveryStorage.record", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       row = %{
@@ -81,19 +81,19 @@ defmodule Arca.WebhookDeliveryStorage do
   could repeat an effect no contract proves safe to repeat; the delivery
   is spent, and the sender's retry answers duplicate. `:failed` makes the
   delivery re-deliverable: the row stays,
-  so the sweep still bounds the table, but `record/2` will re-claim it,
+  so the sweep still bounds the table, but `record/3` will re-claim it,
   because a delivery that did not run is one the sender is entitled to
   retry.
 
   The controller returns 200 when it spawns the task. The task must
   report its own failure to release the claim for retry.
   """
-  @spec settle(String.t(), String.t(), :succeeded | :uncertain | :failed) ::
+  @spec settle(Prima.Instance.t(), String.t(), String.t(), :succeeded | :uncertain | :failed) ::
           :ok | {:error, term()}
-  def settle(webhook_id, idempotency_key, outcome)
+  def settle(%Prima.Instance{} = instance, webhook_id, idempotency_key, outcome)
       when is_binary(webhook_id) and is_binary(idempotency_key) and
              outcome in [:succeeded, :uncertain, :failed] do
-    Arca.Repo.Errors.with_db_rescue("WebhookDeliveryStorage.settle", fn ->
+    Arca.Repo.Errors.on_file(instance, "WebhookDeliveryStorage.settle", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       query =
@@ -111,7 +111,7 @@ defmodule Arca.WebhookDeliveryStorage do
   end
 
   @doc """
-  Drop the claim `record/2` staked, so the sender's retry is not treated as a
+  Drop the claim `record/3` staked, so the sender's retry is not treated as a
   duplicate of a delivery that never happened.
 
   The row is written *before* the target runs — that is what makes two
@@ -120,10 +120,10 @@ defmodule Arca.WebhookDeliveryStorage do
   first failed attempt would permanently answer every retry with
   `{"status": "duplicate"}` and the target would never run at all.
   """
-  @spec release(String.t(), String.t()) :: :ok | {:error, term()}
-  def release(webhook_id, idempotency_key)
+  @spec release(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def release(%Prima.Instance{} = instance, webhook_id, idempotency_key)
       when is_binary(webhook_id) and is_binary(idempotency_key) do
-    Arca.Repo.Errors.with_db_rescue("WebhookDeliveryStorage.release", fn ->
+    Arca.Repo.Errors.on_file(instance, "WebhookDeliveryStorage.release", fn ->
       query =
         from(d in WebhookDelivery,
           where: d.webhook_id == ^webhook_id and d.idempotency_key == ^idempotency_key
@@ -139,9 +139,9 @@ defmodule Arca.WebhookDeliveryStorage do
   Delete delivery rows older than `older_than` (a `DateTime`). Returns the
   number of rows deleted, or `{:error, reason}` on failure.
   """
-  @spec sweep(DateTime.t()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def sweep(%DateTime{} = older_than) do
-    Arca.Repo.Errors.with_db_rescue("WebhookDeliveryStorage.sweep", fn ->
+  @spec sweep(Prima.Instance.t(), DateTime.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def sweep(%Prima.Instance{} = instance, %DateTime{} = older_than) do
+    Arca.Repo.Errors.on_file(instance, "WebhookDeliveryStorage.sweep", fn ->
       query = from(d in WebhookDelivery, where: d.first_seen_at < ^older_than)
       {count, _} = Arca.Repo.delete_all(query)
       {:ok, count}

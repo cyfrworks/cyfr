@@ -16,7 +16,7 @@ defmodule Arca.SharedMessages do
 
   ## Appending
 
-  `append/3` runs under this server's slot (`Arca.Repo.owned/2`;
+  `append/3` runs under this server's slot (`Arca.Repo.owned/3`;
   `:not_owner` once another opening holds it), locks the thread's row
   first, as every write to a thread's people does
   (`Arca.SharedThreadMembers`), and then reads the thread active and its
@@ -29,7 +29,7 @@ defmodule Arca.SharedMessages do
   A row crosses as a plain map (`Arca.Data`), its payload decoded. A
   refusal is `:not_found`, `:archived`, `:not_member`,
   `{:invalid, %{field => [message]}}`,
-  `:cross_tenant`, `:not_owner` or `:database_error`.
+  `:cross_tenant`, `:not_owner`, `:database_error` or `:instance_closed`.
   """
 
   import Ecto.Query
@@ -54,11 +54,11 @@ defmodule Arca.SharedMessages do
   @spec append(Prima.Actor.t(), String.t(), map()) ::
           {:ok, row()}
           | {:error, :not_found | :archived | :not_member | {:invalid, map()}}
-          | {:error, :cross_tenant | :not_owner | :database_error}
-  def append(%Prima.Actor{scope: :platform}, thread_id, attrs)
+          | {:error, :cross_tenant | :not_owner | :database_error | :instance_closed}
+  def append(%Prima.Actor{scope: :platform} = actor, thread_id, attrs)
       when is_binary(thread_id) and is_map(attrs) do
     with {:ok, fields} <- fields(attrs) do
-      Arca.Repo.owned("Arca.SharedMessages.append", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.SharedMessages.append", fn ->
         case Arca.SharedThreads.lock!(thread_id) do
           nil -> {:error, :not_found}
           %SharedThread{status: "archived"} -> {:error, :archived}
@@ -107,11 +107,11 @@ defmodule Arca.SharedMessages do
 
   @doc "The message `message_id` of the thread `thread_id`, its payload decoded."
   @spec get(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error}
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a shared thread is no athanor's; a message is read by its thread and id.
-  def get(%Prima.Actor{scope: :platform}, thread_id, message_id)
+  def get(%Prima.Actor{scope: :platform} = actor, thread_id, message_id)
       when is_binary(thread_id) and is_binary(message_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedMessages.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.get", fn ->
       case Arca.Repo.get_by(SharedMessage, id: message_id, thread_id: thread_id) do
         nil -> {:error, :not_found}
         message -> {:ok, message}
@@ -127,17 +127,17 @@ defmodule Arca.SharedMessages do
   0), at most `limit:` of them (default and ceiling `max_page/0`).
   """
   @spec list(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, [row()]} | {:error, :cross_tenant | :database_error}
+          {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
   def list(actor, thread_id, opts \\ [])
 
   # arca:unscoped-ok a shared thread is no athanor's; its messages are read by its id.
-  def list(%Prima.Actor{scope: :platform}, thread_id, opts)
+  def list(%Prima.Actor{scope: :platform} = actor, thread_id, opts)
       when is_binary(thread_id) and is_list(opts) do
     opts = Keyword.validate!(opts, after_seq: 0, limit: @max_page)
     after_seq = Keyword.fetch!(opts, :after_seq)
     limit = opts |> Keyword.fetch!(:limit) |> min(@max_page)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedMessages.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.list", fn ->
       {:ok,
        Arca.Repo.all(
          from(m in SharedMessage,
@@ -157,13 +157,13 @@ defmodule Arca.SharedMessages do
   long the thread, at most `max_page/0`.
   """
   @spec latest(Prima.Actor.t(), String.t(), pos_integer()) ::
-          {:ok, [row()]} | {:error, :cross_tenant | :database_error}
+          {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a shared thread is no athanor's; its newest messages are read by its id.
-  def latest(%Prima.Actor{scope: :platform}, thread_id, count)
+  def latest(%Prima.Actor{scope: :platform} = actor, thread_id, count)
       when is_binary(thread_id) and is_integer(count) and count > 0 do
     count = min(count, @max_page)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedMessages.latest", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.latest", fn ->
       {:ok,
        from(m in SharedMessage,
          where: m.thread_id == ^thread_id,
@@ -197,13 +197,13 @@ defmodule Arca.SharedMessages do
              unread: non_neg_integer(),
              messages: [row()]
            }}
-          | {:error, :not_found | :cross_tenant | :database_error}
+          | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a shared thread is no athanor's; it is read by its id from the reader's own seat.
-  def read_tail(%Prima.Actor{scope: :platform}, thread_id, user_id, count)
+  def read_tail(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, count)
       when is_binary(thread_id) and is_binary(user_id) and is_integer(count) and count > 0 do
     count = min(count, @max_page)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedMessages.read_tail", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedMessages.read_tail", fn ->
       from(m in SharedThreadMember,
         join: t in SharedThread,
         on: t.id == m.thread_id,
