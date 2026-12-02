@@ -26,7 +26,7 @@ defmodule Sanctum.Vault.OAuth do
   `{:vault_oauth_refresh, athanor_id, entry_id}`: the entry holds one
   refresh token, so one lock per entry is one lock per refresh token, and
   a provider that rotates it on use is never raced.
-  `Sanctum.OAuth.RefreshLock` serializes the cell on that key, not just
+  `Sanctum.OAuth.RefreshLock` serializes the CYFR on that key, not just
   this member. The athanor in the key, in every read and write below and
   in the AEAD AAD is the CALLER's, carried on the actor; a row never names
   the tenant that may act on it.

@@ -136,8 +136,8 @@ defmodule Compendium.Provisioning do
     :ok
   end
 
-  # Run `fun` off the caller's process, on the member that holds its slot
-  # in the cell (`Arca.ControlPlane.held?/0`, a term read and a monotonic
+  # Run `fun` off the caller's process, on a server whose opening holds
+  # the lease (`Arca.ControlPlane.held?/0`, a term read and a monotonic
   # comparison — no query, so it is safe on this path). Elsewhere it is
   # not started, and the next read on a holder asks again. `not_started`
   # runs when the work will not: what a caller took for it beforehand is

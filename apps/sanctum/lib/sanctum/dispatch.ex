@@ -56,7 +56,7 @@ defmodule Sanctum.Dispatch do
   and the handler is given what is left of it less a fixed margin for the
   give-back, never a timeout of its own. A call with nothing left is
   refused before its handler starts, and its charge given back. The
-  charge's row is held until the same window has passed on the cell's
+  charge's row is held until the same window has passed on the database's
   clock, from inside the transaction that writes it, after that starting
   instant (`Arca.BudgetReservations.charge/5`): a duration measured on
   one member carries no skew, so the handler has ended before the row can
@@ -317,7 +317,7 @@ defmodule Sanctum.Dispatch do
   defp hold_of(_authority, _charge), do: nil
 
   # `opts[:charge]` is `%{id, attempt, generation, holder_execution_id}`;
-  # the row is held for the call's window, counted on the cell's clock
+  # the row is held for the call's window, counted on database time
   # where the row is written and swept. A charge whose transaction finds
   # this member's slot lost is refused as the member that knew it before
   # routing is (`:control_plane_lost`), never as a spent budget.
@@ -665,7 +665,7 @@ defmodule Sanctum.Dispatch do
       |> Keyword.put(:audit, audit)
       |> Keyword.put(:waits, Catalog.waits?(name, action))
 
-    # A member that lost its cell slot dispatches nothing, catalogued or
+    # An opening that lost the lease dispatches nothing, catalogued or
     # proxied, and takes no budget: the endpoint's plug refuses new
     # requests, but a connected console, an in-process caller and a
     # running chain's next call all arrive here without passing it.
@@ -886,7 +886,7 @@ defmodule Sanctum.Dispatch do
   # has none, and is given back at its end, at its holder's death
   # (`hold/3`), or at its attempt's end.
   defp charged(name, ctx, args, authority, opts) do
-    # The window starts before the charge is taken, so the cell's deadline,
+    # The window starts before the charge is taken, so the row's deadline,
     # set inside the charge's transaction, is after the handler's.
     started = System.monotonic_time(:millisecond)
     window_ms = window(opts)

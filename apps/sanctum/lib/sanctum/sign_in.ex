@@ -707,8 +707,8 @@ defmodule Sanctum.SignIn do
   that cannot be read leaves out none, and the device that adds one says
   when the account lists it already. Only a person here with an account
   has any: `:unauthenticated` for any other caller, `:unavailable` when
-  the store cannot answer. A passkey offered on another member of the cell
-  is not listed here.
+  the store cannot answer. A passkey offered before this server last
+  started is not listed here.
   """
   @spec waiting(Context.t(), String.t() | nil) ::
           {:ok, [waiting()]} | {:error, :unauthenticated | :unavailable}

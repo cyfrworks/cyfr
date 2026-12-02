@@ -25,9 +25,9 @@ defmodule Opus.Keys do
   attempt presents it, so the calls of an attempt reach the one member
   holding it: `standing/0` pairs it with the generation, and that pair is
   what a host call is verified against (`Prima.WorkerAuth.verify_host_call/5`).
-  The generation alone cannot do this work — it is each member's own, and
-  in a freshly formed cell every member holds generation 1 — so a peer
-  would answer from the rows a call it holds no process for.
+  The generation alone cannot do this work — every boot that claims no
+  control plane holds generation 1, as a file's first holder does — so
+  another boot would answer from the rows a call it holds no process for.
   """
 
   alias Prima.WorkerAuth
@@ -96,8 +96,8 @@ defmodule Opus.Keys do
   defp generation_of(_unknown), do: {:error, :unavailable}
 
   @doc """
-  This member's identity in the cell: the boot every assignment it issues
-  names, and the one a host call of that attempt must present.
+  This member's identity: the boot every assignment it issues names, and
+  the one a host call of that attempt must present.
   """
   @spec member() :: String.t()
   def member, do: Prima.Boot.id()

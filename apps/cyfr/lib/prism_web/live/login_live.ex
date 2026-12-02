@@ -11,8 +11,8 @@ defmodule PrismWeb.LoginLive do
   token (`Sanctum.SignIn.request/3`), and the page sends the browser to the
   account pages with it (`account:hop`, the system layer's hop), at the
   sign page or the new-account page. Minting
-  is bounded per address, per node, before anything else is read; a
-  member that does not hold the cell's slot mints nothing.
+  is bounded per address, per node, before anything else is read; an
+  opening that does not hold the lease mints nothing.
 
   **The return.** The account pages send the browser back to `/login`
   with the answer in the fragment, which never reaches a server. The

@@ -23,8 +23,8 @@ defmodule Prima.WorkerWire do
       names that member (`Prima.WorkerAuth`'s `member`), so an attempt's
       calls reach the one member holding it. An assignment naming no
       address is posted to the address the worker service is configured
-      with, which is the whole deployment in a cell of one; a call that
-      lands on another member is refused whatever it asked for. A worker
+      with, which is the deployment's one server; a call that lands on
+      another member is refused whatever it asked for. A worker
       service's exit report carries the same member in its `args` and is
       posted the same way, since every attempt one runner holds was
       issued by one member. A report names at most

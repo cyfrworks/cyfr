@@ -27,7 +27,7 @@ defmodule Opus.Sweeper do
   The sweep needs no claim of its own. Its authority is the attempt row:
   `Arca.ExecutionAttempts.lapse/2` matches the exact `lease_until` the
   scan observed, so two members sweeping one attempt produce one lapse
-  and one no-op. What it does need is the cell's clock
+  and one no-op. What it does need is the database's clock
   (`Arca.ServerMetaStorage.now!/0`) for "the lease has run out", because
   two members could disagree about that and both would lapse: a member
   whose own clock runs fast would lapse attempts a peer is still
