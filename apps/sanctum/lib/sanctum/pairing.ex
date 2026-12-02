@@ -54,7 +54,7 @@ defmodule Sanctum.Pairing do
     * `list/1` — the person's paired clients in the athanor in focus that
       stand or were removed here, a protected device's with what it
       reports of its disks (`Sanctum.DeviceUnlock.storage/3`), and an
-      installation's with its code and its path (`Sanctum.Link.path/1`).
+      installation's with its code and its path (`Sanctum.Link.path/2`).
     * `installs/1` — every installation on this server's device list,
       whoever's, each with its person, code and path: the platform
       administrator's alone, refused to anyone else.
@@ -576,7 +576,7 @@ defmodule Sanctum.Pairing do
   (nil for none current, and always for a passkey and a removed device),
   whether it is the client `ctx` itself came through, what holds a
   device's key, its name and its storage, and an installation's code and
-  the path its connection takes now (`Sanctum.Link.path/1`; nil for
+  the path its connection takes now (`Sanctum.Link.path/2`; nil for
   every other client).
   """
   @spec list(Context.t()) :: {:ok, [map()]} | {:error, refusal()}
@@ -609,7 +609,7 @@ defmodule Sanctum.Pairing do
       display_name: row.display_name,
       storage: holder_storage(actor.instance, row),
       code: install_code(row),
-      path: install_path(row)
+      path: install_path(actor.instance, row)
     }
   end
 
@@ -619,7 +619,7 @@ defmodule Sanctum.Pairing do
   alone (`:platform_admin_required` to anyone else, before anything is
   read): each with its id, its person's id and the name they hold here
   (nil for none), its code, when it was allowed, and the path its
-  connection takes now (`Sanctum.Link.path/1`).
+  connection takes now (`Sanctum.Link.path/2`).
   """
   @spec installs(Context.t()) :: {:ok, [map()]} | {:error, refusal()}
   def installs(%Context{platform_admin: true, instance: instance}) do
@@ -636,7 +636,7 @@ defmodule Sanctum.Pairing do
              name: names[row.user_id],
              code: install_code(row),
              paired_at: row.inserted_at,
-             path: install_path(row)
+             path: install_path(instance, row)
            }
          end)}
 
@@ -661,10 +661,10 @@ defmodule Sanctum.Pairing do
 
   # The path an active installation's connection takes now, as the link
   # service last reported it; a removed one has none.
-  defp install_path(%{source_kind: "install", standing: "active", source_id: peer}),
-    do: Sanctum.Link.path(peer)
+  defp install_path(instance, %{source_kind: "install", standing: "active", source_id: peer}),
+    do: Sanctum.Link.path(instance, peer)
 
-  defp install_path(_client), do: nil
+  defp install_path(_instance, _client), do: nil
 
   # What a protected device last reported of its disks within the last
   # minute (`Sanctum.DeviceUnlock.storage/3`), unknown when it reported

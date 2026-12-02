@@ -47,7 +47,7 @@ defmodule Sanctum.Providers.Pairing do
       last minute (`storage`: `root` and `data`, each `encrypted`,
       `unencrypted` or `unknown`), and an installation's `code` and
       `path`, the way its connection takes now (`direct`, `relay`, or nil
-      while it is not connected, `Sanctum.Link.path/1`), information a
+      while it is not connected, `Sanctum.Link.path/2`), information a
       person reads and never an input to a decision.
     * `installs` answers every installation of the CYFR app on this
       CYFR's device list, whoever's, to the platform administrator alone

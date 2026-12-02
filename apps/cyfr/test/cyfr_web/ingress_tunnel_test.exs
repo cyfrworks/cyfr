@@ -325,7 +325,7 @@ defmodule CyfrWeb.IngressTunnelTest do
          %{path: path} do
       link = "cyfr://link/1/4000/ingress-tunnel-test"
       peer = hex(key())
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
 
       assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
                upgrade(path, "/link/control", [@protocol, {"x-cyfr-link-secret", @secret}])
@@ -334,13 +334,13 @@ defmodule CyfrWeb.IngressTunnelTest do
       :ok = :gen_tcp.send(socket, text_frame(Jason.encode!(%{type: "link", text: link})))
       :ok = :gen_tcp.send(socket, text_frame(Jason.encode!(%{type: "admit", key: peer})))
       assert %{"type" => "answer", "key" => ^peer} = Jason.decode!(read_frame(socket))
-      assert Link.link() == link
+      assert Link.link(instance()) == link
 
       [{channel, _held}] = Registry.lookup(Sanctum.Link.Channels, :control)
       ref = Process.monitor(channel)
       :ok = :gen_tcp.close(socket)
       assert_receive {:DOWN, ^ref, :process, ^channel, _reason}, 5_000
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
     end
   end
 

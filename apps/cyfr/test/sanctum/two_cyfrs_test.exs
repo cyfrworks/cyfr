@@ -12,6 +12,7 @@ defmodule Sanctum.TwoCyfrsTest do
 
   alias Cyfr.Test.Instances
   alias Sanctum.Cipher
+  alias Sanctum.Link
   alias Sanctum.Vault.OAuthGrant
 
   setup_all do
@@ -58,5 +59,56 @@ defmodule Sanctum.TwoCyfrsTest do
     # Still A's: found at A, where a wrong return is its own refusal.
     assert {:error, "redirect_uri mismatch"} =
              OAuthGrant.complete(a, state, "code", "https://evil.example/callback")
+  end
+
+  test "a control channel is its CYFR's: a change of every standing at B drops none of A's peers, and B shows none of A's link" do
+    a = Instances.a()
+    b = Instances.b()
+
+    # An installation standing at A, made inside A's binding.
+    key = :crypto.strong_rand_bytes(32)
+
+    {:ok, _row} =
+      Arca.Instance.bind(a, fn ->
+        user_id = linked!("link-a")
+        athanor_id = Sanctum.Test.People.athanor!(user_id).id
+
+        Arca.PairedClients.record_install(Prima.Actor.in_athanor(a, athanor_id), %{
+          user_id: user_id,
+          tunnel_key: key
+        })
+      end)
+
+    peer = Base.encode16(key, case: :lower)
+    :ok = Link.changed_all(a)
+    assert {:standing, _install} = Link.reach(a, peer)
+
+    # A person at B, so B is set up and refuses a key it does not hold.
+    _b_user = Arca.Instance.bind(b, fn -> linked!("link-b") end)
+    assert Link.reach(b, peer) == :refused
+
+    # This process is A's control channel, reporting A's peer.
+    :ok = Link.channel_open(a, "cyfr://link/1/4000/two-cyfrs")
+    :ok = Link.reconcile(a, %{peer => "relay"})
+    refute_received {:link_drop, _any}
+
+    :ok = Link.changed_all(b)
+    refute_received {:link_drop, ^peer}
+
+    # B's Settings and device list read B's channels alone.
+    assert Link.link(a) == "cyfr://link/1/4000/two-cyfrs"
+    assert Link.path(a, peer) == "relay"
+    assert Link.link(b) == nil
+    assert Link.path(b, peer) == nil
+  end
+
+  defp linked!(label) do
+    {:ok, %{id: user_id}} =
+      Sanctum.Test.People.linked(%{
+        id: "github|https://github.com|#{label}-#{System.unique_integer([:positive])}",
+        provider: "github"
+      })
+
+    user_id
   end
 end

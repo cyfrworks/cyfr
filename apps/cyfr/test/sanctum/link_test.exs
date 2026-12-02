@@ -241,18 +241,18 @@ defmodule Sanctum.LinkTest do
   describe "the link" do
     test "is the newest open channel's, kept through an older one's close, and none once " <>
            "every channel has ended, a killed one included" do
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
 
       first = channel!("cyfr://link/1/4000/first")
-      assert Link.link() == "cyfr://link/1/4000/first"
+      assert Link.link(instance()) == "cyfr://link/1/4000/first"
       second = channel!("cyfr://link/1/4000/second")
-      assert Link.link() == "cyfr://link/1/4000/second"
+      assert Link.link(instance()) == "cyfr://link/1/4000/second"
 
       ended!(first, fn -> send(first, :close) end)
-      assert Link.link() == "cyfr://link/1/4000/second"
+      assert Link.link(instance()) == "cyfr://link/1/4000/second"
 
       ended!(second, fn -> Process.exit(second, :kill) end)
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
     end
   end
 
@@ -263,7 +263,7 @@ defmodule Sanctum.LinkTest do
 
     pid =
       spawn(fn ->
-        :ok = Link.channel_open(text)
+        :ok = Link.channel_open(instance(), text)
         send(test, {:opened, self()})
         receive do: (:close -> :ok)
       end)
@@ -288,7 +288,7 @@ defmodule Sanctum.LinkTest do
       {:ok, row} =
         Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
 
-      :ok = Link.channel_open("cyfr://link/1/4000/test")
+      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/test")
       :ok = Link.reconcile(instance(), %{hex(key) => "relay"})
       refute_received {:link_drop, _peer}
 
@@ -350,7 +350,7 @@ defmodule Sanctum.LinkTest do
 
       pid =
         spawn(fn ->
-          :ok = Link.channel_open(text)
+          :ok = Link.channel_open(instance(), text)
           send(test, {:opened, self()})
           reporting()
         end)
@@ -380,24 +380,24 @@ defmodule Sanctum.LinkTest do
       {_id, peer} = install!(ada, ada_athanor)
 
       first = reporting!("cyfr://link/1/4000/first")
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
       report!(first, %{peer => "direct"})
-      assert Link.path(peer) == "direct"
+      assert Link.path(instance(), peer) == "direct"
 
       second = reporting!("cyfr://link/1/4000/second")
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
       report!(second, %{peer => "relay"})
-      assert Link.path(peer) == "relay"
+      assert Link.path(instance(), peer) == "relay"
 
       ended!(first, fn -> Process.exit(first, :kill) end)
-      assert Link.path(peer) == "relay"
+      assert Link.path(instance(), peer) == "relay"
       ended!(second, fn -> Process.exit(second, :kill) end)
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
 
       third = reporting!("cyfr://link/1/4000/third")
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
       report!(third, %{})
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
     end
 
     test "a person's list gives each of their installations the path the link service last " <>
@@ -479,7 +479,7 @@ defmodule Sanctum.LinkTest do
       # A report outlives the channel that sent it: with none open, nothing
       # is connected.
       :ok = Registry.unregister(Sanctum.Link.Channels, :control)
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
 
       assert paths.(ctx(ada, ada_athanor)) == [
                {direct, "active", nil},
