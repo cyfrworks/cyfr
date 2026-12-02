@@ -169,7 +169,7 @@ defmodule Emissary.Web.CanvasControllerTest do
     do:
       TinctureAssets.endpoint_origin(
         Plug.Test.conn(:get, "/")
-        |> CyfrWeb.Ingress.put_instance(Arca.Test.SuiteBoot.instance())
+        |> CyfrWeb.ConnCase.admitted()
         |> Sanctum.ClientIp.put_ingress(:loopback)
       )
 

@@ -67,7 +67,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
       Enum.reduce(
         Keyword.get(opts, :headers, []),
         Plug.Test.conn(:get, "/_s/x")
-        |> CyfrWeb.Ingress.put_instance(ctx.instance)
+        |> CyfrWeb.ConnCase.admitted(ctx.instance)
         |> Sanctum.ClientIp.put_ingress(Keyword.get(opts, :entry, :loopback)),
         fn {k, v}, conn -> Plug.Conn.put_req_header(conn, k, v) end
       )
@@ -244,7 +244,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
         endpoint:
           TinctureAssets.endpoint_origin(
             Plug.Test.conn(:get, "/")
-            |> CyfrWeb.Ingress.put_instance(Arca.Test.SuiteBoot.instance())
+            |> CyfrWeb.ConnCase.admitted()
             |> Sanctum.ClientIp.put_ingress(:loopback)
           ),
         nonce: nonce
@@ -266,16 +266,16 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
   describe "a document's policy" do
     test "names the address of the listener it was asked at" do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
 
       loopback =
         Plug.Test.conn(:get, "/_s/x")
-        |> CyfrWeb.Ingress.put_instance(Arca.Test.SuiteBoot.instance())
+        |> CyfrWeb.ConnCase.admitted()
         |> Sanctum.ClientIp.put_ingress(:loopback)
 
       proxy =
         Plug.Test.conn(:get, "/_s/x")
-        |> CyfrWeb.Ingress.put_instance(Arca.Test.SuiteBoot.instance())
+        |> CyfrWeb.ConnCase.admitted()
         |> Sanctum.ClientIp.put_ingress(:proxy)
 
       assert TinctureAssets.endpoint_origin(loopback) == endpoint_origin()
