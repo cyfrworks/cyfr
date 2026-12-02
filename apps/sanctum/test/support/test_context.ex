@@ -718,7 +718,7 @@ defmodule Sanctum.TestContext do
     ref = if Prima.Confirmation.ref?(id), do: id, else: Prima.Confirmation.ref(id)
     binding = {:channel, "test-context-proof"}
 
-    case Sanctum.SignIn.request(:confirm, binding,
+    case Sanctum.SignIn.request(ctx.instance, :confirm, binding,
            ctx: interactive(ctx),
            ref: ref,
            identifier: account.identifier,
