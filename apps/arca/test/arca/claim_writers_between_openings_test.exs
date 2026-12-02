@@ -4,7 +4,7 @@
 defmodule Arca.ClaimWritersBetweenOpeningsTest do
   @moduledoc """
   Between openings no file is open and no repo runs: every Arca function
-  that writes a claim answers its refusal (`Arca.ControlPlane.claimable/0`)
+  that writes a claim answers its refusal (`Arca.ControlPlane.claimable/1`)
   and raises nothing. Each case stops the suite's opening for real and puts
   it back, as `Arca.InstanceTest` does; in an umbrella's VM the running
   opening is the host's, set aside for the module
@@ -21,7 +21,9 @@ defmodule Arca.ClaimWritersBetweenOpeningsTest do
   end
 
   setup do
-    {:ok, suite, suite_target} = Arca.Instance.current()
+    suite = SuiteBoot.instance()
+    {:ok, suite_target} = Arca.Instance.target(suite)
+    actor = Arca.Test.Actor.in_athanor("ath_between")
 
     # Registered before the suite's opening stops.
     on_exit(fn ->
@@ -30,13 +32,14 @@ defmodule Arca.ClaimWritersBetweenOpeningsTest do
     end)
 
     :ok = SuiteBoot.stop_opening!()
-    assert Arca.Instance.current() == :none
-    {:ok, actor: Arca.Test.Actor.in_athanor("ath_between"), activation: suite.activation}
+    assert Arca.Instance.lookup(SuiteBoot.instance_id()) == :none
+    {:ok, actor: actor, instance: suite, activation: suite.activation}
   end
 
-  test "an admission answers :not_owner", %{actor: actor} do
+  test "an admission answers :not_owner", %{actor: actor, instance: instance} do
     assert {:error, :not_owner} =
              Arca.Execution.admit(
+               instance,
                %{
                  id: "exec_between",
                  reference: "r:local.demo:1.0.0",
@@ -58,6 +61,7 @@ defmodule Arca.ClaimWritersBetweenOpeningsTest do
 
   test "an occurrence's claim and its recovery answer :not_owner", %{
     actor: actor,
+    instance: instance,
     activation: activation
   } do
     schedule = %{
@@ -68,7 +72,8 @@ defmodule Arca.ClaimWritersBetweenOpeningsTest do
 
     cadence = %{next_after: fn instant -> {:ok, instant} end, missed_bound_ms: 0}
 
-    assert {:error, :not_owner} = Arca.ScheduleOccurrences.claim(schedule, activation, cadence)
+    assert {:error, :not_owner} =
+             Arca.ScheduleOccurrences.claim(instance, schedule, activation, cadence)
 
     assert {:error, :not_owner} =
              Arca.ScheduleOccurrences.recover(actor, "occ_between", "boot-gone", activation)
@@ -95,14 +100,15 @@ defmodule Arca.ClaimWritersBetweenOpeningsTest do
   end
 
   test "a job claim's take answers :not_owner, and its renewal and release :taken", %{
+    instance: instance,
     activation: activation
   } do
     held = %{kind: "worker_watch", key: "svc-between", owner: activation, fence: 1}
 
     assert {:error, :not_owner} =
-             Arca.JobClaims.claim("worker_watch", "svc-between", activation, 1_000)
+             Arca.JobClaims.claim(instance, "worker_watch", "svc-between", activation, 1_000)
 
-    assert :taken = Arca.JobClaims.renew(held, 1_000)
-    assert :taken = Arca.JobClaims.release(held)
+    assert :taken = Arca.JobClaims.renew(instance, held, 1_000)
+    assert :taken = Arca.JobClaims.release(instance, held)
   end
 end
