@@ -4177,7 +4177,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
           set: [active_turn_id: turn.id]
         )
 
-      assert {:error, :held_elsewhere} = Aqua.thread_state(thread.id, athanor.id)
+      assert {:error, :held_elsewhere} =
+               Aqua.thread_state(Arca.Test.SuiteBoot.instance(), thread.id, athanor.id)
+
       pane = open_pane(conn, athanor, thread)
 
       Aqua.Tape.announce(here, thread.id, :turn_fence, %{turn_id: turn.id, fence: 1})
