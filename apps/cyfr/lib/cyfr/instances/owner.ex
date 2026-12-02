@@ -7,10 +7,11 @@ defmodule Cyfr.Instances.Owner do
 
   ## The opening
 
-  The owner mints the opening's activation, then starts its pieces in
-  order under a supervisor of the opening's own, each a check that
-  refuses or a process the opening holds, in the order today's boot made
-  the same checks:
+  Its start refuses, before it registers, a description that an open
+  CYFR's footprint shares (`start_link/1`, `footprint/1`). The owner then
+  mints the opening's activation and starts its pieces in order under a
+  supervisor of the opening's own, each a check that refuses or a process
+  the opening holds, in the order today's boot made the same checks:
 
     1. its gate (`Cyfr.Instances.Gate`), `:opening`, admitting nothing;
     2. Arca's supervisor of its file (`Arca.Instance`), which migrates a
@@ -75,13 +76,22 @@ defmodule Cyfr.Instances.Owner do
 
   @doc """
   Open `description`'s CYFR, registered under its id so a second caller
-  joins it, with its footprint (`footprint/1`) beside the name.
+  joins it, with its footprint (`footprint/1`) beside the name; or
+  `{:error, {:shared, field}}`, starting nothing, when an open CYFR's
+  footprint shares one of its places or its browser host
+  (`Cyfr.Instances.open/1`).
   """
   @spec start_link(Description.t()) :: GenServer.on_start()
   def start_link(%Description{id: id} = description) do
-    GenServer.start_link(__MODULE__, description,
-      name: Openings.via({:owner, id}, footprint(description))
-    )
+    footprint = footprint(description)
+
+    # This runs in `Cyfr.Instances.Supervisor`'s own process, for a first
+    # start and a restart alike, and that process starts one owner at a
+    # time: no other owner registers between this check and this owner's
+    # registration, which comes before its opening runs.
+    with :ok <- exclusive(id, footprint) do
+      GenServer.start_link(__MODULE__, description, name: Openings.via({:owner, id}, footprint))
+    end
   end
 
   @typedoc """
@@ -120,6 +130,45 @@ defmodule Cyfr.Instances.Owner do
       prefix -> {{:s3, options[:bucket]}, String.split(prefix, "/")}
     end
   end
+
+  # Exclusive by its places and its browser host against every CYFR this
+  # BEAM holds a live owner for, read from the registry's table: an owner
+  # that has just ended holds nothing. An owner of the same id is this
+  # opening's own, whose name this start then finds taken.
+  defp exclusive(id, mine) do
+    Openings.live(:owner)
+    |> Enum.reject(fn {other, _owner, _footprint} -> other == id end)
+    |> Enum.find_value(:ok, fn {_other, _owner, theirs} ->
+      case shared(mine, theirs) do
+        nil -> nil
+        field -> {:error, {:shared, field}}
+      end
+    end)
+  end
+
+  # The field of the description being opened, the one its person can
+  # change, that an open CYFR's footprint shares: the first of its places
+  # that equals, holds or lies inside any of that CYFR's places, whichever
+  # field that one is, then its browser host.
+  defp shared(mine, theirs) do
+    overlapping =
+      for {field, place} <- mine.places,
+          {_field, other} <- theirs.places,
+          overlap?(place, other),
+          do: field
+
+    case overlapping do
+      [field | _] -> field
+      [] when mine.host != nil and mine.host == theirs.host -> :addresses
+      [] -> nil
+    end
+  end
+
+  # In one filesystem or one bucket, one place's segments begin with the
+  # other's: `/` and a whole bucket hold every place in them, and `/a/b`
+  # does not hold `/a/bc`.
+  defp overlap?({space, a}, {space, b}), do: List.starts_with?(a, b) or List.starts_with?(b, a)
+  defp overlap?(_a, _b), do: false
 
   @doc """
   The instance `owner`'s opening serves, once it has opened: a caller that

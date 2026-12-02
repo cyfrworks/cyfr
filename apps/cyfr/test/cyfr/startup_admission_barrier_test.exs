@@ -50,8 +50,8 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     {:cyfr, :thread_recovery, true}
   ]
 
-  # Before the opening: the host's own processes, the openings' registry
-  # and their owners' supervisor.
+  # Before the opening: the host's own processes, the openings' registry,
+  # their owners' supervisor and the decider of openings.
   @pre_gate [
     Arca.AuditHandler,
     CyfrWeb.Telemetry,
@@ -59,7 +59,8 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Cyfr.StandingWatch,
     Cyfr.TelemetryBridge,
     Cyfr.Instances.Registry,
-    Cyfr.Instances.Supervisor
+    Cyfr.Instances.Supervisor,
+    Cyfr.Instances.Opener
   ]
 
   # The barrier: every CYFR the resolver names for the boot, opened.
@@ -162,8 +163,8 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
   # The order a stop of the whole tree stops every lasting child in: the
   # web tier, the seed offer, the console, the schedule pair, then the
   # domains in reverse (the host API listener before the attempt tree it
-  # reaches), the settings process, the CYFRs' owners, and the
-  # foundations.
+  # reaches), the settings process, the decider of openings, the CYFRs'
+  # owners, and the foundations.
   @stop_order [
     CyfrWeb.Endpoint,
     Emissary.Web.TaskSupervisor,
@@ -220,6 +221,7 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     CyfrWeb.SSE.Registry,
     Cyfr.RetentionScheduler,
     Cyfr.Platform.Settings,
+    Cyfr.Instances.Opener,
     Cyfr.Instances.Supervisor,
     Cyfr.Instances.Registry,
     Cyfr.TelemetryBridge,
