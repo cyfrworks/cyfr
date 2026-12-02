@@ -65,6 +65,20 @@ defmodule Sanctum.TestContext do
   end
 
   @doc """
+  The CYFR the calling process is bound to (`Arca.Instance.binding/0`), or
+  the suite's when it is bound to none: the one the people helpers
+  (`Sanctum.Test.People`) and `account!/2` act in, so a person made inside
+  another CYFR's binding is that CYFR's.
+  """
+  @spec bound_instance() :: Prima.Instance.t()
+  def bound_instance do
+    case Arca.Instance.binding() do
+      {:ok, %Prima.Instance{} = instance, _role} -> instance
+      _none -> SuiteBoot.instance()
+    end
+  end
+
+  @doc """
   Apply `change`, a function of the opening's values (`Sanctum.Values.t()`)
   answering new ones, to `instance`'s opening for the calling test: hand
   Sanctum the changed values again, as a restart under that description
@@ -762,7 +776,7 @@ defmodule Sanctum.TestContext do
   authenticator, head}`.
 
   `instance:` names the CYFR the head and the identity row are held in
-  (the suite's by default).
+  (by default the one the process is bound to, `bound_instance/0`).
 
   With `device: pub`, an Ed25519 device key the recovery key added after
   the passkey, so a device paired here under that key gives the person's
@@ -819,7 +833,7 @@ defmodule Sanctum.TestContext do
     entries = with_device([genesis, added], Keyword.get(opts, :device), signer, recovery_priv)
     {:ok, state} = Identity.verify_chain(entries)
     if Keyword.has_key?(opts, :device), do: forget_held!(user_id, state.identifier)
-    held!(Keyword.get_lazy(opts, :instance, &SuiteBoot.instance/0), user_id, state, entries)
+    held!(Keyword.get_lazy(opts, :instance, &bound_instance/0), user_id, state, entries)
     %{identifier: state.identifier, authenticator: authenticator, head: state.head}
   end
 

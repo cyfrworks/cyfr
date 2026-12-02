@@ -133,12 +133,12 @@ defmodule Sanctum.Policy.Enforcement do
     # bookkeeping and rides the write-behind.
     if decision == :allowed do
       Arca.RecordSink.enqueue(instance, {:policy_log, record_attrs})
-      emit_telemetry(record_attrs)
+      emit_telemetry(instance, record_attrs)
       :ok
     else
       case Arca.PolicyLog.record(instance, record_attrs) do
         {:ok, _} ->
-          emit_telemetry(record_attrs)
+          emit_telemetry(instance, record_attrs)
           :ok
 
         {:error, reason} when is_atom(reason) ->
@@ -169,11 +169,14 @@ defmodule Sanctum.Policy.Enforcement do
   defp detail(%{errors: errors}) when is_list(errors), do: errors
   defp detail(other), do: Prima.Sanitizer.sanitize(other)
 
-  defp emit_telemetry(record_attrs) do
+  # The metadata carries the CYFR the decision was made in, as every
+  # Sanctum event does (`Sanctum.Telemetry`).
+  defp emit_telemetry(instance, record_attrs) do
     :telemetry.execute(
       [:cyfr, :sanctum, :policy, :decision],
       %{system_time: System.system_time(), duration_ms: 0},
-      Map.take(record_attrs, [
+      record_attrs
+      |> Map.take([
         :event_type,
         :decision,
         :entry_ref,
@@ -189,6 +192,7 @@ defmodule Sanctum.Policy.Enforcement do
         :cursor_state,
         :value_source
       ])
+      |> Map.put(:instance, instance)
     )
   rescue
     # A raising telemetry handler must not fail the decision — but a
