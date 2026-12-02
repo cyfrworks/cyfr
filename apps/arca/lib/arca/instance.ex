@@ -436,7 +436,9 @@ defmodule Arca.Instance do
 
       Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 60)
     else
-      {:error, {:already_registered, pid}} -> {:stop, {:already_open, pid}}
+      # A supervisor's init can only start or ignore: its exit is how it
+      # refuses, and `start_link/1` answers `{:error, {:already_open, pid}}`.
+      {:error, {:already_registered, pid}} -> exit({:already_open, pid})
     end
   end
 
