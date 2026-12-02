@@ -18,7 +18,7 @@ defmodule Emissary.TwoCyfrsTest do
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Cyfr.Test.Instances
   alias Emissary.External.{Reconciler, ServerSupervisor}
-  alias Emissary.Web.DeviceChannel
+  alias Emissary.Web.{DeviceChannel, FrameAdmission}
   alias Prima.TinctureWire
   alias Sanctum.{TinctureAuth, Vault}
 
@@ -128,6 +128,30 @@ defmodule Emissary.TwoCyfrsTest do
       assert bound == a.id
       assert Map.has_key?(subs, 1)
       refute_received {:socket_closed, ^at_b, _code, _reason}
+    end
+  end
+
+  describe "a frame's invocation rate" do
+    setup do
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+      :ok
+    end
+
+    test "is each CYFR's own: B's frame spends nothing of A's frame of the same row id" do
+      Cyfr.Test.Settings.put("frame_invocation_max", 1)
+      Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
+      a = Sanctum.TestContext.local()
+      b = %{a | instance: Instances.b()}
+      caller = fn ctx -> %{rate_key: {:frame, "frc_twin"}, ctx: ctx} end
+
+      # B's frame spends its own budget first, under B's own limit.
+      assert :ok = FrameAdmission.charge(caller.(b))
+
+      # A's frame of the same row id still has its one request, and then
+      # none.
+      assert :ok = FrameAdmission.charge(caller.(a))
+      assert {:error, %Prima.Refusal{}} = FrameAdmission.charge(caller.(a))
     end
   end
 
