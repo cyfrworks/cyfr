@@ -146,6 +146,34 @@ defmodule Opus.AttemptRecoveryTest do
     assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, record.id)
   end
 
+  test "a reopening not yet declared open lapses nothing, by its sweep tick or a lapse asked directly",
+       %{ctx: ctx} do
+    record = Record.new(ctx, @ref, @call, function: "api#run")
+    :ok = Record.write_started(ctx, record)
+
+    {1, _} =
+      Arca.Repo.update_all(
+        from(a in Arca.Schemas.ExecutionAttempt, where: a.attempt == ^record.attempt),
+        set: [
+          boot_id: "boot-that-died",
+          lease_until: DateTime.add(DateTime.utc_now(), -5, :second)
+        ]
+      )
+
+    [stale] =
+      Enum.filter(
+        Arca.Execution.list_stale_running(Arca.ServerMetaStorage.now!()),
+        &(&1.attempt == record.attempt)
+      )
+
+    _open = Cyfr.Test.Lease.held_undeclared!()
+    assert Arca.ControlPlane.held?()
+
+    assert {:noreply, %{}} = Opus.Sweeper.handle_info(:sweep, %{})
+    refute Opus.Lapse.lapse(stale)
+    assert %{status: "running"} = Arca.Repo.get!(Arca.Schemas.Execution, record.id)
+  end
+
   test "a completion closes the attempt with the row, and a cancel from a read-back record closes the current one",
        %{ctx: ctx} do
     record = Record.new(ctx, @ref, @call, function: "api#run")

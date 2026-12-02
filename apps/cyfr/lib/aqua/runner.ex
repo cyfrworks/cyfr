@@ -1692,9 +1692,13 @@ defmodule Aqua.Runner do
            do: stop_ended(state, id, Enum.filter(steps, & &1.cancel_requested_at))
     else
       with {:ok, aborted} <-
-             Aqua.Loop.abort(state.ctx, turn, reason, fn ->
-               Aqua.Loop.Worker.stop(local_holder(state, id))
-             end),
+             Aqua.Loop.abort(
+               state.ctx,
+               turn,
+               reason,
+               fn -> Aqua.Loop.Worker.stop(local_holder(state, id)) end,
+               state.activation
+             ),
            :ok <- acting(state),
            {:ok, _} <- Tape.finish(state.ctx, aborted, status, ended(reason, by)) do
         :ok
@@ -1897,7 +1901,7 @@ defmodule Aqua.Runner do
   # with and ended under the fence the abort raised. A fence that moved in
   # between belongs to whoever moved it, and the turn is left to them.
   defp give_up(state, turn, why) do
-    with {:ok, aborted} <- Aqua.Loop.abort(state.ctx, turn, why),
+    with {:ok, aborted} <- Aqua.Loop.abort(state.ctx, turn, why, fn -> :ok end, state.activation),
          {:ok, _ended} <- Tape.finish(state.ctx, aborted, "uncertain", %{error: why}) do
       touch(state)
     else

@@ -16,8 +16,12 @@ defmodule Opus.Sweeper do
   process still open for it is stopped (`Opus.Attempt.stop_unclosed/2`),
   so its waiter answers the lapsed row.
 
-  A tick sweeps only while this member holds its slot in the cell
-  (`Arca.ControlPlane.held?/0`). The process starts only when
+  A tick sweeps only while an opening acts (`Arca.ControlPlane.owner/0`:
+  it holds the lease and has passed its checks), and each step of the
+  sweep only while that same opening still acts
+  (`Arca.ControlPlane.owner?/1`), so a reopening that holds the lease
+  before its checks pass sweeps nothing, and a sweep that spans a
+  reopening stops. The process starts only when
   `config :cyfr, :execution_sweeper_enabled` is true (the default).
 
   The sweep needs no claim of its own. Its authority is the attempt row:
@@ -94,7 +98,7 @@ defmodule Opus.Sweeper do
 
   @impl true
   def handle_info(:sweep, state) do
-    if Arca.ControlPlane.held?(), do: sweep()
+    :ok = sweep()
     schedule_sweep()
     {:noreply, state}
   end
@@ -109,17 +113,25 @@ defmodule Opus.Sweeper do
   end
 
   @doc false
+  # One sweep, for the opening that acts now; none without one.
   def sweep do
-    lapse_stale()
-    retire_retired(nil)
-    reclaim_charges()
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> sweep(activation)
+      :none -> :ok
+    end
   end
 
-  # A member that no longer holds its slot stops at once; an athanor whose
-  # sweep fails is swept again at the next tick.
-  defp reclaim_charges do
-    Enum.reduce_while(Sanctum.Tenancy.Athanors.list_active(), :ok, fn athanor, :ok ->
-      if Arca.ControlPlane.held?() do
+  defp sweep(activation) do
+    lapse_stale(activation)
+    retire_retired(activation, nil)
+    reclaim_charges(activation, Sanctum.Tenancy.Athanors.list_active())
+  end
+
+  # An opening that no longer acts stops at once; an athanor whose sweep
+  # fails is swept again at the next tick.
+  defp reclaim_charges(activation, athanors) do
+    Enum.reduce_while(athanors, :ok, fn athanor, :ok ->
+      if Arca.ControlPlane.owner?(activation) do
         reclaim_charges(athanor.id)
         {:cont, :ok}
       else
@@ -149,7 +161,7 @@ defmodule Opus.Sweeper do
       )
   end
 
-  defp lapse_stale do
+  defp lapse_stale(activation) do
     stale =
       try do
         # Database time, not this member's: see the module doc. `now!/0`
@@ -166,7 +178,7 @@ defmodule Opus.Sweeper do
           []
       end
 
-    for record <- stale do
+    for record <- stale, Arca.ControlPlane.owner?(activation) do
       if Lapse.lapse(record),
         do:
           Attempt.stop_unclosed(record.attempt, %{
@@ -182,15 +194,15 @@ defmodule Opus.Sweeper do
   # One page after another from `cursor`, each acted on before the cursor
   # moves past it; a short page ends the scan. A store that cannot answer
   # ends it too, and the next sweep scans afresh.
-  defp retire_retired(cursor) do
+  defp retire_retired(activation, cursor) do
     case Sanctum.ExecutionStanding.retired_attempts(Prima.Actor.system(), cursor, @retired_page) do
       {:ok, []} ->
         :ok
 
       {:ok, page} ->
-        if Enum.all?(page, &retire/1) and length(page) == @retired_page do
+        if Enum.all?(page, &retire(activation, &1)) and length(page) == @retired_page do
           {_execution_id, last, _athanor_id, _generation} = List.last(page)
-          retire_retired(last)
+          retire_retired(activation, last)
         else
           :ok
         end
@@ -203,9 +215,9 @@ defmodule Opus.Sweeper do
   end
 
   # The normal cancellation of one retired attempt, answering whether the
-  # scan may go on: false once this member no longer holds its slot.
-  defp retire({execution_id, _attempt, athanor_id, generation}) do
-    if Arca.ControlPlane.held?() do
+  # scan may go on: false once the opening it runs for no longer acts.
+  defp retire(activation, {execution_id, _attempt, athanor_id, generation}) do
+    if Arca.ControlPlane.owner?(activation) do
       {:ok, grant} = Prima.ExecutionGrant.new(athanor_id, generation)
       cancel(execution_id, athanor_id, grant)
       true
