@@ -19,21 +19,24 @@ defmodule Cyfr.Instances.Owner do
        write order;
     2. the lease (`Cyfr.Instances.Lease`), taken under the activation;
     3. the keyring's fingerprint against the file (`Cyfr.KeyringFingerprint`);
-    4. the CYFR's settings, read, an unreadable store refusing
+    4. the CYFR's own values handed to Sanctum for the activation
+       (`Sanctum.open/2`): its addresses, exposure, keyring and setup
+       token, taken back at the opening's end (`Sanctum.close/1`);
+    5. the CYFR's settings, read, an unreadable store refusing
        (`Cyfr.Platform.Settings`);
-    5. the sessions and device certificates of an address the CYFR no
+    6. the sessions and device certificates of an address the CYFR no
        longer has, retired against the addresses it has
        (`Sanctum.Session.retire_elsewhere/1`);
-    6. a declared restore, run (`declare_restore/1`);
-    7. the storage reserve's latch, set for the filesystems of its
+    7. a declared restore, run (`declare_restore/1`);
+    8. the storage reserve's latch, set for the filesystems of its
        database and of its storage root (`Cyfr.StorageReserve`): a
        depleted filesystem does not refuse the opening;
-    8. the opening declared open (`Arca.ControlPlane.declare_open/1`):
+    9. the opening declared open (`Arca.ControlPlane.declare_open/1`):
        from here, and not before, `Arca.ControlPlane.owner/1` answers the
        activation, so no claimant acts for an opening whose checks have not
        all passed; a lease lost meanwhile answers `:lost` and refuses the
        opening before its gate starts;
-    9. its gate (`Cyfr.Instances.Gate`), started open, and `:opened`
+    10. its gate (`Cyfr.Instances.Gate`), started open, and `:opened`
        published on `Cyfr.Bus.instances/0`, where the work that recovers at
        each opening hears it. Recovery so follows admission, as the boot's
        did: a request in between meets an ended activation's turn or
@@ -205,6 +208,7 @@ defmodule Cyfr.Instances.Owner do
         {:ok, %{instance: instance, opening: opening}}
 
       {:error, reason} ->
+        :ok = Sanctum.close(instance)
         {:stop, refusal(reason)}
     end
   end
@@ -231,7 +235,7 @@ defmodule Cyfr.Instances.Owner do
   end
 
   @impl true
-  def terminate(_reason, %{opening: nil}), do: :ok
+  def terminate(_reason, %{instance: instance, opening: nil}), do: Sanctum.close(instance)
 
   def terminate(_reason, %{instance: instance, opening: opening}) do
     try do
@@ -240,6 +244,7 @@ defmodule Cyfr.Instances.Owner do
       :exit, _gone -> :ok
     end
 
+    :ok = Sanctum.close(instance)
     publish(:closed, instance)
     :ok
   end
@@ -257,6 +262,7 @@ defmodule Cyfr.Instances.Owner do
         do: [step(:keyring, fn -> keyring(instance, description) end)],
         else: []
       ),
+      step(:values, fn -> values(instance, description) end),
       step(:settings, fn -> settings(instance) end),
       if(database_checks?(), do: [step(:addresses, fn -> addresses(instance) end)], else: []),
       if(boot_work?(),
@@ -306,6 +312,14 @@ defmodule Cyfr.Instances.Owner do
 
   defp keyring(instance, %Description{keyring: %{ring: ring, accept: accept}}),
     do: Cyfr.KeyringFingerprint.verify!(instance, ring, accept)
+
+  # The CYFR's own values, handed to Sanctum for this activation alone
+  # (`Sanctum.open/2`) and taken back at every end of it (`terminate/2`,
+  # `init/1`'s refusal): its addresses, its exposure, its keyring and its
+  # setup token. A value Sanctum refuses names its field, never the value.
+  defp values(instance, %Description{} = description) do
+    Sanctum.open(instance, Description.values(description))
+  end
 
   defp settings(instance), do: Cyfr.Platform.Settings.check_store!(instance)
 

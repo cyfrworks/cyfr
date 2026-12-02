@@ -199,8 +199,7 @@ defmodule Cyfr.Release do
   @spec cipher_audit(Description.t()) :: {:ok, map()}
   def cipher_audit(%Description{} = description) do
     load_app()
-    sealing!(description)
-    on_file(description, fn instance, _slot -> Sanctum.Cipher.Rotation.audit(instance) end)
+    sealing(description, fn instance, _slot -> Sanctum.Cipher.Rotation.audit(instance) end)
   end
 
   @doc """
@@ -225,9 +224,8 @@ defmodule Cyfr.Release do
           {:ok, map()} | {:error, {atom(), term(), term()}}
   def rotate_cipher_keys(%Description{} = description, opts) when is_list(opts) do
     load_app()
-    sealing!(description)
 
-    on_file(description, fn instance, slot ->
+    sealing(description, fn instance, slot ->
       Sanctum.Cipher.Rotation.reencrypt_all(instance, slot, opts)
     end)
   end
@@ -241,22 +239,23 @@ defmodule Cyfr.Release do
     end
   end
 
-  # The cipher seals with the keyring this release was configured with
-  # (`Sanctum.Cipher.keyring!/0`), one for the BEAM: a CYFR whose own
-  # keyring is another is refused rather than read under the wrong key.
-  # The ordinary release describes its one CYFR with that same setting
-  # (`Cyfr.RuntimeConfig.instance_description/0`), so only a description
-  # passed by hand reaches the refusal.
-  defp sealing!(%Description{keyring: %{ring: ring}} = description) do
-    unless ring == Application.get_env(:sanctum, :crypto_keyring) do
-      raise "CYFR #{description.id}'s keyring is not the one this release seals with " <>
-              "(CYFR_CRYPTO_KEYRING). The ordinary release describes its CYFR with that " <>
-              "setting, so this comes only from a description given another keyring, and " <>
-              "these tasks seal with that setting alone: describe the CYFR with it. " <>
-              "Nothing was read or changed."
-    end
+  # The file held for `fun` with the CYFR's own values handed to Sanctum
+  # for the offline activation (`Sanctum.open/2`), so its cipher seals and
+  # opens with that CYFR's keyring, and taken back however `fun` ends.
+  defp sealing(description, fun) do
+    on_file(description, fn instance, slot ->
+      case Sanctum.open(instance, Description.values(description)) do
+        :ok ->
+          try do
+            fun.(instance, slot)
+          after
+            Sanctum.close(instance)
+          end
 
-    :ok
+        {:error, {field, sentence}} ->
+          raise "CYFR #{description.id}'s #{field} #{sentence}. Nothing was read or changed."
+      end
+    end)
   end
 
   defp refused(%Description{id: id, database: database}, refusal) do

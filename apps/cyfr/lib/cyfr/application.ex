@@ -962,7 +962,7 @@ defmodule Cyfr.Application do
   @doc false
   @spec not_set_up_notice(Prima.Instance.t()) :: String.t()
   def not_set_up_notice(%Prima.Instance{} = instance) do
-    if is_nil(Application.get_env(:sanctum, :setup_token)) do
+    if is_nil(Sanctum.setup_token(instance)) do
       "no one is set up on this CYFR yet, and CYFR_SETUP_TOKEN is unset, so no one can " <>
         "set it up: `cyfr init` writes one into .env."
     else
