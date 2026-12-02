@@ -29,7 +29,8 @@ defmodule Sanctum.ProvisioningOpeningsTest do
       | id: Prima.Instance.new_id(),
         database: Path.join(dir, "cyfr.db"),
         storage: {:local, dir},
-        addresses: %{private: nil, browser: nil}
+        # A CYFR is opened only with an address to be reached at.
+        addresses: %{private: nil, browser: {:proxy, "https://openings.cyfr.test"}}
     }
 
     {:ok, first} = Cyfr.Instances.open(description)
