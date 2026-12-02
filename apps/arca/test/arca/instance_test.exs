@@ -49,6 +49,13 @@ defmodule Arca.InstanceTest do
   defp stop_opening!(%Prima.Instance{activation: activation}),
     do: :ok = stop_supervised!({Arca.Instance, activation})
 
+  # The processes of the BEAM's registry of openings that hold its entries.
+  defp registry_partitions do
+    for {_id, pid, :worker, _modules} <- Supervisor.which_children(Arca.Instance.Registry),
+        is_pid(pid),
+        do: pid
+  end
+
   # An opening of its own beside the suite's, on a file under `dir`.
   defp open_beside!(dir, name) do
     {instance, _} = opening(dir)
@@ -119,6 +126,36 @@ defmodule Arca.InstanceTest do
 
       assert Arca.Instance.lookup(instance.id) == :none
       assert Arca.ControlPlane.owner(instance) == :none
+    end
+
+    # The registry drops a stopped opening's entries when its partitions
+    # have handled the exits, which can be after the stop has returned:
+    # held still, they still hold every entry the opening registered.
+    test "an opening whose stop has returned answers closed before the registry has dropped it",
+         %{dir: dir} do
+      {instance, target} = opening(dir)
+      start_opening!({instance, target})
+      assert is_pid(Arca.Instance.whereis(instance, Arca.WriteTurn))
+      actor = Prima.Actor.system(instance)
+
+      partitions = registry_partitions()
+      assert partitions != []
+      Enum.each(partitions, &:sys.suspend/1)
+
+      try do
+        stop_opening!(instance)
+
+        assert Arca.Instance.lookup(instance.id) == :none
+        refute Arca.Instance.open?(instance)
+        assert Arca.Instance.pool(instance) == {:error, :instance_closed}
+        assert Arca.Instance.target(instance) == {:error, :instance_closed}
+        assert Arca.Instance.whereis(instance, Arca.WriteTurn) == nil
+        assert Arca.ControlPlane.owner(instance) == :none
+        assert Arca.Instance.bind(instance, fn -> :bound end) == {:error, :instance_closed}
+        assert Arca.Athanors.get(actor, "ath_test") == {:error, :instance_closed}
+      after
+        Enum.each(partitions, &:sys.resume/1)
+      end
     end
 
     test "where no claimant runs, a standing lost or run out leaves no owner", %{dir: dir} do

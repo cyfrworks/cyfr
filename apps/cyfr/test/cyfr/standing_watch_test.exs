@@ -118,6 +118,59 @@ defmodule Cyfr.StandingWatchTest do
            )
   end
 
+  @tag :tmp_dir
+  test "another CYFR's close beside this one leaves this one's announcements heard", %{
+    session: session,
+    hash: hash,
+    instance: instance,
+    tmp_dir: dir
+  } do
+    other = %{
+      Cyfr.RuntimeConfig.instance_description()
+      | id: Prima.Instance.new_id(),
+        database: Path.join(dir, "cyfr.db"),
+        storage: {:local, dir},
+        addresses: %{private: "http://other.localhost:4000", browser: nil}
+    }
+
+    on_exit(fn -> close(other.id) end)
+    assert {:ok, %Prima.Instance{}} = Cyfr.Instances.open(other)
+
+    # Its owner publishes `:closed` before its stop returns; the watch has
+    # handled it once it answers.
+    close(other.id)
+    :sys.get_state(Cyfr.StandingWatch)
+
+    assert {:ok, %Context{} = ctx} =
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback)
+
+    Arca.Cache.put(Arca.Cache.Keys.established(instance, hash, nil), ctx, 60_000)
+
+    Cyfr.Bus.broadcast_global(
+      instance,
+      Cyfr.Bus.caller_invalidated_global(),
+      Cyfr.Bus.CallerInvalidated.new(hash)
+    )
+
+    assert :ok =
+             wait_until(
+               fn ->
+                 Arca.Cache.match(Arca.Cache.Keys.match_established(instance, hash)) == []
+               end,
+               5_000
+             )
+  end
+
+  defp close(id) do
+    case Cyfr.Instances.Registry.lookup({:owner, id}) do
+      {:ok, owner, _footprint} ->
+        :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
+
+      :error ->
+        :ok
+    end
+  end
+
   defp member_ctx(athanor_id, user_id) do
     Context.build(
       instance: Arca.Test.SuiteBoot.instance(),

@@ -14,11 +14,11 @@
 # .github/workflows/release.yml, which runs before an image is published.
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
-# One lives in npm's bundled dependencies, pinned by npm's lockfile. The
+# Seventeen live in npm's bundled tar, pinned by npm's lockfile. The
 # image's npm is the one Node 24.23.0, the newest Node 24 LTS, bundles:
 # 11.21.3, measured (2026-12-02) carrying tar 7.5.22. npm 12.2.3, the
 # newest release, was measured the same day carrying tar 7.5.22, and no
-# npm release bundles tar 8.
+# npm release bundles tar 7.5.24 or tar 8.
 # Patching a dependency inside npm's own tree is not something an image
 # should do to itself, and npm cannot be removed —
 # the backends service launches its backends through `npx` and the builds
@@ -27,8 +27,11 @@
 #
 # What reaches it is a package a stdio server's backend command names, or
 # a tincture's own package.json, and running that package's code is
-# arbitrary execution by design, under a pooled uid of its own. A denial of
-# service sits below what that caller already commands.
+# arbitrary execution by design, under a pooled uid of its own: a build's
+# `npm ci` runs the package's install scripts. A denial of service, or an
+# archive that writes outside the directory it is extracted into, sits
+# below what that caller already commands, since the write is made as the
+# same pooled uid the package's own scripts run as.
 #
 # One lives in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
@@ -57,6 +60,129 @@ vulnerabilities:
     paths:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
     statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: an archive's headers read differently by node-tar than by
+  # other tools, through NUL bytes in names (CVE-2026-140234), PAX records
+  # split on newlines (CVE-2026-140235, CVE-2026-140238), a PAX size
+  # applied to the wrong entry (CVE-2026-140236) and a global PAX header's
+  # link path (CVE-2026-140239), so an entry can be forged or overwrite
+  # another's path. Fixed at 8.0.0, which no npm release bundles. Lift once
+  # the npm the image's Node bundles carries 8.0.0 or later.
+  - id: CVE-2026-140234
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140235
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140236
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140238
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140239
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: an archive's symbolic links placing a link or a file
+  # outside the directory it is extracted into, through nested or chained
+  # links and a link path checked by its text alone. Fixed at 8.0.0, which
+  # no npm release bundles. Lift once the npm the image's Node bundles
+  # carries 8.0.0 or later.
+  - id: CVE-2026-140244
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140245
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140246
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140247
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140248
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140249
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140250
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: denial of service, an uncaught exception on a four-byte
+  # zstd archive (CVE-2026-140241) and an async extraction that never
+  # completes on a hierarchical link path (CVE-2026-140251), both fixed at
+  # 8.0.0, and a small archive exhausting memory or CPU through path
+  # reservations (CVE-2026-140240), fixed at 8.0.2. No npm release bundles
+  # tar 8. Lift once the npm the image's Node bundles carries 8.0.2 or
+  # later.
+  - id: CVE-2026-140241
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140251
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+  - id: CVE-2026-140240
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 8.
+
+  # tar 7.5.22: a PAX size of Infinity passing validation, so entries are
+  # lost on extraction. Fixed at 7.5.24, which no npm release bundles
+  # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
+  # bundles carries 7.5.24 or later.
+  - id: CVE-2026-140242
+    # owner: @moonmoon69
+    expired_at: 2027-01-15
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+    statement: npm's bundled tar; no npm release bundles tar 7.5.24.
 
   # golang.org/x/net v0.61.0 inside cosign v3.1.4: denial of service in the
   # HTML parser on crafted input, fixed at v0.62.0. Lift by moving

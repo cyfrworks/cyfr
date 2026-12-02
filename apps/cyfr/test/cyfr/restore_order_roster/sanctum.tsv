@@ -8,9 +8,8 @@ apps/sanctum/test/sanctum/client_ip_proxy_trust_test.exs	2	pending
 apps/sanctum/test/sanctum/client_ip_test.exs	8	pending
 apps/sanctum/test/sanctum/network_private_policy_test.exs	9	pending
 apps/sanctum/test/sanctum/policy/ceiling_test.exs	5	pending
-apps/sanctum/test/sanctum/tenancy/caps_test.exs	1	pending
 apps/sanctum/test/sanctum/tenancy_test.exs	5	pending
-apps/sanctum/test/sanctum/validation_credential_test.exs	2	pending
+apps/sanctum/test/sanctum/validation_credential_test.exs	1	pending
 apps/sanctum/test/sanctum/vault_oauth_refresh_test.exs	1	pending
 apps/sanctum/test/support/directory_server.ex	3	pending
 apps/sanctum/test/support/registry_stub.ex	2	pending
