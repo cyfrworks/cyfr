@@ -240,7 +240,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
   # A public tincture's address names its athanor by its route segment.
   defp address(ctx) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     Sanctum.Tenancy.Athanors.route_slug(athanor)
   end
 

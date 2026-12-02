@@ -28,7 +28,10 @@ defmodule Emissary.AuthChainIntegrationTest do
     # namespace would be nil and any tenant-scoped storage call would raise).
     # The keys are the person's, in their own athanor.
     {ctx, user} = Sanctum.TestContext.person!(ctx, %{email: "testns@example.com"})
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, ctx.namespace)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, ctx.namespace)
+
     ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
 
     # Create an app key with only execute scope (no storage_read)

@@ -77,7 +77,9 @@ defmodule Emissary.Web.ExecutionEventsControllerTest do
           %{email: "eventskey@example.com"}
         )
 
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, ctx.namespace)
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, ctx.namespace)
+
       ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
       exec = admit!(ctx)
       terminal!(exec)

@@ -149,8 +149,9 @@ defmodule Emissary.Web.TinctureAssets do
 
   @doc """
   The endpoint's origin as a tincture document's policy names it, from the
-  address of the listener that accepted `conn` (`Sanctum.address/1`), so a
-  frame served at one address is framed and fetches at that one alone:
+  address in `conn`'s CYFR of the listener that accepted it
+  (`Sanctum.address/2`), so a frame served at one address is framed and
+  fetches at that one alone:
   `scheme://host[:port]`, an IPv6 host in brackets, the port only when it
   is not the scheme's own. A canvas's page names it too
   (`Emissary.Web.CanvasController`).
@@ -158,7 +159,7 @@ defmodule Emissary.Web.TinctureAssets do
   @spec endpoint_origin(Plug.Conn.t()) :: String.t()
   def endpoint_origin(%Plug.Conn{} = conn) do
     %URI{scheme: scheme, host: host, port: port} =
-      URI.parse(Sanctum.address(Sanctum.ClientIp.ingress(conn)))
+      URI.parse(Sanctum.address(CyfrWeb.Ingress.instance!(conn), Sanctum.ClientIp.ingress(conn)))
 
     host = if String.contains?(host, ":"), do: "[#{host}]", else: host
 
