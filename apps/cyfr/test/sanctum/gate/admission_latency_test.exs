@@ -148,6 +148,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     # of the scenarios, so it is on, long enough that every memoized sample
     # hits it.
     restore = put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
+    # Every sample comes from one client address; what is measured is
+    # admission, so the machine's per-address limit is out of its way.
+    Prima.Test.Env.put_app_env(:cyfr, :mcp_rate_limit_max, 1_000_000)
 
     # Fixture work runs in a process of its own too: under `:auto`
     # ownership a process keeps its connection until it exits, and one
