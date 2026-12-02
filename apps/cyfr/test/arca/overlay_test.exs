@@ -2112,7 +2112,7 @@ defmodule Arca.OverlayTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-overlay-#{name}-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       slot
     end
 
@@ -2177,9 +2177,10 @@ defmodule Arca.OverlayTest do
       assert_receive {:listed, old_pid}, 10_000
 
       # A successor boot takes the slot and the athanor, and commits its
-      # own bytes at the unit.
+      # own bytes at the unit: its writes are made in this BEAM, so it takes
+      # the row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
-      {:ok, successor} = Arca.ControlPlane.take(node, node <> "#successor", 60_000)
+      {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       assert successor.generation > original.generation
       :ok = lapse_claim!(actor.athanor_id)
       {:ok, next} = Sanctum.Provisioning.take_claim(actor.athanor_id, "first_need")
@@ -2202,7 +2203,7 @@ defmodule Arca.OverlayTest do
 
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
-      {:ok, regained} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       assert regained.generation > successor.generation
 
       send(old_pid, :proceed)
@@ -2251,9 +2252,10 @@ defmodule Arca.OverlayTest do
       {:ok, held} = Arca.ProvisioningClaims.current(claims_actor)
 
       # A successor boot takes the slot and the athanor, and commits its own
-      # bytes at the unit.
+      # bytes at the unit: its writes are made in this BEAM, so it takes the
+      # row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
-      {:ok, successor} = Arca.ControlPlane.take(node, node <> "#successor", 60_000)
+      {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       :ok = lapse_claim!(actor.athanor_id)
       {:ok, next} = Sanctum.Provisioning.take_claim(actor.athanor_id, "first_need")
       assert next.fence > held.fence
@@ -2275,7 +2277,7 @@ defmodule Arca.OverlayTest do
 
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
-      {:ok, regained} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       assert regained.generation > successor.generation
 
       :ok = :sys.resume(supervisor)

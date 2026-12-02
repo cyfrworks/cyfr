@@ -200,7 +200,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "door-deny-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
     # A successor takes the slot over while this member still reads it held.
     {1, _} =
@@ -230,7 +230,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "door-resolve-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
     {1, _} =
       Arca.Repo.update_all(

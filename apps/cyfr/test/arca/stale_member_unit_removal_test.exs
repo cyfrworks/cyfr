@@ -151,9 +151,13 @@ defmodule Arca.StaleMemberUnitRemovalTest do
         # The handler passed its entry gate under the slot. A takeover
         # lands while it is stopped before the unit's retirement: the
         # lease runs out on the database's clock and a successor takes
-        # the row.
+        # the row. Its commit below is made in this BEAM, so it takes the
+        # row under the open activation, at a newer generation.
         :ok = lapse_slot!(old)
-        assert {:ok, successor} = ControlPlane.take(old.node, old.node <> "#boot_b", 60_000)
+
+        assert {:ok, successor} =
+                 ControlPlane.take(old.node, Arca.Test.SuiteBoot.activation(), 60_000)
+
         assert successor.generation > old.generation
 
         # The successor commits a new revision of the same unit.
@@ -298,7 +302,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-removal-#{name}-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
