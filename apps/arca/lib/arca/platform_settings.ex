@@ -36,8 +36,10 @@ defmodule Arca.PlatformSettings do
 
   `effective/1` answers a pinned key's pin, never asking the store. Every
   other key it answers from a `:persistent_term` cache that lives thirty
-  seconds (`ttl_ms/0`, the bound within which a cache that missed an
-  invalidation converges), then asks the store again. When the store
+  seconds, then asks the store again. A write's invalidation, made once it
+  committed, raises one generation for the table; a cached value read under
+  an earlier generation is never answered again, so a read begun before a
+  write cannot publish what it read over the write. When the store
   cannot answer, the key's stale policy decides: `:refuse` answers
   `{:error, :unavailable}`, and `:serve` answers the last value it read (the
   default when it never read one) and emits
@@ -68,6 +70,7 @@ defmodule Arca.PlatformSettings do
   @ttl_ms 30_000
   @stale_event [:cyfr, :platform_settings, :stale_served]
   @installed {__MODULE__, :installed}
+  @generation {__MODULE__, :generation}
 
   @typedoc "A setting's key, as the host's declaration names it."
   @type key :: String.t()
@@ -100,10 +103,6 @@ defmodule Arca.PlatformSettings do
   @spec revision_key() :: String.t()
   def revision_key, do: @revision_key
 
-  @doc "How long a cached value is answered before the store is asked again, in milliseconds."
-  @spec ttl_ms() :: pos_integer()
-  def ttl_ms, do: @ttl_ms
-
   @doc "The telemetry event a `:serve` key emits when it answers a stale value."
   @spec stale_event() :: [atom(), ...]
   def stale_event, do: @stale_event
@@ -133,10 +132,11 @@ defmodule Arca.PlatformSettings do
 
   defp cached(key, default, stale) do
     now = System.monotonic_time(:millisecond)
+    generation = generation()
 
     case :persistent_term.get(cache_key(key), nil) do
-      {value, read_at} when now - read_at < @ttl_ms -> {:ok, value}
-      cached -> refresh(key, default, stale, cached, now)
+      {value, read_at, ^generation} when now - read_at < @ttl_ms -> {:ok, value}
+      cached -> refresh(key, default, stale, cached, now, generation)
     end
   end
 
@@ -154,13 +154,16 @@ defmodule Arca.PlatformSettings do
     end
   end
 
-  defp refresh(key, default, stale, cached, now) do
+  # `generation` is the table's as this read began, before it asked the
+  # store: what it read is cached under it, and answered again only while
+  # no write has invalidated since.
+  defp refresh(key, default, stale, cached, now, generation) do
     case get(key) do
       {:ok, %{value: value}} ->
-        remember(key, value, now)
+        remember(key, value, now, generation)
 
       {:error, :not_found} ->
-        remember(key, default, now)
+        remember(key, default, now, generation)
 
       {:error, _unavailable} when stale == :refuse ->
         {:error, :unavailable}
@@ -170,7 +173,7 @@ defmodule Arca.PlatformSettings do
         # again rather than trusting this answer for another interval.
         last =
           case cached do
-            {value, _read_at} -> value
+            {value, _read_at, _generation} -> value
             nil -> default
           end
 
@@ -179,12 +182,28 @@ defmodule Arca.PlatformSettings do
     end
   end
 
-  defp remember(key, value, now) do
-    :persistent_term.put(cache_key(key), {value, now})
+  defp remember(key, value, now, generation) do
+    :persistent_term.put(cache_key(key), {value, now, generation})
     {:ok, value}
   end
 
   defp cache_key(key), do: {__MODULE__, :value, key}
+
+  # The table's invalidation generation: one counter, made by the first
+  # installation (the boot's, before any reader) and never replaced.
+  defp counter do
+    case :persistent_term.get(@generation, nil) do
+      nil ->
+        counter = :atomics.new(1, signed: false)
+        :persistent_term.put(@generation, counter)
+        counter
+
+      counter ->
+        counter
+    end
+  end
+
+  defp generation, do: :atomics.get(counter(), 1)
 
   @doc """
   Install the host's declaration: `%{key => %{default: term, stale: :refuse
@@ -200,10 +219,15 @@ defmodule Arca.PlatformSettings do
         when is_binary(key) and key != @revision_key and stale in [:refuse, :serve] ->
           plain = %{default: plain(default), stale: stale}
 
-          case declared do
-            %{pinned: pinned} -> {key, Map.put(plain, :pinned, plain(pinned))}
-            %{} when map_size(declared) == 2 -> {key, plain}
-            _other -> malformed!()
+          case Map.drop(declared, [:default, :stale]) do
+            pin when pin == %{} ->
+              {key, plain}
+
+            %{pinned: pinned} = pin when map_size(pin) == 1 ->
+              {key, Map.put(plain, :pinned, plain(pinned))}
+
+            _other ->
+              malformed!()
           end
 
         _entry ->
@@ -243,30 +267,20 @@ defmodule Arca.PlatformSettings do
   end
 
   @doc """
-  Age the cached value of `key`, or of every key, past the cache's
-  lifetime, so the next read asks the store. The value stays: a `:serve`
-  key whose store cannot answer that read still answers it.
+  Make the next read of `key`, or of every key, ask the store, and keep
+  any read already begun from caching what it read: the table's
+  generation rises, which ages every cached value at once. The values
+  stay: a `:serve` key whose store cannot answer that read still answers
+  its last one.
   """
   @spec invalidate(key() | :all) :: :ok
-  def invalidate(:all) do
-    for key <- Map.keys(installed() || %{}), do: invalidate(key)
-    :ok
-  end
-
-  def invalidate(key) when is_binary(key) do
-    case :persistent_term.get(cache_key(key), nil) do
-      {value, _read_at} ->
-        aged = System.monotonic_time(:millisecond) - @ttl_ms
-        :persistent_term.put(cache_key(key), {value, aged})
-
-      nil ->
-        :ok
-    end
-
+  def invalidate(key) when key == :all or is_binary(key) do
+    :atomics.add(counter(), 1, 1)
     :ok
   end
 
   defp drop_cached do
+    :atomics.add(counter(), 1, 1)
     for key <- Map.keys(installed() || %{}), do: :persistent_term.erase(cache_key(key))
     :ok
   end
@@ -289,14 +303,16 @@ defmodule Arca.PlatformSettings do
   end
 
   @doc """
-  Every stored setting and the store revision, read in one statement so
-  the two agree.
+  Every stored setting the installed declaration names, and the store
+  revision, read in one statement so the two agree. A row of a key the
+  declaration does not name (one a release no longer declares) is never
+  read, so what it holds decides nothing. Before an installation, every row.
   """
   @spec all() ::
           {:ok, %{revision: non_neg_integer(), settings: [row()]}} | {:error, :database_error}
   def all do
     Arca.Repo.Errors.with_db_rescue("Arca.PlatformSettings.all", fn ->
-      rows = Arca.Repo.all(from(r in Row, order_by: r.key))
+      rows = Arca.Repo.all(from(r in Row, where: ^declared_rows(), order_by: r.key))
       {[reserved], settings} = Enum.split_with(rows, &(&1.key == @revision_key))
 
       settings
@@ -385,6 +401,13 @@ defmodule Arca.PlatformSettings do
     # This server reads its own write at once.
     if match?({:ok, _}, result), do: invalidate(key)
     result
+  end
+
+  defp declared_rows do
+    case installed() do
+      nil -> dynamic(true)
+      installed -> dynamic([r], r.key in ^[@revision_key | Map.keys(installed)])
+    end
   end
 
   defp project(%Row{} = row) do

@@ -436,7 +436,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
       assert Roster.read(entry, fn "CYFR_MINT_PER_HOUR" -> "0" end) ==
                {:error,
-                "CYFR_MINT_PER_HOUR=\"0\" must be a whole number of athanors from 1 to 1000000."}
+                "CYFR_MINT_PER_HOUR must be a whole number of athanors from 1 to 1000000."}
 
       assert Roster.read(entry, fn "CYFR_MINT_PER_HOUR" -> nil end) == {:ok, nil}
       assert Roster.read(entry, fn "CYFR_MINT_PER_HOUR" -> "30" end) == {:ok, 30}
@@ -987,7 +987,26 @@ defmodule Cyfr.PlatformSettingsRosterTest do
             {"CYFR_ASSET_CREDENTIAL_WINDOW_S", "1h"}
           ] do
         with_env(%{name => bad}, fn ->
-          assert refusal!() =~ "[Cyfr] FATAL: #{name}=#{inspect(bad)} must be"
+          assert refusal!() =~ "[Cyfr] FATAL: #{name} must be"
+        end)
+      end
+    end
+
+    # A secret pasted into the wrong variable reaches no error and no log:
+    # each refusal names the variable and the form, never the value.
+    test "no setting's refusal shows the value it refuses" do
+      marker = "sk-private-#{System.unique_integer([:positive])}"
+      entries = Roster.entries() ++ Roster.machine()
+      refused = Enum.filter(entries, &match?({:error, _}, Roster.read(&1, fn _ -> marker end)))
+
+      # Every setting but the device label, whose label it would be.
+      assert length(refused) == length(entries) - 1
+
+      for %{variable: name} <- refused do
+        with_env(%{name => marker}, fn ->
+          message = refusal!()
+          assert message =~ "[Cyfr] FATAL: #{name} must be"
+          refute message =~ marker
         end)
       end
     end

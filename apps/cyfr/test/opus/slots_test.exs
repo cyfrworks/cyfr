@@ -60,7 +60,8 @@ defmodule Opus.SlotsTest do
     depth = Prima.Authority.depth_cap()
 
     assert {:warn, message} = Cyfr.Application.execution_slot_footprint(16 * depth, 16)
-    assert message =~ "one athanor can hold every slot"
+    assert message =~ "one athanor can hold every slot on this machine"
+    refute message =~ "node"
     assert message =~ "16 roots x depth #{depth} = #{16 * depth} >= #{16 * depth} slots"
     assert message =~ "CYFR_OPUS_MAX_CONCURRENT_PER_TENANT"
     assert message =~ "CYFR_OPUS_MAX_CONCURRENT"

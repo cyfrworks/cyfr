@@ -508,13 +508,18 @@ defmodule PrismWeb.SettingsLiveTest do
     refute has_element?(view, "#setting-log_level")
     refute has_element?(view, "#setting-mcp_rate_limit_max")
 
-    # A pinned key is the deployment's: no form, and the card says so.
+    # A pinned key is the environment's: no form, and the card says so.
     refute has_element?(view, "#setting-max_athanors")
-    assert html =~ "set by the deployment"
+    assert html =~ "set in this server&#39;s environment"
 
     view |> form("#setting-frame_invocation_max", %{"value" => "240"}) |> render_submit()
     assert Arca.PlatformSettings.effective("frame_invocation_max") == {:ok, 240}
     assert render(view) =~ "frame_invocation_max saved."
+
+    # A stored value is the administrator's, never named the operator's.
+    row = view |> element("tbody tr", "frame_invocation_max") |> render()
+    assert row =~ "administrator"
+    refute row =~ "operator"
 
     # A value under the floor is refused with its range, and nothing moves.
     view |> form("#setting-frame_invocation_max", %{"value" => "0"}) |> render_submit()

@@ -55,12 +55,15 @@ defmodule Cyfr.PlatformSettingsTest do
 
   # A row written behind the settings' back, as an earlier release left
   # one: no validator and no roster in between.
-  defp row!(key, value) do
+  defp row!(key, value), do: text_row!(key, Jason.encode!(value))
+
+  # A row holding `text` as written, JSON or not.
+  defp text_row!(key, text) do
     now = DateTime.utc_now()
 
     {1, _} =
       Arca.Repo.insert_all(Store.Row, [
-        %{key: key, value: Jason.encode!(value), revision: revision(), set_by: "ops", set_at: now}
+        %{key: key, value: text, revision: revision(), set_by: "ops", set_at: now}
       ])
 
     :ok
@@ -204,9 +207,9 @@ defmodule Cyfr.PlatformSettingsTest do
 
       by_key = Map.new(listing.settings, &{&1.key, &1})
 
-      assert %{source: "deployment", value: 5} = by_key["max_athanors"]
+      assert %{source: "environment", value: 5} = by_key["max_athanors"]
 
-      assert %{source: "operator", value: 240, set_by: set_by, revision: at} =
+      assert %{source: "administrator", value: 240, set_by: set_by, revision: at} =
                by_key["health_ready_cache_ms"]
 
       assert set_by == ctx.user_id and at == listing.revision
@@ -230,6 +233,13 @@ defmodule Cyfr.PlatformSettingsTest do
       assert Cyfr.RuntimeConfig.rate_limit(:mcp) == {120, 60_000}
     end
 
+    test "a stored row of a name that left the settings is never decoded: text that is not JSON opens and lists" do
+      :ok = text_row!("log_level", "debug, not JSON")
+
+      assert Settings.check_store!() == :ok
+      assert {:ok, %{settings: [_ | _]}} = Settings.list()
+    end
+
     test "a store that cannot answer is unavailable" do
       Arca.Repo.query!("DROP TABLE platform_settings")
 
@@ -240,14 +250,24 @@ defmodule Cyfr.PlatformSettingsTest do
   end
 
   describe "the environment's pins" do
-    test "a pinned key reads its pin through the accessor, over a stored row", %{ctx: ctx} do
+    test "a pinned key reads its pin through the accessor, over a stored row; unpinned, the row again",
+         %{ctx: ctx} do
       assert {:ok, _} = Settings.set(ctx, "max_schedules_per_athanor", "7")
       assert Store.effective("max_schedules_per_athanor") == {:ok, 7}
 
-      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [{"max_schedules_per_athanor", 3}])
+      pins = [{"max_schedules_per_athanor", 3}, {"max_feeds_per_athanor", 4}]
+      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, pins)
       Settings.install!()
 
       assert Store.effective("max_schedules_per_athanor") == {:ok, 3}
+      assert Store.effective("max_feeds_per_athanor") == {:ok, 4}
+
+      # The pin removed and the declaration installed again: the value an
+      # administrator stored before answers, and with none stored the default.
+      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [])
+      Settings.install!()
+
+      assert Store.effective("max_schedules_per_athanor") == {:ok, 7}
       assert Store.effective("max_feeds_per_athanor") == {:ok, 1000}
     end
   end
@@ -256,6 +276,16 @@ defmodule Cyfr.PlatformSettingsTest do
     test "reads the store, and an unreadable store refuses the opening" do
       assert Settings.check_store!() == :ok
       Arca.Repo.query!("DROP TABLE platform_settings")
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert_raise RuntimeError,
+                     ~r/platform settings could not be read/,
+                     &Settings.check_store!/0
+      end)
+    end
+
+    test "a current setting's row that does not read refuses the opening" do
+      :ok = text_row!("session_ttl_hours", "24, not JSON")
 
       ExUnit.CaptureLog.capture_log(fn ->
         assert_raise RuntimeError,

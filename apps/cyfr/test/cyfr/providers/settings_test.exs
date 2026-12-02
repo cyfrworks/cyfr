@@ -116,7 +116,7 @@ defmodule Cyfr.Providers.SettingsTest do
     Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
     pinned = call(admin, %{"action" => "reset", "key" => "max_athanors"})
     assert class(pinned) == :conflict
-    assert Refusals.render(elem(pinned, 1)) =~ "set by the deployment"
+    assert Refusals.render(elem(pinned, 1)) =~ "set by this server's environment"
   end
 
   test "the log level is the operator's: settings set log_level debug is refused as unknown and the level stays",

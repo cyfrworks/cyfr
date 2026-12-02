@@ -9,7 +9,7 @@ defmodule Cyfr.Providers.Settings do
   actions of `Cyfr.Platform.Settings`.
 
   `list` shows every setting with its value, default and source
-  (`deployment | operator | default`), and the store revision.
+  (`environment | administrator | default`), and the store revision.
   `set` validates the value through the setting's own validator and
   writes it; `reset` removes the stored value so the default applies.
   Both carry the store revision the change was made against, as `list`
@@ -127,8 +127,8 @@ defmodule Cyfr.Providers.Settings do
   defp refuse(:pinned, key) do
     {:error,
      {:conflict,
-      "#{key} is set by the deployment's environment and cannot be changed here; " <>
-        "change it where the deployment is configured"}}
+      "#{key} is set by this server's environment and cannot be changed here; " <>
+        "its operator changes it there"}}
   end
 
   defp refuse(:stale, _key) do

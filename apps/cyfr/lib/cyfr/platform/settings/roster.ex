@@ -918,7 +918,8 @@ defmodule Cyfr.Platform.Settings.Roster do
   @doc """
   A platform or machine setting's value as `getenv` spells its variable: `{:ok, nil}` when unset
   or blank, the validated value when set, or the refusal naming the
-  variable and the form it must take.
+  variable and the form it must take, never the value refused: a secret
+  set in the wrong variable reaches no error and no log.
   """
   @spec read(Entry.t() | Machine.t(), getenv()) :: {:ok, term()} | {:error, String.t()}
   def read(%{variable: variable, validator: validator}, getenv)
@@ -930,7 +931,7 @@ defmodule Cyfr.Platform.Settings.Roster do
       {:ok, text} ->
         case validator.(text) do
           {:ok, value} -> {:ok, value}
-          {:error, form} -> {:error, "#{variable}=#{inspect(text)} #{form}."}
+          {:error, form} -> {:error, "#{variable} #{form}."}
         end
     end
   end

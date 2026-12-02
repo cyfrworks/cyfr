@@ -120,7 +120,7 @@ defmodule Opus.Programs.Box do
   `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES`, one value for every owner; unset,
   the sync names none and the athanor has no ceiling but the machine's
   memory). The lease and idle periods and the ceiling are the machine's,
-  read at boot (`Cyfr.RuntimeConfig`). Each owner keeps the ceiling the
+  read at boot (`Cyfr.RuntimeConfig`) and by the controller as it starts. Each owner keeps the ceiling the
   service last confirmed on its sync; while it differs from the one read,
   the owner is synced again at every tick this member holds its slot, and
   a session open of it waits for that sync's answer, so the service never
@@ -287,8 +287,6 @@ defmodule Opus.Programs.Box do
       :generation,
       :inflight,
       generation_source: &Arca.ControlPlane.generation/0,
-      # The periods the caller fixed; the rest are read at every tick.
-      fixed: [],
       lease_ms: 30_000,
       idle_ms: 900_000,
       athanor_memory_bytes: nil,
@@ -478,15 +476,16 @@ defmodule Opus.Programs.Box do
   def init(opts) do
     root = Keyword.fetch!(opts, :root)
 
+    fixed = Keyword.take(opts, [:lease_ms, :idle_ms, :athanor_memory_bytes, :tick_ms])
+
     state =
-      periods(%State{
+      periods(fixed, %State{
         box: Keyword.fetch!(opts, :box),
         url: String.trim_trailing(Keyword.fetch!(opts, :url), "/"),
         root: root,
         control_key: LocusBackends.control_key(root),
         seal_key: LocusBackends.seal_key(root),
         cyfr_boot: Prima.Boot.id(),
-        fixed: Keyword.take(opts, [:lease_ms, :idle_ms, :athanor_memory_bytes, :tick_ms]),
         generation_source: Keyword.get(opts, :generation, &Arca.ControlPlane.generation/0),
         disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
       })
@@ -700,7 +699,6 @@ defmodule Opus.Programs.Box do
 
   @impl true
   def handle_info(:tick, state) do
-    state = periods(state)
     Process.send_after(self(), :tick, state.tick_ms)
 
     state =
@@ -2553,7 +2551,9 @@ defmodule Opus.Programs.Box do
   defp refusal({:error, reason}), do: reason
   defp refusal(other), do: {:unexpected, other}
 
-  defp periods(%State{fixed: fixed} = state) do
+  # The periods and the ceiling, read once as the controller starts: each
+  # the caller fixed, else the operator's, which the boot read.
+  defp periods(fixed, %State{} = state) do
     lease_ms = Keyword.get_lazy(fixed, :lease_ms, &Cyfr.RuntimeConfig.backends_lease_ms/0)
 
     %{

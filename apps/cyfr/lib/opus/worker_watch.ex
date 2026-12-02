@@ -176,7 +176,6 @@ defmodule Opus.WorkerWatch do
 
   @impl true
   def handle_info(:poll, state) do
-    state = bounded(state)
     state = if Arca.ControlPlane.held?(), do: poll(state), else: state
     Process.send_after(self(), :poll, state.poll_ms)
     {:noreply, state}
@@ -592,9 +591,8 @@ defmodule Opus.WorkerWatch do
              end)
            ) do
       {:ok,
-       bounded(%{
+       bounded(fixed, %{
          name: name,
-         fixed: fixed,
          fixed_owner: Keyword.get(opts, :owner),
          # The owner the last landing named its claims for.
          owner: nil,
@@ -614,12 +612,12 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # The bounds this tick runs on: each one the caller fixed, else the
-  # operator's. The lease is twice the poll
-  # interval unless fixed, so a member that hears the worker renews with
-  # a whole poll of headroom and a member that stops hearing loses the
-  # watch after two polls at the most. See the module doc.
-  defp bounded(%{fixed: fixed} = state) do
+  # The bounds the watch runs on, read once as it starts: each one the
+  # caller fixed, else the operator's, which the boot read. The lease is
+  # twice the poll interval unless fixed, so a member that hears the worker
+  # renews with a whole poll of headroom and a member that stops hearing
+  # loses the watch after two polls at the most. See the module doc.
+  defp bounded(fixed, state) do
     poll_ms = Keyword.get_lazy(fixed, :poll_ms, &Cyfr.RuntimeConfig.worker_watch_poll_ms/0)
     misses = Keyword.get_lazy(fixed, :misses, &Cyfr.RuntimeConfig.worker_watch_misses/0)
     lease_ms = Keyword.get(fixed, :lease_ms, poll_ms * 2)

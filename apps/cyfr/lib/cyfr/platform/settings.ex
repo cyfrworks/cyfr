@@ -44,9 +44,9 @@ defmodule Cyfr.Platform.Settings do
 
       bin/cyfr rpc 'Cyfr.Platform.Settings.reset(Sanctum.system_context(), "session_ttl_hours")'
 
-  With no node running, the same call works under `bin/cyfr eval` once
-  the store's application is started (`Application.ensure_all_started(:arca)`);
-  nothing is announced there, and the next boot reads the store.
+  With no server running there is no store to write: a CYFR's file is
+  opened by its opening alone. A stored value that keeps an administrator
+  out is overruled by the environment's pin, read at the next start.
   """
 
   require Logger
@@ -118,8 +118,9 @@ defmodule Cyfr.Platform.Settings do
 
   @doc """
   Every rostered setting: its sentence (`doc`), the `value` it takes now,
-  its `default`, its `source` (`deployment` when this server's
-  environment pins it, `operator` when a row sets it, else `default`),
+  its `default`, its `source` (`environment` when this server's
+  environment pins it, `administrator` when an administrator's stored
+  row sets it, else `default`),
   and the row's revision, writer and time. With them, the store revision.
   """
   @spec list() :: {:ok, listing()} | {:error, :unavailable}
@@ -141,9 +142,9 @@ defmodule Cyfr.Platform.Settings do
 
     {value, source} =
       case {Map.fetch(pins, key), row} do
-        {{:ok, pinned}, _row} -> {pinned, "deployment"}
+        {{:ok, pinned}, _row} -> {pinned, "environment"}
         {:error, nil} -> {plain(entry.default), "default"}
-        {:error, row} -> {row.value, "operator"}
+        {:error, row} -> {row.value, "administrator"}
       end
 
     %{
@@ -255,14 +256,9 @@ defmodule Cyfr.Platform.Settings do
   defp writer(_ctx), do: "system"
 
   # The committed write, to the pages that show the settings. The store
-  # already dropped this server's cached value. Where the bus does not run
-  # (a release `eval` with only the store started) nothing is announced,
-  # and the next boot reads the store.
-  defp announce(%SettingsChanged{} = change) do
-    if Process.whereis(Cyfr.PubSub),
-      do: Cyfr.Bus.broadcast_global(Cyfr.Bus.settings_changed(), change),
-      else: :ok
-  end
+  # already dropped this server's cached value.
+  defp announce(%SettingsChanged{} = change),
+    do: Cyfr.Bus.broadcast_global(Cyfr.Bus.settings_changed(), change)
 
   # This server's environment pins, as the store holds values.
   defp pinned, do: for({key, value} <- Roster.pinned(), do: {key, plain(value)})

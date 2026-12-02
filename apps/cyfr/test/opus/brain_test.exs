@@ -1098,9 +1098,8 @@ defmodule Opus.BrainTest do
          %{fake: fake, row: row, binding: binding} do
       {:ok, {holder, ref} = brain} = Brain.open(binding)
       controller = GenServer.whereis(Opus.Programs.via("local"))
-      Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 2_147_483_648)
-      send(controller, :tick)
-      assert_receive {:control, "sync", %{"athanor_memory_bytes" => 2_147_483_648}, _}, 2_000
+      Scripted.resync(controller)
+      assert_receive {:control, "sync", _message, _fields}, 2_000
 
       wait_until(
         fn -> :sys.get_state(controller).inflight == nil end,
@@ -2261,9 +2260,8 @@ defmodule Opus.BrainTest do
          %{fake: fake, ctx: ctx, row: row} do
       {_asker, holder, id} = discovering!(fake, ctx, row)
       controller = GenServer.whereis(Opus.Programs.via("local"))
-      Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 2_147_483_648)
-      send(controller, :tick)
-      assert_receive {:control, "sync", %{"athanor_memory_bytes" => 2_147_483_648}, _}, 2_000
+      Scripted.resync(controller)
+      assert_receive {:control, "sync", _message, _fields}, 2_000
       # The sync settled, and what it told the holder is handled.
       wait_until(
         fn -> :sys.get_state(controller).inflight == nil end,

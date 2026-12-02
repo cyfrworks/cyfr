@@ -124,6 +124,46 @@ defmodule Arca.PlatformSettingsTest do
       assert PlatformSettings.effective("a_cap") == {:ok, 5}
     end
 
+    # A cold read paused after the store answered it and before it caches
+    # what it read; a write commits and returns meanwhile. The read, let go,
+    # answers what it read, and caches nothing the write's invalidation
+    # does not already age: the next read answers the write.
+    test "a read begun before a write never caches its value over the write" do
+      test = self()
+      handler = {__MODULE__, :paused_read}
+
+      reader =
+        spawn_link(fn ->
+          receive do: (:start -> send(test, {:answered, PlatformSettings.effective("a_rate")}))
+        end)
+
+      # The query's event runs in the reader, once the store has answered.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, %{reader: reader} ->
+            if self() == reader and metadata[:source] == "platform_settings" do
+              send(test, {:read, self()})
+              receive do: (:go -> :ok)
+            end
+          end,
+          %{reader: reader}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      send(reader, :start)
+      assert_receive {:read, ^reader}, 5_000
+
+      assert {:ok, _} = PlatformSettings.put("a_rate", 77, revision(), "operator")
+
+      send(reader, :go)
+      assert_receive {:answered, {:ok, 120}}, 5_000
+
+      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+    end
+
     test "installing again drops every cached value" do
       assert PlatformSettings.effective("a_cap") == {:ok, 50}
       PlatformSettings.install_defaults!(%{@defaults | "a_cap" => %{default: 60, stale: :refuse}})
@@ -223,6 +263,7 @@ defmodule Arca.PlatformSettingsTest do
             %{"k" => %{default: 1}},
             %{"k" => %{default: 1, stale: :maybe}},
             %{"k" => %{default: 1, stale: :serve, pin: 2}},
+            %{"k" => %{default: 1, stale: :serve, pin: 2, pinned: 3}},
             %{k: %{default: 1, stale: :serve}},
             %{PlatformSettings.revision_key() => %{default: 1, stale: :serve}}
           ] do

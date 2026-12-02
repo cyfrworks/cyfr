@@ -753,7 +753,7 @@ defmodule Cyfr.Application do
 
   @doc """
   The boot's warning for an execution-slot configuration under which one
-  athanor can hold every slot of the node: `max` slots against `key_max`
+  athanor can hold every slot of the machine: `max` slots against `key_max`
   roots per athanor. Answers `:ok`, or `{:warn, message}`, which the boot
   logs.
 
@@ -770,7 +770,7 @@ defmodule Cyfr.Application do
 
     if footprint >= max do
       {:warn,
-       "[Opus.Slots] one athanor can hold every slot on this node: " <>
+       "[Opus.Slots] one athanor can hold every slot on this machine: " <>
          "#{key_max} roots x depth #{Prima.Authority.depth_cap()} = #{footprint} >= " <>
          "#{max} slots. Children are exempt from the per-athanor cap by design (a chain " <>
          "must be able to finish), so the cap bounds roots, not footprint. Lower " <>

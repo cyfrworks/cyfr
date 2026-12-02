@@ -600,10 +600,11 @@ defmodule Opus.WorkerWatchTest do
 
       assert message =~ "poll_ms"
 
-      # Unfixed, each bound is the operator's, read where the boot writes
-      # the machine's environment (`CYFR_LOCUS_RUNTIME_WATCH_POLL_MS`,
-      # `CYFR_LOCUS_RUNTIME_WATCH_MISSES`), the default where it sets none;
-      # a row stored under an old setting's name is no bound.
+      # Unfixed, each bound is the operator's, read once as the watch
+      # starts from where the boot writes the machine's environment
+      # (`CYFR_LOCUS_RUNTIME_WATCH_POLL_MS`, `CYFR_LOCUS_RUNTIME_WATCH_MISSES`),
+      # the default where it sets none; a row stored under an old setting's
+      # name is no bound.
       {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
 
       {1, _} =
@@ -619,9 +620,10 @@ defmodule Opus.WorkerWatchTest do
       Cyfr.Test.Settings.machine(:locus_runtime_watch_misses, 2)
       {:ok, pid} = WorkerWatch.start_link(workers: [], name: :configured_watch)
       assert %{poll_ms: 5_000, misses: 2, lease_ms: 10_000} = :sys.get_state(pid)
+      GenServer.stop(pid)
 
       Cyfr.Test.Settings.machine(:locus_runtime_watch_poll_ms, 2_000)
-      send(pid, :poll)
+      {:ok, pid} = WorkerWatch.start_link(workers: [], name: :configured_watch)
       assert %{poll_ms: 2_000, misses: 2, lease_ms: 4_000} = :sys.get_state(pid)
       GenServer.stop(pid)
     end

@@ -120,9 +120,11 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     A change reaches new and refreshed work at once, not work already in
     flight.
 
-    When the store cannot answer, the stale policy decides: **refuse**
-    answers unavailable, so what the setting gates is refused rather than
-    guessed; **serve** keeps the last value read, or the default.
+    A pinned setting is read from the environment and never from the store.
+    For an unpinned one, when the store cannot answer, the stale policy
+    decides: **refuse** answers unavailable, so what the setting gates is
+    refused rather than guessed; **serve** keeps the last value read, or the
+    default.
 
     Every value passes the setting's validator, at boot and on every write:
     a whole number outside its range, or a value of the wrong type, is
@@ -157,23 +159,23 @@ defmodule Mix.Tasks.Cyfr.Gen.ConfigurationGuide do
     ## Recovery without the console
 
     The settings functions are public, so an operator without the console
-    reaches them through the release. `bin/cyfr rpc` changes the **running
-    server**: the value is written, announced, and reaches the server as a
-    change on the Settings page does.
+    reaches them on the **running server** through the release: the value is
+    written, announced, and reaches the server as a change on the Settings
+    page does.
 
         bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list())'
         bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(), "session_ttl_hours", "24"))'
         bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(), "session_ttl_hours"))'
 
-    `bin/cyfr eval` changes the **next boot**: with no server running, it
-    starts the store's application, writes the value, and announces
-    nothing; the next boot reads the store.
+    A write names the revision it was made against or reads the current
+    one, and a key the environment pins is refused (`{:error, :pinned}`).
 
-        bin/cyfr eval 'Application.ensure_all_started(:arca); IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(), "session_ttl_hours"))'
-
-    Either way a write names the revision it was made against or reads the
-    current one, and a key the environment pins is refused (`{:error,
-    :pinned}`): its value is changed in the environment.
+    A stored value that keeps an administrator out, or keeps the server
+    from serving, is overruled by the environment: set the setting's
+    variable in `.env` and restart the server. The pin is read over the
+    stored value, which the Settings page then shows as set in this
+    server's environment; remove the variable and restart again once the
+    value is right.
     """
   end
 

@@ -365,7 +365,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
         with_env(%{name => bad}, fn ->
           message = Exception.message(assert_raise(RuntimeError, &read_prod_config!/0))
 
-          assert message =~ "[Cyfr] FATAL: #{name}=#{inspect(bad)} must be a whole number",
+          assert message =~ "[Cyfr] FATAL: #{name} must be a whole number",
                  "#{name}=#{bad}: #{message}"
 
           assert message =~ "from #{least} to "

@@ -890,8 +890,8 @@ defmodule PrismWeb.SettingsLive do
   defp input_text(nil), do: ""
   defp input_text(value), do: setting_text(value)
 
-  defp source_color("deployment"), do: "yellow"
-  defp source_color("operator"), do: "blue"
+  defp source_color("environment"), do: "yellow"
+  defp source_color("administrator"), do: "blue"
   defp source_color(_default), do: "gray"
 
   defp load_prefs(socket) do
@@ -1476,11 +1476,11 @@ defmodule PrismWeb.SettingsLive do
               <.badge color={source_color(s.source)}>{s.source}</.badge>
             </:col>
             <:col :let={s} label="Change">
-              <span :if={s.source == "deployment"} class="text-xs text-gray-500">
-                set by the deployment
+              <span :if={s.source == "environment"} class="text-xs text-gray-500">
+                set in this server's environment
               </span>
               <form
-                :if={s.source != "deployment"}
+                :if={s.source != "environment"}
                 id={"setting-" <> s.key}
                 phx-submit="setting_save"
                 class="flex gap-2 items-end"
@@ -1489,7 +1489,7 @@ defmodule PrismWeb.SettingsLive do
                 <.input name="value" value={input_text(s.value)} />
                 <.button type="submit" variant="ghost">Save</.button>
                 <.button
-                  :if={s.source == "operator"}
+                  :if={s.source == "administrator"}
                   type="button"
                   variant="ghost"
                   phx-click="setting_reset"

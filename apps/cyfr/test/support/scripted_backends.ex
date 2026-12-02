@@ -477,6 +477,56 @@ defmodule Cyfr.Test.ScriptedBackends do
     end
   end
 
+  @doc """
+  Have `controller` (`Opus.Programs.Box`) sync each owner it holds again
+  under the same boot, at its next tick: every owner's confirmed ceiling
+  forgotten, as when a sync's confirmation was lost, which the controller
+  repairs with a sync. The ceiling itself is the operator's, fixed at the
+  controller's start. Run in the test, once the controller has nothing in
+  flight or queued: the syncs it heard before are then dropped from its
+  mailbox, so the next one it hears is this one.
+  """
+  def resync(controller) do
+    idle(controller, System.monotonic_time(:millisecond) + 3_000)
+    drop_syncs()
+
+    :sys.replace_state(controller, fn state ->
+      %{
+        state
+        | owners:
+            Map.new(state.owners, fn {key, entry} -> {key, %{entry | ceiling: :unconfirmed}} end)
+      }
+    end)
+
+    send(controller, :tick)
+    :ok
+  end
+
+  defp idle(controller, deadline) do
+    state = :sys.get_state(controller)
+
+    cond do
+      state.inflight == nil and :queue.is_empty(state.urgent) and :queue.is_empty(state.queue) ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        ExUnit.Assertions.flunk("timed out waiting for the controller to have nothing to send")
+
+      true ->
+        # sleep-ok: poll interval of a deadline-bounded wait for the controller to settle
+        Process.sleep(10)
+        idle(controller, deadline)
+    end
+  end
+
+  defp drop_syncs do
+    receive do
+      {:control, "sync", _message, _fields} -> drop_syncs()
+    after
+      0 -> :ok
+    end
+  end
+
   @doc "The tool names the program of `server` lists."
   def tools(%{agent: agent}, server, names),
     do: Agent.update(agent, &put_in(&1, [:tools, server], names))
