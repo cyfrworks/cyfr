@@ -66,7 +66,8 @@ defmodule PrismWeb.LoginLiveTest do
   defp with_session(conn, token),
     do:
       Plug.Test.init_test_session(conn, %{
-        to_string(CyfrWeb.SignInResponse.session_key()) => token
+        to_string(CyfrWeb.SignInResponse.session_key()) => token,
+        "instance" => Arca.Test.SuiteBoot.instance_id()
       })
 
   # The answer `account`'s passkey gives `request`, as the account pages
@@ -346,7 +347,11 @@ defmodule PrismWeb.LoginLiveTest do
       {:ok, request} = Prima.SignIn.decode(map)
 
       %{
-        conn: Plug.Test.init_test_session(conn, %{session_key() => session.token}),
+        conn:
+          Plug.Test.init_test_session(conn, %{
+            session_key() => session.token,
+            "instance" => Arca.Test.SuiteBoot.instance_id()
+          }),
         ctx: ctx,
         request: request,
         account: account

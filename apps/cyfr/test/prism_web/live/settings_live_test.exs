@@ -702,7 +702,11 @@ defmodule PrismWeb.SettingsLiveTest do
     end
 
     defp signed_in_as(conn, token),
-      do: Plug.Test.init_test_session(conn, %{"sanctum_session_token" => token})
+      do:
+        Plug.Test.init_test_session(conn, %{
+          "sanctum_session_token" => token,
+          "instance" => Arca.Test.SuiteBoot.instance_id()
+        })
 
     defp text(view, selector),
       do: view |> element(selector) |> render() |> String.replace(~r/\s+/, " ")

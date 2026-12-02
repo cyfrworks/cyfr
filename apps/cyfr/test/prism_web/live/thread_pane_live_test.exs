@@ -156,7 +156,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   test "a session that no longer establishes is sent to sign in", %{athanor: athanor} do
     stale =
       Plug.Test.init_test_session(build_conn(), %{
-        to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session"
+        to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session",
+        "instance" => Arca.Test.SuiteBoot.instance_id()
       })
 
     assert {:error, {:redirect, %{to: "/login"}}} =
