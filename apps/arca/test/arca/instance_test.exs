@@ -561,6 +561,31 @@ defmodule Arca.InstanceTest do
       assert file_rows(a) == before_a
     end
 
+    test "a flush of an opening whose stop has returned answers closed", %{dir: dir} do
+      a = open_beside!(dir, "a")
+      stop_opening!(a)
+
+      assert Arca.RecordSink.flush(a) == {:error, :instance_closed}
+    end
+
+    # The caller of a flush outlives the CYFR (the host's retention): the
+    # stop of the opening it waits on is an answer, never an exit of it.
+    test "a flush waiting on the sink when its opening stops answers closed", %{dir: dir} do
+      a = open_beside!(dir, "a")
+      sink = Arca.Instance.whereis(a, Arca.RecordSink)
+      :ok = :sys.suspend(sink)
+
+      flush = Task.async(fn -> Arca.RecordSink.flush(a) end)
+
+      Prima.Test.Wait.wait_until(fn ->
+        match?({:messages, [{:"$gen_call", _from, :flush} | _]}, Process.info(sink, :messages))
+      end)
+
+      stop_opening!(a)
+
+      assert Task.await(flush) == {:error, :instance_closed}
+    end
+
     test "a queued sink item of an ended activation is shed, not written", %{dir: dir} do
       Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
       a = open_beside!(dir, "a")
