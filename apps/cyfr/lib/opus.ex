@@ -565,7 +565,11 @@ defmodule Opus do
     with :ok <- take_charge(decision, opts) do
       if decision.bound? and is_nil(decision.entry) do
         if decision.slot do
-          Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
+          Sanctum.Authority.release_invoke(
+            ctx.instance,
+            decision.authority.budget.id,
+            decision.slot
+          )
 
           Charge.give_back(decision.authority, opts)
         end
