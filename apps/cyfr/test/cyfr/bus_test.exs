@@ -450,6 +450,45 @@ defmodule Cyfr.BusTest do
     end
   end
 
+  # A and B hold the same schedule id: the section its publishers read and
+  # broadcast under is one CYFR's, so A holding it makes B's wait for
+  # nothing, while A's own next holder still waits.
+  describe "a schedule's publication lock" do
+    test "held at A leaves B's same schedule id free" do
+      a = instance()
+
+      b = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      parent = self()
+
+      holder =
+        Task.async(fn ->
+          Cyfr.Bus.Schedules.serialized(a, "sch_twin", fn ->
+            send(parent, :held)
+
+            receive do
+              :release -> :held_ran
+            end
+          end)
+        end)
+
+      assert_receive :held
+
+      at_b = Task.async(fn -> Cyfr.Bus.Schedules.serialized(b, "sch_twin", fn -> :b_ran end) end)
+      assert {:ok, :b_ran} = Task.yield(at_b, 2_000)
+
+      at_a = Task.async(fn -> Cyfr.Bus.Schedules.serialized(a, "sch_twin", fn -> :a_ran end) end)
+      assert Task.yield(at_a, 200) == nil
+
+      send(holder.pid, :release)
+      assert Task.await(holder) == :held_ran
+      assert Task.await(at_a) == :a_ran
+    end
+  end
+
   describe "a tenant subscribe" do
     test "to another tenant's topic is refused" do
       assert {:error, :cross_tenant} =
