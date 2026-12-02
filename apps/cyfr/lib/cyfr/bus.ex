@@ -1141,12 +1141,15 @@ defmodule Cyfr.Bus do
 
   @doc """
   Subscribe the calling process to `instance`'s global topic `topic`. Any
-  other topic raises.
+  other topic raises. The process is subscribed once however often it
+  asks, so an opening seen twice delivers each message once. Until the
+  global topics name their CYFR, one subscription serves every open
+  CYFR, and an unsubscription for one ends it for all.
   """
   @spec subscribe_global(Prima.Instance.t(), String.t()) :: :ok | {:error, term()}
   def subscribe_global(%Prima.Instance{}, topic) when is_binary(topic) do
     _row = scoped_row!(:global, topic)
-    Phoenix.PubSub.subscribe(@pubsub, topic)
+    subscribe_once(topic)
   end
 
   @doc "Unsubscribe the calling process from `instance`'s global topic `topic`."
@@ -1184,7 +1187,7 @@ defmodule Cyfr.Bus do
   """
   @spec subscribe_standing(Prima.Instance.t()) :: :ok
   def subscribe_standing(%Prima.Instance{}) do
-    Enum.each(standing_topics(), &Phoenix.PubSub.subscribe(@pubsub, &1))
+    Enum.each(standing_topics(), &(:ok = subscribe_once(&1)))
   end
 
   @doc "Undo `subscribe_standing/1` for `instance`."
@@ -1194,6 +1197,17 @@ defmodule Cyfr.Bus do
   end
 
   defp standing_topics, do: [sessions(), caller_invalidated_global(), athanor_archived_global()]
+
+  # A process's subscription to `topic`, once: PubSub keeps one entry of
+  # its registry per subscribe and delivers a message once per entry, so
+  # a process that holds one already is left as it is, with no moment
+  # unsubscribed. An unsubscribe drops them all.
+  defp subscribe_once(topic) do
+    case Registry.values(@pubsub, topic, self()) do
+      [] -> Phoenix.PubSub.subscribe(@pubsub, topic)
+      [_subscribed | _] -> :ok
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # Classification
