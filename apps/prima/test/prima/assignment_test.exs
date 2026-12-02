@@ -11,7 +11,8 @@ defmodule Prima.AssignmentTest do
   authority `Prima.Authority.from_wire/1` refuses, a reference that is not
   a reagent's, not canonical or unbounded, a need outside its grammar, an
   address that is not a base URL a route appends to, or a list or actor
-  field over its bound. The
+  field over its bound. Its actor is a wire actor: a live actor, which
+  names a CYFR, does not sign, and none comes back from a token. The
   member that issued an assignment and the address its host calls go to
   are inside the MAC like every other field, so neither can be pointed
   somewhere else by anything but the holder of the assign key. A worker
@@ -53,7 +54,7 @@ defmodule Prima.AssignmentTest do
           root_execution_id: "exec_01a09fee-0000-7000-8000-000000000001",
           step: %{id: "stp_01a09fee-0000-7000-8000-000000000002", generation: 0},
           athanor_id: "ath_01a09fee-045b-770b-b745-a62792bb8798",
-          actor: %Actor{
+          actor: %Actor.Wire{
             user_id: "usr_01a09fee-0000-7000-8000-000000000003",
             request_id: "req_7d3e9a",
             authenticated: true,
@@ -113,7 +114,7 @@ defmodule Prima.AssignmentTest do
         assignment(zero, %{
           parent_execution_id: nil,
           step: nil,
-          actor: %Actor{},
+          actor: %Actor.Wire{},
           reagent: %{
             ref: "r:local.ta:0.1.0",
             digest: Prima.Digest.sha256("reagent"),
@@ -125,6 +126,29 @@ defmodule Prima.AssignmentTest do
       assert {:ok, verified} = Assignment.verify(sign!(root, key), key, @now)
       assert verified == %{root | authority: Map.reject(zero, fn {_k, v} -> is_nil(v) end)}
       refute Map.has_key?(verified.authority, "profile_id")
+    end
+
+    test "carry the actor as a wire actor: a live actor does not sign, and none comes back",
+         %{assign_key: key, authority: authority} do
+      instance = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      live = %{
+        Actor.in_athanor(instance, "ath_01a09fee-045b-770b-b745-a62792bb8798")
+        | user_id: "usr_01a09fee-0000-7000-8000-000000000003",
+          authenticated: true
+      }
+
+      assert {:error, :invalid_assignment} =
+               Assignment.sign(assignment(authority, %{actor: live}), key)
+
+      token = sign!(assignment(authority, %{actor: Actor.wire(live)}), key)
+      wire = %Actor.Wire{user_id: "usr_01a09fee-0000-7000-8000-000000000003", authenticated: true}
+
+      assert {:ok, %Assignment{actor: ^wire}} = Assignment.verify(token, key, @now)
+      assert {:ok, %Assignment{actor: ^wire}} = Assignment.read(token)
     end
 
     test "the encoding is canonical: the same assignment signs to the same token",
@@ -169,7 +193,7 @@ defmodule Prima.AssignmentTest do
         %{input_digest: "sha256:ABC"},
         %{step: %{id: "stp_1"}},
         %{actor: %{user_id: "usr_1"}},
-        %{actor: %Actor{user_id: ""}},
+        %{actor: %Actor.Wire{user_id: ""}},
         %{
           reagent: %{
             ref: "t:local.x:0.1.0",
