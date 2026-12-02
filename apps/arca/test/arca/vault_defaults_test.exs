@@ -15,7 +15,7 @@ defmodule Arca.VaultDefaultsTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
-    {:ok, actor: Arca.Test.Actor.local(), other: Prima.Actor.in_athanor("ath_other")}
+    {:ok, actor: Arca.Test.Actor.local(), other: Arca.Test.Actor.in_athanor("ath_other")}
   end
 
   # The athanor's default for `hint`, as the list a reader is given names it.
@@ -132,7 +132,7 @@ defmodule Arca.VaultDefaultsTest do
   end
 
   test "an actor with no athanor is refused before any query" do
-    nobody = %Prima.Actor{athanor_id: nil}
+    nobody = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
 
     QueryCounter.assert_queries(0, fn ->
       assert {:error, :no_athanor} = VaultDefaults.list(nobody)
@@ -212,6 +212,6 @@ defmodule Arca.VaultDefaultsRaceTest do
     assert row.vault_entry_id in [a.id, b.id]
   end
 
-  defp actor(athanor), do: Prima.Actor.in_athanor(athanor)
+  defp actor(athanor), do: Arca.Test.Actor.in_athanor(athanor)
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
 end

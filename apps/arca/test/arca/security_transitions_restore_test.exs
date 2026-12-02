@@ -35,7 +35,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp uniq, do: System.unique_integer([:positive])
   defp now, do: DateTime.utc_now()
 
@@ -210,7 +210,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     })
 
     {:ok, %{standing: "removed"}} =
-      Arca.PairedClients.remove(Prima.Actor.in_athanor(athanor_id), id)
+      Arca.PairedClients.remove(Arca.Test.Actor.in_athanor(athanor_id), id)
 
     id
   end
@@ -613,7 +613,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   end
 
   defp takeover(athanor_id, execution) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Arca.Test.Actor.in_athanor(athanor_id)
 
     Arca.ExecutionAttempts.takeover(actor, execution,
       grant: :stored,
@@ -636,7 +636,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
 
     test "only the system marks a restore" do
       assert {:error, :cross_tenant} =
-               SecurityTransitions.mark_restore(Prima.Actor.in_athanor("ath_x"), :none)
+               SecurityTransitions.mark_restore(Arca.Test.Actor.in_athanor("ath_x"), :none)
 
       assert is_nil(marker())
     end
@@ -948,7 +948,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
 
     test "only the system reads a person's checklist" do
       assert {:error, :cross_tenant} =
-               SecurityTransitions.restore_checklist(Prima.Actor.in_athanor("ath_x"), "usr_x")
+               SecurityTransitions.restore_checklist(Arca.Test.Actor.in_athanor("ath_x"), "usr_x")
     end
   end
 

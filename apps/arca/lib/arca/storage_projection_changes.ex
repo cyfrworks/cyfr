@@ -339,7 +339,7 @@ defmodule Arca.StorageProjectionChanges do
           end
         end)
       end)
-      |> announced(athanor, root, true)
+      |> announced(actor.instance, athanor, root, true)
       |> case do
         {:ok, _epoch} -> :ok
         {:error, _} = refusal -> refusal
@@ -369,7 +369,7 @@ defmodule Arca.StorageProjectionChanges do
           })
         end)
       end)
-      |> announced(athanor, root, false)
+      |> announced(actor.instance, athanor, root, false)
     end
   end
 
@@ -406,7 +406,7 @@ defmodule Arca.StorageProjectionChanges do
 
       case answer do
         {:ok, :covered} -> {:ok, :covered}
-        other -> announced(other, athanor, root, true)
+        other -> announced(other, actor.instance, athanor, root, true)
       end
     end
   end
@@ -433,7 +433,7 @@ defmodule Arca.StorageProjectionChanges do
           })
         end)
       end)
-      |> announced(athanor, root, false)
+      |> announced(actor.instance, athanor, root, false)
     end
   end
 
@@ -517,7 +517,7 @@ defmodule Arca.StorageProjectionChanges do
         end
       end)
     end)
-    |> announced(athanor, root, true)
+    |> announced(actor.instance, athanor, root, true)
     |> settled?()
   end
 
@@ -601,18 +601,25 @@ defmodule Arca.StorageProjectionChanges do
 
   @doc false
   # After the owning transaction has committed, never inside it.
-  @spec announce(String.t(), String.t(), non_neg_integer(), boolean()) :: :ok
-  def announce(athanor, root, epoch, ready)
+  # It names the CYFR whose file the change is in, which the projection
+  # reconciler reconciles under.
+  @spec announce(Prima.Instance.t(), String.t(), String.t(), non_neg_integer(), boolean()) :: :ok
+  def announce(%Prima.Instance{} = instance, athanor, root, epoch, ready)
       when is_binary(athanor) and is_binary(root) and is_integer(epoch) and is_boolean(ready) do
-    :telemetry.execute(@event, %{epoch: epoch}, %{athanor_id: athanor, root: root, ready: ready})
+    :telemetry.execute(@event, %{epoch: epoch}, %{
+      instance: instance,
+      athanor_id: athanor,
+      root: root,
+      ready: ready
+    })
   end
 
-  defp announced({:ok, epoch}, athanor, root, ready) when is_integer(epoch) do
-    announce(athanor, root, epoch, ready)
+  defp announced({:ok, epoch}, instance, athanor, root, ready) when is_integer(epoch) do
+    announce(instance, athanor, root, epoch, ready)
     {:ok, epoch}
   end
 
-  defp announced(other, _athanor, _root, _ready), do: other
+  defp announced(other, _instance, _athanor, _root, _ready), do: other
 
   # ---------------------------------------------------------------------------
   # Rows

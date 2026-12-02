@@ -10,7 +10,7 @@ defmodule Arca.SecurityTransitions.Fixtures do
 
   alias Arca.Schemas.{ApiKey, Athanor, Session, User}
 
-  def server, do: Prima.Actor.system()
+  def server, do: Arca.Test.Actor.platform()
   def admit, do: fn _rows -> :ok end
   def uniq, do: System.unique_integer([:positive])
 
@@ -179,7 +179,7 @@ defmodule Arca.SecurityTransitions.Fixtures do
   # An athanor's stored tree, for a case that wrote bytes into it to
   # remove after itself.
   def storage_root(athanor_id),
-    do: Arca.Adapters.Local.build_path(Prima.Actor.in_athanor(athanor_id), [])
+    do: Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(athanor_id), [])
 
   def user(id), do: Arca.Repo.get(User, id)
   def athanor(id), do: Arca.Repo.get(Athanor, id)
@@ -267,7 +267,7 @@ defmodule Arca.SecurityTransitions.Fixtures do
       ])
 
     {:ok, %{standing: "removed"}} =
-      Arca.PairedClients.remove(Prima.Actor.in_athanor(athanor_id), id)
+      Arca.PairedClients.remove(Arca.Test.Actor.in_athanor(athanor_id), id)
 
     id
   end
@@ -637,8 +637,18 @@ defmodule Arca.SecurityTransitionsTest do
       {peer, peer_own} = owner!()
       shared_thread!(user.id, [peer.id])
 
-      mine = %Prima.Actor{athanor_id: own.id, user_id: user.id}
-      theirs = %Prima.Actor{athanor_id: peer_own.id, user_id: peer.id}
+      mine = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: own.id,
+        user_id: user.id
+      }
+
+      theirs = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: peer_own.id,
+        user_id: peer.id
+      }
+
       on_exit(fn -> for a <- [own.id, peer_own.id], do: File.rm_rf(storage_root(a)) end)
 
       :ok = Arca.put(mine, ["data", "out.txt"], "from the denied")
@@ -780,7 +790,7 @@ defmodule Arca.SecurityTransitionsTest do
       user = person!()
 
       assert {:error, :cross_tenant} =
-               SecurityTransitions.deny_user(Prima.Actor.in_athanor("ath_test"), user.id,
+               SecurityTransitions.deny_user(Arca.Test.Actor.in_athanor("ath_test"), user.id,
                  slot: :none,
                  verify: admit()
                )
@@ -1181,10 +1191,10 @@ defmodule Arca.SecurityTransitionsTest do
       ath = athanor!()
 
       assert {:error, {:invalid, %{status: ["is read-only"]}}} =
-               Arca.Athanors.set(Prima.Actor.in_athanor(ath.id), status: "archived")
+               Arca.Athanors.set(Arca.Test.Actor.in_athanor(ath.id), status: "archived")
 
       assert {:error, {:invalid, %{security_generation: ["is read-only"]}}} =
-               Arca.Athanors.set(Prima.Actor.in_athanor(ath.id), security_generation: 9)
+               Arca.Athanors.set(Arca.Test.Actor.in_athanor(ath.id), security_generation: 9)
 
       assert user(user.id).security_generation == 1
       assert user(user.id).platform_admin_at == nil

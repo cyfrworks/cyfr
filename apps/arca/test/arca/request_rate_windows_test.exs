@@ -22,7 +22,7 @@ defmodule Arca.RequestRateWindowsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp key, do: "203.0.113.#{System.unique_integer([:positive])}"
 
   # Every statement this process runs from here on, as SQL text.
@@ -200,7 +200,13 @@ defmodule Arca.RequestRateWindowsTest do
 
     test "only the platform's own actor checks, under a bucket spelled in code" do
       assert {:error, :cross_tenant} =
-               RequestRateWindows.check(Prima.Actor.in_athanor("ath_test"), :b, key(), 1, 1_000)
+               RequestRateWindows.check(
+                 Arca.Test.Actor.in_athanor("ath_test"),
+                 :b,
+                 key(),
+                 1,
+                 1_000
+               )
 
       assert_raise FunctionClauseError, fn ->
         apply(RequestRateWindows, :check, [server(), "from-a-request", key(), 1, 1_000])
@@ -214,7 +220,7 @@ defmodule Arca.RequestRateWindowsTest do
 
   test "only the platform's own actor claims, under a bucket spelled in code" do
     assert {:error, :cross_tenant} =
-             RequestRateWindows.claim(Prima.Actor.in_athanor("ath_test"), :b, key(), 1, 1_000)
+             RequestRateWindows.claim(Arca.Test.Actor.in_athanor("ath_test"), :b, key(), 1, 1_000)
 
     assert_raise FunctionClauseError, fn ->
       apply(RequestRateWindows, :claim, [server(), "from-a-request", key(), 1, 1_000])
@@ -247,7 +253,7 @@ defmodule Arca.RequestRateWindowsRaceTest do
   @cap 2
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     source = "198.51.100.#{System.unique_integer([:positive])}"

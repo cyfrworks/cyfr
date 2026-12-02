@@ -20,7 +20,14 @@ defmodule Arca.StorageProjectionRootsTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     athanor = "ath_roots_#{System.unique_integer([:positive])}"
-    {:ok, actor: %Prima.Actor{athanor_id: athanor, user_id: "usr_roots"}, athanor: athanor}
+
+    {:ok,
+     actor: %Prima.Actor{
+       instance: Arca.Test.Actor.instance(),
+       athanor_id: athanor,
+       user_id: "usr_roots"
+     },
+     athanor: athanor}
   end
 
   defp change(key, attrs \\ %{}),
@@ -94,7 +101,7 @@ defmodule Arca.StorageProjectionRootsTest do
         StorageProjectionRoots.advance!(actor, "entries", change("local/r/a/1.0.0"))
       end
 
-      nobody = %Prima.Actor{athanor_id: nil}
+      nobody = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
 
       assert_raise ArgumentError, ~r/resolved athanor/, fn ->
         Arca.Repo.locking_transaction(fn ->

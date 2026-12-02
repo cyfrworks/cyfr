@@ -353,8 +353,11 @@ defmodule Arca.ExecutionAttempts do
              is_binary(runner) and is_list(opts) do
     Arca.Repo.Errors.on_file(actor, "Arca.ExecutionAttempts.renew_held", fn ->
       case standing_inputs(actor, attempt, opts) do
-        {:ok, grant, verify} -> renew_held(athanor_id, attempt, holder, grant, verify)
-        {:error, _refused} -> :lost
+        {:ok, grant, verify} ->
+          renew_held(actor.instance, athanor_id, attempt, holder, grant, verify)
+
+        {:error, _refused} ->
+          :lost
       end
     end)
     |> Arca.Data.project()
@@ -364,6 +367,7 @@ defmodule Arca.ExecutionAttempts do
 
   # arca:db-raise-ok its caller rescues around it.
   defp renew_held(
+         instance,
          athanor_id,
          attempt,
          %{boot_id: boot_id, runner: runner} = holder,
@@ -374,7 +378,7 @@ defmodule Arca.ExecutionAttempts do
       Arca.ExecutionStanding.verify!(grant, verify)
       # The lease reads the database's clock once the transaction holds the
       # write lock.
-      until = lease_until()
+      until = lease_until(instance)
 
       held =
         from(a in ExecutionAttempt,
@@ -1259,12 +1263,21 @@ defmodule Arca.ExecutionAttempts do
   def lease_seconds, do: 180
 
   @doc """
-  A fresh lease expiry, on the database's clock
-  (`Arca.ServerMetaStorage.now!/0`). Raises when the store cannot answer
-  it: a lease decision taken on a clock that could not be read is the one
-  thing that must not happen quietly.
+  A fresh lease expiry, on the clock of `instance`'s file
+  (`Arca.ServerMetaStorage.now!/0`), read bound to it. Raises when the
+  store cannot answer it, and when `instance` is not open here: a lease
+  decision taken on a clock that could not be read is the one thing that
+  must not happen quietly.
   """
-  def lease_until, do: DateTime.add(Arca.ServerMetaStorage.now!(), lease_seconds(), :second)
+  @spec lease_until(Prima.Instance.t()) :: DateTime.t()
+  def lease_until(%Prima.Instance{} = instance) do
+    case Arca.Instance.bind(instance, fn ->
+           {:bound, DateTime.add(Arca.ServerMetaStorage.now!(), lease_seconds(), :second)}
+         end) do
+      {:bound, until} -> until
+      {:error, :instance_closed} -> raise ArgumentError, "a lease of a CYFR not open here"
+    end
+  end
 
   # Move the owner attempt in `from_states` to `to` with `outcome` (nil
   # keeps the column) and `ended_at`; with a grant, only the attempt

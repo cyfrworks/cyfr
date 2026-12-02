@@ -392,7 +392,7 @@ defmodule Arca.SessionStorageTest do
 
       {:ok, person} =
         Arca.Test.People.mint(
-          Prima.Actor.system(),
+          Arca.Test.Actor.platform(),
           %{
             id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
             first_seen_at: now,

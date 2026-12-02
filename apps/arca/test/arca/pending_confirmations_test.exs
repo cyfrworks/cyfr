@@ -27,7 +27,7 @@ defmodule Arca.PendingConfirmationsTest do
     Arca.Test.Sandbox.setup!(tags)
     slot = hold_slot!()
     athanor = "ath_cnf_#{System.unique_integer([:positive])}"
-    actor = %{Prima.Actor.in_athanor(athanor) | user_id: person!()}
+    actor = %{Arca.Test.Actor.in_athanor(athanor) | user_id: person!()}
     {:ok, actor: actor, slot: slot}
   end
 
@@ -39,7 +39,7 @@ defmodule Arca.PendingConfirmationsTest do
 
     {:ok, _person} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         %{id: user_id, first_seen_at: now, last_seen_at: now, created_at: now, updated_at: now}
       )
 
@@ -50,7 +50,8 @@ defmodule Arca.PendingConfirmationsTest do
   # A passkey's proof for the actor's person: its key at the cached head,
   # and whatever else `extra` names.
   defp keyed(actor, extra \\ %{}) do
-    {:ok, %{head_hash: head}} = Arca.PersonIdentities.get(Prima.Actor.system(), actor.user_id)
+    {:ok, %{head_hash: head}} =
+      Arca.PersonIdentities.get(Arca.Test.Actor.platform(), actor.user_id)
 
     Map.merge(
       %{proof: "passkey", kid: Prima.Digest.sha256("passkey-#{actor.user_id}"), head: head},
@@ -422,7 +423,7 @@ defmodule Arca.PendingConfirmationsTest do
 
       {:ok, _person} =
         Arca.Test.People.mint(
-          Prima.Actor.system(),
+          Arca.Test.Actor.platform(),
           %{id: user_id, first_seen_at: now, last_seen_at: now, created_at: now, updated_at: now}
         )
 
@@ -678,7 +679,7 @@ defmodule Arca.PendingConfirmationsTest do
                PendingConfirmations.check(actor, secret(), expected(confirmed))
 
       assert {:error, :no_athanor} =
-               PendingConfirmations.check(Prima.Actor.system(), confirmed_secret, %{})
+               PendingConfirmations.check(Arca.Test.Actor.platform(), confirmed_secret, %{})
     end
 
     test "runs inside a caller's transaction, rolling back with it", %{actor: actor} do
@@ -739,7 +740,7 @@ defmodule Arca.PendingConfirmationsTest do
     assert {:ok, []} = PendingConfirmations.list_open(actor, "usr_other")
 
     assert {:error, :no_athanor} =
-             PendingConfirmations.list_open(Prima.Actor.system(), actor.user_id)
+             PendingConfirmations.list_open(Arca.Test.Actor.platform(), actor.user_id)
   end
 end
 
@@ -780,7 +781,7 @@ defmodule Arca.PendingConfirmationsRaceTest do
   ]
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     hold_slot!()
@@ -789,7 +790,7 @@ defmodule Arca.PendingConfirmationsRaceTest do
     user_id = Prima.UUID7.generate_id(Prima.PersonId.prefix())
     athanor_id = Prima.UUID7.generate_id("ath")
     identifier = "per_" <> Prima.Digest.sha256_hex("cnf-race-#{n}")
-    actor = %{Prima.Actor.in_athanor(athanor_id) | user_id: user_id}
+    actor = %{Arca.Test.Actor.in_athanor(athanor_id) | user_id: user_id}
 
     on_exit(fn ->
       unboxed(fn ->

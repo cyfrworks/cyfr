@@ -61,7 +61,7 @@ defmodule Arca.InstallationClaimsTest do
     slot
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   defp person_attrs do
     n = System.unique_integer([:positive])
@@ -205,7 +205,11 @@ defmodule Arca.InstallationClaimsTest do
     end
 
     test "is refused to any actor but the platform's" do
-      assert {:error, :cross_tenant} = InstallationClaims.setup(%Prima.Actor{user_id: "per_x"})
+      assert {:error, :cross_tenant} =
+               InstallationClaims.setup(%Prima.Actor{
+                 instance: Arca.Test.Actor.instance(),
+                 user_id: "per_x"
+               })
     end
 
     test "reads and writes nothing it holds: no row is added" do
@@ -262,7 +266,7 @@ defmodule Arca.InstallationClaimsRaceTest do
   ]
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     hold_slot!()

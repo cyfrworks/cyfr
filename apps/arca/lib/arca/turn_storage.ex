@@ -2208,7 +2208,7 @@ defmodule Arca.TurnStorage do
         if turn.status != "paused", do: Arca.Repo.rollback(:not_paused)
         lock_root!(athanor_id, turn)
         grant = stamp!(actor, turn, standing!(actor, turn, attrs, :required))
-        until = Arca.ExecutionAttempts.lease_until()
+        until = Arca.ExecutionAttempts.lease_until(actor.instance)
 
         if Arca.ExecutionAttempts.resume!(
              Prima.Actor.in_athanor(actor.instance, athanor_id),
@@ -2662,7 +2662,7 @@ defmodule Arca.TurnStorage do
         Prima.Actor.in_athanor(actor.instance, athanor_id),
         turn.root_execution_id,
         boot_id: Arca.ControlPlane.claimant!(actor.instance, nil),
-        lease_until: Arca.ExecutionAttempts.lease_until(),
+        lease_until: Arca.ExecutionAttempts.lease_until(actor.instance),
         grant: stamp!(actor, turn, grant)
       )
 
@@ -2839,7 +2839,7 @@ defmodule Arca.TurnStorage do
                 Prima.Actor.in_athanor(actor.instance, athanor_id),
                 turn.root_execution_id,
                 boot_id: Arca.ControlPlane.claimant!(actor.instance, nil),
-                lease_until: Arca.ExecutionAttempts.lease_until(),
+                lease_until: Arca.ExecutionAttempts.lease_until(actor.instance),
                 grant: stamp!(actor, turn, grant)
               )
 

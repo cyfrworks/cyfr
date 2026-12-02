@@ -228,7 +228,9 @@ defmodule Arca.LayoutsTest do
       assert {:error, :no_person} = Layouts.publish(actor, bad, layout(), 0)
     end
 
-    assert {:error, :no_athanor} = Layouts.publish(Prima.Actor.system(), "usr_lay", layout(), 0)
-    assert {:error, :no_athanor} = Layouts.get(Prima.Actor.system(), "usr_lay")
+    assert {:error, :no_athanor} =
+             Layouts.publish(Arca.Test.Actor.platform(), "usr_lay", layout(), 0)
+
+    assert {:error, :no_athanor} = Layouts.get(Arca.Test.Actor.platform(), "usr_lay")
   end
 end
