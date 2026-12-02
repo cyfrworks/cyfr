@@ -53,7 +53,8 @@ defmodule Opus.FeedsTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   setup do
@@ -1173,6 +1174,7 @@ defmodule Opus.FeedsTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-feeds-#{System.unique_integer([:positive])}"
     {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
     slot
   end
 
