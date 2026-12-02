@@ -28,6 +28,24 @@ defmodule Sanctum.Test.AuthorityGen do
     end
   end
 
+  # Two to @max_nodes of the alphabet's refs, each once, drawn by an order
+  # over all of them: the alphabet is ten refs, and `uniq_list_of/2` gives
+  # up after ten duplicates in a row, which so small a space reaches.
+  defp node_refs do
+    refs = for kind <- @kinds, name <- @names, do: "#{kind}:local.#{name}"
+
+    gen all(
+          count <- integer(2..@max_nodes),
+          order <- list_of(integer(), length: length(refs))
+        ) do
+      refs
+      |> Enum.zip(order)
+      |> Enum.sort_by(&elem(&1, 1))
+      |> Enum.take(count)
+      |> Enum.map(&elem(&1, 0))
+    end
+  end
+
   def digest do
     gen all(hex <- string(?a..?f, min_length: 12, max_length: 12)) do
       "sha256:" <> hex
@@ -108,7 +126,7 @@ defmodule Sanctum.Test.AuthorityGen do
     allow_self = Keyword.get(opts, :self_edges, true)
 
     gen all(
-          node_refs <- uniq_list_of(ref(), min_length: 2, max_length: @max_nodes),
+          node_refs <- node_refs(),
           limits_list <- list_of(limits_map(), length: @max_nodes),
           digests <- uniq_list_of(digest(), length: @max_nodes),
           raw_edges <-
