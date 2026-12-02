@@ -27,7 +27,7 @@ defmodule Opus.Host do
   This module implements `Prima.HostAPI`: each callback is the operation
   of its name for a caller that has already passed checks 0 and 1 below,
   and `call/2` is how a call reaches one. `runner_exited/5` is the report's
-  operation, which `runner_exited/2` reaches the same way.
+  operation, which `runner_exited/2` settles the same way.
 
   ## Checks, in order
 
@@ -288,8 +288,8 @@ defmodule Opus.Host do
       with :ok <- owner(:unavailable),
            {:ok, report} <- verify_report(header, body, now),
            {:ok, reporter, attempts} <- reported_attempts(body),
-           {:ok, attempts} <- reported_here(reporter, attempts) do
-        runner_exited(report, reporter.runner, attempts, reporter.refusal, reporter.memory)
+           {:ok, openings} <- reported_here(reporter, attempts) do
+        settle_exit(report, reporter, openings, match?([{_instance, [_local]}], openings))
       end
 
     encode(answer)
@@ -496,25 +496,16 @@ defmodule Opus.Host do
   # activation is the report's `member`, so the report of its exit belongs
   # to that opening: the rows are its to lapse and the attempt processes
   # open for them are its to stop. The attempts naming an open CYFR whose
-  # opening's activation is that `member` are the report's; none is a
-  # report of an ended opening, or of none here.
+  # opening's activation is that `member` are the report's, by opening;
+  # none is a report of an ended opening, or of none here.
   defp reported_here(%{member: member}, attempts) do
-    case Enum.filter(attempts, &member_of?(&1, member)) do
+    case Enum.filter(by_opening(attempts), &match?({%{activation: ^member}, _locals}, &1)) do
       [] ->
         Logger.warning("[Opus.Host] runner exit report refused: it names no opening here")
         {:error, :lost}
 
       held ->
         {:ok, held}
-    end
-  end
-
-  defp member_of?(attempt, member) do
-    with {:ok, {id, _local}} <- Wire.decode(attempt),
-         {:ok, %Prima.Instance{activation: ^member}} <- Cyfr.Instances.fetch(id) do
-      true
-    else
-      _other -> false
     end
   end
 
@@ -717,10 +708,10 @@ defmodule Opus.Host do
     end
   end
 
-  # Reached from `runner_exited/2` once the report has verified and its
-  # attempts named the openings whose activation is its member: `report`
-  # is the verified report header and `attempts` are named as the worker
-  # was sent them.
+  # The report's operation: `report` is the verified report header and
+  # `attempts` are named as the worker was sent them. `runner_exited/2`
+  # settles the same way, once the report has verified, on the openings
+  # whose activation is its member.
   @impl HostAPI
   #
   # Each attempt is settled in the CYFR it names, open here and acting,
@@ -729,17 +720,24 @@ defmodule Opus.Host do
   # whatever another answers; one whose store failed answers the report
   # unavailable, and the worker sends it again.
   def runner_exited(report, runner, attempts, refusal, memory) do
+    reporter = %{runner: runner, refusal: refusal, memory: memory}
+    settle_exit(report, reporter, by_opening(attempts), match?([_], attempts))
+  end
+
+  # `openings` are the open CYFRs the report's attempts name, each with
+  # their local ids (`by_opening/1`); `assigned?` whether the runner held
+  # one attempt alone.
+  defp settle_exit(report, %{runner: runner, memory: memory} = reporter, openings, assigned?) do
     holder = %{
       service_id: report.service,
       boot_id: report.boot,
       runner: runner,
-      assigned?: match?([_], attempts),
-      refusal: refusal,
+      assigned?: assigned?,
+      refusal: reporter.refusal,
       memory: memory
     }
 
-    attempts
-    |> by_opening()
+    openings
     |> Enum.filter(fn {instance, _locals} ->
       match?({:ok, _}, Arca.ControlPlane.owner(instance))
     end)
