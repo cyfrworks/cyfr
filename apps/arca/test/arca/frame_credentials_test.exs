@@ -57,7 +57,7 @@ defmodule Arca.FrameCredentialsTest do
     {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
     athanor = "ath_frc_#{System.unique_integer([:positive])}"
-    {:ok, actor: Prima.Actor.in_athanor(athanor), slot: slot}
+    {:ok, actor: Arca.Test.Actor.in_athanor(athanor), slot: slot}
   end
 
   defp attrs(overrides \\ %{}) do
@@ -136,7 +136,7 @@ defmodule Arca.FrameCredentialsTest do
       row = mint!(actor)
       assert {:error, :conflict} = FrameCredentials.mint(actor, attrs(%{frame_id: row.frame_id}))
 
-      other = Prima.Actor.in_athanor("ath_frc_other_#{System.unique_integer([:positive])}")
+      other = Arca.Test.Actor.in_athanor("ath_frc_other_#{System.unique_integer([:positive])}")
       assert {:ok, _} = FrameCredentials.mint(other, attrs(%{frame_id: row.frame_id}))
     end
 
@@ -151,7 +151,7 @@ defmodule Arca.FrameCredentialsTest do
     end
 
     test "an actor that names no athanor is refused" do
-      assert {:error, :no_athanor} = FrameCredentials.mint(Prima.Actor.system(), attrs())
+      assert {:error, :no_athanor} = FrameCredentials.mint(Arca.Test.Actor.platform(), attrs())
     end
 
     test "a row is live unless minted for validation, and no other purpose is minted", %{
@@ -230,7 +230,7 @@ defmodule Arca.FrameCredentialsTest do
 
     test "another athanor's row is not found", %{actor: actor} do
       row = mint!(actor)
-      other = Prima.Actor.in_athanor("ath_frc_other")
+      other = Arca.Test.Actor.in_athanor("ath_frc_other")
 
       for verb <- [:get, :suspend, :revoke] do
         assert {:error, :not_found} = apply(FrameCredentials, verb, [other, row.id])
@@ -241,7 +241,7 @@ defmodule Arca.FrameCredentialsTest do
       end
 
       assert {:ok, %{state: "active"}} = FrameCredentials.get(actor, row.id)
-      assert {:error, :no_athanor} = FrameCredentials.get(Prima.Actor.system(), row.id)
+      assert {:error, :no_athanor} = FrameCredentials.get(Arca.Test.Actor.platform(), row.id)
     end
 
     test "a validation row is neither suspended nor resumed, and is revoked as any row is", %{
@@ -315,10 +315,10 @@ defmodule Arca.FrameCredentialsTest do
 
     test "an actor that names no athanor is refused" do
       assert {:error, :no_athanor} =
-               FrameCredentials.renew(Prima.Actor.system(), "frc_x", in_s(60))
+               FrameCredentials.renew(Arca.Test.Actor.platform(), "frc_x", in_s(60))
 
       assert {:error, :no_athanor} =
-               FrameCredentials.resume(Prima.Actor.system(), "frc_x", in_s(60))
+               FrameCredentials.resume(Arca.Test.Actor.platform(), "frc_x", in_s(60))
     end
   end
 
@@ -343,7 +343,9 @@ defmodule Arca.FrameCredentialsTest do
 
     test "another person's frame and another athanor's are not found", %{actor: actor} do
       row = mint!(actor)
-      elsewhere = Prima.Actor.in_athanor("ath_frc_other_#{System.unique_integer([:positive])}")
+
+      elsewhere =
+        Arca.Test.Actor.in_athanor("ath_frc_other_#{System.unique_integer([:positive])}")
 
       # Another person of the same athanor, the same person in another
       # athanor, and an actor that names no person.
@@ -360,7 +362,7 @@ defmodule Arca.FrameCredentialsTest do
       assert {:error, :not_found} = FrameCredentials.get_by_frame_id(person(actor), "frm_absent")
 
       assert {:error, :no_athanor} =
-               FrameCredentials.get_by_frame_id(Prima.Actor.system(), row.frame_id)
+               FrameCredentials.get_by_frame_id(Arca.Test.Actor.platform(), row.frame_id)
     end
   end
 
@@ -401,7 +403,9 @@ defmodule Arca.FrameCredentialsTest do
       actor: actor
     } do
       row = mint!(actor, %{purpose: "validation"})
-      elsewhere = Prima.Actor.in_athanor("ath_frc_other_#{System.unique_integer([:positive])}")
+
+      elsewhere =
+        Arca.Test.Actor.in_athanor("ath_frc_other_#{System.unique_integer([:positive])}")
 
       for stranger <- [person(actor, "usr_other"), actor, person(elsewhere)] do
         assert {:error, :not_live} = FrameCredentials.consume(stranger, row.frame_id, @digest)
@@ -416,7 +420,7 @@ defmodule Arca.FrameCredentialsTest do
       assert {:error, :not_live} = FrameCredentials.consume(person(actor), "frm_absent", @digest)
 
       assert {:error, :no_athanor} =
-               FrameCredentials.consume(Prima.Actor.system(), row.frame_id, @digest)
+               FrameCredentials.consume(Arca.Test.Actor.platform(), row.frame_id, @digest)
     end
 
     test "a wrong digest changes nothing, and the right one then spends the row", %{
@@ -471,7 +475,7 @@ defmodule Arca.FrameCredentialsTest do
           do: assert({:ok, _} = FrameCredentials.get(actor, row.id))
 
       assert {:error, :no_athanor} =
-               Arca.Retention.FrameCredentials.prune(Prima.Actor.system(), 7, true)
+               Arca.Retention.FrameCredentials.prune(Arca.Test.Actor.platform(), 7, true)
     end
   end
 end

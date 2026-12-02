@@ -232,7 +232,10 @@ defmodule Arca.ExecutionStandingTest do
              ExecutionAttempts.takeover(
                actor,
                parent.id,
-               [boot_id: "boot-2", lease_until: ExecutionAttempts.lease_until()] ++
+               [
+                 boot_id: "boot-2",
+                 lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance())
+               ] ++
                  Actor.stored()
              )
 
@@ -269,7 +272,7 @@ defmodule Arca.ExecutionStandingLockTest do
 
     unboxed(fn ->
       {:ok, _} =
-        Arca.Athanors.insert(Prima.Actor.system(), %{
+        Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
           id: athanor_id,
           owner_user_id: owner_id,
           name: "Barrier #{n}",
@@ -280,7 +283,7 @@ defmodule Arca.ExecutionStandingLockTest do
       # The athanor's person, whose denial is what archives it.
       {:ok, _} =
         Arca.Test.People.mint(
-          Prima.Actor.system(),
+          Arca.Test.Actor.platform(),
           %{
             id: owner_id,
             first_seen_at: now,
@@ -340,7 +343,7 @@ defmodule Arca.ExecutionStandingLockTest do
 
   # The archive is the denial of the athanor's person.
   defp archive(owner_id, verify) do
-    Arca.SecurityTransitions.deny_user(Prima.Actor.system(), owner_id,
+    Arca.SecurityTransitions.deny_user(Arca.Test.Actor.platform(), owner_id,
       slot: :none,
       verify: verify
     )
@@ -426,7 +429,7 @@ defmodule Arca.ExecutionStandingLockTest do
   end
 
   defp scan(athanor_id, cursor \\ nil, acc \\ []) do
-    case Arca.ExecutionStanding.retired_attempts(Prima.Actor.system(), cursor, 50) do
+    case Arca.ExecutionStanding.retired_attempts(Arca.Test.Actor.platform(), cursor, 50) do
       {:ok, []} -> {:ok, Enum.filter(acc, &(elem(&1, 2) == athanor_id))}
       {:ok, page} -> scan(athanor_id, page |> List.last() |> elem(1), acc ++ page)
     end

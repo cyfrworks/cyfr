@@ -340,7 +340,7 @@ defmodule Arca.SqliteBusyWaitTest do
             capture_log(fn ->
               assert {:error, :database_error} =
                        Arca.FrameCredentials.suspend(
-                         Prima.Actor.in_athanor("ath_busy_wait"),
+                         Arca.Test.Actor.in_athanor("ath_busy_wait"),
                          "fcr_busy_wait"
                        )
             end)

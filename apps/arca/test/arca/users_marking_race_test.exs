@@ -25,7 +25,7 @@ defmodule Arca.UsersMarkingRaceTest do
   alias Ecto.Adapters.SQL.Sandbox
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     hold_slot!()

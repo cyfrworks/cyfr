@@ -63,7 +63,7 @@ defmodule Arca.ExecutionEventsTest do
   test "an execution of another athanor takes no event", %{actor: actor, exec: exec} do
     assert {:error, _} =
              ExecutionEvents.append(
-               Prima.Actor.in_athanor("ath_elsewhere"),
+               Arca.Test.Actor.in_athanor("ath_elsewhere"),
                exec.id,
                "step.closed"
              )

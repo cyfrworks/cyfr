@@ -999,6 +999,7 @@ defmodule Arca.ExecutionTest do
 
       # Complete it first
       actor = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
         athanor_id: @athanor,
         user_id: "user_test",
         authenticated: true,
@@ -1120,7 +1121,7 @@ defmodule Arca.ExecutionTest do
                )
 
       assert %{state: "completed", outcome: "ok"} =
-               Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(@athanor), live)
+               Arca.ExecutionAttempts.get(Arca.Test.Actor.in_athanor(@athanor), live)
     end
 
     test "a renewed lease takes an execution out of the sweep" do
@@ -1171,7 +1172,7 @@ defmodule Arca.ExecutionTest do
                )
 
       assert %{state: "lapsed", outcome: "uncertain"} =
-               Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(@athanor), attempt)
+               Arca.ExecutionAttempts.get(Arca.Test.Actor.in_athanor(@athanor), attempt)
 
       assert Arca.Repo.get!(Row, id).status == "failed"
     end

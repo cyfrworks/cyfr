@@ -252,7 +252,7 @@ defmodule Arca.Execution do
     # admission's transaction.
     actor = Prima.Actor.in_athanor(instance, athanor_id)
     attempt_id = Keyword.get(opts, :attempt) || Arca.ExecutionAttempts.generate_id()
-    lease_until = Keyword.get(opts, :lease_until) || Arca.ExecutionAttempts.lease_until()
+    lease_until = Keyword.get(opts, :lease_until) || Arca.ExecutionAttempts.lease_until(instance)
     started_at = Map.get(attrs, :started_at) || DateTime.utc_now()
 
     attrs =
