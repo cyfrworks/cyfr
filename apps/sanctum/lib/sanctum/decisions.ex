@@ -159,9 +159,20 @@ defmodule Sanctum.Decisions do
   its `:method` and `:input`), then emit the decision's event whether or
   not the append landed, and the loss event when it did not. Always
   `:ok`.
+
+  `nil` is a request no CYFR admitted: its decision has no file to be
+  written to, so it is emitted, counted lost (`kind: :unavailable`) and
+  logged, and written to none.
   """
-  @spec open(Context.t() | Prima.Instance.t(), Decision.t(), map()) :: :ok
+  @spec open(Context.t() | Prima.Instance.t() | nil, Decision.t(), map()) :: :ok
   def open(ctx, decision, projection \\ %{})
+
+  def open(nil, %Decision{} = decision, projection) when is_map(projection) do
+    decision = stored(decision)
+    emit(decision)
+    Logger.warning("[Sanctum.Decisions] a refusal no CYFR admitted is written to no file")
+    lost(%AuditFailure{kind: :unavailable, stage: :append})
+  end
 
   def open(ctx, %Decision{} = decision, projection)
       when (is_struct(ctx, Context) or is_struct(ctx, Prima.Instance)) and is_map(projection) do
