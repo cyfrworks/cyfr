@@ -177,7 +177,10 @@ defmodule Arca.SecurityTransitions.Issuance do
   # credential's rows through it too.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   @spec locked(Prima.Instance.t(), targets()) :: map()
-  def locked(%Prima.Instance{}, %{user_id: user_id} = targets) when is_binary(user_id) do
+  def locked(%Prima.Instance{} = instance, %{user_id: user_id} = targets)
+      when is_binary(user_id) do
+    Arca.Repo.Errors.bound!(instance)
+
     %{
       user: Projection.user(lock_user(user_id)),
       athanor: Projection.athanor(lock_athanor(Map.get(targets, :athanor_id))),

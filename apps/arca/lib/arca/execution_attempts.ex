@@ -880,8 +880,9 @@ defmodule Arca.ExecutionAttempts do
   """
   @spec pause!(Prima.Actor.t(), String.t()) :: non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def pause!(%Prima.Actor{athanor_id: athanor_id}, attempt)
+  def pause!(%Prima.Actor{athanor_id: athanor_id} = actor, attempt)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
     move_owner!(athanor_id, attempt, "running", "paused", nil, nil)
   end
 
@@ -932,7 +933,7 @@ defmodule Arca.ExecutionAttempts do
           non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
   def close!(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         attempt,
         state,
         outcome,
@@ -941,6 +942,7 @@ defmodule Arca.ExecutionAttempts do
       when is_binary(athanor_id) and athanor_id != "" and
              state in @closes and
              outcome in @outcomes do
+    Arca.Repo.Errors.bound!(actor)
     move_owner!(athanor_id, attempt, @open_states, state, outcome, DateTime.utc_now(), grant)
   end
 

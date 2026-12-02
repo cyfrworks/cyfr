@@ -310,6 +310,8 @@ defmodule Arca.ControlPlane do
           Prima.Instance.activation()
   # arca:db-raise-ok a step inside the caller's transaction; a refusal rolls it back.
   def claimant!(%Prima.Instance{} = instance, claimant) do
+    Arca.Repo.Errors.bound!(instance)
+
     case verify_claimant(instance, claimant) do
       {:ok, owner} -> owner
       :lost -> Arca.Repo.rollback(:not_owner)
@@ -770,6 +772,8 @@ defmodule Arca.ControlPlane do
   @spec verify_member!(Prima.Instance.t()) :: :ok
   # arca:db-raise-ok a step inside the caller's locking transaction; a refusal rolls it back.
   def verify_member!(%Prima.Instance{} = instance) do
+    Arca.Repo.Errors.bound!(instance)
+
     with {:ok, slot} <- member_slot(instance),
          :ok <- verify_held(slot) do
       :ok

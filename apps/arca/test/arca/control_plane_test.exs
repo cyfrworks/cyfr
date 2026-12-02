@@ -1035,6 +1035,39 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     assert standing() == before
   end
 
+  test "an own pool that stops between its lookup and the write fails the write", %{
+    node: node
+  } do
+    own_pool!()
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
+    before = standing()
+    pool = ControlPlane.pool_spec(instance()).id
+    test = self()
+
+    # The renewal runs inside a binding of the control plane's pool, so
+    # its write uses the pool that binding looked up.
+    renewal =
+      Task.async(fn ->
+        Arca.Instance.bind(instance(), :control_plane, fn ->
+          send(test, {:bound, Arca.Repo.get_dynamic_repo()})
+          receive do: (:go -> ControlPlane.renew(instance(), 60_000))
+        end)
+      end)
+
+    assert_receive {:bound, repo}, 5_000
+    :ok = stop_supervised(pool)
+    await(fn -> :ets.lookup(Ecto.Repo.Registry, repo) == [] end)
+
+    log =
+      capture_log(fn ->
+        send(renewal.pid, :go)
+        assert {:error, :database_error} = Task.await(renewal, 10_000)
+      end)
+
+    assert log =~ "own pool is not running"
+    assert standing() == before
+  end
+
   test "a write failing after its update and before its commit publishes nothing", %{
     node: node
   } do

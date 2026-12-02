@@ -201,6 +201,8 @@ defmodule Arca.Athanors do
   """
   @spec within_caps(Prima.Actor.t(), [cap()]) :: :ok | {:error, term()}
   def within_caps(%Prima.Actor{scope: :platform} = actor, caps) when is_list(caps) do
+    Arca.Repo.Errors.bound!(actor)
+
     with :ok <- Arca.AthanorCensus.lock(), do: check_caps(actor, caps)
   end
 

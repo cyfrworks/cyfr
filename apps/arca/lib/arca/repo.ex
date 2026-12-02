@@ -223,8 +223,9 @@ defmodule Arca.Repo do
 
   `write` answers `{:ok, value}` or `{:error, reason}`, and an error
   rolls the transaction back (`committed/1`). An opening that holds no
-  slot is refused `{:error, :not_owner}` before the transaction opens,
-  and one that is not open `{:error, :instance_closed}`. A store that
+  slot, a closed one among them, is refused `{:error, :not_owner}` before
+  the transaction opens; one that closes after that check is
+  `{:error, :instance_closed}`. A store that
   cannot answer is `{:error, :database_error}`, logged under `tag`; the
   answer is projected through `Arca.Data.project/1`.
 

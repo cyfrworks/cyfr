@@ -657,6 +657,8 @@ defmodule Arca.SessionStorage do
   # arca:unscoped-ok sessions are person-owned; the people and the key are the scope.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   def delete_bound!(user_ids, kid) when is_list(user_ids) do
+    Arca.Repo.Errors.bound!()
+
     query =
       case kid do
         :all ->

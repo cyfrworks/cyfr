@@ -112,14 +112,34 @@ defmodule Arca.RecordSink do
     :ok
   end
 
-  @doc "Write everything `instance`'s sink queued so far, synchronously."
+  @doc """
+  Write everything `instance`'s sink queued so far, synchronously.
+  `{:error, :instance_closed}` when that opening runs no sink: it has
+  ended, or never began here, or it stops before the sink answers. Its
+  callers outlive one CYFR, so a close never reaches them as an exit.
+  """
   @impl Prima.InstanceParticipant
-  @spec flush(Prima.Instance.t()) :: :ok
+  @spec flush(Prima.Instance.t()) :: :ok | {:error, :instance_closed}
   def flush(%Prima.Instance{} = instance) do
     case Arca.Instance.whereis(instance, __MODULE__) do
-      nil -> :ok
-      pid -> GenServer.call(pid, :flush, 30_000)
+      nil -> {:error, :instance_closed}
+      pid -> call_flush(pid)
     end
+  end
+
+  # The sink is its opening's: the opening's stop ends it between the
+  # lookup and the call (`:noproc`) or while the call waits (the stop's
+  # reason, or `:killed` past its shutdown time). Any other exit is the
+  # sink's own failure and stays an exit.
+  defp call_flush(pid) do
+    GenServer.call(pid, :flush, 30_000)
+  catch
+    :exit, {reason, {GenServer, :call, _call}}
+    when reason in [:noproc, :normal, :shutdown, :killed] ->
+      {:error, :instance_closed}
+
+    :exit, {{:shutdown, _why}, {GenServer, :call, _call}} ->
+      {:error, :instance_closed}
   end
 
   defp inline?,
