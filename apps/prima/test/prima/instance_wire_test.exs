@@ -87,6 +87,25 @@ defmodule Prima.Instance.WireTest do
     assert Wire.decode_all(Enum.map(fields, &two["ids"][&1])) == :error
   end
 
+  test "a producer takes a local id of 1 to 239 printable bytes and refuses any other" do
+    longest = String.duplicate("x", Wire.max_local_bytes())
+
+    for id <- ["a", longest, "exec_01a09fee-0a11-7c3e-9d0f-6b2d1e8a4c55"] do
+      assert Wire.local?(id)
+      assert Wire.local!(id, :execution_id) == id
+    end
+
+    for id <- [longest <> "x", "", "a b", "a\n", nil, 1] do
+      refute Wire.local?(id)
+
+      assert_raise ArgumentError,
+                   "attempt is no id the worker wire carries: 1 to 239 printable bytes",
+                   fn ->
+                     Wire.local!(id, :attempt)
+                   end
+    end
+  end
+
   test "what is not text decodes to nothing" do
     for term <- [nil, 1, :atom, ["abcdefghijklmnop/a"]] do
       assert Wire.decode(term) == :error

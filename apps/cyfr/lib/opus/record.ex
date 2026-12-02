@@ -178,6 +178,7 @@ defmodule Opus.Record do
     turn's root (`Opus.TurnRoot`).
   - `:function` - The function a reagent's run calls, its canonical name
     (`Prima.Call`); a reagent's row requires one and no other row has one.
+  - `:execution_id` - The row's id, when its caller minted it.
   - `:parent_execution_id` - The parent run of a child.
   - `:child_key` - The key the parent's runner minted for this child, which
     the row carries so a repeated admission under it answers this child.
@@ -206,11 +207,11 @@ defmodule Opus.Record do
   """
   @spec new(Context.t(), String.t(), map(), keyword()) :: t()
   def new(%Context{} = ctx, reference, input, opts \\ []) do
-    parent_execution_id = Keyword.get(opts, :parent_execution_id)
-    id = Keyword.get(opts, :execution_id) || generate_id()
+    parent_execution_id = supplied!(opts, :parent_execution_id)
+    id = supplied!(opts, :execution_id) || generate_id()
     # A root execution is its own root: one comparison answers "is this
     # row in my chain" without walking parents.
-    root_execution_id = Keyword.get(opts, :root_execution_id) || id
+    root_execution_id = supplied!(opts, :root_execution_id) || id
 
     %__MODULE__{
       id: id,
@@ -244,6 +245,15 @@ defmodule Opus.Record do
       schedule_id: Keyword.get(opts, :schedule_id),
       read_threads: if(is_nil(parent_execution_id), do: root_seed(opts), else: [])
     }
+  end
+
+  # A supplied execution id is sent to Locus under its CYFR's id
+  # (`Prima.Instance.Wire`): one the wire could not carry is refused here.
+  defp supplied!(opts, key) do
+    case Keyword.get(opts, key) do
+      nil -> nil
+      id -> Prima.Instance.Wire.local!(id, key)
+    end
   end
 
   # Every starter that applies, the nearest of them the caller, which

@@ -254,6 +254,23 @@ defmodule Opus.RecordTest do
       assert {record.kind, record.function} == {"reagent", @function}
     end
 
+    # The longest local id the worker wire carries under its CYFR's id
+    # (`Prima.Instance.Wire`), whose encoding is the wire's 256 bytes.
+    test "a supplied execution, parent or root id the worker wire cannot carry is refused",
+         %{ctx: ctx} do
+      longest = "exec_" <> String.duplicate("x", 234)
+
+      for key <- [:execution_id, :parent_execution_id, :root_execution_id] do
+        assert %Record{} = Record.new(ctx, @ref, %{}, [{key, longest}, function: @function])
+
+        for refused <- [longest <> "y", "exec x", ""] do
+          assert_raise ArgumentError, ~r/^#{key} is no id/, fn ->
+            Record.new(ctx, @ref, %{}, [{key, refused}, function: @function])
+          end
+        end
+      end
+    end
+
     test "a turn's root is of kind turn and names no function", %{ctx: ctx} do
       record = Record.new(ctx, "agent:local.aqua", %{}, kind: "turn")
 

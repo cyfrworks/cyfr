@@ -203,7 +203,7 @@ defmodule Arca.ExecutionAttempts do
 
     attempt =
       Arca.Repo.insert!(%ExecutionAttempt{
-        attempt: Keyword.get(opts, :attempt) || generate_id(),
+        attempt: supplied_attempt!(opts) || generate_id(),
         athanor_id: athanor_id,
         athanor_generation: generation,
         execution_id: execution_id,
@@ -221,6 +221,15 @@ defmodule Arca.ExecutionAttempts do
 
   def open!(%Prima.Actor{}, _execution_id, _opts),
     do: Arca.QueryHelpers.no_athanor!("Arca.ExecutionAttempts.open!/3")
+
+  # A supplied attempt id is sent to Locus under its CYFR's id
+  # (`Prima.Instance.Wire`): one the wire could not carry is refused.
+  defp supplied_attempt!(opts) do
+    case Keyword.get(opts, :attempt) do
+      nil -> nil
+      attempt -> Prima.Instance.Wire.local!(attempt, :attempt)
+    end
+  end
 
   @doc """
   Renew the lease `attempt` holds, under its grant (`grant:` and
@@ -1136,7 +1145,7 @@ defmodule Arca.ExecutionAttempts do
 
     attempt =
       Arca.Repo.insert!(%ExecutionAttempt{
-        attempt: Keyword.get(opts, :attempt) || generate_id(),
+        attempt: supplied_attempt!(opts) || generate_id(),
         athanor_id: athanor_id,
         athanor_generation: generation,
         execution_id: execution_id,

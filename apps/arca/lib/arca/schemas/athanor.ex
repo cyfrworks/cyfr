@@ -81,6 +81,9 @@ defmodule Arca.Schemas.Athanor do
     |> validate_format(:id, Arca.Storage.athanor_id_format(),
       message: "must be alphanumeric with underscores or hyphens"
     )
+    # Sent to Locus under its CYFR's id (`Prima.Instance.Wire`), whose
+    # encoding of 239 bytes is the wire's longest.
+    |> validate_length(:id, max: Prima.Instance.Wire.max_local_bytes(), count: :bytes)
     |> validate_inclusion(:status, @statuses)
     # The slug grammar is the namespace grammar: an athanor's slug is its
     # person's cyfr.run namespace.

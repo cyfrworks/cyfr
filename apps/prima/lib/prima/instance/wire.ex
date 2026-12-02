@@ -47,6 +47,30 @@ defmodule Prima.Instance.Wire do
   @spec max_local_bytes() :: pos_integer()
   def max_local_bytes, do: @max_local_bytes
 
+  @doc """
+  Whether `term` is a local id the first form carries: 1 to 239 printable
+  ASCII bytes without spaces. What a producer that takes a supplied
+  athanor, execution or attempt id holds it to.
+  """
+  @spec local?(term()) :: boolean()
+  def local?(term),
+    do: is_binary(term) and byte_size(term) <= @max_local_bytes and Regex.match?(@text, term)
+
+  @doc """
+  `id`, supplied to a producer as its option `name`, when `local?/1`;
+  otherwise an `ArgumentError` naming the option, never the value.
+  """
+  @spec local!(term(), atom()) :: String.t()
+  def local!(id, name) when is_atom(name) do
+    if local?(id),
+      do: id,
+      else:
+        raise(
+          ArgumentError,
+          "#{name} is no id the worker wire carries: 1 to #{@max_local_bytes} printable bytes"
+        )
+  end
+
   @doc "`local` (an athanor, execution or attempt id) of `instance`, as Locus is sent it."
   @spec encode(Instance.t() | Instance.id(), String.t()) :: String.t()
   def encode(%Instance{id: id}, local), do: encode(id, local)
