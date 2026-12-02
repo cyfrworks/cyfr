@@ -16,8 +16,7 @@ defmodule Opus.Supervisor do
   child after it.
 
   Options, given by the composition root, which reads the configuration:
-  `slot_caps` (the `{module, function, args}` that answers the execution
-  slots' caps, `{max, key_max}`, at this start), `bind` and
+  `slot_caps` (`{max, key_max}`, the execution slots' caps), `bind` and
   `port` (where the host API listener binds), and `drain_ms` (how long
   the listener lets an open host call finish once it stops accepting) and
   `programs` (`Opus.Programs.start_link/1`'s options: the local box's URL
@@ -31,10 +30,7 @@ defmodule Opus.Supervisor do
 
   @impl true
   def init(opts) do
-    # Read at this start, not when the composition root built its tree:
-    # a stored setting the CYFR's opening applied counts.
-    {module, function, args} = Keyword.fetch!(opts, :slot_caps)
-    {max, key_max} = apply(module, function, args)
+    {max, key_max} = Keyword.fetch!(opts, :slot_caps)
 
     Supervisor.init(
       [

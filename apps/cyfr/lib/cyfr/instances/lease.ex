@@ -79,16 +79,9 @@ defmodule Cyfr.Instances.Lease do
     }
 
     case take_or_wait(state, activation) do
-      {:ok, won} ->
-        case Cyfr.Platform.Settings.claimed(won) do
-          :ok ->
-            Process.send_after(self(), :renew, state.renew_ms)
-            {:ok, state}
-
-          {:error, reason} ->
-            _ = Arca.ControlPlane.release()
-            {:stop, {:pins_unrecorded, reason}}
-        end
+      {:ok, _won} ->
+        Process.send_after(self(), :renew, state.renew_ms)
+        {:ok, state}
 
       {:busy, row} ->
         Logger.error(

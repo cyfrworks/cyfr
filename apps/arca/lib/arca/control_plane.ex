@@ -120,7 +120,7 @@ defmodule Arca.ControlPlane do
   asks for the control plane's turn (`Arca.WriteTurn`), which is issued
   ahead of every queued audit writer. Where the pool is configured and not
   running, the write fails; it never falls back to the ordinary pool. The
-  reads (`roster/0`, `live_member?/1`, `slot/0`) write nothing and stay
+  reads (`live_member?/1`, `slot/0`) write nothing and stay
   on the ordinary pool, and `verify_held/1` runs in its caller's
   transaction.
 
@@ -753,26 +753,12 @@ defmodule Arca.ControlPlane do
   # ---- the roster ------------------------------------------------------------
 
   @doc """
-  The live slots: the row, when its lease still stands on the database's
-  clock, and nothing otherwise, on the repo the caller has bound. `cyfr
-  update`, `cyfr backup` and `cyfr restore` refuse to go on while one
-  stands (`Arca.Instance.Offline.holders/1`).
-  """
-  @spec roster() :: {:ok, [map()]} | {:error, :database_error}
-  def roster do
-    Arca.Repo.Errors.with_db_rescue("Arca.ControlPlane.roster", fn ->
-      now = Arca.ServerMetaStorage.now!()
-      {:ok, Arca.Repo.all(from(l in Lease, where: l.id == ^@row and l.lease_until > ^now))}
-    end)
-    |> Arca.Data.project()
-  end
-
-  @doc """
-  `roster/0` of the file at `database`, read before any pool opens it, on
-  a read-only connection of its own (`Arca.Repo.read_unopened/2`), so the
+  The live slots of the file at `database`: the row, when its lease still
+  stands on the database's clock, and nothing otherwise. Read before any
+  pool opens the file, on a read-only connection of its own (`Arca.Repo.read_unopened/2`), so the
   reader takes no lock, no lease and no journal change, and counts no
-  holder of its own: the row when its lease still stands on the database's
-  clock, and nothing otherwise. A maintenance command's inspection
+  holder of its own. A maintenance command's inspection: `cyfr update`,
+  `cyfr backup` and `cyfr restore` refuse to go on while one stands
   (`Arca.Instance.Offline.holders/1`). `{:error, reason}` for a file that
   does not answer.
   """

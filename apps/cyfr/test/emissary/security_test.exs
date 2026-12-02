@@ -208,7 +208,7 @@ defmodule Emissary.SecurityTest do
 
   describe "the transport rate limit" do
     # The shipped ceiling: 120 requests a minute from one address, discovery
-    # among them (`mcp_rate_limit_max`, `mcp_rate_limit_window_ms`). The
+    # among them (`CYFR_MCP_RATE_LIMIT_MAX`, `CYFR_MCP_RATE_LIMIT_WINDOW_MS`). The
     # case's conn comes from an address no other test shares.
     @ceiling 120
 

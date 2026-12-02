@@ -118,16 +118,15 @@ defmodule Opus.Programs.Box do
       wire's bounds, never cut.
 
   Every sync asks the service to end a session with no `send` and no `recv`
-  for the idle period (the `locus_backends_idle_ms` platform setting), and
+  for the idle period (the operator's `CYFR_LOCUS_BACKENDS_IDLE_MS`), and
   names the ceiling of the owner's athanor on the memory its sessions on
-  the box may hold (`athanor_memory_bytes`, the `athanor_program_memory_bytes`
-  platform setting; unset, the sync names none and the athanor has no
-  ceiling but the machine's memory). The lease and idle periods and the
-  ceiling are read at every tick. Each owner keeps the ceiling the service
-  last confirmed on its sync; while it differs from the one read, the
-  owner is synced again at every tick this member holds its slot, and a
-  session open of it waits for that sync's answer, so the service never
-  admits a session by a ceiling the platform no longer names.
+  the box may hold (`athanor_memory_bytes`, the operator's
+  `CYFR_ATHANOR_PROGRAM_MEMORY_BYTES`, one value for every owner; unset,
+  the sync names none and the athanor has no ceiling but the machine's
+  memory). The lease and idle periods and the ceiling are the machine's,
+  read at boot (`Cyfr.RuntimeConfig`) and by the controller as it starts,
+  so every sync names the one ceiling, and a session opens only under an
+  owner a sync has admitted.
 
   Nothing is sent, and no claim renewed, while no opening acts
   (`Arca.ControlPlane.owner/0`) or its generation cannot be read. A claim
@@ -158,7 +157,7 @@ defmodule Opus.Programs.Box do
   (`Emissary.External.Server`), a brain's holder (`Opus.Brain`) and a
   terminal (`Opus.Programs.Terminal`), the browser's among them. Each
   open names a lifetime (`t:lifetime/0`, `lifetime/2`), one process of one
-  key, fixed before the open is parked or sent and bound to the athanor,
+  key, fixed before the open is sent and bound to the athanor,
   row, generation, epoch and service boot of the grant it was made from.
   An open of a lifetime of another boot than the service's is refused
   `stale_boot`, by the box or by the service, and never sent again: the
@@ -293,8 +292,6 @@ defmodule Opus.Programs.Box do
       :generation,
       :inflight,
       generation_source: &Arca.ControlPlane.generation/0,
-      # The periods the caller fixed; the rest are read at every tick.
-      fixed: [],
       lease_ms: 30_000,
       idle_ms: 900_000,
       athanor_memory_bytes: nil,
@@ -349,9 +346,9 @@ defmodule Opus.Programs.Box do
     * `:url`, `:root` — the service's base URL (a trailing `/` dropped) and
       its 32-byte key, from which the control and seal keys derive.
     * `:lease_ms`, `:idle_ms`, `:athanor_memory_bytes` — fixed for the
-      controller's life when given; otherwise the `locus_backends_lease_ms`,
-      `locus_backends_idle_ms` and `athanor_program_memory_bytes` platform
-      settings as they read at every tick.
+      controller's life when given; otherwise the operator's
+      (`Cyfr.RuntimeConfig.backends_lease_ms/0`, `backends_idle_ms/0` and
+      `athanor_program_memory_bytes/0`).
     * `:tick_ms` — the renewal cadence; default a third of the lease.
     * `:generation` — the zero-arity function this member's generation is
       read from: `{:ok, generation}`, `:none` (generation 1) or anything
@@ -484,15 +481,16 @@ defmodule Opus.Programs.Box do
   def init(opts) do
     root = Keyword.fetch!(opts, :root)
 
+    fixed = Keyword.take(opts, [:lease_ms, :idle_ms, :athanor_memory_bytes, :tick_ms])
+
     state =
-      periods(%State{
+      periods(fixed, %State{
         box: Keyword.fetch!(opts, :box),
         url: String.trim_trailing(Keyword.fetch!(opts, :url), "/"),
         root: root,
         control_key: LocusBackends.control_key(root),
         seal_key: LocusBackends.seal_key(root),
         cyfr_boot: Prima.Boot.id(),
-        fixed: Keyword.take(opts, [:lease_ms, :idle_ms, :athanor_memory_bytes, :tick_ms]),
         generation_source: Keyword.get(opts, :generation, &Arca.ControlPlane.generation/0),
         disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
       })
@@ -558,9 +556,6 @@ defmodule Opus.Programs.Box do
           g != lifetime.generation or Map.has_key?(state.closing, lifetime) or
               Map.has_key?(state.closed, lifetime) ->
             {:reply, {:error, {:refused, :lifetime_over, nil}}, state}
-
-          stale_ceiling?(state, key) ->
-            {:noreply, state |> park_open(open) |> dispatch()}
 
           true ->
             {:noreply, start_open(state, open)}
@@ -706,7 +701,6 @@ defmodule Opus.Programs.Box do
 
   @impl true
   def handle_info(:tick, state) do
-    state = periods(state)
     Process.send_after(self(), :tick, state.tick_ms)
 
     state =
@@ -714,7 +708,6 @@ defmodule Opus.Programs.Box do
         {:ok, generation} ->
           state = check_generation(state, generation)
           state = if state.boot == nil, do: enqueue(state, {:hello}), else: state
-          state = resync_stale_ceilings(state)
           state = if live_keys(state) != [], do: enqueue(state, {:renew}), else: state
           state = Enum.reduce(Map.keys(state.homes), state, &enqueue(&2, {:home, &1}))
           state = enqueue_release(state)
@@ -737,23 +730,6 @@ defmodule Opus.Programs.Box do
     do: {:noreply, open_deadline(state, ref)}
 
   def handle_info({:open_deadline, _ref}, state), do: {:noreply, state}
-
-  def handle_info({:parked_deadline, key, pref}, state) do
-    case state.owners[key] do
-      %{parked: parked} = entry ->
-        case List.keytake(parked, pref, 0) do
-          {{^pref, open}, rest} ->
-            GenServer.reply(open.from, {:error, :deadline})
-            {:noreply, put_owner(state, key, %{entry | parked: rest})}
-
-          nil ->
-            {:noreply, state}
-        end
-
-      _gone ->
-        {:noreply, state}
-    end
-  end
 
   # A close answered lets a release it held back go.
   def handle_info({:session_closed, lifetime, result}, state),
@@ -886,10 +862,6 @@ defmodule Opus.Programs.Box do
           # which its opens hold first (`Opus.Programs.Session`).
           packs: false,
           waiters: [from],
-          # The athanor ceiling the service last confirmed for this owner,
-          # and the session opens waiting for it to be the one read.
-          ceiling: :unconfirmed,
-          parked: [],
           # Whether its sync was answered lapsed and its version released
           # to be synced again (settle_job/4), once until a sync lands.
           relapsed?: false
@@ -934,8 +906,6 @@ defmodule Opus.Programs.Box do
       {entry, owners} ->
         for {_pid, ref} <- entry.holders, do: Process.demonitor(ref, [:flush])
         for waiter <- entry.waiters, do: GenServer.reply(waiter, {:error, :released})
-
-        for {_pref, open} <- entry.parked, do: refuse_open(open, :not_held)
 
         # An owner dropped leaves its lifetimes as closes owed.
         over(%{state | owners: owners}, fn named, _holder -> owner_of(named) == key end)
@@ -1880,15 +1850,13 @@ defmodule Opus.Programs.Box do
             relapsed?: false,
             generation: spec.generation,
             names: names,
-            packs: packs,
-            ceiling: spec.athanor_memory_bytes
+            packs: packs
         }
 
         state =
           state
           |> put_owner(key, entry)
           |> supersede_release(key, epoch)
-          |> release_parked(key)
 
         entry = state.owners[key]
 
@@ -2344,18 +2312,9 @@ defmodule Opus.Programs.Box do
   end
 
   # The lifetimes `over?` takes by name and holder are over here: an open
-  # still parked is never sent, and one sent or given is a close owed,
-  # which fences an open still on its way.
+  # sent or a session given is a close owed, which fences an open still on
+  # its way.
   defp over(state, over?) do
-    owners =
-      Map.new(state.owners, fn {key, entry} ->
-        {gone, parked} =
-          Enum.split_with(entry.parked, fn {_pref, open} -> over?.(open.lifetime, open.holder) end)
-
-        for {_pref, open} <- gone, do: refuse_open(open, :not_held)
-        {key, %{entry | parked: parked}}
-      end)
-
     {sent, opens} =
       Map.split_with(state.opens, fn {_ref, open} -> over?.(open.lifetime, open.holder) end)
 
@@ -2367,7 +2326,7 @@ defmodule Opus.Programs.Box do
     {given, sessions} =
       Map.split_with(state.sessions, fn {lifetime, held} -> over?.(lifetime, held.holder) end)
 
-    state = %{state | owners: owners, opens: opens, sessions: sessions}
+    state = %{state | opens: opens, sessions: sessions}
 
     owed =
       for({_ref, open} <- sent, do: {open.lifetime, open.holder}) ++
@@ -2616,92 +2575,23 @@ defmodule Opus.Programs.Box do
   defp refusal({:error, reason}), do: reason
   defp refusal(other), do: {:unexpected, other}
 
-  defp periods(%State{fixed: fixed} = state) do
-    lease_ms = Keyword.get_lazy(fixed, :lease_ms, fn -> setting("locus_backends_lease_ms") end)
+  # The periods and the ceiling, read once as the controller starts: each
+  # the caller fixed, else the operator's, which the boot read.
+  defp periods(fixed, %State{} = state) do
+    lease_ms = Keyword.get_lazy(fixed, :lease_ms, &Cyfr.RuntimeConfig.backends_lease_ms/0)
 
     %{
       state
       | lease_ms: lease_ms,
-        idle_ms: Keyword.get_lazy(fixed, :idle_ms, fn -> setting("locus_backends_idle_ms") end),
+        idle_ms: Keyword.get_lazy(fixed, :idle_ms, &Cyfr.RuntimeConfig.backends_idle_ms/0),
         athanor_memory_bytes:
-          Keyword.get_lazy(fixed, :athanor_memory_bytes, fn ->
-            setting("athanor_program_memory_bytes")
-          end),
+          Keyword.get_lazy(
+            fixed,
+            :athanor_memory_bytes,
+            &Cyfr.RuntimeConfig.athanor_program_memory_bytes/0
+          ),
         tick_ms: Keyword.get(fixed, :tick_ms, div(lease_ms, 3))
     }
-  end
-
-  # The athanor ceiling reaches the service only on a sync, so every live
-  # owner whose confirmed ceiling is not the one read is synced again ahead
-  # of the queue, however long ago the ceiling changed.
-  defp resync_stale_ceilings(state) do
-    state
-    |> live_keys()
-    |> Enum.filter(&stale_ceiling?(state, &1))
-    |> Enum.reject(&queued?(state, {:sync, &1}))
-    |> Enum.reverse()
-    |> Enum.reduce(state, &enqueue_front(&2, {:sync, &1}))
-  end
-
-  defp stale_ceiling?(state, key),
-    do: Map.get(state.owners[key], :ceiling, :unconfirmed) != state.athanor_memory_bytes
-
-  # A session open of an owner whose ceiling the service has not confirmed
-  # waits for the sync that carries it; the sync's answer starts it, or its
-  # deadline answers it.
-  defp park_open(state, open) do
-    key = owner_of(open.lifetime)
-    entry = state.owners[key]
-    pref = make_ref()
-    left = max(open.deadline - now_ms(), 0)
-    timer = Process.send_after(self(), {:parked_deadline, key, pref}, left)
-    parked = entry.parked ++ [{pref, %{open | timer: timer}}]
-    state = put_owner(state, key, %{entry | parked: parked})
-
-    if queued?(state, {:sync, key}), do: state, else: enqueue_front(state, {:sync, key})
-  end
-
-  # The opens an owner held back, once its sync has answered: started while
-  # its ceiling is the one read, held again for another sync otherwise.
-  defp release_parked(state, key) do
-    case state.owners[key] do
-      %{parked: [_ | _] = parked} = entry ->
-        if stale_ceiling?(state, key) do
-          if queued?(state, {:sync, key}), do: state, else: enqueue_front(state, {:sync, key})
-        else
-          state = put_owner(state, key, %{entry | parked: []})
-
-          Enum.reduce(parked, state, fn {_pref, open}, state ->
-            Process.cancel_timer(open.timer)
-            entry = state.owners[key]
-
-            cond do
-              not Map.has_key?(entry.holders, open.holder) ->
-                refuse_open(open, :not_held)
-                state
-
-              now_ms() >= open.deadline ->
-                refuse_open(open, :deadline)
-                state
-
-              entry.generation != open.lifetime.generation ->
-                refuse_open(open, {:refused, :lifetime_over, nil})
-                state
-
-              true ->
-                start_open(state, %{open | timer: nil})
-            end
-          end)
-        end
-
-      _none ->
-        state
-    end
-  end
-
-  defp setting(key) do
-    {:ok, value} = Arca.PlatformSettings.effective(key)
-    value
   end
 
   defp log_failure(what, result) do

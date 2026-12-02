@@ -236,10 +236,14 @@ defmodule Cyfr.RuntimeEnvReadingTest do
   end
 
   # Every platform setting is read through its roster entry, which validates it
-  # and pins the value; a CYFR name no roster declares refuses the boot naming it.
-  test "a platform setting is read through the roster and pinned, and an undeclared name refuses" do
-    with_env(%{"CYFR_OPUS_MAX_CONCURRENT" => "33"}, fn ->
-      assert {"opus_max_concurrent", 33} in read_prod_config!()[:cyfr][:deployment_pinned]
+  # and pins the value, and every machine setting through its declaration,
+  # written where its accessor reads it; a CYFR name no roster declares
+  # refuses the boot naming it.
+  test "a setting is read through the roster, and an undeclared name refuses" do
+    with_env(%{"CYFR_MAX_ATHANORS" => "33", "CYFR_OPUS_MAX_CONCURRENT" => "33"}, fn ->
+      cyfr = read_prod_config!()[:cyfr]
+      assert {"max_athanors", 33} in cyfr[:deployment_pinned]
+      assert cyfr[:opus_max_concurrent] == 33
     end)
 
     with_env(%{"CYFR_NOT_A_SETTING" => "1"}, fn ->

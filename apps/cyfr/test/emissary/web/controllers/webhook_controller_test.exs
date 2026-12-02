@@ -157,14 +157,14 @@ defmodule Emissary.Web.WebhookControllerTest do
     end
 
     # 6,000 a minute is too many to run up in a test; the proof is in two
-    # halves: the setting's shipped value is what the store answers with no
-    # row, and the door's per-address ceiling is that setting.
-    test "one address's ceiling across every webhook is the setting, shipped at 6,000",
+    # halves: the machine setting's shipped value is what its accessor
+    # answers unset, and the per-address ceiling is that setting.
+    test "one address's ceiling across every webhook is the operator's, shipped at 6,000",
          %{conn: conn, ctx: ctx} do
-      assert Arca.PlatformSettings.get("webhook_per_ip_rate_limit_max") == {:error, :not_found}
-      assert Arca.PlatformSettings.effective("webhook_per_ip_rate_limit_max") == {:ok, 6_000}
+      assert Application.fetch_env(:cyfr, :webhook_per_ip_rate_limit_max) == :error
+      assert Cyfr.RuntimeConfig.webhook_per_ip_rate_limit_max() == 6_000
 
-      Cyfr.Test.Settings.put("webhook_per_ip_rate_limit_max", 3)
+      Cyfr.Test.Settings.machine(:webhook_per_ip_rate_limit_max, 3)
       slugs = for n <- 1..4, do: create_hook!(ctx, "per-ip-#{n}").slug
 
       for slug <- Enum.take(slugs, 3), do: assert(unsigned(conn, slug, 3).status == 401)

@@ -461,19 +461,7 @@ defmodule Arca.ControlPlaneTest do
     end
   end
 
-  describe "the roster" do
-    test "the roster is the row while its lease stands, and nothing once it has run out", %{
-      node: node
-    } do
-      assert {:ok, []} = ControlPlane.roster()
-      assert {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
-
-      assert {:ok, [%{node: ^node, owner: "boot_a"}]} = ControlPlane.roster()
-
-      expire()
-      assert {:ok, []} = ControlPlane.roster()
-    end
-
+  describe "the live member" do
     test "live_member?/1 is asked of an activation, so an ended opening is not live while the " <>
            "next one holds the row",
          %{node: node} do

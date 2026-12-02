@@ -1413,22 +1413,6 @@ defmodule Cyfr.Boundaries do
 
   @surface_reads [
     %{
-      from: "CyfrWeb.Plugs.MCPRateLimit",
-      into: "Arca.PlatformSettings",
-      functions: [:effective],
-      reason:
-        "the MCP rate limit's bounds are platform settings, read as they stand " <>
-          "(defaults over the operator's values) on each request; no athanor's row."
-    },
-    %{
-      from: "CyfrWeb.Plugs.WebhookRateLimit",
-      into: "Arca.PlatformSettings",
-      functions: [:effective],
-      reason:
-        "the per-address webhook rate limit is a platform setting, read as it stands " <>
-          "on each delivery; no athanor's row."
-    },
-    %{
       from: "CyfrWeb.SSE",
       into: "Arca.PlatformSettings",
       functions: [:effective],
@@ -2571,18 +2555,17 @@ defmodule Cyfr.Boundaries do
   `:missing_lever`, a knob that reads like an operator's and has no
   variable to set it with — the honest record of the gap, not an
   endorsement. A key is an atom read at runtime, which no compiler sees.
-  A fifth class, `:setting`, is the platform settings' and is computed
+  A fifth class, `:machine`, is the machine settings' and is computed
   from their roster (`config_key_classes/1`).
   """
   @spec config_key_classes() :: %{atom() => atom()}
   def config_key_classes, do: @config_key_classes
 
   @doc """
-  `config_key_classes/0` with the platform settings' keys classed
-  `:setting`: the head of each configuration path in `settings`, the
-  `{application, key}` pairs the platform settings
-  (`Cyfr.Platform.Settings.Roster`) are written under, within the
-  schema's applications.
+  `config_key_classes/0` with the machine settings' keys classed
+  `:machine`: the `{application, key}` pairs in `settings`, which the
+  machine settings (`Cyfr.Platform.Settings.Roster.machine/0`) are written
+  under, within the schema's applications.
 
   The caller reads the roster and hands it in: this catalog is a boundary
   of its own beside the host's and names none of the host's modules, so
@@ -2594,7 +2577,7 @@ defmodule Cyfr.Boundaries do
     for {app, key} <- settings,
         app in config_applications(),
         into: @config_key_classes,
-        do: {key, Map.get(@config_key_classes, key, :setting)}
+        do: {key, Map.get(@config_key_classes, key, :machine)}
   end
 
   @doc "The same, for keys only `config/test.exs` declares."

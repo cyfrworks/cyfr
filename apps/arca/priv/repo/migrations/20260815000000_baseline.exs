@@ -22,8 +22,8 @@ defmodule Arca.Repo.Migrations.Baseline do
   before any tenant was resolved is the host's record, not a tenant's).
   `invitations` is no athanor's: an invitation is to this CYFR, and the
   shared thread it may seat its newcomer in is no athanor's either.
-  `server_meta`, `registry_tokens`, `leases`, `job_claims`,
-  `platform_settings` and `settings_pins` are not athanor-scoped: the
+  `server_meta`, `registry_tokens`, `leases`, `job_claims` and
+  `platform_settings` are not athanor-scoped: the
   first two are the server's own facts and the rest the deployment's,
   which has no athanor.
   A person's identity, the
@@ -2972,15 +2972,6 @@ defmodule Arca.Repo.Migrations.Baseline do
       # Who set it, as the host names them; nil on the reserved row.
       add :set_by, :string
       add :set_at, :utc_datetime_usec, null: false
-    end
-
-    # The server's environment pins, under its slot's generation, retired
-    # by whoever next takes or expires the slot.
-    create table(:settings_pins, primary_key: false) do
-      add :key, :string, primary_key: true, null: false
-      add :member, :string, primary_key: true, null: false
-      add :generation, :bigint, null: false
-      add :value, :text, null: false
     end
 
     flush()
