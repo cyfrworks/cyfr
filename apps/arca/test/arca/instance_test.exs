@@ -699,7 +699,10 @@ defmodule Arca.InstanceTest do
       before = Enum.map([a, b], &file_rows/1)
 
       for {step, call} <- steps(a) do
-        assert raised(fn -> Arca.Instance.bind(b, call) end) =~ "another", step
+        # Inside B's own transaction, as a caller's step runs, so a step
+        # without its line would do its work on B's file.
+        in_b = fn -> Arca.Instance.bind(b, fn -> Arca.Repo.locking_transaction(call) end) end
+        assert raised(in_b) =~ "another", step
         assert raised(call) =~ "outside", step
         assert Arca.Instance.binding() == :none, step
       end
@@ -740,6 +743,10 @@ defmodule Arca.InstanceTest do
 
     [
       {"ConsumerReceipts.put!", fn -> Arca.ConsumerReceipts.put!(actor, receipt) end},
+      # Without its own line this step still raises under B: it is
+      # `end_descendants!/2` and then `BudgetReservations.settle!/3`, which
+      # asserts its binding too, so no input reaches B past both. Its
+      # unbound half is the one that fails without it.
       {"Execution.settle_descendants!",
        fn -> Arca.Execution.settle_descendants!(actor, "exec_probe") end},
       {"Execution.end_descendants!",
@@ -755,13 +762,24 @@ defmodule Arca.InstanceTest do
       {"ThreadStorage.lock_athanor!", fn -> Arca.ThreadStorage.lock_athanor!(actor) end},
       {"ThreadStorage.owe_forgets!",
        fn ->
-         Arca.ThreadStorage.owe_forgets!(actor, [%Arca.Schemas.Thread{athanor_id: "ath_probe"}])
+         Arca.ThreadStorage.owe_forgets!(actor, [
+           %Arca.Schemas.Thread{
+             id: "thr_probe",
+             athanor_id: "ath_probe",
+             brain_session: "ses_probe"
+           }
+         ])
        end},
       {"TurnStorage.work_remains?",
-       fn -> Arca.TurnStorage.work_remains?(actor, %Arca.Schemas.Thread{kind: "daily"}) end},
+       fn ->
+         Arca.TurnStorage.work_remains?(actor, %Arca.Schemas.Thread{
+           id: "thr_probe",
+           kind: "daily"
+         })
+       end},
       {"Athanors.within_caps", fn -> Arca.Athanors.within_caps(platform, []) end},
       {"ConsentStorage.block_dependents",
-       fn -> Arca.ConsentStorage.block_dependents(actor, "entry_probe", [], "blocked") end},
+       fn -> Arca.ConsentStorage.block_dependents(actor, nil, ["shr_probe"], "blocked") end},
       {"Issuance.locked",
        fn -> Arca.SecurityTransitions.Issuance.locked(a, %{user_id: "usr_probe"}) end},
       {"ControlPlane.claimant!", fn -> Arca.ControlPlane.claimant!(a, nil) end},
