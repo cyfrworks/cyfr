@@ -132,11 +132,11 @@ func TestTheSpellingsAndFramingsGoAnswersOtherwiseThanElixir(t *testing.T) {
 	addr, _ := bareListener(t, key.Hex, &reportKeeper{asked: make(chan protocol.Request, 16),
 		answer: func(req protocol.Request) (any, error) { return protocol.NewReported(req.ID, report), nil }})
 	worker, _ := macenvelope.DecodeRoot(key.Hex)
-	body := `{"v":1,"after":41}`
+	body := `{"v":2,"after":41}`
 	signed := poolHeader(t, macenvelope.Label("runtime")+"/pool", locuspool.HeldPoolKey("runtime", worker), time.Now().UnixMilli(), []byte(body))
 	auth := workerwire.AuthHeader + ": " + signed + "\r\n"
 	headers := strings.Repeat("X-Many: x\r\n", 61)
-	const reported = `{"v":1,"report":`
+	const reported = `{"v":2,"report":`
 	for _, c := range []struct {
 		why, request string
 		status       int

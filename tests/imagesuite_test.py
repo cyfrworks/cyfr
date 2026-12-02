@@ -868,7 +868,7 @@ class PoolWire(unittest.TestCase):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["content-length"]))
                 seen.append((self.path, self.headers[imagesuite.POOL_WIRE["auth_header"]], body))
-                answer = json.dumps({"v": 1, "report": {"boot": "0" * 32, "budget": 0, "work": 0, "floor": 0, "used": 0,
+                answer = json.dumps({"v": 2, "report": {"boot": "0" * 32, "budget": 0, "work": 0, "floor": 0, "used": 0,
                                                         "wall": walls[0], "counters": []}}).encode()
                 self.send_response(200)
                 self.send_header("content-length", str(len(answer)))
@@ -894,7 +894,7 @@ class PoolWire(unittest.TestCase):
             server.server_close()
         (path, header, body), (_, other, _) = seen[:2]
         self.assertEqual(path, imagesuite.POOL_WIRE["route"])
-        self.assertEqual(body, b'{"v":1,"after":0}')
+        self.assertEqual(body, b'{"v":2,"after":0}')
         ts = int(header.split("ts=")[1].split()[0])
         self.assertEqual(header, imagesuite.pool_header("builds", imagesuite.pool_key("builds", key), ts, body))
         self.assertNotEqual(header.split("mac=")[1], other.split("mac=")[1])
