@@ -236,7 +236,7 @@ defmodule PrismWeb.ShellFrameTest do
     hashes = Arca.Repo.all(from(s in sessions, select: s.token_hash))
     assert hashes != []
     Arca.Repo.update_all(sessions, set: [expires_at: at])
-    Enum.each(hashes, &Sanctum.Caller.invalidate_hash/1)
+    Enum.each(hashes, &Sanctum.Caller.invalidate_hash(Arca.Test.SuiteBoot.instance(), &1))
     at
   end
 

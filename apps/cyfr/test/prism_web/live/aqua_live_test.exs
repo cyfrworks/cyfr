@@ -5510,7 +5510,13 @@ defmodule PrismWeb.AquaLiveTest do
           )
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        name,
+        ctx.athanor_id
+      )
+    end)
   end
 
   # The held requests a scripted server has told the test of so far.

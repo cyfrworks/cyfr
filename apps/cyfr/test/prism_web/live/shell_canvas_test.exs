@@ -347,7 +347,7 @@ defmodule PrismWeb.ShellCanvasTest do
     hashes = Arca.Repo.all(from(s in sessions, select: s.token_hash))
     assert hashes != []
     Arca.Repo.update_all(sessions, set: [expires_at: DateTime.add(DateTime.utc_now(), -60)])
-    Enum.each(hashes, &Sanctum.Caller.invalidate_hash/1)
+    Enum.each(hashes, &Sanctum.Caller.invalidate_hash(Arca.Test.SuiteBoot.instance(), &1))
   end
 
   # The frame credential's lifetime, installed beside whatever the run
