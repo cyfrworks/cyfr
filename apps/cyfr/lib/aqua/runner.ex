@@ -2136,7 +2136,15 @@ defmodule Aqua.Runner do
     {status, body} =
       Aqua.PageCalls.answered(%{content: describe(reason), payload: %{"skipped" => true}})
 
-    Opus.Browser.answer(state.instance, state.athanor_id, call.user_id, call.request, status, body)
+    Opus.Browser.answer(
+      state.instance,
+      state.athanor_id,
+      call.user_id,
+      call.request,
+      status,
+      body
+    )
+
     unanswering(state, call.request)
   end
 

@@ -490,7 +490,8 @@ defmodule PrismWeb.ShellLive do
         # each kept when it reads and differs from the stored one
         # (`Aqua.Reading`). A refused one leaves the stored one standing.
         if Prima.PersonId.person?(ctx.user_id),
-          do: Aqua.put_reading(ctx.instance, ctx.user_id, Map.take(params, ["time_zone", "locale"]))
+          do:
+            Aqua.put_reading(ctx.instance, ctx.user_id, Map.take(params, ["time_zone", "locale"]))
 
         socket
         |> assign(:covered, covered_at?(params["_path"]))
