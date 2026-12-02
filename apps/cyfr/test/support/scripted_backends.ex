@@ -514,6 +514,7 @@ defmodule Cyfr.Test.ScriptedBackends do
         server_id: server_id,
         epoch: entry.epoch
       }
+
       {:ok, grant} = GenServer.call(controller, {:hold, owner, holder}, 10_000)
       for {pid, _ref} <- entry.holders, do: send(pid, {Opus.Programs, :owner, grant})
     end
