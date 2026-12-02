@@ -188,7 +188,10 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{} = ctx, %{"action" => "allow", "value" => value} = args)
       when is_binary(value) do
     with {:ok, kind, value, label} <- entry_for(ctx.instance, value, "allow") do
-      case Store.allow(ctx.instance, kind, value, ctx.user_id, note: Map.get(args, "note"), label: label) do
+      case Store.allow(ctx.instance, kind, value, ctx.user_id,
+             note: Map.get(args, "note"),
+             label: label
+           ) do
         {:ok, entry} ->
           Sanctum.Notify.allowlist_changed(ctx.instance)
 
@@ -223,7 +226,10 @@ defmodule Sanctum.Providers.Door do
   def handle(%Context{} = ctx, %{"action" => "deny", "value" => value} = args)
       when is_binary(value) do
     with {:ok, kind, value, label} <- entry_for(ctx.instance, value, "deny") do
-      case Store.deny(ctx.instance, kind, value, ctx.user_id, note: Map.get(args, "note"), label: label) do
+      case Store.deny(ctx.instance, kind, value, ctx.user_id,
+             note: Map.get(args, "note"),
+             label: label
+           ) do
         {:ok, entry} ->
           Sanctum.Notify.allowlist_changed(ctx.instance)
 
@@ -263,7 +269,8 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
-  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id}) when is_binary(id) do
+  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id})
+      when is_binary(id) do
     # What follows the removal is decided by the entry as it stood when it
     # was removed, read in the removal's own transaction.
     with {:ok, entry} <- Store.remove(instance, id) do
@@ -428,7 +435,10 @@ defmodule Sanctum.Providers.Door do
   # The people an entry names here, or `{:error, :unavailable}` when they
   # could not be read: never none for a read that failed.
   defp known_users(instance, "person", value), do: people(Users.get(instance, value))
-  defp known_users(instance, "identifier", value), do: people(Users.get_by_identifier(instance, value))
+
+  defp known_users(instance, "identifier", value),
+    do: people(Users.get_by_identifier(instance, value))
+
   defp known_users(_instance, _kind, _value), do: {:ok, []}
 
   defp people({:ok, user}), do: {:ok, [user]}
@@ -494,10 +504,17 @@ defmodule Sanctum.Providers.Door do
   defp person_for(instance, value) do
     found =
       cond do
-        Prima.PersonId.person?(value) -> Users.get(instance, value)
-        Prima.Identity.Encoding.identifier?(value) -> Users.get_by_identifier(instance, value)
-        String.starts_with?(value, "@") -> Users.get_by_namespace(instance, String.trim_leading(value, "@"))
-        true -> :unread
+        Prima.PersonId.person?(value) ->
+          Users.get(instance, value)
+
+        Prima.Identity.Encoding.identifier?(value) ->
+          Users.get_by_identifier(instance, value)
+
+        String.starts_with?(value, "@") ->
+          Users.get_by_namespace(instance, String.trim_leading(value, "@"))
+
+        true ->
+          :unread
       end
 
     case found do
@@ -614,7 +631,9 @@ defmodule Sanctum.Providers.Door do
 
   # A request is asked by a member, by their id, or by the refused account
   # itself, whose name the entry already carries.
-  defp asker_name(instance, %{requested_by: "usr_" <> _ = user_id}), do: namespace(Users.get(instance, user_id))
+  defp asker_name(instance, %{requested_by: "usr_" <> _ = user_id}),
+    do: namespace(Users.get(instance, user_id))
+
   defp asker_name(_instance, _entry), do: nil
 
   defp namespace({:ok, %{namespace: name}}) when is_binary(name) and name != "", do: name

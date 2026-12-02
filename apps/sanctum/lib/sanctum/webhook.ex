@@ -118,7 +118,11 @@ defmodule Sanctum.Webhook do
            }),
          {:ok, secret} <- generate_secret(),
          {:ok, secret_encrypted} <-
-           Sanctum.Cipher.encrypt(ctx.instance, secret, Sanctum.CipherAAD.webhook_secret(athanor_id, name)),
+           Sanctum.Cipher.encrypt(
+             ctx.instance,
+             secret,
+             Sanctum.CipherAAD.webhook_secret(athanor_id, name)
+           ),
          slug <- generate_slug(),
          attrs <-
            build_attrs(
@@ -234,7 +238,11 @@ defmodule Sanctum.Webhook do
          :ok <- maybe_authorize_profile_binding(ctx, name, athanor_id, normalized),
          :ok <- check_replay_transition(ctx.instance, athanor_id, name, normalized, attrs),
          :ok <-
-           WebhookStorage.update_webhook(Prima.Actor.in_athanor(ctx.instance, athanor_id), name, normalized) do
+           WebhookStorage.update_webhook(
+             Prima.Actor.in_athanor(ctx.instance, athanor_id),
+             name,
+             normalized
+           ) do
       get(ctx, name)
     end
   end
@@ -301,7 +309,10 @@ defmodule Sanctum.Webhook do
               {:ok, ref}
 
             _ ->
-              case WebhookStorage.get_by_name(Prima.Actor.in_athanor(ctx.instance, athanor_id), name) do
+              case WebhookStorage.get_by_name(
+                     Prima.Actor.in_athanor(ctx.instance, athanor_id),
+                     name
+                   ) do
                 {:ok, row} -> {:ok, row.target_ref}
                 {:error, _} = error -> error
               end
@@ -393,7 +404,8 @@ defmodule Sanctum.Webhook do
   and its secrets are never opened. The plug that verifies drops the
   function from the connection once it has.
   """
-  @spec resolve_ingress(Prima.Instance.t(), String.t()) :: {:ok, map()} | {:error, :not_found | :unavailable}
+  @spec resolve_ingress(Prima.Instance.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :unavailable}
   def resolve_ingress(instance, slug) when is_binary(slug) do
     case WebhookStorage.get_by_slug(instance, slug) do
       # A declared restore suspended it: refused as a slug no row holds.
@@ -428,7 +440,9 @@ defmodule Sanctum.Webhook do
     %{
       current: open_secret(instance, current, aad),
       previous:
-        if(is_binary(previous) and previous_active?(expires_at), do: open_secret(instance, previous, aad))
+        if(is_binary(previous) and previous_active?(expires_at),
+          do: open_secret(instance, previous, aad)
+        )
     }
   end
 
@@ -471,7 +485,11 @@ defmodule Sanctum.Webhook do
            }),
          {:ok, new_secret} <- generate_secret(),
          {:ok, new_secret_encrypted} <-
-           Sanctum.Cipher.encrypt(ctx.instance, new_secret, Sanctum.CipherAAD.webhook_secret(athanor_id, name)),
+           Sanctum.Cipher.encrypt(
+             ctx.instance,
+             new_secret,
+             Sanctum.CipherAAD.webhook_secret(athanor_id, name)
+           ),
          :ok <-
            WebhookStorage.rotate_secret(
              Prima.Actor.in_athanor(ctx.instance, athanor_id),

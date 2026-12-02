@@ -144,7 +144,8 @@ defmodule Sanctum.TinctureAuth do
   # cached check alone stands for its ownership, a stated limit: what a
   # stale member mints is bounded by its source session or key, whose
   # rows every fetch reads again.
-  defp owner(instance), do: if(Arca.ControlPlane.held?(instance), do: :ok, else: {:error, :not_owner})
+  defp owner(instance),
+    do: if(Arca.ControlPlane.held?(instance), do: :ok, else: {:error, :not_owner})
 
   # A person's session or an athanor's key, as established — never a
   # frame's context.
@@ -249,7 +250,10 @@ defmodule Sanctum.TinctureAuth do
          {:ok, window} <- setting(ctx.instance, "asset_credential_window_s", :invalid_window),
          {:ok, claims} <- claims(ctx),
          {:ok, %{now: now, source_expires_at: source}} <-
-           Sanctum.Caller.derived_standing(ctx.instance, claims, client_ip: ctx.client_ip, entry: ctx.entry) do
+           Sanctum.Caller.derived_standing(ctx.instance, claims,
+             client_ip: ctx.client_ip,
+             entry: ctx.entry
+           ) do
       {start, expires} = asset_expiry(DateTime.to_unix(now), window, source)
 
       if expires > DateTime.to_unix(now) do
@@ -496,7 +500,10 @@ defmodule Sanctum.TinctureAuth do
          {:ok, lifetime} <- frame_lifetime(ctx.instance, mode),
          {:ok, claims} <- claims(ctx),
          {:ok, %{now: now, source_expires_at: source}} <-
-           Sanctum.Caller.derived_standing(ctx.instance, claims, client_ip: ctx.client_ip, entry: ctx.entry),
+           Sanctum.Caller.derived_standing(ctx.instance, claims,
+             client_ip: ctx.client_ip,
+             entry: ctx.entry
+           ),
          {:ok, deadline} <- frame_deadline(now, lifetime, source),
          {:ok, row} <-
            stored(
@@ -584,7 +591,8 @@ defmodule Sanctum.TinctureAuth do
              | :ip_not_allowed
              | :identity_stale
              | :unavailable}
-  def verify_frame_credential(instance, bearer, opts \\ []) when is_binary(bearer) and is_list(opts) do
+  def verify_frame_credential(instance, bearer, opts \\ [])
+      when is_binary(bearer) and is_list(opts) do
     held? = Keyword.get(opts, :held, false)
 
     with {:ok, id, athanor_id, bound} <- frame_bearer(bearer, held?),
@@ -708,7 +716,10 @@ defmodule Sanctum.TinctureAuth do
          {:ok, lifetime} <- frame_lifetime(ctx.instance, :live),
          {:ok, claims} <- claims(ctx),
          {:ok, %{now: now, source_expires_at: source}} <-
-           Sanctum.Caller.derived_standing(ctx.instance, claims, client_ip: ctx.client_ip, entry: ctx.entry),
+           Sanctum.Caller.derived_standing(ctx.instance, claims,
+             client_ip: ctx.client_ip,
+             entry: ctx.entry
+           ),
          {:ok, row} <- own_frame(ctx, id),
          :ok <- same_source(row, claims),
          {:ok, deadline} <- frame_deadline(now, lifetime, source),
@@ -794,7 +805,8 @@ defmodule Sanctum.TinctureAuth do
   @spec page_frame(Prima.Instance.t(), asset_authority(), String.t()) ::
           {:ok, %{reference: tincture_version(), version_digest: String.t()}}
           | {:error, :not_found | :unavailable}
-  def page_frame(instance, 
+  def page_frame(
+        instance,
         %{user_id: user_id, athanor_id: athanor_id, version_digest: digest},
         frame_id
       )
@@ -861,7 +873,9 @@ defmodule Sanctum.TinctureAuth do
   # How long a frame credential lives before its source caps it: the
   # setting for a live frame, the module's own constant for a validation
   # trial.
-  defp frame_lifetime(instance, :live), do: setting(instance, "frame_credential_deadline_s", :missing_deadline)
+  defp frame_lifetime(instance, :live),
+    do: setting(instance, "frame_credential_deadline_s", :missing_deadline)
+
   defp frame_lifetime(_instance, :validation), do: {:ok, @validation_deadline_s}
 
   # A frame's mode, from its row's purpose, which the store holds to

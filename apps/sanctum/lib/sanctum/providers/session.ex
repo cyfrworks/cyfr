@@ -199,8 +199,9 @@ defmodule Sanctum.Providers.Session do
   def handle(
         %Context{session_token_hash: hash, session_address: address, instance: instance},
         %{
-        "action" => "logout"
-      })
+          "action" => "logout"
+        }
+      )
       when is_binary(hash) and is_binary(address) do
     case Sanctum.Session.destroy_by_hash(instance, hash, address) do
       {:ok, _gone} ->
@@ -447,7 +448,8 @@ defmodule Sanctum.Providers.Session do
   # what a consent's "this session" lifetime is held to. A caller whose
   # credential is no session (an API key) has none, and neither does one
   # whose session row cannot be read now.
-  defp session_expires_at(%Context{instance: instance, session_token_hash: hash}) when is_binary(hash) do
+  defp session_expires_at(%Context{instance: instance, session_token_hash: hash})
+       when is_binary(hash) do
     case Sanctum.Session.expires_at_by_hash(instance, hash) do
       {:ok, %DateTime{} = at} -> DateTime.to_iso8601(at)
       {:error, _unread} -> nil

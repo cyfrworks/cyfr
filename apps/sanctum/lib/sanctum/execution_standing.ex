@@ -43,7 +43,8 @@ defmodule Sanctum.ExecutionStanding do
   """
   @spec capture(Context.t()) ::
           {:ok, Prima.ExecutionGrant.t()} | {:error, :not_standing | :unavailable}
-  def capture(%Context{instance: instance, athanor_id: athanor_id}) when is_binary(athanor_id) and athanor_id != "" do
+  def capture(%Context{instance: instance, athanor_id: athanor_id})
+      when is_binary(athanor_id) and athanor_id != "" do
     case Arca.ExecutionStanding.current(Prima.Actor.in_athanor(instance, athanor_id), athanor_id) do
       {:ok, row} -> grant_of(row)
       {:error, _reason} -> {:error, :unavailable}
@@ -59,7 +60,8 @@ defmodule Sanctum.ExecutionStanding do
   `{:error, :not_standing}`, or `{:error, :unavailable}` when the store
   cannot answer.
   """
-  @spec verify(Prima.Instance.t(), Prima.ExecutionGrant.t()) :: :ok | {:error, :not_standing | :unavailable}
+  @spec verify(Prima.Instance.t(), Prima.ExecutionGrant.t()) ::
+          :ok | {:error, :not_standing | :unavailable}
   def verify(instance, %Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}) do
     case Arca.ExecutionStanding.locked(Prima.Actor.in_athanor(instance, athanor_id), athanor_id) do
       {:ok, %{status: "active", security_generation: ^generation}} -> :ok

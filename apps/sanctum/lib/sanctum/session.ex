@@ -227,7 +227,8 @@ defmodule Sanctum.Session do
   """
   @spec create_unlocked(Prima.Instance.t(), map()) ::
           {:ok, %{token: String.t(), expires_at: DateTime.t()}} | {:error, term()}
-  def create_unlocked(instance, 
+  def create_unlocked(
+        instance,
         %{session_id: "ses_" <> _ = session_id, client_id: client_id, expectation: expectation} =
           held
       )
@@ -378,7 +379,10 @@ defmodule Sanctum.Session do
     with {:ok, row} <- stored(instance, token_hash),
          {:ok, ctx} <- row_to_context(instance, row, token_hash) do
       due =
-        [slide: row.slides and slide_due?(instance, row.expires_at), seen: seen_due?(row.last_seen_at)]
+        [
+          slide: row.slides and slide_due?(instance, row.expires_at),
+          seen: seen_due?(row.last_seen_at)
+        ]
         |> Enum.filter(&elem(&1, 1))
         |> Enum.map(&elem(&1, 0))
 
@@ -438,7 +442,10 @@ defmodule Sanctum.Session do
   end
 
   defp client_stands(instance, %{client_id: client_id, user_id: user_id} = row) do
-    case Arca.PairedClients.list(Prima.Actor.system(instance), user_id: user_id, standing: :active) do
+    case Arca.PairedClients.list(Prima.Actor.system(instance),
+           user_id: user_id,
+           standing: :active
+         ) do
       {:ok, clients} ->
         case Enum.find(clients, &(&1.id == client_id)) do
           %{source_kind: source} -> {:ok, Map.put(row, :slides, source == "passkey")}
@@ -575,7 +582,8 @@ defmodule Sanctum.Session do
   (`Sanctum.Telemetry.sessions_revoked/4`), so mounted LiveViews let go
   and tell their person why.
   """
-  @spec revoke_all_for_user(Prima.Instance.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  @spec revoke_all_for_user(Prima.Instance.t(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
   def revoke_all_for_user(instance, user_id) when is_binary(user_id) do
     # The delete answers the hashes of exactly the rows it removed, which
     # are what is announced and whose memos go: the revocation is
@@ -595,8 +603,14 @@ defmodule Sanctum.Session do
   only after the commit, so a context re-established in between finds no
   row to cache.
   """
-  @spec announce_revoked(Prima.Instance.t(), String.t(), [binary()], :denied | :device_removed | :signed_out) :: :ok
-  def announce_revoked(instance, user_id, hashes, reason) when is_binary(user_id) and is_list(hashes) do
+  @spec announce_revoked(
+          Prima.Instance.t(),
+          String.t(),
+          [binary()],
+          :denied | :device_removed | :signed_out
+        ) :: :ok
+  def announce_revoked(instance, user_id, hashes, reason)
+      when is_binary(user_id) and is_list(hashes) do
     # The revocation, which says why, goes before each memo's drop, which
     # makes a holder of that session revalidate too: a page whose session
     # went hears the reason first, so it can tell its person. The rows are
@@ -617,7 +631,8 @@ defmodule Sanctum.Session do
 
   Answers as `destroy_by_hash/3` does.
   """
-  @spec destroy(Prima.Instance.t(), String.t(), Sanctum.entry() | nil) :: {:ok, :removed | :absent} | {:error, term()}
+  @spec destroy(Prima.Instance.t(), String.t(), Sanctum.entry() | nil) ::
+          {:ok, :removed | :absent} | {:error, term()}
   def destroy(instance, token, entry) when is_binary(token) do
     case Sanctum.address(instance, entry) do
       nil -> {:ok, :absent}
@@ -728,7 +743,8 @@ defmodule Sanctum.Session do
   established-context memo of that key dropped. An error leaves the
   session as it was.
   """
-  @spec destroy_by_hash(Prima.Instance.t(), binary(), String.t()) :: {:ok, :removed | :absent} | {:error, term()}
+  @spec destroy_by_hash(Prima.Instance.t(), binary(), String.t()) ::
+          {:ok, :removed | :absent} | {:error, term()}
   def destroy_by_hash(instance, hash, address) when is_binary(hash) and is_binary(address) do
     with {:ok, _gone} = gone <- Arca.SessionStorage.delete_session(instance, hash, address) do
       # After the row delete, so an establish racing the logout cannot
@@ -854,7 +870,8 @@ defmodule Sanctum.Session do
   # Subscribers hear that a session was created. No token travels: a
   # subscriber holds only the session of its own request. Sanctum
   # announces; the host's bridge is what broadcasts.
-  defp broadcast_session_created(instance, _session), do: Sanctum.Telemetry.session_created(instance)
+  defp broadcast_session_created(instance, _session),
+    do: Sanctum.Telemetry.session_created(instance)
 
   defp broadcast_sessions_revoked(instance, user_id, reason, hashes),
     do: Sanctum.Telemetry.sessions_revoked(instance, user_id, reason, hashes)

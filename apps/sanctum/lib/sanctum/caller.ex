@@ -176,7 +176,8 @@ defmodule Sanctum.Caller do
   def establish(instance, token, opts) when is_binary(token) or is_nil(token),
     do: establish(instance, {:session, token}, opts)
 
-  def establish(_instance, {:session, token}, _opts) when token in [nil, ""], do: {:error, :unauthenticated}
+  def establish(_instance, {:session, token}, _opts) when token in [nil, ""],
+    do: {:error, :unauthenticated}
 
   def establish(instance, {:session, token}, opts) when is_binary(token) do
     ttl = memo_ttl_ms()
@@ -338,8 +339,10 @@ defmodule Sanctum.Caller do
 
   Host's export roster (`Cyfr.Boundaries`) does not name this function.
   """
-  @spec establish_device(Prima.Instance.t(), device(), keyword()) :: {:ok, Context.t()} | {:error, refusal()}
-  def establish_device(instance, %{client: client} = device, opts) when is_map(client) and is_list(opts) do
+  @spec establish_device(Prima.Instance.t(), device(), keyword()) ::
+          {:ok, Context.t()} | {:error, refusal()}
+  def establish_device(instance, %{client: client} = device, opts)
+      when is_map(client) and is_list(opts) do
     if device_stands?(device) do
       ctx =
         Context.build(
@@ -517,7 +520,13 @@ defmodule Sanctum.Caller do
 
     case Arca.CredentialBindings.check(Prima.Actor.system(instance), binding,
            verify:
-             &derived_policy(instance, &1, claims, Keyword.get(opts, :client_ip), Keyword.get(opts, :entry))
+             &derived_policy(
+               instance,
+               &1,
+               claims,
+               Keyword.get(opts, :client_ip),
+               Keyword.get(opts, :entry)
+             )
          ) do
       {:ok, standing} ->
         derived_identity(instance, claims, standing)
@@ -558,7 +567,8 @@ defmodule Sanctum.Caller do
     with :ok <- derived_person(rows.user, claims),
          :ok <- derived_athanor(rows.athanor, claims),
          :ok <- derived_focus(rows.athanor, claims),
-         {:ok, expires_at} <- derived_source(instance, rows.source, rows.now, claims, {client_ip, entry}) do
+         {:ok, expires_at} <-
+           derived_source(instance, rows.source, rows.now, claims, {client_ip, entry}) do
       {:ok, %{now: rows.now, source_expires_at: expires_at}}
     end
   end
@@ -583,7 +593,8 @@ defmodule Sanctum.Caller do
   defp derived_focus(%{owner_user_id: user_id}, %{user_id: user_id}), do: :ok
   defp derived_focus(_athanor, _claims), do: {:error, :not_member}
 
-  defp derived_source(instance, 
+  defp derived_source(
+         instance,
          %{kind: :session, row: %{user_id: user_id} = row},
          now,
          %{
@@ -597,7 +608,8 @@ defmodule Sanctum.Caller do
        else: {:error, :not_standing}
   end
 
-  defp derived_source(_instance, 
+  defp derived_source(
+         _instance,
          %{
            kind: :api_key,
            row:
@@ -628,7 +640,8 @@ defmodule Sanctum.Caller do
     case Session.load_sliding(instance, token) do
       {:ok, %Context{} = ctx, due} ->
         with {:ok, established} <- establish_context(ctx, opts),
-             :ok <- identity_current(instance, established.user_id, established.session_token_hash) do
+             :ok <-
+               identity_current(instance, established.user_id, established.session_token_hash) do
           upkeep(instance, token, due, opts)
           {:ok, validated(established)}
         end
@@ -1213,7 +1226,11 @@ defmodule Sanctum.Caller do
     # A key removed from the account, or a recovery replacing them all,
     # announced before each memo's drop so a page whose session went hears
     # why first (`Sanctum.Session.announce_revoked/4`).
-    Enum.each(user_ids, &Sanctum.Telemetry.sessions_revoked(instance, &1, :device_removed, hashes))
+    Enum.each(
+      user_ids,
+      &Sanctum.Telemetry.sessions_revoked(instance, &1, :device_removed, hashes)
+    )
+
     Enum.each(hashes, &invalidate_hash(instance, &1))
   end
 

@@ -54,9 +54,14 @@ defmodule Sanctum.ProviderCredentials do
       payload = Jason.encode!(%{"client_id" => client_id, "client_secret" => client_secret})
 
       {:ok, ciphertext} =
-        Sanctum.Cipher.encrypt(ctx.instance, payload, CipherAAD.provider_credential(athanor_id, provider))
+        Sanctum.Cipher.encrypt(
+          ctx.instance,
+          payload,
+          CipherAAD.provider_credential(athanor_id, provider)
+        )
 
-      Arca.ProviderCredentialStorage.put(ctx.instance, 
+      Arca.ProviderCredentialStorage.put(
+        ctx.instance,
         %{
           athanor_id: athanor_id,
           provider: provider,
@@ -98,10 +103,14 @@ defmodule Sanctum.ProviderCredentials do
   Returns `{:ok, %{"client_id" => ..., "client_secret" => ... | nil}}`, or
   `{:error, {:oauth_client_required, provider}}` when none is stored.
   """
-  @spec fetch_for_oauth(Prima.Instance.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  @spec fetch_for_oauth(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, term()}
   def fetch_for_oauth(instance, athanor_id, provider) do
     with :ok <- validate_provider(provider) do
-      case Arca.ProviderCredentialStorage.get(Prima.Actor.in_athanor(instance, athanor_id), provider) do
+      case Arca.ProviderCredentialStorage.get(
+             Prima.Actor.in_athanor(instance, athanor_id),
+             provider
+           ) do
         {:ok, row} ->
           emit_fetch(provider)
           unseal(instance, row)

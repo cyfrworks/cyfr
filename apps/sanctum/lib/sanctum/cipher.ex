@@ -192,16 +192,16 @@ defmodule Sanctum.Cipher do
   # re-running PBKDF2 on every operation, and it goes with the activation.
   defp derive_key(instance, label, purpose, master) do
     Sanctum.Values.derived(instance, label, purpose, fn ->
-        # The derivation info string is part of every encrypted blob's key contract.
-        # Changing it requires re-encryption of all affected blobs.
-        #
-        # Key labels are bound through AAD, not key derivation. Duplicate master
-        # material under different labels is rejected at boot.
-        info = "cyfr-cipher-v1|" <> Atom.to_string(purpose)
+      # The derivation info string is part of every encrypted blob's key contract.
+      # Changing it requires re-encryption of all affected blobs.
+      #
+      # Key labels are bound through AAD, not key derivation. Duplicate master
+      # material under different labels is rejected at boot.
+      info = "cyfr-cipher-v1|" <> Atom.to_string(purpose)
 
-        # The fixed iteration count is part of key derivation. Changing it requires
-        # re-encrypting existing blobs.
-        :crypto.pbkdf2_hmac(:sha256, master, info, @default_iterations, @key_len)
+      # The fixed iteration count is part of key derivation. Changing it requires
+      # re-encrypting existing blobs.
+      :crypto.pbkdf2_hmac(:sha256, master, info, @default_iterations, @key_len)
     end)
   end
 end

@@ -259,7 +259,8 @@ defmodule Sanctum.VaultReader do
   """
   @spec unseal_disclosed(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, %{String.t() => String.t()}} | {:error, error()}
-  def unseal_disclosed(instance, athanor_id, name) when is_binary(athanor_id) and is_binary(name) do
+  def unseal_disclosed(instance, athanor_id, name)
+      when is_binary(athanor_id) and is_binary(name) do
     actor = tenant_actor(instance, athanor_id)
 
     with {:ok, entry} <- Arca.VaultStorage.get_by_name(actor, name),

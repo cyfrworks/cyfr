@@ -196,13 +196,20 @@ defmodule Sanctum.DeviceCerts do
   standing installation, `:none` among them), `:unavailable` (no entry
   among them), and the store's own.
   """
-  @spec issue(Prima.Instance.t(), map(), String.t(), Sanctum.entry() | nil, String.t() | nil | :none) ::
+  @spec issue(
+          Prima.Instance.t(),
+          map(),
+          String.t(),
+          Sanctum.entry() | nil,
+          String.t() | nil | :none
+        ) ::
           {:ok, DeviceCert.t()} | {:error, term()}
   def issue(instance, client, head, entry, via)
 
   def issue(_instance, _client, _head, _entry, :none), do: {:error, :not_standing}
 
-  def issue(instance, 
+  def issue(
+        instance,
         %{id: client_id, kid: kid, athanor_id: athanor_id, user_id: user_id} = client,
         head,
         entry,
@@ -308,7 +315,11 @@ defmodule Sanctum.DeviceCerts do
   @spec challenge_key(Prima.Instance.t(), :connect | :renew, connection()) ::
           {:ok, binary()}
           | {:error, :unchallengeable | {:rate_limited, non_neg_integer()} | :unavailable}
-  def challenge_key(instance, purpose, %{client_id: client_id, certificate: %DeviceCert{} = cert} = conn)
+  def challenge_key(
+        instance,
+        purpose,
+        %{client_id: client_id, certificate: %DeviceCert{} = cert} = conn
+      )
       when purpose in [:connect, :renew] and is_binary(client_id) do
     family = if purpose == :connect, do: :device_connect, else: :device_verification
 
@@ -342,7 +353,8 @@ defmodule Sanctum.DeviceCerts do
   """
   @spec verify_connect(Prima.Instance.t(), connection(), Proof.t() | map(), Challenge.t()) ::
           {:ok, Context.t()} | {:error, refusal()}
-  def verify_connect(instance, 
+  def verify_connect(
+        instance,
         %{client_id: client_id, certificate: %DeviceCert{} = certificate} = connection,
         proof,
         %Challenge{purpose: :connect} = challenge
@@ -357,15 +369,27 @@ defmodule Sanctum.DeviceCerts do
 
     with :ok <- source_room(instance, :device_connect, source) do
       case connect_attribution(instance, certificate, client_id, proof, challenge, entry, now) do
-        {:ok, row} -> attributed_connect(instance, row, certificate, client_id, source, entry, now)
-        :not_the_clients -> unattributed_connect(instance, certificate, client_id, source, entry, now)
-        {:unattributed, refused} -> unattributed(instance, :device_connect, source, refused)
-        {:error, :unavailable} = unanswered -> unanswered
+        {:ok, row} ->
+          attributed_connect(instance, row, certificate, client_id, source, entry, now)
+
+        :not_the_clients ->
+          unattributed_connect(instance, certificate, client_id, source, entry, now)
+
+        {:unattributed, refused} ->
+          unattributed(instance, :device_connect, source, refused)
+
+        {:error, :unavailable} = unanswered ->
+          unanswered
       end
     end
   end
 
-  def verify_connect(instance, %{client_id: client_id} = connection, proof, %Challenge{purpose: :renew} = c)
+  def verify_connect(
+        instance,
+        %{client_id: client_id} = connection,
+        proof,
+        %Challenge{purpose: :renew} = c
+      )
       when is_binary(client_id) do
     now = now_ms()
     source = Map.get(connection, :source)
@@ -500,7 +524,8 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  defp attribution(_instance, _athanor_id, _client_id, _device_key), do: {:unattributed, :not_standing}
+  defp attribution(_instance, _athanor_id, _client_id, _device_key),
+    do: {:unattributed, :not_standing}
 
   # The challenge the channel holds for this connect: this CYFR's, for
   # this client, bound to the certificate's athanor and to the device key
@@ -519,7 +544,8 @@ defmodule Sanctum.DeviceCerts do
       else: {:error, :proof_refused}
   end
 
-  defp this_home?(instance, home, entry), do: Sanctum.SignIn.audience(instance, entry) == {:ok, home}
+  defp this_home?(instance, home, entry),
+    do: Sanctum.SignIn.audience(instance, entry) == {:ok, home}
 
   defp possession(proof, %Challenge{} = challenge, now) do
     case Proof.verify(proof, challenge, now) do
@@ -578,7 +604,8 @@ defmodule Sanctum.DeviceCerts do
          :ok <- same(identifier, certificate.identifier),
          :ok <- fresh(instance, identifier),
          {:ok, head} <- recorded(instance, row, certificate),
-         {:ok, certificate} <- checked(instance, certificate, head, Keyword.get(carried, :entry), now),
+         {:ok, certificate} <-
+           checked(instance, certificate, head, Keyword.get(carried, :entry), now),
          {:ok, row} <- paired_client(instance, row.athanor_id, row.user_id, row.id),
          {:ok, standing} <- standing(instance, row.user_id, certificate.athanor) do
       established(instance, row, standing, certificate, identifier, carried)
@@ -784,7 +811,11 @@ defmodule Sanctum.DeviceCerts do
          :ok <- active(athanor),
          :ok <- owned(athanor, user_id) do
       {:ok,
-       %{user: user, athanor: athanor, platform_admin: Sanctum.Tenancy.platform_admin?(instance, user)}}
+       %{
+         user: user,
+         athanor: athanor,
+         platform_admin: Sanctum.Tenancy.platform_admin?(instance, user)
+       }}
     end
   end
 

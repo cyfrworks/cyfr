@@ -156,7 +156,8 @@ defmodule Sanctum.Link do
   on the tunnel entry, and `:none` there for a peer that stands on no
   install row, which no session names.
   """
-  @spec via(Prima.Instance.t(), Sanctum.entry() | nil, ClientIp.peer() | nil) :: String.t() | nil | :none
+  @spec via(Prima.Instance.t(), Sanctum.entry() | nil, ClientIp.peer() | nil) ::
+          String.t() | nil | :none
   def via(instance, :tunnel, peer) do
     case reach(instance, peer) do
       {:standing, install} when is_binary(install) -> install
@@ -173,7 +174,8 @@ defmodule Sanctum.Link do
   (`Sanctum.DeviceUnlock.pair/5`). A store that does not answer is
   `:none`, which issues nothing.
   """
-  @spec installed(Prima.Instance.t(), Sanctum.entry() | nil, ClientIp.peer() | nil) :: String.t() | nil | :none
+  @spec installed(Prima.Instance.t(), Sanctum.entry() | nil, ClientIp.peer() | nil) ::
+          String.t() | nil | :none
   def installed(instance, :tunnel, peer) do
     with true <- ClientIp.peer?(peer),
          {:ok, %{id: install}} <-
@@ -235,7 +237,9 @@ defmodule Sanctum.Link do
   defp invited(instance, nil, key), do: Sanctum.Invitations.redeemable_key(instance, key)
   defp invited(_instance, _install, _key), do: {:ok, false}
 
-  defp setup(instance, nil, false), do: Arca.InstallationClaims.setup(Prima.Actor.system(instance))
+  defp setup(instance, nil, false),
+    do: Arca.InstallationClaims.setup(Prima.Actor.system(instance))
+
   defp setup(_instance, _install, _invited?), do: {:ok, :closed}
 
   # ---- the control channel's questions ------------------------------------------
@@ -262,7 +266,8 @@ defmodule Sanctum.Link do
   more, which are dropped. The code is 16 hexadecimal digits, read without
   case, spaces or dashes.
   """
-  @spec resolve(Prima.Instance.t(), String.t()) :: {:ok, ClientIp.peer()} | {:error, :no_match | :ambiguous}
+  @spec resolve(Prima.Instance.t(), String.t()) ::
+          {:ok, ClientIp.peer()} | {:error, :no_match | :ambiguous}
   def resolve(instance, code) when is_binary(code) do
     typed = code |> String.downcase() |> String.replace([" ", "-"], "")
 
@@ -330,7 +335,9 @@ defmodule Sanctum.Link do
   def changed(instance, peers) when is_list(peers) do
     :ets.match_delete(@memo, {{instance.id, :reach, :_}, :_})
 
-    for peer <- Enum.uniq(peers), ClientIp.peer?(peer), refused?(instance, peer),
+    for peer <- Enum.uniq(peers),
+        ClientIp.peer?(peer),
+        refused?(instance, peer),
         do: drop(instance, peer)
 
     :ok
@@ -414,7 +421,8 @@ defmodule Sanctum.Link do
       for {pid, _value} <- channels, do: send(pid, {:link_drop, peer})
     end)
 
-    for {pid, _value} <- Registry.lookup(@peers, {instance.id, peer}), do: Process.exit(pid, :kill)
+    for {pid, _value} <- Registry.lookup(@peers, {instance.id, peer}),
+        do: Process.exit(pid, :kill)
   end
 
   defp refused?(instance, peer), do: reach(instance, peer) == :refused

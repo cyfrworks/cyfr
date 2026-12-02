@@ -157,7 +157,6 @@ defmodule Sanctum.Tenancy.Caps do
       when key in @keys and is_function(count, 0),
       do: check_counted(instance, key, count)
 
-
   # A cap the store cannot answer is refused as unverifiable, never read
   # as off: a ceiling that lifts whenever the store blinks is not one.
   defp unreadable(key) do

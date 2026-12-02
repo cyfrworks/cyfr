@@ -133,7 +133,8 @@ defmodule Sanctum.RegistryCredentials do
       case Arca.RegistryTokenStorage.get(ctx.instance, user_id, registry, namespace_slug) do
         {:ok, row} ->
           if refused_token?(ctx.instance, row, token) do
-            case Arca.RegistryTokenStorage.delete_if_unchanged(ctx.instance, 
+            case Arca.RegistryTokenStorage.delete_if_unchanged(
+                   ctx.instance,
                    user_id,
                    registry,
                    namespace_slug,

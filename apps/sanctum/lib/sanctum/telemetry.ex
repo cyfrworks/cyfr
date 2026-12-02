@@ -145,7 +145,8 @@ defmodule Sanctum.Telemetry do
   """
   @spec notify(Prima.Instance.t(), String.t() | nil, atom(), map()) :: :ok
   def notify(instance, athanor_id, kind, payload) when is_atom(kind) and is_map(payload) do
-    :telemetry.execute(@notify_event, %{count: 1}, %{instance: instance, 
+    :telemetry.execute(@notify_event, %{count: 1}, %{
+      instance: instance,
       athanor_id: athanor_id,
       kind: kind,
       payload: payload
@@ -162,11 +163,13 @@ defmodule Sanctum.Telemetry do
   """
   @spec caller_invalidated(Prima.Instance.t(), binary()) :: :ok
   def caller_invalidated(instance, hash) when is_binary(hash),
-    do: :telemetry.execute(@caller_invalidated_event, %{count: 1}, %{instance: instance, hash: hash})
+    do:
+      :telemetry.execute(@caller_invalidated_event, %{count: 1}, %{instance: instance, hash: hash})
 
   @doc "A session was minted. No token travels — a subscriber adopts its own."
   @spec session_created(Prima.Instance.t()) :: :ok
-  def session_created(instance), do: :telemetry.execute(@session_created_event, %{count: 1}, %{instance: instance})
+  def session_created(instance),
+    do: :telemetry.execute(@session_created_event, %{count: 1}, %{instance: instance})
 
   @doc """
   Sessions of `user_id` were retired, every one or only some (those a
@@ -176,11 +179,17 @@ defmodule Sanctum.Telemetry do
   lets go of one that no longer stands, telling its person why when its
   own session is among them.
   """
-  @spec sessions_revoked(Prima.Instance.t(), String.t(), :denied | :device_removed | :signed_out, [binary()]) :: :ok
+  @spec sessions_revoked(
+          Prima.Instance.t(),
+          String.t(),
+          :denied | :device_removed | :signed_out,
+          [binary()]
+        ) :: :ok
   def sessions_revoked(instance, user_id, reason, session_keys)
       when reason in [:denied, :device_removed, :signed_out] and is_list(session_keys),
       do:
-        :telemetry.execute(@sessions_revoked_event, %{count: 1}, %{instance: instance, 
+        :telemetry.execute(@sessions_revoked_event, %{count: 1}, %{
+          instance: instance,
           user_id: user_id,
           reason: reason,
           session_keys: session_keys
@@ -192,11 +201,13 @@ defmodule Sanctum.Telemetry do
   `user_ids`: its people, and anyone a change took from it; or a person's
   own read mark in it moved (`:read`), told to that person alone.
   """
-  @spec shared_thread(Prima.Instance.t(), :changed | :posted | :read, String.t(), [String.t()]) :: :ok
+  @spec shared_thread(Prima.Instance.t(), :changed | :posted | :read, String.t(), [String.t()]) ::
+          :ok
   def shared_thread(instance, kind, thread_id, user_ids)
       when is_map_key(@shared_thread_events, kind) and is_binary(thread_id) and
              is_list(user_ids) do
-    :telemetry.execute(Map.fetch!(@shared_thread_events, kind), %{count: 1}, %{instance: instance, 
+    :telemetry.execute(Map.fetch!(@shared_thread_events, kind), %{count: 1}, %{
+      instance: instance,
       thread_id: thread_id,
       user_ids: Enum.uniq(user_ids)
     })
@@ -209,9 +220,16 @@ defmodule Sanctum.Telemetry do
   left it (`Sanctum.Vault.standing/2`: `type` and `status`, both nil for
   an entry that no longer stands).
   """
-  @spec vault_entry_changed(Prima.Instance.t(), String.t(), String.t(), atom() | String.t(), map()) :: :ok
+  @spec vault_entry_changed(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          atom() | String.t(),
+          map()
+        ) :: :ok
   def vault_entry_changed(instance, athanor_id, entry_id, verb, meta) when is_map(meta) do
-    :telemetry.execute(@vault_entry_event, %{count: 1}, %{instance: instance, 
+    :telemetry.execute(@vault_entry_event, %{count: 1}, %{
+      instance: instance,
       athanor_id: athanor_id,
       entry_id: entry_id,
       verb: verb,
@@ -229,7 +247,8 @@ defmodule Sanctum.Telemetry do
   def consent_changed(instance, athanor_id, source_ref)
       when is_binary(athanor_id) and is_binary(source_ref),
       do:
-        :telemetry.execute(@consent_changed_event, %{count: 1}, %{instance: instance, 
+        :telemetry.execute(@consent_changed_event, %{count: 1}, %{
+          instance: instance,
           athanor_id: athanor_id,
           source_ref: source_ref
         })
@@ -242,27 +261,45 @@ defmodule Sanctum.Telemetry do
   """
   @spec athanor_archived(Prima.Instance.t(), String.t()) :: :ok
   def athanor_archived(instance, athanor_id) when is_binary(athanor_id),
-    do: :telemetry.execute(@athanor_archived_event, %{count: 1}, %{instance: instance, athanor_id: athanor_id})
+    do:
+      :telemetry.execute(@athanor_archived_event, %{count: 1}, %{
+        instance: instance,
+        athanor_id: athanor_id
+      })
 
   @doc "The API key rows of `athanor_id` changed; readers re-read them."
   @spec api_keys_changed(Prima.Instance.t(), String.t()) :: :ok
   def api_keys_changed(instance, athanor_id) when is_binary(athanor_id),
-    do: :telemetry.execute(@api_keys_event, %{count: 1}, %{instance: instance, athanor_id: athanor_id})
+    do:
+      :telemetry.execute(@api_keys_event, %{count: 1}, %{
+        instance: instance,
+        athanor_id: athanor_id
+      })
 
   @doc "The webhook rows of `athanor_id` changed; readers re-read them."
   @spec webhooks_changed(Prima.Instance.t(), String.t()) :: :ok
   def webhooks_changed(instance, athanor_id) when is_binary(athanor_id),
-    do: :telemetry.execute(@webhooks_event, %{count: 1}, %{instance: instance, athanor_id: athanor_id})
+    do:
+      :telemetry.execute(@webhooks_event, %{count: 1}, %{
+        instance: instance,
+        athanor_id: athanor_id
+      })
 
   @doc """
   The frame credential `credential_id` of `user_id` was suspended or
   revoked: whatever holds an open stream under it re-establishes it at
   once rather than at its next revalidation. No bearer travels.
   """
-  @spec frame_credential_changed(Prima.Instance.t(), String.t(), String.t(), :suspended | :revoked) :: :ok
+  @spec frame_credential_changed(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          :suspended | :revoked
+        ) :: :ok
   def frame_credential_changed(instance, user_id, credential_id, change)
       when is_binary(user_id) and is_binary(credential_id) and change in [:suspended, :revoked] do
-    :telemetry.execute(@frame_credential_event, %{count: 1}, %{instance: instance, 
+    :telemetry.execute(@frame_credential_event, %{count: 1}, %{
+      instance: instance,
       user_id: user_id,
       credential_id: credential_id,
       change: change
@@ -278,7 +315,8 @@ defmodule Sanctum.Telemetry do
   @spec identity_not_descendant(Prima.Instance.t(), String.t(), String.t()) :: :ok
   def identity_not_descendant(instance, identifier, directory)
       when is_binary(identifier) and is_binary(directory) do
-    :telemetry.execute(@identity_not_descendant_event, %{count: 1}, %{instance: instance, 
+    :telemetry.execute(@identity_not_descendant_event, %{count: 1}, %{
+      instance: instance,
       identifier: identifier,
       directory: directory
     })
@@ -293,7 +331,8 @@ defmodule Sanctum.Telemetry do
   @spec identity_stale(Prima.Instance.t(), String.t(), String.t() | nil, pos_integer()) :: :ok
   def identity_stale(instance, identifier, directory, bound_seconds)
       when is_binary(identifier) and is_integer(bound_seconds) do
-    :telemetry.execute(@identity_stale_event, %{count: 1}, %{instance: instance, 
+    :telemetry.execute(@identity_stale_event, %{count: 1}, %{
+      instance: instance,
       identifier: identifier,
       directory: directory,
       bound_seconds: bound_seconds
@@ -328,7 +367,8 @@ defmodule Sanctum.Telemetry do
       })
       when is_map_key(@confirmation_events, kind) and is_binary(athanor_id) and
              is_binary(user_id) and is_binary(ref) and is_binary(operation) do
-    :telemetry.execute(Map.fetch!(@confirmation_events, kind), %{count: 1}, %{instance: instance, 
+    :telemetry.execute(Map.fetch!(@confirmation_events, kind), %{count: 1}, %{
+      instance: instance,
       athanor_id: athanor_id,
       user_id: user_id,
       ref: ref,
@@ -361,7 +401,8 @@ defmodule Sanctum.Telemetry do
         label: label
       })
       when is_binary(athanor_id) and is_binary(user_id) and is_binary(ref) and is_binary(label) do
-    :telemetry.execute(@question_events.opened, %{count: 1}, %{instance: instance, 
+    :telemetry.execute(@question_events.opened, %{count: 1}, %{
+      instance: instance,
       athanor_id: athanor_id,
       user_id: user_id,
       ref: ref,
@@ -371,10 +412,14 @@ defmodule Sanctum.Telemetry do
     })
   end
 
-  def question(instance, stage, athanor_id, user_id, %{ref: ref, expires_at: %DateTime{} = expires_at})
+  def question(instance, stage, athanor_id, user_id, %{
+        ref: ref,
+        expires_at: %DateTime{} = expires_at
+      })
       when stage in [:answered, :expired, :withdrawn] and is_binary(athanor_id) and
              is_binary(user_id) and is_binary(ref) do
-    :telemetry.execute(Map.fetch!(@question_events, stage), %{count: 1}, %{instance: instance, 
+    :telemetry.execute(Map.fetch!(@question_events, stage), %{count: 1}, %{
+      instance: instance,
       athanor_id: athanor_id,
       user_id: user_id,
       ref: ref,

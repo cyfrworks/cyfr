@@ -55,7 +55,8 @@ defmodule Sanctum.Tenancy.Athanors do
   cap before the person's row (`personal_place/1`), or is the
   installation's administrator, minted past it.
   """
-  @spec create_personal(Prima.Instance.t(), map(), [String.t()]) :: {:ok, athanor()} | {:error, term()}
+  @spec create_personal(Prima.Instance.t(), map(), [String.t()]) ::
+          {:ok, athanor()} | {:error, term()}
   def create_personal(instance, %{owner_user_id: user_id} = attrs, slugs)
       when is_binary(user_id) and is_list(slugs) do
     Arca.Athanors.mint(server(instance), hold: [user_id], slugs: slugs, attrs: attrs)
@@ -70,20 +71,24 @@ defmodule Sanctum.Tenancy.Athanors do
   @spec personal_place(Prima.Instance.t()) :: :ok | {:error, term()}
   def personal_place(instance), do: Arca.Athanors.within_caps(server(instance), [:max_athanors])
 
-  @spec get(Prima.Instance.t(), String.t()) :: {:ok, athanor()} | {:error, :not_found | :database_error}
+  @spec get(Prima.Instance.t(), String.t()) ::
+          {:ok, athanor()} | {:error, :not_found | :database_error}
   def get(instance, id) when is_binary(id), do: Arca.Athanors.get(server(instance), id)
 
   @doc """
   A person's own athanor, by its owner. At most one exists per person
   (a unique index on `owner_user_id`).
   """
-  @spec get_by_owner(Prima.Instance.t(), String.t()) :: {:ok, athanor()} | {:error, :not_found | term()}
+  @spec get_by_owner(Prima.Instance.t(), String.t()) ::
+          {:ok, athanor()} | {:error, :not_found | term()}
   def get_by_owner(instance, user_id) when is_binary(user_id),
     do: Arca.Athanors.get_by_owner(server(instance), user_id)
 
   @doc "Find an athanor by slug."
-  @spec get_by_slug(Prima.Instance.t(), String.t()) :: {:ok, athanor()} | {:error, :not_found | :database_error}
-  def get_by_slug(instance, slug) when is_binary(slug), do: Arca.Athanors.get_by_slug(server(instance), slug)
+  @spec get_by_slug(Prima.Instance.t(), String.t()) ::
+          {:ok, athanor()} | {:error, :not_found | :database_error}
+  def get_by_slug(instance, slug) when is_binary(slug),
+    do: Arca.Athanors.get_by_slug(server(instance), slug)
 
   @doc """
   Resolve a route segment: `@<namespace>` names a person's athanor. Only
@@ -91,7 +96,8 @@ defmodule Sanctum.Tenancy.Athanors do
   `include_archived: true` (a read that must still see an archived row —
   `athanor.get`, `unarchive`).
   """
-  @spec by_route_slug(Prima.Instance.t(), String.t(), keyword()) :: {:ok, athanor()} | {:error, :not_found}
+  @spec by_route_slug(Prima.Instance.t(), String.t(), keyword()) ::
+          {:ok, athanor()} | {:error, :not_found}
   def by_route_slug(instance, segment, opts \\ [])
 
   def by_route_slug(instance, "@" <> namespace, opts) when namespace != "" do
@@ -302,7 +308,8 @@ defmodule Sanctum.Tenancy.Athanors do
   not an identity — and a hint another person's athanor already holds is
   no refusal, it just is not the address.
   """
-  @spec person_slug(Prima.Instance.t(), String.t() | nil, String.t()) :: {:ok, String.t()} | {:error, term()}
+  @spec person_slug(Prima.Instance.t(), String.t() | nil, String.t()) ::
+          {:ok, String.t()} | {:error, term()}
   def person_slug(instance, hint, name) do
     if is_binary(hint) and Sanctum.Slug.valid?(hint) and slug_free?(instance, hint),
       do: {:ok, hint},
@@ -334,7 +341,6 @@ defmodule Sanctum.Tenancy.Athanors do
 
       base ->
         case Enum.find(derived_candidates(base), &slug_free?(instance, &1)) do
-
           nil -> {:error, :slug_taken_or_invalid}
           slug -> {:ok, slug}
         end
@@ -354,7 +360,6 @@ defmodule Sanctum.Tenancy.Athanors do
   defp suffixable(base), do: base |> String.slice(0, 36) |> String.trim_trailing("-")
 
   defp slug_free?(instance, slug), do: match?({:error, :not_found}, get_by_slug(instance, slug))
-
 
   @doc """
   Whether `value` is an athanor id (`"ath_..."`) rather than a route slug.

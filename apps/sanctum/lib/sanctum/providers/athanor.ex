@@ -178,7 +178,8 @@ defmodule Sanctum.Providers.Athanor do
       else: {:error, {:invalid_argument, "That athanor is archived"}}
   end
 
-  defp lookup(%Context{instance: instance, athanor_id: id}, nil, _opts) when is_binary(id), do: get(instance, id)
+  defp lookup(%Context{instance: instance, athanor_id: id}, nil, _opts) when is_binary(id),
+    do: get(instance, id)
 
   defp lookup(%Context{}, nil, _opts),
     do: {:error, {:invalid_argument, "No athanor in focus — pass athanor"}}
@@ -188,7 +189,9 @@ defmodule Sanctum.Providers.Athanor do
       get(instance, segment)
     else
       instance
-      |> Athanors.by_route_slug(segment, include_archived: Keyword.get(opts, :include_archived, false))
+      |> Athanors.by_route_slug(segment,
+        include_archived: Keyword.get(opts, :include_archived, false)
+      )
       |> or_not_found(segment)
     end
   end

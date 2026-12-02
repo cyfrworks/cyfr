@@ -194,7 +194,12 @@ defmodule Sanctum.OAuth.RefreshLock do
         {:done, {:error, :database_error}}
 
       {:busy, _peer} ->
-        await_peer(instance, claim_key, recheck_fun, System.monotonic_time(:millisecond) + timeout_ms)
+        await_peer(
+          instance,
+          claim_key,
+          recheck_fun,
+          System.monotonic_time(:millisecond) + timeout_ms
+        )
 
       # The store that holds the claim is the store that holds the bundle:
       # a refresh serialized by nothing is the one thing that must not
@@ -214,9 +219,14 @@ defmodule Sanctum.OAuth.RefreshLock do
 
       :stale ->
         cond do
-          System.monotonic_time(:millisecond) >= deadline -> :timeout
-          peer_holds?(instance, claim_key) -> sleep_then(instance, claim_key, recheck_fun, deadline)
-          true -> :retry
+          System.monotonic_time(:millisecond) >= deadline ->
+            :timeout
+
+          peer_holds?(instance, claim_key) ->
+            sleep_then(instance, claim_key, recheck_fun, deadline)
+
+          true ->
+            :retry
         end
     end
   end

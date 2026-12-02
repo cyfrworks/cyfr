@@ -332,7 +332,8 @@ defmodule Sanctum.SignIn do
   entry of a server with no browser address, and, logged, an address that
   names no scheme and host.
   """
-  @spec audience(Prima.Instance.t(), Sanctum.entry() | nil) :: {:ok, String.t()} | {:error, :unavailable}
+  @spec audience(Prima.Instance.t(), Sanctum.entry() | nil) ::
+          {:ok, String.t()} | {:error, :unavailable}
   def audience(instance, entry), do: home(instance, entry)
 
   # An address served under a path names no audience a request can carry.
@@ -546,7 +547,8 @@ defmodule Sanctum.SignIn do
 
   # A terminal answers a registry request with the registry request it
   # signed, which names no challenge: its nonce finds the challenge.
-  defp by_nonce(instance, 
+  defp by_nonce(
+         instance,
          %Prima.SignIn{purpose: :registry, registry_request: registry} = request,
          lifetime
        ),
@@ -556,7 +558,9 @@ defmodule Sanctum.SignIn do
 
   defp key(instance, challenge), do: {instance.id, :sign_in_request, challenge}
   defp nonce_key(instance, nonce), do: {instance.id, :sign_in_registry_nonce, nonce}
-  defp waiting_key(instance, identifier, ref), do: {instance.id, :sign_in_new_passkey, identifier, ref}
+
+  defp waiting_key(instance, identifier, ref),
+    do: {instance.id, :sign_in_new_passkey, identifier, ref}
 
   @max_waiting 3
 
@@ -593,7 +597,8 @@ defmodule Sanctum.SignIn do
   `:setup_closed`, `:not_set_up`, `:not_standing`, the newcomer's own
   refusals (`Sanctum.Newcomer.admit/3`), `:unavailable`.
   """
-  @spec answer(Prima.Instance.t(), 
+  @spec answer(
+          Prima.Instance.t(),
           String.t()
           | PasskeyAnswer.t()
           | NewPasskey.t()
@@ -883,7 +888,9 @@ defmodule Sanctum.SignIn do
       case {purpose, Arca.DirectoryHeads.get(Prima.Actor.system(instance), identifier)} do
         {_purpose, {:error, :not_found}} ->
           read(
-            Sanctum.IdentityFreshness.fresh!(instance, identifier, directory: Sanctum.directory_url()),
+            Sanctum.IdentityFreshness.fresh!(instance, identifier,
+              directory: Sanctum.directory_url()
+            ),
             :read
           )
 
@@ -932,7 +939,8 @@ defmodule Sanctum.SignIn do
 
   # A device's hello: answered by the key it named, which is paired here
   # with the person's admission.
-  defp done(instance, 
+  defp done(
+         instance,
          %{request: %{purpose: :sign_in}, binding: {:channel, client_id}} = held,
          _answer,
          identifier,
@@ -958,7 +966,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp done(_instance, 
+  defp done(
+         _instance,
          %{request: %{purpose: :sign_in}, binding: {:channel, _id}},
          _answer,
          _id2,
@@ -968,14 +977,30 @@ defmodule Sanctum.SignIn do
        ),
        do: refused(:wrong_key)
 
-  defp done(instance, %{request: %{purpose: :sign_in}} = held, _answer, identifier, key, head, opts) do
+  defp done(
+         instance,
+         %{request: %{purpose: :sign_in}} = held,
+         _answer,
+         identifier,
+         key,
+         head,
+         opts
+       ) do
     with {:ok, user} <- signed_in(instance, identifier, held.admission, head, nil, opts),
          {:ok, token} <- session(instance, user, key, head, opts) do
       {:ok, %{purpose: :sign_in, user: named(instance, user, held[:name]), session_token: token}}
     end
   end
 
-  defp done(instance, %{request: %{purpose: :confirm}} = held, _answer, identifier, key, head, _opts) do
+  defp done(
+         instance,
+         %{request: %{purpose: :confirm}} = held,
+         _answer,
+         identifier,
+         key,
+         head,
+         _opts
+       ) do
     with :ok <- theirs(instance, held.user_id, identifier) do
       proof =
         %{proof: proof(key), kid: key.kid, head: head.head_hash}
@@ -1005,7 +1030,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp done(instance, 
+  defp done(
+         instance,
          %{request: %{purpose: :registry} = request} = held,
          answer,
          identifier,
@@ -1099,9 +1125,14 @@ defmodule Sanctum.SignIn do
   defp signed_in(instance, identifier, admission, head, also, opts) do
     with :ok <- listed(instance, admission, tunnel_peer(opts)) do
       case Users.get_by_identifier(instance, identifier) do
-        {:ok, user} -> redeemed(instance, user, admission, also, opts)
-        {:error, :not_found} -> newcomer(instance, identifier, admission, head, also, tunnel_peer(opts))
-        {:error, _unanswered} -> {:error, :unavailable}
+        {:ok, user} ->
+          redeemed(instance, user, admission, also, opts)
+
+        {:error, :not_found} ->
+          newcomer(instance, identifier, admission, head, also, tunnel_peer(opts))
+
+        {:error, _unanswered} ->
+          {:error, :unavailable}
       end
     end
   end

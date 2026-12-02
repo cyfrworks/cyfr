@@ -217,7 +217,12 @@ defmodule Sanctum.Shares do
          :ok <- usage_days(days),
          {:ok, _share} <- Store.get(actor, share_id),
          {:ok, %{people: people, totals: totals}} <- Usage.usage(actor, share_id, days) do
-      names = people |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, display_name(ctx.instance, &1)})
+      names =
+        people
+        |> Enum.map(& &1.user_id)
+        |> Enum.uniq()
+        |> Map.new(&{&1, display_name(ctx.instance, &1)})
+
       people = Enum.map(people, &Map.put(&1, :display_name, names[&1.user_id]))
       {:ok, %{people: people, totals: totals}}
     end

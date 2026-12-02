@@ -204,7 +204,16 @@ defmodule Sanctum.ApiKey do
         athanor_id: athanor_id
       }
 
-      store_key(ctx.instance, attrs, Map.fetch!(opts, :expectation), key, name, scope_list, tools, now)
+      store_key(
+        ctx.instance,
+        attrs,
+        Map.fetch!(opts, :expectation),
+        key,
+        name,
+        scope_list,
+        tools,
+        now
+      )
     end
   end
 
@@ -325,7 +334,8 @@ defmodule Sanctum.ApiKey do
   end
 
   @doc "Revoke every live key a person created — part of denying them on this server."
-  @spec revoke_all_created_by(Prima.Instance.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  @spec revoke_all_created_by(Prima.Instance.t(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
   def revoke_all_created_by(instance, user_id) when is_binary(user_id) do
     Arca.ApiKeyStorage.revoke_all_created_by(instance, user_id)
   end

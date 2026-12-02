@@ -119,7 +119,8 @@ defmodule Sanctum.SharedThreads do
   @doc "The thread `thread_id`, for a person seated in it."
   @spec get(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
   def get(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, thread} <- seated(instance, user_id, thread_id), do: {:ok, view(instance, thread, user_id)}
+    with {:ok, thread} <- seated(instance, user_id, thread_id),
+         do: {:ok, view(instance, thread, user_id)}
   end
 
   @doc """
@@ -192,8 +193,10 @@ defmodule Sanctum.SharedThreads do
   after `after_seq:` (default 0), at most `limit:` (default and ceiling
   `Arca.SharedMessages.max_page/0`).
   """
-  @spec messages(Prima.Instance.t(), String.t(), String.t(), keyword()) :: {:ok, [map()]} | {:error, term()}
-  def messages(instance, user_id, thread_id, opts \\ []) when is_binary(user_id) and is_binary(thread_id) do
+  @spec messages(Prima.Instance.t(), String.t(), String.t(), keyword()) ::
+          {:ok, [map()]} | {:error, term()}
+  def messages(instance, user_id, thread_id, opts \\ [])
+      when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
       case Arca.SharedMessages.list(server(instance), thread_id, opts) do
         {:ok, rows} -> {:ok, Enum.map(rows, &message/1)}
@@ -291,7 +294,8 @@ defmodule Sanctum.SharedThreads do
     end
   end
 
-  def create(_instance, _user_id, _title), do: {:error, {:invalid_argument, "A thread needs a title"}}
+  def create(_instance, _user_id, _title),
+    do: {:error, {:invalid_argument, "A thread needs a title"}}
 
   @doc """
   The active pair of `user_id` and `other`, made when there is none, for
@@ -320,11 +324,18 @@ defmodule Sanctum.SharedThreads do
   end
 
   @doc "Give the thread a new title; a pair has none."
-  @spec rename(Prima.Instance.t(), String.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
-  def rename(instance, user_id, thread_id, title) when is_binary(user_id) and is_binary(thread_id) do
+  @spec rename(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
+          {:ok, thread()} | {:error, term()}
+  def rename(instance, user_id, thread_id, title)
+      when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id),
          {:ok, title} <- title(title) do
-      changed(instance, Arca.SharedThreads.rename(server(instance), thread_id, user_id, title), user_id, thread_id)
+      changed(
+        instance,
+        Arca.SharedThreads.rename(server(instance), thread_id, user_id, title),
+        user_id,
+        thread_id
+      )
     end
   end
 
@@ -332,15 +343,26 @@ defmodule Sanctum.SharedThreads do
   @spec archive(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
   def archive(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
-      changed(instance, Arca.SharedThreads.archive(server(instance), thread_id, user_id), user_id, thread_id)
+      changed(
+        instance,
+        Arca.SharedThreads.archive(server(instance), thread_id, user_id),
+        user_id,
+        thread_id
+      )
     end
   end
 
   @doc "Reopen an archived thread; a pair, once ended, stays ended."
-  @spec unarchive(Prima.Instance.t(), String.t(), String.t()) :: {:ok, thread()} | {:error, term()}
+  @spec unarchive(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, thread()} | {:error, term()}
   def unarchive(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
-      changed(instance, Arca.SharedThreads.unarchive(server(instance), thread_id, user_id), user_id, thread_id)
+      changed(
+        instance,
+        Arca.SharedThreads.unarchive(server(instance), thread_id, user_id),
+        user_id,
+        thread_id
+      )
     end
   end
 
@@ -349,7 +371,8 @@ defmodule Sanctum.SharedThreads do
   archives the thread, and a pair ends when either leaves. Answers
   whether the thread ended.
   """
-  @spec leave(Prima.Instance.t(), String.t(), String.t()) :: {:ok, %{ended: boolean()}} | {:error, term()}
+  @spec leave(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, %{ended: boolean()}} | {:error, term()}
   def leave(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
     case Arca.SharedThreadMembers.leave(server(instance), thread_id, user_id) do
       {:ok, %{ended: ended}} ->
@@ -373,8 +396,10 @@ defmodule Sanctum.SharedThreads do
   of who is here. A person seated already, or an identifier invited
   already, is answered `:added` too.
   """
-  @spec add(Prima.Instance.t(), String.t(), String.t(), target()) :: {:ok, :added} | {:error, term()}
-  def add(instance, user_id, thread_id, target) when is_binary(user_id) and is_binary(thread_id) do
+  @spec add(Prima.Instance.t(), String.t(), String.t(), target()) ::
+          {:ok, :added} | {:error, term()}
+  def add(instance, user_id, thread_id, target)
+      when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, thread} <- seated(instance, user_id, thread_id),
          :ok <- not_pair(thread) do
       added(instance, user_id, thread, target)
@@ -455,11 +480,18 @@ defmodule Sanctum.SharedThreads do
   identifier (`identifier:`) once their invitation is no longer there to
   withdraw; a person removing themselves leaves. A pair loses no one.
   """
-  @spec remove(Prima.Instance.t(), String.t(), String.t(), [user_id: String.t()] | [identifier: String.t()]) ::
+  @spec remove(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          [user_id: String.t()] | [identifier: String.t()]
+        ) ::
           :ok | {:error, term()}
-  def remove(instance, user_id, thread_id, user_id: user_id), do: left(leave(instance, user_id, thread_id))
+  def remove(instance, user_id, thread_id, user_id: user_id),
+    do: left(leave(instance, user_id, thread_id))
 
-  def remove(instance, user_id, thread_id, target) when is_binary(user_id) and is_binary(thread_id) do
+  def remove(instance, user_id, thread_id, target)
+      when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, thread} <- seated(instance, user_id, thread_id),
          :ok <- not_pair(thread) do
       removed(instance, user_id, thread, target)
@@ -509,7 +541,8 @@ defmodule Sanctum.SharedThreads do
   @spec withdraw(Prima.Instance.t(), String.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def withdraw(instance, user_id, thread_id, identifier)
       when is_binary(user_id) and is_binary(thread_id) and is_binary(identifier) do
-    with {:ok, thread} <- seated(instance, user_id, thread_id), do: withdrawn(instance, user_id, thread, identifier)
+    with {:ok, thread} <- seated(instance, user_id, thread_id),
+         do: withdrawn(instance, user_id, thread, identifier)
   end
 
   @doc """
@@ -518,9 +551,11 @@ defmodule Sanctum.SharedThreads do
   for it, since a seat must not outlive the eject — and answer how many
   threads held one. Each thread's people are told.
   """
-  @spec withdraw_identifier(Prima.Instance.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  @spec withdraw_identifier(Prima.Instance.t(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
   def withdraw_identifier(instance, identifier) when is_binary(identifier) and identifier != "" do
-    with {:ok, thread_ids} <- Arca.SharedThreadMembers.withdraw_identifier(server(instance), identifier) do
+    with {:ok, thread_ids} <-
+           Arca.SharedThreadMembers.withdraw_identifier(server(instance), identifier) do
       Enum.each(thread_ids, &announce(instance, :changed, &1))
       {:ok, length(thread_ids)}
     end
@@ -611,7 +646,11 @@ defmodule Sanctum.SharedThreads do
       filename = display_name(file[:filename])
       stored = "#{index}-#{stored_name(filename)}"
 
-      case Arca.put_if_none_match(server(instance), blob(thread_id, message_id, stored), file.bytes) do
+      case Arca.put_if_none_match(
+             server(instance),
+             blob(thread_id, message_id, stored),
+             file.bytes
+           ) do
         :ok ->
           ref = %{
             "filename" => filename,
@@ -743,10 +782,14 @@ defmodule Sanctum.SharedThreads do
   there too (`Arca.SharedThreadMembers.seat/5`). A person seated already
   keeps the seat they hold.
   """
-  @spec seat_invited(Prima.Instance.t(), String.t(), String.t(), String.t(), (-> :ok | {:error, term()})) ::
+  @spec seat_invited(Prima.Instance.t(), String.t(), String.t(), String.t(), (-> :ok
+                                                                                 | {:error,
+                                                                                    term()})) ::
           :ok | {:error, term()}
   def seat_invited(instance, thread_id, user_id, issuer, verify) when is_function(verify, 0) do
-    case Arca.SharedThreadMembers.seat(server(instance), thread_id, user_id, issuer, verify: verify) do
+    case Arca.SharedThreadMembers.seat(server(instance), thread_id, user_id, issuer,
+           verify: verify
+         ) do
       {:ok, _seat} -> :ok
       {:error, :conflict} -> :ok
       {:error, reason} -> {:error, reason}
@@ -782,13 +825,15 @@ defmodule Sanctum.SharedThreads do
 
   @doc "Tell a thread's people, once an invitation's seat in it committed."
   @spec joined(Prima.Instance.t(), String.t()) :: :ok
-  def joined(instance, thread_id) when is_binary(thread_id), do: announce(instance, :changed, thread_id)
+  def joined(instance, thread_id) when is_binary(thread_id),
+    do: announce(instance, :changed, thread_id)
 
   @doc """
   The title of the thread `thread_id` names, read by the server for the
   invitation and sign-in pages before anyone is seated: a pair has none.
   """
-  @spec title_of(Prima.Instance.t(), String.t()) :: {:ok, String.t() | nil} | {:error, :not_found | :unavailable}
+  @spec title_of(Prima.Instance.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, :not_found | :unavailable}
   def title_of(instance, thread_id) when is_binary(thread_id) do
     case Arca.SharedThreads.get(server(instance), thread_id) do
       {:ok, %{title: title}} -> {:ok, title}
@@ -801,8 +846,10 @@ defmodule Sanctum.SharedThreads do
   Whether the thread `thread_id` is active and `user_id` sits in it, read
   by the server: an invitation's issuer check.
   """
-  @spec active_seat?(Prima.Instance.t(), String.t(), String.t()) :: {:ok, boolean()} | {:error, :unavailable}
-  def active_seat?(instance, user_id, thread_id) when is_binary(user_id) and is_binary(thread_id) do
+  @spec active_seat?(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, boolean()} | {:error, :unavailable}
+  def active_seat?(instance, user_id, thread_id)
+      when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, %{status: "active"}} <- Arca.SharedThreads.get(server(instance), thread_id),
          {:ok, _seat} <- Arca.SharedThreadMembers.find(server(instance), thread_id, user_id) do
       {:ok, true}

@@ -852,7 +852,8 @@ defmodule Sanctum.Consent.Authz do
        when is_binary(id) and id != "",
        do: named_asker("key", key_name(ctx, id))
 
-  defp asker(%Context{instance: instance, session_token_hash: hash}) when is_binary(hash) and hash != "" do
+  defp asker(%Context{instance: instance, session_token_hash: hash})
+       when is_binary(hash) and hash != "" do
     case Arca.SessionStorage.get_session(instance, hash) do
       {:ok, %{provider: provider, inserted_at: %DateTime{} = since}} ->
         "session"
@@ -879,7 +880,8 @@ defmodule Sanctum.Consent.Authz do
     end
   end
 
-  defp asked_at(%Context{instance: instance, entry: entry}), do: Sanctum.address(instance, entry) || Sanctum.shared_address(instance)
+  defp asked_at(%Context{instance: instance, entry: entry}),
+    do: Sanctum.address(instance, entry) || Sanctum.shared_address(instance)
 
   # The name is cut to at most 255 bytes at a UTF-8 boundary, never 255
   # graphemes, so however many bytes its characters take the asker stays
@@ -945,7 +947,8 @@ defmodule Sanctum.Consent.Authz do
   @doc false
   # A duration setting of this domain, in whole positive seconds: an
   # unreadable store is `:unavailable`, and an uninstalled roster raises.
-  @spec seconds_setting(Prima.Instance.t(), String.t()) :: {:ok, pos_integer()} | {:error, :unavailable}
+  @spec seconds_setting(Prima.Instance.t(), String.t()) ::
+          {:ok, pos_integer()} | {:error, :unavailable}
   def seconds_setting(instance, key) when is_binary(key) do
     case Arca.PlatformSettings.effective(instance, key) do
       {:ok, seconds} when is_integer(seconds) and seconds > 0 ->

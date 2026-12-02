@@ -168,7 +168,11 @@ defmodule Sanctum do
     do: {:error, {:addresses, "is not a map of a private and a browser address"}}
 
   defp origin?(origin) when is_binary(origin) do
-    match?(%URI{scheme: scheme, host: host} when scheme in ["http", "https"] and is_binary(host) and host != "", URI.parse(origin))
+    match?(
+      %URI{scheme: scheme, host: host}
+      when scheme in ["http", "https"] and is_binary(host) and host != "",
+      URI.parse(origin)
+    )
   end
 
   defp origin?(_other), do: false

@@ -52,11 +52,15 @@ defmodule Sanctum.Door do
   (the module doc). No side effect: a sign-in path that acts on the answer
   asks `sign_in/2`.
   """
-  @spec admit_person(Prima.Instance.t(), %{required(:id) => String.t(), optional(atom()) => term()}) :: verdict()
+  @spec admit_person(Prima.Instance.t(), %{
+          required(:id) => String.t(),
+          optional(atom()) => term()
+        }) :: verdict()
   def admit_person(instance, %{id: user_id}) when is_binary(user_id) do
     case identity(instance, user_id) do
       {:ok, %{identifier: identifier}} when is_binary(identifier) ->
-        with :no <- deny_arm(instance, user_id, identifier), :no <- remote_arms(instance, identifier) do
+        with :no <- deny_arm(instance, user_id, identifier),
+             :no <- remote_arms(instance, identifier) do
           {:error, :not_allowed}
         end
 
@@ -233,7 +237,8 @@ defmodule Sanctum.Door do
   end
 
   defp remote_arms(instance, identifier) do
-    with :no <- admits(Store.wildcard(instance)), do: admits(Store.allowed(instance, "identifier", identifier))
+    with :no <- admits(Store.wildcard(instance)),
+         do: admits(Store.allowed(instance, "identifier", identifier))
   end
 
   defp admits({:ok, true}), do: {:ok, :allowed}

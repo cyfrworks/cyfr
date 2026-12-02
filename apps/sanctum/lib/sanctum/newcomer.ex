@@ -127,7 +127,14 @@ defmodule Sanctum.Newcomer do
          name = account_name(account),
          :ok <- admissible(instance, admission, account, name, Keyword.get(opts, :peer)),
          {:ok, person} <-
-           mint(instance, admission, account, name, Keyword.get(opts, :also), Keyword.get(opts, :peer)) do
+           mint(
+             instance,
+             admission,
+             account,
+             name,
+             Keyword.get(opts, :also),
+             Keyword.get(opts, :peer)
+           ) do
       committed(instance, admission, person)
     end
   end
@@ -176,7 +183,9 @@ defmodule Sanctum.Newcomer do
   """
   @spec setup_token?(Prima.Instance.t(), term()) :: boolean()
   def setup_token?(instance, token),
-    do: Prima.Device.setup_token?(token) and admissible(instance, {:setup, token}, :none, nil, nil) == :ok
+    do:
+      Prima.Device.setup_token?(token) and
+        admissible(instance, {:setup, token}, :none, nil, nil) == :ok
 
   # ---- before the transaction ----------------------------------------------
 
@@ -413,7 +422,9 @@ defmodule Sanctum.Newcomer do
     end
   end
 
-  defp seated(instance, {:invitation, hash}, person), do: Sanctum.Invitations.announce(instance, hash, person.id)
+  defp seated(instance, {:invitation, hash}, person),
+    do: Sanctum.Invitations.announce(instance, hash, person.id)
+
   defp seated(_instance, _admission, _person), do: :ok
 
   defp filled(instance, person), do: Sanctum.Provisioning.after_sign_in(instance, person.id)

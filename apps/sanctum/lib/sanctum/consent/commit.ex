@@ -2771,7 +2771,8 @@ defmodule Sanctum.Consent.Commit do
           )
         end
       else
-        Arca.ConsentStorage.mint_profile_with_revision(ctx.instance, 
+        Arca.ConsentStorage.mint_profile_with_revision(
+          ctx.instance,
           %{
             id: profile_id,
             athanor_id: ctx.athanor_id,

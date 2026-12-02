@@ -272,7 +272,13 @@ defmodule Sanctum.Pairing do
          {:ok, head} <- account_head(ctx.instance, user_id),
          :ok <- consumed(ctx.instance, proof),
          {:ok, certificate} <-
-           DeviceCerts.issue(ctx.instance, client, head, ctx.entry, Sanctum.Link.via(ctx.instance, ctx.entry, ctx.peer)) do
+           DeviceCerts.issue(
+             ctx.instance,
+             client,
+             head,
+             ctx.entry,
+             Sanctum.Link.via(ctx.instance, ctx.entry, ctx.peer)
+           ) do
       {:ok, %{client_id: client_id, certificate: certificate}}
     end
   end
@@ -379,7 +385,8 @@ defmodule Sanctum.Pairing do
           :ok = unlinked(ctx.instance, row)
 
           :ok =
-            Sanctum.Telemetry.sessions_revoked(ctx.instance, 
+            Sanctum.Telemetry.sessions_revoked(
+              ctx.instance,
               row.user_id,
               :device_removed,
               row.revoked_session_hashes
@@ -406,7 +413,9 @@ defmodule Sanctum.Pairing do
 
   defp retired(actor, %{id: id}), do: Arca.PairedClients.revoke(actor, id)
 
-  defp unlinked(instance, %{source_kind: "install", source_id: peer}), do: Sanctum.Link.changed(instance, [peer])
+  defp unlinked(instance, %{source_kind: "install", source_id: peer}),
+    do: Sanctum.Link.changed(instance, [peer])
+
   defp unlinked(_instance, _client), do: :ok
 
   @doc """
@@ -616,7 +625,8 @@ defmodule Sanctum.Pairing do
   def installs(%Context{platform_admin: true, instance: instance}) do
     case Arca.PairedClients.installs(Prima.Actor.system(instance)) do
       {:ok, rows} ->
-        names = rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(instance, &1)})
+        names =
+          rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(instance, &1)})
 
         {:ok,
          Enum.map(rows, fn row ->
@@ -660,7 +670,9 @@ defmodule Sanctum.Pairing do
   # minute (`Sanctum.DeviceUnlock.storage/3`), unknown when it reported
   # nothing; a passkey reports nothing at all.
   defp holder_storage(_instance, %{holder_kind: nil}), do: nil
-  defp holder_storage(instance, row), do: Sanctum.DeviceUnlock.storage(instance, row.athanor_id, row.id)
+
+  defp holder_storage(instance, row),
+    do: Sanctum.DeviceUnlock.storage(instance, row.athanor_id, row.id)
 
   # ---------------------------------------------------------------------------
   # Proofs
@@ -718,7 +730,8 @@ defmodule Sanctum.Pairing do
   """
   @spec restore_checklist(Context.t()) ::
           {:ok, map() | nil} | {:error, :unauthenticated | :unavailable}
-  def restore_checklist(%Context{instance: instance, user_id: user_id}) when is_binary(user_id) and user_id != "" do
+  def restore_checklist(%Context{instance: instance, user_id: user_id})
+      when is_binary(user_id) and user_id != "" do
     case Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(instance), user_id) do
       {:ok, %{api_keys: [], webhooks: []}} -> {:ok, nil}
       {:ok, list} -> {:ok, list}

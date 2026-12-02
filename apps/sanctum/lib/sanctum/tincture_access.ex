@@ -51,14 +51,17 @@ defmodule Sanctum.TinctureAccess do
   visibility is still decided by whether an active public profile exists
   (`get_public/3`).
   """
-  @spec public_context(Prima.Instance.t(), String.t()) :: {:ok, Context.t()} | {:error, :not_found | :unavailable}
+  @spec public_context(Prima.Instance.t(), String.t()) ::
+          {:ok, Context.t()} | {:error, :not_found | :unavailable}
   def public_context(instance, "@" <> namespace) when namespace != "",
     do: public_in(instance, Sanctum.Tenancy.Athanors.get_by_slug(instance, namespace))
 
   def public_context(_instance, _segment), do: {:error, :not_found}
 
   defp public_in(instance, {:ok, %{id: id, status: "active"}}) when is_binary(id),
-    do: {:ok, Context.build(instance: instance, athanor_id: id, scope: :athanor, authenticated: false)}
+    do:
+      {:ok,
+       Context.build(instance: instance, athanor_id: id, scope: :athanor, authenticated: false)}
 
   defp public_in(_instance, {:ok, _inactive}), do: {:error, :not_found}
   defp public_in(_instance, {:error, :not_found}), do: {:error, :not_found}

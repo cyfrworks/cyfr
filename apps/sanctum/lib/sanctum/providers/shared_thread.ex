@@ -192,7 +192,8 @@ defmodule Sanctum.Providers.SharedThread do
   defp act(ctx, %{"action" => "pair", "user" => other}) when is_binary(other),
     do: SharedThreads.pair(ctx.instance, ctx.user_id, other)
 
-  defp act(ctx, %{"action" => "get", "thread" => id}), do: SharedThreads.get(ctx.instance, ctx.user_id, id)
+  defp act(ctx, %{"action" => "get", "thread" => id}),
+    do: SharedThreads.get(ctx.instance, ctx.user_id, id)
 
   defp act(ctx, %{"action" => "list"}) do
     with {:ok, threads} <- SharedThreads.list(ctx.instance, ctx.user_id),

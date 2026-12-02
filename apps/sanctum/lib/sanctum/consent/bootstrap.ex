@@ -424,7 +424,8 @@ defmodule Sanctum.Consent.Bootstrap do
          {:ok, digests} <-
            compute_digests(shape, Prima.Digest.sha256(blob_json), List.wrap(binding)),
          {:ok, activation_json} <- JCS.encode(activation.graph) do
-      insert({ctx, claim},
+      insert(
+        {ctx, claim},
         source_ref,
         blob_json,
         digests,
@@ -805,7 +806,8 @@ defmodule Sanctum.Consent.Bootstrap do
          {:ok, binding} <-
            kept_binding(ctx, {profile, head, refs}, entry, source_ref) do
       revise =
-        &revise_with({ctx, claim},
+        &revise_with(
+          {ctx, claim},
           entry,
           source_ref,
           {profile, head},
@@ -818,7 +820,8 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
-  defp revise_with({ctx, claim},
+  defp revise_with(
+         {ctx, claim},
          entry,
          source_ref,
          {profile, head},
@@ -837,7 +840,8 @@ defmodule Sanctum.Consent.Bootstrap do
          :ok <- revisable(head, digests, activation.graph, vouched),
          {:ok, activation_json} <- JCS.encode(activation.graph),
          {:ok, _consent} <-
-           Arca.ConsentStorage.insert_revision(ctx.instance, 
+           Arca.ConsentStorage.insert_revision(
+             ctx.instance,
              %{
                athanor_id: ctx.athanor_id,
                profile_id: profile.id,
@@ -961,7 +965,8 @@ defmodule Sanctum.Consent.Bootstrap do
     # must not leave an orphan profile with a NULL head — and under the
     # claim, held in the same transaction.
     with {:ok, _consent} <-
-           Arca.ConsentStorage.mint_profile_with_revision(ctx.instance, 
+           Arca.ConsentStorage.mint_profile_with_revision(
+             ctx.instance,
              %{
                id: profile_id,
                athanor_id: ctx.athanor_id,

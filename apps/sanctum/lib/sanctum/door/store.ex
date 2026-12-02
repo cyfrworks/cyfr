@@ -64,7 +64,8 @@ defmodule Sanctum.Door.Store do
     end
   end
 
-  @spec get(Prima.Instance.t(), String.t()) :: {:ok, entry()} | {:error, :not_found | :database_error}
+  @spec get(Prima.Instance.t(), String.t()) ::
+          {:ok, entry()} | {:error, :not_found | :database_error}
   def get(instance, id) when is_binary(id), do: Doors.get(actor(instance), id)
 
   @typedoc """
@@ -105,7 +106,13 @@ defmodule Sanctum.Door.Store do
   transaction (`Sanctum.Invitations`) and rolls back on `{:error,
   :denied}`. `opts` and the label as `allow/5` writes them.
   """
-  @spec allow_unless_denied(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
+  @spec allow_unless_denied(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          write_opts()
+        ) ::
           {:ok, entry()} | {:error, :denied | term()}
   def allow_unless_denied(instance, "identifier" = kind, value, added_by, opts \\ [])
       when is_binary(value) do
@@ -211,7 +218,8 @@ defmodule Sanctum.Door.Store do
   """
   @spec request(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, :created | :existing, entry()} | {:error, term()}
-  def request(instance, "identifier" = kind, value, requested_by, opts \\ []) when is_binary(value) do
+  def request(instance, "identifier" = kind, value, requested_by, opts \\ [])
+      when is_binary(value) do
     opts = Keyword.validate!(opts, [:note, :label])
 
     label = opts[:label]

@@ -36,7 +36,8 @@ defmodule Sanctum.Tenancy.Users do
   The person a person identifier names here, by their identity row
   (`Arca.PersonIdentities.lookup_identifier/2`).
   """
-  @spec get_by_identifier(Prima.Instance.t(), String.t()) :: {:ok, user()} | {:error, :not_found | :database_error}
+  @spec get_by_identifier(Prima.Instance.t(), String.t()) ::
+          {:ok, user()} | {:error, :not_found | :database_error}
   def get_by_identifier(instance, identifier) when is_binary(identifier) do
     case Arca.PersonIdentities.lookup_identifier(server(instance), identifier) do
       {:ok, %{user_id: user_id}} -> get(instance, user_id)
@@ -58,7 +59,8 @@ defmodule Sanctum.Tenancy.Users do
          do: {:ok, row.identifier}
   end
 
-  @spec get(Prima.Instance.t(), String.t()) :: {:ok, user()} | {:error, :not_found | :database_error}
+  @spec get(Prima.Instance.t(), String.t()) ::
+          {:ok, user()} | {:error, :not_found | :database_error}
   def get(instance, id), do: Arca.Users.get(server(instance), id)
 
   @doc """
@@ -115,14 +117,16 @@ defmodule Sanctum.Tenancy.Users do
   cannot answer is false.
   """
   @spec own_athanor?(Prima.Instance.t(), String.t() | nil, String.t() | nil) :: boolean()
-  def own_athanor?(instance, user_id, athanor_id) when is_binary(user_id) and is_binary(athanor_id) do
+  def own_athanor?(instance, user_id, athanor_id)
+      when is_binary(user_id) and is_binary(athanor_id) do
     match?({:ok, %{owner_user_id: ^user_id}}, Athanors.get(instance, athanor_id))
   end
 
   def own_athanor?(_instance, _user_id, _athanor_id), do: false
 
   @doc "The identity whose cyfr.run namespace this is, if any."
-  @spec get_by_namespace(Prima.Instance.t(), String.t()) :: {:ok, user()} | {:error, :not_found | :database_error}
+  @spec get_by_namespace(Prima.Instance.t(), String.t()) ::
+          {:ok, user()} | {:error, :not_found | :database_error}
   def get_by_namespace(instance, namespace) when is_binary(namespace) and namespace != "",
     do: Arca.Users.get_by_namespace(server(instance), namespace)
 
@@ -143,7 +147,8 @@ defmodule Sanctum.Tenancy.Users do
   (`:no_account`); `by` no longer able to act as an administrator is
   refused `:not_admin`.
   """
-  @spec mark_platform_admin(Prima.Instance.t(), user(), String.t()) :: {:ok, user()} | {:error, term()}
+  @spec mark_platform_admin(Prima.Instance.t(), user(), String.t()) ::
+          {:ok, user()} | {:error, term()}
   def mark_platform_admin(instance, %{id: user_id}, by) when is_binary(by) do
     with {:ok, identifier} <- account_identifier(instance, user_id),
          do:
@@ -161,9 +166,11 @@ defmodule Sanctum.Tenancy.Users do
   capability once the context is next established (`Sanctum.Caller`'s
   memo).
   """
-  @spec clear_platform_admin(Prima.Instance.t(), user(), String.t()) :: {:ok, user()} | {:error, term()}
+  @spec clear_platform_admin(Prima.Instance.t(), user(), String.t()) ::
+          {:ok, user()} | {:error, term()}
   def clear_platform_admin(instance, %{id: user_id}, by) when is_binary(by),
-    do: relinked(instance, Arca.Users.set_platform_admin(server(instance), user_id, false, by: by))
+    do:
+      relinked(instance, Arca.Users.set_platform_admin(server(instance), user_id, false, by: by))
 
   # A person's standing changed once it committed: the link reads every
   # connected peer again (`Sanctum.Link.changed_all/1`), since their
@@ -348,10 +355,12 @@ defmodule Sanctum.Tenancy.Users do
   # (`Arca.AthanorCensus`), so a reopen and a mint at the last place cannot
   # both land.
   defp restorable(instance, %{athanor: %{status: "archived"}}),
-    do: Sanctum.Tenancy.Caps.check_counted(instance, :max_athanors, fn -> Athanors.count(instance) end)
+    do:
+      Sanctum.Tenancy.Caps.check_counted(instance, :max_athanors, fn ->
+        Athanors.count(instance)
+      end)
 
   defp restorable(_instance, _rows), do: :ok
-
 
   # The caller's person, carrying the standing the transition committed.
   defp standing(%{} = user, %{} = committed) do

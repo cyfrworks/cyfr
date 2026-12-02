@@ -501,5 +501,4 @@ defmodule Sanctum.Tenancy do
 
   def platform_admin?(_instance, %{status: "active", platform_admin_at: %DateTime{}}), do: true
   def platform_admin?(_instance, _user), do: false
-
 end

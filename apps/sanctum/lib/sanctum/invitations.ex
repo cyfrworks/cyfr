@@ -320,7 +320,13 @@ defmodule Sanctum.Invitations do
   there (`Sanctum.SignIn`), so a pairing refused leaves the invitation
   unspent and its installation unlisted.
   """
-  @spec redeem_for(Prima.Instance.t(), term(), String.t(), Sanctum.ClientIp.peer() | nil, keyword()) ::
+  @spec redeem_for(
+          Prima.Instance.t(),
+          term(),
+          String.t(),
+          Sanctum.ClientIp.peer() | nil,
+          keyword()
+        ) ::
           {:ok, map() | :unspent}
           | {:error, :invitation_invalid | {:door, :denied} | :unavailable | term()}
   def redeem_for(instance, code_hash, user_id, peer \\ nil, opts \\ []) when is_binary(user_id) do
@@ -441,7 +447,8 @@ defmodule Sanctum.Invitations do
   and a deny of the issuer take too, so the seat and a removal of the
   issuer decide in one order. `:invitation_invalid` otherwise.
   """
-  @spec issuer_seated(Prima.Instance.t(), map()) :: :ok | {:error, :invitation_invalid | :unavailable}
+  @spec issuer_seated(Prima.Instance.t(), map()) ::
+          :ok | {:error, :invitation_invalid | :unavailable}
   def issuer_seated(instance, %{issued_by: issuer, thread_id: thread_id} = invitation)
       when is_binary(thread_id) do
     with {:ok, _user} <- issuer(instance, invitation), do: seated(instance, issuer, thread_id)
@@ -452,7 +459,8 @@ defmodule Sanctum.Invitations do
   # already listed or removed here refuses the redemption, which writes
   # nothing.
   defp installed(instance, %{tunnel_key: <<_::256>> = key}, user_id) do
-    with {:ok, %{id: athanor_id}} <- Arca.Athanors.get_by_owner(Prima.Actor.system(instance), user_id),
+    with {:ok, %{id: athanor_id}} <-
+           Arca.Athanors.get_by_owner(Prima.Actor.system(instance), user_id),
          {:ok, _row} <-
            Arca.PairedClients.record_install(Prima.Actor.in_athanor(instance, athanor_id), %{
              user_id: user_id,
@@ -507,7 +515,8 @@ defmodule Sanctum.Invitations do
     if admin?(ctx), do: :ok, else: {:error, :platform_admin_required}
   end
 
-  def issuable(%Context{user_id: user_id, instance: instance}, thread_id) when is_binary(thread_id) do
+  def issuable(%Context{user_id: user_id, instance: instance}, thread_id)
+      when is_binary(thread_id) do
     case SharedThreads.get(instance, user_id, thread_id) do
       {:ok, %{kind: "pair"}} -> {:error, {:shared_thread, :pair}}
       {:ok, %{status: "active"}} -> :ok
@@ -662,9 +671,14 @@ defmodule Sanctum.Invitations do
   # seated there. Answers the thread's title, or none.
   defp named_place(instance, %{thread_id: nil, issued_by: issuer}) do
     case Users.get(instance, issuer) do
-      {:ok, user} -> if Sanctum.Tenancy.platform_admin?(instance, user), do: {:ok, nil}, else: invalid()
-      {:error, :not_found} -> invalid()
-      {:error, reason} -> {:error, unavailable(reason)}
+      {:ok, user} ->
+        if Sanctum.Tenancy.platform_admin?(instance, user), do: {:ok, nil}, else: invalid()
+
+      {:error, :not_found} ->
+        invalid()
+
+      {:error, reason} ->
+        {:error, unavailable(reason)}
     end
   end
 

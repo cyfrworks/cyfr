@@ -171,7 +171,9 @@ defmodule Sanctum.Provisioning do
   end
 
   defp fill_after_sign_in(_instance, %{provisioned_at: %DateTime{}}, _ctx), do: :ok
-  defp fill_after_sign_in(instance, athanor, ctx), do: request_fill(instance, athanor, ctx, "sign_in")
+
+  defp fill_after_sign_in(instance, athanor, ctx),
+    do: request_fill(instance, athanor, ctx, "sign_in")
 
   @doc """
   Mint the person's own athanor inside their admission's transaction
@@ -248,7 +250,9 @@ defmodule Sanctum.Provisioning do
         :ok
 
       {:ok, athanor} ->
-        if fill_state(ctx.instance, athanor) == :unfilled, do: request_fill(ctx.instance, athanor, ctx, "first_need")
+        if fill_state(ctx.instance, athanor) == :unfilled,
+          do: request_fill(ctx.instance, athanor, ctx, "first_need")
+
         :ok
 
       _ ->
@@ -270,7 +274,8 @@ defmodule Sanctum.Provisioning do
     * `:unavailable` — the claim could not be read, or there is no athanor.
   """
   @spec status(Context.t()) :: :ready | :filling | :failed | :unfilled | :unavailable
-  def status(%Context{athanor_id: athanor_id, instance: instance}) when is_binary(athanor_id) and athanor_id != "" do
+  def status(%Context{athanor_id: athanor_id, instance: instance})
+      when is_binary(athanor_id) and athanor_id != "" do
     case Athanors.get(instance, athanor_id) do
       {:ok, %{provisioned_at: %DateTime{}}} -> :ready
       {:ok, athanor} -> fill_state(instance, athanor)
@@ -289,13 +294,13 @@ defmodule Sanctum.Provisioning do
     case Claims.current(actor(instance, athanor_id)) do
       {:ok, claim} ->
         cond do
-          Claims.live?(claim) -> :filling
-          recently_failed?(athanor, claim) -> :failed
+          Claims.live?(instance, claim) -> :filling
+          recently_failed?(instance, athanor, claim) -> :failed
           true -> :unfilled
         end
 
       {:error, :not_found} ->
-        if recently_failed?(athanor, nil), do: :failed, else: :unfilled
+        if recently_failed?(instance, athanor, nil), do: :failed, else: :unfilled
 
       {:error, _} ->
         :unavailable
@@ -309,13 +314,13 @@ defmodule Sanctum.Provisioning do
   #
   # Only automatic fills back off. `athanor.provision` reaches `provision/3`
   # directly, so a person who asks is never told to wait.
-  defp recently_failed?(_athanor, %{outcome: "failed"} = claim),
-    do: Claims.age_ms(claim) < @retry_after_failure_ms
+  defp recently_failed?(instance, _athanor, %{outcome: "failed"} = claim),
+    do: Claims.age_ms(instance, claim) < @retry_after_failure_ms
 
-  defp recently_failed?(%{provisioning_failed_at: %DateTime{} = failed_at}, _claim),
+  defp recently_failed?(_instance, %{provisioning_failed_at: %DateTime{} = failed_at}, _claim),
     do: DateTime.diff(DateTime.utc_now(), failed_at, :millisecond) < @retry_after_failure_ms
 
-  defp recently_failed?(_athanor, _claim), do: false
+  defp recently_failed?(_instance, _athanor, _claim), do: false
 
   @doc """
   Ask for the fill if needed, and say whether the athanor can run a turn
@@ -432,10 +437,18 @@ defmodule Sanctum.Provisioning do
   to, so it waits — but one held athanor must not keep the boot from the
   next, which is what the bound is for.
   """
-  @spec await_claim(Prima.Instance.t(), String.t(), String.t(), non_neg_integer(), pos_integer(), (claim() -> result)) ::
+  @spec await_claim(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          non_neg_integer(),
+          pos_integer(),
+          (claim() -> result)
+        ) ::
           result | {:error, :provisioning_busy} | {:error, term()}
         when result: term()
-  def await_claim(instance, athanor_id, entry_kind, wait_ms, poll_ms, fun) when is_function(fun, 1) do
+  def await_claim(instance, athanor_id, entry_kind, wait_ms, poll_ms, fun)
+      when is_function(fun, 1) do
     actor = actor(instance, athanor_id)
 
     with {:ok, claim} <- wait_for_claim(actor, entry_kind, now_ms() + wait_ms, poll_ms) do
@@ -828,7 +841,8 @@ defmodule Sanctum.Provisioning do
   The athanor row, for a filler that holds only its id. Reading tenancy
   rows is this domain's; the Compendium never queries them.
   """
-  @spec athanor(Prima.Instance.t(), String.t()) :: {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
+  @spec athanor(Prima.Instance.t(), String.t()) ::
+          {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
   defdelegate athanor(instance, athanor_id), to: Athanors, as: :get
 
   @doc """
@@ -933,7 +947,10 @@ defmodule Sanctum.Provisioning do
         read
 
       {:error, _} = error ->
-        Sanctum.Notify.broadcast(instance, athanor_id, :athanor_changed, %{name: Map.get(athanor, :name)})
+        Sanctum.Notify.broadcast(instance, athanor_id, :athanor_changed, %{
+          name: Map.get(athanor, :name)
+        })
+
         error
     end
   end
@@ -952,7 +969,13 @@ defmodule Sanctum.Provisioning do
   details and every other step are recorded as the term reads. The
   answer carries the original term either way.
   """
-  @spec record_failure(Prima.Instance.t(), claim(), Sanctum.Tenancy.Athanors.athanor(), atom(), term()) ::
+  @spec record_failure(
+          Prima.Instance.t(),
+          claim(),
+          Sanctum.Tenancy.Athanors.athanor(),
+          atom(),
+          term()
+        ) ::
           {:error, term()}
   def record_failure(instance, claim, athanor, step, detail) do
     said = failure_detail(step, detail)

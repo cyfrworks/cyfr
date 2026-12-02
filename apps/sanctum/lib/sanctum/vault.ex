@@ -1031,7 +1031,14 @@ defmodule Sanctum.Vault do
   # see every mutation. Both are the host bridge's to broadcast.
   defp broadcast(ctx, entry_id, verb, %{name: _} = meta) do
     meta = Map.merge(meta, standing(Context.actor(ctx), entry_id))
-    Sanctum.Telemetry.vault_entry_changed(ctx.instance, Context.athanor!(ctx), entry_id, verb, meta)
+
+    Sanctum.Telemetry.vault_entry_changed(
+      ctx.instance,
+      Context.athanor!(ctx),
+      entry_id,
+      verb,
+      meta
+    )
   end
 
   @doc """

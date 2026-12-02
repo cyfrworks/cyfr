@@ -168,7 +168,8 @@ defmodule Sanctum.Vault.OAuthGrant do
   response naming a scope outside the request is `{:error,
   :scopes_not_requested}` and stores nothing.
   """
-  @spec complete(Prima.Instance.t(), String.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  @spec complete(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, term()}
   def complete(instance, state, code, redirect_uri) do
     # Standing is read before the code is spent at the provider and again
     # after, since the exchange is an outbound round trip a revocation can
@@ -176,7 +177,8 @@ defmodule Sanctum.Vault.OAuthGrant do
     with {:ok, pending} <- fetch_pending(instance, state),
          :ok <- validate_redirect_uri(pending, redirect_uri),
          {:ok, _before} <- still_standing(pending),
-         {:ok, creds} <- provider_creds(instance, pending.actor.athanor_id, pending.target.provider),
+         {:ok, creds} <-
+           provider_creds(instance, pending.actor.athanor_id, pending.target.provider),
          {:ok, response} <- exchange(pending, creds, code, redirect_uri),
          {:ok, scopes} <- granted_scopes(pending.target.scopes, response),
          {:ok, standing} <- still_standing(pending),

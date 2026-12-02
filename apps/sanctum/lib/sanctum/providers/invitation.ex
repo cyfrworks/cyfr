@@ -115,7 +115,8 @@ defmodule Sanctum.Providers.Invitation do
         invitation_url: origin <> "/invite#" <> code
       }
 
-      {:ok, if(local_only?(ctx.instance, origin), do: Map.put(answer, :local_only, true), else: answer)}
+      {:ok,
+       if(local_only?(ctx.instance, origin), do: Map.put(answer, :local_only, true), else: answer)}
     end
   end
 
@@ -151,7 +152,8 @@ defmodule Sanctum.Providers.Invitation do
       %URI{host: host} when is_binary(host) ->
         Sanctum.loopback_host?(host, Sanctum.private_address(instance))
 
-      _unparsed -> false
+      _unparsed ->
+        false
     end
   end
 

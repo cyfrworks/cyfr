@@ -234,7 +234,8 @@ defmodule Sanctum.Vault.OAuth do
       if token_valid?(oauth) do
         {:ok, oauth["access_token"]}
       else
-        RefreshLock.run(actor.instance, 
+        RefreshLock.run(
+          actor.instance,
           lock_key(actor, entry.id),
           fn -> refresh_as_leader(actor, entry.id, provider, fence) end,
           fn -> recheck(actor, entry.id, fence) end

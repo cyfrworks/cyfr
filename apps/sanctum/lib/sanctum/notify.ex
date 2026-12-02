@@ -59,5 +59,4 @@ defmodule Sanctum.Notify do
 
   @doc "The door's list changed (an allow, deny, remove or resolve): operators re-read it."
   def allowlist_changed(instance), do: broadcast_platform(instance, :allowlist_changed)
-
 end
