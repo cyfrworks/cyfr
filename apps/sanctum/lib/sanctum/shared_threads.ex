@@ -195,7 +195,7 @@ defmodule Sanctum.SharedThreads do
   """
   @spec messages(Prima.Instance.t(), String.t(), String.t(), keyword()) ::
           {:ok, [map()]} | {:error, term()}
-  def messages(instance, user_id, thread_id, opts \\ [])
+  def messages(%Prima.Instance{} = instance, user_id, thread_id, opts \\ [])
       when is_binary(user_id) and is_binary(thread_id) do
     with {:ok, _thread} <- seated(instance, user_id, thread_id) do
       case Arca.SharedMessages.list(server(instance), thread_id, opts) do
@@ -587,7 +587,7 @@ defmodule Sanctum.SharedThreads do
   """
   @spec post(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, [file()], map()) ::
           {:ok, map()} | {:error, term()}
-  def post(instance, user_id, thread_id, content, files \\ [], aloud \\ %{})
+  def post(%Prima.Instance{} = instance, user_id, thread_id, content, files \\ [], aloud \\ %{})
       when is_binary(user_id) and is_binary(thread_id) and is_list(files) and is_map(aloud) do
     message_id = Prima.UUID7.generate_id("shm")
 
