@@ -113,7 +113,9 @@ defmodule PrismWeb.LinkScreensTest do
       {:ok, pane, _html} =
         conn
         |> log_in_user(alice)
-        |> live_isolated(PrismWeb.SharedThreadLive, session: %{"thread_id" => thread.id})
+        |> live_isolated(PrismWeb.SharedThreadLive,
+          session: view_session(%{"thread_id" => thread.id})
+        )
 
       pane |> element("#shared-invite") |> render_click()
       assert has_element?(pane, "#shared-invite-server-link", @link)
@@ -157,7 +159,9 @@ defmodule PrismWeb.LinkScreensTest do
       {:ok, pane, _html} =
         conn
         |> log_in_user(alice)
-        |> live_isolated(PrismWeb.SharedThreadLive, session: %{"thread_id" => pair.id})
+        |> live_isolated(PrismWeb.SharedThreadLive,
+          session: view_session(%{"thread_id" => pair.id})
+        )
 
       refute has_element?(pane, "#shared-invite")
 
@@ -208,7 +212,8 @@ defmodule PrismWeb.LinkScreensTest do
           relayed_peer => "relay"
         })
 
-      {:ok, view, _html} = live_isolated(conn, Host, session: %{"athanor_id" => athanor.id})
+      {:ok, view, _html} =
+        live_isolated(conn, Host, session: view_session(%{"athanor_id" => athanor.id}))
 
       send(
         view.pid,
@@ -288,7 +293,8 @@ defmodule PrismWeb.LinkScreensTest do
       athanor = seated_athanor()
       authenticator = Sanctum.TestContext.passkey!(user.user_id)
 
-      {:ok, view, _html} = live_isolated(conn, Host, session: %{"athanor_id" => athanor.id})
+      {:ok, view, _html} =
+        live_isolated(conn, Host, session: view_session(%{"athanor_id" => athanor.id}))
 
       send(
         view.pid,

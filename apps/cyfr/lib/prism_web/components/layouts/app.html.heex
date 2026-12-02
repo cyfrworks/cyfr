@@ -9,12 +9,16 @@
   <div id="chrome-top" class="pointer-events-auto relative z-[66] shrink-0">
     {live_render(@socket, PrismWeb.TopbarLive,
       id: "topbar",
-      session: %{
-        "athanor_id" => assigns[:athanor] && @athanor.id,
-        "ui_mode" => mode,
-        "entry" => assigns[:request_entry],
-        "peer" => assigns[:request_peer]
-      }
+      session:
+        Map.merge(
+          %{
+            "athanor_id" => assigns[:athanor] && @athanor.id,
+            "ui_mode" => mode,
+            "entry" => assigns[:request_entry],
+            "peer" => assigns[:request_peer]
+          },
+          CyfrWeb.ContextGuard.view_session(@instance)
+        )
     )}
   </div>
 

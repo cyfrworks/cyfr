@@ -46,7 +46,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     conn = log_in_user(conn, user)
 
     {:ok, pane, _html} =
-      live_isolated(conn, PrismWeb.SharedThreadLive, session: %{"thread_id" => thread_id})
+      live_isolated(conn, PrismWeb.SharedThreadLive,
+        session: view_session(%{"thread_id" => thread_id})
+      )
 
     pane
   end
@@ -58,7 +60,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     feed = PrismWeb.RoomFeed.topic("shared-thread-test-#{System.unique_integer([:positive])}")
 
     {:ok, overlay, _html} =
-      live_isolated(conn, PrismWeb.ChatOverlayLive, session: %{"room_feed" => feed})
+      live_isolated(conn, PrismWeb.ChatOverlayLive, session: view_session(%{"room_feed" => feed}))
 
     overlay |> element("#chat-button") |> render_click()
     overlay |> element("#shared-thread-#{thread_id} button") |> render_click()

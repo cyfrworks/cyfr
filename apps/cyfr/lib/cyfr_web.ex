@@ -34,6 +34,7 @@ defmodule CyfrWeb do
       ErrorJSON,
       ErrorRenderer,
       Ingress,
+      LiveInstances,
       LiveSocket,
       MetricsPlug,
       MinimalPage,

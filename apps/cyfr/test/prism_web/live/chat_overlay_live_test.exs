@@ -24,7 +24,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
          feed \\ PrismWeb.RoomFeed.topic("desk-#{System.unique_integer([:positive])}")
        ) do
     {:ok, view, _html} =
-      live_isolated(conn, PrismWeb.ChatOverlayLive, session: %{"room_feed" => feed})
+      live_isolated(conn, PrismWeb.ChatOverlayLive, session: view_session(%{"room_feed" => feed}))
 
     {view, feed}
   end

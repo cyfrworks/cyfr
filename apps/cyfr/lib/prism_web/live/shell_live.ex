@@ -3772,18 +3772,30 @@ defmodule PrismWeb.ShellLive do
         {live_render(@socket, PrismWeb.ChatOverlayLive,
           id: "chat-overlay",
           container: {:div, class: "contents"},
-          session: %{"room_feed" => @room_feed, "entry" => @request_entry, "peer" => @request_peer}
+          session:
+            Map.merge(
+              %{
+                "room_feed" => @room_feed,
+                "entry" => @request_entry,
+                "peer" => @request_peer
+              },
+              CyfrWeb.ContextGuard.view_session(@instance)
+            )
         )}
         {live_render(@socket, PrismWeb.AquaPanelLive,
           id: "aqua-panel",
           container: {:div, class: "contents"},
-          session: %{
-            "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
-            "room_feed" => @room_feed,
-            "aqua_ask" => @aqua_ask,
-            "entry" => @request_entry,
-            "peer" => @request_peer
-          }
+          session:
+            Map.merge(
+              %{
+                "ui_mode" => Prism.Mode.mode(assigns[:ui_mode]),
+                "room_feed" => @room_feed,
+                "aqua_ask" => @aqua_ask,
+                "entry" => @request_entry,
+                "peer" => @request_peer
+              },
+              CyfrWeb.ContextGuard.view_session(@instance)
+            )
         )}
       </div>
 
