@@ -6,7 +6,8 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   A spawn-shaped in-chain call that carries a charge identity holds a
   reservation row for the call: charged before the handler runs, released
   after it returns, and refused (with the slot given back) when the
-  reservation is full.
+  reservation is full, or as a lost slot when the charge's transaction
+  finds this member's slot taken.
   """
 
   use ExUnit.Case, async: false
@@ -210,6 +211,32 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     Arca.ControlPlane.record(:unclaimed)
     assert Sanctum.TestContext.invoke_budget(auth) == before
+
+    assert %{charged: 0} =
+             Arca.BudgetReservations.lookup(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+
+    assert {:ok, []} =
+             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+  end
+
+  # This member still believes it holds its slot (its cached standing)
+  # after a successor took it over, so the gate admits the call: the
+  # charge's own transaction finds the slot lost, and the call is refused
+  # as the gate refuses a member that knew it, its invoke slot given back.
+  test "a charge under a slot a successor took is refused as a lost slot, not as a budget", %{
+    auth: auth,
+    ctx: ctx,
+    charge: charge,
+    lineage: lineage
+  } do
+    slot = Arca.Test.Lease.hold!()
+    :ok = Arca.Test.Lease.take_over!(slot)
+
+    assert {:error,
+            %Prima.Refusal{stage: :admission, class: :not_owner, reason: :control_plane_lost}} =
+             call(ctx, auth, charge, lineage)
+
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
     assert %{charged: 0} =
              Arca.BudgetReservations.lookup(Prima.Actor.in_athanor(@athanor), auth.budget.id)
