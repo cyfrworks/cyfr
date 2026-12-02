@@ -13,7 +13,7 @@ apps/cyfr/test/cyfr_web/plugs/cors_test.exs	12	pending
 apps/cyfr/test/cyfr_web/plugs/mcp_rate_limit_test.exs	1	pending
 apps/cyfr/test/cyfr_web/plugs/scrub_tincture_credentials_test.exs	4	pending
 apps/cyfr/test/cyfr_web/plugs/tincture_rate_limit_test.exs	3	pending
-apps/cyfr/test/prism/canvas_validation_test.exs	2	pending
+apps/cyfr/test/prism/canvas_validation_test.exs	1	pending
 apps/cyfr/test/prism/tincture_registry_test.exs	2	pending
 apps/cyfr/test/prism_web/live/aqua_live_consent_status_test.exs	1	pending
 apps/cyfr/test/prism_web/live/aqua_live_test.exs	2	pending
@@ -23,10 +23,10 @@ apps/cyfr/test/prism_web/live/command_palette_test.exs	1	pending
 apps/cyfr/test/prism_web/live/compendium_live_test.exs	1	pending
 apps/cyfr/test/prism_web/live/files_live_test.exs	4	pending
 apps/cyfr/test/prism_web/live/settings_live_test.exs	1	pending
-apps/cyfr/test/prism_web/live/shell_canvas_test.exs	2	pending
+apps/cyfr/test/prism_web/live/shell_canvas_test.exs	1	pending
 apps/cyfr/test/prism_web/live/shell_frame_test.exs	1	pending
 apps/cyfr/test/prism_web/live/shell_live_test.exs	1	pending
-apps/cyfr/test/prism_web/live/shell_live_visibility_test.exs	2	pending
+apps/cyfr/test/prism_web/live/shell_live_visibility_test.exs	1	pending
 apps/cyfr/test/prism_web/live/shell_prompts_test.exs	1	pending
 apps/cyfr/test/prism_web/live/shell_tincture_url_test.exs	2	pending
 apps/cyfr/test/prism_web/live/system_layer_test.exs	5	pending

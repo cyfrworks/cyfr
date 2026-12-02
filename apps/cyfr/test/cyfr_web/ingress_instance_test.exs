@@ -501,8 +501,13 @@ defmodule CyfrWeb.IngressInstanceTest do
       Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
     end
 
+    # The opening is one with a file of its own (`Cyfr.Test.Instances.open_b!/1`),
+    # closed when the test ends, since a shut gate never opens again; the
+    # served CYFR has none to record in.
     test "at a shut gate, while an opening holds the file, is recorded once as the lost lease's admission decision" do
-      instance = ServedInstance.serve()
+      instance = Cyfr.Test.Instances.open_b!()
+      _owner = Arca.Test.Sandbox.owner!(instance)
+      ServedInstance.serve(acquire: fn _route, _served -> {:ok, instance} end)
       :ok = Gate.shut(instance)
       conn = through_loopback(Plug.Test.conn(:get, "/a/home/chat"))
 
@@ -512,7 +517,7 @@ defmodule CyfrWeb.IngressInstanceTest do
       assert [request_id] = Plug.Conn.get_resp_header(conn, "x-request-id")
       assert request_id == conn.assigns.request_id
 
-      assert [decision] = decisions(request_id)
+      assert [decision] = Arca.Instance.bind(instance, fn -> decisions(request_id) end)
       assert decision.call_id == conn.assigns.call_id
       assert decision.admission == "refused"
       assert decision.refusal_class == "not_owner"
