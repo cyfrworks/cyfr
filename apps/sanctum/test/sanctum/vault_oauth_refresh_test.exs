@@ -35,7 +35,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
     aad = CipherAAD.vault_entry(ctx.athanor_id, id, hint)
 
     {:ok, json} = Payload.encode_material(%{}, oauth)
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
     {:ok, entry} =
       Arca.VaultStorage.put(actor(ctx), %{
@@ -64,7 +64,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
 
     {:ok, json} = Payload.encode_material(%{}, %{"access_token" => token})
 
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
     {:ok, fresh} = Arca.VaultStorage.get(actor(ctx), entry.id)
     :ok = Arca.VaultStorage.rotate_payload(actor(ctx), entry.id, fresh.payload_rev, sealed)
   end
@@ -216,6 +216,8 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       {entry, resource} = mint_oauth_entry(ctx, @expired)
       counter = attach_attempt_counter()
       lock_key = {:vault_oauth_refresh, ctx.athanor_id, entry.id}
+      # The lock's Registry holds the key under its CYFR's id.
+      registry_key = {ctx.instance.id, lock_key}
 
       # A "leader" already refreshing this entry: holds the entry lock until
       # the test lets it go, writes the refreshed bundle back, returns its
@@ -223,6 +225,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
       leader =
         Task.async(fn ->
           RefreshLock.run(
+            ctx.instance,
             lock_key,
             fn ->
               receive do
@@ -245,13 +248,13 @@ defmodule Sanctum.VaultOAuthRefreshTest do
 
       # The leader wins the Registry race before the reader asks.
       Prima.Test.Wait.wait_until(
-        fn -> Registry.lookup(Sanctum.OAuth.RefreshRegistry, lock_key) != [] end,
+        fn -> Registry.lookup(Sanctum.OAuth.RefreshRegistry, registry_key) != [] end,
         2_000,
         "the leader's registration in the refresh lock's Registry"
       )
 
       # The leader's lock is held by the refresh lock's own unlinked task.
-      [{owner, _}] = Registry.lookup(Sanctum.OAuth.RefreshRegistry, lock_key)
+      [{owner, _}] = Registry.lookup(Sanctum.OAuth.RefreshRegistry, registry_key)
 
       # The reader sees the expired bundle and follows on the same key while
       # the leader still holds it; only then does the leader go on.
@@ -313,6 +316,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
               Agent.update(leaders, &[me | &1])
 
               RefreshLock.run(
+                ctx.instance,
                 lock_key,
                 fn ->
                   receive do
@@ -627,7 +631,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
     defp rotate_behind!(ctx, entry, fields, oauth) do
       aad = CipherAAD.vault_entry(ctx.athanor_id, entry.id, entry.provider_hint)
       {:ok, json} = Payload.encode_material(fields, oauth)
-      {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+      {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
       {:ok, fresh} = Arca.VaultStorage.get(actor(ctx), entry.id)
       :ok = Arca.VaultStorage.rotate_payload(actor(ctx), entry.id, fresh.payload_rev, sealed)
     end
@@ -635,7 +639,7 @@ defmodule Sanctum.VaultOAuthRefreshTest do
     defp unseal!(ctx, entry) do
       {:ok, row} = Arca.VaultStorage.get(actor(ctx), entry.id)
       aad = CipherAAD.vault_entry(ctx.athanor_id, entry.id, entry.provider_hint)
-      {:ok, plaintext} = Sanctum.Cipher.decrypt(row.sealed_payload, aad)
+      {:ok, plaintext} = Sanctum.Cipher.decrypt(ctx.instance, row.sealed_payload, aad)
       {:ok, payload} = Payload.decode(plaintext)
       payload
     end

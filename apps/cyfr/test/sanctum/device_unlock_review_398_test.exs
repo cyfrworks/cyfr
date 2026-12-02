@@ -47,7 +47,7 @@ defmodule Sanctum.DeviceUnlockReview398Test do
 
     redemption =
       case issuance do
-        {:ok, ticket} -> DeviceUnlock.redeem(ticket.ticket, :loopback, nil)
+        {:ok, ticket} -> DeviceUnlock.redeem(instance(), ticket.ticket, :loopback, nil)
         error -> error
       end
 
@@ -64,8 +64,8 @@ defmodule Sanctum.DeviceUnlockReview398Test do
     answer = unlocked!(ctx, device.key)
     row = Arca.Repo.get!(Arca.Schemas.Session, answer.session_id)
     assert row.provider == "unlock_reserved"
-    assert {:error, :invalid_session} = Sanctum.Session.load(b64(row.token_hash))
-    assert {:error, :invalid_session} = Sanctum.Session.load(answer.ticket)
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), b64(row.token_hash))
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), answer.ticket)
     assert {:ok, [id]} = DeviceUnlock.slide(ctx, [answer.session_id])
     assert id == answer.session_id
     assert Arca.Repo.get!(Arca.Schemas.Session, id).expires_at == row.expires_at
@@ -74,7 +74,9 @@ defmodule Sanctum.DeviceUnlockReview398Test do
       set: [expires_at: DateTime.add(Arca.ServerMetaStorage.now!(), -1, :second)]
     )
 
-    assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
+    assert {:error, :invalid_ticket} =
+             DeviceUnlock.redeem(instance(), answer.ticket, :loopback, nil)
+
     assert {:ok, []} = DeviceUnlock.slide(ctx, [id])
   end
 
@@ -84,7 +86,7 @@ defmodule Sanctum.DeviceUnlockReview398Test do
     ctx: ctx
   } do
     answer = unlocked!(ctx, device.key)
-    {:ok, %{token: token}} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
+    {:ok, %{token: token}} = DeviceUnlock.redeem(instance(), answer.ticket, :loopback, nil)
     {:ok, row} = Arca.PairedClients.revoke(Sanctum.Context.actor(ctx), ctx.client_id)
     assert Arca.Repo.get(Arca.Schemas.Session, answer.session_id) == nil
 
@@ -95,21 +97,23 @@ defmodule Sanctum.DeviceUnlockReview398Test do
   test "review398 certificate revocation keeps another client's session and respects the actor",
        %{device: device, ctx: ctx} do
     first = unlocked!(ctx, device.key)
-    {:ok, %{token: first_token}} = DeviceUnlock.redeem(first.ticket, :loopback, nil)
+    {:ok, %{token: first_token}} = DeviceUnlock.redeem(instance(), first.ticket, :loopback, nil)
     actor = Sanctum.Context.actor(ctx)
     account = Sanctum.Test.DirectoryServer.add_device!(device.dir.dir, device.account)
     paired = Sanctum.Test.Devices.admitted!(account, List.last(account.devices))
     other = connected!(paired)
     second = unlocked!(other, paired.key)
-    {:ok, %{token: second_token}} = DeviceUnlock.redeem(second.ticket, :loopback, nil)
+    {:ok, %{token: second_token}} = DeviceUnlock.redeem(instance(), second.ticket, :loopback, nil)
     {:ok, mine} = Arca.DeviceCertificates.current(actor, ctx.client_id)
 
     assert {:error, :not_found} =
-             Arca.DeviceCertificates.revoke(Prima.Actor.in_athanor("ath_other"), mine.id)
+             Arca.DeviceCertificates.revoke(Arca.Test.Actor.in_athanor("ath_other"), mine.id)
 
-    assert {:ok, _} = Sanctum.Session.load(first_token)
+    assert {:ok, _} = Sanctum.Session.load(instance(), first_token)
     assert {:ok, _} = Arca.DeviceCertificates.revoke(actor, mine.id)
-    assert {:error, :invalid_session} = Sanctum.Session.load(first_token)
-    assert {:ok, _} = Sanctum.Session.load(second_token)
+    assert {:error, :invalid_session} = Sanctum.Session.load(instance(), first_token)
+    assert {:ok, _} = Sanctum.Session.load(instance(), second_token)
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

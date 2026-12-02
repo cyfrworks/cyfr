@@ -273,14 +273,12 @@ defmodule Compendium.OCI.ClientTest do
       test_dir = Path.join(System.tmp_dir!(), "cyfr_oci_pin_test_#{:rand.uniform(1_000_000)}")
       File.mkdir_p!(test_dir)
 
-      original_base = Application.get_env(:arca, :base_path)
       original_registry = Application.get_env(:cyfr, :oci_registry_url)
 
-      Application.put_env(:arca, :base_path, test_dir)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
       on_exit(fn ->
         File.rm_rf!(test_dir)
-        restore_env(:arca, :base_path, original_base)
         restore_env(:oci_registry_url, original_registry)
       end)
 
@@ -1334,9 +1332,6 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  defp restore_env(key, value), do: restore_env(:cyfr, key, value)
-
-  # `:base_path` is the storage's key; the registry URL is the host's.
-  defp restore_env(app, key, nil), do: Application.delete_env(app, key)
-  defp restore_env(app, key, value), do: Application.put_env(app, key, value)
+  defp restore_env(key, nil), do: Application.delete_env(:cyfr, key)
+  defp restore_env(key, value), do: Application.put_env(:cyfr, key, value)
 end

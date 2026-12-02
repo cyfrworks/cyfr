@@ -57,14 +57,12 @@ defmodule Compendium.CanvasTest do
     Arca.Cache.init()
 
     base = Path.join(System.tmp_dir!(), "canvas_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
     prev_seed = Application.fetch_env!(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
     File.mkdir_p!(Path.join([base, "seed", "entries"]))
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
@@ -841,7 +839,9 @@ defmodule Compendium.CanvasTest do
       {:ok, framed} =
         Sanctum.Caller.establish(
           Arca.Test.SuiteBoot.instance(),
-          {:frame_credential, trial.bearer}, entry: :loopback)
+          {:frame_credential, trial.bearer},
+          entry: :loopback
+        )
 
       assert {:error, %Prima.Refusal{class: :forbidden, reason: :not_primary, message: message}} =
                activate(framed, v1, trial.frame)

@@ -173,13 +173,13 @@ defmodule Sanctum.Caller do
   def establish(instance, credential, opts \\ [])
 
   # A bare token is a session token: what the browser cookie and the CLI carry.
-  def establish(instance, token, opts) when is_binary(token) or is_nil(token),
+  def establish(%Prima.Instance{} = instance, token, opts) when is_binary(token) or is_nil(token),
     do: establish(instance, {:session, token}, opts)
 
-  def establish(_instance, {:session, token}, _opts) when token in [nil, ""],
+  def establish(%Prima.Instance{}, {:session, token}, _opts) when token in [nil, ""],
     do: {:error, :unauthenticated}
 
-  def establish(instance, {:session, token}, opts) when is_binary(token) do
+  def establish(%Prima.Instance{} = instance, {:session, token}, opts) when is_binary(token) do
     ttl = memo_ttl_ms()
 
     # A cold page load establishes the same caller several times inside
@@ -218,7 +218,7 @@ defmodule Sanctum.Caller do
          do: at_entry(ctx, Keyword.get(opts, :entry), Keyword.get(opts, :peer))
   end
 
-  def establish(instance, {:api_key, raw}, opts) when is_binary(raw) do
+  def establish(%Prima.Instance{} = instance, {:api_key, raw}, opts) when is_binary(raw) do
     case Sanctum.ApiKey.validate(instance, raw, client_ip: Keyword.get(opts, :client_ip)) do
       {:ok, metadata} ->
         ctx = entered(Sanctum.ApiKey.context_from_metadata(instance, metadata), opts)
@@ -230,7 +230,8 @@ defmodule Sanctum.Caller do
     end
   end
 
-  def establish(instance, {:frame_credential, bearer}, opts) when is_binary(bearer) do
+  def establish(%Prima.Instance{} = instance, {:frame_credential, bearer}, opts)
+      when is_binary(bearer) do
     case Sanctum.TinctureAuth.verify_frame_credential(instance, bearer,
            client_ip: Keyword.get(opts, :client_ip),
            entry: Keyword.get(opts, :entry),
@@ -268,7 +269,8 @@ defmodule Sanctum.Caller do
     end
   end
 
-  def establish(instance, {:webhook, %{slug: slug} = webhook}, opts) when is_binary(slug) do
+  def establish(%Prima.Instance{} = instance, {:webhook, %{slug: slug} = webhook}, opts)
+      when is_binary(slug) do
     # The stored row must not remain a standing execution channel once its
     # athanor is archived or its creator denied here.
     if Sanctum.Tenancy.channel_active?(instance, webhook.athanor_id, webhook.created_by) do
@@ -511,7 +513,7 @@ defmodule Sanctum.Caller do
              | :ip_not_allowed
              | :identity_stale
              | :unavailable}
-  def derived_standing(instance, claims, opts \\ []) do
+  def derived_standing(%Prima.Instance{} = instance, claims, opts \\ []) do
     binding = %{
       user_id: claims.user_id,
       athanor_id: claims.athanor_id,

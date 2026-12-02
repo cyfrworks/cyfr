@@ -63,10 +63,10 @@ defmodule Sanctum.RestoreChecklistTest do
 
     assert {:ok, nil} = Pairing.restore_checklist(ctx)
 
-    {:ok, restore_id} = SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+    {:ok, restore_id} = SecurityTransitions.mark_restore(Prima.Actor.system(ctx.instance), :none)
 
     assert {:ok, %{restore_id: ^restore_id, revoked_share_ids: revoked}} =
-             SecurityTransitions.restore(slot: :none)
+             SecurityTransitions.restore(ctx.instance, slot: :none)
 
     assert revoked == [share.id]
 

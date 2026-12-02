@@ -12,6 +12,8 @@ defmodule Sanctum.ApiKeyTest do
 
   @prefix "cyfr_sk_"
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
@@ -89,7 +91,8 @@ defmodule Sanctum.ApiKeyTest do
           set: [scope: stored]
         )
 
-        log = capture_log(fn -> assert {:error, :invalid_key} = ApiKey.validate(raw) end)
+        log =
+          capture_log(fn -> assert {:error, :invalid_key} = ApiKey.validate(instance(), raw) end)
 
         assert log =~
                  ~r/stored scope (holds an entry no rule admits|is not valid JSON) \(\d+ bytes\)/
@@ -243,7 +246,7 @@ defmodule Sanctum.ApiKeyTest do
       assert :ok = ApiKey.revoke(ctx, "to-revoke")
 
       # Validate should fail
-      assert {:error, :revoked} = ApiKey.validate(created.api_key)
+      assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key)
     end
 
     test "returns error for non-existent key", %{ctx: ctx} do
@@ -260,8 +263,8 @@ defmodule Sanctum.ApiKeyTest do
       refute second.api_key == first.api_key
 
       # The old credential stays dead; the new one works
-      assert {:error, :revoked} = ApiKey.validate(first.api_key)
-      assert {:ok, _} = ApiKey.validate(second.api_key)
+      assert {:error, :revoked} = ApiKey.validate(instance(), first.api_key)
+      assert {:ok, _} = ApiKey.validate(instance(), second.api_key)
     end
 
     test "an active key still blocks duplicate names", %{ctx: ctx} do
@@ -278,7 +281,7 @@ defmodule Sanctum.ApiKeyTest do
       :ok = ApiKey.revoke(ctx, "recycled")
 
       assert {:ok, third} = create_key(ctx, %{name: "recycled", scope: ["execute"]})
-      assert {:ok, _} = ApiKey.validate(third.api_key)
+      assert {:ok, _} = ApiKey.validate(instance(), third.api_key)
     end
 
     test "revoke by name targets the active row, not a revoked namesake", %{ctx: ctx} do
@@ -287,7 +290,7 @@ defmodule Sanctum.ApiKeyTest do
       {:ok, active} = create_key(ctx, %{name: "target", scope: ["execute"]})
 
       assert :ok = ApiKey.revoke(ctx, "target")
-      assert {:error, :revoked} = ApiKey.validate(active.api_key)
+      assert {:error, :revoked} = ApiKey.validate(instance(), active.api_key)
     end
 
     # Warm validation before revocation; the immediately following request must reject the key.
@@ -295,23 +298,23 @@ defmodule Sanctum.ApiKeyTest do
       {:ok, created} = create_key(ctx, %{name: "warm-then-revoke", scope: []})
 
       # Warm: a successful validation (would populate any future cache).
-      assert {:ok, _} = ApiKey.validate(created.api_key)
+      assert {:ok, _} = ApiKey.validate(instance(), created.api_key)
 
       assert :ok = ApiKey.revoke(ctx, "warm-then-revoke")
 
       # Immediately after — no sleep, no TTL window.
-      assert {:error, :revoked} = ApiKey.validate(created.api_key)
+      assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key)
     end
 
     test "a validated key fails immediately after rotate (old secret dies)", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "warm-then-rotate", scope: []})
-      assert {:ok, _} = ApiKey.validate(created.api_key)
+      assert {:ok, _} = ApiKey.validate(instance(), created.api_key)
 
       assert {:ok, %{api_key: new_key}} = rotate_key(ctx, "warm-then-rotate")
       refute new_key == created.api_key
 
-      assert {:error, :invalid_key} = ApiKey.validate(created.api_key)
-      assert {:ok, _} = ApiKey.validate(new_key)
+      assert {:error, :invalid_key} = ApiKey.validate(instance(), created.api_key)
+      assert {:ok, _} = ApiKey.validate(instance(), new_key)
     end
   end
 
@@ -338,7 +341,7 @@ defmodule Sanctum.ApiKeyTest do
       {:ok, original} = create_key(ctx, %{name: "rotating", scope: []})
       {:ok, _rotated} = rotate_key(ctx, "rotating")
 
-      assert {:error, :invalid_key} = ApiKey.validate(original.api_key)
+      assert {:error, :invalid_key} = ApiKey.validate(instance(), original.api_key)
     end
 
     test "new key works after rotation", %{ctx: ctx} do
@@ -347,7 +350,7 @@ defmodule Sanctum.ApiKeyTest do
 
       {:ok, rotated} = rotate_key(ctx, "rotating")
 
-      {:ok, validated} = ApiKey.validate(rotated.api_key)
+      {:ok, validated} = ApiKey.validate(instance(), rotated.api_key)
       assert validated.name == "rotating"
       assert validated.scope == ["vault_read"]
     end
@@ -365,7 +368,7 @@ defmodule Sanctum.ApiKeyTest do
           scope: ["vault_read", "entry_manage"]
         })
 
-      {:ok, validated} = ApiKey.validate(created.api_key)
+      {:ok, validated} = ApiKey.validate(instance(), created.api_key)
 
       assert validated.name == "valid-key"
       refute Map.has_key?(validated, :type)
@@ -377,33 +380,35 @@ defmodule Sanctum.ApiKeyTest do
       {:ok, created} =
         create_key(ctx, %{name: "narrow-valid", scope: ["execute"], tools: ["r:local.ship"]})
 
-      {:ok, validated} = ApiKey.validate(created.api_key)
+      {:ok, validated} = ApiKey.validate(instance(), created.api_key)
 
       assert validated.scope == ["execute"]
-      assert ApiKey.context_from_metadata(validated).permissions == MapSet.new([:execute])
+
+      assert ApiKey.context_from_metadata(instance(), validated).permissions ==
+               MapSet.new([:execute])
     end
 
     test "returns error for invalid key format", %{ctx: _ctx} do
-      assert {:error, :invalid_key_format} = ApiKey.validate("invalid_key")
+      assert {:error, :invalid_key_format} = ApiKey.validate(instance(), "invalid_key")
     end
 
     test "a string with another prefix is no key", %{ctx: _ctx} do
       for prefix <- ["cyfr_zz_", "cyfr_pk_", "cyfr_ak_"] do
         assert {:error, :invalid_key_format} =
-                 ApiKey.validate(prefix <> "abc123456789012345678901")
+                 ApiKey.validate(instance(), prefix <> "abc123456789012345678901")
       end
     end
 
     test "returns error for non-existent key", %{ctx: _ctx} do
       fake_key = @prefix <> "nonexistent12345678901234"
-      assert {:error, :invalid_key} = ApiKey.validate(fake_key)
+      assert {:error, :invalid_key} = ApiKey.validate(instance(), fake_key)
     end
 
     test "returns error for revoked key", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "revoked-key", scope: []})
       ApiKey.revoke(ctx, "revoked-key")
 
-      assert {:error, :revoked} = ApiKey.validate(created.api_key)
+      assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key)
     end
   end
 
@@ -422,11 +427,11 @@ defmodule Sanctum.ApiKeyTest do
     test "validate allows key without IP check when no allowlist", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "no-ip-key", scope: []})
 
-      {:ok, validated} = ApiKey.validate(created.api_key)
+      {:ok, validated} = ApiKey.validate(instance(), created.api_key)
       assert validated.name == "no-ip-key"
 
       # Also works with explicit IP
-      {:ok, validated2} = ApiKey.validate(created.api_key, client_ip: "1.2.3.4")
+      {:ok, validated2} = ApiKey.validate(instance(), created.api_key, client_ip: "1.2.3.4")
       assert validated2.name == "no-ip-key"
     end
 
@@ -439,11 +444,13 @@ defmodule Sanctum.ApiKeyTest do
         })
 
       # Exact match
-      {:ok, validated1} = ApiKey.validate(created.api_key, client_ip: "192.168.1.10")
+      {:ok, validated1} = ApiKey.validate(instance(), created.api_key, client_ip: "192.168.1.10")
       assert validated1.name == "ip-allowed-key"
 
       # CIDR match
-      {:ok, validated2} = ApiKey.validate(created.api_key, client_ip: "10.255.255.255")
+      {:ok, validated2} =
+        ApiKey.validate(instance(), created.api_key, client_ip: "10.255.255.255")
+
       assert validated2.name == "ip-allowed-key"
     end
 
@@ -455,7 +462,8 @@ defmodule Sanctum.ApiKeyTest do
           ip_allowlist: ["192.168.1.0/24"]
         })
 
-      assert {:error, :ip_not_allowed} = ApiKey.validate(created.api_key, client_ip: "10.0.0.1")
+      assert {:error, :ip_not_allowed} =
+               ApiKey.validate(instance(), created.api_key, client_ip: "10.0.0.1")
     end
 
     test "validate without client_ip fails closed for an allowlisted key", %{ctx: ctx} do
@@ -467,7 +475,7 @@ defmodule Sanctum.ApiKeyTest do
         })
 
       # No caller-supplied IP is not proof the restriction is satisfied.
-      assert {:error, :ip_not_allowed} = ApiKey.validate(created.api_key)
+      assert {:error, :ip_not_allowed} = ApiKey.validate(instance(), created.api_key)
     end
 
     test "ip_allowlist is included in list output", %{ctx: ctx} do
@@ -613,11 +621,11 @@ defmodule Sanctum.ApiKeyTest do
           generation_snapshot: Sanctum.TestContext.snapshot!(in_athanor)
         )
 
-      assert {:ok, _} = ApiKey.validate(key, [])
+      assert {:ok, _} = ApiKey.validate(instance(), key, [])
 
       # an archived athanor closes its channels
       Sanctum.TestContext.archive!(athanor.id)
-      assert {:error, :channel_closed} = ApiKey.validate(key, [])
+      assert {:error, :channel_closed} = ApiKey.validate(instance(), key, [])
       Sanctum.TestContext.reopen!(athanor.id)
 
       # a key minted in the reopened athanor works
@@ -626,16 +634,16 @@ defmodule Sanctum.ApiKeyTest do
           generation_snapshot: Sanctum.TestContext.snapshot!(in_athanor)
         )
 
-      assert {:ok, _} = ApiKey.validate(key, [])
-      assert {:ok, established} = Sanctum.Caller.establish({:api_key, key})
+      assert {:ok, _} = ApiKey.validate(instance(), key, [])
+      assert {:ok, established} = Sanctum.Caller.establish(instance(), {:api_key, key})
 
       # a creator that names nobody, a person's id or any other shape with
       # no row, closes it at the door and at the revalidation of a context
       # already established under it
       for nobody <- ["local|local|nobody-#{n}", "usr_nobody-#{n}"] do
         creator!("chan2-#{n}", nobody)
-        assert {:error, :channel_closed} = ApiKey.validate(key, [])
-        assert {:error, :revoked} = Sanctum.Caller.establish({:api_key, key})
+        assert {:error, :channel_closed} = ApiKey.validate(instance(), key, [])
+        assert {:error, :revoked} = Sanctum.Caller.establish(instance(), {:api_key, key})
 
         assert {:error, :not_standing} =
                  Sanctum.Caller.revalidate_session(%{established | user_id: nobody})
@@ -644,17 +652,17 @@ defmodule Sanctum.ApiKeyTest do
       # one of the server's own principals keeps it, with no person behind
       # it to issue under
       creator!("chan2-#{n}", "_seed")
-      assert {:ok, %{credential_binding: nil}} = ApiKey.validate(key, [])
-      assert {:ok, _} = Sanctum.Caller.establish({:api_key, key})
+      assert {:ok, %{credential_binding: nil}} = ApiKey.validate(instance(), key, [])
+      assert {:ok, _} = Sanctum.Caller.establish(instance(), {:api_key, key})
       creator!("chan2-#{n}", creator.id)
 
       # the creator's denial, which archives their athanor, revokes its keys
       # for good — the allow that reopens it does not bring a revoked
       # credential back
-      {:ok, _} = Sanctum.Tenancy.Users.deny(creator)
-      assert {:error, :revoked} = ApiKey.validate(key, [])
-      {:ok, _} = Sanctum.Tenancy.Users.allow(creator)
-      assert {:error, :revoked} = ApiKey.validate(key, [])
+      {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), creator)
+      assert {:error, :revoked} = ApiKey.validate(instance(), key, [])
+      {:ok, _} = Sanctum.Tenancy.Users.allow(instance(), creator)
+      assert {:error, :revoked} = ApiKey.validate(instance(), key, [])
     end
   end
 
@@ -672,7 +680,7 @@ defmodule Sanctum.ApiKeyTest do
     test "validate derives the athanor from the DB record", %{ctx: ctx} do
       {:ok, created} = create_key(ctx, %{name: "ext-validate-key", scope: []})
 
-      {:ok, validated} = ApiKey.validate(created.api_key)
+      {:ok, validated} = ApiKey.validate(instance(), created.api_key)
       assert validated.name == "ext-validate-key"
       assert validated.athanor_id == ctx.athanor_id
     end
@@ -688,6 +696,7 @@ defmodule Sanctum.ApiKeyTest do
 
     setup do
       person = %Context{
+        instance: instance(),
         permissions: MapSet.new([:*]),
         scope: :athanor,
         auth_method: :session,
@@ -708,13 +717,13 @@ defmodule Sanctum.ApiKeyTest do
 
       # validate/2 takes no caller athanor: it returns the key's OWN athanor
       # straight from the stored row — authoritative.
-      assert {:ok, meta} = ApiKey.validate(created.api_key)
+      assert {:ok, meta} = ApiKey.validate(instance(), created.api_key)
       assert meta.athanor_id == ctx_a.athanor_id
 
       # The shared builder binds the context to the KEY's athanor (A's), not
       # to any caller/request context — so the key cannot operate as athanor
       # B even though an attacker controls the request.
-      ctx = ApiKey.context_from_metadata(meta)
+      ctx = ApiKey.context_from_metadata(instance(), meta)
       assert ctx.athanor_id == ctx_a.athanor_id
       assert ctx.scope == :athanor
       assert ctx.auth_method == :api_key
@@ -741,9 +750,9 @@ defmodule Sanctum.ApiKeyTest do
       end)
 
       {:ok, created} = create_key(ctx_a, %{name: "no-override-key", scope: []})
-      {:ok, meta} = ApiKey.validate(created.api_key)
+      {:ok, meta} = ApiKey.validate(instance(), created.api_key)
 
-      ctx = ApiKey.context_from_metadata(meta)
+      ctx = ApiKey.context_from_metadata(instance(), meta)
       assert ctx.athanor_id == ctx_a.athanor_id
     end
 
@@ -773,7 +782,7 @@ defmodule Sanctum.ApiKeyTest do
         {:ok, %{api_key: key}} =
           create_key(ctx, %{name: name, ip_allowlist: ["192.168.1.0/24"]})
 
-        assert {:ok, _} = ApiKey.validate(key, client_ip: "192.168.1.10")
+        assert {:ok, _} = ApiKey.validate(instance(), key, client_ip: "192.168.1.10")
 
         Arca.Repo.update_all(from(k in Arca.Schemas.ApiKey, where: k.name == ^name),
           set: [ip_allowlist: stored]
@@ -781,9 +790,13 @@ defmodule Sanctum.ApiKeyTest do
 
         log =
           capture_log(fn ->
-            assert ApiKey.validate(key, client_ip: "192.168.1.10") == {:error, :ip_not_allowed}
-            assert ApiKey.validate(key, client_ip: "10.0.0.1") == {:error, :ip_not_allowed}
-            assert ApiKey.validate(key, client_ip: nil) == {:error, :ip_not_allowed}
+            assert ApiKey.validate(instance(), key, client_ip: "192.168.1.10") ==
+                     {:error, :ip_not_allowed}
+
+            assert ApiKey.validate(instance(), key, client_ip: "10.0.0.1") ==
+                     {:error, :ip_not_allowed}
+
+            assert ApiKey.validate(instance(), key, client_ip: nil) == {:error, :ip_not_allowed}
 
             # The display default: the column as it decodes, nil when it
             # does not.
@@ -812,7 +825,7 @@ defmodule Sanctum.ApiKeyTest do
         set: [ip_allowlist: nil]
       )
 
-      assert {:ok, _} = ApiKey.validate(key, client_ip: "10.0.0.1")
+      assert {:ok, _} = ApiKey.validate(instance(), key, client_ip: "10.0.0.1")
     end
   end
 
@@ -873,7 +886,7 @@ defmodule Sanctum.ApiKeyTest do
       {:ok, created} = create_key(ctx, %{name: "revoked-by-session", scope: []})
 
       assert :ok = ApiKey.revoke(%{ctx | confirmation_id: nil}, "revoked-by-session")
-      assert {:error, :revoked} = ApiKey.validate(created.api_key, [])
+      assert {:error, :revoked} = ApiKey.validate(instance(), created.api_key, [])
     end
   end
 
@@ -884,8 +897,10 @@ defmodule Sanctum.ApiKeyTest do
   # The declared restore as the boot runs it (`Arca.SecurityTransitions`):
   # every unrevoked key suspended. Answers the restore id.
   defp declared_restore! do
-    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-    {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
+    {:ok, restore_id} =
+      Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance()), :none)
+
+    {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(instance(), slot: :none)
     restore_id
   end
 
@@ -915,20 +930,25 @@ defmodule Sanctum.ApiKeyTest do
   describe "a key a declared restore suspended" do
     test "authenticates nothing, refused as a revoked key is", %{ctx: ctx} do
       {:ok, %{api_key: raw}} = create_key(ctx, %{name: "restored", scope: []})
-      assert {:ok, _} = ApiKey.validate(raw, [])
-      assert {:ok, _} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+      assert {:ok, _} = ApiKey.validate(instance(), raw, [])
+
+      assert {:ok, _} =
+               Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
 
       declared_restore!()
 
-      assert {:error, :suspended} = ApiKey.validate(raw, [])
+      assert {:error, :suspended} = ApiKey.validate(instance(), raw, [])
 
       assert {:error, :revoked} =
-               Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+               Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
     end
 
     test "derives no credential, and a context built from it does not revalidate", %{ctx: ctx} do
       {:ok, %{api_key: raw}} = create_key(ctx, %{name: "held", scope: []})
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+
+      {:ok, key_ctx} =
+        Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+
       key_ctx = %{key_ctx | client_ip: "127.0.0.1"}
 
       claims =
@@ -937,13 +957,15 @@ defmodule Sanctum.ApiKeyTest do
           athanor_id: key_ctx.athanor_id
         })
 
-      assert {:ok, _} = Sanctum.Caller.derived_standing(claims, entry: :loopback)
+      assert {:ok, _} = Sanctum.Caller.derived_standing(instance(), claims, entry: :loopback)
       assert {:ok, _} = Sanctum.Caller.revalidate_session(key_ctx)
 
       # Suspended alone, generations untouched: the key row is what refuses.
       :ok = suspend!(ctx, "held")
 
-      assert {:error, :not_standing} = Sanctum.Caller.derived_standing(claims, entry: :loopback)
+      assert {:error, :not_standing} =
+               Sanctum.Caller.derived_standing(instance(), claims, entry: :loopback)
+
       assert {:error, :unauthenticated} = Sanctum.Caller.revalidate_session(key_ctx)
     end
 
@@ -967,7 +989,7 @@ defmodule Sanctum.ApiKeyTest do
 
       assert {:error, :suspended} = rotate_key(ctx, "held")
       assert %{suspended: true, revoked: false} = stored_key(id)
-      assert {:error, :suspended} = ApiKey.validate(raw, [])
+      assert {:error, :suspended} = ApiKey.validate(instance(), raw, [])
     end
   end
 
@@ -991,7 +1013,7 @@ defmodule Sanctum.ApiKeyTest do
 
       assert {:ok, %{id: ^id, name: "held", suspended: false}} = reenable_confirmed(ctx, id)
       assert %{suspended: false, revoked: false} = stored_key(id)
-      assert {:ok, %{name: "held"}} = ApiKey.validate(raw, [])
+      assert {:ok, %{name: "held"}} = ApiKey.validate(instance(), raw, [])
     end
 
     test "another person's key is not found, and asks no confirmation", %{key_id: id} do

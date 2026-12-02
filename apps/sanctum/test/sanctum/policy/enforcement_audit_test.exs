@@ -18,6 +18,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
 
     {:ok, consent} =
       Arca.ConsentStorage.mint_profile_with_revision(
+        ctx.instance,
         %{
           id: profile_id,
           athanor_id: ctx.athanor_id,
@@ -47,6 +48,8 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
     consent
   end
 
+  defp in_athanor(ctx), do: Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id)
+
   test "the runtime facts are stored on the row", %{ctx: ctx} do
     consent = seed_consent!(ctx)
 
@@ -66,7 +69,7 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
         value_source: "vault:vlt_123"
       })
 
-    {:ok, [row]} = Arca.PolicyLog.list(Prima.Actor.in_athanor(ctx.athanor_id), limit: 1)
+    {:ok, [row]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1)
 
     assert row.consent_id == consent.id
     assert row.activation_digest == "sha256:activation"
@@ -90,14 +93,10 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
         consent_id: consent.id
       })
 
-    {:ok, [plain]} = Arca.PolicyLog.list(Prima.Actor.in_athanor(ctx.athanor_id), limit: 1)
+    {:ok, [plain]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1)
     refute Map.has_key?(plain, :consent)
 
-    {:ok, [joined]} =
-      Arca.PolicyLog.list(Prima.Actor.in_athanor(ctx.athanor_id),
-        limit: 1,
-        with_consent: true
-      )
+    {:ok, [joined]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1, with_consent: true)
 
     assert joined.consent.granted_by == "operator@example"
     assert joined.consent.granted_via == "interactive"
@@ -117,18 +116,14 @@ defmodule Sanctum.Policy.EnforcementAuditTest do
         decision_reason: "domain not allowed"
       })
 
-    {:ok, [row]} = Arca.PolicyLog.list(Prima.Actor.in_athanor(ctx.athanor_id), limit: 1)
+    {:ok, [row]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1)
 
     assert row.consent_id == nil
     assert row.chain == nil
     assert row.decision == "denied"
 
     # The join is a no-op for rows with no consent.
-    {:ok, [unjoined]} =
-      Arca.PolicyLog.list(Prima.Actor.in_athanor(ctx.athanor_id),
-        limit: 1,
-        with_consent: true
-      )
+    {:ok, [unjoined]} = Arca.PolicyLog.list(in_athanor(ctx), limit: 1, with_consent: true)
 
     refute Map.has_key?(unjoined, :consent)
   end

@@ -23,6 +23,7 @@ defmodule Sanctum.TenantScopeSSOTTest do
     # A person resolved into their own athanor, the one they issue in.
     {person, user} =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "github|https://github.com|s1-u",
         namespace: "ns",
         permissions: [:*],
@@ -40,6 +41,7 @@ defmodule Sanctum.TenantScopeSSOTTest do
     # to refuse.
     unresolved =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "u-unresolved",
         namespace: "ns",
         athanor_id: nil,

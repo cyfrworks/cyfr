@@ -33,6 +33,8 @@ defmodule Sanctum.IssuanceTest do
 
   @source "198.51.100.9"
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup tags do
     Arca.Cache.init()
     Arca.Test.Sandbox.setup!(tags)
@@ -63,6 +65,7 @@ defmodule Sanctum.IssuanceTest do
 
     built =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -75,7 +78,11 @@ defmodule Sanctum.IssuanceTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}
   end
@@ -107,6 +114,7 @@ defmodule Sanctum.IssuanceTest do
 
     {:ok, ctx} =
       DeviceCerts.verify_connect(
+        instance(),
         %{
           client_id: device.client_id,
           certificate: device.certificate,
@@ -158,7 +166,7 @@ defmodule Sanctum.IssuanceTest do
 
     result =
       with {:ok, expectation} <- Issuance.expectation(ctx, []) do
-        Arca.ApiKeyStorage.create_key(attrs,
+        Arca.ApiKeyStorage.create_key(instance(), attrs,
           lock: Issuance.lock(expectation),
           verify: Issuance.verify(expectation)
         )
@@ -223,6 +231,7 @@ defmodule Sanctum.IssuanceTest do
       binding = ctx.credential_binding
 
       base = [
+        instance: ctx.instance,
         user_id: ctx.user_id,
         athanor_id: ctx.athanor_id,
         credential_binding: binding,
@@ -299,7 +308,7 @@ defmodule Sanctum.IssuanceTest do
     } do
       device = pair!(session_ctx)
       ctx = verified!(device)
-      actor = Prima.Actor.in_athanor(ctx.athanor_id)
+      actor = Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id)
       {:ok, certificate} = Arca.DeviceCertificates.current(actor, device.client_id)
       {:ok, %{status: "revoked"}} = Arca.DeviceCertificates.revoke(actor, certificate.id)
 
@@ -336,7 +345,7 @@ defmodule Sanctum.IssuanceTest do
       user: user
     } do
       ctx = session_ctx |> pair!() |> verified!()
-      {:ok, _} = Users.deny(user)
+      {:ok, _} = Users.deny(instance(), user)
 
       assert {{:error, :unauthenticated}, attrs} = mint(ctx)
       refute minted?(attrs)
@@ -528,13 +537,14 @@ defmodule Sanctum.IssuanceTest do
 
       assert {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, attrs)
 
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: @source)
+      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: @source)
       assert {:ok, %{source: {:api_key, id}, kid: nil}} = Issuance.expectation(key_ctx, [])
       assert id == key_ctx.api_key_id
 
       # A session's issuance refuses a retired session.
       {:ok, :removed} =
         Sanctum.Session.destroy_by_hash(
+          instance(),
           session_ctx.session_token_hash,
           session_ctx.session_address
         )
@@ -552,7 +562,7 @@ defmodule Sanctum.IssuanceTest do
         Sanctum.TestContext.confirmed(session_ctx, :credential_issuance, key_change(attrs))
 
       assert {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, attrs)
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: @source)
+      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: @source)
 
       # The key's row suspended alone, its person's and athanor's standing
       # untouched: the holder's own check refuses it.
@@ -584,7 +594,7 @@ defmodule Sanctum.IssuanceTest do
     # current generation, by hand or from a generation snapshot, issues
     # nothing in it.
     elsewhere = person!().athanor
-    {:ok, standing} = Sanctum.Tenancy.generation_snapshot(user.id, elsewhere.id)
+    {:ok, standing} = Sanctum.Tenancy.generation_snapshot(instance(), user.id, elsewhere.id)
 
     by_hand = %{
       session_ctx
@@ -604,7 +614,7 @@ defmodule Sanctum.IssuanceTest do
     assert {:ok, expectation} = Issuance.expectation(snapshotted, generation_snapshot: standing)
 
     assert {:error, :unauthenticated} =
-             Arca.ApiKeyStorage.create_key(key_attrs(snapshotted),
+             Arca.ApiKeyStorage.create_key(instance(), key_attrs(snapshotted),
                lock: Issuance.lock(expectation),
                verify: Issuance.verify(expectation)
              )
@@ -624,11 +634,11 @@ defmodule Sanctum.IssuanceTest do
     # capability flag.
     ctx = verified!(device)
     assert ctx.platform_admin
-    assert {:ok, %{platform_admin: true}} = DeviceCerts.standing(user.id, athanor.id)
+    assert {:ok, %{platform_admin: true}} = DeviceCerts.standing(instance(), user.id, athanor.id)
 
     # Another person's athanor, active, is no standing of theirs.
     elsewhere = person!().athanor
-    assert {:error, :not_standing} = DeviceCerts.standing(user.id, elsewhere.id)
+    assert {:error, :not_standing} = DeviceCerts.standing(instance(), user.id, elsewhere.id)
   end
 
   test "a derived credential naming an athanor not the person's is refused", %{
@@ -647,7 +657,9 @@ defmodule Sanctum.IssuanceTest do
       })
 
     assert claims.source_kind == :session
-    assert {:ok, _standing} = Sanctum.Caller.derived_standing(claims, entry: :loopback)
+
+    assert {:ok, _standing} =
+             Sanctum.Caller.derived_standing(instance(), claims, entry: :loopback)
 
     # The same credential naming another person's athanor, active and at
     # its current generation: the administrator's mark reaches no other
@@ -656,6 +668,7 @@ defmodule Sanctum.IssuanceTest do
 
     assert {:error, :not_member} =
              Sanctum.Caller.derived_standing(
+               instance(),
                %{
                  claims
                  | athanor_id: elsewhere.id,
@@ -732,12 +745,13 @@ defmodule Sanctum.IssuanceTest do
   defp hook!(ctx, name) do
     {:ok, sealed} =
       Sanctum.Cipher.encrypt(
+        ctx.instance,
         "whsec_" <> name,
         Sanctum.CipherAAD.webhook_secret(ctx.athanor_id, name)
       )
 
     :ok =
-      Arca.WebhookStorage.create_webhook(%{
+      Arca.WebhookStorage.create_webhook(ctx.instance, %{
         name: name,
         slug: "wh_" <> name <> "_#{System.unique_integer([:positive])}",
         target_ref: "r:local.hook-target:1.0.0",
@@ -951,7 +965,15 @@ defmodule Sanctum.IssuanceRaceTest do
   alias Prima.DeviceCert
   alias Sanctum.{DeviceCerts, Issuance}
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a connection of the suite's opening's pool,
+  # bound to its CYFR: neither the test's process nor its tasks are entered.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   setup do
     Arca.Cache.init()
@@ -982,11 +1004,12 @@ defmodule Sanctum.IssuanceRaceTest do
 
         # What `Sanctum.DeviceCerts` hands establish once a request under
         # the certificate verified: the rows it read for it.
-        {:ok, client} = DeviceCerts.paired_client(athanor_id, user_id, client_id)
-        {:ok, standing} = DeviceCerts.standing(user_id, athanor_id)
+        {:ok, client} = DeviceCerts.paired_client(instance(), athanor_id, user_id, client_id)
+        {:ok, standing} = DeviceCerts.standing(instance(), user_id, athanor_id)
 
         {:ok, ctx} =
           Sanctum.Caller.establish_device(
+            instance(),
             %{
               certificate: certificate,
               client: client,
@@ -1007,7 +1030,7 @@ defmodule Sanctum.IssuanceRaceTest do
   defp person!(user_id, athanor_id, n, now) do
     {:ok, _} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Prima.Actor.system(instance()),
         %{
           id: user_id,
           email: "race#{n}@example.com",
@@ -1020,7 +1043,7 @@ defmodule Sanctum.IssuanceRaceTest do
       )
 
     {:ok, _} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Prima.Actor.system(instance()), %{
         id: athanor_id,
         owner_user_id: user_id,
         name: "Race #{n}",
@@ -1041,7 +1064,7 @@ defmodule Sanctum.IssuanceRaceTest do
         client_id: client_id,
         identifier: identifier,
         head: Prima.Digest.sha256("the head the certificate was issued under"),
-        audience: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
+        audience: Sanctum.private_address(instance()),
         athanor: athanor_id,
         not_before: now,
         expires_at: now + 3_600_000
@@ -1148,7 +1171,7 @@ defmodule Sanctum.IssuanceRaceTest do
         Process.put(:issuance_hold, {test, &before_the_client/1})
 
         unboxed(fn ->
-          Arca.ApiKeyStorage.create_key(attrs,
+          Arca.ApiKeyStorage.create_key(instance(), attrs,
             lock: Issuance.lock(expectation),
             verify: Issuance.verify(expectation)
           )
@@ -1161,7 +1184,10 @@ defmodule Sanctum.IssuanceRaceTest do
     # held inside its transaction.
     assert {:ok, %{standing: "revoked"}} =
              unboxed(fn ->
-               Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), client_id)
+               Arca.PairedClients.revoke(
+                 Prima.Actor.in_athanor(instance(), athanor_id),
+                 client_id
+               )
              end)
 
     send(holder, :release)

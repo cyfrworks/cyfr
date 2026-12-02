@@ -25,7 +25,13 @@ defmodule Sanctum.Providers.RetiredSignInTest do
     assert declared != []
     assert Enum.filter(@retired, &(&1 in declared)) == []
 
-    anonymous = Context.build(%{authenticated: false, client_ip: "198.51.100.120"})
+    anonymous =
+      Context.build(%{
+        instance: Arca.Test.SuiteBoot.instance(),
+        authenticated: false,
+        client_ip: "198.51.100.120"
+      })
+
     person = Sanctum.TestContext.session!(test_user().user_id)
     before = Arca.Repo.aggregate(Arca.Schemas.Session, :count)
 

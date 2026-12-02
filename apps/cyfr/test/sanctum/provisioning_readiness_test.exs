@@ -19,9 +19,11 @@ defmodule Sanctum.ProvisioningReadinessTest do
   alias Sanctum.Provisioning
   alias Sanctum.Tenancy.Athanors
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   # Another attempt — another boot's — holding the athanor's claim.
   defp held_elsewhere!(athanor_id) do
-    actor = %Prima.Actor{athanor_id: athanor_id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor_id}
     {:ok, claim} = Claims.claim(actor, "boot_elsewhere/own_held", "first_need", 60_000, :none)
     claim
   end
@@ -35,6 +37,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
 
     {:ok, athanor} =
       Athanors.create_personal(
+        instance(),
         %{name: "Ready #{n}", owner_user_id: creator, created_by: creator},
         slugs
       )
@@ -55,7 +58,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
     assert {{:error, :not_provisioned}, _settled} =
              Fill.settled!(athanor.id, fn -> Provisioning.ready(ctx) end)
 
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(instance(), athanor.id)
     assert athanor.provisioned_at || Athanors.provisioning_failure(athanor)
   end
 
@@ -103,9 +106,11 @@ defmodule Sanctum.ProvisioningReadinessTest do
 
     # None of them filled anything, and none of them touched the claim: a
     # reader reads it, and only a fill takes it.
-    assert {:ok, %{provisioned_at: nil} = untouched} = Athanors.get(athanor.id)
+    assert {:ok, %{provisioned_at: nil} = untouched} = Athanors.get(instance(), athanor.id)
     refute Athanors.provisioning_failure(untouched)
-    assert {:ok, current} = Claims.current(%Prima.Actor{athanor_id: athanor.id})
+
+    assert {:ok, current} =
+             Claims.current(%Prima.Actor{instance: instance(), athanor_id: athanor.id})
 
     assert {current.owner, current.fence, current.attempt} ==
              {held.owner, held.fence, held.attempt}
@@ -131,17 +136,20 @@ defmodule Sanctum.ProvisioningReadinessTest do
     # Clear any record a fill left: what is under test is the claim, not the
     # backoff.
     {:ok, own} = Sanctum.TestContext.mark_provisioned(own)
-    :ok = Arca.Athanors.set(Prima.Actor.in_athanor(own.id), provisioned_at: nil)
-    {:ok, own} = Arca.Athanors.get(Prima.Actor.system(), own.id)
+    :ok = Arca.Athanors.set(Arca.Test.Actor.in_athanor(own.id), provisioned_at: nil)
+    {:ok, own} = Arca.Athanors.get(Prima.Actor.system(instance()), own.id)
 
     refute own.provisioned_at
 
     held = held_elsewhere!(own.id)
 
-    assert :ok = Sanctum.Provisioning.after_sign_in(user.id)
-    assert {:ok, %{provisioned_at: nil}} = Athanors.get(own.id)
-    assert Athanors.provisioning_failure(Athanors.get(own.id) |> elem(1)) == nil
-    assert {:ok, %{fence: fence, outcome: nil}} = Claims.current(%Prima.Actor{athanor_id: own.id})
+    assert :ok = Sanctum.Provisioning.after_sign_in(instance(), user.id)
+    assert {:ok, %{provisioned_at: nil}} = Athanors.get(instance(), own.id)
+    assert Athanors.provisioning_failure(Athanors.get(instance(), own.id) |> elem(1)) == nil
+
+    assert {:ok, %{fence: fence, outcome: nil}} =
+             Claims.current(%Prima.Actor{instance: instance(), athanor_id: own.id})
+
     assert fence == held.fence
   end
 
@@ -157,16 +165,16 @@ defmodule Sanctum.ProvisioningReadinessTest do
       })
 
     own = Sanctum.Test.People.athanor!(user)
-    assert :ok = Sanctum.Provisioning.after_sign_in(user.id)
+    assert :ok = Sanctum.Provisioning.after_sign_in(instance(), user.id)
 
     # This suite ships no bundle, so the fill failed — under the sign-in's
     # own claim, which says so and no longer stands.
-    assert {:ok, claim} = Claims.current(%Prima.Actor{athanor_id: own.id})
+    assert {:ok, claim} = Claims.current(%Prima.Actor{instance: instance(), athanor_id: own.id})
     assert claim.entry_kind == "sign_in"
     assert claim.outcome == "failed"
     assert claim.outcome_detail =~ "seed"
     assert String.starts_with?(claim.owner, activation() <> "/")
-    refute Claims.live?(claim)
+    refute Claims.live?(instance(), claim)
   end
 
   test "a claim is released when its attempt ends, not when its process does" do
@@ -179,6 +187,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
 
     {:ok, first} =
       Athanors.create_personal(
+        instance(),
         %{name: "Serial one #{n}", owner_user_id: creator, created_by: creator},
         slugs
       )
@@ -187,6 +196,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
 
     {:ok, second} =
       Athanors.create_personal(
+        instance(),
         %{
           name: "Serial two #{n}",
           owner_user_id: creator <> "-two",
@@ -200,15 +210,19 @@ defmodule Sanctum.ProvisioningReadinessTest do
     # Fill both from this process, through the explicit verb, which runs
     # the attempt where it is asked.
     for athanor <- [first, second],
-        do: assert({:error, _failed} = Sanctum.Provisioning.provision(athanor, ctx.(athanor.id)))
+        do:
+          assert(
+            {:error, _failed} =
+              Sanctum.Provisioning.provision(instance(), athanor, ctx.(athanor.id))
+          )
 
     # Neither claim outlives its own attempt: each is settled, and the next
     # caller takes the athanor at once.
     for id <- [first.id, second.id] do
-      actor = %Prima.Actor{athanor_id: id}
+      actor = %Prima.Actor{instance: instance(), athanor_id: id}
       assert {:ok, %{entry_kind: "provision", outcome: outcome} = claim} = Claims.current(actor)
       assert outcome in ["ready", "failed"]
-      refute Claims.live?(claim)
+      refute Claims.live?(instance(), claim)
 
       assert {:ok, %{fence: 2}} =
                Claims.claim(actor, "boot_elsewhere/next", "provision", 1_000, :none)
@@ -223,25 +237,27 @@ defmodule Sanctum.ProvisioningReadinessTest do
     assert {{:error, :not_provisioned}, :failed} =
              Fill.settled!(athanor.id, fn -> Sanctum.Provisioning.ready(ctx) end)
 
-    {:ok, failed} = Athanors.get(athanor.id)
+    {:ok, failed} = Athanors.get(instance(), athanor.id)
     refute failed.provisioned_at
     assert %{at: first_at} = Athanors.provisioning_failure(failed)
 
     # Everything the reload would do, several times over.
     for _ <- 1..5, do: assert({:error, :not_provisioned} = Sanctum.Provisioning.ready(ctx))
 
-    {:ok, again} = Athanors.get(athanor.id)
+    {:ok, again} = Athanors.get(instance(), athanor.id)
     assert Athanors.provisioning_failure(again).at == first_at
 
     # The reader is told the fill failed, from the claim the failed attempt
     # settled — which no reader took again.
     assert Provisioning.status(ctx) == :failed
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
     assert {:ok, %{fence: 1, outcome: "failed", entry_kind: "first_need"}} = Claims.current(actor)
 
     # A person who asks is never told to wait: the explicit verb fills now.
-    assert {:error, {:provisioning_failed, _, _}} = Sanctum.Provisioning.provision(again, ctx)
-    {:ok, retried} = Athanors.get(athanor.id)
+    assert {:error, {:provisioning_failed, _, _}} =
+             Sanctum.Provisioning.provision(instance(), again, ctx)
+
+    {:ok, retried} = Athanors.get(instance(), athanor.id)
     assert Athanors.provisioning_failure(retried).at != first_at
     assert {:ok, %{fence: 2, outcome: "failed", entry_kind: "provision"}} = Claims.current(actor)
   end
@@ -254,7 +270,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
     assert Provisioning.status(ctx) == :failed
 
     # The same failure, a minute and a second ago, on the claim and the row.
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
     {:ok, claim} = Claims.current(actor)
     long_ago = DateTime.add(DateTime.utc_now(), -61, :second)
 
@@ -284,7 +300,7 @@ defmodule Sanctum.ProvisioningReadinessTest do
     assert {{:error, :not_provisioned}, :failed} =
              Fill.settled!(athanor.id, fn -> Sanctum.Provisioning.ready(ctx) end)
 
-    {:ok, failed} = Athanors.get(athanor.id)
+    {:ok, failed} = Athanors.get(instance(), athanor.id)
     assert %{at: failed_at} = Athanors.provisioning_failure(failed)
 
     # A member's settings patch naming the old document key reaches nothing
@@ -292,39 +308,39 @@ defmodule Sanctum.ProvisioningReadinessTest do
     future = DateTime.utc_now() |> DateTime.add(365, :day) |> DateTime.to_iso8601()
 
     for patch <- [%{"provisioning_error" => %{"at" => future}}, %{"provisioning_error" => nil}] do
-      {:ok, patched} = Athanors.put_settings(failed, patch)
+      {:ok, patched} = Athanors.put_settings(instance(), failed, patch)
       assert Athanors.provisioning_failure(patched).at == failed_at
     end
   end
 
   test "a member that holds no slot starts no fill", %{ctx: ctx, athanor: athanor} do
-    # The standing is read from `Arca.ControlPlane`, which answers from a
-    # term and a monotonic countdown: no query, so a reader's path pays
+    # The standing is read from `Arca.ControlPlane`, which answers from its
+    # cached row and a monotonic countdown: no query, so a reader's path pays
     # nothing for asking on the way in.
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    :ok = Cyfr.Test.Lease.keep!()
 
-    Arca.ControlPlane.record(:lost)
+    Arca.ControlPlane.record(instance(), :lost)
     assert {:error, :not_provisioned} = Provisioning.ready(ctx)
-    {:ok, untouched} = Athanors.get(athanor.id)
+    {:ok, untouched} = Athanors.get(instance(), athanor.id)
     refute untouched.provisioned_at || Athanors.provisioning_failure(untouched)
 
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(instance(), :unclaimed)
 
     assert {{:error, :not_provisioned}, _settled} =
              Fill.settled!(athanor.id, fn -> Provisioning.ready(ctx) end)
 
-    {:ok, attempted} = Athanors.get(athanor.id)
+    {:ok, attempted} = Athanors.get(instance(), athanor.id)
     assert attempted.provisioned_at || Athanors.provisioning_failure(attempted)
   end
 
   test "a context with no athanor is never ready" do
-    assert Provisioning.provisioned?(%Sanctum.Context{}) == false
-    assert :ok = Provisioning.start_provisioning(%Sanctum.Context{})
+    assert Provisioning.provisioned?(%Sanctum.Context{instance: instance()}) == false
+    assert :ok = Provisioning.start_provisioning(%Sanctum.Context{instance: instance()})
   end
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(instance())
     activation
   end
 end

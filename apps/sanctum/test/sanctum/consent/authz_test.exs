@@ -30,6 +30,7 @@ defmodule Sanctum.Consent.AuthzTest do
 
   import Ecto.Query
 
+  alias Arca.Test.SuiteBoot
   alias Sanctum.Consent.Authz
   alias Sanctum.Consent.Authz.Request
   alias Sanctum.Context
@@ -39,7 +40,15 @@ defmodule Sanctum.Consent.AuthzTest do
 
   defp ctx(attrs) do
     Context.build(
-      Map.merge(%{user_id: "user_1", authenticated: true, permissions: [:*]}, Map.new(attrs))
+      Map.merge(
+        %{
+          instance: SuiteBoot.instance(),
+          user_id: "user_1",
+          authenticated: true,
+          permissions: [:*]
+        },
+        Map.new(attrs)
+      )
     )
   end
 
@@ -83,6 +92,7 @@ defmodule Sanctum.Consent.AuthzTest do
 
     built =
       Context.build(
+        instance: SuiteBoot.instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -95,7 +105,11 @@ defmodule Sanctum.Consent.AuthzTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(built.instance, session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, athanor: athanor, session: session, session_ctx: session_ctx}
   end
@@ -118,7 +132,7 @@ defmodule Sanctum.Consent.AuthzTest do
 
     {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, opts)
 
-    {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw})
+    {:ok, key_ctx} = Sanctum.Caller.establish(SuiteBoot.instance(), {:api_key, raw})
     {:ok, key_capability} = Sanctum.ApiKey.consent_capability(key_ctx, key_ctx.api_key_id)
 
     %{key_ctx: key_ctx, key_name: name, key_digest: digest, key_capability: key_capability}
@@ -564,7 +578,13 @@ defmodule Sanctum.Consent.AuthzTest do
     end
 
     test "an unauthenticated or anonymous caller cannot consent" do
-      unauthenticated = Context.build(%{authenticated: false, auth_method: :session})
+      unauthenticated =
+        Context.build(%{
+          instance: SuiteBoot.instance(),
+          authenticated: false,
+          auth_method: :session
+        })
+
       assert Authz.authorize(unauthenticated, request()) == {:error, :not_authenticated}
 
       anonymous = ctx(auth_method: :session, anonymous: true)
@@ -717,14 +737,14 @@ defmodule Sanctum.Consent.AuthzTest do
       # Two contexts built from one session token: the thief's, which asks
       # first, and the person's, which asks for the identical change.
       {:ok, thief} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
           entry: :loopback
         )
 
       {:ok, person} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
           entry: :loopback
@@ -803,7 +823,7 @@ defmodule Sanctum.Consent.AuthzTest do
         assert_receive {:announced, [:cyfr, :sanctum, :confirmation, :opened], meta}
 
         assert Enum.sort(Map.keys(meta)) ==
-                 [:athanor_id, :expires_at, :opened_at, :operation, :ref, :user_id]
+                 [:athanor_id, :expires_at, :instance, :opened_at, :operation, :ref, :user_id]
 
         assert meta.opened_at == record(session_ctx, secret).opened_at
         assert meta.ref == ref(secret)
@@ -872,6 +892,7 @@ defmodule Sanctum.Consent.AuthzTest do
 
       built =
         Context.build(
+          instance: SuiteBoot.instance(),
           user_id: user.id,
           email: user.email,
           provider: "github",
@@ -884,7 +905,7 @@ defmodule Sanctum.Consent.AuthzTest do
       {:ok, session} = Sanctum.TestContext.create_session(built)
 
       {:ok, other} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
           entry: :loopback
@@ -1112,7 +1133,7 @@ defmodule Sanctum.Consent.AuthzTest do
 
       # A context no stored credential backs is named by this home.
       assert Jason.decode!(record(theirs, own).asker) ==
-               %{"kind" => "unbound", "name" => Sanctum.private_address()}
+               %{"kind" => "unbound", "name" => Sanctum.private_address(SuiteBoot.instance())}
     end
 
     test "another session of the same person never takes a record this one opened, even proven",
@@ -1121,6 +1142,7 @@ defmodule Sanctum.Consent.AuthzTest do
       # listening for the proof on the person's confirmation stream.
       built =
         Context.build(
+          instance: SuiteBoot.instance(),
           user_id: user.id,
           email: user.email,
           provider: "github",
@@ -1133,7 +1155,7 @@ defmodule Sanctum.Consent.AuthzTest do
       {:ok, session} = Sanctum.TestContext.create_session(built)
 
       {:ok, stolen} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
           entry: :loopback
@@ -1179,7 +1201,7 @@ defmodule Sanctum.Consent.AuthzTest do
     test "the person's standing is read again as the record is consumed",
          %{session_ctx: session_ctx, user: user} do
       confirmed = Sanctum.TestContext.confirmed(session_ctx, :credential_entry, change())
-      {:ok, _denied} = Users.deny(user)
+      {:ok, _denied} = Users.deny(session_ctx.instance, user)
 
       # The denial retired the session the context holds, and its open
       # confirmations with it: the proven record goes nowhere.
@@ -1192,13 +1214,14 @@ defmodule Sanctum.Consent.AuthzTest do
       confirmed = Sanctum.TestContext.confirmed(session_ctx, :credential_entry, change())
       %{kid: kid, head: head} = record(session_ctx, confirmed.confirmation_id)
       %{identifier: identifier} = Sanctum.TestContext.account!(session_ctx.user_id)
-      {:ok, cached} = Arca.DirectoryHeads.get(Prima.Actor.system(), identifier)
+      system = Prima.Actor.system(session_ctx.instance)
+      {:ok, cached} = Arca.DirectoryHeads.get(system, identifier)
       assert cached.head_hash == head
 
       # A refresh that read the key's removal walks it as the head moves.
       {:ok, %{retired: %{confirmation_ids: voided}}} =
         Arca.DirectoryHeads.advance(
-          Prima.Actor.system(),
+          system,
           identifier,
           head,
           %{
@@ -1232,7 +1255,7 @@ defmodule Sanctum.Consent.AuthzTest do
         })
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(confirmed, opts)
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw})
+      {:ok, key_ctx} = Sanctum.Caller.establish(SuiteBoot.instance(), {:api_key, raw})
       minted = %{operation: "key.create", arguments: %{name: "minted"}, resource: "minted"}
 
       assert {:error, {:confirmation_required, %{id: id}}} =
@@ -1272,29 +1295,35 @@ defmodule Sanctum.Consent.AuthzTest do
     setup [:checkout]
 
     test "the same arguments bind the same digest, however spelled" do
-      {:ok, digest} = Authz.args_digest(%{name: "k", fields: %{"KEY" => "sk-1"}, note: nil})
+      instance = SuiteBoot.instance()
 
-      assert Authz.args_digest(%{"name" => "k", "fields" => %{"KEY" => "sk-1"}}) == {:ok, digest}
-      assert Authz.args_digest(%{fields: %{"KEY" => "sk-1"}, name: :k}) == {:ok, digest}
+      {:ok, digest} =
+        Authz.args_digest(instance, %{name: "k", fields: %{"KEY" => "sk-1"}, note: nil})
+
+      assert Authz.args_digest(instance, %{"name" => "k", "fields" => %{"KEY" => "sk-1"}}) ==
+               {:ok, digest}
+
+      assert Authz.args_digest(instance, %{fields: %{"KEY" => "sk-1"}, name: :k}) == {:ok, digest}
       assert "sha256:" <> hex = digest
       assert byte_size(hex) == 64
 
       at = ~U[2026-09-30 12:00:00Z]
 
-      assert Authz.args_digest(%{until: at}) ==
-               Authz.args_digest(%{until: DateTime.to_iso8601(at)})
+      assert Authz.args_digest(instance, %{until: at}) ==
+               Authz.args_digest(instance, %{until: DateTime.to_iso8601(at)})
     end
 
     test "any changed argument, a secret value included, binds another digest" do
-      {:ok, one} = Authz.args_digest(%{name: "k", fields: %{"KEY" => "sk-1"}})
-      {:ok, two} = Authz.args_digest(%{name: "k", fields: %{"KEY" => "sk-2"}})
-      {:ok, three} = Authz.args_digest(%{name: "k2", fields: %{"KEY" => "sk-1"}})
+      instance = SuiteBoot.instance()
+      {:ok, one} = Authz.args_digest(instance, %{name: "k", fields: %{"KEY" => "sk-1"}})
+      {:ok, two} = Authz.args_digest(instance, %{name: "k", fields: %{"KEY" => "sk-2"}})
+      {:ok, three} = Authz.args_digest(instance, %{name: "k2", fields: %{"KEY" => "sk-1"}})
       assert Enum.uniq([one, two, three]) == [one, two, three]
     end
 
     test "is keyed: no plain hash of the arguments, or of a secret, is the digest" do
       arguments = %{"name" => "k", "fields" => %{"KEY" => "sk-guessable"}}
-      {:ok, digest} = Authz.args_digest(arguments)
+      {:ok, digest} = Authz.args_digest(SuiteBoot.instance(), arguments)
       {:ok, plain} = Prima.JCS.hash(arguments)
 
       refute digest == plain
@@ -1310,7 +1339,8 @@ defmodule Sanctum.Consent.AuthzTest do
             %{"name" => "a", name: "b"},
             %{"name" => nil, name: "b"}
           ] do
-        assert Authz.args_digest(arguments) == {:error, :invalid_request}, inspect(arguments)
+        assert Authz.args_digest(SuiteBoot.instance(), arguments) == {:error, :invalid_request},
+               inspect(arguments)
       end
     end
   end
@@ -1326,7 +1356,7 @@ defmodule Sanctum.Consent.AuthzTest do
       id = opened!(session_ctx, change)
       row = record(session_ctx, id)
 
-      {:ok, digest} = Authz.args_digest(arguments)
+      {:ok, digest} = Authz.args_digest(session_ctx.instance, arguments)
       assert row.args_digest == digest
 
       {:ok, plain} =
@@ -1350,7 +1380,8 @@ defmodule Sanctum.Consent.AuthzTest do
       names = [{String.duplicate("n", bound), :name}, {String.duplicate("n", bound + 1), :id}]
 
       for {name, shown} <- names do
-        :ok = Arca.Athanors.set(Prima.Actor.in_athanor(athanor.id), name: name)
+        actor = Prima.Actor.in_athanor(session_ctx.instance, athanor.id)
+        :ok = Arca.Athanors.set(actor, name: name)
         key = "k-#{byte_size(name)}"
 
         id =

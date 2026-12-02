@@ -60,19 +60,12 @@ defmodule Compendium.ProjectionReconcilerTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "projection_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    prev_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
-    Application.put_env(:arca, :storage_adapter, Adapter)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Adapter)
 
     on_exit(fn ->
       Adapter.clear()
 
-      if prev_adapter,
-        do: Application.put_env(:arca, :storage_adapter, prev_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(base)
     end)
 

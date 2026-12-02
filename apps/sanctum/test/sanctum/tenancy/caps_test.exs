@@ -36,23 +36,27 @@ defmodule Sanctum.Tenancy.CapsTest do
   # Every cap back to its shipped default.
   defp reset_caps, do: Enum.each(Prima.Caps.keys(), &Settings.reset(Atom.to_string(&1)))
 
-  test "check_counted/2 counts only while the cap is on, and refuses an uncountable current" do
+  test "check_counted/3 counts only while the cap is on, and refuses an uncountable current" do
     # Cap off: the count is never even asked for.
     put_caps(max_athanors: 0)
-    assert :ok = Caps.check_counted(:max_athanors, fn -> raise "must not be called" end)
+
+    assert :ok =
+             Caps.check_counted(instance(), :max_athanors, fn -> raise "must not be called" end)
 
     put_caps(max_athanors: 3)
-    assert :ok = Caps.check_counted(:max_athanors, fn -> {:ok, 2} end)
+    assert :ok = Caps.check_counted(instance(), :max_athanors, fn -> {:ok, 2} end)
 
     assert {:error, {:limit_reached, :max_athanors, 3}} =
-             Caps.check_counted(:max_athanors, fn -> {:ok, 3} end)
+             Caps.check_counted(instance(), :max_athanors, fn -> {:ok, 3} end)
 
     # A count the store cannot answer refuses — fail closed, like the
     # storage cap's unverifiable walk; a DB blink must not admit a mint.
     log =
       ExUnit.CaptureLog.capture_log(fn ->
         assert {:error, {:cap_unverifiable, :max_athanors}} =
-                 Caps.check_counted(:max_athanors, fn -> {:error, :database_error} end)
+                 Caps.check_counted(instance(), :max_athanors, fn ->
+                   {:error, :database_error}
+                 end)
       end)
 
     assert log =~ "count failed"
@@ -84,7 +88,7 @@ defmodule Sanctum.Tenancy.CapsTest do
   test "an unset athanor cap is its generous shipped default, the storage and shared thread caps are absent unless set, 0 removes each, and a set cap is a ceiling" do
     reset_caps()
 
-    assert Map.new(Prima.Caps.keys(), &{&1, Caps.get(&1)}) == %{
+    assert Map.new(Prima.Caps.keys(), &{&1, Caps.get(instance(), &1)}) == %{
              max_athanors: {:ok, 10_000},
              max_pairs_per_person: {:ok, nil},
              max_shared_threads_per_person: {:ok, nil},
@@ -93,19 +97,19 @@ defmodule Sanctum.Tenancy.CapsTest do
            }
 
     assert {:error, {:limit_reached, :max_athanors, 10_000}} =
-             Caps.check_counted(:max_athanors, fn -> {:ok, 10_000} end)
+             Caps.check_counted(instance(), :max_athanors, fn -> {:ok, 10_000} end)
 
     # Zero turns a cap off, never "nothing allowed".
     put_caps(max_athanors: 0, athanor_storage_bytes: 0)
-    assert Caps.get(:max_athanors) == {:ok, nil}
-    assert Caps.get(:athanor_storage_bytes) == {:ok, nil}
-    assert :ok = Caps.check_counted(:max_athanors, fn -> {:ok, 1_000_000} end)
+    assert Caps.get(instance(), :max_athanors) == {:ok, nil}
+    assert Caps.get(instance(), :athanor_storage_bytes) == {:ok, nil}
+    assert :ok = Caps.check_counted(instance(), :max_athanors, fn -> {:ok, 1_000_000} end)
 
     put_caps(max_athanors: 3)
-    assert :ok = Caps.check_counted(:max_athanors, fn -> {:ok, 2} end)
+    assert :ok = Caps.check_counted(instance(), :max_athanors, fn -> {:ok, 2} end)
 
     assert {:error, {:limit_reached, :max_athanors, 3}} =
-             Caps.check_counted(:max_athanors, fn -> {:ok, 3} end)
+             Caps.check_counted(instance(), :max_athanors, fn -> {:ok, 3} end)
   end
 
   test "a cap the store cannot answer refuses, never reads as off" do
@@ -116,13 +120,15 @@ defmodule Sanctum.Tenancy.CapsTest do
 
     log =
       ExUnit.CaptureLog.capture_log(fn ->
-        assert Caps.get(:max_athanors) == {:error, :unavailable}
+        assert Caps.get(instance(), :max_athanors) == {:error, :unavailable}
 
         assert {:error, {:cap_unverifiable, :max_athanors}} =
-                 Caps.check_counted(:max_athanors, fn -> raise "must not be counted" end)
+                 Caps.check_counted(instance(), :max_athanors, fn ->
+                   raise "must not be counted"
+                 end)
 
         assert {:error, {:cap_unverifiable, :max_athanors}} =
-                 Caps.check_counted(:max_athanors, fn -> {:ok, 0} end)
+                 Caps.check_counted(instance(), :max_athanors, fn -> {:ok, 0} end)
 
         assert {:error, :storage_unverifiable} =
                  Caps.check_storage(Sanctum.Context.actor(Sanctum.TestContext.local()), 1)
@@ -154,6 +160,7 @@ defmodule Sanctum.Tenancy.CapsTest do
     # at zero regardless of what ran before.
     ctx =
       Sanctum.Context.build(
+        instance: instance(),
         user_id: "local|local|caps",
         athanor_id: "ath_caps_#{System.unique_integer([:positive])}",
         permissions: [:*],
@@ -188,14 +195,11 @@ defmodule Sanctum.Tenancy.CapsTest do
   end
 
   test "an unreadable usage walk fails CLOSED while a cap is configured" do
-    prev_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Sanctum.Tenancy.CapsTest.UnreadableAdapter)
-
-    on_exit(fn ->
-      if prev_adapter,
-        do: Application.put_env(:arca, :storage_adapter, prev_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-    end)
+    Prima.Test.Env.put_app_env(
+      :arca,
+      :test_storage_adapter,
+      Sanctum.Tenancy.CapsTest.UnreadableAdapter
+    )
 
     ctx = Sanctum.TestContext.local()
     Arca.Usage.invalidate(Sanctum.Context.actor(ctx))
@@ -253,14 +257,21 @@ defmodule Sanctum.Tenancy.CapsTest do
     # and leaves the total alone.
     assert :ok = Caps.check_storage(Sanctum.Context.actor(ctx), 1)
     assert {:ok, rewalked} = Arca.Cache.get(key)
-    sys = %{Prima.Actor.system() | user_id: "_s", athanor_id: ctx.athanor_id, scope: :athanor}
+
+    sys = %{
+      Prima.Actor.system(ctx.instance)
+      | user_id: "_s",
+        athanor_id: ctx.athanor_id,
+        scope: :athanor
+    }
+
     :ok = Arca.put(sys, ["cache", "cap-probe.txt"], "bytes")
     assert Arca.Cache.get(key) == {:ok, rewalked}
   end
 
   # An athanor row of an owner no person holds.
   defp create(name) do
-    Athanors.create(%{
+    Athanors.create(instance(), %{
       name: name,
       slug: "caps-#{System.unique_integer([:positive])}",
       owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -269,7 +280,9 @@ defmodule Sanctum.Tenancy.CapsTest do
   end
 
   defp active_count do
-    {:ok, n} = Athanors.count()
+    {:ok, n} = Athanors.count(instance())
     n
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

@@ -100,11 +100,11 @@ defmodule Sanctum.Tenancy.Athanors do
           {:ok, athanor()} | {:error, :not_found}
   def by_route_slug(instance, segment, opts \\ [])
 
-  def by_route_slug(instance, "@" <> namespace, opts) when namespace != "" do
+  def by_route_slug(%Prima.Instance{} = instance, "@" <> namespace, opts) when namespace != "" do
     get_by_slug(instance, namespace) |> status_gate(opts)
   end
 
-  def by_route_slug(_instance, _, _opts), do: {:error, :not_found}
+  def by_route_slug(%Prima.Instance{}, _, _opts), do: {:error, :not_found}
 
   @doc "The route segment for an athanor: `@<slug>`."
   @spec route_slug(athanor()) :: String.t()

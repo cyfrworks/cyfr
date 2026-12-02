@@ -88,9 +88,9 @@ defmodule CyfrWeb.ConnCase do
   def at(%Plug.Conn{} = conn, side) when side in [:a, :b] do
     host = Cyfr.Test.Instances.host(side)
 
-    %{conn | host: host}
-    |> Sanctum.ClientIp.put_ingress(:proxy)
-    |> Plug.Conn.put_req_header("host", host)
+    # The request's host is `conn.host`, which the test adapter sends as
+    # the Host header; Plug refuses a host put as a request header.
+    Sanctum.ClientIp.put_ingress(%{conn | host: host}, :proxy)
   end
 
   @doc """

@@ -62,7 +62,7 @@ defmodule Sanctum.AuthTenantResolutionTest do
 
       # Resolution alone mints nothing.
       assert {:error, :not_standing} = Tenancy.resolve_status(ctx, force: true)
-      assert {:error, :not_found} = Tenancy.Users.get(ctx.user_id)
+      assert {:error, :not_found} = Tenancy.Users.get(ctx.instance, ctx.user_id)
 
       # The setup admission's mint writes the mark on the first person's row.
       first = Sanctum.Test.People.first!()
@@ -94,7 +94,7 @@ defmodule Sanctum.AuthTenantResolutionTest do
         assert {:error, :not_standing} =
                  Tenancy.resolve_status(%{ctx | user_id: user_id}, force: true)
 
-        assert {:error, :not_found} = Tenancy.Users.get(user_id)
+        assert {:error, :not_found} = Tenancy.Users.get(ctx.instance, user_id)
       end
 
       # One of the server's own principals has no row, and resolves with
@@ -110,6 +110,7 @@ defmodule Sanctum.AuthTenantResolutionTest do
 
   defp oauth_shaped_context do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "github|https://github.com|12345",
       email: "tester@example.com",
       provider: "github",

@@ -156,8 +156,6 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
 
     keys = [
-      arca: :base_path,
-      arca: :seed_path,
       cyfr: :oci_registry_url,
       cyfr: :registry_url,
       cyfr: :sigstore,
@@ -166,8 +164,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
-    Application.put_env(:arca, :base_path, test_dir)
-    Application.put_env(:arca, :seed_path, seed_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed_dir)
     # `localhost:` is the one host the OCI reference layer maps to http.
     Application.put_env(:cyfr, :oci_registry_url, "localhost:#{port}")
     # The same stub answers the REST API, which names each ref's release.
@@ -195,6 +193,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: instance(),
         user_id: "github|https://github.com|deadline-#{n}",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: [:*],
@@ -207,6 +206,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     {:ok, athanor} =
       Athanors.create_personal(
+        instance(),
         %{name: "Deadline #{n}", owner_user_id: ctx.user_id, created_by: ctx.user_id},
         slugs
       )
@@ -216,32 +216,13 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
   test "a remote dependency of a stale fill cannot overwrite its successor after slot regain",
        %{ctx: ctx, athanor: athanor, stall: stall} do
-    enabled = Application.fetch_env(:arca, :control_plane_claim_enabled)
-
-    slot_keys =
-      for key <- [:standing, :generation, :slot, :declared], do: {Arca.ControlPlane, key}
-
-    previous = Map.new(slot_keys, &{&1, :persistent_term.get(&1, :absent)})
-
-    on_exit(fn ->
-      case enabled do
-        {:ok, value} -> Application.put_env(:arca, :control_plane_claim_enabled, value)
-        :error -> Application.delete_env(:arca, :control_plane_claim_enabled)
-      end
-
-      for {key, value} <- previous do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-    end)
-
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
+    :ok = Cyfr.Test.Lease.keep!()
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-regain-#{System.unique_integer([:positive])}"
-    {:ok, original} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(original.owner)
+    {:ok, original} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
-    old_fill = Task.async(fn -> Provisioning.provision(athanor, ctx) end)
+    old_fill = Task.async(fn -> Provisioning.provision(instance(), athanor, ctx) end)
 
     on_exit(fn ->
       if Process.alive?(old_fill.pid) do
@@ -267,8 +248,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(successor.owner)
+    {:ok, successor} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     assert successor.generation > original.generation
 
     {1, _} =
@@ -277,7 +258,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, next} = Provisioning.take_claim(athanor.id, "first_need")
+    {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "first_need")
     assert next.fence > held.fence
     unit = ["entries", "someone", "r", "elsewhere", "1.0.0"]
 
@@ -301,8 +282,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(regained.owner)
+    {:ok, regained} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     assert regained.generation > successor.generation
     Agent.update(stall, fn _ -> nil end)
     result = Task.await(old_fill, 30_000)
@@ -321,30 +302,11 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
   test "a stale fill cannot replace its successor entry row after committing its unit",
        %{ctx: ctx, athanor: athanor, stall: stall} do
-    enabled = Application.fetch_env(:arca, :control_plane_claim_enabled)
-
-    slot_keys =
-      for key <- [:standing, :generation, :slot, :declared], do: {Arca.ControlPlane, key}
-
-    previous = Map.new(slot_keys, &{&1, :persistent_term.get(&1, :absent)})
-
-    on_exit(fn ->
-      case enabled do
-        {:ok, value} -> Application.put_env(:arca, :control_plane_claim_enabled, value)
-        :error -> Application.delete_env(:arca, :control_plane_claim_enabled)
-      end
-
-      for {key, value} <- previous do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-    end)
-
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
+    :ok = Cyfr.Test.Lease.keep!()
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-regain-#{System.unique_integer([:positive])}"
-    {:ok, original} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(original.owner)
+    {:ok, original} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
     actor = Sanctum.Context.actor(ctx)
     unit = ["entries", "someone", "r", "elsewhere", "1.0.0"]
@@ -373,7 +335,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         nil
       )
 
-    old_fill = Task.async(fn -> Provisioning.provision(athanor, ctx) end)
+    old_fill = Task.async(fn -> Provisioning.provision(instance(), athanor, ctx) end)
 
     on_exit(fn ->
       if Process.alive?(old_fill.pid) do
@@ -402,8 +364,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(successor.owner)
+    {:ok, successor} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     assert successor.generation > original.generation
 
     {1, _} =
@@ -412,7 +374,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, next} = Provisioning.take_claim(athanor.id, "first_need")
+    {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "first_need")
     assert next.fence > held.fence
     {:ok, manifest} = Arca.get(actor, unit ++ ["cyfr-manifest.json"])
 
@@ -445,8 +407,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(regained.owner)
+    {:ok, regained} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     assert regained.generation > successor.generation
     send(old_pull, :continue_row)
     result = Task.await(old_fill, 30_000)
@@ -462,31 +424,12 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
   test "a stale fill's refused row cleans up nothing its successor published",
        %{ctx: ctx, athanor: athanor} do
-    enabled = Application.fetch_env(:arca, :control_plane_claim_enabled)
-
-    slot_keys =
-      for key <- [:standing, :generation, :slot, :declared], do: {Arca.ControlPlane, key}
-
-    previous = Map.new(slot_keys, &{&1, :persistent_term.get(&1, :absent)})
-
-    on_exit(fn ->
-      case enabled do
-        {:ok, value} -> Application.put_env(:arca, :control_plane_claim_enabled, value)
-        :error -> Application.delete_env(:arca, :control_plane_claim_enabled)
-      end
-
-      for {key, value} <- previous do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-    end)
-
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
+    :ok = Cyfr.Test.Lease.keep!()
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-cleanup-#{System.unique_integer([:positive])}"
-    {:ok, original} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(original.owner)
-    {:ok, held} = Provisioning.take_claim(athanor.id, "first_need")
+    {:ok, original} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
+    {:ok, held} = Provisioning.take_claim(instance(), athanor.id, "first_need")
     actor = Sanctum.Context.actor(ctx)
     unit = ["entries", "someone", "r", "cleanup", "1.0.0"]
     {root, key} = Arca.Storage.UnitLocator.unit_key(unit)
@@ -560,8 +503,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     # A successor takes the slot and the athanor and publishes the unit and
     # its row.
     lapse_slot.()
-    {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(successor.owner)
+    {:ok, successor} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     assert successor.generation > original.generation
 
     {1, _} =
@@ -570,7 +513,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, next} = Provisioning.take_claim(athanor.id, "first_need")
+    {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "first_need")
     assert next.fence > held.fence
 
     assert {:ok, _} =
@@ -586,8 +529,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     # The old member wins a newer slot back, and its publish resumes.
     lapse_slot.()
-    {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(regained.owner)
+    {:ok, regained} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     assert regained.generation > successor.generation
     send(old_pid, :continue_row)
     result = Task.await(old_publish, 30_000)
@@ -621,7 +564,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     elapsed = System.monotonic_time(:millisecond) - started
     assert elapsed < 10 * @cut_budget_ms
 
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(instance(), athanor.id)
     refute athanor.provisioned_at
 
     assert %{step: "closure", detail: detail} = Athanors.provisioning_failure(athanor)
@@ -636,17 +579,20 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     # The deadline settled the claim: failed, saying where and why, and no
     # longer standing — the retry below takes the athanor at once.
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
     assert {:ok, %{outcome: "failed", outcome_detail: settled} = claim} = Claims.current(actor)
     assert settled =~ "closure"
     assert settled =~ "timeout"
-    refute Claims.live?(claim)
+    refute Claims.live?(instance(), claim)
 
     # The registry answers again: the explicit retry reads the installed
     # remote reagent's manifest, finds the dependency below it, and
     # finishes the closure.
     Agent.update(stall, fn _ -> nil end)
-    assert {:ok, %{provisioned_at: %DateTime{}}} = Provisioning.provision(athanor, ctx)
+
+    assert {:ok, %{provisioned_at: %DateTime{}}} =
+             Provisioning.provision(instance(), athanor, ctx)
+
     assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
   end
 
@@ -676,9 +622,11 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     )
 
     assert {:ok, :ready} =
-             Cyfr.Test.Fill.settled!(athanor.id, fn -> Provisioning.after_sign_in(ctx.user_id) end)
+             Cyfr.Test.Fill.settled!(athanor.id, fn ->
+               Provisioning.after_sign_in(instance(), ctx.user_id)
+             end)
 
-    {:ok, filled} = Athanors.get(athanor.id)
+    {:ok, filled} = Athanors.get(instance(), athanor.id)
     assert %DateTime{} = filled.provisioned_at, inspect(Athanors.provisioning_failure(filled))
 
     actor = Sanctum.Context.actor(ctx)
@@ -695,7 +643,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
   end
 
   test "the seed sync heals a dependency an earlier attempt lost", %{ctx: ctx, athanor: athanor} do
-    {:ok, athanor} = Provisioning.provision(athanor, ctx)
+    {:ok, athanor} = Provisioning.provision(instance(), athanor, ctx)
     assert %DateTime{} = athanor.provisioned_at, inspect(Athanors.settings(athanor))
 
     # A transient outage at an earlier sync leaves one dependency of the
@@ -715,26 +663,26 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     assert {:error, :not_found} =
              Compendium.Registry.get_latest(ctx, "below", "someone", "r")
 
-    assert :ok = Filler.sync_seeds()
+    assert :ok = Filler.sync_seeds(instance())
     assert {:ok, _} = Compendium.Registry.get_latest(ctx, "below", "someone", "r")
   end
 
   test "two members on one athanor's first touch: one fills it, the other pulls nothing and is told which case it is",
        %{ctx: ctx, athanor: athanor, stall: stall} do
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
 
     # The first member's attempt holds the athanor's claim and is parked in
     # its required pull. It runs in a process of its own so the second
     # member's touch happens beside it, as two members' would.
     Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
-    first = Task.async(fn -> Provisioning.provision(athanor, ctx) end)
+    first = Task.async(fn -> Provisioning.provision(instance(), athanor, ctx) end)
     assert_receive {:stalled, "someone/r/elsewhere"}, 10_000
     drain_manifests()
 
     # The second member's first touch of the same athanor. It is told the
     # athanor is being filled — not that it failed, and not silence — and
     # it asks the registry for nothing: one claim, one closure walk.
-    assert {:error, :provisioning_busy} = Provisioning.provision(athanor, ctx)
+    assert {:error, :provisioning_busy} = Provisioning.provision(instance(), athanor, ctx)
     assert Provisioning.status(ctx) == :filling
     assert {:ok, %{fence: 1, outcome: nil}} = Claims.current(actor)
     refute_receive {:manifest, _repo}, 300
@@ -755,11 +703,11 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
        %{ctx: ctx, athanor: athanor} do
     # Another caller's attempt holds the claim — a background fill in
     # flight. The explicit verb does not queue behind it.
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
     {:ok, _held} = Claims.claim(actor, "boot_elsewhere/own_held", "first_need", 60_000, :none)
 
     started = System.monotonic_time(:millisecond)
-    assert {:error, :provisioning_busy} = Provisioning.provision(athanor, ctx)
+    assert {:error, :provisioning_busy} = Provisioning.provision(instance(), athanor, ctx)
     assert System.monotonic_time(:millisecond) - started < 1_000
 
     # The verb renders it as the same typed answer a turn gives while the
@@ -785,7 +733,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     test "an explicit retry and an install are told busy at once; the deadline settles it failed, and readers back off",
          %{ctx: ctx, athanor: athanor} do
-      actor = %Prima.Actor{athanor_id: athanor.id}
+      actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
 
       # The reader answers and the fill goes on without it: the fill it
       # started still stands after the answer, unsettled, where a reader
@@ -799,7 +747,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       # Racing it: the explicit retry, the verb over it, and an install —
       # each refused without waiting, none of them touching the claim.
       started = System.monotonic_time(:millisecond)
-      assert {:error, :provisioning_busy} = Provisioning.provision(athanor, ctx)
+      assert {:error, :provisioning_busy} = Provisioning.provision(instance(), athanor, ctx)
 
       assert {:error, :not_provisioned} =
                Sanctum.Providers.Athanor.handle(ctx, %{"action" => "provision"})
@@ -827,7 +775,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
       wait_until(
         fn ->
-          {:ok, row} = Athanors.get(athanor.id)
+          {:ok, row} = Athanors.get(instance(), athanor.id)
           Athanors.provisioning_failure(row) != nil
         end,
         5_000,
@@ -850,12 +798,12 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     test "an attempt killed where it stands is released by its keeper, once its pull has stopped",
          %{ctx: ctx, athanor: athanor} do
-      actor = %Prima.Actor{athanor_id: athanor.id}
+      actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
       before = MapSet.new(Task.Supervisor.children(Compendium.ProvisioningSupervisor))
 
       # An explicit attempt, so the process to kill is known: it stalls in
       # its required pull, holding the claim.
-      attempt = spawn(fn -> Provisioning.provision(athanor, ctx) end)
+      attempt = spawn(fn -> Provisioning.provision(instance(), athanor, ctx) end)
 
       wait_until(fn -> Provisioning.status(ctx) == :filling end, 5_000, "the attempt to claim")
       assert {:ok, %{entry_kind: "provision", fence: 1} = held} = Claims.current(actor)
@@ -889,14 +837,14 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
       # Nothing was marked or recorded for it, and nothing half-landed:
       # the athanor is unfilled, not partly filled.
-      {:ok, row} = Athanors.get(athanor.id)
+      {:ok, row} = Athanors.get(instance(), athanor.id)
       refute row.provisioned_at
       refute Athanors.provisioning_failure(row)
       assert Provisioning.status(ctx) == :unfilled
 
       assert {:ok, []} =
                Arca.ProfileStorage.list_for_source(
-                 Prima.Actor.in_athanor(athanor.id),
+                 Arca.Test.Actor.in_athanor(athanor.id),
                  "r:local.foo"
                )
 
@@ -931,6 +879,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
       0 -> :ok
     end
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # ---- fixtures ---------------------------------------------------------------
 

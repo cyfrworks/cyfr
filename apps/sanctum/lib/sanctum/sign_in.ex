@@ -268,7 +268,7 @@ defmodule Sanctum.SignIn do
   """
   @spec request(Prima.Instance.t(), Prima.SignIn.purpose(), binding(), keyword()) ::
           {:ok, minted()} | {:error, term()}
-  def request(instance, purpose, binding, opts \\ []) when is_list(opts) do
+  def request(%Prima.Instance{} = instance, purpose, binding, opts \\ []) when is_list(opts) do
     with :ok <- binding(binding, opts),
          {:ok, home} <- home(instance, Keyword.get(opts, :entry)),
          {:ok, held} <- held(instance, purpose, opts),
@@ -610,7 +610,7 @@ defmodule Sanctum.SignIn do
           {:ok, outcome()} | {:error, term()}
   def answer(instance, answer, binding, opts \\ [])
 
-  def answer(instance, fragment, binding, opts) when is_binary(fragment) do
+  def answer(%Prima.Instance{} = instance, fragment, binding, opts) when is_binary(fragment) do
     with {:ok, map} <- Prima.SignIn.parse_fragment(fragment),
          {:ok, answer} <- Prima.SignIn.decode_answer(map) do
       answer(instance, answer, binding, opts)
@@ -619,7 +619,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  def answer(instance, %NewPasskey{} = answer, binding, opts) when is_list(opts) do
+  def answer(%Prima.Instance{} = instance, %NewPasskey{} = answer, binding, opts)
+      when is_list(opts) do
     now = Keyword.get_lazy(opts, :now, fn -> System.system_time(:millisecond) end)
 
     with {:ok, held} <- spent(instance, answer.challenge),
@@ -632,7 +633,7 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  def answer(instance, %struct{} = answer, binding, opts)
+  def answer(%Prima.Instance{} = instance, %struct{} = answer, binding, opts)
       when struct in [PasskeyAnswer, DeviceAnswer] and is_list(opts) do
     now = Keyword.get_lazy(opts, :now, fn -> System.system_time(:millisecond) end)
 
@@ -647,7 +648,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  def answer(instance, %Prima.RegistryRequest{} = signed, binding, opts) when is_list(opts) do
+  def answer(%Prima.Instance{} = instance, %Prima.RegistryRequest{} = signed, binding, opts)
+      when is_list(opts) do
     now = Keyword.get_lazy(opts, :now, fn -> System.system_time(:millisecond) end)
 
     with {:ok, held} <- spent_by_nonce(instance, signed.nonce),
@@ -661,7 +663,7 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  def answer(_instance, _answer, _binding, _opts), do: refused(:invalid_answer)
+  def answer(%Prima.Instance{}, _answer, _binding, _opts), do: refused(:invalid_answer)
 
   defp offered(answer, request, home, now) do
     case Prima.SignIn.offered(answer, request, home: home, now: now) do
