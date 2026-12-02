@@ -26,7 +26,8 @@ defmodule Cyfr.Instances.RouteTest do
     assert URI.parse("http://[::1]:4000").host == "::1"
 
     for given <- ["[::1]", "[::1]:4000", "::1", " [::1]:443 "] do
-      assert Route.routing_host(given) == "[::1]", "#{given} keyed as #{Route.routing_host(given)}"
+      assert Route.routing_host(given) == "[::1]",
+             "#{given} keyed as #{Route.routing_host(given)}"
     end
 
     assert Route.routing_host("[FD00::AB]:8443") == "[fd00::ab]"

@@ -5,8 +5,10 @@ defmodule Cyfr.Instances.OwnerTest do
   @moduledoc """
   Openings beside each other in one BEAM: one of whose pieces already
   runs for another CYFR is refused naming the piece, and the CYFR that
-  runs it goes on; one that has just ended holds nothing, so another CYFR
-  on its file opens at once and the file answers it.
+  runs it goes on; one whose database or storage equals, holds or lies
+  inside an open CYFR's is refused naming its own field; one that has
+  just ended holds nothing, so another CYFR on its file opens at once and
+  the file answers it.
   """
   # Opens CYFRs beside the suite's, or in its place, in the one registry:
   # alone.
@@ -34,27 +36,32 @@ defmodule Cyfr.Instances.OwnerTest do
   describe "an opening beside an open CYFR's places" do
     # Each case holds an open CYFR's footprint in the registry under an id
     # of its own, as that CYFR's owner holds it, and opens another CYFR:
-    # the registry's table is all the check reads.
+    # the registry's table is all the check reads. Every path but `/` is
+    # in the case's folder, so an opening the check lets through writes
+    # nowhere else.
     test "is refused when one of its places equals, holds or lies inside one of the other's, " <>
-           "naming its own field" do
+           "naming its own field",
+         %{tmp_dir: dir} do
+      at = &Path.join(dir, &1)
+
       for {open, opening, field} <- [
             # A whole bucket and a prefix in it, both ways.
-            {s3("b", nil), s3("b", "cyfrs/x"), :storage},
-            {s3("b", "cyfrs/x"), s3("b", nil), :storage},
-            {s3("b", "/"), s3("b", "x"), :storage},
-            {s3("b", "cyfrs"), s3("b", "/cyfrs/x/"), :storage},
+            {s3(dir, "b", nil), s3(dir, "b", "cyfrs/x"), :storage},
+            {s3(dir, "b", "cyfrs/x"), s3(dir, "b", nil), :storage},
+            {s3(dir, "b", "/"), s3(dir, "b", "x"), :storage},
+            {s3(dir, "b", "cyfrs"), s3(dir, "b", "/cyfrs/x/"), :storage},
             # The root holds every path, both ways.
-            {local("/srv/open/cyfr.db", "/"), local("/srv/b/cyfr.db", "/srv/b"), :database},
-            {local("/srv/open/cyfr.db", "/srv/open"), local("/srv/b/cyfr.db", "/"), :storage},
+            {local(at.("a/cyfr.db"), "/"), local(at.("b/cyfr.db"), at.("b")), :database},
+            {local(at.("a/cyfr.db"), at.("a")), local(at.("b/cyfr.db"), "/"), :storage},
             # A database inside the other's storage root, both ways.
-            {local("/srv/a/cyfr.db", "/srv/a"), local("/srv/a/x/cyfr.db", "/srv/b"), :database},
-            {local("/srv/a/storage/cyfr.db", "/srv/a/s"), local("/srv/b/cyfr.db", "/srv/a/storage"),
+            {local(at.("a/cyfr.db"), at.("a")), local(at.("a/x/cyfr.db"), at.("b")), :database},
+            {local(at.("a/s/cyfr.db"), at.("a/t")), local(at.("b/cyfr.db"), at.("a/s")),
              :storage},
             # Equal paths, spelled apart.
-            {local("/srv/a/cyfr.db", "/srv/a/s"), local("/srv/a/../a/cyfr.db", "/srv/b"),
+            {local(at.("a/cyfr.db"), at.("a/s")), local(at.("a/../a/cyfr.db"), at.("b")),
              :database},
-            {local("/srv/a/cyfr.db", "/srv/s"), local("/srv/b/cyfr.db", "/srv/s/"), :storage},
-            {s3("b", "x"), s3("b", "/x/"), :storage}
+            {local(at.("a/cyfr.db"), at.("s")), local(at.("b/cyfr.db"), at.("s/")), :storage},
+            {s3(dir, "b", "x"), s3(dir, "b", "/x/"), :storage}
           ] do
         assert holding(open, fn -> Cyfr.Instances.open(opening) end) ==
                  {:error, {:shared, field}},
@@ -62,12 +69,14 @@ defmodule Cyfr.Instances.OwnerTest do
       end
     end
 
-    test "is not refused beside places that only share a string prefix or are elsewhere" do
+    test "is not refused beside places that only share a string prefix or are elsewhere",
+         %{tmp_dir: dir} do
+      at = &Path.join(dir, &1)
+
       for {open, opening} <- [
-            {local("/srv/a/b/cyfr.db", "/srv/a/b"), local("/srv/a/bc/cyfr.db", "/srv/a/bc")},
-            {local("/srv/a/b.db", "/srv/a/s"), local("/srv/a/b.db-wal", "/srv/a/s2")},
-            {s3("b", "x/a"), s3("b", "x/ab")},
-            {s3("b", nil), s3("c", nil)}
+            {local(at.("a/b/cyfr.db"), at.("a/b")), local(at.("a/bc/cyfr.db"), at.("a/bc"))},
+            {s3(dir, "b", "x/a"), s3(dir, "b", "x/ab")},
+            {s3(dir, "b", nil), s3(dir, "c", nil)}
           ] do
         # It reaches its owner's start, which the suite's own opening
         # refuses: Arca's supervisor of a file runs for that CYFR.
@@ -116,14 +125,16 @@ defmodule Cyfr.Instances.OwnerTest do
   end
 
   defp local(database, root),
-    do: %{description("/unused") | database: database, storage: {:local, root}}
+    do: %{description(Path.dirname(database)) | database: database, storage: {:local, root}}
 
-  defp s3(bucket, prefix) do
+  # A CYFR on an S3 store, with a database of its own in `dir`.
+  defp s3(dir, bucket, prefix) do
     options = if prefix, do: [bucket: bucket, prefix: prefix], else: [bucket: bucket]
+    description = description(dir)
 
     %{
-      description("/unused")
-      | database: "/srv/#{Prima.Instance.new_id()}/cyfr.db",
+      description
+      | database: Path.join([dir, description.id, "cyfr.db"]),
         storage: {:s3, options}
     }
   end
