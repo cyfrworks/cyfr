@@ -75,8 +75,8 @@ defmodule CyfrWeb.Endpoint do
   # `:peer_data` and `:x_headers` are what `Sanctum.ClientIp.from_connect_info/1`
   # needs: the peer, the forwarded header and the listener's ingress tag,
   # which `CyfrWeb.Ingress` sets as a header for this reason. `:uri`'s
-  # host and the tag are the route a connect resolves again
-  # (`CyfrWeb.Ingress.acquire_connect/1`). This socket
+  # host and the tag are the route a connect is admitted by
+  # (`CyfrWeb.Ingress.admit_connect/1`). This socket
   # is handled here, before the router, so it passes no rate-limit plug and
   # a LiveView that starts an anonymous flow (sign-in, registry appeal) has
   # to budget by IP itself. `:user_agent` is what a sign-in's session

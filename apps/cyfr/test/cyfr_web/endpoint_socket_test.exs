@@ -51,7 +51,7 @@ defmodule CyfrWeb.EndpointSocketTest do
 
       assert :uri in connect_info,
              "the /live #{transport} transport must carry the request's :uri: its connect " <>
-               "resolves its CYFR by the host (CyfrWeb.Ingress.acquire_connect/1), and " <>
+               "is admitted by the host (CyfrWeb.Ingress.admit_connect/1), and " <>
                "without it every connect is refused"
     end
   end

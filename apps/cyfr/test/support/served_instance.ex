@@ -12,7 +12,8 @@ defmodule CyfrWeb.ServedInstance do
   It answers every route with its instance unless the test gives its own
   `:acquire`, a function of the route and the served instance, which may
   answer a refusal or report the route it was asked; it runs in the
-  process that asks, a listener's. The resolver and the registry are the
+  process that asks, a listener's. Its gate's lease stands unless the
+  test gives `:held?`, the countdown the gate asks at each admission. The resolver and the registry are the
   BEAM's: a test that serves runs with `async: false`.
   """
 
@@ -27,12 +28,13 @@ defmodule CyfrWeb.ServedInstance do
 
   @doc """
   Serve one instance, open, for the calling test; answers it. `:acquire`
-  replaces the answer to every route.
+  replaces the answer to every route, `:held?` the lease's countdown.
   """
   @spec serve(keyword()) :: Instance.t()
   def serve(opts \\ []) do
     instance = %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
     acquire = Keyword.get(opts, :acquire, fn %Route{}, served -> {:ok, served} end)
+    held? = Keyword.get(opts, :held?, fn -> true end)
     previous = :persistent_term.get({Resolver, :impl}, :not_installed)
 
     on_exit(fn ->
@@ -46,7 +48,7 @@ defmodule CyfrWeb.ServedInstance do
       do: start_supervised!(Cyfr.Instances.Registry)
 
     start_supervised!(
-      Supervisor.child_spec({Gate, {instance, held?: fn -> true end}}, id: {Gate, instance.id})
+      Supervisor.child_spec({Gate, {instance, held?: held?}}, id: {Gate, instance.id})
     )
 
     :ok = Gate.open(instance)

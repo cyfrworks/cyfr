@@ -5,10 +5,12 @@ defmodule CyfrWeb.LiveSocket do
   @moduledoc """
   The console's LiveView socket, mounted at `/live`: `Phoenix.LiveView.Socket`
   with two refusals. Once this node drains (`drain/0`), every connect is
-  refused, on a new connection or on one already open. And a connect
-  whose route reaches no live CYFR (`CyfrWeb.Ingress.acquire_connect/1`:
-  its listener, its `:uri`'s host) is refused, as its upgrade's request
-  was before the endpoint read its cookie.
+  refused, on a new connection or on one already open. And a connect is
+  admitted as a request is (`CyfrWeb.Ingress.admit_connect/1`: its
+  listener, its `:uri`'s host, then a ticket of that CYFR's gate the
+  socket's process holds for its life), or refused, as its upgrade's
+  request was before the endpoint read its cookie. The socket keeps the
+  instance it was admitted for (`:instance` in its assigns).
 
   A graceful stop marks the drain before the endpoint stops accepting
   (`Cyfr.Application.prep_stop/1`). Closing the listening port refuses a
@@ -29,10 +31,11 @@ defmodule CyfrWeb.LiveSocket do
   # Left without `@impl`: the `use` defines `id/1` without one, and a
   # module that marks one callback must mark them all.
   def connect(_params, socket, connect_info) do
-    cond do
-      draining?() -> :error
-      match?({:ok, _instance}, CyfrWeb.Ingress.acquire_connect(connect_info)) -> {:ok, socket}
-      true -> :error
+    with false <- draining?(),
+         {:ok, instance} <- CyfrWeb.Ingress.admit_connect(connect_info) do
+      {:ok, Phoenix.Socket.assign(socket, :instance, instance)}
+    else
+      _draining_or_refused -> :error
     end
   end
 
