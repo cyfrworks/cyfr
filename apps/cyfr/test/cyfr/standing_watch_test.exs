@@ -25,7 +25,7 @@ defmodule Cyfr.StandingWatchTest do
     Application.put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
 
     on_exit(fn ->
-      Arca.Cache.delete_match({:established, :_, :_})
+      Arca.Cache.delete_match({:established, :_, :_, :_})
 
       if original,
         do: Application.put_env(:sanctum, :caller_memo_ttl_ms, original),
@@ -51,17 +51,22 @@ defmodule Cyfr.StandingWatchTest do
           email: owner.email
       })
 
-    {:ok, athanor: athanor, session: session, hash: Sanctum.Session.token_hash(session.token)}
+    {:ok,
+     athanor: athanor,
+     session: session,
+     hash: Sanctum.Session.token_hash(session.token),
+     instance: Arca.Test.SuiteBoot.instance()}
   end
 
   test "an archive announces the row key on the bus, so a peer hears it", %{
     athanor: athanor,
     session: session,
-    hash: hash
+    hash: hash,
+    instance: instance
   } do
-    assert {:ok, %Context{}} = Sanctum.Caller.establish(session.token, entry: :loopback)
+    assert {:ok, %Context{}} = Sanctum.Caller.establish(instance, session.token, entry: :loopback)
 
-    Cyfr.Bus.subscribe_global(Cyfr.Bus.caller_invalidated_global())
+    Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.caller_invalidated_global())
 
     assert %{status: "archived"} = Sanctum.TestContext.archive!(athanor.id)
 
@@ -71,10 +76,11 @@ defmodule Cyfr.StandingWatchTest do
   test "an athanor archived on another member refuses a caller this one had cached", %{
     athanor: athanor,
     session: session,
-    hash: hash
+    hash: hash,
+    instance: instance
   } do
     assert {:ok, %Context{athanor_id: cached} = ctx} =
-             Sanctum.Caller.establish(session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback)
 
     assert cached == athanor.id
 
@@ -85,32 +91,36 @@ defmodule Cyfr.StandingWatchTest do
     # back, so it is not that drop which empties the planted memo.
     assert %{status: "archived"} = Sanctum.TestContext.archive!(athanor.id)
     :sys.get_state(Cyfr.StandingWatch)
-    Arca.Cache.put(Arca.Cache.Keys.established(hash, nil), ctx, 60_000)
+    Arca.Cache.put(Arca.Cache.Keys.established(instance, hash, nil), ctx, 60_000)
 
     assert {:ok, %Context{athanor_id: ^cached}} =
-             Sanctum.Caller.establish(session.token, entry: :loopback),
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback),
            "the memo under test is not the one a cached caller is served from"
 
     # The announcement arrives.
     Cyfr.Bus.broadcast_global(
+      instance,
       Cyfr.Bus.caller_invalidated_global(),
       Cyfr.Bus.CallerInvalidated.new(hash)
     )
 
     assert :ok =
              wait_until(
-               fn -> Arca.Cache.match(Arca.Cache.Keys.match_established(hash)) == [] end,
+               fn ->
+                 Arca.Cache.match(Arca.Cache.Keys.match_established(instance, hash)) == []
+               end,
                5_000
              )
 
     refute match?(
              {:ok, %Context{athanor_id: ^cached}},
-             Sanctum.Caller.establish(session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance, session.token, entry: :loopback)
            )
   end
 
   defp member_ctx(athanor_id, user_id) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user_id,
       athanor_id: athanor_id,
       permissions: [:*],

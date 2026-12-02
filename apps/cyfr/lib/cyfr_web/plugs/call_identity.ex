@@ -30,9 +30,10 @@ defmodule CyfrWeb.Plugs.CallIdentity do
   A refusal an entry renders before the gate — a plug's, a controller's —
   goes through `Emissary.Web.MCPError` or `CyfrWeb.ApiError`, which
   record it here (`refused/2`) exactly once per request: under the minted
-  call id, with the context's actor when the pipeline had established
-  one and none otherwise, and with the operation's names when the request
-  said them. The gate's own refusal is the gate's row: a controller that
+  call id, in the log of the CYFR the ingress admitted the request to,
+  with the context's actor when the pipeline had established one and
+  none otherwise, and with the operation's names when the request said
+  them. A route no CYFR admitted has no log and records nothing. The gate's own refusal is the gate's row: a controller that
   renders a gate result marks the request decided first (`decided/1`),
   and the renderer appends nothing. A request outside these pipelines
   carries no call id and records nothing: an error before routing, a
@@ -102,23 +103,28 @@ defmodule CyfrWeb.Plugs.CallIdentity do
   @spec refused(Plug.Conn.t(), term()) :: Plug.Conn.t()
   def refused(%Plug.Conn{assigns: %{call_id: call_id} = assigns} = conn, reason)
       when is_binary(call_id) do
-    if Map.get(assigns, :decision_recorded, false) do
-      conn
-    else
-      ctx = context(assigns)
-      {tool, action} = names(conn)
+    case Map.get(assigns, :decision_recorded, false) || subject(conn) do
+      true ->
+        conn
 
-      decision =
-        Sanctum.Decisions.refused(ctx, reason,
-          call_id: call_id,
-          request_id: Map.get(assigns, :request_id),
-          plane: :external,
-          tool: tool,
-          action: action
-        )
+      # A route no CYFR admitted has no file to record its refusal in.
+      nil ->
+        conn
 
-      Sanctum.Decisions.open(ctx, decision, %{method: method(conn), input: %{}})
-      decided(conn)
+      subject ->
+        {tool, action} = names(conn)
+
+        decision =
+          Sanctum.Decisions.refused(subject, reason,
+            call_id: call_id,
+            request_id: Map.get(assigns, :request_id),
+            plane: :external,
+            tool: tool,
+            action: action
+          )
+
+        Sanctum.Decisions.open(subject, decision, %{method: method(conn), input: %{}})
+        decided(conn)
     end
   end
 
@@ -157,8 +163,11 @@ defmodule CyfrWeb.Plugs.CallIdentity do
   @spec decided(Plug.Conn.t()) :: Plug.Conn.t()
   def decided(%Plug.Conn{} = conn), do: assign(conn, :decision_recorded, true)
 
-  defp context(%{context: %Context{} = ctx}), do: ctx
-  defp context(_assigns), do: nil
+  # The caller's context once one is established, else the CYFR the
+  # ingress admitted the request to: a refusal before authentication is
+  # recorded in that CYFR's log under no actor.
+  defp subject(%Plug.Conn{assigns: %{context: %Context{} = ctx}}), do: ctx
+  defp subject(%Plug.Conn{} = conn), do: CyfrWeb.Ingress.instance(conn)
 
   # The names the request said: the pipeline's tool with the route's
   # action, or a JSON-RPC body's tool call.

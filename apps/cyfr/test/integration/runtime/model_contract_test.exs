@@ -56,7 +56,7 @@ defmodule Cyfr.ModelContractTest do
 
     mode = Map.get(tags, :mode, :disclosed)
     run_dir = Path.join(System.tmp_dir!(), "model_contract_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path, arca: :seed_path, cyfr: :registry_url]
+    keys = [arca: :test_storage, arca: :seed_path, cyfr: :registry_url]
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
     seed =
@@ -65,7 +65,7 @@ defmodule Cyfr.ModelContractTest do
         limits: Map.get(tags, :limits, %{})
       )
 
-    Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Application.put_env(:arca, :seed_path, seed)
     # The seed names no published entry, and nothing may be dialled
     # but the attach-mode upstream.
@@ -442,7 +442,9 @@ defmodule Cyfr.ModelContractTest do
     # was asked, completed when the call returns; `system.status` is
     # discovery, which is not recorded.
     gated = fn ->
-      {:ok, rows} = Arca.McpLog.list(Prima.Actor.in_athanor(ctx.athanor_id), limit: 100)
+      {:ok, rows} =
+        Arca.McpLog.list(Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id), limit: 100)
+
       for %{tool: tool} = row <- rows, tool in ["notes", "system"], do: row
     end
 
@@ -1027,17 +1029,17 @@ defmodule Cyfr.ModelContractTest do
     # The thread's runner has let its last turn go, so this line opens a
     # turn of its own and steers none.
     wait_until(
-      fn -> match?(%{running: false}, Runner.state(thread.id, ctx.athanor_id)) end,
+      fn -> match?(%{running: false}, Runner.state(ctx.instance, thread.id, ctx.athanor_id)) end,
       @settle_ms,
       "the thread's runner to be idle"
     )
 
     observer = Fixture.observe!(ctx, thread.id)
     # One subscription, and nothing an earlier turn of the thread left.
-    actor = Prima.Actor.in_athanor(ctx.athanor_id)
+    actor = Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id)
     :ok = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread.id))
     drain_thread()
-    :ok = Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Runner.subscribe(ctx.instance, thread.id, ctx.athanor_id)
 
     # The person sends from the console, whose context carries the origin
     # `interactive`, which the turn's row stores.

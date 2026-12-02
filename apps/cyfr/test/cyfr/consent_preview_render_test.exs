@@ -316,6 +316,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
          "who may start the entry" do
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "render_test_user",
         namespace: "render_test_user",
         athanor_id: "ath_test",

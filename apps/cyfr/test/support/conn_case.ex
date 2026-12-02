@@ -23,6 +23,17 @@ defmodule CyfrWeb.ConnCase do
   The `conn` carries the endpoint's `secret_key_base`, as the endpoint
   sets it on every request it serves, so a test that calls a plug or a
   controller action directly signs and encrypts cookies as a request does.
+
+  ## Its CYFR
+
+  A request the case sends reaches the endpoint past every listener, so
+  the endpoint's test seam admits it for the CYFR its route resolves to,
+  as the ingress would (`CyfrWeb.Endpoint`): the suite's on the loopback
+  listener, the case's default. A test of two CYFRs (`Cyfr.Test.Instances`,
+  with `route_hosts!/0` installed) sends a request to either through
+  `at/2`, which puts it on the proxy listener at that CYFR's host. A test
+  that calls a plug or a LiveView directly puts the CYFR on the conn
+  itself (`admitted/2`).
   """
 
   use ExUnit.CaseTemplate
@@ -49,13 +60,14 @@ defmodule CyfrWeb.ConnCase do
   signed-in person's athanor's. It replaces any Authorization header, and
   `recycle/1` carries it to the next request.
   """
-  @spec authenticate_as(Plug.Conn.t()) :: Plug.Conn.t()
-  def authenticate_as(%Plug.Conn{} = conn) do
+  @spec authenticate_as(Plug.Conn.t(), Prima.Instance.t()) :: Plug.Conn.t()
+  def authenticate_as(%Plug.Conn{} = conn, instance \\ Arca.Test.SuiteBoot.instance()) do
     person = Sanctum.TestContext.owner!()
 
     {:ok, %{token: token}} =
       Sanctum.TestContext.create_session(
         Sanctum.Context.build(
+          instance: instance,
           user_id: person.id,
           provider: "local",
           athanor_id: Sanctum.TestContext.athanor_id(),
@@ -66,6 +78,29 @@ defmodule CyfrWeb.ConnCase do
 
     Plug.Conn.put_req_header(conn, "authorization", "Bearer " <> token)
   end
+
+  @doc """
+  `conn` sent to `side`'s CYFR of the two `Cyfr.Test.Instances` holds: on
+  the proxy listener, at that CYFR's host, which the test resolver
+  (`Cyfr.Test.Instances.route_hosts!/0`) routes to it.
+  """
+  @spec at(Plug.Conn.t(), Cyfr.Test.Instances.side()) :: Plug.Conn.t()
+  def at(%Plug.Conn{} = conn, side) when side in [:a, :b] do
+    host = Cyfr.Test.Instances.host(side)
+
+    %{conn | host: host}
+    |> Sanctum.ClientIp.put_ingress(:proxy)
+    |> Plug.Conn.put_req_header("host", host)
+  end
+
+  @doc """
+  `conn` admitted for `instance`, as the ingress admits a request for the
+  CYFR its route names: for a test that calls a plug, a controller action
+  or a LiveView's mount directly, past the endpoint and its seam.
+  """
+  @spec admitted(Plug.Conn.t(), Prima.Instance.t()) :: Plug.Conn.t()
+  def admitted(%Plug.Conn{} = conn, instance \\ Arca.Test.SuiteBoot.instance()),
+    do: CyfrWeb.Ingress.put_instance(conn, instance)
 
   @doc """
   The `conn` a test's tags ask for: a session's bearer under

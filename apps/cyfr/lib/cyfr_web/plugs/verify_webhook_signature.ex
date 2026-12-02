@@ -27,7 +27,7 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignature do
     * 500 — the stored signing secret could not be opened.
 
   On success:
-    * Assigns the webhook row (`Sanctum.Webhook.resolve_ingress/1`'s, with
+    * Assigns the webhook row (`Sanctum.Webhook.resolve_ingress/2`'s, with
       the function that opens its signing secrets removed) to
       `conn.assigns[:webhook]` for the controller to consume.
     * Halts on any failure path; never falls through to the controller.
@@ -70,7 +70,7 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignature do
   # ============================================================================
 
   # The lookup `WebhookRateLimit` made of the slug before this plug runs
-  # (`Sanctum.Webhook.resolve_ingress/1`'s answer), judged once.
+  # (`Sanctum.Webhook.resolve_ingress/2`'s answer), judged once.
   defp active_webhook({:ok, %{enabled: true} = webhook}), do: {:ok, webhook}
   defp active_webhook({:ok, _disabled}), do: :not_found
   defp active_webhook({:error, :not_found}), do: :not_found
@@ -80,7 +80,14 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignature do
     with {:ok, raw_body} <- fetch_raw_body(conn),
          {:ok, received} <- fetch_signature_header(conn, webhook.signature_header),
          {:ok, timestamp} <- fetch_timestamp(conn, webhook.timestamp_header),
-         :ok <- Webhook.verify_with_grace(webhook, raw_body, received, timestamp) do
+         :ok <-
+           Webhook.verify_with_grace(
+             CyfrWeb.Ingress.instance!(conn),
+             webhook,
+             raw_body,
+             received,
+             timestamp
+           ) do
       :telemetry.execute(
         [:cyfr, :emissary, :webhook, :verify_succeeded],
         %{count: 1},
@@ -149,7 +156,7 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignature do
   end
 
   # When `timestamp_header` is unset on the webhook row, replay protection is
-  # off — return `{:ok, nil}` so `Sanctum.Webhook.verify_with_grace/4` skips
+  # off — return `{:ok, nil}` so `Sanctum.Webhook.verify_with_grace/5` skips
   # the timestamp check. When set, the request MUST carry the named header
   # (missing → 401).
   defp fetch_timestamp(_conn, nil), do: {:ok, nil}

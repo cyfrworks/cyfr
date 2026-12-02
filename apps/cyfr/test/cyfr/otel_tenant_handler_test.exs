@@ -35,7 +35,13 @@ defmodule Cyfr.OtelTenantHandlerTest do
     end
 
     test "nil fields are dropped, never written as nil attributes" do
-      ctx = Sanctum.Context.build(user_id: "u1", athanor_id: nil)
+      ctx =
+        Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          user_id: "u1",
+          athanor_id: nil
+        )
+
       conn = %Plug.Conn{assigns: %{context: ctx}}
 
       assert OtelTenantHandler.attributes_from(conn) == [{"tenant.user_id", "u1"}]

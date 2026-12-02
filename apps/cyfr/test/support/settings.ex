@@ -71,10 +71,10 @@ defmodule Cyfr.Test.Settings do
           flunk("#{inspect(key)} is not a rostered setting")
       end
 
-    connect!()
-    {:ok, %{revision: revision}} = Store.all()
-    {:ok, _next} = Store.put(key, validated, revision, "test")
-    Store.invalidate(key)
+    instance = connect!()
+    {:ok, %{revision: revision}} = Store.all(instance)
+    {:ok, _next} = Store.put(instance, key, validated, revision, "test")
+    Store.invalidate(instance, key)
   end
 
   @doc """
@@ -110,22 +110,33 @@ defmodule Cyfr.Test.Settings do
   @doc "Delete `key`'s row, so it reads its installed default again."
   @spec reset(String.t()) :: :ok
   def reset(key) when is_binary(key) do
-    connect!()
-    {:ok, %{revision: revision}} = Store.all()
-    {:ok, _next} = Store.delete(key, revision)
-    Store.invalidate(key)
+    instance = connect!()
+    {:ok, %{revision: revision}} = Store.all(instance)
+    {:ok, _next} = Store.delete(instance, key, revision)
+    Store.invalidate(instance, key)
   end
 
-  # A process that reaches a connection already (its own, an allowance or
-  # a shared owner's) writes through it, so every process the test shares
-  # it with reads the row; only one with none checks one out, and ages the
-  # cache when the test has ended, as an owner does.
+  # The suite's CYFR, which the settings are written in. A process that
+  # reaches a connection to its file already (its own, an allowance or a
+  # shared owner's) writes through it, so every process the test shares it
+  # with reads the row; only one with none checks one out of that
+  # opening's pool, and ages the cache when the test has ended, as an
+  # owner does.
   defp connect! do
-    Arca.Repo.query!("SELECT 1")
-    :ok
-  rescue
-    DBConnection.OwnershipError ->
-      :ok = Ecto.Adapters.SQL.Sandbox.checkout(Arca.Repo)
-      ExUnit.Callbacks.on_exit({__MODULE__, :checkout}, fn -> Store.invalidate(:all) end)
+    instance = Arca.Test.SuiteBoot.instance()
+
+    try do
+      Arca.Instance.bind(instance, fn -> Arca.Repo.query!("SELECT 1") end)
+    rescue
+      DBConnection.OwnershipError ->
+        {:ok, pool} = Arca.Instance.pool(instance)
+        :ok = Ecto.Adapters.SQL.Sandbox.checkout(pool)
+
+        ExUnit.Callbacks.on_exit({__MODULE__, :checkout}, fn ->
+          Store.invalidate(instance, :all)
+        end)
+    end
+
+    instance
   end
 end

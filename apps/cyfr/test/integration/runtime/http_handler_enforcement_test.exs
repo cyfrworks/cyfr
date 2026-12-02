@@ -45,8 +45,8 @@ defmodule Cyfr.EgressDenialTest do
     do: call(attempt, :record_denial, %{"type" => type, "message" => message})
 
   defp rows_for(attempt) do
-    attempt.athanor_id
-    |> Prima.Actor.in_athanor()
+    attempt.ctx.instance
+    |> Prima.Actor.in_athanor(attempt.athanor_id)
     |> Arca.PolicyLog.list(limit: 50)
     |> then(fn {:ok, rows} -> rows end)
     |> Enum.filter(&(&1.entry_ref == attempt.entry_ref))

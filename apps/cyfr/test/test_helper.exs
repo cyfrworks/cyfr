@@ -59,7 +59,7 @@ Cyfr.Test.HTTPStub.serve!()
 # throwaway seed tree, so template reads stay real without the suite
 # touching the repo's own seed/), the schema check, the sandbox mode and
 # the seeded athanors, as every database app's suite has them.
-Arca.Test.SuiteBoot.boot!(seed: &Sanctum.TestContext.seed_athanors!/0, seed_templates: ["aqua"])
+Arca.Test.SuiteBoot.boot!(seed: &Sanctum.TestContext.seed_athanors!/1, seed_templates: ["aqua"])
 
 # The suite must never write into the repo's own trees: every storage root —
 # the suite DB and the seed tree included — is under tmp (config/test.exs),

@@ -120,6 +120,25 @@ defmodule Cyfr.Instances.Description do
   def target(%__MODULE__{database: database, storage: storage}),
     do: %Arca.Instance.Target{database: database, storage: storage}
 
+  @doc """
+  The CYFR's own values its opening hands Sanctum for the activation
+  (`Sanctum.open/2`): its addresses, exposure, keyring and setup token.
+  """
+  @spec values(t()) :: %{
+          addresses: addresses(),
+          exposure: :public | :private,
+          keyring: %{primary: String.t(), keys: %{String.t() => binary()}},
+          setup_token: String.t() | nil
+        }
+  def values(%__MODULE__{} = description) do
+    %{
+      addresses: description.addresses,
+      exposure: exposure(description),
+      keyring: description.keyring.ring,
+      setup_token: description.setup_token
+    }
+  end
+
   @doc "`:public` for a `:domain` or `:proxy` browser address, `:private` otherwise."
   @spec exposure(t()) :: :public | :private
   def exposure(%__MODULE__{addresses: %{browser: {kind, _origin}}})

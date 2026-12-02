@@ -19,85 +19,90 @@
 #
 #   resolve IDENTIFIER
 #       The account's log read live at this CYFR's directory and cached
-#       (`Sanctum.IdentityFreshness.fresh!/2`): `{head}`, or `{refused}`.
+#       (`Sanctum.IdentityFreshness.fresh!/3`): `{head}`, or `{refused}`.
 #
 #   fresh IDENTIFIER
-#       The head this CYFR trusts now (`Sanctum.IdentityFreshness.fresh?/2`):
+#       The head this CYFR trusts now (`Sanctum.IdentityFreshness.fresh?/3`):
 #       the cached one within `identity_freshness_seconds`, else read again;
 #       `{head}`, or `{refused}` (`identity_stale`, `identity_gone`).
 
 fn args ->
-  import Ecto.Query, only: [from: 2]
+  # The one CYFR this server has open: every command binds to it.
+  [instance] = Cyfr.Instances.open_instances()
 
-  answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
+  Arca.Instance.bind(instance, fn ->
+    import Ecto.Query, only: [from: 2]
 
-  head_answer = fn
-    {:ok, head} -> %{head: head.head_hash}
-    {:refused, reason} -> %{refused: reason}
-    {:error, reason} -> %{refused: inspect(reason)}
-  end
+    answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
 
-  case args do
-    ["people"] ->
-      people =
-        Arca.Repo.all(
-          from(u in Arca.Schemas.User,
-            left_join: i in Arca.Schemas.PersonIdentity,
-            on: i.user_id == u.id,
-            order_by: u.created_at,
-            select: %{user_id: u.id, identifier: i.identifier, admission: u.admission, status: u.status}
+    head_answer = fn
+      {:ok, head} -> %{head: head.head_hash}
+      {:refused, reason} -> %{refused: reason}
+      {:error, reason} -> %{refused: inspect(reason)}
+    end
+
+    case args do
+      ["people"] ->
+        people =
+          Arca.Repo.all(
+            from(u in Arca.Schemas.User,
+              left_join: i in Arca.Schemas.PersonIdentity,
+              on: i.user_id == u.id,
+              order_by: u.created_at,
+              select: %{user_id: u.id, identifier: i.identifier, admission: u.admission, status: u.status}
+            )
           )
-        )
-        |> Enum.map(fn person ->
-          sessions =
-            Arca.Repo.all(
-              from(s in Arca.Schemas.Session,
-                where: s.user_id == ^person.user_id,
-                select: %{kid: s.kid, head: s.head, client_id: s.client_id}
+          |> Enum.map(fn person ->
+            sessions =
+              Arca.Repo.all(
+                from(s in Arca.Schemas.Session,
+                  where: s.user_id == ^person.user_id,
+                  select: %{kid: s.kid, head: s.head, client_id: s.client_id}
+                )
               )
-            )
 
-          clients =
-            Arca.Repo.all(
-              from(c in Arca.Schemas.PairedClient,
-                where: c.user_id == ^person.user_id,
-                select: %{kid: c.kid, kind: c.source_kind, standing: c.standing}
+            clients =
+              Arca.Repo.all(
+                from(c in Arca.Schemas.PairedClient,
+                  where: c.user_id == ^person.user_id,
+                  select: %{kid: c.kid, kind: c.source_kind, standing: c.standing}
+                )
               )
-            )
 
-          segment =
-            case Sanctum.Tenancy.Athanors.get_by_owner(person.user_id) do
-              {:ok, athanor} -> "@" <> athanor.slug
-              _none -> nil
-            end
+            segment =
+              case Sanctum.Tenancy.Athanors.get_by_owner(instance, person.user_id) do
+                {:ok, athanor} -> "@" <> athanor.slug
+                _none -> nil
+              end
 
-          Map.merge(person, %{segment: segment, sessions: sessions, clients: clients})
-        end)
+            Map.merge(person, %{segment: segment, sessions: sessions, clients: clients})
+          end)
 
-      answer.(%{people: people})
+        answer.(%{people: people})
 
-    ["head", identifier] ->
-      case Arca.DirectoryHeads.get(Prima.Actor.system(), identifier) do
-        {:ok, head} ->
-          keys =
-            case Sanctum.IdentityFreshness.state(head) do
-              {:ok, state} -> Enum.map(state.keys, &%{kid: &1.kid, kind: &1.kind})
-              {:error, reason} -> inspect(reason)
-            end
+      ["head", identifier] ->
+        case Arca.DirectoryHeads.get(Prima.Actor.system(instance), identifier) do
+          {:ok, head} ->
+            keys =
+              case Sanctum.IdentityFreshness.state(head) do
+                {:ok, state} -> Enum.map(state.keys, &%{kid: &1.kid, kind: &1.kind})
+                {:error, reason} -> inspect(reason)
+              end
 
-          answer.(%{head: head.head_hash, gone: not is_nil(head.gone_at), keys: keys})
+            answer.(%{head: head.head_hash, gone: not is_nil(head.gone_at), keys: keys})
 
-        {:error, reason} ->
-          answer.(%{refused: inspect(reason)})
-      end
+          {:error, reason} ->
+            answer.(%{refused: inspect(reason)})
+        end
 
-    ["resolve", identifier] ->
-      identifier
-      |> Sanctum.IdentityFreshness.fresh!(directory: Sanctum.directory_url())
-      |> head_answer.()
-      |> answer.()
+      ["resolve", identifier] ->
+        instance
+        |> Sanctum.IdentityFreshness.fresh!(identifier, directory: Sanctum.directory_url())
+        |> head_answer.()
+        |> answer.()
 
-    ["fresh", identifier] ->
-      identifier |> Sanctum.IdentityFreshness.fresh?() |> head_answer.() |> answer.()
-  end
+      ["fresh", identifier] ->
+        instance |> Sanctum.IdentityFreshness.fresh?(identifier) |> head_answer.() |> answer.()
+    end
+  end)
 end

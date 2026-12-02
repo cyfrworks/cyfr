@@ -12,48 +12,55 @@
 # profile's id.
 
 fn [user_id, name] ->
-  {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+  # The one CYFR this release has open, which the writes bind to.
+  [instance] = Cyfr.Instances.open_instances()
 
-  ctx =
-    Sanctum.Context.build(
-      user_id: user.id,
-      email: user.email,
-      provider: "github",
-      athanor_id: nil,
-      permissions: Sanctum.Context.person_permissions()
-    )
+  Arca.Instance.bind(instance, fn ->
+    {:ok, user} = Sanctum.Tenancy.Users.get(instance, user_id)
 
-  {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
-  profile_id = Prima.UUID7.generate_id("prof")
-  # A blocked profile still needs a readable prior head for its re-grant.
-  policy = ~s({"canonical":"jcs-1","nodes":{}})
+    ctx =
+      Sanctum.Context.build(
+        instance: instance,
+        user_id: user.id,
+        email: user.email,
+        provider: "github",
+        athanor_id: nil,
+        permissions: Sanctum.Context.person_permissions()
+      )
 
-  {:ok, _} =
-    Arca.ConsentStorage.mint_profile_with_revision(
-      %{
-        id: profile_id,
-        athanor_id: ctx.athanor_id,
-        source_ref: "t:local." <> name,
-        kind: "owner",
-        label: "default",
-        status: "needs_consent"
-      },
-      %{
-        profile_id: profile_id,
-        revision: 1,
-        scope: "versionless",
-        pinned_version: "",
-        invoke_mode: "open_inert",
-        shape_digest: "sha256:" <> String.duplicate("0", 64),
-        commit_digest: "sha256:" <> String.duplicate("0", 64),
-        blob_digest: Prima.Digest.sha256(policy),
-        resolved_policy: policy,
-        activation: Jason.encode!(%{}),
-        granted_by: user.id,
-        granted_via: "interactive"
-      },
-      []
-    )
+    {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
+    profile_id = Prima.UUID7.generate_id("prof")
+    # A blocked profile still needs a readable prior head for its re-grant.
+    policy = ~s({"canonical":"jcs-1","nodes":{}})
 
-  "UNGRANTED=" <> profile_id
+    {:ok, _} =
+      Arca.ConsentStorage.mint_profile_with_revision(
+        instance,
+        %{
+          id: profile_id,
+          athanor_id: ctx.athanor_id,
+          source_ref: "t:local." <> name,
+          kind: "owner",
+          label: "default",
+          status: "needs_consent"
+        },
+        %{
+          profile_id: profile_id,
+          revision: 1,
+          scope: "versionless",
+          pinned_version: "",
+          invoke_mode: "open_inert",
+          shape_digest: "sha256:" <> String.duplicate("0", 64),
+          commit_digest: "sha256:" <> String.duplicate("0", 64),
+          blob_digest: Prima.Digest.sha256(policy),
+          resolved_policy: policy,
+          activation: Jason.encode!(%{}),
+          granted_by: user.id,
+          granted_via: "interactive"
+        },
+        []
+      )
+
+    "UNGRANTED=" <> profile_id
+  end)
 end

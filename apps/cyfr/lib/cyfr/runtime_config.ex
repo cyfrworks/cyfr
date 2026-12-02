@@ -163,12 +163,12 @@ defmodule Cyfr.RuntimeConfig do
   def require_signed_pulls?, do: Application.get_env(:cyfr, :require_signed_pulls, false)
 
   @doc """
-  The server's shared address (`Sanctum.shared_address/0`), as the
+  `instance`'s shared address (`Sanctum.shared_address/1`), as the
   console reads it: its surface names no root `Sanctum` module
   (`Cyfr.Boundaries`), so the host's glue carries this one value to it.
   """
-  @spec shared_address() :: String.t()
-  defdelegate shared_address(), to: Sanctum
+  @spec shared_address(Prima.Instance.t()) :: String.t()
+  defdelegate shared_address(instance), to: Sanctum
 
   @doc """
   The MCP Origin check's extras (DNS-rebinding guard), read by the Origin

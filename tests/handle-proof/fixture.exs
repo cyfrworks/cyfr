@@ -58,202 +58,207 @@
 #       a CYFR sign-in or a registry sync refuses with reads the same.
 
 fn args ->
-  answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
+  # The one CYFR this release has open: every command binds to it.
+  [instance] = Cyfr.Instances.open_instances()
 
-  read = fn
-    "@" <> path -> File.read!(path) |> String.trim()
-    value -> value
-  end
+  Arca.Instance.bind(instance, fn ->
+    answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
 
-  tables =
-    ~w(users person_identities directory_heads paired_clients server_allowlist sessions
-       registry_tokens athanors)
+    read = fn
+      "@" <> path -> File.read!(path) |> String.trim()
+      value -> value
+    end
 
-  table! = fn table ->
-    if table in tables, do: table, else: raise("no table #{inspect(table)} for this proof")
-  end
+    tables =
+      ~w(users person_identities directory_heads paired_clients server_allowlist sessions
+         registry_tokens athanors)
 
-  encode = fn
-    value when is_binary(value) ->
-      if String.printable?(value), do: value, else: %{"bytes" => Base.encode64(value)}
+    table! = fn table ->
+      if table in tables, do: table, else: raise("no table #{inspect(table)} for this proof")
+    end
 
-    value ->
-      value
-  end
+    encode = fn
+      value when is_binary(value) ->
+        if String.printable?(value), do: value, else: %{"bytes" => Base.encode64(value)}
 
-  decode = fn
-    %{"bytes" => b64} -> Base.decode64!(b64)
-    value -> value
-  end
+      value ->
+        value
+    end
 
-  declared = fn table, field ->
-    %{rows: info} = Arca.Repo.query!("PRAGMA table_info(#{table})", [])
-    Enum.find_value(info, fn [_cid, name, type | _rest] -> if name == field, do: String.upcase(type) end)
-  end
+    decode = fn
+      %{"bytes" => b64} -> Base.decode64!(b64)
+      value -> value
+    end
 
-  # A value bound as the column stores it (the header, `set`).
-  bound = fn
-    value, "BLOB" when is_binary(value) -> {:blob, value}
-    value, _type -> value
-  end
+    declared = fn table, field ->
+      %{rows: info} = Arca.Repo.query!("PRAGMA table_info(#{table})", [])
+      Enum.find_value(info, fn [_cid, name, type | _rest] -> if name == field, do: String.upcase(type) end)
+    end
 
-  rows = fn table, where ->
-    {sql, params} =
-      case where do
-        nil -> {"SELECT * FROM #{table} ORDER BY 1", []}
-        {column, value} -> {"SELECT * FROM #{table} WHERE #{column} = ?1 ORDER BY 1", [value]}
-      end
+    # A value bound as the column stores it (the header, `set`).
+    bound = fn
+      value, "BLOB" when is_binary(value) -> {:blob, value}
+      value, _type -> value
+    end
 
-    %{columns: columns, rows: rows} = Arca.Repo.query!(sql, params)
-    for row <- rows, do: Map.new(Enum.zip(columns, Enum.map(row, encode)))
-  end
+    rows = fn table, where ->
+      {sql, params} =
+        case where do
+          nil -> {"SELECT * FROM #{table} ORDER BY 1", []}
+          {column, value} -> {"SELECT * FROM #{table} WHERE #{column} = ?1 ORDER BY 1", [value]}
+        end
 
-  columns = fn table ->
-    %{rows: info} = Arca.Repo.query!("PRAGMA table_info(#{table})", [])
-    for [_cid, name | _rest] <- info, do: name
-  end
+      %{columns: columns, rows: rows} = Arca.Repo.query!(sql, params)
+      for row <- rows, do: Map.new(Enum.zip(columns, Enum.map(row, encode)))
+    end
 
-  # The table's primary key column: `id`, or a cached head's `identifier`.
-  key = fn table ->
-    %{rows: info} = Arca.Repo.query!("PRAGMA table_info(#{table})", [])
-    Enum.find_value(info, fn [_cid, name, _type, _notnull, _default, pk] -> if pk == 1, do: name end)
-  end
+    columns = fn table ->
+      %{rows: info} = Arca.Repo.query!("PRAGMA table_info(#{table})", [])
+      for [_cid, name | _rest] <- info, do: name
+    end
 
-  sealed_token = fn user_id, registry, slug ->
-    %{rows: [[ciphertext]]} =
-      Arca.Repo.query!(
-        "SELECT credential_ciphertext FROM registry_tokens WHERE user_id = ?1 AND registry = ?2 AND namespace_slug = ?3",
-        [user_id, registry, slug]
-      )
+    # The table's primary key column: `id`, or a cached head's `identifier`.
+    key = fn table ->
+      %{rows: info} = Arca.Repo.query!("PRAGMA table_info(#{table})", [])
+      Enum.find_value(info, fn [_cid, name, _type, _notnull, _default, pk] -> if pk == 1, do: name end)
+    end
 
-    {ciphertext, Sanctum.CipherAAD.registry_token(user_id, registry, slug)}
-  end
-
-  credential = fn user_id, registry, slug ->
-    {ciphertext, aad} = sealed_token.(user_id, registry, slug)
-    {:ok, plain} = Sanctum.Cipher.decrypt(ciphertext, aad)
-    Jason.decode!(plain)
-  end
-
-  # One write behind the server's back, on one connection, with the
-  # database's own checks off for it alone.
-  unchecked = fn sql, params ->
-    Arca.Repo.checkout(fn ->
-      Arca.Repo.query!("PRAGMA foreign_keys = OFF", [])
-      Arca.Repo.query!("PRAGMA ignore_check_constraints = ON", [])
-
-      try do
-        %{num_rows: count} = Arca.Repo.query!(sql, params)
-        count
-      after
-        Arca.Repo.query!("PRAGMA ignore_check_constraints = OFF", [])
-        Arca.Repo.query!("PRAGMA foreign_keys = ON", [])
-      end
-    end)
-  end
-
-  case Enum.map(args, read) do
-    ["rows", table] ->
-      answer.(%{rows: rows.(table!.(table), nil)})
-
-    ["rows", table, column, value] ->
-      table = table!.(table)
-      unless column in columns.(table), do: raise("no column #{column} in #{table}")
-      answer.(%{rows: rows.(table, {column, value})})
-
-    ["set", table, id, field, value] ->
-      table = table!.(table)
-      unless field in columns.(table), do: raise("no column #{field} in #{table}")
-      value = value |> Jason.decode!() |> decode.() |> bound.(declared.(table, field))
-
-      answer.(%{set: unchecked.("UPDATE #{table} SET #{field} = ?1 WHERE #{key.(table)} = ?2", [value, id])})
-
-    ["state", table] ->
-      table = table!.(table)
-
-      %{rows: schema} =
+    sealed_token = fn user_id, registry, slug ->
+      %{rows: [[ciphertext]]} =
         Arca.Repo.query!(
-          "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
-          []
+          "SELECT credential_ciphertext FROM registry_tokens WHERE user_id = ?1 AND registry = ?2 AND namespace_slug = ?3",
+          [user_id, registry, slug]
         )
 
-      names = columns.(table)
-      classes = Enum.map_join(names, ", ", &"typeof(\"#{&1}\")")
-      %{rows: stored} = Arca.Repo.query!("SELECT #{classes} FROM #{table} ORDER BY 1", [])
+      {ciphertext, Sanctum.CipherAAD.registry_token(user_id, registry, slug)}
+    end
 
-      answer.(%{
-        rows: rows.(table, nil),
-        classes: Enum.map(stored, &Map.new(Enum.zip(names, &1))),
-        schema: schema
-      })
+    credential = fn user_id, registry, slug ->
+      {ciphertext, aad} = sealed_token.(user_id, registry, slug)
+      {:ok, plain} = Sanctum.Cipher.decrypt(instance, ciphertext, aad)
+      Jason.decode!(plain)
+    end
 
-    ["reseal", user_id, registry, slug, patch] ->
-      {_ciphertext, aad} = sealed_token.(user_id, registry, slug)
-      plain = credential.(user_id, registry, slug) |> Map.merge(Jason.decode!(patch))
-      {:ok, sealed} = Sanctum.Cipher.encrypt(Jason.encode!(plain), aad)
+    # One write behind the server's back, on one connection, with the
+    # database's own checks off for it alone.
+    unchecked = fn sql, params ->
+      Arca.Repo.checkout(fn ->
+        Arca.Repo.query!("PRAGMA foreign_keys = OFF", [])
+        Arca.Repo.query!("PRAGMA ignore_check_constraints = ON", [])
 
-      answer.(%{
-        set:
-          unchecked.(
-            "UPDATE registry_tokens SET credential_ciphertext = ?1 WHERE user_id = ?2 AND registry = ?3 AND namespace_slug = ?4",
-            [sealed, user_id, registry, slug]
+        try do
+          %{num_rows: count} = Arca.Repo.query!(sql, params)
+          count
+        after
+          Arca.Repo.query!("PRAGMA ignore_check_constraints = OFF", [])
+          Arca.Repo.query!("PRAGMA foreign_keys = ON", [])
+        end
+      end)
+    end
+
+    case Enum.map(args, read) do
+      ["rows", table] ->
+        answer.(%{rows: rows.(table!.(table), nil)})
+
+      ["rows", table, column, value] ->
+        table = table!.(table)
+        unless column in columns.(table), do: raise("no column #{column} in #{table}")
+        answer.(%{rows: rows.(table, {column, value})})
+
+      ["set", table, id, field, value] ->
+        table = table!.(table)
+        unless field in columns.(table), do: raise("no column #{field} in #{table}")
+        value = value |> Jason.decode!() |> decode.() |> bound.(declared.(table, field))
+
+        answer.(%{set: unchecked.("UPDATE #{table} SET #{field} = ?1 WHERE #{key.(table)} = ?2", [value, id])})
+
+      ["state", table] ->
+        table = table!.(table)
+
+        %{rows: schema} =
+          Arca.Repo.query!(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name",
+            []
           )
-      })
 
-    ["session_digest", cookie] ->
-      conn =
-        Plug.Test.conn(:get, "/")
-        |> Plug.Conn.put_req_header("cookie", "_cyfr_key=" <> cookie)
-        |> Map.put(:secret_key_base, CyfrWeb.Endpoint.config(:secret_key_base))
-        |> Plug.Session.call(Plug.Session.init(CyfrWeb.Endpoint.session_options()))
-        |> Plug.Conn.fetch_session()
+        names = columns.(table)
+        classes = Enum.map_join(names, ", ", &"typeof(\"#{&1}\")")
+        %{rows: stored} = Arca.Repo.query!("SELECT #{classes} FROM #{table} ORDER BY 1", [])
 
-      case Plug.Conn.get_session(conn, CyfrWeb.SignInResponse.session_key()) do
-        token when is_binary(token) ->
-          answer.(%{
-            sha256: Base.encode16(:crypto.hash(:sha256, token), case: :lower),
-            prefix: String.slice(token, 0, 8)
-          })
+        answer.(%{
+          rows: rows.(table, nil),
+          classes: Enum.map(stored, &Map.new(Enum.zip(names, &1))),
+          schema: schema
+        })
 
-        _none ->
-          answer.(%{error: "the cookie carries no session"})
-      end
+      ["reseal", user_id, registry, slug, patch] ->
+        {_ciphertext, aad} = sealed_token.(user_id, registry, slug)
+        plain = credential.(user_id, registry, slug) |> Map.merge(Jason.decode!(patch))
+        {:ok, sealed} = Sanctum.Cipher.encrypt(instance, Jason.encode!(plain), aad)
 
-    ["setting", key] ->
-      {:ok, value} = Arca.PlatformSettings.effective(key)
-      answer.(%{value: value})
+        answer.(%{
+          set:
+            unchecked.(
+              "UPDATE registry_tokens SET credential_ciphertext = ?1 WHERE user_id = ?2 AND registry = ?3 AND namespace_slug = ?4",
+              [sealed, user_id, registry, slug]
+            )
+        })
 
-    ["credential", user_id, registry, slug] ->
-      held = credential.(user_id, registry, slug)
-      token = Map.fetch!(held, "token")
+      ["session_digest", cookie] ->
+        conn =
+          Plug.Test.conn(:get, "/")
+          |> Plug.Conn.put_req_header("cookie", "_cyfr_key=" <> cookie)
+          |> Map.put(:secret_key_base, CyfrWeb.Endpoint.config(:secret_key_base))
+          |> Plug.Session.call(Plug.Session.init(CyfrWeb.Endpoint.session_options()))
+          |> Plug.Conn.fetch_session()
 
-      answer.(%{
-        credential:
-          Map.put(held, "token", %{
-            "sha256" => Base.encode16(:crypto.hash(:sha256, token), case: :lower)
-          })
-      })
+        case Plug.Conn.get_session(conn, CyfrWeb.SignInResponse.session_key()) do
+          token when is_binary(token) ->
+            answer.(%{
+              sha256: Base.encode16(:crypto.hash(:sha256, token), case: :lower),
+              prefix: String.slice(token, 0, 8)
+            })
 
-    ["token_to", user_id, registry, slug, path] ->
-      token = Map.fetch!(credential.(user_id, registry, slug), "token")
-      File.write!(path, token)
-      File.chmod!(path, 0o600)
-      answer.(%{written: true})
+          _none ->
+            answer.(%{error: "the cookie carries no session"})
+        end
 
-    ["refusal", reason] ->
-      reason = String.to_existing_atom(reason)
+      ["setting", key] ->
+        {:ok, value} = Arca.PlatformSettings.effective(instance, key)
+        answer.(%{value: value})
 
-      others =
-        ~w(identity_stale unavailable banned registry_unavailable
-           registry_token_missing unknown_identity directory_unavailable wrong_directory
-           policy_required)a -- [reason]
+      ["credential", user_id, registry, slug] ->
+        held = credential.(user_id, registry, slug)
+        token = Map.fetch!(held, "token")
 
-      sentence = Prima.Refusal.message(reason)
+        answer.(%{
+          credential:
+            Map.put(held, "token", %{
+              "sha256" => Base.encode16(:crypto.hash(:sha256, token), case: :lower)
+            })
+        })
 
-      answer.(%{
-        reason: reason,
-        sentence: sentence,
-        shared_with: for(other <- others, Prima.Refusal.message(other) == sentence, do: other)
-      })
-  end
+      ["token_to", user_id, registry, slug, path] ->
+        token = Map.fetch!(credential.(user_id, registry, slug), "token")
+        File.write!(path, token)
+        File.chmod!(path, 0o600)
+        answer.(%{written: true})
+
+      ["refusal", reason] ->
+        reason = String.to_existing_atom(reason)
+
+        others =
+          ~w(identity_stale unavailable banned registry_unavailable
+             registry_token_missing unknown_identity directory_unavailable wrong_directory
+             policy_required)a -- [reason]
+
+        sentence = Prima.Refusal.message(reason)
+
+        answer.(%{
+          reason: reason,
+          sentence: sentence,
+          shared_with: for(other <- others, Prima.Refusal.message(other) == sentence, do: other)
+        })
+    end
+  end)
 end

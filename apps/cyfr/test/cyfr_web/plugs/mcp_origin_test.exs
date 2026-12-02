@@ -23,7 +23,12 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   end
 
   defp call(origin, entry \\ :loopback) do
-    conn = Plug.Test.conn(:post, "/mcp", "{}")
+    conn =
+      CyfrWeb.Ingress.put_instance(
+        Plug.Test.conn(:post, "/mcp", "{}"),
+        Arca.Test.SuiteBoot.instance()
+      )
+
     conn = if entry, do: Sanctum.ClientIp.put_ingress(conn, entry), else: conn
     conn = if origin, do: Plug.Conn.put_req_header(conn, "origin", origin), else: conn
     MCPOrigin.call(conn, MCPOrigin.init([]))
@@ -36,7 +41,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   end
 
   test "the loopback listener allows the private address alone" do
-    refute call(Sanctum.private_address(), :loopback).halted
+    refute call(Sanctum.private_address(Arca.Test.SuiteBoot.instance()), :loopback).halted
 
     for origin <- [
           @browser,
@@ -65,7 +70,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
     refute call(@browser, :proxy).halted
 
     for origin <- [
-          Sanctum.private_address(),
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
           "http://cyfr.tail1a2b3c.ts.net",
           @browser <> ":8443"
         ] do
@@ -74,7 +79,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   end
 
   test "a request no listener tagged allows no origin but the extras" do
-    for origin <- [Sanctum.private_address(), @browser] do
+    for origin <- [Sanctum.private_address(Arca.Test.SuiteBoot.instance()), @browser] do
       assert call(origin, nil).status == 403, origin
     end
   end

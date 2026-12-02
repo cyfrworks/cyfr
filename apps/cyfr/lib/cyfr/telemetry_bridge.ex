@@ -158,7 +158,16 @@ defmodule Cyfr.TelemetryBridge do
 
   @doc false
   def handle_event(event, measurements, metadata, _config) do
-    for message <- messages(event, measurements, metadata), do: deliver(event, message)
+    # Every message is its CYFR's: an event that names none is dropped.
+    case metadata do
+      %{instance: %Prima.Instance{} = instance} ->
+        for message <- messages(event, measurements, metadata),
+            do: deliver(event, instance, message)
+
+      _no_instance ->
+        deliver(event, nil, :dropped)
+    end
+
     :ok
   catch
     kind, reason ->
@@ -337,6 +346,7 @@ defmodule Cyfr.TelemetryBridge do
   # that reads, since a shared thread is no athanor's and its event names
   # only who to tell.
   defp messages([:cyfr, :sanctum, :shared_thread, kind], _measurements, %{
+         instance: instance,
          thread_id: thread_id,
          user_ids: user_ids
        })
@@ -350,9 +360,8 @@ defmodule Cyfr.TelemetryBridge do
              SharedThreadChanged.new(kind, user_id, thread_id)}
 
     changed ++
-      for {user_id, athanor_id, listing} <- listings(thread_id, user_ids) do
-        actor = Prima.Actor.in_athanor(athanor_id)
-        {:tenant, actor, Bus.threads(actor, user_id), &listed(&1, thread_id, listing)}
+      for {user_id, athanor_id, listing} <- listings(instance, thread_id, user_ids) do
+        {:tenant, athanor_id, &Bus.threads(&1, user_id), &listed(&1, thread_id, listing)}
       end
   end
 
@@ -431,7 +440,7 @@ defmodule Cyfr.TelemetryBridge do
        })
        when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
               thread_id != "",
-       do: [{:thread, Prima.Actor.in_athanor(athanor_id), thread_id}]
+       do: [{:thread, athanor_id, thread_id}]
 
   defp messages([:cyfr, :sanctum, :athanor, :archived], _measurements, %{athanor_id: id})
        when is_binary(id) and id != "",
@@ -536,8 +545,8 @@ defmodule Cyfr.TelemetryBridge do
 
   # What each person lists of a shared thread now. A read that fails costs
   # the lists their update and never the change's own messages before it.
-  defp listings(thread_id, user_ids) do
-    Sanctum.SharedThreads.listings(thread_id, user_ids)
+  defp listings(instance, thread_id, user_ids) do
+    Sanctum.SharedThreads.listings(instance, thread_id, user_ids)
   catch
     kind, reason ->
       Logger.warning(
@@ -639,15 +648,17 @@ defmodule Cyfr.TelemetryBridge do
   end
 
   defp ran(:failed, athanor_id, user_id, reference) do
-    attention(fn ->
-      Cyfr.Providers.Attention.failed_run(Prima.Actor.in_athanor(athanor_id), user_id, reference)
+    attention(fn instance ->
+      instance
+      |> Prima.Actor.in_athanor(athanor_id)
+      |> Cyfr.Providers.Attention.failed_run(user_id, reference)
       |> waiting(athanor_id, user_id)
     end)
   end
 
   defp ran(:completed, athanor_id, user_id, reference),
     do:
-      attention(fn ->
+      attention(fn _instance ->
         {:ok, [{athanor_id, user_id, :removed, %{id: reference, outcome: :resolved}}]}
       end)
 
@@ -666,15 +677,19 @@ defmodule Cyfr.TelemetryBridge do
   end
 
   defp scheduled(:failed, athanor_id, user_id, id) do
-    attention(fn ->
-      Cyfr.Providers.Attention.failed_schedule(Prima.Actor.in_athanor(athanor_id), user_id, id)
+    attention(fn instance ->
+      instance
+      |> Prima.Actor.in_athanor(athanor_id)
+      |> Cyfr.Providers.Attention.failed_schedule(user_id, id)
       |> waiting(athanor_id, user_id)
     end)
   end
 
   defp scheduled(:completed, athanor_id, user_id, id),
     do:
-      attention(fn -> {:ok, [{athanor_id, user_id, :removed, %{id: id, outcome: :resolved}}]} end)
+      attention(fn _instance ->
+        {:ok, [{athanor_id, user_id, :removed, %{id: id, outcome: :resolved}}]}
+      end)
 
   # An offer waits for its recipient in their own athanor, wherever its
   # sender is, among what waits for them and among their files: one
@@ -684,9 +699,9 @@ defmodule Cyfr.TelemetryBridge do
   defp offer_waits(kind, offer_id, recipient) when kind == :offered or kind in @offer_ends do
     [
       {:offer_wait,
-       fn ->
-         with {:ok, athanor_id} <- Cyfr.Providers.Attention.own_athanor(recipient) do
-           actor = Prima.Actor.in_athanor(athanor_id)
+       fn instance ->
+         with {:ok, athanor_id} <- Cyfr.Providers.Attention.own_athanor(instance, recipient) do
+           actor = Prima.Actor.in_athanor(instance, athanor_id)
 
            if kind == :offered do
              with {:ok, waits} <-
@@ -708,7 +723,7 @@ defmodule Cyfr.TelemetryBridge do
   defp offer_waits(_kind, _offer_id, _recipient), do: []
 
   # Read when delivered, so a read that fails costs this message alone.
-  defp files(athanor_id, read), do: {:files, Prima.Actor.in_athanor(athanor_id), read}
+  defp files(athanor_id, read), do: {:files, athanor_id, read}
 
   # A confirmation is its announcement's item: the record is the identity
   # domain's, and the announcement carries what the item names.
@@ -731,14 +746,14 @@ defmodule Cyfr.TelemetryBridge do
         opened_at: opened_at
       })
 
-    [attention(fn -> waiting({:ok, [item]}, athanor_id, user_id) end)]
+    [attention(fn _instance -> waiting({:ok, [item]}, athanor_id, user_id) end)]
   end
 
   defp confirmation_attention(stage, %{athanor_id: athanor_id, user_id: user_id, ref: ref})
        when stage in @confirmation_ends and is_binary(athanor_id) and athanor_id != "" and
               is_binary(ref),
        do: [
-         attention(fn ->
+         attention(fn _instance ->
            {:ok, [{athanor_id, user_id, :removed, %{id: ref, outcome: left_as(stage)}}]}
          end)
        ]
@@ -760,14 +775,14 @@ defmodule Cyfr.TelemetryBridge do
        )
        when is_binary(athanor_id) and athanor_id != "" and is_binary(ref) and is_binary(label) do
     item = Cyfr.Providers.Attention.question(%{ref: ref, label: label, opened_at: opened_at})
-    [attention(fn -> waiting({:ok, [item]}, athanor_id, user_id) end)]
+    [attention(fn _instance -> waiting({:ok, [item]}, athanor_id, user_id) end)]
   end
 
   defp question_attention(stage, %{athanor_id: athanor_id, user_id: user_id, ref: ref})
        when stage in [:answered, :expired, :withdrawn] and is_binary(athanor_id) and
               athanor_id != "" and is_binary(ref),
        do: [
-         attention(fn ->
+         attention(fn _instance ->
            {:ok, [{athanor_id, user_id, :removed, %{id: ref, outcome: left_as(stage)}}]}
          end)
        ]
@@ -783,8 +798,9 @@ defmodule Cyfr.TelemetryBridge do
   defp left_as(ended) when ended in [:voided, :withdrawn], do: :withdrawn
   defp left_as(_settled), do: :resolved
 
-  # Read when delivered, so a read that fails costs this message alone.
-  defp attention(read), do: {:attention, read}
+  # Read when delivered, in the event's CYFR, so a read that fails costs
+  # this message alone.
+  defp attention(read) when is_function(read, 1), do: {:attention, read}
 
   # Items as their person's attention messages.
   defp waiting({:ok, items}, athanor_id, user_id),
@@ -800,8 +816,7 @@ defmodule Cyfr.TelemetryBridge do
   defp tenant(meta, topic, build, scope \\ :tenant) do
     case meta[:athanor_id] do
       athanor_id when is_binary(athanor_id) and athanor_id != "" ->
-        actor = Prima.Actor.in_athanor(athanor_id)
-        {scope, actor, topic.(actor), build}
+        {scope, athanor_id, topic, build}
 
       _none ->
         :dropped
@@ -812,23 +827,29 @@ defmodule Cyfr.TelemetryBridge do
   # Delivery
   # ---------------------------------------------------------------------------
 
-  defp deliver(event, :dropped) do
+  # A message's actor is built here, in the event's CYFR (`instance`), for
+  # the athanor the message names.
+  defp deliver(event, _instance, :dropped) do
     :telemetry.execute([:cyfr, :bus, :bridge_dropped], %{count: 1}, %{event: event})
   end
 
-  defp deliver(event, {:tenant, actor, topic, build}),
-    do: publish(event, fn -> Bus.broadcast(actor, topic, build.(actor)) end)
+  defp deliver(event, instance, {:tenant, athanor_id, topic, build}) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+    publish(event, fn -> Bus.broadcast(actor, topic.(actor), build.(actor)) end)
+  end
 
-  defp deliver(event, {:global, actor, topic, build}),
-    do: publish(event, fn -> Bus.broadcast_global(topic, build.(actor)) end)
+  defp deliver(event, instance, {:global, athanor_id, topic, build}) when is_binary(athanor_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+    publish(event, fn -> Bus.broadcast_global(instance, topic.(actor), build.(actor)) end)
+  end
 
-  defp deliver(event, {:global, topic, payload}),
-    do: publish(event, fn -> Bus.broadcast_global(topic, payload) end)
+  defp deliver(event, instance, {:global, topic, payload}),
+    do: publish(event, fn -> Bus.broadcast_global(instance, topic, payload) end)
 
-  defp deliver(event, {:attention, read}) do
+  defp deliver(event, instance, {:attention, read}) do
     publish(event, fn ->
-      case read.() do
-        {:ok, items} -> Enum.reduce_while(items, :ok, &tell/2)
+      case read.(instance) do
+        {:ok, items} -> Enum.reduce_while(items, :ok, &tell(instance, &1, &2))
         # No person to tell: an athanor or a recipient this server holds no row for.
         :none -> :ok
         {:error, reason} -> {:error, reason}
@@ -836,21 +857,25 @@ defmodule Cyfr.TelemetryBridge do
     end)
   end
 
-  defp deliver(event, {:thread, actor, thread_id}),
-    do: publish(event, fn -> Cyfr.Providers.Threads.changed(actor, thread_id) end)
+  defp deliver(event, instance, {:thread, athanor_id, thread_id}) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+    publish(event, fn -> Cyfr.Providers.Threads.changed(actor, thread_id) end)
+  end
 
-  defp deliver(event, {:files, actor, read}) do
+  defp deliver(event, instance, {:files, athanor_id, read}) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+
     publish(event, fn ->
       with {:ok, items} <- read.(actor),
            do: Enum.reduce_while(items, :ok, &list_file(actor, &1, &2))
     end)
   end
 
-  defp deliver(event, {:offer_wait, read}) do
+  defp deliver(event, instance, {:offer_wait, read}) do
     publish(event, fn ->
-      case read.() do
+      case read.(instance) do
         {:ok, actor, waits, files} ->
-          with :ok <- Enum.reduce_while(waits, :ok, &tell/2),
+          with :ok <- Enum.reduce_while(waits, :ok, &tell(instance, &1, &2)),
                do: Enum.reduce_while(files, :ok, &list_file(actor, &1, &2))
 
         # No person to tell: a recipient this server holds no athanor for.
@@ -875,8 +900,8 @@ defmodule Cyfr.TelemetryBridge do
 
   # One person's attention message, on their own topic in the athanor the
   # item is in.
-  defp tell({athanor_id, user_id, kind, fields}, :ok) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp tell(instance, {athanor_id, user_id, kind, fields}, :ok) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     payload = Attention.new(actor, kind, fields)
 
     case Bus.broadcast(actor, Bus.attention(actor, user_id), payload) do

@@ -209,7 +209,7 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
   # pulled back with its pull: the row the pull registers.
   defp publish_and_pull!(ctx, registry, agent) do
     {person, user} = Sanctum.TestContext.person!(ctx, %{email: "averages@example.com"})
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "alice")
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(person.instance, user, "alice")
 
     :ok =
       Compendium.Registry.CredentialStore.put_push_token(

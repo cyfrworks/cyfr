@@ -75,11 +75,12 @@ defmodule Cyfr.StorageReserveTest do
     :ok
   end
 
-  # The monitor over `directory`, polling only when asked.
+  # The suite's opening's monitor over `directory`, polling only when asked.
   defp monitor(directory, opts \\ []) do
     opts =
       Keyword.merge(
         [
+          instance: Arca.Test.SuiteBoot.instance(),
           name: __MODULE__.Monitor,
           bytes: @bytes,
           directory: directory,
@@ -126,7 +127,7 @@ defmodule Cyfr.StorageReserveTest do
 
       Disk.set_free(@bytes - 1)
       assert Cyfr.StorageReserve.poll(pid) == :depleted
-      assert Arca.StorageReserve.depleted?()
+      assert Arca.StorageReserve.depleted?(Arca.Test.SuiteBoot.instance())
       refute File.exists?(reserve_file(dir))
 
       # The freed file's bytes are back on the filesystem: the reading
@@ -500,7 +501,15 @@ defmodule Cyfr.StorageReserveTest do
       assert Cyfr.StorageReserve.poll(pid) == :depleted
 
       key = "storage-reserve-#{System.unique_integer([:positive])}"
-      assert {:ok, _claim} = Arca.JobClaims.claim("retention", key, "storage-reserve", 60_000)
+
+      assert {:ok, _claim} =
+               Arca.JobClaims.claim(
+                 Arca.Test.SuiteBoot.instance(),
+                 "retention",
+                 key,
+                 "storage-reserve",
+                 60_000
+               )
     end
   end
 
@@ -512,6 +521,7 @@ defmodule Cyfr.StorageReserveTest do
     do: Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action))
 
   defp seated! do
+    instance = Arca.Test.SuiteBoot.instance()
     n = System.unique_integer([:positive])
 
     {:ok, user} =
@@ -526,6 +536,7 @@ defmodule Cyfr.StorageReserveTest do
 
     built =
       Context.build(
+        instance: instance,
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -535,10 +546,15 @@ defmodule Cyfr.StorageReserveTest do
         authenticated: true
       )
 
-    {:ok, session} = Sanctum.TestContext.create_session(built)
+    {:ok, session} =
+      Sanctum.TestContext.create_session(built, Sanctum.private_address(instance))
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(instance, session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}
   end

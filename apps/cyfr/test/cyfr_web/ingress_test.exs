@@ -73,9 +73,11 @@ defmodule CyfrWeb.IngressTest do
 
   setup do
     Process.register(self(), @observer)
-    # Every route reaches one live CYFR, whatever its host: what the
-    # listeners refuse by route is `CyfrWeb.IngressInstanceTest`'s.
-    CyfrWeb.ServedInstance.serve()
+    # Every route reaches one live CYFR, whatever its host, the suite's,
+    # whose opening handed Sanctum its addresses: what the listeners refuse
+    # by route is `CyfrWeb.IngressInstanceTest`'s.
+    instance = Arca.Test.SuiteBoot.instance()
+    CyfrWeb.ServedInstance.serve(acquire: fn _route, _served -> {:ok, instance} end)
     trust = Application.fetch_env(:sanctum, :proxy_trust)
 
     on_exit(fn ->
@@ -105,7 +107,7 @@ defmodule CyfrWeb.IngressTest do
 
     start_supervised!(Endpoint)
 
-    {:ok, ports: ports(Endpoint)}
+    {:ok, ports: ports(Endpoint), instance: instance}
   end
 
   # Each listener's port: the loopback listener is Phoenix's own
@@ -275,9 +277,10 @@ defmodule CyfrWeb.IngressTest do
     end
 
     test "an upgrade carrying the other entry's address as its origin answers 403", %{
-      ports: ports
+      ports: ports,
+      instance: instance
     } do
-      private = Sanctum.private_address()
+      private = Sanctum.private_address(instance)
 
       assert upgrade(ports.loopback, [{"origin", private}]) == "HTTP/1.1 101 Switching Protocols"
       assert ClientIp.ingress_from_connect_info(connected()) == :loopback
@@ -302,11 +305,12 @@ defmodule CyfrWeb.IngressTest do
     end
 
     test "the refusal carries the endpoint's HSTS at the proxy listener and none at the loopback listener",
-         %{ports: ports} do
+         %{ports: ports, instance: instance} do
       Prima.Test.Env.put_app_env(:cyfr, :hsts, :endpoint_on_proxy)
 
       for {port, origin, hsts} <- [
-            {ports.proxy, Sanctum.private_address(), ["max-age=63072000; includeSubDomains"]},
+            {ports.proxy, Sanctum.private_address(instance),
+             ["max-age=63072000; includeSubDomains"]},
             {ports.loopback, @browser, []}
           ] do
         {status, headers} = head(port, "/live/websocket?vsn=2.0.0", [{"origin", origin}])

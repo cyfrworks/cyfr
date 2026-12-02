@@ -35,12 +35,12 @@ defmodule Cyfr.RunnerEventsTest do
     test_path =
       Path.join(System.tmp_dir!(), "runner_events_#{System.unique_integer([:positive])}")
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     unique = System.unique_integer([:positive])
 
     {:ok, athanor} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
         name: "Events #{unique}",
         slug: "events-#{unique}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),

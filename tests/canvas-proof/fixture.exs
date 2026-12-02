@@ -45,7 +45,7 @@
 #
 #   expire TOKEN
 #       Every request waiting on the person, its expiry come now: the
-#       shell that holds it (`Cyfr.Requests.waiting/2` lists it, and its
+#       shell that holds it (`Cyfr.Requests.waiting/3` lists it, and its
 #       registration under its id names that shell) is sent the message
 #       its own five-minute timer sends, so the request ends as an
 #       undecided one does, without the proof waiting five minutes.
@@ -130,513 +130,519 @@
 # browser address (tests/release-boot/fixture.exs `person`): each is
 # established at the proxy listener.
 fn args ->
-  answer = fn map -> "CANVAS=" <> Jason.encode!(map) end
+  # The one CYFR this release has open: every command binds to it.
+  [instance] = Cyfr.Instances.open_instances()
 
-  establish = fn token ->
-    {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
-    ctx
-  end
+  Arca.Instance.bind(instance, fn ->
+    answer = fn map -> "CANVAS=" <> Jason.encode!(map) end
 
-  # The release fixture's `console`: the one definition of a console call.
-  console = fn token, tool, arguments ->
-    release = Path.expand("../release-boot/fixture.exs", __DIR__)
-    {release_fixture, _} = Code.eval_file(release)
-    "FIXTURE=" <> json = release_fixture.(["console", token, tool, Jason.encode!(arguments)])
-    Jason.decode!(json)
-  end
-
-  candle_shape = %{
-    "type" => "object",
-    "fields" => %{
-      "symbol" => %{"type" => "string", "max" => 16},
-      "price" => %{"type" => "number"},
-      "change" => %{"type" => "number", "nullable" => true},
-      "at" => %{"type" => "time"},
-      "candles" => %{
-        "type" => "list",
-        "max" => 500,
-        "of" => %{
-          "type" => "object",
-          "fields" => %{
-            "t" => %{"type" => "time"},
-            "o" => %{"type" => "number"},
-            "h" => %{"type" => "number"},
-            "l" => %{"type" => "number"},
-            "c" => %{"type" => "number"}
-          },
-          "required" => ["t", "o", "h", "l", "c"]
-        }
-      }
-    },
-    "required" => ["symbol", "price", "at"]
-  }
-
-  # The suite's reagent guest published as NAME with `manifest`: its
-  # WebAssembly binary and its WIT folder, which registration reads beside
-  # the binary as the unit's `wit/`. The release has no test support
-  # modules, so the folder is read here as `Cyfr.Test.Guests` reads it.
-  publish_guest = fn ctx, name, manifest ->
-    guests = Path.expand("../../apps/cyfr/test/support/test_wasm/guests", __DIR__)
-    wit_root = Path.join(guests, "wit/reagent")
-
-    wit =
-      for file <- Path.wildcard(Path.join(wit_root, "**/*.wit")),
-          do: {["wit" | Path.split(Path.relative_to(file, wit_root))], File.read!(file)}
-
-    {:ok, _entry} =
-      Compendium.Registry.publish_bytes(
-        ctx,
-        File.read!(Path.join(guests, "reagent.wasm")),
-        %{
-          name: name,
-          version: manifest["version"],
-          publisher: "local",
-          manifest: Jason.encode!(manifest)
-        },
-        unit_files: wit
-      )
-  end
-
-  # The page an ordinary vanilla canvas serves: its head carries only its
-  # own title (the controller puts the `<base>` and the SDK script first),
-  # its body an empty `#root` the page's module fills, and its one module.
-  index_html = fn title ->
-    ~s(<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>) <>
-      title <>
-      ~s(</title></head><body><main id="root"></main>) <>
-      ~s(<script type="module" src="app.js"></script></body></html>\n)
-  end
-
-  # Each written canvas's module, by the kind `write` is asked for. The
-  # version a page draws is read from its own served path.
-  version_from_url =
-    ~S|const version = new URL(import.meta.url).pathname.split("/").filter(Boolean).slice(-2)[0]|
-
-  modules = %{
-    "markets" => ~S"""
-    // A written canvas on the vanilla template: it reads the feed `candles`
-    // and draws its candles as its own SVG, and presses the feed's refresh
-    // action from a button the person clicks, and asks for a reagent's
-    // grant from another. `window.__canvas` offers the presses and the
-    // grant the activation and grant steps drive from a timer, so one can
-    // leave with no person input, and the self-focus it records.
-    const root = document.getElementById("root")
-    root.innerHTML =
-      '<h1>markets</h1><p id="seen">no result yet</p>' +
-      '<svg id="chart" width="320" height="140"></svg>' +
-      '<p><button id="press" type="button">Refresh</button>' +
-      '<button id="press3" type="button">Refresh three</button>' +
-      '<button id="later" type="button">Refresh later</button>' +
-      '<button id="grant" type="button">Grant grant-target</button>' +
-      '<button id="request" type="button">Request rename</button></p>'
-    const chart = document.getElementById("chart")
-    const seen = document.getElementById("seen")
-    let binding = null
-    const press = () => {
-      if (!binding) return false
-      cyfr.press(binding, "refresh")
-      return true
-    }
-    document.getElementById("press").addEventListener("click", () => press())
-    document.getElementById("press3").addEventListener("click", () => {
-      press()
-      press()
-      press()
-    })
-    document.getElementById("later").addEventListener("click", () => setTimeout(() => press(), 8000))
-    const grant = () => cyfr.grant("r:local.grant-target")
-    document.getElementById("grant").addEventListener("click", () => grant())
-
-    // The request step names the schedule; each request's id and decision
-    // are kept, in the order they were asked.
-    let target = null
-    const decisions = []
-    document.getElementById("request").addEventListener("click", () => {
-      if (target === null) return
-      const asked = cyfr.request("schedule.update", { schedule_id: target.id, name: target.name })
-      const entry = { requested: null, decision: null }
-      decisions.push(entry)
-      asked.requested.then((id) => {
-        entry.requested = id
-      })
-      asked.then((decision) => {
-        entry.decision = decision
-      })
-    })
-
-    function onEvent(event) {
-      const data = event && event.data
-      if (!data || data.feed !== "candles") return
-      binding = data.binding
-      seen.textContent = "revision " + data.revision + (data.refresh === true ? " (refresh)" : "")
-      const candles = data.result && Array.isArray(data.result.candles) ? data.result.candles : []
-      while (chart.firstChild) chart.removeChild(chart.firstChild)
-      candles.forEach((_candle, i) => {
-        const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect")
-        rect.setAttribute("class", "candle")
-        rect.setAttribute("x", String(8 + i * 28))
-        rect.setAttribute("y", "10")
-        rect.setAttribute("width", "16")
-        rect.setAttribute("height", "110")
-        chart.appendChild(rect)
-      })
-    }
-
-    // Keep the stream open: when the shell suspends the canvas its stream
-    // closes, and when it is shown again it opens again from its refresh, so
-    // a feed rebound while it was away reaches it as the new binding's latest.
-    function follow() {
-      cyfr.stream("feed.results", "candles", onEvent).then(
-        (handle) => {
-          const again = () => setTimeout(follow, 600)
-          handle.closed.then(again, again)
-        },
-        () => setTimeout(follow, 600)
-      )
-    }
-    follow()
-
-    window.__canvas = Object.freeze({
-      bound: () => binding !== null,
-      current: () => binding,
-      // A press sent from a timer, so it leaves no evaluation's user gesture
-      // behind: with no person input near it, the shell drops it.
-      pressAfter: (ms) => {
-        setTimeout(() => press(), ms)
-      },
-      // A grant asked from a timer, with no person input near it.
-      grantAfter: (ms) => {
-        setTimeout(() => grant(), ms)
-      },
-      // The schedule the request button renames, and the name it asks for.
-      target: (id, name) => {
-        target = { id, name }
-      },
-      decisions: () => decisions.map((d) => ({ requested: d.requested, decision: d.decision })),
-      // The canvas focuses itself and then presses from a timer: the
-      // activation step records what each browser does with a press that
-      // follows a click elsewhere and the canvas's own focus.
-      scheduleFocusPress: (mode, ms) => {
-        setTimeout(() => {
-          if (mode === "window") {
-            try {
-              window.focus()
-            } catch (_error) {
-              /* denied */
-            }
-          } else if (mode === "element") {
-            try {
-              document.getElementById("press").focus()
-            } catch (_error) {
-              /* denied */
-            }
-          }
-          press()
-        }, ms)
-      }
-    })
-    cyfr.ready()
-    """,
-    "measure" => ~S"""
-    // The measured canvas: one line of text, no stream, ready at once.
-    document.getElementById("root").textContent = "measure"
-    cyfr.ready()
-    """,
-    "written" => """
-    // A written canvas that names its own version and becomes ready.
-    #{version_from_url}
-    document.getElementById("root").textContent = "written " + version
-    cyfr.ready()
-    """,
-    "broken-quiet" => """
-    // Never becomes ready: validation records `not_ready` at its deadline.
-    #{version_from_url}
-    document.getElementById("root").textContent = "broken " + version + " (quiet)"
-    """,
-    "broken-die" => """
-    // Throws from a timer before ready: the SDK reports `failed` at stage
-    // `load`, so validation records `died`.
-    #{version_from_url}
-    document.getElementById("root").textContent = "broken " + version + " (die)"
-    setTimeout(() => {
-      throw new Error("canvas-broken dies before ready")
-    }, 0)
-    """,
-    "broken-crash" => """
-    // Becomes ready, then reloads its own frame from a timer: shown live
-    // the frame loads a second time, its death, which falls the canvas
-    // back; a page that only throws after ready does not. The delay is
-    // well past a validation frame's teardown, so validation activates
-    // this version before any reload, and only the live frame dies.
-    #{version_from_url}
-    document.getElementById("root").textContent = "broken " + version + " (crash)"
-    cyfr.ready()
-    setTimeout(() => {
-      location.reload()
-    }, 2500)
-    """
-  }
-
-  # The files `write` commits for a kind: the vanilla page's `index.html`
-  # and its one module.
-  canvas_files = fn kind ->
-    module = Map.fetch!(modules, kind)
-    %{"index.html" => index_html.(kind), "app.js" => module}
-  end
-
-  # The row's `next_run_at`: the cursor the scheduler's claim of a fire
-  # advances, read as a UTC time whatever form the read gives it.
-  cursor = fn
-    %DateTime{} = at ->
-      at
-
-    %NaiveDateTime{} = at ->
-      DateTime.from_naive!(at, "Etc/UTC")
-
-    at when is_binary(at) ->
-      case DateTime.from_iso8601(at) do
-        {:ok, parsed, _offset} -> parsed
-        _ -> nil
-      end
-
-    _ ->
-      nil
-  end
-
-  feed_state = fn actor, binding ->
-    case Arca.CronSchedule.get_feed(actor, binding) do
-      {:ok, row} ->
-        next = cursor.(Map.get(row, :next_run_at))
-
-        %{
-          live: true,
-          fire_seq: row.feed_fire_seq,
-          result_seq: row.feed_result_seq,
-          runs: row.run_count,
-          errors: row.error_count,
-          next_run_at: next && DateTime.to_iso8601(next),
-          next_run_in_s: next && DateTime.diff(next, DateTime.utc_now(), :millisecond) / 1000
-        }
-
-      {:error, :not_found} ->
-        %{live: false}
+    establish = fn token ->
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+      ctx
     end
-  end
 
-  # The accept path a fire takes once its run answered, from the claim the
-  # caller made under `slot`.
-  accept_fixed = fn ctx, binding, seq, slot, data ->
-    actor = Sanctum.Context.actor(ctx)
+    # The release fixture's `console`: the one definition of a console call.
+    console = fn token, tool, arguments ->
+      release = Path.expand("../release-boot/fixture.exs", __DIR__)
+      {release_fixture, _} = Code.eval_file(release)
+      "FIXTURE=" <> json = release_fixture.(["console", token, tool, Jason.encode!(arguments)])
+      Jason.decode!(json)
+    end
 
-    {:ok, envelope} = Opus.Feeds.accept(ctx, binding, seq, data, slot)
+    candle_shape = %{
+      "type" => "object",
+      "fields" => %{
+        "symbol" => %{"type" => "string", "max" => 16},
+        "price" => %{"type" => "number"},
+        "change" => %{"type" => "number", "nullable" => true},
+        "at" => %{"type" => "time"},
+        "candles" => %{
+          "type" => "list",
+          "max" => 500,
+          "of" => %{
+            "type" => "object",
+            "fields" => %{
+              "t" => %{"type" => "time"},
+              "o" => %{"type" => "number"},
+              "h" => %{"type" => "number"},
+              "l" => %{"type" => "number"},
+              "c" => %{"type" => "number"}
+            },
+            "required" => ["t", "o", "h", "l", "c"]
+          }
+        }
+      },
+      "required" => ["symbol", "price", "at"]
+    }
 
-    :ok =
-      Cyfr.Bus.broadcast(
-        actor,
-        Cyfr.Bus.feeds(actor),
-        Cyfr.Bus.FeedPublished.new(actor, envelope)
-      )
+    # The suite's reagent guest published as NAME with `manifest`: its
+    # WebAssembly binary and its WIT folder, which registration reads beside
+    # the binary as the unit's `wit/`. The release has no test support
+    # modules, so the folder is read here as `Cyfr.Test.Guests` reads it.
+    publish_guest = fn ctx, name, manifest ->
+      guests = Path.expand("../../apps/cyfr/test/support/test_wasm/guests", __DIR__)
+      wit_root = Path.join(guests, "wit/reagent")
 
-    envelope
-  end
+      wit =
+        for file <- Path.wildcard(Path.join(wit_root, "**/*.wit")),
+            do: {["wit" | Path.split(Path.relative_to(file, wit_root))], File.read!(file)}
 
-  case args do
-    ["source", token, name] ->
-      ctx = establish.(token)
-      version = "1.0.0"
-      reference = Prima.EntryRef.build("r", "local", name)
-
-      publish_guest.(ctx, name, %{
-        "name" => name,
-        "version" => version,
-        "publisher" => "local",
-        "description" =>
-          "The canvas proof's feed source: it declares its result's shape and answers none.",
-        "results" => %{"api#run" => candle_shape}
-      })
-
-      profile_id = Prima.UUID7.generate_id("prof")
-      policy = ~s({"canonical":"jcs-1","nodes":{}})
-
-      {:ok, _} =
-        Arca.ConsentStorage.mint_profile_with_revision(
-          %{
-            id: profile_id,
-            athanor_id: ctx.athanor_id,
-            source_ref: reference,
-            kind: "owner",
-            label: "default",
-            status: "active"
-          },
-          %{
-            profile_id: profile_id,
-            revision: 1,
-            scope: "versionless",
-            pinned_version: "",
-            invoke_mode: "open_inert",
-            shape_digest: "sha256:" <> String.duplicate("0", 64),
-            commit_digest: "sha256:" <> String.duplicate("0", 64),
-            blob_digest: Prima.Digest.sha256(policy),
-            resolved_policy: policy,
-            activation: Jason.encode!(%{}),
-            granted_by: ctx.user_id,
-            granted_via: "interactive"
-          },
-          []
-        )
-
-      answer.(%{reference: reference, profile_id: profile_id})
-
-    ["ungranted", token, name] ->
-      ctx = establish.(token)
-
-      publish_guest.(ctx, name, %{
-        "name" => name,
-        "version" => "1.0.0",
-        "publisher" => "local",
-        "description" => "The canvas proof's reagent a canvas asks a grant for."
-      })
-
-      answer.(%{reference: Prima.EntryRef.build("r", "local", name)})
-
-    ["schedule", token, name] ->
-      ctx = establish.(token)
-      actor = Sanctum.Context.actor(ctx)
-
-      {:ok, row} =
-        Arca.CronSchedule.create(actor, %{
-          user_id: ctx.user_id,
-          athanor_id: ctx.athanor_id,
-          name: name,
-          cron_expression: "0 3 * * *",
-          reference: "r:local.#{name}",
-          resolved_reference: "r:local.#{name}:1.0.0",
-          profile_id: "prof-#{name}",
-          next_run_at: DateTime.add(DateTime.utc_now(), 86_400, :second),
-          cap: 0
-        })
-
-      {:ok, _paused} = Arca.CronSchedule.update(actor, row.id, %{status: "paused"})
-      answer.(%{id: row.id})
-
-    ["schedule_name", token, id] ->
-      ctx = establish.(token)
-      {:ok, row} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
-      answer.(%{name: row.name})
-
-    ["expire", token] ->
-      ctx = establish.(token)
-
-      expired =
-        for %{id: id} <- Cyfr.Requests.waiting(ctx.athanor_id, ctx.user_id),
-            [{shell, _held}] <- [Registry.lookup(Cyfr.Requests, id)] do
-          send(shell, {:request_expired, id})
-          id
-        end
-
-      answer.(%{expired: expired})
-
-    ["write", token, canvas, kind, desktop] ->
-      {template, files} = {"vanilla", canvas_files.(kind)}
-
-      arguments =
-        Map.merge(Jason.decode!(desktop), %{
-          "name" => canvas,
-          "template" => template,
-          "files" => files
-        })
-
-      answer.(console.(token, "canvas/write", arguments))
-
-    ["accept", token, binding, data] ->
-      ctx = establish.(token)
-      {:ok, slot} = Arca.ControlPlane.member_slot()
-      {:ok, seq} = Arca.CronSchedule.claim_feed_seq(Sanctum.Context.actor(ctx), binding)
-      envelope = accept_fixed.(ctx, binding, seq, slot, Jason.decode!(data))
-      answer.(%{binding: binding, revision: envelope["revision"], at: envelope["at"]})
-
-    ["state", token, binding] ->
-      ctx = establish.(token)
-      answer.(Map.put(feed_state.(Sanctum.Context.actor(ctx), binding), :binding, binding))
-
-    ["bearer", token, reference] ->
-      ctx = establish.(token)
-
-      {:ok, %{"release_digest" => "sha256:" <> _ = digest, "manifest" => _}} =
-        Compendium.inspect_entry(ctx, reference)
-
-      {:ok, parsed} = Prima.EntryRef.parse(reference)
-      ref = %{publisher: parsed.namespace, name: parsed.name, version: parsed.version}
-
-      {:ok, revision} =
-        Compendium.tincture_grant_revision(
+      {:ok, _entry} =
+        Compendium.Registry.publish_bytes(
           ctx,
-          Prima.EntryRef.build("t", parsed.namespace, parsed.name, parsed.version)
+          File.read!(Path.join(guests, "reagent.wasm")),
+          %{
+            name: name,
+            version: manifest["version"],
+            publisher: "local",
+            manifest: Jason.encode!(manifest)
+          },
+          unit_files: wit
         )
+    end
 
-      frame_id = "frm_" <> Base.url_encode64(:crypto.strong_rand_bytes(15), padding: false)
+    # The page an ordinary vanilla canvas serves: its head carries only its
+    # own title (the controller puts the `<base>` and the SDK script first),
+    # its body an empty `#root` the page's module fills, and its one module.
+    index_html = fn title ->
+      ~s(<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>) <>
+        title <>
+        ~s(</title></head><body><main id="root"></main>) <>
+        ~s(<script type="module" src="app.js"></script></body></html>\n)
+    end
 
-      {:ok, minted} =
-        Sanctum.TinctureAuth.mint_frame_credential(ctx, ref, digest, revision, frame_id)
+    # Each written canvas's module, by the kind `write` is asked for. The
+    # version a page draws is read from its own served path.
+    version_from_url =
+      ~S|const version = new URL(import.meta.url).pathname.split("/").filter(Boolean).slice(-2)[0]|
 
-      answer.(%{bearer: minted.credential, frame: frame_id})
+    modules = %{
+      "markets" => ~S"""
+      // A written canvas on the vanilla template: it reads the feed `candles`
+      // and draws its candles as its own SVG, and presses the feed's refresh
+      // action from a button the person clicks, and asks for a reagent's
+      // grant from another. `window.__canvas` offers the presses and the
+      // grant the activation and grant steps drive from a timer, so one can
+      // leave with no person input, and the self-focus it records.
+      const root = document.getElementById("root")
+      root.innerHTML =
+        '<h1>markets</h1><p id="seen">no result yet</p>' +
+        '<svg id="chart" width="320" height="140"></svg>' +
+        '<p><button id="press" type="button">Refresh</button>' +
+        '<button id="press3" type="button">Refresh three</button>' +
+        '<button id="later" type="button">Refresh later</button>' +
+        '<button id="grant" type="button">Grant grant-target</button>' +
+        '<button id="request" type="button">Request rename</button></p>'
+      const chart = document.getElementById("chart")
+      const seen = document.getElementById("seen")
+      let binding = null
+      const press = () => {
+        if (!binding) return false
+        cyfr.press(binding, "refresh")
+        return true
+      }
+      document.getElementById("press").addEventListener("click", () => press())
+      document.getElementById("press3").addEventListener("click", () => {
+        press()
+        press()
+        press()
+      })
+      document.getElementById("later").addEventListener("click", () => setTimeout(() => press(), 8000))
+      const grant = () => cyfr.grant("r:local.grant-target")
+      document.getElementById("grant").addEventListener("click", () => grant())
 
-    ["failed_fire", token, binding] ->
-      ctx = establish.(token)
-      actor = Sanctum.Context.actor(ctx)
-      {:ok, slot} = Arca.ControlPlane.member_slot()
-      {:ok, claimed} = Arca.CronSchedule.claim_feed_seq(actor, binding)
-      %{live: true, result_seq: accepted_before} = feed_state.(actor, binding)
-      started = System.monotonic_time(:millisecond)
-      deadline = started + 150_000
+      // The request step names the schedule; each request's id and decision
+      // are kept, in the order they were asked.
+      let target = null
+      const decisions = []
+      document.getElementById("request").addEventListener("click", () => {
+        if (target === null) return
+        const asked = cyfr.request("schedule.update", { schedule_id: target.id, name: target.name })
+        const entry = { requested: null, decision: null }
+        decisions.push(entry)
+        asked.requested.then((id) => {
+          entry.requested = id
+        })
+        asked.then((decision) => {
+          entry.decision = decision
+        })
+      })
 
-      # Every seq but the fixture's own was claimed by a fire, so the fires
-      # claimed `fire_seq - 1`, and a fire's occurrence that ended recorded
-      # a run or an error.
-      ended = fn state ->
-        state.fire_seq > claimed and state.runs + state.errors >= state.fire_seq - 1
-      end
-
-      wait = fn wait ->
-        state = feed_state.(actor, binding)
-
-        cond do
-          ended.(state) ->
-            state
-
-          System.monotonic_time(:millisecond) > deadline ->
-            raise "no fire of #{binding} claimed a seq after #{claimed} and ended within 150 s: " <>
-                    inspect(state)
-
-          true ->
-            Process.sleep(500)
-            wait.(wait)
-        end
-      end
-
-      fired = wait.(wait)
-      waited_ms = System.monotonic_time(:millisecond) - started
-
-      data = %{
-        "symbol" => "FIRE",
-        "price" => 1,
-        "change" => nil,
-        "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
-        "candles" => []
+      function onEvent(event) {
+        const data = event && event.data
+        if (!data || data.feed !== "candles") return
+        binding = data.binding
+        seen.textContent = "revision " + data.revision + (data.refresh === true ? " (refresh)" : "")
+        const candles = data.result && Array.isArray(data.result.candles) ? data.result.candles : []
+        while (chart.firstChild) chart.removeChild(chart.firstChild)
+        candles.forEach((_candle, i) => {
+          const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect")
+          rect.setAttribute("class", "candle")
+          rect.setAttribute("x", String(8 + i * 28))
+          rect.setAttribute("y", "10")
+          rect.setAttribute("width", "16")
+          rect.setAttribute("height", "110")
+          chart.appendChild(rect)
+        })
       }
 
-      envelope = accept_fixed.(ctx, binding, claimed, slot, data)
+      // Keep the stream open: when the shell suspends the canvas its stream
+      // closes, and when it is shown again it opens again from its refresh, so
+      // a feed rebound while it was away reaches it as the new binding's latest.
+      function follow() {
+        cyfr.stream("feed.results", "candles", onEvent).then(
+          (handle) => {
+            const again = () => setTimeout(follow, 600)
+            handle.closed.then(again, again)
+          },
+          () => setTimeout(follow, 600)
+        )
+      }
+      follow()
 
-      answer.(%{
-        claimed: claimed,
-        fired_seq: fired.fire_seq,
-        fires: fired.fire_seq - 1,
-        runs: fired.runs,
-        errors: fired.errors,
-        accepted_before: accepted_before,
-        accepted_at_fire: fired.result_seq,
-        accepted_revision: envelope["revision"],
-        waited_ms: waited_ms
+      window.__canvas = Object.freeze({
+        bound: () => binding !== null,
+        current: () => binding,
+        // A press sent from a timer, so it leaves no evaluation's user gesture
+        // behind: with no person input near it, the shell drops it.
+        pressAfter: (ms) => {
+          setTimeout(() => press(), ms)
+        },
+        // A grant asked from a timer, with no person input near it.
+        grantAfter: (ms) => {
+          setTimeout(() => grant(), ms)
+        },
+        // The schedule the request button renames, and the name it asks for.
+        target: (id, name) => {
+          target = { id, name }
+        },
+        decisions: () => decisions.map((d) => ({ requested: d.requested, decision: d.decision })),
+        // The canvas focuses itself and then presses from a timer: the
+        // activation step records what each browser does with a press that
+        // follows a click elsewhere and the canvas's own focus.
+        scheduleFocusPress: (mode, ms) => {
+          setTimeout(() => {
+            if (mode === "window") {
+              try {
+                window.focus()
+              } catch (_error) {
+                /* denied */
+              }
+            } else if (mode === "element") {
+              try {
+                document.getElementById("press").focus()
+              } catch (_error) {
+                /* denied */
+              }
+            }
+            press()
+          }, ms)
+        }
       })
-  end
+      cyfr.ready()
+      """,
+      "measure" => ~S"""
+      // The measured canvas: one line of text, no stream, ready at once.
+      document.getElementById("root").textContent = "measure"
+      cyfr.ready()
+      """,
+      "written" => """
+      // A written canvas that names its own version and becomes ready.
+      #{version_from_url}
+      document.getElementById("root").textContent = "written " + version
+      cyfr.ready()
+      """,
+      "broken-quiet" => """
+      // Never becomes ready: validation records `not_ready` at its deadline.
+      #{version_from_url}
+      document.getElementById("root").textContent = "broken " + version + " (quiet)"
+      """,
+      "broken-die" => """
+      // Throws from a timer before ready: the SDK reports `failed` at stage
+      // `load`, so validation records `died`.
+      #{version_from_url}
+      document.getElementById("root").textContent = "broken " + version + " (die)"
+      setTimeout(() => {
+        throw new Error("canvas-broken dies before ready")
+      }, 0)
+      """,
+      "broken-crash" => """
+      // Becomes ready, then reloads its own frame from a timer: shown live
+      // the frame loads a second time, its death, which falls the canvas
+      // back; a page that only throws after ready does not. The delay is
+      // well past a validation frame's teardown, so validation activates
+      // this version before any reload, and only the live frame dies.
+      #{version_from_url}
+      document.getElementById("root").textContent = "broken " + version + " (crash)"
+      cyfr.ready()
+      setTimeout(() => {
+        location.reload()
+      }, 2500)
+      """
+    }
+
+    # The files `write` commits for a kind: the vanilla page's `index.html`
+    # and its one module.
+    canvas_files = fn kind ->
+      module = Map.fetch!(modules, kind)
+      %{"index.html" => index_html.(kind), "app.js" => module}
+    end
+
+    # The row's `next_run_at`: the cursor the scheduler's claim of a fire
+    # advances, read as a UTC time whatever form the read gives it.
+    cursor = fn
+      %DateTime{} = at ->
+        at
+
+      %NaiveDateTime{} = at ->
+        DateTime.from_naive!(at, "Etc/UTC")
+
+      at when is_binary(at) ->
+        case DateTime.from_iso8601(at) do
+          {:ok, parsed, _offset} -> parsed
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+
+    feed_state = fn actor, binding ->
+      case Arca.CronSchedule.get_feed(actor, binding) do
+        {:ok, row} ->
+          next = cursor.(Map.get(row, :next_run_at))
+
+          %{
+            live: true,
+            fire_seq: row.feed_fire_seq,
+            result_seq: row.feed_result_seq,
+            runs: row.run_count,
+            errors: row.error_count,
+            next_run_at: next && DateTime.to_iso8601(next),
+            next_run_in_s: next && DateTime.diff(next, DateTime.utc_now(), :millisecond) / 1000
+          }
+
+        {:error, :not_found} ->
+          %{live: false}
+      end
+    end
+
+    # The accept path a fire takes once its run answered, from the claim the
+    # caller made under `slot`.
+    accept_fixed = fn ctx, binding, seq, slot, data ->
+      actor = Sanctum.Context.actor(ctx)
+
+      {:ok, envelope} = Opus.Feeds.accept(ctx, binding, seq, data, slot)
+
+      :ok =
+        Cyfr.Bus.broadcast(
+          actor,
+          Cyfr.Bus.feeds(actor),
+          Cyfr.Bus.FeedPublished.new(actor, envelope)
+        )
+
+      envelope
+    end
+
+    case args do
+      ["source", token, name] ->
+        ctx = establish.(token)
+        version = "1.0.0"
+        reference = Prima.EntryRef.build("r", "local", name)
+
+        publish_guest.(ctx, name, %{
+          "name" => name,
+          "version" => version,
+          "publisher" => "local",
+          "description" =>
+            "The canvas proof's feed source: it declares its result's shape and answers none.",
+          "results" => %{"api#run" => candle_shape}
+        })
+
+        profile_id = Prima.UUID7.generate_id("prof")
+        policy = ~s({"canonical":"jcs-1","nodes":{}})
+
+        {:ok, _} =
+          Arca.ConsentStorage.mint_profile_with_revision(
+            instance,
+            %{
+              id: profile_id,
+              athanor_id: ctx.athanor_id,
+              source_ref: reference,
+              kind: "owner",
+              label: "default",
+              status: "active"
+            },
+            %{
+              profile_id: profile_id,
+              revision: 1,
+              scope: "versionless",
+              pinned_version: "",
+              invoke_mode: "open_inert",
+              shape_digest: "sha256:" <> String.duplicate("0", 64),
+              commit_digest: "sha256:" <> String.duplicate("0", 64),
+              blob_digest: Prima.Digest.sha256(policy),
+              resolved_policy: policy,
+              activation: Jason.encode!(%{}),
+              granted_by: ctx.user_id,
+              granted_via: "interactive"
+            },
+            []
+          )
+
+        answer.(%{reference: reference, profile_id: profile_id})
+
+      ["ungranted", token, name] ->
+        ctx = establish.(token)
+
+        publish_guest.(ctx, name, %{
+          "name" => name,
+          "version" => "1.0.0",
+          "publisher" => "local",
+          "description" => "The canvas proof's reagent a canvas asks a grant for."
+        })
+
+        answer.(%{reference: Prima.EntryRef.build("r", "local", name)})
+
+      ["schedule", token, name] ->
+        ctx = establish.(token)
+        actor = Sanctum.Context.actor(ctx)
+
+        {:ok, row} =
+          Arca.CronSchedule.create(actor, %{
+            user_id: ctx.user_id,
+            athanor_id: ctx.athanor_id,
+            name: name,
+            cron_expression: "0 3 * * *",
+            reference: "r:local.#{name}",
+            resolved_reference: "r:local.#{name}:1.0.0",
+            profile_id: "prof-#{name}",
+            next_run_at: DateTime.add(DateTime.utc_now(), 86_400, :second),
+            cap: 0
+          })
+
+        {:ok, _paused} = Arca.CronSchedule.update(actor, row.id, %{status: "paused"})
+        answer.(%{id: row.id})
+
+      ["schedule_name", token, id] ->
+        ctx = establish.(token)
+        {:ok, row} = Arca.CronSchedule.get(Sanctum.Context.actor(ctx), id)
+        answer.(%{name: row.name})
+
+      ["expire", token] ->
+        ctx = establish.(token)
+
+        expired =
+          for %{id: id} <- Cyfr.Requests.waiting(instance, ctx.athanor_id, ctx.user_id),
+              [{shell, _held}] <- [Registry.lookup(Cyfr.Requests, id)] do
+            send(shell, {:request_expired, id})
+            id
+          end
+
+        answer.(%{expired: expired})
+
+      ["write", token, canvas, kind, desktop] ->
+        {template, files} = {"vanilla", canvas_files.(kind)}
+
+        arguments =
+          Map.merge(Jason.decode!(desktop), %{
+            "name" => canvas,
+            "template" => template,
+            "files" => files
+          })
+
+        answer.(console.(token, "canvas/write", arguments))
+
+      ["accept", token, binding, data] ->
+        ctx = establish.(token)
+        {:ok, slot} = Arca.ControlPlane.member_slot(instance)
+        {:ok, seq} = Arca.CronSchedule.claim_feed_seq(Sanctum.Context.actor(ctx), binding)
+        envelope = accept_fixed.(ctx, binding, seq, slot, Jason.decode!(data))
+        answer.(%{binding: binding, revision: envelope["revision"], at: envelope["at"]})
+
+      ["state", token, binding] ->
+        ctx = establish.(token)
+        answer.(Map.put(feed_state.(Sanctum.Context.actor(ctx), binding), :binding, binding))
+
+      ["bearer", token, reference] ->
+        ctx = establish.(token)
+
+        {:ok, %{"release_digest" => "sha256:" <> _ = digest, "manifest" => _}} =
+          Compendium.inspect_entry(ctx, reference)
+
+        {:ok, parsed} = Prima.EntryRef.parse(reference)
+        ref = %{publisher: parsed.namespace, name: parsed.name, version: parsed.version}
+
+        {:ok, revision} =
+          Compendium.tincture_grant_revision(
+            ctx,
+            Prima.EntryRef.build("t", parsed.namespace, parsed.name, parsed.version)
+          )
+
+        frame_id = "frm_" <> Base.url_encode64(:crypto.strong_rand_bytes(15), padding: false)
+
+        {:ok, minted} =
+          Sanctum.TinctureAuth.mint_frame_credential(ctx, ref, digest, revision, frame_id)
+
+        answer.(%{bearer: minted.credential, frame: frame_id})
+
+      ["failed_fire", token, binding] ->
+        ctx = establish.(token)
+        actor = Sanctum.Context.actor(ctx)
+        {:ok, slot} = Arca.ControlPlane.member_slot(instance)
+        {:ok, claimed} = Arca.CronSchedule.claim_feed_seq(actor, binding)
+        %{live: true, result_seq: accepted_before} = feed_state.(actor, binding)
+        started = System.monotonic_time(:millisecond)
+        deadline = started + 150_000
+
+        # Every seq but the fixture's own was claimed by a fire, so the fires
+        # claimed `fire_seq - 1`, and a fire's occurrence that ended recorded
+        # a run or an error.
+        ended = fn state ->
+          state.fire_seq > claimed and state.runs + state.errors >= state.fire_seq - 1
+        end
+
+        wait = fn wait ->
+          state = feed_state.(actor, binding)
+
+          cond do
+            ended.(state) ->
+              state
+
+            System.monotonic_time(:millisecond) > deadline ->
+              raise "no fire of #{binding} claimed a seq after #{claimed} and ended within 150 s: " <>
+                      inspect(state)
+
+            true ->
+              Process.sleep(500)
+              wait.(wait)
+          end
+        end
+
+        fired = wait.(wait)
+        waited_ms = System.monotonic_time(:millisecond) - started
+
+        data = %{
+          "symbol" => "FIRE",
+          "price" => 1,
+          "change" => nil,
+          "at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
+          "candles" => []
+        }
+
+        envelope = accept_fixed.(ctx, binding, claimed, slot, data)
+
+        answer.(%{
+          claimed: claimed,
+          fired_seq: fired.fire_seq,
+          fires: fired.fire_seq - 1,
+          runs: fired.runs,
+          errors: fired.errors,
+          accepted_before: accepted_before,
+          accepted_at_fire: fired.result_seq,
+          accepted_revision: envelope["revision"],
+          waited_ms: waited_ms
+        })
+    end
+  end)
 end

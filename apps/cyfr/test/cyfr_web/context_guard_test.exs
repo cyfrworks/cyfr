@@ -22,11 +22,13 @@ defmodule CyfrWeb.ContextGuardTest do
 
   @sanctum_keys [:caller_memo_ttl_ms]
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup do
     prev = Map.new(@sanctum_keys, &{&1, Application.get_env(:sanctum, &1)})
 
     on_exit(fn ->
-      Arca.Cache.delete_match({:established, :_, :_})
+      Arca.Cache.delete_match(Arca.Cache.Keys.match_established(instance(), :_))
 
       for {key, value} <- prev do
         if is_nil(value),
@@ -76,7 +78,7 @@ defmodule CyfrWeb.ContextGuardTest do
   defp identifier(label),
     do: "per_" <> Prima.Digest.sha256_hex("#{label}-#{System.unique_integer([:positive])}")
 
-  defp door_has?(value), do: Enum.any?(Sanctum.Door.Store.list(), &(&1.value == value))
+  defp door_has?(value), do: Enum.any?(Sanctum.Door.Store.list(instance()), &(&1.value == value))
 
   defp operator!(conn) do
     ops = test_user()
@@ -89,7 +91,7 @@ defmodule CyfrWeb.ContextGuardTest do
     test "a captured context and a mounted /settings are both refused, and nothing is written",
          %{conn: conn} do
       {_ops, conn, token, hash} = operator!(conn)
-      {:ok, captured} = Caller.establish(token, entry: :loopback)
+      {:ok, captured} = Caller.establish(instance(), token, entry: :loopback)
       assert captured.platform_admin
 
       {view, html} = mount_athanor(conn, "/settings")
@@ -137,7 +139,7 @@ defmodule CyfrWeb.ContextGuardTest do
       # be answered from it, as if the revocation came after it.
       bound!(60_000)
       {conn, token, hash} = signed_in(conn, test_user())
-      {:ok, _} = Caller.establish(token, entry: :loopback)
+      {:ok, _} = Caller.establish(instance(), token, entry: :loopback)
 
       delete_session!(hash)
 
@@ -156,7 +158,7 @@ defmodule CyfrWeb.ContextGuardTest do
 
       delete_session!(named)
       delete_session!(other)
-      :ok = Sanctum.Session.announce_revoked(user.user_id, [named], :signed_out)
+      :ok = Sanctum.Session.announce_revoked(instance(), user.user_id, [named], :signed_out)
 
       assert assert_redirect(view, "/login", 2_000) ==
                %{"error" => "Your sign-in ended. Sign in again to go on."}
@@ -174,7 +176,7 @@ defmodule CyfrWeb.ContextGuardTest do
       {denied_view, _html} = mount_athanor(denied_conn, "/settings")
 
       delete_session!(gone)
-      assert {:ok, 1} = Sanctum.Session.revoke_all_for_user(user.user_id)
+      assert {:ok, 1} = Sanctum.Session.revoke_all_for_user(instance(), user.user_id)
 
       assert assert_redirect(denied_view, "/login", 2_000) ==
                %{"error" => "Your access to this CYFR was removed, so you were signed out."}
@@ -197,9 +199,10 @@ defmodule CyfrWeb.ContextGuardTest do
       {b_conn, _token, b} = signed_in(build_conn(), user)
       {a_view, _html} = mount_athanor(a_conn, "/settings")
       {b_view, _html} = mount_athanor(b_conn, "/settings")
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.sessions())
+      Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.sessions())
 
-      {result, calls} = storage_calls(fn -> Sanctum.Session.revoke_all_for_user(user.user_id) end)
+      {result, calls} =
+        storage_calls(fn -> Sanctum.Session.revoke_all_for_user(instance(), user.user_id) end)
 
       assert result == {:ok, 2}
 
@@ -226,8 +229,8 @@ defmodule CyfrWeb.ContextGuardTest do
       test = self()
 
       mfas = [
-        {Arca.SessionStorage, :delete_by_user, 1},
-        {Arca.SessionStorage, :hashes_by_user, 1}
+        {Arca.SessionStorage, :delete_by_user, 2},
+        {Arca.SessionStorage, :hashes_by_user, 2}
       ]
 
       collector = spawn_link(fn -> collect(test, []) end)
@@ -287,7 +290,7 @@ defmodule CyfrWeb.ContextGuardTest do
         {view, _html} = mount_athanor(conn, "/settings")
 
         delete_session!(hash)
-        :ok = Sanctum.Session.announce_revoked(user.user_id, [hash], unquote(why))
+        :ok = Sanctum.Session.announce_revoked(instance(), user.user_id, [hash], unquote(why))
 
         assert assert_redirect(view, "/login", 2_000) == %{"error" => unquote(sentence)}
       end
@@ -304,7 +307,7 @@ defmodule CyfrWeb.ContextGuardTest do
 
       expire_session!(a)
       delete_session!(b)
-      :ok = Sanctum.Session.announce_revoked(user.user_id, [b], :device_removed)
+      :ok = Sanctum.Session.announce_revoked(instance(), user.user_id, [b], :device_removed)
 
       assert assert_redirect(view, "/login", 2_000) ==
                %{"error" => "Your sign-in ended. Sign in again to go on."}
@@ -318,7 +321,7 @@ defmodule CyfrWeb.ContextGuardTest do
       {stays_view, _html} = mount_athanor(stays_conn, "/settings")
 
       delete_session!(gone)
-      :ok = Sanctum.Session.announce_revoked(user.user_id, [gone], :device_removed)
+      :ok = Sanctum.Session.announce_revoked(instance(), user.user_id, [gone], :device_removed)
 
       assert_redirect(gone_view, "/login", 2_000)
       assert render(stays_view) =~ "Settings"
@@ -363,7 +366,7 @@ defmodule CyfrWeb.ContextGuardTest do
       html = view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
       assert html =~ "Try again shortly"
 
-      {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
       refute Sanctum.Tenancy.Users.prefs(row)["mode"] == "lite"
     end
 
@@ -464,7 +467,7 @@ defmodule CyfrWeb.ContextGuardTest do
       # nothing was written.
       assert Process.alive?(view.pid)
       assert session_stands?(hash)
-      {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
       refute Sanctum.Tenancy.Users.prefs(row)["mode"] == "lite"
     end
 
@@ -487,7 +490,7 @@ defmodule CyfrWeb.ContextGuardTest do
       user = test_user()
       {conn, identifier, _hash} = remote!(conn, user)
       token = Plug.Conn.get_session(conn, session_key())
-      {:ok, ctx} = Caller.establish(token, refresh: false, entry: :loopback)
+      {:ok, ctx} = Caller.establish(instance(), token, refresh: false, entry: :loopback)
 
       stale!(identifier)
       bound!(0)
@@ -496,7 +499,10 @@ defmodule CyfrWeb.ContextGuardTest do
         assert {:error, :identity_stale} = ContextGuard.check(ctx)
 
         assert {:error, :identity_stale} =
-                 conn |> Sanctum.ClientIp.put_ingress(:loopback) |> ContextGuard.authenticate()
+                 conn
+                 |> Sanctum.ClientIp.put_ingress(:loopback)
+                 |> CyfrWeb.ConnCase.admitted()
+                 |> ContextGuard.authenticate()
       end)
 
       assert PrismWeb.AuthHelpers.disposition(:identity_stale) == :unavailable
@@ -506,7 +512,8 @@ defmodule CyfrWeb.ContextGuardTest do
   describe "a nested view's entry" do
     # A child as `Phoenix.LiveView.Channel` joins one: its parent's entry
     # in its signed session, and, once connected, its own transport's
-    # connect info, which carries that transport's listener tag.
+    # connect info, which carries that transport's listener tag and the
+    # CYFR its connect was admitted for (`CyfrWeb.LiveSocket`).
     defp child(session, tag, connected?) do
       socket = %Socket{
         id: "phx-nested-entry",
@@ -515,7 +522,7 @@ defmodule CyfrWeb.ContextGuardTest do
         transport_pid: if(connected?, do: self()),
         assigns: %{__changed__: %{}, flash: %{}},
         private: %{
-          connect_info: %{x_headers: [{"x-cyfr-ingress", tag}]},
+          connect_info: %{x_headers: [{"x-cyfr-ingress", tag}], instance: instance()},
           lifecycle: %Phoenix.LiveView.Lifecycle{},
           live_temp: %{}
         }
@@ -527,7 +534,12 @@ defmodule CyfrWeb.ContextGuardTest do
     test "a connected child whose transport is at another entry than its parent's is refused",
          %{conn: conn} do
       {_conn, token, _hash} = signed_in(conn, test_user())
-      session = %{to_string(session_key()) => token, "entry" => :loopback}
+
+      session = %{
+        to_string(session_key()) => token,
+        "instance" => instance().id,
+        "entry" => :loopback
+      }
 
       assert {:halt, %Socket{redirected: {:redirect, %{to: to}}}} =
                child(session, "proxy", true)
@@ -551,7 +563,7 @@ defmodule CyfrWeb.ContextGuardTest do
 
     # The desktop beside the page, with the chat showing a thread: every
     # view of the document, the desktop's nested ones included.
-    {:ok, thread} = Sanctum.SharedThreads.create(user.user_id, "Seam")
+    {:ok, thread} = Sanctum.SharedThreads.create(instance(), user.user_id, "Seam")
     {desktop, _html} = mount_desktop(conn)
     chat = find_live_child(desktop, "chat-overlay")
     chat |> element("#chat-button") |> render_click()
@@ -594,7 +606,7 @@ defmodule CyfrWeb.ContextGuardTest do
     test "a fresh context is delivered without reading the store", %{conn: conn} do
       bound!(60_000)
       {_conn, token, _hash} = signed_in(conn, test_user())
-      {:ok, ctx} = Caller.establish(token, entry: :loopback)
+      {:ok, ctx} = Caller.establish(instance(), token, entry: :loopback)
       assert Caller.fresh?(ctx)
       tag = ContextGuard.capture(ctx)
       socket = %{socket_with(ctx) | private: %{live_temp: %{}}}
@@ -620,13 +632,13 @@ defmodule CyfrWeb.ContextGuardTest do
       bound!(0)
       user = test_user()
       {_conn, token, _hash} = signed_in(conn, user)
-      {:ok, ctx} = Caller.establish(token, entry: :loopback)
+      {:ok, ctx} = Caller.establish(instance(), token, entry: :loopback)
 
       socket =
         Phoenix.Component.assign(socket_with(ctx), open: true, submitting: true, error: nil)
 
       tag = ContextGuard.capture(ctx)
-      assert {:ok, count} = Sanctum.Session.revoke_all_for_user(user.user_id)
+      assert {:ok, count} = Sanctum.Session.revoke_all_for_user(instance(), user.user_id)
       assert count > 0
       assert {:error, :unauthenticated} = ContextGuard.check(ctx)
 
@@ -643,7 +655,7 @@ defmodule CyfrWeb.ContextGuardTest do
     } do
       bound!(0)
       {_conn, token, _hash} = signed_in(conn, test_user())
-      {:ok, ctx} = Caller.establish(token, entry: :loopback)
+      {:ok, ctx} = Caller.establish(instance(), token, entry: :loopback)
 
       socket =
         Phoenix.Component.assign(%{socket_with(ctx) | private: %{live_temp: %{}}},
@@ -719,7 +731,7 @@ defmodule CyfrWeb.ContextGuardTest do
           Arca.Repo.query!("ALTER TABLE sessions_unavailable RENAME TO sessions")
         end
 
-      assert {:ok, ctx} = Caller.establish(token, entry: :loopback)
+      assert {:ok, ctx} = Caller.establish(instance(), token, entry: :loopback)
       assert {:ok, _still_stands} = Caller.revalidate_session(ctx)
 
       refute html =~ "Failed to pull review-result 1.0.0"
@@ -747,7 +759,7 @@ defmodule CyfrWeb.ContextGuardTest do
   describe "a stream's watch" do
     test "leaves no recheck behind once it ends, whether it stood or was refused", %{conn: conn} do
       {_conn, token, hash} = signed_in(conn, test_user())
-      {:ok, ctx} = Caller.establish(token, entry: :loopback)
+      {:ok, ctx} = Caller.establish(instance(), token, entry: :loopback)
       recheck = ContextGuard.recheck_message()
 
       # Standing: the recheck revalidates and arms the next one; the watch
@@ -776,7 +788,7 @@ defmodule CyfrWeb.ContextGuardTest do
     test "ends on its own athanor's archive and stands through another's", %{conn: conn} do
       user = test_user()
       {_conn, token, _hash} = signed_in(conn, user)
-      {:ok, ctx} = Caller.establish(token, entry: :loopback)
+      {:ok, ctx} = Caller.establish(instance(), token, entry: :loopback)
       own = Sanctum.Test.People.athanor!(user.user_id)
       watch = ContextGuard.watch(ctx, every: 60_000)
 
@@ -796,7 +808,7 @@ defmodule CyfrWeb.ContextGuardTest do
     test "fresh is used as it is; stale is revalidated; retired is refused", %{conn: conn} do
       bound!(2_000)
       {_conn, token, hash} = signed_in(conn, test_user())
-      {:ok, ctx} = Caller.establish(token, entry: :loopback)
+      {:ok, ctx} = Caller.establish(instance(), token, entry: :loopback)
 
       assert {:ok, ^ctx} = ContextGuard.check(ctx)
 

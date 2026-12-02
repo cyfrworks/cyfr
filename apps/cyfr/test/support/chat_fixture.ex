@@ -189,7 +189,10 @@ defmodule Cyfr.Test.ChatFixture do
   def athanor! do
     {user, own} = person!("chat-fixture")
     {:ok, ctx} = Sanctum.Context.focus(%{Sanctum.TestContext.local() | user_id: user.id}, own)
-    {:ok, %{provisioned_at: %DateTime{}}} = Compendium.Provisioning.provision(own, ctx)
+
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Compendium.Provisioning.provision(ctx.instance, own, ctx)
+
     ctx
   end
 
@@ -478,7 +481,7 @@ defmodule Cyfr.Test.ChatFixture do
     @impl true
     def init({ctx, thread_id}) do
       actor = Sanctum.Context.actor(ctx)
-      :ok = Aqua.Runner.subscribe(thread_id, ctx.athanor_id)
+      :ok = Aqua.Runner.subscribe(ctx.instance, thread_id, ctx.athanor_id)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
       {:ok, %{ctx: ctx, thread: [], started: [], streams: %{}}}
     end

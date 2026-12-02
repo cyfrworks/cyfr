@@ -73,11 +73,12 @@ defmodule Cyfr.Test.QuestionFixtures do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Context.internal(athanor_id: ctx.athanor_id, scope: :athanor)
+        Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
       )
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: id,
           root_execution_id: id,
@@ -90,7 +91,7 @@ defmodule Cyfr.Test.QuestionFixtures do
         boot_id: "node@test",
         lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
     %{
@@ -150,7 +151,7 @@ defmodule Cyfr.Test.QuestionFixtures do
   def end!(ctx, run, stage, status \\ "cancelled") do
     {:ok, %{closed_questions: closed}} =
       Arca.Execution.record_end(
-        Prima.Actor.in_athanor(ctx.athanor_id),
+        Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id),
         run.execution_id,
         status,
         %{completed_at: DateTime.utc_now(), duration_ms: 1},
@@ -159,7 +160,7 @@ defmodule Cyfr.Test.QuestionFixtures do
         verify: fn _grant -> :ok end
       )
 
-    :ok = Sanctum.Questions.ended(ctx.athanor_id, closed, stage)
+    :ok = Sanctum.Questions.ended(ctx.instance, ctx.athanor_id, closed, stage)
     closed
   end
 
