@@ -1193,8 +1193,8 @@ defmodule Cyfr.Boundaries do
           "its endpoint or another adapter: the HTTP API renders its refusals " <>
           "(`CyfrWeb.ApiError`) and the OAuth grant callback its no-session page " <>
           "(`CyfrWeb.MinimalPage`). The device channel's connect asks the ingress which " <>
-          "CYFR its upgrade reached (`CyfrWeb.Ingress.acquire_connect/1`), the question " <>
-          "every socket connect asks again. The MCP pipeline parses its body behind the transport's " <>
+          "CYFR its upgrade reached and takes its gate's ticket " <>
+          "(`CyfrWeb.Ingress.admit_connect/1`), as every socket connect is admitted. The MCP pipeline parses its body behind the transport's " <>
           "rate limit and authentication with the host's one parser definition " <>
           "(`CyfrWeb.Plugs.ParserErrors` under `CyfrWeb.Plugs.RawBodyReader`'s options and " <>
           "caps), which the endpoint parses every other body with. " <>

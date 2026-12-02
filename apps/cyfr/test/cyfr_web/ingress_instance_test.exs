@@ -20,6 +20,7 @@ defmodule CyfrWeb.IngressInstanceTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Instances.{Gate, Route}
+  alias Cyfr.Instances.Registry, as: Openings
   alias CyfrWeb.ServedInstance
 
   @observer __MODULE__.Observer
@@ -129,8 +130,19 @@ defmodule CyfrWeb.IngressInstanceTest do
   # The status line, the headers (names in lower case) and the body of
   # one answer on a connection that closes after it.
   defp answer(port, path, headers) do
+    head =
+      Enum.map_join([{"connection", "close"} | headers], "", fn {name, value} ->
+        "#{name}: #{value}\r\n"
+      end)
+
+    raw_answer(port, "GET #{path} HTTP/1.1\r\n#{head}\r\n")
+  end
+
+  # The answer to `request`, sent as it is written: a request line and
+  # headers a client chose, an absolute-form target among them.
+  defp raw_answer(port, request) do
     socket = connect(port)
-    send_request(socket, path, [{"connection", "close"} | headers])
+    :ok = :gen_tcp.send(socket, request)
     [head, body] = socket |> read_to_close("") |> String.split("\r\n\r\n", parts: 2)
     [status | lines] = String.split(head, "\r\n")
 
@@ -139,6 +151,13 @@ defmodule CyfrWeb.IngressInstanceTest do
        [name, value] = String.split(line, ":", parts: 2)
        {String.downcase(name), String.trim(value)}
      end, body}
+  end
+
+  # `raw_answer/2` with its status line's version dropped: Bandit answers
+  # an HTTP/1.0 request in HTTP/1.0.
+  defp request_answer(port, request) do
+    {"HTTP/1." <> <<_minor, " ", status::binary>>, headers, body} = raw_answer(port, request)
+    {status, headers, body}
   end
 
   defp read_to_close(socket, acc) do
@@ -210,6 +229,62 @@ defmodule CyfrWeb.IngressInstanceTest do
       assert_received {:asked, %Route{entry: :proxy, host: @browser}}
       assert_received {:reached, _handler, "/api/health"}
       await_tickets(instance, 0)
+    end
+
+    test "serves an absolute-form target that names the Host header's host, and one final dot" do
+      {instance, ports} = serve(&ordinary/2)
+
+      for request <- [
+            "GET http://#{@browser}/ HTTP/1.1\r\nhost: #{@browser}\r\nconnection: close\r\n\r\n",
+            "GET http://#{@browser}/ HTTP/1.0\r\nhost: #{@browser}:443\r\n\r\n",
+            "GET / HTTP/1.1\r\nhost: #{@browser}.\r\nconnection: close\r\n\r\n"
+          ] do
+        assert {"200 OK", _headers, "served"} = request_answer(ports.proxy, request)
+        assert_received {:asked, %Route{entry: :proxy, host: @browser}}
+        assert_received {:reached, _handler, "/"}
+      end
+
+      await_tickets(instance, 0)
+    end
+
+    test "refuses 404, asking no CYFR, a target whose host is not the Host header's" do
+      {instance, ports} = serve(&ordinary/2)
+
+      for request <- [
+            # Bandit routes HTTP/1.1 by the target's authority, after
+            # checking the Host header's grammar alone.
+            "GET http://#{@browser}/ HTTP/1.1\r\nhost: evil.example\r\nconnection: close\r\n\r\n",
+            # And HTTP/1.0 by the target, consulting no Host header.
+            "GET http://#{@browser}/ HTTP/1.0\r\nhost: evil.example\r\n\r\n",
+            "GET http://#{@browser}/ HTTP/1.0\r\n\r\n",
+            "GET / HTTP/1.0\r\n\r\n"
+          ] do
+        assert {"404 Not Found", _headers, "Not found."} = request_answer(ports.proxy, request),
+               request
+      end
+
+      refute_received {:asked, _route}
+      refute_received {:reached, _handler, _path}
+      assert Gate.tickets(instance) == 0
+    end
+
+    # The routing key drops one final dot (`Cyfr.Instances.Route.routing_host/1`),
+    # so a second is an empty label.
+    test "refuses 404, asking no CYFR, a host with an empty label" do
+      {instance, ports} = serve(&ordinary/2)
+
+      for host <- ["#{@browser}..", "#{@browser}..:443", "cyfr..example.com", ".#{@browser}"] do
+        assert {"404 Not Found", _headers, "Not found."} =
+                 request_answer(
+                   ports.proxy,
+                   "GET / HTTP/1.1\r\nhost: #{host}\r\nconnection: close\r\n\r\n"
+                 ),
+               host
+      end
+
+      refute_received {:asked, _route}
+      refute_received {:reached, _handler, _path}
+      assert Gate.tickets(instance) == 0
     end
   end
 
@@ -360,30 +435,22 @@ defmodule CyfrWeb.IngressInstanceTest do
       Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
     end
 
-    test "is recorded once as the lost lease's admission decision, at a shut gate and with no opening live" do
-      for answer <- [:shut, :unavailable] do
-        instance =
-          ServedInstance.serve(
-            acquire: fn _route, instance ->
-              if answer == :shut, do: {:ok, instance}, else: {:error, :unavailable}
-            end
-          )
+    test "at a shut gate, while an opening holds the file, is recorded once as the lost lease's admission decision" do
+      instance = ServedInstance.serve()
+      :ok = Gate.shut(instance)
+      conn = through_loopback(Plug.Test.conn(:get, "/a/home/chat"))
 
-        :ok = Gate.shut(instance)
-        conn = through_loopback(Plug.Test.conn(:get, "/a/home/chat"))
+      assert conn.halted
+      assert conn.status == 503
+      assert conn.resp_body == "This CYFR is being looked after. Try again later."
+      assert [request_id] = Plug.Conn.get_resp_header(conn, "x-request-id")
+      assert request_id == conn.assigns.request_id
 
-        assert conn.halted
-        assert conn.status == 503
-        assert conn.resp_body == "This CYFR is being looked after. Try again later."
-        assert [request_id] = Plug.Conn.get_resp_header(conn, "x-request-id")
-        assert request_id == conn.assigns.request_id
-
-        assert [decision] = decisions(request_id)
-        assert decision.call_id == conn.assigns.call_id
-        assert decision.admission == "refused"
-        assert decision.refusal_class == "not_owner"
-        assert is_nil(decision.athanor_id)
-      end
+      assert [decision] = decisions(request_id)
+      assert decision.call_id == conn.assigns.call_id
+      assert decision.admission == "refused"
+      assert decision.refusal_class == "not_owner"
+      assert is_nil(decision.athanor_id)
     end
 
     test "a host no CYFR answers to records nothing and mints no identity" do
@@ -393,6 +460,115 @@ defmodule CyfrWeb.IngressInstanceTest do
       assert conn.status == 404
       assert Plug.Conn.get_resp_header(conn, "x-request-id") == []
       refute Map.has_key?(conn.assigns, :call_id)
+    end
+  end
+
+  describe "with no opening live" do
+    # The suite's CYFR closes for the case, so no opening runs and none of
+    # its writers; it opens again, as the boot opens it, when the case ends
+    # (registered first, before the close) or when the case reopens it.
+    setup do
+      on_exit(&reopen_the_suites_opening/0)
+      {:ok, owner, _footprint} = Openings.lookup({:owner, suite_id()})
+      Process.put(:suites_owner, owner)
+      :ok
+    end
+
+    defp suite_id, do: Cyfr.RuntimeConfig.instance_description().id
+
+    defp close_the_suites_opening do
+      :ok =
+        DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, Process.get(:suites_owner))
+
+      assert Arca.Instance.current() == :none
+    end
+
+    # Opened from the environment's description, as the boot opens it:
+    # a case may have a stand-in resolver installed, which boots nothing.
+    defp reopen_the_suites_opening do
+      if Openings.lookup({:owner, suite_id()}) == :error do
+        {:ok, _instance} = Cyfr.Instances.open(Cyfr.RuntimeConfig.instance_description())
+        :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      end
+
+      :ok
+    end
+
+    defp ready(port) do
+      {status, _headers, body} = answer(port, "/api/health/ready", [{"host", "localhost"}])
+      {status, Jason.decode!(body)}
+    end
+
+    test "readiness on the loopback listener is 503 and says no opening is live, straight after a green probe and cold" do
+      Cyfr.Test.Settings.put("health_ready_cache_ms", 60_000)
+      Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+      on_exit(fn -> Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache}) end)
+      port = product_loopback()
+
+      # A green probe, kept for the window: the listener's process reads
+      # the database through a shared sandbox, closed before the opening.
+      owner = Ecto.Adapters.SQL.Sandbox.start_owner!(Arca.Repo, shared: true)
+      assert {"HTTP/1.1 200 OK", %{"status" => "ready"}} = ready(port)
+      :ok = Ecto.Adapters.SQL.Sandbox.stop_owner(owner)
+
+      close_the_suites_opening()
+
+      {answers, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          straight_after = ready(port)
+          Arca.Cache.invalidate({Emissary.Web.HealthController, :ready_cache})
+          [straight_after, ready(port)]
+        end)
+
+      for answer <- answers do
+        assert answer ==
+                 {"HTTP/1.1 503 Service Unavailable",
+                  %{"status" => "not_ready", "opening" => "none"}}
+      end
+
+      assert log =~ "[HealthController] not_ready: no opening of this CYFR is live"
+      refute log =~ "RuntimeError"
+    end
+
+    test "a refusal no opening admits is counted as lost and logged, writing no row" do
+      handler = {__MODULE__, make_ref()}
+      test = self()
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :sanctum, :decision, :lost],
+          fn _event, measurements, metadata, _config ->
+            send(test, {:lost, measurements, metadata})
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+      ServedInstance.serve(acquire: fn _route, _instance -> {:error, :unavailable} end)
+      close_the_suites_opening()
+
+      {conn, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          through_loopback(Plug.Test.conn(:get, "/a/home/chat"))
+        end)
+
+      assert conn.halted
+      assert conn.status == 503
+      assert conn.resp_body == "This CYFR is being looked after. Try again later."
+      assert [request_id] = Plug.Conn.get_resp_header(conn, "x-request-id")
+      assert_received {:lost, %{count: 1}, %{kind: :unavailable}}
+
+      assert log =~
+               "[CyfrWeb.Ingress] refused a request on the loopback listener: no opening of " <>
+                 "this CYFR admits it now"
+
+      # The suite's file, opened again, holds no row of the refusal.
+      :ok = reopen_the_suites_opening()
+      Arca.Test.Sandbox.setup!(%{async: false})
+      assert decisions(request_id) == []
     end
   end
 
@@ -445,7 +621,35 @@ defmodule CyfrWeb.IngressInstanceTest do
       }
     end
 
-    test "resolves the route its connect_info names, and reaches no CYFR without a listener or a host" do
+    defp device_connect(info) do
+      Emissary.Web.DeviceChannel.connect(%{
+        endpoint: CyfrWeb.Endpoint,
+        transport: :websocket,
+        options: [],
+        params: %{},
+        connect_info: info
+      })
+    end
+
+    # `connect` run in a process of its own, the socket's, which lives
+    # until the test says; answers its result and the process.
+    defp in_socket_process(connect) do
+      test = self()
+
+      pid =
+        spawn(fn ->
+          send(test, {:connected, self(), connect.()})
+
+          receive do
+            :close -> :ok
+          end
+        end)
+
+      assert_receive {:connected, ^pid, result}, 5_000
+      {result, pid}
+    end
+
+    test "is admitted by the route its connect_info names, and reaches no CYFR without a listener or a host" do
       test = self()
 
       instance =
@@ -456,40 +660,69 @@ defmodule CyfrWeb.IngressInstanceTest do
           end
         )
 
-      assert {:ok, ^instance} = CyfrWeb.Ingress.acquire_connect(connect_info(:proxy, @browser))
+      {admitted, socket} =
+        in_socket_process(fn -> CyfrWeb.Ingress.admit_connect(connect_info(:proxy, @browser)) end)
+
+      assert {:ok, ^instance} = admitted
       assert_received {:asked, %Route{entry: :proxy, host: @browser}}
 
-      assert {:error, :unknown} =
-               CyfrWeb.Ingress.acquire_connect(connect_info(:proxy, "evil.example"))
+      # The socket's process holds its ticket for its life.
+      assert Gate.tickets(instance) == 1
+      send(socket, :close)
+      await_tickets(instance, 0)
 
       assert {:error, :unknown} =
-               CyfrWeb.Ingress.acquire_connect(%{connect_info(:proxy, @browser) | x_headers: []})
+               CyfrWeb.Ingress.admit_connect(connect_info(:proxy, "evil.example"))
 
       assert {:error, :unknown} =
-               CyfrWeb.Ingress.acquire_connect(Map.delete(connect_info(:loopback, "x"), :uri))
+               CyfrWeb.Ingress.admit_connect(%{connect_info(:proxy, @browser) | x_headers: []})
+
+      assert {:error, :unknown} =
+               CyfrWeb.Ingress.admit_connect(Map.delete(connect_info(:loopback, "x"), :uri))
+
+      assert Gate.tickets(instance) == 0
     end
 
-    test "the LiveView socket and the device channel refuse a connect whose route reaches no CYFR" do
-      ServedInstance.serve(acquire: &ordinary/2)
+    test "the LiveView socket and the device channel are admitted under the CYFR they reach, holding its ticket" do
+      instance = ServedInstance.serve(acquire: &ordinary/2)
       refused = connect_info(:proxy, "evil.example")
       served = connect_info(:proxy, @browser)
 
-      socket = %Phoenix.Socket{}
-      assert :error = CyfrWeb.LiveSocket.connect(%{}, socket, refused)
-      assert {:ok, %Phoenix.Socket{}} = CyfrWeb.LiveSocket.connect(%{}, socket, served)
+      assert :error = CyfrWeb.LiveSocket.connect(%{}, %Phoenix.Socket{}, refused)
+      assert :error = device_connect(refused)
+      assert Gate.tickets(instance) == 0
 
-      transport = fn info ->
-        %{
-          endpoint: CyfrWeb.Endpoint,
-          transport: :websocket,
-          options: [],
-          params: %{},
-          connect_info: info
-        }
-      end
+      {live, live_socket} =
+        in_socket_process(fn -> CyfrWeb.LiveSocket.connect(%{}, %Phoenix.Socket{}, served) end)
 
-      assert :error = Emissary.Web.DeviceChannel.connect(transport.(refused))
-      assert {:ok, _state} = Emissary.Web.DeviceChannel.connect(transport.(served))
+      assert {:ok, %Phoenix.Socket{assigns: %{instance: ^instance}}} = live
+
+      {device, device_socket} = in_socket_process(fn -> device_connect(served) end)
+      assert {:ok, %{instance: ^instance}} = device
+      assert Gate.tickets(instance) == 2
+
+      send(live_socket, :close)
+      send(device_socket, :close)
+      await_tickets(instance, 0)
+    end
+
+    test "is refused once the lease's countdown has run out, though the route still names the opening" do
+      countdown = :atomics.new(1, [])
+      instance = ServedInstance.serve(held?: fn -> :atomics.get(countdown, 1) == 0 end)
+      served = connect_info(:proxy, @browser)
+      :ok = :atomics.put(countdown, 1, 1)
+
+      assert {:ok, ^instance} = Cyfr.Instances.Resolver.acquire(Route.new(:proxy, @browser))
+      assert {:error, :closed} = CyfrWeb.Ingress.admit_connect(served)
+      assert :error = CyfrWeb.LiveSocket.connect(%{}, %Phoenix.Socket{}, served)
+      assert :error = device_connect(served)
+
+      # And by a gate that has shut.
+      :ok = :atomics.put(countdown, 1, 0)
+      :ok = Gate.shut(instance)
+      assert :error = CyfrWeb.LiveSocket.connect(%{}, %Phoenix.Socket{}, served)
+      assert :error = device_connect(served)
+      assert Gate.tickets(instance) == 0
     end
   end
 end

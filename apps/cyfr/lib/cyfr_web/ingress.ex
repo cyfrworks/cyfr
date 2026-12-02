@@ -80,17 +80,25 @@ defmodule CyfrWeb.Ingress do
   nothing; one whose CYFR is closing 503 with `Retry-After: 5`, "This
   CYFR is resting. Try again in a moment."; one whose CYFR cannot be
   served now 503, "This CYFR is being looked after. Try again later.",
-  a refusal recorded as the admission decision a lost lease always made
-  (class `not_owner`, under request and call ids minted here).
+  a refusal logged as the admission decision a lost lease always made
+  (class `not_owner`, under request and call ids minted here). While an
+  opening is live and its gate is shut, the decision is recorded in its
+  file; between openings this server holds no file and writes nothing to
+  one, so the refusal is counted (`[:cyfr, :sanctum, :decision, :lost]`)
+  and logged, and no row is written.
   On the proxy listener the host is the one the trusted proxy forwards,
   so a request for any host but a CYFR's browser address is refused
-  there. The one request no CYFR is chosen for is the machine's health on
-  the loopback listener (`/api/health` and below), which a probe reads
+  there, and one whose request target names another host than its `Host`
+  header (an absolute-form target), or whose host has an empty label, is
+  refused 404 before any CYFR is asked. The one request no CYFR is chosen
+  for is the machine's health on the loopback listener (`/api/health` and below), which a probe reads
   whatever is open: it takes no ticket and says why it is not ready
   rather than being refused. On the proxy and tunnel listeners health is
   resolved like every other request. Choosing the CYFR discharges no other check: the origin check
-  above and the tunnel's below run after it. A socket's connect asks the same question again from
-  its `connect_info` (`acquire_connect/1`).
+  above and the tunnel's below run after it. A socket's connect is
+  admitted as a request is, from its `connect_info` (`admit_connect/1`):
+  its process takes a ticket of the gate of the CYFR the connect reaches
+  and holds it for the socket's life.
 
   ## The tunnel listener
 
@@ -140,6 +148,10 @@ defmodule CyfrWeb.Ingress do
   @setup_pages [["setup"], ["login"]]
   @setup_sockets [["live", "websocket"], ["device", "websocket"]]
   @static_paths CyfrWeb.static_paths()
+
+  # How many lines a minute a refusal's warning writes per key: a client's
+  # flood of refused requests cannot fill the log.
+  @refusals_logged 5
 
   @doc false
   # Phoenix's adapter callback: the endpoint's listeners as children of
@@ -358,18 +370,42 @@ defmodule CyfrWeb.Ingress do
   def call(conn, {ingress, module, opts, sockets}) do
     conn = conn |> Sanctum.ClientIp.put_ingress(ingress) |> listener(ingress)
 
-    if machine_health?(ingress, conn.path_info) do
-      module.call(conn, opts)
-    else
-      admitted(conn, Route.new(ingress, conn.host), fn conn ->
-        case socket_origin(conn, ingress, sockets) do
-          :ok ->
-            module.call(conn, opts)
+    cond do
+      machine_health?(ingress, conn.path_info) ->
+        module.call(conn, opts)
 
-          {:refused, origin} ->
-            refuse_origin(conn, ingress, origin)
-        end
-      end)
+      route = route(conn, ingress) ->
+        admitted(conn, route, fn conn ->
+          case socket_origin(conn, ingress, sockets) do
+            :ok ->
+              module.call(conn, opts)
+
+            {:refused, origin} ->
+              refuse_origin(conn, ingress, origin)
+          end
+        end)
+
+      true ->
+        refuse_route(conn, :unknown)
+    end
+  end
+
+  # The route a request names. On the proxy listener its host is the one
+  # the trusted proxy forwards: the one `Host` header, which an
+  # absolute-form request target's authority (the host Bandit chose) must
+  # agree with, and a name with an empty label is no browser address's.
+  # Either refusal is `nil`: no CYFR is asked.
+  defp route(conn, :loopback), do: Route.new(:loopback, conn.host)
+
+  defp route(conn, :proxy) do
+    route = Route.new(:proxy, conn.host)
+
+    with [forwarded] <- get_req_header(conn, "host"),
+         true <- Route.routing_host(forwarded) == route.host,
+         false <- "" in String.split(route.host, ".") do
+      route
+    else
+      _disagrees_or_empty_label -> nil
     end
   end
 
@@ -381,22 +417,28 @@ defmodule CyfrWeb.Ingress do
   defp machine_health?(_ingress, _path), do: false
 
   @doc """
-  The CYFR a socket's connect reaches, from its `connect_info` (the
-  listener's tag in `:x_headers`, the request's `:uri` and, on the tunnel,
-  the peer), or why none: the same question the upgrade's request asked
-  here before the endpoint read anything of it, asked again at the
-  connect. A `connect_info` that names no listener or no host reaches no
-  CYFR. The connection's process already holds the upgrade's ticket.
+  Admit a socket's connect, as a request is admitted: the CYFR its
+  `connect_info` reaches (the listener's tag in `:x_headers`, the
+  request's `:uri` and, on the tunnel, the peer), and a ticket of that
+  opening's gate for the calling process, the socket's, which holds it
+  for the socket's life (its death returns it). Answers the instance the
+  connect was admitted for, or why none: a `connect_info` that names no
+  listener or no host reaches no CYFR, and a gate that admits nothing
+  (shut, or its lease past its countdown) refuses the connect though the
+  route still names its opening.
   """
-  @spec acquire_connect(map()) ::
-          {:ok, Prima.Instance.t()} | {:error, Cyfr.Instances.Resolver.refusal()}
-  def acquire_connect(connect_info) when is_map(connect_info) do
+  @spec admit_connect(map()) ::
+          {:ok, Prima.Instance.t()}
+          | {:error, Cyfr.Instances.Resolver.refusal() | :closing | :closed}
+  def admit_connect(connect_info) when is_map(connect_info) do
     with entry when entry != nil <- Sanctum.ClientIp.ingress_from_connect_info(connect_info),
-         %URI{host: host} when is_binary(host) <- Map.get(connect_info, :uri) do
-      Resolver.acquire(
-        Route.new(entry, host, Sanctum.ClientIp.peer_from_connect_info(connect_info))
-      )
+         %URI{host: host} when is_binary(host) <- Map.get(connect_info, :uri),
+         route = Route.new(entry, host, Sanctum.ClientIp.peer_from_connect_info(connect_info)),
+         {:ok, instance} <- Resolver.acquire(route),
+         {:ok, _ticket} <- Gate.admit(instance) do
+      {:ok, instance}
     else
+      {:error, refusal} -> {:error, refusal}
       _no_listener_or_host -> {:error, :unknown}
     end
   end
@@ -411,7 +453,7 @@ defmodule CyfrWeb.Ingress do
       holding(conn, ticket, serve)
     else
       {:error, reason} when reason in [:closed, :unavailable] ->
-        conn |> not_admitting() |> refuse_route(:unavailable)
+        conn |> not_admitting(route.entry) |> refuse_route(:unavailable)
 
       {:error, reason} ->
         refuse_route(conn, reason)
@@ -420,11 +462,21 @@ defmodule CyfrWeb.Ingress do
 
   # No opening admits the request: the lease is lost, or no opening is
   # live. That is an admission refusal made before any pipeline, so it is
-  # recorded once, as the stale owner's refusal always was, under a
-  # request and call id minted here: class not_owner, no actor, a null
-  # tenant (`CyfrWeb.Plugs.CallIdentity`). A host no CYFR answers to
-  # records nothing.
-  defp not_admitting(conn) do
+  # logged, and recorded once while an opening is live and its gate shut,
+  # as the stale owner's refusal always was, under a request and call id
+  # minted here: class not_owner, no actor, a null tenant
+  # (`CyfrWeb.Plugs.CallIdentity`). Between openings no decision writer
+  # runs, since no file is held: the refusal is counted and logged, and
+  # no row is written. A host no CYFR answers to records nothing.
+  defp not_admitting(conn, ingress) do
+    if Prima.RateLimiter.check({__MODULE__, :not_admitting, ingress}, @refusals_logged, 60_000) ==
+         :ok do
+      Logger.warning(
+        "[CyfrWeb.Ingress] refused a request on the #{ingress} listener: no opening of " <>
+          "this CYFR admits it now (its lease is lost, or no opening is live)"
+      )
+    end
+
     conn
     |> CallIdentity.mint()
     |> CallIdentity.refused(Sanctum.Refusals.classify(:control_plane_lost))
@@ -529,7 +581,6 @@ defmodule CyfrWeb.Ingress do
     CyfrWeb.ApiError.halt(conn, 403, :origin_rejected, nil)
   end
 
-  @refusals_logged 5
   @origin_bytes 200
 
   @doc """

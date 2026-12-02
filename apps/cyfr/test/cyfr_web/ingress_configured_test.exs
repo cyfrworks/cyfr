@@ -37,9 +37,13 @@ defmodule CyfrWeb.IngressConfiguredTest do
     {:ok, boot: boot}
   end
 
+  # A request as a listener hands it over: its host, and the one Host
+  # header it came with.
   defp through(entry, host, path) do
     ingress = CyfrWeb.Ingress.init({entry, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
-    CyfrWeb.Ingress.call(%{Plug.Test.conn(:get, path) | host: host}, ingress)
+    conn = Plug.Test.conn(:get, path)
+    conn = %{conn | host: host, req_headers: [{"host", host} | conn.req_headers]}
+    CyfrWeb.Ingress.call(conn, ingress)
   end
 
   test "the loopback listener reaches the boot's own opening whatever the host", %{boot: boot} do
