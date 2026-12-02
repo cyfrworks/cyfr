@@ -86,8 +86,11 @@ defmodule Cyfr.TestSeamsTest do
   @compiled_out [{:sanctum, :tenancy_resolver_override}]
 
   # The permission's readers: the gate, which compiles it into each caller,
-  # and Sanctum's two compile-time branches. Each reads it at compile time.
+  # Sanctum's two compile-time branches and `Arca.Instance.enter/2`, which
+  # exists only in a build with the permission. Each reads it at compile
+  # time.
   @permission_readers [
+    "apps/arca/lib/arca/instance.ex",
     "apps/prima/lib/prima/test_seam.ex",
     "apps/sanctum/lib/sanctum/issuance.ex",
     "apps/sanctum/lib/sanctum/tenancy.ex"
