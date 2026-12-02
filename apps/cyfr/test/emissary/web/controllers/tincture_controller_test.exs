@@ -278,20 +278,13 @@ defmodule Emissary.Web.TinctureControllerTest do
 
   setup do
     base = Path.join(System.tmp_dir!(), "tincture_ctrl_#{:rand.uniform(1_000_000)}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     # The athanor behind the test context must exist as an active row: the
     # `/t/<athanor>/…` route resolves it by slug ("test") before any lookup.
     _athanor = Sanctum.TestContext.athanor!()
 
     on_exit(fn ->
-      if original do
-        Application.put_env(:arca, :base_path, original)
-      else
-        Application.delete_env(:arca, :base_path)
-      end
-
       File.rm_rf!(base)
     end)
 
