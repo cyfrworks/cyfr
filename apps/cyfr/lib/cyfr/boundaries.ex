@@ -2108,7 +2108,7 @@ defmodule Cyfr.Boundaries do
       listings: 3,
       mark_read: 3,
       people_in_threads_with: 2,
-      post: 5,
+      post: 6,
       tail: 4
     ],
     "Sanctum.SignIn" => [
