@@ -21,13 +21,16 @@ defmodule Sanctum.Cipher.Rotation do
       bin/cyfr eval "Cyfr.Release.rotate_cipher_keys() |> IO.inspect()"
 
   It starts no application: it reads the rows on the repo its caller has
-  bound and the keyring from this application's configuration.
+  bound and the keyring from this application's configuration, and
+  writes each row under the slot its caller's hold on the file won
+  (`Arca.CipherRotation.swap/6`), so a rotation whose hold was taken over
+  writes nothing more.
 
   ## Three-phase rotation
 
   1. Add the new key to `CYFR_CRYPTO_KEYRING`, point `primary` at it, redeploy.
      The system keeps working with mixed labels (old keys still decrypt).
-  2. `reencrypt_all/1`, with the server stopped — per row: skip only when the row is already on
+  2. `reencrypt_all/2`, with the server stopped — per row: skip only when the row is already on
      `primary` (idempotent, resumable). Otherwise decrypt with the embedded label and
      re-encrypt under `primary`, rebuilding the AAD from the row's own tenant
      columns. The update is an in-place compare-and-swap on the exact old
@@ -76,7 +79,10 @@ defmodule Sanctum.Cipher.Rotation do
         }
 
   @doc """
-  Re-encrypt every credential blob onto the keyring primary.
+  Re-encrypt every credential blob onto the keyring primary, each row
+  written under `slot`, the slot the caller's hold on the file won
+  (`Arca.CipherRotation.swap/6`): once it no longer stands the run ends
+  `{:error, {table, :not_owner, id}}` with that row unwritten.
 
   Options: `:dry_run` (default `false`) — report what would change, write
   nothing; `:batch_size` (default #{@batch}).
@@ -87,9 +93,11 @@ defmodule Sanctum.Cipher.Rotation do
   or `{:error, {table, reason, sample_id}}` (the run aborted fail-closed;
   rerun after fixing the cause — already-rotated rows are skipped).
   """
-  @spec reencrypt_all(keyword()) :: {:ok, map()} | {:error, {atom(), term(), term()}}
-  def reencrypt_all(opts \\ []) do
+  @spec reencrypt_all(Arca.ControlPlane.slot() | :none, keyword()) ::
+          {:ok, map()} | {:error, {atom(), term(), term()}}
+  def reencrypt_all(slot, opts) when is_list(opts) do
     dry = Keyword.get(opts, :dry_run, false)
+    opts = Keyword.put(opts, :slot, slot)
 
     tables()
     |> Enum.reduce_while({:ok, %{dry_run: dry}}, fn table, {:ok, acc} ->
@@ -114,7 +122,7 @@ defmodule Sanctum.Cipher.Rotation do
   %{label => count}, unknown: count}}}`, counting sealed values: a row that
   seals several columns counts each, so a column a concurrent write left
   under the old key shows. `unknown > 0` or any `on_other` label not in the
-  keyring means it is NOT yet safe to retire that key; `reencrypt_all/1`
+  keyring means it is NOT yet safe to retire that key; `reencrypt_all/2`
   run again moves what it reports.
   """
   @spec audit() :: {:ok, map()}
@@ -235,7 +243,7 @@ defmodule Sanctum.Cipher.Rotation do
           emit(table, row.id, :would_rotate)
           {:ok, :rotated}
         else
-          commit(table, row, planned)
+          commit(table, row, planned, Keyword.fetch!(opts, :slot))
         end
     end
   end
@@ -277,10 +285,10 @@ defmodule Sanctum.Cipher.Rotation do
   # `ciphertexts`. A miss means a concurrent legitimate write changed the
   # row; it is counted as skipped and reported, never as rotated, and a
   # later pass confirms it.
-  defp commit(table, row, planned) do
+  defp commit(table, row, planned, slot) do
     [{_cas_column, cas} | _] = row.ciphertexts
 
-    case Arca.CipherRotation.swap(actor(), table, row.id, cas, planned) do
+    case Arca.CipherRotation.swap(actor(), table, row.id, cas, planned, slot) do
       {:ok, :swapped} ->
         emit(table, row.id, :rotated)
         {:ok, :rotated}

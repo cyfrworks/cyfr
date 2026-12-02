@@ -22,8 +22,10 @@
 #            the CYFR has stopped. Through the same cold eval, with no
 #            application of CYFR's started, on a file of its own:
 #            `holders/0` answers none for no file, `migrate/0` makes it,
-#            `mark_restore/0` declares a restore in it and leaves no
-#            holder, and `cipher_audit/0` reads it. The schema fingerprint `cyfr update` reads
+#            `mark_restore/0` declares a restore in it, whose marker that
+#            file then holds, and leaves no holder, `cipher_audit/0` reads
+#            it and `rotate_cipher_keys/0`, as README runs it, re-seals it
+#            and leaves no holder. The schema fingerprint `cyfr update` reads
 #            before it stops anything, by the expression it runs, answers the
 #            fingerprint the database records, over `bin/cyfr rpc` while the
 #            cell runs and offline through `bin/cyfr eval` once it stopped.
@@ -416,7 +418,7 @@ echo "the stopped CYFR's schema: $stopped_schema"
 # The release's maintenance tasks through a cold `bin/cyfr eval`, on a file
 # of their own beside the CYFR's: each reaches the file it is given and
 # starts no application of CYFR's.
-step "maintenance: a cold eval reads, makes, marks and audits a file of its own, starting no CYFR application"
+step "maintenance: a cold eval reads, makes, marks, audits and re-seals a file of its own, starting no CYFR application"
 MADE="$CELL/made/cyfr.db"
 cold="$(cell_cyfr "$CELL" CYFR_DATABASE_PATH="$MADE" eval '
 [] = Cyfr.Release.holders()
@@ -424,13 +426,21 @@ cold="$(cell_cyfr "$CELL" CYFR_DATABASE_PATH="$MADE" eval '
 [] = Cyfr.Release.holders()
 restore_id = Cyfr.Release.mark_restore()
 [] = Cyfr.Release.holders()
+# The marker is in the file made, read on a repo of its own.
+{:ok, ^restore_id} =
+  Arca.Instance.on_own_repo(System.fetch_env!("CYFR_DATABASE_PATH"), fn _repo ->
+    Arca.ServerMetaStorage.get("restore_pending")
+  end)
 [{_id, {:ok, %{}}}] = Map.to_list(Cyfr.Release.cipher_audit())
+# As README runs it: no dry run.
+[{_id, {:ok, %{dry_run: false}}}] = Map.to_list(Cyfr.Release.rotate_cipher_keys())
+[] = Cyfr.Release.holders()
 started = Enum.map(Application.started_applications(), &elem(&1, 0))
 [] = Enum.filter(started, &(&1 in [:prima, :arca, :sanctum, :cyfr]))
 IO.puts("COLD_RESTORE_ID=" <> restore_id)' | sed -n 's/^COLD_RESTORE_ID=//p')"
 [[ "$cold" =~ ^rst_ ]] || fail "the cold eval's maintenance did not run through: ${cold:-no answer}"
 [ -f "$MADE" ] || fail "migrate/0 made no file at $MADE"
-echo "made, marked ($cold) and audited $MADE with no CYFR application started"
+echo "made, marked ($cold, read back from $MADE), audited and re-sealed $MADE with no CYFR application started"
 
 step "a CYFR given a domain address gives out the https origin that name implies, and keeps its private address"
 ADDRESS="$WORK/address"

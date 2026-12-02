@@ -109,9 +109,16 @@ defmodule Arca.CipherRotationTest do
       assert {:error, :not_platform} = Rotation.ciphertext_page(tenant, :registry_tokens, nil, 10)
 
       assert {:error, :not_platform} =
-               Rotation.swap(tenant, :registry_tokens, "rt_probe", bytes("k1"), %{
-                 credential_ciphertext: bytes("k2")
-               })
+               Rotation.swap(
+                 tenant,
+                 :registry_tokens,
+                 "rt_probe",
+                 bytes("k1"),
+                 %{
+                   credential_ciphertext: bytes("k2")
+                 },
+                 :none
+               )
 
       assert {:error, :database_error} = Rotation.page(system, :registry_tokens, nil, 10)
     end
@@ -137,7 +144,8 @@ defmodule Arca.CipherRotationTest do
           :vault_entries,
           "vlt_1",
           bytes("k1"),
-          %{sealed_payload: bytes("k2")}
+          %{sealed_payload: bytes("k2")},
+          :none
         ])
       end
 
@@ -152,11 +160,18 @@ defmodule Arca.CipherRotationTest do
       # for a row nobody touched — the rotation would count it skipped and
       # leave it unrotated with nothing saying why.
       assert_raise FunctionClauseError, fn ->
-        Rotation.swap(actor, :vault_entries, "", bytes("k1"), %{sealed_payload: bytes("k2")})
+        Rotation.swap(
+          actor,
+          :vault_entries,
+          "",
+          bytes("k1"),
+          %{sealed_payload: bytes("k2")},
+          :none
+        )
       end
 
       assert_raise FunctionClauseError, fn ->
-        Rotation.swap(actor, :vault_entries, "vlt_1", "", %{sealed_payload: bytes("k2")})
+        Rotation.swap(actor, :vault_entries, "vlt_1", "", %{sealed_payload: bytes("k2")}, :none)
       end
 
       assert column("vault_entries", "vlt_1", :sealed_payload) == bytes("k1")
@@ -184,7 +199,14 @@ defmodule Arca.CipherRotationTest do
                Rotation.ciphertext_page(actor, :users, nil, 10)
 
       assert {:error, {:unknown_table, :users}} =
-               Rotation.swap(actor, :users, "u_1", bytes("k1"), %{secret_encrypted: bytes("k2")})
+               Rotation.swap(
+                 actor,
+                 :users,
+                 "u_1",
+                 bytes("k1"),
+                 %{secret_encrypted: bytes("k2")},
+                 :none
+               )
     end
   end
 
@@ -263,9 +285,16 @@ defmodule Arca.CipherRotationTest do
       put_vault("vlt_1", bytes("k1"))
 
       assert {:ok, :swapped} =
-               Rotation.swap(actor, :vault_entries, "vlt_1", bytes("k1"), %{
-                 sealed_payload: bytes("k2")
-               })
+               Rotation.swap(
+                 actor,
+                 :vault_entries,
+                 "vlt_1",
+                 bytes("k1"),
+                 %{
+                   sealed_payload: bytes("k2")
+                 },
+                 :none
+               )
 
       assert column("vault_entries", "vlt_1", :sealed_payload) == bytes("k2")
     end
@@ -280,9 +309,16 @@ defmodule Arca.CipherRotationTest do
         )
 
       assert {:ok, :stale} =
-               Rotation.swap(actor, :vault_entries, "vlt_1", bytes("k1"), %{
-                 sealed_payload: bytes("k2")
-               })
+               Rotation.swap(
+                 actor,
+                 :vault_entries,
+                 "vlt_1",
+                 bytes("k1"),
+                 %{
+                   sealed_payload: bytes("k2")
+                 },
+                 :none
+               )
 
       assert column("vault_entries", "vlt_1", :sealed_payload) == bytes("theirs")
     end
@@ -291,9 +327,16 @@ defmodule Arca.CipherRotationTest do
       put_vault("vlt_1", bytes("k1"))
 
       assert {:ok, :swapped} =
-               Rotation.swap(actor, :vault_entries, "vlt_1", bytes("k1"), %{
-                 sealed_payload: bytes("k2")
-               })
+               Rotation.swap(
+                 actor,
+                 :vault_entries,
+                 "vlt_1",
+                 bytes("k1"),
+                 %{
+                   sealed_payload: bytes("k2")
+                 },
+                 :none
+               )
 
       # `payload_rev` is the material CAS token of the entry's own writer;
       # a re-seal of unchanged material must not move it.
@@ -305,10 +348,17 @@ defmodule Arca.CipherRotationTest do
       put_webhook("wh_1", bytes("current"), bytes("previous"))
 
       assert {:ok, :swapped} =
-               Rotation.swap(actor, :webhooks, "wh_1", bytes("current"), %{
-                 secret_encrypted: bytes("new-current"),
-                 previous_secret_encrypted: bytes("new-previous")
-               })
+               Rotation.swap(
+                 actor,
+                 :webhooks,
+                 "wh_1",
+                 bytes("current"),
+                 %{
+                   secret_encrypted: bytes("new-current"),
+                   previous_secret_encrypted: bytes("new-previous")
+                 },
+                 :none
+               )
 
       assert column("webhooks", "wh_1", :secret_encrypted) == bytes("new-current")
       assert column("webhooks", "wh_1", :previous_secret_encrypted) == bytes("new-previous")
@@ -318,7 +368,14 @@ defmodule Arca.CipherRotationTest do
       put_vault("vlt_1", bytes("k1"))
 
       assert {:error, :unknown_column} =
-               Rotation.swap(actor, :vault_entries, "vlt_1", bytes("k1"), %{status: "tombstoned"})
+               Rotation.swap(
+                 actor,
+                 :vault_entries,
+                 "vlt_1",
+                 bytes("k1"),
+                 %{status: "tombstoned"},
+                 :none
+               )
 
       assert column("vault_entries", "vlt_1", :status) == "active"
       assert column("vault_entries", "vlt_1", :sealed_payload) == bytes("k1")

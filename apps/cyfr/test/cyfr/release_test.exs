@@ -110,6 +110,35 @@ defmodule Cyfr.ReleaseTest do
       assert meta(b, "restore_pending") == {:error, :not_found}
     end
 
+    test "a file made and never built, and a half-made one, are said as they are, " <>
+           "each task leaving it as it was",
+         %{held: [a, b]} do
+      File.mkdir_p!(Path.dirname(a.database))
+      File.write!(a.database, "")
+
+      for task <- tasks() do
+        message = assert_raise(RuntimeError, fn -> task.(a) end).message
+        assert message =~ "The file at #{a.database} holds no CYFR yet"
+        assert message =~ "Start CYFR, whose opening builds an empty file, or remove the file"
+        refute message =~ "Cyfr.Release.migrate()"
+        refute message =~ "Run this again"
+        assert File.read!(a.database) == ""
+      end
+
+      before = half_made!(b)
+
+      for task <- tasks() do
+        message = assert_raise(RuntimeError, fn -> task.(b) end).message
+
+        assert message =~
+                 "#{b.database} holds no CYFR: it holds only the record of its migrations"
+
+        assert message =~ "Remove it"
+        refute message =~ "Run this again"
+        assert File.read!(b.database) == before
+      end
+    end
+
     test "cipher_audit/0 and a dry rotation read each held file", %{held: [a, b]} do
       :ok = Cyfr.Release.migrate()
 
@@ -132,6 +161,7 @@ defmodule Cyfr.ReleaseTest do
 
       message = assert_raise(RuntimeError, fn -> Cyfr.Release.cipher_audit(other) end).message
       assert message =~ "keyring is not the one this release seals with"
+      assert message =~ "The ordinary release describes its CYFR with that setting"
       refute message =~ Base.encode64(:binary.copy(<<1>>, 32))
     end
 
@@ -165,7 +195,8 @@ defmodule Cyfr.ReleaseTest do
   # `cyfr restore` declares a restore with the server stopped; the next
   # opening's step before its gate consumes it
   # (`Cyfr.Instances.Owner.declare_restore/0`). The marker is written here
-  # as `mark_restore/1` writes it in a held file, in the suite's own.
+  # as `Cyfr.Release.mark_restore/1` writes it in a held file, in the
+  # suite's own.
   describe "a declared restore" do
     test "the boot's step consumes it before the gate, once, and then finds none" do
       {:ok, restore_id} = mark_restore()
@@ -217,7 +248,35 @@ defmodule Cyfr.ReleaseTest do
     end
   end
 
-  defp mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+  # The suite runs no claimant, so no slot (`Arca.ControlPlane.verify_held/1`).
+  defp mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+
+  # Every task that reaches one CYFR's file.
+  defp tasks do
+    [
+      &Cyfr.Release.migrate/1,
+      &Cyfr.Release.holders/1,
+      &Cyfr.Release.mark_restore/1,
+      &Cyfr.Release.cipher_audit/1,
+      &Cyfr.Release.rotate_cipher_keys(&1, [])
+    ]
+  end
+
+  # What a making of the file stopped mid-migration leaves: the migrator's
+  # ledger and nothing else. Answers the file's bytes.
+  defp half_made!(description) do
+    File.mkdir_p!(Path.dirname(description.database))
+    {:ok, conn} = Exqlite.Sqlite3.open(description.database)
+
+    :ok =
+      Exqlite.Sqlite3.execute(
+        conn,
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, inserted_at TEXT)"
+      )
+
+    :ok = Exqlite.Sqlite3.close(conn)
+    File.read!(description.database)
+  end
 
   defp description(database) do
     suite = Map.from_struct(Cyfr.RuntimeConfig.instance_description())
@@ -234,5 +293,5 @@ defmodule Cyfr.ReleaseTest do
     do: on_file(description, fn -> Arca.ServerMetaStorage.get(key) end)
 
   defp on_file(description, fun),
-    do: Arca.Instance.on_own_repo(description.database, [], fn _repo -> fun.() end)
+    do: Arca.Instance.on_own_repo(description.database, fn _repo -> fun.() end)
 end

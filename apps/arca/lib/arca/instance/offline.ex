@@ -6,7 +6,7 @@ defmodule Arca.Instance.Offline do
   A maintenance command's hands on one CYFR's file, by its target
   (`Arca.Instance.Target`), with no opening of it running and no
   application started: each operation opens the file on a repo of its own
-  (`Arca.Instance.on_own_repo/3`), under no name and reached by its pid
+  (`Arca.Instance.on_own_repo/2`), under no name and reached by its pid
   alone, and stops it before it returns. Three operations, kept apart:
 
     * `holders/1`, the inspection: who holds the file's lease now, read
@@ -17,11 +17,16 @@ defmodule Arca.Instance.Offline do
       opening of a fresh file, it is the only way a file comes to exist.
     * `with_file/3`, the fenced mutation: the file's lease taken for an
       activation of its own, renewed while the callback runs, and released
-      before it returns, also when the callback raises.
+      before it returns, also when the callback raises. Every write the
+      callback makes verifies the slot it is handed in its own
+      transaction, so a write after the row was taken writes nothing.
 
   The lease is the row every opening takes (`Arca.ControlPlane`): while a
   fenced mutation holds it no opening starts on the file, and while an
   opening holds it the mutation is refused.
+
+  Its slot is no opening's: no claim is written under it, and it is never
+  declared open (`Arca.ControlPlane.declare_open/1`).
   """
 
   alias Arca.Instance.Target
@@ -42,13 +47,21 @@ defmodule Arca.Instance.Offline do
           release: String.t()
         }
 
-  @typedoc "Why a fenced mutation did not run."
+  @typedoc "Why a file is not one a maintenance command acts on (`Arca.Instance.built/1`)."
+  @type unbuilt ::
+          :missing | :unbuilt | {:half_made | :wrong_schema | :unopenable, String.t()}
+
+  @typedoc """
+  Why a fenced mutation did not run, or, for `:not_released`, ran and
+  could not give the lease up.
+  """
   @type refusal ::
-          :missing
+          unbuilt()
           | :held_elsewhere
           | :wrong_instance
           | :database_error
-          | {:wrong_schema | :tenant_tables | :unopenable, String.t()}
+          | {:tenant_tables, String.t()}
+          | {:not_released, term()}
 
   @doc """
   The file's live holders: its lease row while the lease stands on the
@@ -56,17 +69,24 @@ defmodule Arca.Instance.Offline do
   a file that does not exist, which no one holds. Read before any pool
   opens the file (`Arca.ControlPlane.roster_unopened/1`); nothing is
   written and no lease is taken.
+  A file that is not built is answered as `Arca.Instance.built/1` judges
+  it (`:unbuilt`, a half-made file, another schema's), and
   `{:error, :database_error}` when the file does not answer.
   """
-  @spec holders(Target.t()) :: {:ok, [holder()]} | {:error, :database_error}
+  @spec holders(Target.t()) :: {:ok, [holder()]} | {:error, unbuilt() | :database_error}
   def holders(%Target{database: database}) do
-    if exists?(database) do
-      case Arca.ControlPlane.roster_unopened(database) do
-        {:ok, rows} -> {:ok, Enum.map(rows, &holder/1)}
-        {:error, _unanswered} -> {:error, :database_error}
-      end
-    else
-      {:ok, []}
+    case Arca.Instance.built(database) do
+      :ok ->
+        case Arca.ControlPlane.roster_unopened(database) do
+          {:ok, rows} -> {:ok, Enum.map(rows, &holder/1)}
+          {:error, _unanswered} -> {:error, :database_error}
+        end
+
+      {:error, :missing} ->
+        {:ok, []}
+
+      {:error, _unbuilt} = refused ->
+        refused
     end
   end
 
@@ -88,23 +108,45 @@ defmodule Arca.Instance.Offline do
   (`Arca.Instance.check_file/3`, as an opening of a fresh file does). A
   file this call made and could not
   finish is removed again, so the next call starts from nothing.
+
+  A file already at the path is left as it is: one that holds no table is
+  refused `:unbuilt`, a half-made one `{:half_made, sentence}`
+  (`Arca.Instance.built/1`), and any other `:exists`.
   """
   @spec create(Target.t(), Prima.Instance.id()) ::
           :ok
           | {:error,
              :exists
+             | :unbuilt
              | :wrong_instance
-             | {:wrong_schema | :tenant_tables | :unopenable, String.t()}}
+             | {:half_made | :wrong_schema | :tenant_tables | :unopenable, String.t()}}
   def create(%Target{database: database}, instance_id) when is_binary(instance_id) do
-    with :ok <- make(database) do
-      case Arca.Instance.check_file(instance_id, database, :open) do
-        :ok ->
-          :ok
+    case make(database) do
+      :ok ->
+        case Arca.Instance.check_file(instance_id, database, :open) do
+          :ok ->
+            :ok
 
-        refused ->
-          unmake(database)
-          refused
-      end
+          refused ->
+            unmake(database)
+            refused
+        end
+
+      {:error, :exists} ->
+        existing(database)
+
+      {:error, _unmade} = refused ->
+        refused
+    end
+  end
+
+  # What stands where the creation found a file: said as it is when it is
+  # not a CYFR's yet, so the answer does not send its reader back here.
+  defp existing(database) do
+    case Arca.Instance.built(database) do
+      {:error, :unbuilt} = unbuilt -> unbuilt
+      {:error, {:half_made, _sentence}} = half_made -> half_made
+      _other -> {:error, :exists}
     end
   end
 
@@ -135,51 +177,62 @@ defmodule Arca.Instance.Offline do
   and record `instance_id`, by the opening's own check
   (`Arca.Instance.check_file/3`, which migrates and records nothing here);
   then its lease is taken for an activation of this call's
-  own (`Prima.Instance.new_activation/0`), and `fun` is given the
-  `%Prima.Instance{}` of that activation, with the file's repo bound in the
-  calling process. The lease is renewed while `fun` runs, and released
-  before this returns, whether `fun` answered or raised, so a snapshot
-  taken afterwards carries no live lease. Answers `{:ok, fun's answer}`;
-  `fun`'s raise is raised again once the lease is released.
+  own (`Prima.Instance.new_activation/0`), and `fun` runs with the file's
+  repo bound in the calling process. The lease is renewed while `fun`
+  runs, and released before this returns, whether `fun` answered or
+  raised, so a snapshot taken afterwards carries no live lease. Answers
+  `{:ok, fun's answer}` once the lease is released; `fun`'s raise is
+  raised again once the release was tried.
 
-  Refused with nothing written: `:missing` for no file or one that holds
-  no table, `:held_elsewhere`
-  while another holder's lease stands, `:wrong_instance` for a file of
-  another CYFR, `{:wrong_schema, sentence}` for one of another schema.
+  Refused with nothing written: the refusals of `Arca.Instance.built/1`
+  (`:missing`, `:unbuilt`, a half-made file, another schema's),
+  `:held_elsewhere` while another holder's lease stands, `:wrong_instance`
+  for a file of another CYFR.
+
+  `fun` is handed the slot this call holds (`Arca.ControlPlane.slot()`,
+  its `owner` this call's activation), and every write it makes names
+  that slot to its transaction, which verifies it
+  (`Arca.ControlPlane.verify_held/1`) and writes nothing once the row is
+  another's or its lease has run out. The slot is the take's: a renewal
+  moves its fence and keeps its node, owner and generation, which is
+  what the verification compares.
 
   A renewal that finds the row no longer this call's, or cannot write it,
   ends the call at once: the calling process exits `{:lease_lost, answer}`,
-  since `fun` no longer holds the file.
+  since `fun` no longer holds the file. A lease that could not be released
+  once `fun` answered is `{:error, {:not_released, answer}}`, `answer` the
+  release's, and `fun`'s answer is not returned: the row stands until its
+  lease runs out (15 s), and a start before then is refused once.
   """
-  @spec with_file(Target.t(), Prima.Instance.id(), (Prima.Instance.t() -> result)) ::
+  @spec with_file(Target.t(), Prima.Instance.id(), (Arca.ControlPlane.slot() -> result)) ::
           {:ok, result} | {:error, refusal()}
         when result: term()
   def with_file(%Target{database: database}, instance_id, fun)
       when is_binary(instance_id) and is_function(fun, 1) do
-    with :ok <- exists(database),
-         :ok <- Arca.Instance.check_file(instance_id, database, :held) do
-      Arca.Instance.on_own_repo(database, [], fn repo ->
-        held(
-          repo,
-          %Prima.Instance{id: instance_id, activation: Prima.Instance.new_activation()},
-          fun
-        )
+    with :ok <- Arca.Instance.check_file(instance_id, database, :held) do
+      Arca.Instance.on_own_repo(database, fn repo ->
+        held(repo, Prima.Instance.new_activation(), fun)
       end)
     end
   end
 
-  # No file is no CYFR's: the check would make the directory for one.
-  defp exists(database), do: if(exists?(database), do: :ok, else: {:error, :missing})
-
-  defp held(repo, instance, fun) do
-    case Arca.ControlPlane.take_row(Atom.to_string(node()), instance.activation, @lease_ms) do
+  defp held(repo, activation, fun) do
+    case Arca.ControlPlane.take_row(Atom.to_string(node()), activation, @lease_ms) do
       {:ok, slot} ->
         renewer = renew(repo, slot)
 
-        try do
-          {:ok, fun.(instance)}
-        after
-          give_up(renewer)
+        answer =
+          try do
+            fun.(slot)
+          catch
+            kind, reason ->
+              _ = give_up(renewer)
+              :erlang.raise(kind, reason, __STACKTRACE__)
+          end
+
+        case give_up(renewer) do
+          :ok -> {:ok, answer}
+          not_released -> {:error, {:not_released, not_released}}
         end
 
       {:busy, _row} ->
@@ -212,20 +265,20 @@ defmodule Arca.Instance.Offline do
     end
   end
 
-  # The renewer answers once it has released the row and then ends
-  # normally, which its link leaves this process alone for.
+  # The renewer answers the release's own answer once it has written it,
+  # and then ends normally, which its link leaves this process alone for.
+  # A renewer that ended before it answered released nothing.
   defp give_up(renewer) do
     ref = Process.monitor(renewer)
     send(renewer, {:give_up, self(), ref})
 
     receive do
-      {^ref, _released} -> Process.demonitor(ref, [:flush])
-      {:DOWN, ^ref, :process, ^renewer, _reason} -> :ok
+      {^ref, released} ->
+        Process.demonitor(ref, [:flush])
+        released
+
+      {:DOWN, ^ref, :process, ^renewer, reason} ->
+        {:renewer_ended, reason}
     end
-
-    :ok
   end
-
-  # arca:bypass-ok=B — whether the file exists, before any repo would make one.
-  defp exists?(database), do: File.regular?(database)
 end

@@ -32,6 +32,18 @@ defmodule Arca.Instance.OfflineTest do
       assert leases(target) == []
     end
 
+    test "a file that holds no table, and a half-made one, are answered as they are",
+         %{target: target} do
+      File.write!(target.database, "")
+      assert {:error, :unbuilt} = Offline.holders(target)
+      assert File.read!(target.database) == ""
+
+      before = half_made!(target)
+      assert {:error, {:half_made, sentence}} = Offline.holders(target)
+      assert sentence =~ "holds only the record of its migrations"
+      assert File.read!(target.database) == before
+    end
+
     test "a live lease is answered as it stands; the reader writes nothing", %{
       target: target,
       id: id
@@ -61,6 +73,17 @@ defmodule Arca.Instance.OfflineTest do
       assert recorded_id(target) == {:ok, id}
     end
 
+    test "a file made and never built, and a half-made one, are said as they are and kept",
+         %{target: target, id: id} do
+      File.write!(target.database, "")
+      assert {:error, :unbuilt} = Offline.create(target, id)
+      assert File.read!(target.database) == ""
+
+      before = half_made!(target)
+      assert {:error, {:half_made, _sentence}} = Offline.create(target, id)
+      assert File.read!(target.database) == before
+    end
+
     test "of two creators at once, one makes the file and the other is refused",
          %{target: target} do
       ids = [Prima.Instance.new_id(), Prima.Instance.new_id()]
@@ -71,7 +94,10 @@ defmodule Arca.Instance.OfflineTest do
         |> Task.await_many(30_000)
 
       assert [{made, :ok}] = Enum.filter(answers, &match?({_id, :ok}, &1))
-      assert [{_other, {:error, :exists}}] = Enum.reject(answers, &match?({_id, :ok}, &1))
+      # The other finds the file made, as far as the one making it has got:
+      # empty, migrating or built.
+      assert [{_other, {:error, refusal}}] = Enum.reject(answers, &match?({_id, :ok}, &1))
+      assert refusal in [:exists, :unbuilt] or match?({:half_made, _sentence}, refusal)
       assert recorded_id(target) == {:ok, made}
     end
   end
@@ -81,15 +107,49 @@ defmodule Arca.Instance.OfflineTest do
          %{target: target, id: id} do
       :ok = Offline.create(target, id)
 
-      assert {:ok, {instance, holders}} =
-               Offline.with_file(target, id, fn instance ->
+      assert {:ok, {slot, holders}} =
+               Offline.with_file(target, id, fn slot ->
                  {:ok, :recorded} = Arca.ServerMetaStorage.put_new("offline-test", "written")
-                 {instance, Offline.holders(target)}
+                 {slot, Offline.holders(target)}
                end)
 
-      assert %Prima.Instance{id: ^id, activation: activation} = instance
+      assert %{owner: activation, generation: 1} = slot
+      assert is_binary(activation) and activation != "elsewhere"
       assert {:ok, [%{owner: ^activation}]} = holders
       assert meta(target, "offline-test") == {:ok, "written"}
+    end
+
+    # The renewer finds the row taken at its next renewal, 5 s on; the
+    # callback answers well before it.
+    test "a write after the row was taken over is refused, and the lease is not said released",
+         %{target: target, id: id} do
+      :ok = Offline.create(target, id)
+
+      assert {:error, {:not_released, :taken}} =
+               Offline.with_file(target, id, fn slot ->
+                 # The pause past the lease, in which a successor takes the row.
+                 {:ok, _} = lapse(target)
+                 {:ok, _successor} = take(target, "a-successor")
+
+                 send(
+                   self(),
+                   {:written, Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), slot),
+                    Arca.CipherRotation.swap(
+                      Prima.Actor.system(),
+                      :webhooks,
+                      "wh_offline",
+                      "sealed-before",
+                      %{secret_encrypted: "sealed-after"},
+                      slot
+                    )}
+                 )
+
+                 :written
+               end)
+
+      assert_received {:written, {:error, :not_owner}, {:error, :not_owner}}
+      assert meta(target, "restore_pending") == {:error, :not_found}
+      assert [%Lease{owner: "a-successor"}] = leases(target)
     end
 
     test "the lease is released when the callback returns", %{target: target, id: id} do
@@ -161,8 +221,16 @@ defmodule Arca.Instance.OfflineTest do
     test "an empty file is no CYFR's yet: refused, and not migrated", %{target: target, id: id} do
       File.write!(target.database, "")
 
-      assert {:error, :missing} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert {:error, :unbuilt} = Offline.with_file(target, id, fn _ -> :ran end)
       assert File.read!(target.database) == ""
+    end
+
+    test "a half-made file is refused as such and left as it was", %{target: target, id: id} do
+      before = half_made!(target)
+
+      assert {:error, {:half_made, sentence}} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert sentence =~ "Remove it"
+      assert File.read!(target.database) == before
     end
 
     test "the lease is renewed while the callback runs", %{target: target, id: id} do
@@ -219,7 +287,23 @@ defmodule Arca.Instance.OfflineTest do
   end
 
   defp on_file(target, fun),
-    do: Arca.Instance.on_own_repo(target.database, [], fn _repo -> fun.() end)
+    do: Arca.Instance.on_own_repo(target.database, fn _repo -> fun.() end)
+
+  # What a making of the file stopped mid-migration leaves: the migrator's
+  # ledger and nothing else. Answers the file's bytes.
+  defp half_made!(target) do
+    File.rm(target.database)
+    {:ok, conn} = Exqlite.Sqlite3.open(target.database)
+
+    :ok =
+      Exqlite.Sqlite3.execute(
+        conn,
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, inserted_at TEXT)"
+      )
+
+    :ok = Exqlite.Sqlite3.close(conn)
+    File.read!(target.database)
+  end
 
   # The lease as the holders read it, until it stands past `first` or the
   # deadline has passed: the renewal comes on its own cadence.

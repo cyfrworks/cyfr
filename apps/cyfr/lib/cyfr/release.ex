@@ -35,6 +35,8 @@ defmodule Cyfr.Release do
   `mark_restore`, `cipher_audit` and `rotate_cipher_keys` hold the file
   while they run (`Arca.Instance.Offline.with_file/3`): a file a server
   holds refuses them, and a server does not start on a file they hold.
+  Each write they make verifies their hold in its own transaction, so a
+  task whose hold was taken over writes nothing more.
   A task that cannot act raises a sentence saying why and what to do, so
   `eval` exits non-zero; nothing it reports shows a secret.
 
@@ -127,7 +129,7 @@ defmodule Cyfr.Release do
 
   @doc """
   Declare a restore in each held CYFR's file: the marker `restore_pending`
-  (`Arca.SecurityTransitions.mark_restore/1`), whose value is a new
+  (`Arca.SecurityTransitions.mark_restore/2`), whose value is a new
   restore id; a marker already written is answered as it stands, so a
   second run declares the same restore. Each file's next opening consumes
   it before its gate opens (`ARCHITECTURE.md` §6.9). Answers the restore
@@ -165,8 +167,8 @@ defmodule Cyfr.Release do
   def mark_restore(%Description{} = description) do
     load_app()
 
-    case on_file(description, fn _instance ->
-           Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+    case on_file(description, fn slot ->
+           Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), slot)
          end) do
       {:ok, restore_id} ->
         restore_id
@@ -198,12 +200,12 @@ defmodule Cyfr.Release do
   def cipher_audit(%Description{} = description) do
     load_app()
     sealing!(description)
-    on_file(description, fn _instance -> Sanctum.Cipher.Rotation.audit() end)
+    on_file(description, fn _slot -> Sanctum.Cipher.Rotation.audit() end)
   end
 
   @doc """
   Re-encrypt every sealed row of each held CYFR onto its keyring's primary
-  key (`Sanctum.Cipher.Rotation.reencrypt_all/1`), by CYFR id.
+  key (`Sanctum.Cipher.Rotation.reencrypt_all/2`), by CYFR id.
 
   `dry_run: true` reports what would change and writes nothing. The run is
   fail-closed and resumable: a row that cannot be decrypted aborts it rather
@@ -224,7 +226,7 @@ defmodule Cyfr.Release do
   def rotate_cipher_keys(%Description{} = description, opts) when is_list(opts) do
     load_app()
     sealing!(description)
-    on_file(description, fn _instance -> Sanctum.Cipher.Rotation.reencrypt_all(opts) end)
+    on_file(description, fn slot -> Sanctum.Cipher.Rotation.reencrypt_all(slot, opts) end)
   end
 
   # The file held for `fun` (`Arca.Instance.Offline.with_file/3`), its
@@ -239,10 +241,15 @@ defmodule Cyfr.Release do
   # The cipher seals with the keyring this release was configured with
   # (`Sanctum.Cipher.keyring!/0`), one for the BEAM: a CYFR whose own
   # keyring is another is refused rather than read under the wrong key.
+  # The ordinary release describes its one CYFR with that same setting
+  # (`Cyfr.RuntimeConfig.instance_description/0`), so only a description
+  # passed by hand reaches the refusal.
   defp sealing!(%Description{keyring: %{ring: ring}} = description) do
     unless ring == Application.get_env(:sanctum, :crypto_keyring) do
       raise "CYFR #{description.id}'s keyring is not the one this release seals with " <>
-              "(CYFR_CRYPTO_KEYRING); run its cipher tasks where that keyring is its own. " <>
+              "(CYFR_CRYPTO_KEYRING). The ordinary release describes its CYFR with that " <>
+              "setting, so this comes only from a description given another keyring, and " <>
+              "these tasks seal with that setting alone: describe the CYFR with it. " <>
               "Nothing was read or changed."
     end
 
@@ -259,6 +266,11 @@ defmodule Cyfr.Release do
         "CYFR #{id}'s database is not at #{database}; nothing was changed. " <>
           "Put the file back where its settings name it, or make a new one with Cyfr.Release.migrate()."
 
+      :unbuilt ->
+        "The file at #{database} holds no CYFR yet: it was made and never built; " <>
+          "nothing was changed. Start CYFR, whose opening builds an empty file, " <>
+          "or remove the file."
+
       :held_elsewhere ->
         "CYFR #{id}'s database at #{database} is held by a running server; nothing was changed. " <>
           "Stop it ('cyfr down'), then run this again."
@@ -269,6 +281,12 @@ defmodule Cyfr.Release do
 
       :database_error ->
         "CYFR #{id}'s database at #{database} did not answer; nothing was changed. Run this again."
+
+      {:not_released, _answer} ->
+        "The task ran on CYFR #{id}'s database at #{database}, but its hold on the file " <>
+          "could not be given up: the hold runs out by itself within 15 seconds, and a start " <>
+          "of CYFR before then is refused once. Run this again after that: it answers what " <>
+          "it did, and does nothing twice."
 
       {_kind, sentence} when is_binary(sentence) ->
         sentence <> " Nothing was changed."
