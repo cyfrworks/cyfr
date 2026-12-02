@@ -537,7 +537,8 @@ defmodule Aqua.ChildReadThreadsTest do
   # test that fails ends the loop, and the worker with it, through its link
   # before the VM lifts the suspension.
   defp hold_waiter!(child) do
-    [{waiter, _}] = Registry.lookup(Opus.Registry, child)
+    key = Opus.Attempt.registry_key(Arca.Test.SuiteBoot.instance(), child)
+    [{waiter, _}] = Registry.lookup(Opus.Registry, key)
     true = :erlang.suspend_process(waiter)
     Process.put({:held, child}, waiter)
     :held

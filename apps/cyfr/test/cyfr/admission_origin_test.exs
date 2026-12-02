@@ -105,7 +105,13 @@ defmodule Cyfr.AdmissionOriginTest do
     Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, Sanctum.TestContext.local().athanor_id)
+      local = Sanctum.TestContext.local()
+
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(local.instance, local.athanor_id)
+      )
+
       Prima.Test.RateLimiter.reset!()
       File.rm_rf!(base)
 

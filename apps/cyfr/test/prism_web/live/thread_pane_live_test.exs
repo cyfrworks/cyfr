@@ -112,7 +112,10 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   defp open_pane(conn, athanor, thread, session \\ %{}) do
     {:ok, pane, _} =
       live_isolated(conn, PrismWeb.ThreadPaneLive,
-        session: Map.merge(%{"athanor_id" => athanor.id, "thread_id" => thread.id}, session)
+        session:
+          view_session(
+            Map.merge(%{"athanor_id" => athanor.id, "thread_id" => thread.id}, session)
+          )
       )
 
     pane
@@ -164,7 +167,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       })
 
     assert {:error, {:redirect, %{to: "/login"}}} =
-             live_isolated(stale, PrismWeb.ThreadPaneLive, session: %{"athanor_id" => athanor.id})
+             live_isolated(stale, PrismWeb.ThreadPaneLive,
+               session: view_session(%{"athanor_id" => athanor.id})
+             )
   end
 
   test "a thread opens only in its own athanor, and only for that athanor's person",
@@ -190,7 +195,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     # Bob's athanor is not this person's to focus a pane on at all.
     assert {:error, {:redirect, %{to: "/"}}} =
              live_isolated(conn, PrismWeb.ThreadPaneLive,
-               session: %{"athanor_id" => theirs.id, "thread_id" => secret.id}
+               session: view_session(%{"athanor_id" => theirs.id, "thread_id" => secret.id})
              )
 
     Cyfr.Test.Sandbox.end_views()
@@ -1871,7 +1876,9 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   # The pane on the athanor with no thread open: its empty state.
   defp empty_pane(conn, athanor) do
     {:ok, pane, _} =
-      live_isolated(conn, PrismWeb.ThreadPaneLive, session: %{"athanor_id" => athanor.id})
+      live_isolated(conn, PrismWeb.ThreadPaneLive,
+        session: view_session(%{"athanor_id" => athanor.id})
+      )
 
     pane
   end
@@ -2414,7 +2421,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       |> Plug.Test.init_test_session(%{})
       |> Phoenix.LiveView.Router.fetch_live_flash([])
       |> Phoenix.LiveView.Controller.live_render(PrismWeb.ThreadPaneLive,
-        session: %{"athanor_id" => athanor.id}
+        session: view_session(%{"athanor_id" => athanor.id})
       )
       |> html_response(200)
 

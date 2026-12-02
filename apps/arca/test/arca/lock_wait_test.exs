@@ -4,7 +4,7 @@
 defmodule Arca.Test.LockWaitTest do
   @moduledoc """
   `Arca.Test.LockWait.await_unit_lock_free!/3` fails within its timeout
-  while a live writer holds the unit's node-local lock, the one
+  while a live writer holds the unit's in-server lock, the one
   `Arca.Overlay` takes, and answers once the writer is gone.
   """
 
@@ -12,7 +12,7 @@ defmodule Arca.Test.LockWaitTest do
 
   alias Arca.Test.LockWait
 
-  describe "a unit's node-local lock" do
+  describe "a unit's in-server lock" do
     setup tags do
       Arca.Test.Sandbox.setup!(tags)
       base = Path.join(System.tmp_dir!(), "lock_wait_unit_#{System.unique_integer([:positive])}")
@@ -64,7 +64,7 @@ defmodule Arca.Test.LockWaitTest do
           LockWait.await_unit_lock_free!(actor, unit, 200)
         end
 
-      assert error.message =~ "node-local lock on #{Enum.join(unit, "/")}"
+      assert error.message =~ "in-server lock on #{Enum.join(unit, "/")}"
 
       Process.exit(pid, :kill)
       assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 30_000

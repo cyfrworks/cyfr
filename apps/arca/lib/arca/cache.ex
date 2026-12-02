@@ -15,9 +15,9 @@ defmodule Arca.Cache do
 
   For persistent data, services call the appropriate `Arca.*Storage` module directly.
 
-  Keys are `{entity_type, id}` tuples; the tenant-keyed shapes are built by
-  `Arca.Cache.Keys`, e.g.:
-  - `{:entry_meta, "ath_…", "r:local.demo:0.1.0"}`
+  Keys are tuples; the tenant-keyed shapes are built by `Arca.Cache.Keys`,
+  an athanor's the CYFR's id around the athanor's own key, e.g.:
+  - `{instance.id, {:entry_meta, "ath_…", "r:local.demo:0.1.0"}}`
   - `{:wasm_bytes, "sha256:…"}`
   """
 

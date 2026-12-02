@@ -70,7 +70,11 @@ defmodule Opus.FeedsTest do
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- prev do
@@ -310,7 +314,7 @@ defmodule Opus.FeedsTest do
 
       # The output would be refused for its shape, but the slot is checked
       # first: nothing is written, and the occurrence is left to recovery.
-      assert log =~ "no longer owns its slot"
+      assert log =~ "no longer holds the lease"
       assert [%{state: "started"}] = occurrences(actor, feed.id)
 
       assert {:ok, %{feed_result_seq: 0, feed_result: nil, run_count: 0, error_count: 0}} =
@@ -340,7 +344,7 @@ defmodule Opus.FeedsTest do
       # loaded with, and the deferral's own pass, a tick away, fires before
       # the one the scheduler's start asked for two ticks away.
       wait_until(fn ->
-        case :sys.get_state(scheduler).timers[feed.id] do
+        case timer(scheduler, feed.id) do
           {timer, _armed_for, _cyfr} -> (Process.read_timer(timer) || 0) > 15_000
           nil -> false
         end
@@ -1183,6 +1187,10 @@ defmodule Opus.FeedsTest do
 
     :ok
   end
+
+  # The scheduler's timer of the suite's CYFR's schedule `id`.
+  defp timer(scheduler, id),
+    do: :sys.get_state(scheduler).timers[{Arca.Test.SuiteBoot.instance().id, id}]
 end
 
 defmodule Opus.FeedsRaceTest do

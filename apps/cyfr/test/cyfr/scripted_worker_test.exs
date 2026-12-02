@@ -62,7 +62,11 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     ctx = ScriptedWorker.athanor!(Sanctum.TestContext.local(:api))
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- previous, do: Application.put_env(app, key, value)
@@ -460,7 +464,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   # Every unreaped kill noted from here on, forwarded to this process.
   defp unreaped_count(athanor_id) do
     Prima.Slots.status(Opus.Slots).unreaped
-    |> Map.get(athanor_id, 0)
+    |> Map.get(Opus.Attempt.slot_key(Arca.Test.SuiteBoot.instance(), athanor_id), 0)
   end
 
   defp watch_unreaped! do

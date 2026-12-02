@@ -55,7 +55,12 @@ defmodule PrismWeb.FocusIntentTest do
 
     {:ok, pane, _} =
       live_isolated(conn, PrismWeb.ThreadPaneLive,
-        session: %{"athanor_id" => athanor.id, "thread_id" => thread.id, "ui_mode" => "dev"}
+        session:
+          view_session(%{
+            "athanor_id" => athanor.id,
+            "thread_id" => thread.id,
+            "ui_mode" => "dev"
+          })
       )
 
     {:ok, pane: pane, thread: thread, user: user, athanor: athanor}

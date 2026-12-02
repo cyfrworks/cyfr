@@ -219,7 +219,7 @@ defmodule Opus.Attempt do
   @nonce_ttl_ms 60_000
 
   @owner_check_ms 1_000
-  # A root's asks a minute on this member, shared by every run under it.
+  # A root's asks a minute in this BEAM, shared by every run under it.
   @asks_per_window 60
   @ask_window_ms 60_000
 
@@ -398,14 +398,37 @@ defmodule Opus.Attempt do
     end
   end
 
+  @doc """
+  The key `instance`'s `local` id is registered under in Opus's process
+  registries (`Opus.Registry`, `Opus.Attempt.Registry`,
+  `Opus.Brain.Registry`, `Opus.Browser.Registry`): the CYFR's id beside
+  its local id, so two CYFRs holding the same local id hold two entries.
+  The entry's value still carries the instance, whose activation decides
+  whether a lookup of another opening of the same CYFR finds it.
+  """
+  @spec registry_key(Prima.Instance.t(), term()) :: {Prima.Instance.id(), term()}
+  def registry_key(%Prima.Instance{id: id}, local), do: {id, local}
+
+  @doc """
+  The key `instance`'s athanor `athanor_id` holds execution slots under in
+  `Opus.Slots`: the machine's one set of slots, counted per athanor of
+  each CYFR (§2.13 of the hosting plan), so two CYFRs' athanors of one id
+  are two keys.
+  """
+  @spec slot_key(Prima.Instance.t(), String.t() | nil) :: {Prima.Instance.id(), String.t()} | nil
+  def slot_key(%Prima.Instance{}, nil), do: nil
+
+  def slot_key(%Prima.Instance{id: id}, athanor_id) when is_binary(athanor_id),
+    do: {id, athanor_id}
+
   @doc false
-  # The registration's value carries the CYFR the attempt acts in (its
+  # The registration's value carries the opening the attempt acts in (its
   # admission context's), so a lookup answers only for its own.
   def start_link(opts) do
     %Context{instance: %Prima.Instance{} = instance} = Keyword.fetch!(opts, :ctx)
     value = {instance, opts[:attempt]}
-    via = {:via, Registry, {@registry, Keyword.fetch!(opts, :execution_id), value}}
-    GenServer.start_link(__MODULE__, opts, name: via)
+    key = registry_key(instance, Keyword.fetch!(opts, :execution_id))
+    GenServer.start_link(__MODULE__, opts, name: {:via, Registry, {@registry, key, value}})
   end
 
   @doc """
@@ -414,7 +437,7 @@ defmodule Opus.Attempt do
   """
   @spec whereis(Prima.Instance.t(), String.t()) :: pid() | nil
   def whereis(%Prima.Instance{} = instance, execution_id) when is_binary(execution_id) do
-    case Registry.lookup(@registry, execution_id) do
+    case Registry.lookup(@registry, registry_key(instance, execution_id)) do
       [{pid, {registered, _attempt}}] -> if Prima.Instance.same?(registered, instance), do: pid
       [] -> nil
     end
@@ -561,7 +584,7 @@ defmodule Opus.Attempt do
     ask's `texts` (its `summary` and `operation`) it also masks them with
     the attempt's masking set and takes one ask from the root's allowance
     (`Prima.RateLimiter`, #{@asks_per_window} a minute under every run of
-    the root on this member); with nil it takes nothing, so the host can
+    the root in this BEAM); with nil it takes nothing, so the host can
     check the attempt is live around a wait.
   - `{:complete, outcome}` closes the run with the outcome's output:
     `{:ok, masked_output}`, or `{:error, {:failed, message}}` when the close
@@ -720,8 +743,12 @@ defmodule Opus.Attempt do
   @spec stop_unclosed(Prima.Instance.t(), String.t(), holder()) :: :ok
   def stop_unclosed(%Prima.Instance{} = instance, attempt, %{boot_id: boot_id} = holder)
       when is_binary(attempt) and is_binary(boot_id) do
+    cyfr = instance.id
+
     held =
-      Registry.select(@registry, [{{:_, :"$1", {:"$2", attempt}}, [], [{{:"$1", :"$2"}}]}])
+      Registry.select(@registry, [
+        {{{cyfr, :_}, :"$1", {:"$2", attempt}}, [], [{{:"$1", :"$2"}}]}
+      ])
 
     for {pid, registered} <- held, Prima.Instance.same?(registered, instance) do
       try do
@@ -746,8 +773,8 @@ defmodule Opus.Attempt do
   @spec note_unreaped(Prima.Instance.t(), String.t() | nil, String.t()) :: :ok
   def note_unreaped(%Prima.Instance{}, nil, _execution_id), do: :ok
 
-  def note_unreaped(%Prima.Instance{}, tenant, execution_id) when is_binary(tenant) do
-    case Slots.note_unreaped(@slots, tenant, execution_id) do
+  def note_unreaped(%Prima.Instance{} = instance, tenant, execution_id) when is_binary(tenant) do
+    case Slots.note_unreaped(@slots, slot_key(instance, tenant), execution_id) do
       {:ok, count} ->
         :telemetry.execute(
           [:cyfr, :opus, :execution, :unreaped_kill],
@@ -858,7 +885,7 @@ defmodule Opus.Attempt do
     if row_live(state) == false do
       {:stop, :normal, :closed, release_holds(state)}
     else
-      holder = hold_slot(state.ctx.athanor_id, class, timeout)
+      holder = hold_slot(slot_key(state.ctx.instance, state.ctx.athanor_id), class, timeout)
       {:noreply, %{state | slot: {:waiting, holder, from}}}
     end
   end
@@ -880,7 +907,7 @@ defmodule Opus.Attempt do
       when is_binary(state.claimed_by) and is_map(state.worker) do
     case Registry.register(
            Opus.Registry,
-           state.execution_id,
+           registry_key(state.ctx.instance, state.execution_id),
            {state.ctx.instance, {:dispatched, state.worker}}
          ) do
       {:ok, _owner} ->
@@ -1910,7 +1937,7 @@ defmodule Opus.Attempt do
     })
   end
 
-  # A root's asks are paced on this member, shared by every run under it:
+  # A root's asks are paced in this BEAM, shared by every run under it:
   # a flood guard on its own work, as a root's emit budget is, not an
   # authority. The limiter answers whole seconds; the wire carries
   # milliseconds.

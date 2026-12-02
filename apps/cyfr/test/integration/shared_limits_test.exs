@@ -625,7 +625,7 @@ defmodule Cyfr.SharedLimitsTest do
     for bucket <- [@stub_ref, "oauth:" <> @stub_ref],
         do: :ok = Arca.RateWindows.clear(Sanctum.Context.actor(ctx), bucket)
 
-    Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
+    Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
   end
 
   # ---------------------------------------------------------------------------

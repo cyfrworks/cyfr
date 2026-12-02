@@ -1270,7 +1270,11 @@ defmodule Aqua.CrewTest do
 
     {:ok, pane, _html} =
       live_isolated(conn, PrismWeb.ThreadPaneLive,
-        session: %{"athanor_id" => ctx.athanor_id, "thread_id" => room.id}
+        session:
+          PrismWeb.ConnCase.view_session(%{
+            "athanor_id" => ctx.athanor_id,
+            "thread_id" => room.id
+          })
       )
 
     refute has_element?(pane, ~s([id$="-crew"]))
@@ -2424,7 +2428,11 @@ defmodule Aqua.CrewTest do
 
       {:ok, pane, _html} =
         live_isolated(conn, PrismWeb.ThreadPaneLive,
-          session: %{"athanor_id" => ctx.athanor_id, "thread_id" => child.id}
+          session:
+            PrismWeb.ConnCase.view_session(%{
+              "athanor_id" => ctx.athanor_id,
+              "thread_id" => child.id
+            })
         )
 
       wait_until(fn -> has_element?(pane, ~s([id$="-crew-stop"] button[phx-click="stop"])) end)
@@ -2453,7 +2461,11 @@ defmodule Aqua.CrewTest do
       # The room's card reads the request as the person's stop left it.
       {:ok, room_pane, _html} =
         live_isolated(conn, PrismWeb.ThreadPaneLive,
-          session: %{"athanor_id" => ctx.athanor_id, "thread_id" => room.id}
+          session:
+            PrismWeb.ConnCase.view_session(%{
+              "athanor_id" => ctx.athanor_id,
+              "thread_id" => room.id
+            })
         )
 
       assert render(room_pane) =~ "Aqua asked planner · stopped"
@@ -2517,7 +2529,11 @@ defmodule Aqua.CrewTest do
 
     {:ok, pane, _html} =
       live_isolated(conn, PrismWeb.ThreadPaneLive,
-        session: %{"athanor_id" => ctx.athanor_id, "thread_id" => child.id}
+        session:
+          PrismWeb.ConnCase.view_session(%{
+            "athanor_id" => ctx.athanor_id,
+            "thread_id" => child.id
+          })
       )
 
     assert has_element?(pane, ~s(img[src="#{picture}"]))

@@ -297,12 +297,10 @@ defmodule Cyfr.InstancesOpeningTest do
 
   setup %{tmp_dir: dir} do
     suite = Cyfr.RuntimeConfig.instance_description()
-    reserve = Arca.StorageReserve.state()
-
     # Registered first, so it runs last: every setting and term a case
     # changes is put back first (`Prima.Test.Env`, whose restores register
     # after this).
-    on_exit(fn -> reopen!(suite, reserve) end)
+    on_exit(fn -> reopen!(suite) end)
 
     :ok = close!(suite.id)
     assert Arca.Instance.lookup(suite.id) == :none
@@ -315,12 +313,10 @@ defmodule Cyfr.InstancesOpeningTest do
     {:ok, dir: dir, suite: suite}
   end
 
-  defp reopen!(suite, reserve) do
+  defp reopen!(suite) do
     for {_id, owner, _type, _modules} <- DynamicSupervisor.which_children(Instances.Supervisor),
         is_pid(owner),
         do: DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
-
-    :ok = Arca.StorageReserve.put(reserve)
 
     # As the boot opened it, then as the suite's helper left its pool and
     # its settings (`Arca.Test.SuiteBoot`, `Cyfr.Test.Settings`).

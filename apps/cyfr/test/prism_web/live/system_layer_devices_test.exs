@@ -120,7 +120,9 @@ defmodule PrismWeb.SystemLayerDevicesTest do
     client_id = device!(athanor.id, user.user_id)
 
     {:ok, view, _html} =
-      live_isolated(conn, Host, session: %{"athanor_id" => athanor.id, "test" => self()})
+      live_isolated(conn, Host,
+        session: view_session(%{"athanor_id" => athanor.id, "test" => self()})
+      )
 
     send(
       view.pid,

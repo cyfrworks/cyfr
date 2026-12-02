@@ -238,6 +238,16 @@ defmodule Prima.SlotsTest do
   # ---------------------------------------------------------------------------
 
   describe "the wait policy" do
+    test "the status names each waiter's key and class" do
+      server = start_slots(max: 1, key_max: 1, child_reserve: 0)
+      _holder = hold(server, "ath_a", :root)
+      waiter = spawn(fn -> Slots.acquire(server, "ath_b", :root, wait_ms: 5_000) end)
+      on_exit(fn -> Process.exit(waiter, :kill) end)
+
+      wait_until(fn -> Slots.status(server).queued == 1 end)
+      assert %{waiters: [%{key: "ath_b", class: :root}]} = Slots.status(server)
+    end
+
     test "callers queue when at capacity and are served in order on release" do
       server = start_slots(max: 4, child_reserve: 1)
       holders = for _ <- 1..3, do: hold(server, nil, :root)

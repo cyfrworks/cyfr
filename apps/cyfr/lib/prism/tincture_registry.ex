@@ -25,15 +25,21 @@ defmodule Prism.TinctureRegistry do
   an object-store backend). The table is named after the registered
   process name, so `server` must be that name (an atom), not a pid.
 
-  A shell-plane UI cache, member-facing only: the public `/t/` route is
+  A shell-plane UI cache, for signed-in people only: the public `/t/` route is
   served by `Sanctum.TinctureAccess`, not this table, so `list_tinctures/2`
-  takes the member's `Sanctum.Context` like every other storage-derived
+  takes the signed-in person's `Sanctum.Context` like every other storage-derived
   reader. The table exists from `init/1` on (readers never crash) and
   populates LAZILY, one athanor at a time: the first `list_tinctures/2`
-  for an athanor scans exactly that athanor (a `{:scanned, id}` marker
-  row remembers it), so boot never walks every athanor's tree and a
-  server with a thousand furnaces pays only for the ones whose shell is
-  actually opened.
+  for an athanor scans exactly that athanor (a `{:scanned, instance_id,
+  athanor_id}` marker row remembers it), so boot never walks every
+  athanor's tree and a server with a thousand furnaces pays only for the
+  ones whose shell is actually opened.
+
+  One table serves every open CYFR, and each row's key begins with its
+  CYFR's id, so two CYFRs whose athanors share ids list, scan and reload
+  only their own. A marker holds the opening it was scanned under: a
+  later opening of the CYFR scans again on its first read, and closing an
+  opening (`close/1`) drops the rows and the subscriptions it scanned.
 
   The marker holds the epoch the Compendium had acknowledged for the
   athanor's `entries/` root when the scan began
@@ -75,7 +81,7 @@ defmodule Prism.TinctureRegistry do
         ensure_scanned(server, ctx.instance, id, current_epoch(ctx))
 
         server
-        |> :ets.match_object({{id, :_, :_}, :_})
+        |> :ets.match_object({{ctx.instance.id, id, :_, :_}, :_})
         |> Enum.map(fn {_key, tincture} -> tincture end)
 
       _unresolved ->
@@ -88,7 +94,7 @@ defmodule Prism.TinctureRegistry do
   # A busy or restarting registry lists what the table already holds rather
   # than crashing the page, and so does an epoch that could not be read.
   defp ensure_scanned(server, instance, athanor_id, epoch) do
-    unless current?(:ets.lookup(server, {:scanned, athanor_id}), epoch) do
+    unless current?(:ets.lookup(server, marker(instance, athanor_id)), instance, epoch) do
       GenServer.call(server, {:ensure_scanned, instance, athanor_id, epoch}, 30_000)
     end
 
@@ -98,9 +104,15 @@ defmodule Prism.TinctureRegistry do
     :error, :badarg -> :ok
   end
 
-  defp current?([{_marker, _scanned_at}], :unknown), do: true
-  defp current?([{_marker, epoch}], epoch), do: true
-  defp current?(_absent_or_moved, _epoch), do: false
+  # A marker is current for the opening that scanned it, at the epoch it
+  # scanned.
+  defp current?([{_marker, activation, _scanned_at}], %{activation: activation}, :unknown),
+    do: true
+
+  defp current?([{_marker, activation, epoch}], %{activation: activation}, epoch), do: true
+  defp current?(_absent_moved_or_earlier, _instance, _epoch), do: false
+
+  defp marker(%Prima.Instance{id: id}, athanor_id), do: {:scanned, id, athanor_id}
 
   # Past the registry's barrier: a change the reader's own write made is
   # acknowledged before the epoch is read.
@@ -139,6 +151,22 @@ defmodule Prism.TinctureRegistry do
 
   # -- GenServer Callbacks --
 
+  @doc """
+  Forget what `instance`'s opening scanned: the rows and markers of each
+  athanor scanned under that activation, and the subscriptions to their
+  tinctures topics. A later opening's are left as they are.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{} = instance), do: close(__MODULE__, instance)
+
+  @doc false
+  @spec close(atom(), Prima.Instance.t()) :: :ok
+  def close(server, %Prima.Instance{} = instance) do
+    GenServer.call(server, {:close, instance}, 30_000)
+  catch
+    :exit, _not_running -> :ok
+  end
+
   @impl true
   def init(opts) do
     table =
@@ -153,11 +181,31 @@ defmodule Prism.TinctureRegistry do
   def handle_call({:ensure_scanned, instance, athanor_id, epoch}, _from, state) do
     # Re-check under the serializing process: a second caller that queued
     # behind the first scan finds the marker and pays nothing.
-    unless current?(:ets.lookup(state.table, {:scanned, athanor_id}), epoch) do
+    unless current?(:ets.lookup(state.table, marker(instance, athanor_id)), instance, epoch) do
       scan_athanor_into(state.table, instance, athanor_id, epoch)
     end
 
     {:reply, :ok, watch(state, instance, athanor_id)}
+  end
+
+  def handle_call(
+        {:close, %Prima.Instance{id: id, activation: activation} = instance},
+        _from,
+        state
+      ) do
+    scanned =
+      :ets.select(state.table, [
+        {{{:scanned, id, :"$1"}, activation, :_}, [], [:"$1"]}
+      ])
+
+    state =
+      Enum.reduce(scanned, state, fn athanor_id, state ->
+        store_athanor_tinctures(state.table, instance, athanor_id, [])
+        :ets.delete(state.table, marker(instance, athanor_id))
+        unwatch(state, instance, athanor_id)
+      end)
+
+    {:reply, :ok, state}
   end
 
   @impl true
@@ -167,32 +215,59 @@ defmodule Prism.TinctureRegistry do
     {:reply, :ok, watch(state, instance, athanor_id)}
   end
 
-  # Subscribed to each scanned athanor's tinctures topic, exactly once —
-  # so a registry change lands here without the domain naming this module.
-  defp watch(state, instance, athanor_id) do
-    if MapSet.member?(state.watching, athanor_id) do
+  # Subscribed to each scanned athanor's tinctures topic, exactly once for
+  # each CYFR — so a registry change lands here without the domain naming
+  # this module.
+  defp watch(state, %Prima.Instance{id: id} = instance, athanor_id) do
+    if MapSet.member?(state.watching, {id, athanor_id}) do
       state
     else
       actor = Prima.Actor.in_athanor(instance, athanor_id)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.tinctures(actor))
-      %{state | watching: MapSet.put(state.watching, athanor_id)}
+      %{state | watching: MapSet.put(state.watching, {id, athanor_id})}
     end
   end
 
-  defp scan_athanor_into(table, instance, athanor_id, epoch) do
-    count =
-      case Sanctum.Tenancy.Athanors.get(instance, athanor_id) do
-        {:ok, %{status: "active"} = athanor} ->
-          store_athanor_tinctures(table, athanor_id, scan_one(instance, athanor))
+  defp unwatch(state, %Prima.Instance{id: id} = instance, athanor_id) do
+    if MapSet.member?(state.watching, {id, athanor_id}) do
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
+      :ok = Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.tinctures(actor))
+      %{state | watching: MapSet.delete(state.watching, {id, athanor_id})}
+    else
+      state
+    end
+  end
 
-        # Archived, gone, or unreadable: it contributes nothing, and its rows
-        # go with it.
-        _ ->
-          store_athanor_tinctures(table, athanor_id, [])
-      end
+  # Only an opening that still acts writes: an ended one's reads cannot
+  # reach the file, and the rows and marker under its CYFR's id are a
+  # later opening's. A read that could not answer, its file closing under
+  # it or its store failing, leaves the rows and writes no marker: with no
+  # marker yet the next read scans again, and with an earlier one the last
+  # good scan is listed until the epoch moves. Only an athanor archived or
+  # gone loses its rows.
+  defp scan_athanor_into(
+         table,
+         %Prima.Instance{activation: activation} = instance,
+         athanor_id,
+         epoch
+       ) do
+    with {:ok, ^activation} <- Arca.ControlPlane.owner(instance),
+         {:ok, tinctures} <- athanor_tinctures(instance, athanor_id) do
+      count = store_athanor_tinctures(table, instance, athanor_id, tinctures)
+      :ets.insert(table, {marker(instance, athanor_id), activation, epoch})
+      count
+    else
+      _ended_or_unreadable -> 0
+    end
+  end
 
-    :ets.insert(table, {{:scanned, athanor_id}, epoch})
-    count
+  defp athanor_tinctures(instance, athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(instance, athanor_id) do
+      {:ok, %{status: "active"} = athanor} -> scan_one(instance, athanor)
+      {:ok, _archived} -> {:ok, []}
+      {:error, :not_found} -> {:ok, []}
+      {:error, _unreadable} -> :unreadable
+    end
   end
 
   # The domain announced a change (`Compendium.ProjectionReconciler`
@@ -207,13 +282,11 @@ defmodule Prism.TinctureRegistry do
         %Cyfr.Bus.Tinctures{
           kind: :changed,
           athanor_id: athanor_id,
-          instance: %Prima.Instance{activation: activation} = instance
+          instance: %Prima.Instance{} = instance
         },
         state
       ) do
-    if Arca.ControlPlane.owner(instance) == {:ok, activation},
-      do: scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
-
+    scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
     {:noreply, state}
   end
 
@@ -227,17 +300,20 @@ defmodule Prism.TinctureRegistry do
 
   # Insert the fresh rows first (a list insert is a single atomic ETS op),
   # then prune the athanor's keys that vanished — readers never observe an
-  # empty table mid-reload, and a single-tenant reload cannot delete
-  # another tenant's rows. Returns the fresh tincture count.
-  defp store_athanor_tinctures(table, athanor_id, tinctures) do
+  # empty table mid-reload, and a reload of one CYFR's athanor cannot
+  # delete another athanor's rows, or another CYFR's. Returns the fresh
+  # tincture count.
+  defp store_athanor_tinctures(table, %Prima.Instance{id: id}, athanor_id, tinctures) do
     old_keys =
-      :ets.select(table, [{{{athanor_id, :"$1", :"$2"}, :_}, [], [{{athanor_id, :"$1", :"$2"}}]}])
+      :ets.select(table, [
+        {{{id, athanor_id, :"$1", :"$2"}, :_}, [], [{{id, athanor_id, :"$1", :"$2"}}]}
+      ])
 
-    replace(table, old_keys, tinctures)
+    replace(table, id, old_keys, tinctures)
   end
 
-  defp replace(table, old_keys, tinctures) do
-    rows = Enum.map(tinctures, &{{&1.athanor_id, &1.publisher, &1.name}, &1})
+  defp replace(table, id, old_keys, tinctures) do
+    rows = Enum.map(tinctures, &{{id, &1.athanor_id, &1.publisher, &1.name}, &1})
     fresh_keys = MapSet.new(rows, fn {key, _} -> key end)
 
     :ets.insert(table, rows)
@@ -256,12 +332,13 @@ defmodule Prism.TinctureRegistry do
   # athanors from one context — and never through a whole-root filesystem
   # walk, so nothing outside a registered athanor is ever read. Its rows
   # are version-picked by `pick_latest_versions/1`.
-  defp scan_one(instance, athanor),
-    do: instance |> scan_athanor(athanor) |> pick_latest_versions()
+  defp scan_one(instance, athanor) do
+    with {:ok, tinctures} <- scan_athanor(instance, athanor),
+         do: {:ok, pick_latest_versions(tinctures)}
+  end
 
   # One athanor's tinctures, each carrying its route segment. An unreadable
-  # tree logs and contributes nothing — one bad athanor must not empty the
-  # registry.
+  # tree logs and is `:unreadable`, which keeps what was listed before.
   defp scan_athanor(instance, athanor) do
     ctx = scan_context(instance, athanor.id)
 
@@ -272,17 +349,18 @@ defmodule Prism.TinctureRegistry do
       {:ok, leaves} ->
         segment = Sanctum.Tenancy.Athanors.route_slug(athanor)
 
-        leaves
-        |> Compendium.manifest_leaves()
-        |> Enum.flat_map(fn manifest_segs -> read_and_parse(ctx, manifest_segs, athanor.id) end)
-        |> Enum.map(&put_segment(&1, segment))
+        {:ok,
+         leaves
+         |> Compendium.manifest_leaves()
+         |> Enum.flat_map(fn manifest_segs -> read_and_parse(ctx, manifest_segs, athanor.id) end)
+         |> Enum.map(&put_segment(&1, segment))}
 
       {:error, reason} ->
         Logger.warning(
           "[TinctureRegistry] cannot list #{athanor.id}/#{@entries_root}: #{inspect(reason)}"
         )
 
-        []
+        :unreadable
     end
   end
 

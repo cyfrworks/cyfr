@@ -313,6 +313,16 @@ defmodule PrismWeb.ConnCase do
   end
 
   @doc """
+  The session of a view a test mounts itself (`live_isolated/3`):
+  `session` naming the CYFR the view is rendered for, as every console
+  session names it (`CyfrWeb.ContextGuard.view_session/1`), the suite's
+  unless `instance` is given.
+  """
+  @spec view_session(map(), Prima.Instance.t()) :: map()
+  def view_session(session \\ %{}, instance \\ Arca.Test.SuiteBoot.instance()),
+    do: Map.merge(session, CyfrWeb.ContextGuard.view_session(instance))
+
+  @doc """
   Mount the person's desktop (`PrismWeb.ShellLive`), which no route serves:
   the `:athanor` session's root layout renders it beside every page, so a
   test mounts it on its own, under the session `conn` carries, focused on
@@ -322,7 +332,9 @@ defmodule PrismWeb.ConnCase do
   defmacro mount_desktop(conn) do
     quote do
       {:ok, view, _mount_html} =
-        live_isolated(unquote(conn), PrismWeb.ShellLive, session: %{})
+        live_isolated(unquote(conn), PrismWeb.ShellLive,
+          session: PrismWeb.ConnCase.view_session()
+        )
 
       {view, PrismWeb.ConnCase.settled_render(view)}
     end

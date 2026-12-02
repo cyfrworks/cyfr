@@ -284,7 +284,11 @@ defmodule Cyfr.Test.ScriptedWorker do
       :ok = Arca.RateWindows.clear(Sanctum.Context.actor(ctx), pinned)
     end
 
-    :ok = Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+    :ok =
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
   end
 
   # ---------------------------------------------------------------------------
@@ -618,9 +622,12 @@ defmodule Cyfr.Test.ScriptedWorker do
   end
 
   # The process waiting on the run: dispatch registers it under the
-  # execution's id before it starts the run.
+  # execution's id, in the suite's CYFR whose runs this worker serves,
+  # before it starts the run.
   defp waiter_of(execution_id) do
-    case Registry.lookup(Opus.Registry, execution_id) do
+    key = Opus.Attempt.registry_key(Arca.Test.SuiteBoot.instance(), execution_id)
+
+    case Registry.lookup(Opus.Registry, key) do
       [{waiter, _value}] -> waiter
       [] -> nil
     end

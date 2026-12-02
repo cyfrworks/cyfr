@@ -19,6 +19,13 @@ defmodule CyfrWeb.ContextGuard do
 
   The surfaces:
 
+    * `on_mount(:instance, …)` — every LiveView, public ones too: a
+      LiveView's signed session names the CYFR it was rendered for
+      (`"view_instance"`, `view_session/1`), and a mount at any other CYFR
+      is refused before anything is read. The endpoint's secret is the
+      server's and not a CYFR's, so the signature alone cannot tell them
+      apart. A connected view joins `CyfrWeb.LiveInstances` under its
+      opening. `:protected` runs the same check first.
     * `on_mount(:protected, …)` — routed and nested LiveViews. It
       establishes the cookie's session at the entry the page came in by
       (`entry/1`; a nested view takes the one its parent hands it),
@@ -75,6 +82,14 @@ defmodule CyfrWeb.ContextGuard do
   # The Plug session key the sign-in writes the Sanctum session token under.
   @session_key :sanctum_session_token
 
+  # The key a LiveView's signed session names the CYFR it was rendered for
+  # under. Never `"instance"`: on a connected mount LiveView merges the
+  # cookie's session with the signed one, the signed one's keys winning,
+  # and the cookie's `"instance"` is the CYFR that issued its sign-in
+  # (`CyfrWeb.SessionCookie`), which a signed key of that name would
+  # replace.
+  @view_instance "view_instance"
+
   # Every holder's forced recheck — a component that found its context
   # refused, a stream's periodic tick — is this one message.
   @recheck {__MODULE__, :recheck}
@@ -120,15 +135,70 @@ defmodule CyfrWeb.ContextGuard do
   # ---------------------------------------------------------------------------
 
   @doc """
-  `on_mount` for every protected LiveView, routed or nested.
+  The signed session's part that names the CYFR a LiveView is rendered
+  for: a live session's `session:` (`{CyfrWeb.ContextGuard, :view_session,
+  []}`, called with the request) and every nested view's session
+  (`view_session/1` with the parent's instance) carry it, and
+  `on_mount/4` compares it with the CYFR the mount is at.
+  """
+  @spec view_session(Plug.Conn.t() | Prima.Instance.t()) :: %{String.t() => String.t()}
+  def view_session(%Plug.Conn{} = conn), do: view_session(CyfrWeb.Ingress.instance!(conn))
+  def view_session(%Prima.Instance{id: id}), do: %{@view_instance => id}
+
+  @doc """
+  `on_mount` for every LiveView. `:instance` refuses a view whose signed
+  session names another CYFR than the one it mounts at (`view_session/1`)
+  and registers a connected one in `CyfrWeb.LiveInstances`; `:protected`,
+  for every protected LiveView, routed or nested, does the same first.
 
   A nested view names the page's athanor in its session as `"athanor_id"`
   and is established focused on it. The connected mount subscribes to the
   standing announcements before it revalidates, and the context it
   assigns is the revalidated one.
   """
+  def on_mount(:instance, _params, session, socket) do
+    socket = mounted_instance(socket, session)
+
+    case admit_view(socket, session) do
+      :ok -> {:cont, socket}
+      :refused -> {:halt, refuse_view(socket)}
+    end
+  end
+
   def on_mount(:protected, _params, session, socket) do
     socket = mounted_instance(socket, session)
+
+    case admit_view(socket, session) do
+      :ok -> protected_mount(socket, session)
+      :refused -> {:halt, refuse_view(socket)}
+    end
+  end
+
+  # A view rendered for another CYFR: compared by the CYFR's id, never its
+  # activation, so a page open across a restart rejoins. Connected, it
+  # joins the live registry under the opening it serves.
+  defp admit_view(socket, %{@view_instance => id}) do
+    case socket.assigns.instance do
+      %Prima.Instance{id: ^id} = instance ->
+        if LiveView.connected?(socket),
+          do: :ok = CyfrWeb.LiveInstances.register(:view, instance)
+
+        :ok
+
+      _another ->
+        :refused
+    end
+  end
+
+  defp admit_view(_socket, _session), do: :refused
+
+  # This CYFR's root renders the page afresh, with a session of its own.
+  defp refuse_view(socket) do
+    Logger.info("[CyfrWeb.ContextGuard] refused a view rendered for another CYFR")
+    LiveView.redirect(socket, to: "/")
+  end
+
+  defp protected_mount(socket, session) do
     instance = socket.assigns.instance
     token = CyfrWeb.SessionCookie.token(session, instance)
 

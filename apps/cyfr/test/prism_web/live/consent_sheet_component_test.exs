@@ -1005,7 +1005,10 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       user = test_user()
       conn = log_in_user(conn, user)
       athanor = seated_athanor()
-      {:ok, view, _html} = live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host)
+
+      {:ok, view, _html} =
+        live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host, session: view_session())
+
       local = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       name = "sheet-map-#{System.unique_integer([:positive])}"
 
@@ -2105,7 +2108,10 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       user = test_user()
       conn = log_in_user(conn, user)
       athanor = seated_athanor()
-      {:ok, view, _html} = live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host)
+
+      {:ok, view, _html} =
+        live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host, session: view_session())
+
       local = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       name = "sheet-cap-#{System.unique_integer([:positive])}"
 
@@ -2199,7 +2205,10 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       user = test_user()
       conn = log_in_user(conn, user)
       athanor = seated_athanor()
-      {:ok, view, _html} = live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host)
+
+      {:ok, view, _html} =
+        live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host, session: view_session())
+
       local = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       name = "sheet-regrant-#{System.unique_integer([:positive])}"
       ref = "r:local.#{name}"
@@ -2339,7 +2348,10 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       user = test_user()
       conn = log_in_user(conn, user)
       athanor = seated_athanor()
-      {:ok, view, _html} = live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host)
+
+      {:ok, view, _html} =
+        live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host, session: view_session())
+
       local = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
       name = "sheet-egress-#{System.unique_integer([:positive])}"
       caps = %{"egress" => %{"domains" => ["api.egress.example", "cdn.egress.example"]}}
@@ -2486,7 +2498,9 @@ defmodule PrismWeb.ConsentSheetComponentTest do
       alice = test_user()
       conn = log_in_user(conn, alice)
       athanor = seated_athanor()
-      {:ok, view, _html} = live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host)
+
+      {:ok, view, _html} =
+        live_isolated(conn, PrismWeb.ConsentSheetComponentTest.Host, session: view_session())
 
       terry = Cyfr.Test.ShareFixtures.person!("Terry")
       traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id, alice.user_id])

@@ -9202,7 +9202,11 @@ defmodule Aqua.ProgramTest do
       conn
       |> CyfrWeb.ConnCase.admitted(ctx.instance)
       |> live_isolated(PrismWeb.ThreadPaneLive,
-        session: %{"athanor_id" => ctx.athanor_id, "thread_id" => thread.id}
+        session:
+          PrismWeb.ConnCase.view_session(%{
+            "athanor_id" => ctx.athanor_id,
+            "thread_id" => thread.id
+          })
       )
 
     pane

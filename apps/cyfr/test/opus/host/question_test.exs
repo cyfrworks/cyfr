@@ -273,7 +273,7 @@ defmodule Opus.Host.QuestionTest do
 
       # The key is held, as an admission of it still deciding holds it: the
       # retry passes its first look at the attempt and waits for the key.
-      lock = {{Opus.Host.Question, fixture.attempt, 1}, self()}
+      lock = {{Opus.Host.Question, ctx.instance.id, fixture.attempt, 1}, self()}
       true = :global.set_lock(lock, [node()])
 
       retry =

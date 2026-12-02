@@ -61,7 +61,7 @@ defmodule Opus.AttemptShutdownTest do
 
     on_exit(fn ->
       :telemetry.detach(handler)
-      Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -132,7 +132,13 @@ defmodule Opus.AttemptShutdownTest do
                    5_000
 
     assert count >= 1
-    assert Map.get(Slots.status(@slots).unreaped, tenant, 0) == count
+
+    assert Map.get(
+             Slots.status(@slots).unreaped,
+             Opus.Attempt.slot_key(Arca.Test.SuiteBoot.instance(), tenant),
+             0
+           ) ==
+             count
   end
 
   test "a stop while the waiter lives kills nothing and leaves the row to the waiter", %{

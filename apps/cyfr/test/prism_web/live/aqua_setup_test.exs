@@ -52,7 +52,13 @@ defmodule PrismWeb.AquaSetupTest do
     admin = Fixture.administrator!()
     _share = Fixture.share_key!(admin, port, @key, %{person_daily: 25})
     ctx = Fixture.athanor!()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     {:ok, ctx: ctx, port: port}
   end

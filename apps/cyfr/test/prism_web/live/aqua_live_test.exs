@@ -2121,7 +2121,9 @@ defmodule PrismWeb.AquaLiveTest do
       # The daily thread's pane says it in Aqua's own sentence, with the way
       # to this page.
       {:ok, pane, _html} =
-        live_isolated(conn, PrismWeb.ThreadPaneLive, session: %{"athanor_id" => athanor.id})
+        live_isolated(conn, PrismWeb.ThreadPaneLive,
+          session: view_session(%{"athanor_id" => athanor.id})
+        )
 
       sentence = Prima.Refusal.message({:aqua_runs_on, :none, nil})
 
@@ -2792,7 +2794,9 @@ defmodule PrismWeb.AquaLiveTest do
         Cyfr.Test.AquaTool.call(ctx, %{"action" => "update", "name" => "aqua", "member" => "Opus"})
 
       {:ok, pane, _html} =
-        live_isolated(conn, PrismWeb.ThreadPaneLive, session: %{"athanor_id" => athanor.id})
+        live_isolated(conn, PrismWeb.ThreadPaneLive,
+          session: view_session(%{"athanor_id" => athanor.id})
+        )
 
       settled(
         fn ->
