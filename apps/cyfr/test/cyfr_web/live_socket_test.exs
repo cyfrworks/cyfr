@@ -138,7 +138,7 @@ defmodule CyfrWeb.LiveSocketTest do
     end
 
     test "of an activation ends that opening's sockets and not a later opening's", %{a: a} do
-      earlier = %Prima.Instance{a | activation: Prima.Instance.new_activation()}
+      earlier = %{a | activation: Prima.Instance.new_activation()}
 
       {:ok, earlier_socket} = socket!(fn -> CyfrWeb.LiveInstances.register(:socket, earlier) end)
 
