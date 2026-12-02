@@ -265,7 +265,13 @@ defmodule Arca.ProvisioningClaimsTest do
   # A claim with a lease this short has run out by the time anyone looks.
   defp lapsed!(actor, owner, entry_kind \\ "first_need") do
     {:ok, claim} = claim(actor, owner, entry_kind, 1)
-    wait_until(fn -> not Claims.live?(claim) end, 2_000, "the lease to run out")
+
+    wait_until(
+      fn -> not Claims.live?(Arca.Test.SuiteBoot.instance(), claim) end,
+      2_000,
+      "the lease to run out"
+    )
+
     claim
   end
 
@@ -323,9 +329,9 @@ defmodule Arca.ProvisioningClaimsTest do
     assert DateTime.compare(claim.lease_until, DateTime.add(later, @lease_ms, :millisecond)) !=
              :gt
 
-    # `age_ms/1` is measured on the same clock: the row was written between
+    # `age_ms/2` is measured on the same clock: the row was written between
     # the two readings, so its age cannot exceed the span between them.
-    assert Claims.age_ms(claim) <=
+    assert Claims.age_ms(Arca.Test.SuiteBoot.instance(), claim) <=
              DateTime.diff(Arca.ServerMetaStorage.now!(), before, :millisecond)
 
     # And the clock is read, not reimplemented: a second copy of it here
@@ -348,7 +354,7 @@ defmodule Arca.ProvisioningClaimsTest do
     assert claim.fence == 1
     assert claim.outcome == nil
     assert "att_" <> _ = claim.attempt
-    assert Claims.live?(claim)
+    assert Claims.live?(Arca.Test.SuiteBoot.instance(), claim)
 
     assert {:ok, current} = Claims.current(actor)
     assert current.id == claim.id
@@ -392,7 +398,7 @@ defmodule Arca.ProvisioningClaimsTest do
     assert {:ok, %{outcome: "failed", outcome_detail: "closure: :timeout"} = settled} =
              Claims.current(actor)
 
-    refute Claims.live?(settled)
+    refute Claims.live?(Arca.Test.SuiteBoot.instance(), settled)
 
     assert {:ok, second} = claim(actor, "boot_1/b", "provision", @lease_ms)
     assert second.id == first.id
@@ -443,7 +449,7 @@ defmodule Arca.ProvisioningClaimsTest do
 
     {:ok, renewed} = Claims.current(actor)
     assert DateTime.compare(renewed.lease_until, claim.lease_until) == :gt
-    assert Claims.live?(renewed)
+    assert Claims.live?(Arca.Test.SuiteBoot.instance(), renewed)
     assert {:busy, _} = claim(actor, "boot_1/b", "provision", @lease_ms)
   end
 

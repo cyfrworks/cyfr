@@ -53,7 +53,7 @@ defmodule Cyfr.BudgetChargeTest do
 
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf!(test_path) end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -208,7 +208,7 @@ defmodule Cyfr.BudgetChargeTest do
 
     assert in_flight(authority) == 1
     assert is_binary(slot)
-    :ok = Sanctum.Authority.release_invoke(authority.budget.id, slot)
+    :ok = Sanctum.Authority.release_invoke(ctx.instance, authority.budget.id, slot)
 
     node = page!(ctx, 2)
 
@@ -228,7 +228,13 @@ defmodule Cyfr.BudgetChargeTest do
     # Another holder keeps one slot of the budget the root edge runs under.
     holder =
       spawn(fn ->
-        :ok = Sanctum.Authority.guarded_acquire_invoke(%{authority | budget: budget}, "chg_other")
+        :ok =
+          Sanctum.Authority.guarded_acquire_invoke(
+            ctx.instance,
+            %{authority | budget: budget},
+            "chg_other"
+          )
+
         send(test, :held)
 
         receive do

@@ -55,6 +55,7 @@ defmodule Arca.TurnInputsStorageTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",

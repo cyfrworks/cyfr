@@ -260,7 +260,7 @@ defmodule Cyfr.Test.SandboxTest do
       )
 
       File.cp_r!(Path.expand("../../../../seed/aqua", __DIR__), Path.join([dir, "seed", "aqua"]))
-      Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(dir, "base"))
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(dir, "base")})
       Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(dir, "seed"))
 
       Sandbox.setup!()
@@ -759,9 +759,9 @@ defmodule Cyfr.Test.SandboxTest do
       test_path =
         Path.join(System.tmp_dir!(), "sandbox_runners_#{System.unique_integer([:positive])}")
 
-      keys = [:base_path]
+      keys = [:test_storage]
       previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-      Application.put_env(:arca, :base_path, test_path)
+      Application.put_env(:arca, :test_storage, {:local, test_path})
 
       on_exit(fn ->
         File.rm_rf!(test_path)

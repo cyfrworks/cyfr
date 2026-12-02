@@ -735,6 +735,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       :ok =
         Arca.SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
           hash,
           %{
             user_id: person.user_id,
@@ -1229,7 +1230,13 @@ defmodule PrismWeb.SettingsLiveTest do
 
     defp record!(counters, names, endpoint \\ "wrk_page", after_rev \\ 0, wall \\ :given) do
       {:ok, claim} =
-        Arca.JobClaims.claim("memory", Arca.JobClaims.instance_key(), "boot_page", 60_000)
+        Arca.JobClaims.claim(
+          Arca.Test.SuiteBoot.instance(),
+          "memory",
+          Arca.JobClaims.instance_key(),
+          "boot_page",
+          60_000
+        )
 
       report = %{
         boot: @boot,
@@ -1243,7 +1250,16 @@ defmodule PrismWeb.SettingsLiveTest do
       }
 
       {:ok, _stored} =
-        Arca.MemoryRecord.store(claim, :none, endpoint, after_rev, report, names, 90)
+        Arca.MemoryRecord.store(
+          Arca.Test.SuiteBoot.instance(),
+          claim,
+          :none,
+          endpoint,
+          after_rev,
+          report,
+          names,
+          90
+        )
 
       :ok
     end

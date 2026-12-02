@@ -44,7 +44,7 @@ defmodule Cyfr.StorageAnswerBoundTest do
     test_path =
       Path.join(System.tmp_dir!(), "storage_bound_#{System.unique_integer([:positive])}")
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     # The real tracked bundle, served in place through the seed overlay.
     Prima.Test.Env.put_app_env(:arca, :seed_path, @seed_root)
 

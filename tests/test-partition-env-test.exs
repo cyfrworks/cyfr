@@ -61,7 +61,7 @@ defmodule Cyfr.TestPartitionEnvTest do
     config_path = Path.expand("../config/test.exs", __DIR__)
     arca = Config.Reader.read!(config_path, env: :test)[:arca]
     assert arca[Arca.Repo][:database] == Path.join(root, "test.db")
-    assert arca[:base_path] == Path.join(root, "data")
+    assert arca[Arca.Test.SuiteBoot][:storage] == {:local, Path.join(root, "data")}
     assert arca[:seed_path] == Path.join(root, "seed")
   end
 
@@ -70,11 +70,13 @@ defmodule Cyfr.TestPartitionEnvTest do
     config_path = Path.expand("../config/test.exs", __DIR__)
     first = Config.Reader.read!(config_path, env: :test)[:arca]
     second = Config.Reader.read!(config_path, env: :test)[:arca]
-    refute first[:base_path] == second[:base_path]
+    {:local, first_root} = first[Arca.Test.SuiteBoot][:storage]
+    {:local, second_root} = second[Arca.Test.SuiteBoot][:storage]
+    refute first_root == second_root
     refute first[Arca.Repo][:database] == second[Arca.Repo][:database]
-    assert first[:base_path] =~ "cyfr_test_#{:erlang.phash2(Path.expand("."))}_"
-    assert first[:base_path] =~ "_p7/data"
-    assert Path.dirname(first[:base_path]) == Path.dirname(first[Arca.Repo][:database])
+    assert first_root =~ "cyfr_test_#{:erlang.phash2(Path.expand("."))}_"
+    assert first_root =~ "_p7/data"
+    assert Path.dirname(first_root) == Path.dirname(first[Arca.Repo][:database])
   end
 
   defp record(failures), do: :erlang.term_to_binary({1, failures})

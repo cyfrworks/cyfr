@@ -61,7 +61,7 @@ defmodule Opus.AttemptRecoveryTest do
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(Sanctum.Context.actor(ctx), record.id,
         boot_id: Arca.Test.SuiteBoot.activation(),
-        lease_until: Record.lease_until(),
+        lease_until: Record.lease_until(instance()),
         grant: :stored,
         verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
       )
@@ -83,7 +83,7 @@ defmodule Opus.AttemptRecoveryTest do
     # every lease it issued, and a member whose clock runs slow would go on
     # believing it held a row that had already become takeable.
     now = Arca.ServerMetaStorage.now!()
-    until = ExecutionAttempts.lease_until()
+    until = ExecutionAttempts.lease_until(instance())
 
     assert_in_delta DateTime.diff(until, now, :millisecond),
                     ExecutionAttempts.lease_seconds() * 1000,

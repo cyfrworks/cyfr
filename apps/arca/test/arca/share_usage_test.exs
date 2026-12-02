@@ -266,7 +266,13 @@ defmodule Arca.ShareUsageRaceTest do
     {:ok, terry: terry, share: share}
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Unboxed on the suite's pool, the calling process (the test's or a
+  # task's) bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   defp purge!(%{athanor: athanor, user: user}) do
     {:ok, _} = Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(athanor.id))

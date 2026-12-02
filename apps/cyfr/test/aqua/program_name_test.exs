@@ -17,6 +17,7 @@ defmodule Aqua.ProgramNameTest do
   alias Aqua.Tape
   alias Arca.McpServerStorage
   alias Arca.ThreadStorage, as: Threads
+  alias Cyfr.Test.Instances
   alias Cyfr.Test.ScriptedBackends, as: Scripted
 
   @root :crypto.strong_rand_bytes(32)
@@ -75,7 +76,7 @@ defmodule Aqua.ProgramNameTest do
            end)
 
     assert {:ok, _} = McpServerStorage.delete(Sanctum.Context.actor(ctx), "claude")
-    :ok = Opus.Programs.end_mounts(ctx.athanor_id, first.id)
+    :ok = Opus.Programs.end_mounts(Instances.a(), ctx.athanor_id, first.id)
 
     second = row!(ctx)
     refute second.id == first.id

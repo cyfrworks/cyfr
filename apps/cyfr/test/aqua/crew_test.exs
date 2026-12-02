@@ -58,7 +58,7 @@ defmodule Aqua.CrewTest do
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
 
     # The shipped brains of the soul and its crew, in a seed of this
@@ -1016,7 +1016,7 @@ defmodule Aqua.CrewTest do
     elsewhere = Sanctum.Test.People.athanor!(user)
     other = %{other | athanor_id: elsewhere.id, origin: :interactive}
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(other), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
 
     {:ok, %{provisioned_at: %DateTime{}}} =

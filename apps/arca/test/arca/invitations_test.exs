@@ -346,16 +346,15 @@ defmodule Arca.InvitationsOwnerTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
-    for key <- [
-          {Arca.ControlPlane, :standing},
-          {Arca.ControlPlane, :generation},
-          {Arca.ControlPlane, :slot}
-        ],
-        do: Prima.Test.Env.erase_persistent_term(key)
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
+
+    on_exit(fn ->
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
+    end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "invitations-owner-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     {:ok, slot: slot}
   end
 

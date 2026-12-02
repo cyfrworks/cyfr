@@ -189,8 +189,7 @@ defmodule Arca.FileOffersTest do
     Arca.Test.Sandbox.setup!(tags)
     no_claimant!()
 
-    previous_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Store)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Store)
     installed_caps = Prima.Caps.impl!()
     Prima.Caps.install!(Caps)
 
@@ -230,16 +229,17 @@ defmodule Arca.FileOffersTest do
       :telemetry.detach(handler)
       Store.reset()
 
-      if previous_adapter,
-        do: Application.put_env(:arca, :storage_adapter, previous_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-
       Prima.Caps.install!(installed_caps)
 
-      for who <- [sender, recipient, stranger] do
-        Caps.clear(who.athanor_id)
-        File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), []))
-      end
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+        for who <- [sender, recipient, stranger] do
+          Caps.clear(who.athanor_id)
+
+          File.rm_rf(
+            Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), [])
+          )
+        end
+      end)
     end)
 
     {:ok, sender: sender, recipient: recipient, stranger: stranger}
@@ -1538,8 +1538,7 @@ defmodule Arca.FileOffersRaceTest do
 
   setup do
     no_claimant!()
-    previous_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Store)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Store)
 
     n = System.unique_integer([:positive])
 
@@ -1584,10 +1583,6 @@ defmodule Arca.FileOffersRaceTest do
     on_exit(fn ->
       Store.reset()
 
-      if previous_adapter,
-        do: Application.put_env(:arca, :storage_adapter, previous_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-
       unboxed(fn ->
         ids = [sender.athanor_id, recipient.athanor_id]
 
@@ -1606,9 +1601,13 @@ defmodule Arca.FileOffersRaceTest do
         )
       end)
 
-      for who <- [sender, recipient] do
-        File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), []))
-      end
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+        for who <- [sender, recipient] do
+          File.rm_rf(
+            Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), [])
+          )
+        end
+      end)
     end)
 
     {:ok, sender: sender, recipient: recipient}
@@ -1670,7 +1669,13 @@ defmodule Arca.FileOffersRaceTest do
     end)
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # A connection outside the sandbox, on the suite's pool, with the
+  # calling process bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 end
 
 defmodule Arca.FileOffersLockOrderTest do
@@ -1696,8 +1701,7 @@ defmodule Arca.FileOffersLockOrderTest do
   setup do
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     Application.put_env(:arca, :control_plane_claim_enabled, false)
-    previous_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Store)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Store)
 
     n = System.unique_integer([:positive])
 
@@ -1739,10 +1743,6 @@ defmodule Arca.FileOffersLockOrderTest do
     on_exit(fn ->
       Store.reset()
 
-      if previous_adapter,
-        do: Application.put_env(:arca, :storage_adapter, previous_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -1773,8 +1773,10 @@ defmodule Arca.FileOffersLockOrderTest do
         end
       end)
 
-      for id <- [home.id, recipient_home.id],
-          do: File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(id), []))
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+        for id <- [home.id, recipient_home.id],
+            do: File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(id), []))
+      end)
     end)
 
     {:ok,
@@ -2117,5 +2119,11 @@ defmodule Arca.FileOffersLockOrderTest do
     user
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # A connection outside the sandbox, on the suite's pool, with the
+  # calling process bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 end

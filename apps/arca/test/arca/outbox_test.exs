@@ -60,7 +60,9 @@ defmodule Arca.OutboxTest do
   defp pending(athanor), do: Outbox.pending(actor(athanor), "schedule_notes", "schedule_outcome")
 
   defp claim!(athanor, owner \\ "owner_outbox") do
-    {:ok, claim} = JobClaims.claim("schedule_notes", athanor, owner, 60_000)
+    {:ok, claim} =
+      JobClaims.claim(Arca.Test.SuiteBoot.instance(), "schedule_notes", athanor, owner, 60_000)
+
     claim
   end
 
@@ -114,7 +116,14 @@ defmodule Arca.OutboxTest do
 
       assert {:ok, [_]} = pending(athanor)
       assert {:ok, []} = pending(neighbour)
-      assert {:ok, athanors} = Outbox.pending_athanors("schedule_notes", "schedule_outcome")
+
+      assert {:ok, athanors} =
+               Outbox.pending_athanors(
+                 Arca.Test.SuiteBoot.instance(),
+                 "schedule_notes",
+                 "schedule_outcome"
+               )
+
       assert athanor in athanors and neighbour not in athanors
 
       assert :ok =
@@ -126,7 +135,14 @@ defmodule Arca.OutboxTest do
                )
 
       assert {:ok, []} = pending(athanor)
-      assert {:ok, athanors} = Outbox.pending_athanors("schedule_notes", "schedule_outcome")
+
+      assert {:ok, athanors} =
+               Outbox.pending_athanors(
+                 Arca.Test.SuiteBoot.instance(),
+                 "schedule_notes",
+                 "schedule_outcome"
+               )
+
       refute athanor in athanors
     end
   end
@@ -345,7 +361,15 @@ defmodule Arca.OutboxTest do
         })
       ]
 
-      {:ok, claim} = JobClaims.claim("crew_delivery", athanor, "crew-holder", 30_000)
+      {:ok, claim} =
+        JobClaims.claim(
+          Arca.Test.SuiteBoot.instance(),
+          "crew_delivery",
+          athanor,
+          "crew-holder",
+          30_000
+        )
+
       long_ago = DateTime.add(DateTime.utc_now(), -40 * 86_400, :second)
       cutoff = DateTime.add(DateTime.utc_now(), -30 * 86_400, :second)
 

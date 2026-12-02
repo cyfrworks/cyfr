@@ -153,7 +153,13 @@ defmodule Arca.RetentionSettingsTest do
       :ok
     end
 
-    defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+    # A connection outside the sandbox, on the suite's pool, with the
+    # calling process bound to the suite's CYFR for its length.
+    defp unboxed(fun) do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, pool} = Arca.Instance.pool(instance)
+      Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+    end
 
     # After each read of the settings row this process makes — at most
     # `times` of them — a patch from another connection lands first.

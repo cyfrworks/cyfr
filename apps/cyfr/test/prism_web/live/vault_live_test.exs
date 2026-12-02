@@ -545,6 +545,7 @@ defmodule PrismWeb.VaultLiveTest do
 
       {:ok, _consent} =
         Arca.ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           %{
             athanor_id: ctx.athanor_id,
             profile_id: profile.id,

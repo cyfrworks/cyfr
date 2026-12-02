@@ -11,13 +11,8 @@ defmodule Arca.Adapters.LocalTest do
 
   setup do
     # Use a unique temp directory for each test run
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, @test_base_path)
-
-    on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
-      File.rm_rf!(@test_base_path)
-    end)
+    on_exit(fn -> File.rm_rf!(@test_base_path) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, @test_base_path})
 
     actor = Arca.Test.Actor.local()
     {:ok, actor: actor}
@@ -554,7 +549,7 @@ defmodule Arca.Adapters.LocalTest do
 
     test "the facade sweep asks an adapter that exports the callback, else answers zero" do
       # Local exports the optional callback — the facade dispatches to it.
-      assert {:ok, n} = Arca.sweep_stale_tmp()
+      assert {:ok, n} = Arca.sweep_stale_tmp(Arca.Test.SuiteBoot.instance())
       assert is_integer(n)
 
       # An adapter without the export (an object store) is never asked.
@@ -572,16 +567,9 @@ defmodule Arca.Adapters.LocalTest do
         defdelegate serve_to_conn(conn, actor, path, opts), to: Arca.Adapters.Local
       end
 
-      original = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, NoSweepAdapter)
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, NoSweepAdapter)
 
-      on_exit(fn ->
-        if original,
-          do: Application.put_env(:arca, :storage_adapter, original),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
-
-      assert {:ok, 0} = Arca.sweep_stale_tmp()
+      assert {:ok, 0} = Arca.sweep_stale_tmp(Arca.Test.SuiteBoot.instance())
     end
 
     test "the sweep walks only Arca-owned trees, never the sidecar's or the DB's", %{actor: actor} do

@@ -126,33 +126,39 @@ defmodule Arca.CacheTest do
     @identifier "per_" <> String.duplicate("a", 64)
     @other "per_" <> String.duplicate("b", 64)
 
-    test "is one entry per identifier, matched by its family alone" do
-      key = Keys.identity_unreachable(@identifier)
-      :ok = Cache.delete_match(Keys.match_identity_unreachable())
-      on_exit(fn -> Cache.delete_match(Keys.match_identity_unreachable()) end)
+    test "is one entry per identifier, matched by its family and CYFR" do
+      key = Keys.identity_unreachable(instance(), @identifier)
+      :ok = Cache.delete_match(Keys.match_identity_unreachable(instance()))
+      on_exit(fn -> Cache.delete_match(Keys.match_identity_unreachable(instance())) end)
 
-      assert key == Keys.identity_unreachable(@identifier)
-      refute key == Keys.identity_unreachable(@other)
+      assert key == Keys.identity_unreachable(instance(), @identifier)
+      refute key == Keys.identity_unreachable(instance(), @other)
 
       :ok = Cache.put(key, :unreachable, 15_000)
-      :ok = Cache.put(Keys.identity_unreachable(@other), :unreachable, 15_000)
+      :ok = Cache.put(Keys.identity_unreachable(instance(), @other), :unreachable, 15_000)
       :ok = Cache.put({:test, "key1"}, "kept")
 
       assert {:ok, :unreachable} = Cache.get(key)
 
-      assert Cache.match(Keys.match_identity_unreachable())
+      assert Cache.match(Keys.match_identity_unreachable(instance()))
              |> Enum.map(&elem(&1, 0))
              |> Enum.sort() ==
-               Enum.sort([key, Keys.identity_unreachable(@other)])
+               Enum.sort([key, Keys.identity_unreachable(instance(), @other)])
 
-      :ok = Cache.delete_match(Keys.match_identity_unreachable())
+      :ok = Cache.delete_match(Keys.match_identity_unreachable(instance()))
       assert :miss = Cache.get(key)
       assert {:ok, "kept"} = Cache.get({:test, "key1"})
     end
 
-    test "names the identifier alone, in a family of its own" do
-      assert Keys.identity_unreachable(@identifier) == {:identity_unreachable, @identifier}
-      assert Keys.match_identity_unreachable() == {:identity_unreachable, :_}
+    test "names the CYFR and the identifier, in a family of its own" do
+      %Prima.Instance{id: id} = instance()
+
+      assert Keys.identity_unreachable(instance(), @identifier) ==
+               {:identity_unreachable, id, @identifier}
+
+      assert Keys.match_identity_unreachable(instance()) == {:identity_unreachable, id, :_}
     end
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

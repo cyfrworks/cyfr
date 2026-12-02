@@ -92,6 +92,7 @@ defmodule Aqua.Providers.ThreadTest do
   # permission, so nothing but the tool's absence can refuse its call.
   defp guest(ctx) do
     Sanctum.Context.enter_guest(%Sanctum.Context{
+      instance: ctx.instance,
       origin: :programmatic,
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,

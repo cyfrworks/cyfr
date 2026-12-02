@@ -96,10 +96,7 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     # The control plane the controller takes is put back however the test
     # ends, registered before it is taken.
-    on_exit(fn ->
-      :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
-    end)
+    Cyfr.Test.Lease.keep!()
 
     fake = Cyfr.Test.ScriptedBackends.start(self(), @root)
 
@@ -541,10 +538,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   # The scripted service and the controller, which checks its rows again
   # when a test sends it `:tick`.
   defp box! do
-    on_exit(fn ->
-      :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
-    end)
+    Cyfr.Test.Lease.keep!()
 
     fake = Scripted.start(self(), @root)
     controller = Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
@@ -2168,7 +2162,13 @@ defmodule PrismWeb.ProgramsLiveTest do
     # claim, for one endpoint.
     defp recorded!(counters, names \\ %{}, endpoint \\ "wrk_page") do
       {:ok, claim} =
-        Arca.JobClaims.claim("memory", Arca.JobClaims.instance_key(), "boot_page", 60_000)
+        Arca.JobClaims.claim(
+          Arca.Test.SuiteBoot.instance(),
+          "memory",
+          Arca.JobClaims.instance_key(),
+          "boot_page",
+          60_000
+        )
 
       report = %{
         boot: @boot,
@@ -2194,7 +2194,16 @@ defmodule PrismWeb.ProgramsLiveTest do
         end
 
       {:ok, _stored} =
-        Arca.MemoryRecord.store(claim, :none, endpoint, after_rev, report, names, 90)
+        Arca.MemoryRecord.store(
+          Arca.Test.SuiteBoot.instance(),
+          claim,
+          :none,
+          endpoint,
+          after_rev,
+          report,
+          names,
+          90
+        )
 
       :ok
     end
