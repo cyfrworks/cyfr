@@ -126,6 +126,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - Each person's Arca packs, read only, in their sessions.
 - A program's driver, between the program's own protocol and Opus's wire.
 - Opus, Compendium and Emissary decide what runs; Locus only runs it.
+- Locus serves one caller, the BEAM, whose open CYFRs share it: every CYFR-local id the BEAM sends, an athanor, execution, attempt or kept folder, names its CYFR (`Prima.Instance.Wire`), and what comes back is settled in the CYFR its id names.
 - *Not built yet:* a computer per athanor, and perception bodies with their display and pointer-input contracts.
 
 ### Apps and releases
@@ -185,7 +186,7 @@ The person decides; Sanctum validates, records and checks; and the place that re
 ### 5.1 Tenancy
 
 - The athanor is the one tenancy unit, one person's own, and every person admitted to a CYFR has one there.
-- Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events and cache keys; a session cookie counts only where issued.
+- Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events, cache keys and the ids sent to Locus; a session cookie counts only where issued.
 - Two widenings cross athanors: a share of a vault entry, which its audience uses only through their own consent and never sees the material of (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
 - A platform administrator holds a capability over one CYFR, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
 - A shared thread belongs to no athanor and holds no assistant or execution; every read and write checks the caller's seat (`Sanctum.SharedThreads`).
