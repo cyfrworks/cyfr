@@ -2274,7 +2274,8 @@ defmodule Cyfr.Boundaries do
       admits: :credential,
       why:
         "the tincture data routes: a frame's per-open credential as a bearer, established " <>
-          "at every request (`Sanctum.Caller.establish({:frame_credential, bearer}, …)`) " <>
+          "at every request in the request's CYFR " <>
+          "(`Sanctum.Caller.establish(instance, {:frame_credential, bearer}, …)`) " <>
           "and held to the tincture version and grant it names, or a public tincture's " <>
           "page naming a tincture whose public profile admits it. A canvas reads on its " <>
           "own open's path alone (`/_f/v1/o/<frame>/socket`), whose frame id the bearer " <>

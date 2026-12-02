@@ -14,6 +14,9 @@ defmodule Cyfr.Application do
       Aqua,
       Opus,
       Emissary,
+      # For `Emissary.Web.participants/0`: the composition root installs
+      # every web layer's participants.
+      Emissary.Web,
       Prism,
       PrismWeb,
       CyfrWeb,
