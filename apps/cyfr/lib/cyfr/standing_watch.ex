@@ -36,6 +36,7 @@ defmodule Cyfr.StandingWatch do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do

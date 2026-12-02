@@ -36,6 +36,8 @@ defmodule Cyfr.Requests do
   is told nowhere, and leaves the stream's picture at its next refresh.
   """
 
+  use Prima.InstanceParticipant
+
   alias Cyfr.Bus
   alias Cyfr.Bus.Attention
   alias Sanctum.Context

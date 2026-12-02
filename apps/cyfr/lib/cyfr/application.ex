@@ -51,6 +51,20 @@ defmodule Cyfr.Application do
 
     Cyfr.Instances.Resolver.install!(Application.fetch_env!(:cyfr, :instance_resolver))
 
+    # What every opening's close waits for, settles and deletes: the
+    # domains first, then Sanctum, then Arca (`Prima.InstanceParticipant`).
+    Cyfr.Instances.install_participants!(
+      Cyfr.participants() ++
+        CyfrWeb.participants() ++
+        Opus.participants() ++
+        Aqua.participants() ++
+        Compendium.participants() ++
+        Emissary.participants() ++
+        Prism.participants() ++
+        Sanctum.participants() ++
+        Arca.participants()
+    )
+
     # The validator every reagent passes before it is stored as
     # runnable: checked here, so a member that cannot validate does not
     # start.

@@ -62,6 +62,7 @@ defmodule Cyfr.StorageReserve do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   require Logger
 

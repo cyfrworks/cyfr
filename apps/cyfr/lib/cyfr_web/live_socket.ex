@@ -30,6 +30,7 @@ defmodule CyfrWeb.LiveSocket do
   """
 
   use Phoenix.Socket
+  use Prima.InstanceParticipant
 
   alias Cyfr.Instances.Registry, as: Openings
 
