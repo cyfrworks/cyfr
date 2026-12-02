@@ -17,13 +17,17 @@ defmodule Opus.HostListener do
   `tests/fixtures/host_api.json`'s `pre_body_refusals` pin:
 
     1. the route is a host route and the method is `POST`, else `404`;
-    2. this boot holds the control plane (`Arca.ControlPlane.held?/0`),
-       else `503`, answered as `Opus.Host` would refuse it;
+    2. an opening of this BEAM holds its CYFR's lease
+       (`Arca.ControlPlane.held?/1`), else `503`, answered as
+       `Opus.Host` would refuse it;
     3. the `x-cyfr-auth` header is present exactly once, else `401`;
     4. the header verifies over its fields and the body hash it names — a
        host call under the call key of the attempt it names, at this
-       member's standing (`Opus.Keys.standing/0`: its generation and
-       its own boot, so a call addressed to a peer is refused here,
+       member's standing in the CYFR the call acts in
+       (`Opus.Host.opening/2`, the open CYFR in which that attempt is
+       live: `Opus.Keys.standing/1`, its generation and this member's
+       own boot, so a call addressed to a peer, or naming an attempt live
+       in no open CYFR, is refused here,
        `Prima.WorkerAuth.verify_host_call_header/4`), a report
        (`runner_exited`, `report_events`) under the dispatch key of the
        worker service it names
@@ -43,7 +47,7 @@ defmodule Opus.HostListener do
        attempt whose row another write already ended (a cancel, a lapse,
        its parent's close) under the header's claim, terminal at the
        header's fence and claimed by the header's runner
-       (`Opus.Attempt.ended?/1`), is answered `ended`, final; a header
+       (`Opus.Attempt.ended?/2`), is answered `ended`, final; a header
        naming any other runner, or an attempt whose claim is gone, is
        answered as `Host` answers it, `lost`, and a renewal, which answers
        each attempt it names, `lost` either way (`unavailable` when the
@@ -194,9 +198,9 @@ defmodule Opus.HostListener do
 
     with :ok <- owned(callback),
          {:ok, header} <- auth_header(conn),
-         {:ok, fields, body_hash} <- verify_header(callback, header, now),
+         {:ok, instance, fields, body_hash} <- verify_header(callback, header, now),
          :ok <- fresh_nonce(conn, callback, fields, now),
-         :ok <- claimed(callback, fields),
+         :ok <- claimed(callback, instance, fields),
          {:ok, body, read} <- bounded_body(conn),
          :ok <- verify_body(read, body_hash, body),
          {:ok, call} <- open(read, callback, fields, header, body),
@@ -214,20 +218,24 @@ defmodule Opus.HostListener do
     end
   end
 
-  # A boot that does not hold the control plane answers for no attempt;
+  # A BEAM none of whose openings holds its lease answers for no attempt;
   # `Host` refuses with the same word, so it is answered before the body
-  # is read.
+  # is read. A call's own CYFR is checked once `Opus.Host.opening/2` has
+  # named it.
   defp owned(callback) do
-    if Arca.ControlPlane.held?() do
+    if Enum.any?(Cyfr.Instances.open_instances(), &Arca.ControlPlane.held?/1) do
       :ok
     else
-      Logger.warning(
-        "[Opus.HostListener] #{callback} refused: this boot does not hold the " <>
-          "control plane"
-      )
-
-      {:refused, 503, if(callback in @reports, do: :unavailable, else: :lost)}
+      not_held(callback)
     end
+  end
+
+  defp not_held(callback) do
+    Logger.warning(
+      "[Opus.HostListener] #{callback} refused: no opening of this BEAM holds its lease"
+    )
+
+    {:refused, 503, if(callback in @reports, do: :unavailable, else: :lost)}
   end
 
   defp auth_header(conn) do
@@ -262,19 +270,32 @@ defmodule Opus.HostListener do
   # member's standing. A generation the control plane cannot answer
   # verifies nothing, and a call naming another member is refused before
   # its body is read.
+  # A report names no CYFR (nil): it is the worker service's own, and
+  # `Opus.Host` settles it in each open CYFR. A host call acts in the CYFR
+  # `Opus.Host.opening/2` names.
   defp verify_header(callback, header, now) when callback in @reports do
     case WorkerAuth.verify_report_header(Keys.root(), header, now) do
-      {:ok, fields, body_hash} -> {:ok, fields, body_hash}
+      {:ok, fields, body_hash} -> {:ok, nil, fields, body_hash}
       {:error, reason} -> header_refused(callback, reason)
     end
   end
 
   defp verify_header(callback, header, now) do
-    with {:ok, standing} <- Keys.standing(),
-         {:ok, fields, body_hash} <-
-           WorkerAuth.verify_host_call_header(Keys.root(), header, now, standing) do
-      {:ok, fields, body_hash}
-    else
+    case Opus.Host.opening(header, now) do
+      {:ok, instance, fields, body_hash} ->
+        {:ok, instance, fields, body_hash}
+
+      {:error, :not_held} ->
+        not_held(callback)
+
+      {:error, :not_open} ->
+        Logger.warning(
+          "[Opus.HostListener] #{callback} refused: the attempt it names is open in no " <>
+            "CYFR of this BEAM"
+        )
+
+        {:refused, 401, :lost}
+
       {:error, :unavailable} ->
         Logger.warning(
           "[Opus.HostListener] #{callback} refused: the control-plane generation " <>
@@ -311,11 +332,12 @@ defmodule Opus.HostListener do
   # names, the one the worker service verified before posting. Attach is
   # the claim itself, and a report names no attempt of its own. `Host`
   # checks the hold again, under the attempt's grant.
-  defp claimed(callback, _fields) when callback == :attach or callback in @reports, do: :ok
+  defp claimed(callback, _instance, _fields) when callback == :attach or callback in @reports,
+    do: :ok
 
-  defp claimed(callback, fields) do
+  defp claimed(callback, instance, fields) do
     case Arca.ExecutionAttempts.held?(
-           Prima.Actor.in_athanor(fields.athanor_id),
+           Prima.Actor.in_athanor(instance, fields.athanor_id),
            fields.attempt,
            fields.fence,
            fields.runner
@@ -324,7 +346,7 @@ defmodule Opus.HostListener do
         :ok
 
       false ->
-        answer = gone(callback, fields)
+        answer = gone(callback, instance, fields)
 
         Logger.warning(
           "[Opus.HostListener] #{callback} refused #{answer}: the attempt is not held by " <>
@@ -347,10 +369,10 @@ defmodule Opus.HostListener do
   # its subtree goes on. Only a claim that is gone is `lost`, which stops
   # the attempt's work. A renewal answers each attempt it names, so its
   # own refusal stays `lost`.
-  defp gone(:renew, _fields), do: :lost
+  defp gone(:renew, _instance, _fields), do: :lost
 
-  defp gone(_callback, fields) do
-    case Opus.Attempt.ended?(fields) do
+  defp gone(_callback, instance, fields) do
+    case Opus.Attempt.ended?(instance, fields) do
       true -> :ended
       false -> :lost
       :unavailable -> :unavailable

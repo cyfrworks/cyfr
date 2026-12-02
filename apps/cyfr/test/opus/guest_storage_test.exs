@@ -43,15 +43,15 @@ defmodule Opus.GuestStorageTest do
       Path.join(System.tmp_dir!(), "guest_storage_test_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_dir})
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local(), test_dir: test_dir}
@@ -132,15 +132,15 @@ defmodule Opus.GuestStorageTest do
   # Every usage read of the store answers an error from here to the test's
   # end; the restore is registered before the adapter changes.
   defp unreadable_store_usage! do
-    original = Application.get_env(:arca, :storage_adapter)
+    original = Application.get_env(:arca, :test_storage_adapter)
 
     on_exit(fn ->
       if original,
-        do: Application.put_env(:arca, :storage_adapter, original),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, original),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
 
-    Application.put_env(:arca, :storage_adapter, UnreadableUsageAdapter)
+    Application.put_env(:arca, :test_storage_adapter, UnreadableUsageAdapter)
   end
 
   # As `unreadable_store_usage!/0`, and no cached counter of the scope
@@ -1126,7 +1126,13 @@ defmodule Opus.GuestStorageTest do
   describe "the boundary" do
     test "a context without an athanor, or with a malformed one, is a typed refusal", %{ctx: _ctx} do
       for athanor <- [nil, "x/../y"] do
-        ctx = Sanctum.Context.build(user_id: "u", athanor_id: athanor, authenticated: true)
+        ctx =
+          Sanctum.Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
+            user_id: "u",
+            athanor_id: athanor,
+            authenticated: true
+          )
 
         assert {"storage_path_denied", _} =
                  refused(run(ctx, edge(["*"]), write("data/a.txt", "x")))

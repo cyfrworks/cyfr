@@ -119,7 +119,7 @@ defmodule Opus.AttemptShutdownTest do
 
     assert %{state: "lapsed", outcome: "uncertain"} =
              Arca.ExecutionAttempts.get(
-               Prima.Actor.in_athanor(fixture.athanor_id),
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), fixture.athanor_id),
                fixture.attempt
              )
 

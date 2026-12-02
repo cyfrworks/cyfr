@@ -244,10 +244,11 @@ defmodule Opus.Programs.TurnSessionTest do
                ended: nil
              }
 
-      assert [{_pid, {athanor, user, turn_id}}] =
+      assert [{_pid, {instance, {athanor, user, turn_id}}}] =
                Registry.lookup(Opus.Programs.Registry, {:terminal, id})
 
-      assert {athanor, user, turn_id} == {ctx.athanor_id, ctx.user_id, turn.id}
+      assert {instance, athanor, user, turn_id} ==
+               {ctx.instance, ctx.athanor_id, ctx.user_id, turn.id}
 
       # The person lists it, started by Aqua; the turn lists it too.
       assert {:ok, [%{session: ^id, by: :aqua, row_id: row_id}]} = Programs.running(ctx)
@@ -442,7 +443,7 @@ defmodule Opus.Programs.TurnSessionTest do
       )
 
       set_status(turn, "completed")
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
       :ok = :sys.resume(relays)
 
       assert {:error, :not_found} = Task.await(task, 5_000)
@@ -469,7 +470,7 @@ defmodule Opus.Programs.TurnSessionTest do
 
       assert key_of(id) == key
       set_status(turn, "completed")
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
 
       assert {:error, :not_found} = Task.await(task, 5_000)
       assert {:ok, []} = Programs.running(ctx)
@@ -827,7 +828,7 @@ defmodule Opus.Programs.TurnSessionTest do
 
       pid = terminal(id)
       ref = Process.monitor(pid)
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
     end
 
@@ -838,7 +839,7 @@ defmodule Opus.Programs.TurnSessionTest do
       {other, _open, _answer} = start!(ctx, second, row)
       session = open["session"]
 
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
       assert_receive {:session, "close", %{"session" => ^session}, _}, 2_000
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: :standing}, 2_000
       assert {:ok, [%{session: ^other}]} = Programs.running(ctx)
@@ -876,12 +877,16 @@ defmodule Opus.Programs.TurnSessionTest do
         })
 
       assert {:ok, id} =
-               Programs.start(Programs.browser(ctx.athanor_id, ctx.user_id), browser.id, %{
-                 rows: 50,
-                 cols: 200,
-                 args: [],
-                 held_by: self()
-               })
+               Programs.start(
+                 Programs.browser(ctx.instance, ctx.athanor_id, ctx.user_id),
+                 browser.id,
+                 %{
+                   rows: 50,
+                   cols: 200,
+                   args: [],
+                   held_by: self()
+                 }
+               )
 
       key = key_of(id)
       assert_receive {:session, "open", %{"key" => ^key}, _fields}, 2_000
@@ -901,7 +906,7 @@ defmodule Opus.Programs.TurnSessionTest do
       assert {:ok, :already_gone} = Programs.close(caller, id)
 
       set_status(turn, "completed")
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
       # sleep-ok: 100 ms after the turn ended in which Aqua's browser session must not end
       Process.sleep(100)
       assert {:ok, [%{session: ^id, by: :browser}]} = Programs.running(ctx)

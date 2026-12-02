@@ -20,7 +20,6 @@ defmodule Opus.Programs.SessionTest do
   alias Opus.Programs
 
   @root :crypto.strong_rand_bytes(32)
-  @generation_key {Arca.ControlPlane, :generation}
   @part_bytes Prima.LocusBackends.bounds().max_pack_part_bytes
   # The keeper's idle bound of a put and a start's wait for another, as the
   # shared vectors pin them.
@@ -34,18 +33,14 @@ defmodule Opus.Programs.SessionTest do
     Arca.Cache.init()
 
     base = Path.join(System.tmp_dir!(), "session_packs_#{System.unique_integer([:positive])}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(base, "seed"))
     File.mkdir_p!(Path.join(base, "seed/aqua"))
 
     ctx = Sanctum.TestContext.local()
+    Cyfr.Test.Lease.keep!(ctx.instance)
     fake = Scripted.start(self(), @root)
-
-    on_exit(fn ->
-      :persistent_term.erase(@generation_key)
-      Arca.ControlPlane.record(:unclaimed)
-      File.rm_rf!(base)
-    end)
+    on_exit(fn -> File.rm_rf!(base) end)
 
     box = Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
     assert_receive {:control, "hello", %{"g" => 1}, %{boot: "-"}}, 2_000
@@ -68,7 +63,12 @@ defmodule Opus.Programs.SessionTest do
       })
 
     {:ok, grant} =
-      Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch})
+      Programs.hold(%{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      })
 
     assert_receive {:control, "sync", %{"programs" => [program]}, _fields}, 2_000
     {grant, program}
@@ -88,7 +88,7 @@ defmodule Opus.Programs.SessionTest do
         key: "k#{System.unique_integer([:positive])}"
       })
 
-  # The box's one open of `lifetime`, `Opus.Programs.Session.open/2`.
+  # The box's one open of `lifetime`, `Opus.Programs.Session.open/3`.
   defp open(lifetime, holder \\ self()),
     do: Programs.box_open(lifetime, holder, %{}, System.system_time(:millisecond) + 15_000)
 
@@ -559,7 +559,7 @@ defmodule Opus.Programs.SessionTest do
 
     opening =
       Task.async(fn ->
-        Opus.Programs.Session.open(grant, %{
+        Opus.Programs.Session.open(ctx.instance, grant, %{
           lifetime: lifetime,
           loads_packs: true,
           within_ms: 1_500

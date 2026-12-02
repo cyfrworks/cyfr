@@ -134,7 +134,7 @@ defmodule Opus.Feeds do
          {:ok, binding} <- binding(args, shape),
          :ok <- authorize_profile(ctx, pinned, profile_id),
          {:ok, row} <- create(ctx, binding, pinned, profile_id) do
-      Opus.Schedules.Scheduler.add(row.id)
+      Opus.Schedules.Scheduler.add(ctx.instance, row.id)
 
       {:ok,
        %{
@@ -157,7 +157,7 @@ defmodule Opus.Feeds do
   def remove(%Context{} = ctx, binding_id) when is_binary(binding_id) do
     case CronSchedule.remove_feed(Context.actor(ctx), binding_id) do
       {:ok, row} ->
-        Opus.Schedules.Scheduler.remove(row.id)
+        Opus.Schedules.Scheduler.remove(ctx.instance, row.id)
         {:ok, %{removed: true, binding: row.id, feed: row.name}}
 
       {:error, reason} ->
@@ -366,14 +366,14 @@ defmodule Opus.Feeds do
   # The cap is read at the bind and counted in the insert's own
   # transaction; a cap the store cannot answer refuses, with no fallback.
   defp create(ctx, binding, pinned, profile_id) do
-    with {:ok, cap} <- feed_cap() do
+    with {:ok, cap} <- feed_cap(ctx.instance) do
       attrs = %{binding: binding, resolved_reference: pinned, profile_id: profile_id, cap: cap}
       created(CronSchedule.create_feed(Context.actor(ctx), attrs), binding, cap)
     end
   end
 
-  defp feed_cap do
-    case Arca.PlatformSettings.effective("max_feeds_per_athanor") do
+  defp feed_cap(instance) do
+    case Arca.PlatformSettings.effective(instance, "max_feeds_per_athanor") do
       {:ok, cap} when is_integer(cap) and cap >= 0 -> {:ok, cap}
       {:error, :unavailable} -> {:error, {:unavailable, "Feeds"}}
     end
@@ -471,7 +471,7 @@ defmodule Opus.Feeds do
   # the slot read before the run, the run's result accepted under both,
   # then published from the envelope the accept committed.
   defp refresh(ctx, row, binding, action, input, execution_id) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(ctx.instance),
          {:ok, seq} <- claim(ctx, row.id),
          {:ok, result} <- run(ctx, row, input, execution_id) do
       case accept(ctx, row.id, seq, result.output, slot) do

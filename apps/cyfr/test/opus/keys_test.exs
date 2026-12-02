@@ -15,13 +15,12 @@ defmodule Opus.KeysTest do
   alias Opus.Keys
   alias Prima.WorkerAuth
 
-  # Where `Arca.ControlPlane` keeps the generation this member recorded.
-  @generation_key {Arca.ControlPlane, :generation}
-
   setup do
+    # What the suite's opening cached (its generation among it) is put back
+    # when the test ends.
+    :ok = Cyfr.Test.Lease.keep!()
     previous = Keys.root()
     configured = Application.get_env(:cyfr, :locus_runtime_root)
-    generation = :persistent_term.get(@generation_key, :absent)
 
     on_exit(fn ->
       Application.put_env(:cyfr, :locus_runtime_root, previous)
@@ -30,10 +29,6 @@ defmodule Opus.KeysTest do
       if configured,
         do: Application.put_env(:cyfr, :locus_runtime_root, configured),
         else: Application.delete_env(:cyfr, :locus_runtime_root)
-
-      if generation == :absent,
-        do: :persistent_term.erase(@generation_key),
-        else: :persistent_term.put(@generation_key, generation)
     end)
 
     :ok
@@ -50,6 +45,7 @@ defmodule Opus.KeysTest do
   end
 
   test "the generation is the claim's, 1 without a claim, and refused when it is unknown" do
+    instance = Arca.Test.SuiteBoot.instance()
     claim = Application.fetch_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
@@ -59,28 +55,33 @@ defmodule Opus.KeysTest do
       end
     end)
 
-    :ok = Arca.ControlPlane.record_generation(7)
-    assert {:ok, 7} = Keys.generation()
+    :ok = Arca.ControlPlane.record_generation(instance, 7)
+    assert {:ok, 7} = Keys.generation(instance)
 
-    :ok = Arca.ControlPlane.record_generation(:none)
-    assert {:ok, 1} = Keys.generation()
+    :ok = Arca.ControlPlane.record_generation(instance, :none)
+    assert {:ok, 1} = Keys.generation(instance)
 
     # A member that claims the control plane and has recorded no
     # generation cannot say which it holds.
-    :ok = Arca.ControlPlane.forget_generation()
+    :ok = Arca.ControlPlane.forget_generation(instance)
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    assert {:error, :unavailable} = Keys.generation()
+    assert {:error, :unavailable} = Keys.generation(instance)
   end
 
   test "the generation is read from the cell's cached standing, at no query" do
     # Every assignment issued and every host call verified reads this, so
-    # it must stay a term read. `Arca.ControlPlane` answers it from a
-    # persistent term; nothing on this path may put a query behind it.
-    :ok = Arca.ControlPlane.record_generation(:none)
-    assert {:ok, 1} = Arca.Test.QueryCounter.assert_queries(0, fn -> Keys.generation() end)
+    # it must stay a cached read. `Arca.ControlPlane` answers it from the
+    # opening's cached row; nothing on this path may put a query behind it.
+    instance = Arca.Test.SuiteBoot.instance()
+    :ok = Arca.ControlPlane.record_generation(instance, :none)
 
-    :ok = Arca.ControlPlane.record_generation(9)
-    assert {:ok, 9} = Arca.Test.QueryCounter.assert_queries(0, fn -> Keys.generation() end)
+    assert {:ok, 1} =
+             Arca.Test.QueryCounter.assert_queries(0, fn -> Keys.generation(instance) end)
+
+    :ok = Arca.ControlPlane.record_generation(instance, 9)
+
+    assert {:ok, 9} =
+             Arca.Test.QueryCounter.assert_queries(0, fn -> Keys.generation(instance) end)
   end
 
   test "without one, each boot mints a root of its own" do

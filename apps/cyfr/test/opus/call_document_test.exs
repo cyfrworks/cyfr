@@ -25,7 +25,7 @@ defmodule Opus.CallDocumentTest do
       Path.join(System.tmp_dir!(), "call_document_#{System.unique_integer([:positive])}")
 
     on_exit(fn -> File.rm_rf!(test_path) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -33,6 +33,7 @@ defmodule Opus.CallDocumentTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "call_document_user_#{rand_id}",
         athanor_id: "ath_call_document_#{rand_id}",
         permissions: [:*],

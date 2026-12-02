@@ -23,7 +23,7 @@ defmodule Opus.AttemptReadThreadsTest do
   defp read_threads(fixture) do
     {:ok, threads} =
       Arca.Execution.read_threads(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), fixture.athanor_id),
         fixture.execution_id
       )
 
@@ -34,18 +34,18 @@ defmodule Opus.AttemptReadThreadsTest do
     dir =
       Path.join(System.tmp_dir!(), "attempt_read_threads_#{System.unique_integer([:positive])}")
 
-    previous = Application.get_env(:arca, :base_path)
+    previous = Application.get_env(:arca, :test_storage)
 
     on_exit(fn ->
       File.rm_rf!(dir)
 
       if previous,
-        do: Application.put_env(:arca, :base_path, previous),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, previous),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     File.mkdir_p!(dir)
-    Application.put_env(:arca, :base_path, dir)
+    Application.put_env(:arca, :test_storage, {:local, dir})
   end
 
   test "a read of a guest object joins the read threads it was written with, and one written with none joins none" do

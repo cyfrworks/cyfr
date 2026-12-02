@@ -22,23 +22,24 @@ defmodule Opus.Memory do
 
   ## The poller
 
-  Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint, while
-  an opening acts (`Arca.ControlPlane.owner/0`) and holds the `memory` claim
-  (`Arca.JobClaims`), leased for three polls. It
+  Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint for
+  each open CYFR whose opening acts (`Arca.ControlPlane.owner/1`) and
+  holds that CYFR's `memory` claim (`Arca.JobClaims`), leased for three
+  polls, and stores what it hears in that CYFR's file. It
   asks after the rev the endpoint's row last stored and pages by rev, at
   most `Prima.LocusPool.max_counters/0` counters of one endpoint in one
   poll, and stores each page under the claim and its slot
-  (`Arca.MemoryRecord.store/7`): a lost claim or slot stores and advances
+  (`Arca.MemoryRecord.store/8`): a lost claim or slot stores and advances
   nothing, and the poll stops there. A page of another boot asked with an
   old cursor stores nothing and starts the endpoint's boot again from 0.
   A counter of a day outside the `memory_retention_days` setting's window
   (before its first day, or after tomorrow) is dropped. Each poll first
-  forgets the endpoints it no longer asks (`Arca.MemoryRecord.forget/3`),
+  forgets the endpoints it no longer asks (`Arca.MemoryRecord.forget/4`),
   so one taken out of the configuration is no machine of the read.
 
   Before a page is stored the names of its programs and terminals are
   read from their rows, each in its own athanor's scope
-  (`Arca.McpServerStorage.list/1` under `Prima.Actor.in_athanor/1`): a
+  (`Arca.McpServerStorage.list/1` under `Prima.Actor.in_athanor/2`): a
   row's name, and whether a person reads it as a program, the browser
   (`Opus.Programs.Definition.browser?/1`) or a tool. A counter whose row
   is gone keeps what was read of it before.
@@ -76,6 +77,7 @@ defmodule Opus.Memory do
   counted at the keeper.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
 
   require Logger
@@ -169,14 +171,14 @@ defmodule Opus.Memory do
   cannot say.
   """
   @spec read(Sanctum.Context.t(), :mine | :everyone) :: {:ok, read()} | {:error, term()}
-  def read(%Sanctum.Context{scope: :athanor, athanor_id: athanor_id}, :mine)
+  def read(%Sanctum.Context{scope: :athanor, athanor_id: athanor_id} = ctx, :mine)
       when is_binary(athanor_id) and athanor_id != "" do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(ctx.instance, athanor_id)
 
     with {:ok, endpoints} <- MemoryRecord.endpoints(actor, Prima.LocusPool.fresh_ms()),
          {:ok, counters} <- MemoryRecord.counters(actor),
          {:ok, others} <- MemoryRecord.others_bytes(actor) do
-      {:ok, shape(endpoints, counters, others)}
+      {:ok, shape(ctx.instance, endpoints, counters, others)}
     end
   end
 
@@ -186,11 +188,11 @@ defmodule Opus.Memory do
       when is_binary(user_id) and user_id != "" do
     with false <- Sanctum.Context.key_bound?(ctx),
          {:ok, %Sanctum.Context{platform_admin: true}} <- Sanctum.Tenancy.revalidate(ctx) do
-      system = Prima.Actor.system()
+      system = Prima.Actor.system(ctx.instance)
 
       with {:ok, endpoints} <- MemoryRecord.endpoints(system, Prima.LocusPool.fresh_ms()),
            {:ok, counters} <- MemoryRecord.counters(system) do
-        {:ok, shape(endpoints, counters, %{})}
+        {:ok, shape(ctx.instance, endpoints, counters, %{})}
       end
     else
       {:error, :unavailable} -> {:error, :unavailable}
@@ -204,8 +206,8 @@ defmodule Opus.Memory do
   # The read's shape
   # ---------------------------------------------------------------------------
 
-  defp shape(endpoints, counters, others) do
-    people = people(counters)
+  defp shape(instance, endpoints, counters, others) do
+    people = people(instance, counters)
     # Whether each answered is the store's judgement, on its own clock.
     {answering, silent} = Enum.split_with(endpoints, & &1.answering)
 
@@ -230,13 +232,13 @@ defmodule Opus.Memory do
     end
   end
 
-  defp people(counters) do
+  defp people(instance, counters) do
     ids = counters |> Enum.map(& &1.athanor_id) |> Enum.uniq()
 
     # A record holds a handful of people; each athanor is read once.
     Map.new(ids, fn id ->
       name =
-        case Sanctum.Tenancy.Athanors.get(id) do
+        case Sanctum.Tenancy.Athanors.get(instance, id) do
           {:ok, athanor} -> Map.get(athanor, :slug)
           {:error, _reason} -> nil
         end
@@ -330,7 +332,7 @@ defmodule Opus.Memory do
   Start the poller. `opts`: `:programs` (`Opus.Programs.start_link/1`'s
   options, whose local box's URL and key it asks), `:endpoints` (the endpoints a test asks instead of the
   configured ones), `:owner` (the claim's owner; by default the activation
-  that holds the lease, `Arca.ControlPlane.owner/0`, read at each poll)
+  that acts for each CYFR, `Arca.ControlPlane.owner/1`, read at each poll)
   and `:name`. It
   starts only when `:memory_enabled` (default true) or `:endpoints` is
   given.
@@ -347,20 +349,21 @@ defmodule Opus.Memory do
   end
 
   @doc """
-  One poll, as the poller makes it, under `claim` and the member's
-  `slot`: the endpoints it no longer asks forgotten, then every endpoint
+  One poll of `instance`, as the poller makes it, under `claim` and the
+  member's `slot`: the endpoints it no longer asks forgotten, then every endpoint
   asked and its pages stored until its last, or until the claim or slot
   is lost. Answers each endpoint's outcome by name: the `after` it
   reached, or why it stopped.
   """
-  @spec poll([endpoint()], JobClaims.held(), map() | :none) :: %{String.t() => term()}
-  def poll(endpoints, %{} = claim, slot) when is_list(endpoints) do
-    case MemoryRecord.forget(claim, slot, Enum.map(endpoints, & &1.name)) do
+  @spec poll(Prima.Instance.t(), [endpoint()], JobClaims.held(), map() | :none) ::
+          %{String.t() => term()}
+  def poll(%Prima.Instance{} = instance, endpoints, %{} = claim, slot) when is_list(endpoints) do
+    case MemoryRecord.forget(instance, claim, slot, Enum.map(endpoints, & &1.name)) do
       {:ok, _forgotten} ->
-        keep_days = retention_days()
+        keep_days = retention_days(instance)
 
         Enum.reduce_while(endpoints, %{}, fn endpoint, acc ->
-          case poll_endpoint(endpoint, claim, slot, keep_days) do
+          case poll_endpoint(instance, endpoint, claim, slot, keep_days) do
             {:lost, why} -> {:halt, Map.put(acc, endpoint.name, {:lost, why})}
             outcome -> {:cont, Map.put(acc, endpoint.name, outcome)}
           end
@@ -375,8 +378,8 @@ defmodule Opus.Memory do
   defp lost_as({:error, :not_owner}), do: {:lost, :not_owner}
   defp lost_as({:error, reason}), do: {:unstored, reason}
 
-  defp retention_days do
-    {:ok, days} = Arca.PlatformSettings.effective("memory_retention_days")
+  defp retention_days(instance) do
+    {:ok, days} = Arca.PlatformSettings.effective(instance, "memory_retention_days")
     days
   end
 
@@ -421,7 +424,8 @@ defmodule Opus.Memory do
        endpoints:
          Keyword.get_lazy(opts, :endpoints, fn -> endpoints(Keyword.get(opts, :programs, [])) end),
        owner: Keyword.get(opts, :owner),
-       claim: nil,
+       # Each open CYFR's claim, by its id, as the last tick held it.
+       claims: %{},
        failing: %{}
      }}
   end
@@ -440,22 +444,31 @@ defmodule Opus.Memory do
   # bound: past it the poller is killed without this, and the claim waits
   # out its lease of three polls.
   @impl true
-  def terminate(_reason, %{claim: %{} = claim}) do
-    _ = JobClaims.release(claim)
+  def terminate(_reason, %{claims: claims}) do
+    Enum.each(claims, fn {_id, {instance, claim}} -> _ = JobClaims.release(instance, claim) end)
     :ok
   end
 
-  def terminate(_reason, _state), do: :ok
-
+  # One poll of each open CYFR, under its own claim and slot; a CYFR no
+  # opening acts for holds no claim of this poller's.
   defp tick(state) do
-    with {:ok, _acting} <- Arca.ControlPlane.owner(),
-         {:ok, owner} <- owner(state),
-         {:ok, claim} <- claim(owner),
-         {:ok, slot} <- Arca.ControlPlane.member_slot() do
-      outcomes = poll(state.endpoints, claim, slot)
-      %{state | claim: claim, failing: failing(outcomes, state.failing)}
+    Enum.reduce(Cyfr.Instances.open_instances(), %{state | claims: %{}}, &tick(&2, &1))
+  end
+
+  defp tick(state, instance) do
+    with {:ok, _acting} <- Arca.ControlPlane.owner(instance),
+         {:ok, owner} <- owner(state, instance),
+         {:ok, claim} <- claim(instance, owner),
+         {:ok, slot} <- Arca.ControlPlane.member_slot(instance) do
+      outcomes = poll(instance, state.endpoints, claim, slot)
+
+      %{
+        state
+        | claims: Map.put(state.claims, instance.id, {instance, claim}),
+          failing: failing(outcomes, state.failing)
+      }
     else
-      _not_this_member -> %{state | claim: nil}
+      _not_this_member -> state
     end
   end
 
@@ -477,21 +490,27 @@ defmodule Opus.Memory do
 
   # The claim's owner: a test's own, or the open activation, read at each
   # poll since the poller lives across openings.
-  defp owner(%{owner: nil}), do: Arca.ControlPlane.owner()
-  defp owner(%{owner: owner}), do: {:ok, owner}
+  defp owner(%{owner: nil}, instance), do: Arca.ControlPlane.owner(instance)
+  defp owner(%{owner: owner}, _instance), do: {:ok, owner}
 
   # The claim, its lease moved three polls on: a live claim of this owner
   # answers itself unchanged, so it is renewed here.
-  defp claim(owner) do
-    with {:ok, claim} <- JobClaims.claim(@kind, JobClaims.instance_key(), owner, @lease_ms) do
-      JobClaims.renew(claim, @lease_ms)
+  defp claim(instance, owner) do
+    with {:ok, claim} <-
+           JobClaims.claim(instance, @kind, JobClaims.instance_key(), owner, @lease_ms) do
+      JobClaims.renew(instance, claim, @lease_ms)
     end
   end
 
-  defp poll_endpoint(endpoint, claim, slot, keep_days) do
-    after_rev = stored_after(endpoint.name)
+  defp poll_endpoint(instance, endpoint, claim, slot, keep_days) do
+    after_rev = stored_after(instance, endpoint.name)
     pages = div(Prima.LocusPool.max_counters(), Prima.LocusPool.report_counters())
-    page(%{endpoint: endpoint, claim: claim, slot: slot, keep_days: keep_days}, after_rev, pages)
+
+    page(
+      %{instance: instance, endpoint: endpoint, claim: claim, slot: slot, keep_days: keep_days},
+      after_rev,
+      pages
+    )
   end
 
   defp page(_poll, after_rev, 0), do: {:ok, after_rev}
@@ -515,15 +534,17 @@ defmodule Opus.Memory do
   end
 
   defp store(poll, after_rev, report) do
-    %{endpoint: endpoint, claim: claim, slot: slot, keep_days: keep_days} = poll
+    %{instance: instance, endpoint: endpoint, claim: claim, slot: slot, keep_days: keep_days} =
+      poll
 
     case MemoryRecord.store(
+           instance,
            claim,
            slot,
            endpoint.name,
            after_rev,
            report,
-           names(report),
+           names(instance, report),
            keep_days
          ) do
       {:ok, stored} -> {:ok, stored}
@@ -533,8 +554,9 @@ defmodule Opus.Memory do
     end
   end
 
-  defp stored_after(name) do
-    with {:ok, rows} <- MemoryRecord.endpoints(Prima.Actor.system(), Prima.LocusPool.fresh_ms()),
+  defp stored_after(instance, name) do
+    with {:ok, rows} <-
+           MemoryRecord.endpoints(Prima.Actor.system(instance), Prima.LocusPool.fresh_ms()),
          %{after: after_rev} <- Enum.find(rows, &(&1.endpoint == name)) do
       after_rev
     else
@@ -544,14 +566,14 @@ defmodule Opus.Memory do
 
   # The names of the page's programs and terminals, each read from its
   # row in its own athanor's scope.
-  defp names(report) do
+  defp names(instance, report) do
     report.counters
     |> Enum.filter(
       &(&1.kind in ~w(program terminal) and is_binary(&1.athanor) and is_binary(&1.subject))
     )
     |> Enum.group_by(& &1.athanor, & &1.subject)
     |> Enum.flat_map(fn {athanor, subjects} ->
-      case Arca.McpServerStorage.list(Prima.Actor.in_athanor(athanor)) do
+      case Arca.McpServerStorage.list(Prima.Actor.in_athanor(instance, athanor)) do
         {:ok, rows} ->
           for row <- rows, row.id in subjects do
             {{athanor, row.id}, %{name: row.name, shown: shown(row)}}

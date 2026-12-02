@@ -10,7 +10,7 @@ defmodule Opus.Browser do
   folder, which keeps every site the person signs in to there for each
   later turn: a person who signs it in to CYFR gives Aqua that session.
   The browser is the person's: its session's owner is the
-  person's browser (`Opus.Programs.browser/2`, named here and nowhere
+  person's browser (`Opus.Programs.browser/3`, named here and nowhere
   else), not a turn, so it outlasts the turn that started it and serves
   every later turn of that person.
 
@@ -29,7 +29,7 @@ defmodule Opus.Browser do
   and watch, and what cannot be shown, a thread or parent that is gone or
   a workspace thread with no opening, is refused with nothing started, so
   work kept apart never has a window in the person's Chrome. Ending work
-  (an unwatch, a held request's end, an answer, `stop/2`, the idle stop)
+  (an unwatch, a held request's end, an answer, `stop/3`, the idle stop)
   goes by its holder, watch, request or session and reads no thread. Everything below holds of each
   alike: its holder, its setting, its idle stop, its puts and their calls.
 
@@ -63,11 +63,11 @@ defmodule Opus.Browser do
   it reads the setting, and it reads the setting, through the check
   `act/4` or `watch/4` was handed, before it starts anything; turning the
   setting off writes it before it stops the holder it finds by that name
-  (`stop/2`). So a holder the stop did not find registered after the
+  (`stop/3`). So a holder the stop did not find registered after the
   write, reads the setting off, starts nothing and ends, answering what
   it holds `:turned_off`. It ends the session at its idle stop (no action
   and no watch for the `browser_idle_ms` platform setting's time), on
-  `stop/2` (the browser setting went off), and the
+  `stop/3` (the browser setting went off), and the
   session ends as any does: its program exits, the person closes it from
   what is running, its row changes, its person no longer stands. Every
   request waiting then is answered, and the profile stays in its folder.
@@ -149,9 +149,9 @@ defmodule Opus.Browser do
   body is past `Opus.Browser.Frame.call_max_body/0`, with the wire's
   refusal of its arguments; neither is announced.
 
-  `answer/5` answers a held call once and forgets it; an answer that one
+  `answer/6` answers a held call once and forgets it; an answer that one
   frame to the driver does not hold is answered with a refusal in its
-  place. `held/4` names the process that holds a call, which the holder
+  place. `held/5` names the process that holds a call, which the holder
   monitors: its death answers the call `unavailable`. It answers that
   process the holder's own pid, which it monitors in turn: the holder's
   end, however it comes, ends every call it holds, and a holder killed
@@ -186,7 +186,7 @@ defmodule Opus.Browser do
   past it; a caller whose wait ran out withdraws it. A watch ends with
   `{:ended, reason}` once, and nothing after: on
   `unwatch/1`, the viewer's exit, a newer watch of its window
-  (`:replaced`), `stop/2`, or the session's end. Once it ended, no image
+  (`:replaced`), `stop/3`, or the session's end. Once it ended, no image
   of its cast and no input of its viewer goes anywhere. After a
   replacement tail every cast is ended and asked for anew, so an image
   cut there is never shown and the cast goes on with the next. A watch
@@ -194,6 +194,7 @@ defmodule Opus.Browser do
   are watched at once (`:too_many_watches`).
   """
 
+  use Prima.InstanceParticipant
   use GenServer, restart: :temporary
 
   alias Cyfr.Bus.{PageCall, ThreadListed}
@@ -239,17 +240,19 @@ defmodule Opus.Browser do
   def put_bound, do: %{files: Frame.put_max_files(), bytes: Frame.put_max_bytes()}
 
   @doc """
-  The athanor's row of Aqua's browser `chrome`, the person's unless
-  named: `{:ok, row}`, `{:error, :not_added}` when it holds none,
+  `instance`'s athanor's row of Aqua's browser `chrome`, the person's
+  unless named: `{:ok, row}`, `{:error, :not_added}` when it holds none,
   `{:error, :not_browser}` for a row of the browser's name with another
   definition, `{:error, :disabled}` for one that is disabled. A turn's
   action in a thread kept apart is refused these as `{:apart, reason}`.
   """
-  @spec row(String.t(), Programs.Definition.chrome()) :: {:ok, map()} | {:error, term()}
-  def row(athanor_id, chrome \\ :person) when is_binary(athanor_id) do
+  @spec row(Prima.Instance.t(), String.t(), Programs.Definition.chrome()) ::
+          {:ok, map()} | {:error, term()}
+  def row(%Prima.Instance{} = instance, athanor_id, chrome \\ :person)
+      when is_binary(athanor_id) do
     name = Programs.Definition.browser_name(chrome)
 
-    case Arca.McpServerStorage.list(Prima.Actor.in_athanor(athanor_id)) do
+    case Arca.McpServerStorage.list(Prima.Actor.in_athanor(instance, athanor_id)) do
       {:ok, rows} ->
         case Enum.find(rows, &(&1.name == name)) do
           nil -> {:error, :not_added}
@@ -299,7 +302,7 @@ defmodule Opus.Browser do
   caller that is no running turn of a standing person, `:too_many_windows`,
   `:not_added`, `:not_browser`, `:disabled`, `:unavailable` (the
   response is gone or did not come in time), `{:ended, reason}` (the
-  session ended under the request), `:turned_off` (`stop/2` meanwhile),
+  session ended under the request), `:turned_off` (`stop/3` meanwhile),
   `:too_large`, or a start's refusal.
 
   `start` answers, when it is called, whether the person's browser
@@ -311,12 +314,12 @@ defmodule Opus.Browser do
   """
   @spec act(Programs.caller(), String.t(), map(), start()) ::
           {:ok, map()} | {:error, term()}
-  def act({:turn, _ctx, lineage} = caller, op, args, start)
+  def act({:turn, ctx, lineage} = caller, op, args, start)
       when op in @ops and is_map(args) and is_function(start, 0) do
     with {:ok, {athanor_id, user_id, turn_id}} <- turn(caller),
          window when is_binary(window) <- Map.get(lineage, "thread_id"),
-         {:ok, chrome} <- chrome(athanor_id, window),
-         {:ok, pid} <- holder(athanor_id, user_id, chrome) do
+         {:ok, chrome} <- chrome(ctx.instance, athanor_id, window),
+         {:ok, pid} <- holder(ctx.instance, athanor_id, user_id, chrome) do
       # What a turn types, an address it opens and a page it writes travel
       # as their JSON in an `Opus.Programs.Output`, which shows its size
       # alone, so no debug log, status or crash report prints them.
@@ -360,7 +363,7 @@ defmodule Opus.Browser do
   """
   @spec put(Programs.caller(), put(), start()) :: {:ok, map()} | {:error, term()}
   def put(
-        {:turn, _ctx, lineage} = caller,
+        {:turn, ctx, lineage} = caller,
         %{root: root, entry: entry, files: [_ | _] = files} = put,
         start
       )
@@ -368,8 +371,8 @@ defmodule Opus.Browser do
     with :ok <- within_bound(files),
          {:ok, {athanor_id, user_id, turn_id}} <- turn(caller),
          window when is_binary(window) <- Map.get(lineage, "thread_id"),
-         {:ok, chrome} <- chrome(athanor_id, window),
-         {:ok, pid} <- holder(athanor_id, user_id, chrome) do
+         {:ok, chrome} <- chrome(ctx.instance, athanor_id, window),
+         {:ok, pid} <- holder(ctx.instance, athanor_id, user_id, chrome) do
       manifest = %{
         "root" => root,
         "entry" => entry,
@@ -450,8 +453,8 @@ defmodule Opus.Browser do
       when is_binary(window) and window != "" and width in 16..4096 and height in 16..4096 and
              is_function(start, 0) do
     with {:ok, {athanor_id, user_id}} <- person_of(ctx),
-         {:ok, chrome} <- chrome(athanor_id, window),
-         {:ok, pid} <- holder(athanor_id, user_id, chrome) do
+         {:ok, chrome} <- chrome(ctx.instance, athanor_id, window),
+         {:ok, pid} <- holder(ctx.instance, athanor_id, user_id, chrome) do
       ask(pid, window, %{width: width, height: height}, start)
     end
   end
@@ -569,46 +572,48 @@ defmodule Opus.Browser do
   end
 
   @doc """
-  End the person's browsers, both, as the browser setting going off does:
-  every request waiting is answered `:turned_off`, and each session is
-  closed, its profile kept. A session of either row that no holder holds
-  is closed too. Answers once the close was asked, without waiting
+  End the person's browsers in `instance`, both, as the browser setting
+  going off does: every request waiting is answered `:turned_off`, and
+  each session is closed, its profile kept. A session of either row that
+  no holder holds is closed too. Answers once the close was asked, without waiting
   for a start under way: the session that start brings up is sent
   nothing and is closed as soon as the start answers, and its Chrome,
   started so that it reaches nothing by itself, has reached nothing.
   """
-  @spec stop(String.t(), String.t()) :: :ok
-  def stop(athanor_id, user_id) when is_binary(athanor_id) and is_binary(user_id) do
-    browser = Programs.browser(athanor_id, user_id)
+  @spec stop(Prima.Instance.t(), String.t(), String.t()) :: :ok
+  def stop(%Prima.Instance{} = instance, athanor_id, user_id)
+      when is_binary(athanor_id) and is_binary(user_id) do
+    browser = Programs.browser(instance, athanor_id, user_id)
 
     for chrome <- @chromes do
-      case lookup(athanor_id, user_id, chrome) do
-        nil -> close_running(browser, row_id(athanor_id, chrome))
-        pid -> stop_holder(pid, browser, athanor_id, chrome)
+      case lookup(instance, athanor_id, user_id, chrome) do
+        nil -> close_running(browser, row_id(instance, athanor_id, chrome))
+        pid -> stop_holder(pid, browser, instance, athanor_id, chrome)
       end
     end
 
     :ok
   end
 
-  defp stop_holder(pid, browser, athanor_id, chrome) do
+  defp stop_holder(pid, browser, instance, athanor_id, chrome) do
     GenServer.call(pid, :stop, @start_ms)
   catch
-    :exit, _ -> close_running(browser, row_id(athanor_id, chrome))
+    :exit, _ -> close_running(browser, row_id(instance, athanor_id, chrome))
   end
 
   @doc """
-  The windows the person's browsers hold now, in either Chrome, each named
-  by its thread; none when no browser of theirs runs.
+  The windows the person's browsers in `instance` hold now, in either
+  Chrome, each named by its thread; none when no browser of theirs runs.
   """
-  @spec windows(String.t(), String.t()) :: [String.t()]
-  def windows(athanor_id, user_id) when is_binary(athanor_id) and is_binary(user_id),
-    do: Enum.flat_map(holders(athanor_id, user_id), &holder_call(&1, :windows, []))
+  @spec windows(Prima.Instance.t(), String.t(), String.t()) :: [String.t()]
+  def windows(%Prima.Instance{} = instance, athanor_id, user_id)
+      when is_binary(athanor_id) and is_binary(user_id),
+      do: Enum.flat_map(holders(instance, athanor_id, user_id), &holder_call(&1, :windows, []))
 
-  @doc "Whether either of the person's browsers holds a session now."
-  @spec running?(String.t(), String.t()) :: boolean()
-  def running?(athanor_id, user_id) do
-    match?({:ok, [_ | _]}, Programs.running(Programs.browser(athanor_id, user_id)))
+  @doc "Whether either of the person's browsers in `instance` holds a session now."
+  @spec running?(Prima.Instance.t(), String.t(), String.t()) :: boolean()
+  def running?(%Prima.Instance{} = instance, athanor_id, user_id) do
+    match?({:ok, [_ | _]}, Programs.running(Programs.browser(instance, athanor_id, user_id)))
   end
 
   @doc """
@@ -616,31 +621,33 @@ defmodule Opus.Browser do
   `status` and `body`, the wire's answer, once; the call is then
   forgotten. An answer that one frame to the driver does not hold is
   answered with the wire's refusal in its place. A request the person's
-  browser does not hold, unknown, answered or ended, writes nothing.
+  browser in `instance` does not hold, unknown, answered or ended, writes
+  nothing.
   """
-  @spec answer(String.t(), String.t(), String.t(), 100..599, binary()) :: :ok
-  def answer(athanor_id, user_id, request, status, body)
+  @spec answer(Prima.Instance.t(), String.t(), String.t(), String.t(), 100..599, binary()) :: :ok
+  def answer(%Prima.Instance{} = instance, athanor_id, user_id, request, status, body)
       when is_binary(athanor_id) and is_binary(user_id) and is_binary(request) and
              status in 100..599 and is_binary(body) do
     # What a reagent answers a page travels as an `Opus.Programs.Output`,
     # which shows its size alone. The holder that holds the request
     # answers it; another writes nothing.
     answer = {:answer, request, status, Programs.Output.new(body)}
-    Enum.each(holders(athanor_id, user_id), &holder_call(&1, answer, :ok))
+    Enum.each(holders(instance, athanor_id, user_id), &holder_call(&1, answer, :ok))
   end
 
   @doc """
-  The process `pid` now holds the page's call `request`, as a thread's
-  runner does. The browser monitors it: should it die before the call is
-  answered, the call is answered the wire's `unavailable` refusal and its
-  end is announced. Answers the browser's holder, which `pid` monitors:
-  the call ends with it. A request the browser does not hold is passed
-  over, answered `:gone`.
+  The process `pid` now holds the page's call `request` of the person's
+  browser in `instance`, as a thread's runner does. The browser monitors
+  it: should it die before the call is answered, the call is answered the
+  wire's `unavailable` refusal and its end is announced. Answers the
+  browser's holder, which `pid` monitors: the call ends with it. A request
+  the browser does not hold is passed over, answered `:gone`.
   """
-  @spec held(String.t(), String.t(), String.t(), pid()) :: {:ok, pid()} | :gone
-  def held(athanor_id, user_id, request, pid)
+  @spec held(Prima.Instance.t(), String.t(), String.t(), String.t(), pid()) ::
+          {:ok, pid()} | :gone
+  def held(%Prima.Instance{} = instance, athanor_id, user_id, request, pid)
       when is_binary(athanor_id) and is_binary(user_id) and is_binary(request) and is_pid(pid) do
-    holders(athanor_id, user_id)
+    holders(instance, athanor_id, user_id)
     |> Enum.map(&holder_call(&1, {:held, request, pid}, :gone))
     |> Enum.find(:gone, &match?({:ok, _holder}, &1))
   end
@@ -661,8 +668,9 @@ defmodule Opus.Browser do
   # and nothing opens or starts: a thread or a crew thread's parent whose
   # row is gone, a workspace thread whose first row is not its opening, a
   # read that fails. An empty read never means the person's.
-  defp chrome(athanor_id, thread_id) when is_binary(athanor_id) and is_binary(thread_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp chrome(instance, athanor_id, thread_id)
+       when is_binary(athanor_id) and is_binary(thread_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     case Arca.ThreadStorage.get(actor, thread_id) do
       {:ok, %{kind: "crew", parent_id: parent}} when is_binary(parent) ->
@@ -695,26 +703,45 @@ defmodule Opus.Browser do
     end
   end
 
-  defp lookup(athanor_id, user_id, chrome) do
+  # The person's holder of `chrome` in `instance`: one another CYFR
+  # registered under the same athanor, person and Chrome is none.
+  defp lookup(instance, athanor_id, user_id, chrome) do
     if Process.whereis(@registry) do
       case Registry.lookup(@registry, {athanor_id, user_id, chrome}) do
-        [{pid, _}] -> pid
-        [] -> nil
+        [{pid, %Prima.Instance{} = registered}] ->
+          if Prima.Instance.same?(registered, instance), do: pid
+
+        _none_or_another ->
+          nil
       end
     end
   end
 
   # The person's holders now, one for each of their browsers that runs.
-  defp holders(athanor_id, user_id),
-    do: for(chrome <- @chromes, pid <- List.wrap(lookup(athanor_id, user_id, chrome)), do: pid)
+  defp holders(instance, athanor_id, user_id) do
+    for chrome <- @chromes,
+        pid <- List.wrap(lookup(instance, athanor_id, user_id, chrome)),
+        do: pid
+  end
 
-  defp holder(athanor_id, user_id, chrome) do
-    case lookup(athanor_id, user_id, chrome) do
+  defp holder(instance, athanor_id, user_id, chrome) do
+    case lookup(instance, athanor_id, user_id, chrome) do
       nil ->
-        case DynamicSupervisor.start_child(@holders, {__MODULE__, {athanor_id, user_id, chrome}}) do
-          {:ok, pid} -> {:ok, pid}
-          {:error, {:already_started, pid}} -> {:ok, pid}
-          {:error, _reason} -> {:error, :unavailable}
+        case DynamicSupervisor.start_child(
+               @holders,
+               {__MODULE__, {instance, athanor_id, user_id, chrome}}
+             ) do
+          {:ok, pid} ->
+            {:ok, pid}
+
+          # One started meanwhile is this CYFR's only when its entry says so.
+          {:error, {:already_started, pid}} ->
+            if lookup(instance, athanor_id, user_id, chrome) == pid,
+              do: {:ok, pid},
+              else: {:error, :unavailable}
+
+          {:error, _reason} ->
+            {:error, :unavailable}
         end
 
       pid ->
@@ -724,8 +751,8 @@ defmodule Opus.Browser do
     :exit, _ -> {:error, :unavailable}
   end
 
-  defp row_id(athanor_id, chrome) do
-    case row(athanor_id, chrome) do
+  defp row_id(instance, athanor_id, chrome) do
+    case row(instance, athanor_id, chrome) do
       {:ok, row} -> row.id
       {:error, _none} -> nil
     end
@@ -751,19 +778,21 @@ defmodule Opus.Browser do
   # The holder
   # ===========================================================================
 
+  # A holder is registered under its athanor, person and Chrome, beside
+  # the CYFR whose they are (`lookup/4`), and acts in that CYFR alone.
   @doc false
-  def start_link({athanor_id, user_id, chrome}),
+  def start_link({%Prima.Instance{} = instance, athanor_id, user_id, chrome}),
     do:
-      GenServer.start_link(__MODULE__, {athanor_id, user_id, chrome},
-        name: {:via, Registry, {@registry, {athanor_id, user_id, chrome}}}
+      GenServer.start_link(__MODULE__, {instance, athanor_id, user_id, chrome},
+        name: {:via, Registry, {@registry, {athanor_id, user_id, chrome}, instance}}
       )
 
   @impl true
-  def init({athanor_id, user_id, chrome}) do
+  def init({instance, athanor_id, user_id, chrome}) do
     Process.flag(:trap_exit, true)
     owner = self()
-    browser = Programs.browser(athanor_id, user_id)
-    actor = Prima.Actor.in_athanor(athanor_id)
+    browser = Programs.browser(instance, athanor_id, user_id)
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     # Its person's list of threads, on every member: what puts a thread
     # away is announced there (the moduledoc's "A window whose thread is
     # put away").
@@ -771,6 +800,7 @@ defmodule Opus.Browser do
 
     {:ok,
      %{
+       instance: instance,
        athanor_id: athanor_id,
        user_id: user_id,
        chrome: chrome,
@@ -1097,7 +1127,7 @@ defmodule Opus.Browser do
   def handle_info({:write_failed, _control, _reason}, state), do: {:noreply, state}
 
   def handle_info({:idle, token}, %{idle: {_timer, token}} = state) do
-    left = idle_ms() - (now() - state.last_act)
+    left = idle_ms(state.instance) - (now() - state.last_act)
 
     if state.pending == %{} and state.queued == [] and state.watches == %{} and left <= 0,
       do: {:stop, :normal, close_session(%{state | idle: nil})},
@@ -1121,7 +1151,7 @@ defmodule Opus.Browser do
 
   # A holder that stops for any reason leaves no session it held running.
   # Every call it held ends with it, which their holders hear by their
-  # monitors of it (`held/4`), a holder killed outright as well.
+  # monitors of it (`held/5`), a holder killed outright as well.
   @impl true
   def terminate(_reason, state) do
     _ = close_session(state)
@@ -1173,19 +1203,19 @@ defmodule Opus.Browser do
   end
 
   defp start_session(state, start) do
-    %{athanor_id: athanor_id, browser: browser, chrome: chrome} = state
+    %{instance: instance, athanor_id: athanor_id, browser: browser, chrome: chrome} = state
     Process.send_after(self(), :hello_expired, @start_ms)
     holder = self()
 
     # The session is held by this process from the moment it is asked for,
     # not by the task that asks: it ends with this holder, however either
     # ends. The setting is read here, by a holder already registered, before
-    # anything starts: one `stop/2` did not find reads it off.
+    # anything starts: one `stop/3` did not find reads it off.
     task =
       Task.async(fn ->
         with {:ok, person} <- started_as(start.()),
              {:ok, args} <- Frame.start_args(person),
-             {:ok, row} <- athanor_id |> row(chrome) |> of_chrome(chrome),
+             {:ok, row} <- instance |> row(athanor_id, chrome) |> of_chrome(chrome),
              :ok <- close_running(browser, row.id) do
           Programs.start(browser, row.id, %{rows: @rows, cols: @cols, args: args, held_by: holder})
         end
@@ -1356,12 +1386,12 @@ defmodule Opus.Browser do
   defp announce(state, kind, window, request, fields \\ []) do
     page_call =
       PageCall.new(
-        Prima.Actor.in_athanor(state.athanor_id),
+        Prima.Actor.in_athanor(state.instance, state.athanor_id),
         kind,
         [user_id: state.user_id, thread_id: window, request: request] ++ fields
       )
 
-    _ = Cyfr.Bus.broadcast_global(Cyfr.Bus.page_calls(), page_call)
+    _ = Cyfr.Bus.broadcast_global(state.instance, Cyfr.Bus.page_calls(), page_call)
     state
   end
 
@@ -1626,7 +1656,7 @@ defmodule Opus.Browser do
 
     state.windows
     |> Enum.reject(&(&1 in closing))
-    |> Enum.filter(&put_away?(state.athanor_id, &1))
+    |> Enum.filter(&put_away?(state.instance, state.athanor_id, &1))
     |> Enum.reduce(state, fn window, state ->
       send_request(state, %{
         kind: :close,
@@ -1643,8 +1673,8 @@ defmodule Opus.Browser do
   # Whether the thread a window is named by is put away, read now: gone or
   # archived, or, for a crew member's thread, its room gone or archived.
   # A read that fails keeps the window.
-  defp put_away?(athanor_id, thread_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp put_away?(instance, athanor_id, thread_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     case Arca.ThreadStorage.get(actor, thread_id) do
       {:ok, %{kind: "crew", parent_id: room}} when is_binary(room) -> room_put_away?(actor, room)
@@ -1859,7 +1889,7 @@ defmodule Opus.Browser do
     if state.phase == :ready and state.pending == %{} and state.queued == [] and
          state.watches == %{} do
       token = make_ref()
-      left = max(idle_ms() - (now() - state.last_act), 0)
+      left = max(idle_ms(state.instance) - (now() - state.last_act), 0)
       %{state | idle: {Process.send_after(self(), {:idle, token}, left), token}}
     else
       %{state | idle: nil}
@@ -1928,12 +1958,12 @@ defmodule Opus.Browser do
     end
   end
 
-  defp idle_ms, do: setting("browser_idle_ms")
+  defp idle_ms(instance), do: setting(instance, "browser_idle_ms")
 
   # Both settings the holder reads are positive whole numbers, as their
-  # validators admit them.
-  defp setting(key) do
-    case Arca.PlatformSettings.effective(key) do
+  # validators admit them; each is its CYFR's.
+  defp setting(instance, key) do
+    case Arca.PlatformSettings.effective(instance, key) do
       {:ok, value} when is_integer(value) and value > 0 -> value
     end
   end

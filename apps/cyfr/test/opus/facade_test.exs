@@ -36,10 +36,10 @@ defmodule Opus.FacadeTest do
     count_by_request: 2,
     # What follows a turn's end, after its commit, for the descendants its
     # terminal write settled: Aqua's turn-end sites (`Aqua.Tape`) call it.
-    descendants_settled: 1,
+    descendants_settled: 2,
     end_schedule_turn: 4,
-    end_turn_programs: 2,
-    events_since: 3,
+    end_turn_programs: 3,
+    events_since: 4,
     feeds: 1,
     get: 2,
     # What a standing grant leaves out of what its source asks for now,
@@ -51,6 +51,7 @@ defmodule Opus.FacadeTest do
     # Who used what memory, which the Programs and Settings pages read
     # (`Opus.Memory`).
     memory: 2,
+    participants: 0,
     pause_turn_root: 3,
     read_threads: 2,
     release_turn_root: 3,
@@ -66,8 +67,8 @@ defmodule Opus.FacadeTest do
     # bounds at every write: one wording for both.
     schedule_fire_text: 2,
     service: 0,
-    start_lease_watch: 2,
     start_lease_watch: 3,
+    start_lease_watch: 4,
     start_root: 5,
     stop_lease_watch: 1,
     subscribe_events: 2,
@@ -89,7 +90,9 @@ defmodule Opus.FacadeTest do
     # This process holds the keeper, so a kill the stop let through would
     # end the test with it.
     assert {:ok, keeper} =
-             Opus.start_lease_watch("exe_facade", "att_facade", tick_ms: 60_000)
+             Opus.start_lease_watch(Arca.Test.SuiteBoot.instance(), "exe_facade", "att_facade",
+               tick_ms: 60_000
+             )
 
     # The keeper watches its holder from its own process: the stop waits
     # for that watch, so it lands after it.

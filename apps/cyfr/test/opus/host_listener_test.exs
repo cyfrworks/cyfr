@@ -334,7 +334,9 @@ defmodule Opus.HostListenerTest do
                  "purpose" => "fetch"
                })
 
-      {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
+      {:ok, rows} =
+        Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
+
       assert [row] = Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
       assert row.event_type == "domain_blocked" and row.decision == "denied"
       assert row.decision_reason == "fetch: host outside.example.org is not in the egress domains"
@@ -352,7 +354,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "lapsed"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
     end
@@ -467,7 +469,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 
@@ -484,8 +486,8 @@ defmodule Opus.HostListenerTest do
           service_id: @service
         )
 
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      :ok = Cyfr.Test.Lease.keep!()
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert {503, %{"error" => "lost"}} = attach(url, fixture)
       assert {503, %{"error" => "unavailable"}} = report(url, fixture)
@@ -495,7 +497,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
     end
@@ -562,9 +564,9 @@ defmodule Opus.HostListenerTest do
     end
 
     @tag :capture_log
-    test "a call on an attempt its runner's exit lapsed is answered ended before its body", %{
-      url: url
-    } do
+    test "a call on an attempt its runner's exit lapsed is answered lost before its body: " <>
+           "its attempt is open in no CYFR",
+         %{url: url} do
       fixture =
         AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
 
@@ -573,7 +575,7 @@ defmodule Opus.HostListenerTest do
       assert {:error, {:uncertain, "Execution terminated: runner stopped without cleanup"}} =
                AttemptWaiter.await(fixture.pid, fixture.close)
 
-      assert {200, %{"v" => 4, "error" => "ended"}} == push(url, fixture, "after the lapse")
+      assert {401, %{"v" => 4, "error" => "lost"}} == push(url, fixture, "after the lapse")
     end
   end
 
@@ -584,7 +586,7 @@ defmodule Opus.HostListenerTest do
       test_path =
         Path.join(System.tmp_dir!(), "host_listener_ended_#{System.unique_integer([:positive])}")
 
-      Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
       ctx = Sanctum.TestContext.local(:api)
 
       on_exit(fn ->
@@ -607,10 +609,11 @@ defmodule Opus.HostListenerTest do
 
     @tag :capture_log
     test "a cancel that lands after the listener passed a child's fail is answered ended by its " <>
-           "attempt, and a complete after the attempt stopped by the listener, before its body",
+           "attempt, and a complete after the attempt stopped is lost by the listener, before " <>
+           "its body: its attempt is open in no CYFR",
          %{ctx: ctx, listener: listener, url: url} do
       %{child: child} = admitted!(ctx)
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
       watch = Process.monitor(pid)
 
       # The child's attempt is held, so the fail the listener passed waits in
@@ -636,23 +639,29 @@ defmodule Opus.HostListenerTest do
       assert {fence, runner} == {child.fence, child.runner}
 
       port = HostListener.port(listener)
+      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
 
       log =
         capture_log(fn ->
-          assert unread_answer(port, child, :complete, [], child.keys.seal) ==
-                   %{"v" => 4, "error" => "ended"}
+          assert {401, %{"connection" => "close"}, %{"v" => 4, "error" => "lost"}} ==
+                   unread_post(port, WorkerWire.host_route(:complete), [
+                     live_header(child,
+                       ts: now(),
+                       nonce: "n_#{System.unique_integer([:positive])}"
+                     )
+                   ])
         end)
 
-      assert log =~ "complete refused ended"
+      assert log =~ "complete refused: the attempt it names is open in no CYFR"
       assert ended_row(child) == ended
     end
 
     @tag :capture_log
-    test "a child its parent's close ended is answered ended before the body once its attempt " <>
-           "stopped; another runner, another fence and a renewal are lost",
+    test "a child its parent's close ended is answered lost before the body once its attempt " <>
+           "stopped, whatever the call names: its attempt is open in no CYFR",
          %{ctx: ctx, listener: listener} do
       %{parent: parent, child: child} = admitted!(ctx)
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
       watch = Process.monitor(pid)
 
       outcome = AttemptFixtures.outcome(parent, "completed", %{"output" => %{"done" => true}})
@@ -662,6 +671,7 @@ defmodule Opus.HostListenerTest do
 
       # The parent's close stopped the child's attempt.
       assert_receive {:DOWN, ^watch, :process, ^pid, :normal}, 5_000
+      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
 
       ended = ended_row(child)
       assert %{status: "failed", error_message: "Parent execution ended"} = ended.execution
@@ -677,41 +687,40 @@ defmodule Opus.HostListenerTest do
 
       log =
         capture_log(fn ->
-          for route <- [:fail, :complete] do
-            assert unread_answer(port, child, route, [], child.keys.seal) ==
-                     %{"v" => 4, "error" => "ended"},
-                   Atom.to_string(route)
-          end
-
-          for {fixture, route, opts, seal_key} <- [
-                {child, :fail, [runner: "runner_elsewhere"], child.keys.seal},
-                {child, :complete, [runner: "runner_elsewhere"], child.keys.seal},
-                {child, :complete, [fence: child.fence + 1, call_key: refenced.call],
-                 refenced.seal},
-                {rowless, :complete, [], rowless.keys.seal},
-                {child, :renew, [], child.keys.seal}
+          for {fixture, route, opts} <- [
+                {child, :fail, []},
+                {child, :complete, []},
+                {child, :fail, [runner: "runner_elsewhere"]},
+                {child, :complete, [runner: "runner_elsewhere"]},
+                {child, :complete, [fence: child.fence + 1, call_key: refenced.call]},
+                {rowless, :complete, []},
+                {child, :renew, []}
               ] do
-            assert unread_answer(port, fixture, route, opts, seal_key) ==
-                     %{"v" => 4, "error" => "lost"},
+            opts =
+              Keyword.merge([ts: now(), nonce: "n_#{System.unique_integer([:positive])}"], opts)
+
+            assert {401, %{"connection" => "close"}, %{"v" => 4, "error" => "lost"}} ==
+                     unread_post(port, WorkerWire.host_route(route), [live_header(fixture, opts)]),
                    inspect({fixture.attempt, route, opts})
           end
         end)
 
-      assert log =~ "fail refused ended"
-      assert log =~ "complete refused ended"
-      assert log =~ "renew refused lost"
+      assert log =~ "fail refused: the attempt it names is open in no CYFR"
+      assert log =~ "complete refused: the attempt it names is open in no CYFR"
+      assert log =~ "renew refused: the attempt it names is open in no CYFR"
       assert ended_row(child) == ended
     end
 
-    # Once past the listener's check, a call reaches `Opus.Host`, which
-    # hands it to `Opus.Attempt.call/3`; with no process left for the
-    # execution, the answer is read off the row the header names.
+    # A call reaches `Opus.Host`, which names its CYFR as the open one in
+    # which the attempt the header names is live (`Opus.Host.opening/2`);
+    # with no process left for the execution there is none, and the call
+    # is lost whatever its row says.
     @tag :capture_log
-    test "a call that finds no attempt process is answered ended when its row ended under the " <>
-           "caller's claim, else lost",
+    test "a call that finds no attempt process is answered lost: no attempt of it is live in " <>
+           "any open CYFR",
          %{ctx: ctx} do
       %{parent: parent, child: child} = admitted!(ctx)
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
       watch = Process.monitor(pid)
 
       outcome = AttemptFixtures.outcome(parent, "completed", %{"output" => %{"done" => true}})
@@ -720,16 +729,15 @@ defmodule Opus.HostListenerTest do
                AttemptFixtures.call(parent, "complete", %{"outcome" => outcome})
 
       assert_receive {:DOWN, ^watch, :process, ^pid, :normal}, 5_000
-      wait_until(fn -> Attempt.whereis(child.execution_id) == nil end)
+      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
       ended = ended_row(child)
 
       {:ok, refenced} = Keys.attempt_keys(%{child.keys.attempt | fence: child.fence + 1})
       rowless = rowless(child)
       late = %{"outcome" => AttemptFixtures.outcome(child, "completed", %{"output" => %{}})}
 
-      assert AttemptFixtures.call(child, "complete", late) == %{"v" => 4, "error" => "ended"}
-
       for {fixture, opts} <- [
+            {child, []},
             {child, [runner: "runner_elsewhere"]},
             {child, [fence: child.fence + 1, call_key: refenced.call]},
             {rowless, []}
@@ -742,6 +750,8 @@ defmodule Opus.HostListenerTest do
       assert ended_row(child) == ended
     end
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # A caller's attempt, attached by its runner, whose edge reaches
   # `r:local.ended-target`, and the child it admitted for that runner
@@ -827,22 +837,6 @@ defmodule Opus.HostListenerTest do
   defp waiting_call?(pid, nonce) do
     {:messages, messages} = Process.info(pid, :messages)
     Enum.any?(messages, &match?({:"$gen_call", _from, {:call, %{nonce: ^nonce}, _op}}, &1))
-  end
-
-  # A call of `route` on `fixture`'s attempt, `opts` overriding its header
-  # as `fields/2` takes them, over a body never sent: the answer the
-  # listener gave without reading one, on a connection it closed, opened as
-  # the `:answer` of the header's call under `seal_key`.
-  defp unread_answer(port, fixture, route, opts, seal_key) do
-    opts = Keyword.merge([ts: now(), nonce: "n_#{System.unique_integer([:positive])}"], opts)
-
-    assert {200, %{"connection" => "close"}, sealed} =
-             unread_post(port, WorkerWire.host_route(route), [live_header(fixture, opts)],
-               raw: true
-             )
-
-    assert {:ok, json} = WorkerAuth.open_call(seal_key, :answer, fields(fixture, opts), sealed)
-    Jason.decode!(json)
   end
 
   describe "the seal" do
@@ -1354,12 +1348,15 @@ defmodule Opus.HostListenerTest do
       end
 
       # The route before the plane, the plane before the header count.
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      :ok = Cyfr.Test.Lease.keep!()
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert %{"error" => "not_found"} = refused.("/host/v1/nope", [], "")
-      assert %{"error" => "lost"} = refused.(renew, [], "does not hold the control plane")
-      Arca.ControlPlane.record(:unclaimed)
+
+      assert %{"error" => "lost"} =
+               refused.(renew, [], "no opening of this BEAM holds its lease")
+
+      Arca.ControlPlane.record(instance(), :unclaimed)
 
       # The header count before its version, its version before its shape.
       assert %{"error" => "lost"} = refused.(renew, ["v2 x", "v2 x"], "2 x-cyfr-auth headers")
@@ -1436,7 +1433,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 

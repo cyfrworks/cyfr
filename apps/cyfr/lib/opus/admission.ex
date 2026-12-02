@@ -387,7 +387,7 @@ defmodule Opus.Admission do
     # here, so a member that holds no slot admits nothing. This
     # term read is the fast path only: the admitting transaction verifies
     # the slot on the database and refuses `:not_owner` as a barrier.
-    if Arca.ControlPlane.held?() do
+    if Arca.ControlPlane.held?(ctx.instance) do
       ctx = if ctx.request_id, do: ctx, else: %{ctx | request_id: Prima.UUID7.request_id()}
       # A launch's entry was compared where its root was loaded;
       # the context the run carries on (its row, its close, its attempt and
@@ -466,12 +466,12 @@ defmodule Opus.Admission do
 
   # The standing the run is admitted under, before anything is resolved: a
   # root's athanor as it stands now, a child's parent's stored stamp
-  # (`Opus.Record.inherited_grant/2`). The admission transaction checks
+  # (`Opus.Record.inherited_grant/3`). The admission transaction checks
   # it again under the database's write lock.
   defp grant(ctx, opts) do
     case opts[:parent_execution_id] do
       nil -> Sanctum.ExecutionStanding.capture(ctx)
-      parent -> Record.inherited_grant(ctx.athanor_id, parent)
+      parent -> Record.inherited_grant(ctx.instance, ctx.athanor_id, parent)
     end
   end
 
@@ -1005,7 +1005,7 @@ defmodule Opus.Admission do
   # after the commit. With no opening acting the run is refused as a lost
   # slot, with nothing written.
   defp admit_row(run) do
-    with {:ok, activation} <- acting(),
+    with {:ok, activation} <- acting(run.ctx.instance),
          :ok <-
            Record.write_started(
              run.ctx,
@@ -1019,8 +1019,8 @@ defmodule Opus.Admission do
     end
   end
 
-  defp acting do
-    case Arca.ControlPlane.owner() do
+  defp acting(instance) do
+    case Arca.ControlPlane.owner(instance) do
       {:ok, activation} -> {:ok, activation}
       :none -> {:error, :not_owner}
     end
