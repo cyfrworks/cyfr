@@ -140,7 +140,7 @@ defmodule PrismWeb.SystemLayer do
       confirmation waits for its proof as any of the layer's own changes
       does, the request approved and waiting with it, so the request's
       own expiry ends nothing then. The request ends once its call does
-      (`Cyfr.Requests.settle/2`): run, refused, or its confirmation
+      (`Cyfr.Requests.settle/3`): run, refused, or its confirmation
       ended unproven, which reports `{:cancelled, kind}` (`:cancelled`,
       `:voided` or `:expired`), or cancelled by dismissing the prompt.
       Refusing reports `{:refused, :declined}` and ends the prompt; a
@@ -865,6 +865,9 @@ defmodule PrismWeb.SystemLayer do
     {:ok, socket}
   end
 
+  # An expiry reads no context: it runs whether or not the context stands
+  # now, since its timer is sent once. A frame's request it ends is settled
+  # in the CYFR the request was held in (`confirmation_ended/3`).
   def update(%{expire: ref}, socket), do: {:ok, expire(socket, ref)}
 
   # The grant's walk as the sheet holds it now (`walk/2`).
@@ -1587,8 +1590,8 @@ defmodule PrismWeb.SystemLayer do
           # does one approved and waiting for its fresh confirmation,
           # which the dismissal cancels; one decided already keeps that
           # decision.
-          _decided = decided?(prompt.subject)
-          _settled = settle_request(prompt.subject, :resolved)
+          _decided = decided?(socket, prompt.subject)
+          _settled = settle_request(socket.assigns.context.instance, prompt.subject, :resolved)
           socket = end_own_request(socket, prompt)
           if reports?(socket, prompt), do: report(id, :dismissed)
           socket = dismiss_question(socket, prompt)
@@ -1633,7 +1636,7 @@ defmodule PrismWeb.SystemLayer do
 
   # A frame's request: approving runs its call as the layer's own change
   # and refusing ends it, each only once it has decided the request at its
-  # one authority (`Cyfr.Requests.approve/1`, `Cyfr.Requests.decide/2`),
+  # one authority (`Cyfr.Requests.approve/2`, `Cyfr.Requests.decide/3`),
   # where whatever came first, an expiry or another decision, has already
   # ended it. A late one acts on nothing: the request's actual end is what
   # its frame is told.
@@ -1641,7 +1644,7 @@ defmodule PrismWeb.SystemLayer do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:request]),
            false <- Map.has_key?(prompt.subject, :refused),
-           :ok <- Cyfr.Requests.approve(prompt.subject.request) do
+           :ok <- Cyfr.Requests.approve(socket.assigns.context.instance, prompt.subject.request) do
         {:noreply, request_run(socket, prompt)}
       else
         _decided -> {:noreply, socket}
@@ -1653,7 +1656,7 @@ defmodule PrismWeb.SystemLayer do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       with {:ok, prompt} <- open(socket, id, [:request]),
            false <- Map.has_key?(prompt.subject, :refused),
-           false <- decided?(prompt.subject) do
+           false <- decided?(socket, prompt.subject) do
         report(id, {:refused, :declined})
         {:noreply, socket |> drop_prompt_asks(id, cancel: true) |> advance()}
       else
@@ -1843,7 +1846,7 @@ defmodule PrismWeb.SystemLayer do
             {:noreply,
              assign(socket, :error, "Nothing to grant yet: the choices are being previewed.")}
 
-          decided?(subject) ->
+          decided?(socket, subject) ->
             {:noreply, end_grant(socket, prompt)}
 
           true ->
@@ -2297,11 +2300,15 @@ defmodule PrismWeb.SystemLayer do
           socket
           |> assign(
             :held,
+            # The view's CYFR, kept with the change it holds: its end may
+            # settle a frame's request where no context is read
+            # (`confirmation_ended/3`, from an expiry).
             Map.put(socket.assigns.held, ref, %{
               id: id,
               ref: ref,
               prompt_id: prompt.id,
-              repeat: repeat
+              repeat: repeat,
+              instance: socket.assigns.context.instance
             })
           )
           |> put_panel(ref, %{
@@ -2476,13 +2483,18 @@ defmodule PrismWeb.SystemLayer do
   # decision: `false` once this one ends it at the registry, so it acts;
   # `true` when something came first. A prompt that carries no request
   # (a grant no frame asked for) decides nothing there.
-  defp decided?(%{request: request}), do: Cyfr.Requests.decide(request, :resolved) == :decided
-  defp decided?(_subject), do: false
+  defp decided?(socket, %{request: request}),
+    do: Cyfr.Requests.decide(socket.assigns.context.instance, request, :resolved) == :decided
+
+  defp decided?(_socket, _subject), do: false
 
   # A frame's request the person approved ends once its call has: it ran,
   # was refused, or the fresh confirmation it waited for ended.
-  defp settle_request(%{request: request}, outcome), do: Cyfr.Requests.settle(request, outcome)
-  defp settle_request(_subject, _outcome), do: :decided
+  # `instance` is the view's CYFR, which never changes over its life.
+  defp settle_request(instance, %{request: request}, outcome),
+    do: Cyfr.Requests.settle(instance, request, outcome)
+
+  defp settle_request(_instance, _subject, _outcome), do: :decided
 
   # The call the request names, as the person approved it, which ends the
   # request once it answers. A refusal is reported and said, and marks the
@@ -2493,7 +2505,7 @@ defmodule PrismWeb.SystemLayer do
         socket
 
       {:done, result, socket} ->
-        _settled = settle_request(subject, :resolved)
+        _settled = settle_request(socket.assigns.context.instance, subject, :resolved)
         request_ran(socket, prompt, result)
     end
   end
@@ -2531,9 +2543,10 @@ defmodule PrismWeb.SystemLayer do
           socket
       end
 
-    with %{repeat: :request, prompt_id: prompt_id} <- held,
+    with %{repeat: :request, prompt_id: prompt_id, instance: instance} <- held,
          %{subject: subject} <- prompt_of(socket, prompt_id),
-         :ok <- settle_request(subject, if(kind == :expired, do: :expired, else: :resolved)) do
+         :ok <-
+           settle_request(instance, subject, if(kind == :expired, do: :expired, else: :resolved)) do
       report(prompt_id, {:cancelled, kind})
     end
 
@@ -2760,7 +2773,7 @@ defmodule PrismWeb.SystemLayer do
 
     for id <- ids,
         is_binary(id),
-        {:ok, athanor} <- [Sanctum.Tenancy.Athanors.get(id)],
+        {:ok, athanor} <- [Sanctum.Tenancy.Athanors.get(context.instance, id)],
         into: %{} do
       {id,
        %{route: Sanctum.Tenancy.Athanors.route_slug(athanor), name: place_name(athanor, context)}}

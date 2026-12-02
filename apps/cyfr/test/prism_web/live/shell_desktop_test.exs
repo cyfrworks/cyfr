@@ -32,11 +32,11 @@ defmodule PrismWeb.ShellDesktopTest do
     base = Path.join(System.tmp_dir!(), "shell_desktop_#{System.unique_integer([:positive])}")
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
       File.rm_rf(base)
-      Prism.TinctureRegistry.reload_athanor(athanor.id)
+      Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
     end)
 
     {:ok, conn: conn, user: user, athanor: athanor, ctx: ctx}
@@ -89,7 +89,7 @@ defmodule PrismWeb.ShellDesktopTest do
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
 
@@ -145,6 +145,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
   defp person(user, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.user_id,
       athanor_id: athanor.id,
       permissions: Sanctum.Context.person_permissions(),
@@ -594,7 +595,8 @@ defmodule PrismWeb.ShellDesktopTest do
         |> element(~s(#system-layer-desktop-dialog button[data-test="#{test}"]))
         |> render_click()
 
-    defp waiting(ctx, user), do: Cyfr.Requests.waiting(ctx.athanor_id, user.user_id)
+    defp waiting(ctx, user),
+      do: Cyfr.Requests.waiting(Arca.Test.SuiteBoot.instance(), ctx.athanor_id, user.user_id)
 
     test "asks the person above every frame on CYFR's preview, naming the frame, and runs only once approved",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do
@@ -957,6 +959,34 @@ defmodule PrismWeb.ShellDesktopTest do
       assert attach_only?(person, entry.id)
     end
 
+    # The panel's expiry is sent once: it ends the panel and the request's
+    # entry whether or not the context could be checked again then. (The
+    # view itself takes no message while its check cannot answer, so the
+    # frame is told nothing until it can.)
+    test "a fresh confirmation that expires while the context cannot be checked still ends it",
+         %{conn: conn, ctx: ctx, user: user} do
+      %{view: view, ref: ref, person: person, entry: entry} = confirming!(conn, ctx, user, 72)
+
+      # The context is stale and the store cannot answer: `check/1` is
+      # `{:error, :unavailable}`, and a guarded callback runs nothing.
+      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 0)
+      Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
+      assert {:error, :unavailable} = CyfrWeb.ContextGuard.check(assigns(view).context)
+
+      Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+        id: "system-layer-desktop",
+        expire: ref
+      )
+
+      assert has_element?(
+               view,
+               ~s([data-test="confirmation"][data-ref="#{ref}"] [data-status="expired"])
+             )
+
+      assert waiting(ctx, user) == []
+      assert attach_only?(person, entry.id)
+    end
+
     test "a control that asks is a request under its press's call", %{
       conn: conn,
       ctx: ctx,
@@ -1209,7 +1239,14 @@ defmodule PrismWeb.ShellDesktopTest do
     test "settings of aqua with a ref opens Aqua's panel at that thread of the person's own, and at today's otherwise",
          %{conn: conn, ctx: ctx, user: user} do
       {:ok, plans} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-      {:ok, theirs} = Sanctum.SharedThreads.create(user.user_id, "Shared, not Aqua's")
+
+      {:ok, theirs} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          user.user_id,
+          "Shared, not Aqua's"
+        )
+
       view = shell!(conn)
       main = canvas(view).id
       panel = find_live_child(view, "aqua-panel")
@@ -1269,7 +1306,9 @@ defmodule PrismWeb.ShellDesktopTest do
 
       assert_push_event(panel, "navigate", %{to: to})
 
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
       route = Sanctum.Tenancy.Athanors.route_slug(athanor)
       assert to == PrismWeb.WorkspaceLive.address(route, workspace.id)
 
@@ -1280,7 +1319,7 @@ defmodule PrismWeb.ShellDesktopTest do
     test "the desktop keeps the zone the browser reports as the person's, and one that is no zone leaves it",
          %{conn: conn, user: user} do
       zone = fn ->
-        {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+        {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
         Sanctum.Tenancy.Users.prefs(row)["time_zone"]
       end
 
@@ -1298,7 +1337,7 @@ defmodule PrismWeb.ShellDesktopTest do
     test "the desktop keeps the language the browser reports as the person's, and one that is no tag leaves it",
          %{conn: conn, user: user} do
       locale = fn ->
-        {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+        {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
         Sanctum.Tenancy.Users.prefs(row)["locale"]
       end
 
@@ -1315,9 +1354,22 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "settings of chat with a ref opens the chat at that shared thread, read under the person's seat",
          %{conn: conn, user: user} do
-      {:ok, plans} = Sanctum.SharedThreads.create(user.user_id, "Plans together")
+      {:ok, plans} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          user.user_id,
+          "Plans together"
+        )
+
       stranger = test_user()
-      {:ok, theirs} = Sanctum.SharedThreads.create(stranger.user_id, "Not yours")
+
+      {:ok, theirs} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          stranger.user_id,
+          "Not yours"
+        )
+
       view = shell!(conn)
       main = canvas(view).id
       chat = find_live_child(view, "chat-overlay")

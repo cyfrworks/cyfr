@@ -86,8 +86,8 @@ defmodule Opus.Tincture do
   # The public route reads under the address's public context, never the
   # caller's; the protected route under the caller's own. A refusal of
   # either reads as absence; a store that cannot answer stays unavailable.
-  defp reread(_ctx, :public, %{"athanor" => address}, publisher, name) do
-    with {:ok, public_ctx} <- Sanctum.TinctureAccess.public_context(address),
+  defp reread(ctx, :public, %{"athanor" => address}, publisher, name) do
+    with {:ok, public_ctx} <- Sanctum.TinctureAccess.public_context(ctx.instance, address),
          {:ok, tincture} <- found(Sanctum.TinctureAccess.get_public(public_ctx, publisher, name)) do
       {:ok, tincture, public_ctx}
     end
@@ -121,6 +121,7 @@ defmodule Opus.Tincture do
     Prima.LoggerContext.set_from_context(run_ctx)
 
     meta = %{
+      instance: run_ctx.instance,
       request_id: run_ctx.request_id,
       tincture_ref: tincture_ref,
       reference: reference,

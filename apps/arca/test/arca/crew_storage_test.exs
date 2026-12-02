@@ -34,6 +34,7 @@ defmodule Arca.CrewStorageTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
           reference: "agent:local.planner",
@@ -694,8 +695,17 @@ defmodule Arca.CrewStorageTest do
     } do
       request = request!(actor, room, "planner", "go")
       {:ok, [record]} = Arca.Outbox.pending(actor, "crew_delivery", "crew_request")
-      {:ok, claim} = Arca.JobClaims.claim("crew_delivery", actor.athanor_id, "boot_a", 60_000)
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+
+      {:ok, claim} =
+        Arca.JobClaims.claim(
+          Arca.Test.Actor.instance(),
+          "crew_delivery",
+          actor.athanor_id,
+          "boot_a",
+          60_000
+        )
+
+      {:ok, slot} = Arca.ControlPlane.member_slot(Arca.Test.Actor.instance())
       {:ok, child} = Threads.crew_thread(actor, room.id, "planner")
 
       receipt =
@@ -847,7 +857,7 @@ defmodule Arca.CrewStorageTest do
          %{actor: actor, room: room} do
       turn = running!(actor, room)
       keep_session!(room, "kept-session")
-      elsewhere = Prima.Actor.in_athanor("ath_other")
+      elsewhere = Arca.Test.Actor.in_athanor("ath_other")
 
       assert {:error, :generation_required} =
                TurnStorage.forget_session(actor, turn.id, %{fence: turn.fence})
@@ -937,7 +947,7 @@ defmodule Arca.CrewStorageTest do
       assert parent == workspace.id
       assert {:error, :not_a_room} = Threads.crew_thread(actor, child.id, "builder")
 
-      elsewhere = Prima.Actor.in_athanor("ath_other")
+      elsewhere = Arca.Test.Actor.in_athanor("ath_other")
 
       for theirs <- [room.id, workspace.id] do
         assert {:error, :not_found} = Threads.crew_thread(elsewhere, theirs, "planner")
@@ -954,7 +964,7 @@ defmodule Arca.CrewStorageTest do
       {:ok, planner} = Threads.crew_thread(actor, room.id, "planner")
       {:ok, builder} = Threads.crew_thread(actor, room.id, "builder")
 
-      elsewhere = Prima.Actor.in_athanor("ath_other")
+      elsewhere = Arca.Test.Actor.in_athanor("ath_other")
       {:ok, theirs} = Arca.Test.Days.thread(elsewhere)
 
       # Another athanor's thread that names the same row as well. No row of

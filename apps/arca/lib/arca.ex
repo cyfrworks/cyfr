@@ -6,8 +6,8 @@ defmodule Arca do
   Unified storage layer for CYFR.
 
   Provides a consistent interface for file/artifact storage that works
-  with the local filesystem or, when a non-default storage adapter is
-  configured, an object-store backend.
+  with the local filesystem or an object-store backend, whichever the
+  CYFR's storage is (`Arca.Storage.storage!/0`).
 
   Two persistence planes share the `Arca` name and only tenancy besides:
   **blobs** go through this module (backed by `Arca.Storage` adapters),
@@ -24,7 +24,11 @@ defmodule Arca do
   actor whose athanor is nil or the empty string is refused before any
   adapter is asked. `scope: :platform` widens a read across athanors and
   `system: true` opens the seed and global roots — two separate
-  authorities, neither of which crosses the wire.
+  authorities, neither of which crosses the wire. The actor's CYFR
+  (`actor.instance`) names the storage every call reaches: each runs
+  bound to it (`Arca.Instance.bind/2`), and answers `{:error,
+  :instance_closed}` when that opening is not open here (`exists?/2`, a
+  total predicate, `false`).
 
   ## Path Scoping
 
@@ -35,7 +39,7 @@ defmodule Arca do
     (`Compendium.EntryPath` builds the shape)
   - `["seed", root | rest]` → seed media (the entry bundle, the Aqua
     template — `Arca.Storage.seed_roots/0`), read in place from local disk
-    whatever storage adapter is configured — and read-only at this seam
+    whatever the CYFR's storage is — and read-only at this seam
   - `["cache" | rest]`, `["system" | rest]`, `["shared" | rest]` → global
     (no tenant prefix), opened by the system actor alone
   - the other tenant scopes (`Arca.Storage.tenant_roots/0`) → verbatim
@@ -51,7 +55,8 @@ defmodule Arca do
   scope, or the whole tree (`[]`, the purge), is exactly its job.
 
   `Arca.Storage.physical_segments/2` is the one place the stored layout
-  (`athanors/{athanor_id}/...` under a single root) is written down.
+  (`athanors/{athanor_id}/...` under the CYFR's storage root) is written
+  down.
 
   See `Arca.Storage` for the full bypass-group policy, `@global_prefixes`
   list, `authorize_path/2` (the reserved-root gate) and `tenant_segments/1`
@@ -98,7 +103,7 @@ defmodule Arca do
 
   ## Usage
 
-      actor = Prima.Actor.in_athanor("ath_test")
+      actor = Prima.Actor.in_athanor(instance, "ath_test")
 
       # Tenant-scoped storage (auto-prefixed with {athanor_id}/)
       :ok = Arca.put(actor, ["data", "notes.txt"], content)
@@ -121,9 +126,9 @@ defmodule Arca do
 
   ## Configuration
 
-      config :arca,
-        storage_adapter: Arca.Adapters.Local,
-        base_path: "./data"
+  The storage root or object store is the bound CYFR's
+  (`Arca.Storage.storage!/0`), as its opening was given it; seed media
+  is the server's (`config :arca, seed_path: "./seed"`).
 
       # Default retention windows, per kind (`Arca.Retention.Kind`); an
       # athanor's own settings override them.
@@ -243,7 +248,27 @@ defmodule Arca do
   @spec in_transaction?() :: boolean()
   defdelegate in_transaction?(), to: Arca.Repo
 
-  @doc "The configured tenant storage adapter (`config :arca, :storage_adapter`)."
+  @doc """
+  Arca's modules that hold something of an opening of a CYFR between
+  requests, or have a time its work is due (`Prima.InstanceParticipant`):
+  the decision log's writers, the record sink's queue, the retention
+  kinds' due times, and the cache, the settings' cache and the storage
+  reserve's latch, which hold that CYFR's state. The composition root
+  hands this list to the owner of the openings.
+  """
+  @spec participants() :: [module()]
+  def participants do
+    [
+      Arca.DecisionLog,
+      Arca.RecordSink,
+      Arca.Retention,
+      Arca.Cache,
+      Arca.PlatformSettings,
+      Arca.StorageReserve
+    ]
+  end
+
+  @doc "The storage adapter of the bound CYFR (`Arca.Storage.configured_adapter/0`)."
   @spec storage_adapter() :: module()
   defdelegate storage_adapter(), to: Arca.Storage, as: :configured_adapter
 
@@ -252,7 +277,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.put(actor, ["data", "file.txt"], "hello")
       :ok
       iex> Arca.get(actor, ["data", "file.txt"])
@@ -284,7 +309,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.put_json(actor, ["data", "data.json"], %{"key" => "value"})
       :ok
       iex> Arca.get_json(actor, ["data", "data.json"])
@@ -319,7 +344,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.put(actor, ["data", "nested", "path", "file.txt"], "content")
       :ok
   """
@@ -386,7 +411,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.put_json(actor, ["data", "data.json"], %{"key" => "value"})
       :ok
   """
@@ -421,7 +446,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.append(actor, ["data", "logs", "2025-01-15.jsonl"], ~s|{"event":"login"}\\n|)
       :ok
       iex> Arca.append(actor, ["data", "logs", "2025-01-15.jsonl"], ~s|{"event":"logout"}\\n|)
@@ -445,7 +470,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.put(actor, ["data", "file.txt"], "hello")
       :ok
       iex> Arca.delete(actor, ["data", "file.txt"])
@@ -470,7 +495,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.put(actor, ["data", "listdir", "a.txt"], "a")
       :ok
       iex> Arca.put(actor, ["data", "listdir", "b.txt"], "b")
@@ -492,7 +517,7 @@ defmodule Arca do
   List the entries directly under a path, each tagged `:file` or `:dir`.
 
   The kind comes from the adapter, so a caller that needs it does not have to
-  know which adapter is configured or how it lays paths out. A path that is
+  know which adapter the CYFR uses or how it lays paths out. A path that is
   itself a file answers `{:error, :enotdir}`.
   """
   @spec list_typed(Prima.Actor.t(), Arca.Storage.path()) ::
@@ -550,11 +575,11 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.exists?(actor, ["data", "nonexistent"])
       false
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.exists?(actor, ["data", "..", "aqua"])
       false
   """
@@ -565,10 +590,11 @@ defmodule Arca do
     with :ok <- Prima.PathSafety.validate_segments(path),
          :ok <- Arca.Storage.authorize_path(actor, path),
          false <- objects?(path),
-         true <- tenant_ctx_ok?(actor, path) do
-      reader(path).exists?(actor, path)
+         true <- tenant_ctx_ok?(actor, path),
+         true <- bound(actor, fn -> reader(path).exists?(actor, path) end) do
+      true
     else
-      _refused -> false
+      _refused_absent_or_closed -> false
     end
   end
 
@@ -584,7 +610,7 @@ defmodule Arca do
 
   ## Examples
 
-      iex> actor = Prima.Actor.in_athanor("ath_test")
+      iex> actor = Prima.Actor.in_athanor(instance, "ath_test")
       iex> Arca.put(actor, ["threads", "thread_1", "msg_1.json"], "{}")
       :ok
       iex> Arca.delete_tree(actor, ["threads", "thread_1"])
@@ -874,20 +900,23 @@ defmodule Arca do
   end
 
   @doc """
-  Reclaim stale atomic-write temp files, if the configured adapter has any
-  to reclaim — `c:Arca.Storage.sweep_stale_tmp/1` is optional, and an
-  adapter without in-flight artifacts (an object store) answers `{:ok, 0}`
-  here without being asked.
+  Reclaim stale atomic-write temp files in `instance`'s storage, if its
+  adapter has any to reclaim — `c:Arca.Storage.sweep_stale_tmp/1` is
+  optional, and an adapter without in-flight artifacts (an object store)
+  answers `{:ok, 0}` here without being asked.
   """
-  @spec sweep_stale_tmp() :: {:ok, non_neg_integer()} | {:error, term()}
-  def sweep_stale_tmp do
-    adapter = Arca.Storage.configured_adapter()
+  @spec sweep_stale_tmp(Prima.Instance.t()) ::
+          {:ok, non_neg_integer()} | {:error, :instance_closed | term()}
+  def sweep_stale_tmp(%Prima.Instance{} = instance) do
+    Arca.Instance.bind(instance, fn ->
+      adapter = Arca.Storage.configured_adapter()
 
-    if Code.ensure_loaded?(adapter) and function_exported?(adapter, :sweep_stale_tmp, 1) do
-      adapter.sweep_stale_tmp(Arca.Storage.stale_tmp_max_age_seconds())
-    else
-      {:ok, 0}
-    end
+      if Code.ensure_loaded?(adapter) and function_exported?(adapter, :sweep_stale_tmp, 1) do
+        adapter.sweep_stale_tmp(Arca.Storage.stale_tmp_max_age_seconds())
+      else
+        {:ok, 0}
+      end
+    end)
   end
 
   # One spelling per object: every PUBLIC entry point flattens multi-level
@@ -927,9 +956,16 @@ defmodule Arca do
   defp authorized(actor, path, fun) do
     with :ok <- resolved(actor, path),
          :ok <- Arca.Storage.authorize_path(actor, path) do
-      fun.(path)
+      bound(actor, fn -> fun.(path) end)
     end
   end
+
+  # The storage and rows a call reaches are its actor's CYFR's: the
+  # adapter, the guest-object rows and the accounting resolve their roots
+  # from the binding (`Arca.Storage.storage!/0`). `authorized/3`,
+  # `mutating/5` and `written/6` are the chokepoints every entry point
+  # passes, so each binds; a nested bind of the same CYFR is free.
+  defp bound(%Prima.Actor{instance: instance}, fun), do: Arca.Instance.bind(instance, fun)
 
   # The generation objects are read and written only by
   # `Arca.ObjectRevisions`, at the key a row names: no caller reaches a
@@ -944,7 +980,10 @@ defmodule Arca do
   # its suffix), and a guest object is written by generation, marked and
   # settled here or, carrying the mark of a guest's attempt, stored for
   # that attempt to settle.
-  defp written(actor, path, op, content, opts, store) do
+  defp written(actor, path, op, content, opts, store),
+    do: bound(actor, fn -> bound_written(actor, path, op, content, opts, store) end)
+
+  defp bound_written(actor, path, op, content, opts, store) do
     mark = Keyword.get(opts, :mark)
 
     cond do
@@ -1020,7 +1059,7 @@ defmodule Arca do
   # bytes and touch nothing.
   defp mutating(actor, path, kind, opts, fun) do
     with :ok <- resolved(actor, path) do
-      mutating_resolved(actor, path, kind, opts, fun)
+      bound(actor, fn -> mutating_resolved(actor, path, kind, opts, fun) end)
     end
   end
 
@@ -1054,7 +1093,7 @@ defmodule Arca do
       # for the authority-reducing changes the gate still admits, which
       # write rows (`Arca.StorageReserve`). A delete still reclaims space.
       kind not in [:delete, :delete_tree] and Arca.Storage.classify(path) == :tenant and
-          Arca.StorageReserve.depleted?() ->
+          Arca.StorageReserve.depleted?(actor.instance) ->
         {:error, Arca.StorageReserve.refusal()}
 
       true ->
@@ -1144,10 +1183,10 @@ defmodule Arca do
 
   # Seed media is server install media read straight from local disk
   # (the one seed tree, `:seed_path` — `Arca.Storage.seed_roots/0`), whatever
-  # storage adapter is configured: an object-store deployment provisions
-  # athanors from the shipped media without the bucket ever holding a copy.
+  # the CYFR's storage is: an object-store deployment provisions athanors
+  # from the shipped media without the bucket ever holding a copy.
   # Every other path goes through the `Arca.Overlay` decorator (the write
-  # shapes of a unit, the `:bundled` refusal — wrapping the configured
+  # shapes of a unit, the `:bundled` refusal — wrapping the bound CYFR's
   # adapter), which delegates verbatim for paths outside the overlaid
   # roots — one routing decision instead of a per-root classification.
   defp adapter(["seed" | _]), do: Arca.Adapters.Local

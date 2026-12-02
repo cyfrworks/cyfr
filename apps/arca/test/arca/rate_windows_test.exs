@@ -39,7 +39,14 @@ defmodule Arca.RateWindowsTest do
      bucket: "bucket-#{System.unique_integer([:positive])}"}
   end
 
-  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+  defp inst, do: Arca.Test.SuiteBoot.instance()
+
+  # Outside the sandbox's owner: the run is on the suite's pool, bound to
+  # the suite's CYFR in whichever process runs it.
+  defp unboxed(fun) do
+    {:ok, pool} = Arca.Instance.pool(inst())
+    Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fn -> Arca.Instance.bind(inst(), fun) end)
+  end
 
   defp row(%Prima.Actor{athanor_id: athanor_id}, bucket) do
     Arca.Repo.one(
@@ -300,7 +307,10 @@ defmodule Arca.RateWindowsTest do
     end
 
     test "an unresolved athanor is refused before any query", %{bucket: bucket} do
-      for actor <- [%Prima.Actor{athanor_id: nil}, %Prima.Actor{athanor_id: ""}] do
+      for actor <- [
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil},
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""}
+          ] do
         assert {:error, :no_athanor} = RateWindows.claim(actor, bucket, 1, 60_000)
         assert {:error, :no_athanor} = RateWindows.estimate(actor, bucket, 1, 60_000)
         assert {:error, :no_athanor} = RateWindows.clear(actor, bucket)
@@ -343,7 +353,7 @@ defmodule Arca.RateWindowsTest do
 
       # This case's own delta: it counts at least its two, whatever else
       # the suite left behind.
-      assert RateWindows.purge_expired() >= 2
+      assert RateWindows.purge_expired(inst()) >= 2
 
       assert row(actor, dead_narrow) == nil
       assert row(actor, dead_wide) == nil
@@ -364,7 +374,7 @@ defmodule Arca.RateWindowsTest do
       assert {:error, :database_error} = RateWindows.claim(actor, bucket, 5, 60_000)
       assert {:error, :database_error} = RateWindows.estimate(actor, bucket, 5, 60_000)
       assert {:error, :database_error} = RateWindows.clear(actor, bucket)
-      assert RateWindows.purge_expired() == 0
+      assert RateWindows.purge_expired(inst()) == 0
     end
   end
 end

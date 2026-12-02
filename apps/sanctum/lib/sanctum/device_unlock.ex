@@ -7,12 +7,13 @@ defmodule Sanctum.DeviceUnlock do
   unlock guards, a TPM chip sealing it under a PIN or a passphrase-wrapped
   file. It is admitted here by its hello, unlocks into a browser session,
   and locks that session again. Every unlock and lock proof is
-  `Prima.DeviceCert.Proof` over a challenge this CYFR holds in
-  `Arca.Cache` and consumes at most once (`tests/fixtures/device_unlock.json`).
-  A challenge a member does not hold (a cache lost or another member's) is
-  refused and asked again, never skipped. Every fresh challenge expires
-  60 seconds after the database's clock read when it was issued, and is
-  refused at that instant. The PIN or passphrase never reaches this CYFR.
+  `Prima.DeviceCert.Proof` over a challenge this CYFR's opening holds
+  (`Sanctum.CyfrCache`) and consumes at most once
+  (`tests/fixtures/device_unlock.json`). A challenge a member does not hold
+  (a cache lost, another member's or an ended opening's) is refused and
+  asked again, never skipped. Every fresh challenge expires 60 seconds
+  after the database's clock read when it was issued, and is refused at
+  that instant. The PIN or passphrase never reaches this CYFR.
 
   ## The hello
 
@@ -28,22 +29,22 @@ defmodule Sanctum.DeviceUnlock do
   and the invitation left unspent. Off the tunnel, or with no peer, a
   hello under an invitation's code is refused `:invitation_invalid`
   before anything is held, whatever the code is.
-  `hello/4` answers a `sign_in` request (`Prima.SignIn`) bound to the
+  `hello/5` answers a `sign_in` request (`Prima.SignIn`) bound to the
   channel that asked, by the client id it reserved for the device, and
   held for the key, holder and name the hello named, at the channel's
-  entry (`Sanctum.SignIn.request/3`); a setup token that is not this
+  entry (`Sanctum.SignIn.request/4`); a setup token that is not this
   CYFR's is refused before anything is held.
   The device signs the request's digest after its local unlock, and
-  `admit/3` takes the answer at the same entry: `Sanctum.SignIn.answer/3` spends the request
+  `admit/3` takes the answer at the same entry: `Sanctum.SignIn.answer/4` spends the request
   and verifies the answer against the account's log, by the key the hello
   named, then admits the person: a new one under the capability or the
-  door (`Sanctum.Newcomer.admit/3`), one this CYFR holds by the door's
+  door (`Sanctum.Newcomer.admit/4`), one this CYFR holds by the door's
   verdict. The device is paired in the same transaction as a new person's
   admission, right after the door's verdict for a person this CYFR holds
-  (`pair/4`): the paired client, a key of the account at the head the
+  (`pair/5`): the paired client, a key of the account at the head the
   answer was verified under, with the holder and name its hello reported,
   and its first certificate
-  (`Sanctum.DeviceCerts.issue/4`), at the channel's entry, under the
+  (`Sanctum.DeviceCerts.issue/5`), at the channel's entry, under the
   issuance fence. A device
   whose key already stands here as an active client of the person is
   answered a new certificate for that client instead, so a hello asked
@@ -68,7 +69,7 @@ defmodule Sanctum.DeviceUnlock do
   Every challenge names the address of the channel's entry as its home,
   and the reserved row records that address. The ticket holds the
   channel's exact entry: `redeem/2`, the browser's exchange, spends it
-  once, refuses it at any other entry, and activates that row (`Sanctum.Session.create_unlocked/1`) in the issuance
+  once, refuses it at any other entry, and activates that row (`Sanctum.Session.create_unlocked/2`) in the issuance
   transaction that rereads the person, athanor, client and certificate the
   expectation names, under the client's lock and then the row's. The
   ticket is bearer authority for this brief exchange alone; a ticket this
@@ -82,7 +83,7 @@ defmodule Sanctum.DeviceUnlock do
   session's row, reserved or active, under the client's lock, and a
   repeat answers the same and ends nothing else. A redemption after it
   finds no reservation and refuses, so no cookie escapes a lock, whatever
-  a cache holds. `closed/3` is the channel's end: its sessions and
+  a cache holds. `closed/4` is the channel's end: its sessions and
   reservations go with it. A channel that dies without closing leaves
   them to their expiry.
 
@@ -113,11 +114,11 @@ defmodule Sanctum.DeviceUnlock do
         }
 
   @typedoc """
-  The device a hello pairs (`pair/4`): the client id the channel reserved
+  The device a hello pairs (`pair/5`): the client id the channel reserved
   for it, what holds its key, the name it shows, the entry its channel
   came in by, whose address its certificate is issued for, and its tunnel
   peer there, whose install row its certificate records
-  (`Sanctum.Link.installed/2`).
+  (`Sanctum.Link.installed/3`).
   """
   @type device :: %{
           client_id: String.t(),
@@ -150,20 +151,27 @@ defmodule Sanctum.DeviceUnlock do
   CYFR's), `:invitation_invalid` (an invitation's code off the tunnel or
   with no peer), `{:invalid_argument, sentence}`, `:unavailable`.
   """
-  @spec hello(String.t(), hello(), Sanctum.entry() | nil, Sanctum.ClientIp.peer() | nil) ::
+  @spec hello(
+          Prima.Instance.t(),
+          String.t(),
+          hello(),
+          Sanctum.entry() | nil,
+          Sanctum.ClientIp.peer() | nil
+        ) ::
           {:ok, Prima.SignIn.t()} | {:error, term()}
-  def hello(client_id, hello, entry, peer \\ nil)
+  def hello(instance, client_id, hello, entry, peer \\ nil)
 
   def hello(
+        %Prima.Instance{} = instance,
         "pcl_" <> _ = client_id,
         %{kid: kid, identifier: identifier, holder_kind: holder_kind, display_name: name} = hello,
         entry,
         peer
       ) do
     with :ok <- named(kid, identifier, holder_kind, name),
-         {:ok, admission} <- admission(Map.get(hello, :admission), entry, peer),
+         {:ok, admission} <- admission(instance, Map.get(hello, :admission), entry, peer),
          {:ok, %{request: request}} <-
-           Sanctum.SignIn.request(:sign_in, {:channel, client_id},
+           Sanctum.SignIn.request(instance, :sign_in, {:channel, client_id},
              identifier: identifier,
              kid: kid,
              holder_kind: holder_kind,
@@ -175,7 +183,7 @@ defmodule Sanctum.DeviceUnlock do
     end
   end
 
-  def hello(_client_id, _hello, _entry, _peer), do: unnamed()
+  def hello(%Prima.Instance{}, _client_id, _hello, _entry, _peer), do: unnamed()
 
   defp named(kid, identifier, holder_kind, name) do
     if Encoding.digest?(kid) and Encoding.identifier?(identifier) and
@@ -189,23 +197,26 @@ defmodule Sanctum.DeviceUnlock do
       {:error, {:invalid_argument, "A hello names its key, its account, its holder and its name"}}
 
   # A capability that admits nobody refuses here, before anything is held.
-  defp admission(nil, _entry, _peer), do: {:ok, nil}
+  defp admission(_instance, nil, _entry, _peer), do: {:ok, nil}
 
-  defp admission({:setup, token} = admission, _entry, _peer) do
-    if Sanctum.Newcomer.setup_token?(token), do: {:ok, admission}, else: {:error, :setup_closed}
+  defp admission(instance, {:setup, token} = admission, _entry, _peer) do
+    if Sanctum.Newcomer.setup_token?(instance, token),
+      do: {:ok, admission},
+      else: {:error, :setup_closed}
   end
 
   # An invitation comes to a device only through its installation, so its
   # code is taken on the tunnel through a peer alone. The code is held as
   # its hash alone, as a browser's sign-in request holds it; whether it
   # admits anyone is the answer's to decide.
-  defp admission({:invitation, code}, :tunnel, peer) when is_binary(peer) do
+  defp admission(_instance, {:invitation, code}, :tunnel, peer) when is_binary(peer) do
     with {:ok, hash} <- Sanctum.Invitations.code_hash(code), do: {:ok, {:invitation, hash}}
   end
 
-  defp admission({:invitation, _code}, _entry, _peer), do: {:error, :invitation_invalid}
+  defp admission(_instance, {:invitation, _code}, _entry, _peer),
+    do: {:error, :invitation_invalid}
 
-  defp admission(_other, _entry, _peer),
+  defp admission(_instance, _other, _entry, _peer),
     do:
       {:error,
        {:invalid_argument, "A hello comes with the setup token, an invitation's code or none"}}
@@ -216,27 +227,31 @@ defmodule Sanctum.DeviceUnlock do
   peer `peer` on the tunnel entry (the module doc):
   admit the person,
   pair the device and issue its first certificate. Answers
-  `t:admitted/0`. Refusals: `Sanctum.SignIn.answer/3`'s, among them
+  `t:admitted/0`. Refusals: `Sanctum.SignIn.answer/4`'s, among them
   `:answer_refused`, `:identity_stale`, `:identity_gone`, `:stale_head`,
   `{:door, reason}`, `:setup_closed`, and
   `:unavailable`; and `:removed_here` for a device its person removed
   from this CYFR.
   """
   @spec admit(
+          Prima.Instance.t(),
           String.t(),
           Prima.SignIn.DeviceAnswer.t() | map(),
           Sanctum.entry() | nil,
           Sanctum.ClientIp.peer() | nil
         ) :: {:ok, admitted()} | {:error, term()}
-  def admit("pcl_" <> _ = client_id, answer, entry, peer) do
+  def admit(instance, "pcl_" <> _ = client_id, answer, entry, peer) do
     with {:ok, answer} <- device_answer(answer),
          {:ok, %{purpose: :sign_in, user: user, kid: kid}} <-
-           Sanctum.SignIn.answer(answer, {:channel, client_id}, entry: entry, peer: peer) do
-      paired(user.id, kid)
+           Sanctum.SignIn.answer(instance, answer, {:channel, client_id},
+             entry: entry,
+             peer: peer
+           ) do
+      paired(instance, user.id, kid)
     end
   end
 
-  def admit(_client_id, _answer, _entry, _peer), do: {:error, :answer_refused}
+  def admit(_instance, _client_id, _answer, _entry, _peer), do: {:error, :answer_refused}
 
   defp device_answer(%Prima.SignIn.DeviceAnswer{} = answer), do: {:ok, answer}
 
@@ -248,7 +263,7 @@ defmodule Sanctum.DeviceUnlock do
   end
 
   @doc false
-  # Inside a new person's admission (`Sanctum.Newcomer.admit/3`), inside
+  # Inside a new person's admission (`Sanctum.Newcomer.admit/4`), inside
   # the redemption of the invitation a person this CYFR holds came with,
   # or right after the door admitted them (`Sanctum.SignIn`):
   # the device `key` of `person`'s account, verified at `head`, paired in
@@ -259,8 +274,9 @@ defmodule Sanctum.DeviceUnlock do
   # or, where a client of theirs of that key there is removed, nothing,
   # refused `:removed_here`. Each is decided under the person's lock
   # (`Arca.PairedClients.enroll/3`), so two hellos of one key pair it once.
-  @spec pair(map(), device(), Key.t(), String.t()) :: :ok | {:error, term()}
+  @spec pair(Prima.Instance.t(), map(), device(), Key.t(), String.t()) :: :ok | {:error, term()}
   def pair(
+        instance,
         %{id: user_id},
         %{
           client_id: client_id,
@@ -272,8 +288,8 @@ defmodule Sanctum.DeviceUnlock do
         %Key{kind: :device, kid: kid, pub: pub},
         head
       ) do
-    with {:ok, athanor_id} <- athanor(user_id) do
-      actor = Prima.Actor.in_athanor(athanor_id)
+    with {:ok, athanor_id} <- athanor(instance, user_id) do
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
 
       # The decision is the enrollment's, under the person's lock: a
       # removed client of the key refuses, an active one is issued a new
@@ -291,14 +307,21 @@ defmodule Sanctum.DeviceUnlock do
           kid: kid,
           head: head
         },
-        also: &Sanctum.DeviceCerts.issue(&1, head, entry, Sanctum.Link.installed(entry, peer))
+        also:
+          &Sanctum.DeviceCerts.issue(
+            instance,
+            &1,
+            head,
+            entry,
+            Sanctum.Link.installed(instance, entry, peer)
+          )
       )
       |> issued()
     end
   end
 
   # The enrollment's own refusals in the hello's vocabulary. A member that
-  # lost its slot is a pause, as `Sanctum.DeviceCerts.issue/4` says it, for
+  # lost its slot is a pause, as `Sanctum.DeviceCerts.issue/5` says it, for
   # a first hello and a returning one alike: the device retries, its key
   # never refused.
   defp issued({:ok, _issued}), do: :ok
@@ -309,8 +332,8 @@ defmodule Sanctum.DeviceUnlock do
   defp issued({:error, {:invalid, _errors}}), do: {:error, :unavailable}
   defp issued({:error, reason}), do: {:error, reason}
 
-  defp athanor(user_id) do
-    case Arca.Athanors.get_by_owner(Prima.Actor.system(), user_id) do
+  defp athanor(instance, user_id) do
+    case Arca.Athanors.get_by_owner(Prima.Actor.system(instance), user_id) do
       {:ok, %{id: athanor_id}} -> {:ok, athanor_id}
       {:error, :not_found} -> {:error, :not_standing}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -330,9 +353,9 @@ defmodule Sanctum.DeviceUnlock do
 
   # The client the hello paired, by its key, and its newest certificate,
   # as recorded and signed.
-  defp paired(user_id, kid) do
-    with {:ok, athanor_id} <- athanor(user_id),
-         actor = Prima.Actor.in_athanor(athanor_id),
+  defp paired(instance, user_id, kid) do
+    with {:ok, athanor_id} <- athanor(instance, user_id),
+         actor = Prima.Actor.in_athanor(instance, athanor_id),
          {:ok, %{} = client} <- standing_client(actor, user_id, kid),
          {:ok, %{certificate: bytes}} <- Arca.DeviceCertificates.current(actor, client.id),
          {:ok, map} <- Jason.decode(bytes),
@@ -391,6 +414,7 @@ defmodule Sanctum.DeviceUnlock do
            fresh(:unlock, ctx, client, now, session_id: Prima.UUID7.generate_id("ses")),
          :ok <- reserve(ctx, via, challenge.session_id, challenge.expires_at) do
       hold(
+        ctx.instance,
         {:device_unlock, ctx.client_id},
         challenge,
         %{challenge: challenge, entry: ctx.entry, via: via},
@@ -402,7 +426,7 @@ defmodule Sanctum.DeviceUnlock do
   end
 
   defp ticket(ctx, proof) do
-    with {:ok, held} <- take_proven({:device_unlock, ctx.client_id}, proof),
+    with {:ok, held} <- take_proven(ctx.instance, {:device_unlock, ctx.client_id}, proof),
          :ok <- answered_at(held, ctx.entry),
          {:ok, via} <- via(ctx),
          :ok <- same_via(held, via),
@@ -412,7 +436,8 @@ defmodule Sanctum.DeviceUnlock do
          :ok <- still_reserved(ctx, session_id, now + @lifetime_ms) do
       ticket = :crypto.strong_rand_bytes(@ticket_bytes)
 
-      Arca.Cache.put(
+      Sanctum.CyfrCache.put(
+        ctx.instance,
         {:device_ticket, ticket_digest(ticket)},
         %{
           session_id: session_id,
@@ -443,11 +468,11 @@ defmodule Sanctum.DeviceUnlock do
   defp answered_at(%{entry: entry}, entry) when entry in [:loopback, :proxy, :tunnel], do: :ok
   defp answered_at(_held, _entry), do: {:error, :proof_refused}
 
-  # The installation the unlock comes through (`Sanctum.Link.via/2`): the
+  # The installation the unlock comes through (`Sanctum.Link.via/3`): the
   # session it reserves is good through that one alone, and a tunnel peer
   # on no install row unlocks nothing.
   defp via(%Context{} = ctx) do
-    case Sanctum.Link.via(ctx.entry, ctx.peer) do
+    case Sanctum.Link.via(ctx.instance, ctx.entry, ctx.peer) do
       :none -> {:error, :not_standing}
       via -> {:ok, via}
     end
@@ -461,12 +486,12 @@ defmodule Sanctum.DeviceUnlock do
   # The session the challenge names, reserved as a row no token loads and
   # expiring with the challenge: what a lock retires.
   defp reserve(ctx, via, session_id, expires_at_ms) do
-    case Arca.SessionStorage.reserve_client_session(session_id, %{
+    case Arca.SessionStorage.reserve_client_session(ctx.instance, session_id, %{
            client_id: ctx.client_id,
            user_id: ctx.user_id,
            email: ctx.email,
            athanor_id: ctx.athanor_id,
-           address: Sanctum.address(ctx.entry),
+           address: Sanctum.address(ctx.instance, ctx.entry),
            via: via,
            expires_at: DateTime.from_unix!(expires_at_ms, :millisecond)
          }) do
@@ -481,6 +506,7 @@ defmodule Sanctum.DeviceUnlock do
   # expired, issues no ticket.
   defp still_reserved(ctx, session_id, until_ms) do
     case Arca.SessionStorage.hold_client_reservation(
+           ctx.instance,
            ctx.client_id,
            session_id,
            DateTime.from_unix!(until_ms, :millisecond)
@@ -500,15 +526,15 @@ defmodule Sanctum.DeviceUnlock do
   retired by a lock or the channel's end), `:not_standing`,
   `:stale_generation`, `:unauthenticated`, `:not_owner` and `:unavailable`.
   """
-  @spec redeem(term(), Sanctum.entry() | nil, Sanctum.ClientIp.peer() | nil) ::
+  @spec redeem(Prima.Instance.t(), term(), Sanctum.entry() | nil, Sanctum.ClientIp.peer() | nil) ::
           {:ok, %{token: String.t(), expires_at: DateTime.t()}} | {:error, atom()}
-  def redeem(ticket, entry, peer) do
+  def redeem(instance, ticket, entry, peer) do
     with {:ok, raw} <- ticket_bytes(ticket),
          digest = ticket_digest(raw),
-         {:ok, held} <- take_ticket(digest),
+         {:ok, held} <- take_ticket(instance, digest),
          :ok <- same_entry(held, entry),
-         :ok <- redeemed_via(held, Sanctum.Link.via(entry, peer)) do
-      case Sanctum.Session.create_unlocked(held) do
+         :ok <- redeemed_via(held, Sanctum.Link.via(instance, entry, peer)) do
+      case Sanctum.Session.create_unlocked(instance, held) do
         {:error, :reservation_retired} -> {:error, :invalid_ticket}
         result -> result
       end
@@ -522,8 +548,8 @@ defmodule Sanctum.DeviceUnlock do
     end
   end
 
-  defp take_ticket(digest) do
-    case Arca.Cache.take({:device_ticket, digest}) do
+  defp take_ticket(instance, digest) do
+    case Sanctum.CyfrCache.take(instance, {:device_ticket, digest}) do
       {:ok, held} -> {:ok, held}
       :miss -> {:error, :invalid_ticket}
     end
@@ -554,7 +580,7 @@ defmodule Sanctum.DeviceUnlock do
          session_id when is_binary(session_id) <- presented.challenge.session_id || :refused,
          {:ok, held} <- lock_challenge(ctx, client, session_id),
          :ok <- verified(Proof.verify_lock(presented, held)),
-         :ok <- retire(ctx.user_id, ctx.client_id, [session_id]) do
+         :ok <- retire(ctx.instance, ctx.user_id, ctx.client_id, [session_id]) do
       {:ok, %{locked: true}}
     else
       :refused -> {:error, :proof_refused}
@@ -565,7 +591,7 @@ defmodule Sanctum.DeviceUnlock do
   def lock(_ctx, _args), do: {:error, :invalid_request}
 
   defp lock_challenge(ctx, client, session_id) do
-    with {:ok, home} <- Sanctum.SignIn.audience(ctx.entry) do
+    with {:ok, home} <- Sanctum.SignIn.audience(ctx.instance, ctx.entry) do
       case Challenge.new(
              purpose: :lock,
              home: home,
@@ -597,7 +623,13 @@ defmodule Sanctum.DeviceUnlock do
         {:ok, []}
 
       ids ->
-        case Arca.SessionStorage.slide_client_sessions(client_id, ids, @lifetime_ms, cap) do
+        case Arca.SessionStorage.slide_client_sessions(
+               ctx.instance,
+               client_id,
+               ids,
+               @lifetime_ms,
+               cap
+             ) do
           {:ok, standing} -> {:ok, standing}
           {:error, _unanswered_or_not_owner} -> {:error, :unavailable}
         end
@@ -608,10 +640,10 @@ defmodule Sanctum.DeviceUnlock do
   The device channel's end: its sessions and reservations go with it. A store that cannot answer leaves the sessions to their
   expiry.
   """
-  @spec closed(String.t(), String.t(), [String.t()]) :: :ok
-  def closed(user_id, client_id, session_ids)
+  @spec closed(Prima.Instance.t(), String.t(), String.t(), [String.t()]) :: :ok
+  def closed(instance, user_id, client_id, session_ids)
       when is_binary(user_id) and is_binary(client_id) and is_list(session_ids) do
-    case retire(user_id, client_id, session_ids) do
+    case retire(instance, user_id, client_id, session_ids) do
       :ok ->
         :ok
 
@@ -625,15 +657,15 @@ defmodule Sanctum.DeviceUnlock do
 
   # The sessions' rows, reserved or active, under the client's lock, then
   # every memo of them.
-  defp retire(_user_id, _client_id, []), do: :ok
+  defp retire(_instance, _user_id, _client_id, []), do: :ok
 
-  defp retire(user_id, client_id, session_ids) do
-    case Arca.SessionStorage.delete_client_sessions(client_id, session_ids) do
+  defp retire(instance, user_id, client_id, session_ids) do
+    case Arca.SessionStorage.delete_client_sessions(instance, client_id, session_ids) do
       {:ok, []} ->
         :ok
 
       {:ok, hashes} ->
-        Sanctum.Session.announce_revoked(user_id, hashes, :signed_out)
+        Sanctum.Session.announce_revoked(instance, user_id, hashes, :signed_out)
 
       {:error, _unanswered} ->
         {:error, :unavailable}
@@ -647,13 +679,18 @@ defmodule Sanctum.DeviceUnlock do
   @doc """
   Hold what the device `ctx` reports of its disks in its `capabilities`
   (`Prima.DeviceCert.Storage`) for 60 seconds, for its person's devices
-  list (`storage/2`). Information, never an input to a decision. A report
+  list (`storage/3`). Information, never an input to a decision. A report
   naming two states for one volume is `{:error, :contradictory}`.
   """
   @spec report_storage(Context.t(), [String.t()]) :: :ok | {:error, :contradictory}
   def report_storage(%Context{auth_method: :device} = ctx, names) when is_list(names) do
     with {:ok, storage} <- Prima.DeviceCert.Storage.read(names) do
-      Arca.Cache.put({:device_storage, ctx.athanor_id, ctx.client_id}, storage, @lifetime_ms)
+      Sanctum.CyfrCache.put(
+        ctx.instance,
+        {:device_storage, ctx.athanor_id, ctx.client_id},
+        storage,
+        @lifetime_ms
+      )
     end
   end
 
@@ -663,9 +700,9 @@ defmodule Sanctum.DeviceUnlock do
   `:encrypted`, `:unencrypted` or `:unknown`; both unknown when it has
   reported nothing since.
   """
-  @spec storage(String.t(), String.t()) :: Prima.DeviceCert.Storage.t()
-  def storage(athanor_id, client_id) do
-    case Arca.Cache.get({:device_storage, athanor_id, client_id}) do
+  @spec storage(Prima.Instance.t(), String.t(), String.t()) :: Prima.DeviceCert.Storage.t()
+  def storage(instance, athanor_id, client_id) do
+    case Sanctum.CyfrCache.get(instance, {:device_storage, athanor_id, client_id}) do
       {:ok, %{root: _, data: _} = storage} -> storage
       _none -> %{root: :unknown, data: :unknown}
     end
@@ -695,7 +732,7 @@ defmodule Sanctum.DeviceUnlock do
   defp holder(%Context{}), do: {:error, :not_a_device}
 
   defp fresh(purpose, ctx, client, now, fields) do
-    with {:ok, home} <- Sanctum.SignIn.audience(ctx.entry) do
+    with {:ok, home} <- Sanctum.SignIn.audience(ctx.instance, ctx.entry) do
       case Challenge.new(
              [
                purpose: purpose,
@@ -715,18 +752,23 @@ defmodule Sanctum.DeviceUnlock do
 
   # Held under its nonce, beside what the home reads back with it, until
   # its expiry.
-  defp hold(scope, challenge, held, now) do
-    Arca.Cache.put({scope, challenge.nonce}, held, max(challenge.expires_at - now, 1))
+  defp hold(instance, scope, challenge, held, now) do
+    Sanctum.CyfrCache.put(
+      instance,
+      {scope, challenge.nonce},
+      held,
+      max(challenge.expires_at - now, 1)
+    )
   end
 
   # The held challenge a proof's nonce names, taken once whatever the
   # verdict, and the proof verified over it on the database's clock.
-  defp take_proven(scope, proof) do
+  defp take_proven(instance, scope, proof) do
     with {:ok, presented} <- read_proof(proof),
          nonce when is_binary(nonce) <- presented.challenge.nonce || :refused,
          {:ok, now} <- db_now_ms() do
       held =
-        case Arca.Cache.take({scope, nonce}) do
+        case Sanctum.CyfrCache.take(instance, {scope, nonce}) do
           {:ok, held} -> held
           :miss -> nil
         end

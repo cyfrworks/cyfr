@@ -7,8 +7,9 @@ defmodule Cyfr.InstancesTest do
   description, its lease under the opening's activation, and what losing
   that lease does.
 
-  The lease writes the process-wide standing record, so this file runs
-  alone and puts back what it found; each case starts from erased.
+  Each lease case holds the lease of an opening of its own, on a file in
+  the case's folder beside the suite's CYFR, whose row and gate are its
+  own. The claim switch is the BEAM's, so this file runs alone.
   """
 
   use ExUnit.Case, async: false
@@ -20,38 +21,41 @@ defmodule Cyfr.InstancesTest do
   alias Cyfr.Instances.{Gate, Lease}
   alias Prima.Instance
 
-  @standing_key {Arca.ControlPlane, :standing}
-  @generation_key {Arca.ControlPlane, :generation}
-  @slot_key {Arca.ControlPlane, :slot}
-  @declared_key {Arca.ControlPlane, :declared}
+  @moduletag :tmp_dir
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     Process.flag(:trap_exit, true)
-
-    for key <- keys(), do: Prima.Test.Env.erase_persistent_term(key)
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
-
     :ok
   end
 
-  defp keys, do: [@standing_key, @generation_key, @slot_key, @declared_key]
+  # An opening of a file of the case's own, beside the suite's: Arca's
+  # supervisor of the file, under the test's supervisor, so the lease row
+  # it holds and the gate it admits through are its own. `instance` is a
+  # new CYFR by default; the same CYFR under another activation opens its
+  # file again.
+  defp opening(
+         dir,
+         instance \\ %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
+       ) do
+    target = %Arca.Instance.Target{
+      database: Path.join(dir, "cyfr.db"),
+      storage: {:local, Path.join(dir, "storage")}
+    }
 
-  # An opening of the file that is open: its lease is taken under the open
-  # file's activation, since a slot of any other is not the opening's
-  # (`Arca.ControlPlane.member_slot/0`), and its gate under an id of its
-  # own, beside the suite's.
-  defp opening,
-    do: %Instance{id: Instance.new_id(), activation: Arca.Test.SuiteBoot.activation()}
+    start_supervised!(
+      Supervisor.child_spec({Arca.Instance, {instance, target}}, id: {:file, instance})
+    )
 
-  # Another opening's activation, which the open file is not.
-  defp activation, do: %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
+    instance
+  end
 
   # A lease, declared open, and a gate for `instance`, as an opening starts
   # them, under the test's supervisor.
   defp open!(instance, opts \\ []) do
     lease = lease!(instance, opts)
-    :ok = ControlPlane.declare_open(instance.activation)
+    :ok = ControlPlane.declare_open(instance)
     start_supervised!(Supervisor.child_spec({Gate, {instance, []}}, id: {:gate, instance}))
     lease
   end
@@ -84,11 +88,20 @@ defmodule Cyfr.InstancesTest do
     end
   end
 
-  defp row!, do: Arca.Repo.one!(from(l in Arca.Schemas.Lease))
+  # `fun` on `instance`'s file.
+  defp on_file(instance, fun), do: Arca.Instance.bind(instance, fun)
 
-  defp expire! do
+  defp row!(instance),
+    do: on_file(instance, fn -> Arca.Repo.one!(from(l in Arca.Schemas.Lease)) end)
+
+  defp expire!(instance) do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
-    {1, _} = Arca.Repo.update_all(from(l in Arca.Schemas.Lease), set: [lease_until: past])
+
+    {1, _} =
+      on_file(instance, fn ->
+        Arca.Repo.update_all(from(l in Arca.Schemas.Lease), set: [lease_until: past])
+      end)
+
     :ok
   end
 
@@ -102,7 +115,8 @@ defmodule Cyfr.InstancesTest do
 
       # The file the opening holds is the description's, under its
       # activation.
-      assert {:ok, ^open, target} = Arca.Instance.current()
+      assert Arca.Instance.open?(open)
+      assert {:ok, target} = Arca.Instance.target(open)
       assert target.database == description.database
       assert target.storage == description.storage
     end
@@ -120,56 +134,62 @@ defmodule Cyfr.InstancesTest do
   end
 
   describe "the lease" do
-    test "is taken under the opening's activation and released at its stop" do
-      instance = opening()
+    test "is taken under the opening's activation and released at its stop", %{tmp_dir: dir} do
+      instance = opening(dir)
       lease = open!(instance)
 
-      assert %{owner: owner, generation: generation} = row!()
+      assert %{owner: owner, generation: generation} = row!(instance)
       assert owner == instance.activation
-      assert ControlPlane.held?()
+      assert ControlPlane.held?(instance)
 
       :ok = stop_supervised({:lease, instance})
       refute Process.alive?(lease)
-      assert DateTime.compare(row!().lease_until, Arca.ServerMetaStorage.now!()) != :gt
-      assert row!().generation == generation
+      assert DateTime.compare(row!(instance).lease_until, Arca.ServerMetaStorage.now!()) != :gt
+      assert row!(instance).generation == generation
     end
 
-    test "a renewal that finds the row taken ends the activation: its gate admits nothing" do
-      first = opening()
+    test "a renewal that finds the row taken ends the activation: its gate admits nothing",
+         %{tmp_dir: dir} do
+      first = opening(dir)
       lease = open!(first)
       {:ok, _ticket} = Gate.admit(first)
 
       # Another holder took the row over: its fence moved under this one.
       {1, _} =
-        Arca.Repo.update_all(from(l in Arca.Schemas.Lease),
-          inc: [fence: 1, generation: 1],
-          set: [owner: Instance.new_activation()]
-        )
+        on_file(first, fn ->
+          Arca.Repo.update_all(from(l in Arca.Schemas.Lease),
+            inc: [fence: 1, generation: 1],
+            set: [owner: Instance.new_activation()]
+          )
+        end)
 
       assert {:stopped, {:lease_lost, _}} = tick(lease)
       assert Gate.state(first) == :closed
       assert {:error, :closed} = Gate.admit(first)
-      refute ControlPlane.held?()
+      refute ControlPlane.held?(first)
     end
 
-    test "the next opening is another activation, which takes the row over once it lapsed" do
-      first = opening()
+    test "the next opening is another activation, which takes the row over once it lapsed",
+         %{tmp_dir: dir} do
+      first = opening(dir)
       lease = open!(first)
-      %{generation: generation, fence: fence} = row!()
-      {:ok, ended_slot} = ControlPlane.member_slot()
+      %{generation: generation, fence: fence} = row!(first)
+      {:ok, ended_slot} = ControlPlane.member_slot(first)
 
       # The first opening's lease ran out without a renewal; its successor
       # takes the row over, one generation on.
-      expire!()
+      expire!(first)
       assert {:stopped, {:lease_lost, _}} = tick(lease)
 
-      # The ended opening's gate goes with it, as its owner stops it.
+      # The ended opening's gate and file go with it, as its owner stops
+      # them; the next opening opens the file again.
       :ok = stop_supervised({:gate, first})
-      next = %Instance{first | activation: Instance.new_activation()}
+      :ok = stop_supervised({:file, first})
+      next = opening(dir, %Instance{first | activation: Instance.new_activation()})
       refute Instance.same?(first, next)
       _lease = lease!(next)
 
-      assert %{owner: owner, generation: taken, fence: taken_fence} = row!()
+      assert %{owner: owner, generation: taken, fence: taken_fence} = row!(next)
       assert owner == next.activation
       assert taken == generation + 1
       assert taken_fence > fence
@@ -177,55 +197,74 @@ defmodule Cyfr.InstancesTest do
       # A write made with the ended activation's slot is refused in its
       # own transaction.
       assert {:ok, :lost} =
-               Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(ended_slot) end)
+               on_file(next, fn ->
+                 Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(ended_slot) end)
+               end)
     end
 
     test "with the database out of reach, the opening ends at the lease's known expiry and " <>
-           "admits nothing after it" do
-      instance = opening()
+           "admits nothing after it",
+         %{tmp_dir: dir} do
+      instance = opening(dir)
       lease = open!(instance)
       assert {:ok, _ticket} = Gate.admit(instance)
 
       # The row cannot be reached: a renewal before the known expiry
       # records nothing and asks again, and the opening goes on.
-      Arca.Repo.query!("DROP TABLE leases")
+      on_file(instance, fn -> Arca.Repo.query!("DROP TABLE leases") end)
       assert tick(lease) == :running
       assert {:ok, _ticket} = Gate.admit(instance)
 
       # The known expiry passes on the opening's own countdown: admission
       # ends at that instant, before any renewal, and the next renewal
       # that cannot reach the row ends the opening.
-      :ok = ControlPlane.record({:held, 0})
-      refute ControlPlane.held?()
+      :ok = ControlPlane.record(instance, {:held, 0})
+      refute ControlPlane.held?(instance)
       assert {:error, :closed} = Gate.admit(instance)
 
       assert {:stopped, {:lease_lost, :expired}} = tick(lease)
       assert Gate.state(instance) == :closed
     end
 
-    test "an independent claimant of a held file is refused, and nothing is written" do
-      holder = opening()
-      _lease = open!(holder)
+    test "an independent claimant of a held file is refused, and nothing is written",
+         %{tmp_dir: dir} do
+      claimant = opening(dir)
 
-      # The holder's row stands beyond a lease of the claimant's own, so
-      # the claimant does not wait it out.
+      # The row is another activation's, an opening this BEAM does not
+      # run, and stands beyond a lease of the claimant's own, so the
+      # claimant does not wait it out.
+      _lease = lease!(claimant)
+      :ok = stop_supervised({:lease, claimant})
       until = DateTime.add(Arca.ServerMetaStorage.now!(), 60_000, :millisecond)
-      {1, _} = Arca.Repo.update_all(from(l in Arca.Schemas.Lease), set: [lease_until: until])
-      before = row!()
+
+      {1, _} =
+        on_file(claimant, fn ->
+          Arca.Repo.update_all(from(l in Arca.Schemas.Lease),
+            set: [owner: Instance.new_activation(), lease_until: until]
+          )
+        end)
+
+      before = row!(claimant)
 
       assert {:error, :held_elsewhere} =
-               Lease.start_link({activation(), [renew_ms: :timer.hours(1)]})
+               Lease.start_link({claimant, [renew_ms: :timer.hours(1)]})
 
-      assert row!() == before
+      assert row!(claimant) == before
     end
 
-    test "a server connected to another Erlang node refuses to start, before any take" do
+    test "a server connected to another Erlang node refuses to start, before any take",
+         %{tmp_dir: dir} do
+      instance = opening(dir)
+
       assert {:error, {%RuntimeError{message: message}, _stack}} =
-               Lease.start_link({activation(), [nodes: fn -> [:other@host] end]})
+               Lease.start_link({instance, [nodes: fn -> [:other@host] end]})
 
       assert message =~ "never distributed"
       refute message =~ "node"
-      assert Arca.Repo.aggregate(from(l in Arca.Schemas.Lease), :count) == 0
+
+      assert on_file(instance, fn ->
+               Arca.Repo.aggregate(from(l in Arca.Schemas.Lease), :count)
+             end) == 0
     end
   end
 end
@@ -237,12 +276,12 @@ defmodule Cyfr.InstancesOpeningTest do
   out turned on (the lease, the database checks, the declared restore and
   the storage reserve), and what each step that fails does to it.
 
-  One opening of a file runs in a BEAM at a time (`Arca.Instance` and the
-  pools are registered by name), and the suite runs its own. So each case
-  stops the suite's opening, opens CYFRs of its own on files in a folder
-  of its own, and at its end stops them, puts back every setting and
+  Each case stops the suite's opening, so the openings of this BEAM it
+  reads are its own, opens CYFRs of its own on files in a folder of its
+  own, and at its end stops them, puts back every setting and
   process-wide record it changed, and opens the suite's CYFR again, as the
-  boot opened it.
+  boot opened it. Its process is bound to no CYFR: it reads and writes a
+  file through the opening that holds it (`on_file/2`).
   """
 
   # Stops the suite's opening, which every other case's pool is: alone.
@@ -256,12 +295,6 @@ defmodule Cyfr.InstancesOpeningTest do
 
   @moduletag :tmp_dir
 
-  @terms [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup %{tmp_dir: dir} do
     suite = Cyfr.RuntimeConfig.instance_description()
     reserve = Arca.StorageReserve.state()
@@ -272,11 +305,11 @@ defmodule Cyfr.InstancesOpeningTest do
     on_exit(fn -> reopen!(suite, reserve) end)
 
     :ok = close!(suite.id)
-    assert Arca.Instance.current() == :none
+    assert Arca.Instance.lookup(suite.id) == :none
 
-    # Every case starts with no slot recorded and no claimant: each turns
-    # on what its opening needs.
-    for key <- @terms, do: Prima.Test.Env.erase_persistent_term(key)
+    # Every case starts with no claimant: each turns on what its opening
+    # needs. Each opening's cached lease state is its own, and starts
+    # unclaimed.
     seams(claim: false, checks: false, boot_work: false)
 
     {:ok, dir: dir, suite: suite}
@@ -291,9 +324,9 @@ defmodule Cyfr.InstancesOpeningTest do
 
     # As the boot opened it, then as the suite's helper left its pool and
     # its settings (`Arca.Test.SuiteBoot`, `Cyfr.Test.Settings`).
-    {:ok, _instance} = Instances.open(suite)
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
-    Arca.PlatformSettings.invalidate(:all)
+    {:ok, instance} = Instances.open(suite)
+    :ok = Arca.Test.SuiteBoot.manual!(instance)
+    Arca.PlatformSettings.invalidate(instance, :all)
     Cyfr.Test.Settings.install!()
   end
 
@@ -337,13 +370,45 @@ defmodule Cyfr.InstancesOpeningTest do
   end
 
   # What a refused opening leaves: no opening of the CYFR, no owner, no
-  # file open in this BEAM, so nothing is served.
-  defp serves_nothing!(%Description{id: id}) do
-    assert Instances.open_instances() == []
+  # file open in this BEAM, so nothing of it is served, while the CYFRs
+  # open beside it, `serving`, are the only ones open and still serve.
+  defp serves_nothing!(%Description{id: id}, serving \\ []) do
+    assert Instances.open_instances() == Enum.sort_by(serving, & &1.id)
     assert Instances.fetch(id) == :error
     assert Openings.lookup({:owner, id}) == :error
-    assert Arca.Instance.current() == :none
+    assert Arca.Instance.lookup(id) == :none
+    Enum.each(serving, &serving!/1)
   end
+
+  # Two CYFRs of the case's own, in folders of their own, opened under
+  # the case's settings and serving: A and B beside the third opening the
+  # case refuses.
+  defp beside!(suite, dir) do
+    for side <- ["a", "b"] do
+      assert {:ok, instance} = Instances.open(description(suite, Path.join(dir, side)))
+      serving!(instance)
+      instance
+    end
+  end
+
+  # `instance` serves: its gate admits, and its file answers through its
+  # opening's pool as its own.
+  defp serving!(%Instance{id: id} = instance) do
+    assert Instances.fetch(id) == {:ok, instance}
+    assert Arca.Instance.lookup(id) == {:ok, instance}
+    assert {:ok, ticket} = Gate.admit(instance)
+    :ok = Gate.release(ticket)
+
+    assert %{rows: [[^id]]} =
+             on_file(instance, fn ->
+               Arca.Repo.query!("SELECT value FROM server_meta WHERE key = ?1", [
+                 Arca.Instance.instance_key()
+               ])
+             end)
+  end
+
+  # `fun` on `instance`'s file, through its opening's pool.
+  defp on_file(instance, fun), do: Arca.Instance.bind(instance, fun)
 
   # The file read and written on a connection of its own, with no opening
   # of it running, as an operator's tool reaches it.
@@ -372,8 +437,8 @@ defmodule Cyfr.InstancesOpeningTest do
     end)
   end
 
-  defp lease_row!,
-    do: Arca.Repo.one!(Arca.Schemas.Lease)
+  defp lease_row!(instance),
+    do: on_file(instance, fn -> Arca.Repo.one!(Arca.Schemas.Lease) end)
 
   # Each of `calls` made in a task of its own while the owners' supervisor
   # is held still, so none can register an owner: the supervisor goes on
@@ -414,10 +479,16 @@ defmodule Cyfr.InstancesOpeningTest do
   # Holds the opening's settings step at its read of the settings, in the
   # opening's own process (the parent of its file's supervisor), once the
   # file and the lease are up; it goes on when the case sends `:go`.
-  def hold_settings_read(_event, _measurements, %{source: "platform_settings"}, {test, handler}) do
+  def hold_settings_read(
+        _event,
+        _measurements,
+        %{source: "platform_settings"},
+        {test, handler, id}
+      ) do
     me = self()
 
-    with file when is_pid(file) <- Process.whereis(Arca.Instance),
+    with {:ok, instance} <- Arca.Instance.lookup(id),
+         file when is_pid(file) <- Arca.Instance.whereis(instance, Arca.Instance),
          {:parent, ^me} <- Process.info(file, :parent) do
       :telemetry.detach(handler)
       send(test, {:holding, me})
@@ -437,26 +508,28 @@ defmodule Cyfr.InstancesOpeningTest do
            "which takes the row over once it lapsed",
          %{dir: dir, suite: suite} do
       seams(claim: true, checks: false, boot_work: false)
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
       description = description(suite, dir)
 
       assert {:ok, first} = Instances.open(description)
       assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^first}
-      assert %{owner: owner, generation: generation} = lease_row!()
+      assert %{owner: owner, generation: generation} = lease_row!(first)
       assert owner == first.activation
 
       # The slot a writer of this activation would name, captured now.
-      {:ok, ended_slot} = ControlPlane.member_slot()
+      {:ok, ended_slot} = ControlPlane.member_slot(first)
 
       # Another holder takes the row for a moment: its fence moves under
       # this opening, and its lease runs out a second from now.
       until = DateTime.add(Arca.ServerMetaStorage.now!(), 1_000, :millisecond)
 
       {1, _} =
-        Arca.Repo.update_all(Arca.Schemas.Lease,
-          set: [owner: "another", lease_until: until],
-          inc: [generation: 1, fence: 1]
-        )
+        on_file(first, fn ->
+          Arca.Repo.update_all(Arca.Schemas.Lease,
+            set: [owner: "another", lease_until: until],
+            inc: [generation: 1, fence: 1]
+          )
+        end)
 
       send(lease_of(first), :renew)
 
@@ -470,24 +543,30 @@ defmodule Cyfr.InstancesOpeningTest do
 
       # The next activation waited the other holder out and took the row
       # over, one generation on.
-      assert %{owner: owner, generation: taken} = lease_row!()
+      assert %{owner: owner, generation: taken} = lease_row!(next)
       assert owner == next.activation
       assert taken == generation + 2
 
       # A write made with the ended activation's slot is refused in its
       # own transaction; the next activation's own is not.
       assert {:ok, :lost} =
-               Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(ended_slot) end)
+               on_file(next, fn ->
+                 Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(ended_slot) end)
+               end)
 
-      {:ok, slot} = ControlPlane.member_slot()
-      assert {:ok, :ok} = Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(slot) end)
+      {:ok, slot} = ControlPlane.member_slot(next)
+
+      assert {:ok, :ok} =
+               on_file(next, fn ->
+                 Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(slot) end)
+               end)
     end
 
     test "a piece's death ends admission before anything else of the opening stops, whatever " <>
            "the lease's countdown says",
          %{dir: dir, suite: suite} do
       seams(claim: true, checks: false, boot_work: false)
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
       description = description(suite, dir)
 
       assert {:ok, instance} = Instances.open(description)
@@ -500,7 +579,7 @@ defmodule Cyfr.InstancesOpeningTest do
 
       # The file's supervisor holds its stop: the opening's teardown waits
       # there, with every piece it stops before the file already stopped.
-      file = Process.whereis(Arca.Instance)
+      file = Arca.Instance.whereis(instance, Arca.Instance)
       true = :erlang.suspend_process(file)
 
       try do
@@ -516,14 +595,19 @@ defmodule Cyfr.InstancesOpeningTest do
           "the opening's teardown at the file's supervisor"
         )
 
-        assert ControlPlane.held?()
+        assert ControlPlane.held?(instance)
         assert {:error, :closed} = Gate.admit(instance)
         assert Gate.state(instance) == :closed
       after
         # The killed lease never gave its row up: lapsed now, so the next
         # opening takes it at once.
         past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
-        {1, _} = Arca.Repo.update_all(Arca.Schemas.Lease, set: [lease_until: past])
+
+        {1, _} =
+          on_file(instance, fn ->
+            Arca.Repo.update_all(Arca.Schemas.Lease, set: [lease_until: past])
+          end)
+
         true = :erlang.resume_process(file)
       end
 
@@ -536,7 +620,7 @@ defmodule Cyfr.InstancesOpeningTest do
            "opening waits out the row, no activation acts and a claimant claims nothing",
          %{dir: dir, suite: suite} do
       seams(claim: true, checks: false, boot_work: false)
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
       description = description(suite, dir)
 
       assert {:ok, first} = Instances.open(description)
@@ -554,38 +638,43 @@ defmodule Cyfr.InstancesOpeningTest do
       Prima.Test.Wait.wait_until(
         fn ->
           match?(
-            {:ok, %Instance{activation: activation}, _target} when activation != ended,
-            Arca.Instance.current()
+            {:ok, %Instance{activation: activation}} when activation != ended,
+            Arca.Instance.lookup(description.id)
           )
         end,
         10_000,
         "the next opening's file"
       )
 
+      {:ok, opening} = Arca.Instance.lookup(description.id)
+
       # Its file's supervisor answers once its pools are up.
-      _children = Supervisor.which_children(Arca.Instance)
+      _children = Supervisor.which_children(Arca.Instance.whereis(opening, Arca.Instance))
 
       # A claimant that lives across openings polls while the next
       # opening's lease waits out the row (`Opus.Memory`, whose poll reads
-      # `owner/0` as every claimant does, and claims without a worker).
+      # `owner/1` as every claimant does, and claims without a worker).
       poller = start_supervised!({Opus.Memory, endpoints: [], name: :instances_opening_test})
       _state = :sys.get_state(poller)
-      assert Arca.JobClaims.read("memory", Arca.JobClaims.instance_key()) == {:error, :not_found}
-      assert ControlPlane.owner() == :none
-      assert ControlPlane.member_slot() == {:error, :not_owner}
-      assert lease_row!().owner == ended
+
+      assert Arca.JobClaims.read(opening, "memory", Arca.JobClaims.instance_key()) ==
+               {:error, :not_found}
+
+      assert ControlPlane.owner(opening) == :none
+      assert ControlPlane.member_slot(opening) == {:error, :not_owner}
+      assert lease_row!(opening).owner == ended
 
       # The next opening takes the row once it lapsed, and acts from then.
       assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 25_000
       refute next.activation == ended
-      assert ControlPlane.owner() == {:ok, next.activation}
+      assert ControlPlane.owner(next) == {:ok, next.activation}
     end
 
     test "a lease lost while the opening runs its checks refuses that opening before its gate " <>
            "starts",
          %{dir: dir, suite: suite} do
       seams(claim: true, checks: false, boot_work: false)
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
       description = description(suite, dir)
       handler = {__MODULE__, :hold_settings_read}
 
@@ -594,14 +683,14 @@ defmodule Cyfr.InstancesOpeningTest do
           handler,
           [:arca, :repo, :query],
           &__MODULE__.hold_settings_read/4,
-          {self(), handler}
+          {self(), handler, description.id}
         )
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
       opening = Task.async(fn -> Instances.open(description) end)
       assert_receive {:holding, step}, 10_000
-      {:ok, %Instance{} = instance, _target} = Arca.Instance.current()
+      {:ok, %Instance{} = instance} = Arca.Instance.lookup(description.id)
 
       # Another owner holds the row, and the standing records the loss, as
       # the lease's renewal records it on finding the row taken.
@@ -614,7 +703,7 @@ defmodule Cyfr.InstancesOpeningTest do
         ["another", DateTime.to_iso8601(until)]
       )
 
-      :ok = ControlPlane.record(:lost)
+      :ok = ControlPlane.record(instance, :lost)
       send(step, :go)
 
       assert Task.await(opening, 10_000) ==
@@ -720,9 +809,10 @@ defmodule Cyfr.InstancesOpeningTest do
     end
   end
 
-  describe "an opening check that fails refuses the opening, and nothing is served" do
+  describe "an opening check that fails refuses a third opening, while A and B open beside it serve" do
     test "a file of another schema", %{dir: dir, suite: suite} do
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
@@ -732,17 +822,18 @@ defmodule Cyfr.InstancesOpeningTest do
 
       assert {:error, {:wrong_schema, sentence}} = Instances.open(description)
       assert sentence =~ description.database
-      serves_nothing!(description)
+      serves_nothing!(description, serving)
     end
 
     test "a file of another CYFR", %{dir: dir, suite: suite} do
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
       other = %{description | id: Instance.new_id()}
       assert {:error, :wrong_instance} = Instances.open(other)
-      serves_nothing!(other)
+      serves_nothing!(other, serving)
 
       assert [[recorded]] =
                sql!(description.database, "SELECT value FROM server_meta WHERE key = ?1", [
@@ -754,21 +845,23 @@ defmodule Cyfr.InstancesOpeningTest do
 
     test "a keyring that is not the file's", %{dir: dir, suite: suite} do
       seams(claim: false, checks: true, boot_work: false)
-      description = description(suite, dir, keyring: keyring("first"))
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"), keyring: keyring("first"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
       other = %{description | keyring: keyring("second")}
       assert {:error, {:keyring, sentence}} = Instances.open(other)
       assert sentence =~ "not the one this database was sealed with"
-      serves_nothing!(other)
+      serves_nothing!(other, serving)
 
       # The file's own keyring opens it again.
       assert {:ok, _instance} = Instances.open(description)
     end
 
     test "a settings store that cannot be read", %{dir: dir, suite: suite} do
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
@@ -776,13 +869,14 @@ defmodule Cyfr.InstancesOpeningTest do
 
       assert {:error, {:settings, sentence}} = Instances.open(description)
       assert sentence =~ "platform settings could not be read"
-      serves_nothing!(description)
+      serves_nothing!(description, serving)
     end
 
     test "a declared restore that cannot complete keeps its marker for the next opening",
          %{dir: dir, suite: suite} do
       seams(claim: true, checks: false, boot_work: true)
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
@@ -799,7 +893,7 @@ defmodule Cyfr.InstancesOpeningTest do
       assert {:error, {:declared_restore, {:restore_refused, :database_error}}} =
                ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end) |> elem(0)
 
-      serves_nothing!(description)
+      serves_nothing!(description, serving)
 
       assert [["rst_declared"]] =
                sql!(description.database, "SELECT value FROM server_meta WHERE key = ?1", [
@@ -814,46 +908,47 @@ defmodule Cyfr.InstancesOpeningTest do
       seams(claim: false, checks: true, boot_work: false)
       private = suite.addresses.private
 
-      Prima.Test.Env.put_app_env(:sanctum, :browser, :domain)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
-
       description =
         description(suite, dir,
           addresses: %{private: private, browser: {:domain, "https://cyfr.example"}}
         )
 
-      assert {:ok, _first} = Instances.open(description)
+      assert {:ok, first} = Instances.open(description)
 
+      # The person is made in the opening's own file: test support mints
+      # in the CYFR the caller is bound to.
       ctx =
-        Sanctum.Context.build(
-          user_id: "github|https://github.com|opening-#{System.unique_integer([:positive])}",
-          email: "opening@example.com",
-          provider: "github",
-          permissions: [:execute, :read]
-        )
-        |> Sanctum.TestContext.issuer!()
+        Arca.Instance.bind(first, fn ->
+          Sanctum.Context.build(
+            instance: first,
+            user_id: "github|https://github.com|opening-#{System.unique_integer([:positive])}",
+            email: "opening@example.com",
+            provider: "github",
+            permissions: [:execute, :read]
+          )
+          |> Sanctum.TestContext.issuer!()
+        end)
 
       {:ok, browser} = Sanctum.Session.create(ctx, address: "https://cyfr.example")
       {:ok, at_private} = Sanctum.Session.create(ctx, address: private)
       :ok = close!(description.id)
 
       # The same addresses: nothing ends.
-      assert {:ok, _same} = Instances.open(description)
-      assert {:ok, _ctx} = Sanctum.Session.load(browser.token)
+      assert {:ok, same} = Instances.open(description)
+      assert {:ok, _ctx} = Sanctum.Session.load(same, browser.token)
       :ok = close!(description.id)
 
       # The browser address moved: what was signed in at the old one ends,
       # and what was signed in at the private address stands.
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://elsewhere.example")
-
       moved = %{
         description
         | addresses: %{private: private, browser: {:domain, "https://elsewhere.example"}}
       }
 
-      assert {:ok, _moved} = Instances.open(moved)
-      assert {:error, :invalid_session} = Sanctum.Session.load(browser.token)
-      assert {:ok, _ctx} = Sanctum.Session.load(at_private.token)
+      assert {:ok, opened} = Instances.open(moved)
+      assert {:error, :invalid_session} = Sanctum.Session.load(opened, browser.token)
+      assert {:ok, _ctx} = Sanctum.Session.load(opened, at_private.token)
+      :ok = close!(description.id)
     end
   end
 
@@ -872,7 +967,7 @@ defmodule Cyfr.InstancesOpeningTest do
                ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end) |> elem(0)
 
       assert Gate.state(instance) == :open
-      assert Arca.StorageReserve.depleted?()
+      assert Arca.StorageReserve.depleted?(instance)
       assert {:ok, _ticket} = Gate.admit(instance)
     end
   end

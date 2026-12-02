@@ -24,7 +24,7 @@ defmodule Arca.SharedThreadsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   defp thread!(title \\ "Plans") do
@@ -218,7 +218,7 @@ defmodule Arca.SharedThreadsTest do
 
   test "an athanor's actor reaches no function" do
     {thread, by} = thread!()
-    actor = Prima.Actor.in_athanor("ath_sth_#{System.unique_integer([:positive])}")
+    actor = Arca.Test.Actor.in_athanor("ath_sth_#{System.unique_integer([:positive])}")
 
     for call <- [
           fn -> SharedThreads.create(actor, %{title: "x", created_by: by}) end,
@@ -321,7 +321,7 @@ defmodule Arca.SharedThreadsCapsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   defp made_by(by),
@@ -416,15 +416,15 @@ defmodule Arca.SharedThreadsRaceTest do
   alias Arca.Schemas.{Lease, SharedThread, SharedThreadMember}
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  # The suite's pool, bound for `fun`'s length: neither the case's process
+  # nor its tasks are entered into a CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   test "both answer the one pair, and one pair with two seats is written" do
     hold_slot!()
@@ -474,8 +474,8 @@ defmodule Arca.SharedThreadsRaceTest do
 
   # This member's slot, taken on a real connection so every connection
   # reads the lease. Each process-wide value is restored after the case,
-  # registered before it changes (`Prima.Test.Env`), and the lease row is
-  # deleted.
+  # registered before it changes (`Arca.ControlPlane.restore_cached_state/2`,
+  # `Prima.Test.Env`), and the lease row is deleted.
   defp hold_slot! do
     node = "node-#{System.unique_integer([:positive])}"
 
@@ -483,11 +483,12 @@ defmodule Arca.SharedThreadsRaceTest do
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
     end)
 
-    for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
+    on_exit(fn -> :ok = ControlPlane.restore_cached_state(instance, cached) end)
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
-    {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(instance, node, 60_000) end)
 
     slot
   end

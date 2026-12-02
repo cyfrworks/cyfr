@@ -570,6 +570,7 @@ defmodule Compendium.Registry do
           publisher: entry.publisher,
           kind: entry.kind,
           digest: entry.digest,
+          instance: ctx.instance,
           athanor_id: ctx.athanor_id,
           user_id: ctx.user_id
         }
@@ -972,6 +973,7 @@ defmodule Compendium.Registry do
               version: version,
               publisher: publisher,
               kind: kind,
+              instance: ctx.instance,
               athanor_id: ctx.athanor_id,
               user_id: ctx.user_id
             }
@@ -1986,7 +1988,7 @@ defmodule Compendium.Registry do
   end
 
   @doc false
-  def invalidate_executor_caches(%Context{athanor_id: athanor_id}) do
+  def invalidate_executor_caches(%Context{athanor_id: athanor_id, instance: instance}) do
     # Every writer keys through Arca.Cache.Keys, so the sweep matches exactly
     # what was written: entry metadata (Opus.Admission), resolved
     # activations (Compendium.Activation) and live shape digests
@@ -1996,13 +1998,15 @@ defmodule Compendium.Registry do
     # first: an activation or a shape derived from what the registry held
     # before this change, stored before or after this sweep, answers no read
     # that begins after it (`Arca.Cache.Epoch`); the drops are cleanup.
-    Arca.Cache.Epoch.advance(Arca.Cache.Keys.registry_epoch(Prima.Actor.in_athanor(athanor_id)))
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
-    Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Prima.Actor.in_athanor(athanor_id)))
+    Arca.Cache.Epoch.advance(Arca.Cache.Keys.registry_epoch(actor))
 
-    Arca.Cache.delete_match(Arca.Cache.Keys.match_activation(Prima.Actor.in_athanor(athanor_id)))
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(actor))
 
-    Arca.Cache.delete_match(Arca.Cache.Keys.match_live_shape(Prima.Actor.in_athanor(athanor_id)))
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_activation(actor))
+
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_live_shape(actor))
 
     Logger.debug(
       "[Compendium.Registry] Invalidated entry execution caches for athanor #{athanor_id}"

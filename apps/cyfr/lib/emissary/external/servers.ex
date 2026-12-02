@@ -50,6 +50,7 @@ defmodule Emissary.External.Servers do
       env: config["env"] || %{},
       home_id: home_id(server),
       timeout_ms: config["timeout_ms"] || @default_timeout_ms,
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id
     ]
   end

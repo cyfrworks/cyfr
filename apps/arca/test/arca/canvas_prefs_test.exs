@@ -13,7 +13,7 @@ defmodule Arca.CanvasPrefsTest do
   hold their digest read as corrupt.
   """
 
-  # Takes a slot through `Arca.ControlPlane`, which writes the process-wide
+  # Takes a slot through `Arca.ControlPlane`, which writes the suite CYFR's cached
   # standing record, and one case swaps the storage adapter; each value is
   # restored after the case, registered before it changes.
   use ExUnit.Case, async: false
@@ -24,12 +24,6 @@ defmodule Arca.CanvasPrefsTest do
   alias Arca.ControlPlane
   alias Arca.PublicationContract.Faults
   alias Arca.Schemas.{Lease, FencedDocument, StorageStaging}
-
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
 
   @canvas "main"
 
@@ -54,10 +48,13 @@ defmodule Arca.CanvasPrefsTest do
 
   # A claimant runs, and this member holds its slot.
   defp hold_slot! do
-    for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
+    on_exit(fn -> ControlPlane.restore_cached_state(instance, cached) end)
+    :ok = ControlPlane.reset(instance)
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-prf-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(instance, node, 60_000)
     slot
   end
 
@@ -173,7 +170,7 @@ defmodule Arca.CanvasPrefsTest do
     first = :atomics.new(1, [])
     on_exit(fn -> Faults.unwrap() end)
     Faults.wrap(Arca.Storage.configured_adapter())
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Faults)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Faults)
 
     # The first write to stage its bytes parks there, after it read
     # revision 1 and before it publishes.
@@ -325,9 +322,9 @@ defmodule Arca.CanvasPrefsTest do
                CanvasPrefs.write(actor, user, bad, incoming, schema(), 0)
     end
 
-    assert {:error, :no_athanor} = CanvasPrefs.get(Prima.Actor.system(), user, @canvas)
+    assert {:error, :no_athanor} = CanvasPrefs.get(Arca.Test.Actor.platform(), user, @canvas)
 
     assert {:error, :no_athanor} =
-             CanvasPrefs.write(Prima.Actor.system(), user, @canvas, incoming, schema(), 0)
+             CanvasPrefs.write(Arca.Test.Actor.platform(), user, @canvas, incoming, schema(), 0)
   end
 end

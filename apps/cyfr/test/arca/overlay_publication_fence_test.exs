@@ -71,7 +71,8 @@ defmodule Arca.OverlayPublicationFenceTest do
     File.mkdir_p!(Path.join(base, "seed"))
 
     prev =
-      for k <- [:base_path, :seed_path, :storage_adapter], do: {k, Application.get_env(:arca, k)}
+      for k <- [:test_storage, :seed_path, :test_storage_adapter],
+          do: {k, Application.get_env(:arca, k)}
 
     on_exit(fn ->
       ParkDelete.disarm()
@@ -79,7 +80,7 @@ defmodule Arca.OverlayPublicationFenceTest do
       File.rm_rf!(base)
     end)
 
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Application.put_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
 
     {:ok, actor: Sanctum.Context.actor(Sanctum.TestContext.local())}
@@ -294,7 +295,7 @@ defmodule Arca.OverlayPublicationFenceTest do
       {:ok, %{current_revision: r1}} = pointer(actor)
       assert {:ok, "V1"} = Arca.get(actor, @wasm)
 
-      Application.put_env(:arca, :storage_adapter, ParkDelete)
+      Application.put_env(:arca, :test_storage_adapter, ParkDelete)
       test_pid = self()
 
       a =

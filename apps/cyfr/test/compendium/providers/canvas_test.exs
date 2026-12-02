@@ -26,11 +26,9 @@ defmodule Compendium.Providers.CanvasTest do
     Arca.Cache.init()
 
     base = Path.join(System.tmp_dir!(), "canvas_tool_#{System.unique_integer([:positive])}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      if prev, do: Application.put_env(:arca, :base_path, prev)
       File.rm_rf!(base)
     end)
 
@@ -39,6 +37,7 @@ defmodule Compendium.Providers.CanvasTest do
 
   defp person_ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
       athanor_id: Sanctum.TestContext.athanor_id(),
       permissions: Context.person_permissions(),

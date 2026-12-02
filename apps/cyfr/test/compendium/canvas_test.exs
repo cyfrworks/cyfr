@@ -52,25 +52,17 @@ defmodule Compendium.CanvasTest do
     "style.css" => "body { margin: 0 }"
   }
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     Arca.Cache.init()
 
     base = Path.join(System.tmp_dir!(), "canvas_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
     prev_seed = Application.fetch_env!(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
     File.mkdir_p!(Path.join([base, "seed", "entries"]))
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
@@ -845,7 +837,11 @@ defmodule Compendium.CanvasTest do
       trial = trial!(ctx, v1)
 
       {:ok, framed} =
-        Sanctum.Caller.establish({:frame_credential, trial.bearer}, entry: :loopback)
+        Sanctum.Caller.establish(
+          Arca.Test.SuiteBoot.instance(),
+          {:frame_credential, trial.bearer},
+          entry: :loopback
+        )
 
       assert {:error, %Prima.Refusal{class: :forbidden, reason: :not_primary, message: message}} =
                activate(framed, v1, trial.frame)
@@ -1398,7 +1394,10 @@ defmodule Compendium.CanvasTest do
     {:ok, session} = Sanctum.TestContext.create_session(%{local | athanor_id: athanor_id})
 
     {:ok, established} =
-      Sanctum.Caller.establish(session.token, focus: athanor_id, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor_id,
+        entry: :loopback
+      )
 
     %{established | client_ip: "127.0.0.1"}
   end
@@ -1424,16 +1423,11 @@ defmodule Compendium.CanvasTest do
   # slot: the umbrella's test configuration runs none, which would leave
   # the live checks nothing to check.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = Arca.Test.SuiteBoot.instance()
+    Cyfr.Test.Lease.keep!(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -1441,7 +1435,7 @@ defmodule Compendium.CanvasTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-canvas-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
     slot
   end
 
@@ -1453,6 +1447,6 @@ defmodule Compendium.CanvasTest do
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
   end
 end

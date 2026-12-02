@@ -24,8 +24,15 @@ defmodule Arca.UsersMarkingRaceTest do
   alias Arca.Schemas.{Lease, PersonIdentity, ServerAllowlistEntry, User}
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  # Outside the sandbox, on a real connection of the suite's opening's
+  # pool, bound to its CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     hold_slot!()
@@ -36,11 +43,13 @@ defmodule Arca.UsersMarkingRaceTest do
   end
 
   # This member's slot, taken on a real connection so every connection
-  # reads the lease; the process-wide standing and the claim switch are
-  # restored after the case, and the lease row is removed.
+  # reads the lease; the opening's cached standing and the claim switch
+  # are restored after the case, and the lease row is removed.
   defp hold_slot! do
-    for key <- [:standing, :generation, :slot],
-        do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, key})
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
+    on_exit(fn -> ControlPlane.restore_cached_state(instance, cached) end)
+    :ok = ControlPlane.reset(instance)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
@@ -50,7 +59,7 @@ defmodule Arca.UsersMarkingRaceTest do
     end)
 
     {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(instance, node, 60_000) end)
 
     slot
   end

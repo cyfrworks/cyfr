@@ -162,7 +162,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
     # The host's own row — a refusal before any caller — is never the
     # athanor's to see.
     host = decision(nil, tool: "storage", admission: :refused, refusal_class: :unauthenticated)
-    :ok = Arca.DecisionLog.append(nil, host)
+    :ok = Arca.DecisionLog.append(Arca.Test.SuiteBoot.instance(), host)
 
     {view, _html} = mount_athanor(conn, "/activities")
 
@@ -199,6 +199,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
       refute has_element?(view, row)
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+        instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: ctx.athanor_id,
         schedule_id: "sch_or_feed_1",
         kind: unquote(kind),
@@ -245,7 +246,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
   # One policy consultation row in `athanor_id` under `request_id`.
   defp policy!(athanor_id, request_id, reason) do
     {:ok, _row} =
-      Arca.PolicyLog.record(%{
+      Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
         id: Prima.UUID7.generate_id("pl"),
         request_id: request_id,
         athanor_id: athanor_id,

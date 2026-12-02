@@ -103,6 +103,7 @@ defmodule Arca.ThreadArchiveTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
@@ -151,7 +152,8 @@ defmodule Arca.ThreadArchiveTest do
 
   defp archived?(actor, id), do: Threads.archived?(elem(Threads.get(actor, id), 1))
 
-  defp job(actor), do: %{Prima.Actor.system() | athanor_id: actor.athanor_id, scope: :athanor}
+  defp job(actor),
+    do: %{Arca.Test.Actor.platform() | athanor_id: actor.athanor_id, scope: :athanor}
 
   defp cutoff(days \\ 3), do: DateTime.add(DateTime.utc_now(), -days * 86_400, :second)
 

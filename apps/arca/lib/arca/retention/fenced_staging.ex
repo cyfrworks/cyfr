@@ -77,15 +77,17 @@ defmodule Arca.Retention.FencedStaging do
   def prune(%Prima.Actor{athanor_id: athanor_id} = actor, days, dry_run)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(days) and days > 0 and
              is_boolean(dry_run) do
-    if Arca.Storage.athanor_ready?(actor) do
-      Arca.Repo.Errors.with_db_rescue("Arca.Retention.FencedStaging.prune", fn ->
-        with {:ok, listing} <- Arca.Storage.list_prefix(actor, [Arca.Storage.staging_root()]) do
-          sweep(actor, listing, Kind.days_cutoff(days), dry_run)
-        end
-      end)
-    else
-      {:error, :no_athanor}
-    end
+    Arca.Instance.bind(actor.instance, fn ->
+      if Arca.Storage.athanor_ready?(actor) do
+        Arca.Repo.Errors.with_db_rescue("Arca.Retention.FencedStaging.prune", fn ->
+          with {:ok, listing} <- Arca.Storage.list_prefix(actor, [Arca.Storage.staging_root()]) do
+            sweep(actor, listing, Kind.days_cutoff(days), dry_run)
+          end
+        end)
+      else
+        {:error, :no_athanor}
+      end
+    end)
   end
 
   def prune(%Prima.Actor{}, _value, _dry_run), do: {:error, :no_athanor}

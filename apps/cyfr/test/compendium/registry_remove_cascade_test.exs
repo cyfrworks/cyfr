@@ -12,15 +12,10 @@ defmodule Compendium.RegistryRemoveCascadeTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "remove_cascade_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local(:api)}
@@ -43,6 +38,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     {:ok, consent} =
       Arca.ConsentStorage.mint_profile_with_revision(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: profile_id,
           athanor_id: ctx.athanor_id,
@@ -176,12 +172,6 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   end
 
   describe "a feed of the removed reagent" do
-    @keys [
-      {Arca.ControlPlane, :standing},
-      {Arca.ControlPlane, :generation},
-      {Arca.ControlPlane, :slot}
-    ]
-
     test "is removed with it", %{ctx: ctx} do
       publish!(ctx, "cascade-feed", "1.0.0")
 
@@ -251,16 +241,11 @@ defmodule Compendium.RegistryRemoveCascadeTest do
   # slot: the umbrella's test configuration runs none, which would leave a
   # write's live check nothing to check. Restored when the case ends.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = Arca.Test.SuiteBoot.instance()
+    Cyfr.Test.Lease.keep!(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -268,7 +253,7 @@ defmodule Compendium.RegistryRemoveCascadeTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-cascade-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
     slot
   end
 

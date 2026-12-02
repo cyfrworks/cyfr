@@ -134,8 +134,17 @@ defmodule CyfrWeb.Plugs.RawBodyReaderTest do
     end
 
     test "a context its pipeline authenticated is granted the attachment allowance" do
-      authenticated = &Plug.Conn.assign(&1, :context, %Sanctum.Context{authenticated: true})
-      unauthenticated = &Plug.Conn.assign(&1, :context, %Sanctum.Context{authenticated: false})
+      authenticated =
+        &Plug.Conn.assign(&1, :context, %Sanctum.Context{
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: true
+        })
+
+      unauthenticated =
+        &Plug.Conn.assign(&1, :context, %Sanctum.Context{
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false
+        })
 
       assert RawBodyReader.cap(authenticated.(build_conn(:post, "/mcp", ""))) == {:ok, 28_000_000}
 

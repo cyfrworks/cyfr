@@ -103,7 +103,7 @@ defmodule CyfrWeb.Plugs.WebhookIdempotency do
   end
 
   defp handle_lookup(conn, webhook_id, key) do
-    case Arca.WebhookDeliveryStorage.record(webhook_id, key) do
+    case Arca.WebhookDeliveryStorage.record(CyfrWeb.Ingress.instance!(conn), webhook_id, key) do
       :fresh ->
         conn
         # The claim is settled by whoever learns the outcome. For a
@@ -150,7 +150,7 @@ defmodule CyfrWeb.Plugs.WebhookIdempotency do
       if sent.status in 200..299 do
         sent
       else
-        case Arca.WebhookDeliveryStorage.release(webhook_id, key) do
+        case Arca.WebhookDeliveryStorage.release(CyfrWeb.Ingress.instance!(sent), webhook_id, key) do
           :ok ->
             :ok
 

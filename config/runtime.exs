@@ -424,10 +424,6 @@ if config_env() != :test do
   # The browser address's kind (`Sanctum.browser/0`), which Settings shows.
   config :sanctum, :browser, access.browser
 
-  # What freshness answers while a directory cannot be read follows the
-  # server's exposure (`Sanctum.IdentityFreshness`).
-  config :sanctum, :exposure, access.exposure
-
   if config_env() == :prod do
     secret_key_base =
       env_key_base ||
@@ -470,7 +466,6 @@ if config_env() != :test do
       {:error, message} -> raise message
     end
 
-  config :arca, :base_path, paths.base_path
   config :arca, :seed_path, paths.seed_path
 
   # This CYFR's database file, its description's (`Cyfr.Instances.Description`),
@@ -601,17 +596,14 @@ if config_env() != :test do
 
   config :cyfr, :oci_registry_url, oci_registry_url_config
 
-  # Storage backend. Unset/`local` keeps the filesystem default from config.exs;
-  # `s3` flips the adapter and requires the S3 credentials (fail loud if partial).
-  # Its description's storage too: the local tree under the data root, or
-  # the bucket.
+  # This CYFR's storage, its description's: the local tree under the data
+  # root, or with `CYFR_STORAGE=s3` the bucket, which requires the S3
+  # credentials and fails loud if they are partial.
   case Cyfr.RuntimeConfig.resolve_storage(getenv) do
     {:ok, :local} ->
       config :cyfr, :storage, {:local, paths.base_path}
 
     {:ok, {:s3, s3_opts}} ->
-      config :arca, :storage_adapter, Arca.Adapters.S3
-      config :arca, :s3, s3_opts
       config :cyfr, :storage, {:s3, s3_opts}
 
     {:error, message} ->

@@ -26,9 +26,9 @@ defmodule Opus.ProgramsMountsTest do
     Arca.Cache.init()
 
     ctx = Sanctum.TestContext.local()
+    Cyfr.Test.Lease.keep!(ctx.instance)
     fake = Scripted.start(self(), @root)
     controller = start_controller(fake)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
     {:ok, ctx: ctx, fake: fake, controller: controller}
   end
 
@@ -249,6 +249,7 @@ defmodule Opus.ProgramsMountsTest do
     _scratch = driven_row(ctx, "scratchy", "scratch")
 
     Cyfr.Bus.broadcast_global(
+      ctx.instance,
       Cyfr.Bus.athanor_archived_global(),
       Cyfr.Bus.AthanorArchived.new(ctx.athanor_id)
     )
@@ -263,7 +264,9 @@ defmodule Opus.ProgramsMountsTest do
       assert {:ok, _tools} = Servers.ensure_started(row, ctx)
       Scripted.set(fake, :stderr_bytes, 12)
 
-      assert {:ok, %{"programs" => [program]}} = Programs.status(ctx.athanor_id, row.id)
+      assert {:ok, %{"programs" => [program]}} =
+               Programs.status(ctx.instance, ctx.athanor_id, row.id)
+
       assert %{"home" => "kept", "stderr_bytes" => 12} = program
       refute Map.has_key?(program, "stderr_tail")
     end
@@ -340,10 +343,10 @@ defmodule Opus.ProgramsMountsTest do
            "keeps the new row's of the same name",
          %{ctx: ctx, fake: fake} do
       old_home = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
-      assert {:ok, [{^old_home, nil}]} = Sanctum.Mount.orphaned_homes([old_home])
+      assert {:ok, [{^old_home, nil}]} = Sanctum.Mount.orphaned_homes(ctx.instance, [old_home])
       live = driven_row(ctx, "claude")
       Scripted.set(fake, :homes, MapSet.new([old_home, live.id]))
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(ctx.instance)
 
       reconciler = start_reconciler()
       send(reconciler, :sweep)

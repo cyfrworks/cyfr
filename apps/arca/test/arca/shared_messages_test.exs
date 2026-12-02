@@ -28,7 +28,7 @@ defmodule Arca.SharedMessagesTest do
     {:ok, by: by, thread: thread}
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   describe "append/3" do
     test "writes each message at the next seq and moves the thread's last message",
@@ -258,7 +258,7 @@ defmodule Arca.SharedMessagesTest do
   end
 
   test "an athanor's actor reaches no function", %{by: by, thread: thread} do
-    actor = Prima.Actor.in_athanor("ath_shm_#{System.unique_integer([:positive])}")
+    actor = Arca.Test.Actor.in_athanor("ath_shm_#{System.unique_integer([:positive])}")
 
     assert {:error, :cross_tenant} =
              SharedMessages.append(actor, thread.id, %{author: by, content: "x"})
@@ -286,16 +286,16 @@ defmodule Arca.SharedMessagesRaceTest do
   alias Arca.Schemas.{Lease, SharedMessage, SharedThread, SharedThreadMember}
   alias Ecto.Adapters.SQL.Sandbox
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   @appenders 8
 
-  defp server, do: Prima.Actor.system()
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp server, do: Arca.Test.Actor.platform()
+  # The suite's pool, bound for `fun`'s length: neither the case's process
+  # nor its tasks are entered into a CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   test "every append lands on a seq of its own" do
     hold_slot!()
@@ -337,8 +337,8 @@ defmodule Arca.SharedMessagesRaceTest do
 
   # This member's slot, taken on a real connection so every connection
   # reads the lease. Each process-wide value is restored after the case,
-  # registered before it changes (`Prima.Test.Env`), and the lease row is
-  # deleted.
+  # registered before it changes (`Arca.ControlPlane.restore_cached_state/2`,
+  # `Prima.Test.Env`), and the lease row is deleted.
   defp hold_slot! do
     node = "node-#{System.unique_integer([:positive])}"
 
@@ -346,11 +346,12 @@ defmodule Arca.SharedMessagesRaceTest do
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
     end)
 
-    for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
+    on_exit(fn -> :ok = ControlPlane.restore_cached_state(instance, cached) end)
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
-    {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(instance, node, 60_000) end)
 
     slot
   end

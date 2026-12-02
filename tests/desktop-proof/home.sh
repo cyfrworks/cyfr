@@ -251,14 +251,14 @@ link_start() {
     -e "CYFR_LINK_KEY=$(cell_value "$cell" CYFR_LINK_KEY)" -e "CYFR_LINK_SECRET=$(cell_value "$cell" CYFR_LINK_SECRET)" \
     -e "CYFR_LINK_SOCKET=$cell/link/endpoint.sock" -e "CYFR_PORT=$(cell_port "$cell")" \
     --entrypoint /usr/local/bin/cyfr-link "$IMAGE" >/dev/null
-  # The link the cell holds once the service's control channel is open
-  # (Sanctum.Link.link/0), the release's own answer: its one line in the
-  # form of a link, as the release's remote shell prints lines of its own
-  # before it (a socket library's warning).
+  # The link the cell holds for its one open CYFR once the service's
+  # control channel is open (Sanctum.Link.link/1), the release's own
+  # answer: its one line in the form of a link, as the release's remote
+  # shell prints lines of its own before it (a socket library's warning).
   LINK_FILE="$WORK/link.txt"
   local held
   for i in $(seq 60); do
-    held="$(cell_cyfr "$cell" rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))' 2>/dev/null | sed -n 's|^LINK=\(cyfr://link/1/\)|\1|p')" || true
+    held="$(cell_cyfr "$cell" rpc 'IO.puts("LINK=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))' 2>/dev/null | sed -n 's|^LINK=\(cyfr://link/1/\)|\1|p')" || true
     [ "$(printf '%s' "$held" | grep -c .)" -eq 1 ] && break
     [ "$i" -lt 60 ] || { docker logs "$CELLS-link" 2>&1 | tail -n 20 >&2; fail "the cell held no link within 60 s"; }
     sleep 1 # sleep-ok: polls the release's own answer, which no event announces

@@ -4,7 +4,7 @@
 defmodule Sanctum.NewcomerTest do
   @moduledoc """
   A person is made here only by an admission of an account by its
-  identifier (`Sanctum.Newcomer.admit/2`), with the account's identity
+  identifier (`Sanctum.Newcomer.admit/4`), with the account's identity
   row (identifier, directory, head, no key) and an athanor in one
   transaction. Setup makes the installation's first person, its platform
   administrator, writes their identifier's allow, and then opens nothing.
@@ -26,6 +26,8 @@ defmodule Sanctum.NewcomerTest do
 
   @token String.duplicate("5e", 32)
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup_all do
     %{tls: DirectoryServer.tls()}
   end
@@ -35,7 +37,7 @@ defmodule Sanctum.NewcomerTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token})
 
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
@@ -54,14 +56,14 @@ defmodule Sanctum.NewcomerTest do
 
   defp first!(dir) do
     account = account!(dir)
-    {:ok, %{person: person}} = Newcomer.admit({:setup, @token}, account)
+    {:ok, %{person: person}} = Newcomer.admit(instance(), {:setup, @token}, account)
     {person, account}
   end
 
   describe "setup" do
     test "makes the first person, their account's row, athanor and allow, and then opens nothing",
          %{dir: dir} do
-      assert :ok = Newcomer.setup_open(@token)
+      assert :ok = Newcomer.setup_open(instance(), @token)
       {person, account} = first!(dir)
 
       assert person.admission == "setup"
@@ -71,12 +73,14 @@ defmodule Sanctum.NewcomerTest do
       assert %{identifier: ^identifier} =
                Arca.Repo.get_by!(PersonIdentity, user_id: person.id)
 
-      assert {:ok, %{owner_user_id: owner}} = Sanctum.Tenancy.Athanors.get_by_owner(person.id)
-      assert owner == person.id
-      assert {:ok, true} = Store.allowed("identifier", identifier)
+      assert {:ok, %{owner_user_id: owner}} =
+               Sanctum.Tenancy.Athanors.get_by_owner(instance(), person.id)
 
-      assert {:error, :setup_closed} = Newcomer.setup_open(@token)
-      assert {:error, :setup_closed} = Newcomer.admit({:setup, @token}, account!(dir))
+      assert owner == person.id
+      assert {:ok, true} = Store.allowed(instance(), "identifier", identifier)
+
+      assert {:error, :setup_closed} = Newcomer.setup_open(instance(), @token)
+      assert {:error, :setup_closed} = Newcomer.admit(instance(), {:setup, @token}, account!(dir))
       assert people() == 1
     end
 
@@ -84,20 +88,20 @@ defmodule Sanctum.NewcomerTest do
       dir: dir
     } do
       assert {:error, :setup_closed} =
-               Newcomer.admit({:setup, String.duplicate("00", 32)}, account!(dir))
+               Newcomer.admit(instance(), {:setup, String.duplicate("00", 32)}, account!(dir))
 
-      assert {:error, :setup_closed} = Newcomer.setup_open("short")
-      Prima.Test.Env.put_app_env(:sanctum, :setup_token, nil)
-      assert {:error, :setup_closed} = Newcomer.admit({:setup, @token}, account!(dir))
-      refute Newcomer.setup_token?(@token)
+      assert {:error, :setup_closed} = Newcomer.setup_open(instance(), "short")
+      Sanctum.TestContext.change_values!(&%{&1 | setup_token: nil})
+      assert {:error, :setup_closed} = Newcomer.admit(instance(), {:setup, @token}, account!(dir))
+      refute Newcomer.setup_token?(instance(), @token)
       assert people() == 0
     end
   end
 
   describe "the open door" do
     test "admits nobody onto an empty installation", %{dir: dir} do
-      {:ok, _} = Store.allow("wildcard", "*", nil)
-      assert {:error, :not_set_up} = Newcomer.admit(:open, account!(dir))
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", nil)
+      assert {:error, :not_set_up} = Newcomer.admit(instance(), :open, account!(dir))
       assert people() == 0
     end
 
@@ -105,22 +109,22 @@ defmodule Sanctum.NewcomerTest do
       {first, _account} = first!(dir)
 
       stranger = account!(dir)
-      assert {:error, {:door, :not_allowed}} = Newcomer.admit(:open, stranger)
+      assert {:error, {:door, :not_allowed}} = Newcomer.admit(instance(), :open, stranger)
 
-      {:ok, _} = Store.allow("identifier", stranger.identifier, first.id)
-      assert {:ok, %{person: %{admission: "open"}}} = Newcomer.admit(:open, stranger)
+      {:ok, _} = Store.allow(instance(), "identifier", stranger.identifier, first.id)
+      assert {:ok, %{person: %{admission: "open"}}} = Newcomer.admit(instance(), :open, stranger)
 
       denied = account!(dir)
-      {:ok, _} = Store.allow("wildcard", "*", first.id)
-      {:ok, _} = Store.deny("identifier", denied.identifier, first.id)
-      assert {:error, {:door, :denied}} = Newcomer.admit(:open, denied)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
+      {:ok, _} = Store.deny(instance(), "identifier", denied.identifier, first.id)
+      assert {:error, {:door, :denied}} = Newcomer.admit(instance(), :open, denied)
     end
 
     test "an identifier already a person here is a conflict", %{dir: dir} do
       {first, account} = first!(dir)
-      {:ok, _} = Store.allow("wildcard", "*", first.id)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
 
-      assert {:error, :conflict} = Newcomer.admit(:open, account)
+      assert {:error, :conflict} = Newcomer.admit(instance(), :open, account)
       assert people() == 1
     end
   end
@@ -142,12 +146,13 @@ defmodule Sanctum.NewcomerTest do
       account = account!(dir)
 
       assert {:ok, %{person: %{admission: "invitation", id: user_id}}} =
-               Newcomer.admit({:invitation, hash}, account)
+               Newcomer.admit(instance(), {:invitation, hash}, account)
 
       assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
-      assert {:ok, true} = Store.allowed("identifier", account.identifier)
+      assert {:ok, true} = Store.allowed(instance(), "identifier", account.identifier)
 
-      assert {:error, :invitation_invalid} = Newcomer.admit({:invitation, hash}, account!(dir))
+      assert {:error, :invitation_invalid} =
+               Newcomer.admit(instance(), {:invitation, hash}, account!(dir))
     end
 
     test "a deny of the identifier wins, and leaves the invitation unspent", %{
@@ -157,18 +162,19 @@ defmodule Sanctum.NewcomerTest do
       hash: hash
     } do
       account = account!(dir)
-      {:ok, _} = Store.deny("identifier", account.identifier, first.id)
+      {:ok, _} = Store.deny(instance(), "identifier", account.identifier, first.id)
 
-      assert {:error, {:door, :denied}} = Newcomer.admit({:invitation, hash}, account)
+      assert {:error, {:door, :denied}} = Newcomer.admit(instance(), {:invitation, hash}, account)
       assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
       assert people() == 1
     end
 
     test "a hash that names no invitation admits no one", %{dir: dir} do
       assert {:error, :invitation_invalid} =
-               Newcomer.admit({:invitation, String.duplicate("0", 64)}, account!(dir))
+               Newcomer.admit(instance(), {:invitation, String.duplicate("0", 64)}, account!(dir))
 
-      assert {:error, :invitation_invalid} = Newcomer.admit({:invitation, nil}, account!(dir))
+      assert {:error, :invitation_invalid} =
+               Newcomer.admit(instance(), {:invitation, nil}, account!(dir))
     end
   end
 
@@ -177,12 +183,12 @@ defmodule Sanctum.NewcomerTest do
     defp named!(names, dir), do: RegistryStub.handles!(names, dir.url)
 
     defp slug(user_id) do
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(user_id)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(instance(), user_id)
       {athanor.slug, athanor.name}
     end
 
     defp entry(identifier) do
-      Enum.find(Store.list(), &(&1.value == identifier))
+      Enum.find(Store.list(instance()), &(&1.value == identifier))
     end
 
     test "is the person's namespace, their athanor's slug and name, and labels setup's allow",
@@ -190,7 +196,7 @@ defmodule Sanctum.NewcomerTest do
       account = account!(dir)
       named!(%{"mira" => account.identifier}, dir)
 
-      {:ok, %{person: person}} = Newcomer.admit({:setup, @token}, account)
+      {:ok, %{person: person}} = Newcomer.admit(instance(), {:setup, @token}, account)
 
       assert %{namespace: "mira"} = person
       assert slug(person.id) == {"mira", "mira"}
@@ -213,12 +219,12 @@ defmodule Sanctum.NewcomerTest do
       {:ok, %{code: code}} = Sanctum.Invitations.create(ctx, nil)
       {:ok, hash} = Sanctum.Invitations.code_hash(code)
 
-      {:ok, %{person: oren}} = Newcomer.admit({:invitation, hash}, invited)
+      {:ok, %{person: oren}} = Newcomer.admit(instance(), {:invitation, hash}, invited)
       assert %{namespace: "oren"} = oren
       assert slug(oren.id) == {"oren", "oren"}
       assert %{effect: "allow", status: "allowed", label: "oren"} = entry(invited.identifier)
 
-      assert {:error, {:door, :not_allowed}} = Newcomer.admit(:open, refused)
+      assert {:error, {:door, :not_allowed}} = Newcomer.admit(instance(), :open, refused)
 
       assert [
                %{
@@ -228,7 +234,7 @@ defmodule Sanctum.NewcomerTest do
                  note: "refused at sign-in",
                  label: "wren"
                }
-             ] = Store.requests()
+             ] = Store.requests(instance())
 
       assert value == refused.identifier
     end
@@ -236,9 +242,9 @@ defmodule Sanctum.NewcomerTest do
     test "a lookup that fails, a name the account lacks, or a name a person here holds admits the person unnamed",
          %{dir: dir} do
       {first, _account} = first!(dir)
-      {:ok, _} = Store.allow("wildcard", "*", first.id)
-      {:ok, holder} = Sanctum.Tenancy.Users.get(first.id)
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(holder, "held")
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
+      {:ok, holder} = Sanctum.Tenancy.Users.get(instance(), first.id)
+      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance(), holder, "held")
 
       lost = account!(dir)
       unheld = account!(dir)
@@ -255,7 +261,7 @@ defmodule Sanctum.NewcomerTest do
       end)
 
       for account <- [lost, unheld, twice] do
-        {:ok, %{person: person}} = Newcomer.admit(:open, account)
+        {:ok, %{person: person}} = Newcomer.admit(instance(), :open, account)
         assert %{namespace: nil} = person
         assert {"me" <> _, "Me"} = slug(person.id)
       end
@@ -264,7 +270,7 @@ defmodule Sanctum.NewcomerTest do
     test "of two accounts taking one name at once, the later is admitted without the namespace, never refused",
          %{dir: dir} do
       {first, _account} = first!(dir)
-      {:ok, _} = Store.allow("wildcard", "*", first.id)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
       early = account!(dir)
       late = account!(dir)
 
@@ -283,7 +289,7 @@ defmodule Sanctum.NewcomerTest do
       late_task =
         Task.async(fn ->
           receive do
-            :go -> Newcomer.admit(:open, late)
+            :go -> Newcomer.admit(instance(), :open, late)
           end
         end)
 
@@ -295,7 +301,11 @@ defmodule Sanctum.NewcomerTest do
             if self() == late_pid and metadata[:source] == "server_allowlist" and
                  Process.get(:early_made) != true do
               Process.put(:early_made, true)
-              made = Task.async(fn -> Newcomer.admit(:open, early) end) |> Task.await(30_000)
+
+              made =
+                Task.async(fn -> Newcomer.admit(instance(), :open, early) end)
+                |> Task.await(30_000)
+
               send(test_pid, {:early, made})
             end
           end,
@@ -317,7 +327,7 @@ defmodule Sanctum.NewcomerTest do
     test "a name a sign-in records between the mint's read and its insert admits the person without it",
          %{dir: dir} do
       {first, _account} = first!(dir)
-      {:ok, _} = Store.allow("wildcard", "*", first.id)
+      {:ok, _} = Store.allow(instance(), "wildcard", "*", first.id)
       late = account!(dir)
 
       RegistryStub.start!(fn %{path: "/v1/identities/" <> rest} ->
@@ -326,9 +336,9 @@ defmodule Sanctum.NewcomerTest do
 
       # When the mint has read the name free, a writer outside the mints'
       # order records it for the first person, as a sign-in that learned
-      # their name does (`Sanctum.Tenancy.Users.set_namespace/2`).
+      # their name does (`Sanctum.Tenancy.Users.set_namespace/3`).
       handler = "newcomer-taken-#{System.unique_integer([:positive])}"
-      {:ok, holder} = Sanctum.Tenancy.Users.get(first.id)
+      {:ok, holder} = Sanctum.Tenancy.Users.get(instance(), first.id)
 
       :ok =
         :telemetry.attach(
@@ -339,7 +349,7 @@ defmodule Sanctum.NewcomerTest do
                  String.contains?(metadata[:query] || "", "namespace") and
                  Process.get(:name_taken) != true do
               Process.put(:name_taken, true)
-              {:ok, _} = Sanctum.Tenancy.Users.set_namespace(holder, "mira")
+              {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance(), holder, "mira")
             end
           end,
           self()
@@ -347,21 +357,21 @@ defmodule Sanctum.NewcomerTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
 
-      assert {:ok, %{person: person}} = Newcomer.admit(:open, late)
+      assert {:ok, %{person: person}} = Newcomer.admit(instance(), :open, late)
       :telemetry.detach(handler)
       assert Process.get(:name_taken)
 
       assert %{namespace: nil} = person
       assert {"me" <> _, "Me"} = slug(person.id)
-      assert {:ok, %{namespace: "mira"}} = Sanctum.Tenancy.Users.get(first.id)
+      assert {:ok, %{namespace: "mira"}} = Sanctum.Tenancy.Users.get(instance(), first.id)
     end
 
     test "a name another person here holds still labels the allow and the request it leaves", %{
       dir: dir
     } do
       {first, _account} = first!(dir)
-      {:ok, holder} = Sanctum.Tenancy.Users.get(first.id)
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(holder, "held")
+      {:ok, holder} = Sanctum.Tenancy.Users.get(instance(), first.id)
+      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance(), holder, "held")
       invited = account!(dir)
       refused = account!(dir)
 
@@ -373,11 +383,11 @@ defmodule Sanctum.NewcomerTest do
       {:ok, %{code: code}} = Sanctum.Invitations.create(ctx, nil)
       {:ok, hash} = Sanctum.Invitations.code_hash(code)
 
-      {:ok, %{person: person}} = Newcomer.admit({:invitation, hash}, invited)
+      {:ok, %{person: person}} = Newcomer.admit(instance(), {:invitation, hash}, invited)
       assert %{namespace: nil} = person
       assert %{effect: "allow", label: "held"} = entry(invited.identifier)
 
-      assert {:error, {:door, :not_allowed}} = Newcomer.admit(:open, refused)
+      assert {:error, {:door, :not_allowed}} = Newcomer.admit(instance(), :open, refused)
       assert %{status: "requested", label: "held"} = entry(refused.identifier)
     end
 
@@ -398,7 +408,8 @@ defmodule Sanctum.NewcomerTest do
           :none,
           %{}
         ] do
-      assert {:error, {:invalid_argument, _}} = Newcomer.admit({:setup, @token}, account)
+      assert {:error, {:invalid_argument, _}} =
+               Newcomer.admit(instance(), {:setup, @token}, account)
     end
 
     assert people() == 0

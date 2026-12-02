@@ -9,6 +9,9 @@ defmodule Cyfr.Bus.VaultEntryChanged do
   longer be read for it, and `old_name` the name a rename vacated, which
   is what a live server's header template still spells. No material
   travels.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -17,11 +20,12 @@ defmodule Cyfr.Bus.VaultEntryChanged do
   @fields [:entry_id, :name, :old_name]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind | @fields]
+  defstruct [:instance, :athanor_id, :kind | @fields]
 
   @type kind :: :create | :rename | :rotate | :rebind | :revoke | :delete
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           entry_id: String.t() | nil,

@@ -64,24 +64,24 @@ defmodule Sanctum.Consent.Proof do
   @doc """
   Mint a proof in the store.
   """
-  @spec mint(bindings(), keyword()) :: {:ok, token()} | {:error, term()}
-  def mint(bindings, opts \\ []) do
+  @spec mint(Prima.Instance.t(), bindings(), keyword()) :: {:ok, token()} | {:error, term()}
+  def mint(%Prima.Instance{} = instance, bindings, opts \\ []) do
     with :ok <- validate_bindings(bindings) do
-      DB.mint(bindings, Keyword.get(opts, :ttl_ms, @default_ttl_ms))
+      DB.mint(instance, bindings, Keyword.get(opts, :ttl_ms, @default_ttl_ms))
     end
   end
 
   @doc """
   Consume a proof from the store.
   """
-  @spec consume(token(), bindings()) :: :ok | {:error, consume_error()}
-  def consume(token, bindings) when is_binary(token) do
+  @spec consume(Prima.Instance.t(), token(), bindings()) :: :ok | {:error, consume_error()}
+  def consume(instance, token, bindings) when is_binary(token) do
     with :ok <- validate_bindings(bindings) do
-      DB.consume(token, bindings)
+      DB.consume(instance, token, bindings)
     end
   end
 
-  def consume(_token, _bindings), do: {:error, {:invalid_bindings, :token}}
+  def consume(_instance, _token, _bindings), do: {:error, {:invalid_bindings, :token}}
 
   @doc """
   Compare two binding sets, returning the first field that differs.

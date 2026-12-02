@@ -501,7 +501,7 @@ defmodule Opus.Schedules.Provider do
                verify: &fire_fits/1
              ) do
           {:ok, updated} ->
-            Opus.Schedules.Scheduler.update(updated.id)
+            Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
             Changes.changed(Sanctum.Context.actor(ctx), updated.id)
             {:ok, format_schedule(updated)}
 
@@ -527,7 +527,7 @@ defmodule Opus.Schedules.Provider do
                  status: "paused"
                }) do
             {:ok, updated} ->
-              Opus.Schedules.Scheduler.pause(updated.id)
+              Opus.Schedules.Scheduler.pause(ctx.instance, updated.id)
               Changes.changed(Sanctum.Context.actor(ctx), updated.id)
               {:ok, format_schedule(updated)}
 
@@ -554,7 +554,7 @@ defmodule Opus.Schedules.Provider do
                  Map.put(resumed_cursor(schedule), :status, "active")
                ) do
             {:ok, updated} ->
-              Opus.Schedules.Scheduler.resume(updated.id)
+              Opus.Schedules.Scheduler.resume(ctx.instance, updated.id)
               Changes.changed(Sanctum.Context.actor(ctx), updated.id)
               {:ok, format_schedule(updated)}
 
@@ -575,7 +575,7 @@ defmodule Opus.Schedules.Provider do
         {:ok, schedule} ->
           case Arca.CronSchedule.soft_delete(Sanctum.Context.actor(ctx), schedule.id) do
             {:ok, deleted} ->
-              Opus.Schedules.Scheduler.remove(schedule.id)
+              Opus.Schedules.Scheduler.remove(ctx.instance, schedule.id)
               Changes.removed(Sanctum.Context.actor(ctx), deleted)
               {:ok, %{deleted: true, schedule_id: schedule.id, name: schedule.name}}
 
@@ -861,13 +861,13 @@ defmodule Opus.Schedules.Provider do
   # transaction. A cap the store cannot answer refuses: the setting refuses
   # a stale value, and no fallback number stands in for it.
   defp insert(ctx, writer, attrs) do
-    with {:ok, cap} <- schedule_cap() do
+    with {:ok, cap} <- schedule_cap(ctx.instance) do
       case Arca.CronSchedule.create(
              Sanctum.Context.actor(ctx),
              Map.merge(attrs, %{cap: cap, by_person: writer.person?})
            ) do
         {:ok, schedule} ->
-          Opus.Schedules.Scheduler.add(schedule.id)
+          Opus.Schedules.Scheduler.add(ctx.instance, schedule.id)
           Changes.changed(Sanctum.Context.actor(ctx), schedule.id)
           {:ok, format_schedule(schedule)}
 
@@ -883,8 +883,8 @@ defmodule Opus.Schedules.Provider do
     end
   end
 
-  defp schedule_cap do
-    case Arca.PlatformSettings.effective("max_schedules_per_athanor") do
+  defp schedule_cap(instance) do
+    case Arca.PlatformSettings.effective(instance, "max_schedules_per_athanor") do
       {:ok, cap} when is_integer(cap) and cap >= 0 -> {:ok, cap}
       {:error, :unavailable} -> {:error, format_store_error(:database_error)}
     end
@@ -994,7 +994,7 @@ defmodule Opus.Schedules.Provider do
              by_person: by_person?(ctx)
            ) do
         {:ok, updated} ->
-          Opus.Schedules.Scheduler.update(updated.id)
+          Opus.Schedules.Scheduler.update(ctx.instance, updated.id)
           Changes.changed(Sanctum.Context.actor(ctx), updated.id)
           {:ok, format_schedule(updated)}
 

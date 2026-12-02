@@ -235,6 +235,7 @@ defmodule Arca.ExecutionTest do
   describe "the origin" do
     defp admit_origin(attrs) do
       Execution.admit(
+        Arca.Test.Actor.instance(),
         Map.merge(
           %{
             id: "exec_origin_#{System.unique_integer([:positive])}",
@@ -483,6 +484,7 @@ defmodule Arca.ExecutionTest do
 
       assert {:error, {:invalid, %{root_execution_id: _}}} =
                Execution.admit(
+                 Arca.Test.Actor.instance(),
                  %{
                    id: orphan,
                    reference: "r:local.child:1.0.0",
@@ -528,6 +530,7 @@ defmodule Arca.ExecutionTest do
 
     defp admit_child(attrs) do
       Execution.admit(
+        Arca.Test.Actor.instance(),
         Map.merge(
           %{
             reference: "r:local.child:1.0.0",
@@ -564,6 +567,7 @@ defmodule Arca.ExecutionTest do
 
     defp admit_node(attrs, opts) do
       Execution.admit(
+        Arca.Test.Actor.instance(),
         Map.merge(
           %{
             reference: "r:local.tree:1.0.0",
@@ -778,6 +782,7 @@ defmodule Arca.ExecutionTest do
 
       assert {1, seq, [], settled} =
                Execution.mark_failed_if_running(
+                 Arca.Test.Actor.instance(),
                  tree.root.id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 5, error_message: "lapsed"},
                  Arca.Test.Actor.stored()
@@ -952,6 +957,7 @@ defmodule Arca.ExecutionTest do
 
       {:ok, _} =
         Execution.admit(
+          Arca.Test.Actor.instance(),
           %{
             id: id,
             root_execution_id: id,
@@ -969,9 +975,16 @@ defmodule Arca.ExecutionTest do
 
       # A failure names the stamp it retires under; one that names none
       # fails nothing.
-      assert {0, nil, [], []} = Execution.mark_failed_if_running(id, failure)
+      assert {0, nil, [], []} =
+               Execution.mark_failed_if_running(Arca.Test.Actor.instance(), id, failure)
 
-      {count, _, _, []} = Execution.mark_failed_if_running(id, failure, Arca.Test.Actor.stored())
+      {count, _, _, []} =
+        Execution.mark_failed_if_running(
+          Arca.Test.Actor.instance(),
+          id,
+          failure,
+          Arca.Test.Actor.stored()
+        )
 
       assert count == 1
 
@@ -999,6 +1012,7 @@ defmodule Arca.ExecutionTest do
 
       # Complete it first
       actor = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
         athanor_id: @athanor,
         user_id: "user_test",
         authenticated: true,
@@ -1017,6 +1031,7 @@ defmodule Arca.ExecutionTest do
       # Try to mark as failed — should be a no-op
       {count, _, _, _} =
         Execution.mark_failed_if_running(
+          Arca.Test.Actor.instance(),
           id,
           %{
             completed_at: now,
@@ -1039,6 +1054,7 @@ defmodule Arca.ExecutionTest do
 
       {:ok, %{attempt: attempt}} =
         Execution.admit(
+          Arca.Test.Actor.instance(),
           %{
             id: id,
             root_execution_id: id,
@@ -1060,7 +1076,13 @@ defmodule Arca.ExecutionTest do
 
     test "returns running executions whose lease has lapsed, with the attempt beside the row" do
       {id, attempt} = running!(DateTime.add(DateTime.utc_now(), -60, :second))
-      [stale] = Enum.filter(Execution.list_stale_running(DateTime.utc_now()), &(&1.id == id))
+
+      [stale] =
+        Enum.filter(
+          Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now()),
+          &(&1.id == id)
+        )
+
       assert stale.attempt == attempt
       assert stale.boot_id == "node@test"
       assert %DateTime{} = stale.lease_until
@@ -1068,7 +1090,11 @@ defmodule Arca.ExecutionTest do
 
     test "leaves a running execution whose lease still holds" do
       {id, _} = running!(DateTime.add(DateTime.utc_now(), 120, :second))
-      stale_ids = Execution.list_stale_running(DateTime.utc_now()) |> Enum.map(& &1.id)
+
+      stale_ids =
+        Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now())
+        |> Enum.map(& &1.id)
+
       refute id in stale_ids
     end
 
@@ -1076,16 +1102,27 @@ defmodule Arca.ExecutionTest do
       lapsed = DateTime.add(DateTime.utc_now(), -60, :second)
       {id, live} = running!(lapsed, attempt: "att_live")
 
-      [observed] = Enum.filter(Execution.list_stale_running(DateTime.utc_now()), &(&1.id == id))
+      [observed] =
+        Enum.filter(
+          Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now()),
+          &(&1.id == id)
+        )
+
       assert observed.attempt == live
 
       renewed_until = DateTime.add(DateTime.utc_now(), 180, :second)
 
       assert {:ok, ^renewed_until} =
-               Arca.ExecutionAttempts.renew(live, renewed_until, Arca.Test.Actor.stored())
+               Arca.ExecutionAttempts.renew(
+                 Arca.Test.Actor.instance(),
+                 live,
+                 renewed_until,
+                 Arca.Test.Actor.stored()
+               )
 
       assert {0, _, _, []} =
                Execution.mark_failed_if_running(
+                 Arca.Test.Actor.instance(),
                  id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "stale"},
                  attempt: observed.attempt,
@@ -1096,7 +1133,12 @@ defmodule Arca.ExecutionTest do
 
       # A stale attempt can neither renew nor finish the row…
       assert :lost =
-               Arca.ExecutionAttempts.renew("att_stale", renewed_until, Arca.Test.Actor.stored())
+               Arca.ExecutionAttempts.renew(
+                 Arca.Test.Actor.instance(),
+                 "att_stale",
+                 renewed_until,
+                 Arca.Test.Actor.stored()
+               )
 
       assert {:error, :not_running} =
                Execution.record_end(
@@ -1120,7 +1162,7 @@ defmodule Arca.ExecutionTest do
                )
 
       assert %{state: "completed", outcome: "ok"} =
-               Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(@athanor), live)
+               Arca.ExecutionAttempts.get(Arca.Test.Actor.in_athanor(@athanor), live)
     end
 
     test "a renewed lease takes an execution out of the sweep" do
@@ -1128,12 +1170,16 @@ defmodule Arca.ExecutionTest do
 
       assert {:ok, _} =
                Arca.ExecutionAttempts.renew(
+                 Arca.Test.Actor.instance(),
                  attempt,
                  DateTime.add(DateTime.utc_now(), 180, :second),
                  Arca.Test.Actor.stored()
                )
 
-      stale_ids = Execution.list_stale_running(DateTime.utc_now()) |> Enum.map(& &1.id)
+      stale_ids =
+        Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now())
+        |> Enum.map(& &1.id)
+
       refute id in stale_ids
 
       # A finished execution is not renewed.
@@ -1149,6 +1195,7 @@ defmodule Arca.ExecutionTest do
 
       assert :lost =
                Arca.ExecutionAttempts.renew(
+                 Arca.Test.Actor.instance(),
                  attempt,
                  DateTime.add(DateTime.utc_now(), 180, :second),
                  Arca.Test.Actor.stored()
@@ -1158,10 +1205,16 @@ defmodule Arca.ExecutionTest do
     test "a sweep fails the lapsed attempt's row and retires the attempt" do
       lapsed = DateTime.add(DateTime.utc_now(), -60, :second)
       {id, attempt} = running!(lapsed)
-      [observed] = Enum.filter(Execution.list_stale_running(DateTime.utc_now()), &(&1.id == id))
+
+      [observed] =
+        Enum.filter(
+          Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now()),
+          &(&1.id == id)
+        )
 
       assert {1, _, _, []} =
                Execution.mark_failed_if_running(
+                 Arca.Test.Actor.instance(),
                  id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "stale"},
                  attempt: observed.attempt,
@@ -1171,14 +1224,17 @@ defmodule Arca.ExecutionTest do
                )
 
       assert %{state: "lapsed", outcome: "uncertain"} =
-               Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(@athanor), attempt)
+               Arca.ExecutionAttempts.get(Arca.Test.Actor.in_athanor(@athanor), attempt)
 
       assert Arca.Repo.get!(Row, id).status == "failed"
     end
 
     test "respects limit parameter" do
       for _ <- 1..3, do: running!(DateTime.add(DateTime.utc_now(), -60, :second))
-      assert length(Execution.list_stale_running(DateTime.utc_now(), 1)) == 1
+
+      assert length(
+               Execution.list_stale_running(Arca.Test.Actor.instance(), DateTime.utc_now(), 1)
+             ) == 1
     end
   end
 
@@ -1334,6 +1390,7 @@ defmodule Arca.ExecutionTest do
 
       answer =
         Execution.admit(
+          Arca.Test.Actor.instance(),
           %{
             id: id,
             reference: "r:local.demo:1.0.0",
@@ -1387,10 +1444,14 @@ defmodule Arca.ExecutionTest do
     end
 
     test "an opening that holds the lease and is not yet declared open admits nothing" do
-      on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
+      instance = Arca.Test.SuiteBoot.instance()
+      on_exit(fn -> :ok = Arca.ControlPlane.reset(instance) end)
       Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      # Not yet declared: in an umbrella's VM the host's boot opened the
+      # suite's CYFR and declared it open, so the case clears that first.
+      :ok = Arca.ControlPlane.reset(instance)
       node = "node-undeclared-#{System.unique_integer([:positive])}"
-      {:ok, _slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      {:ok, _slot} = Arca.ControlPlane.take(instance, node, 60_000)
 
       {answer, id} = admit_root([])
 
@@ -1400,7 +1461,7 @@ defmodule Arca.ExecutionTest do
 
     test "between openings, with no owner, admission is refused and raises nothing" do
       Arca.Test.Lease.hold!()
-      :ok = Arca.ControlPlane.record(:lost)
+      :ok = Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
       {answer, id} = admit_root([])
 
       assert answer == {:error, :not_owner}
@@ -1437,6 +1498,7 @@ defmodule Arca.ExecutionTest do
 
       {:ok, occurrence} =
         Arca.ScheduleOccurrences.claim(
+          Arca.Test.Actor.instance(),
           %{schedule | next_run_at: past},
           Arca.Test.SuiteBoot.activation(),
           %{
@@ -1458,6 +1520,7 @@ defmodule Arca.ExecutionTest do
 
       assert {:error, :occurrence_not_claimed} =
                Execution.admit(
+                 Arca.Test.Actor.instance(),
                  %{
                    id: execution_id,
                    root_execution_id: execution_id,
@@ -1538,7 +1601,7 @@ defmodule Arca.ExecutionTakeoverTest do
   one stale with no clock drift and no edit to the lease row: the member's
   cached standing passes, the member's lease runs out on the database's
   clock, a successor takes the slot
-  through `Arca.ControlPlane.take/3`, and only then does the admission go
+  through `Arca.ControlPlane.take_row/3`, and only then does the admission go
   on. Admission verifies the member's slot in its own transaction, under
   the write lock, so it commits nothing: no execution, no attempt, no
   started occurrence and no `execution.started` event.
@@ -1565,15 +1628,9 @@ defmodule Arca.ExecutionTakeoverTest do
   # a long lease, which the member then renews to this.
   @lease_ms 300
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   setup do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     athanor = "ath_exec_fence_#{System.unique_integer([:positive])}"
     node = "node-exec-fence-#{System.unique_integer([:positive])}"
@@ -1595,11 +1652,7 @@ defmodule Arca.ExecutionTakeoverTest do
         Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node))
       end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = ControlPlane.restore_cached_state(instance, cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -1610,11 +1663,10 @@ defmodule Arca.ExecutionTakeoverTest do
     # slot under a lease long enough for the case's own setup.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
 
-    {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(instance, node, 60_000) end)
 
     # The opening's checks have passed: it is the owner claims are made for.
-    :ok = ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+    :ok = ControlPlane.declare_open(instance)
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end
@@ -1629,6 +1681,7 @@ defmodule Arca.ExecutionTakeoverTest do
     answer =
       stale_write(slot, fn ->
         Arca.Execution.admit(
+          Arca.Test.Actor.instance(),
           %{
             id: execution_id,
             root_execution_id: execution_id,
@@ -1698,7 +1751,15 @@ defmodule Arca.ExecutionTakeoverTest do
     # Claimed as this boot, the boot admission starts an occurrence for.
     # A bound under which the cursor put a minute back is an ordinary due time.
     cadence = %{next_after: fn _instant -> {:ok, next} end, missed_bound_ms: :timer.hours(1)}
-    {:ok, occurrence} = ScheduleOccurrences.claim(feed, Arca.Test.SuiteBoot.activation(), cadence)
+
+    {:ok, occurrence} =
+      ScheduleOccurrences.claim(
+        Arca.Test.Actor.instance(),
+        feed,
+        Arca.Test.SuiteBoot.activation(),
+        cadence
+      )
+
     {feed, occurrence}
   end
 
@@ -1709,7 +1770,7 @@ defmodule Arca.ExecutionTakeoverTest do
   # answered.
   defp stale_write(slot, write) do
     slot = expiring!(slot)
-    assert ControlPlane.held?()
+    assert ControlPlane.held?(Arca.Test.SuiteBoot.instance())
     taken_over!(slot)
     unboxed(write)
   end
@@ -1717,30 +1778,32 @@ defmodule Arca.ExecutionTakeoverTest do
   # The member renews to a short lease, a write of its own, and its
   # cached standing is held whatever the lease then does.
   defp expiring!(slot) do
-    {:ok, renewed} = unboxed(fn -> ControlPlane.renew(@lease_ms) end)
+    {:ok, renewed} =
+      unboxed(fn -> ControlPlane.renew(Arca.Test.SuiteBoot.instance(), @lease_ms) end)
+
     assert renewed.generation == slot.generation
     hold_cached(renewed)
     renewed
   end
 
   defp hold_cached(slot) do
-    ControlPlane.record_slot(slot)
-    ControlPlane.record_generation(slot.generation)
-    ControlPlane.record({:held, 60_000})
+    instance = Arca.Test.SuiteBoot.instance()
+    ControlPlane.record_slot(instance, slot)
+    ControlPlane.record_generation(instance, slot.generation)
+    ControlPlane.record(instance, {:held, 60_000})
   end
 
   # The lease runs out on the database's clock with no edit to its row, and a
-  # successor takes the slot over through `take/3`. `take/3` records what
-  # it won in this VM's standing; the successor is another member, so this
-  # member's own standing is put back.
+  # successor, another member, takes the slot over through `take_row/3`,
+  # the same transition of the row recording nothing in this member's
+  # cached standing.
   defp taken_over!(slot) do
     await_expiry(slot.node)
 
     assert {:ok, %{generation: generation}} =
-             unboxed(fn -> ControlPlane.take(slot.node, slot.node <> "#boot_b", 60_000) end)
+             unboxed(fn -> ControlPlane.take_row(slot.node, slot.node <> "#boot_b", 60_000) end)
 
     assert generation == slot.generation + 1
-    hold_cached(slot)
   end
 
   defp await_expiry(node, tries \\ 500)
@@ -1749,7 +1812,7 @@ defmodule Arca.ExecutionTakeoverTest do
   defp await_expiry(node, tries) do
     expired? =
       unboxed(fn ->
-        {:ok, %{lease_until: lease_until}} = ControlPlane.slot()
+        {:ok, %{lease_until: lease_until}} = ControlPlane.slot(Arca.Test.SuiteBoot.instance())
         DateTime.compare(lease_until, Arca.ServerMetaStorage.now!()) != :gt
       end)
 
@@ -1761,5 +1824,11 @@ defmodule Arca.ExecutionTakeoverTest do
     end
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # The suite's pool, bound for `fun`'s length: the case's process is
+  # entered into no CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 end

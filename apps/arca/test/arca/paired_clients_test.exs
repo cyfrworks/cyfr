@@ -25,23 +25,13 @@ defmodule Arca.PairedClientsTest do
   alias Arca.PairedClients
   alias Arca.Schemas.{Lease, PairedClient}
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -51,10 +41,10 @@ defmodule Arca.PairedClientsTest do
     # A claimant runs, and this member holds its slot.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-pcl-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
 
     athanor = "ath_pcl_#{System.unique_integer([:positive])}"
-    {:ok, actor: Prima.Actor.in_athanor(athanor), slot: slot}
+    {:ok, actor: Arca.Test.Actor.in_athanor(athanor), slot: slot}
   end
 
   defp attrs(overrides \\ %{}) do
@@ -88,7 +78,7 @@ defmodule Arca.PairedClientsTest do
 
     {:ok, person} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         %{
           id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           provider: "github",
@@ -165,7 +155,7 @@ defmodule Arca.PairedClientsTest do
       row = record!(actor)
       assert {:error, :conflict} = PairedClients.record(actor, attrs(%{source_id: row.source_id}))
 
-      other = Prima.Actor.in_athanor("ath_pcl_other_#{System.unique_integer([:positive])}")
+      other = Arca.Test.Actor.in_athanor("ath_pcl_other_#{System.unique_integer([:positive])}")
       assert {:ok, _} = PairedClients.record(other, attrs(%{source_id: row.source_id}))
     end
 
@@ -180,9 +170,9 @@ defmodule Arca.PairedClientsTest do
     end
 
     test "an actor that names no athanor is refused" do
-      assert {:error, :no_athanor} = PairedClients.record(Prima.Actor.system(), attrs())
-      assert {:error, :no_athanor} = PairedClients.list(Prima.Actor.system(), [])
-      assert {:error, :no_athanor} = PairedClients.revoke(Prima.Actor.system(), "pcl_x")
+      assert {:error, :no_athanor} = PairedClients.record(Arca.Test.Actor.platform(), attrs())
+      assert {:error, :no_athanor} = PairedClients.list(Arca.Test.Actor.platform(), [])
+      assert {:error, :no_athanor} = PairedClients.revoke(Arca.Test.Actor.platform(), "pcl_x")
     end
   end
 
@@ -358,7 +348,7 @@ defmodule Arca.PairedClientsTest do
       hash = :crypto.hash(:sha256, "device-session-#{row.id}")
 
       :ok =
-        Arca.SessionStorage.reserve_client_session(id, %{
+        Arca.SessionStorage.reserve_client_session(Arca.Test.SuiteBoot.instance(), id, %{
           client_id: row.id,
           user_id: "usr_pcl",
           address: "http://h-xeypbemm44chehc5.localhost:4002",
@@ -367,6 +357,7 @@ defmodule Arca.PairedClientsTest do
 
       :ok =
         Arca.SessionStorage.activate_client_session(
+          Arca.Test.SuiteBoot.instance(),
           hash,
           %{
             id: id,
@@ -380,7 +371,8 @@ defmodule Arca.PairedClientsTest do
       assert {:ok, %{standing: "revoked", revoked_session_hashes: [^hash]}} =
                PairedClients.revoke(actor, row.id)
 
-      assert {:error, :not_found} = Arca.SessionStorage.get_session(hash)
+      assert {:error, :not_found} =
+               Arca.SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
   end
 
@@ -471,9 +463,9 @@ defmodule Arca.PairedClientsTest do
   describe "standing_install/2" do
     test "is the platform system actor's alone: any other is refused as not the platform's" do
       key = :crypto.strong_rand_bytes(32)
-      assert PairedClients.standing_install(Prima.Actor.system(), key) == {:ok, nil}
+      assert PairedClients.standing_install(Arca.Test.Actor.platform(), key) == {:ok, nil}
 
-      assert PairedClients.standing_install(Prima.Actor.in_athanor("ath_paired-clients"), key) ==
+      assert PairedClients.standing_install(Arca.Test.Actor.in_athanor("ath_paired-clients"), key) ==
                {:error, :not_platform}
     end
   end
@@ -496,7 +488,7 @@ defmodule Arca.PairedClientsTest do
       assert {:ok, all} = PairedClients.list(actor, standing: :all)
       assert length(all) == 3
 
-      other = Prima.Actor.in_athanor("ath_pcl_other_#{System.unique_integer([:positive])}")
+      other = Arca.Test.Actor.in_athanor("ath_pcl_other_#{System.unique_integer([:positive])}")
       assert {:ok, []} = PairedClients.list(other, [])
     end
 
@@ -519,29 +511,34 @@ defmodule Arca.PairedClientsTest do
     test "the platform's own actor reads one named person's clients in every athanor", %{
       actor: actor
     } do
-      elsewhere = Prima.Actor.in_athanor("ath_pcl_far_#{System.unique_integer([:positive])}")
+      elsewhere = Arca.Test.Actor.in_athanor("ath_pcl_far_#{System.unique_integer([:positive])}")
       user_id = "usr_pcl_#{System.unique_integer([:positive])}"
       here = record!(actor, %{user_id: user_id})
       there = elsewhere |> record!(%{user_id: user_id}) |> suspend!()
       _bystander = record!(actor, %{user_id: "usr_pcl_bystander"})
 
       assert {:ok, rows} =
-               PairedClients.list(Prima.Actor.system(), user_id: user_id, standing: :all)
+               PairedClients.list(Arca.Test.Actor.platform(), user_id: user_id, standing: :all)
 
       assert Enum.sort(Enum.map(rows, & &1.id)) == Enum.sort([here.id, there.id])
 
       assert {:ok, [%{id: there_id}]} =
-               PairedClients.list(Prima.Actor.system(), user_id: user_id, standing: :suspended)
+               PairedClients.list(Arca.Test.Actor.platform(),
+                 user_id: user_id,
+                 standing: :suspended
+               )
 
       assert there_id == there.id
-      assert {:error, :no_athanor} = PairedClients.list(Prima.Actor.system(), standing: :all)
+
+      assert {:error, :no_athanor} =
+               PairedClients.list(Arca.Test.Actor.platform(), standing: :all)
     end
   end
 
   describe "revocation" do
     test "revoke/2 is terminal, and another athanor's row is not found", %{actor: actor} do
       row = record!(actor)
-      other = Prima.Actor.in_athanor("ath_pcl_other")
+      other = Arca.Test.Actor.in_athanor("ath_pcl_other")
 
       assert {:error, :not_found} = PairedClients.revoke(other, row.id)
       assert {:ok, %{standing: "revoked"} = revoked} = PairedClients.revoke(actor, row.id)
@@ -564,7 +561,7 @@ defmodule Arca.PairedClientsTest do
         })
 
       session = record!(actor)
-      other = Prima.Actor.in_athanor("ath_pcl_other")
+      other = Arca.Test.Actor.in_athanor("ath_pcl_other")
 
       assert {:error, :not_found} = PairedClients.remove(actor, session.id)
       assert {:error, :not_found} = PairedClients.remove(other, device.id)
@@ -660,19 +657,17 @@ defmodule Arca.PairedClientsRaceTest do
   alias Arca.Schemas.{Lease, PairedClient, User}
   alias Ecto.Adapters.SQL.Sandbox
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     hold_slot!()
     now = DateTime.utc_now()
     user_id = Prima.UUID7.generate_id(Prima.PersonId.prefix())
-    actor = Prima.Actor.in_athanor("ath_pcl_race_#{System.unique_integer([:positive])}")
+    actor = Arca.Test.Actor.in_athanor("ath_pcl_race_#{System.unique_integer([:positive])}")
 
     on_exit(fn ->
       unboxed(fn ->
@@ -683,7 +678,7 @@ defmodule Arca.PairedClientsRaceTest do
 
     unboxed(fn ->
       {:ok, _} =
-        Arca.Test.People.mint(Prima.Actor.system(), %{
+        Arca.Test.People.mint(Arca.Test.Actor.platform(), %{
           id: user_id,
           first_seen_at: now,
           last_seen_at: now,
@@ -699,23 +694,19 @@ defmodule Arca.PairedClientsRaceTest do
   # reads the lease; the lease row and the process-wide standing are given
   # back after the case, the claim switch by `Prima.Test.Env`.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     node = "node-pcl-race-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
     end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, _slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000) end)
   end
 
   defp attrs(user_id, key) do

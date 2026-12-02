@@ -24,7 +24,7 @@ defmodule Arca.Retention.ExecutionRows do
       |> Enum.chunk_every(@batch)
       |> Enum.reduce_while({:ok, 0}, fn batch, {:ok, deleted} ->
         with {:ok, held} <- Arca.ExecutionPayloads.release(actor, batch),
-             {:ok, count} <- Arca.Execution.delete_ids(batch -- held, opts) do
+             {:ok, count} <- Arca.Execution.delete_ids(actor.instance, batch -- held, opts) do
           {:cont, {:ok, deleted + count}}
         else
           error -> {:halt, error}

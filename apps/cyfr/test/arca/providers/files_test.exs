@@ -81,11 +81,9 @@ defmodule Arca.Providers.FilesTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "file_tool_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(base)
     end)
 
@@ -461,8 +459,7 @@ defmodule Arca.Providers.FilesTest do
 
   describe "sending a copy" do
     setup do
-      previous_adapter = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Store)
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Store)
 
       n = System.unique_integer([:positive])
       sender = person!("s", n)
@@ -472,10 +469,6 @@ defmodule Arca.Providers.FilesTest do
 
       on_exit(fn ->
         Store.reset()
-
-        if previous_adapter,
-          do: Application.put_env(:arca, :storage_adapter, previous_adapter),
-          else: Application.delete_env(:arca, :storage_adapter)
 
         Arca.Cache.delete_match({:athanor_usage, :_, :_})
       end)
@@ -985,7 +978,7 @@ defmodule Arca.Providers.FilesTest do
       named = person!("n", System.unique_integer([:positive]))
       Arca.Test.Shares.thread!([named.id, recipient.id])
       user!(named.id, "alice-#{System.unique_integer([:positive])}")
-      {:ok, %{namespace: namespace}} = Arca.Users.get(Prima.Actor.system(), named.id)
+      {:ok, %{namespace: namespace}} = Arca.Users.get(Arca.Test.Actor.platform(), named.id)
 
       odd = person!("o", System.unique_integer([:positive]))
       Arca.Test.Shares.thread!([odd.id, recipient.id])
@@ -1106,6 +1099,7 @@ defmodule Arca.Providers.FilesTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: id,
         namespace: "f0#{label}#{n}",
         athanor_id: home.id,
@@ -1120,7 +1114,7 @@ defmodule Arca.Providers.FilesTest do
 
   defp athanor!(label, n, owner) do
     {:ok, athanor} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
         name: "F0 #{label} #{n}",
         slug: "f0-#{label}-#{n}",
         owner_user_id: owner,
@@ -1159,7 +1153,7 @@ defmodule Arca.Providers.FilesTest do
   defp source!(who, name, content), do: :ok = Arca.put(who.actor, ["data", "docs", name], content)
 
   # The retention sweep's actor for the athanor: the server's own, narrowed.
-  defp sweeper(who), do: %{Prima.Actor.system() | athanor_id: who.home.id, scope: :athanor}
+  defp sweeper(who), do: %{Arca.Test.Actor.platform() | athanor_id: who.home.id, scope: :athanor}
 
   # Run `fun` in a process of its own, killed at the double's `point`.
   defp killed_at!(point, fun) do
@@ -1217,8 +1211,7 @@ defmodule Arca.Providers.FilesRaceTest do
     no_claimant!()
 
     base = Path.join(System.tmp_dir!(), "file_race_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     n = System.unique_integer([:positive])
 
@@ -1234,14 +1227,13 @@ defmodule Arca.Providers.FilesRaceTest do
         ids = [sender.actor.athanor_id, recipient.actor.athanor_id]
 
         for id <- ids do
-          {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(id))
+          {:ok, _} = Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(id))
         end
 
         Arca.Repo.delete_all(from(a in Athanor, where: a.id in ^ids))
         Arca.Repo.delete_all(from(t in SharedThread, where: t.id == ^shared.id))
       end)
 
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(base)
     end)
 
@@ -1416,13 +1408,19 @@ defmodule Arca.Providers.FilesRaceTest do
 
     %{
       id: id,
-      actor: %Prima.Actor{athanor_id: home.id, user_id: id, scope: :athanor, authenticated: true}
+      actor: %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: home.id,
+        user_id: id,
+        scope: :athanor,
+        authenticated: true
+      }
     }
   end
 
   defp athanor!(label, n, owner) do
     {:ok, athanor} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
         name: "Race #{label} #{n}",
         slug: "file-race-#{label}-#{n}",
         owner_user_id: owner,
@@ -1432,5 +1430,11 @@ defmodule Arca.Providers.FilesRaceTest do
     athanor
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Bound to the suite's CYFR, so it also serves an on_exit callback,
+  # which runs in a process of its own.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 end

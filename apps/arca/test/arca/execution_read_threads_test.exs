@@ -25,11 +25,12 @@ defmodule Arca.ExecutionReadThreadsTest do
     :ok
   end
 
-  defp actor, do: Prima.Actor.in_athanor(@athanor)
+  defp actor, do: Arca.Test.Actor.in_athanor(@athanor)
 
   defp admit!(attrs) do
     {:ok, %{execution: row}} =
       Execution.admit(
+        Arca.Test.Actor.instance(),
         Map.merge(
           %{
             id: "exec_threads_#{System.unique_integer([:positive])}",
@@ -153,6 +154,7 @@ defmodule Arca.ExecutionReadThreadsTest do
 
       assert {:error, :invalid_read_threads} =
                Execution.admit(
+                 Arca.Test.Actor.instance(),
                  %{
                    id: id,
                    root_execution_id: id,

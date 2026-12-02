@@ -10,6 +10,8 @@ defmodule Aqua.FacadeTest do
 
   use ExUnit.Case, async: true
 
+  alias Cyfr.Test.Instances
+
   @roster [
     action_title: 2,
     again_text: 2,
@@ -28,11 +30,12 @@ defmodule Aqua.FacadeTest do
     models: 2,
     note_pinned?: 1,
     offerings: 3,
+    participants: 0,
     pin_max_bytes: 0,
     pinned_note_page: 1,
     program_listing: 2,
     providers: 1,
-    put_reading: 2,
+    put_reading: 3,
     request?: 1,
     room_excerpt: 2,
     roster: 1,
@@ -48,7 +51,7 @@ defmodule Aqua.FacadeTest do
     stream_put_activity: 2,
     stream_texts: 1,
     strip_attachment_name: 1,
-    thread_state: 2,
+    thread_state: 3,
     threads: 2,
     today: 1,
     tool_title: 1,
@@ -67,7 +70,7 @@ defmodule Aqua.FacadeTest do
   end
 
   test "the brains a setup offers are Aqua.Models'" do
-    outside = Sanctum.Context.build(user_id: "usr_outside")
+    outside = Sanctum.Context.build(instance: Instances.a(), user_id: "usr_outside")
 
     assert Aqua.providers(outside) == Aqua.Models.providers(outside)
     assert {:error, :forbidden} = Aqua.providers(outside)

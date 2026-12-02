@@ -12,6 +12,9 @@ defmodule Cyfr.Bus.ScheduleTurnDue do
   which starts the turns of the claims its own boot holds, so a peer that
   hears it finds none of its own and writes nothing. A lost one loses
   nothing: the consumer reads its claims on a tick too.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -19,11 +22,11 @@ defmodule Cyfr.Bus.ScheduleTurnDue do
   @kinds [:due]
 
   @enforce_keys [:kind, :athanor_id]
-  defstruct [:kind, :athanor_id]
+  defstruct [:instance, :kind, :athanor_id]
 
   @type kind :: :due
 
-  @type t :: %__MODULE__{kind: kind(), athanor_id: String.t()}
+  @type t :: %__MODULE__{instance: Prima.Instance.t() | nil, kind: kind(), athanor_id: String.t()}
 
   @doc "The closed union: a claimed Aqua line is due."
   @spec kinds() :: [kind()]

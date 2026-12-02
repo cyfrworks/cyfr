@@ -56,16 +56,14 @@ defmodule Arca.ObjectRevisionsTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     base = Path.join(System.tmp_dir!(), "object_revisions_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
     actor = Arca.Test.Actor.local()
 
     on_exit(fn ->
       Arca.Usage.invalidate(actor)
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(base)
     end)
 
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     Arca.Cache.init()
     Arca.Usage.invalidate(actor)
 
@@ -318,12 +316,12 @@ defmodule Arca.ObjectRevisionsTest do
 
   describe "a create (put_if_none_match)" do
     setup do
-      previous = Application.get_env(:arca, :storage_adapter)
+      previous = Application.get_env(:arca, :test_storage_adapter)
 
       on_exit(fn ->
         if previous,
-          do: Application.put_env(:arca, :storage_adapter, previous),
-          else: Application.delete_env(:arca, :storage_adapter)
+          do: Application.put_env(:arca, :test_storage_adapter, previous),
+          else: Application.delete_env(:arca, :test_storage_adapter)
       end)
 
       {:ok, previous_adapter: previous}
@@ -339,14 +337,14 @@ defmodule Arca.ObjectRevisionsTest do
       assert [_one] = generations(actor, path)
 
       unknown = ["data", "unknown.txt"]
-      Application.put_env(:arca, :storage_adapter, Arca.ObjectRevisionsTest.UnknownStore)
+      Application.put_env(:arca, :test_storage_adapter, Arca.ObjectRevisionsTest.UnknownStore)
       assert {:error, :unknown} = Arca.put_if_none_match(actor, unknown, "maybe")
       assert {:error, :not_found} = Arca.get(actor, unknown)
       refute Arca.exists?(actor, unknown)
 
       if previous,
-        do: Application.put_env(:arca, :storage_adapter, previous),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, previous),
+        else: Application.delete_env(:arca, :test_storage_adapter)
 
       assert :ok = Arca.put_if_none_match(actor, unknown, "sure")
       assert {:ok, "sure"} = Arca.get(actor, unknown)
@@ -480,15 +478,15 @@ defmodule Arca.ObjectRevisionsTest do
     :ok = Arca.put(actor, path, "v1")
     :ok = Arca.put(actor, path, "v2")
     [g1, g2] = generations(actor, path)
-    previous = Application.get_env(:arca, :storage_adapter)
+    previous = Application.get_env(:arca, :test_storage_adapter)
 
     on_exit(fn ->
       if previous,
-        do: Application.put_env(:arca, :storage_adapter, previous),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, previous),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
 
-    Application.put_env(:arca, :storage_adapter, Arca.ObjectRevisionsTest.UndeletableStore)
+    Application.put_env(:arca, :test_storage_adapter, Arca.ObjectRevisionsTest.UndeletableStore)
     future = DateTime.add(DateTime.utc_now(), 86_400, :second)
 
     ExUnit.CaptureLog.capture_log(fn ->
@@ -829,6 +827,8 @@ defmodule Arca.ObjectRevisionsTest do
 
     assert {:ok, ^t} = ObjectRevisions.changed_at(actor, ["data", "r", "old"])
     assert {:error, :not_found} = ObjectRevisions.changed_at(actor, ["data", "r", "gone"])
-    assert {:error, :no_athanor} = ObjectRevisions.recent(%Prima.Actor{}, 1)
+
+    assert {:error, :no_athanor} =
+             ObjectRevisions.recent(%Prima.Actor{instance: Arca.Test.Actor.instance()}, 1)
   end
 end

@@ -12,6 +12,9 @@ defmodule Cyfr.Bus.SettingsChanged do
 
   A setting's value is a plain value and never a credential: every
   platform setting is a limit, a window or a label.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -19,11 +22,12 @@ defmodule Cyfr.Bus.SettingsChanged do
   @kinds [:changed]
 
   @enforce_keys [:kind, :revision]
-  defstruct [:kind, :revision, :setting, :op, :value]
+  defstruct [:instance, :kind, :revision, :setting, :op, :value]
 
   @type kind :: :changed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           kind: kind(),
           revision: non_neg_integer(),
           setting: String.t() | nil,

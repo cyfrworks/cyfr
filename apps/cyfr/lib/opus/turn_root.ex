@@ -25,7 +25,7 @@ defmodule Opus.TurnRoot do
   The slot is one of the execution slots (`Prima.Slots`, the instance
   `Opus.Slots`), keyed by the athanor. It is taken together with
   the registry entry that lets a cancel find the holder
-  (`Opus.Dispatch.stop/1`), and both are given back together. A
+  (`Opus.Dispatch.stop/2`), and both are given back together. A
   claim or an adoption reads its row once it holds both: a root whose row
   ended while it waited for the slot, when a cancel found no holder to
   stop, gives them straight back and is refused. A cancel that finds the
@@ -42,6 +42,8 @@ defmodule Opus.TurnRoot do
   the admission's answer. So the record of why a turn with nobody present
   started is one line from its root back to the fire.
   """
+
+  use Prima.InstanceParticipant
 
   alias Opus.{Admission, LeaseWatch, Record}
   alias Prima.Slots
@@ -149,7 +151,7 @@ defmodule Opus.TurnRoot do
            ),
          {:ok, token} <- claim_slot(ctx, record) do
       {:ok, keeper} =
-        LeaseWatch.start(record.id, record.attempt, Keyword.take(opts, [:tick_ms]))
+        LeaseWatch.start(ctx.instance, record.id, record.attempt, Keyword.take(opts, [:tick_ms]))
 
       {:ok,
        %{
@@ -157,7 +159,7 @@ defmodule Opus.TurnRoot do
          attempt: record.attempt,
          authority: authority,
          activation_digest: record.activation_digest,
-         lease_until: Record.lease_until(),
+         lease_until: Record.lease_until(ctx.instance),
          budget_id: authority.budget.id,
          token: token,
          keeper: keeper
@@ -225,16 +227,21 @@ defmodule Opus.TurnRoot do
   @spec resume(Context.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def resume(%Context{} = ctx, execution_id, opts) do
     with {:ok, token} <- take_slot(ctx, execution_id, @slot_wait_ms) do
-      until = Record.lease_until()
+      until = Record.lease_until(ctx.instance)
 
       case Arca.TurnStorage.resume(Sanctum.Context.actor(ctx), Keyword.fetch!(opts, :turn_id), %{
              fence: Keyword.get(opts, :fence),
              grant: :stored,
-             verify: &Sanctum.ExecutionStanding.verify/1
+             verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
            }) do
         {:ok, turn} ->
           {:ok, keeper} =
-            LeaseWatch.start(execution_id, turn.attempt, Keyword.take(opts, [:tick_ms]))
+            LeaseWatch.start(
+              ctx.instance,
+              execution_id,
+              turn.attempt,
+              Keyword.take(opts, [:tick_ms])
+            )
 
           {:ok,
            %{
@@ -267,13 +274,13 @@ defmodule Opus.TurnRoot do
     with {:ok, token} <- take_slot(ctx, execution_id, @slot_wait_ms),
          {:ok, token} <- hold_live(ctx, execution_id, attempt, token) do
       {:ok, keeper} =
-        LeaseWatch.start(execution_id, attempt, Keyword.take(opts, [:tick_ms]))
+        LeaseWatch.start(ctx.instance, execution_id, attempt, Keyword.take(opts, [:tick_ms]))
 
       {:ok,
        %{
          execution_id: execution_id,
          attempt: attempt,
-         lease_until: Record.lease_until(),
+         lease_until: Record.lease_until(ctx.instance),
          token: token,
          keeper: keeper
        }}
@@ -317,7 +324,7 @@ defmodule Opus.TurnRoot do
            grant: :stored,
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
-      {:ok, ended} -> Opus.Dispatch.settled(ended.settled)
+      {:ok, ended} -> Opus.Dispatch.settled(ctx.instance, ended.settled)
       _not_ended -> :ok
     end
   end
@@ -383,7 +390,12 @@ defmodule Opus.TurnRoot do
   defp take_slot(ctx, execution_id, wait_ms) do
     case Slots.acquire(@slots, ctx.athanor_id, :root, wait_ms: wait_ms) do
       {:ok, ref} ->
-        {:ok, %{slot: ref, registered: register(execution_id), execution_id: execution_id}}
+        {:ok,
+         %{
+           slot: ref,
+           registered: register(ctx.instance, execution_id),
+           execution_id: execution_id
+         }}
 
       {:error, reason} ->
         {:error, Slots.refusal(reason)}
@@ -399,9 +411,10 @@ defmodule Opus.TurnRoot do
 
   # Register the holder for cancellation. An existing registration by the
   # same process (a background task that registered before it ran) is kept
-  # as that process's, and is not dropped with the slot.
-  defp register(execution_id) do
-    case Registry.register(Opus.Registry, execution_id, :running) do
+  # as that process's, and is not dropped with the slot. The entry's value
+  # carries the CYFR the run is in, so a stop answers only for its own.
+  defp register(instance, execution_id) do
+    case Registry.register(Opus.Registry, execution_id, {instance, :running}) do
       {:ok, _} -> true
       {:error, {:already_registered, _}} -> false
     end

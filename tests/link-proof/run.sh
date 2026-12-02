@@ -346,7 +346,7 @@ cyfr_cli up </dev/null >"$WORK/up.log" 2>&1 ||
   fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
 grep -q "paste this setup link: cyfr://link/1/$PORT/tc" "$WORK/up.log" ||
   fail "cyfr up printed no setup link: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
-link_held() { [ -n "$(field LINK "$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))' 2>/dev/null)")" ]; }
+link_held() { [ -n "$(field LINK "$(rpc 'IO.puts("LINK=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))' 2>/dev/null)")" ]; }
 await "the endpoint to hold the link the link service sent" 90 link_held
 ok "cyfr up started the project and printed the setup link, the link serves, and its control channel is open"
 
@@ -366,7 +366,7 @@ asked="$(printf '%s\n' "$maps" | grep -cx 'map GET tailcat.dev Tailcat-Mode="ser
 [ "$asked" -ge 1 ] || fail "the stand-in served no map to a GET of https://tailcat.dev/derpmap.json with Tailcat-Mode: server: ${maps:-none}"
 [ "$(printf '%s\n' "$maps" | grep -c . || true)" = "$asked" ] || fail "the stand-in served a map asked otherwise: $maps"
 ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
-out="$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || "")); IO.puts("ADDRESS=" <> Sanctum.private_address())')" ||
+out="$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("LINK=" <> (Sanctum.Link.link(instance) || "")); IO.puts("ADDRESS=" <> Sanctum.private_address(instance))')" ||
   fail "the endpoint named no link or private address: $out"
 link="$(field LINK "$out")"
 address="$(field ADDRESS "$out")"
@@ -405,7 +405,7 @@ out="$(docker run --rm --name "$OTHER" --network none --user "$other_uid:$other_
 ok "a container of user $other_uid, not the image's user ($app_uid), with the socket's volume mounted: $out"
 
 step "provisional: while no person is set up, a new installation is served the setup surface alone"
-claim="$(field SETUP "$(rpc 'IO.puts("SETUP=" <> inspect(Arca.InstallationClaims.setup(Prima.Actor.system())))')")"
+claim="$(field SETUP "$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("SETUP=" <> inspect(Arca.Instance.bind(instance, fn -> Arca.InstallationClaims.setup(Prima.Actor.system(instance)) end)))')")"
 [ "$claim" = "{:ok, :first}" ] || fail "the installation is not waiting for its first person: ${claim:-no answer}"
 P="$(new_key provisional)"
 ask provisional name=provisional
@@ -430,7 +430,8 @@ step "unlisted: an installation on no list gets no connection"
 U="$(new_key unlisted)"
 ask unlisted name=unlisted
 pending="$(field PENDING "$(rpc "
-case Sanctum.Link.resolve(Sanctum.Link.code(\"$U\").code) do
+[instance] = Cyfr.Instances.open_instances()
+case Sanctum.Link.resolve(instance, Sanctum.Link.code(\"$U\").code) do
   {:ok, \"$U\"} -> IO.puts(\"PENDING=yes\")
   other -> IO.puts(\"PENDING=\" <> inspect(other))
 end")")"
@@ -472,7 +473,7 @@ step "kept: with a second region on offer, the link service started again, then 
 # keeps $REGION serves on it still.
 : >"$WORK/relay/next"
 maps="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
-held_link() { field LINK "$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))')"; }
+held_link() { field LINK "$(rpc 'IO.puts("LINK=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))')"; }
 # The endpoint holds a link again, the one it held before, and the link
 # serves on the kept region, after `$1`.
 same_link() {

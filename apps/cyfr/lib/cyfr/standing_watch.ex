@@ -4,7 +4,9 @@
 defmodule Cyfr.StandingWatch do
   @moduledoc """
   Drops this server's cached authorization decisions when the identity
-  domain says one is no longer good.
+  domain says one is no longer good: it listens to each open CYFR's
+  announcements, subscribing as each opens (`Cyfr.Bus.InstanceEvent`) and
+  dropping the memo of the CYFR the announcement names.
 
   `Sanctum.Caller` memoizes an established Context for a short TTL, and
   that memo is a cached *authorization* decision carrying the athanor it
@@ -34,6 +36,7 @@ defmodule Cyfr.StandingWatch do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) do
@@ -42,13 +45,34 @@ defmodule Cyfr.StandingWatch do
 
   @impl true
   def init(_opts) do
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.caller_invalidated_global())
+    # Every CYFR open now and each one that opens later: the openings'
+    # announcements first, so none opens unseen between the two.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+    Enum.each(Cyfr.Instances.open_instances(), &subscribe/1)
     {:ok, %{}}
   end
 
   @impl true
-  def handle_info(%Cyfr.Bus.CallerInvalidated{session_key: key}, state) when is_binary(key) do
-    Sanctum.Caller.drop_memo(key)
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    subscribe(instance)
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :closed, instance: instance}, state) do
+    :ok = Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.caller_invalidated_global())
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
+
+  # The memo a session of the announcing CYFR left: dropping it writes
+  # nothing durable, so an ended activation's announcement drops it too.
+  def handle_info(
+        %Cyfr.Bus.CallerInvalidated{instance: %Prima.Instance{} = instance, session_key: key},
+        state
+      )
+      when is_binary(key) do
+    Sanctum.Caller.drop_memo(instance, key)
     {:noreply, state}
   end
 
@@ -56,4 +80,7 @@ defmodule Cyfr.StandingWatch do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
   end
+
+  defp subscribe(instance),
+    do: :ok = Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.caller_invalidated_global())
 end

@@ -148,10 +148,17 @@ defmodule Arca.ShareUsageTest do
 
       QueryCounter.assert_queries(0, fn ->
         assert {:error, :no_athanor} =
-                 ShareUsage.claim(%Prima.Actor{}, share.id, "usr_alice", @everyone)
+                 ShareUsage.claim(
+                   %Prima.Actor{instance: Arca.Test.Actor.instance()},
+                   share.id,
+                   "usr_alice",
+                   @everyone
+                 )
 
-        assert {:error, :no_athanor} = ShareUsage.usage(%Prima.Actor{}, share.id, 1)
-        assert {:error, :cross_tenant} = ShareUsage.sweep(Prima.Actor.in_athanor("ath_x"))
+        assert {:error, :no_athanor} =
+                 ShareUsage.usage(%Prima.Actor{instance: Arca.Test.Actor.instance()}, share.id, 1)
+
+        assert {:error, :cross_tenant} = ShareUsage.sweep(Arca.Test.Actor.in_athanor("ath_x"))
       end)
     end
   end
@@ -216,7 +223,7 @@ defmodule Arca.ShareUsageTest do
           }
         ])
 
-      assert {:ok, 1} = ShareUsage.sweep(Prima.Actor.system())
+      assert {:ok, 1} = ShareUsage.sweep(Arca.Test.Actor.platform())
 
       assert Arca.Repo.aggregate(
                from(u in Arca.Schemas.ShareUsage, where: u.share_id in ^[share.id, theirs.id]),
@@ -259,10 +266,16 @@ defmodule Arca.ShareUsageRaceTest do
     {:ok, terry: terry, share: share}
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Unboxed on the suite's pool, the calling process (the test's or a
+  # task's) bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   defp purge!(%{athanor: athanor, user: user}) do
-    {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor.id))
+    {:ok, _} = Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(athanor.id))
     Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor.id))
     Arca.Repo.delete_all(from(u in Arca.Schemas.User, where: u.id == ^user.id))
   end

@@ -8,6 +8,7 @@ defmodule Sanctum.AnonymousIngressTest do
   # caller is refused before any binding lifetime is read.
   @dispense %{root_execution_id: "exec_reader_test", profile_id: nil, consent_id: nil}
 
+  alias Arca.Test.SuiteBoot
   alias Sanctum.Context
 
   setup tags do
@@ -19,7 +20,7 @@ defmodule Sanctum.AnonymousIngressTest do
   defp anonymous_exec_ctx do
     # Exactly what a public tincture invocation mints
     Sanctum.build_tincture_context(
-      Context.build(authenticated: false, scope: :athanor),
+      Context.build(instance: SuiteBoot.instance(), authenticated: false, scope: :athanor),
       %{publisher: "alice", name: "widget"}
     )
   end
@@ -60,7 +61,7 @@ defmodule Sanctum.AnonymousIngressTest do
   describe "Tenancy.channel_active?/2" do
     test "a standing channel needs an active athanor and a creator who is not denied" do
       {:ok, athanor} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(SuiteBoot.instance(), %{
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           name: "Athanor X",
           slug: "athanor-x-#{System.unique_integer([:positive])}",
@@ -80,16 +81,17 @@ defmodule Sanctum.AnonymousIngressTest do
       # Whoever created it — a person who is not the athanor's, one of the
       # server's own principals — the channel belongs to the athanor and
       # keeps running; a creator that names nobody stands for nothing.
-      assert Sanctum.Tenancy.channel_active?(athanor.id, departed.id)
-      assert Sanctum.Tenancy.channel_active?(athanor.id, "webhook:hook")
-      refute Sanctum.Tenancy.channel_active?(athanor.id, nil)
+      instance = SuiteBoot.instance()
+      assert Sanctum.Tenancy.channel_active?(instance, athanor.id, departed.id)
+      assert Sanctum.Tenancy.channel_active?(instance, athanor.id, "webhook:hook")
+      refute Sanctum.Tenancy.channel_active?(instance, athanor.id, nil)
 
       # An archived athanor closes every channel it owns.
       Sanctum.TestContext.archive!(athanor.id)
-      refute Sanctum.Tenancy.channel_active?(athanor.id, departed.id)
+      refute Sanctum.Tenancy.channel_active?(instance, athanor.id, departed.id)
 
       # And no channel survives without an athanor.
-      refute Sanctum.Tenancy.channel_active?(nil, "anyone")
+      refute Sanctum.Tenancy.channel_active?(instance, nil, "anyone")
     end
   end
 end

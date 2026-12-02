@@ -29,8 +29,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "aqua_panel_#{System.unique_integer([:positive])}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_base_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       # A turn the test left finishing may still write under the path; the
@@ -38,8 +38,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
       File.rm_rf(test_path)
 
       if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original_base_path),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     user = test_user()
@@ -61,9 +61,21 @@ defmodule PrismWeb.AquaPanelLiveTest do
     script_model!()
 
     # A shared thread the two talk in, which the panel reads beside it.
-    {:ok, team} = Sanctum.SharedThreads.create(user.user_id, "Plans #{n}")
-    {:ok, :added} = Sanctum.SharedThreads.add(user.user_id, team.id, user_id: other.user_id)
-    {:ok, _} = Sanctum.SharedThreads.post(other.user_id, team.id, "ship friday")
+    {:ok, team} =
+      Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Plans #{n}")
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), user.user_id, team.id,
+        user_id: other.user_id
+      )
+
+    {:ok, _} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        other.user_id,
+        team.id,
+        "ship friday"
+      )
 
     {:ok, conn: conn, user: user, other: other, mine: mine, me: me, team: team}
   end
@@ -210,7 +222,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
              &(&1.content == "what do they mean?")
            )
 
-    {:ok, said} = Sanctum.SharedThreads.messages(user.user_id, team.id)
+    {:ok, said} =
+      Sanctum.SharedThreads.messages(Arca.Test.SuiteBoot.instance(), user.user_id, team.id)
+
     refute Enum.any?(said, &(&1.content == "what do they mean?"))
 
     # The pane stays on today's thread.
@@ -221,10 +235,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "asked what is unread in a shared thread, a turn reads it with threads and answers, and the person's read mark stays",
        %{conn: conn, me: me, team: team, user: user, other: other} do
-    {:ok, _} = Sanctum.SharedThreads.post(user.user_id, team.id, "noted")
-    {:ok, _} = Sanctum.SharedThreads.post(other.user_id, team.id, "and bring the deck")
-    them = Sanctum.Tenancy.Users.display_name(other.user_id)
-    mine = Sanctum.Tenancy.Users.display_name(user.user_id)
+    {:ok, _} =
+      Sanctum.SharedThreads.post(Arca.Test.SuiteBoot.instance(), user.user_id, team.id, "noted")
+
+    {:ok, _} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        other.user_id,
+        team.id,
+        "and bring the deck"
+      )
+
+    them = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), other.user_id)
+    mine = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), user.user_id)
 
     {panel, _html} = open_panel(desktop!(conn))
     pane = child!(panel, "aqua-panel-pane")
@@ -256,7 +279,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
            )
 
     # Reading for the person is not the person reading: both stay unread.
-    {:ok, listed} = Sanctum.SharedThreads.listed(user.user_id)
+    {:ok, listed} = Sanctum.SharedThreads.listed(Arca.Test.SuiteBoot.instance(), user.user_id)
     assert %{unread: 2} = Enum.find(listed, &(&1.id == team.id))
 
     # What the read answered is kept as every tool result is: a row of the
@@ -332,7 +355,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "the pane's box names what the chat shows: another shared thread, and none once the chat closes",
        %{conn: conn, team: team, user: user} do
-    {:ok, second} = Sanctum.SharedThreads.create(user.user_id, "Second thread")
+    {:ok, second} =
+      Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Second thread")
 
     view = desktop!(conn)
     overlay = beside!(view, team)
@@ -383,11 +407,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     assert html =~ "Pasted onto #{team.title}"
 
-    {:ok, said} = Sanctum.SharedThreads.messages(user.user_id, team.id)
+    {:ok, said} =
+      Sanctum.SharedThreads.messages(Arca.Test.SuiteBoot.instance(), user.user_id, team.id)
+
     copy = Enum.find(said, &(&1.content == "They mean Friday."))
     assert copy.author == user.user_id
 
-    {:ok, stored} = Arca.SharedMessages.get(Prima.Actor.system(), team.id, copy.id)
+    {:ok, stored} =
+      Arca.SharedMessages.get(
+        Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+        team.id,
+        copy.id
+      )
+
     assert stored.payload["shared_agent"] == true
 
     # The shared thread's own pane in the chat heard of it.
@@ -489,8 +521,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
   test "a navigate from the panel never moves the page: it is a link, nothing is pushed, and the panel keeps its thread",
        %{conn: conn, user: user, mine: mine, me: me, team: team} do
     # The page it points to is dev's, which a person chooses.
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
     view = desktop!(conn)
     overlay = beside!(view, team)
@@ -1187,9 +1221,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert html =~ ~s(id="aqua-panel-button")
     refute html =~ "aqua-panel-sheet"
 
+    # Admitted for the suite's CYFR, as a request reaching it is.
     stale =
-      Plug.Test.init_test_session(build_conn(), %{
-        to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session"
+      build_conn()
+      |> CyfrWeb.ConnCase.admitted()
+      |> Plug.Test.init_test_session(%{
+        to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session",
+        "instance" => Arca.Test.SuiteBoot.instance_id()
       })
 
     assert {:error, {:redirect, %{to: "/login"}}} =
@@ -1208,6 +1246,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   defp member_ctx(person, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: person.user_id,
       athanor_id: athanor.id,
       permissions: [:*],
@@ -1233,7 +1272,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
   defp hold_fill!(own) do
     {:ok, _held} =
       Arca.ProvisioningClaims.claim(
-        %Prima.Actor{athanor_id: own.id},
+        %Prima.Actor{instance: Arca.Test.SuiteBoot.instance(), athanor_id: own.id},
         "boot_elsewhere/own_held",
         "first_need",
         60_000,
@@ -1424,7 +1463,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     rendered = render(panel)
     assert rendered =~ "Still not set up"
     assert rendered =~ "last attempt failed at"
-    {:ok, row} = Athanors.get(own.id)
+    {:ok, row} = Athanors.get(Arca.Test.SuiteBoot.instance(), own.id)
     assert %{step: _} = Athanors.provisioning_failure(row)
 
     # The pane holds its composer while the athanor is being prepared, and
@@ -1438,7 +1477,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # The fill completing reaches the pane without a reload: provisioning
     # broadcasts on the athanor's own topic.
     {:ok, filled} = Sanctum.TestContext.mark_provisioned(row)
-    Sanctum.Notify.broadcast(own.id, :athanor_changed, %{name: filled.name})
+
+    Sanctum.Notify.broadcast(Arca.Test.SuiteBoot.instance(), own.id, :athanor_changed, %{
+      name: filled.name
+    })
+
     refute render(pane) =~ "Still being prepared"
 
     # And the panel's own line goes with it.
@@ -1488,9 +1531,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # the athanor accepts the message once, and the turn runs.
     Cyfr.Test.ScriptedWorker.script([model_reply("Held, then heard")])
     ready_athanor!(own.id, person.user_id)
-    {:ok, row} = Athanors.get(own.id)
+    {:ok, row} = Athanors.get(Arca.Test.SuiteBoot.instance(), own.id)
     {:ok, filled} = Sanctum.TestContext.mark_provisioned(row)
-    Sanctum.Notify.broadcast(own.id, :athanor_changed, %{name: filled.name})
+
+    Sanctum.Notify.broadcast(Arca.Test.SuiteBoot.instance(), own.id, :athanor_changed, %{
+      name: filled.name
+    })
 
     wait_until(
       fn ->
@@ -1719,7 +1765,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "the button follows the person's day forwards: a thread made after the load is counted, and after midnight the new day's",
        %{conn: conn, me: me} do
-    :ok = Aqua.put_reading(me.user_id, %{"time_zone" => @west})
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @west})
     panel = child!(desktop!(conn), "aqua-panel")
     _ = render(panel)
 
@@ -1735,7 +1781,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # Midnight, as the person's day reads it: the next day's thread is
     # today's, and the day before's count leaves the button.
-    :ok = Aqua.put_reading(me.user_id, %{"time_zone" => @east})
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @east})
     next = today!(me)
     assert Date.after?(next.day, today.day)
     fire!(me, next, "Morning brief")
@@ -1752,7 +1798,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "the button follows the person's day backwards: after a change of zone to an earlier date it counts that day's thread",
        %{conn: conn, me: me} do
-    :ok = Aqua.put_reading(me.user_id, %{"time_zone" => @east})
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @east})
     view = desktop!(conn)
     panel = child!(view, "aqua-panel")
     _ = render(panel)
@@ -1770,7 +1816,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     # The zone moves west, to an earlier date, and one post is delivered
     # to the day that is now current.
-    :ok = Aqua.put_reading(me.user_id, %{"time_zone" => @west})
+    :ok = Aqua.put_reading(Arca.Test.SuiteBoot.instance(), me.user_id, %{"time_zone" => @west})
     west = today!(me)
     assert Date.before?(west.day, east.day)
     fire!(me, west, "Weekly")
@@ -1829,7 +1875,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # An id of no thread of the person's opens today's.
     other = test_user()
     theirs = Sanctum.Test.People.athanor!(other.user_id)
-    {:ok, foreign} = Arca.Test.Days.thread(Prima.Actor.in_athanor(theirs.id))
+
+    {:ok, foreign} =
+      Arca.Test.Days.thread(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), theirs.id))
+
     send(panel.pid, {:open, foreign.id})
     on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
 

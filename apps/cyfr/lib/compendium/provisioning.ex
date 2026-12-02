@@ -24,8 +24,8 @@ defmodule Compendium.Provisioning do
   itself.
 
   Identity asks for a fill through the entry-facts port
-  (`Sanctum.Consent.Entries.fill/3`, implemented by
-  `Compendium.ConsentFacts`), and `request/3` here answers it. The
+  (`Sanctum.Consent.Entries.fill/4`, implemented by
+  `Compendium.ConsentFacts`), and `request/4` here answers it. The
   answer is synchronous for the explicit `provision` verb — a person is
   holding the request open and gets the attempt's own answer — and
   backgrounded for the first-need hook, which no request path may wait
@@ -76,6 +76,8 @@ defmodule Compendium.Provisioning do
   (`Sanctum.Provisioning.bounded_work/3`) and never outlives it.
   """
 
+  use Prima.InstanceParticipant
+
   require Logger
 
   alias Compendium.{AutoIndexer, EntryPath, Pull}
@@ -98,7 +100,7 @@ defmodule Compendium.Provisioning do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The entry-facts port's fill (`Sanctum.Consent.Entries.fill/3`).
+  The entry-facts port's fill (`Sanctum.Consent.Entries.fill/4`).
   `provision` is the explicit verb: the attempt runs here, in the asking
   process, and this answers with its outcome. `sign_in` runs the fill's
   local half here, then starts the whole fill as a hook does, and answers
@@ -106,13 +108,16 @@ defmodule Compendium.Provisioning do
   `Compendium.ProvisioningSupervisor` and this answers `:ok` at once — a
   request path must never wait on a registry.
   """
-  @spec request(athanor(), Context.t() | nil, String.t()) ::
+  @spec request(Prima.Instance.t(), athanor(), Context.t() | nil, String.t()) ::
           :ok | {:ok, athanor()} | {:error, term()}
-  def request(athanor, ctx, "provision"), do: provision(athanor, ctx)
-  def request(athanor, ctx, "sign_in"), do: sign_in(athanor, ctx)
+  def request(%Prima.Instance{} = instance, athanor, ctx, "provision"),
+    do: provision(instance, athanor, ctx)
 
-  def request(athanor, ctx, entry_kind) when is_binary(entry_kind),
-    do: background(fn -> attempt(athanor, ctx, entry_kind) end)
+  def request(%Prima.Instance{} = instance, athanor, ctx, "sign_in"),
+    do: sign_in(instance, athanor, ctx)
+
+  def request(%Prima.Instance{} = instance, athanor, ctx, entry_kind) when is_binary(entry_kind),
+    do: background(instance, fn -> attempt(instance, athanor, ctx, entry_kind) end)
 
   # A sign-in's fill. The local half runs in this request, under the
   # athanor's claim, which the hold gives back when the half ends, or its
@@ -126,24 +131,29 @@ defmodule Compendium.Provisioning do
   # the athanor is being filled already and the sign-in goes on, even when
   # that attempt is a second sign-in answered at the same moment whose
   # local half has not yet minted.
-  defp sign_in(%{id: athanor_id} = athanor, ctx) do
-    with true <- Arca.ControlPlane.held?(),
+  defp sign_in(instance, %{id: athanor_id} = athanor, ctx) do
+    with true <- Arca.ControlPlane.held?(instance),
          :local_done <-
-           Athanor.under_claim(athanor_id, "sign_in", &fill(&1, athanor, ctx, :local)) do
-      background(fn -> attempt(athanor, ctx, "sign_in") end)
+           Athanor.under_claim(
+             instance,
+             athanor_id,
+             "sign_in",
+             &fill(instance, &1, athanor, ctx, :local)
+           ) do
+      background(instance, fn -> attempt(instance, athanor, ctx, "sign_in") end)
     end
 
     :ok
   end
 
-  # Run `fun` off the caller's process, on a server whose opening holds
-  # the lease (`Arca.ControlPlane.held?/0`, a term read and a monotonic
-  # comparison — no query, so it is safe on this path). Elsewhere it is
+  # Run `fun` off the caller's process, while this opening of `instance`
+  # holds its slot (`Arca.ControlPlane.held?/1`, a table read and a
+  # monotonic comparison — no query, so it is safe on this path). Elsewhere it is
   # not started, and the next read on a holder asks again. `not_started`
   # runs when the work will not: what a caller took for it beforehand is
   # given back.
-  defp background(fun, not_started \\ fn -> :ok end) do
-    if Arca.ControlPlane.held?() do
+  defp background(instance, fun, not_started \\ fn -> :ok end) do
+    if Arca.ControlPlane.held?(instance) do
       logger_metadata = Prima.LoggerContext.capture()
 
       task_fun = fn ->
@@ -189,34 +199,41 @@ defmodule Compendium.Provisioning do
   pull is not free, so two callers finding a fresh athanor at once would
   each walk it.
   """
-  @spec provision(athanor(), Context.t() | nil) ::
+  @spec provision(Prima.Instance.t(), athanor(), Context.t() | nil) ::
           {:ok, athanor()} | {:error, term()}
-  def provision(%{provisioned_at: %DateTime{}} = athanor, _ctx), do: {:ok, athanor}
+  def provision(%Prima.Instance{}, %{provisioned_at: %DateTime{}} = athanor, _ctx),
+    do: {:ok, athanor}
 
-  def provision(athanor, acting_ctx), do: attempt(athanor, acting_ctx, "provision")
+  def provision(%Prima.Instance{} = instance, athanor, acting_ctx),
+    do: attempt(instance, athanor, acting_ctx, "provision")
 
-  defp attempt(%{id: athanor_id} = athanor, acting_ctx, entry_kind) do
-    Athanor.under_claim(athanor_id, entry_kind, &fill(&1, athanor, acting_ctx))
+  defp attempt(instance, %{id: athanor_id} = athanor, acting_ctx, entry_kind) do
+    Athanor.under_claim(
+      instance,
+      athanor_id,
+      entry_kind,
+      &fill(instance, &1, athanor, acting_ctx)
+    )
   end
 
   # One attempt under a claim already taken — what every filling entry
   # point runs once it holds the athanor: the whole fill, or a sign-in's
   # local half (`:local`), which answers `:local_done` when it stood.
-  @spec fill(Athanor.claim(), athanor(), Context.t() | nil, :whole | :local) ::
+  @spec fill(Prima.Instance.t(), Athanor.claim(), athanor(), Context.t() | nil, :whole | :local) ::
           {:ok, athanor()} | :local_done | {:error, term()}
-  defp fill(claim, %{id: athanor_id} = athanor, acting_ctx, steps \\ :whole) do
+  defp fill(instance, claim, %{id: athanor_id} = athanor, acting_ctx, steps \\ :whole) do
     # Re-read under the claim: the attempt that just held it may have been
     # filling this very athanor.
-    case Athanor.athanor(athanor_id) do
+    case Athanor.athanor(instance, athanor_id) do
       {:ok, %{provisioned_at: %DateTime{}} = filled} -> {:ok, filled}
-      {:ok, fresh} -> run(steps, claim, fresh, acting_ctx)
-      _ -> run(steps, claim, athanor, acting_ctx)
+      {:ok, fresh} -> run(steps, instance, claim, fresh, acting_ctx)
+      _ -> run(steps, instance, claim, athanor, acting_ctx)
     end
   rescue
-    e -> interrupted(claim, athanor, {:raised, e.__struct__})
+    e -> interrupted(instance, claim, athanor, {:raised, e.__struct__})
   catch
-    :exit, _reason -> interrupted(claim, athanor, :exited)
-    :throw, _value -> interrupted(claim, athanor, :thrown)
+    :exit, _reason -> interrupted(instance, claim, athanor, :exited)
+    :throw, _value -> interrupted(instance, claim, athanor, :thrown)
   end
 
   # An attempt that raised is a failure like any step's, recorded on the
@@ -224,37 +241,40 @@ defmodule Compendium.Provisioning do
   # would start the same attempt at once and it would raise again. What is
   # recorded names how it ended, never the exception's words, which may
   # carry a credential or a path.
-  defp interrupted(claim, athanor, how) do
+  defp interrupted(instance, claim, athanor, how) do
     Logger.error("[Provisioning] #{athanor.id}: the attempt ended abnormally (#{inspect(how)})")
-    Athanor.record_failure(claim, athanor, :interrupted, how)
+    Athanor.record_failure(instance, claim, athanor, :interrupted, how)
   end
 
-  defp run(:whole, claim, athanor, acting_ctx), do: do_fill(claim, athanor, acting_ctx)
+  defp run(:whole, instance, claim, athanor, acting_ctx),
+    do: do_fill(instance, claim, athanor, acting_ctx)
 
-  defp run(:local, claim, %{id: athanor_id} = athanor, acting_ctx) do
-    case local_half(claim, athanor_id, acting_ctx || Athanor.seed_ctx(athanor_id)) do
+  defp run(:local, instance, claim, %{id: athanor_id} = athanor, acting_ctx) do
+    ctx = acting_ctx || Athanor.seed_ctx(instance, athanor_id)
+
+    case local_half(instance, claim, athanor_id, ctx) do
       :ok -> :local_done
-      failure -> failed(claim, athanor, failure)
+      failure -> failed(instance, claim, athanor, failure)
     end
   end
 
-  defp do_fill(claim, %{id: athanor_id} = athanor, acting_ctx) do
-    ctx = acting_ctx || Athanor.seed_ctx(athanor_id)
+  defp do_fill(instance, claim, %{id: athanor_id} = athanor, acting_ctx) do
+    ctx = acting_ctx || Athanor.seed_ctx(instance, athanor_id)
 
-    with :ok <- local_half(claim, athanor_id, ctx),
+    with :ok <- local_half(instance, claim, athanor_id, ctx),
          {:ok, closure} <- pull_required_deps(ctx, claim),
          optional <- pull_optional_deps(ctx, claim),
          {:ok, bootstrap} <- Athanor.bootstrap_consents(ctx, claim),
-         :ok <- Athanor.settle(athanor_id, claim, "ready", nil) do
+         :ok <- Athanor.settle(instance, athanor_id, claim, "ready", nil) do
       Logger.info(
         "[Provisioning] #{athanor_id} provisioned " <>
           "(pulled #{length(closure.pulled)} required and #{optional} optional, " <>
           "minted #{length(bootstrap.minted)})"
       )
 
-      Athanor.mark_filled(athanor)
+      Athanor.mark_filled(instance, athanor)
     else
-      failure -> failed(claim, athanor, failure)
+      failure -> failed(instance, claim, athanor, failure)
     end
   end
 
@@ -262,10 +282,10 @@ defmodule Compendium.Provisioning do
   # nothing that waits on a registry. The agents are indexed before the
   # consents are minted: an agent is a consent source, and its revision
   # bytes are registered by the index before any consent names it.
-  defp local_half(claim, athanor_id, ctx) do
-    with :ok <- Arca.ensure_roots(Context.actor(Athanor.seed_ctx(athanor_id))),
-         {:ok, _scan} <- register_bundle(athanor_id, claim),
-         :ok <- aqua_definitions(athanor_id, claim),
+  defp local_half(instance, claim, athanor_id, ctx) do
+    with :ok <- Arca.ensure_roots(Context.actor(Athanor.seed_ctx(instance, athanor_id))),
+         {:ok, _scan} <- register_bundle(instance, athanor_id, claim),
+         :ok <- aqua_definitions(instance, athanor_id, claim),
          :ok <- index_agents(ctx, claim) do
       local_consents(ctx, claim)
     end
@@ -290,25 +310,26 @@ defmodule Compendium.Provisioning do
 
   # Where an attempt stopped, recorded on the row under the claim it
   # holds; a claim a successor took records nothing.
-  defp failed(_claim, %{id: athanor_id}, {:error, :claim_lost}), do: Athanor.lost(athanor_id)
+  defp failed(_instance, _claim, %{id: athanor_id}, {:error, :claim_lost}),
+    do: Athanor.lost(athanor_id)
 
-  defp failed(claim, athanor, {:error, {:closure, detail}}),
-    do: Athanor.record_failure(claim, athanor, :closure, detail)
+  defp failed(instance, claim, athanor, {:error, {:closure, detail}}),
+    do: Athanor.record_failure(instance, claim, athanor, :closure, detail)
 
-  defp failed(claim, athanor, {:error, {:aqua_template, _} = reason}),
-    do: Athanor.record_failure(claim, athanor, :aqua_template, reason)
+  defp failed(instance, claim, athanor, {:error, {:aqua_template, _} = reason}),
+    do: Athanor.record_failure(instance, claim, athanor, :aqua_template, reason)
 
   # The consent walk could not read what the athanor holds. Recorded as its
   # own step: an athanor nothing could be read for is not an athanor whose
   # seed is missing.
-  defp failed(claim, athanor, {:error, {:entry_facts, _} = reason}),
-    do: Athanor.record_failure(claim, athanor, :bootstrap, reason)
+  defp failed(instance, claim, athanor, {:error, {:entry_facts, _} = reason}),
+    do: Athanor.record_failure(instance, claim, athanor, :bootstrap, reason)
 
-  defp failed(claim, athanor, {:error, reason}),
-    do: Athanor.record_failure(claim, athanor, :seed, reason)
+  defp failed(instance, claim, athanor, {:error, reason}),
+    do: Athanor.record_failure(instance, claim, athanor, :seed, reason)
 
-  defp failed(claim, athanor, {:unminted, skipped}),
-    do: Athanor.record_failure(claim, athanor, :bootstrap, skipped)
+  defp failed(instance, claim, athanor, {:unminted, skipped}),
+    do: Athanor.record_failure(instance, claim, athanor, :bootstrap, skipped)
 
   # ---------------------------------------------------------------------------
   # Installing one shipped version
@@ -324,14 +345,14 @@ defmodule Compendium.Provisioning do
   """
   @spec install_shipped(Context.t(), String.t()) ::
           {:ok, %{status: String.t(), entry_ref: String.t()}} | {:error, term()}
-  def install_shipped(%Context{athanor_id: athanor_id} = ctx, reference)
+  def install_shipped(%Context{athanor_id: athanor_id, instance: instance} = ctx, reference)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(reference) do
     # The same claim every other filler takes: this mints consent, and a
     # background fill or a boot sync doing the same walk at the same moment
     # would interleave two mints over one athanor's sources. Tried once —
     # a person is holding this request open, and a refusal they can retry
     # beats queueing behind a fill. Released with no verdict on readiness.
-    Athanor.under_claim(athanor_id, "install_shipped", fn claim ->
+    Athanor.under_claim(instance, athanor_id, "install_shipped", fn claim ->
       with {:ok, pulled} <- Pull.pull_shipped(ctx, reference, claim: fence(claim)),
            :ok <- Athanor.bootstrap_consents_for(ctx, claim, pulled.entry_ref) do
         {:ok, pulled}
@@ -359,24 +380,26 @@ defmodule Compendium.Provisioning do
   its layout placed it, and is the athanor's own from then on, which its
   person deletes plainly.
 
-  Runs at boot (`Cyfr.SeedOffer`); a failure logs and moves on — a sync
-  must never take the server down or block another athanor's.
+  Runs for `instance` at boot (`Cyfr.SeedOffer`); a failure logs and
+  moves on — a sync must never take the server down or block another
+  athanor's.
   """
-  @spec sync_seeds() :: :ok
-  def sync_seeds do
-    for athanor <- Athanor.filled_athanors() do
+  @spec sync_seeds(Prima.Instance.t()) :: :ok
+  def sync_seeds(%Prima.Instance{} = instance) do
+    for athanor <- Athanor.filled_athanors(instance) do
       # The same claim every fill takes, so a boot healing an athanor and an
-      # install or a retry cannot walk one athanor at once. Not `provision/2`:
+      # install or a retry cannot walk one athanor at once. Not `provision/3`:
       # this runs on athanors that are already filled, which is exactly what
       # that function short-circuits. The sync has no one to answer to, so
       # it waits out an attempt in progress — within a bound, since one
       # held athanor must not keep the boot from the next.
       case Athanor.await_claim(
+             instance,
              athanor.id,
              "seed_sync",
              @sync_wait_ms,
              @sync_poll_ms,
-             &sync_seed(athanor, &1)
+             &sync_seed(instance, athanor, &1)
            ) do
         {:error, reason} ->
           Logger.warning("[Provisioning] #{athanor.id}: seed sync skipped — #{inspect(reason)}")
@@ -389,8 +412,8 @@ defmodule Compendium.Provisioning do
     :ok
   end
 
-  defp sync_seed(athanor, claim) do
-    ctx = Athanor.seed_ctx(athanor.id)
+  defp sync_seed(instance, athanor, claim) do
+    ctx = Athanor.seed_ctx(instance, athanor.id)
 
     case Arca.ensure_roots(Context.actor(ctx)) do
       :ok ->
@@ -438,7 +461,7 @@ defmodule Compendium.Provisioning do
     # writes it; the mint asks first, which is as close as it gets.
     case index_agents(ctx, claim) do
       :ok ->
-        case Athanor.holding(athanor.id, claim) do
+        case Athanor.holding(instance, athanor.id, claim) do
           :ok -> bootstrap_synced(ctx, claim, athanor.id)
           {:error, :claim_lost} -> Athanor.lost(athanor.id)
         end
@@ -563,8 +586,8 @@ defmodule Compendium.Provisioning do
   # slot, then the scan walks the athanor's `entries/` and mints a row
   # per version directory. An install without its bundle cannot provision
   # anyone; say so rather than minting an empty athanor.
-  defp register_bundle(athanor_id, claim) do
-    ctx = Athanor.seed_ctx(athanor_id)
+  defp register_bundle(instance, athanor_id, claim) do
+    ctx = Athanor.seed_ctx(instance, athanor_id)
     actor = Context.actor(ctx)
 
     with :ok <- bundle_present(actor),
@@ -593,13 +616,13 @@ defmodule Compendium.Provisioning do
   # then copied into the athanor's `aqua/` — every shipped unit it does not
   # yet hold, `cyfr` among them, under the attempt's claim and slot — and
   # the person's first pack, `mine`, made empty.
-  defp aqua_definitions(athanor_id, claim) do
-    actor = Context.actor(Athanor.seed_ctx(athanor_id))
+  defp aqua_definitions(instance, athanor_id, claim) do
+    ctx = Athanor.seed_ctx(instance, athanor_id)
+    actor = Context.actor(ctx)
 
-    with :ok <- Compendium.AquaTemplate.seed_check(),
+    with :ok <- Compendium.AquaTemplate.seed_check(instance),
          {:ok, _copied} <- Arca.Overlay.materialize_shipped(actor, "aqua", claim: fence(claim)),
-         :ok <-
-           Compendium.Packs.settle(Athanor.seed_ctx(athanor_id), claim: fence(claim), fill: true) do
+         :ok <- Compendium.Packs.settle(ctx, claim: fence(claim), fill: true) do
       :ok
     else
       {:error, reason} -> {:error, {:aqua_template, reason}}

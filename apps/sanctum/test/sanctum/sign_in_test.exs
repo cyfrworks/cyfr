@@ -44,10 +44,15 @@ defmodule Sanctum.SignInTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
 
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, @origin)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+
+    Sanctum.TestContext.change_values!(
+      &%{
+        put_in(&1.addresses.browser, {:domain, @origin})
+        | setup_token: @token,
+          exposure: :public
+      }
+    )
 
     # The installation holds no person inside this test's transaction: the
     # first person is setup's question.
@@ -61,10 +66,12 @@ defmodule Sanctum.SignInTest do
   # is minted, and its answer taken, at the proxy entry unless a test
   # names another.
   defp requested(purpose, binding, opts \\ []),
-    do: SignIn.request(purpose, binding, Keyword.put_new(opts, :entry, :proxy))
+    do: SignIn.request(instance(), purpose, binding, Keyword.put_new(opts, :entry, :proxy))
 
   defp answered(answer, binding, opts \\ []),
-    do: SignIn.answer(answer, binding, Keyword.put_new(opts, :entry, :proxy))
+    do: SignIn.answer(instance(), answer, binding, Keyword.put_new(opts, :entry, :proxy))
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp passkey!(account, dir), do: DirectoryServer.add_passkey!(dir.dir, account)
 
@@ -86,6 +93,7 @@ defmodule Sanctum.SignInTest do
   # The person's own context, as their session establishes it.
   defp person_context(user, athanor_id, session) do
     Sanctum.Context.build(
+      instance: instance(),
       user_id: user.id,
       athanor_id: athanor_id,
       provider: "passkey",
@@ -134,8 +142,8 @@ defmodule Sanctum.SignInTest do
       before = length(sessions(user.id))
 
       {private, _url} = minted(:sign_in, @browser, entry: :loopback)
-      assert private.audience == Sanctum.private_address()
-      assert private.return == Sanctum.private_address() <> "/login"
+      assert private.audience == Sanctum.private_address(instance())
+      assert private.return == Sanctum.private_address(instance()) <> "/login"
 
       assert {:error, :answer_refused} =
                answered(answer(private, account), @browser, entry: :proxy)
@@ -160,14 +168,19 @@ defmodule Sanctum.SignInTest do
 
       # Each session records the address it was made at.
       assert user.id |> sessions() |> Enum.map(& &1.address) |> Enum.frequencies() ==
-               Map.new([{Sanctum.private_address(), 1}, {@origin, 1 + before}])
+               Map.new([
+                 {Sanctum.private_address(instance()), 1},
+                 {@origin, 1 + before}
+               ])
     end
 
     test "a request at no entry, or at the proxy entry of a server with no browser address, " <>
            "is not minted" do
-      assert {:error, :unavailable} = SignIn.request(:sign_in, @browser, [])
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
-      assert {:error, :unavailable} = SignIn.request(:sign_in, @browser, entry: :proxy)
+      assert {:error, :unavailable} = SignIn.request(instance(), :sign_in, @browser, [])
+      Sanctum.TestContext.change_values!(&put_in(&1.addresses.browser, nil))
+
+      assert {:error, :unavailable} =
+               SignIn.request(instance(), :sign_in, @browser, entry: :proxy)
     end
 
     test "setup's admits the first person, bound to the key and head, and then opens nothing", %{
@@ -177,7 +190,7 @@ defmodule Sanctum.SignInTest do
 
       assert user.admission == "setup"
       assert user.platform_admin_at
-      assert {:ok, identifier} = Users.identifier(user.id)
+      assert {:ok, identifier} = Users.identifier(instance(), user.id)
       assert identifier == account.identifier
 
       [session] = sessions(user.id)
@@ -185,7 +198,8 @@ defmodule Sanctum.SignInTest do
       assert session.head == DirectoryServer.head(account)
 
       # The door admits the first account by the allow setup wrote.
-      assert {:ok, true} = Sanctum.Door.Store.allowed("identifier", account.identifier)
+      assert {:ok, true} =
+               Sanctum.Door.Store.allowed(instance(), "identifier", account.identifier)
     end
 
     test "a person this CYFR holds signs in again by any passkey their log lists", %{
@@ -248,7 +262,9 @@ defmodule Sanctum.SignInTest do
         set: [verified_at: ~U[2000-01-01 00:00:00Z]]
       )
 
-      assert {:ok, %{head_hash: ^head}} = Sanctum.IdentityFreshness.fresh?(account.identifier)
+      assert {:ok, %{head_hash: ^head}} =
+               Sanctum.IdentityFreshness.fresh?(instance(), account.identifier)
+
       assert [%{token_hash: ^hash, kid: ^kid, head: ^head}] = sessions(user.id)
     end
 
@@ -288,7 +304,7 @@ defmodule Sanctum.SignInTest do
       assert {:error, {:door, :not_allowed}} =
                answered(answer(request, stranger), @browser)
 
-      {:ok, _entry} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+      {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       {request, _url} = minted(:sign_in, @browser)
 
       assert {:ok, %{user: %{admission: "open"}}} =
@@ -323,14 +339,14 @@ defmodule Sanctum.SignInTest do
       assert {:ok, %{purpose: :sign_in, user: %{id: id, namespace: "mira"}}} =
                answered(answer(request, account), @browser)
 
-      assert {:ok, %{namespace: "mira"}} = Users.get(id)
+      assert {:ok, %{namespace: "mira"}} = Users.get(instance(), id)
       assert_received {:registry_request, %{path: "/v1/handles/mira"}}
     end
 
     test "records nothing when the registry names another account, none, or does not answer; the sign-in stands",
          %{account: account, dir: dir} do
       first = first!(account)
-      {:ok, _entry} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+      {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       stranger = DirectoryServer.account!(dir.dir, dir.url)
       RegistryStub.handles!(%{"taken" => stranger.identifier, "lost" => :close}, dir.url)
 
@@ -343,7 +359,7 @@ defmodule Sanctum.SignInTest do
                name
 
         assert is_binary(token)
-        assert {:ok, %{namespace: nil}} = Users.get(user.id), name
+        assert {:ok, %{namespace: nil}} = Users.get(instance(), user.id), name
       end
     end
 
@@ -356,7 +372,7 @@ defmodule Sanctum.SignInTest do
       assert {:ok, %{purpose: :sign_in, user: %{id: id, namespace: "mira"}}} =
                answered(answer(request, account), @browser)
 
-      assert {:ok, %{namespace: "mira"}} = Users.get(id)
+      assert {:ok, %{namespace: "mira"}} = Users.get(instance(), id)
       assert_received {:registry_request, %{path: "/v1/identities/" <> rest}}
       assert rest == account.identifier <> "/handle"
       refute_received {:registry_request, %{path: "/v1/handles/" <> _}}
@@ -379,7 +395,7 @@ defmodule Sanctum.SignInTest do
                answered(answer(request, account), @browser)
 
       assert is_binary(token)
-      assert {:ok, %{namespace: nil}} = Users.get(user.id)
+      assert {:ok, %{namespace: nil}} = Users.get(instance(), user.id)
       assert_received {:registry_request, %{path: "/v1/identities/" <> _}}
 
       RegistryStub.start!(fn _ -> :close end)
@@ -437,7 +453,9 @@ defmodule Sanctum.SignInTest do
 
       # The same request held, while this CYFR now answers at another origin:
       # the request's audience is no longer this CYFR's.
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://another.example")
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://another.example"})
+      )
 
       assert {:error, :answer_refused} = answered(answer(request, account), @browser)
       assert length(sessions(user.id)) == before
@@ -489,7 +507,7 @@ defmodule Sanctum.SignInTest do
     # device key alone, and their own context; and another browser.
     setup %{dir: dir, account: account} do
       user = first!(account)
-      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
+      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(instance(), user.id)
       [session] = sessions(user.id)
       [passkey] = account.passkeys
       account = DirectoryServer.remove_key!(dir.dir, account, Prima.Identity.Key.kid(passkey.pub))
@@ -761,10 +779,14 @@ defmodule Sanctum.SignInTest do
 
       # To a request this CYFR minted under another address.
       {elsewhere, _url} = minted(:sign_in, other)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://other.example")
+
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://other.example"})
+      )
+
       {answer, _passkey} = offer(elsewhere, account)
       assert {:error, :answer_refused} = answered(answer, other)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, @origin)
+      Sanctum.TestContext.change_values!(&put_in(&1.addresses.browser, {:domain, @origin}))
 
       assert {:ok, []} = SignIn.waiting(ctx, nil)
     end
@@ -778,7 +800,7 @@ defmodule Sanctum.SignInTest do
   describe "a confirmation" do
     setup %{account: account} do
       user = first!(account)
-      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
+      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(instance(), user.id)
       [session] = sessions(user.id)
 
       ctx = person_context(user, athanor_id, session)
@@ -871,7 +893,7 @@ defmodule Sanctum.SignInTest do
     setup %{account: account} do
       Prima.Test.Env.put_app_env(:sanctum, :registry_url, "registry.example")
       user = first!(account)
-      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
+      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(instance(), user.id)
       [session] = sessions(user.id)
 
       %{
@@ -1119,29 +1141,29 @@ defmodule Sanctum.SignInTest do
     end
   end
 
-  test "record_namespace/2 lands the claim on the users row and refuses a slug another identity holds",
+  test "record_namespace/3 lands the claim on the users row and refuses a slug another identity holds",
        %{dir: dir, account: account} do
     %{id: uid} = first!(account)
 
-    assert {:ok, user} = SignIn.record_namespace(uid, "user6ns")
+    assert {:ok, user} = SignIn.record_namespace(instance(), uid, "user6ns")
     assert user.namespace == "user6ns"
-    assert {:ok, %{id: ^uid}} = Users.get_by_namespace("user6ns")
-    assert Sanctum.Namespace.lookup(uid) == "user6ns"
+    assert {:ok, %{id: ^uid}} = Users.get_by_namespace(instance(), "user6ns")
+    assert Sanctum.Namespace.lookup(instance(), uid) == "user6ns"
 
     # Idempotent; a different slug from the registry keeps the recorded one.
-    assert {:ok, %{namespace: "user6ns"}} = SignIn.record_namespace(uid, "user6ns")
-    assert {:ok, %{namespace: "user6ns"}} = SignIn.record_namespace(uid, "user6other")
+    assert {:ok, %{namespace: "user6ns"}} = SignIn.record_namespace(instance(), uid, "user6ns")
+    assert {:ok, %{namespace: "user6ns"}} = SignIn.record_namespace(instance(), uid, "user6other")
 
     # Another person cannot take it, and a malformed slug is refused.
-    {:ok, _entry} = Sanctum.Door.Store.allow("wildcard", "*", uid)
+    {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", uid)
     other = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
     {request, _url} = minted(:sign_in, @browser)
     {:ok, %{user: %{id: jid}}} = answered(answer(request, other), @browser)
 
     assert {:error, :namespace_owned_by_another_identity} =
-             SignIn.record_namespace(jid, "user6ns")
+             SignIn.record_namespace(instance(), jid, "user6ns")
 
-    assert {:error, :invalid_slug} = SignIn.record_namespace(jid, "Not A Slug")
-    assert {:error, :not_found} = SignIn.record_namespace("usr_ghost", "ghost")
+    assert {:error, :invalid_slug} = SignIn.record_namespace(instance(), jid, "Not A Slug")
+    assert {:error, :not_found} = SignIn.record_namespace(instance(), "usr_ghost", "ghost")
   end
 end

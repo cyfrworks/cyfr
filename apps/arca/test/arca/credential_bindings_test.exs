@@ -19,7 +19,7 @@ defmodule Arca.CredentialBindingsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   test "the policy sees each named row, nil for what does not exist, and the time" do
     test = self()
@@ -27,6 +27,7 @@ defmodule Arca.CredentialBindingsTest do
 
     :ok =
       Arca.SessionStorage.create_session(
+        Arca.Test.SuiteBoot.instance(),
         hash,
         %{
           user_id: "usr_bound",
@@ -75,7 +76,7 @@ defmodule Arca.CredentialBindingsTest do
   test "an actor other than the server's own is refused before any read" do
     assert {:error, :cross_tenant} =
              CredentialBindings.check(
-               Prima.Actor.in_athanor("ath_test"),
+               Arca.Test.Actor.in_athanor("ath_test"),
                %{user_id: "usr_x", athanor_id: "ath_test", source: nil},
                verify: fn _rows -> flunk("read under a tenant actor") end
              )
@@ -112,8 +113,13 @@ defmodule Arca.CredentialBindingsLockTest do
   alias Arca.Schemas.{Athanor, Session, User}
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     n = System.unique_integer([:positive])

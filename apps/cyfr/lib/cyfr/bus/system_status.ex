@@ -21,6 +21,9 @@ defmodule Cyfr.Bus.SystemStatus do
 
   Never a key, an address, a service's own message or anything of
   another athanor.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -38,11 +41,12 @@ defmodule Cyfr.Bus.SystemStatus do
   ]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :changed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

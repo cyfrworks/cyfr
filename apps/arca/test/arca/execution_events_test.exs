@@ -19,6 +19,7 @@ defmodule Arca.ExecutionEventsTest do
 
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         %{
           id: "exec_evt_#{System.unique_integer([:positive])}",
           reference: "r:local.files:0.1.0",
@@ -63,7 +64,7 @@ defmodule Arca.ExecutionEventsTest do
   test "an execution of another athanor takes no event", %{actor: actor, exec: exec} do
     assert {:error, _} =
              ExecutionEvents.append(
-               Prima.Actor.in_athanor("ath_elsewhere"),
+               Arca.Test.Actor.in_athanor("ath_elsewhere"),
                exec.id,
                "step.closed"
              )

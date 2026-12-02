@@ -603,7 +603,11 @@ defmodule Sanctum.Test.DirectoryServer do
   """
   @spec cached!(map()) :: map()
   def cached!(account) do
-    {:ok, head} = Sanctum.IdentityFreshness.fresh!(account.identifier, directory: account.url)
+    {:ok, head} =
+      Sanctum.IdentityFreshness.fresh!(Arca.Test.SuiteBoot.instance(), account.identifier,
+        directory: account.url
+      )
+
     head
   end
 
@@ -620,7 +624,7 @@ defmodule Sanctum.Test.DirectoryServer do
     Arca.Repo.delete_all(from(p in Arca.Schemas.PersonIdentity, where: p.user_id == ^user_id))
 
     {:ok, _row} =
-      Arca.PersonIdentities.create(Prima.Actor.system(), %{
+      Arca.PersonIdentities.create(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
         user_id: user_id,
         identifier: account.identifier,
         directory_url: account.url,
@@ -655,7 +659,7 @@ defmodule Sanctum.Test.DirectoryServer do
     binding = {:channel, "directory-server-proof"}
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:confirm, binding,
+      Sanctum.SignIn.request(ctx.instance, :confirm, binding,
         ctx: ctx,
         ref: Prima.Confirmation.ref(id),
         identifier: account.identifier,
@@ -663,7 +667,9 @@ defmodule Sanctum.Test.DirectoryServer do
       )
 
     {:ok, %{purpose: :confirm}} =
-      Sanctum.SignIn.answer(passkey_answer(request, account, passkey), binding, entry: :loopback)
+      Sanctum.SignIn.answer(ctx.instance, passkey_answer(request, account, passkey), binding,
+        entry: :loopback
+      )
 
     tombstone(dir.dir, account.identifier)
     aged = DateTime.add(Arca.ServerMetaStorage.now!(), -3_600, :second)

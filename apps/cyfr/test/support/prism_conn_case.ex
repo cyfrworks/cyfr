@@ -169,8 +169,9 @@ defmodule PrismWeb.ConnCase do
   way the registry's answer to a handle claim does.
   """
   def record_namespace!(%{user_id: user_id, namespace: slug}) do
-    {:ok, row} = Sanctum.Tenancy.Users.get(user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(row, slug)
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, row} = Sanctum.Tenancy.Users.get(instance, user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance, row, slug)
     :ok
   end
 
@@ -184,11 +185,19 @@ defmodule PrismWeb.ConnCase do
   shared, so two signed-in test users are strangers to each other. The
   athanor is remembered for this test process so `athanor_path/2` and
   `mount_athanor/3` name the same one.
+
+  A conn on the loopback listener, the case's own, is admitted for the
+  CYFR the person signs in at (`CyfrWeb.ConnCase.admitted/2`), so a view
+  the test mounts itself (`live_isolated/3`, past the endpoint and its
+  seam) has it as a routed request's view does. One a test put on the
+  proxy listener (`CyfrWeb.ConnCase.at/2`) is left to the seam, which
+  admits it for the CYFR its host routes to.
   """
   def log_in_user(conn, user, opts \\ []) do
+    instance = Keyword.get_lazy(opts, :instance, &Arca.Test.SuiteBoot.instance/0)
     if Keyword.get(opts, :claim, true), do: record_namespace!(user)
 
-    athanor_id = Keyword.get_lazy(opts, :athanor_id, fn -> own_athanor!(user).id end)
+    athanor_id = Keyword.get_lazy(opts, :athanor_id, fn -> own_athanor!(instance, user).id end)
     Process.put(:prism_test_athanor_id, athanor_id)
 
     # The athanor holds what the server ships, as a fill leaves it.
@@ -196,6 +205,7 @@ defmodule PrismWeb.ConnCase do
 
     ctx =
       Sanctum.Context.build(
+        instance: instance,
         user_id: user.user_id,
         email: user.email,
         provider: "github",
@@ -210,7 +220,7 @@ defmodule PrismWeb.ConnCase do
     {:ok, session} =
       Sanctum.TestContext.create_session(
         ctx,
-        Keyword.get_lazy(opts, :address, &Sanctum.private_address/0)
+        Keyword.get_lazy(opts, :address, fn -> Sanctum.private_address(instance) end)
       )
 
     conn =
@@ -218,15 +228,22 @@ defmodule PrismWeb.ConnCase do
         do: conn,
         else: Sanctum.ClientIp.put_ingress(conn, :loopback)
 
-    Plug.Test.init_test_session(conn, %{@session_key => session.token})
+    conn =
+      if Sanctum.ClientIp.ingress(conn) == :loopback,
+        do: CyfrWeb.ConnCase.admitted(conn, instance),
+        else: conn
+
+    # The cookie names the CYFR that issued it, as sign-in writes it
+    # (`CyfrWeb.SessionCookie.put/3`).
+    Plug.Test.init_test_session(conn, %{@session_key => session.token, instance: instance.id})
   end
 
   # The person's own athanor, minted the way admission does: one per owner,
   # slugged from their namespace. Idempotent, so repeated sign-ins in one
   # test reuse it. Signed in on an athanor that is set up, which is what a
   # console test is about; filling one is `Sanctum.Provisioning`'s own suite.
-  defp own_athanor!(user) do
-    case Sanctum.Tenancy.Athanors.get_by_owner(user.user_id) do
+  defp own_athanor!(instance, user) do
+    case Sanctum.Tenancy.Athanors.get_by_owner(instance, user.user_id) do
       {:ok, %{provisioned_at: nil} = athanor} ->
         {:ok, provisioned} = Sanctum.TestContext.mark_provisioned(athanor)
         provisioned
@@ -236,10 +253,10 @@ defmodule PrismWeb.ConnCase do
 
       {:error, :not_found} ->
         name = user[:namespace] || user.user_id
-        {:ok, slug} = Sanctum.Tenancy.Athanors.person_slug(user[:namespace], name)
+        {:ok, slug} = Sanctum.Tenancy.Athanors.person_slug(instance, user[:namespace], name)
 
         {:ok, athanor} =
-          Sanctum.Tenancy.Athanors.create(%{
+          Sanctum.Tenancy.Athanors.create(instance, %{
             name: name,
             slug: slug,
             owner_user_id: user.user_id,
@@ -262,7 +279,7 @@ defmodule PrismWeb.ConnCase do
       Process.get(:prism_test_athanor_id) ||
         raise "no athanor in focus — call log_in_user/3 first, or pass one explicitly"
 
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), id)
     athanor
   end
 
@@ -336,21 +353,22 @@ defmodule PrismWeb.ConnCase do
   checkout lent to it alone, and an athanor gone with the test's checkout
   leaves no rows.
   """
-  def reload_registry(athanor_id) do
+  def reload_registry(athanor_id, instance \\ Arca.Test.SuiteBoot.instance()) do
     registry = Process.whereis(Prism.TinctureRegistry)
+    {:ok, pool} = Arca.Instance.pool(instance)
 
-    case Ecto.Adapters.SQL.Sandbox.checkout(Arca.Repo) do
+    case Ecto.Adapters.SQL.Sandbox.checkout(pool) do
       :ok ->
         try do
-          Ecto.Adapters.SQL.Sandbox.allow(Arca.Repo, self(), registry)
-          :ok = Prism.TinctureRegistry.reload_athanor(athanor_id)
+          Ecto.Adapters.SQL.Sandbox.allow(pool, self(), registry)
+          :ok = Prism.TinctureRegistry.reload_athanor(instance, athanor_id)
         after
-          Ecto.Adapters.SQL.Sandbox.checkin(Arca.Repo)
+          Ecto.Adapters.SQL.Sandbox.checkin(pool)
         end
 
       {:already, _} ->
-        Ecto.Adapters.SQL.Sandbox.allow(Arca.Repo, self(), registry)
-        :ok = Prism.TinctureRegistry.reload_athanor(athanor_id)
+        Ecto.Adapters.SQL.Sandbox.allow(pool, self(), registry)
+        :ok = Prism.TinctureRegistry.reload_athanor(instance, athanor_id)
     end
   end
 end

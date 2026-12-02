@@ -9,12 +9,12 @@ defmodule Sanctum.Authority.StepTest do
   alias Prima.Test.AuthorityFixtures, as: Fixtures
   alias Sanctum.Test.AuthorityGen, as: Gen
 
-  # `Sanctum.Authority.step/4` is the transition relation with the root
+  # `Sanctum.Authority.step/5` is the transition relation with the root
   # invoke budget charged for every outcome that starts work, each slot
   # under the key its caller names.
 
   defp step(auth, fun, target, key \\ "slot_#{System.unique_integer([:positive])}"),
-    do: Sanctum.Authority.step(auth, fun, target, {:guarded, key})
+    do: Sanctum.Authority.step(Arca.Test.SuiteBoot.instance(), auth, fun, target, {:guarded, key})
 
   @callee "r:supabase.com.database"
 
@@ -48,7 +48,11 @@ defmodule Sanctum.Authority.StepTest do
       assert {:deny, :invoke_budget_exhausted} =
                step(auth, :call, Fixtures.invoke("r:local.c"))
 
-      Sanctum.Authority.release_invoke(auth.budget.id, "chg_first")
+      Sanctum.Authority.release_invoke(
+        Arca.Test.SuiteBoot.instance(),
+        auth.budget.id,
+        "chg_first"
+      )
 
       assert {:child_zero, _} =
                step(auth, :call, Fixtures.invoke("r:local.c"))
@@ -130,7 +134,7 @@ defmodule Sanctum.Authority.StepTest do
       assert {:deny, :invoke_budget_exhausted} =
                step(auth, :call, tool("storage", "read"))
 
-      Sanctum.Authority.release_invoke(auth.budget.id, "chg_tool")
+      Sanctum.Authority.release_invoke(Arca.Test.SuiteBoot.instance(), auth.budget.id, "chg_tool")
 
       assert {:allow_tool, _} =
                step(
@@ -149,7 +153,7 @@ defmodule Sanctum.Authority.StepTest do
       assert {:deny, :invoke_budget_exhausted} =
                step(auth, :call, tool("storage", "read"))
 
-      Sanctum.Authority.release_invoke(auth.budget.id, "chg_call")
+      Sanctum.Authority.release_invoke(Arca.Test.SuiteBoot.instance(), auth.budget.id, "chg_call")
 
       assert {:allow_tool, _} = step(auth, :call, tool("storage", "read"))
     end

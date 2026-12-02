@@ -47,9 +47,9 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     test_path =
       Path.join(System.tmp_dir!(), "scripted_worker_#{System.unique_integer([:positive])}")
 
-    keys = [arca: :base_path, cyfr: :locus_runtime_workers]
+    keys = [arca: :test_storage, cyfr: :locus_runtime_workers]
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     Application.put_env(
       :cyfr,
@@ -64,10 +64,11 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
       File.rm_rf!(test_path)
+
       for {{app, key}, value} <- previous, do: Application.put_env(app, key, value)
     end)
 
-    # The runs stop before the worker routing and the base path they read
+    # The runs stop before the worker routing and the storage they read
     # are put back.
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
@@ -84,6 +85,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     {:ok, %{attempt: root_attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: root_id,
           reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
@@ -94,7 +96,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
         },
         reservation: %{budget_id: auth.budget.id, cap: 2},
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
     child_id = Prima.UUID7.execution_id()
@@ -158,7 +160,10 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 1
 
     assert {:ok, [charge_row]} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(athanor_id), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(ctx.instance, athanor_id),
+               auth.budget.id
+             )
 
     assert charge_row.admitted_at != nil
     assert charge_row.holder_execution_id == child_id
@@ -171,7 +176,10 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
              service_id: service_id,
              boot_id: boot_id
            } =
-             Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(athanor_id), child_id)
+             Arca.ExecutionAttempts.current(
+               Prima.Actor.in_athanor(ctx.instance, athanor_id),
+               child_id
+             )
 
     assert service_id == ScriptedWorker.service()
     assert boot_id == boot()
@@ -179,7 +187,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     # The slot is held for the attempt by its slot holder, a process linked
     # to it.
     status = Prima.Slots.status(Opus.Slots)
-    {:links, linked} = Process.info(Attempt.whereis(child_id), :links)
+    {:links, linked} = Process.info(Attempt.whereis(ctx.instance, child_id), :links)
     held_for = Enum.map(linked, &inspect/1)
     assert status.child_active == 1
     assert Enum.any?(status.holders, &(&1.pid in held_for and &1.class == :child))
@@ -192,10 +200,16 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
     assert {:ok, []} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(athanor_id), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(ctx.instance, athanor_id),
+               auth.budget.id
+             )
 
     assert %{state: "completed", outcome: "ok"} =
-             Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(athanor_id), child_id)
+             Arca.ExecutionAttempts.current(
+               Prima.Actor.in_athanor(ctx.instance, athanor_id),
+               child_id
+             )
 
     assert %{status: "completed"} = Arca.Repo.get(Arca.Schemas.Execution, child_id)
     assert Prima.Slots.status(Opus.Slots).child_active == 0
@@ -219,7 +233,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     wait_until(fn ->
       match?(
         %{state: "lapsed"},
-        Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(athanor_id), child_id)
+        Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(ctx.instance, athanor_id), child_id)
       )
     end)
 
@@ -233,7 +247,10 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     # the slot is free.
     wait_until(
       fn ->
-        Arca.BudgetReservations.charges(Prima.Actor.in_athanor(athanor_id), auth.budget.id) ==
+        Arca.BudgetReservations.charges(
+          Prima.Actor.in_athanor(ctx.instance, athanor_id),
+          auth.budget.id
+        ) ==
           {:ok, []}
       end,
       2_000,
@@ -250,12 +267,18 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert {:error, "script exhausted"} = run(fx)
 
     assert %{state: "failed", outcome: "error"} =
-             Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(athanor_id), child_id)
+             Arca.ExecutionAttempts.current(
+               Prima.Actor.in_athanor(ctx.instance, athanor_id),
+               child_id
+             )
 
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
     assert {:ok, []} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(athanor_id), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(ctx.instance, athanor_id),
+               auth.budget.id
+             )
   end
 
   test "an expired hold refuses admission before anything is dispatched", fx do
@@ -266,7 +289,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
 
     :ok =
       Arca.BudgetReservations.charge(
-        Prima.Actor.in_athanor(athanor_id),
+        Prima.Actor.in_athanor(ctx.instance, athanor_id),
         auth.budget.id,
         charge,
         1
@@ -275,7 +298,12 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     expire_hold(athanor_id, charge.id)
 
     assert {:error, :hold_expired} = run(fx)
-    assert Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(athanor_id), child_id) == nil
+
+    assert Arca.ExecutionAttempts.current(
+             Prima.Actor.in_athanor(ctx.instance, athanor_id),
+             child_id
+           ) == nil
+
     assert Arca.Repo.get(Arca.Schemas.Execution, child_id) == nil
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
     assert ScriptedWorker.calls() == []
@@ -307,7 +335,8 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
              )
 
     emitted =
-      for %{type: "emit", data: data} <- Opus.events_since(id, {0, 0}, ctx.athanor_id),
+      for %{type: "emit", data: data} <-
+            Opus.events_since(ctx.instance, id, {0, 0}, ctx.athanor_id),
           do: data
 
     assert [%{"type" => "text.delta", "text" => "the key is [REDACTED]"}] = emitted
@@ -338,7 +367,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     # runner's exit report, which comes after (Opus.Attempt's "A row
     # another's write ended").
     wait_until(
-      fn -> Attempt.whereis(id) == nil end,
+      fn -> Attempt.whereis(ctx.instance, id) == nil end,
       5_000,
       "the attempt to stop at its runner's exit report"
     )
@@ -382,7 +411,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     # so the attempt being gone is the barrier they all wait behind —
     # without it this reads the accounting mid-flight and fails wherever
     # the scheduler happened to be.
-    wait_until(fn -> Attempt.whereis(id) == nil end, 5_000, "the attempt to stop")
+    wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end, 5_000, "the attempt to stop")
     assert %{status: "failed"} = Arca.Repo.get(Arca.Schemas.Execution, id)
 
     # The athanor carries no note for it, and nothing was killed, because
@@ -394,8 +423,10 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     # And the worker service answers a kill of that run as the contract
     # says: `:ok` for a runner of this boot that already ended, and
     # `:not_found` only where no runner of this boot ever held it.
-    assert :ok = WorkerClient.kill(ScriptedWorker.endpoint(), id)
-    assert {:error, :not_found} = WorkerClient.kill(ScriptedWorker.endpoint(), "exec_never_ran")
+    assert :ok = WorkerClient.kill(ctx.instance, ScriptedWorker.endpoint(), id)
+
+    assert {:error, :not_found} =
+             WorkerClient.kill(ctx.instance, ScriptedWorker.endpoint(), "exec_never_ran")
   end
 
   # The other half of the same distinction: a cancel ends the row and kills
@@ -494,8 +525,12 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
     assert {:ok, %{boot: ^boot, attempts: []}} = WorkerClient.status(ScriptedWorker.endpoint())
 
     # A kill of a run no runner runs finds nothing, and is no failure.
-    assert {:error, :not_found} = WorkerClient.kill(ScriptedWorker.endpoint(), "exec_none")
-    assert :ok = Dispatch.stop("exec_none")
+    instance = Arca.Test.SuiteBoot.instance()
+
+    assert {:error, :not_found} =
+             WorkerClient.kill(instance, ScriptedWorker.endpoint(), "exec_none")
+
+    assert :ok = Dispatch.stop(instance, "exec_none")
     assert ScriptedWorker.kills() == ["exec_none"]
   end
 
@@ -519,7 +554,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
              Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
 
     # The run answers before its attempt has stopped.
-    wait_until(fn -> Attempt.whereis(id) == nil end, 5_000, "the attempt to stop")
+    wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end, 5_000, "the attempt to stop")
   end
 
   defp post(route, headers, body) do
@@ -707,7 +742,11 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
   end
 
   defp attempt_row(fixture),
-    do: Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(fixture.athanor_id), fixture.attempt)
+    do:
+      Arca.ExecutionAttempts.get(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), fixture.athanor_id),
+        fixture.attempt
+      )
 
   # One host call of `fixture`'s attempt with the JSON `body`, sealed and
   # signed as a runner makes it, the header naming `:member` when given.

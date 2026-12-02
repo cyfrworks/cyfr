@@ -20,15 +20,10 @@ defmodule Compendium.AgentSourceTest do
 
   setup tags do
     test_path = Path.join(System.tmp_dir!(), "agent_source_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     Arca.Cache.init()
@@ -287,7 +282,9 @@ defmodule Compendium.AgentSourceTest do
           url: "https://127.0.0.1:9/#{name}"
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
+      end)
     end
 
     write_agent!(ctx, "aqua", &%{&1 | tools: ["gh:search", "gh:issues", "wiki:read" | &1.tools]})

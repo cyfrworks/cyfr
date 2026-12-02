@@ -110,7 +110,7 @@ defmodule Cyfr.Test.SandboxTest do
   test "every dynamic supervisor the repository's running applications start is swept" do
     running = repository_dynamic_supervisors()
     assert running != []
-    assert Enum.sort(running) == Enum.sort(Enum.filter(Sandbox.supervisors(), &Process.whereis/1))
+    assert Enum.sort(running) == Enum.sort(Enum.filter(Sandbox.supervisors(), &Sandbox.whereis/1))
   end
 
   @tag ownership_timeout: 1_000
@@ -153,7 +153,10 @@ defmodule Cyfr.Test.SandboxTest do
          %{collector: collector} do
       for name <- swept_by_stopping() do
         assert {:ok, _child} =
-                 DynamicSupervisor.start_child(name, last_query_child(name, collector))
+                 DynamicSupervisor.start_child(
+                   Sandbox.whereis(name),
+                   last_query_child(name, collector)
+                 )
       end
     end
   end
@@ -257,7 +260,7 @@ defmodule Cyfr.Test.SandboxTest do
       )
 
       File.cp_r!(Path.expand("../../../../seed/aqua", __DIR__), Path.join([dir, "seed", "aqua"]))
-      Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(dir, "base"))
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(dir, "base")})
       Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(dir, "seed"))
 
       Sandbox.setup!()
@@ -283,6 +286,7 @@ defmodule Cyfr.Test.SandboxTest do
 
       {:ok, athanor} =
         Sanctum.Tenancy.Athanors.create_personal(
+          Arca.Test.SuiteBoot.instance(),
           %{name: "Sandbox fill #{n}", owner_user_id: user_id, created_by: user_id},
           slugs
         )
@@ -323,12 +327,14 @@ defmodule Cyfr.Test.SandboxTest do
 
       holder =
         spawn(fn ->
-          Arca.Repo.checkout(fn ->
-            send(test, :holding)
+          on_suite(fn ->
+            Arca.Repo.checkout(fn ->
+              send(test, :holding)
 
-            receive do
-              :never -> :ok
-            end
+              receive do
+                :never -> :ok
+              end
+            end)
           end)
         end)
 
@@ -406,9 +412,11 @@ defmodule Cyfr.Test.SandboxTest do
 
       holder =
         spawn(fn ->
-          Arca.Repo.checkout(fn ->
-            send(test, :holding)
-            receive do: (:never -> :ok)
+          on_suite(fn ->
+            Arca.Repo.checkout(fn ->
+              send(test, :holding)
+              receive do: (:never -> :ok)
+            end)
           end)
         end)
 
@@ -440,7 +448,7 @@ defmodule Cyfr.Test.SandboxTest do
 
         refute Process.alive?(runner), "the runner outlived the sweep"
         assert started == [runner], "the sweep's kill had the runner started again"
-        assert Aqua.Runner.whereis(thread_id) == nil
+        assert Aqua.Runner.whereis(Arca.Test.SuiteBoot.instance(), thread_id) == nil
         assert_runners_given_back(supervisor)
       end)
 
@@ -457,9 +465,10 @@ defmodule Cyfr.Test.SandboxTest do
         Arca.Test.Days.thread(Sanctum.Context.actor(%{ctx | athanor_id: athanor_id}))
 
       1 = :erlang.trace(supervisor, true, [:procs, {:tracer, starts}])
-      assert {:ok, runner} = Aqua.Runner.ensure(thread.id, athanor_id)
-      assert {Aqua.Runner, :start_link, _} = Aqua.Runner.child_spec({thread.id, athanor_id}).start
-      assert Aqua.Runner.child_spec({thread.id, athanor_id}).restart == :transient
+      assert {:ok, runner} = Aqua.Runner.ensure(ctx.instance, thread.id, athanor_id)
+      spec = Aqua.Runner.child_spec({ctx.instance, thread.id, athanor_id})
+      assert {Aqua.Runner, :start_link, _} = spec.start
+      assert spec.restart == :transient
       Agent.update(seen, fn _ -> {thread.id, runner} end)
     end
   end
@@ -750,9 +759,9 @@ defmodule Cyfr.Test.SandboxTest do
       test_path =
         Path.join(System.tmp_dir!(), "sandbox_runners_#{System.unique_integer([:positive])}")
 
-      keys = [:base_path]
+      keys = [:test_storage]
       previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-      Application.put_env(:arca, :base_path, test_path)
+      Application.put_env(:arca, :test_storage, {:local, test_path})
 
       on_exit(fn ->
         File.rm_rf!(test_path)
@@ -1129,7 +1138,7 @@ defmodule Cyfr.Test.SandboxTest do
         Process.flag(:priority, :high)
 
         if hold?,
-          do: Arca.Repo.checkout(fn -> watch(test, collector, name) end),
+          do: on_suite(fn -> Arca.Repo.checkout(fn -> watch(test, collector, name) end) end),
           else: watch(test, collector, name)
       end)
 
@@ -1151,10 +1160,14 @@ defmodule Cyfr.Test.SandboxTest do
   end
 
   defp last_query do
-    Ecto.Adapters.SQL.query(Arca.Repo, "SELECT 1", [])
+    on_suite(fn -> Arca.Repo.query("SELECT 1", []) end)
   rescue
     error -> {:error, error}
   end
+
+  # `fun` bound to the suite's CYFR, as the work of an actor of it is: a
+  # process the test spawns outside its own reaches no file otherwise.
+  defp on_suite(fun), do: Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fun)
 
   defp callers(pid) do
     {:dictionary, dictionary} = Process.info(pid, :dictionary)
@@ -1186,8 +1199,10 @@ defmodule Cyfr.Test.SandboxTest do
         source && String.starts_with?(List.to_string(source), @apps_root),
         {:ok, top} <- [:application.get_supervisor(app)],
         pid <- dynamic_supervisors(top) do
-      case Process.info(pid, :registered_name) do
-        {:registered_name, name} when is_atom(name) and name != [] -> name
+      case {Process.info(pid, :registered_name), Registry.keys(Arca.Instance.Registry, pid)} do
+        {{:registered_name, name}, _} when is_atom(name) and name != [] -> name
+        # A supervisor the opening registers under it (`Arca.Instance.via/2`).
+        {_unregistered, [{_id, name}]} when is_atom(name) -> {:opening, name}
         _ -> flunk("an unnamed dynamic supervisor cannot be swept: #{inspect(pid)}")
       end
     end
@@ -1198,8 +1213,8 @@ defmodule Cyfr.Test.SandboxTest do
   # function of its own. A library's own supervisor
   # is not descended into, and a dynamic supervisor's children are the work
   # a sweep stops, but for the openings' supervisor, whose children are
-  # owners: the walk goes through it to the open opening's file supervisor
-  # (`Arca.Instance`, the one opening this release holds) and its own
+  # owners: the walk goes through it to the suite's opening's file
+  # supervisor (`Arca.Instance`, registered under the opening) and its own
   # dynamic supervisors.
   defp dynamic_supervisors(supervisor) do
     Enum.flat_map(Supervisor.which_children(supervisor), fn
@@ -1220,7 +1235,7 @@ defmodule Cyfr.Test.SandboxTest do
     do: Enum.any?(Sandbox.openings_supervisors(), &(Process.whereis(&1) == pid))
 
   defp opening_dynamic_supervisors do
-    case Process.whereis(Arca.Instance) do
+    case Arca.Instance.whereis(Arca.Test.SuiteBoot.instance(), Arca.Instance) do
       nil -> []
       instance -> dynamic_supervisors(instance)
     end

@@ -27,7 +27,11 @@ defmodule Arca.ProvisioningClaimsTest do
     athanor_id = "ath_claims_#{System.unique_integer([:positive])}"
     slot = slot!()
     Process.put({__MODULE__, :slot}, slot)
-    {:ok, actor: %Prima.Actor{athanor_id: athanor_id}, athanor_id: athanor_id, slot: slot}
+
+    {:ok,
+     actor: %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: athanor_id},
+     athanor_id: athanor_id,
+     slot: slot}
   end
 
   # Every case claims as a member holding a slot of its own, written
@@ -261,12 +265,23 @@ defmodule Arca.ProvisioningClaimsTest do
   # A claim with a lease this short has run out by the time anyone looks.
   defp lapsed!(actor, owner, entry_kind \\ "first_need") do
     {:ok, claim} = claim(actor, owner, entry_kind, 1)
-    wait_until(fn -> not Claims.live?(claim) end, 2_000, "the lease to run out")
+
+    wait_until(
+      fn -> not Claims.live?(Arca.Test.SuiteBoot.instance(), claim) end,
+      2_000,
+      "the lease to run out"
+    )
+
     claim
   end
 
   test "an actor without an athanor is refused by every function, before any query" do
-    nobody = %Prima.Actor{athanor_id: nil, user_id: "someone"}
+    nobody = %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: nil,
+      user_id: "someone"
+    }
+
     handler = "claims-no-athanor-#{System.unique_integer([:positive])}"
     parent = self()
 
@@ -289,7 +304,12 @@ defmodule Arca.ProvisioningClaimsTest do
     refute_received :queried
 
     # The probe is live: an actor with an athanor does query.
-    assert {:error, :not_found} = Claims.current(%Prima.Actor{athanor_id: "ath_claims_probe"})
+    assert {:error, :not_found} =
+             Claims.current(%Prima.Actor{
+               instance: Arca.Test.Actor.instance(),
+               athanor_id: "ath_claims_probe"
+             })
+
     assert_received :queried
   end
 
@@ -309,9 +329,9 @@ defmodule Arca.ProvisioningClaimsTest do
     assert DateTime.compare(claim.lease_until, DateTime.add(later, @lease_ms, :millisecond)) !=
              :gt
 
-    # `age_ms/1` is measured on the same clock: the row was written between
+    # `age_ms/2` is measured on the same clock: the row was written between
     # the two readings, so its age cannot exceed the span between them.
-    assert Claims.age_ms(claim) <=
+    assert Claims.age_ms(Arca.Test.SuiteBoot.instance(), claim) <=
              DateTime.diff(Arca.ServerMetaStorage.now!(), before, :millisecond)
 
     # And the clock is read, not reimplemented: a second copy of it here
@@ -334,7 +354,7 @@ defmodule Arca.ProvisioningClaimsTest do
     assert claim.fence == 1
     assert claim.outcome == nil
     assert "att_" <> _ = claim.attempt
-    assert Claims.live?(claim)
+    assert Claims.live?(Arca.Test.SuiteBoot.instance(), claim)
 
     assert {:ok, current} = Claims.current(actor)
     assert current.id == claim.id
@@ -356,7 +376,10 @@ defmodule Arca.ProvisioningClaimsTest do
   end
 
   test "one athanor's claim is nothing to another's", %{actor: actor} do
-    other = %Prima.Actor{athanor_id: "ath_claims_other_#{System.unique_integer([:positive])}"}
+    other = %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: "ath_claims_other_#{System.unique_integer([:positive])}"
+    }
 
     {:ok, _} = claim(actor, "boot_1/a", "first_need", @lease_ms)
     assert {:ok, %{fence: 1}} = claim(other, "boot_1/b", "first_need", @lease_ms)
@@ -375,7 +398,7 @@ defmodule Arca.ProvisioningClaimsTest do
     assert {:ok, %{outcome: "failed", outcome_detail: "closure: :timeout"} = settled} =
              Claims.current(actor)
 
-    refute Claims.live?(settled)
+    refute Claims.live?(Arca.Test.SuiteBoot.instance(), settled)
 
     assert {:ok, second} = claim(actor, "boot_1/b", "provision", @lease_ms)
     assert second.id == first.id
@@ -426,7 +449,7 @@ defmodule Arca.ProvisioningClaimsTest do
 
     {:ok, renewed} = Claims.current(actor)
     assert DateTime.compare(renewed.lease_until, claim.lease_until) == :gt
-    assert Claims.live?(renewed)
+    assert Claims.live?(Arca.Test.SuiteBoot.instance(), renewed)
     assert {:busy, _} = claim(actor, "boot_1/b", "provision", @lease_ms)
   end
 

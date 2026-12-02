@@ -28,13 +28,11 @@ defmodule Compendium.AutoIndexerTest do
       Path.join(System.tmp_dir!(), "cyfr_autoindexer_test_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(test_dir)
     end)
 
@@ -45,7 +43,12 @@ defmodule Compendium.AutoIndexerTest do
     athanor = Keyword.get(opts, :athanor, Sanctum.TestContext.athanor_id())
 
     fixture_ctx =
-      Sanctum.Context.build(user_id: "fixture", athanor_id: athanor, authenticated: true)
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: "fixture",
+        athanor_id: athanor,
+        authenticated: true
+      )
 
     manifest = %{
       "version" => version,
@@ -154,7 +157,7 @@ defmodule Compendium.AutoIndexerTest do
 
     test "handles a missing entry tree gracefully", %{ctx: ctx} do
       # Point the storage root at a directory that doesn't exist.
-      Application.put_env(:arca, :base_path, "/nonexistent/scan/path")
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, "/nonexistent/scan/path"})
 
       {:ok, result} = AutoIndexer.scan(ctx: ctx)
 
@@ -308,26 +311,20 @@ defmodule Compendium.AutoIndexerTest do
       create_entry("r", "local", "outage-survivor", "1.0.0")
       assert {:ok, %{registered: 1}} = AutoIndexer.scan(ctx: ctx)
 
-      prev = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Compendium.AutoIndexerTest.OutageAdapter)
-
-      on_exit(fn ->
-        if prev,
-          do: Application.put_env(:arca, :storage_adapter, prev),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
-
       # An unreadable tree is an outage and must not trigger registry pruning.
       log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          assert {:error, {:discovery_failed, :injected_outage}} = AutoIndexer.scan(ctx: ctx)
-        end)
+        Prima.Test.Env.with_app_env(
+          :arca,
+          :test_storage_adapter,
+          Compendium.AutoIndexerTest.OutageAdapter,
+          fn ->
+            ExUnit.CaptureLog.capture_log(fn ->
+              assert {:error, {:discovery_failed, :injected_outage}} = AutoIndexer.scan(ctx: ctx)
+            end)
+          end
+        )
 
       assert log =~ "Discovery failed"
-
-      if prev,
-        do: Application.put_env(:arca, :storage_adapter, prev),
-        else: Application.delete_env(:arca, :storage_adapter)
 
       assert {:ok, %{name: "outage-survivor"}} =
                Arca.EntryStorage.get_entry(

@@ -13,6 +13,8 @@ defmodule Aqua.Loop.ProgramAccessTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.ScriptedBackends, as: Scripted
@@ -194,7 +196,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
 
       # Delivered, the member's program starts with the job's effort and
       # the member's saved access.
-      assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(ctx.athanor_id)
+      assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
       [child] = Threads.children(Sanctum.Context.actor(ctx), room.id)
 
       turn_id =
@@ -237,7 +239,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
   # test may have left behind.
   defp own_tree!(ctx) do
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
     tree
   end

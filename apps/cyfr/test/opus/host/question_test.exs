@@ -210,7 +210,7 @@ defmodule Opus.Host.QuestionTest do
 
     assert {:ok, _ended} =
              Arca.Execution.record_end(
-               Prima.Actor.in_athanor(ctx.athanor_id),
+               Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id),
                fixture.execution_id,
                "cancelled",
                %{completed_at: DateTime.utc_now(), duration_ms: 1},
@@ -316,6 +316,7 @@ defmodule Opus.Host.QuestionTest do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: child,
           root_execution_id: parent,
@@ -329,7 +330,7 @@ defmodule Opus.Host.QuestionTest do
         boot_id: Arca.Test.SuiteBoot.activation(),
         lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
     run = %{
@@ -397,7 +398,7 @@ defmodule Opus.Host.QuestionTest do
 
   defp end!(ctx, fixture) do
     Arca.Execution.record_end(
-      Prima.Actor.in_athanor(ctx.athanor_id),
+      Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id),
       fixture.execution_id,
       "cancelled",
       %{completed_at: DateTime.utc_now(), duration_ms: 1},

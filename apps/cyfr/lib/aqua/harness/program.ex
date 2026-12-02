@@ -474,7 +474,7 @@ defmodule Aqua.Harness.Program do
   # the clock ended finds that message waiting, ahead of any line.
   defp open_session(%{work: work} = state) do
     if state.timer, do: Process.cancel_timer(state.timer)
-    timer = :erlang.start_timer(Opus.Brain.silence_ms(), self(), :silence)
+    timer = :erlang.start_timer(Opus.Brain.silence_ms(work.ctx.instance), self(), :silence)
     state = %{state | timer: timer}
 
     case Opus.Brain.open(bound(work)) do
@@ -541,7 +541,7 @@ defmodule Aqua.Harness.Program do
     }
   end
 
-  # Every line the program is handed is delivered (`Aqua.Reader.deliver/2`):
+  # Every line the program is handed is delivered (`Aqua.Reader.deliver/3`):
   # every text in it read without the thread's mark, the engine's frames and
   # rule then given it. The one place a line passes before it leaves.
   defp write(%{brain: brain, work: work}, command),
@@ -549,7 +549,11 @@ defmodule Aqua.Harness.Program do
       Opus.Brain.write(
         brain,
         bound(work),
-        Reader.deliver(command, Reader.mark(work.turn.thread_id))
+        Reader.deliver(
+          work.ctx.instance,
+          command,
+          Reader.mark(work.ctx.instance, work.turn.thread_id)
+        )
       )
 
   # The harness starts, resuming the thread's native session if it keeps
@@ -679,7 +683,7 @@ defmodule Aqua.Harness.Program do
         seq: last,
         row_id: work.program.row,
         epoch: work.program.epoch,
-        silence_ms: Opus.Brain.silence_ms()
+        silence_ms: Opus.Brain.silence_ms(work.ctx.instance)
       })
 
     scope = %{
@@ -1273,7 +1277,7 @@ defmodule Aqua.Harness.Program do
           "t" => "answer",
           "id" => step.id,
           "ask" => call && Tape.payload(call)["tool_call_id"],
-          "content" => Reader.result(row, Reader.token()),
+          "content" => Reader.result(row, Reader.token(work.ctx.instance)),
           "is_error" => ask.outcome != "ok"
         }
 
@@ -1514,7 +1518,8 @@ defmodule Aqua.Harness.Program do
         "thread so far is above, with what your calls in this work answered; they are not " <>
         "run again. Go on with the last message, or say where it stands."
 
-  defp notice_text(_work, _answer, row), do: Reader.late_answer(row, Reader.token())
+  defp notice_text(work, _answer, row),
+    do: Reader.late_answer(row, Reader.token(work.ctx.instance))
 
   defp prompt_context(%{work: work}, "fresh") do
     with {:ok, answers} <- answers(work),
@@ -1536,7 +1541,7 @@ defmodule Aqua.Harness.Program do
       deliver: deliver,
       row_id: row_id,
       generation: work.generation,
-      silence_ms: Opus.Brain.silence_ms()
+      silence_ms: Opus.Brain.silence_ms(work.ctx.instance)
     })
   end
 
@@ -1699,14 +1704,14 @@ defmodule Aqua.Harness.Program do
   # The clock ran out: over a start that was not taken, or over the
   # program's silence at work, by the database's clock.
   defp silence(%{phase: phase, work: work} = state) when phase in @starting do
-    minutes = max(div(Opus.Brain.silence_ms() + 59_999, 60_000), 1)
+    minutes = max(div(Opus.Brain.silence_ms(work.ctx.instance) + 59_999, 60_000), 1)
     fail(shut(state), refused(work, {:start_failed, {:within, minutes}, again(work)}))
   end
 
   defp silence(%{phase: :ready, work: work} = state) do
     case Tape.brain_silence(work.guest, state.thread_id) do
       {:ok, %{expired?: true}} ->
-        minutes = div(Opus.Brain.silence_ms(), 60_000)
+        minutes = div(Opus.Brain.silence_ms(work.ctx.instance), 60_000)
         fail(shut(state), lost(work, {:silent, minutes}))
 
       {:ok, _running_or_paused} ->

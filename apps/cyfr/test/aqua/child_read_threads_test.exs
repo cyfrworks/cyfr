@@ -23,6 +23,8 @@ defmodule Aqua.ChildReadThreadsTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
 
   alias Aqua.Tape
@@ -50,7 +52,7 @@ defmodule Aqua.ChildReadThreadsTest do
     # is removed, and nothing else, when the test ends.
     ctx = ScriptedWorker.athanor!(Sanctum.TestContext.local(:prism))
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     refute File.exists?(tree), "#{ctx.athanor_id}'s tree is left from another test"
     on_exit(fn -> File.rm_rf!(tree) end)
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
@@ -67,7 +69,7 @@ defmodule Aqua.ChildReadThreadsTest do
     ScriptedWorker.fresh_limits!(ctx, [@model, @http, @files])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread, actor: Sanctum.Context.actor(ctx)}
   end
 

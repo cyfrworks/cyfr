@@ -45,7 +45,7 @@ defmodule Emissary.Web.MCPController do
   Closing the response stream cancels the request — the only cancellation
   signal this transport has. It is noticed on the next write, which is either
   the next notification or the keep-alive comment, and it kills the tool task
-  through the gate's running tasks (`Sanctum.RunningTasks.cancel/1`) as well
+  through the gate's running tasks (`Sanctum.RunningTasks.cancel/2`) as well
   as the wrapper waiting on it. A call whose wrapper is killed that way records no
   completion: its decision stays admitted with an unknown outcome.
 
@@ -280,7 +280,7 @@ defmodule Emissary.Web.MCPController do
     case Subscriptions.listen(context, filter) do
       {:ok, acknowledged, grants} ->
         watch = ContextGuard.watch(context)
-        deadline = stream_deadline(grants)
+        deadline = stream_deadline(context, grants)
 
         conn
         |> put_resp_header(@protocol_version_header, @protocol_version)
@@ -297,8 +297,8 @@ defmodule Emissary.Web.MCPController do
     end
   end
 
-  defp stream_deadline(grants) do
-    window = CyfrWeb.SSE.deadline(:mcp_subscription_max_ms)
+  defp stream_deadline(context, grants) do
+    window = CyfrWeb.SSE.deadline(context.instance, :mcp_subscription_max_ms)
 
     case Subscriptions.remaining_ms(grants) do
       :infinity -> window
@@ -581,7 +581,7 @@ defmodule Emissary.Web.MCPController do
           {:ok, notification} ->
             case conn |> open_stream() |> write_event(notification) do
               {:ok, conn} -> pump(conn, work, request_id)
-              {:error, conn} -> {conn, cancel_work(work, request_id)}
+              {:error, conn} -> {conn, cancel_work(work, conn.assigns.context, request_id)}
             end
 
           :ignore ->
@@ -602,7 +602,7 @@ defmodule Emissary.Web.MCPController do
       @keep_alive_ms ->
         case keep_alive(conn) do
           {:ok, conn} -> pump(conn, work, request_id)
-          {:error, conn} -> {conn, cancel_work(work, request_id)}
+          {:error, conn} -> {conn, cancel_work(work, conn.assigns.context, request_id)}
         end
     end
   end
@@ -613,8 +613,8 @@ defmodule Emissary.Web.MCPController do
   # waiting on it after it, dependent first (the wrapper's death alone
   # would stop the task too, `Sanctum.RunningTasks`). An answer the
   # wrapper sent before it died is dropped with its monitor.
-  defp cancel_work({pid, monitor, reply}, request_id) do
-    Sanctum.RunningTasks.cancel(request_id)
+  defp cancel_work({pid, monitor, reply}, context, request_id) do
+    Sanctum.RunningTasks.cancel(context.instance, request_id)
     Process.exit(pid, :kill)
 
     receive do
@@ -711,9 +711,10 @@ defmodule Emissary.Web.MCPController do
     duration = System.monotonic_time() - start_time
     duration_ms = System.convert_time_unit(duration, :native, :millisecond)
 
-    # Carry the athanor so the host's bridge (`Cyfr.TelemetryBridge`) routes
-    # the message to this athanor's dashboard subscribers.
-    metadata = Map.put(metadata, :athanor_id, context.athanor_id)
+    # Carry the CYFR and the athanor so the host's bridge
+    # (`Cyfr.TelemetryBridge`) routes the message to this athanor's dashboard
+    # subscribers in this CYFR; it drops an event that names no CYFR.
+    metadata = Map.merge(metadata, %{instance: context.instance, athanor_id: context.athanor_id})
 
     :telemetry.execute(
       [:cyfr, :emissary, :request],

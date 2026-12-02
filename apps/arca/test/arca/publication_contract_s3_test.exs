@@ -31,11 +31,15 @@ defmodule Arca.PublicationContractS3Test do
 
   setup_all do
     prefix = S3Env.run_prefix("publication")
-    previous = S3Env.configure!(prefix: prefix)
+    put_s3_storage!(prefix)
     :ok = S3Env.create_bucket!()
-    on_exit(fn -> S3Env.restore(previous) end)
     S3Env.guard!(prefix)
 
     :ok
   end
+
+  # The object store this run's prefix names, as the bound storage every
+  # S3 call reads (`:test_storage`), put back when the suite ends.
+  defp put_s3_storage!(prefix),
+    do: Prima.Test.Env.put_app_env(:arca, :test_storage, {:s3, S3Env.config(prefix: prefix)})
 end

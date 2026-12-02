@@ -15,6 +15,9 @@ defmodule Cyfr.Bus.Progress do
   digest), plain values only. Progress is display state: a subscriber
   whose mailbox is backed up has it dropped and counted
   (`Cyfr.Bus.BoundedDispatcher`), never queued without bound.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -23,11 +26,12 @@ defmodule Cyfr.Bus.Progress do
   @fields [:request_id, :phase, :message, :data, :at]
 
   @enforce_keys [:athanor_id, :subject]
-  defstruct [:athanor_id, :subject | @fields]
+  defstruct [:instance, :athanor_id, :subject | @fields]
 
   @type kind :: :build | :register | :pull
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           subject: {kind(), String.t()},
           request_id: String.t() | nil,

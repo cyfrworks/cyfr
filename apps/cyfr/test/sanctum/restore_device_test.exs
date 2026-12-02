@@ -3,7 +3,7 @@
 
 defmodule Sanctum.RestoreDeviceTest do
   @moduledoc """
-  A declared restore (`Arca.SecurityTransitions.restore/1`) and a device
+  A declared restore (`Arca.SecurityTransitions.restore/2`) and a device
   of an account: the restore suspends this CYFR's paired client and
   revokes its certificate, so the device connects under neither, and it
   touches no key of the account, whose log at its directory and whose
@@ -25,14 +25,16 @@ defmodule Sanctum.RestoreDeviceTest do
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Arca.Repo.delete_all(Arca.Schemas.User)
     %{device: enrolled!(@token)}
   end
 
   defp restored! do
-    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-    {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
+    {:ok, restore_id} =
+      Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance()), :none)
+
+    {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(instance(), slot: :none)
     :ok
   end
 
@@ -40,6 +42,7 @@ defmodule Sanctum.RestoreDeviceTest do
     challenge = Devices.challenge(device)
 
     Sanctum.DeviceCerts.verify_connect(
+      instance(),
       %{
         client_id: certificate.client_id,
         certificate: certificate,
@@ -67,7 +70,7 @@ defmodule Sanctum.RestoreDeviceTest do
     %{account: account, dir: dir} = device
     assert {:ok, _ctx} = connect(device)
     log = DirectoryServer.log(dir.dir, account.identifier)
-    {:ok, cached} = Arca.DirectoryHeads.get(Prima.Actor.system(), account.identifier)
+    {:ok, cached} = Arca.DirectoryHeads.get(Prima.Actor.system(instance()), account.identifier)
 
     :ok = restored!()
 
@@ -81,7 +84,7 @@ defmodule Sanctum.RestoreDeviceTest do
     assert DirectoryServer.log(dir.dir, account.identifier) == log
 
     assert {:ok, after_restore} =
-             Arca.DirectoryHeads.get(Prima.Actor.system(), account.identifier)
+             Arca.DirectoryHeads.get(Prima.Actor.system(instance()), account.identifier)
 
     assert after_restore.head_hash == cached.head_hash
     assert after_restore.state == cached.state
@@ -102,4 +105,6 @@ defmodule Sanctum.RestoreDeviceTest do
     assert client(device.client_id).standing == "suspended"
     assert {:error, _refused} = connect(device)
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

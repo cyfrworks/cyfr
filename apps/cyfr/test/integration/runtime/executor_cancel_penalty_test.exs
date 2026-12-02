@@ -40,9 +40,9 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     test_path =
       Path.join(System.tmp_dir!(), "cancel_penalty_#{System.unique_integer([:positive])}")
 
-    keys = [:base_path]
+    keys = [:test_storage]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     Arca.Test.Actor.athanor!(ctx.athanor_id)
@@ -109,10 +109,11 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     id = running!(ctx)
 
     # What a background task that registered its run and has not yet
-    # dispatched it, or a turn root's holder, looks like to the cancel.
+    # dispatched it, or a turn root's holder, looks like to the cancel:
+    # its entry names the CYFR its run is in (`Opus.TurnRoot`).
     {pid, ref} =
       spawn_monitor(fn ->
-        {:ok, _} = Registry.register(Opus.Registry, id, :running)
+        {:ok, _} = Registry.register(Opus.Registry, id, {ctx.instance, :running})
         Process.sleep(:infinity)
       end)
 
@@ -181,7 +182,7 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
 
   defp wait_until_registered(id) do
     Prima.Test.Wait.wait_until(
-      fn -> match?([{_pid, :running}], Registry.lookup(Opus.Registry, id)) end,
+      fn -> match?([{_pid, {_instance, :running}}], Registry.lookup(Opus.Registry, id)) end,
       5_000,
       "the holder registered"
     )

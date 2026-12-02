@@ -55,6 +55,7 @@ defmodule Arca.TurnTransitionContractTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         Map.merge(
           %{
             id: "exec_contract_#{System.unique_integer([:positive])}",
@@ -439,6 +440,7 @@ defmodule Arca.TurnTransitionContractTest do
 
       assert {1, _, _, []} =
                Arca.Execution.mark_failed_if_running(
+                 Arca.Test.Actor.instance(),
                  root.execution.id,
                  %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "lapsed"},
                  Keyword.merge(Arca.Test.Actor.stored(),
@@ -468,7 +470,7 @@ defmodule Arca.TurnTransitionContractTest do
                Arca.Repo.transaction(fn ->
                  ExecutionAttempts.takeover!(actor, root.execution.id,
                    boot_id: Arca.Test.SuiteBoot.activation(),
-                   lease_until: ExecutionAttempts.lease_until(),
+                   lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
                    grant: Arca.ExecutionStanding.stored(actor, root.attempt.attempt)
                  )
                end)
@@ -743,6 +745,7 @@ defmodule Arca.TurnTransitionContractTest do
 
       assert {1, _, _, []} =
                Arca.Execution.mark_failed_if_running(
+                 Arca.Test.Actor.instance(),
                  a.execution.id,
                  fail,
                  Arca.Test.Actor.stored() ++
@@ -751,6 +754,7 @@ defmodule Arca.TurnTransitionContractTest do
 
       assert {1, _, _, []} =
                Arca.Execution.mark_failed_if_running(
+                 Arca.Test.Actor.instance(),
                  b.execution.id,
                  fail,
                  Arca.Test.Actor.stored() ++
@@ -802,6 +806,7 @@ defmodule Arca.TurnTransitionContractTest do
 
       child = fn ->
         Arca.Execution.admit(
+          Arca.Test.Actor.instance(),
           %{
             id: "exec_child_#{System.unique_integer([:positive])}",
             reference: "r:local.test:1.0.0",
@@ -830,6 +835,7 @@ defmodule Arca.TurnTransitionContractTest do
     test "a scheduled root is admitted only against its occurrence", %{actor: actor} do
       assert {:error, :occurrence_not_claimed} =
                Arca.Execution.admit(
+                 Arca.Test.Actor.instance(),
                  %{
                    id: "exec_sched_#{System.unique_integer([:positive])}",
                    reference: "r:local.test:1.0.0",
@@ -874,7 +880,13 @@ defmodule Arca.TurnTransitionContractTest do
     end
   end
 
-  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+  # The suite's pool, bound for `fun`'s length: the case's tasks are
+  # entered into no CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+  end
 
   # An athanor no other case names, committed, whose rows go with it when
   # the case ends.

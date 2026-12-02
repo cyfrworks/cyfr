@@ -102,6 +102,8 @@ defmodule Opus.HostTest do
     )
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp row(fixture), do: Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
 
   defp live_events do
@@ -561,12 +563,12 @@ defmodule Opus.HostTest do
 
       {:ok, %{attempt: successor}} =
         Arca.ExecutionAttempts.takeover(
-          Prima.Actor.in_athanor(fixture.athanor_id),
+          Prima.Actor.in_athanor(instance(), fixture.athanor_id),
           fixture.execution_id,
           boot_id: Arca.Test.SuiteBoot.activation(),
-          lease_until: Arca.ExecutionAttempts.lease_until(),
+          lease_until: Arca.ExecutionAttempts.lease_until(instance()),
           grant: :stored,
-          verify: &Sanctum.ExecutionStanding.verify/1
+          verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
         )
 
       {:ok, fixture: fixture, successor: successor}
@@ -613,6 +615,7 @@ defmodule Opus.HostTest do
 
       {:ok, %{execution: execution, attempt: attempt}} =
         Arca.Execution.admit(
+          instance(),
           %{
             id: Prima.UUID7.execution_id(),
             reference: "agent:local.aqua:0.1.0",
@@ -628,7 +631,7 @@ defmodule Opus.HostTest do
 
       # Held by the control plane: dispatched to no worker service, and
       # held by the opening that holds the lease.
-      {:ok, activation} = Arca.ControlPlane.owner()
+      {:ok, activation} = Arca.ControlPlane.owner(instance())
       assert attempt.service_id == nil
       assert attempt.boot_id == activation
 
@@ -729,7 +732,7 @@ defmodule Opus.HostTest do
 
       assert %{state: "failed", outcome: "uncertain"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
     end
@@ -743,7 +746,7 @@ defmodule Opus.HostTest do
 
       assert %{state: "failed", outcome: "error"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 
@@ -753,8 +756,7 @@ defmodule Opus.HostTest do
 
   describe "a boot that does not hold the control plane" do
     setup do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      :ok
+      Cyfr.Test.Lease.keep!()
     end
 
     @tag :capture_log
@@ -766,12 +768,13 @@ defmodule Opus.HostTest do
           vault: %{kind: "api_key", fields: %{"KEY" => "sk-fixture"}}
         )
 
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert %{"error" => "lost"} = attach(fixture)
 
       assert {:error, :lost} =
                Opus.Attempt.attach(
+                 instance(),
                  fixture.execution_id,
                  AttemptFixtures.caller(fixture)
                )
@@ -783,7 +786,7 @@ defmodule Opus.HostTest do
 
       assert {:ok, %{last_used_at: nil}} =
                Arca.VaultStorage.get(
-                 %Prima.Actor{athanor_id: fixture.athanor_id},
+                 %Prima.Actor{instance: instance(), athanor_id: fixture.athanor_id},
                  fixture.entry.id
                )
 
@@ -800,7 +803,7 @@ defmodule Opus.HostTest do
         )
 
       :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert %{"error" => "lost"} = push(fixture, %{"type" => "note", "text" => "late"})
       assert %{"error" => "lost"} = renew(fixture)
@@ -814,14 +817,14 @@ defmodule Opus.HostTest do
       assert live_events() == []
       assert terminal_events(fixture) == []
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance(), :unclaimed)
       assert %{"error" => "lost"} = complete(fixture, %{"said" => "done"})
       assert %{status: "running"} = row(fixture)
     end
 
     test "an open attempt stops on its own within a second, without closing its run" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(instance(), :lost)
 
       wait_until(fn -> not Process.alive?(fixture.pid) end, 3_000)
       assert %{status: "running"} = row(fixture)
@@ -839,7 +842,7 @@ defmodule Opus.HostTest do
           activation: nil
         )
 
-      assert {:ok, _activation} = Arca.ControlPlane.owner()
+      assert {:ok, _activation} = Arca.ControlPlane.owner(instance())
       wait_until(fn -> not Process.alive?(fixture.pid) end, 3_000)
       assert %{status: "running"} = row(fixture)
       assert terminal_events(fixture) == []
@@ -850,7 +853,7 @@ defmodule Opus.HostTest do
     test "an open attempt of an ended opening stops on its own within a second, without closing its run" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       _next = Cyfr.Test.Lease.held_by_another!()
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(instance())
 
       wait_until(fn -> not Process.alive?(fixture.pid) end, 3_000)
       assert %{status: "running"} = row(fixture)
@@ -859,7 +862,7 @@ defmodule Opus.HostTest do
 
     test "a run refused before its runner started is left for the holder, not closed" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert :closed = Opus.Attempt.refuse(fixture.pid, "not started")
       refute Process.alive?(fixture.pid)
@@ -872,7 +875,7 @@ defmodule Opus.HostTest do
       fixture =
         AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
 
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert %{"error" => "unavailable"} = report(fixture)
 
@@ -880,7 +883,7 @@ defmodule Opus.HostTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
     end
@@ -940,13 +943,13 @@ defmodule Opus.HostTest do
 
       assert %{state: "lapsed", outcome: "uncertain"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 
       assert {:ok, events} =
                Arca.ExecutionEvents.since(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.execution_id,
                  0
                )
@@ -981,7 +984,7 @@ defmodule Opus.HostTest do
         # never run again, and its runner reaches nothing of it.
         assert %{state: "lapsed", outcome: "uncertain"} =
                  Arca.ExecutionAttempts.get(
-                   Prima.Actor.in_athanor(fixture.athanor_id),
+                   Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                    fixture.attempt
                  )
 
@@ -1008,7 +1011,7 @@ defmodule Opus.HostTest do
       }
 
       said = "The run stopped: CYFR ran out of memory for what it runs."
-      assert :ok = Opus.Attempt.stop_unclosed(fixture.attempt, holder)
+      assert :ok = Opus.Attempt.stop_unclosed(instance(), fixture.attempt, holder)
       assert {:error, {:uncertain, ^said}} = AttemptWaiter.await(fixture.pid, fixture.close)
       assert %{status: "failed", error_message: ^said, error_class: "uncertain"} = row(fixture)
     end
@@ -1042,7 +1045,7 @@ defmodule Opus.HostTest do
 
       assert %{state: "failed", outcome: "error", claimed_by: nil} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 
@@ -1117,7 +1120,7 @@ defmodule Opus.HostTest do
 
       assert :ok =
                Arca.ExecutionAttempts.claim(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt,
                  fixture.fence,
                  fixture.runner,
@@ -1207,7 +1210,7 @@ defmodule Opus.HostTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 
@@ -1238,7 +1241,10 @@ defmodule Opus.HostTest do
       assert ended.status == "cancelled"
 
       attempt = fn ->
-        Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(fixture.athanor_id), fixture.attempt)
+        Arca.ExecutionAttempts.get(
+          Prima.Actor.in_athanor(instance(), fixture.athanor_id),
+          fixture.attempt
+        )
       end
 
       held = attempt.()
@@ -1258,7 +1264,7 @@ defmodule Opus.HostTest do
       assert_receive {:DOWN, ^monitor, :process, _pid, :normal}, 5_000
       # The registry drops a dead process's name when it hears the exit,
       # after the monitor's `:DOWN` may already have arrived here.
-      wait_until(fn -> Opus.Attempt.whereis(fixture.execution_id) == nil end)
+      wait_until(fn -> Opus.Attempt.whereis(instance(), fixture.execution_id) == nil end)
       assert {:error, _stopped} = AttemptWaiter.await(fixture.pid, fixture.close)
 
       events = terminal_events(fixture)
@@ -1316,7 +1322,9 @@ defmodule Opus.HostTest do
 
       # Each refusal is a recorded denial of the attempt's reagent, by its
       # reference, naming no URL.
-      {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
+      {:ok, rows} =
+        Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
+
       denials = Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
       assert [_, _] = denials
 
@@ -1364,7 +1372,9 @@ defmodule Opus.HostTest do
                |> Opus.Host.call(body)
                |> Jason.decode!()
 
-      {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
+      {:ok, rows} =
+        Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
+
       assert Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref)) == []
     end
 
@@ -1536,8 +1546,8 @@ defmodule Opus.HostTest do
       test_path =
         Path.join(System.tmp_dir!(), "host_connection_#{System.unique_integer([:positive])}")
 
-      previous = Application.get_env(:arca, :base_path)
-      Application.put_env(:arca, :base_path, test_path)
+      previous = Application.get_env(:arca, :test_storage)
+      Application.put_env(:arca, :test_storage, {:local, test_path})
       Arca.Cache.init()
 
       # The registry rows this publishes are the sandbox's, but admission
@@ -1550,8 +1560,8 @@ defmodule Opus.HostTest do
         File.rm_rf!(test_path)
 
         if previous,
-          do: Application.put_env(:arca, :base_path, previous),
-          else: Application.delete_env(:arca, :base_path)
+          do: Application.put_env(:arca, :test_storage, previous),
+          else: Application.delete_env(:arca, :test_storage)
       end)
 
       # The reagent making the calls, and the reagent the vectors name.
@@ -2030,7 +2040,7 @@ defmodule Opus.HostTest do
   defp terminal_events(fixture) do
     {:ok, rows} =
       Arca.ExecutionEvents.since(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
         fixture.execution_id,
         0
       )
@@ -2045,7 +2055,7 @@ defmodule Opus.HostTest do
 
   defp move_head!(profile) do
     Arca.ProfileStorage.advance_head(
-      Prima.Actor.in_athanor(profile.athanor_id),
+      Prima.Actor.in_athanor(instance(), profile.athanor_id),
       profile.id,
       profile.head_consent_id,
       Prima.UUID7.generate_id("cons")
@@ -2055,6 +2065,7 @@ defmodule Opus.HostTest do
   defp child_of!(fixture) do
     {:ok, %{execution: child}} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.child:0.1.0",

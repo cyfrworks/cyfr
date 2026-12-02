@@ -57,8 +57,8 @@ defmodule Cyfr.ParentEndTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "parent_end_#{System.unique_integer([:positive])}")
-    previous = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    previous = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     ctx = Sanctum.TestContext.local(:api)
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -68,8 +68,8 @@ defmodule Cyfr.ParentEndTest do
       File.rm_rf!(test_path)
 
       if previous,
-        do: Application.put_env(:arca, :base_path, previous),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, previous),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -213,12 +213,11 @@ defmodule Cyfr.ParentEndTest do
 
     # The sweep's lapse of the root, on the lease it observed.
     [stale] =
-      DateTime.utc_now()
-      |> DateTime.add(600, :second)
-      |> Arca.Execution.list_stale_running(1_000)
+      ctx.instance
+      |> Arca.Execution.list_stale_running(DateTime.add(DateTime.utc_now(), 600, :second), 1_000)
       |> Enum.filter(&(&1.id == root.id))
 
-    assert Opus.Lapse.lapse(stale)
+    assert Opus.Lapse.lapse(ctx.instance, stale)
 
     assert %{
              status: "failed",
@@ -470,7 +469,8 @@ defmodule Cyfr.ParentEndTest do
              ])
 
     wait_until(fn ->
-      Attempt.whereis(grandchild_id) == nil and Attempt.whereis(middle_id) == nil
+      Attempt.whereis(ctx.instance, grandchild_id) == nil and
+        Attempt.whereis(ctx.instance, middle_id) == nil
     end)
 
     assert ended(ctx, grandchild_id) == @settled
@@ -569,12 +569,18 @@ defmodule Cyfr.ParentEndTest do
   # Every call of `callbacks` the tree under `root_id` makes is held on
   # the wire, each told as `{:held_by, callback, id, conn}`.
   defp hold_calls!(root_id, callbacks) do
+    instance = Arca.Test.SuiteBoot.instance()
+
     _ref =
       TwoServices.Wire.hold(
         TwoServices.watch!(),
         fn %{callback: callback, fields: %{execution_id: id}} ->
+          # The matcher runs in the request's process, which no CYFR binds.
           callback in callbacks and
-            match?(%{root_execution_id: ^root_id}, Arca.Repo.get(Arca.Schemas.Execution, id))
+            match?(
+              %{root_execution_id: ^root_id},
+              Arca.Instance.bind(instance, fn -> Arca.Repo.get(Arca.Schemas.Execution, id) end)
+            )
         end,
         holder: self(),
         notify: fn call, conn -> {:held_by, call.callback, call.fields.execution_id, conn} end
@@ -643,6 +649,7 @@ defmodule Cyfr.ParentEndTest do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: root_id,
           reference: "agent:local.aqua",
@@ -654,7 +661,7 @@ defmodule Cyfr.ParentEndTest do
         },
         reservation: %{budget_id: authority.budget.id, cap: authority.budget.cap},
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
     {:ok, started} =
@@ -720,8 +727,13 @@ defmodule Cyfr.ParentEndTest do
   # waiter or attempt on CYFR's side, and the service holding none of its
   # attempts.
   defp assert_stopped(runner, ids) do
+    instance = Arca.Test.SuiteBoot.instance()
+
     live = fn ->
-      Enum.filter(ids, &(Attempt.whereis(&1) != nil or Registry.lookup(Opus.Registry, &1) != []))
+      Enum.filter(
+        ids,
+        &(Attempt.whereis(instance, &1) != nil or Registry.lookup(Opus.Registry, &1) != [])
+      )
     end
 
     try do

@@ -37,6 +37,9 @@ defmodule Cyfr.Bus.ThreadEvent do
     * `:delta`, `:delta_abandoned` — a chat step's streamed text and
       its withdrawal (`Aqua.Loop.Stream`);
     * `:error` — a sentence for the person.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -62,7 +65,7 @@ defmodule Cyfr.Bus.ThreadEvent do
   ]
 
   @enforce_keys [:athanor_id, :thread_id, :kind]
-  defstruct [:athanor_id, :thread_id, :kind, :data]
+  defstruct [:instance, :athanor_id, :thread_id, :kind, :data]
 
   @type kind ::
           :message
@@ -84,6 +87,7 @@ defmodule Cyfr.Bus.ThreadEvent do
           | :error
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           thread_id: String.t(),
           kind: kind(),

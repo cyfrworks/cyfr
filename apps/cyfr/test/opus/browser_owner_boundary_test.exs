@@ -6,7 +6,7 @@ defmodule Opus.BrowserOwnerBoundaryTest do
   The person's browser is a third owner of a program's session, beside a
   person at a screen and a turn, and only `Opus.Browser` acts as it: over
   the code of every app's `lib`, read as Elixir's own syntax tree, the
-  owner's constructor (`Opus.Programs.browser/2`) is called in
+  owner's constructor (`Opus.Programs.browser/3`) is called in
   `lib/opus/browser.ex` alone, and the caller it builds, a tuple led by
   `:browser`, is written nowhere but in `Opus.Programs` itself.
   """
@@ -33,13 +33,13 @@ defmodule Opus.BrowserOwnerBoundaryTest do
   end
 
   # `Opus.Programs.browser(…)`, or `Programs.browser(…)` under an alias.
-  defp constructs?({{:., _, [{:__aliases__, _, aliases}, :browser]}, _, [_, _]}),
+  defp constructs?({{:., _, [{:__aliases__, _, aliases}, :browser]}, _, [_, _, _]}),
     do: List.last(aliases) == :Programs
 
   defp constructs?(_node), do: false
 
-  # A three-element tuple led by `:browser`: the owner's caller.
-  defp owner_tuple?({:{}, _, [:browser, _, _]}), do: true
+  # A four-element tuple led by `:browser`: the owner's caller.
+  defp owner_tuple?({:{}, _, [:browser, _, _, _]}), do: true
   defp owner_tuple?(_node), do: false
 
   test "only Opus.Browser builds the browser's owner" do
@@ -60,8 +60,8 @@ defmodule Opus.BrowserOwnerBoundaryTest do
       Code.string_to_quoted!("""
       defmodule Planted do
         alias Opus.Programs
-        def a(x, y), do: Programs.browser(x, y)
-        def b(x, y), do: {:browser, x, y}
+        def a(i, x, y), do: Programs.browser(i, x, y)
+        def b(i, x, y), do: {:browser, i, x, y}
       end
       """)
 

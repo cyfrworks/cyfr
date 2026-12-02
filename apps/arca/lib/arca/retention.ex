@@ -38,7 +38,7 @@ defmodule Arca.Retention do
 
   ## Usage
 
-      actor = Prima.Actor.in_athanor("ath_test")
+      actor = Prima.Actor.in_athanor(instance, "ath_test")
 
       {:ok, settings} = Arca.Retention.get_settings(actor)
       {:ok, settings} = Arca.Retention.set_settings(actor, %{"executions" => 5})
@@ -46,6 +46,8 @@ defmodule Arca.Retention do
       {:ok, deleted} = Arca.Retention.cleanup(actor, "executions")
       {:ok, would_delete} = Arca.Retention.cleanup(actor, "executions", dry_run: true)
   """
+
+  use Prima.InstanceParticipant
 
   @kinds [
     Arca.Retention.Executions,
@@ -78,7 +80,7 @@ defmodule Arca.Retention do
   @type settings :: %{String.t() => non_neg_integer()}
 
   @typedoc "Why settings could not be read or written."
-  @type settings_refusal :: :no_athanor | :corrupt | :database_error
+  @type settings_refusal :: :no_athanor | :corrupt | :database_error | :instance_closed
 
   @doc "The closed roster of retainable kinds — everything else derives from it."
   @spec kinds() :: [module()]
@@ -175,7 +177,8 @@ defmodule Arca.Retention do
 
   Answers `{:ok, affected_count}`, `{:error, {:unknown_kind, key}}` for a
   key outside the roster, the settings refusal when the athanor's
-  settings are corrupt or cannot be read (`:corrupt`, `:database_error`)
+  settings are corrupt or cannot be read (`:corrupt`, `:database_error`,
+  `:instance_closed`)
   — an override included, since nothing destructive runs for an athanor
   whose settings cannot be established — or the kind's own store error.
   """
@@ -229,7 +232,7 @@ defmodule Arca.Retention do
   """
   @spec cleanup_athanor(Prima.Actor.t(), keyword()) ::
           {:ok, %{deleted: %{String.t() => non_neg_integer()}, errors: [{String.t(), term()}]}}
-          | {:error, :corrupt | :database_error | :forbidden | :no_athanor}
+          | {:error, :corrupt | :database_error | :instance_closed | :forbidden | :no_athanor}
   def cleanup_athanor(actor, opts \\ [])
 
   def cleanup_athanor(%Prima.Actor{athanor_id: id}, _opts) when is_nil(id) or id == "",

@@ -30,13 +30,15 @@ defmodule Arca.SharesTest do
   end
 
   defp offered_ids(user_id) do
-    {:ok, offered} = Shares.offered_to(%Prima.Actor{user_id: user_id}, [])
+    {:ok, offered} =
+      Shares.offered_to(%Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: user_id}, [])
+
     Enum.map(offered, & &1.share.id)
   end
 
   defp leave!(thread_id, user_id) do
     {:ok, %{ended: false}} =
-      Arca.SharedThreadMembers.leave(Prima.Actor.system(), thread_id, user_id)
+      Arca.SharedThreadMembers.leave(Arca.Test.Actor.platform(), thread_id, user_id)
 
     :ok
   end
@@ -102,7 +104,7 @@ defmodule Arca.SharesTest do
       archived = thread!([terry.user.id])
 
       {:ok, _} =
-        Arca.SharedThreads.archive(Prima.Actor.system(), archived.id, archived.created_by)
+        Arca.SharedThreads.archive(Arca.Test.Actor.platform(), archived.id, archived.created_by)
 
       disclosed = entry!(terry.actor, %{attach_only: false})
       oauth = entry!(terry.actor, %{kind: "oauth"})
@@ -110,7 +112,13 @@ defmodule Arca.SharesTest do
       revoked = entry!(terry.actor)
       {:ok, _} = Arca.VaultStorage.set_status(terry.actor, revoked.id, "revoked")
       theirs = entry!(stranger.actor)
-      elsewhere_actor = %Prima.Actor{athanor_id: elsewhere.athanor.id, user_id: stranger.user.id}
+
+      elsewhere_actor = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: elsewhere.athanor.id,
+        user_id: stranger.user.id
+      }
+
       not_owner = %{terry.actor | user_id: stranger.user.id}
 
       for {actor, attrs, refusal} <- [
@@ -229,18 +237,40 @@ defmodule Arca.SharesTest do
          %{entry: entry} do
       QueryCounter.assert_queries(0, fn ->
         assert {:error, :no_athanor} =
-                 Arca.Test.Shares.create(%Prima.Actor{}, %{entry_id: entry.id})
+                 Arca.Test.Shares.create(%Prima.Actor{instance: Arca.Test.Actor.instance()}, %{
+                   entry_id: entry.id
+                 })
 
         assert {:error, :no_person} =
-                 Arca.Test.Shares.create(Prima.Actor.in_athanor("ath_x"), %{entry_id: entry.id})
+                 Arca.Test.Shares.create(Arca.Test.Actor.in_athanor("ath_x"), %{
+                   entry_id: entry.id
+                 })
 
-        assert {:error, :no_athanor} = Shares.list(%Prima.Actor{})
-        assert {:error, :no_athanor} = Shares.get(%Prima.Actor{}, "shr_x")
-        assert {:error, :no_athanor} = Shares.revoke(%Prima.Actor{}, "shr_x", "needs_consent")
-        assert {:error, :no_athanor} = Shares.set_caps(%Prima.Actor{}, "shr_x", nil, nil)
-        assert {:error, :no_person} = Shares.offered_to(%Prima.Actor{}, [])
+        assert {:error, :no_athanor} =
+                 Shares.list(%Prima.Actor{instance: Arca.Test.Actor.instance()})
 
-        assert {:error, :cross_tenant} = Shares.revoke_all(Prima.Actor.in_athanor("ath_x"))
+        assert {:error, :no_athanor} =
+                 Shares.get(%Prima.Actor{instance: Arca.Test.Actor.instance()}, "shr_x")
+
+        assert {:error, :no_athanor} =
+                 Shares.revoke(
+                   %Prima.Actor{instance: Arca.Test.Actor.instance()},
+                   "shr_x",
+                   "needs_consent"
+                 )
+
+        assert {:error, :no_athanor} =
+                 Shares.set_caps(
+                   %Prima.Actor{instance: Arca.Test.Actor.instance()},
+                   "shr_x",
+                   nil,
+                   nil
+                 )
+
+        assert {:error, :no_person} =
+                 Shares.offered_to(%Prima.Actor{instance: Arca.Test.Actor.instance()}, [])
+
+        assert {:error, :cross_tenant} = Shares.revoke_all(Arca.Test.Actor.in_athanor("ath_x"))
       end)
     end
 
@@ -343,7 +373,10 @@ defmodule Arca.SharesTest do
       revoked = bound!(bob.athanor.id, share.id)
 
       :ok =
-        Arca.ProfileStorage.revoke_by_person(Prima.Actor.in_athanor(bob.athanor.id), revoked.id)
+        Arca.ProfileStorage.revoke_by_person(
+          Arca.Test.Actor.in_athanor(bob.athanor.id),
+          revoked.id
+        )
 
       assert {:ok, %{share_ids: [share_id], blocked: blocked}} =
                Shares.revoke(terry.actor, share.id, "needs_consent")
@@ -374,7 +407,7 @@ defmodule Arca.SharesTest do
       # dependents were blocked would have left behind.
       :ok =
         Arca.ProfileStorage.transition(
-          Prima.Actor.in_athanor(alice.athanor.id),
+          Arca.Test.Actor.in_athanor(alice.athanor.id),
           profile.id,
           :any,
           "active"
@@ -441,7 +474,10 @@ defmodule Arca.SharesTest do
       assert {:ok, false} = Shares.member?(bob.actor, traders.id, bob.user.id)
 
       assert share.id in offered_ids(dora.user.id)
-      {:ok, _} = Arca.SharedThreads.archive(Prima.Actor.system(), traders.id, traders.created_by)
+
+      {:ok, _} =
+        Arca.SharedThreads.archive(Arca.Test.Actor.platform(), traders.id, traders.created_by)
+
       assert offered_ids(dora.user.id) == []
       assert {:ok, false} = Shares.member?(dora.actor, traders.id, dora.user.id)
 
@@ -462,10 +498,14 @@ defmodule Arca.SharesTest do
 
     test "member? is the person's own question or the platform's", %{terry: terry} do
       traders = thread!([terry.user.id])
-      assert {:ok, true} = Shares.member?(Prima.Actor.system(), traders.id, terry.user.id)
+      assert {:ok, true} = Shares.member?(Arca.Test.Actor.platform(), traders.id, terry.user.id)
 
       assert {:error, :cross_tenant} =
-               Shares.member?(%Prima.Actor{user_id: "usr_other"}, traders.id, terry.user.id)
+               Shares.member?(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: "usr_other"},
+                 traders.id,
+                 terry.user.id
+               )
     end
   end
 
@@ -481,7 +521,7 @@ defmodule Arca.SharesTest do
       assert id == share.id
       assert owner == terry.user.id
       assert source.binding_digest == entry.binding_digest
-      assert {:error, :not_found} = Shares.get_for_source(Prima.Actor.system(), "shr_none")
+      assert {:error, :not_found} = Shares.get_for_source(Arca.Test.Actor.platform(), "shr_none")
     end
   end
 
@@ -502,7 +542,7 @@ defmodule Arca.SharesTest do
       # A member's share to everyone is never a newcomer's candidate.
       _members = share!(terry.actor, entry.id)
 
-      {:ok, candidates} = Shares.administrator_shares(Prima.Actor.system())
+      {:ok, candidates} = Shares.administrator_shares(Arca.Test.Actor.platform())
       assert Enum.map(candidates, & &1.share.id) == [second.id, first.id]
       assert Enum.all?(candidates, &(&1.owner_user_id == admin.user.id))
     end
@@ -537,7 +577,13 @@ defmodule Arca.SharesConcurrencyTest do
     {:ok, made: made}
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Unboxed on the suite's pool, the calling process (the test's or a
+  # task's) bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   # A person and their own athanor, recorded for the purge.
   defp owned!(made) do
@@ -563,7 +609,7 @@ defmodule Arca.SharesConcurrencyTest do
     end
 
     for %{athanor: athanor, user: user} <- made do
-      {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor.id))
+      {:ok, _} = Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(athanor.id))
       Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor.id))
 
       Arca.Repo.delete_all(from(u in Arca.Schemas.User, where: u.id == ^user.id))
@@ -645,7 +691,7 @@ defmodule Arca.SharesConcurrencyTest do
 
     held =
       holding(fn ->
-        Arca.SharedThreads.archive(Prima.Actor.system(), thread.id, thread.created_by)
+        Arca.SharedThreads.archive(Arca.Test.Actor.platform(), thread.id, thread.created_by)
       end)
 
     move =
@@ -728,8 +774,21 @@ defmodule Arca.SharesConcurrencyTest do
             refs = [Fixture.share_ref(share.id)]
 
             case write do
-              :revise -> Arca.ConsentStorage.insert_revision(attrs, refs, nil)
-              :mint -> Arca.ConsentStorage.mint_profile_with_revision(profile, attrs, refs)
+              :revise ->
+                Arca.ConsentStorage.insert_revision(
+                  Arca.Test.SuiteBoot.instance(),
+                  attrs,
+                  refs,
+                  nil
+                )
+
+              :mint ->
+                Arca.ConsentStorage.mint_profile_with_revision(
+                  Arca.Test.SuiteBoot.instance(),
+                  profile,
+                  attrs,
+                  refs
+                )
             end
           end)
         end)
@@ -744,7 +803,7 @@ defmodule Arca.SharesConcurrencyTest do
 
       status =
         unboxed(fn ->
-          case Arca.ProfileStorage.get(Prima.Actor.in_athanor(alice.athanor.id), profile.id) do
+          case Arca.ProfileStorage.get(Arca.Test.Actor.in_athanor(alice.athanor.id), profile.id) do
             {:ok, row} -> row.status
             {:error, :not_found} -> nil
           end

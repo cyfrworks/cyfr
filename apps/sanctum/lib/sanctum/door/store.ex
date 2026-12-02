@@ -43,29 +43,30 @@ defmodule Sanctum.Door.Store do
   @type entry :: Doors.entry()
 
   @doc "Every entry, allowed and requested, newest first."
-  @spec list() :: [entry()]
-  def list do
+  @spec list(Prima.Instance.t()) :: [entry()]
+  def list(instance) do
     # Deliberate default: an admin display read — admission itself goes
     # through find/2, whose outage answer is an error the door refuses on.
-    case Doors.list(actor()) do
+    case Doors.list(actor(instance)) do
       {:ok, entries} -> entries
       {:error, _} -> []
     end
   end
 
   @doc "The pending requests, oldest first."
-  @spec requests() :: [entry()]
-  def requests do
+  @spec requests(Prima.Instance.t()) :: [entry()]
+  def requests(instance) do
     # Deliberate default: a display read for the operator's queue — a request
     # a blinked read hides is still a row and shows on the next render.
-    case Doors.requests(actor()) do
+    case Doors.requests(actor(instance)) do
       {:ok, entries} -> entries
       {:error, _} -> []
     end
   end
 
-  @spec get(String.t()) :: {:ok, entry()} | {:error, :not_found | :database_error}
-  def get(id) when is_binary(id), do: Doors.get(actor(), id)
+  @spec get(Prima.Instance.t(), String.t()) ::
+          {:ok, entry()} | {:error, :not_found | :database_error}
+  def get(instance, id) when is_binary(id), do: Doors.get(actor(instance), id)
 
   @typedoc """
   What an allow or a deny writes beside its kind and value: `note:`, why,
@@ -82,12 +83,13 @@ defmodule Sanctum.Door.Store do
   deny of the same identifier by another handle relabels it, and one by
   the identifier itself clears the label.
   """
-  @spec allow(String.t(), String.t(), String.t() | nil, write_opts()) ::
+  @spec allow(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, entry()} | {:error, term()}
-  def allow(kind, value, added_by, opts \\ []) when kind in @allow_kinds do
+  def allow(%Prima.Instance{} = instance, kind, value, added_by, opts \\ [])
+      when kind in @allow_kinds do
     opts = Keyword.validate!(opts, [:note, :label])
 
-    upsert(kind, value, %{
+    upsert(instance, kind, value, %{
       effect: "allow",
       status: "allowed",
       added_by: added_by,
@@ -103,15 +105,27 @@ defmodule Sanctum.Door.Store do
   the same identifier, so it never turns a deny into an allow, whichever
   committed first. An invitation's redemption writes it in its own
   transaction (`Sanctum.Invitations`) and rolls back on `{:error,
-  :denied}`. `opts` and the label as `allow/4` writes them.
+  :denied}`. `opts` and the label as `allow/5` writes them.
   """
-  @spec allow_unless_denied(String.t(), String.t(), String.t() | nil, write_opts()) ::
+  @spec allow_unless_denied(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          String.t() | nil,
+          write_opts()
+        ) ::
           {:ok, entry()} | {:error, :denied | term()}
-  def allow_unless_denied("identifier" = kind, value, added_by, opts \\ [])
+  def allow_unless_denied(
+        %Prima.Instance{} = instance,
+        "identifier" = kind,
+        value,
+        added_by,
+        opts \\ []
+      )
       when is_binary(value) do
     opts = Keyword.validate!(opts, [:note, :label])
 
-    Doors.allow_unless_denied(actor(), {kind, value}, %{
+    Doors.allow_unless_denied(actor(instance), {kind, value}, %{
       added_by: added_by,
       note: opts[:note],
       label: opts[:label]
@@ -121,22 +135,23 @@ defmodule Sanctum.Door.Store do
   @doc """
   Write a deny entry (or turn an existing allow / request into one).
   `kind` is `"person"` or `"identifier"`; `opts` and the label as
-  `allow/4` writes them. Refuses a platform administrator
+  `allow/5` writes them. Refuses a platform administrator
   (`:platform_admin`), named by their person id or their identifier, and
   writes nothing when the store cannot answer (`:unavailable`).
   """
-  @spec deny(String.t(), String.t(), String.t() | nil, write_opts()) ::
+  @spec deny(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, entry()} | {:error, :platform_admin | :unavailable | term()}
-  def deny(kind, value, added_by, opts \\ []) when kind in @deny_kinds do
+  def deny(%Prima.Instance{} = instance, kind, value, added_by, opts \\ [])
+      when kind in @deny_kinds do
     opts = Keyword.validate!(opts, [:note, :label])
 
     # A deny answers whatever request produced the row: the member who
     # asked is no longer who this entry is about.
-    admins_locked(fn marked? ->
+    admins_locked(instance, fn marked? ->
       if marked?.({kind, value}) do
         {:error, :platform_admin}
       else
-        upsert(kind, value, %{
+        upsert(instance, kind, value, %{
           effect: "deny",
           status: "allowed",
           added_by: added_by,
@@ -151,26 +166,26 @@ defmodule Sanctum.Door.Store do
   @doc """
   Delete an entry by id, answering the entry as it stood when it was
   removed. Refuses the allow of a platform administrator's identifier
-  (`:platform_admin`), as `deny/4` refuses a deny of them: the door has no
+  (`:platform_admin`), as `deny/5` refuses a deny of them: the door has no
   exception for the administrator, so removing it would shut them out of
   their own CYFR. The entry and the mark are read inside the transaction
   that removes it. When the store cannot answer it removes nothing
   (`:unavailable`).
   """
-  @spec remove(String.t()) ::
+  @spec remove(Prima.Instance.t(), String.t()) ::
           {:ok, entry()}
           | {:error, :not_found | :platform_admin | :unavailable | :not_owner}
-  def remove(id) when is_binary(id), do: deleted(id, :any)
+  def remove(instance, id) when is_binary(id), do: deleted(instance, id, :any)
 
   # Reads the entry `id` and whether the person it names carries the mark,
   # decides, and deletes it, all in one transaction, whose write lock keeps
   # a concurrent allow or approval out:
   # `:request` deletes only a pending request (`:not_a_request`).
-  defp deleted(id, which) do
-    admins_locked(fn marked? ->
-      with {:ok, entry} <- Doors.lock(actor(), id),
+  defp deleted(instance, id, which) do
+    admins_locked(instance, fn marked? ->
+      with {:ok, entry} <- Doors.lock(actor(instance), id),
            :ok <- deletable(entry, which, marked?),
-           :ok <- Doors.delete(actor(), id),
+           :ok <- Doors.delete(actor(instance), id),
            do: {:ok, entry}
     end)
   end
@@ -186,8 +201,8 @@ defmodule Sanctum.Door.Store do
   # `write` in one transaction under the administrators' lock, given
   # whether a person carries the mark. A store that cannot answer refuses
   # (`:unavailable`), never lets it through.
-  defp admins_locked(write) do
-    case Arca.Users.with_admins_locked(actor(), write) do
+  defp admins_locked(instance, write) do
+    case Arca.Users.with_admins_locked(actor(instance), write) do
       {:error, :database_error} -> {:error, :unavailable}
       answer -> answer
     end
@@ -205,27 +220,28 @@ defmodule Sanctum.Door.Store do
   ask knows, so a name the first refusal could not learn reaches the
   operator once it is known.
 
-  A request is not an allow: `allowed/2` needs `status: "allowed"`, which
-  only `resolve/3` writes. `opts` as `allow/4` takes them: `label:` is the
+  A request is not an allow: `allowed/3` needs `status: "allowed"`, which
+  only `resolve/4` writes. `opts` as `allow/5` takes them: `label:` is the
   name the identifier holds, so the operator sees who is asking.
   """
-  @spec request(String.t(), String.t(), String.t() | nil, write_opts()) ::
+  @spec request(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, :created | :existing, entry()} | {:error, term()}
-  def request("identifier" = kind, value, requested_by, opts \\ []) when is_binary(value) do
+  def request(%Prima.Instance{} = instance, "identifier" = kind, value, requested_by, opts \\ [])
+      when is_binary(value) do
     opts = Keyword.validate!(opts, [:note, :label])
 
     label = opts[:label]
 
-    case find(kind, value) do
+    case find(instance, kind, value) do
       {:ok, %{status: "requested", label: nil} = entry} when is_binary(label) ->
-        with {:ok, labelled} <- Doors.label_request(actor(), entry.id, label),
+        with {:ok, labelled} <- Doors.label_request(actor(instance), entry.id, label),
              do: {:ok, :existing, labelled}
 
       {:ok, entry} ->
         {:ok, :existing, entry}
 
       {:error, :not_found} ->
-        insert_new(%{
+        insert_new(instance, %{
           kind: kind,
           value: value,
           effect: "allow",
@@ -242,15 +258,15 @@ defmodule Sanctum.Door.Store do
 
   @doc """
   Approve (`:allow`) or drop (`:reject`) a request. A rejection is a
-  removal (`remove/1`), whose transaction reads the entry and finds it
+  removal (`remove/2`), whose transaction reads the entry and finds it
   still a request.
   """
-  @spec resolve(String.t(), :allow | :reject, String.t() | nil) ::
+  @spec resolve(Prima.Instance.t(), String.t(), :allow | :reject, String.t() | nil) ::
           {:ok, entry()} | :ok | {:error, term()}
-  def resolve(id, :allow, admin_user_id) do
-    case get(id) do
+  def resolve(instance, id, :allow, admin_user_id) do
+    case get(instance, id) do
       {:ok, %{status: "requested"} = entry} ->
-        update(entry, %{status: "allowed", added_by: admin_user_id})
+        update(instance, entry, %{status: "allowed", added_by: admin_user_id})
 
       {:ok, _entry} ->
         {:error, :not_a_request}
@@ -260,8 +276,8 @@ defmodule Sanctum.Door.Store do
     end
   end
 
-  def resolve(id, :reject, _admin_user_id) do
-    with {:ok, _entry} <- deleted(id, :request), do: :ok
+  def resolve(instance, id, :reject, _admin_user_id) do
+    with {:ok, _entry} <- deleted(instance, id, :request), do: :ok
   end
 
   # ---- what the door reads ---------------------------------------------------
@@ -276,17 +292,17 @@ defmodule Sanctum.Door.Store do
 
   @doc """
   Is there a deny entry for this person (their `usr_…` id) or person
-  identifier? Deliberately reads `effect` alone — unlike `allowed/2`,
+  identifier? Deliberately reads `effect` alone — unlike `allowed/3`,
   which also wants `status: "allowed"` — so a deny row is honoured
   whatever its status says: a malformed or half-written deny must never
   read as an admit.
   """
-  @spec denied(String.t() | nil, String.t() | nil) :: answer()
-  def denied(user_id, identifier) do
+  @spec denied(Prima.Instance.t(), String.t() | nil, String.t() | nil) :: answer()
+  def denied(instance, user_id, identifier) do
     [{"person", user_id}, {"identifier", identifier}]
     |> Enum.reject(&match?({_kind, nil}, &1))
     |> Enum.reduce_while({:ok, false}, fn {kind, value}, acc ->
-      case find(kind, value) do
+      case find(instance, kind, value) do
         {:ok, %{effect: "deny"}} -> {:halt, {:ok, true}}
         {:ok, _entry} -> {:cont, acc}
         {:error, :not_found} -> {:cont, acc}
@@ -296,13 +312,13 @@ defmodule Sanctum.Door.Store do
   end
 
   @doc "Is `*` on the list?"
-  @spec wildcard() :: answer()
-  def wildcard, do: in_force(find("wildcard", "*"))
+  @spec wildcard(Prima.Instance.t()) :: answer()
+  def wildcard(instance), do: in_force(find(instance, "wildcard", "*"))
 
   @doc "Is this exact person identifier allowed (a request does not count)?"
-  @spec allowed(String.t(), String.t() | nil) :: answer()
-  def allowed(_kind, nil), do: {:ok, false}
-  def allowed("identifier" = kind, value), do: in_force(find(kind, value))
+  @spec allowed(Prima.Instance.t(), String.t(), String.t() | nil) :: answer()
+  def allowed(_instance, _kind, nil), do: {:ok, false}
+  def allowed(instance, "identifier" = kind, value), do: in_force(find(instance, kind, value))
 
   defp in_force({:ok, %{effect: "allow", status: "allowed"}}), do: {:ok, true}
   defp in_force({:ok, _entry}), do: {:ok, false}
@@ -314,19 +330,19 @@ defmodule Sanctum.Door.Store do
   # The door is asked before anyone has signed in, so there is no caller
   # actor to carry: the server asks its own question, with the platform
   # scope `Arca.Doors` gates the table on.
-  defp actor, do: Prima.Actor.system()
+  defp actor(instance), do: Prima.Actor.system(instance)
 
-  defp find(kind, value), do: Doors.find(actor(), kind, value)
+  defp find(instance, kind, value), do: Doors.find(actor(instance), kind, value)
 
-  defp upsert(kind, value, attrs) do
-    case find(kind, value) do
+  defp upsert(instance, kind, value, attrs) do
+    case find(instance, kind, value) do
       {:ok, entry} ->
-        update(entry, attrs)
+        update(instance, entry, attrs)
 
       {:error, :not_found} ->
-        case insert_new(Map.merge(attrs, %{kind: kind, value: value})) do
+        case insert_new(instance, Map.merge(attrs, %{kind: kind, value: value})) do
           {:ok, :created, entry} -> {:ok, entry}
-          {:ok, :existing, entry} -> update(entry, attrs)
+          {:ok, :existing, entry} -> update(instance, entry, attrs)
           {:error, _} = err -> err
         end
 
@@ -337,18 +353,18 @@ defmodule Sanctum.Door.Store do
 
   # The unique `[kind, value]` index is the arbiter: an insert that lost the
   # race to another write of the same entry answers the row that landed.
-  defp insert_new(attrs) do
-    case Doors.insert(actor(), attrs) do
+  defp insert_new(instance, attrs) do
+    case Doors.insert(actor(instance), attrs) do
       {:ok, entry} ->
         {:ok, :created, entry}
 
       {:error, :already_exists} ->
-        with {:ok, entry} <- find(attrs.kind, attrs.value), do: {:ok, :existing, entry}
+        with {:ok, entry} <- find(instance, attrs.kind, attrs.value), do: {:ok, :existing, entry}
 
       {:error, _} = error ->
         error
     end
   end
 
-  defp update(%{id: id}, attrs), do: Doors.update(actor(), id, attrs)
+  defp update(instance, %{id: id}, attrs), do: Doors.update(actor(instance), id, attrs)
 end

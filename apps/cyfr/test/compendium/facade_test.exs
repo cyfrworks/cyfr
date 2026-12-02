@@ -23,15 +23,10 @@ defmodule Compendium.FacadeTest do
     test_path =
       Path.join(System.tmp_dir!(), "compendium_facade_#{System.unique_integer([:positive])}")
 
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     # A filled athanor of its own, so a listing starts no fill behind the test.
@@ -40,6 +35,7 @@ defmodule Compendium.FacadeTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Arca.Test.SuiteBoot.instance(),
         %{name: "Facade #{n}", owner_user_id: user, created_by: user},
         ["facade-#{n}"]
       )
@@ -135,6 +131,7 @@ defmodule Compendium.FacadeTest do
     packs: 1,
     parse_agent_frontmatter: 1,
     parse_entry_path: 1,
+    participants: 0,
     plain_entry: 1,
     put_desktop_prefs: 5,
     release_integrity: 1,
@@ -143,13 +140,13 @@ defmodule Compendium.FacadeTest do
     resolve_agent: 3,
     resolve_verified_activation: 2,
     scroll_view: 3,
-    shipped_versions: 2,
+    shipped_versions: 3,
     skill: 2,
     skill_bound: 0,
     skills_index: 2,
     skills_index_limit: 0,
     switch_pack: 3,
-    sync_seeds: 0,
+    sync_seeds: 1,
     tincture_allow_attribute: 1,
     tincture_asset_rules: 0,
     tincture_canvas_connection_allowlist: 0,

@@ -366,10 +366,11 @@ func readyLink(ctx context.Context, e stackEngine, head access.Head, wait time.D
 var errWaitStopped = errors.New("the wait for it was stopped")
 
 // linkMarker begins the line linkExpr prints: the link the endpoint holds
-// (Sanctum.Link.link/0), empty before the link service has sent it.
+// for its one open CYFR (Sanctum.Link.link/1), empty before the CYFR is
+// open or the link service has sent it.
 const (
 	linkMarker = "CYFR_LINK_TEXT="
-	linkExpr   = `IO.puts("CYFR_LINK_TEXT=" <> (Sanctum.Link.link() || ""))`
+	linkExpr   = `IO.puts("CYFR_LINK_TEXT=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))`
 )
 
 // endpointLink is the link the running cyfr holds, read through its own

@@ -52,7 +52,7 @@ defmodule Arca.Test.People do
     n = System.unique_integer([:positive])
     identifier = Keyword.get(opts, :identifier, "per_" <> Prima.Digest.sha256_hex("account-#{n}"))
     head = Keyword.get(opts, :head, Prima.Digest.sha256("head-#{n}"))
-    system = Prima.Actor.system()
+    system = Arca.Test.Actor.platform()
 
     {:ok, _row} =
       Arca.PersonIdentities.create(system, %{

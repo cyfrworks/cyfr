@@ -9,9 +9,9 @@ defmodule Opus.Host.Question do
 
   `Opus.Host` verifies each call and reads its args before it reaches
   here. Every step runs under the calling runner's live attempt
-  (`Opus.Attempt.call/3` with `{:question, texts}`): an attempt with a
+  (`Opus.Attempt.call/4` with `{:question, texts}`): an attempt with a
   cancel asked of it is `lost`, one whose row another write ended is
-  `ended` (`Opus.Attempt.ended?/1`), and either is asked nothing.
+  `ended` (`Opus.Attempt.ended?/2`), and either is asked nothing.
 
   ## An ask
 
@@ -75,7 +75,8 @@ defmodule Opus.Host.Question do
   def ask(caller, ask_no, %{action: action, summary: summary, operation: operation}) do
     digest = request_digest(action, summary, operation)
 
-    with {:ok, run} <- Attempt.call(caller.execution_id, caller, {:question, nil}),
+    with {:ok, run} <-
+           Attempt.call(caller.instance, caller.execution_id, caller, {:question, nil}),
          {:ok, asked} <-
            serialized(run.attempt, ask_no, fn ->
              case found(run, ask_no, digest) do
@@ -84,7 +85,12 @@ defmodule Opus.Host.Question do
              end
            end),
          {:ok, _still_live} <-
-           Attempt.call(caller.execution_id, step(caller, "asked"), {:question, nil}) do
+           Attempt.call(
+             caller.instance,
+             caller.execution_id,
+             step(caller, "asked"),
+             {:question, nil}
+           ) do
       {:ok, asked}
     end
   end
@@ -93,11 +99,17 @@ defmodule Opus.Host.Question do
   @spec wait(Attempt.caller(), pos_integer(), non_neg_integer()) ::
           {:ok, {:answer, Prima.HostAPI.question_answer()} | :pending} | {:error, term()}
   def wait(caller, ask_no, max_wait_ms) do
-    with {:ok, run} <- Attempt.call(caller.execution_id, caller, {:question, nil}) do
+    with {:ok, run} <-
+           Attempt.call(caller.instance, caller.execution_id, caller, {:question, nil}) do
       waited = Sanctum.Questions.wait(run.ctx, run.attempt, ask_no, max_wait_ms)
 
       with {:ok, _still_live} <-
-             Attempt.call(caller.execution_id, step(caller, "wait"), {:question, nil}) do
+             Attempt.call(
+               caller.instance,
+               caller.execution_id,
+               step(caller, "wait"),
+               {:question, nil}
+             ) do
         {:ok, waited}
       end
     end
@@ -115,7 +127,8 @@ defmodule Opus.Host.Question do
   defp admit(caller, ask_no, action, summary, operation, digest) do
     texts = %{summary: summary, operation: operation}
 
-    with {:ok, run} <- Attempt.call(caller.execution_id, caller, {:question, texts}) do
+    with {:ok, run} <-
+           Attempt.call(caller.instance, caller.execution_id, caller, {:question, texts}) do
       case run.allowance do
         {:retry_after_ms, ms} -> {:ok, {:retry_after_ms, ms}}
         :ok -> decided(run, ask_no, action, digest)

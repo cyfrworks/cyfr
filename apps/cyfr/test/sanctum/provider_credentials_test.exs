@@ -8,6 +8,8 @@ defmodule Sanctum.ProviderCredentialsTest do
   alias Sanctum.ProviderCredentials
   alias Sanctum.Test.DirectoryServer
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -16,6 +18,7 @@ defmodule Sanctum.ProviderCredentialsTest do
 
   defp narrow_ctx(permissions) do
     Context.build(
+      instance: instance(),
       user_id: "narrow",
       athanor_id: "ath_test",
       scope: :athanor,
@@ -41,6 +44,7 @@ defmodule Sanctum.ProviderCredentialsTest do
 
     built =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -53,7 +57,11 @@ defmodule Sanctum.ProviderCredentialsTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     ctx
   end
@@ -78,14 +86,14 @@ defmodule Sanctum.ProviderCredentialsTest do
                )
 
       assert {:ok, %{"client_id" => "client-abc", "client_secret" => "secret-xyz"}} =
-               ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
     end
 
     test "public clients store a nil client_secret", %{ctx: ctx} do
       assert :ok = Sanctum.TestContext.put_provider_credentials(ctx, "github", "public-client")
 
       assert {:ok, %{"client_id" => "public-client", "client_secret" => nil}} =
-               ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "github")
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "github")
     end
 
     test "put replaces existing credentials", %{ctx: ctx} do
@@ -96,7 +104,7 @@ defmodule Sanctum.ProviderCredentialsTest do
                Sanctum.TestContext.put_provider_credentials(ctx, "google", "new-id", "new-secret")
 
       assert {:ok, %{"client_id" => "new-id", "client_secret" => "new-secret"}} =
-               ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
     end
 
     test "a context that is no paired device's takes no device hold, and stores",
@@ -130,7 +138,7 @@ defmodule Sanctum.ProviderCredentialsTest do
       refute "device_certificates" in sources
 
       assert {:ok, %{"client_id" => "session-id"}} =
-               ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
     end
 
     test "fetch takes tenant coordinates, never the caller's permissions", %{ctx: ctx} do
@@ -145,12 +153,12 @@ defmodule Sanctum.ProviderCredentialsTest do
       # No Context argument exists on this path — the read is keyed by tenant
       # alone, which is exactly why an executing reagent's context can no
       # longer reach the client secret through a permission set.
-      assert {:ok, _} = ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
-      assert {:error, _} = ProviderCredentials.fetch_for_oauth("ath_other", "google")
+      assert {:ok, _} = ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
+      assert {:error, _} = ProviderCredentials.fetch_for_oauth(instance(), "ath_other", "google")
     end
 
     test "missing credentials are refused as a client to set", %{ctx: _ctx} do
-      assert ProviderCredentials.fetch_for_oauth("ath_test", "unconfigured") ==
+      assert ProviderCredentials.fetch_for_oauth(instance(), "ath_test", "unconfigured") ==
                {:error, {:oauth_client_required, "unconfigured"}}
     end
   end
@@ -175,6 +183,7 @@ defmodule Sanctum.ProviderCredentialsTest do
     # and a key cannot make them however wide its permission set.
     defp key_ctx do
       Context.build(
+        instance: instance(),
         user_id: "svc",
         athanor_id: "ath_test",
         scope: :athanor,
@@ -237,7 +246,7 @@ defmodule Sanctum.ProviderCredentialsTest do
                })
 
       assert {:ok, %{"client_id" => "tool-id"}} =
-               ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
     end
 
     test "a client configuration refused for ownership answers the ownership refusal and stores nothing",
@@ -250,8 +259,8 @@ defmodule Sanctum.ProviderCredentialsTest do
           "google"
         )
 
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      Cyfr.Test.Lease.keep!()
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert {:error, :not_owner} =
                Sanctum.Providers.OAuth.handle(confirmed, %{
@@ -261,8 +270,10 @@ defmodule Sanctum.ProviderCredentialsTest do
                  "client_secret" => "unowned-secret"
                })
 
-      Arca.ControlPlane.record(:unclaimed)
-      assert {:error, _missing} = ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+      Arca.ControlPlane.record(instance(), :unclaimed)
+
+      assert {:error, _missing} =
+               ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
     end
 
     test "by a person whose account was closed answers the closed-account refusal, and stores nothing" do

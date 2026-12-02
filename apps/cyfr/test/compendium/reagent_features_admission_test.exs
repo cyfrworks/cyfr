@@ -40,11 +40,9 @@ defmodule Compendium.ReagentFeaturesAdmissionTest do
 
     dir = Path.join(System.tmp_dir!(), "cyfr_features_test_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, base)
       File.rm_rf!(dir)
     end)
 

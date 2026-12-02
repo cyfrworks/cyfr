@@ -13,6 +13,9 @@ defmodule Cyfr.Bus.Execution do
   ended, nil while it runs. `origin` is who started a root
   (`Prima.Origin`), nil for a child, and `retryable` whether
   `execution.retry` runs it again (`Opus.Record.retriable/1`).
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -33,11 +36,12 @@ defmodule Cyfr.Bus.Execution do
   ]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :started | :completed | :failed | :cancelled
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

@@ -14,6 +14,8 @@ defmodule Aqua.StatusTest do
   # The latch is the node's and the watch is the named one.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import ExUnit.CaptureLog
   import Prima.Test.Wait
 
@@ -49,6 +51,7 @@ defmodule Aqua.StatusTest do
 
     built =
       Context.build(
+        instance: Instances.a(),
         user_id: user.id,
         email: user.email,
         provider: "passkey",
@@ -61,7 +64,11 @@ defmodule Aqua.StatusTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Instances.a(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     ctx
   end
@@ -78,6 +85,7 @@ defmodule Aqua.StatusTest do
     tick(watch)
     assert_received %SystemStatus{kind: :changed, health: "low_storage"} = told
     assert said(told) == said(%{opened | health: "low_storage"})
+    assert told.instance == Instances.a()
     assert told.revision > opened.revision
 
     tick(watch)
@@ -129,9 +137,9 @@ defmodule Aqua.StatusTest do
     assert said(back) == said(opened)
   end
 
-  # What a status says, its delivery stamp aside: every read stamps the
-  # time it began.
-  defp said(status), do: Map.drop(status, [:revision, :at])
+  # What a status says, its delivery stamps aside: every read stamps the
+  # time it began, and the bus the CYFR it publishes for.
+  defp said(status), do: Map.drop(status, [:revision, :at, :instance])
 
   test "a later refresh that read a newer status tells the earlier subscribers", %{ctx: ctx} do
     start_supervised!(Aqua.Status)
@@ -140,7 +148,8 @@ defmodule Aqua.StatusTest do
 
     Arca.StorageReserve.put(:depleted)
     {:ok, [newer]} = Provider.status(ctx, nil)
-    assert_receive ^newer, 5_000
+    told = %{newer | instance: Instances.a()}
+    assert_receive ^told, 5_000
     assert newer.health == "low_storage"
   end
 

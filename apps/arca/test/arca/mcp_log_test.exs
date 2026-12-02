@@ -32,7 +32,7 @@ defmodule Arca.McpLogTest do
   # decision, appended with it in one transaction.
   defp seed(overrides \\ %{}) do
     attrs = log_attrs(overrides)
-    actor = %{Prima.Actor.in_athanor(attrs.athanor_id) | user_id: attrs.user_id}
+    actor = %{Arca.Test.Actor.in_athanor(attrs.athanor_id) | user_id: attrs.user_id}
 
     decision =
       Prima.Decision.new(
@@ -60,7 +60,7 @@ defmodule Arca.McpLogTest do
       assert id == attrs.id
 
       assert {:ok, %{call_id: ^id}} =
-               Arca.DecisionLog.get(Prima.Actor.in_athanor(attrs.athanor_id), attrs.id)
+               Arca.DecisionLog.get(Arca.Test.Actor.in_athanor(attrs.athanor_id), attrs.id)
     end
 
     test "a row outside the status vocabulary is refused before any write" do
@@ -76,7 +76,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "req_l1", timestamp: t1}))
       {:ok, _} = seed(log_attrs(%{id: "req_l2", timestamp: t2}))
 
-      {:ok, logs} = McpLog.list(Prima.Actor.in_athanor("ath_test"), [])
+      {:ok, logs} = McpLog.list(Arca.Test.Actor.in_athanor("ath_test"), [])
       ids = Enum.map(logs, & &1.id)
       assert "req_l2" in ids
       assert "req_l1" in ids
@@ -89,7 +89,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "req_fu1", user_id: "alice"}))
       {:ok, _} = seed(log_attrs(%{id: "req_fu2", user_id: "bob"}))
 
-      {:ok, logs} = McpLog.list(Prima.Actor.in_athanor("ath_test"), user_id: "alice")
+      {:ok, logs} = McpLog.list(Arca.Test.Actor.in_athanor("ath_test"), user_id: "alice")
       assert Enum.map(logs, & &1.id) == ["req_fu1"]
     end
 
@@ -97,7 +97,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "req_fs1", status: "success"}))
       {:ok, _} = seed(log_attrs(%{id: "req_fs2", status: "error"}))
 
-      {:ok, logs} = McpLog.list(Prima.Actor.in_athanor("ath_test"), status: "error")
+      {:ok, logs} = McpLog.list(Arca.Test.Actor.in_athanor("ath_test"), status: "error")
       assert logs != []
       assert Enum.all?(logs, &(&1.status == "error"))
     end
@@ -109,7 +109,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "call_a1", request_id: "req_root_a"}))
       {:ok, _} = seed(log_attrs(%{id: "req_root_b", request_id: "req_root_b"}))
 
-      {:ok, logs} = McpLog.list(Prima.Actor.in_athanor("ath_test"), request_id: "req_root_a")
+      {:ok, logs} = McpLog.list(Arca.Test.Actor.in_athanor("ath_test"), request_id: "req_root_a")
       assert logs != []
       assert length(logs) == 2
       assert Enum.all?(logs, &(&1.request_id == "req_root_a"))
@@ -120,7 +120,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "req_ft1", tool: "storage"}))
       {:ok, _} = seed(log_attrs(%{id: "req_ft2", tool: "execution"}))
 
-      {:ok, logs} = McpLog.list(Prima.Actor.in_athanor("ath_test"), tool: "storage")
+      {:ok, logs} = McpLog.list(Arca.Test.Actor.in_athanor("ath_test"), tool: "storage")
       assert logs != []
       assert Enum.all?(logs, &(&1.tool == "storage"))
     end
@@ -131,7 +131,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "req_since2", timestamp: DateTime.utc_now()}))
 
       cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
-      {:ok, logs} = McpLog.list(Prima.Actor.in_athanor("ath_test"), since: cutoff)
+      {:ok, logs} = McpLog.list(Arca.Test.Actor.in_athanor("ath_test"), since: cutoff)
       ids = Enum.map(logs, & &1.id)
       assert "req_since2" in ids
       refute "req_since1" in ids
@@ -145,7 +145,7 @@ defmodule Arca.McpLogTest do
           seed(log_attrs(%{id: "req_lim_#{i}", timestamp: DateTime.add(now, i, :second)}))
       end
 
-      {:ok, logs} = McpLog.list(Prima.Actor.in_athanor("ath_test"), limit: 2)
+      {:ok, logs} = McpLog.list(Arca.Test.Actor.in_athanor("ath_test"), limit: 2)
       assert Enum.map(logs, & &1.id) == ["req_lim_5", "req_lim_4"]
     end
   end
@@ -164,6 +164,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "req_t1", athanor_id: "ath_a"}))
 
       match = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
         athanor_id: "ath_a",
         user_id: "u",
         authenticated: true,
@@ -178,14 +179,17 @@ defmodule Arca.McpLogTest do
     end
   end
 
-  describe "delete_before/2" do
+  describe "delete_before/3" do
     test "deletes logs before cutoff scoped by tenant" do
       old_time = DateTime.add(DateTime.utc_now(), -7200, :second)
       {:ok, _} = seed(log_attrs(%{id: "req_del1", timestamp: old_time}))
       {:ok, _} = seed(log_attrs(%{id: "req_del2", timestamp: DateTime.utc_now()}))
 
       cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
-      {:ok, count} = McpLog.delete_before(cutoff, athanor_id: "ath_test")
+
+      {:ok, count} =
+        McpLog.delete_before(Arca.Test.SuiteBoot.instance(), cutoff, athanor_id: "ath_test")
+
       assert count >= 1
 
       platform = Arca.Test.Actor.platform(user_id: "admin")
@@ -216,7 +220,10 @@ defmodule Arca.McpLogTest do
         )
 
       cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
-      {:ok, count} = McpLog.delete_before(cutoff, athanor_id: "ath_a")
+
+      {:ok, count} =
+        McpLog.delete_before(Arca.Test.SuiteBoot.instance(), cutoff, athanor_id: "ath_a")
+
       assert count >= 1
 
       platform = Arca.Test.Actor.platform(user_id: "admin")
@@ -234,7 +241,7 @@ defmodule Arca.McpLogTest do
       {:ok, _} = seed(log_attrs(%{id: "req_st2", status: "success", duration_ms: 200}))
       {:ok, _} = seed(log_attrs(%{id: "req_st3", status: "error", duration_ms: 50}))
 
-      {:ok, stats} = McpLog.stats(Prima.Actor.in_athanor("ath_test"), [])
+      {:ok, stats} = McpLog.stats(Arca.Test.Actor.in_athanor("ath_test"), [])
       assert stats.total >= 3
       assert stats.errors >= 1
       assert is_integer(stats.avg_duration_ms)
@@ -250,7 +257,7 @@ defmodule Arca.McpLogTest do
         seed(log_attrs(%{id: "req_sts2", timestamp: DateTime.utc_now(), status: "success"}))
 
       cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
-      {:ok, stats} = McpLog.stats(Prima.Actor.in_athanor("ath_test"), since: cutoff)
+      {:ok, stats} = McpLog.stats(Arca.Test.Actor.in_athanor("ath_test"), since: cutoff)
       # Only recent log should be counted
       assert stats.total >= 1
     end
@@ -268,7 +275,14 @@ defmodule Arca.McpLogTest do
       assert McpLog.stats(platform, []) == {:error, :no_athanor}
       assert McpLog.list(platform, []) == {:error, :no_athanor}
 
-      assert McpLog.list(%Prima.Actor{athanor_id: "", scope: :athanor}, []) ==
+      assert McpLog.list(
+               %Prima.Actor{
+                 instance: Arca.Test.Actor.instance(),
+                 athanor_id: "",
+                 scope: :athanor
+               },
+               []
+             ) ==
                {:error, :no_athanor}
     end
   end

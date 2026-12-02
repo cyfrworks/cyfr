@@ -45,14 +45,15 @@ defmodule Arca.SecurityTransitions.Issuance do
   back.
 
   Every credential written here is written by a server that still owns
-  its slot. The slot this server believes it holds
-  (`Arca.ControlPlane.member_slot/0`) is verified live as the
-  transaction's first statement (`Arca.ControlPlane.verify_held/1`),
-  before any standing row is locked, and a slot that was taken over, ran
-  out or was released answers `{:error, :not_owner}` with nothing
-  written. A takeover that commits first is read here, and one that
-  starts later waits until this transaction commits or rolls back. Where
-  no claimant runs (`:none`), the check passes with nothing read.
+  its slot, on the file of the CYFR `instance` names. The slot this
+  server believes it holds there (`Arca.ControlPlane.member_slot/1`) is
+  verified live as the transaction's first statement
+  (`Arca.ControlPlane.verify_held/1`), before any standing row is locked,
+  and a slot that was taken over, ran out or was released answers
+  `{:error, :not_owner}` with nothing written. A takeover that commits
+  first is read here, and one that starts later waits until this
+  transaction commits or rolls back. Where no claimant runs (`:none`),
+  the check passes with nothing read.
   """
 
   import Ecto.Query
@@ -90,18 +91,19 @@ defmodule Arca.SecurityTransitions.Issuance do
 
   @doc """
   Verify the server's slot, lock `targets`' rows, ask `verify`, then
-  `write`, in one locking transaction.
+  `write`, in one locking transaction on `instance`'s file.
   """
   @spec run(
+          Prima.Instance.t(),
           targets(),
           (map() -> :ok | {:error, term()}),
           (map() -> {:ok, term()} | {:error, term()})
         ) :: {:ok, term()} | {:error, term()}
   # arca:db-raise-ok a transaction step: every caller (`Arca.SessionStorage`, `Arca.ApiKeyStorage`) rescues around it.
-  def run(%{user_id: user_id} = targets, verify, write)
+  def run(%Prima.Instance{} = instance, %{user_id: user_id} = targets, verify, write)
       when is_binary(user_id) and is_function(verify, 1) and is_function(write, 1) do
-    owned(fn ->
-      projection = locked(targets)
+    owned(instance, fn ->
+      projection = locked(instance, targets)
 
       with :ok <- verify.(projection), do: write.(projection)
     end)
@@ -109,26 +111,27 @@ defmodule Arca.SecurityTransitions.Issuance do
 
   @doc """
   Run `write`, a credential write that is not itself an issuance's (a
-  webhook secret, a vault entry), under the issuance `opts` names: with
-  `lock:` and `verify:`, as `run/3` takes them, `write` runs in that
-  transaction once the rows are locked and `verify` agrees; with neither,
-  it runs in a transaction of its own that locks no standing row. Either
-  way the server's slot is verified first, as `run/3` verifies it, so a
+  webhook secret, a vault entry), under the issuance `opts` names on
+  `instance`'s file: with `lock:` and `verify:`, as `run/4` takes them,
+  `write` runs in that transaction once the rows are locked and `verify`
+  agrees; with neither, it runs in a transaction of its own that locks no
+  standing row. Either way the server's slot is verified first, as `run/4` verifies it, so a
   stale server writes nothing (`{:error, :not_owner}`). `write` answers
   `{:ok, result}` or `{:error, reason}`, and a refusal rolls it back.
   Naming one of `lock:` and `verify:` without the other is an
   `ArgumentError`.
   """
-  @spec held(keyword(), (-> {:ok, term()} | {:error, term()})) ::
+  @spec held(Prima.Instance.t(), keyword(), (-> {:ok, term()} | {:error, term()})) ::
           {:ok, term()} | {:error, term()}
   # arca:db-raise-ok a transaction step: every caller (`Arca.WebhookStorage`, `Arca.VaultStorage`, `Arca.ProviderCredentialStorage`) rescues around it.
-  def held(opts, write) when is_list(opts) and is_function(write, 0) do
+  def held(%Prima.Instance{} = instance, opts, write)
+      when is_list(opts) and is_function(write, 0) do
     case {Keyword.get(opts, :lock), Keyword.get(opts, :verify)} do
       {nil, nil} ->
-        owned(write)
+        owned(instance, write)
 
       {%{} = targets, verify} when is_function(verify, 1) ->
-        run(targets, verify, fn _locked -> write.() end)
+        run(instance, targets, verify, fn _locked -> write.() end)
 
       _partial ->
         raise ArgumentError, "an issuance names both its targets and its policy, or neither"
@@ -139,21 +142,23 @@ defmodule Arca.SecurityTransitions.Issuance do
   # slot live, on the database's clock, before `step` locks or writes
   # anything: the cached slot is only the claim, and a server holding none
   # is refused before the transaction opens.
-  defp owned(step) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot() do
-      fn ->
-        with :ok <- held(slot),
-             {:ok, result} <- step.() do
-          result
-        else
-          {:error, reason} -> Arca.Repo.rollback(reason)
+  defp owned(instance, step) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance) do
+      Arca.Instance.bind(instance, fn ->
+        fn ->
+          with :ok <- held(slot),
+               {:ok, result} <- step.() do
+            result
+          else
+            {:error, reason} -> Arca.Repo.rollback(reason)
+          end
         end
-      end
-      |> Arca.Repo.locking_transaction()
-      |> case do
-        {:ok, result} -> {:ok, result}
-        {:error, reason} -> {:error, reason}
-      end
+        |> Arca.Repo.locking_transaction()
+        |> case do
+          {:ok, result} -> {:ok, result}
+          {:error, reason} -> {:error, reason}
+        end
+      end)
     end
   end
 
@@ -165,13 +170,17 @@ defmodule Arca.SecurityTransitions.Issuance do
   end
 
   @doc false
-  # The rows `targets` names, locked in the standing order and projected,
-  # with the database's own time read after every lock was won. Runs
-  # inside the caller's locking transaction; `Arca.CredentialBindings`
-  # reads a derived credential's rows through it too.
+  # The rows `targets` names on `instance`'s file, locked in the standing
+  # order and projected, with the database's own time read after every
+  # lock was won. Runs inside the caller's locking transaction, in its
+  # binding of that file; `Arca.CredentialBindings` reads a derived
+  # credential's rows through it too.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
-  @spec locked(targets()) :: map()
-  def locked(%{user_id: user_id} = targets) when is_binary(user_id) do
+  @spec locked(Prima.Instance.t(), targets()) :: map()
+  def locked(%Prima.Instance{} = instance, %{user_id: user_id} = targets)
+      when is_binary(user_id) do
+    Arca.Repo.Errors.bound!(instance)
+
     %{
       user: Projection.user(lock_user(user_id)),
       athanor: Projection.athanor(lock_athanor(Map.get(targets, :athanor_id))),

@@ -7,6 +7,9 @@ defmodule Cyfr.Bus.LayoutPublished do
   that person (`user_id`): the revision it was published at (`revision`).
   Broadcast after the publish committed. The document itself does not
   travel: a subscriber reads the layout again under its own context.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -15,11 +18,12 @@ defmodule Cyfr.Bus.LayoutPublished do
   @fields []
 
   @enforce_keys [:athanor_id, :kind, :user_id, :revision]
-  defstruct [:athanor_id, :kind, :user_id, :revision | @fields]
+  defstruct [:instance, :athanor_id, :kind, :user_id, :revision | @fields]
 
   @type kind :: :published
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           user_id: String.t(),

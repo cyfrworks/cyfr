@@ -11,12 +11,13 @@ defmodule Sanctum.TestContext do
   `Sanctum.system_context/0` for platform-scope tasks.
   """
 
+  alias Arca.Test.SuiteBoot
   alias Sanctum.Context
 
   # The athanor every permissive test context works in. Tenant rows carry
   # no foreign key, so most fixtures need no row; the standing-channel
   # gates (API keys, webhooks, schedules) do read the athanor's status, so
-  # the suite seeds the well-known test athanors once (`seed_athanors!/0`)
+  # the suite seeds the well-known test athanors once (`seed_athanors!/1`)
   # and `athanor!/0` returns this one.
   @athanor_id "ath_test"
 
@@ -24,13 +25,79 @@ defmodule Sanctum.TestContext do
   def athanor_id, do: @athanor_id
 
   @doc """
-  Insert the well-known test athanor rows (idempotent). Called from each
-  app's `test_helper.exs` after the migrations ran, before ExUnit starts.
+  Insert the well-known test athanor rows into `instance`'s file
+  (idempotent): the suite's seed (`Arca.Test.SuiteBoot.boot!/1`'s
+  `:seed`), called bound to `instance`.
 
   The roster is `Arca.Test.Actor`'s: an `athanors` row is the persistence
   layer's, and both suites name the same ids.
   """
-  defdelegate seed_athanors!(), to: Arca.Test.Actor
+  defdelegate seed_athanors!(instance), to: Arca.Test.Actor
+
+  @doc """
+  Hand Sanctum `instance`'s values (`Sanctum.open/2`) from the suite's
+  configuration, as an owner hands them at opening: the private address,
+  the browser address (`{kind, origin}` from `:browser` and
+  `:browser_address`, `nil` when either names none), the private
+  exposure, the keyring and the setup token.
+  """
+  @spec open_values!(Prima.Instance.t()) :: :ok
+  def open_values!(%Prima.Instance{} = instance) do
+    browser =
+      case {Application.get_env(:sanctum, :browser, :none),
+            Application.get_env(:sanctum, :browser_address)} do
+        {:none, _address} -> nil
+        {_kind, nil} -> nil
+        {kind, address} -> {kind, address}
+      end
+
+    :ok =
+      Sanctum.open(instance, %{
+        addresses: %{
+          private: Application.fetch_env!(:sanctum, :private_address),
+          browser: browser
+        },
+        exposure: :private,
+        keyring: Application.fetch_env!(:sanctum, :crypto_keyring),
+        setup_token: Application.get_env(:sanctum, :setup_token)
+      })
+  end
+
+  @doc """
+  The CYFR the calling process is bound to (`Arca.Instance.binding/0`), or
+  the suite's when it is bound to none: the one the people helpers
+  (`Sanctum.Test.People`) and `account!/2` act in, so a person made inside
+  another CYFR's binding is that CYFR's.
+  """
+  @spec bound_instance() :: Prima.Instance.t()
+  def bound_instance do
+    case Arca.Instance.binding() do
+      {:ok, %Prima.Instance{} = instance, _role} -> instance
+      _none -> SuiteBoot.instance()
+    end
+  end
+
+  @doc """
+  Apply `change`, a function of the opening's values (`Sanctum.Values.t()`)
+  answering new ones, to `instance`'s opening for the calling test: hand
+  Sanctum the changed values again, as a restart under that description
+  would, after registering the restore of the values it found, so one
+  test's changes unwind in reverse order when it exits. An opening that
+  ended meanwhile is no one's and is left alone. The suite's opening is
+  the BEAM's: a test that changes it runs with `async: false`.
+  """
+  @spec change_values!(Prima.Instance.t(), (Sanctum.Values.t() -> Sanctum.Values.t())) :: :ok
+  def change_values!(%Prima.Instance{} = instance \\ SuiteBoot.instance(), change)
+      when is_function(change, 1) do
+    {:ok, found} = Sanctum.Values.fetch(instance)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      if match?({:ok, _}, Sanctum.Values.fetch(instance)),
+        do: :ok = Sanctum.open(instance, found)
+    end)
+
+    :ok = Sanctum.open(instance, change.(found))
+  end
 
   @doc "Two contexts working in different athanors."
   @spec two_contexts() :: {Context.t(), Context.t()}
@@ -40,6 +107,7 @@ defmodule Sanctum.TestContext do
 
   defp context_in(athanor_id, user_id) do
     Context.build(
+      instance: SuiteBoot.instance(),
       user_id: user_id,
       namespace: user_id,
       athanor_id: athanor_id,
@@ -59,7 +127,7 @@ defmodule Sanctum.TestContext do
   """
   def ready!(athanor_id) when is_binary(athanor_id) do
     Arca.Test.Actor.ensure_athanor_row(athanor_id)
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(athanor_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(SuiteBoot.instance(), athanor_id)
 
     case athanor.provisioned_at do
       nil ->
@@ -77,17 +145,18 @@ defmodule Sanctum.TestContext do
   it: a fixture's, never a server's. Its person's open views hear of it.
   """
   def mark_provisioned(%{id: id}) do
+    instance = SuiteBoot.instance()
     now = DateTime.utc_now()
 
     with :ok <-
-           Arca.Athanors.set(Prima.Actor.in_athanor(id),
+           Arca.Athanors.set(Prima.Actor.in_athanor(instance, id),
              provisioned_at: now,
              provisioning_failed_at: nil,
              provisioning_failure: nil,
              updated_at: now
            ),
-         {:ok, updated} <- Sanctum.Tenancy.Athanors.get(id) do
-      Sanctum.Notify.broadcast(id, :athanor_changed, %{name: updated.name})
+         {:ok, updated} <- Sanctum.Tenancy.Athanors.get(instance, id) do
+      Sanctum.Notify.broadcast(instance, id, :athanor_changed, %{name: updated.name})
       {:ok, updated}
     end
   end
@@ -109,7 +178,7 @@ defmodule Sanctum.TestContext do
       set: [platform_admin_at: DateTime.utc_now()]
     )
 
-    Sanctum.Tenancy.Users.get(user_id)
+    Sanctum.Tenancy.Users.get(SuiteBoot.instance(), user_id)
   end
 
   @doc """
@@ -121,9 +190,18 @@ defmodule Sanctum.TestContext do
     :ok
   end
 
-  @doc "The tasks `Sanctum.RunningTasks` holds registered for `request_id`."
-  def running_pids(request_id) do
-    for {^request_id, pid} <- :ets.lookup(Sanctum.RunningTasks, request_id), do: pid
+  @doc """
+  The tasks `Sanctum.RunningTasks` holds registered for `request_id` in
+  `instance`'s opening (the suite's by default): its rows are keyed by the
+  CYFR's id and activation beside the request id.
+  """
+  def running_pids(
+        %Prima.Instance{id: id, activation: activation} \\ SuiteBoot.instance(),
+        request_id
+      )
+      when is_binary(request_id) do
+    key = {id, activation, request_id}
+    for {^key, pid} <- :ets.lookup(Sanctum.RunningTasks, key), do: pid
   end
 
   @doc """
@@ -131,7 +209,12 @@ defmodule Sanctum.TestContext do
   shipped Aqua tree and the bundle — without marking it provisioned.
   """
   def shipped!(athanor_id) when is_binary(athanor_id) do
-    ctx = Sanctum.Context.internal(user_id: "_seed", athanor_id: athanor_id, scope: :athanor)
+    ctx =
+      Sanctum.Context.internal(SuiteBoot.instance(),
+        user_id: "_seed",
+        athanor_id: athanor_id,
+        scope: :athanor
+      )
 
     for root <- Arca.Storage.overlay_roots() do
       {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), root)
@@ -144,13 +227,13 @@ defmodule Sanctum.TestContext do
   Ensure the athanor row behind `local/0` exists and return it.
   """
   def athanor! do
-    case Sanctum.Tenancy.Athanors.get(@athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(SuiteBoot.instance(), @athanor_id) do
       {:ok, athanor} ->
         athanor
 
       {:error, :not_found} ->
         {:ok, athanor} =
-          Sanctum.Tenancy.Athanors.create(%{
+          Sanctum.Tenancy.Athanors.create(SuiteBoot.instance(), %{
             id: @athanor_id,
             name: "Test",
             slug: "test",
@@ -167,14 +250,15 @@ defmodule Sanctum.TestContext do
   their row, admission `open` with the namespace `local/0` carries, and
   their account (`account!/1`), written into the caller's sandbox the first
   time it is asked for. The person a test signs in as when its fixtures
-  live in the test athanor. Answers the row as `Sanctum.Tenancy.Users.get/1`
+  live in the test athanor. Answers the row as `Sanctum.Tenancy.Users.get/2`
   reads it.
   """
   def owner! do
     id = Arca.Test.Actor.owner_id()
+    instance = SuiteBoot.instance()
     _athanor = athanor!()
 
-    case Sanctum.Tenancy.Users.get(id) do
+    case Sanctum.Tenancy.Users.get(instance, id) do
       {:ok, user} ->
         user
 
@@ -183,7 +267,7 @@ defmodule Sanctum.TestContext do
 
         {:ok, _person} =
           Arca.Test.People.mint(
-            Prima.Actor.system(),
+            Prima.Actor.system(instance),
             %{
               id: id,
               namespace: local().namespace,
@@ -199,7 +283,7 @@ defmodule Sanctum.TestContext do
             end
           )
 
-        {:ok, user} = Sanctum.Tenancy.Users.get(id)
+        {:ok, user} = Sanctum.Tenancy.Users.get(instance, id)
         user
     end
   end
@@ -207,7 +291,7 @@ defmodule Sanctum.TestContext do
   @doc """
   The athanor archived as its person's denial archives it: its standing
   moved (`Arca.Test.Actor.archive!/1`) and its archival announced
-  (`Sanctum.Tenancy.Athanors.announce_archived/2`), which drops its
+  (`Sanctum.Tenancy.Athanors.announce_archived/3`), which drops its
   people's context memos and stops work running in it. Answers the row.
   """
   def archive!(athanor_id) when is_binary(athanor_id) do
@@ -215,7 +299,7 @@ defmodule Sanctum.TestContext do
     members = Map.new([{athanor_id, List.wrap(athanor.owner_user_id)}])
 
     :ok =
-      Sanctum.Tenancy.Athanors.announce_archived([athanor_id], %{
+      Sanctum.Tenancy.Athanors.announce_archived(SuiteBoot.instance(), [athanor_id], %{
         member_user_ids: members,
         athanors: [athanor]
       })
@@ -238,6 +322,7 @@ defmodule Sanctum.TestContext do
     ns = "testns"
 
     Context.build(
+      instance: SuiteBoot.instance(),
       user_id: "local|local|#{ns}",
       provider: "local",
       namespace: ns,
@@ -317,22 +402,26 @@ defmodule Sanctum.TestContext do
 
   @doc """
   The generations the context's person and athanor stand at, read from
-  their rows (`Sanctum.Tenancy.generation_snapshot/2`): what a fixture
+  their rows (`Sanctum.Tenancy.generation_snapshot/3`): what a fixture
   that builds an issuing context by hand passes as `generation_snapshot:`
   to `Sanctum.Session.create/2` or `Sanctum.ApiKey.create/3`. The
   issuance still locks and rereads both rows.
   """
-  def snapshot!(%Context{user_id: user_id, athanor_id: athanor_id}) do
-    {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(user_id, athanor_id)
+  def snapshot!(%Context{instance: instance, user_id: user_id, athanor_id: athanor_id}) do
+    {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(instance, user_id, athanor_id)
     snapshot
   end
 
   @doc """
   `Sanctum.Session.create/2` for a context a fixture built by hand, with
   the `generation_snapshot:` its rows stand at now (`snapshot!/1`), made
-  at `address` (the private address by default, the loopback entry's).
+  at `address` (the private address of the context's CYFR by default, the
+  loopback entry's).
   """
-  def create_session(%Context{} = ctx, address \\ Sanctum.private_address()),
+  def create_session(%Context{} = ctx),
+    do: create_session(ctx, Sanctum.private_address(ctx.instance))
+
+  def create_session(%Context{} = ctx, address),
     do: Sanctum.Session.create(ctx, generation_snapshot: snapshot!(ctx), address: address)
 
   @doc """
@@ -388,7 +477,7 @@ defmodule Sanctum.TestContext do
   @spec confirmed(Context.t(), atom(), map()) :: Context.t()
   def confirmed(%Context{} = ctx, action, change) do
     ctx = %{person_ctx!(ctx) | confirmation_id: nil}
-    _account = account!(ctx.user_id)
+    _account = account!(ctx.user_id, instance: ctx.instance)
 
     case Sanctum.Consent.Authz.check(ctx, action, change) do
       {:error, {:confirmation_required, %{id: id}}} ->
@@ -437,7 +526,7 @@ defmodule Sanctum.TestContext do
   @spec confirming(Context.t(), (Context.t() -> term())) :: term()
   def confirming(%Context{} = ctx, fun) when is_function(fun, 1) do
     ctx = %{person_ctx!(ctx) | confirmation_id: nil}
-    _account = account!(ctx.user_id)
+    _account = account!(ctx.user_id, instance: ctx.instance)
 
     case fun.(ctx) do
       {:error, {:confirmation_required, %{id: id}}} ->
@@ -570,7 +659,7 @@ defmodule Sanctum.TestContext do
         {person, _user} = person!(%{ctx | user_id: key})
         person
 
-      match?({:ok, _person}, Sanctum.Tenancy.Users.get(user_id)) ->
+      match?({:ok, _person}, Sanctum.Tenancy.Users.get(ctx.instance, user_id)) ->
         ctx
 
       true ->
@@ -578,7 +667,7 @@ defmodule Sanctum.TestContext do
 
         {:ok, _person} =
           Arca.Test.People.mint(
-            Prima.Actor.system(),
+            Prima.Actor.system(ctx.instance),
             %{
               id: user_id,
               prefs: "{}",
@@ -588,7 +677,7 @@ defmodule Sanctum.TestContext do
               updated_at: now
             },
             also: fn person ->
-              _account = account!(person.id)
+              _account = account!(person.id, instance: ctx.instance)
               :ok
             end
           )
@@ -647,15 +736,16 @@ defmodule Sanctum.TestContext do
   end
 
   defp prove(%Context{} = ctx, id) do
-    account = account!(ctx.user_id)
+    account = account!(ctx.user_id, instance: ctx.instance)
     ref = if Prima.Confirmation.ref?(id), do: id, else: Prima.Confirmation.ref(id)
     binding = {:channel, "test-context-proof"}
+    entry = if Sanctum.address(ctx.instance, :loopback), do: :loopback, else: :proxy
 
-    case Sanctum.SignIn.request(:confirm, binding,
+    case Sanctum.SignIn.request(ctx.instance, :confirm, binding,
            ctx: interactive(ctx),
            ref: ref,
            identifier: account.identifier,
-           entry: :loopback
+           entry: entry
          ) do
       {:ok, %{request: request}} ->
         answer =
@@ -666,7 +756,7 @@ defmodule Sanctum.TestContext do
           )
 
         with {:ok, %{purpose: :confirm}} <-
-               Sanctum.SignIn.answer(answer, binding, entry: :loopback) do
+               Sanctum.SignIn.answer(ctx.instance, answer, binding, entry: entry) do
           Arca.PendingConfirmations.get(Context.actor(ctx), ref)
         end
 
@@ -693,6 +783,9 @@ defmodule Sanctum.TestContext do
   head as a first read leaves it, and the person's identity row names the
   account in place of any row they held. Answers `%{identifier,
   authenticator, head}`.
+
+  `instance:` names the CYFR the head and the identity row are held in
+  (by default the one the process is bound to, `bound_instance/0`).
 
   With `device: pub`, an Ed25519 device key the recovery key added after
   the passkey, so a device paired here under that key gives the person's
@@ -749,7 +842,7 @@ defmodule Sanctum.TestContext do
     entries = with_device([genesis, added], Keyword.get(opts, :device), signer, recovery_priv)
     {:ok, state} = Identity.verify_chain(entries)
     if Keyword.has_key?(opts, :device), do: forget_held!(user_id, state.identifier)
-    held!(user_id, state, entries)
+    held!(Keyword.get_lazy(opts, :instance, &bound_instance/0), user_id, state, entries)
     %{identifier: state.identifier, authenticator: authenticator, head: state.head}
   end
 
@@ -788,10 +881,10 @@ defmodule Sanctum.TestContext do
 
   # The account's head cached here and the person's identity row naming
   # it, unless both already stand.
-  defp held!(user_id, state, [genesis | _] = entries) do
+  defp held!(instance, user_id, state, [genesis | _] = entries) do
     import Ecto.Query, only: [from: 2]
 
-    system = Prima.Actor.system()
+    system = Prima.Actor.system(instance)
 
     case Arca.DirectoryHeads.put(system, %{
            identifier: state.identifier,
@@ -839,6 +932,7 @@ defmodule Sanctum.TestContext do
   def session!(user_id, provider \\ "local", athanor_id \\ nil) when is_binary(user_id) do
     base =
       Context.build(
+        instance: SuiteBoot.instance(),
         user_id: user_id,
         provider: provider,
         athanor_id: athanor_id,
@@ -847,7 +941,7 @@ defmodule Sanctum.TestContext do
       )
 
     {:ok, session} = create_session(base)
-    {:ok, loaded} = Sanctum.Session.load(session.token)
+    {:ok, loaded} = Sanctum.Session.load(base.instance, session.token)
     %{loaded | entry: :loopback}
   end
 
@@ -865,6 +959,7 @@ defmodule Sanctum.TestContext do
 
     ctx =
       Context.build(
+        instance: SuiteBoot.instance(),
         user_id: user.id,
         provider: "local",
         athanor_id: Sanctum.Test.People.athanor!(user).id,
@@ -1083,17 +1178,19 @@ defmodule Sanctum.TestContext do
 
   @doc """
   Build a platform-scope test Context through the one sanctioned
-  construction path (`Sanctum.Context.internal/1`) — `build/1` refuses
+  construction path (`Sanctum.Context.internal/2`) — `build/1` refuses
   `scope: :platform` from anywhere else.
 
-  Defaults are `internal/1`'s (`user_id: "system"`, `auth_method: :system`,
+  It acts in `opts[:instance]` (the suite's CYFR by default). Defaults
+  are `internal/2`'s (`user_id: "system"`, `auth_method: :system`,
   the four system permissions); fixtures that need the wildcard pass
   `permissions: [:*]`, and `platform_admin: true` marks the operator
   capability on the returned struct.
   """
   def platform(opts \\ []) do
     {admin?, opts} = Keyword.pop(opts, :platform_admin, false)
-    ctx = Context.internal(opts)
+    {instance, opts} = Keyword.pop_lazy(opts, :instance, &SuiteBoot.instance/0)
+    ctx = Context.internal(instance, opts)
     %{ctx | platform_admin: admin? == true}
   end
 end

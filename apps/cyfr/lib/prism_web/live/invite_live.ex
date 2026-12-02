@@ -45,6 +45,8 @@ defmodule PrismWeb.InviteLive do
   def mount(_params, session, socket) do
     {:ok,
      socket
+     # The CYFR the route admitted, read where `connect_info` is readable.
+     |> assign(:instance, CyfrWeb.Ingress.instance!(socket))
      |> assign(:page_title, "You are invited to CYFR")
      |> assign(:browser_binding, session["_csrf_token"])
      |> assign(:client_ip, PrismWeb.AuthHelpers.socket_client_ip(socket))
@@ -66,7 +68,8 @@ defmodule PrismWeb.InviteLive do
   @impl true
   def handle_event("account_token", %{"token" => code}, %{assigns: %{step: :reading}} = socket)
       when is_binary(code) do
-    with {:ok, invitation} <- Sanctum.Invitations.lookup(code, socket.assigns.peer),
+    with {:ok, invitation} <-
+           Sanctum.Invitations.lookup(socket.assigns.instance, code, socket.assigns.peer),
          {:ok, hash} <- Sanctum.Invitations.code_hash(code) do
       {:noreply, assign(socket, step: :invited, hash: hash, invitation: invitation)}
     else
@@ -86,14 +89,17 @@ defmodule PrismWeb.InviteLive do
   # sent to the account pages with it.
   defp hop(%{assigns: %{step: :invited, hash: hash}} = socket, page) do
     cond do
-      not Arca.ControlPlane.held?() ->
+      not Arca.ControlPlane.held?(socket.assigns.instance) ->
         assign(socket, :error, @not_owner)
 
       Prima.RateLimiter.check({:sign_in, socket.assigns.client_ip}, @starts, @window_ms) != :ok ->
         assign(socket, :error, @rate_limited)
 
       true ->
-        case Sanctum.SignIn.request(:sign_in, {:browser, socket.assigns.browser_binding},
+        case Sanctum.SignIn.request(
+               socket.assigns.instance,
+               :sign_in,
+               {:browser, socket.assigns.browser_binding},
                admission: {:invitation, hash},
                page: page,
                entry: socket.assigns.entry

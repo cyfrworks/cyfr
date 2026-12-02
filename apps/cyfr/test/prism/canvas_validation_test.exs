@@ -30,12 +30,6 @@ defmodule Prism.CanvasValidationTest do
   alias Prism.CanvasValidation
   alias Prism.Frames
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
@@ -43,11 +37,11 @@ defmodule Prism.CanvasValidationTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "canvas_validation_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -98,7 +92,7 @@ defmodule Prism.CanvasValidationTest do
       })
 
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   defp versions!(ctx, fields) do
@@ -129,6 +123,7 @@ defmodule Prism.CanvasValidationTest do
   defp layout!(user, athanor) do
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: Sanctum.Context.person_permissions(),
@@ -200,24 +195,13 @@ defmodule Prism.CanvasValidationTest do
   # A claimant runs, as a deployment's does, and this member holds its
   # slot: the umbrella's test configuration runs none.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
-    claim = Application.get_env(:arca, :control_plane_claim_enabled)
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
-      if is_nil(claim),
-        do: Application.delete_env(:arca, :control_plane_claim_enabled),
-        else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
-    end)
-
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
+    instance = Arca.Test.SuiteBoot.instance()
+    # What the opening cached is put back when the test ends, registered
+    # before the switch and the take change it (`Cyfr.Test.Lease`).
+    :ok = Cyfr.Test.Lease.keep!(instance)
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-validation-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
     slot
   end
 
@@ -228,7 +212,7 @@ defmodule Prism.CanvasValidationTest do
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
   end
 
   describe "whether to validate" do

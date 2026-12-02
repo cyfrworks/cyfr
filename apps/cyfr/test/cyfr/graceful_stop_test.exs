@@ -17,8 +17,8 @@ defmodule Cyfr.GracefulStopTest do
   Driven against socket servers this test starts on port 0, and against
   the running endpoint's `/live` socket through `Phoenix.ConnTest`; the
   running application, whose endpoint serves no listener here, is never
-  stopped. The drain mark is a node-wide persistent term, erased after
-  every test.
+  stopped. The drain marks are rows of the openings' registry, each
+  CYFR's under its id, taken away after every test.
   """
 
   use ExUnit.Case, async: false
@@ -32,14 +32,20 @@ defmodule Cyfr.GracefulStopTest do
 
   @endpoint CyfrWeb.Endpoint
 
-  # `CyfrWeb.LiveSocket`'s drain mark: only the application's start clears
-  # it, so each test clears it itself. Each request and connect reaches one
-  # live CYFR (`CyfrWeb.ServedInstance`).
+  # Each request and connect reaches one live CYFR
+  # (`CyfrWeb.ServedInstance`). `CyfrWeb.LiveSocket`'s drain mark of each
+  # live CYFR, the suite's among them, is a row of the openings' registry
+  # that only a new activation leaves behind, so each test takes away
+  # every mark it may have made.
   setup do
-    on_exit(fn -> LiveSocket.undrain() end)
-    CyfrWeb.ServedInstance.serve()
-    :ok
+    instance = CyfrWeb.ServedInstance.serve()
+    live = Cyfr.Instances.open_instances()
+    on_exit(fn -> Enum.each(live, &undrain/1) end)
+    {:ok, instance: instance}
   end
+
+  defp undrain(%Prima.Instance{id: id}),
+    do: Registry.delete_meta(Cyfr.Instances.Registry, {:draining, id})
 
   defmodule HoldPlug do
     @moduledoc false
@@ -409,7 +415,8 @@ defmodule Cyfr.GracefulStopTest do
       assert {:error, :econnrefused} = connect(port)
     end
 
-    test "refuse a LiveView connect over a connection already open once the node drains" do
+    test "refuse a LiveView connect over a connection already open once the node drains",
+         %{instance: instance} do
       start_supervised!(Endpoint)
       [server] = App.endpoint_servers(Endpoint)
       port = port(server)
@@ -421,7 +428,7 @@ defmodule Cyfr.GracefulStopTest do
       assert {"HTTP/1.1 200 OK", "ok"} = recv_response(open)
 
       # The stop's first two steps, in `prep_stop/1`'s order.
-      :ok = LiveSocket.drain()
+      :ok = LiveSocket.drain(instance)
       assert App.suspend_endpoint(Endpoint) == :ok
       assert {:error, :econnrefused} = connect(port)
 
@@ -464,7 +471,8 @@ defmodule Cyfr.GracefulStopTest do
       for port <- ports, do: assert({:error, :econnrefused} = connect(port))
     end
 
-    test "refuse a LiveView connect over a connection already open to either once the node drains" do
+    test "refuse a LiveView connect over a connection already open to either once the node drains",
+         %{instance: instance} do
       start_supervised!(Endpoint)
       ports = Enum.map(App.endpoint_servers(Endpoint), &port/1)
 
@@ -476,7 +484,7 @@ defmodule Cyfr.GracefulStopTest do
           socket
         end
 
-      :ok = LiveSocket.drain()
+      :ok = LiveSocket.drain(instance)
       assert App.suspend_endpoint(Endpoint) == :ok
 
       for socket <- open do
@@ -487,25 +495,24 @@ defmodule Cyfr.GracefulStopTest do
   end
 
   describe "the LiveView socket" do
-    test "admits a connect while the node is not draining" do
-      refute LiveSocket.draining?()
+    test "admits a connect while the node is not draining", %{instance: instance} do
+      refute LiveSocket.draining?(instance)
 
       conn = websocket_upgrade()
       assert conn.state == :upgraded
       assert_received {_ref, :upgrade, {:websocket, {CyfrWeb.LiveSocket, _state, _opts}}}
     end
 
-    test "is served again once the drain mark is cleared, as the application's start clears it" do
-      :ok = LiveSocket.drain()
-      assert LiveSocket.draining?()
-      :ok = LiveSocket.undrain()
-      refute LiveSocket.draining?()
-      :ok = LiveSocket.undrain()
+    test "is served again by a later opening of the CYFR, under another activation",
+         %{instance: instance} do
+      :ok = LiveSocket.drain(instance)
+      assert LiveSocket.draining?(instance)
+      refute LiveSocket.draining?(%{instance | activation: Prima.Instance.new_activation()})
     end
 
-    test "refuses a connect once the node drains" do
-      :ok = LiveSocket.drain()
-      assert LiveSocket.draining?()
+    test "refuses a connect once the node drains", %{instance: instance} do
+      :ok = LiveSocket.drain(instance)
+      assert LiveSocket.draining?(instance)
 
       conn = websocket_upgrade()
       assert conn.state == :sent
@@ -515,17 +522,21 @@ defmodule Cyfr.GracefulStopTest do
   end
 
   describe "the running application's endpoint" do
-    test "serves no listener under test, so the lookup answers nothing and prep_stop leaves it be" do
+    test "serves no listener under test, so the lookup answers nothing and prep_stop leaves it be",
+         %{instance: instance} do
       assert App.endpoint_servers(CyfrWeb.Endpoint) == []
-      refute LiveSocket.draining?()
+      live = Cyfr.Instances.open_instances()
+      assert instance in live and Arca.Test.SuiteBoot.instance() in live
+      refute Enum.any?(live, &LiveSocket.draining?/1)
 
       endpoint = Process.whereis(CyfrWeb.Endpoint)
       tree = Process.whereis(Cyfr.Supervisor)
 
       assert App.prep_stop(:state) == :state
 
-      # The drain is marked whether or not there is a listener to close.
-      assert LiveSocket.draining?()
+      # The drain of each open CYFR is marked whether or not there is a
+      # listener to close.
+      assert Enum.all?(live, &LiveSocket.draining?/1)
       assert is_pid(endpoint) and Process.alive?(endpoint)
       assert is_pid(tree) and Process.alive?(tree)
       assert Process.whereis(CyfrWeb.Endpoint) == endpoint
@@ -536,13 +547,18 @@ defmodule Cyfr.GracefulStopTest do
     # closes a release's listening ports ("are found by the lookup, and
     # suspending the endpoint refuses a new connection"), and it follows
     # the drain mark, so a tab told to reconnect meets a closed port.
-    test "prep_stop marks the drain, then suspends the application's endpoint, once" do
-      drain = {LiveSocket, :drain, 0}
+    test "prep_stop marks each open CYFR's drain, then suspends the application's endpoint, once",
+         %{instance: instance} do
+      drain = {LiveSocket, :drain, 1}
       suspend = {App, :suspend_endpoint, 1}
+      live = Cyfr.Instances.open_instances()
+      assert instance in live and Arca.Test.SuiteBoot.instance() in live
 
       calls = traced([drain, suspend], fn -> assert App.prep_stop(:state) == :state end)
 
-      assert calls == [{LiveSocket, :drain, []}, {App, :suspend_endpoint, [CyfrWeb.Endpoint]}]
+      assert calls ==
+               Enum.map(live, &{LiveSocket, :drain, [&1]}) ++
+                 [{App, :suspend_endpoint, [CyfrWeb.Endpoint]}]
     end
   end
 

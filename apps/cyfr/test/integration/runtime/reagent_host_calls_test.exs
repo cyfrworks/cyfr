@@ -76,8 +76,8 @@ defmodule Cyfr.ReagentHostCallsTest do
 
   setup tags do
     test_path = Path.join(System.tmp_dir!(), "reagent_handler_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     Cyfr.Test.Sandbox.setup!(tags)
     TwoServices.watch!()
@@ -96,9 +96,9 @@ defmodule Cyfr.ReagentHostCallsTest do
       Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -573,7 +573,7 @@ defmodule Cyfr.ReagentHostCallsTest do
       authority = TwoServices.entered(root_id)
       wait_until(fn -> Arca.Repo.get!(Arca.Schemas.Execution, child.id).status == "failed" end)
       wait_until(fn -> Sanctum.TestContext.invoke_budget(authority).in_flight == 0 end)
-      wait_until(fn -> Opus.Attempt.whereis(child.id) == nil end)
+      wait_until(fn -> Opus.Attempt.whereis(ctx.instance, child.id) == nil end)
     end
 
     test "children a reagent leaves running end with it, and CYFR reclaims their holds", %{
@@ -604,7 +604,7 @@ defmodule Cyfr.ReagentHostCallsTest do
 
       for child <- children(root_id) do
         wait_until(fn -> Arca.Repo.get!(Arca.Schemas.Execution, child.id).status == "failed" end)
-        wait_until(fn -> Opus.Attempt.whereis(child.id) == nil end)
+        wait_until(fn -> Opus.Attempt.whereis(ctx.instance, child.id) == nil end)
       end
 
       wait_until(fn -> Sanctum.TestContext.invoke_budget(authority).in_flight == 0 end)
@@ -993,12 +993,12 @@ defmodule Cyfr.ReagentHostCallsTest do
       emit(host, Jason.encode!(%{"kind" => "text_delta", "content" => "hello"}))
       emit(host, Jason.encode!(%{"kind" => "tool_use", "tool" => "read_file"}))
 
-      events = Opus.Events.since(execution_id, {0, 0}, ctx.athanor_id)
+      events = Opus.Events.since(ctx.instance, execution_id, {0, 0}, ctx.athanor_id)
       assert length(events) == 3
       assert Enum.map(events, & &1.sequence) == ["0.1", "0.2", "0.3"]
       assert Enum.map(events, & &1.data["kind"]) == ["turn_start", "text_delta", "tool_use"]
 
-      events_after_1 = Opus.Events.since(execution_id, {0, 1}, ctx.athanor_id)
+      events_after_1 = Opus.Events.since(ctx.instance, execution_id, {0, 1}, ctx.athanor_id)
       assert length(events_after_1) == 2
       assert Enum.map(events_after_1, & &1.sequence) == ["0.2", "0.3"]
     end

@@ -18,6 +18,9 @@ defmodule Cyfr.Bus.PageCall do
   through `Opus.Browser.answer/5`.
 
   The body is the page's own bytes: no inspect of this struct shows it.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -28,11 +31,12 @@ defmodule Cyfr.Bus.PageCall do
 
   @derive {Inspect, except: [:body]}
   @enforce_keys [:kind, :athanor_id, :user_id, :thread_id, :request]
-  defstruct [:kind, :athanor_id, :user_id, :thread_id, :request, :op, :body, :put]
+  defstruct [:instance, :kind, :athanor_id, :user_id, :thread_id, :request, :op, :body, :put]
 
   @type kind :: :call | :ended
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           kind: kind(),
           athanor_id: String.t(),
           user_id: String.t(),

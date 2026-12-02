@@ -16,11 +16,11 @@ defmodule CyfrWeb.Ingress.LinkControl do
   Each text frame is one JSON object:
 
     * from the service, `link {text}` when the channel opens, kept for
-      whoever shows the link (`Sanctum.Link.channel_open/1`); `admit
-      {key}`, answered `answer {key, admit}` (`Sanctum.Link.admit/1`);
+      whoever shows the link (`Sanctum.Link.channel_open/2`); `admit
+      {key}`, answered `answer {key, admit}` (`Sanctum.Link.admit/2`);
       `peers {keys, paths}`, each reported peer that does not stand
       dropped and each one's path kept for the device list
-      (`Sanctum.Link.reconcile/1`);
+      (`Sanctum.Link.reconcile/2`);
     * from here, `answer` and `drop {key}`, sent once a standing change
       commits (`Sanctum.Link`).
 
@@ -41,13 +41,15 @@ defmodule CyfrWeb.Ingress.LinkControl do
   # The tunnel listener's handling of `/link/control` (`CyfrWeb.Ingress`).
   @spec call(Plug.Conn.t()) :: Plug.Conn.t()
   def call(%Plug.Conn{} = conn) do
+    instance = CyfrWeb.Ingress.instance!(conn)
+
     if get_req_header(conn, @peer_header) == [] and
          match?([_secret], get_req_header(conn, @secret_header)) and
          Sanctum.Link.secret?(hd(get_req_header(conn, @secret_header))) and
          offered?(conn) do
       conn
       |> put_resp_header("sec-websocket-protocol", @protocol)
-      |> WebSockAdapter.upgrade(__MODULE__, %{open: false}, timeout: 120_000)
+      |> WebSockAdapter.upgrade(__MODULE__, %{instance: instance, open: false}, timeout: 120_000)
       |> Plug.Conn.halt()
     else
       CyfrWeb.ApiError.halt(conn, 403, :link_refused, nil)
@@ -69,14 +71,17 @@ defmodule CyfrWeb.Ingress.LinkControl do
   def handle_in({text, opcode: :text}, state) do
     case {decode(text), state.open} do
       {{:ok, %{"type" => "link", "text" => link}}, false} ->
-        :ok = Sanctum.Link.channel_open(link)
+        :ok = Sanctum.Link.channel_open(state.instance, link)
         {:ok, %{state | open: true}}
 
       {{:ok, %{"type" => "admit", "key" => key}}, true} ->
-        reply(%{"type" => "answer", "key" => key, "admit" => Sanctum.Link.admit(key)}, state)
+        reply(
+          %{"type" => "answer", "key" => key, "admit" => Sanctum.Link.admit(state.instance, key)},
+          state
+        )
 
       {{:ok, %{"type" => "peers", "keys" => keys, "paths" => paths}}, true} ->
-        :ok = Sanctum.Link.reconcile(Map.new(Enum.zip(keys, paths)))
+        :ok = Sanctum.Link.reconcile(state.instance, Map.new(Enum.zip(keys, paths)))
         {:ok, state}
 
       _no_message ->

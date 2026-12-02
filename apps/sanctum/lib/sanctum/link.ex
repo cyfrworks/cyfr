@@ -10,7 +10,7 @@ defmodule Sanctum.Link do
   ## The roster
 
   A peer is an installation of the CYFR application, known by its tunnel
-  public key (`Sanctum.ClientIp.peer/1`). Its reach (`reach/1`) is:
+  public key (`Sanctum.ClientIp.peer/1`). Its reach (`reach/2`) is:
 
     * `{:standing, install}` for a key on the roster: the key of a
       standing install row (`Arca.PairedClients`, its id `install`) or of
@@ -27,7 +27,7 @@ defmodule Sanctum.Link do
   the roster; a refused or provisional key is read afresh each time it is
   asked, and the link service's own memory of a refusal and its bound on
   questions limit how often that is. Every standing change drops the
-  memo (`changed/1`, `changed_all/0`) before it closes anything, so a
+  memo (`changed/2`, `changed_all/1`) before it closes anything, so a
   removed peer misses on its very next request. A cold read that began
   before a removal committed can still write the standing it read after
   the drop, for the memo's bound; meanwhile the store's own checks of the
@@ -39,13 +39,13 @@ defmodule Sanctum.Link do
   Each transition that changes whether an install row or a private
   invitation stands tells the link once it commits: an approval and a
   removal (`Sanctum.Pairing`) and a private invitation's issue and
-  revocation (`Sanctum.Invitations`) name their peer (`changed/1`); a
+  revocation (`Sanctum.Invitations`) name their peer (`changed/2`); a
   denial or an allow of a person, the platform administrator's mark
   taken away (`Sanctum.Tenancy.Users`), a thread's change
   (`Sanctum.SharedThreads`), the first person's setup
   (`Sanctum.Newcomer`) and a declared restore read every connected peer
-  again (`changed_all/0`). A private invitation's redemption drops the
-  memo alone (`changed([])`): it moves its key from the invitation to an
+  again (`changed_all/1`). A private invitation's redemption drops the
+  memo alone (`changed(instance, [])`): it moves its key from the invitation to an
   install row and refuses no one. A change that can only
   let a key stand, a mark given or a thread reopened, needs nothing of
   the link, which memoizes no refusal, and an allow-again leaves an
@@ -56,33 +56,35 @@ defmodule Sanctum.Link do
 
   ## Pending requests
 
-  A key the control channel asks about (`admit/1`) that is refused is kept
+  A key the control channel asks about (`admit/2`) that is refused is kept
   as a pending request: at most 32, each for two minutes after it last
   asked, the least recently asked replaced first. Nothing pending is
-  admitted. A person's typed code finds its request here (`resolve/1`):
+  admitted. A person's typed code finds its request here (`resolve/2`):
   the code and check are the first 16 and the next 8 hexadecimal digits of
   SHA-256 of `cyfr join v1` and the key's 32 bytes (`code/1`), and a code
   two pending requests share resolves to neither and drops both.
 
   ## Sockets and the control channel
 
-  A socket a tunnel peer opens is tracked by its peer (`track/2`, the
+  A socket a tunnel peer opens is tracked by its peer (`track/3`, the
   tunnel listener's): when the peer is refused, its standing ended or the
   first person set up while it was provisional, every one is ended at
   once, and the link service is told to drop the peer (`drop` on every
-  open control channel, `CyfrWeb.Ingress.LinkControl`), which neither
+  open control channel of its CYFR, `CyfrWeb.Ingress.LinkControl`), which neither
   waits on. A socket is tracked once its upgrade is served, and the
   standing is read once more from the store then, so a drop that landed
   between the request's reach and its tracking still ends it. A control
   channel's `peers` is reconciled the same way: each reported peer that
-  is refused is dropped, and a provisional one kept (`reconcile/1`); the
+  is refused is dropped, and a provisional one kept (`reconcile/2`); the
   report is kept, so a change of every peer's standing reads the peers
-  the service holds as well as the sockets (`changed_all/0`), and so the
+  the service holds as well as the sockets (`changed_all/1`), and so the
   device list says the path each installation's connection takes
-  (`path/1`); a report is its channel's own and ends with it. The link
+  (`path/2`); a report is its channel's own and ends with it. A channel
+  is its admitted CYFR's (`channel_open/2`): a CYFR reads, drops through
+  and shows the link of its own channels alone. The link
   the service sends when its channel opens is the value of that
   channel's registration, so it ends with the channel's process, a kill
-  included: `link/0` answers the newest open channel's link, and `nil`
+  included: `link/1` answers the newest open channel's link, and `nil`
   once none is open, which each caller says as the link not connected
   until the service connects again and sends its current one. A new
   channel that opens before the old one ends keeps its own link through
@@ -94,9 +96,16 @@ defmodule Sanctum.Link do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   alias Sanctum.ClientIp
 
+  # The memo, the tracked sockets and the pending requests are each CYFR's,
+  # keyed by its id, each holding the activation that wrote it: the memo
+  # and the pending requests answer only the opening that wrote them, and
+  # a peer's drop ends its sockets of every opening. A control channel is
+  # registered under its admitted CYFR's id, so a CYFR reads, drops
+  # through and shows its own channels alone.
   @memo __MODULE__.Memo
   @peers __MODULE__.Peers
   @channels __MODULE__.Channels
@@ -142,9 +151,9 @@ defmodule Sanctum.Link do
   # ---- reach ------------------------------------------------------------------
 
   @doc "The reach of the peer `peer` (the module doc); `nil` reaches nothing."
-  @spec reach(ClientIp.peer() | nil) :: reach()
-  def reach(peer) do
-    if ClientIp.peer?(peer), do: memoized(peer), else: :refused
+  @spec reach(Prima.Instance.t(), ClientIp.peer() | nil) :: reach()
+  def reach(instance, peer) do
+    if ClientIp.peer?(peer), do: memoized(instance, peer), else: :refused
   end
 
   @doc """
@@ -153,29 +162,31 @@ defmodule Sanctum.Link do
   on the tunnel entry, and `:none` there for a peer that stands on no
   install row, which no session names.
   """
-  @spec via(Sanctum.entry() | nil, ClientIp.peer() | nil) :: String.t() | nil | :none
-  def via(:tunnel, peer) do
-    case reach(peer) do
+  @spec via(Prima.Instance.t(), Sanctum.entry() | nil, ClientIp.peer() | nil) ::
+          String.t() | nil | :none
+  def via(instance, :tunnel, peer) do
+    case reach(instance, peer) do
       {:standing, install} when is_binary(install) -> install
       _no_install -> :none
     end
   end
 
-  def via(_entry, _peer), do: nil
+  def via(_instance, _entry, _peer), do: nil
 
   @doc """
-  `via/2` read from the store, never the memo: for a write that must see
+  `via/3` read from the store, never the memo: for a write that must see
   an install row its own transaction made, a device paired in the same
   admission that set up its person through the tunnel
-  (`Sanctum.DeviceUnlock.pair/4`). A store that does not answer is
+  (`Sanctum.DeviceUnlock.pair/5`). A store that does not answer is
   `:none`, which issues nothing.
   """
-  @spec installed(Sanctum.entry() | nil, ClientIp.peer() | nil) :: String.t() | nil | :none
-  def installed(:tunnel, peer) do
+  @spec installed(Prima.Instance.t(), Sanctum.entry() | nil, ClientIp.peer() | nil) ::
+          String.t() | nil | :none
+  def installed(instance, :tunnel, peer) do
     with true <- ClientIp.peer?(peer),
          {:ok, %{id: install}} <-
            Arca.PairedClients.standing_install(
-             Prima.Actor.system(),
+             Prima.Actor.system(instance),
              Base.decode16!(peer, case: :lower)
            ) do
       install
@@ -184,23 +195,29 @@ defmodule Sanctum.Link do
     end
   end
 
-  def installed(_entry, _peer), do: nil
+  def installed(_instance, _entry, _peer), do: nil
 
   # A reach read from the store, a standing one memoized for what the
   # session memo is bound to (the module doc). A store that does not
   # answer refuses.
-  defp memoized(peer) do
+  defp memoized(instance, peer) do
     now = System.monotonic_time(:millisecond)
 
-    case lookup({:reach, peer}) do
-      {reach, until} when until > now ->
+    activation = instance.activation
+
+    case lookup({instance.id, :reach, peer}) do
+      {^activation, reach, until} when until > now ->
         reach
 
       _miss ->
-        case read(peer) do
+        case read(instance, peer) do
           {:ok, {:standing, _install} = reach} ->
             ttl = Sanctum.Caller.memo_ttl_ms()
-            if ttl > 0, do: :ets.insert(@memo, {{:reach, peer}, {reach, now + ttl}})
+
+            if ttl > 0,
+              do:
+                :ets.insert(@memo, {{instance.id, :reach, peer}, {activation, reach, now + ttl}})
+
             reach
 
           {:ok, reach} ->
@@ -212,12 +229,12 @@ defmodule Sanctum.Link do
     end
   end
 
-  defp read(peer) do
+  defp read(instance, peer) do
     key = Base.decode16!(peer, case: :lower)
 
-    with {:ok, install} <- Arca.PairedClients.standing_install(Prima.Actor.system(), key),
-         {:ok, invited?} <- invited(install, key),
-         {:ok, setup} <- setup(install, invited?) do
+    with {:ok, install} <- Arca.PairedClients.standing_install(Prima.Actor.system(instance), key),
+         {:ok, invited?} <- invited(instance, install, key),
+         {:ok, setup} <- setup(instance, install, invited?) do
       cond do
         install -> {:ok, {:standing, install.id}}
         invited? -> {:ok, {:standing, nil}}
@@ -229,11 +246,13 @@ defmodule Sanctum.Link do
     end
   end
 
-  defp invited(nil, key), do: Sanctum.Invitations.redeemable_key(key)
-  defp invited(_install, _key), do: {:ok, false}
+  defp invited(instance, nil, key), do: Sanctum.Invitations.redeemable_key(instance, key)
+  defp invited(_instance, _install, _key), do: {:ok, false}
 
-  defp setup(nil, false), do: Arca.InstallationClaims.setup(Prima.Actor.system())
-  defp setup(_install, _invited?), do: {:ok, :closed}
+  defp setup(instance, nil, false),
+    do: Arca.InstallationClaims.setup(Prima.Actor.system(instance))
+
+  defp setup(_instance, _install, _invited?), do: {:ok, :closed}
 
   # ---- the control channel's questions ------------------------------------------
 
@@ -241,11 +260,11 @@ defmodule Sanctum.Link do
   The control channel's `admit`: yes for a peer that stands or is
   provisional, no for any other, which is kept as a pending request.
   """
-  @spec admit(ClientIp.peer()) :: boolean()
-  def admit(peer) do
-    case reach(peer) do
+  @spec admit(Prima.Instance.t(), ClientIp.peer()) :: boolean()
+  def admit(instance, peer) do
+    case reach(instance, peer) do
       :refused ->
-        if ClientIp.peer?(peer), do: GenServer.cast(__MODULE__, {:pending, peer})
+        if ClientIp.peer?(peer), do: GenServer.cast(__MODULE__, {:pending, instance, peer})
         false
 
       _standing_or_provisional ->
@@ -259,12 +278,13 @@ defmodule Sanctum.Link do
   more, which are dropped. The code is 16 hexadecimal digits, read without
   case, spaces or dashes.
   """
-  @spec resolve(String.t()) :: {:ok, ClientIp.peer()} | {:error, :no_match | :ambiguous}
-  def resolve(code) when is_binary(code) do
+  @spec resolve(Prima.Instance.t(), String.t()) ::
+          {:ok, ClientIp.peer()} | {:error, :no_match | :ambiguous}
+  def resolve(instance, code) when is_binary(code) do
     typed = code |> String.downcase() |> String.replace([" ", "-"], "")
 
     if Regex.match?(~r/\A[0-9a-f]{16}\z/, typed),
-      do: GenServer.call(__MODULE__, {:resolve, typed}),
+      do: GenServer.call(__MODULE__, {:resolve, instance, typed}),
       else: {:error, :no_match}
   end
 
@@ -304,15 +324,15 @@ defmodule Sanctum.Link do
   Track the calling process, a socket the tunnel peer `peer` opened, so a
   change that ends the peer's standing ends it. Once it is tracked, the
   standing is read again from the store: a peer refused by then is
-  ended, the calling process with it (`drop/1`).
+  ended, the calling process with it (`drop/2`).
   """
-  @spec track(ClientIp.peer(), pid()) :: :ok
-  def track(peer, pid) when pid == self() do
-    {:ok, _owner} = Registry.register(@peers, peer, nil)
+  @spec track(Prima.Instance.t(), ClientIp.peer(), pid()) :: :ok
+  def track(instance, peer, pid) when pid == self() do
+    {:ok, _owner} = Registry.register(@peers, {instance.id, peer}, instance.activation)
 
-    case read(peer) do
-      {:ok, :refused} -> drop(peer)
-      :error -> drop(peer)
+    case read(instance, peer) do
+      {:ok, :refused} -> drop(instance, peer)
+      :error -> drop(instance, peer)
       {:ok, _standing_or_provisional} -> :ok
     end
 
@@ -321,12 +341,17 @@ defmodule Sanctum.Link do
 
   @doc """
   A standing change of the peers `peers` committed: the memo is dropped,
-  and each that is refused now is ended (`drop/1`).
+  and each that is refused now is ended (`drop/2`).
   """
-  @spec changed([ClientIp.peer()]) :: :ok
-  def changed(peers) when is_list(peers) do
-    :ets.match_delete(@memo, {{:reach, :_}, :_})
-    for peer <- Enum.uniq(peers), ClientIp.peer?(peer), refused?(peer), do: drop(peer)
+  @spec changed(Prima.Instance.t(), [ClientIp.peer()]) :: :ok
+  def changed(instance, peers) when is_list(peers) do
+    :ets.match_delete(@memo, {{instance.id, :reach, :_}, :_})
+
+    for peer <- Enum.uniq(peers),
+        ClientIp.peer?(peer),
+        refused?(instance, peer),
+        do: drop(instance, peer)
+
     :ok
   end
 
@@ -336,14 +361,17 @@ defmodule Sanctum.Link do
   socket or in the link service's last report that is refused now is
   ended.
   """
-  @spec changed_all() :: :ok
-  def changed_all do
-    tracked = Registry.select(@peers, [{{:"$1", :_, :_}, [], [:"$1"]}])
+  @spec changed_all(Prima.Instance.t()) :: :ok
+  def changed_all(instance) do
+    id = instance.id
+    tracked = Registry.select(@peers, [{{{id, :"$1"}, :_, :_}, [], [:"$1"]}])
 
     reported =
-      for {_opened, _text, {_number, paths}} <- open_channels(), peer <- Map.keys(paths), do: peer
+      for {_opened, _text, {_number, paths}} <- open_channels(instance),
+          peer <- Map.keys(paths),
+          do: peer
 
-    changed(tracked ++ reported)
+    changed(instance, tracked ++ reported)
   end
 
   @doc """
@@ -351,15 +379,15 @@ defmodule Sanctum.Link do
   the channel's own process: every one that is refused is dropped. A
   provisional peer, served the setup surface while no person is set up,
   is kept. The report replaces the channel's one before it, kept with its
-  link in its registration (`channel_open/1`) for `changed_all/0` and
-  `path/1`, so it ends with the channel.
+  link in its registration (`channel_open/2`) for `changed_all/1` and
+  `path/2`, so it ends with the channel.
   """
-  @spec reconcile(%{ClientIp.peer() => path()}) :: :ok
-  def reconcile(paths) when is_map(paths) do
+  @spec reconcile(Prima.Instance.t(), %{ClientIp.peer() => path()}) :: :ok
+  def reconcile(instance, paths) when is_map(paths) do
     paths = Map.filter(paths, fn {peer, path} -> ClientIp.peer?(peer) and path in @paths end)
 
-    keep_report(paths)
-    for {peer, _path} <- paths, refused?(peer), do: drop(peer)
+    keep_report(instance, paths)
+    for {peer, _path} <- paths, refused?(instance, peer), do: drop(instance, peer)
     :ok
   end
 
@@ -368,17 +396,19 @@ defmodule Sanctum.Link do
   # registered before the old one, named by its own number, is removed,
   # so the channel is never absent. A process that is no open channel
   # keeps no report.
-  defp keep_report(paths) do
+  defp keep_report(instance, paths) do
+    key = channel_key(instance)
+
     case for(
-           {pid, {_o, _t, {_n, _p}} = held} <- Registry.lookup(@channels, :control),
+           {pid, {_o, _t, {_n, _p}} = held} <- Registry.lookup(@channels, key),
            pid == self(),
            do: held
          ) do
       [{opened, text, {number, _paths}} | _rest] ->
         {:ok, _owner} =
-          Registry.register(@channels, :control, {opened, text, {System.unique_integer(), paths}})
+          Registry.register(@channels, key, {opened, text, {System.unique_integer(), paths}})
 
-        Registry.unregister_match(@channels, :control, {opened, text, {number, :_}})
+        Registry.unregister_match(@channels, key, {opened, text, {number, :_}})
 
       [] ->
         :ok
@@ -387,54 +417,59 @@ defmodule Sanctum.Link do
 
   @doc """
   The path the connection of the peer `peer` takes, as the newest open
-  control channel's last report gave it (`t:path/0`), or `nil`: not
+  control channel of `instance`'s CYFR last reported it (`t:path/0`), or `nil`: not
   connected, for a peer that report did not carry, for every peer before
   that channel's first report, and while no channel is open.
   """
-  @spec path(ClientIp.peer()) :: path() | nil
-  def path(peer) do
-    case newest_channel() do
+  @spec path(Prima.Instance.t(), ClientIp.peer()) :: path() | nil
+  def path(%Prima.Instance{} = instance, peer) do
+    case newest_channel(instance) do
       {_opened, _text, {_number, paths}} -> Map.get(paths, peer)
       nil -> nil
     end
   end
 
   # A peer is ended: the link service told to drop it on every open
-  # control channel, then each socket it opened. The service is told
-  # first, since a socket that ends itself (`track/2`) is among them.
-  defp drop(peer) do
-    Registry.dispatch(@channels, :control, fn channels ->
+  # control channel of the CYFR, then each socket it opened. The service is told
+  # first, since a socket that ends itself (`track/3`) is among them.
+  defp drop(instance, peer) do
+    Registry.dispatch(@channels, channel_key(instance), fn channels ->
       for {pid, _value} <- channels, do: send(pid, {:link_drop, peer})
     end)
 
-    for {pid, _value} <- Registry.lookup(@peers, peer), do: Process.exit(pid, :kill)
+    for {pid, _value} <- Registry.lookup(@peers, {instance.id, peer}),
+        do: Process.exit(pid, :kill)
   end
 
-  defp refused?(peer), do: reach(peer) == :refused
+  defp refused?(instance, peer), do: reach(instance, peer) == :refused
 
   @doc """
-  Register the calling process as an open control channel, holding the
+  Register the calling process as an open control channel of
+  `instance`'s CYFR, the one its connection was admitted to, holding the
   link it received, and its peers' report once it sends one
-  (`reconcile/1`), for as long as the process lives. A channel receives
+  (`reconcile/2`), for as long as the process lives. A channel receives
   one link (`CyfrWeb.Ingress.LinkControl`); a new link comes with a new
   channel, which has reported nothing yet.
   """
-  @spec channel_open(String.t()) :: :ok
-  def channel_open(link) when is_binary(link) do
+  @spec channel_open(Prima.Instance.t(), String.t()) :: :ok
+  def channel_open(%Prima.Instance{} = instance, link) when is_binary(link) do
     {:ok, _owner} =
       Registry.register(
         @channels,
-        :control,
+        channel_key(instance),
         {System.unique_integer([:monotonic]), link, {System.unique_integer(), %{}}}
       )
 
     :ok
   end
 
-  @doc "The link of the newest open control channel, or `nil` while none is open."
-  @spec link() :: String.t() | nil
-  def link do
-    case newest_channel() do
+  @doc """
+  The link of the newest open control channel of `instance`'s CYFR, or
+  `nil` while none of its is open.
+  """
+  @spec link(Prima.Instance.t()) :: String.t() | nil
+  def link(%Prima.Instance{} = instance) do
+    case newest_channel(instance) do
       {_opened, text, _paths} -> text
       nil -> nil
     end
@@ -443,15 +478,17 @@ defmodule Sanctum.Link do
   # The open control channels, each when it opened, its link and its last
   # report. The registry removes an ended process's entry after it ends,
   # not as it does, so a channel counts only while it lives.
-  defp open_channels do
+  defp open_channels(instance) do
     for {pid, {_opened, _text, {_number, _paths}} = channel} <-
-          Registry.lookup(@channels, :control),
+          Registry.lookup(@channels, channel_key(instance)),
         Process.alive?(pid),
         do: channel
   end
 
-  defp newest_channel do
-    case open_channels() do
+  defp channel_key(%Prima.Instance{id: id}), do: {:control, id}
+
+  defp newest_channel(instance) do
+    case open_channels(instance) do
       [] -> nil
       open -> Enum.max_by(open, fn {opened, _text, _paths} -> opened end)
     end
@@ -478,8 +515,10 @@ defmodule Sanctum.Link do
 
   # ---- the server: the memo's owner and the pending requests ---------------------
 
-  # The pending requests: each key with when it last asked, in an order
-  # that breaks a tie, and its code, found once as the request is kept.
+  # The pending requests, by CYFR id: the activation that kept them, and
+  # each key with when it last asked, in an order that breaks a tie, and
+  # its code, found once as the request is kept. Another activation's
+  # requests are none to a read; a keep replaces them.
 
   @impl GenServer
   def init([]) do
@@ -488,10 +527,10 @@ defmodule Sanctum.Link do
   end
 
   @impl GenServer
-  def handle_cast({:pending, peer}, state) do
+  def handle_cast({:pending, instance, peer}, state) do
     now = System.monotonic_time(:millisecond)
     asked = {now, System.unique_integer([:monotonic]), code(peer).code}
-    pending = state.pending |> live(now) |> Map.put(peer, asked)
+    pending = state |> pending(instance) |> live(now) |> Map.put(peer, asked)
 
     pending =
       if map_size(pending) > @pending_max do
@@ -501,17 +540,38 @@ defmodule Sanctum.Link do
         pending
       end
 
-    {:noreply, %{state | pending: pending}}
+    {:noreply, keep(state, instance, pending)}
   end
 
   @impl GenServer
-  def handle_call({:resolve, typed}, _from, state) do
-    pending = live(state.pending, System.monotonic_time(:millisecond))
+  def handle_call({:resolve, instance, typed}, _from, state) do
+    pending = state |> pending(instance) |> live(System.monotonic_time(:millisecond))
 
-    case for({peer, {_at, _order, ^typed}} <- pending, do: peer) do
-      [peer] -> {:reply, {:ok, peer}, %{state | pending: pending}}
-      [] -> {:reply, {:error, :no_match}, %{state | pending: pending}}
-      many -> {:reply, {:error, :ambiguous}, %{state | pending: Map.drop(pending, many)}}
+    {reply, pending} =
+      case for({peer, {_at, _order, ^typed}} <- pending, do: peer) do
+        [peer] -> {{:ok, peer}, pending}
+        [] -> {{:error, :no_match}, pending}
+        many -> {{:error, :ambiguous}, Map.drop(pending, many)}
+      end
+
+    {:reply, reply, keep_own(state, instance, pending)}
+  end
+
+  defp pending(state, %Prima.Instance{id: id, activation: activation}) do
+    case state.pending do
+      %{^id => {^activation, pending}} -> pending
+      _none_or_ended -> %{}
+    end
+  end
+
+  defp keep(state, %Prima.Instance{id: id, activation: activation}, pending),
+    do: %{state | pending: Map.put(state.pending, id, {activation, pending})}
+
+  # A resolve rewrites only its own opening's requests, never another's.
+  defp keep_own(state, %Prima.Instance{id: id, activation: activation} = instance, pending) do
+    case state.pending do
+      %{^id => {other, _pending}} when other != activation -> state
+      _own_or_none -> keep(state, instance, pending)
     end
   end
 

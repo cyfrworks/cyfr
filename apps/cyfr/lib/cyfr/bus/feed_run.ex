@@ -9,6 +9,9 @@ defmodule Cyfr.Bus.FeedRun do
   accepted results a canvas reads (`Cyfr.Bus.FeedPublished`). `binding`
   is the feed's binding id. `reason` is a refusal: its class and
   sentence.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -17,11 +20,12 @@ defmodule Cyfr.Bus.FeedRun do
   @fields [:binding, :occurrence_id, :execution_id, :reason]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind | @fields]
+  defstruct [:instance, :athanor_id, :kind | @fields]
 
   @type kind :: :fired | :failed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           binding: String.t() | nil,

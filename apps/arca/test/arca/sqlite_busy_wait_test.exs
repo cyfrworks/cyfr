@@ -30,11 +30,21 @@ defmodule Arca.SqliteBusyWaitTest do
   # A lock-wait deadline short enough to run out inside a case.
   @short_ms 300
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a real connection of the suite's opening's
+  # pool, bound to its CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     key = "busy-wait-#{System.unique_integer([:positive])}"
-    {:ok, claim} = unboxed(fn -> Arca.JobClaims.claim("retention", key, "boot_lock", 60_000) end)
+    instance = Arca.Test.SuiteBoot.instance()
+
+    {:ok, claim} =
+      unboxed(fn -> Arca.JobClaims.claim(instance, "retention", key, "boot_lock", 60_000) end)
+
     on_exit(fn -> unboxed(fn -> Arca.Repo.delete_all(where(JobClaim, key: ^key)) end) end)
     {:ok, claim: claim}
   end
@@ -108,7 +118,7 @@ defmodule Arca.SqliteBusyWaitTest do
   # through the pool as Ecto prepares its own, and kept in `table` as
   # Ecto's query cache keeps them.
   defp prepare_on_own_connection!(table) do
-    %{pid: pool, opts: opts} = Ecto.Adapter.lookup_meta(Arca.Repo)
+    %{pid: pool, opts: opts} = Ecto.Adapter.lookup_meta(Arca.Repo.get_dynamic_repo())
 
     for i <- 1..@statements do
       query = Exqlite.Query.build(statement: "SELECT #{i}")
@@ -340,7 +350,7 @@ defmodule Arca.SqliteBusyWaitTest do
             capture_log(fn ->
               assert {:error, :database_error} =
                        Arca.FrameCredentials.suspend(
-                         Prima.Actor.in_athanor("ath_busy_wait"),
+                         Arca.Test.Actor.in_athanor("ath_busy_wait"),
                          "fcr_busy_wait"
                        )
             end)

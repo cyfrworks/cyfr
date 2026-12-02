@@ -20,7 +20,14 @@ defmodule Arca.StorageProjectionRootsTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     athanor = "ath_roots_#{System.unique_integer([:positive])}"
-    {:ok, actor: %Prima.Actor{athanor_id: athanor, user_id: "usr_roots"}, athanor: athanor}
+
+    {:ok,
+     actor: %Prima.Actor{
+       instance: Arca.Test.Actor.instance(),
+       athanor_id: athanor,
+       user_id: "usr_roots"
+     },
+     athanor: athanor}
   end
 
   defp change(key, attrs \\ %{}),
@@ -94,7 +101,7 @@ defmodule Arca.StorageProjectionRootsTest do
         StorageProjectionRoots.advance!(actor, "entries", change("local/r/a/1.0.0"))
       end
 
-      nobody = %Prima.Actor{athanor_id: nil}
+      nobody = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
 
       assert_raise ArgumentError, ~r/resolved athanor/, fn ->
         Arca.Repo.locking_transaction(fn ->
@@ -182,7 +189,13 @@ defmodule Arca.StorageProjectionRootsTest do
       :ok
     end
 
-    defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+    # A connection outside the sandbox, from any process: the test's, a
+    # Task's or the exit callback's, each bound to the suite's CYFR for it.
+    defp unboxed(fun) do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, pool} = Arca.Instance.pool(instance)
+      Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+    end
 
     test "an advance waits for a replacement holding the root, then takes the next epoch", %{
       actor: actor

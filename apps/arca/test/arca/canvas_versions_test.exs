@@ -12,7 +12,7 @@ defmodule Arca.CanvasVersionsTest do
   absent fields omitted, and refuses anything else.
   """
 
-  # Takes a slot through `Arca.ControlPlane`, which writes the process-wide
+  # Takes a slot through `Arca.ControlPlane`, which writes the suite CYFR's cached
   # standing record; each case saves and restores it.
   use ExUnit.Case, async: false
 
@@ -22,28 +22,12 @@ defmodule Arca.CanvasVersionsTest do
   alias Arca.ControlPlane
   alias Arca.Schemas.{Lease, FencedDocument, StorageStaging}
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
-    claim = Application.get_env(:arca, :control_plane_claim_enabled)
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
-      if is_nil(claim),
-        do: Application.delete_env(:arca, :control_plane_claim_enabled),
-        else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
-    end)
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
+    on_exit(fn -> ControlPlane.restore_cached_state(instance, cached) end)
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
     athanor = "ath_cnv_#{System.unique_integer([:positive])}"
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), name: "markets", slot: hold_slot!()}
@@ -51,9 +35,8 @@ defmodule Arca.CanvasVersionsTest do
 
   # A claimant runs, and this member holds its slot.
   defp hold_slot! do
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-cnv-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
@@ -266,8 +249,8 @@ defmodule Arca.CanvasVersionsTest do
              CanvasVersions.publish(actor, "markets", %{version: 1}, 0)
 
     assert {:error, :no_athanor} =
-             CanvasVersions.publish(Prima.Actor.system(), "markets", document(), 0)
+             CanvasVersions.publish(Arca.Test.Actor.platform(), "markets", document(), 0)
 
-    assert {:error, :no_athanor} = CanvasVersions.get(Prima.Actor.system(), "markets")
+    assert {:error, :no_athanor} = CanvasVersions.get(Arca.Test.Actor.platform(), "markets")
   end
 end

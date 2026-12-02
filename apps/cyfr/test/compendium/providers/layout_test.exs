@@ -24,11 +24,9 @@ defmodule Compendium.Providers.LayoutTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "layout_tool_#{System.unique_integer([:positive])}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      if prev, do: Application.put_env(:arca, :base_path, prev)
       File.rm_rf!(base)
     end)
 
@@ -37,6 +35,7 @@ defmodule Compendium.Providers.LayoutTest do
 
   defp person_ctx(user_id \\ Prima.UUID7.generate_id(Prima.PersonId.prefix())) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user_id,
       athanor_id: Sanctum.TestContext.athanor_id(),
       permissions: Context.person_permissions(),
@@ -105,7 +104,7 @@ defmodule Compendium.Providers.LayoutTest do
   defp publish_bytes!(ctx, bytes, revision_read) do
     actor = Context.actor(ctx)
     {:ok, staged} = Arca.Storage.stage(actor, "layouts", bytes)
-    {:ok, slot} = Arca.ControlPlane.member_slot()
+    {:ok, slot} = Arca.ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
 
     change = %Arca.FencedPublication.Change{
       resource: {:document, actor.athanor_id, Arca.Layouts.key(ctx.user_id)},
@@ -113,7 +112,9 @@ defmodule Compendium.Providers.LayoutTest do
       digest: Prima.Digest.sha256(bytes)
     }
 
-    {:ok, revision} = Arca.FencedPublication.publish(change, revision_read, slot)
+    {:ok, revision} =
+      Arca.FencedPublication.publish(Arca.Test.SuiteBoot.instance(), change, revision_read, slot)
+
     revision
   end
 
@@ -323,12 +324,12 @@ defmodule Compendium.Providers.LayoutTest do
 
     test "an edit refused for ownership answers the ownership refusal and publishes nothing",
          %{ctx: ctx} do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, :not_owner} = edit(ctx, document(), 0)
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       assert {:ok, %{shipped_default: true, revision: 0}} = get(ctx)
     end
 

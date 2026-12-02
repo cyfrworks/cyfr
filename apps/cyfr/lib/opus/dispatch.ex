@@ -57,7 +57,7 @@ defmodule Opus.Dispatch do
   started; that kill is the one the run is counted by as an unreaped kill.
   An attempt whose row another writer ended answers its waiter itself and
   kills and counts its runner (`Opus.Attempt`'s "A row another's write
-  ended"), so `stop/1` never kills a waiter.
+  ended"), so `stop/2` never kills a waiter.
 
   `claim/4` admits a run for a runner that already runs instead of
   starting one: a reagent's child, run in its parent's runner. The run's
@@ -75,11 +75,13 @@ defmodule Opus.Dispatch do
   admission settles it; nothing here reads or changes it.
 
   `cancel/2` cancels a running execution's row and kills what runs it
-  (`stop/1`). Every terminal write of a run fails the descendants still
+  (`stop/2`). Every terminal write of a run fails the descendants still
   open under it in its own transaction (`Arca.Execution.settle_descendants!/2`),
-  and `settled/1`, after that write commits, announces them, gives back
+  and `settled/2`, after that write commits, announces them, gives back
   their budget slots and stops what runs each.
   """
+
+  use Prima.InstanceParticipant
 
   require Logger
 
@@ -171,7 +173,7 @@ defmodule Opus.Dispatch do
   its attempt takes a `:child` execution slot, waiting as `run/4` does; its
   assignment is signed; the attempt row is claimed for the runner
   (`Arca.ExecutionAttempts.claim/5`, under the run's grant) and what the
-  run's vault edge discloses is unsealed (`Opus.Attempt.attach/2`);
+  run's vault edge discloses is unsealed (`Opus.Attempt.attach/3`);
   and the attempt is handed to the
   runner (`Opus.Attempt.hand_over/1`). Answers
   `{:ok, claimed}` (`t:claimed/0`), or, when any step refuses, the refusal
@@ -197,7 +199,7 @@ defmodule Opus.Dispatch do
   (`Opus.Record.cancel/2`) first, which decides whether this caller may
   cancel it and is the only thing that decides the cancel, and which
   settles its descendants in its write; then what runs it is stopped
-  (`stop/1`) and the cancel telemetry fires. A run cancelled while it is
+  (`stop/2`) and the cancel telemetry fires. A run cancelled while it is
   queued for its execution slot gives back its invoke-budget slot and its
   charge row here, and never takes the slot.
   """
@@ -211,7 +213,7 @@ defmodule Opus.Dispatch do
         # The descendants' rows ended in the cancel's own write, so
         # stopping the run, which stops what it started, lapses none of
         # them.
-        stop(execution_id)
+        stop(ctx.instance, execution_id)
         Opus.Telemetry.execute_cancelled(record, ctx.user_id)
         {:ok, %{cancelled: true, execution_id: execution_id}}
 
@@ -225,32 +227,35 @@ defmodule Opus.Dispatch do
   descendants (`Arca.Execution.settle_descendants!/2`): each descendant's
   closed questions, failure telemetry and `execution.failed` event, then
   each live root-budget slot it held given back by its charge
-  (`Sanctum.Authority.release_invoke/2`), then what runs it stopped
-  (`stop/1`). Every row ended in that write, so no descendant starts on
+  (`Sanctum.Authority.release_invoke/3`), then what runs it stopped
+  (`stop/2`). Every row ended in that write, so no descendant starts on
   an execution slot a stopped sibling gives back. Each step runs whatever
   the one before did: a publication that cannot be made is logged, and
   never leaves a descendant running.
   """
-  @spec settled([map()]) :: :ok
-  def settled(descendants) when is_list(descendants) do
-    Enum.each(descendants, &announce_settled/1)
+  @spec settled(Prima.Instance.t(), [map()]) :: :ok
+  def settled(%Prima.Instance{} = instance, descendants) when is_list(descendants) do
+    Enum.each(descendants, &announce_settled(instance, &1))
 
     Enum.each(descendants, fn descendant ->
       after_settled(descendant, "slot", fn ->
-        Enum.each(descendant.charges, &Sanctum.Authority.release_invoke(&1.reservation_id, &1.id))
+        Enum.each(
+          descendant.charges,
+          &Sanctum.Authority.release_invoke(instance, &1.reservation_id, &1.id)
+        )
       end)
 
-      after_settled(descendant, "stop", fn -> stop(descendant.id) end)
+      after_settled(descendant, "stop", fn -> stop(instance, descendant.id) end)
     end)
   end
 
-  defp announce_settled(descendant) do
+  defp announce_settled(instance, descendant) do
     after_settled(descendant, "questions", fn ->
-      Record.questions_ended(descendant.athanor_id, descendant.closed_questions)
+      Record.questions_ended(instance, descendant.athanor_id, descendant.closed_questions)
     end)
 
     after_settled(descendant, "telemetry", fn ->
-      Telemetry.row_failed(descendant, %{
+      Telemetry.row_failed(instance, descendant, %{
         error: descendant.error_message,
         error_class: :cancelled,
         ended_at: descendant.completed_at,
@@ -259,7 +264,9 @@ defmodule Opus.Dispatch do
     end)
 
     after_settled(descendant, "event", fn ->
-      Events.publish(descendant.id, descendant, "execution.failed", descendant.event_seq, %{
+      owner = Prima.Actor.in_athanor(instance, descendant.athanor_id)
+
+      Events.publish(descendant.id, owner, "execution.failed", descendant.event_seq, %{
         "status" => "failed",
         "error" => descendant.error_message
       })
@@ -283,12 +290,13 @@ defmodule Opus.Dispatch do
   end
 
   @doc """
-  Stop what runs `execution_id`, for a caller that already ended its row:
+  Stop what runs `instance`'s `execution_id`, for a caller that already
+  ended its row:
   the row's terminal write decided, and nothing here does more than
   release.
 
   The run's attempt is told, without waiting for it
-  (`Opus.Attempt.stop_ended/1`), and does the rest of a run it owns for
+  (`Opus.Attempt.stop_ended/2`), and does the rest of a run it owns for
   itself: it kills what runs the run through its worker service, counts
   that kill, gives back what the run held and answers its waiter as the
   row stands; its own check each second does the same for a closer that
@@ -302,28 +310,51 @@ defmodule Opus.Dispatch do
   one counted. Any other holder under the id in `Opus.Registry` is a
   process of this node (a turn root's, a task that has not dispatched
   yet), and is killed; that kill reaches nothing native, and is counted
-  as nothing.
+  as nothing. An entry of another CYFR, or of another opening of this
+  one, is not `instance`'s and is left alone.
 
   A repeat finds no attempt to stop and gives nothing back again.
   """
-  @spec stop(String.t()) :: :ok
-  def stop(execution_id) when is_binary(execution_id) do
-    Attempt.stop_ended(execution_id)
+  @spec stop(Prima.Instance.t(), String.t()) :: :ok
+  def stop(%Prima.Instance{} = instance, execution_id) when is_binary(execution_id) do
+    Attempt.stop_ended(instance, execution_id)
 
-    case Registry.lookup(Opus.Registry, execution_id) do
-      [{_waiter, :admitted}] -> :ok
-      [{holder, {:dispatched, endpoint}}] -> stop_handed_over(holder, endpoint, execution_id)
-      [{pid, _value}] -> Process.exit(pid, :kill)
-      [] -> :ok
+    case own_entry(instance, execution_id) do
+      {_waiter, :admitted} ->
+        :ok
+
+      {holder, {:dispatched, endpoint}} ->
+        stop_handed_over(instance, holder, endpoint, execution_id)
+
+      {pid, _value} ->
+        Process.exit(pid, :kill)
+
+      nil ->
+        :ok
     end
 
     :ok
   end
 
+  # The entry under the id, when its value names `instance`: every entry
+  # carries the CYFR its run is in (`register_waiter/2`, `Opus.TurnRoot`,
+  # `Opus.Attempt`'s hand-over).
+  defp own_entry(instance, execution_id) do
+    case Registry.lookup(Opus.Registry, execution_id) do
+      [{pid, {%Prima.Instance{} = registered, value}}] ->
+        if Prima.Instance.same?(registered, instance), do: {pid, value}
+
+      _none_or_unowned ->
+        nil
+    end
+  end
+
   # The entry of a run handed to its runner is its attempt's own; any other
   # is a waiter's, whose run its attempt and waiter stop.
-  defp stop_handed_over(holder, endpoint, execution_id) do
-    if holder == Attempt.whereis(execution_id), do: WorkerClient.kill(endpoint, execution_id)
+  defp stop_handed_over(instance, holder, endpoint, execution_id) do
+    if holder == Attempt.whereis(instance, execution_id),
+      do: WorkerClient.kill(instance, endpoint, execution_id)
+
     :ok
   end
 
@@ -398,7 +429,8 @@ defmodule Opus.Dispatch do
   # ---------------------------------------------------------------------------
 
   defp dispatch(admitted, endpoint, opts) do
-    registered? = register_waiter(admitted.execution_id)
+    instance = admitted.close.ctx.instance
+    registered? = register_waiter(instance, admitted.execution_id)
 
     try do
       slot_wait = min(admitted.timeout_ms, @slot_wait_ms)
@@ -409,7 +441,7 @@ defmodule Opus.Dispatch do
       started? =
         case Attempt.take_slot(admitted.attempt, class(opts), slot_wait) do
           :ok ->
-            mark_dispatched(admitted.execution_id, endpoint)
+            mark_dispatched(instance, admitted.execution_id, endpoint)
             start(admitted, endpoint)
             true
 
@@ -423,7 +455,13 @@ defmodule Opus.Dispatch do
 
         {:lost, result} ->
           if started?,
-            do: kill_runner(endpoint, admitted.execution_id, admitted.close.ctx.athanor_id)
+            do:
+              kill_runner(
+                instance,
+                endpoint,
+                admitted.execution_id,
+                admitted.close.ctx.athanor_id
+              )
 
           result
       end
@@ -498,7 +536,8 @@ defmodule Opus.Dispatch do
          {:ok, issued} <- sign(admitted),
          claimant = Map.merge(issued.attempt_keys.attempt, %{runner: runner, boot: boot}),
          :ok <- claim_row(admitted, claimant),
-         {:ok, secrets} <- Attempt.attach(admitted.execution_id, claimant),
+         {:ok, secrets} <-
+           Attempt.attach(admitted.close.ctx.instance, admitted.execution_id, claimant),
          :ok <- Attempt.hand_over(admitted.attempt) do
       {:ok, %{assignment: issued.assignment, attempt_keys: issued.attempt_keys, secrets: secrets}}
     else
@@ -524,12 +563,12 @@ defmodule Opus.Dispatch do
 
   defp claim_row(admitted, claimant) do
     case Arca.ExecutionAttempts.claim(
-           Prima.Actor.in_athanor(claimant.athanor_id),
+           Prima.Actor.in_athanor(admitted.close.ctx.instance, claimant.athanor_id),
            claimant.attempt,
            claimant.fence,
            claimant.runner,
            grant: Keyword.fetch!(admitted.close.admission, :grant),
-           verify: &Sanctum.ExecutionStanding.verify/1
+           verify: &Sanctum.ExecutionStanding.verify(admitted.close.ctx.instance, &1)
          ) do
       :ok -> :ok
       {:error, reason} -> refuse(admitted, "the execution could not be claimed", reason)
@@ -544,17 +583,18 @@ defmodule Opus.Dispatch do
   end
 
   # The waiter's entry says how far the run has come, which is what
-  # `stop/1` reads: `:admitted` until its attempt holds its slot, and then
-  # `{:dispatched, endpoint}`, set before the start sets off. A process
-  # that registered the id itself (a background task, before it runs what
-  # it registered) keeps its entry, with the same values.
-  defp register_waiter(execution_id) do
-    case Registry.register(Opus.Registry, execution_id, :admitted) do
+  # `stop/2` reads: `:admitted` until its attempt holds its slot, and then
+  # `{:dispatched, endpoint}`, set before the start sets off, each beside
+  # the CYFR the run is in. A process that registered the id itself (a
+  # background task, before it runs what it registered) keeps its entry,
+  # with the same values.
+  defp register_waiter(instance, execution_id) do
+    case Registry.register(Opus.Registry, execution_id, {instance, :admitted}) do
       {:ok, _owner} ->
         true
 
       {:error, {:already_registered, owner}} when owner == self() ->
-        Registry.update_value(Opus.Registry, execution_id, fn _ -> :admitted end)
+        Registry.update_value(Opus.Registry, execution_id, fn _ -> {instance, :admitted} end)
         false
 
       {:error, {:already_registered, _other}} ->
@@ -563,9 +603,9 @@ defmodule Opus.Dispatch do
   end
 
   # An entry another process holds is not the waiter's to change.
-  defp mark_dispatched(execution_id, endpoint) do
+  defp mark_dispatched(instance, execution_id, endpoint) do
     Registry.update_value(Opus.Registry, execution_id, fn _ ->
-      {:dispatched, endpoint}
+      {instance, {:dispatched, endpoint}}
     end)
 
     :ok
@@ -595,9 +635,9 @@ defmodule Opus.Dispatch do
   # A kill that found a runner is counted. A waiter kills its lost run's
   # runner only after closing the run, so the runner's exit report finds
   # nothing left to lapse.
-  defp kill_runner(endpoint, execution_id, tenant) do
-    if WorkerClient.kill(endpoint, execution_id) == :ok,
-      do: Attempt.note_unreaped(tenant, execution_id)
+  defp kill_runner(instance, endpoint, execution_id, tenant) do
+    if WorkerClient.kill(instance, endpoint, execution_id) == :ok,
+      do: Attempt.note_unreaped(instance, tenant, execution_id)
 
     :ok
   end
@@ -605,7 +645,7 @@ defmodule Opus.Dispatch do
   defp give_back_invoke(ctx, opts) do
     with slot when is_binary(slot) <- opts[:held_invoke],
          %Prima.Authority{} = authority <- opts[:authority] do
-      Sanctum.Authority.release_invoke(authority.budget.id, slot)
+      Sanctum.Authority.release_invoke(ctx.instance, authority.budget.id, slot)
       Charge.give_back(authority, charge: opts[:charge], ctx: ctx)
     end
 

@@ -17,6 +17,7 @@ defmodule Aqua.Runner.RecoveryTableTest do
   alias Aqua.Runner.{RecoveryPolicy, RecoveryTable}
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
+  alias Cyfr.Test.Instances
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -35,6 +36,7 @@ defmodule Aqua.Runner.RecoveryTableTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_rtable_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
@@ -46,7 +48,7 @@ defmodule Aqua.Runner.RecoveryTableTest do
         },
         reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
       )
 
     {:ok, turn} =

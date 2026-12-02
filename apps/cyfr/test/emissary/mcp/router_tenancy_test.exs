@@ -22,6 +22,7 @@ defmodule Emissary.MCP.RouterTenancyTest do
 
   defp make_context(authenticated) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: if(authenticated, do: "test_user", else: nil),
       athanor_id: if(authenticated, do: "ath_test", else: nil),
       permissions: if(authenticated, do: [:*], else: []),
@@ -97,6 +98,7 @@ defmodule Emissary.MCP.RouterTenancyTest do
       # claimed a namespace: a user_id, no authentication.
       ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "github|https://github.com|unclaimed",
           athanor_id: nil,
           permissions: [],

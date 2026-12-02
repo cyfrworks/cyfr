@@ -3,7 +3,7 @@
 
 defmodule Arca.SecurityTransitionsRestoreTest do
   @moduledoc """
-  The declared restore (`Arca.SecurityTransitions.restore/1`): the marker
+  The declared restore (`Arca.SecurityTransitions.restore/2`): the marker
   `cyfr restore` writes is consumed in one transaction that moves every
   row a restored home's authority stands on, and nothing else.
 
@@ -35,7 +35,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp uniq, do: System.unique_integer([:positive])
   defp now, do: DateTime.utc_now()
 
@@ -210,7 +210,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     })
 
     {:ok, %{standing: "removed"}} =
-      Arca.PairedClients.remove(Prima.Actor.in_athanor(athanor_id), id)
+      Arca.PairedClients.remove(Arca.Test.Actor.in_athanor(athanor_id), id)
 
     id
   end
@@ -613,7 +613,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   end
 
   defp takeover(athanor_id, execution) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Arca.Test.Actor.in_athanor(athanor_id)
 
     Arca.ExecutionAttempts.takeover(actor, execution,
       grant: :stored,
@@ -636,14 +636,17 @@ defmodule Arca.SecurityTransitionsRestoreTest do
 
     test "only the system marks a restore" do
       assert {:error, :cross_tenant} =
-               SecurityTransitions.mark_restore(Prima.Actor.in_athanor("ath_x"), :none)
+               SecurityTransitions.mark_restore(Arca.Test.Actor.in_athanor("ath_x"), :none)
 
       assert is_nil(marker())
     end
 
     test "with no marker the transition moves nothing" do
       fixture = home!()
-      assert {:ok, :none} = SecurityTransitions.restore(slot: :none)
+
+      assert {:ok, :none} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
       assert Arca.Repo.exists?(where(Schemas.Session, token_hash: ^hd(fixture.sessions)))
       assert get(Schemas.ApiKey, fixture.key).suspended == false
       assert get(Schemas.DeviceCertificate, fixture.certificate).state == "active"
@@ -666,7 +669,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert %DateTime{} = admin_at = get(Schemas.User, fixture.alice.id).platform_admin_at
       restore_id = marked!()
 
-      assert {:ok, change} = SecurityTransitions.restore(slot: :none)
+      assert {:ok, change} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
       assert change.restore_id == restore_id
 
       # Every standing is raised.
@@ -796,13 +801,17 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     test "is applied once: a boot after it finds no marker and moves nothing again" do
       fixture = home!()
       restore_id = marked!()
-      assert {:ok, %{restore_id: ^restore_id}} = SecurityTransitions.restore(slot: :none)
+
+      assert {:ok, %{restore_id: ^restore_id}} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
       # The person re-enabled their key since; a second boot leaves it.
       Arca.Repo.update_all(where(Schemas.ApiKey, id: ^fixture.key), set: [suspended: false])
       generation = get(Schemas.User, fixture.alice.id).security_generation
 
-      assert {:ok, :none} = SecurityTransitions.restore(slot: :none)
+      assert {:ok, :none} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
       assert get(Schemas.ApiKey, fixture.key).suspended == false
       assert get(Schemas.User, fixture.alice.id).security_generation == generation
     end
@@ -812,11 +821,15 @@ defmodule Arca.SecurityTransitionsRestoreTest do
 
       # Before the restore, a successor would take the open run up.
       marked!()
-      assert {:ok, _change} = SecurityTransitions.restore(slot: :none)
+
+      assert {:ok, _change} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
       # The profile is re-consented, and the home boots again.
       Arca.Repo.update_all(where(Schemas.Profile, id: ^fixture.profile), set: [status: "active"])
-      assert {:ok, :none} = SecurityTransitions.restore(slot: :none)
+
+      assert {:ok, :none} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
       # The lapsed rows are the one failure a successor may take up, and
       # the stamp each carries no longer stands.
@@ -831,7 +844,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     test "a run admitted after the restore is taken up like any other" do
       fixture = home!()
       marked!()
-      assert {:ok, _change} = SecurityTransitions.restore(slot: :none)
+
+      assert {:ok, _change} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
       {execution, _attempt} = run!(fixture.own.id, fixture.alice.id, "running", "running")
       assert {:ok, %{attempt: %{state: "running"}}} = takeover(fixture.own.id, execution)
@@ -848,7 +863,8 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       restore_id = marked!()
       trigger = fail_on!("paired_clients", "UPDATE")
 
-      assert {:error, :database_error} = SecurityTransitions.restore(slot: :none)
+      assert {:error, :database_error} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
       # Nothing moved, and the marker stays for the next boot.
       assert Arca.Repo.exists?(where(Schemas.Session, token_hash: ^hd(fixture.sessions)))
@@ -860,8 +876,13 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       assert %{value: ^restore_id} = marker()
 
       clear_failure!(trigger)
-      assert {:ok, %{restore_id: ^restore_id}} = SecurityTransitions.restore(slot: :none)
-      assert {:ok, :none} = SecurityTransitions.restore(slot: :none)
+
+      assert {:ok, %{restore_id: ^restore_id}} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
+      assert {:ok, :none} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
       assert get(Schemas.PairedClient, fixture.passkey).standing == "suspended"
       assert get(Schemas.DeviceCertificate, fixture.certificate).state == "revoked"
     end
@@ -872,7 +893,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       trigger = skip_on!("api_keys", "UPDATE")
 
       try do
-        assert {:error, :postcondition_failed} = SecurityTransitions.restore(slot: :none)
+        assert {:error, :postcondition_failed} =
+                 SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
         assert get(Schemas.PairedClient, fixture.passkey).standing == "active"
         assert marker()
       after
@@ -886,7 +909,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       trigger = skip_on!("shares", "UPDATE")
 
       try do
-        assert {:error, :postcondition_failed} = SecurityTransitions.restore(slot: :none)
+        assert {:error, :postcondition_failed} =
+                 SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
         assert get(Schemas.Share, fixture.share).status == "active"
         assert get(Schemas.VaultEntry, fixture.vault).status == "active"
         assert marker()
@@ -901,7 +926,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       trigger = skip_on!("invitations", "UPDATE")
 
       try do
-        assert {:error, :postcondition_failed} = SecurityTransitions.restore(slot: :none)
+        assert {:error, :postcondition_failed} =
+                 SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
+
         assert get(Schemas.Invitation, fixture.invitation).revoked_at == nil
         assert get(Schemas.PairedClient, fixture.passkey).standing == "active"
         assert marker()
@@ -915,7 +942,9 @@ defmodule Arca.SecurityTransitionsRestoreTest do
       marked!()
       lost = %{node: "node-gone", owner: "boot-gone", generation: 1, fence: 1}
 
-      assert {:error, :slot_lost} = SecurityTransitions.restore(slot: lost)
+      assert {:error, :slot_lost} =
+               SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: lost)
+
       assert get(Schemas.ApiKey, fixture.key).suspended == false
       assert marker()
     end
@@ -929,7 +958,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     setup do
       fixture = home!()
       marked!()
-      {:ok, _change} = SecurityTransitions.restore(slot: :none)
+      {:ok, _change} = SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
       %{fixture: fixture}
     end
 
@@ -948,7 +977,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
 
     test "only the system reads a person's checklist" do
       assert {:error, :cross_tenant} =
-               SecurityTransitions.restore_checklist(Prima.Actor.in_athanor("ath_x"), "usr_x")
+               SecurityTransitions.restore_checklist(Arca.Test.Actor.in_athanor("ath_x"), "usr_x")
     end
   end
 

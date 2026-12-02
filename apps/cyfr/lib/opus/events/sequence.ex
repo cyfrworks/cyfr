@@ -9,13 +9,16 @@ defmodule Opus.Events.Sequence do
   delta between two durable events rides a sub-sequence under the last
   durable number — `<durable>.<n>`, `n` starting at 1 for each new
   durable prefix — and is never replayed after a restart. The counter
-  is keyed by `{execution_id, durable}`: a prefix already emitted keeps
-  its count whatever is published later for an older one, and every
-  emitter under one root shares the numbering. `next/2` is a single
-  atomic ETS increment; `forget/1` retires every prefix of a finished
-  stream.
+  is keyed by `{cyfr_id, execution_id, durable}`: a prefix already
+  emitted keeps its count whatever is published later for an older one,
+  every emitter under one root shares the numbering, and a run of the
+  same id in another CYFR numbers its own. `next/3` is a single atomic
+  ETS increment; `forget/2` retires every prefix of a finished stream.
+  Each takes the CYFR the stream belongs to; every opening of one CYFR
+  shares its counters, as it shares its file.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
 
   require Logger
@@ -25,18 +28,17 @@ defmodule Opus.Events.Sequence do
   def start_link(_opts), do: GenServer.start_link(__MODULE__, :ok, name: __MODULE__)
 
   @doc """
-  The next delta number under `durable` for `execution_id`, starting at 1.
+  The next delta number under `durable` for `instance`'s `execution_id`,
+  starting at 1.
   Raises when the counter table is absent: a delta is never numbered
   outside the stream's one counter.
   """
-  @spec next(String.t(), non_neg_integer()) :: pos_integer()
-  def next(execution_id, durable) when is_binary(execution_id) and is_integer(durable) do
-    case :ets.update_counter(
-           @table,
-           {execution_id, durable},
-           {2, 1},
-           {{execution_id, durable}, 0}
-         ) do
+  @spec next(Prima.Instance.t(), String.t(), non_neg_integer()) :: pos_integer()
+  def next(%Prima.Instance{id: cyfr}, execution_id, durable)
+      when is_binary(execution_id) and is_integer(durable) do
+    key = {cyfr, execution_id, durable}
+
+    case :ets.update_counter(@table, key, {2, 1}, {key, 0}) do
       n when is_integer(n) and n > 0 -> n
     end
   end
@@ -48,19 +50,19 @@ defmodule Opus.Events.Sequence do
   raises: a table that is absent, its owner restarting, holds no counters
   to drop, and the call logs that and answers `:ok`.
   """
-  @spec forget(String.t()) :: :ok
-  def forget(execution_id) when is_binary(execution_id) do
+  @spec forget(Prima.Instance.t(), String.t()) :: :ok
+  def forget(%Prima.Instance{id: cyfr}, execution_id) when is_binary(execution_id) do
     case :ets.whereis(@table) do
       :undefined -> absent(execution_id)
-      table -> drop(table, execution_id)
+      table -> drop(table, cyfr, execution_id)
     end
   end
 
   # The owner can exit between the lookup above and this delete, and the
   # table goes with it: a table that is gone holds nothing to drop. Any
   # other failure raises.
-  defp drop(table, execution_id) do
-    :ets.match_delete(table, {{execution_id, :_}, :_})
+  defp drop(table, cyfr, execution_id) do
+    :ets.match_delete(table, {{cyfr, execution_id, :_}, :_})
     :ok
   rescue
     error in ArgumentError ->
@@ -79,15 +81,15 @@ defmodule Opus.Events.Sequence do
   end
 
   @doc """
-  Raise the counter of `{execution_id, durable}` to at least `floor` —
+  Raise the counter of `instance`'s `{execution_id, durable}` to at least `floor` —
   never lower it. A buffer resuming from its cache floors the prefix it
   last numbered, so a counter table that restarted mid-run does not
   re-number under deltas already in the replay window.
   """
-  @spec reseed(String.t(), non_neg_integer(), non_neg_integer()) :: :ok
-  def reseed(execution_id, durable, floor)
+  @spec reseed(Prima.Instance.t(), String.t(), non_neg_integer(), non_neg_integer()) :: :ok
+  def reseed(%Prima.Instance{id: cyfr}, execution_id, durable, floor)
       when is_binary(execution_id) and is_integer(durable) and is_integer(floor) and floor >= 0 do
-    key = {execution_id, durable}
+    key = {cyfr, execution_id, durable}
 
     # A tuple in a match specification's body is an expression, so the key
     # is written back as a constant.

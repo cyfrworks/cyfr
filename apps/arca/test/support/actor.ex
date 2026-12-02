@@ -14,6 +14,14 @@ defmodule Arca.Test.Actor do
 
   @athanor_id "ath_test"
 
+  @doc """
+  The CYFR every actor here acts in: the suite's open instance
+  (`Arca.Test.SuiteBoot.instance/0`). `local/1` and `platform/1` take
+  `instance:` for a case that acts in another.
+  """
+  @spec instance() :: Prima.Instance.t()
+  def instance, do: Arca.Test.SuiteBoot.instance()
+
   @doc "The athanor `local/0` works in, and the one the suite seeds."
   @spec athanor_id() :: String.t()
   def athanor_id, do: @athanor_id
@@ -25,6 +33,7 @@ defmodule Arca.Test.Actor do
   @spec local(keyword()) :: Prima.Actor.t()
   def local(opts \\ []) do
     %Prima.Actor{
+      instance: Keyword.get_lazy(opts, :instance, &instance/0),
       athanor_id: Keyword.get(opts, :athanor_id, @athanor_id),
       user_id: Keyword.get(opts, :user_id, "local|local|testns"),
       authenticated: true,
@@ -40,7 +49,7 @@ defmodule Arca.Test.Actor do
   @spec platform(keyword()) :: Prima.Actor.t()
   def platform(opts \\ []) do
     %Prima.Actor{
-      Prima.Actor.system()
+      Prima.Actor.system(Keyword.get_lazy(opts, :instance, &instance/0))
       | athanor_id: Keyword.get(opts, :athanor_id),
         user_id: Keyword.get(opts, :user_id)
     }
@@ -87,7 +96,10 @@ defmodule Arca.Test.Actor do
   @spec grant(String.t()) :: Prima.ExecutionGrant.t()
   def grant(athanor_id \\ @athanor_id) do
     generation =
-      case Arca.ExecutionStanding.current(Prima.Actor.in_athanor(athanor_id), athanor_id) do
+      case Arca.ExecutionStanding.current(
+             Prima.Actor.in_athanor(instance(), athanor_id),
+             athanor_id
+           ) do
         {:ok, %{security_generation: generation}} -> generation
         _none -> 1
       end
@@ -103,7 +115,7 @@ defmodule Arca.Test.Actor do
   """
   @spec verify(Prima.ExecutionGrant.t()) :: :ok | {:error, :not_standing | :unavailable}
   def verify(%Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}) do
-    case Arca.ExecutionStanding.locked(Prima.Actor.in_athanor(athanor_id), athanor_id) do
+    case Arca.ExecutionStanding.locked(Prima.Actor.in_athanor(instance(), athanor_id), athanor_id) do
       {:ok, %{status: "active", security_generation: ^generation}} -> :ok
       {:ok, _retired} -> {:error, :not_standing}
       {:error, _reason} -> {:error, :unavailable}
@@ -112,7 +124,7 @@ defmodule Arca.Test.Actor do
 
   @doc "A bare tenant caller — an athanor, and nothing else."
   @spec in_athanor(String.t()) :: Prima.Actor.t()
-  def in_athanor(athanor_id), do: Prima.Actor.in_athanor(athanor_id)
+  def in_athanor(athanor_id), do: Prima.Actor.in_athanor(instance(), athanor_id)
 
   @doc """
   The `athanors` row `local/0` names, minted if the suite has not already.
@@ -125,7 +137,7 @@ defmodule Arca.Test.Actor do
   # repository. Seeded once per run, outside any sandbox, so every caller
   # that names one works against a real (active) row. The roster lives
   # here because an `athanors` row is this layer's; the identity domain's
-  # own fixture seeds it through `seed_athanors!/0` below.
+  # own fixture seeds it through `seed_athanors!/1` below.
   @well_known [
     {"ath_test", "test"},
     {"ath_a", "ath-a"},
@@ -147,17 +159,20 @@ defmodule Arca.Test.Actor do
   ]
 
   @doc """
-  Insert the well-known test athanor rows (idempotent). Called from each
-  app's `test_helper.exs` after the migrations ran, before ExUnit starts.
+  Insert the well-known test athanor rows into `instance`'s file
+  (idempotent): the suite's seed (`Arca.Test.SuiteBoot.boot!/1`'s
+  `:seed`), called bound to `instance`, the suite's own CYFR or a second
+  one opened beside it.
   """
-  @spec seed_athanors!() :: :ok
-  def seed_athanors! do
+  @spec seed_athanors!(Prima.Instance.t()) :: :ok
+  def seed_athanors!(%Prima.Instance{} = instance) do
     # Outside the sandbox: the rows must be committed and visible to every
     # test's connection, and the pool may already be in manual mode when a
-    # second app's helper runs in the same BEAM.
+    # second app's helper runs in the same BEAM. Inside the binding,
+    # `Arca.Repo` is `instance`'s pool.
     Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fn ->
       for {id, slug} <- @well_known do
-        ensure_athanor_row(id, name: "Test #{slug}", slug: slug)
+        ensure_athanor_row(id, name: "Test #{slug}", slug: slug, instance: instance)
       end
     end)
 
@@ -183,12 +198,13 @@ defmodule Arca.Test.Actor do
   defp owner_of(_athanor_id), do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   @doc """
-  Insert an `athanors` row so settings-bearing paths can resolve it.
+  Insert an `athanors` row so settings-bearing paths can resolve it, in
+  the file of `opts[:instance]` (the suite's CYFR by default).
   Idempotent.
   """
   @spec ensure_athanor_row(String.t(), keyword()) :: Arca.Schemas.Athanor.t()
   def ensure_athanor_row(athanor_id, opts \\ []) do
-    system = Prima.Actor.system()
+    system = Prima.Actor.system(Keyword.get_lazy(opts, :instance, &instance/0))
 
     case Arca.Athanors.get(system, athanor_id) do
       {:ok, athanor} ->
@@ -243,7 +259,7 @@ defmodule Arca.Test.Actor do
         inc: [security_generation: 1]
       )
 
-    {:ok, athanor} = Arca.Athanors.get(Prima.Actor.system(), athanor_id)
+    {:ok, athanor} = Arca.Athanors.get(Prima.Actor.system(instance()), athanor_id)
     athanor
   end
 end

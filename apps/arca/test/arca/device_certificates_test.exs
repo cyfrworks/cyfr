@@ -25,28 +25,18 @@ defmodule Arca.DeviceCertificatesTest do
     Arca.Test.Sandbox.setup!(tags)
     hold_slot!()
     athanor = "ath_dct_#{System.unique_integer([:positive])}"
-    {:ok, actor: Prima.Actor.in_athanor(athanor), person: person!()}
+    {:ok, actor: Arca.Test.Actor.in_athanor(athanor), person: person!()}
   end
-
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
 
   # The writes under test are fenced by the member's slot: a claimant runs
   # and this member holds its slot. The process-wide standing and the claim
   # switch are restored after each case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -55,7 +45,7 @@ defmodule Arca.DeviceCertificatesTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
@@ -65,7 +55,7 @@ defmodule Arca.DeviceCertificatesTest do
 
     {:ok, person} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         %{
           id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           first_seen_at: now,
@@ -155,7 +145,7 @@ defmodule Arca.DeviceCertificatesTest do
     {:ok, _} = PairedClients.revoke(actor, client.id)
     assert {:error, :client_not_active} = DeviceCertificates.record(actor, attrs(client, person))
 
-    elsewhere = Prima.Actor.in_athanor("ath_dct_other_#{System.unique_integer([:positive])}")
+    elsewhere = Arca.Test.Actor.in_athanor("ath_dct_other_#{System.unique_integer([:positive])}")
     fresh = device_client!(actor, person)
 
     assert {:error, :client_not_active} =
@@ -243,7 +233,7 @@ defmodule Arca.DeviceCertificatesTest do
     assert {:ok, %{status: "revoked"} = revoked} = DeviceCertificates.revoke(actor, cert.id)
     assert {:ok, ^revoked} = DeviceCertificates.revoke(actor, cert.id)
 
-    other = Prima.Actor.in_athanor("ath_dct_elsewhere")
+    other = Arca.Test.Actor.in_athanor("ath_dct_elsewhere")
     assert {:error, :not_found} = DeviceCertificates.revoke(other, cert.id)
     assert {:error, :not_found} = DeviceCertificates.get(other, cert.id)
   end
@@ -259,7 +249,7 @@ defmodule Arca.DeviceCertificatesTest do
   end
 
   test "an actor with no athanor is refused" do
-    system = Prima.Actor.system()
+    system = Arca.Test.Actor.platform()
     assert {:error, :no_athanor} = DeviceCertificates.record(system, %{})
     assert {:error, :no_athanor} = DeviceCertificates.list(system, [])
     assert {:error, :no_athanor} = DeviceCertificates.revoke(system, "dct_x")

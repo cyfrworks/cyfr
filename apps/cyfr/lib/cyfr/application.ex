@@ -14,6 +14,9 @@ defmodule Cyfr.Application do
       Aqua,
       Opus,
       Emissary,
+      # For `Emissary.Web.participants/0`: the composition root installs
+      # every web layer's participants.
+      Emissary.Web,
       Prism,
       PrismWeb,
       CyfrWeb,
@@ -29,10 +32,6 @@ defmodule Cyfr.Application do
 
   @impl true
   def start(_type, _args) do
-    # A stop in this VM may have marked the LiveView socket draining; a
-    # start serves `/live` again.
-    :ok = CyfrWeb.LiveSocket.undrain()
-
     # The five ports' one write each, before every domain this
     # application starts: each declaring module reads its implementation
     # from the term written here, and an uninstalled port raises where it
@@ -54,6 +53,21 @@ defmodule Cyfr.Application do
     })
 
     Cyfr.Instances.Resolver.install!(Application.fetch_env!(:cyfr, :instance_resolver))
+
+    # What every opening's close waits for, settles and deletes: the
+    # domains first, then Sanctum, then Arca (`Prima.InstanceParticipant`).
+    Cyfr.Instances.install_participants!(
+      Cyfr.participants() ++
+        CyfrWeb.participants() ++
+        Emissary.Web.participants() ++
+        Opus.participants() ++
+        Aqua.participants() ++
+        Compendium.participants() ++
+        Emissary.participants() ++
+        Prism.participants() ++
+        Sanctum.participants() ++
+        Arca.participants()
+    )
 
     # The validator every reagent passes before it is stored as
     # runnable: checked here, so a member that cannot validate does not
@@ -163,7 +177,7 @@ defmodule Cyfr.Application do
   @impl true
   def prep_stop(state) do
     # A graceful stop refuses before it drains. Here, before the tree
-    # stops, the LiveView socket starts refusing every connect, and then
+    # stops, the LiveView socket of each open CYFR starts refusing every connect, and then
     # the endpoint's listening ports close: a new connection is refused at
     # once, and every connection already open stays. The tree then stops:
     # the LiveView socket's drainer tells the tabs it holds to reconnect,
@@ -173,9 +187,18 @@ defmodule Cyfr.Application do
     # the endpoint's drain (`shutdown_timeout`, `config/config.exs`). This
     # also runs when the tree has already died, where the endpoint serves
     # nothing and there is nothing to close.
-    :ok = CyfrWeb.LiveSocket.drain()
+    :ok = drain_live_sockets()
     _ = suspend_endpoint(CyfrWeb.Endpoint)
     state
+  end
+
+  # Each open CYFR's LiveView socket marked draining
+  # (`CyfrWeb.LiveSocket.drain/1`). A tree that already died holds no
+  # openings' registry, and serves nothing to drain.
+  defp drain_live_sockets do
+    Enum.each(Cyfr.Instances.open_instances(), &CyfrWeb.LiveSocket.drain/1)
+  rescue
+    ArgumentError -> :ok
   end
 
   @doc """
@@ -611,10 +634,10 @@ defmodule Cyfr.Application do
   """
   @spec open_at_boot() :: :ignore | {:error, {:not_opened, String.t(), term()}}
   def open_at_boot do
-    Enum.reduce_while(Cyfr.Instances.Resolver.boot(), :ignore, fn description, :ignore ->
+    Enum.reduce_while(Cyfr.Instances.Resolver.boot(), {:ok, []}, fn description, {:ok, opened} ->
       case Cyfr.Instances.open(description) do
-        {:ok, _instance} ->
-          {:cont, :ignore}
+        {:ok, instance} ->
+          {:cont, {:ok, [instance | opened]}}
 
         {:error, reason} ->
           Logger.error("[Cyfr] FATAL: CYFR #{description.id} did not open: " <> refusal(reason))
@@ -622,8 +645,8 @@ defmodule Cyfr.Application do
       end
     end)
     |> case do
-      :ignore ->
-        notice_if_no_person()
+      {:ok, opened} ->
+        Enum.each(Enum.reverse(opened), &notice_if_no_person/1)
         warn_if_one_athanor_fills_the_slots()
         :ignore
 
@@ -735,7 +758,7 @@ defmodule Cyfr.Application do
   # The seed offer's child spec, read by the shutdown census, which the
   # suite's boot (boot work off) does not start.
   def seed_offer_spec do
-    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/0}, restart: :temporary)
+    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/1}, restart: :temporary)
   end
 
   # The seed offer and the no-person notice are boot work, which a test
@@ -920,10 +943,10 @@ defmodule Cyfr.Application do
   # with the token. The sandboxed test boot, which holds no database
   # connection here, skips it, and a store that cannot answer says
   # nothing rather than blocking the boot.
-  defp notice_if_no_person do
+  defp notice_if_no_person(instance) do
     if boot_work?() do
-      case Sanctum.Tenancy.Users.list_by_id(limit: 1) do
-        {:ok, []} -> Logger.warning(not_set_up_marker() <> " " <> not_set_up_notice())
+      case Sanctum.Tenancy.Users.list_by_id(instance, limit: 1) do
+        {:ok, []} -> Logger.warning(not_set_up_marker() <> " " <> not_set_up_notice(instance))
         _people_or_unanswered -> :ok
       end
     end
@@ -941,14 +964,14 @@ defmodule Cyfr.Application do
   def not_set_up_marker, do: "[Cyfr] Not set up:"
 
   @doc false
-  @spec not_set_up_notice() :: String.t()
-  def not_set_up_notice do
-    if is_nil(Application.get_env(:sanctum, :setup_token)) do
+  @spec not_set_up_notice(Prima.Instance.t()) :: String.t()
+  def not_set_up_notice(%Prima.Instance{} = instance) do
+    if is_nil(Sanctum.setup_token(instance)) do
       "no one is set up on this CYFR yet, and CYFR_SETUP_TOKEN is unset, so no one can " <>
         "set it up: `cyfr init` writes one into .env."
     else
       "no one is set up on this CYFR yet. Its first person, who administers it, opens " <>
-        "the setup link `cyfr init` printed (#{Sanctum.shared_address()}/setup#…), or presses Open CYFR " <>
+        "the setup link `cyfr init` printed (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
         "in the CYFR app that set it up."
     end
   end

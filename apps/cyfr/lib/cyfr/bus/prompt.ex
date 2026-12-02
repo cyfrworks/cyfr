@@ -10,6 +10,9 @@ defmodule Cyfr.Bus.Prompt do
   `facts/1`. It carries the record's public `ref` and its `expires_at`, and
   nothing of what the record says: a surface reads the record by its ref
   from the kind's owner, under its own session.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -24,7 +27,7 @@ defmodule Cyfr.Bus.Prompt do
   @fields [:ref, :expires_at]
 
   @enforce_keys [:athanor_id, :kind, :fact]
-  defstruct [:athanor_id, :kind, :fact | @fields]
+  defstruct [:instance, :athanor_id, :kind, :fact | @fields]
 
   @type kind :: :confirmation | :question
 
@@ -39,6 +42,7 @@ defmodule Cyfr.Bus.Prompt do
           | :withdrawn
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           fact: fact(),

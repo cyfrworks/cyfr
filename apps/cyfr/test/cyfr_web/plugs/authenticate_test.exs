@@ -16,16 +16,19 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
 
   alias CyfrWeb.Plugs.Authenticate
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   # The plug as a pipeline mounts it: its options through `init/1`.
   # The plug as a request reaches it through the loopback listener, which
-  # tags it (`CyfrWeb.Ingress`) unless the test tagged it itself.
+  # tags it (`CyfrWeb.Ingress`) unless the test tagged it itself, and
+  # admitted for the suite's CYFR.
   defp authenticate(conn, opts \\ []) do
     conn =
       if Sanctum.ClientIp.ingress(conn),
         do: conn,
         else: Sanctum.ClientIp.put_ingress(conn, :loopback)
 
-    Authenticate.call(conn, Authenticate.init(opts))
+    Authenticate.call(admitted(conn), Authenticate.init(opts))
   end
 
   # A person admitted by their account, their head cached here
@@ -34,7 +37,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
   # refresh past its bound, and a session of theirs. Answers its token.
   defp remote_session! do
     n = System.unique_integer([:positive])
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Cyfr.Test.SanctumValues.exposure!(instance(), :public)
 
     {:ok, user} =
       Sanctum.Test.People.linked(%{
@@ -49,6 +52,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
     {:ok, session} =
       Sanctum.TestContext.create_session(
         Sanctum.Context.build(
+          instance: instance(),
           user_id: user.id,
           athanor_id: athanor.id,
           provider: "passkey",
@@ -76,12 +80,13 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
           verified: true
         })
 
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "testns")
+      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance(), user, "testns")
 
       # From admission on the person is named by their own id, and a
       # restored session is revalidated against their own athanor.
       ctx =
         Sanctum.Context.build(
+          instance: instance(),
           user_id: user.id,
           email: "hydrate@example.com",
           provider: "test",
@@ -102,7 +107,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       assert conn.assigns[:context].user_id == user.id
       assert conn.assigns[:context].auth_method == :session
 
-      Sanctum.Session.destroy(session.token, :loopback)
+      Sanctum.Session.destroy(instance(), session.token, :loopback)
     end
 
     # The establish memo bounds establishing, not validating: a context it
@@ -112,7 +117,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       Application.put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
 
       on_exit(fn ->
-        Arca.Cache.delete_match({:established, :_, :_})
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_established(instance(), :_))
 
         case original do
           {:ok, value} -> Application.put_env(:sanctum, :caller_memo_ttl_ms, value)
@@ -121,8 +126,14 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       end)
 
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-      assert {:ok, _} = Sanctum.Caller.establish(session.token, refresh: false, entry: :loopback)
+      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
+
+      assert {:ok, _} =
+               Sanctum.Caller.establish(instance(), session.token,
+                 refresh: false,
+                 entry: :loopback
+               )
+
       session
     end
 
@@ -134,7 +145,12 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       # Revoked with nobody told: the memo still holds the context.
       hash = Sanctum.Session.token_hash(session.token)
       Arca.Repo.delete_all(from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
-      assert {:ok, _} = Sanctum.Caller.establish(session.token, refresh: false, entry: :loopback)
+
+      assert {:ok, _} =
+               Sanctum.Caller.establish(instance(), session.token,
+                 refresh: false,
+                 entry: :loopback
+               )
 
       conn =
         conn
@@ -163,7 +179,11 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
 
       # The memo still answers establish; the revalidation cannot be answered.
-      assert {:ok, _} = Sanctum.Caller.establish(session.token, refresh: false, entry: :loopback)
+      assert {:ok, _} =
+               Sanctum.Caller.establish(instance(), session.token,
+                 refresh: false,
+                 entry: :loopback
+               )
 
       conn =
         conn
@@ -259,7 +279,10 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
     @tag auth: :person
     test "the case's conn carries a session's bearer only under `auth: :person`", %{conn: conn} do
       assert ["Bearer " <> token] = get_req_header(conn, "authorization")
-      assert {:ok, ctx} = Sanctum.Caller.establish(token, refresh: false, entry: :loopback)
+
+      assert {:ok, ctx} =
+               Sanctum.Caller.establish(instance(), token, refresh: false, entry: :loopback)
+
       assert ctx.user_id == Arca.Test.Actor.owner_id()
 
       assert get_req_header(conn_for(%{async: false, auth: :none}), "authorization") == []
@@ -281,20 +304,6 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
 
   describe "API key authentication" do
     setup do
-      # Use a temp directory for API key tests
-      test_dir =
-        Path.join(
-          System.tmp_dir!(),
-          "cyfr_api_key_mcp_test_#{System.unique_integer([:positive])}"
-        )
-
-      File.mkdir_p!(test_dir)
-
-      # Store original configs
-      original_base_path = Application.get_env(:arca, :base_path)
-
-      Application.put_env(:arca, :base_path, test_dir)
-
       # Create a test API key
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
 
@@ -303,17 +312,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
           name: "test-mcp-key"
         })
 
-      on_exit(fn ->
-        File.rm_rf!(test_dir)
-
-        if original_base_path do
-          Application.put_env(:arca, :base_path, original_base_path)
-        else
-          Application.delete_env(:arca, :base_path)
-        end
-      end)
-
-      {:ok, test_dir: test_dir, api_key: key_result.api_key}
+      {:ok, api_key: key_result.api_key}
     end
 
     test "a key whose creator names nobody is refused at the plug", %{
@@ -386,7 +385,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       # Stateless auth: the credential travels on the request itself, so no
       # server-side MCP session is created and nothing is cached.
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
+      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
 
       conn =
         conn
@@ -403,8 +402,8 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       # The bearer path reads the row on every request, so revocation takes
       # effect on the next call rather than when a cache entry expires.
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-      {:ok, :removed} = Sanctum.Session.destroy(session.token, :loopback)
+      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
+      {:ok, :removed} = Sanctum.Session.destroy(instance(), session.token, :loopback)
 
       conn =
         conn
@@ -453,6 +452,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
       {:ok, session} =
         Sanctum.TestContext.create_session(
           Sanctum.Context.build(
+            instance: instance(),
             user_id: person.id,
             provider: "github",
             athanor_id: athanor.id,

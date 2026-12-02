@@ -17,11 +17,11 @@ defmodule Sanctum.TinctureAuth do
   signed, opaque and URL-safe, carrying no secret, stable for one person,
   one version digest and one window under one source, and held to that
   source's rows at every fetch (`mint_asset_credential/2`,
-  `verify_asset_credential/2`). The window is the platform setting
+  `verify_asset_credential/3`). The window is the platform setting
   `asset_credential_window_s`, capped by the source's remaining life. A
   canvas's page is served under the same credential, for the frame
   its path names, read under that credential's authority and held to its
-  version (`page_frame/2`).
+  version (`page_frame/3`).
 
   A frame the shell opens holds a **frame credential**: a bearer naming
   one row of `Arca.FrameCredentials`, which is its standing on every
@@ -31,7 +31,7 @@ defmodule Sanctum.TinctureAuth do
   suspends, resumes, renews and revokes it here; a standing transition
   revokes it in its own transaction (`Arca.SecurityTransitions`); every use
   reads the row and the standing again (`mint_frame_credential/5`,
-  `verify_frame_credential/2`, `suspend_frame/2`, `resume_frame/2`,
+  `verify_frame_credential/3`, `suspend_frame/2`, `resume_frame/2`,
   `renew_frame/2`, `revoke_frame/2`).
 
   A resume and a renew rotate the bearer, never extend it: each signs a
@@ -50,7 +50,7 @@ defmodule Sanctum.TinctureAuth do
   trialled (`consume_validation/3`).
 
   Minting and every use hold a credential to the rows its source names as
-  they are now (`Sanctum.Caller.derived_standing/2`): a source logged out,
+  they are now (`Sanctum.Caller.derived_standing/3`): a source logged out,
   deleted, expired, revoked or rotated, a person denied and allowed again,
   an athanor archived and reopened, or an athanor no longer the person's,
   refuses it for good. Only a person's session or key context mints, on a member that holds
@@ -144,7 +144,8 @@ defmodule Sanctum.TinctureAuth do
   # cached check alone stands for its ownership, a stated limit: what a
   # stale member mints is bounded by its source session or key, whose
   # rows every fetch reads again.
-  defp owner, do: if(Arca.ControlPlane.held?(), do: :ok, else: {:error, :not_owner})
+  defp owner(instance),
+    do: if(Arca.ControlPlane.held?(instance), do: :ok, else: {:error, :not_owner})
 
   # A person's session or an athanor's key, as established — never a
   # frame's context.
@@ -243,13 +244,16 @@ defmodule Sanctum.TinctureAuth do
           {:ok, %{credential: String.t(), expires_at: DateTime.t()}}
           | {:error, mint_refusal() | :invalid_window | :invalid_version}
   def mint_asset_credential(%Context{} = ctx, version_digest) do
-    with :ok <- owner(),
+    with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
          :ok <- version_digest(version_digest),
-         {:ok, window} <- setting("asset_credential_window_s", :invalid_window),
+         {:ok, window} <- setting(ctx.instance, "asset_credential_window_s", :invalid_window),
          {:ok, claims} <- claims(ctx),
          {:ok, %{now: now, source_expires_at: source}} <-
-           Sanctum.Caller.derived_standing(claims, client_ip: ctx.client_ip, entry: ctx.entry) do
+           Sanctum.Caller.derived_standing(ctx.instance, claims,
+             client_ip: ctx.client_ip,
+             entry: ctx.entry
+           ) do
       {start, expires} = asset_expiry(DateTime.to_unix(now), window, source)
 
       if expires > DateTime.to_unix(now) do
@@ -278,12 +282,12 @@ defmodule Sanctum.TinctureAuth do
 
   Refused with `:invalid_credential` for anything this server did not
   sign as an asset credential, `:expired_credential` past its window, and
-  as `Sanctum.Caller.derived_standing/2` refuses when its source was
+  as `Sanctum.Caller.derived_standing/3` refuses when its source was
   retired or its person or athanor changed standing since: a retirement
   refuses every later fetch. A remote person's session source pauses it
   as `:identity_stale` while their identity cannot be confirmed fresh.
   """
-  @spec verify_asset_credential(String.t(), keyword()) ::
+  @spec verify_asset_credential(Prima.Instance.t(), String.t(), keyword()) ::
           {:ok, asset_authority()}
           | {:error,
              :invalid_credential
@@ -293,11 +297,11 @@ defmodule Sanctum.TinctureAuth do
              | :ip_not_allowed
              | :identity_stale
              | :unavailable}
-  def verify_asset_credential(credential, opts \\ [])
+  def verify_asset_credential(%Prima.Instance{} = instance, credential, opts \\ [])
       when is_binary(credential) and is_list(opts) do
     with {:ok, claims, version_digest, expires} <- asset_claims(credential),
          {:ok, %{now: now}} <-
-           Sanctum.Caller.derived_standing(claims,
+           Sanctum.Caller.derived_standing(instance, claims,
              client_ip: Keyword.get(opts, :client_ip),
              entry: Keyword.get(opts, :entry)
            ) do
@@ -340,8 +344,8 @@ defmodule Sanctum.TinctureAuth do
   # A positive number of seconds from the platform settings: anything else
   # — no value, zero, a store that was never installed — is `absent`, and
   # a store that cannot answer is `:unavailable`.
-  defp setting(key, absent) do
-    case Arca.PlatformSettings.effective(key) do
+  defp setting(instance, key, absent) do
+    case Arca.PlatformSettings.effective(instance, key) do
       {:ok, seconds} when is_integer(seconds) and seconds > 0 -> {:ok, seconds}
       {:error, :unavailable} -> {:error, :unavailable}
       _absent -> {:error, absent}
@@ -487,16 +491,19 @@ defmodule Sanctum.TinctureAuth do
       do: mint_frame(ctx, reference, version_digest, grant_revision, frame_id, :validation)
 
   defp mint_frame(ctx, reference, version_digest, grant_revision, frame_id, mode) do
-    with :ok <- owner(),
+    with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
          :ok <- frame_id(frame_id),
          :ok <- tincture_version(reference),
          :ok <- version_digest(version_digest),
          :ok <- grant_revision(grant_revision),
-         {:ok, lifetime} <- frame_lifetime(mode),
+         {:ok, lifetime} <- frame_lifetime(ctx.instance, mode),
          {:ok, claims} <- claims(ctx),
          {:ok, %{now: now, source_expires_at: source}} <-
-           Sanctum.Caller.derived_standing(claims, client_ip: ctx.client_ip, entry: ctx.entry),
+           Sanctum.Caller.derived_standing(ctx.instance, claims,
+             client_ip: ctx.client_ip,
+             entry: ctx.entry
+           ),
          {:ok, deadline} <- frame_deadline(now, lifetime, source),
          {:ok, row} <-
            stored(
@@ -572,7 +579,7 @@ defmodule Sanctum.TinctureAuth do
   source cannot have their identity confirmed fresh); `:unavailable` when
   the store cannot answer.
   """
-  @spec verify_frame_credential(String.t(), keyword()) ::
+  @spec verify_frame_credential(Prima.Instance.t(), String.t(), keyword()) ::
           {:ok, frame_authority()}
           | {:error,
              :invalid_credential
@@ -584,15 +591,16 @@ defmodule Sanctum.TinctureAuth do
              | :ip_not_allowed
              | :identity_stale
              | :unavailable}
-  def verify_frame_credential(bearer, opts \\ []) when is_binary(bearer) and is_list(opts) do
+  def verify_frame_credential(%Prima.Instance{} = instance, bearer, opts \\ [])
+      when is_binary(bearer) and is_list(opts) do
     held? = Keyword.get(opts, :held, false)
 
     with {:ok, id, athanor_id, bound} <- frame_bearer(bearer, held?),
-         {:ok, row} <- frame_row(athanor_id, id),
+         {:ok, row} <- frame_row(instance, athanor_id, id),
          :ok <- frame_state(row),
          claims = frame_claims(row, bound),
          {:ok, %{now: now}} <-
-           Sanctum.Caller.derived_standing(claims,
+           Sanctum.Caller.derived_standing(instance, claims,
              client_ip: Keyword.get(opts, :client_ip),
              entry: Keyword.get(opts, :entry)
            ) do
@@ -625,7 +633,7 @@ defmodule Sanctum.TinctureAuth do
   not the person's in the context's athanor; `:revoked` for one revoked;
   `:validation` for a validation credential, which is never suspended and
   stays as it is. A suspension is announced once it is stored
-  (`Sanctum.Telemetry.frame_credential_changed/3`).
+  (`Sanctum.Telemetry.frame_credential_changed/4`).
   """
   @spec suspend_frame(Context.t(), String.t()) ::
           {:ok, frame_row()}
@@ -633,7 +641,7 @@ defmodule Sanctum.TinctureAuth do
   def suspend_frame(%Context{} = ctx, id) when is_binary(id) do
     with {:ok, _row} <- own_frame(ctx, id),
          {:ok, row} <- stored(Arca.FrameCredentials.suspend(Context.actor(ctx), id)) do
-      announced(row, :suspended)
+      announced(ctx.instance, row, :suspended)
     end
   end
 
@@ -703,12 +711,15 @@ defmodule Sanctum.TinctureAuth do
   # under this source, the new deadline written by `write` under the row's
   # lock and the member's slot, and a bearer signed for it.
   defp rotate(ctx, id, write) do
-    with :ok <- owner(),
+    with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
-         {:ok, lifetime} <- frame_lifetime(:live),
+         {:ok, lifetime} <- frame_lifetime(ctx.instance, :live),
          {:ok, claims} <- claims(ctx),
          {:ok, %{now: now, source_expires_at: source}} <-
-           Sanctum.Caller.derived_standing(claims, client_ip: ctx.client_ip, entry: ctx.entry),
+           Sanctum.Caller.derived_standing(ctx.instance, claims,
+             client_ip: ctx.client_ip,
+             entry: ctx.entry
+           ),
          {:ok, row} <- own_frame(ctx, id),
          :ok <- same_source(row, claims),
          {:ok, deadline} <- frame_deadline(now, lifetime, source),
@@ -729,22 +740,22 @@ defmodule Sanctum.TinctureAuth do
   Revoke the frame credential `id` of the context's person, as the shell
   discards its frame. Revoking a revoked row answers it as it is; a
   member that lost its slot may still revoke. A revocation is announced
-  once it is stored (`Sanctum.Telemetry.frame_credential_changed/3`).
+  once it is stored (`Sanctum.Telemetry.frame_credential_changed/4`).
   """
   @spec revoke_frame(Context.t(), String.t()) ::
           {:ok, frame_row()} | {:error, :not_found | :no_athanor | :unavailable}
   def revoke_frame(%Context{} = ctx, id) when is_binary(id) do
     with {:ok, _row} <- own_frame(ctx, id),
          {:ok, row} <- stored(Arca.FrameCredentials.revoke(Context.actor(ctx), id)) do
-      announced(row, :revoked)
+      announced(ctx.instance, row, :revoked)
     end
   end
 
   # A suspension or a revocation is a standing change, announced once it
   # is stored, so a stream held open under the credential on any member
   # is re-established at once.
-  defp announced(row, change) do
-    Sanctum.Telemetry.frame_credential_changed(row.user_id, row.id, change)
+  defp announced(instance, row, change) do
+    Sanctum.Telemetry.frame_credential_changed(instance, row.user_id, row.id, change)
     {:ok, row}
   end
 
@@ -769,7 +780,7 @@ defmodule Sanctum.TinctureAuth do
           | {:error, :not_validated | :not_owner | :not_primary | :no_athanor | :unavailable}
   def consume_validation(%Context{} = ctx, frame_id, expected_digest)
       when is_binary(frame_id) and is_binary(expected_digest) do
-    with :ok <- owner(),
+    with :ok <- owner(ctx.instance),
          :ok <- primary(ctx) do
       case stored(Arca.FrameCredentials.consume(Context.actor(ctx), frame_id, expected_digest)) do
         {:ok, _row} -> :ok
@@ -781,7 +792,7 @@ defmodule Sanctum.TinctureAuth do
 
   @doc """
   The frame `frame_id` a canvas's page names, read under the
-  authority of the page's asset credential (`verify_asset_credential/2`):
+  authority of the page's asset credential (`verify_asset_credential/3`):
   the row of that frame id in the authority's athanor, of the authority's
   person. It answers the tincture version the frame opened and its digest
   only while the row stands, active or suspended with its deadline after
@@ -791,17 +802,18 @@ defmodule Sanctum.TinctureAuth do
   Every other row, and no row, is `:not_found`; a store that cannot
   answer is `:unavailable`. Nothing is written.
   """
-  @spec page_frame(asset_authority(), String.t()) ::
+  @spec page_frame(Prima.Instance.t(), asset_authority(), String.t()) ::
           {:ok, %{reference: tincture_version(), version_digest: String.t()}}
           | {:error, :not_found | :unavailable}
   def page_frame(
+        instance,
         %{user_id: user_id, athanor_id: athanor_id, version_digest: digest},
         frame_id
       )
       when is_binary(user_id) and user_id != "" and is_binary(athanor_id) and athanor_id != "" and
              is_binary(digest) and is_binary(frame_id) do
     actor =
-      Context.build(user_id: user_id, athanor_id: athanor_id, scope: :athanor)
+      Context.build(instance: instance, user_id: user_id, athanor_id: athanor_id, scope: :athanor)
       |> Context.actor()
 
     with {:ok, row} <- stored(Arca.FrameCredentials.get_by_frame_id(actor, frame_id)),
@@ -820,7 +832,7 @@ defmodule Sanctum.TinctureAuth do
     end
   end
 
-  def page_frame(_authority, _frame_id), do: {:error, :not_found}
+  def page_frame(_instance, _authority, _frame_id), do: {:error, :not_found}
 
   defp standing_page_frame?(
          %{state: state, version_digest: digest, deadline: deadline},
@@ -861,8 +873,10 @@ defmodule Sanctum.TinctureAuth do
   # How long a frame credential lives before its source caps it: the
   # setting for a live frame, the module's own constant for a validation
   # trial.
-  defp frame_lifetime(:live), do: setting("frame_credential_deadline_s", :missing_deadline)
-  defp frame_lifetime(:validation), do: {:ok, @validation_deadline_s}
+  defp frame_lifetime(instance, :live),
+    do: setting(instance, "frame_credential_deadline_s", :missing_deadline)
+
+  defp frame_lifetime(_instance, :validation), do: {:ok, @validation_deadline_s}
 
   # A frame's mode, from its row's purpose, which the store holds to
   # these two.
@@ -911,8 +925,8 @@ defmodule Sanctum.TinctureAuth do
   # The row the bearer names, in the athanor the bearer names. A bearer is
   # signed, so a missing row is a row retention already removed: a frame
   # discarded long enough ago that nothing opens.
-  defp frame_row(athanor_id, id) do
-    case Arca.FrameCredentials.get(Prima.Actor.in_athanor(athanor_id), id) do
+  defp frame_row(instance, athanor_id, id) do
+    case Arca.FrameCredentials.get(Prima.Actor.in_athanor(instance, athanor_id), id) do
       {:ok, row} -> {:ok, row}
       {:error, :not_found} -> {:error, :revoked}
       {:error, _unreadable} -> {:error, :unavailable}

@@ -117,124 +117,218 @@ defmodule Sanctum do
   @type entry :: :loopback | :proxy | :tunnel
 
   @doc """
-  The server's private address, `http://<private name>.localhost:<port>`
-  (`:sanctum, :private_address`): the address of its loopback entry,
-  which every server has whatever browser address it has.
-  `config/runtime.exs` resolves it from the tunnel key's public half
-  (`Cyfr.RuntimeConfig.resolve_link/3`), and a release refuses to boot
-  without it, so a running server always has one: it is never `nil`.
+  Hand Sanctum the values of a CYFR its owner is opening: its addresses
+  (`%{private: origin | nil, browser: {kind, origin} | nil}`, at least
+  one), its exposure (`:public` or `:private`), its keyring (the parsed
+  ring, `%{primary: label, keys: %{label => master}}`) and its setup token
+  (64 lowercase hexadecimal characters, or `nil` for none). Held for that
+  activation alone (`Sanctum.Values`) until `close/1`; a new activation of
+  the same CYFR replaces them. A malformed value is refused naming its
+  field and never the value: a keyring and a token are secrets.
   """
-  @spec private_address() :: String.t()
-  def private_address do
-    case Application.fetch_env!(:sanctum, :private_address) do
-      address when is_binary(address) -> address
+  @spec open(Prima.Instance.t(), map()) :: :ok | {:error, {atom(), String.t()}}
+  def open(%Prima.Instance{} = instance, values) when is_map(values) do
+    with {:ok, addresses} <- opened_addresses(Map.get(values, :addresses)),
+         {:ok, exposure} <- opened_exposure(Map.get(values, :exposure)),
+         {:ok, keyring} <- opened_keyring(Map.get(values, :keyring)),
+         {:ok, token} <- opened_setup_token(Map.get(values, :setup_token)) do
+      # An offline command opens a CYFR with no application started
+      # (`Cyfr.Release`): the tables are then its own process's.
+      Sanctum.Values.ensure_tables()
+
+      Sanctum.Values.put(instance, %{
+        addresses: addresses,
+        exposure: exposure,
+        keyring: keyring,
+        setup_token: token
+      })
     end
   end
 
   @doc """
-  The server's browser address, `https://<CYFR_HOST>` (`:sanctum,
-  :browser_address`), or `nil` for a server with none: the address of
-  its proxy entry.
+  Take back what `open/2` handed over for `instance`'s activation, and every
+  cipher key derived from its keyring. A later activation's values stay.
   """
-  @spec browser_address() :: String.t() | nil
-  def browser_address do
-    case Application.get_env(:sanctum, :browser_address) do
-      url when is_binary(url) and url != "" -> url
-      _none -> nil
+  @spec close(Prima.Instance.t()) :: :ok
+  def close(%Prima.Instance{} = instance), do: Sanctum.Values.drop(instance)
+
+  defp opened_addresses(%{private: private, browser: browser} = addresses)
+       when map_size(addresses) == 2 do
+    private_ok = is_nil(private) or origin?(private)
+
+    browser_ok =
+      case browser do
+        nil -> true
+        {kind, origin} when kind in [:tailnet, :domain, :proxy] -> origin?(origin)
+        _other -> false
+      end
+
+    if private_ok and browser_ok and not (is_nil(private) and is_nil(browser)),
+      do: {:ok, addresses},
+      else: {:error, {:addresses, "names no private or browser address, or a malformed one"}}
+  end
+
+  defp opened_addresses(_other),
+    do: {:error, {:addresses, "is not a map of a private and a browser address"}}
+
+  defp origin?(origin) when is_binary(origin) do
+    match?(
+      %URI{scheme: scheme, host: host}
+      when scheme in ["http", "https"] and is_binary(host) and host != "",
+      URI.parse(origin)
+    )
+  end
+
+  defp origin?(_other), do: false
+
+  defp opened_exposure(exposure) when exposure in [:public, :private], do: {:ok, exposure}
+  defp opened_exposure(_other), do: {:error, {:exposure, "is neither public nor private"}}
+
+  defp opened_keyring(%{primary: primary, keys: keys} = ring)
+       when is_binary(primary) and is_map(keys) do
+    if is_map_key(keys, primary) and
+         Enum.all?(keys, fn {label, master} -> is_binary(label) and is_binary(master) end),
+       do: {:ok, ring},
+       else: {:error, {:keyring, "has no key under its primary label, or a malformed key"}}
+  end
+
+  defp opened_keyring(_other), do: {:error, {:keyring, "is not a parsed keyring"}}
+
+  defp opened_setup_token(nil), do: {:ok, nil}
+
+  defp opened_setup_token(token) do
+    if Prima.Device.setup_token?(token),
+      do: {:ok, token},
+      else: {:error, {:setup_token, "must be exactly 64 lowercase hexadecimal characters"}}
+  end
+
+  @doc """
+  The CYFR's private address, `http://<private name>.localhost:<port>`:
+  the address of its loopback entry, or `nil` for a CYFR with none, as
+  its opening handed it over (`open/2`).
+  """
+  @spec private_address(Prima.Instance.t()) :: String.t() | nil
+  def private_address(%Prima.Instance{} = instance),
+    do: Sanctum.Values.fetch!(instance).addresses.private
+
+  @doc """
+  The CYFR's browser address, `https://<host>`, or `nil` for a CYFR with
+  none: the address of its proxy entry.
+  """
+  @spec browser_address(Prima.Instance.t()) :: String.t() | nil
+  def browser_address(%Prima.Instance{} = instance) do
+    case Sanctum.Values.fetch!(instance).addresses.browser do
+      {_kind, origin} -> origin
+      nil -> nil
     end
   end
 
   @doc """
-  The kind of the server's browser address, `CYFR_BROWSER` (`:sanctum,
-  :browser`): `:none` with no browser address, `:tailnet`, `:domain`
-  through Caddy, or `:proxy`, a domain the person's own proxy serves.
-  `config/runtime.exs` resolves it from the access settings; a boot that
-  resolves none has none (`config/config.exs`).
+  The kind of the CYFR's browser address: `:none` with no browser
+  address, `:tailnet`, `:domain` through Caddy, or `:proxy`, a domain the
+  person's own proxy serves.
   """
-  @spec browser() :: :none | :tailnet | :domain | :proxy
-  def browser do
-    case Application.fetch_env!(:sanctum, :browser) do
-      kind when kind in [:none, :tailnet, :domain, :proxy] ->
-        kind
-
-      other ->
-        raise ArgumentError,
-              "the browser kind is none of none, tailnet, domain and proxy: " <>
-                Prima.LoggerContext.shape(other)
+  @spec browser(Prima.Instance.t()) :: :none | :tailnet | :domain | :proxy
+  def browser(%Prima.Instance{} = instance) do
+    case Sanctum.Values.fetch!(instance).addresses.browser do
+      {kind, _origin} -> kind
+      nil -> :none
     end
   end
 
   @doc """
-  The address of an entry: the private address for the loopback and the
-  tunnel entries, two entries of one address, the browser address for
-  the proxy entry, and `nil` for no entry or a proxy entry on a server
-  with no browser address, which every caller refuses. A sign-in request,
-  a session and a device certificate are bound to the address they were
-  made at, and good at no other.
+  The address of an entry of `instance`: the private address for the
+  loopback and the tunnel entries, two entries of one address, the browser
+  address for the proxy entry, and `nil` for no entry, an entry the CYFR
+  has no address for, or a CYFR whose opening handed over nothing, which
+  every caller refuses. A sign-in request, a session and a device
+  certificate are bound to the address they were made at, and good at no
+  other.
   """
-  @spec address(entry() | nil) :: String.t() | nil
-  def address(:loopback), do: private_address()
-  def address(:tunnel), do: private_address()
-  def address(:proxy), do: browser_address()
-  def address(_none), do: nil
+  @spec address(Prima.Instance.t(), entry() | nil) :: String.t() | nil
+  def address(%Prima.Instance{} = instance, entry) do
+    case Sanctum.Values.fetch(instance) do
+      {:ok, %{addresses: addresses}} -> entry_address(addresses, entry)
+      :error -> nil
+    end
+  end
+
+  defp entry_address(%{private: private}, entry) when entry in [:loopback, :tunnel], do: private
+  defp entry_address(%{browser: {_kind, origin}}, :proxy), do: origin
+  defp entry_address(_addresses, _none), do: nil
 
   @doc """
-  Every address the server has: the private address, and the browser
-  address when it has one.
+  Every address the CYFR has: its private address and its browser
+  address, each when it has one.
   """
-  @spec addresses() :: [String.t()]
-  def addresses, do: [private_address() | List.wrap(browser_address())]
+  @spec addresses(Prima.Instance.t()) :: [String.t()]
+  def addresses(%Prima.Instance{} = instance),
+    do: Enum.reject([private_address(instance), browser_address(instance)], &is_nil/1)
 
   @doc """
   The one address a value that is not tied to a request names: the
-  browser address when the server has one, otherwise the private
-  address. A webhook's address, an address a person copies, a browser
-  invitation and the setup link read it.
+  browser address when the CYFR has one, otherwise the private address,
+  and `nil` for a CYFR with neither. A webhook's address, an address a
+  person copies, a browser invitation and the setup link read it.
   """
-  @spec shared_address() :: String.t()
-  def shared_address do
-    case browser_address() do
-      nil -> private_address()
+  @spec shared_address(Prima.Instance.t()) :: String.t() | nil
+  def shared_address(%Prima.Instance{} = instance) do
+    case browser_address(instance) do
+      nil -> private_address(instance)
       browser -> browser
     end
   end
 
   @doc """
   The address an OAuth provider returns a connect to: the browser
-  address when the server has one; otherwise `http://localhost:<port>`
-  on the private address's port, which a provider accepts over plain
-  HTTP and the private name likely not. It is the one use of the bare
-  name left: the callback needs only its single-use state, and the server
+  address when the CYFR has one; otherwise `http://localhost:<port>` on
+  the private address's port, which a provider accepts over plain HTTP
+  and the private name likely not. It is the one use of the bare name
+  left: the callback needs only its single-use state, and the server
   signs nothing for this address (`Sanctum.Vault.OAuthGrant`).
   """
-  @spec oauth_return_address() :: String.t()
-  def oauth_return_address do
-    case browser_address() do
-      nil -> "http://localhost:#{URI.parse(private_address()).port}"
+  @spec oauth_return_address(Prima.Instance.t()) :: String.t()
+  def oauth_return_address(%Prima.Instance{} = instance) do
+    case browser_address(instance) do
+      nil -> "http://localhost:#{URI.parse(private_address(instance)).port}"
       browser -> browser
     end
   end
 
   @doc """
-  How far this server reaches, `:public` or `:private`: public with a
-  browser address at a domain, through Caddy or the person's own proxy,
-  private with none or a tailnet one. `config/runtime.exs` resolves it
-  from `CYFR_BROWSER` (`Cyfr.RuntimeConfig.resolve_access/1`); a boot that
-  resolves none, as a test's does, is private (`config/config.exs`). It
-  decides what freshness answers while a directory cannot be read
+  How far the CYFR reaches, `:public` or `:private`, as its opening handed
+  it over: public with a browser address at a domain, through Caddy or
+  the person's own proxy, private with none or a tailnet one. It decides
+  what freshness answers while a directory cannot be read
   (`Sanctum.IdentityFreshness`).
   """
-  @spec exposure() :: :public | :private
-  def exposure do
-    case Application.fetch_env!(:sanctum, :exposure) do
-      exposure when exposure in [:public, :private] ->
-        exposure
+  @spec exposure(Prima.Instance.t()) :: :public | :private
+  def exposure(%Prima.Instance{} = instance), do: Sanctum.Values.fetch!(instance).exposure
 
-      other ->
-        raise ArgumentError,
-              "the exposure is neither public nor private: " <> Prima.LoggerContext.shape(other)
+  @doc """
+  The setup token `instance`'s opening handed over, or `nil` for none
+  (`Sanctum.Newcomer`). A secret: never printed.
+  """
+  @spec setup_token(Prima.Instance.t()) :: String.t() | nil
+  def setup_token(%Prima.Instance{} = instance) do
+    case Sanctum.Values.fetch(instance) do
+      {:ok, %{setup_token: token}} -> token
+      :error -> nil
     end
   end
+
+  @doc """
+  Every module of Sanctum that holds work or state of a CYFR's opening in
+  its own memory (`Prima.InstanceParticipant`): the link's memo and
+  pending requests, the tasks running for a request, and a provisioning
+  attempt's keeper, which renews its athanor's claim past the request
+  that took it. What Sanctum
+  keeps in `Arca.Cache` is keyed by the CYFR's id and is Arca's to drop;
+  the values `open/2` handed over are taken back by `close/1`, after the
+  participants close.
+  """
+  @spec participants() :: [module()]
+  def participants, do: [Sanctum.Link, Sanctum.Provisioning, Sanctum.RunningTasks]
 
   @doc """
   The directory this deployment enrolls its local people at
@@ -361,7 +455,7 @@ defmodule Sanctum do
   @doc """
   Whether `host` (a name or address with an optional port) is this
   machine's loopback as this server names it: its own private name
-  (`private_address/0`'s host, or `own`'s when given; none when `own` is
+  (`own`'s host, a CYFR's `private_address/1`; none when `own` is
   `nil`), an address in `127.0.0.0/8`, or `::1`. No other name is: not
   `localhost`, which is no longer a server's address, and not another
   server's private name. A name that only begins like one, such as
@@ -370,15 +464,12 @@ defmodule Sanctum do
   never take the private name, since this server serves neither.
   """
   @spec loopback_host?(String.t(), String.t() | nil) :: boolean()
-  def loopback_host?(host, own \\ own_address()) when is_binary(host) do
+  def loopback_host?(host, own) when is_binary(host) do
     case URI.parse("//" <> host) do
       %URI{host: name} when is_binary(name) -> loopback_name?(name, own)
       _ -> false
     end
   end
-
-  # The private address as configured, `nil` before the boot wrote it.
-  defp own_address, do: Application.get_env(:sanctum, :private_address)
 
   # A host as a URI holds it: no port, an IPv6 address without brackets.
   defp loopback_name?(name, own) do
@@ -437,14 +528,16 @@ defmodule Sanctum do
   execution-record write-back.
 
   Returns a `scope: :platform`, `auth_method: :system` context with
-  `user_id: "system"`. Platform scope bypasses
-  tenant boundary checks (`Sanctum.TenantPolicy.verify/2`), correctly modeling
-  system tasks that cross tenant boundaries. Distinct from cron, which uses
-  `Sanctum.Context.for_scheduled/2` (`auth_method: :scheduled`).
+  `user_id: "system"`, acting in `instance`. Platform scope bypasses
+  tenant boundary checks (`Sanctum.TenantPolicy.verify/2`) within that
+  CYFR alone, correctly modeling system tasks that cross tenant
+  boundaries. Distinct from cron, which uses
+  `Sanctum.Context.for_scheduled/3` (`auth_method: :scheduled`).
 
-  Thin facade over the single builder `Sanctum.Context.internal/1`.
+  Thin facade over the single builder `Sanctum.Context.internal/2`.
   """
-  def system_context, do: Context.internal([])
+  @spec system_context(Prima.Instance.t()) :: Context.t()
+  def system_context(%Prima.Instance{} = instance), do: Context.internal(instance, [])
 
   # Namespace for public (unauthenticated) tincture execution. A leading
   # underscore cannot be a real claimed namespace (claimed slugs match
@@ -459,9 +552,11 @@ defmodule Sanctum do
 
   This is the *invoke* path (the reagent a tincture calls runs with `:execute`). For
   serving a tincture's static assets / looking it up without executing anything,
-  use `Sanctum.TinctureAccess.public_context/1` instead.
+  use `Sanctum.TinctureAccess.public_context/2` instead.
 
   Uses `:tincture` authentication through the shared authorization path.
+  The invocation acts in the caller's CYFR: its instance is the caller
+  context's, the one source of it.
 
   For an authenticated request, the caller's real `user_id` and `namespace`
   are carried through for the audit trail (namespace is identity-only and may
@@ -508,6 +603,7 @@ defmodule Sanctum do
         else: {nil, nil}
 
     Context.build(
+      instance: caller_ctx.instance,
       user_id: user_id,
       namespace: namespace,
       permissions: permissions,

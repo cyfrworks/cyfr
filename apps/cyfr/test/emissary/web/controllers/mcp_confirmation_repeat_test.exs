@@ -96,6 +96,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
 
     built =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -108,7 +109,11 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
     {:ok, session} = TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, token: session.token, ctx: ctx}
   end
@@ -273,7 +278,13 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
       Logger.configure(level: previous)
 
       seen = drain_telemetry()
-      assert Enum.any?(seen, &match?({_, [:cyfr, :emissary, :request], _, _}, &1))
+      instance = Arca.Test.SuiteBoot.instance()
+
+      # The bridge drops an event that names no CYFR: the request's own does.
+      assert Enum.any?(
+               seen,
+               &match?({_, [:cyfr, :emissary, :request], _, %{instance: ^instance}}, &1)
+             )
 
       assert {:ok, %{logs: logs}} =
                Sanctum.Gate.call_external("mcp_log", ctx, %{"action" => "list", "limit" => 100})

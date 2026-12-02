@@ -10,6 +10,9 @@ defmodule Cyfr.Bus.FeedPublished do
   result, and the binding's display part (`label`, and `actions` as
   `[%{"name", "label"}]`). It never carries the binding's operation,
   arguments or reference. Broadcast only after the accept committed.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -18,11 +21,12 @@ defmodule Cyfr.Bus.FeedPublished do
   @fields []
 
   @enforce_keys [:athanor_id, :kind, :binding, :feed, :revision, :at, :result, :label, :actions]
-  defstruct @enforce_keys
+  defstruct [:instance | @enforce_keys]
 
   @type kind :: :published
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           binding: String.t(),

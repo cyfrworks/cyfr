@@ -27,11 +27,10 @@ defmodule Emissary.Web.TinctureAssetsTest do
       Path.join(System.tmp_dir!(), "tincture_assets_test_#{System.unique_integer([:positive])}")
 
     # Tinctures are routed via the `entries/` Arca prefix. Pointing the
-    # storage root (`:base_path`) at a tmp dir gives us an isolated sandbox.
+    # storage root at a tmp dir gives us an isolated sandbox.
     # Entry reads are pinned per athanor, so the fixture files live in
     # the test context's athanor's entries subtree.
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, root)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, root})
 
     ctx = Sanctum.TestContext.local()
     base = Arca.Adapters.Local.build_path(Sanctum.Context.actor(ctx), ["entries"])
@@ -52,7 +51,6 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
     on_exit(fn ->
       File.rm_rf!(root)
-      if prev, do: Application.put_env(:arca, :base_path, prev), else: :ok
     end)
 
     # The version's files sit at the athanor's `entries/` root, so the
@@ -61,15 +59,14 @@ defmodule Emissary.Web.TinctureAssetsTest do
   end
 
   defp serve(ctx, tincture, file, opts \\ []) do
-    # As the listener `opts[:entry]` names tags it, the loopback listener by
-    # default.
+    # Admitted in the context's CYFR, as the listener `opts[:entry]` names
+    # tags it, the loopback listener by default.
     conn =
       Enum.reduce(
         Keyword.get(opts, :headers, []),
-        Sanctum.ClientIp.put_ingress(
-          Plug.Test.conn(:get, "/_s/x"),
-          Keyword.get(opts, :entry, :loopback)
-        ),
+        Plug.Test.conn(:get, "/_s/x")
+        |> CyfrWeb.ConnCase.admitted(ctx.instance)
+        |> Sanctum.ClientIp.put_ingress(Keyword.get(opts, :entry, :loopback)),
         fn {k, v}, conn -> Plug.Conn.put_req_header(conn, k, v) end
       )
 
@@ -88,7 +85,7 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
     test "an athanor's segment is its @namespace" do
       {:ok, athanor} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           name: "alice",
           slug: "alice",
           created_by: "test",
@@ -244,7 +241,9 @@ defmodule Emissary.Web.TinctureAssetsTest do
       Compendium.tincture_frame_policy(manifest, %{
         endpoint:
           TinctureAssets.endpoint_origin(
-            Sanctum.ClientIp.put_ingress(Plug.Test.conn(:get, "/"), :loopback)
+            Plug.Test.conn(:get, "/")
+            |> CyfrWeb.ConnCase.admitted()
+            |> Sanctum.ClientIp.put_ingress(:loopback)
           ),
         nonce: nonce
       })
@@ -255,7 +254,8 @@ defmodule Emissary.Web.TinctureAssetsTest do
   end
 
   defp endpoint_origin do
-    %URI{scheme: scheme, host: host, port: port} = URI.parse(Sanctum.private_address())
+    %URI{scheme: scheme, host: host, port: port} =
+      URI.parse(Sanctum.private_address(Arca.Test.SuiteBoot.instance()))
 
     if port == URI.default_port(scheme),
       do: "#{scheme}://#{host}",
@@ -264,9 +264,17 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
   describe "a document's policy" do
     test "names the address of the listener it was asked at" do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
-      loopback = Sanctum.ClientIp.put_ingress(Plug.Test.conn(:get, "/_s/x"), :loopback)
-      proxy = Sanctum.ClientIp.put_ingress(Plug.Test.conn(:get, "/_s/x"), :proxy)
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
+
+      loopback =
+        Plug.Test.conn(:get, "/_s/x")
+        |> CyfrWeb.ConnCase.admitted()
+        |> Sanctum.ClientIp.put_ingress(:loopback)
+
+      proxy =
+        Plug.Test.conn(:get, "/_s/x")
+        |> CyfrWeb.ConnCase.admitted()
+        |> Sanctum.ClientIp.put_ingress(:proxy)
 
       assert TinctureAssets.endpoint_origin(loopback) == endpoint_origin()
       assert TinctureAssets.endpoint_origin(proxy) == "https://cyfr.example"

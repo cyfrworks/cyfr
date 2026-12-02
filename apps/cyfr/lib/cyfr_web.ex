@@ -58,10 +58,20 @@ defmodule CyfrWeb do
       SSE,
       SSE.Registry,
       SafeRedirect,
+      SessionCookie,
       SignInResponse,
       Telemetry
     ],
     check: [aliases: true]
+
+  @doc """
+  Every module of the web layer that holds work for a CYFR between
+  requests (`Prima.InstanceParticipant`): the live socket set, with the
+  behaviour's defaults until the slice that disconnects an opening's
+  sockets overrides them.
+  """
+  @spec participants() :: [module()]
+  def participants, do: [CyfrWeb.LiveSocket]
 
   # `manifest.webmanifest` and `sw.js` are the PWA's; the service worker is
   # registered by its literal path and both are served undigested.

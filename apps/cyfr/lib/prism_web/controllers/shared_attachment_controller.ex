@@ -28,8 +28,11 @@ defmodule PrismWeb.SharedAttachmentController do
 
   def show(conn, %{"thread" => thread_id, "message_id" => message_id, "filename" => stored}) do
     case CyfrWeb.ContextGuard.authenticate(conn) do
-      {:ok, %Sanctum.Context{user_id: user_id}} when is_binary(user_id) ->
-        serve(conn, Sanctum.SharedThreads.attachment(user_id, thread_id, message_id, stored))
+      {:ok, %Sanctum.Context{user_id: user_id} = ctx} when is_binary(user_id) ->
+        serve(
+          conn,
+          Sanctum.SharedThreads.attachment(ctx.instance, user_id, thread_id, message_id, stored)
+        )
 
       {:ok, _no_person} ->
         redirect(conn, to: PrismWeb.AuthHelpers.sign_in_path())

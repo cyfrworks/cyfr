@@ -12,6 +12,9 @@ defmodule Cyfr.Bus.Session do
   their row keys (`session_keys`). A page whose own session is among them
   tells its person why; any other page that finds its session gone says
   only that it ended.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -20,11 +23,12 @@ defmodule Cyfr.Bus.Session do
   @reasons [:denied, :device_removed, :signed_out]
 
   @enforce_keys [:kind]
-  defstruct [:kind, :user_id, :reason, session_keys: []]
+  defstruct [:instance, :kind, :user_id, :reason, session_keys: []]
 
   @type kind :: :created | :revoked
   @type reason :: :denied | :device_removed | :signed_out
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           kind: kind(),
           user_id: String.t() | nil,
           reason: reason() | nil,

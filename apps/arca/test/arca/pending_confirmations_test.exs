@@ -27,7 +27,7 @@ defmodule Arca.PendingConfirmationsTest do
     Arca.Test.Sandbox.setup!(tags)
     slot = hold_slot!()
     athanor = "ath_cnf_#{System.unique_integer([:positive])}"
-    actor = %{Prima.Actor.in_athanor(athanor) | user_id: person!()}
+    actor = %{Arca.Test.Actor.in_athanor(athanor) | user_id: person!()}
     {:ok, actor: actor, slot: slot}
   end
 
@@ -39,7 +39,7 @@ defmodule Arca.PendingConfirmationsTest do
 
     {:ok, _person} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         %{id: user_id, first_seen_at: now, last_seen_at: now, created_at: now, updated_at: now}
       )
 
@@ -50,7 +50,8 @@ defmodule Arca.PendingConfirmationsTest do
   # A passkey's proof for the actor's person: its key at the cached head,
   # and whatever else `extra` names.
   defp keyed(actor, extra \\ %{}) do
-    {:ok, %{head_hash: head}} = Arca.PersonIdentities.get(Prima.Actor.system(), actor.user_id)
+    {:ok, %{head_hash: head}} =
+      Arca.PersonIdentities.get(Arca.Test.Actor.platform(), actor.user_id)
 
     Map.merge(
       %{proof: "passkey", kid: Prima.Digest.sha256("passkey-#{actor.user_id}"), head: head},
@@ -58,25 +59,15 @@ defmodule Arca.PendingConfirmationsTest do
     )
   end
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   # The writes under test are fenced by the member's slot: a claimant runs
   # and this member holds its slot. The process-wide standing and the claim
   # switch are restored after each case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -85,7 +76,7 @@ defmodule Arca.PendingConfirmationsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
@@ -422,7 +413,7 @@ defmodule Arca.PendingConfirmationsTest do
 
       {:ok, _person} =
         Arca.Test.People.mint(
-          Prima.Actor.system(),
+          Arca.Test.Actor.platform(),
           %{id: user_id, first_seen_at: now, last_seen_at: now, created_at: now, updated_at: now}
         )
 
@@ -678,7 +669,7 @@ defmodule Arca.PendingConfirmationsTest do
                PendingConfirmations.check(actor, secret(), expected(confirmed))
 
       assert {:error, :no_athanor} =
-               PendingConfirmations.check(Prima.Actor.system(), confirmed_secret, %{})
+               PendingConfirmations.check(Arca.Test.Actor.platform(), confirmed_secret, %{})
     end
 
     test "runs inside a caller's transaction, rolling back with it", %{actor: actor} do
@@ -739,7 +730,7 @@ defmodule Arca.PendingConfirmationsTest do
     assert {:ok, []} = PendingConfirmations.list_open(actor, "usr_other")
 
     assert {:error, :no_athanor} =
-             PendingConfirmations.list_open(Prima.Actor.system(), actor.user_id)
+             PendingConfirmations.list_open(Arca.Test.Actor.platform(), actor.user_id)
   end
 end
 
@@ -773,14 +764,13 @@ defmodule Arca.PendingConfirmationsRaceTest do
 
   alias Ecto.Adapters.SQL.Sandbox
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     hold_slot!()
@@ -789,7 +779,7 @@ defmodule Arca.PendingConfirmationsRaceTest do
     user_id = Prima.UUID7.generate_id(Prima.PersonId.prefix())
     athanor_id = Prima.UUID7.generate_id("ath")
     identifier = "per_" <> Prima.Digest.sha256_hex("cnf-race-#{n}")
-    actor = %{Prima.Actor.in_athanor(athanor_id) | user_id: user_id}
+    actor = %{Arca.Test.Actor.in_athanor(athanor_id) | user_id: user_id}
 
     on_exit(fn ->
       unboxed(fn ->
@@ -870,18 +860,14 @@ defmodule Arca.PendingConfirmationsRaceTest do
   # reads the lease; the lease row, the process-wide standing and the
   # claim switch are given back after the case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -891,7 +877,7 @@ defmodule Arca.PendingConfirmationsRaceTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000) end)
 
     slot
   end
@@ -904,7 +890,7 @@ defmodule Arca.PendingConfirmationsRaceTest do
     record: record
   } do
     {:ok, %{head_hash: head}} = unboxed(fn -> Arca.DirectoryHeads.get(server(), identifier) end)
-    {:ok, slot} = ControlPlane.member_slot()
+    {:ok, slot} = ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
 
     test = self()
 

@@ -281,8 +281,8 @@ defmodule Arca.TurnStorage do
           {:ok, %{message: map(), turn: map() | nil}} | {:error, term()}
   def accept_message(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    with :ok <- Arca.ControlPlane.claimable() do
-      Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.accept_message", fn ->
+    with :ok <- Arca.ControlPlane.claimable(actor.instance) do
+      Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.accept_message", fn ->
         message = Map.fetch!(attrs, :message)
 
         with_seq_retry(fn ->
@@ -341,13 +341,13 @@ defmodule Arca.TurnStorage do
             turn =
               case opens do
                 nil -> steered
-                %{} = t -> open_turn!(athanor_id, thread, row, t, Map.get(attrs, :reply_address))
+                %{} = t -> open_turn!(actor, thread, row, t, Map.get(attrs, :reply_address))
               end
 
             answered!(athanor_id, thread, row, Map.get(attrs, :answers, []))
             requested!(actor, thread, row, Map.get(attrs, :request))
             receipted!(actor, Map.get(attrs, :receipt))
-            if claim = Map.get(attrs, :claim), do: claimed!(claim)
+            if claim = Map.get(attrs, :claim), do: claimed!(actor.instance, claim)
 
             if thread.kind == "workspace",
               do: settle_work!(athanor_id, thread)
@@ -440,7 +440,7 @@ defmodule Arca.TurnStorage do
       when is_binary(athanor_id) and athanor_id != "" do
     with {:ok, message} <-
            Arca.ThreadStorage.get_by_client_id(actor, thread_id, client_id) do
-      Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.accepted", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.accepted", fn ->
         turn =
           Arca.Repo.one(
             from(t in Turn,
@@ -461,7 +461,13 @@ defmodule Arca.TurnStorage do
   def accepted(%Prima.Actor{}, _thread_id, _client_id), do: {:error, :no_athanor}
 
   # arca:db-raise-ok inside the caller's transaction
-  defp open_turn!(athanor_id, %Thread{} = thread, %Message{} = row, attrs, reply_address) do
+  defp open_turn!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Thread{} = thread,
+         %Message{} = row,
+         attrs,
+         reply_address
+       ) do
     now = DateTime.utc_now()
     address = reply_address || %{}
 
@@ -482,7 +488,7 @@ defmodule Arca.TurnStorage do
           options: encode(Map.get(attrs, :options)),
           origin: origin!(Map.get(attrs, :origin)),
           fence: 1,
-          runner_id: Arca.ControlPlane.claimant!(nil),
+          runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
           status: "accepted",
           accepted_at: now
         })
@@ -633,7 +639,7 @@ defmodule Arca.TurnStorage do
           {:ok, %{workspace: map(), opening: map(), pointer: map()}} | {:error, term()}
   def open_workspace(%Prima.Actor{athanor_id: athanor_id} = actor, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.open_workspace", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.open_workspace", fn ->
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn -> opened!(actor, attrs) end)
       end)
@@ -774,10 +780,10 @@ defmodule Arca.TurnStorage do
   """
   @spec report_workspace(Prima.Actor.t(), String.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
-  def report_workspace(%Prima.Actor{athanor_id: athanor_id}, turn_id, outcome, attrs)
+  def report_workspace(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, outcome, attrs)
       when is_binary(athanor_id) and athanor_id != "" and outcome in @reported and
              is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.report_workspace", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.report_workspace", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = open!(own!(athanor_id, turn_id, attrs))
 
@@ -786,7 +792,7 @@ defmodule Arca.TurnStorage do
           when state in ["open", "needs_you"] ->
             if reported?(athanor_id, thread.id, turn.id), do: Arca.Repo.rollback(:reported)
 
-            report!(athanor_id, thread, turn, outcome, %{
+            report!(actor, thread, turn, outcome, %{
               summary: Map.get(attrs, :summary) || "",
               attachments: Map.get(attrs, :attachments, [])
             })
@@ -849,7 +855,7 @@ defmodule Arca.TurnStorage do
   def stop_work(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) and
              is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.stop_work", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.stop_work", fn ->
       stop_round(actor, workspace_id, Map.put(attrs, :ended_by, :person), 3)
     end)
     |> Arca.Data.project()
@@ -864,7 +870,7 @@ defmodule Arca.TurnStorage do
     # server that lost it while the stop ran writes none of the stop.
     stop = fn ->
       stopped = stopped!(actor, workspace_id, attrs, chosen)
-      Arca.ControlPlane.verify_member!()
+      Arca.ControlPlane.verify_member!(actor.instance)
       stopped
     end
 
@@ -1050,7 +1056,7 @@ defmodule Arca.TurnStorage do
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) and
              is_binary(opening_id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.refuse_opening", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.refuse_opening", fn ->
       Arca.Repo.locking_transaction(fn ->
         case locked_thread!(athanor_id, workspace_id) do
           %Thread{kind: "workspace"} = workspace ->
@@ -1071,7 +1077,7 @@ defmodule Arca.TurnStorage do
             if moved_past?(athanor_id, workspace, opening) do
               settle_work!(athanor_id, workspace)
             else
-              report!(athanor_id, workspace, nil, "error", %{
+              report!(actor, workspace, nil, "error", %{
                 summary: Map.get(attrs, :summary) || "",
                 person_id: Map.fetch!(attrs, :person_id),
                 origin: Map.fetch!(attrs, :origin)
@@ -1113,7 +1119,13 @@ defmodule Arca.TurnStorage do
   # is the server's, under the identity the opening was asked with, and
   # carries none.
   # arca:db-raise-ok inside the caller's transaction
-  defp reported!(athanor_id, %Thread{} = thread, turn, outcome, report) do
+  defp reported!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Thread{} = thread,
+         turn,
+         outcome,
+         report
+       ) do
     {turn_id, person_id, wire, read_threads} =
       case turn do
         %Turn{} ->
@@ -1140,7 +1152,7 @@ defmodule Arca.TurnStorage do
           origin: origin
         })
 
-      :ok = Arca.Outbox.put!(Prima.Actor.in_athanor(athanor_id), record)
+      :ok = Arca.Outbox.put!(Prima.Actor.in_athanor(actor.instance, athanor_id), record)
     else
       _no_origin -> Arca.Repo.rollback(:no_origin)
     end
@@ -1169,9 +1181,11 @@ defmodule Arca.TurnStorage do
   # (`Arca.ThreadStorage.archive/2`). An in-transaction helper.
   @spec work_remains?(Prima.Actor.t(), Thread.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
-  def work_remains?(%Prima.Actor{athanor_id: athanor_id}, %Thread{kind: kind} = room)
-      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"],
-      do: work!(athanor_id, room)
+  def work_remains?(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
+      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"] do
+    Arca.Repo.Errors.bound!(actor)
+    work!(athanor_id, room)
+  end
 
   # What the one rule reads of a room, a daily or a workspace thread, and
   # the crew threads under it: whether work remains there. Work remains
@@ -1290,9 +1304,15 @@ defmodule Arca.TurnStorage do
   # again. `turn` is nil for the server's report of an opening refused
   # before any turn started.
   # arca:db-raise-ok inside the caller's transaction
-  defp report!(athanor_id, %Thread{} = workspace, turn, outcome, report) do
+  defp report!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Thread{} = workspace,
+         turn,
+         outcome,
+         report
+       ) do
     workspace = ended_as!(athanor_id, workspace, outcome)
-    reported!(athanor_id, workspace, turn, outcome, report)
+    reported!(actor, workspace, turn, outcome, report)
     settle_work!(athanor_id, workspace)
   end
 
@@ -1366,7 +1386,7 @@ defmodule Arca.TurnStorage do
   # ended first (`ending/2`): an `error` report with its error as the
   # summary, or `stopped` with none.
   # arca:db-raise-ok inside the caller's transaction
-  defp ended_work!(athanor_id, %Turn{} = turn, status, attrs) do
+  defp ended_work!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn, status, attrs) do
     case work_of(athanor_id, thread!(athanor_id, turn.thread_id)) do
       %Thread{id: id, workspace_state: state} = workspace
       when id == turn.thread_id and state in ["open", "needs_you"] ->
@@ -1388,7 +1408,7 @@ defmodule Arca.TurnStorage do
           "error" ->
             if match?({:ok, _}, Prima.Origin.from_wire(turn.origin)),
               do:
-                report!(athanor_id, workspace, turn, "error", %{
+                report!(actor, workspace, turn, "error", %{
                   summary: Map.get(attrs, :error) || ""
                 }),
               else: settle_work!(athanor_id, ended_as!(athanor_id, workspace, "error"))
@@ -1556,7 +1576,7 @@ defmodule Arca.TurnStorage do
   def nudge(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) and
              is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.nudge", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.nudge", fn ->
       nudge_round(actor, workspace_id, attrs, 3)
     end)
     |> Arca.Data.project()
@@ -1619,7 +1639,7 @@ defmodule Arca.TurnStorage do
           bound!(attrs, work_id)
           if Map.get(attrs, :join_only), do: Arca.Repo.rollback(:nothing_to_join)
           written = row.(nil)
-          turn = open_turn!(athanor_id, thread, written, Map.fetch!(attrs, :turn), nil)
+          turn = open_turn!(actor, thread, written, Map.fetch!(attrs, :turn), nil)
           %{message: %{written | turn_id: turn.id}, turn: turn, joined: false}
 
         :busy ->
@@ -1627,7 +1647,7 @@ defmodule Arca.TurnStorage do
       end
 
     settle_work!(athanor_id, thread)
-    claimed!(attrs)
+    claimed!(actor.instance, attrs)
     answer
   end
 
@@ -1655,10 +1675,10 @@ defmodule Arca.TurnStorage do
   # transaction's write lock. A claim another owner took or that lapsed,
   # or a slot this server lost, lands nothing.
   # arca:db-raise-ok inside the caller's transaction
-  defp claimed!(%{claim: claim, slot: slot}) do
-    with {:ok, _held} <- Arca.JobClaims.hold(claim),
+  defp claimed!(%Prima.Instance{} = instance, %{claim: claim, slot: slot}) do
+    with {:ok, _held} <- Arca.JobClaims.hold(instance, claim),
          :ok <- Arca.ControlPlane.verify_held(slot),
-         {:ok, _still} <- Arca.JobClaims.hold(claim) do
+         {:ok, _still} <- Arca.JobClaims.hold(instance, claim) do
       :ok
     else
       lost when lost in [:taken, :lapsed] -> Arca.Repo.rollback(lost)
@@ -1819,17 +1839,18 @@ defmodule Arca.TurnStorage do
   workspace thread's nudge while the thread, read without this turn,
   still reads `open` and is not archived. Any other turn's line stands,
   and a turn whose thread is gone asks nothing. Answers `{:ok, boolean}`,
-  or `{:error, :database_error}` when the store cannot answer, on which
+  or `{:error, :database_error}` when the store cannot answer and
+  `{:error, :instance_closed}` when its CYFR is not open here, on which
   the turn asks no model.
   """
   @spec line_stands(Prima.Actor.t(), map()) :: {:ok, boolean()} | {:error, term()}
-  def line_stands(%Prima.Actor{athanor_id: athanor_id}, %{
+  def line_stands(%Prima.Actor{athanor_id: athanor_id} = actor, %{
         id: turn_id,
         sent_by: "system",
         thread_id: thread_id
       })
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.line_stands", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.line_stands", fn ->
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: thread_id) do
         %Thread{kind: "workspace", archived_at: nil} = workspace ->
           {:ok, work_state!(athanor_id, workspace, turn_id) == "open"}
@@ -1853,18 +1874,23 @@ defmodule Arca.TurnStorage do
   def line_stands(%Prima.Actor{}, _turn), do: {:error, :no_athanor}
 
   @doc """
-  A page of every athanor's workspace threads a quiet period or a wait
-  can make due, after `cursor` (`{athanor_id, id}`, or nil for the first),
-  `limit` at most, in athanor and id order: the ones that read `open`,
-  `needs_you` or `error` and are not archived. Each is `%{athanor_id,
-  id}`.
+  A page of the workspace threads of every athanor in `instance`'s file
+  a quiet period or a wait can make due, after `cursor` (`{athanor_id,
+  id}`, or nil for the first), `limit` at most, in athanor and id order:
+  the ones that read `open`, `needs_you` or `error` and are not archived.
+  Each is `%{athanor_id, id}`.
   """
-  @spec nudge_candidates({String.t(), String.t()} | nil, pos_integer()) ::
-          {:ok, [map()]} | {:error, :database_error}
+  @spec nudge_candidates(
+          Prima.Instance.t(),
+          {String.t(), String.t()} | nil,
+          pos_integer()
+        ) ::
+          {:ok, [map()]} | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok the nudging job reads across athanors; each thread is
   # then read and acted on under its own athanor's actor.
-  def nudge_candidates(cursor, limit) when is_integer(limit) and limit > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.nudge_candidates", fn ->
+  def nudge_candidates(%Prima.Instance{} = instance, cursor, limit)
+      when is_integer(limit) and limit > 0 do
+    Arca.Repo.Errors.on_file(instance, "Arca.TurnStorage.nudge_candidates", fn ->
       query =
         from(c in Thread,
           where: c.workspace_state in ["open", "needs_you", "error"] and is_nil(c.archived_at),
@@ -1900,10 +1926,10 @@ defmodule Arca.TurnStorage do
   """
   @spec nudge_view(Prima.Actor.t(), String.t(), pos_integer()) ::
           {:ok, map()} | {:error, term()}
-  def nudge_view(%Prima.Actor{athanor_id: athanor_id}, workspace_id, seconds)
+  def nudge_view(%Prima.Actor{athanor_id: athanor_id} = actor, workspace_id, seconds)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(workspace_id) and
              is_integer(seconds) and seconds > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.nudge_view", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.nudge_view", fn ->
       case Arca.Repo.get_by(Thread, athanor_id: athanor_id, id: workspace_id, kind: "workspace") do
         %Thread{} = thread ->
           due? =
@@ -1970,17 +1996,27 @@ defmodule Arca.TurnStorage do
 
   @doc """
   Whether the wait `waits_since` began at least `seconds` ago by the
-  database's clock: a reminder of it is due no sooner.
+  clock of `instance`'s database: a reminder of it is due no sooner.
+  `{:error, :database_error}` when the store cannot answer, and for a
+  closed CYFR too rather than `:instance_closed`, as `Arca.Health.check/1`
+  keeps its answer.
   """
-  @spec waited?(DateTime.t(), pos_integer()) :: boolean() | {:error, :database_error}
-  def waited?(%DateTime{} = waits_since, seconds) when is_integer(seconds) and seconds > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.waited?", fn ->
-      DateTime.compare(
-        waits_since,
-        DateTime.add(Arca.ServerMetaStorage.now!(), -seconds, :second)
-      ) !=
-        :gt
-    end)
+  @spec waited?(Prima.Instance.t(), DateTime.t(), pos_integer()) ::
+          boolean() | {:error, :database_error}
+  def waited?(%Prima.Instance{} = instance, %DateTime{} = waits_since, seconds)
+      when is_integer(seconds) and seconds > 0 do
+    Arca.Repo.Errors.on_file(
+      instance,
+      "Arca.TurnStorage.waited?",
+      {:error, :database_error},
+      fn ->
+        DateTime.compare(
+          waits_since,
+          DateTime.add(Arca.ServerMetaStorage.now!(), -seconds, :second)
+        ) !=
+          :gt
+      end
+    )
   end
 
   # ---------------------------------------------------------------------------
@@ -2017,10 +2053,10 @@ defmodule Arca.TurnStorage do
   caller's view of the thread.
   """
   @spec start(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def start(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def start(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    with :ok <- Arca.ControlPlane.claimable() do
-      Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.start", fn ->
+    with :ok <- Arca.ControlPlane.claimable(actor.instance) do
+      Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.start", fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = own!(athanor_id, turn_id, attrs)
           if turn.status != "accepted", do: Arca.Repo.rollback(:not_accepted)
@@ -2040,7 +2076,7 @@ defmodule Arca.TurnStorage do
               agent_revision_digest: Map.get(attrs, :agent_revision_digest),
               agent_capability_digest: Map.get(attrs, :agent_capability_digest),
               recovery_limit: limit,
-              runner_id: Arca.ControlPlane.claimant!(nil),
+              runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
               window_upto_seq: window
             ] ++ brain_pin!(attrs)
 
@@ -2053,7 +2089,7 @@ defmodule Arca.TurnStorage do
 
           if moved != 1, do: Arca.Repo.rollback(:not_accepted)
           turn = turn!(athanor_id, turn_id)
-          event!(athanor_id, turn, "turn.started", nil, %{})
+          event!(actor, turn, "turn.started", nil, %{})
           turn
         end)
       end)
@@ -2081,9 +2117,9 @@ defmodule Arca.TurnStorage do
   """
   @spec pin_program(Prima.Actor.t(), String.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
-  def pin_program(%Prima.Actor{athanor_id: athanor_id}, turn_id, row_id, attrs)
+  def pin_program(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, row_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.pin_program", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.pin_program", fn ->
       Arca.Repo.locking_transaction(fn ->
         case open!(own!(athanor_id, turn_id, attrs)) do
           %Turn{program: nil} ->
@@ -2123,9 +2159,9 @@ defmodule Arca.TurnStorage do
   @spec pause(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def pause(actor, turn_id, attrs \\ %{})
 
-  def pause(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def pause(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.pause", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.pause", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         if turn.status != "running", do: Arca.Repo.rollback(:not_running)
@@ -2133,7 +2169,7 @@ defmodule Arca.TurnStorage do
         reason = Map.get(attrs, :reason)
         launch_step_id = launch_step!(athanor_id, turn, reason, Map.get(attrs, :launch_step_id))
         if launch_step_id, do: launch_dispatched!(athanor_id, turn, launch_step_id)
-        pause_owner!(athanor_id, turn)
+        pause_owner!(actor, turn)
         execution_status!(athanor_id, turn.root_execution_id, "running", "paused")
         now = DateTime.utc_now()
 
@@ -2151,7 +2187,7 @@ defmodule Arca.TurnStorage do
           )
 
         turn = turn!(athanor_id, turn_id)
-        event!(athanor_id, turn, "turn.paused", nil, %{"reason" => turn.paused_reason})
+        event!(actor, turn, "turn.paused", nil, %{"reason" => turn.paused_reason})
         turn
       end)
     end)
@@ -2169,18 +2205,18 @@ defmodule Arca.TurnStorage do
   @spec resume(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def resume(actor, turn_id, attrs \\ %{})
 
-  def resume(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def resume(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.resume", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.resume", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         if turn.status != "paused", do: Arca.Repo.rollback(:not_paused)
         lock_root!(athanor_id, turn)
-        grant = stamp!(athanor_id, turn, standing!(athanor_id, turn, attrs, :required))
-        until = Arca.ExecutionAttempts.lease_until()
+        grant = stamp!(actor, turn, standing!(actor, turn, attrs, :required))
+        until = Arca.ExecutionAttempts.lease_until(actor.instance)
 
         if Arca.ExecutionAttempts.resume!(
-             Prima.Actor.in_athanor(athanor_id),
+             Prima.Actor.in_athanor(actor.instance, athanor_id),
              turn.attempt,
              until,
              grant
@@ -2198,7 +2234,7 @@ defmodule Arca.TurnStorage do
           )
 
         turn = turn!(athanor_id, turn_id)
-        event!(athanor_id, turn, "turn.resumed", nil, %{})
+        event!(actor, turn, "turn.resumed", nil, %{})
         turn
       end)
     end)
@@ -2221,7 +2257,7 @@ defmodule Arca.TurnStorage do
           {:ok, map()} | {:error, term()}
   def append_turn_row(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.append_turn_row", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.append_turn_row", fn ->
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = open!(own!(athanor_id, turn_id, attrs))
@@ -2275,14 +2311,14 @@ defmodule Arca.TurnStorage do
           {:ok, map()} | {:error, term()}
   def finish(actor, turn_id, status, attrs \\ %{})
 
-  def finish(%Prima.Actor{athanor_id: athanor_id}, turn_id, status, attrs)
+  def finish(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, status, attrs)
       when is_binary(athanor_id) and athanor_id != "" and status in @terminal do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.finish", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.finish", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         if turn.status in @terminal, do: Arca.Repo.rollback(:already_finished)
-        work_lock!(athanor_id, turn)
-        grant = granted!(athanor_id, turn, status, attrs)
+        work_lock!(actor, turn)
+        grant = granted!(actor, turn, status, attrs)
 
         if status == "completed" and steer_rows(athanor_id, turn) != [],
           do: Arca.Repo.rollback(:steer_pending)
@@ -2290,10 +2326,10 @@ defmodule Arca.TurnStorage do
         if status == "completed" and calls_pending?(athanor_id, turn),
           do: Arca.Repo.rollback(:call_pending)
 
-        {ended, settled} = ended!(athanor_id, turn, status, grant, attrs, :reply)
+        {ended, settled} = ended!(actor, turn, status, grant, attrs, :reply)
 
         [%{settled: settled}] =
-          settle_reservations!(Prima.Actor.in_athanor(athanor_id), [
+          settle_reservations!(Prima.Actor.in_athanor(actor.instance, athanor_id), [
             %{turn_id: turn.id, settled: settled}
           ])
 
@@ -2308,9 +2344,9 @@ defmodule Arca.TurnStorage do
   # The turn's root locked and the grant its end runs under judged, before
   # anything else the end checks.
   # arca:db-raise-ok inside the caller's transaction
-  defp granted!(athanor_id, %Turn{} = turn, status, attrs) do
+  defp granted!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn, status, attrs) do
     lock_root!(athanor_id, turn)
-    standing!(athanor_id, turn, attrs, required_for(status))
+    standing!(actor, turn, attrs, required_for(status))
   end
 
   # The one terminal write of a turn whose row the caller's transaction has
@@ -2324,7 +2360,14 @@ defmodule Arca.TurnStorage do
   # root's reservation the caller settles after its last end
   # (`settle_reservations!/2`).
   # arca:db-raise-ok inside the caller's transaction
-  defp ended!(athanor_id, %Turn{} = turn, status, grant, attrs, reply)
+  defp ended!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{} = turn,
+         status,
+         grant,
+         attrs,
+         reply
+       )
        when reply in [:reply, :silent] do
     ended_by!(status, Map.get(attrs, :ended_by))
     ended_at = DateTime.utc_now()
@@ -2333,11 +2376,11 @@ defmodule Arca.TurnStorage do
       {attempt_state, outcome} = Prima.TurnState.attempt_end(status)
 
       Arca.ExecutionAttempts.close!(
-        Prima.Actor.in_athanor(athanor_id),
+        Prima.Actor.in_athanor(actor.instance, athanor_id),
         turn.attempt,
         attempt_state,
         outcome,
-        stamp!(athanor_id, turn, grant)
+        stamp!(actor, turn, grant)
       )
     end
 
@@ -2352,7 +2395,7 @@ defmodule Arca.TurnStorage do
         )
 
         Arca.Execution.end_descendants!(
-          Prima.Actor.in_athanor(athanor_id),
+          Prima.Actor.in_athanor(actor.instance, athanor_id),
           turn.root_execution_id
         )
       else
@@ -2376,20 +2419,24 @@ defmodule Arca.TurnStorage do
 
     if reply == :reply do
       replied!(
-        athanor_id,
+        actor,
         turn,
         reply_outcome(status),
         ended_at,
         final_text(athanor_id, turn, status, attrs)
       )
 
-      ended_work!(athanor_id, turn, status, attrs)
+      ended_work!(actor, turn, status, attrs)
     end
 
-    Arca.ThreadStorage.release_all!(Prima.Actor.in_athanor(athanor_id), turn.thread_id, turn.id)
+    Arca.ThreadStorage.release_all!(
+      Prima.Actor.in_athanor(actor.instance, athanor_id),
+      turn.thread_id,
+      turn.id
+    )
 
     turn = turn!(athanor_id, turn.id)
-    event!(athanor_id, turn, "turn." <> status, nil, %{"error" => Map.get(attrs, :error)})
+    event!(actor, turn, "turn." <> status, nil, %{"error" => Map.get(attrs, :error)})
     {turn, settled}
   end
 
@@ -2437,6 +2484,8 @@ defmodule Arca.TurnStorage do
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   def cancel_open!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs, reply)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     reason = Map.get(attrs, :error, "cancelled")
     now = DateTime.utc_now()
 
@@ -2447,7 +2496,7 @@ defmodule Arca.TurnStorage do
         |> only(Map.get(attrs, :only))
       )
 
-    if taken != [], do: work_lock!(athanor_id, thread_id)
+    if taken != [], do: work_lock!(actor, thread_id)
 
     if taken != [] do
       from(t in Turn, where: t.athanor_id == ^athanor_id and t.id in ^taken)
@@ -2474,10 +2523,10 @@ defmodule Arca.TurnStorage do
       Enum.each(dispatched, &settle_unresolved!(actor, athanor_id, turn, &1, reason))
       _skipped = skip_proposed!(actor, athanor_id, turn, reason)
       turn = turn!(athanor_id, turn_id)
-      grant = granted!(athanor_id, turn, "cancelled", attrs)
+      grant = granted!(actor, turn, "cancelled", attrs)
 
       {_ended, settled} =
-        ended!(athanor_id, turn, "cancelled", grant, attrs, reply_to(reply, turn))
+        ended!(actor, turn, "cancelled", grant, attrs, reply_to(reply, turn))
 
       %{
         turn_id: turn_id,
@@ -2509,6 +2558,8 @@ defmodule Arca.TurnStorage do
   # arca:db-raise-ok inside the caller's transaction
   def settle_reservations!(%Prima.Actor{athanor_id: athanor_id} = actor, ended)
       when is_binary(athanor_id) and athanor_id != "" and is_list(ended) do
+    Arca.Repo.Errors.bound!(actor)
+
     turn_ids = Enum.map(ended, & &1.turn_id)
 
     roots =
@@ -2559,22 +2610,27 @@ defmodule Arca.TurnStorage do
   @spec takeover(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def takeover(actor, turn_id, attrs \\ %{})
 
-  def takeover(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def takeover(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" do
-    with :ok <- Arca.ControlPlane.claimable() do
-      Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.takeover", fn ->
+    with :ok <- Arca.ControlPlane.claimable(actor.instance) do
+      Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.takeover", fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = take!(athanor_id, turn_id, attrs)
           if turn.status not in @held, do: Arca.Repo.rollback(:not_open)
           spend_recovery!(turn)
           if is_nil(turn.root_execution_id), do: Arca.Repo.rollback(:no_root)
-          grant = standing!(athanor_id, turn, attrs, :required)
+          grant = standing!(actor, turn, attrs, :required)
 
           thread = thread!(athanor_id, turn.thread_id)
           if thread.retired_at, do: Arca.Repo.rollback(:thread_retired)
-          Arca.ThreadStorage.take_claim!(Prima.Actor.in_athanor(athanor_id), thread.id, turn_id)
 
-          %{sets: sets, attempt: attempt} = adopt_root!(athanor_id, turn, grant)
+          Arca.ThreadStorage.take_claim!(
+            Prima.Actor.in_athanor(actor.instance, athanor_id),
+            thread.id,
+            turn_id
+          )
+
+          %{sets: sets, attempt: attempt} = adopt_root!(actor, turn, grant)
 
           {1, _} =
             from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)
@@ -2582,13 +2638,13 @@ defmodule Arca.TurnStorage do
               set:
                 sets ++
                   [
-                    runner_id: Arca.ControlPlane.claimant!(nil),
+                    runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
                     recovery_attempts: turn.recovery_attempts + 1
                   ]
             )
 
           turn = turn!(athanor_id, turn_id)
-          event!(athanor_id, turn, "turn.recovered", nil, %{"attempt" => attempt})
+          event!(actor, turn, "turn.recovered", nil, %{"attempt" => attempt})
           turn
         end)
       end)
@@ -2605,14 +2661,14 @@ defmodule Arca.TurnStorage do
   # or failed by a lapse of its current attempt. Answers what the turn row
   # must be set to with it and the successor's id.
   # arca:db-raise-ok inside the caller's transaction
-  defp adopt_root!(athanor_id, %Turn{} = turn, grant) do
+  defp adopt_root!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{} = turn, grant) do
     %{attempt: successor} =
       Arca.ExecutionAttempts.takeover!(
-        Prima.Actor.in_athanor(athanor_id),
+        Prima.Actor.in_athanor(actor.instance, athanor_id),
         turn.root_execution_id,
-        boot_id: Arca.ControlPlane.claimant!(nil),
-        lease_until: Arca.ExecutionAttempts.lease_until(),
-        grant: stamp!(athanor_id, turn, grant)
+        boot_id: Arca.ControlPlane.claimant!(actor.instance, nil),
+        lease_until: Arca.ExecutionAttempts.lease_until(actor.instance),
+        grant: stamp!(actor, turn, grant)
       )
 
     execution_status!(
@@ -2642,9 +2698,9 @@ defmodule Arca.TurnStorage do
   with its new fence.
   """
   @spec supersede(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def supersede(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def supersede(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.supersede", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.supersede", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = take!(athanor_id, turn_id, attrs)
         if turn.status not in @open, do: Arca.Repo.rollback(:not_open)
@@ -2682,18 +2738,18 @@ defmodule Arca.TurnStorage do
           {:ok, %{turn: map(), aborted: map()}} | {:error, term()}
   def pause_uncertain(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.pause_uncertain", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.pause_uncertain", fn ->
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = own!(athanor_id, turn_id, attrs)
-          work_lock!(athanor_id, turn)
+          work_lock!(actor, turn)
           lock_root!(athanor_id, turn)
           now = DateTime.utc_now()
           step = step!(athanor_id, Map.fetch!(attrs, :step_id))
           if step.turn_id != turn.id, do: Arca.Repo.rollback(:step_not_found)
 
           mark_uncertain!(
-            athanor_id,
+            actor,
             turn,
             step,
             Map.fetch!(attrs, :generation),
@@ -2702,7 +2758,12 @@ defmodule Arca.TurnStorage do
 
           case turn do
             %Turn{status: "running"} ->
-              _ = Arca.ExecutionAttempts.pause!(Prima.Actor.in_athanor(athanor_id), turn.attempt)
+              _ =
+                Arca.ExecutionAttempts.pause!(
+                  Prima.Actor.in_athanor(actor.instance, athanor_id),
+                  turn.attempt
+                )
+
               execution_status!(athanor_id, turn.root_execution_id, "running", "paused")
 
             %Turn{status: "paused", paused_reason: "launch"} ->
@@ -2730,7 +2791,7 @@ defmodule Arca.TurnStorage do
             )
 
           turn = turn!(athanor_id, turn_id)
-          event!(athanor_id, turn, "turn.paused", nil, %{"reason" => "uncertain"})
+          event!(actor, turn, "turn.paused", nil, %{"reason" => "uncertain"})
           %{turn: turn, aborted: aborted}
         end)
       end)
@@ -2755,35 +2816,43 @@ defmodule Arca.TurnStorage do
   @spec pause_recovered(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def pause_recovered(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    with :ok <- Arca.ControlPlane.claimable() do
-      Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.pause_recovered", fn ->
+    with :ok <- Arca.ControlPlane.claimable(actor.instance) do
+      Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.pause_recovered", fn ->
         with_seq_retry(fn ->
           Arca.Repo.locking_transaction(fn ->
             turn = take!(athanor_id, turn_id, attrs)
             if turn.status != "running", do: Arca.Repo.rollback(:not_running)
             if is_nil(turn.root_execution_id), do: Arca.Repo.rollback(:no_root)
-            work_lock!(athanor_id, turn)
-            grant = standing!(athanor_id, turn, attrs, :required)
+            work_lock!(actor, turn)
+            grant = standing!(actor, turn, attrs, :required)
 
             # Setting a turn down is recovery, so it is admitted by the same
             # row: never from a live holder, and in this transaction.
             thread = thread!(athanor_id, turn.thread_id)
             if thread.retired_at, do: Arca.Repo.rollback(:thread_retired)
-            Arca.ThreadStorage.take_claim!(Prima.Actor.in_athanor(athanor_id), thread.id, turn_id)
+
+            Arca.ThreadStorage.take_claim!(
+              Prima.Actor.in_athanor(actor.instance, athanor_id),
+              thread.id,
+              turn_id
+            )
 
             now = DateTime.utc_now()
 
             %{attempt: successor} =
               Arca.ExecutionAttempts.takeover!(
-                Prima.Actor.in_athanor(athanor_id),
+                Prima.Actor.in_athanor(actor.instance, athanor_id),
                 turn.root_execution_id,
-                boot_id: Arca.ControlPlane.claimant!(nil),
-                lease_until: Arca.ExecutionAttempts.lease_until(),
-                grant: stamp!(athanor_id, turn, grant)
+                boot_id: Arca.ControlPlane.claimant!(actor.instance, nil),
+                lease_until: Arca.ExecutionAttempts.lease_until(actor.instance),
+                grant: stamp!(actor, turn, grant)
               )
 
             _ =
-              Arca.ExecutionAttempts.pause!(Prima.Actor.in_athanor(athanor_id), successor.attempt)
+              Arca.ExecutionAttempts.pause!(
+                Prima.Actor.in_athanor(actor.instance, athanor_id),
+                successor.attempt
+              )
 
             execution_status!(
               athanor_id,
@@ -2815,7 +2884,7 @@ defmodule Arca.TurnStorage do
                 set: [
                   status: "paused",
                   attempt: successor.attempt,
-                  runner_id: Arca.ControlPlane.claimant!(nil),
+                  runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
                   paused_at: now,
                   paused_reason: "uncertain",
                   launch_step_id: nil,
@@ -2824,7 +2893,7 @@ defmodule Arca.TurnStorage do
               )
 
             turn = turn!(athanor_id, turn_id)
-            event!(athanor_id, turn, "turn.paused", nil, %{"reason" => "uncertain"})
+            event!(actor, turn, "turn.paused", nil, %{"reason" => "uncertain"})
             turn
           end)
         end)
@@ -2842,9 +2911,9 @@ defmodule Arca.TurnStorage do
   uncertainty is a restricted continuation, not an open episode.
   """
   @spec unacknowledged_episode?(Prima.Actor.t(), String.t()) :: boolean() | {:error, term()}
-  def unacknowledged_episode?(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def unacknowledged_episode?(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.unacknowledged_episode?", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.unacknowledged_episode?", fn ->
       turn = turn!(athanor_id, turn_id)
 
       uncovered_uncertain(athanor_id, turn) != [] or
@@ -2865,9 +2934,9 @@ defmodule Arca.TurnStorage do
 
   @doc "Whether any step of the turn is `uncertain`: the continuation runs replay-safe reads only."
   @spec restricted?(Prima.Actor.t(), String.t()) :: boolean() | {:error, term()}
-  def restricted?(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def restricted?(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.restricted?", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.restricted?", fn ->
       Arca.Repo.exists?(
         from(s in TurnStep,
           where: s.athanor_id == ^athanor_id and s.turn_id == ^turn_id,
@@ -2977,7 +3046,7 @@ defmodule Arca.TurnStorage do
   @spec put_step(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def put_step(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.put_step", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.put_step", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         if turn.status != "running", do: Arca.Repo.rollback(:illegal_transition)
@@ -3042,9 +3111,9 @@ defmodule Arca.TurnStorage do
   @spec dispatch_step(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def dispatch_step(actor, step_id, attrs \\ %{})
 
-  def dispatch_step(%Prima.Actor{athanor_id: athanor_id}, step_id, attrs)
+  def dispatch_step(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.dispatch_step", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.dispatch_step", fn ->
       Arca.Repo.locking_transaction(fn ->
         _ = own_step!(athanor_id, step_id, attrs)
 
@@ -3086,7 +3155,7 @@ defmodule Arca.TurnStorage do
 
   def close_step(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, outcome, attrs)
       when is_binary(athanor_id) and athanor_id != "" and outcome in @outcomes do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.close_step", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.close_step", fn ->
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = own_step!(athanor_id, step_id, attrs)
@@ -3125,7 +3194,7 @@ defmodule Arca.TurnStorage do
           {:ok, non_neg_integer()} | {:error, term()}
   def forget_session(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.forget_session", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.forget_session", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         generation = Map.get(attrs, :generation)
@@ -3161,13 +3230,13 @@ defmodule Arca.TurnStorage do
   """
   @spec mark_step_uncertain(Prima.Actor.t(), String.t(), String.t() | nil, map()) ::
           {:ok, map()} | {:error, term()}
-  def mark_step_uncertain(%Prima.Actor{athanor_id: athanor_id}, step_id, reason, attrs)
+  def mark_step_uncertain(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, reason, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.mark_step_uncertain", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.mark_step_uncertain", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own_step!(athanor_id, step_id, attrs)
         step = step!(athanor_id, step_id)
-        mark_uncertain!(athanor_id, turn, step, Map.fetch!(attrs, :generation), reason)
+        mark_uncertain!(actor, turn, step, Map.fetch!(attrs, :generation), reason)
         step!(athanor_id, step_id)
       end)
     end)
@@ -3188,7 +3257,7 @@ defmodule Arca.TurnStorage do
   defp settle_unresolved!(actor, athanor_id, %Turn{} = turn, %TurnStep{} = step, reason) do
     case TurnStep.unresolved(step) do
       :uncertain ->
-        mark_uncertain!(athanor_id, turn, step, step.generation, reason)
+        mark_uncertain!(actor, turn, step, step.generation, reason)
 
       :unknown ->
         close_step!(actor, athanor_id, turn, step, "uncertain", %{error: reason})
@@ -3199,7 +3268,13 @@ defmodule Arca.TurnStorage do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp mark_uncertain!(athanor_id, %Turn{} = turn, %TurnStep{} = step, generation, reason) do
+  defp mark_uncertain!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{} = turn,
+         %TurnStep{} = step,
+         generation,
+         reason
+       ) do
     {count, _} =
       from(s in TurnStep,
         where: s.athanor_id == ^athanor_id and s.id == ^step.id,
@@ -3215,7 +3290,7 @@ defmodule Arca.TurnStorage do
       )
 
     if count != 1, do: Arca.Repo.rollback(:not_dispatched)
-    event!(athanor_id, turn, "step.uncertain", step.id, %{"reason" => reason})
+    event!(actor, turn, "step.uncertain", step.id, %{"reason" => reason})
     :ok
   end
 
@@ -3230,11 +3305,11 @@ defmodule Arca.TurnStorage do
 
   def skip_steps(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, reason, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(reason) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.skip_steps", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.skip_steps", fn ->
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           turn = own!(athanor_id, turn_id, attrs)
-          work_lock!(athanor_id, turn)
+          work_lock!(actor, turn)
           skip_proposed!(actor, athanor_id, turn, reason, Map.get(attrs, :only))
         end)
       end)
@@ -3262,7 +3337,7 @@ defmodule Arca.TurnStorage do
   def end_call(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, request, reason)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_binary(request) and is_binary(reason) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.end_call", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.end_call", fn ->
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           case call_row(athanor_id, thread_id, request) do
@@ -3292,7 +3367,7 @@ defmodule Arca.TurnStorage do
   # arca:db-raise-ok inside the caller's transaction
   defp end_call!(actor, athanor_id, %Message{} = row, reason) do
     turn = locked_turn!(athanor_id, call_turn_id(athanor_id, row))
-    work_lock!(athanor_id, turn)
+    work_lock!(actor, turn)
 
     from(m in Message,
       where: m.athanor_id == ^athanor_id and m.id == ^row.id and is_nil(m.resolved_at)
@@ -3360,9 +3435,9 @@ defmodule Arca.TurnStorage do
   """
   @spec update_step(Prima.Actor.t(), String.t(), map()) ::
           {:ok, non_neg_integer()} | {:error, term()}
-  def update_step(%Prima.Actor{athanor_id: athanor_id}, step_id, attrs)
+  def update_step(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.update_step", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.update_step", fn ->
       sets =
         attrs
         |> Map.take([:excluded, :request_digest, :error, :authority_digest])
@@ -3393,8 +3468,10 @@ defmodule Arca.TurnStorage do
   @spec bind_child!(Prima.Actor.t(), String.t(), non_neg_integer(), String.t()) ::
           non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def bind_child!(%Prima.Actor{athanor_id: athanor_id}, step_id, generation, execution_id)
+  def bind_child!(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, generation, execution_id)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     {count, _} =
       from(s in TurnStep,
         where: s.athanor_id == ^athanor_id and s.id == ^step_id,
@@ -3422,9 +3499,9 @@ defmodule Arca.TurnStorage do
   """
   @spec next_generation(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()} | {:error, term()}
-  def next_generation(%Prima.Actor{athanor_id: athanor_id}, step_id, attrs)
+  def next_generation(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.next_generation", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.next_generation", fn ->
       Arca.Repo.locking_transaction(fn ->
         _ = own_step!(athanor_id, step_id, attrs)
         step = step!(athanor_id, step_id)
@@ -3466,7 +3543,7 @@ defmodule Arca.TurnStorage do
   @spec chain_threads(Prima.Actor.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def chain_threads(%Prima.Actor{athanor_id: athanor_id} = actor, root_execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(root_execution_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.chain_threads", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.chain_threads", fn ->
       {:ok, chain_threads!(actor, root_execution_id)}
     end)
   end
@@ -3479,8 +3556,10 @@ defmodule Arca.TurnStorage do
   """
   @spec chain_threads!(Prima.Actor.t(), String.t()) :: [String.t()]
   # arca:db-raise-ok inside the caller's transaction
-  def chain_threads!(%Prima.Actor{athanor_id: athanor_id}, root_execution_id)
+  def chain_threads!(%Prima.Actor{athanor_id: athanor_id} = actor, root_execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(root_execution_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     from(t in Turn,
       where: t.athanor_id == ^athanor_id and t.root_execution_id == ^root_execution_id,
       select: t.read_threads
@@ -3503,9 +3582,11 @@ defmodule Arca.TurnStorage do
   """
   @spec step_threads!(Prima.Actor.t(), String.t(), String.t()) :: {:ok, [String.t()]} | :none
   # arca:db-raise-ok inside the caller's transaction
-  def step_threads!(%Prima.Actor{athanor_id: athanor_id}, step_id, root_execution_id)
+  def step_threads!(%Prima.Actor{athanor_id: athanor_id} = actor, step_id, root_execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(step_id) and
              is_binary(root_execution_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     from(s in TurnStep,
       join: t in Turn,
       on: t.id == s.turn_id and t.athanor_id == s.athanor_id,
@@ -3532,10 +3613,10 @@ defmodule Arca.TurnStorage do
   """
   @spec join_threads(Prima.Actor.t(), String.t(), [String.t()], map()) ::
           :ok | {:error, term()}
-  def join_threads(%Prima.Actor{athanor_id: athanor_id}, turn_id, threads, attrs)
+  def join_threads(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, threads, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
              is_list(threads) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.join_threads", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.join_threads", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         _turn = join_threads!(athanor_id, turn, threads!(threads))
@@ -3557,9 +3638,9 @@ defmodule Arca.TurnStorage do
   is a post whose carrier is a model step, however that step ended.
   """
   @spec refused_posts(Prima.Actor.t(), [String.t()]) :: {:ok, [String.t()]} | {:error, term()}
-  def refused_posts(%Prima.Actor{athanor_id: athanor_id}, ids)
+  def refused_posts(%Prima.Actor{athanor_id: athanor_id} = actor, ids)
       when is_binary(athanor_id) and athanor_id != "" and is_list(ids) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.refused_posts", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.refused_posts", fn ->
       {:ok,
        Arca.Repo.all(
          from(m in Message,
@@ -3650,7 +3731,7 @@ defmodule Arca.TurnStorage do
           | {:error, term()}
   def join_read(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.join_read", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.join_read", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
 
@@ -3824,9 +3905,11 @@ defmodule Arca.TurnStorage do
   @spec hold(Prima.Actor.t(), String.t(), non_neg_integer()) ::
           :ok | {:error, :superseded | :not_open}
   # arca:db-raise-ok inside the caller's transaction
-  def hold(%Prima.Actor{athanor_id: athanor_id}, turn_id, fence)
+  def hold(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, fence)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
              is_integer(fence) do
+    Arca.Repo.Errors.bound!(actor)
+
     case from(t in Turn,
            where: t.athanor_id == ^athanor_id and t.id == ^turn_id and t.fence == ^fence
          )
@@ -3853,10 +3936,10 @@ defmodule Arca.TurnStorage do
   """
   @spec write_notes(Prima.Actor.t(), String.t(), String.t() | nil, map()) ::
           :ok | {:error, term()}
-  def write_notes(%Prima.Actor{athanor_id: athanor_id}, turn_id, notes, attrs)
+  def write_notes(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, notes, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and
              (is_binary(notes) or is_nil(notes)) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.write_notes", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.write_notes", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
 
@@ -3922,9 +4005,9 @@ defmodule Arca.TurnStorage do
   @spec drain_steer(Prima.Actor.t(), String.t(), map()) :: {:ok, [map()]} | {:error, term()}
   def drain_steer(actor, turn_id, attrs \\ %{})
 
-  def drain_steer(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def drain_steer(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.drain_steer", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.drain_steer", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = open!(own!(athanor_id, turn_id, attrs))
         rows = steer_rows(athanor_id, turn)
@@ -3955,9 +4038,9 @@ defmodule Arca.TurnStorage do
   (`steer_rows/2`).
   """
   @spec steer_pending?(Prima.Actor.t(), String.t()) :: boolean() | {:error, term()}
-  def steer_pending?(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def steer_pending?(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.steer_pending?", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.steer_pending?", fn ->
       turn = turn!(athanor_id, turn_id)
       steer_rows(athanor_id, turn) != []
     end)
@@ -3989,9 +4072,9 @@ defmodule Arca.TurnStorage do
   request held, with the newer rows after it.
   """
   @spec projection(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def projection(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def projection(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.projection", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.projection", fn ->
       turn = turn!(athanor_id, turn_id)
       window = turn.window_upto_seq || 0
       settled = settled_turns(athanor_id, turn.thread_id)
@@ -4210,9 +4293,9 @@ defmodule Arca.TurnStorage do
   `session` and `generation`, and `now`, the database's clock.
   """
   @spec brain(Prima.Actor.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def brain(%Prima.Actor{athanor_id: athanor_id}, thread_id)
+  def brain(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.brain", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain", fn ->
       case Arca.Repo.get_by(Thread, id: thread_id, athanor_id: athanor_id) do
         nil ->
           {:error, :thread_not_found}
@@ -4243,9 +4326,9 @@ defmodule Arca.TurnStorage do
   """
   @spec brain_given(Prima.Actor.t(), String.t()) ::
           {:ok, %{seq: integer() | nil, taken: [String.t()]}} | {:error, term()}
-  def brain_given(%Prima.Actor{athanor_id: athanor_id}, thread_id)
+  def brain_given(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.brain_given", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain_given", fn ->
       case Arca.Repo.get_by(Thread, id: thread_id, athanor_id: athanor_id) do
         nil -> {:error, :thread_not_found}
         thread -> {:ok, given(athanor_id, thread)}
@@ -4325,9 +4408,9 @@ defmodule Arca.TurnStorage do
   Answers `%{step: step, row: row}`.
   """
   @spec carry(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def carry(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def carry(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.carry", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.carry", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         deliver = Map.fetch!(attrs, :deliver)
@@ -4390,9 +4473,9 @@ defmodule Arca.TurnStorage do
   another turn, is `:not_dispatched`.
   """
   @spec uncarry(Prima.Actor.t(), String.t(), map()) :: :ok | {:error, term()}
-  def uncarry(%Prima.Actor{athanor_id: athanor_id}, turn_id, %{step_id: step_id} = attrs)
+  def uncarry(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, %{step_id: step_id} = attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.uncarry", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.uncarry", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         thread = locked_thread!(athanor_id, turn.thread_id)
@@ -4433,9 +4516,9 @@ defmodule Arca.TurnStorage do
   """
   @spec brain_owed(Prima.Actor.t(), String.t()) ::
           {:ok, :none | {:notice | :answer | :post, map()}} | {:error, term()}
-  def brain_owed(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def brain_owed(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.brain_owed", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain_owed", fn ->
       Arca.Repo.read_transaction(fn ->
         turn = shared_turn!(athanor_id, turn_id)
         progress = progress(thread!(athanor_id, turn.thread_id))
@@ -4527,9 +4610,9 @@ defmodule Arca.TurnStorage do
   empty.
   """
   @spec reconcile_brain(Prima.Actor.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def reconcile_brain(%Prima.Actor{athanor_id: athanor_id}, turn_id, attrs)
+  def reconcile_brain(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.reconcile_brain", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.reconcile_brain", fn ->
       Arca.Repo.locking_transaction(fn ->
         turn = own!(athanor_id, turn_id, attrs)
         if turn.status != "running", do: Arca.Repo.rollback(:not_running)
@@ -4649,9 +4732,9 @@ defmodule Arca.TurnStorage do
   whether it carries the thread so far, for a session started anew.
   """
   @spec brain_notices(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def brain_notices(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def brain_notices(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.brain_notices", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain_notices", fn ->
       turn = turn!(athanor_id, turn_id)
       {:ok, owed_notices(athanor_id, turn, progress(thread!(athanor_id, turn.thread_id)))}
     end)
@@ -4695,9 +4778,9 @@ defmodule Arca.TurnStorage do
   whose delivery its transcript says.
   """
   @spec brain_pending(Prima.Actor.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def brain_pending(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def brain_pending(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.brain_pending", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain_pending", fn ->
       turn = turn!(athanor_id, turn_id)
       owed = progress(thread!(athanor_id, turn.thread_id))["owed"] || []
 
@@ -4802,9 +4885,9 @@ defmodule Arca.TurnStorage do
   is handed, that no step carried yet.
   """
   @spec brain_posts(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def brain_posts(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def brain_posts(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(turn_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.brain_posts", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.brain_posts", fn ->
       {:ok, waiting_posts(athanor_id, turn!(athanor_id, turn_id))}
     end)
     |> Arca.Data.project()
@@ -4911,7 +4994,7 @@ defmodule Arca.TurnStorage do
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_list(events) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.commit_events", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.commit_events", fn ->
       with_seq_retry(fn ->
         Arca.Repo.locking_transaction(fn ->
           turn =
@@ -4960,7 +5043,7 @@ defmodule Arca.TurnStorage do
         ]
       )
 
-    event!(athanor_id, turn, "model.completed", step_id, %{
+    event!(actor, turn, "model.completed", step_id, %{
       "usage" => usage,
       "stop_reason" => List.last(for {:stop, reason} <- events, do: reason),
       "calls" => length(asks)
@@ -5448,9 +5531,9 @@ defmodule Arca.TurnStorage do
 
   @doc "One turn of the athanor."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def get(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.get", fn ->
       case Arca.Repo.one(from(t in Turn, where: t.athanor_id == ^athanor_id and t.id == ^turn_id)) do
         nil -> {:error, :not_found}
         turn -> {:ok, turn}
@@ -5463,9 +5546,9 @@ defmodule Arca.TurnStorage do
 
   @doc "The steps of a turn in `seq` order."
   @spec steps(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def steps(%Prima.Actor{athanor_id: athanor_id}, turn_id)
+  def steps(%Prima.Actor{athanor_id: athanor_id} = actor, turn_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.steps", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.steps", fn ->
       {:ok,
        Arca.Repo.all(
          from(s in TurnStep,
@@ -5494,11 +5577,11 @@ defmodule Arca.TurnStorage do
           {:ok, [map()]} | {:error, term()}
   def thread_steps(actor, thread_id, opts \\ [])
 
-  def thread_steps(%Prima.Actor{athanor_id: athanor_id}, thread_id, opts)
+  def thread_steps(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
     limit = opts |> Keyword.get(:limit, @thread_steps_max) |> min(@thread_steps_max) |> max(1)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.thread_steps", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.thread_steps", fn ->
       query =
         from(s in TurnStep,
           join: t in Turn,
@@ -5555,9 +5638,9 @@ defmodule Arca.TurnStorage do
 
   @doc "One step of the athanor."
   @spec step(Prima.Actor.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def step(%Prima.Actor{athanor_id: athanor_id}, step_id)
+  def step(%Prima.Actor{athanor_id: athanor_id} = actor, step_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.step", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.step", fn ->
       case Arca.Repo.one(
              from(s in TurnStep, where: s.athanor_id == ^athanor_id and s.id == ^step_id)
            ) do
@@ -5577,9 +5660,9 @@ defmodule Arca.TurnStorage do
   cancelled while it waited, never started.
   """
   @spec latest(Prima.Actor.t(), String.t()) :: {:ok, map() | nil} | {:error, term()}
-  def latest(%Prima.Actor{athanor_id: athanor_id}, thread_id)
+  def latest(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.latest", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.latest", fn ->
       {:ok,
        Arca.Repo.one(
          from(t in Turn,
@@ -5597,9 +5680,9 @@ defmodule Arca.TurnStorage do
 
   @doc "The open turns of a thread (accepted, running or paused), oldest first."
   @spec open_turns(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def open_turns(%Prima.Actor{athanor_id: athanor_id}, thread_id)
+  def open_turns(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.TurnStorage.open_turns", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.TurnStorage.open_turns", fn ->
       {:ok,
        Arca.Repo.all(
          from(t in Turn,
@@ -5649,15 +5732,19 @@ defmodule Arca.TurnStorage do
   def own_turn(%Prima.Actor{}, _user_id, _lineage), do: {:error, :by_reagent}
 
   @doc """
-  Every thread holding an open root turn, across all tenants, as
-  `{athanor_id, thread_id}` pairs — an opening's recovery scan.
-  `{:error, :unavailable}` when the database cannot answer, never an
-  empty list a caller would read as nothing to recover.
+  Every thread holding an open root turn in `instance`'s file, across
+  all its tenants, as `{athanor_id, thread_id}` pairs — an opening's
+  recovery scan. `{:error, :unavailable}` when the database cannot
+  answer or that opening is not open here, never an empty list a caller
+  would read as nothing to recover. A closed CYFR keeps that answer
+  rather than `:instance_closed`, as `Arca.Health.check/1` does.
   System-internal only.
   """
-  @spec with_open_turns() :: {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
-  def with_open_turns do
-    Arca.Repo.Errors.with_db_rescue(
+  @spec with_open_turns(Prima.Instance.t()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
+  def with_open_turns(%Prima.Instance{} = instance) do
+    Arca.Repo.Errors.on_file(
+      instance,
       "Arca.TurnStorage.with_open_turns",
       {:error, :unavailable},
       fn ->
@@ -5763,7 +5850,7 @@ defmodule Arca.TurnStorage do
 
     _turn = join_threads!(athanor_id, turn, threads)
 
-    event!(athanor_id, turn, "step.closed", step.id, %{
+    event!(actor, turn, "step.closed", step.id, %{
       "outcome" => outcome,
       "execution_id" => Map.get(attrs, :execution_id),
       "result_message_id" => result && result.id
@@ -5902,10 +5989,19 @@ defmodule Arca.TurnStorage do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp event!(_athanor_id, %Turn{root_execution_id: nil}, _type, _step_id, _data), do: :ok
+  defp event!(_actor, %Turn{root_execution_id: nil}, _type, _step_id, _data), do: :ok
 
-  defp event!(athanor_id, %Turn{} = turn, type, step_id, data) do
-    Arca.ExecutionEvents.append!(Prima.Actor.in_athanor(athanor_id), turn.root_execution_id, type,
+  defp event!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{} = turn,
+         type,
+         step_id,
+         data
+       ) do
+    Arca.ExecutionEvents.append!(
+      Prima.Actor.in_athanor(actor.instance, athanor_id),
+      turn.root_execution_id,
+      type,
       turn_id: turn.id,
       step_id: step_id,
       data: reject_nil(data)
@@ -6109,10 +6205,19 @@ defmodule Arca.TurnStorage do
   # which `stamp!/3` enforces. Nil when the turn has no root attempt to
   # read a stamp from.
   # arca:db-raise-ok inside the caller's transaction
-  defp standing!(athanor_id, %Turn{attempt: attempt}, attrs, need) do
+  defp standing!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{attempt: attempt},
+         attrs,
+         need
+       ) do
     stored = fn ->
       if is_binary(attempt),
-        do: Arca.ExecutionStanding.stored(Prima.Actor.in_athanor(athanor_id), attempt)
+        do:
+          Arca.ExecutionStanding.stored(
+            Prima.Actor.in_athanor(actor.instance, athanor_id),
+            attempt
+          )
     end
 
     case Arca.ExecutionStanding.inputs(attrs, stored) do
@@ -6143,16 +6248,23 @@ defmodule Arca.TurnStorage do
   # first, which must be the stamp that attempt carries. A root write that
   # named no grant is `:missing_grant`.
   # arca:db-raise-ok inside the caller's transaction
-  defp stamp!(_athanor_id, %Turn{}, nil), do: Arca.Repo.rollback(:missing_grant)
+  defp stamp!(_actor, %Turn{}, nil), do: Arca.Repo.rollback(:missing_grant)
 
-  defp stamp!(athanor_id, %Turn{attempt: attempt}, %Prima.ExecutionGrant{} = grant)
+  defp stamp!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{attempt: attempt},
+         %Prima.ExecutionGrant{} = grant
+       )
        when is_binary(attempt) do
-    if Arca.ExecutionStanding.stored(Prima.Actor.in_athanor(athanor_id), attempt) == grant,
+    stored =
+      Arca.ExecutionStanding.stored(Prima.Actor.in_athanor(actor.instance, athanor_id), attempt)
+
+    if stored == grant,
       do: grant,
       else: Arca.Repo.rollback(:not_standing)
   end
 
-  defp stamp!(_athanor_id, %Turn{}, %Prima.ExecutionGrant{}),
+  defp stamp!(_actor, %Turn{}, %Prima.ExecutionGrant{}),
     do: Arca.Repo.rollback(:missing_grant)
 
   # The first write of a runner-owned transaction: the turn row, updated on
@@ -6259,17 +6371,18 @@ defmodule Arca.TurnStorage do
   # over, which skips and ends nothing. A thread's kind and room never
   # change, so they are read unlocked.
   # arca:db-raise-ok inside the caller's transaction
-  defp work_lock!(athanor_id, %Turn{status: status, thread_id: thread_id}),
-    do: if(status in @open, do: work_lock!(athanor_id, thread_id), else: :ok)
+  defp work_lock!(actor, %Turn{status: status, thread_id: thread_id}),
+    do: if(status in @open, do: work_lock!(actor, thread_id), else: :ok)
 
-  defp work_lock!(athanor_id, thread_id) when is_binary(thread_id) do
+  defp work_lock!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
+       when is_binary(thread_id) do
     crew =
       from(c in Thread,
         where: c.athanor_id == ^athanor_id and c.id == ^thread_id and c.kind == "crew"
       )
 
     if Arca.Repo.exists?(crew),
-      do: Arca.ThreadStorage.lock_athanor!(Prima.Actor.in_athanor(athanor_id))
+      do: Arca.ThreadStorage.lock_athanor!(Prima.Actor.in_athanor(actor.instance, athanor_id))
 
     :ok
   end
@@ -6319,8 +6432,10 @@ defmodule Arca.TurnStorage do
     do: hold_turns!(actor, from(t in Turn, where: t.id in ^turn_ids))
 
   # arca:db-raise-ok inside the caller's transaction
-  def hold_turns!(%Prima.Actor{athanor_id: athanor_id}, %Ecto.Query{} = turns)
+  def hold_turns!(%Prima.Actor{athanor_id: athanor_id} = actor, %Ecto.Query{} = turns)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     from(t in turns,
       where: t.athanor_id == ^athanor_id,
       order_by: [asc: t.accepted_at, asc: t.id],
@@ -6481,10 +6596,13 @@ defmodule Arca.TurnStorage do
   # that is not the running owner refuses the pause. A rootless turn has
   # no attempt to pause.
   # arca:db-raise-ok inside the caller's transaction
-  defp pause_owner!(_athanor_id, %Turn{attempt: nil}), do: :ok
+  defp pause_owner!(_actor, %Turn{attempt: nil}), do: :ok
 
-  defp pause_owner!(athanor_id, %Turn{attempt: attempt}) do
-    if Arca.ExecutionAttempts.pause!(Prima.Actor.in_athanor(athanor_id), attempt) == 0,
+  defp pause_owner!(%Prima.Actor{athanor_id: athanor_id} = actor, %Turn{attempt: attempt}) do
+    paused =
+      Arca.ExecutionAttempts.pause!(Prima.Actor.in_athanor(actor.instance, athanor_id), attempt)
+
+    if paused == 0,
       do: Arca.Repo.rollback(:attempt_not_owner)
 
     :ok
@@ -6493,9 +6611,15 @@ defmodule Arca.TurnStorage do
   # The `crew_reply` of a turn with a reply address, recorded in the
   # transaction that ends it, answering its requests (`requests_of/2`).
   # arca:db-raise-ok inside the caller's transaction
-  defp replied!(_athanor_id, %Turn{asking_thread_id: nil}, _outcome, _at, _text), do: :ok
+  defp replied!(_actor, %Turn{asking_thread_id: nil}, _outcome, _at, _text), do: :ok
 
-  defp replied!(athanor_id, %Turn{} = turn, outcome, %DateTime{} = at, text) do
+  defp replied!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{} = turn,
+         outcome,
+         %DateTime{} = at,
+         text
+       ) do
     # Recorded under the identity of the request it answers, which the
     # asking turn wrote: never the answering turn's own, so a damaged
     # child row still answers. A request gone with its room is answered
@@ -6503,7 +6627,7 @@ defmodule Arca.TurnStorage do
     case asked_by(athanor_id, turn.request_id) do
       {:ok, person_id, origin} ->
         reply!(
-          athanor_id,
+          actor,
           turn,
           outcome,
           at,
@@ -6557,7 +6681,16 @@ defmodule Arca.TurnStorage do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  defp reply!(athanor_id, %Turn{} = turn, outcome, at, text, requests, person_id, origin) do
+  defp reply!(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %Turn{} = turn,
+         outcome,
+         at,
+         text,
+         requests,
+         person_id,
+         origin
+       ) do
     record =
       Prima.OutboxRecord.crew_reply(%{
         athanor_id: athanor_id,
@@ -6572,7 +6705,7 @@ defmodule Arca.TurnStorage do
         origin: origin
       })
 
-    :ok = Arca.Outbox.put!(Prima.Actor.in_athanor(athanor_id), record)
+    :ok = Arca.Outbox.put!(Prima.Actor.in_athanor(actor.instance, athanor_id), record)
   end
 
   defp reply_outcome("completed"), do: "done"

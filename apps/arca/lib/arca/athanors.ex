@@ -29,14 +29,15 @@ defmodule Arca.Athanors do
       yet — a mint has no athanor at all, and route resolution is how one
       is chosen — so they match `scope: :platform` and refuse an
       athanor-scoped actor with `{:error, :cross_tenant}`. The widening
-      is asked for rather than assumed, and `Prima.Actor.system/0` is the
+      is asked for rather than assumed, and `Prima.Actor.system/1` is the
       server's own actor for the work no caller asked for.
 
   Nothing that belongs to Ecto crosses the boundary: a row is answered,
   and handed to a callback, as a plain map (`Arca.Data`). A refusal is
   `:slug_taken` (the unique index on the slug, which a derived slug
   retries against), `{:invalid, %{field => [message]}}`, `:not_found`,
-  `:cross_tenant`, `:no_athanor` or `:database_error`. Reads that a
+  `:cross_tenant`, `:no_athanor`, `:database_error` or `:instance_closed`
+  (the actor's CYFR is not open here). Reads that a
   caller may want to default on an outage say so with
   `{:error, :database_error}` and leave the default to the caller, whose
   decision it is.
@@ -46,18 +47,22 @@ defmodule Arca.Athanors do
 
   alias Arca.Schemas.{Athanor, User}
 
-  @type refusal :: {:error, :cross_tenant | :database_error}
+  @type refusal :: {:error, :cross_tenant | :database_error | :instance_closed}
   @type write_refusal ::
-          {:error, :slug_taken | {:invalid, %{atom() => [String.t()]}} | :database_error}
+          {:error,
+           :slug_taken
+           | {:invalid, %{atom() => [String.t()]}}
+           | :database_error
+           | :instance_closed}
 
   # ---- inside one tenant -----------------------------------------------------
 
   @doc "The actor's own athanor row."
   @spec current(Prima.Actor.t()) ::
-          {:ok, map()} | {:error, :not_found | :no_athanor | :database_error}
-  def current(%Prima.Actor{athanor_id: athanor_id})
+          {:ok, map()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
+  def current(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.current", fn -> read(athanor_id) end)
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.current", fn -> read(athanor_id) end)
     |> Arca.Data.project()
   end
 
@@ -73,12 +78,16 @@ defmodule Arca.Athanors do
   @spec set(Prima.Actor.t(), keyword()) ::
           :ok
           | {:error,
-             :not_found | :no_athanor | :database_error | {:invalid, %{atom() => [String.t()]}}}
-  def set(%Prima.Actor{athanor_id: athanor_id}, fields)
+             :not_found
+             | :no_athanor
+             | :database_error
+             | :instance_closed
+             | {:invalid, %{atom() => [String.t()]}}}
+  def set(%Prima.Actor{athanor_id: athanor_id} = actor, fields)
       when is_binary(athanor_id) and athanor_id != "" and is_list(fields) do
     case Enum.filter(Athanor.standing_fields(), &Keyword.has_key?(fields, &1)) do
       [] ->
-        Arca.Repo.Errors.with_db_rescue("Arca.Athanors.set", fn ->
+        Arca.Repo.Errors.on_file(actor, "Arca.Athanors.set", fn ->
           case from(a in Athanor, where: a.id == ^athanor_id)
                |> Arca.Repo.update_all(set: fields) do
             {1, _} -> :ok
@@ -99,11 +108,16 @@ defmodule Arca.Athanors do
   under the caller and nothing was written — the caller merges again.
   """
   @spec put_settings(Prima.Actor.t(), String.t() | nil, String.t(), DateTime.t()) ::
-          :ok | :stale | {:error, :no_athanor | :database_error}
-  def put_settings(%Prima.Actor{athanor_id: athanor_id}, expected, encoded, %DateTime{} = now)
+          :ok | :stale | {:error, :no_athanor | :database_error | :instance_closed}
+  def put_settings(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        expected,
+        encoded,
+        %DateTime{} = now
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(encoded) and
              (is_binary(expected) or is_nil(expected)) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.put_settings", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.put_settings", fn ->
       from(a in Athanor, where: a.id == ^athanor_id)
       |> settings_guard(expected)
       |> Arca.Repo.update_all(set: [settings: encoded, updated_at: now])
@@ -120,8 +134,8 @@ defmodule Arca.Athanors do
   everything else the create changeset requires must be in `attrs`.
   """
   @spec insert(Prima.Actor.t(), map()) :: {:ok, map()} | refusal() | write_refusal()
-  def insert(%Prima.Actor{scope: :platform}, attrs) when is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.insert", fn -> do_insert(attrs) end)
+  def insert(%Prima.Actor{scope: :platform} = actor, attrs) when is_map(attrs) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.insert", fn -> do_insert(attrs) end)
     |> Arca.Data.project()
   end
 
@@ -157,7 +171,7 @@ defmodule Arca.Athanors do
     opts = Keyword.validate!(opts, [:attrs, hold: [], caps: [], slugs: nil])
     attrs = Map.new(Keyword.fetch!(opts, :attrs))
 
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.mint", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.mint", fn ->
       Arca.Repo.transaction(fn ->
         with :ok <- hold_people(opts[:hold]),
              :ok <- Arca.AthanorCensus.lock(),
@@ -187,6 +201,8 @@ defmodule Arca.Athanors do
   """
   @spec within_caps(Prima.Actor.t(), [cap()]) :: :ok | {:error, term()}
   def within_caps(%Prima.Actor{scope: :platform} = actor, caps) when is_list(caps) do
+    Arca.Repo.Errors.bound!(actor)
+
     with :ok <- Arca.AthanorCensus.lock(), do: check_caps(actor, caps)
   end
 
@@ -195,8 +211,8 @@ defmodule Arca.Athanors do
   @doc "The athanor row `id` names, whichever tenant it is."
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found} | refusal()
-  def get(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.get", fn -> read(id) end)
+  def get(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.get", fn -> read(id) end)
     |> Arca.Data.project()
   end
 
@@ -208,8 +224,8 @@ defmodule Arca.Athanors do
   """
   @spec get_by_owner(Prima.Actor.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found} | refusal()
-  def get_by_owner(%Prima.Actor{scope: :platform}, user_id) when is_binary(user_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.get_by_owner", fn ->
+  def get_by_owner(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.get_by_owner", fn ->
       found(Arca.Repo.get_by(Athanor, owner_user_id: user_id))
     end)
     |> Arca.Data.project()
@@ -220,8 +236,8 @@ defmodule Arca.Athanors do
   @doc "The athanor with this slug — how a route segment resolves."
   @spec get_by_slug(Prima.Actor.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found} | refusal()
-  def get_by_slug(%Prima.Actor{scope: :platform}, slug) when is_binary(slug) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.get_by_slug", fn ->
+  def get_by_slug(%Prima.Actor{scope: :platform} = actor, slug) when is_binary(slug) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.get_by_slug", fn ->
       found(Arca.Repo.get_by(Athanor, slug: slug))
     end)
     |> Arca.Data.project()
@@ -233,8 +249,8 @@ defmodule Arca.Athanors do
   @spec list_by_ids(Prima.Actor.t(), [String.t()]) :: {:ok, [map()]} | refusal()
   def list_by_ids(%Prima.Actor{scope: :platform}, []), do: {:ok, []}
 
-  def list_by_ids(%Prima.Actor{scope: :platform}, ids) when is_list(ids) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.list_by_ids", fn ->
+  def list_by_ids(%Prima.Actor{scope: :platform} = actor, ids) when is_list(ids) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.list_by_ids", fn ->
       {:ok, Arca.Repo.all(from(a in Athanor, where: a.id in ^ids, order_by: [asc: a.created_at]))}
     end)
     |> Arca.Data.project()
@@ -244,8 +260,8 @@ defmodule Arca.Athanors do
 
   @doc "Every active athanor on the server, oldest first — the roster a scan walks."
   @spec list_active(Prima.Actor.t()) :: {:ok, [map()]} | refusal()
-  def list_active(%Prima.Actor{scope: :platform}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.list_active", fn ->
+  def list_active(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.list_active", fn ->
       {:ok,
        Arca.Repo.all(
          from(a in Athanor, where: a.status == "active", order_by: [asc: a.created_at])
@@ -258,8 +274,8 @@ defmodule Arca.Athanors do
 
   @doc "How many active athanors this server holds — an archived one frees its place."
   @spec count_active(Prima.Actor.t()) :: {:ok, non_neg_integer()} | refusal()
-  def count_active(%Prima.Actor{scope: :platform}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.count_active", fn ->
+  def count_active(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.count_active", fn ->
       counted(active_athanors())
     end)
   end
@@ -269,8 +285,8 @@ defmodule Arca.Athanors do
   @doc "How many athanors were minted after `since` — the mint-rate cap's measure."
   @spec count_created_since(Prima.Actor.t(), DateTime.t()) ::
           {:ok, non_neg_integer()} | refusal()
-  def count_created_since(%Prima.Actor{scope: :platform}, %DateTime{} = since) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Athanors.count_created_since", fn ->
+  def count_created_since(%Prima.Actor{scope: :platform} = actor, %DateTime{} = since) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Athanors.count_created_since", fn ->
       counted(from(a in Athanor, where: a.created_at > ^since, select: count(a.id)))
     end)
   end

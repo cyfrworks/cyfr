@@ -552,7 +552,7 @@ defmodule Cyfr.BoundariesTest do
         {"apps/cyfr/lib/cyfr/release.ex",
          CodeLines.aliases(~S'''
          defmodule Cyfr.Release do
-           def mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+           def mark_restore(i), do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(i), :none)
            def admins(actor), do: Arca.Users.list(actor)
          end
          ''')}
@@ -844,7 +844,7 @@ defmodule Cyfr.BoundariesTest do
     # and for an opening's announcement of the shares a declared restore
     # revoked.
     test "the host reaches the shares for the usage sweep and the restore's announcement alone" do
-      assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [announce_each: 3, sweep_usage: 0]
+      assert Boundaries.sanctum_exports()["Sanctum.Shares"] == [announce_each: 4, sweep_usage: 1]
 
       reached =
         for path <- beams(:cyfr),
@@ -854,8 +854,8 @@ defmodule Cyfr.BoundariesTest do
             do: {module_name(path), function, arity}
 
       assert Enum.sort(reached) == [
-               {"Cyfr.Instances.Owner", :announce_each, 3},
-               {"Cyfr.RetentionScheduler", :sweep_usage, 0}
+               {"Cyfr.Instances.Owner", :announce_each, 4},
+               {"Cyfr.RetentionScheduler", :sweep_usage, 1}
              ]
 
       assert [row] =
@@ -990,12 +990,12 @@ defmodule Cyfr.BoundariesTest do
     # credential's authority; nothing else of the host reads a frame by its
     # frame id.
     test "the host reads a page's frame from the canvas page alone" do
-      assert Boundaries.sanctum_exports()["Sanctum.TinctureAuth"][:page_frame] == 2
+      assert Boundaries.sanctum_exports()["Sanctum.TinctureAuth"][:page_frame] == 3
 
       callers =
         for path <- beams(:cyfr),
             Beams.production?(path),
-            {"Sanctum.TinctureAuth", :page_frame, 2} in sanctum_reaches(String.to_charlist(path)),
+            {"Sanctum.TinctureAuth", :page_frame, 3} in sanctum_reaches(String.to_charlist(path)),
             do: Path.basename(path, ".beam")
 
       assert callers == ["Elixir.Emissary.Web.CanvasController"]
@@ -1229,7 +1229,7 @@ defmodule Cyfr.BoundariesTest do
       assert settings == rostered
       # The machine settings are read from the application environment,
       # where the boot writes them; a platform setting is read through
-      # `Arca.PlatformSettings.effective/1`, and none of its keys is set by
+      # `Arca.PlatformSettings.effective/2`, and none of its keys is set by
       # a configuration file. The log level is Logger's, outside the schema.
       assert settings ==
                MapSet.new([
@@ -1459,9 +1459,9 @@ defmodule Cyfr.BoundariesTest do
          CodeLines.aliases(~S'''
          defmodule Cyfr.Bus.Planted do
            alias Sanctum.Context
-           def a(%Context{} = ctx), do: Aqua.Runner.subscribe(ctx.athanor_id, "t")
-           def b, do: Opus.Events.since("e", {0, 0}, "a")
-           def c, do: Prima.Actor.system()
+           def a(%Context{} = ctx), do: Aqua.Runner.subscribe(ctx.instance, ctx.athanor_id, "t")
+           def b(i), do: Opus.Events.since(i, "e", {0, 0}, "a")
+           def c(i), do: Prima.Actor.system(i)
          end
          ''')}
       ]
@@ -1484,7 +1484,7 @@ defmodule Cyfr.BoundariesTest do
          defmodule Sanctum.Gate.Planted do
            alias Emissary.External.Proxy
            def a(ctx), do: Proxy.list_external_tools(ctx)
-           def b, do: Aqua.Runner.subscribe("ath", "t")
+           def b(i), do: Aqua.Runner.subscribe(i, "ath", "t")
            def c, do: Task.Supervisor.async_nolink(Emissary.TaskSupervisor, fn -> :ok end)
            def d(ctx), do: PrismWeb.Focus.current(ctx)
            def e, do: Sanctum.Proxy.impl!()
@@ -1561,7 +1561,7 @@ defmodule Cyfr.BoundariesTest do
         {"apps/cyfr/lib/aqua/planted_transitions.ex",
          CodeLines.aliases(~S'''
          defmodule Aqua.PlantedTransitions do
-           def deny(user_id), do: Arca.SecurityTransitions.deny_user(Prima.Actor.system(), user_id)
+           def deny(i, user_id), do: Arca.SecurityTransitions.deny_user(Prima.Actor.system(i), user_id)
          end
          ''')}
       ]
@@ -1685,7 +1685,7 @@ defmodule Cyfr.BoundariesTest do
          defmodule Emissary.Web.PlantedController do
            alias Aqua.Notes
            def work(ctx, id), do: Aqua.workspace(ctx, id)
-           def turn(ctx, id), do: Aqua.Runner.state(id, ctx.athanor_id)
+           def turn(ctx, id), do: Aqua.Runner.state(ctx.instance, id, ctx.athanor_id)
            def pinned(ctx), do: Notes.pinned_page(ctx)
          end
          ''')}
@@ -1752,7 +1752,7 @@ defmodule Cyfr.BoundariesTest do
 
            def roster(ctx), do: Aqua.roster(ctx)
            def work(fun), do: Task.Supervisor.start_child(Aqua.TaskSupervisor, fun)
-           def follow(id, athanor_id), do: Runner.subscribe(id, athanor_id)
+           def follow(i, id, athanor_id), do: Runner.subscribe(i, id, athanor_id)
            def partials, do: Aqua.Loop.Stream.new()
            def kind(tool, action), do: Aqua.Kinds.kind_for(tool, action)
            def card(ctx, row), do: Aqua.Choices.read(ctx, row)
@@ -2275,7 +2275,12 @@ defmodule Cyfr.BoundariesTest do
 
       # Refused before any query: only the server's own actor, narrowed to
       # one athanor, is what the row names.
-      athanor = %Prima.Actor{athanor_id: "ath_boundaries", scope: :athanor, system: true}
+      athanor = %Prima.Actor{
+        instance: Arca.Test.SuiteBoot.instance(),
+        athanor_id: "ath_boundaries",
+        scope: :athanor,
+        system: true
+      }
 
       assert {:error, :forbidden} = Arca.Retention.cleanup_athanor(%{athanor | system: false})
       assert {:error, :forbidden} = Arca.Retention.cleanup_athanor(%{athanor | scope: :platform})
@@ -2292,12 +2297,13 @@ defmodule Cyfr.BoundariesTest do
 
       # Refused before any query: only the platform's own system actor.
       cutoff = DateTime.utc_now()
-      system = Prima.Actor.system()
+      instance = Arca.Test.SuiteBoot.instance()
+      system = Prima.Actor.system(instance)
 
       for actor <- [
             %{system | system: false},
             %{system | scope: :athanor, athanor_id: "ath_boundaries"},
-            %{Prima.Actor.in_athanor("ath_boundaries") | platform_admin: true}
+            %{Prima.Actor.in_athanor(instance, "ath_boundaries") | platform_admin: true}
           ] do
         assert {:error, :forbidden} = Sanctum.Decisions.purge_global(actor, cutoff)
       end
@@ -2322,7 +2328,7 @@ defmodule Cyfr.BoundariesTest do
         Code.compile_string(~S'''
         defmodule Cyfr.PlantedStoragePurge do
           alias Arca.DecisionLog, as: Log
-          def purge(cutoff), do: Log.purge_global(Prima.Actor.system(), cutoff)
+          def purge(instance, cutoff), do: Log.purge_global(Prima.Actor.system(instance), cutoff)
         end
         ''')
 
@@ -2799,7 +2805,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "compendium/boundary_plant.ex",
       """
       defmodule Compendium.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all("activation")
+        def plant(instance), do: Aqua.Runner.recover_all(instance)
       end
       """,
       [
@@ -2958,7 +2964,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "cyfr/boundary_plant.ex",
       """
       defmodule Cyfr.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all("activation")
+        def plant(instance), do: Aqua.Runner.recover_all(instance)
       end
       """,
       [

@@ -23,6 +23,8 @@ defmodule Aqua.LaunchTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
 
   alias Aqua.{Launch, Tape}
@@ -41,9 +43,9 @@ defmodule Aqua.LaunchTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "launch_#{System.unique_integer([:positive])}")
-    keys = [:base_path]
+    keys = [:test_storage]
     prev = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -115,6 +117,7 @@ defmodule Aqua.LaunchTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_launch_#{System.unique_integer([:positive])}",
           reference: @soul,
@@ -126,7 +129,7 @@ defmodule Aqua.LaunchTest do
         },
         reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
         grant: Cyfr.Test.AttemptFixtures.grant(sender.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
       )
 
     {:ok, turn} =
@@ -999,8 +1002,8 @@ defmodule Aqua.LaunchTest do
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
     step = launch_step!(ctx, turn, args)
     decided = decided!(ctx, turn, args)
-    {:ok, person} = Sanctum.Tenancy.Users.get(turn.requested_by)
-    {:ok, _} = Sanctum.Tenancy.Users.deny(person)
+    {:ok, person} = Sanctum.Tenancy.Users.get(Instances.a(), turn.requested_by)
+    {:ok, _} = Sanctum.Tenancy.Users.deny(Instances.a(), person)
     attempts = attempts_of(ctx)
     decisions = gate_runs(ctx)
 

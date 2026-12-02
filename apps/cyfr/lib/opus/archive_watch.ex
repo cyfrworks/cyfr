@@ -24,6 +24,7 @@ defmodule Opus.ArchiveWatch do
   reaction is exercised directly.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
 
   require Logger
@@ -44,16 +45,40 @@ defmodule Opus.ArchiveWatch do
     end
   end
 
+  # One watch for the BEAM: it hears the openings on the host's topic
+  # first, so a CYFR opened while it subscribes is not missed, then
+  # subscribes to each open CYFR's archive topic, and to each one opened
+  # later; a closed CYFR's is dropped.
   @impl true
   def init(_opts) do
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.athanor_archived_global())
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+    Enum.each(Cyfr.Instances.open_instances(), &watch/1)
     {:ok, %{}}
   end
 
   @impl true
-  def handle_info(%Cyfr.Bus.AthanorArchived{athanor_id: athanor_id}, state)
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    watch(instance)
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :closed, instance: instance}, state) do
+    :ok = Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.athanor_archived_global())
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
+
+  # The archive's CYFR is the message's; an opening that no longer acts
+  # for it cancels nothing (the rows are its successor's).
+  def handle_info(
+        %Cyfr.Bus.AthanorArchived{instance: %Prima.Instance{} = instance, athanor_id: athanor_id},
+        state
+      )
       when is_binary(athanor_id) and athanor_id != "" do
-    cancel_running(athanor_id)
+    if match?({:ok, _activation}, Arca.ControlPlane.owner(instance)),
+      do: cancel_running(instance, athanor_id)
+
     {:noreply, state}
   end
 
@@ -62,9 +87,12 @@ defmodule Opus.ArchiveWatch do
     {:noreply, state}
   end
 
-  defp cancel_running(athanor_id) do
+  defp watch(instance),
+    do: :ok = Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.athanor_archived_global())
+
+  defp cancel_running(instance, athanor_id) do
     if Opus.available?() do
-      ctx = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+      ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
 
       case Opus.Record.list(ctx, status: :running, limit: @cancel_limit) do
         {:ok, running} ->

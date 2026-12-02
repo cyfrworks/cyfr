@@ -16,8 +16,8 @@ defmodule Opus.RecordTest do
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests
     test_path = Path.join(System.tmp_dir!(), "exec_record_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     # Checkout the Ecto sandbox to isolate SQLite data between tests
     Cyfr.Test.Sandbox.setup!(tags)
@@ -28,6 +28,7 @@ defmodule Opus.RecordTest do
     # missing-origin refusal below.
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "exec_rec_user_#{rand_id}",
         # Unique athanor per test: executions are athanor-scoped (shared within
         # a tenant), so isolation between tests is by athanor, not user.
@@ -46,9 +47,9 @@ defmodule Opus.RecordTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     {:ok, ctx: ctx, test_path: test_path}
@@ -420,6 +421,7 @@ defmodule Opus.RecordTest do
       # the root is a row, admitted with no payload of its own.
       {:ok, _} =
         Arca.Execution.admit(
+          ctx.instance,
           %{
             id: root.id,
             reference: "agent:local.aqua",
@@ -541,7 +543,7 @@ defmodule Opus.RecordTest do
          %{ctx: ctx} do
       record = reagent_run(ctx, args: %{"a" => 1})
       :ok = Record.write_started(ctx, record)
-      {:ok, activation} = Arca.ControlPlane.owner()
+      {:ok, activation} = Arca.ControlPlane.owner(ctx.instance)
 
       # No worker service holds it: the opening that holds the lease does,
       # so the next opening finds it abandoned.
@@ -608,7 +610,8 @@ defmodule Opus.RecordTest do
     end
 
     test "a child whose parent is not a row inherits no grant", %{ctx: ctx} do
-      assert {:error, :not_standing} = Record.inherited_grant(ctx.athanor_id, "exec_parent-456")
+      assert {:error, :not_standing} =
+               Record.inherited_grant(ctx.instance, ctx.athanor_id, "exec_parent-456")
     end
 
     test "parent_execution_id nil when not set", %{ctx: ctx} do
@@ -987,18 +990,12 @@ defmodule Opus.RecordTest do
       :ok = Record.write_started(ctx, record)
 
       # DDL stays inside this synchronous test's sandbox transaction.
-      Ecto.Adapters.SQL.query!(
-        Arca.Repo,
-        "ALTER TABLE executions RENAME TO unavailable_executions"
-      )
+      Arca.Repo.query!("ALTER TABLE executions RENAME TO unavailable_executions")
 
       try do
         assert {:error, :database_error} = Record.cancel(ctx, record.id)
       after
-        Ecto.Adapters.SQL.query!(
-          Arca.Repo,
-          "ALTER TABLE unavailable_executions RENAME TO executions"
-        )
+        Arca.Repo.query!("ALTER TABLE unavailable_executions RENAME TO executions")
       end
 
       assert {:ok, %{status: :running}} = Record.get(ctx, record.id)
@@ -1237,7 +1234,7 @@ defmodule Opus.RecordTest do
 
   # The stamp a child of `parent` is admitted under, as admission names it.
   defp inherited!(ctx, parent) do
-    {:ok, grant} = Record.inherited_grant(ctx.athanor_id, parent)
+    {:ok, grant} = Record.inherited_grant(ctx.instance, ctx.athanor_id, parent)
     grant
   end
 

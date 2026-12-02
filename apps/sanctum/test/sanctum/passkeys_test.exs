@@ -22,6 +22,7 @@ defmodule Sanctum.PasskeysTest do
   alias Arca.Schemas.{PairedClient, Session, User}
   alias Prima.Identity.Key
   alias Sanctum.{Context, Pairing, SignIn}
+  alias Arca.Test.SuiteBoot
   alias Sanctum.Test.DirectoryServer
 
   @token String.duplicate("7a", 32)
@@ -39,10 +40,15 @@ defmodule Sanctum.PasskeysTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
 
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, @origin)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+
+    Sanctum.TestContext.change_values!(
+      &%{
+        put_in(&1.addresses.browser, {:domain, @origin})
+        | setup_token: @token,
+          exposure: :public
+      }
+    )
 
     # The installation holds no person inside this test's transaction: the
     # first person is setup's.
@@ -60,10 +66,17 @@ defmodule Sanctum.PasskeysTest do
   # is minted, and its answer taken, at the proxy entry unless a test
   # names another.
   defp requested(purpose, binding, opts),
-    do: SignIn.request(purpose, binding, Keyword.put_new(opts, :entry, :proxy))
+    do:
+      SignIn.request(
+        SuiteBoot.instance(),
+        purpose,
+        binding,
+        Keyword.put_new(opts, :entry, :proxy)
+      )
 
   defp answered(answer, binding, opts \\ []),
-    do: SignIn.answer(answer, binding, Keyword.put_new(opts, :entry, :proxy))
+    do:
+      SignIn.answer(SuiteBoot.instance(), answer, binding, Keyword.put_new(opts, :entry, :proxy))
 
   defp signed_in!(account, passkey, opts \\ []) do
     {:ok, %{request: request}} = requested(:sign_in, @browser, opts)
@@ -88,9 +101,10 @@ defmodule Sanctum.PasskeysTest do
 
   # The person's own context, focused on their own athanor.
   defp ctx(user) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(SuiteBoot.instance(), user.id)
 
     Context.build(
+      instance: SuiteBoot.instance(),
       user_id: user.id,
       athanor_id: athanor.id,
       auth_method: :session,
@@ -104,7 +118,7 @@ defmodule Sanctum.PasskeysTest do
          %{account: account, user: user} do
       passkey = hd(account.passkeys)
       [client] = clients(user.id)
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(SuiteBoot.instance(), user.id)
 
       assert %{
                standing: "active",
@@ -162,27 +176,31 @@ defmodule Sanctum.PasskeysTest do
       device_key = :crypto.strong_rand_bytes(32)
 
       assert {:error, :no_device_key} =
-               Arca.DeviceCertificates.record(Prima.Actor.in_athanor(client.athanor_id), %{
-                 paired_client_id: client.id,
-                 user_id: user.id,
-                 identifier: account.identifier,
-                 kid: Key.kid(device_key),
-                 head: client.head,
-                 device_public_key: device_key,
-                 issuing_home: @origin,
-                 audience_home: @origin,
-                 not_before: DateTime.utc_now(),
-                 expires_at: DateTime.add(DateTime.utc_now(), 3600),
-                 certificate: "{}",
-                 digest: Prima.Digest.sha256("{}")
-               })
+               Arca.DeviceCertificates.record(
+                 Prima.Actor.in_athanor(SuiteBoot.instance(), client.athanor_id),
+                 %{
+                   paired_client_id: client.id,
+                   user_id: user.id,
+                   identifier: account.identifier,
+                   kid: Key.kid(device_key),
+                   head: client.head,
+                   device_public_key: device_key,
+                   issuing_home: @origin,
+                   audience_home: @origin,
+                   not_before: DateTime.utc_now(),
+                   expires_at: DateTime.add(DateTime.utc_now(), 3600),
+                   certificate: "{}",
+                   digest: Prima.Digest.sha256("{}")
+                 }
+               )
     end
 
     test "mints a session that slides with use as any session does", %{account: account} do
       {_user, token} = signed_in!(account, hd(account.passkeys))
       row = session_row(token)
 
-      assert {:ok, %Context{credential_deadline: nil}, _due} = Sanctum.Session.load_sliding(token)
+      assert {:ok, %Context{credential_deadline: nil}, _due} =
+               Sanctum.Session.load_sliding(SuiteBoot.instance(), token)
 
       # Pushed back to just past its refresh point, it slides on use.
       soon = DateTime.add(DateTime.utc_now(), 60, :second)
@@ -190,7 +208,7 @@ defmodule Sanctum.PasskeysTest do
       {1, _} =
         Arca.Repo.update_all(from(s in Session, where: s.id == ^row.id), set: [expires_at: soon])
 
-      :ok = Sanctum.Session.refresh_if_stale(token)
+      :ok = Sanctum.Session.refresh_if_stale(SuiteBoot.instance(), token)
       assert DateTime.compare(Arca.Repo.get!(Session, row.id).expires_at, soon) == :gt
     end
   end
@@ -201,8 +219,9 @@ defmodule Sanctum.PasskeysTest do
   } do
     [client] = clients(user.id)
 
-    {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-    assert {:ok, %{restore_id: _}} = Arca.SecurityTransitions.restore(slot: :none)
+    instance = SuiteBoot.instance()
+    {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), :none)
+    assert {:ok, %{restore_id: _}} = Arca.SecurityTransitions.restore(instance, slot: :none)
     assert Arca.Repo.get!(PairedClient, client.id).standing == "suspended"
     assert {:ok, []} = Pairing.list(ctx(user))
 
@@ -222,9 +241,11 @@ defmodule Sanctum.PasskeysTest do
     [client] = clients(user.id)
 
     _account = DirectoryServer.remove_key!(dir.dir, account, kid(passkey))
-    assert {:ok, _head} = Sanctum.IdentityFreshness.fresh!(account.identifier)
+
+    assert {:ok, _head} =
+             Sanctum.IdentityFreshness.fresh!(SuiteBoot.instance(), account.identifier)
 
     assert Arca.Repo.get!(PairedClient, client.id).standing == "revoked"
-    assert {:error, :invalid_session} = Sanctum.Session.load(token)
+    assert {:error, :invalid_session} = Sanctum.Session.load(SuiteBoot.instance(), token)
   end
 end

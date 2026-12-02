@@ -7,7 +7,7 @@ defmodule Compendium.AquaTemplateTest do
   release that changes the seed changes nothing until a reset asks for it,
   an edited copy is restored by `reset/2` while member work is kept
   (`all: true` for the exact shipped set), no pack of scrolls is part of
-  the template, and `seed_check/0` fails loud on a v2 or empty
+  the template, and `seed_check/1` fails loud on a v2 or empty
   mount.
   """
 
@@ -25,13 +25,11 @@ defmodule Compendium.AquaTemplateTest do
     seed = Path.join(base, "seed")
     template = Path.join(seed, "aqua")
 
-    prev_base = Application.fetch_env!(:arca, :base_path)
     prev_seed = Application.fetch_env!(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, seed)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
@@ -67,7 +65,7 @@ defmodule Compendium.AquaTemplateTest do
     do: {:ok, _} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "aqua")
 
   test "a fill copies the shipped tree in; until then the athanor has no soul", %{ctx: ctx} do
-    assert :ok = AquaTemplate.seed_check()
+    assert :ok = AquaTemplate.seed_check(Arca.Test.SuiteBoot.instance())
     assert {:error, :not_found} = AquaAgent.get(ctx, "aqua")
 
     fill!(ctx)
@@ -273,11 +271,11 @@ defmodule Compendium.AquaTemplateTest do
     assert {:ok, _} = Arca.get(Sanctum.Context.actor(ctx), AquaPath.agent_file("scribe"))
   end
 
-  test "seed_check/0 fails loud on broken install media", %{template: template} do
-    assert :ok = AquaTemplate.seed_check()
+  test "seed_check/1 fails loud on broken install media", %{template: template} do
+    assert :ok = AquaTemplate.seed_check(Arca.Test.SuiteBoot.instance())
 
     # A tree without a soul is no template at all.
     File.rm!(Path.join([template, "aqua.md"]))
-    assert {:error, :template_missing} = AquaTemplate.seed_check()
+    assert {:error, :template_missing} = AquaTemplate.seed_check(Arca.Test.SuiteBoot.instance())
   end
 end

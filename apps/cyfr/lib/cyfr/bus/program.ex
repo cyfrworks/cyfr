@@ -9,6 +9,9 @@ defmodule Cyfr.Bus.Program do
   of it moved (something attached or detached, it was kept or not), and
   `ended` once, with its `reason`. It carries what `running/1` answers
   and nothing a program printed or was typed.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -17,11 +20,12 @@ defmodule Cyfr.Bus.Program do
   @fields [:session, :row_id, :name, :started_at, :kept, :attached, :by, :reason]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :started | :changed | :ended
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

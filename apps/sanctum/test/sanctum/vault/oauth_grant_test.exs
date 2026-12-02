@@ -4,7 +4,7 @@
 defmodule Sanctum.Vault.OAuthGrantStandingTest do
   @moduledoc """
   A grant writes a credential only for an actor that still stands where
-  it started the grant (`Sanctum.Vault.OAuthGrant.complete/3`): the
+  it started the grant (`Sanctum.Vault.OAuthGrant.complete/4`): the
   session that authorized it is revalidated, and a context with no session
   is held to the rule an athanor-owned channel stands by. A refusal is
   answered before the provider is asked for anything.
@@ -41,6 +41,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
     {:ok, session} =
       Sanctum.TestContext.create_session(
         Context.build(
+          instance: instance(),
           user_id: user.id,
           provider: "github",
           athanor_id: athanor.id,
@@ -49,7 +50,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
         )
       )
 
-    {:ok, ctx} = Caller.establish(session.token, focus: athanor.id, entry: :loopback)
+    {:ok, ctx} = Caller.establish(instance(), session.token, focus: athanor.id, entry: :loopback)
     ctx
   end
 
@@ -59,7 +60,8 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
   defp pending!(pending) do
     state = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
-    Arca.Cache.put(
+    Sanctum.CyfrCache.put(
+      instance(),
       {:vault_oauth_pending, state},
       Map.merge(
         %{
@@ -87,6 +89,8 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
     state
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp for_context(ctx), do: pending!(%{context: ctx, actor: Context.actor(ctx)})
 
   defp entries(athanor_id) do
@@ -101,7 +105,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
       from(s in Arca.Schemas.Session, where: s.token_hash == ^ctx.session_token_hash)
     )
 
-    assert {:error, :unauthenticated} = OAuthGrant.complete(state, "code", @redirect)
+    assert {:error, :unauthenticated} = OAuthGrant.complete(instance(), state, "code", @redirect)
     assert entries(ctx.athanor_id) == []
   end
 
@@ -113,7 +117,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
       set: [status: "denied"]
     )
 
-    assert {:error, :unauthenticated} = OAuthGrant.complete(state, "code", @redirect)
+    assert {:error, :unauthenticated} = OAuthGrant.complete(instance(), state, "code", @redirect)
     assert entries(ctx.athanor_id) == []
   end
 
@@ -125,7 +129,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
       set: [status: "archived"]
     )
 
-    assert {:error, :unauthenticated} = OAuthGrant.complete(state, "code", @redirect)
+    assert {:error, :unauthenticated} = OAuthGrant.complete(instance(), state, "code", @redirect)
     assert entries(ctx.athanor_id) == []
   end
 
@@ -134,7 +138,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
     state = for_context(ctx)
     Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
 
-    assert {:error, :unavailable} = OAuthGrant.complete(state, "code", @redirect)
+    assert {:error, :unavailable} = OAuthGrant.complete(instance(), state, "code", @redirect)
   end
 
   test "a person whose account cannot be confirmed fresh is paused as unavailable" do
@@ -143,7 +147,9 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
     stale_remote!(ctx.user_id)
 
     {answer, log} =
-      ExUnit.CaptureLog.with_log(fn -> OAuthGrant.complete(state, "code", @redirect) end)
+      ExUnit.CaptureLog.with_log(fn ->
+        OAuthGrant.complete(instance(), state, "code", @redirect)
+      end)
 
     # A pause, as when the store cannot answer, never "no longer signed in":
     # the callback answers 503 and the session stands.
@@ -160,7 +166,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
   # bound, at the suite's directory, which this CYFR cannot reach, on a
   # public CYFR, which pauses a head it cannot refresh.
   defp stale_remote!(user_id) do
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Sanctum.TestContext.change_values!(&%{&1 | exposure: :public})
     %{identifier: identifier} = Sanctum.TestContext.account!(user_id)
 
     Arca.Repo.update_all(
@@ -180,7 +186,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
       set: [status: "archived"]
     )
 
-    assert {:error, :unauthenticated} = OAuthGrant.complete(state, "code", @redirect)
+    assert {:error, :unauthenticated} = OAuthGrant.complete(instance(), state, "code", @redirect)
     assert entries(ctx.athanor_id) == []
   end
 
@@ -188,7 +194,7 @@ defmodule Sanctum.Vault.OAuthGrantStandingTest do
     ctx = person!()
     state = for_context(ctx)
 
-    assert {:error, reason} = OAuthGrant.complete(state, "code", @redirect)
+    assert {:error, reason} = OAuthGrant.complete(instance(), state, "code", @redirect)
     refute reason in [:unauthenticated, :unavailable]
   end
 end

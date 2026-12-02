@@ -216,7 +216,12 @@ defmodule Emissary.Web.MCPTransportTest do
       Cyfr.Test.Settings.put("mcp_subscription_max_ms", 5_000)
 
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
+
+      {:ok, session} =
+        Sanctum.Session.create(ctx,
+          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       {:ok, ctx: ctx, session: session}
     end
 
@@ -265,7 +270,7 @@ defmodule Emissary.Web.MCPTransportTest do
     # refresh past its bound, and a session of theirs.
     defp remote_session! do
       n = System.unique_integer([:positive])
-      Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+      Cyfr.Test.SanctumValues.exposure!(:public)
 
       {:ok, user} =
         Sanctum.Test.People.linked(%{
@@ -280,6 +285,7 @@ defmodule Emissary.Web.MCPTransportTest do
       {:ok, session} =
         Sanctum.TestContext.create_session(
           Sanctum.Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
             user_id: user.id,
             athanor_id: athanor.id,
             provider: "passkey",
@@ -309,7 +315,7 @@ defmodule Emissary.Web.MCPTransportTest do
       task = open_listen(conn, session.token, 11)
       await_open(task)
 
-      {:ok, _} = Sanctum.Session.revoke_all_for_user(ctx.user_id)
+      {:ok, _} = Sanctum.Session.revoke_all_for_user(ctx.instance, ctx.user_id)
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert elapsed < 4_000
@@ -409,7 +415,7 @@ defmodule Emissary.Web.MCPTransportTest do
     test "a listener is addressed by request id, not by session", %{conn: _conn} do
       :ok = Progress.listen("req_scoped", "tok")
       on_exit(fn -> Progress.forget("req_scoped") end)
-      actor = Prima.Actor.in_athanor("ath_scoped")
+      actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), "ath_scoped")
 
       mine = Cyfr.Bus.Progress.new(actor, {:pull, "p"}, request_id: "req_scoped", phase: :x)
       theirs = Cyfr.Bus.Progress.new(actor, {:pull, "p"}, request_id: "req_other", phase: :x)
@@ -453,7 +459,7 @@ defmodule Emissary.Web.MCPTransportTest do
     cond do
       is_binary(topic) ->
         ["tenant", athanor_id, "progress", "request", request_id] = String.split(topic, ":")
-        actor = Prima.Actor.in_athanor(athanor_id)
+        actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id)
 
         for phase <- phases do
           step =

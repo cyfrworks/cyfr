@@ -18,9 +18,10 @@ defmodule Opus.Programs do
 
   ## Owners and holders
 
-  `hold/1` asks the box to run a row's owner for the calling process, its
-  holder, and answers the grant the holder speaks over the session routes
-  with (`Opus.Programs.Session`). An owner lives while one of its holders
+  `hold/1` asks the box to run a row's owner (the row of one athanor of
+  one CYFR, at one epoch) for the calling process, its holder, and
+  answers the grant the holder speaks over the session routes with
+  (`Opus.Programs.Session`). An owner lives while one of its holders
   does; `release/1`, or the holder's exit, lets it go. A holder hears
   `{Opus.Programs, :owner, grant}` when the box synced the owner again
   (the service restarted, or this member's generation moved), and
@@ -33,7 +34,7 @@ defmodule Opus.Programs do
   A program row with a kept home has one folder, its own: the home's id is
   the row's id, made at its first session and retired with the row. A
   program's own sign-in, which it writes there, is the folder's and no
-  vault entry. `home/3` resets a row's kept home (every session in it ends
+  vault entry. `home/4` resets a row's kept home (every session in it ends
   and it is made again empty under the same uid) or retires it (its
   sessions end, the home is removed and its uid freed). The box that holds a home drew its uid; CYFR never
   learns it. A retire is retried until the box acknowledges it. Either way
@@ -70,7 +71,7 @@ defmodule Opus.Programs do
 
   The person's browser (`by: :browser`): the one session Aqua's browser
   runs in for a person, held for them by `Opus.Browser`, the only module
-  that names its owner (`browser/2`). It is the person's, not a turn's:
+  that names its owner (`browser/3`). It is the person's, not a turn's:
   their turns use it through `Opus.Browser`, which acts on it only for a
   caller this module proves (`caller/1`), and no turn's end ends it. It
   starts only the rows of the browser's own definition
@@ -87,6 +88,7 @@ defmodule Opus.Programs do
   and none to list or start.
   """
 
+  use Prima.InstanceParticipant
   use Supervisor
 
   alias Opus.Programs.{Box, Session, Terminal}
@@ -109,7 +111,7 @@ defmodule Opus.Programs do
   @browser_row {:invalid_argument,
                 "This program is Aqua's browser, which runs only for Aqua; turn it on or off on the Aqua page."}
 
-  @typedoc "One program row of one athanor at one epoch."
+  @typedoc "One program row of one athanor of one CYFR (`instance`) at one epoch."
   @type owner :: Box.owner()
 
   @typedoc "What a holder signs its session messages with."
@@ -175,7 +177,7 @@ defmodule Opus.Programs do
   claim row cannot be read (`:claim_unavailable`), when the row no longer
   passes the fence, an env template does not resolve or names an
   attach-only entry (`:disclosure_refused`), no opening acts
-  (`Arca.ControlPlane.owner/0`, `:control_plane_lost`), or the service
+  (`Arca.ControlPlane.owner/1`, `:control_plane_lost`), or the service
   cannot be reached.
   """
   @spec hold(owner(), pos_integer()) :: {:ok, grant()} | {:error, term()}
@@ -194,21 +196,29 @@ defmodule Opus.Programs do
   end
 
   @doc """
-  The service's status of one owner — version, lease and programs, as the
-  wire names them, with string keys — or nil when it runs none.
+  The service's status of one owner of `instance` — version, lease and
+  programs, as the wire names them, with string keys — or nil when it
+  runs none.
   """
-  @spec status(String.t(), String.t()) :: {:ok, map() | nil} | {:error, term()}
-  def status(athanor_id, server_id),
-    do: call(box_of(athanor_id), {:status, {athanor_id, server_id}}, Box.control_timeout_ms())
+  @spec status(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, map() | nil} | {:error, term()}
+  def status(%Prima.Instance{} = instance, athanor_id, server_id),
+    do:
+      call(
+        box_of(athanor_id),
+        {:status, instance, {athanor_id, server_id}},
+        Box.control_timeout_ms()
+      )
 
   @doc """
-  Release at once, without reading the store, every live owner of the
-  athanor whose env templates reference one of `names` (`:any`: any entry),
-  its holders told to stand down. Answers the server ids released.
+  Release at once, without reading the store, every live owner of
+  `instance`'s athanor whose env templates reference one of `names`
+  (`:any`: any entry), its holders told to stand down. Answers the server
+  ids released.
   """
-  @spec release_referencing(String.t(), [String.t()] | :any) :: [String.t()]
-  def release_referencing(athanor_id, names) do
-    case call(box_of(athanor_id), {:release_referencing, athanor_id, names}, 10_000) do
+  @spec release_referencing(Prima.Instance.t(), String.t(), [String.t()] | :any) :: [String.t()]
+  def release_referencing(%Prima.Instance{} = instance, athanor_id, names) do
+    case call(box_of(athanor_id), {:release_referencing, instance, athanor_id, names}, 10_000) do
       ids when is_list(ids) -> ids
       {:error, _} -> []
     end
@@ -224,8 +234,8 @@ defmodule Opus.Programs do
   end
 
   @doc """
-  Reset (`:reset`) or retire (`:retire`) the kept home of the athanor's
-  program row `row_id`. Answers `:ok` once the box acknowledged it; a retire that could
+  Reset (`:reset`) or retire (`:retire`) the kept home of `instance`'s
+  athanor's program row `row_id`. Answers `:ok` once the box acknowledged it; a retire that could
   not be sent is answered with the reason and stays pending, sent again on
   every tick until it lands.
 
@@ -236,24 +246,33 @@ defmodule Opus.Programs do
   never a thread found by a program brain's name, which a replacement row
   may answer (`Arca.ThreadStorage.forget_sessions/2`). A session a program held
   there is owed its removal in the same transaction, and its holder is
-  closed once that commits (`Opus.Brain.forgotten/2`). A store that
+  closed once that commits (`Opus.Brain.forgotten/3`). A store that
   cannot forget them turns an `:ok` into
   `{:error, {:unavailable, "Threads"}}`.
   """
-  @spec home(String.t(), String.t(), :reset | :retire) :: :ok | {:error, term()}
-  def home(athanor_id, row_id, op) when op in [:reset, :retire] do
-    answer = call(box_of(athanor_id), {:home, athanor_id, row_id, op}, Box.control_timeout_ms())
+  @spec home(Prima.Instance.t(), String.t(), String.t(), :reset | :retire) ::
+          :ok | {:error, term()}
+  def home(%Prima.Instance{} = instance, athanor_id, row_id, op) when op in [:reset, :retire] do
+    answer =
+      call(
+        box_of(athanor_id),
+        {:home, instance, athanor_id, row_id, op},
+        Box.control_timeout_ms()
+      )
 
-    case {answer, forget_sessions(athanor_id, row_id)} do
+    case {answer, forget_sessions(instance, athanor_id, row_id)} do
       {:ok, {:error, _unanswered}} -> {:error, {:unavailable, "Threads"}}
       _forgotten_or_refused -> answer
     end
   end
 
-  defp forget_sessions(athanor_id, row_id) do
+  defp forget_sessions(instance, athanor_id, row_id) do
     with {:ok, forgotten} <-
-           Arca.ThreadStorage.forget_sessions(Prima.Actor.in_athanor(athanor_id), row_id) do
-      Opus.Brain.forgotten(athanor_id, forgotten)
+           Arca.ThreadStorage.forget_sessions(
+             Prima.Actor.in_athanor(instance, athanor_id),
+             row_id
+           ) do
+      Opus.Brain.forgotten(instance, athanor_id, forgotten)
     end
   end
 
@@ -290,9 +309,9 @@ defmodule Opus.Programs do
   the disk: its outcome unknown.
 
   What in this CYFR points at the disk is fixed as the removal is asked
-  (`pointers/1`): each thread's saved brain session of each of the
+  (`pointers/2`): each thread's saved brain session of each of the
   athanor's program rows, and each transcript cleanup owed for one. On `:removed`, `:removing` and `:unanswered`
-  those, and only those, are cleared (`clear_pointers/2`) by the box,
+  those, and only those, are cleared (`clear_pointers/3`) by the box,
   which hears the answer, so a caller that stops waiting leaves none
   resuming onto a disk that may be gone, and a session saved since, the
   person let in again meanwhile, stays; a caller whose box ended before
@@ -312,12 +331,12 @@ defmodule Opus.Programs do
           | {:error, term()}
   def remove_disk(%Sanctum.Context{} = ctx, person_id) when is_binary(person_id) do
     with {:ok, ctx} <- administering(ctx),
-         {:ok, person} <- removal_person(person_id),
-         {:ok, athanor_id} <- archived_athanor(person),
+         {:ok, person} <- removal_person(ctx.instance, person_id),
+         {:ok, athanor_id} <- archived_athanor(ctx.instance, person),
          :ok <- Sanctum.Consent.confirm_disk_removal(ctx, disk_removal(person)) do
       name = at_name(person)
 
-      case ask_removal(athanor_id, pointers(athanor_id)) do
+      case ask_removal(ctx.instance, athanor_id, pointers(ctx.instance, athanor_id)) do
         {:ok, disk, threads} ->
           {:ok, %{person: person.id, name: name, disk: disk, threads: threads}}
 
@@ -364,9 +383,9 @@ defmodule Opus.Programs do
     end
   end
 
-  defp removal_person(person_id) do
+  defp removal_person(instance, person_id) do
     if Prima.PersonId.person?(person_id) do
-      case Sanctum.Tenancy.Users.get(person_id) do
+      case Sanctum.Tenancy.Users.get(instance, person_id) do
         {:ok, person} -> {:ok, person}
         {:error, :not_found} -> {:error, {:not_found, "Person", person_id}}
         {:error, _unanswered} -> {:error, {:unavailable, "The people store"}}
@@ -377,8 +396,8 @@ defmodule Opus.Programs do
   end
 
   # Read strictly: a read that fails is no archive.
-  defp archived_athanor(person) do
-    case Sanctum.Tenancy.Athanors.get_by_owner(person.id) do
+  defp archived_athanor(instance, person) do
+    case Sanctum.Tenancy.Athanors.get_by_owner(instance, person.id) do
       {:ok, %{id: id, status: "archived"}} -> {:ok, id}
       {:ok, %{}} -> {:error, {:not_archived, at_name(person)}}
       {:error, :not_found} -> {:error, {:not_found, "Athanor", at_name(person) || person.id}}
@@ -417,34 +436,38 @@ defmodule Opus.Programs do
   # disk once it hears the answer, whoever still waits for it; a box that
   # ended before then may have cleared it or not, so the caller clears it
   # too, which changes nothing a second time.
-  defp ask_removal(athanor_id, pointers) do
+  defp ask_removal(instance, athanor_id, pointers) do
     case box_pid(box_of(athanor_id)) do
       nil ->
         {:error, :backends_not_configured}
 
       pid ->
-        GenServer.call(pid, {:remove_disk, athanor_id, pointers}, Box.disk_call_timeout_ms())
+        GenServer.call(
+          pid,
+          {:remove_disk, instance, athanor_id, pointers},
+          Box.disk_call_timeout_ms()
+        )
     end
   catch
     :exit, _ ->
-      _ = clear_pointers(athanor_id, pointers)
+      _ = clear_pointers(instance, athanor_id, pointers)
       {:error, :unanswered}
   end
 
   # What in this CYFR points at the athanor's disk as its removal is
   # asked: each thread's saved brain session of each of its program rows
   # (`Arca.ThreadStorage.saved_sessions/2`), and each cleanup of a
-  # transcript owed for one (`Opus.Brain.Cleanup.owed/2`), which would
+  # transcript owed for one (`Opus.Brain.Cleanup.owed/3`), which would
   # open its program on whatever disk the person has next. Fixed here, so
   # the clearing clears these and nothing saved or owed since; `:unread`
   # where the store did not answer, which clears nothing.
-  defp pointers(athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp pointers(instance, athanor_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     with {:ok, rows} <- Arca.McpServerStorage.list(actor),
          ids = program_ids(rows),
          {:ok, sessions} <- Arca.ThreadStorage.saved_sessions(actor, ids),
-         {:ok, cleanups} <- Opus.Brain.Cleanup.owed(athanor_id, ids) do
+         {:ok, cleanups} <- Opus.Brain.Cleanup.owed(instance, athanor_id, ids) do
       {:ok, %{sessions: sessions, cleanups: cleanups}}
     else
       _unread -> :unread
@@ -454,25 +477,33 @@ defmodule Opus.Programs do
   defp program_ids(rows), do: for(%{transport: "program", id: id} <- rows, do: id)
 
   @doc false
-  # Clear what pointed at the athanor's disk as its removal was asked
-  # (`pointers/1`), once the disk is removed or may be: each of those
+  # Clear what pointed at `instance`'s athanor's disk as its removal was
+  # asked (`pointers/2`), once the disk is removed or may be: each of those
   # sessions while its thread still holds it
   # (`Arca.ThreadStorage.clear_sessions/2`), no program asked to remove a
   # transcript the disk took, and each of those cleanups settled as the
-  # removal's (`Opus.Brain.Cleanup.gone/2`). `Opus.Programs.Box` runs it
+  # removal's (`Opus.Brain.Cleanup.gone/3`). `Opus.Programs.Box` runs it
   # when it hears the answer, and a caller whose box ended before then.
-  @spec clear_pointers(String.t(), {:ok, map()} | :unread) :: :forgotten | :unforgotten
-  def clear_pointers(athanor_id, {:ok, %{sessions: sessions, cleanups: cleanups}}) do
+  @spec clear_pointers(Prima.Instance.t(), String.t(), {:ok, map()} | :unread) ::
+          :forgotten | :unforgotten
+  def clear_pointers(
+        %Prima.Instance{} = instance,
+        athanor_id,
+        {:ok, %{sessions: sessions, cleanups: cleanups}}
+      ) do
     with {:ok, _cleared} <-
-           Arca.ThreadStorage.clear_sessions(Prima.Actor.in_athanor(athanor_id), sessions),
-         :ok <- Opus.Brain.Cleanup.gone(athanor_id, cleanups) do
+           Arca.ThreadStorage.clear_sessions(
+             Prima.Actor.in_athanor(instance, athanor_id),
+             sessions
+           ),
+         :ok <- Opus.Brain.Cleanup.gone(instance, athanor_id, cleanups) do
       :forgotten
     else
       {:error, _unsettled} -> :unforgotten
     end
   end
 
-  def clear_pointers(_athanor_id, :unread), do: :unforgotten
+  def clear_pointers(%Prima.Instance{}, _athanor_id, :unread), do: :unforgotten
 
   @doc "The ids of every kept home the box holds, as its `homes` answer names them."
   @spec homes() :: {:ok, [String.t()]} | {:error, term()}
@@ -492,18 +523,19 @@ defmodule Opus.Programs do
   # ============================================================================
 
   @doc """
-  End every running terminal and brain session of the athanor's program
-  row `row_id`: the row was changed or deleted, so nothing runs as it was
-  defined any more. Answers at once; each terminal and each brain holder
-  (`Opus.Brain`) ends `:row_changed`.
+  End every running terminal and brain session of `instance`'s
+  athanor's program row `row_id`: the row was changed or deleted, so
+  nothing runs as it was defined any more. Answers at once; each terminal
+  and each brain holder (`Opus.Brain`) of that CYFR ends `:row_changed`.
   """
-  @spec end_mounts(String.t(), String.t()) :: :ok
-  def end_mounts(athanor_id, row_id) when is_binary(athanor_id) and is_binary(row_id) do
+  @spec end_mounts(Prima.Instance.t(), String.t(), String.t()) :: :ok
+  def end_mounts(%Prima.Instance{} = instance, athanor_id, row_id)
+      when is_binary(athanor_id) and is_binary(row_id) do
     for supervisor <- [@relays, Opus.Brain.Holders],
         Process.whereis(supervisor),
         {_id, pid, _type, _modules} <- DynamicSupervisor.which_children(supervisor),
         is_pid(pid),
-        do: GenServer.cast(pid, {:row_ended, athanor_id, row_id})
+        do: GenServer.cast(pid, {:row_ended, instance, athanor_id, row_id})
 
     :ok
   end
@@ -534,7 +566,7 @@ defmodule Opus.Programs do
   @type caller ::
           Sanctum.Context.t()
           | {:turn, Sanctum.Context.t(), map()}
-          | {:browser, String.t(), String.t()}
+          | {:browser, Prima.Instance.t(), String.t(), String.t()}
 
   @typedoc """
   Who a caller is to a session (`caller/1`): a person at a screen, a
@@ -622,15 +654,15 @@ defmodule Opus.Programs do
 
   @doc """
   The person's browser as a caller: the owner of the session Aqua's
-  browser runs in for the person `user_id` of `athanor_id`, held by
-  `Opus.Browser` alone, which names it here and nowhere else. Every call
-  made with it reads from the store that the person stands; it starts
-  only the rows of the browser's own definition.
+  browser runs in for the person `user_id` of `athanor_id` in `instance`,
+  held by `Opus.Browser` alone, which names it here and nowhere else.
+  Every call made with it reads from that CYFR's store that the person
+  stands; it starts only the rows of the browser's own definition.
   """
-  @spec browser(String.t(), String.t()) :: caller()
-  def browser(athanor_id, user_id)
+  @spec browser(Prima.Instance.t(), String.t(), String.t()) :: caller()
+  def browser(%Prima.Instance{} = instance, athanor_id, user_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and user_id != "",
-      do: {:browser, athanor_id, user_id}
+      do: {:browser, instance, athanor_id, user_id}
 
   @doc """
   A start of `what` refused for room, as the reason its sentence is
@@ -731,20 +763,28 @@ defmodule Opus.Programs do
       when is_binary(row_id) do
     args = Opus.Programs.Words.new(args)
 
+    instance = caller_instance(caller)
+
     with {:ok, principal} <- who(caller) |> no_stranger(),
          :ok <- size(rows, cols),
          :ok <- args(args),
          {:ok, held_by} <- held_by(principal, Map.get(opts, :held_by)),
-         :ok <- room(principal),
+         :ok <- room(instance, principal),
          {:ok, row} <- program_row(caller_actor(caller), row_id),
          :ok <- browser_row(principal, row),
          :ok <- at_epoch(row, Map.get(opts, :epoch)),
-         owner = %{athanor_id: row.athanor_id, server_id: row.id, epoch: row.epoch},
+         owner = %{
+           instance: instance,
+           athanor_id: row.athanor_id,
+           server_id: row.id,
+           epoch: row.epoch
+         },
          home_id = if(row.home == "kept", do: row.id),
          deadline = Map.get(opts, :deadline, System.system_time(:millisecond) + @start_ms) do
       {athanor_id, user_id, turn_id} = parts(principal)
 
       spec = [
+        instance: instance,
         athanor_id: athanor_id,
         user_id: user_id,
         turn_id: turn_id,
@@ -772,7 +812,8 @@ defmodule Opus.Programs do
   # made again once, when the try before it has gone.
   defp started(principal, spec, deadline, again?) do
     with {:ok, {id, lifetime}} <- new_terminal(principal, spec[:owner], spec[:home_id]) do
-      named = [name: terminal_name(id, principal), id: id, lifetime: lifetime] ++ spec
+      name = terminal_name(id, spec[:instance], principal)
+      named = [name: name, id: id, lifetime: lifetime] ++ spec
       wait = max(deadline - System.system_time(:millisecond), 0) + @answer_margin_ms
 
       case DynamicSupervisor.start_child(@relays, {Terminal, named}) do
@@ -956,7 +997,7 @@ defmodule Opus.Programs do
       when is_integer(offset) and offset >= 0 and
              ((is_integer(ms) and ms >= 0) or ms == :infinity) do
     with {:ok, principal} <- who(caller) do
-      case terminal_pid(session_id, principal, :owner) do
+      case terminal_pid(session_id, caller_instance(caller), principal, :owner) do
         nil ->
           lost(caller, session_id)
 
@@ -1021,7 +1062,7 @@ defmodule Opus.Programs do
           {:ok, :closed | :already_gone} | {:error, :unanswered | term()}
   def close(caller, session_id) do
     with {:ok, principal} <- who(caller) do
-      case terminal_pid(session_id, principal, :closing) do
+      case terminal_pid(session_id, caller_instance(caller), principal, :closing) do
         nil ->
           close_gone(session_id, principal)
 
@@ -1071,7 +1112,7 @@ defmodule Opus.Programs do
     with {:ok, principal} <- who(caller) do
       pids =
         if Process.whereis(@registry),
-          do: Registry.select(@registry, listing(principal)),
+          do: @registry |> Registry.select(listing(principal)) |> own(caller_instance(caller)),
           else: []
 
       summaries =
@@ -1082,18 +1123,28 @@ defmodule Opus.Programs do
   end
 
   # A person lists their own sessions, their turns' and their browser's; a
-  # turn or the browser its own.
+  # turn or the browser its own. Each is answered beside the CYFR it was
+  # registered in (`own/2`).
   defp listing({athanor_id, user_id} = person) do
     [
-      {{{:terminal, :_}, :"$1", person}, [], [:"$1"]},
-      {{{:terminal, :_}, :"$1", {athanor_id, user_id, :_}}, [], [:"$1"]}
+      {{{:terminal, :_}, :"$1", {:"$2", person}}, [], [{{:"$1", :"$2"}}]},
+      {{{:terminal, :_}, :"$1", {:"$2", {athanor_id, user_id, :_}}}, [], [{{:"$1", :"$2"}}]}
     ]
   end
 
   defp listing({_athanor_id, _user_id, _turn_id} = turn),
-    do: [{{{:terminal, :_}, :"$1", turn}, [], [:"$1"]}]
+    do: [{{{:terminal, :_}, :"$1", {:"$2", turn}}, [], [{{:"$1", :"$2"}}]}]
 
   defp listing(:stranger), do: []
+
+  # The sessions of `instance` among those a registry select answered,
+  # each with the CYFR it was registered in: one of another CYFR, whatever
+  # its owner's ids, is none.
+  defp own(entries, instance) do
+    for {pid, %Prima.Instance{} = registered} <- entries,
+        Prima.Instance.same?(registered, instance),
+        do: pid
+  end
 
   defp summary(pid, principal) do
     GenServer.call(pid, {:summary, principal}, 5_000)
@@ -1102,20 +1153,20 @@ defmodule Opus.Programs do
   end
 
   @doc """
-  End every session the turn `turn_id` of the athanor started, as its turn
-  ended (`:standing`): its process stops, and the box closes its session;
-  one still opening refuses its start. Called once the turn's row is
-  marked ended, so a start that registered too late for this call reads
-  that mark before it opens anything and is refused
+  End every session the turn `turn_id` of `instance`'s athanor started, as
+  its turn ended (`:standing`): its process stops, and the box closes its
+  session; one still opening refuses its start. Called once the turn's row
+  is marked ended, so a start that registered too late for this call
+  reads that mark before it opens anything and is refused
   (`Opus.Programs.Terminal`). Answers at once.
   """
-  @spec end_turn(String.t(), String.t()) :: :ok
-  def end_turn(athanor_id, turn_id) when is_binary(athanor_id) and is_binary(turn_id) do
+  @spec end_turn(Prima.Instance.t(), String.t(), String.t()) :: :ok
+  def end_turn(%Prima.Instance{} = instance, athanor_id, turn_id)
+      when is_binary(athanor_id) and is_binary(turn_id) do
     if Process.whereis(@registry) do
-      for pid <-
-            Registry.select(@registry, [
-              {{{:terminal, :_}, :"$1", {athanor_id, :_, turn_id}}, [], [:"$1"]}
-            ]),
+      turn = {{:terminal, :_}, :"$1", {:"$2", {athanor_id, :_, turn_id}}}
+
+      for pid <- own(Registry.select(@registry, [{turn, [], [{{:"$1", :"$2"}}]}]), instance),
           do: GenServer.cast(pid, {:turn_ended, turn_id})
     end
 
@@ -1123,14 +1174,15 @@ defmodule Opus.Programs do
   end
 
   @doc false
-  # Whether the person stands on this CYFR (`Sanctum.Caller.stands?/1`)
-  # and the athanor is active and theirs, read from the store and from no
-  # context: the one reading of a session's standing, for its owner as
-  # for a turn's call.
-  @spec stands(String.t(), String.t()) :: {:ok, boolean()} | {:error, :unavailable}
-  def stands(athanor_id, user_id) do
-    with {:ok, true} <- Sanctum.Caller.stands?(user_id),
-         {:ok, athanor} <- Sanctum.Tenancy.Athanors.get(athanor_id) do
+  # Whether the person stands on `instance` (`Sanctum.Caller.stands?/2`)
+  # and the athanor is active and theirs, read from that CYFR's store and
+  # from no context: the one reading of a session's standing, for its
+  # owner as for a turn's call.
+  @spec stands(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, boolean()} | {:error, :unavailable}
+  def stands(%Prima.Instance{} = instance, athanor_id, user_id) do
+    with {:ok, true} <- Sanctum.Caller.stands?(instance, user_id),
+         {:ok, athanor} <- Sanctum.Tenancy.Athanors.get(instance, athanor_id) do
       {:ok, athanor.status == "active" and athanor.owner_user_id == user_id}
     else
       {:ok, false} -> {:ok, false}
@@ -1140,13 +1192,14 @@ defmodule Opus.Programs do
   end
 
   @doc false
-  # The status of the turn `turn_id` of the athanor, read from the store:
-  # nil for a turn it does not hold, `{:error, :unavailable}` when it
-  # cannot answer. A turn keeps its sessions while it is open and uses
-  # them only while it is running.
-  @spec turn_status(String.t(), String.t()) :: {:ok, String.t() | nil} | {:error, :unavailable}
-  def turn_status(athanor_id, turn_id) do
-    case Arca.TurnStorage.get(Prima.Actor.in_athanor(athanor_id), turn_id) do
+  # The status of the turn `turn_id` of `instance`'s athanor, read from
+  # the store: nil for a turn it does not hold, `{:error, :unavailable}`
+  # when it cannot answer. A turn keeps its sessions while it is open and
+  # uses them only while it is running.
+  @spec turn_status(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, String.t() | nil} | {:error, :unavailable}
+  def turn_status(%Prima.Instance{} = instance, athanor_id, turn_id) do
+    case Arca.TurnStorage.get(Prima.Actor.in_athanor(instance, athanor_id), turn_id) do
       {:ok, %{status: status}} -> {:ok, status}
       {:error, :not_found} -> {:ok, nil}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -1163,8 +1216,9 @@ defmodule Opus.Programs do
 
   # The person's browser stands while its person does, read from the store
   # and from no context, as a session's owner reads its person.
-  defp who({:browser, athanor_id, user_id}) when is_binary(athanor_id) and is_binary(user_id) do
-    case stands(athanor_id, user_id) do
+  defp who({:browser, instance, athanor_id, user_id})
+       when is_binary(athanor_id) and is_binary(user_id) do
+    case stands(instance, athanor_id, user_id) do
       {:ok, true} -> {:ok, {athanor_id, user_id, :browser}}
       {:ok, false} -> {:error, :not_standing}
       {:error, :unavailable} -> {:error, :unavailable}
@@ -1217,10 +1271,10 @@ defmodule Opus.Programs do
   defp turn_of(%Sanctum.Context{plane: :guest, authenticated: true} = ctx, lineage)
        when is_binary(ctx.athanor_id) and ctx.athanor_id != "" and is_binary(ctx.user_id) and
               ctx.user_id != "" do
-    %{athanor_id: athanor_id, user_id: user_id} = ctx
+    %{athanor_id: athanor_id, user_id: user_id, instance: instance} = ctx
 
     with {:ok, :interactive} <- Sanctum.Consent.authorize_interactive_in_chain(ctx),
-         {:ok, true} <- stands(athanor_id, user_id),
+         {:ok, true} <- stands(instance, athanor_id, user_id),
          {:ok, %{status: "running", id: turn_id}} <-
            Arca.TurnStorage.own_turn(Sanctum.Context.actor(ctx), user_id, lineage) do
       {:ok, {athanor_id, user_id, turn_id}}
@@ -1238,7 +1292,15 @@ defmodule Opus.Programs do
 
   defp caller_actor(%Sanctum.Context{} = ctx), do: Sanctum.Context.actor(ctx)
   defp caller_actor({:turn, ctx, _lineage}), do: Sanctum.Context.actor(ctx)
-  defp caller_actor({:browser, athanor_id, _user_id}), do: Prima.Actor.in_athanor(athanor_id)
+
+  defp caller_actor({:browser, instance, athanor_id, _user_id}),
+    do: Prima.Actor.in_athanor(instance, athanor_id)
+
+  # The CYFR a caller acts in: its context's, or the one its browser was
+  # named in (`browser/3`).
+  defp caller_instance(%Sanctum.Context{instance: instance}), do: instance
+  defp caller_instance({:turn, %Sanctum.Context{instance: instance}, _lineage}), do: instance
+  defp caller_instance({:browser, instance, _athanor_id, _user_id}), do: instance
 
   defp parts({athanor_id, user_id}), do: {athanor_id, user_id, nil}
   defp parts({athanor_id, user_id, :browser}), do: {athanor_id, user_id, nil}
@@ -1270,18 +1332,21 @@ defmodule Opus.Programs do
   # A turn holds at most `@turn_sessions` sessions at once; the person's
   # browser one of each row, which its session holds as it starts
   # (`Opus.Programs.Terminal`); a person's starts are bounded by the box.
-  defp room({_athanor_id, _user_id, :browser}), do: :ok
+  defp room(_instance, {_athanor_id, _user_id, :browser}), do: :ok
 
-  defp room({_athanor_id, _user_id, _turn_id} = turn) do
+  defp room(instance, {_athanor_id, _user_id, _turn_id} = turn) do
     held =
-      if Process.whereis(@registry),
-        do: Registry.count_select(@registry, [{{{:terminal, :_}, :_, turn}, [], [true]}]),
-        else: 0
+      if Process.whereis(@registry) do
+        spec = [{{{:terminal, :_}, :"$1", {:"$2", turn}}, [], [{{:"$1", :"$2"}}]}]
+        @registry |> Registry.select(spec) |> own(instance) |> length()
+      else
+        0
+      end
 
     if held < @turn_sessions, do: :ok, else: {:error, :too_many_sessions}
   end
 
-  defp room(_person), do: :ok
+  defp room(_instance, _person), do: :ok
 
   defp at_epoch(_row, nil), do: :ok
   defp at_epoch(%{epoch: epoch}, epoch), do: :ok
@@ -1292,7 +1357,7 @@ defmodule Opus.Programs do
 
   defp terminal_call(caller, session_id, message, timeout \\ 5_000) when is_binary(session_id) do
     with {:ok, principal} <- who(caller) do
-      case terminal_pid(session_id, principal, :owner) do
+      case terminal_pid(session_id, caller_instance(caller), principal, :owner) do
         nil -> {:error, :not_found}
         pid -> GenServer.call(pid, message.(principal), timeout)
       end
@@ -1301,19 +1366,26 @@ defmodule Opus.Programs do
     :exit, _ -> {:error, :not_found}
   end
 
-  defp terminal_name(id, principal),
-    do: {:via, Registry, {@registry, {:terminal, id}, principal}}
+  # A session is registered under its id beside the CYFR it runs for and
+  # its owner.
+  defp terminal_name(id, instance, principal),
+    do: {:via, Registry, {@registry, {:terminal, id}, {instance, principal}}}
 
   # The session's process, when the caller may reach it: whose it is is
   # read from the registry, beside its name, before the process is asked
   # anything, so a stranger's answer never depends on the session's
-  # state. Only its owner reaches it, but for a close, which a person may
-  # also make of a session one of their turns started.
-  defp terminal_pid(session_id, principal, reach) when is_binary(session_id) do
+  # state. A session of another CYFR is a stranger's. Only its owner
+  # reaches it, but for a close, which a person may also make of a session
+  # one of their turns started.
+  defp terminal_pid(session_id, instance, principal, reach) when is_binary(session_id) do
     if Process.whereis(@registry) do
       case Registry.lookup(@registry, {:terminal, session_id}) do
-        [{pid, owner}] -> if reaches?(principal, owner, reach), do: pid
-        [] -> nil
+        [{pid, {%Prima.Instance{} = registered, owner}}] ->
+          if Prima.Instance.same?(registered, instance) and reaches?(principal, owner, reach),
+            do: pid
+
+        _none_or_another ->
+          nil
       end
     end
   end

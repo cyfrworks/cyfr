@@ -47,20 +47,21 @@ defmodule Sanctum.LinkRosterChangesTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
 
     # A reach is memoized for as long as a running server keeps it, so
     # only a change that drops the memo is seen before the bound runs out.
     Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
-    on_exit(fn -> Link.changed_all() end)
-    Link.changed_all()
+    on_exit(fn -> Link.changed_all(instance()) end)
+    Link.changed_all(instance())
 
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
     %{dir: dir}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
   defp key, do: :crypto.strong_rand_bytes(32)
   defp hex(key), do: Base.encode16(key, case: :lower)
 
@@ -71,7 +72,7 @@ defmodule Sanctum.LinkRosterChangesTest do
 
     socket =
       spawn(fn ->
-        :ok = Link.track(peer, self())
+        :ok = Link.track(instance(), peer, self())
         send(test, {:tracked, self()})
         receive do: (:never -> :ok)
       end)
@@ -82,7 +83,7 @@ defmodule Sanctum.LinkRosterChangesTest do
 
   # The link the link service sent when its channel opened, held by this
   # test's process as the open channel, so it ends with the test.
-  defp link!(text), do: :ok = Link.channel_open(text)
+  defp link!(text), do: :ok = Link.channel_open(instance(), text)
 
   defp installs,
     do: Arca.Repo.all(from(p in PairedClient, where: p.source_kind == "install"))
@@ -102,12 +103,12 @@ defmodule Sanctum.LinkRosterChangesTest do
     binding = {:browser, "link-roster-#{System.unique_integer([:positive])}"}
 
     {:ok, %{request: request}} =
-      SignIn.request(:sign_in, binding, admission: {:setup, @token}, entry: entry)
+      SignIn.request(instance(), :sign_in, binding, admission: {:setup, @token}, entry: entry)
 
     answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
 
     assert {:ok, %{user: user, session_token: _token}} =
-             SignIn.answer(answer, binding, Keyword.put(opts, :entry, entry))
+             SignIn.answer(instance(), answer, binding, Keyword.put(opts, :entry, entry))
 
     user
   end
@@ -116,6 +117,7 @@ defmodule Sanctum.LinkRosterChangesTest do
   # holds it.
   defp admin(user_id) do
     Sanctum.Context.build(
+      instance: instance(),
       user_id: user_id,
       athanor_id: athanor_of(user_id),
       provider: "github",
@@ -151,7 +153,7 @@ defmodule Sanctum.LinkRosterChangesTest do
 
   defp installed!(user_id, key) do
     {:ok, row} =
-      Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_of(user_id)), %{
+      Arca.PairedClients.record_install(Arca.Test.Actor.in_athanor(athanor_of(user_id)), %{
         user_id: user_id,
         tunnel_key: key
       })
@@ -160,7 +162,7 @@ defmodule Sanctum.LinkRosterChangesTest do
   end
 
   defp user!(user_id) do
-    {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+    {:ok, user} = Sanctum.Tenancy.Users.get(instance(), user_id)
     user
   end
 
@@ -169,28 +171,28 @@ defmodule Sanctum.LinkRosterChangesTest do
   # its standing must end.
   defp connected!(peer, standing) do
     link!(@link)
-    assert Link.reach(peer) == standing
+    assert Link.reach(instance(), peer) == standing
     tracked!(peer)
   end
 
   defp ended!(peer, {socket, ref}) do
     assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
     assert_receive {:link_drop, ^peer}
-    assert Link.reach(peer) == :refused
+    assert Link.reach(instance(), peer) == :refused
   end
 
   # A sign-in answered at `entry`, through `peer` when it is the
-  # tunnel's, under `admission`, by a new account: what SignIn.answer/3
+  # tunnel's, under `admission`, by a new account: what SignIn.answer/4
   # answers.
   defp answered(dir, admission, entry, opts) do
     account = DirectoryServer.add_passkey!(dir.dir, DirectoryServer.account!(dir.dir, dir.url))
     binding = {:browser, "link-roster-#{System.unique_integer([:positive])}"}
 
     {:ok, %{request: request}} =
-      SignIn.request(:sign_in, binding, admission: admission, entry: entry)
+      SignIn.request(instance(), :sign_in, binding, admission: admission, entry: entry)
 
     answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
-    SignIn.answer(answer, binding, Keyword.put(opts, :entry, entry))
+    SignIn.answer(instance(), answer, binding, Keyword.put(opts, :entry, entry))
   end
 
   describe "setup" do
@@ -199,7 +201,7 @@ defmodule Sanctum.LinkRosterChangesTest do
          %{dir: dir} do
       key = key()
       peer = hex(key)
-      assert Link.reach(peer) == :provisional
+      assert Link.reach(instance(), peer) == :provisional
 
       user = set_up!(dir, :tunnel, peer: peer)
       athanor_id = athanor_of(user.id)
@@ -215,7 +217,7 @@ defmodule Sanctum.LinkRosterChangesTest do
              ] = installs()
 
       assert row.user_id == user.id
-      assert Link.reach(peer) == {:standing, row.id}
+      assert Link.reach(instance(), peer) == {:standing, row.id}
 
       # The sign-in's session came through that installation, and says so.
       assert [%Session{via: via}] =
@@ -224,23 +226,23 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert via == row.id
 
       # From the commit only the roster reaches.
-      assert Link.reach(hex(key())) == :refused
+      assert Link.reach(instance(), hex(key())) == :refused
     end
 
     test "on loopback ends a provisional peer's socket and its reach at the commit, " <>
            "with no control channel open",
          %{dir: dir} do
       peer = hex(key())
-      assert Link.reach(peer) == :provisional
-      assert Link.admit(peer)
-      assert Registry.lookup(Sanctum.Link.Channels, :control) == []
+      assert Link.reach(instance(), peer) == :provisional
+      assert Link.admit(instance(), peer)
+      assert Registry.lookup(Sanctum.Link.Channels, {:control, instance().id}) == []
       {socket, ref} = tracked!(peer)
 
       _user = set_up!(dir, :loopback)
 
       assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
-      assert Link.reach(peer) == :refused
-      refute Link.admit(peer)
+      assert Link.reach(instance(), peer) == :refused
+      refute Link.admit(instance(), peer)
       assert installs() == []
     end
   end
@@ -253,29 +255,30 @@ defmodule Sanctum.LinkRosterChangesTest do
       invited_key = key()
 
       {:ok, row} =
-        Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_of(first.id)), %{
+        Arca.PairedClients.record_install(Arca.Test.Actor.in_athanor(athanor_of(first.id)), %{
           user_id: first.id,
           tunnel_key: install_key
         })
 
       %{invitation: invitation} = private!(admin(first.id), invited_key)
 
-      assert Link.reach(hex(install_key)) == {:standing, row.id}
-      assert Link.reach(hex(invited_key)) == {:standing, nil}
+      assert Link.reach(instance(), hex(install_key)) == {:standing, row.id}
+      assert Link.reach(instance(), hex(invited_key)) == {:standing, nil}
       {installed, installed_ref} = tracked!(hex(install_key))
       {invited, invited_ref} = tracked!(hex(invited_key))
 
-      {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+      {:ok, _restore_id} =
+        Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance()), :none)
 
       {answer, _log} =
-        ExUnit.CaptureLog.with_log(fn -> Cyfr.Instances.Owner.declare_restore() end)
+        ExUnit.CaptureLog.with_log(fn -> Cyfr.Instances.Owner.declare_restore(instance()) end)
 
       assert answer == :ok
 
       assert_receive {:DOWN, ^installed_ref, :process, ^installed, :killed}
       assert_receive {:DOWN, ^invited_ref, :process, ^invited, :killed}
-      assert Link.reach(hex(install_key)) == :refused
-      assert Link.reach(hex(invited_key)) == :refused
+      assert Link.reach(instance(), hex(install_key)) == :refused
+      assert Link.reach(instance(), hex(invited_key)) == :refused
       assert Arca.Repo.get!(PairedClient, row.id).standing == "suspended"
       assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
     end
@@ -295,7 +298,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert {:ok, %{invitation: invitation, code: code, invitation_url: url}} =
                create(ctx, %{})
 
-      assert url == Sanctum.shared_address() <> "/invite#" <> code
+      assert url == Sanctum.shared_address(instance()) <> "/invite#" <> code
       assert %{tunnel_key: nil} = Arca.Repo.get!(Invitation, invitation.id)
     end
 
@@ -312,10 +315,10 @@ defmodule Sanctum.LinkRosterChangesTest do
       refute Map.has_key?(answer, :local_only)
       assert %{tunnel_key: ^key, thread_id: nil} = Arca.Repo.get!(Invitation, invitation.id)
 
-      assert Link.reach(hex(key)) == {:standing, nil}
-      assert Link.admit(hex(key))
-      assert Link.reach(other) == :refused
-      refute Link.admit(other)
+      assert Link.reach(instance(), hex(key)) == {:standing, nil}
+      assert Link.admit(instance(), hex(key))
+      assert Link.reach(instance(), other) == :refused
+      refute Link.admit(instance(), other)
     end
 
     # Its installation asks before its request is sent back, so it was
@@ -323,18 +326,18 @@ defmodule Sanctum.LinkRosterChangesTest do
     test "a key refused a moment before its private invitation is made stands at once",
          %{ctx: ctx} do
       key = key()
-      assert Link.reach(hex(key)) == :refused
-      refute Link.admit(hex(key))
+      assert Link.reach(instance(), hex(key)) == :refused
+      refute Link.admit(instance(), hex(key))
 
       _private = private!(ctx, key)
 
-      assert Link.reach(hex(key)) == {:standing, nil}
-      assert Link.admit(hex(key))
+      assert Link.reach(instance(), hex(key)) == {:standing, nil}
+      assert Link.admit(instance(), hex(key))
     end
 
     test "no private invitation is made while no link was received", %{ctx: ctx} do
       # No control channel is open in this test.
-      nil = Link.link()
+      nil = Link.link(instance())
 
       assert {:error, :link_unavailable} =
                create(ctx, %{"request" => Link.request(hex(key()))})
@@ -348,10 +351,10 @@ defmodule Sanctum.LinkRosterChangesTest do
       key = key()
       peer = hex(key)
       %{invitation: invitation, hash: hash} = private!(ctx, key)
-      assert Link.reach(peer) == {:standing, nil}
+      assert Link.reach(instance(), peer) == {:standing, nil}
 
       assert {:ok, %{person: %{id: user_id, admission: "invitation"}}} =
-               Sanctum.Newcomer.admit({:invitation, hash}, account!(dir), peer: peer)
+               Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account!(dir), peer: peer)
 
       athanor_id = athanor_of(user_id)
 
@@ -364,14 +367,14 @@ defmodule Sanctum.LinkRosterChangesTest do
                } = row
              ] = installs()
 
-      assert Link.reach(peer) == {:standing, row.id}
+      assert Link.reach(instance(), peer) == {:standing, row.id}
       assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
     end
 
     test "a person already here redeems it, though the door admits them: the installation " <>
            "is listed in their athanor and the invitation spent",
          %{first: first, ctx: ctx} do
-      {:ok, _allow} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
 
       {:ok, person} =
         People.linked(%{
@@ -379,14 +382,14 @@ defmodule Sanctum.LinkRosterChangesTest do
           provider: "github"
         })
 
-      assert {:ok, :allowed} = Sanctum.Door.admit_person(person)
+      assert {:ok, :allowed} = Sanctum.Door.admit_person(instance(), person)
       key = key()
       peer = hex(key)
       %{invitation: invitation, hash: hash} = private!(ctx, key)
-      assert Link.reach(peer) == {:standing, nil}
+      assert Link.reach(instance(), peer) == {:standing, nil}
 
       assert {:ok, %{redeemed_by: redeemed_by}} =
-               Sanctum.Invitations.redeem_for(hash, person.id, peer)
+               Sanctum.Invitations.redeem_for(instance(), hash, person.id, peer)
 
       assert redeemed_by == person.id
       athanor_id = athanor_of(person.id)
@@ -395,7 +398,7 @@ defmodule Sanctum.LinkRosterChangesTest do
                installs()
 
       assert row.user_id == person.id
-      assert Link.reach(peer) == {:standing, row.id}
+      assert Link.reach(instance(), peer) == {:standing, row.id}
       assert %{redeemed_at: %DateTime{}} = Arca.Repo.get!(Invitation, invitation.id)
     end
   end
@@ -415,20 +418,22 @@ defmodule Sanctum.LinkRosterChangesTest do
       %{invitation: invitation, hash: hash, code: code} = private!(ctx, key)
 
       # The invitation page, as it reads the code.
-      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(code, nil)
-      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(code, other)
-      assert {:ok, _shown} = Sanctum.Invitations.lookup(code, peer)
+      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(instance(), code, nil)
+      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(instance(), code, other)
+      assert {:ok, _shown} = Sanctum.Invitations.lookup(instance(), code, peer)
 
       for wrong <- [nil, other] do
         assert {:error, :invitation_invalid} =
-                 Sanctum.Newcomer.admit({:invitation, hash}, account!(dir), peer: wrong)
+                 Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account!(dir),
+                   peer: wrong
+                 )
       end
 
       assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
       assert installs() == []
 
       assert {:ok, %{person: %{id: user_id}}} =
-               Sanctum.Newcomer.admit({:invitation, hash}, account!(dir), peer: peer)
+               Sanctum.Newcomer.admit(instance(), {:invitation, hash}, account!(dir), peer: peer)
 
       assert %{redeemed_by: ^user_id} = Arca.Repo.get!(Invitation, invitation.id)
     end
@@ -468,7 +473,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       %{invitation: private, hash: private_hash} = private!(ctx, key)
       {:ok, %{invitation: browser, code: code}} = Sanctum.Invitations.create(ctx, nil)
       {:ok, browser_hash} = Sanctum.Invitations.code_hash(code)
-      assert Link.reach(peer) == {:standing, nil}
+      assert Link.reach(instance(), peer) == {:standing, nil}
       people = Arca.Repo.aggregate(User, :count)
 
       assert {:error, :link_refused} =
@@ -489,21 +494,21 @@ defmodule Sanctum.LinkRosterChangesTest do
     test "by a person already here: with no peer or another's it is no invitation and " <>
            "stays unspent, and through its own installation it is spent",
          %{first: first, ctx: ctx} do
-      {:ok, _allow} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+      {:ok, _allow} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
       person = person!()
       key = key()
       %{invitation: invitation, hash: hash} = private!(ctx, key)
 
       for wrong <- [nil, hex(key())] do
         assert {:error, :invitation_invalid} =
-                 Sanctum.Invitations.redeem_for(hash, person.id, wrong)
+                 Sanctum.Invitations.redeem_for(instance(), hash, person.id, wrong)
       end
 
       assert %{redeemed_by: nil} = Arca.Repo.get!(Invitation, invitation.id)
       assert installs() == []
 
       assert {:ok, %{redeemed_by: redeemed_by}} =
-               Sanctum.Invitations.redeem_for(hash, person.id, hex(key))
+               Sanctum.Invitations.redeem_for(instance(), hash, person.id, hex(key))
 
       assert redeemed_by == person.id
     end
@@ -522,19 +527,19 @@ defmodule Sanctum.LinkRosterChangesTest do
       row = installed!(person.id, key)
       socket = connected!(hex(key), {:standing, row.id})
 
-      assert {:ok, _denied} = Sanctum.Tenancy.Users.deny(user!(person.id))
+      assert {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), user!(person.id))
 
       ended!(hex(key), socket)
     end
 
     test "allowing a person again ends an installation they still held" do
       person = person!()
-      assert {:ok, _denied} = Sanctum.Tenancy.Users.deny(user!(person.id))
+      assert {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), user!(person.id))
       key = key()
       row = installed!(person.id, key)
       socket = connected!(hex(key), {:standing, row.id})
 
-      assert {:ok, _allowed} = Sanctum.Tenancy.Users.allow(user!(person.id))
+      assert {:ok, _allowed} = Sanctum.Tenancy.Users.allow(instance(), user!(person.id))
 
       ended!(hex(key), socket)
     end
@@ -543,24 +548,28 @@ defmodule Sanctum.LinkRosterChangesTest do
            "naming no thread",
          %{first: first} do
       second = person!()
-      assert {:ok, _marked} = Sanctum.Tenancy.Users.mark_platform_admin(second, first.id)
+
+      assert {:ok, _marked} =
+               Sanctum.Tenancy.Users.mark_platform_admin(instance(), second, first.id)
+
       key = key()
       _private = private!(admin(first.id), key)
       socket = connected!(hex(key), {:standing, nil})
 
-      assert {:ok, _cleared} = Sanctum.Tenancy.Users.clear_platform_admin(first, second.id)
+      assert {:ok, _cleared} =
+               Sanctum.Tenancy.Users.clear_platform_admin(instance(), first, second.id)
 
       ended!(hex(key), socket)
     end
 
     test "a thread archived ends the private invitations its people issued for it",
          %{first: first, ctx: ctx} do
-      {:ok, thread} = Sanctum.SharedThreads.create(first.id, "Link roster")
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), first.id, "Link roster")
       key = key()
       _private = private!(ctx, key, thread.id)
       socket = connected!(hex(key), {:standing, nil})
 
-      assert {:ok, _archived} = Sanctum.SharedThreads.archive(first.id, thread.id)
+      assert {:ok, _archived} = Sanctum.SharedThreads.archive(instance(), first.id, thread.id)
 
       ended!(hex(key), socket)
     end

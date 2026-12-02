@@ -130,7 +130,7 @@ defmodule Arca.DataTest do
     end
 
     test "a Prima contract struct stays that struct, and its fields are projected" do
-      actor = %Prima.Actor{Prima.Actor.system() | request_id: user()}
+      actor = %Prima.Actor{Arca.Test.Actor.platform() | request_id: user()}
       projected = Arca.Data.project({:ok, actor})
 
       assert {:ok, %Prima.Actor{} = kept} = projected
@@ -269,22 +269,43 @@ defmodule Arca.DataTest do
 
     test "a held claim is read for its identity and fence alone" do
       key = "data-#{System.unique_integer([:positive])}"
-      {:ok, held} = Arca.JobClaims.claim("worker_watch", key, "boot_a", 60_000)
+
+      {:ok, held} =
+        Arca.JobClaims.claim(
+          Arca.Test.SuiteBoot.instance(),
+          "worker_watch",
+          key,
+          "boot_a",
+          60_000
+        )
+
       assert plain?(held)
 
       # A forged lease on the caller's copy decides nothing: the row is
       # reread, and once it has moved on the claim no longer stands.
-      :ok = Arca.JobClaims.release(held)
+      :ok = Arca.JobClaims.release(Arca.Test.SuiteBoot.instance(), held)
       forged = %{held | lease_until: DateTime.add(DateTime.utc_now(), 3600, :second)}
-      refute Arca.JobClaims.live?(forged)
+      refute Arca.JobClaims.live?(Arca.Test.SuiteBoot.instance(), forged)
 
       # A record lands on the row's own columns, whatever else the map says.
-      {:ok, again} = Arca.JobClaims.claim("worker_watch", key, "boot_a", 60_000)
-      {:ok, recorded} = Arca.JobClaims.record(%{again | detail: "forged"}, "kept")
+      {:ok, again} =
+        Arca.JobClaims.claim(
+          Arca.Test.SuiteBoot.instance(),
+          "worker_watch",
+          key,
+          "boot_a",
+          60_000
+        )
+
+      {:ok, recorded} =
+        Arca.JobClaims.record(Arca.Test.SuiteBoot.instance(), %{again | detail: "forged"}, "kept")
+
       assert recorded.detail == "kept"
       assert recorded.fence == again.fence + 1
 
-      assert_raise ArgumentError, fn -> Arca.JobClaims.release(%{kind: "worker_watch"}) end
+      assert_raise ArgumentError, fn ->
+        Arca.JobClaims.release(Arca.Test.SuiteBoot.instance(), %{kind: "worker_watch"})
+      end
     end
   end
 

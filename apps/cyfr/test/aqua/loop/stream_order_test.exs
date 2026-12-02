@@ -20,6 +20,8 @@ defmodule Aqua.Loop.StreamOrderTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Tape
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.ScriptedWorker
@@ -35,9 +37,9 @@ defmodule Aqua.Loop.StreamOrderTest do
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "stream_order_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path, cyfr: :locus_runtime_workers]
+    keys = [arca: :test_storage, cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     on_exit(fn ->
@@ -64,7 +66,7 @@ defmodule Aqua.Loop.StreamOrderTest do
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread}
   end
 
@@ -133,7 +135,7 @@ defmodule Aqua.Loop.StreamOrderTest do
     refute Enum.any?(forwarded, &(&1 =~ secret))
 
     assert [chat_id] = chat_calls()
-    stream = Opus.events_since(chat_id, {0, 0}, ctx.athanor_id)
+    stream = Opus.events_since(Instances.a(), chat_id, {0, 0}, ctx.athanor_id)
     emitted = for %{type: "emit", data: data} <- stream, do: data
 
     assert [

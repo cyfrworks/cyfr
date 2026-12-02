@@ -67,6 +67,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :start],
       %{system_time: System.system_time()},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,
@@ -93,6 +94,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :stop],
       %{duration: native_duration(record)},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,
@@ -129,6 +131,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :exception],
       %{duration: native_duration(record)},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,
@@ -165,6 +168,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :exception],
       %{duration: native_duration(record), system_time: System.system_time()},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,
@@ -189,21 +193,21 @@ defmodule Opus.Telemetry do
   from outside its runner — a descendant its parent's end settled, or a
   lapsed row the sweeper retired — after the write that failed it.
 
-  `row` is the stored execution (`Arca.Execution`, or the sweeper's scan
-  of it). `failure` is what the write stored: its `error`, `error_class`,
+  `instance` is the CYFR whose file holds `row`, the stored execution
+  (`Arca.Execution`, or the sweeper's scan of it). `failure` is what the write stored: its `error`, `error_class`,
   `ended_at` and `duration_ms`. Measurements: `duration` and
   `system_time`. Metadata: `execution_id`, `request_id`, `reference` and
   `function` (the stored ones, `function` nil when the scan read none),
-  `user_id`, `athanor_id`, `parent_execution_id` (nil for a root),
+  `instance`, `user_id`, `athanor_id`, `parent_execution_id` (nil for a root),
   `outcome: :failure`, `started_at` and the failure's fields.
   """
-  @spec row_failed(map(), %{
+  @spec row_failed(Prima.Instance.t(), map(), %{
           error: String.t(),
           error_class: Prima.Refusal.class(),
           ended_at: DateTime.t(),
           duration_ms: non_neg_integer()
         }) :: :ok
-  def row_failed(row, %{duration_ms: duration_ms} = failure) do
+  def row_failed(%Prima.Instance{} = instance, row, %{duration_ms: duration_ms} = failure) do
     :telemetry.execute(
       [:cyfr, :opus, :execute, :exception],
       %{duration: duration_ms * 1_000_000, system_time: System.system_time()},
@@ -212,6 +216,7 @@ defmodule Opus.Telemetry do
         request_id: row.request_id,
         reference: row.reference,
         function: Map.get(row, :function),
+        instance: instance,
         user_id: row.user_id,
         athanor_id: row.athanor_id,
         # nil for a root; a chain's children name their parent, so a tray

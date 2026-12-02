@@ -18,12 +18,16 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   @link Path.expand("../../../../../tests/fixtures/link.json", __DIR__)
 
   setup do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, @browser)
-    :ok
+    Cyfr.Test.SanctumValues.browser!({:tailnet, @browser})
   end
 
   defp call(origin, entry \\ :loopback) do
-    conn = Plug.Test.conn(:post, "/mcp", "{}")
+    conn =
+      CyfrWeb.Ingress.put_instance(
+        Plug.Test.conn(:post, "/mcp", "{}"),
+        Arca.Test.SuiteBoot.instance()
+      )
+
     conn = if entry, do: Sanctum.ClientIp.put_ingress(conn, entry), else: conn
     conn = if origin, do: Plug.Conn.put_req_header(conn, "origin", origin), else: conn
     MCPOrigin.call(conn, MCPOrigin.init([]))
@@ -36,7 +40,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   end
 
   test "the loopback listener allows the private address alone" do
-    refute call(Sanctum.private_address(), :loopback).halted
+    refute call(Sanctum.private_address(Arca.Test.SuiteBoot.instance()), :loopback).halted
 
     for origin <- [
           @browser,
@@ -54,7 +58,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   test "the loopback listener on port 80 allows the origin its page sends" do
     %{"public" => public} = hd(Jason.decode!(File.read!(@link))["names"])
     assert {:ok, private} = Cyfr.RuntimeConfig.resolve_link(public, 80, true)
-    Prima.Test.Env.put_app_env(:sanctum, :private_address, private)
+    Cyfr.Test.SanctumValues.private!(private)
 
     origin = "http://" <> URI.parse(private).host
     refute call(origin, :loopback).halted
@@ -65,7 +69,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
     refute call(@browser, :proxy).halted
 
     for origin <- [
-          Sanctum.private_address(),
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
           "http://cyfr.tail1a2b3c.ts.net",
           @browser <> ":8443"
         ] do
@@ -74,7 +78,7 @@ defmodule CyfrWeb.Plugs.MCPOriginTest do
   end
 
   test "a request no listener tagged allows no origin but the extras" do
-    for origin <- [Sanctum.private_address(), @browser] do
+    for origin <- [Sanctum.private_address(Arca.Test.SuiteBoot.instance()), @browser] do
       assert call(origin, nil).status == 403, origin
     end
   end

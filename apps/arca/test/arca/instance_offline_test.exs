@@ -107,13 +107,18 @@ defmodule Arca.Instance.OfflineTest do
          %{target: target, id: id} do
       :ok = Offline.create(target, id)
 
-      assert {:ok, {slot, holders}} =
-               Offline.with_file(target, id, fn slot ->
-                 {:ok, :recorded} = Arca.ServerMetaStorage.put_new("offline-test", "written")
-                 {slot, Offline.holders(target)}
-               end)
+      held =
+        Offline.with_file(target, id, fn instance, slot ->
+          {:ok, :recorded} =
+            Arca.ServerMetaStorage.put_new(instance, "offline-test", "written")
 
-      assert %{owner: activation, generation: 1} = slot
+          {instance, slot, Offline.holders(target)}
+        end)
+
+      # The callback is handed the file's CYFR under the hold's own
+      # activation, which is the slot's owner.
+      assert {:ok, {%Prima.Instance{id: ^id, activation: activation}, slot, holders}} = held
+      assert %{owner: ^activation, generation: 1} = slot
       assert is_binary(activation) and activation != "elsewhere"
       assert {:ok, [%{owner: ^activation}]} = holders
       assert meta(target, "offline-test") == {:ok, "written"}
@@ -126,16 +131,17 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Offline.create(target, id)
 
       assert {:error, {:not_released, :taken}} =
-               Offline.with_file(target, id, fn slot ->
+               Offline.with_file(target, id, fn instance, slot ->
                  # The pause past the lease, in which a successor takes the row.
                  {:ok, _} = lapse(target)
                  {:ok, _successor} = take(target, "a-successor")
 
                  send(
                    self(),
-                   {:written, Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), slot),
+                   {:written,
+                    Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), slot),
                     Arca.CipherRotation.swap(
-                      Prima.Actor.system(),
+                      Prima.Actor.system(instance),
                       :webhooks,
                       "wh_offline",
                       "sealed-before",
@@ -155,7 +161,7 @@ defmodule Arca.Instance.OfflineTest do
     test "the lease is released when the callback returns", %{target: target, id: id} do
       :ok = Offline.create(target, id)
 
-      assert {:ok, :done} = Offline.with_file(target, id, fn _slot -> :done end)
+      assert {:ok, :done} = Offline.with_file(target, id, fn _instance, _slot -> :done end)
       assert {:ok, []} = Offline.holders(target)
     end
 
@@ -164,7 +170,7 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Offline.create(target, id)
 
       assert_raise RuntimeError, "the callback failed", fn ->
-        Offline.with_file(target, id, fn _slot -> raise "the callback failed" end)
+        Offline.with_file(target, id, fn _instance, _slot -> raise "the callback failed" end)
       end
 
       assert {:ok, []} = Offline.holders(target)
@@ -175,7 +181,7 @@ defmodule Arca.Instance.OfflineTest do
       {:ok, slot} = take(target, "a-live-holder")
 
       assert {:error, :held_elsewhere} =
-               Offline.with_file(target, id, fn _slot ->
+               Offline.with_file(target, id, fn _instance, _slot ->
                  Arca.ServerMetaStorage.put_new("offline-test", "written")
                end)
 
@@ -188,19 +194,23 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Offline.create(target, id)
 
       assert {:ok, {:error, :held_elsewhere}} =
-               Offline.with_file(target, id, fn _slot ->
-                 Task.await(Task.async(fn -> Offline.with_file(target, id, fn _ -> :ran end) end))
+               Offline.with_file(target, id, fn _instance, _slot ->
+                 Task.await(
+                   Task.async(fn ->
+                     Offline.with_file(target, id, fn _instance, _slot -> :ran end)
+                   end)
+                 )
                end)
     end
 
     test "a file of another CYFR, and no file, are refused", %{target: target, id: id} do
-      assert {:error, :missing} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert {:error, :missing} = Offline.with_file(target, id, fn _instance, _slot -> :ran end)
       refute File.exists?(target.database)
 
       :ok = Offline.create(target, id)
 
       assert {:error, :wrong_instance} =
-               Offline.with_file(target, Prima.Instance.new_id(), fn _ -> :ran end)
+               Offline.with_file(target, Prima.Instance.new_id(), fn _instance, _slot -> :ran end)
 
       assert leases(target) == []
     end
@@ -213,7 +223,9 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Exqlite.Sqlite3.close(conn)
       before = File.read!(target.database)
 
-      assert {:error, {:wrong_schema, sentence}} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert {:error, {:wrong_schema, sentence}} =
+               Offline.with_file(target, id, fn _instance, _slot -> :ran end)
+
       assert sentence =~ "is not a CYFR's database"
       assert File.read!(target.database) == before
     end
@@ -221,14 +233,16 @@ defmodule Arca.Instance.OfflineTest do
     test "an empty file is no CYFR's yet: refused, and not migrated", %{target: target, id: id} do
       File.write!(target.database, "")
 
-      assert {:error, :unbuilt} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert {:error, :unbuilt} = Offline.with_file(target, id, fn _instance, _slot -> :ran end)
       assert File.read!(target.database) == ""
     end
 
     test "a half-made file is refused as such and left as it was", %{target: target, id: id} do
       before = half_made!(target)
 
-      assert {:error, {:half_made, sentence}} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert {:error, {:half_made, sentence}} =
+               Offline.with_file(target, id, fn _instance, _slot -> :ran end)
+
       assert sentence =~ "Remove it"
       assert File.read!(target.database) == before
     end
@@ -237,7 +251,7 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Offline.create(target, id)
 
       assert {:ok, {first, renewed}} =
-               Offline.with_file(target, id, fn _slot ->
+               Offline.with_file(target, id, fn _instance, _slot ->
                  {:ok, [%{lease_until: first}]} = Offline.holders(target)
                  {first, renewed(target, first, 8_000)}
                end)
@@ -253,7 +267,7 @@ defmodule Arca.Instance.OfflineTest do
 
       holder =
         spawn_link(fn ->
-          Offline.with_file(target, id, fn _slot ->
+          Offline.with_file(target, id, fn _instance, _slot ->
             # The row taken past its lease, as a successor takes it.
             {:ok, _} = lapse(target)
             {:ok, _slot} = take(target, "a-successor")

@@ -102,11 +102,6 @@ config :sanctum, :proxy_trust, :none
 # access settings'.
 config :sanctum, :browser, :none
 
-# How far the server reaches (`Sanctum.exposure/0`): private, as every
-# boot that resolves no browser address is. `config/runtime.exs` writes
-# the access settings'.
-config :sanctum, :exposure, :private
-
 # The link service's key to the control channel (`Sanctum.Link`):
 # `config/runtime.exs` sets it while the link is on, and with none the
 # channel opens to no one.
@@ -182,11 +177,6 @@ config :arca, ecto_repos: [Arca.Repo]
 # environment describes. A hosting release names its own through a config
 # provider; no setting chooses a mode.
 config :cyfr, :instance_resolver, Cyfr.Instances.Configured
-
-# Tenant storage on the local filesystem. Its roots, `:base_path` and
-# `:seed_path`, are `config/runtime.exs`'s
-# (`Cyfr.RuntimeConfig.resolve_paths/1`) and `config/test.exs`'s.
-config :arca, storage_adapter: Arca.Adapters.Local
 
 # Recursive file and byte ceilings for public-profile guest writes.
 # Authenticated tenant storage uses CYFR_ATHANOR_STORAGE_BYTES.

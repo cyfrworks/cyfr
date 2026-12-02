@@ -268,7 +268,8 @@ defmodule Sanctum.Test.AuthorityGen do
   end
 
   @doc """
-  Fold a walk through the charged transition (`Sanctum.Authority.step/4`),
+  Fold a walk through the charged transition (`Sanctum.Authority.step/5`),
+  charging the suite's CYFR,
   following child outcomes and staying put on deny/invalid. Returns the trace as
   `[{auth_before, step, outcome, auth_after}]`.
   """
@@ -277,6 +278,7 @@ defmodule Sanctum.Test.AuthorityGen do
       Enum.map_reduce(steps, auth, fn {fun, target_ref, need} = step, acc ->
         outcome =
           Sanctum.Authority.step(
+            Arca.Test.SuiteBoot.instance(),
             acc,
             fun,
             invoke_at(acc, meta, target_ref, need),

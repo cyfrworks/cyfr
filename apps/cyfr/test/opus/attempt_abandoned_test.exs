@@ -79,7 +79,9 @@ defmodule Opus.AttemptAbandonedTest do
 
   test "a run whose lease was lost reads as the lapse closed it when the runtime's report follows",
        %{fixture: fixture, id: id} do
-    assert {:ok, [_]} = Opus.Lapse.boot(fixture.service, fixture.boot, [fixture.attempt])
+    assert {:ok, [_]} =
+             Opus.Lapse.boot(instance(), fixture.service, fixture.boot, [fixture.attempt])
+
     lapsed = row(id)
     assert %{status: "failed", error_class: "uncertain"} = lapsed
 
@@ -148,7 +150,7 @@ defmodule Opus.AttemptAbandonedTest do
     assert_receive {:checked, checker}, 2_000
 
     assert {:ok, %{cancelled: true}} = Opus.cancel(parent.ctx, parent.execution_id)
-    actor = Prima.Actor.in_athanor(parent.athanor_id)
+    actor = Prima.Actor.in_athanor(instance(), parent.athanor_id)
     stopped = Arca.Repo.get!(Arca.Schemas.Execution, child.id)
     ended = Arca.Repo.get!(Arca.Schemas.Execution, parent.execution_id)
     assert stopped.status == "failed"
@@ -172,7 +174,8 @@ defmodule Opus.AttemptAbandonedTest do
         root_execution_id: parent.execution_id
       )
 
-    {:ok, grant} = Opus.Record.inherited_grant(parent.ctx.athanor_id, parent.execution_id)
+    {:ok, grant} =
+      Opus.Record.inherited_grant(instance(), parent.ctx.athanor_id, parent.execution_id)
 
     :ok =
       Opus.Record.write_started(parent.ctx, child, parent_attempt: parent.attempt, grant: grant)
@@ -184,7 +187,7 @@ defmodule Opus.AttemptAbandonedTest do
   # it stops the children: its terminal event is held in the parent's
   # event buffer until the canceller is gone.
   defp cancel_dying_after_row!(parent) do
-    [{buffer, _}] = Registry.lookup(Opus.Events.Registry, parent.execution_id)
+    [{buffer, _}] = Registry.lookup(Opus.Events.Registry, {instance(), parent.execution_id})
     on_exit(fn -> if Process.alive?(buffer), do: :sys.resume(buffer) end)
     :ok = :sys.suspend(buffer)
 
@@ -252,9 +255,11 @@ defmodule Opus.AttemptAbandonedTest do
   defp attempt(fixture),
     do:
       Arca.ExecutionAttempts.current(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
         fixture.execution_id
       )
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp unreaped(fixture),
     do: Map.get(Prima.Slots.status(Opus.Slots).unreaped, fixture.athanor_id, 0)

@@ -23,8 +23,8 @@ defmodule Compendium.ConsentFacts do
   simply absent from the map: absent means "not vouched for by the
   operator", which is what the bootstrap walk does with it.
 
-  `fill/3` is the one answer that writes: filling an athanor with its
-  entries, which `Compendium.Provisioning.request/3` does.
+  `fill/4` is the one answer that writes: filling an athanor with its
+  entries, which `Compendium.Provisioning.request/4` does.
   """
 
   @behaviour Sanctum.Consent.Entries
@@ -53,8 +53,8 @@ defmodule Compendium.ConsentFacts do
   def agent_rows(%Context{} = ctx), do: AgentSource.rows(ctx)
 
   @impl Sanctum.Consent.Entries
-  def fill(athanor, acting_ctx, entry_kind),
-    do: Compendium.Provisioning.request(athanor, acting_ctx, entry_kind)
+  def fill(instance, athanor, acting_ctx, entry_kind),
+    do: Compendium.Provisioning.request(instance, athanor, acting_ctx, entry_kind)
 
   @impl Sanctum.Consent.Entries
   def shipped_nodes(%Context{} = ctx, rows) do
@@ -104,7 +104,7 @@ defmodule Compendium.ConsentFacts do
     case Map.get(row, :kind) do
       ^agent -> seed_agent_digest(ctx, Map.get(row, :name))
       "t" -> pristine_tincture_digest(ctx, row)
-      "r" -> Provenance.shipped_release_digest(row)
+      "r" -> Provenance.shipped_release_digest(ctx.instance, row)
       _other -> :error
     end
   end

@@ -122,7 +122,7 @@ defmodule Sanctum.Dispatch do
   the assistant, which already hold an authenticated context and a
   process of their own; `:supervised` runs it in a task under a timeout,
   registered under `ctx.request_id` so a transport whose caller
-  disconnects can stop it (`Sanctum.RunningTasks.cancel/1`), for the wire.
+  disconnects can stop it (`Sanctum.RunningTasks.cancel/2`), for the wire.
 
   Every call is one admission decision (`Sanctum.Decisions`), recorded
   under `opts[:call_id]` — a `call_` id an entry minted before its own
@@ -168,7 +168,7 @@ defmodule Sanctum.Dispatch do
   The grant is the one the calling execution's attempt stores, found by
   the host-stamped `opts[:lineage]`: its `attempt` must be an open attempt
   of its `parent_execution_id` in the caller's athanor, and the grant it
-  stores must stand (`Sanctum.ExecutionStanding.verify/1`). Absent or
+  stores must stand (`Sanctum.ExecutionStanding.verify/2`). Absent or
   mismatched lineage, or a grant whose athanor was archived, admits nothing;
   nothing in `args` can supply it. The discovery predicates
   (`Sanctum.Catalog.in_chain_view/1`,
@@ -179,7 +179,7 @@ defmodule Sanctum.Dispatch do
   releases it when the synchronous dispatch returns.
 
   Options: `:cancel_handle`
-  (a caller-owned name for this call, by which `Sanctum.RunningTasks.cancel_handle/1`
+  (a caller-owned name for this call, by which `Sanctum.RunningTasks.cancel_handle/2`
   stops the supervised handler alone), plus `call_external/4`'s
   options. The runner defaults to `:supervised` here: the handler runs on
   a guest's behalf, and a crash or a hang inside it must not take the
@@ -259,7 +259,7 @@ defmodule Sanctum.Dispatch do
        when is_binary(attempt) and is_binary(parent) do
     case Arca.ExecutionAttempts.standing?(Context.actor(ctx), attempt, parent,
            grant: :stored,
-           verify: &Sanctum.ExecutionStanding.verify/1
+           verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
          ) do
       true ->
         :ok
@@ -670,7 +670,7 @@ defmodule Sanctum.Dispatch do
     # requests, but a connected console, an in-process caller and a
     # running chain's next call all arrive here without passing it.
     outcome =
-      if Arca.ControlPlane.held?(),
+      if Arca.ControlPlane.held?(ctx.instance),
         do: route(name, ctx, args, opts, in_chain?),
         else: refused(opts, args, Refusals.admission(:control_plane_lost))
 
@@ -811,7 +811,7 @@ defmodule Sanctum.Dispatch do
          {:ok, cast} <- validate_chain_arguments(name, args),
          {:ok, target, server} <- in_chain_target(ctx, name, cast),
          {:ok, resource} <-
-           authority_step(authority, target, hold(ctx, authority, opts)) do
+           authority_step(ctx.instance, authority, target, hold(ctx, authority, opts)) do
       warn_on_description_drift(ctx, authority, resource)
 
       # The server row the transition was judged on is the one dispatch
@@ -845,10 +845,10 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  defp authority_step(authority, target, hold) do
+  defp authority_step(instance, authority, target, hold) do
     # Taken guarded: the slot's holder, this process, is watched from the
     # instant it holds it, so a stop inside the charge leaves no slot.
-    case Sanctum.Authority.step(authority, :call, target, hold) do
+    case Sanctum.Authority.step(instance, authority, :call, target, hold) do
       {:allow_tool, resource} ->
         {:ok, resource}
 
@@ -909,14 +909,24 @@ defmodule Sanctum.Dispatch do
               refused
           end
         after
-          Sanctum.Authority.release_invoke(authority.budget.id, Keyword.fetch!(opts, :slot))
+          Sanctum.Authority.release_invoke(
+            ctx.instance,
+            authority.budget.id,
+            Keyword.fetch!(opts, :slot)
+          )
+
           release_row(ctx, authority, opts)
         end
 
       {:error, reason} ->
         # The slot the transition charged goes back, and its guard with
         # it: the row refused it, or this member lost its slot.
-        Sanctum.Authority.release_invoke(authority.budget.id, Keyword.fetch!(opts, :slot))
+        Sanctum.Authority.release_invoke(
+          ctx.instance,
+          authority.budget.id,
+          Keyword.fetch!(opts, :slot)
+        )
+
         refused(opts, args, Refusals.admission(reason))
     end
   end
@@ -1109,7 +1119,7 @@ defmodule Sanctum.Dispatch do
       handle ->
         # Claimed before the task exists, so a cancel that lands first is
         # seen when the task registers, and the handler never runs.
-        case Sanctum.RunningTasks.claim(handle) do
+        case Sanctum.RunningTasks.claim(ctx.instance, handle) do
           :ok -> supervise(op, ctx, handle, {timeout_ms, waits?}, execute_fn)
           :cancelled -> {:error, {:cancelled, "Tool #{name} was cancelled"}}
         end
@@ -1127,7 +1137,7 @@ defmodule Sanctum.Dispatch do
     # that lands in between is seen at the registration and the handler
     # never runs.
     request_id = ctx.request_id
-    claim = Sanctum.RunningTasks.claim_request(request_id)
+    claim = Sanctum.RunningTasks.claim_request(ctx.instance, request_id)
 
     logger_metadata = Prima.LoggerContext.capture()
     claimer = self()
@@ -1138,7 +1148,7 @@ defmodule Sanctum.Dispatch do
 
       # A refused registration exits with a reason of its own: the
       # handler never ran, so the call is cancelled whatever its action.
-      case register_task(request_id, claim, handle) do
+      case register_task(ctx.instance, request_id, claim, handle) do
         :ok -> call_handler(execute_fn)
         _refused -> exit(@not_started)
       end
@@ -1179,8 +1189,8 @@ defmodule Sanctum.Dispatch do
           )
       end
 
-    Sanctum.RunningTasks.unregister(request_id, claim)
-    if handle, do: Sanctum.RunningTasks.release_handle(handle)
+    Sanctum.RunningTasks.unregister(ctx.instance, request_id, claim)
+    if handle, do: Sanctum.RunningTasks.release_handle(ctx.instance, handle)
     result
   end
 
@@ -1282,9 +1292,9 @@ defmodule Sanctum.Dispatch do
 
   # Run from inside the task. `:cancelled` or `:released` from either
   # registration means the handler must not run.
-  defp register_task(request_id, claim, handle) do
-    with :ok <- Sanctum.RunningTasks.register(request_id, claim, self()) do
-      if handle, do: Sanctum.RunningTasks.register_handle(handle, self()), else: :ok
+  defp register_task(instance, request_id, claim, handle) do
+    with :ok <- Sanctum.RunningTasks.register(instance, request_id, claim, self()) do
+      if handle, do: Sanctum.RunningTasks.register_handle(instance, handle, self()), else: :ok
     end
   end
 

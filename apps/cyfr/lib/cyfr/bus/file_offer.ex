@@ -13,6 +13,9 @@ defmodule Cyfr.Bus.FileOffer do
   digest, path or byte. A page reads the offers again through
   `file/offers`, under its own session, and learns only what that session
   may.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -20,12 +23,13 @@ defmodule Cyfr.Bus.FileOffer do
   @kinds [:offered, :accepted, :declined, :withdrawn, :expired, :failed, :landed]
 
   @enforce_keys [:kind, :offer_id, :from_user_id, :filename]
-  defstruct [:kind, :offer_id, :from_user_id, :filename]
+  defstruct [:instance, :kind, :offer_id, :from_user_id, :filename]
 
   @type kind ::
           :offered | :accepted | :declined | :withdrawn | :expired | :failed | :landed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           kind: kind(),
           offer_id: String.t(),
           from_user_id: String.t(),

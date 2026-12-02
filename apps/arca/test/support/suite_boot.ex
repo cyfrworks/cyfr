@@ -12,13 +12,15 @@ defmodule Arca.Test.SuiteBoot do
   registered by the first helper runs after every later app's suite too.
   So the storage roots are made by every boot, since the cleanup after the
   previous app's suite removed them, and the cleanup is registered once
-  per VM, under a `:persistent_term` key; `boot!/1` refuses to go on when
-  the callback list holds it more than once.
+  per VM; `boot!/1` refuses to go on when the callback list holds it more
+  than once. One `:persistent_term` key holds what the VM's boots leave:
+  the roots its first boot made, which that cleanup removes, and the seed
+  of the app booted last (`seed!/1`).
   """
 
   import ExUnit.Callbacks, only: [on_exit: 1]
 
-  @cleanup_key {__MODULE__, :roots}
+  @boot_key {__MODULE__, :boot}
 
   # The suite's CYFR: one id for every run, since the suite's file records
   # the id its first opening was given and refuses every other.
@@ -29,9 +31,13 @@ defmodule Arca.Test.SuiteBoot do
 
   Options:
 
-  - `:seed` (required) — a zero-arity function committing the athanor rows
-    the fixtures name by hand (`Arca.Test.Actor.seed_athanors!/0`,
-    `Sanctum.TestContext.seed_athanors!/0`).
+  - `:seed` (required) — a function of an opening committing the athanor
+    rows the fixtures name by hand into its file
+    (`Arca.Test.Actor.seed_athanors!/1`,
+    `Sanctum.TestContext.seed_athanors!/1`), called with the calling
+    process bound to that opening (`Arca.Instance.bind/3`). It is kept, so
+    a second CYFR opened beside the suite's is seeded with the same local
+    ids (`seed!/1`).
   - `:stand_ins` — when true (arca's and sanctum's own builds, which have
     no host), mint the boot identity and install the persistence suite's
     unit locators when nothing has. Default false: in cyfr's suite the
@@ -57,10 +63,10 @@ defmodule Arca.Test.SuiteBoot do
     # opening already runs in this VM.
     open_instance!(base_path)
 
-    # The athanor rows the fixtures name by hand, committed once for the run.
-    seed.()
+    remember!(base_path, seed_path, seed)
 
-    register_cleanup!(base_path, seed_path)
+    # The athanor rows the fixtures name by hand, committed once for the run.
+    :ok = seed!(instance())
   end
 
   @doc """
@@ -71,39 +77,76 @@ defmodule Arca.Test.SuiteBoot do
   """
   @spec cleanup(term()) :: :ok
   def cleanup(_suite_result) do
-    {base_path, seed_path} = :persistent_term.get(@cleanup_key)
+    %{roots: {base_path, seed_path}} = :persistent_term.get(@boot_key)
     File.rm_rf(base_path)
     File.rm_rf(seed_path)
     :ok
   end
 
   @doc """
+  Commit the suite's seed (`boot!/1`'s `:seed`) into `instance`'s file:
+  the suite's own at boot, and a second CYFR's opened beside it, which so
+  holds the same local ids under its own CYFR. The seed runs bound to
+  `instance`; it commits outside every sandbox.
+  """
+  @spec seed!(Prima.Instance.t()) :: :ok
+  def seed!(%Prima.Instance{} = instance) do
+    %{seed: seed} = :persistent_term.get(@boot_key)
+
+    case Arca.Instance.bind(instance, fn -> seed.(instance) end) do
+      {:error, :instance_closed} -> raise "the CYFR #{instance.id} to seed has no opening running"
+      _seeded -> :ok
+    end
+  end
+
+  @doc """
+  The opening of the suite's CYFR that runs now: the instance every
+  fixture's actor and context acts in, and the one a test's process is
+  bound to (`Arca.Test.Sandbox.start_owner!/1`). Raises when none is open.
+  """
+  @spec instance() :: Prima.Instance.t()
+  def instance do
+    case Arca.Instance.lookup(@instance_id) do
+      {:ok, instance} -> instance
+      :none -> raise "the suite's CYFR #{@instance_id} has no opening running"
+    end
+  end
+
+  @doc """
   The activation of the opening that runs now: the owner a case takes the
   lease under, as the opening's own lease process does, since a slot of
   any other activation is not the opening's
-  (`Arca.ControlPlane.member_slot/0`).
+  (`Arca.ControlPlane.member_slot/1`).
   """
   @spec activation() :: Prima.Instance.activation()
-  def activation do
-    {:ok, %Prima.Instance{activation: activation}, _target} = Arca.Instance.current()
-    activation
-  end
+  def activation, do: instance().activation
 
   @doc "The id of the suite's CYFR, which its file records."
   @spec instance_id() :: Prima.Instance.id()
   def instance_id, do: @instance_id
 
   @doc """
+  The local storage root of the suite's CYFR, as the test configuration
+  names it (`config :arca, Arca.Test.SuiteBoot, storage: {:local, root}`,
+  read by test support alone).
+  """
+  @spec storage_root() :: Path.t()
+  def storage_root do
+    {:local, root} = Application.fetch_env!(:arca, __MODULE__)[:storage]
+    root
+  end
+
+  @doc """
   The opening `boot!/1` starts: the suite's CYFR under a new activation,
   on the file and the storage root the test configuration names.
   """
   @spec opening(Path.t()) :: {Prima.Instance.t(), Arca.Instance.Target.t()}
-  def opening(base_path \\ Application.fetch_env!(:arca, :base_path)) do
+  def opening(root \\ storage_root()) do
     instance = %Prima.Instance{id: @instance_id, activation: Prima.Instance.new_activation()}
 
     target = %Arca.Instance.Target{
       database: Application.fetch_env!(:arca, Arca.Repo)[:database],
-      storage: {:local, base_path}
+      storage: {:local, root}
     }
 
     {instance, target}
@@ -115,18 +158,27 @@ defmodule Arca.Test.SuiteBoot do
   every connection is lent by a test's sandbox owner.
   """
   @spec start_opening!({Prima.Instance.t(), Arca.Instance.Target.t()}) :: :ok
-  def start_opening!(opening) do
+  def start_opening!({instance, _target} = opening) do
     case Supervisor.start_child(Arca.Supervisor, {Arca.Instance, opening}) do
       {:ok, _pid} -> :ok
       refused -> raise "the suite's file was refused: #{inspect(refused)}"
     end
 
-    # Every connection is lent by a test's sandbox owner, and never taken
-    # by a process on its own: in the pool's default automatic mode a
-    # process no test allowed (the decision log's writer, spawned from an
-    # asynchronous test) is handed a real connection and its rows commit
-    # for the tests after it to see.
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+    manual!(instance)
+  end
+
+  @doc """
+  Put the main pool of `instance`'s opening in the sandbox's manual mode.
+  Every connection is lent by a test's sandbox owner, and never taken by a
+  process on its own: in the pool's default automatic mode a process no
+  test allowed (the decision log's writer, spawned from an asynchronous
+  test) is handed a real connection and its rows commit for the tests
+  after it to see.
+  """
+  @spec manual!(Prima.Instance.t()) :: :ok
+  def manual!(%Prima.Instance{} = instance) do
+    {:ok, pool} = Arca.Instance.pool(instance)
+    :ok = Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
   end
 
   @doc """
@@ -164,7 +216,7 @@ defmodule Arca.Test.SuiteBoot do
         on_exit(fn ->
           :ok = stop_opening!()
           {:ok, _started} = Application.ensure_all_started(host)
-          Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+          manual!(instance())
         end)
 
         :ok = Application.stop(host)
@@ -175,7 +227,8 @@ defmodule Arca.Test.SuiteBoot do
   # The application whose supervisor runs the opening, when it is not
   # `:arca`'s own: the umbrella's host.
   defp host_of_opening do
-    with pid when is_pid(pid) <- Process.whereis(Arca.Instance),
+    with {:ok, instance} <- Arca.Instance.lookup(@instance_id),
+         pid when is_pid(pid) <- Arca.Instance.whereis(instance, Arca.Instance),
          {:ok, host} when host != :arca <- :application.get_application(pid) do
       host
     else
@@ -191,9 +244,9 @@ defmodule Arca.Test.SuiteBoot do
   end
 
   defp open_instance!(base_path) do
-    case Arca.Instance.current() do
+    case Arca.Instance.lookup(@instance_id) do
       :none -> start_opening!(opening(base_path))
-      {:ok, _instance, _target} -> Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      {:ok, instance} -> manual!(instance)
     end
   end
 
@@ -222,7 +275,7 @@ defmodule Arca.Test.SuiteBoot do
   # The throwaway storage roots `config/test.exs` names: the tenant root,
   # and a seed tree with an empty bundle plus the templates asked for.
   defp make_roots!(templates) do
-    base_path = Application.fetch_env!(:arca, :base_path)
+    base_path = storage_root()
     File.mkdir_p!(base_path)
 
     seed_path = Application.fetch_env!(:arca, :seed_path)
@@ -237,11 +290,20 @@ defmodule Arca.Test.SuiteBoot do
 
   defp repository_seed, do: Path.expand("../../../../seed", __DIR__)
 
-  defp register_cleanup!(base_path, seed_path) do
-    unless :persistent_term.get(@cleanup_key, nil) do
-      :persistent_term.put(@cleanup_key, {base_path, seed_path})
-      ExUnit.after_suite(&__MODULE__.cleanup/1)
-    end
+  # The VM's first boot registers the cleanup of the roots it made; every
+  # boot records its app's seed beside them.
+  defp remember!(base_path, seed_path, seed) do
+    roots =
+      case :persistent_term.get(@boot_key, nil) do
+        nil ->
+          ExUnit.after_suite(&__MODULE__.cleanup/1)
+          {base_path, seed_path}
+
+        %{roots: roots} ->
+          roots
+      end
+
+    :persistent_term.put(@boot_key, %{roots: roots, seed: seed})
 
     case cleanups() do
       1 -> :ok

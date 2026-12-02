@@ -15,6 +15,8 @@ defmodule Arca.RecordSinkTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp policy_attrs(overrides) do
     Map.merge(
       %{
@@ -32,29 +34,31 @@ defmodule Arca.RecordSinkTest do
 
   test "queued rows land on flush, in one batch" do
     ids = for _ <- 1..5, do: Prima.UUID7.generate_id("plog")
-    for id <- ids, do: :ok = RecordSink.enqueue({:policy_log, policy_attrs(%{id: id})})
+
+    for id <- ids,
+        do: :ok = RecordSink.enqueue(instance(), {:policy_log, policy_attrs(%{id: id})})
 
     # Nothing is written until the sink drains.
-    :ok = RecordSink.flush()
+    :ok = RecordSink.flush(instance())
 
-    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor("ath_a"), limit: 100)
+    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), "ath_a"), limit: 100)
     assert Enum.all?(ids, fn id -> Enum.any?(rows, &(&1.id == id)) end)
   end
 
   test "an invalid row is dropped without taking the batch with it" do
     good = Prima.UUID7.generate_id("plog")
-    :ok = RecordSink.enqueue({:policy_log, policy_attrs(%{id: good})})
-    :ok = RecordSink.enqueue({:policy_log, %{id: "plog_bad"}})
-    :ok = RecordSink.flush()
+    :ok = RecordSink.enqueue(instance(), {:policy_log, policy_attrs(%{id: good})})
+    :ok = RecordSink.enqueue(instance(), {:policy_log, %{id: "plog_bad"}})
+    :ok = RecordSink.flush(instance())
 
-    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor("ath_a"), limit: 100)
+    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), "ath_a"), limit: 100)
     assert Enum.any?(rows, &(&1.id == good))
     refute Enum.any?(rows, &(&1.id == "plog_bad"))
   end
 
   test "vault touches are deduplicated into one update per entry" do
     {:ok, entry} =
-      Arca.VaultStorage.put(%Prima.Actor{athanor_id: "ath_a"}, %{
+      Arca.VaultStorage.put(Prima.Actor.in_athanor(instance(), "ath_a"), %{
         name: "sink-probe",
         kind: "api_key",
         status: "active",
@@ -62,11 +66,11 @@ defmodule Arca.RecordSinkTest do
         destination: ~s({"hosts":["fixture.test"],"scheme":"https"})
       })
 
-    actor = %Prima.Actor{athanor_id: "ath_a"}
+    actor = Prima.Actor.in_athanor(instance(), "ath_a")
 
     assert entry.last_used_at == nil
     for _ <- 1..3, do: :ok = Arca.VaultStorage.touch_last_used(actor, entry.id)
-    :ok = RecordSink.flush()
+    :ok = RecordSink.flush(instance())
 
     {:ok, touched} = Arca.VaultStorage.get(actor, entry.id)
     assert %DateTime{} = touched.last_used_at
@@ -75,8 +79,11 @@ defmodule Arca.RecordSinkTest do
   test "inline mode writes in the caller" do
     Application.put_env(:arca, :record_sink_inline, true)
     id = Prima.UUID7.generate_id("plog")
-    :ok = RecordSink.enqueue({:policy_log, policy_attrs(%{id: id})})
-    assert {:ok, sink_rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor("ath_a"), limit: 100)
+    :ok = RecordSink.enqueue(instance(), {:policy_log, policy_attrs(%{id: id})})
+
+    assert {:ok, sink_rows} =
+             Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), "ath_a"), limit: 100)
+
     assert Enum.any?(sink_rows, &(&1.id == id))
   end
 
@@ -87,31 +94,31 @@ defmodule Arca.RecordSinkTest do
   # stated cost.
   test "a row still buffered at shutdown is drained by terminate/2, not lost" do
     id = Prima.UUID7.generate_id("plog")
-    pid = Process.whereis(Arca.RecordSink)
+    pid = Arca.Instance.whereis(instance(), Arca.RecordSink)
 
-    :ok = RecordSink.flush()
-    :ok = RecordSink.enqueue({:policy_log, policy_attrs(%{id: id})})
+    :ok = RecordSink.flush(instance())
+    :ok = RecordSink.enqueue(instance(), {:policy_log, policy_attrs(%{id: id})})
 
     # `:sys.get_state/1` is answered after the cast ahead of it, so the
     # row is in this process's buffer and no drain has run: what follows
     # is about terminate/2 and not about the flush timer.
     assert %{count: count} = :sys.get_state(pid)
     assert count >= 1
-    {:ok, before} = Arca.PolicyLog.list(Prima.Actor.in_athanor("ath_a"), limit: 100)
+    {:ok, before} = Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), "ath_a"), limit: 100)
     refute Enum.any?(before, &(&1.id == id))
 
     ref = Process.monitor(pid)
     :ok = GenServer.stop(pid, :normal)
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 5_000
 
-    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor("ath_a"), limit: 100)
+    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), "ath_a"), limit: 100)
     assert Enum.any?(rows, &(&1.id == id)), "the buffered row was lost at shutdown"
 
     assert Enum.any?(1..200, fn _ ->
              # sleep-ok: poll interval of a bounded wait (200 tries) for the supervisor to restart
              # the stopped sink
              Process.sleep(25)
-             is_pid(Process.whereis(Arca.RecordSink))
+             is_pid(Arca.Instance.whereis(instance(), Arca.RecordSink))
            end),
            "the record sink did not come back"
   end
@@ -137,11 +144,11 @@ defmodule Arca.RecordSinkTest do
     # Block the sink so its mailbox is the only thing that grows, then fill
     # past the ceiling. `:sys.suspend/1` stops it processing without killing
     # it, which is what a slow transaction looks like from outside.
-    pid = Process.whereis(Arca.RecordSink)
+    pid = Arca.Instance.whereis(instance(), Arca.RecordSink)
     :sys.suspend(pid)
 
     for _ <- 1..10_050 do
-      RecordSink.enqueue({:policy_log, policy_attrs(%{})})
+      RecordSink.enqueue(instance(), {:policy_log, policy_attrs(%{})})
     end
 
     assert_receive {:dropped, %{count: 1}, %{kind: :policy_log}}, 5_000
@@ -163,7 +170,7 @@ defmodule Arca.RecordSinkTest do
              # sleep-ok: poll interval of a bounded wait (200 tries) for the supervisor to restart
              # the killed sink
              Process.sleep(25)
-             is_pid(Process.whereis(Arca.RecordSink))
+             is_pid(Arca.Instance.whereis(instance(), Arca.RecordSink))
            end),
            "the record sink did not come back"
   end
@@ -249,7 +256,10 @@ defmodule Arca.RecordSinkRevisionRaceTest do
             Process.put(:sink_batch, true)
 
             unboxed(fn ->
-              RecordSink.write([{:vault_touch, athanor, high}, {:vault_touch, athanor, low}])
+              RecordSink.write(instance(), [
+                {:vault_touch, athanor, high},
+                {:vault_touch, athanor, low}
+              ])
             end)
           end)
 
@@ -259,6 +269,7 @@ defmodule Arca.RecordSinkRevisionRaceTest do
           Task.async(fn ->
             unboxed(fn ->
               ConsentStorage.insert_revision(
+                Arca.Test.SuiteBoot.instance(),
                 attrs(athanor, profile),
                 [ref(@ingress, low), ref(@named, high)],
                 nil
@@ -323,6 +334,14 @@ defmodule Arca.RecordSinkRevisionRaceTest do
     }
   end
 
-  defp actor(athanor), do: Prima.Actor.in_athanor(athanor)
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp actor(athanor), do: Prima.Actor.in_athanor(instance(), athanor)
+
+  # Bound to the suite's CYFR: the test's tasks and its on_exit callback
+  # each run in a process of their own.
+  defp unboxed(fun) do
+    {:ok, pool} = Arca.Instance.pool(instance())
+    Arca.Instance.bind(instance(), fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

@@ -47,6 +47,7 @@ defmodule Cyfr.ReleaseFixtureTest do
 
   setup %{tls: tls} = tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    instance = Arca.Test.SuiteBoot.instance()
 
     # The deployment's directory, a scripted one the fixture publishes
     # each account at.
@@ -83,7 +84,7 @@ defmodule Cyfr.ReleaseFixtureTest do
     File.cd!(dir)
 
     {fixture, _bindings} = Code.eval_file(@fixture)
-    %{fixture: fixture, dir: dir, directory: directory}
+    %{fixture: fixture, dir: dir, directory: directory, instance: instance}
   end
 
   defp person!(fixture, sub, at \\ []) do
@@ -115,7 +116,7 @@ defmodule Cyfr.ReleaseFixtureTest do
 
   defp paired(person) do
     {:ok, rows} =
-      Arca.PairedClients.list(Prima.Actor.system(),
+      Arca.PairedClients.list(Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
         user_id: person["user_id"],
         standing: :active
       )
@@ -144,33 +145,35 @@ defmodule Cyfr.ReleaseFixtureTest do
   end
 
   test "person makes the first person by their device's hello under the setup token, and a later one by the door, each with a paired device whose record it keeps",
-       %{fixture: fixture, dir: dir} do
-    configured = Application.fetch_env(:sanctum, :setup_token)
+       %{fixture: fixture, dir: dir, instance: instance} do
+    configured = Sanctum.setup_token(instance)
     first = person!(fixture, "fixture-first")
 
     assert {:ok, %{admission: "setup", email: nil, display_name: nil}} =
-             Sanctum.Tenancy.Users.get(first["user_id"])
+             Sanctum.Tenancy.Users.get(instance, first["user_id"])
 
-    assert Sanctum.Tenancy.platform_admin?(first["user_id"])
+    assert Sanctum.Tenancy.platform_admin?(instance, first["user_id"])
     # The token put for the call is taken away after it.
-    assert Application.fetch_env(:sanctum, :setup_token) == configured
+    assert Sanctum.setup_token(instance) == configured
 
     # A later person is refused while the door's `*` admits no newcomer.
     assert_raise RuntimeError, ~r/the door admitted no per_/, fn ->
       person!(fixture, "fixture-second")
     end
 
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", "test")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", "test")
     second = person!(fixture, "fixture-second")
 
     refute second["user_id"] == first["user_id"]
 
     assert {:ok, %{admission: "open", email: nil, display_name: nil}} =
-             Sanctum.Tenancy.Users.get(second["user_id"])
+             Sanctum.Tenancy.Users.get(instance, second["user_id"])
 
-    refute Sanctum.Tenancy.platform_admin?(second["user_id"])
+    refute Sanctum.Tenancy.platform_admin?(instance, second["user_id"])
 
-    assert {:ok, %{owner_user_id: owner}} = Sanctum.Tenancy.Athanors.get(second["athanor_id"])
+    assert {:ok, %{owner_user_id: owner}} =
+             Sanctum.Tenancy.Athanors.get(instance, second["athanor_id"])
+
     assert owner == second["user_id"]
 
     # Each holds one paired device, a key of their account, and the record
@@ -180,7 +183,7 @@ defmodule Cyfr.ReleaseFixtureTest do
       assert [%{id: client_id, device_public_key: pub, holder_kind: "software"}] = paired(person)
       kept = record(dir, identifier)
       assert kept["client_id"] == client_id
-      assert kept["home"] == Sanctum.private_address()
+      assert kept["home"] == Sanctum.private_address(instance)
       assert kept["certificate"]["client_id"] == client_id
       {:ok, seed} = Base.url_decode64(kept["seed"], padding: false)
       assert {^pub, ^seed} = :crypto.generate_key(:eddsa, :ed25519, seed)
@@ -191,7 +194,7 @@ defmodule Cyfr.ReleaseFixtureTest do
   end
 
   test "a person made before comes in again in a new session, not admitted again, their device paired once",
-       %{fixture: fixture} do
+       %{fixture: fixture, instance: instance} do
     first = person!(fixture, "fixture-first")
     again = person!(fixture, "fixture-first")
 
@@ -201,7 +204,7 @@ defmodule Cyfr.ReleaseFixtureTest do
 
     for person <- [first, again] do
       assert {:ok, %{user_id: user_id}} =
-               Sanctum.Caller.establish({:session, person["token"]}, entry: :loopback)
+               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: :loopback)
 
       assert user_id == first["user_id"]
     end
@@ -212,9 +215,10 @@ defmodule Cyfr.ReleaseFixtureTest do
   # refuses (the compose proof's), and a stack replaced between modes,
   # whose container takes the device's record with it.
   test "a person held where the account is cached here alone and the device's record is gone gets a session at the entry asked",
-       %{fixture: fixture, dir: dir} do
+       %{fixture: fixture, dir: dir, instance: instance} do
     Sanctum.Test.Newcomers.directory!("https://cyfr.run")
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+
+    Cyfr.Test.SanctumValues.browser!(instance, {:proxy, "https://cyfr.example"})
 
     first = person!(fixture, "fixture-first", ["loopback"])
     record = Path.join(dir, "device-#{identifier_of(first)}.json")
@@ -228,20 +232,20 @@ defmodule Cyfr.ReleaseFixtureTest do
 
     for {person, at, elsewhere} <- [{first, :loopback, :proxy}, {again, :proxy, :loopback}] do
       assert {:ok, %{user_id: user_id}} =
-               Sanctum.Caller.establish({:session, person["token"]}, entry: at)
+               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: at)
 
       assert user_id == first["user_id"]
 
       assert {:error, :unauthenticated} =
-               Sanctum.Caller.establish({:session, person["token"]}, entry: elsewhere)
+               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: elsewhere)
     end
   end
 
   test "each account is published at the deployment's directory, and its person's session stands past the freshness bound on a public server",
-       %{fixture: fixture, directory: directory} do
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+       %{fixture: fixture, directory: directory, instance: instance} do
+    Cyfr.Test.SanctumValues.exposure!(instance, :public)
     first = person!(fixture, "fixture-first")
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", "test")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", "test")
     second = person!(fixture, "fixture-second")
 
     for person <- [first, second] do
@@ -259,17 +263,17 @@ defmodule Cyfr.ReleaseFixtureTest do
                )
 
       assert {:ok, %{user_id: user_id}} =
-               Sanctum.Caller.establish({:session, person["token"]}, entry: :loopback)
+               Sanctum.Caller.establish(instance, {:session, person["token"]}, entry: :loopback)
 
       assert user_id == person["user_id"]
 
       assert {:ok, %{fresh: true}} =
-               Arca.DirectoryHeads.fresh(Prima.Actor.system(), identifier, 300)
+               Arca.DirectoryHeads.fresh(Prima.Actor.system(instance), identifier, 300)
     end
   end
 
   test "a first person made where their device's record is kept comes in with that device; a record of another home refuses",
-       %{fixture: fixture, dir: dir} do
+       %{fixture: fixture, dir: dir, instance: instance} do
     identifier = identifier_for("fixture-first")
     path = Path.join(dir, "device-#{identifier}.json")
     seed = :crypto.strong_rand_bytes(32)
@@ -279,7 +283,7 @@ defmodule Cyfr.ReleaseFixtureTest do
       "seed" => Base.url_encode64(seed, padding: false),
       "client_id" => Prima.UUID7.generate_id("pcl"),
       "athanor_id" => Prima.UUID7.generate_id("ath"),
-      "home" => Sanctum.private_address(),
+      "home" => Sanctum.private_address(instance),
       "certificate" => %{}
     }
 
@@ -300,16 +304,19 @@ defmodule Cyfr.ReleaseFixtureTest do
     assert Map.take(written, ~w(seed home)) == Map.take(kept, ~w(seed home))
     assert written["client_id"] == client_id
     assert written["certificate"]["client_id"] == client_id
-    assert {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(first["user_id"])
+
+    assert {:ok, %{id: athanor_id}} =
+             Sanctum.Tenancy.Athanors.get_by_owner(instance, first["user_id"])
+
     assert written["athanor_id"] == athanor_id
   end
 
   test "device_confirm confirms a record by its own person's device, refuses one made wrong, and another person's key confirms nothing",
-       %{fixture: fixture, dir: dir} do
+       %{fixture: fixture, dir: dir, instance: instance} do
     first = person!(fixture, "fixture-first")
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", "test")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", "test")
     second = person!(fixture, "fixture-second")
-    {:ok, ctx} = Sanctum.Caller.establish({:session, first["token"]}, entry: :loopback)
+    {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, first["token"]}, entry: :loopback)
 
     # An answer over a changed record, or by a key of no device, is refused
     # as the home refuses an answer; one under another ref names no record
@@ -355,9 +362,9 @@ defmodule Cyfr.ReleaseFixtureTest do
   end
 
   test "confirmed makes a sensitive change under the person's own device's confirmation once the wrong answers are refused, and vault enters an entry by it",
-       %{fixture: fixture} do
+       %{fixture: fixture, instance: instance} do
     first = person!(fixture, "fixture-first")
-    {:ok, ctx} = Sanctum.Caller.establish({:session, first["token"]}, entry: :loopback)
+    {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, first["token"]}, entry: :loopback)
 
     arguments =
       Jason.encode!(%{
@@ -367,7 +374,7 @@ defmodule Cyfr.ReleaseFixtureTest do
         "destination" => %{"hosts" => ["fixture.test"]}
       })
 
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", "test")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", "test")
     _second = person!(fixture, "fixture-second")
 
     # Another person's device and an answer over a changed record are each
@@ -394,7 +401,7 @@ defmodule Cyfr.ReleaseFixtureTest do
   end
 
   test "a fill that failed stops the fixture where it waits on the fill",
-       %{fixture: fixture} do
+       %{fixture: fixture, instance: instance} do
     # A seed that holds no Aqua template: the fill the sign-in starts
     # fails, and the athanor is left unfilled.
     root =
@@ -402,11 +409,11 @@ defmodule Cyfr.ReleaseFixtureTest do
 
     on_exit(fn -> File.rm_rf(root) end)
     File.mkdir_p!(Path.join(root, "seed"))
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(root, "base"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(root, "base")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(root, "seed"))
 
     first = person!(fixture, "fixture-first")
-    {:ok, row} = Sanctum.Tenancy.Athanors.get(first["athanor_id"])
+    {:ok, row} = Sanctum.Tenancy.Athanors.get(instance, first["athanor_id"])
     assert %{step: _failed} = Sanctum.Tenancy.Athanors.provisioning_failure(row)
 
     tincture = Path.join(root, "tincture")
@@ -419,9 +426,9 @@ defmodule Cyfr.ReleaseFixtureTest do
   end
 
   test "a later person is held to the open admission's cap, and none is made past it",
-       %{fixture: fixture} do
+       %{fixture: fixture, instance: instance} do
     _first = person!(fixture, "fixture-first")
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", "test")
+    {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", "test")
     Cyfr.Test.Settings.put("max_athanors", 1)
 
     assert_raise RuntimeError, ~r/limit_reached/, fn ->

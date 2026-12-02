@@ -39,9 +39,15 @@ defmodule Arca.SessionStorageTest do
       hash = make_token_hash("create")
       attrs = session_attrs()
 
-      assert :ok = SessionStorage.create_session(hash, attrs, Arca.Test.Actor.issuance())
+      assert :ok =
+               SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 hash,
+                 attrs,
+                 Arca.Test.Actor.issuance()
+               )
 
-      assert {:ok, session} = SessionStorage.get_session(hash)
+      assert {:ok, session} = SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
       assert session.user_id == "user_1"
       assert session.email == "user@example.com"
       assert session.provider == "github"
@@ -49,16 +55,25 @@ defmodule Arca.SessionStorageTest do
 
     test "returns not_found for missing session" do
       hash = make_token_hash("missing")
-      assert {:error, :not_found} = SessionStorage.get_session(hash)
+
+      assert {:error, :not_found} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
 
     test "returns not_found for expired session" do
       hash = make_token_hash("expired")
       attrs = session_attrs(%{expires_at: DateTime.add(DateTime.utc_now(), -1, :second)})
 
-      :ok = SessionStorage.create_session(hash, attrs, Arca.Test.Actor.issuance())
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          hash,
+          attrs,
+          Arca.Test.Actor.issuance()
+        )
 
-      assert {:error, :not_found} = SessionStorage.get_session(hash)
+      assert {:error, :not_found} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
   end
 
@@ -67,8 +82,15 @@ defmodule Arca.SessionStorageTest do
       hash = make_token_hash("athanor")
       attrs = session_attrs(%{athanor_id: "ath_home"})
 
-      assert :ok = SessionStorage.create_session(hash, attrs, Arca.Test.Actor.issuance())
-      assert {:ok, session} = SessionStorage.get_session(hash)
+      assert :ok =
+               SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 hash,
+                 attrs,
+                 Arca.Test.Actor.issuance()
+               )
+
+      assert {:ok, session} = SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
       assert session.athanor_id == "ath_home"
     end
 
@@ -77,6 +99,7 @@ defmodule Arca.SessionStorageTest do
 
       :ok =
         SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
           hash,
           session_attrs(%{athanor_id: "ath_a"}),
           Arca.Test.Actor.issuance()
@@ -86,21 +109,29 @@ defmodule Arca.SessionStorageTest do
 
       :ok =
         SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
           other,
           session_attrs(%{athanor_id: "ath_a", user_id: "user_2"}),
           Arca.Test.Actor.issuance()
         )
 
-      assert {:ok, %{athanor_id: "ath_a"} = session} = SessionStorage.get_session(hash)
+      assert {:ok, %{athanor_id: "ath_a"} = session} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
 
       # The person's own rows alone: another person's session is neither
       # deleted nor named.
-      assert SessionStorage.delete_by_user(session.user_id) == {:ok, [hash]}
-      assert {:error, :not_found} = SessionStorage.get_session(hash)
-      assert {:ok, %{user_id: "user_2"}} = SessionStorage.get_session(other)
+      assert SessionStorage.delete_by_user(Arca.Test.SuiteBoot.instance(), session.user_id) ==
+               {:ok, [hash]}
+
+      assert {:error, :not_found} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
+
+      assert {:ok, %{user_id: "user_2"}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), other)
 
       # Nothing left: a second delete removes and names nothing.
-      assert SessionStorage.delete_by_user(session.user_id) == {:ok, []}
+      assert SessionStorage.delete_by_user(Arca.Test.SuiteBoot.instance(), session.user_id) ==
+               {:ok, []}
     end
   end
 
@@ -108,25 +139,40 @@ defmodule Arca.SessionStorageTest do
     test "updates session expiration" do
       hash = make_token_hash("refresh")
       attrs = session_attrs()
-      :ok = SessionStorage.create_session(hash, attrs, Arca.Test.Actor.issuance())
+
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          hash,
+          attrs,
+          Arca.Test.Actor.issuance()
+        )
 
       new_expires = DateTime.add(DateTime.utc_now(), 7200, :second)
-      assert :ok = SessionStorage.refresh_session(hash, new_expires)
+
+      assert :ok =
+               SessionStorage.refresh_session(Arca.Test.SuiteBoot.instance(), hash, new_expires)
 
       # Verify the session still exists after refresh
-      assert {:ok, _session} = SessionStorage.get_session(hash)
+      assert {:ok, _session} = SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
 
     test "returns not_found for missing session" do
       hash = make_token_hash("refresh_missing")
-      assert {:error, :not_found} = SessionStorage.refresh_session(hash, DateTime.utc_now())
+
+      assert {:error, :not_found} =
+               SessionStorage.refresh_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 hash,
+                 DateTime.utc_now()
+               )
     end
   end
 
   describe "a protected device's session" do
     defp reserve!(client_id, id \\ Prima.UUID7.generate_id("ses")) do
       :ok =
-        SessionStorage.reserve_client_session(id, %{
+        SessionStorage.reserve_client_session(Arca.Test.SuiteBoot.instance(), id, %{
           client_id: client_id,
           user_id: "user_1",
           address: "http://h-xeypbemm44chehc5.localhost:4002",
@@ -141,6 +187,7 @@ defmodule Arca.SessionStorageTest do
 
       result =
         SessionStorage.activate_client_session(
+          Arca.Test.SuiteBoot.instance(),
           hash,
           %{
             id: id,
@@ -167,12 +214,17 @@ defmodule Arca.SessionStorageTest do
       id = reserve!("pcl_one")
       row = Arca.Repo.get!(Arca.Schemas.Session, id)
       assert row.provider == "unlock_reserved" and row.client_id == "pcl_one"
-      assert {:error, :not_found} = SessionStorage.get_session(make_token_hash("guess"))
+
+      assert {:error, :not_found} =
+               SessionStorage.get_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 make_token_hash("guess")
+               )
 
       {:ok, hash} = activate("pcl_one", id, 60_000)
 
       assert {:ok, %{id: ^id, client_id: "pcl_one", provider: "unlock"}} =
-               SessionStorage.get_session(hash)
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
 
       assert {{:error, :reservation_retired}, _} = activate("pcl_one", id, 60_000)
     end
@@ -180,22 +232,46 @@ defmodule Arca.SessionStorageTest do
     test "a reservation is carried to its ticket's deadline only while it stands" do
       id = reserve!("pcl_hold")
       until = DateTime.add(DateTime.utc_now(), 120, :second)
-      assert :ok = SessionStorage.hold_client_reservation("pcl_hold", id, until)
+
+      assert :ok =
+               SessionStorage.hold_client_reservation(
+                 Arca.Test.SuiteBoot.instance(),
+                 "pcl_hold",
+                 id,
+                 until
+               )
+
       %{expires_at: held} = Arca.Repo.get!(Arca.Schemas.Session, id)
       assert DateTime.compare(held, DateTime.truncate(until, :microsecond)) == :eq
 
       assert {:error, :reservation_retired} =
-               SessionStorage.hold_client_reservation("pcl_other", id, until)
+               SessionStorage.hold_client_reservation(
+                 Arca.Test.SuiteBoot.instance(),
+                 "pcl_other",
+                 id,
+                 until
+               )
 
-      {:ok, [_unloadable]} = SessionStorage.delete_client_sessions("pcl_hold", [id])
+      {:ok, [_unloadable]} =
+        SessionStorage.delete_client_sessions(Arca.Test.SuiteBoot.instance(), "pcl_hold", [id])
 
       assert {:error, :reservation_retired} =
-               SessionStorage.hold_client_reservation("pcl_hold", id, until)
+               SessionStorage.hold_client_reservation(
+                 Arca.Test.SuiteBoot.instance(),
+                 "pcl_hold",
+                 id,
+                 until
+               )
     end
 
     test "a lock, another client or an expired reservation leaves nothing to activate" do
       locked = reserve!("pcl_two")
-      assert {:ok, [_unloadable]} = SessionStorage.delete_client_sessions("pcl_two", [locked])
+
+      assert {:ok, [_unloadable]} =
+               SessionStorage.delete_client_sessions(Arca.Test.SuiteBoot.instance(), "pcl_two", [
+                 locked
+               ])
+
       assert {{:error, :reservation_retired}, _} = activate("pcl_two", locked, 60_000)
 
       other = reserve!("pcl_two")
@@ -213,11 +289,17 @@ defmodule Arca.SessionStorageTest do
 
     test "a browser's refresh never moves it" do
       {hash, _id} = client_session!("pcl_four", 60_000)
-      {:ok, %{expires_at: before}} = SessionStorage.get_session(hash)
+
+      {:ok, %{expires_at: before}} =
+        SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
+
       later = DateTime.add(DateTime.utc_now(), 3600, :second)
 
-      assert {:error, :not_found} = SessionStorage.refresh_session(hash, later)
-      assert {:ok, %{expires_at: ^before}} = SessionStorage.get_session(hash)
+      assert {:error, :not_found} =
+               SessionStorage.refresh_session(Arca.Test.SuiteBoot.instance(), hash, later)
+
+      assert {:ok, %{expires_at: ^before}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
 
     test "its channel slides an active one, never past the cap, never another client's, never an expired one or a reservation" do
@@ -230,6 +312,7 @@ defmodule Arca.SessionStorageTest do
 
       assert {:ok, standing} =
                SessionStorage.slide_client_sessions(
+                 Arca.Test.SuiteBoot.instance(),
                  "pcl_five",
                  [id, expired, other, reserved],
                  60_000,
@@ -237,14 +320,31 @@ defmodule Arca.SessionStorageTest do
                )
 
       assert standing == Enum.sort([id, reserved])
-      assert {:ok, %{expires_at: slid}} = SessionStorage.get_session(hash)
+
+      assert {:ok, %{expires_at: slid}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
+
       assert DateTime.compare(slid, DateTime.truncate(cap, :microsecond)) == :eq
-      assert {:error, :not_found} = SessionStorage.get_session(expired_hash)
+
+      assert {:error, :not_found} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), expired_hash)
+
       assert %{expires_at: ^reserved_until} = Arca.Repo.get!(Arca.Schemas.Session, reserved)
 
       far = DateTime.add(DateTime.utc_now(), 3600, :second)
-      assert {:ok, [^id]} = SessionStorage.slide_client_sessions("pcl_five", [id], 60_000, far)
-      assert {:ok, %{expires_at: bounded}} = SessionStorage.get_session(hash)
+
+      assert {:ok, [^id]} =
+               SessionStorage.slide_client_sessions(
+                 Arca.Test.SuiteBoot.instance(),
+                 "pcl_five",
+                 [id],
+                 60_000,
+                 far
+               )
+
+      assert {:ok, %{expires_at: bounded}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
+
       assert DateTime.diff(bounded, DateTime.utc_now(), :second) <= 60
     end
 
@@ -253,41 +353,101 @@ defmodule Arca.SessionStorageTest do
       {kept_hash, kept} = client_session!("pcl_seven", 60_000)
       {other_hash, _other} = client_session!("pcl_eight", 60_000)
 
-      assert {:ok, [^hash]} = SessionStorage.delete_client_sessions("pcl_seven", [id])
-      assert {:ok, []} = SessionStorage.delete_client_sessions("pcl_seven", [id])
-      assert {:ok, []} = SessionStorage.delete_client_sessions("pcl_eight", [kept])
-      assert {:error, :not_found} = SessionStorage.get_session(hash)
-      assert {:ok, %{id: ^kept}} = SessionStorage.get_session(kept_hash)
-      assert {:ok, _} = SessionStorage.get_session(other_hash)
+      assert {:ok, [^hash]} =
+               SessionStorage.delete_client_sessions(
+                 Arca.Test.SuiteBoot.instance(),
+                 "pcl_seven",
+                 [id]
+               )
+
+      assert {:ok, []} =
+               SessionStorage.delete_client_sessions(
+                 Arca.Test.SuiteBoot.instance(),
+                 "pcl_seven",
+                 [id]
+               )
+
+      assert {:ok, []} =
+               SessionStorage.delete_client_sessions(
+                 Arca.Test.SuiteBoot.instance(),
+                 "pcl_eight",
+                 [kept]
+               )
+
+      assert {:error, :not_found} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
+
+      assert {:ok, %{id: ^kept}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), kept_hash)
+
+      assert {:ok, _} = SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), other_hash)
     end
   end
 
   describe "delete_session/2" do
     test "deletes a session" do
       hash = make_token_hash("delete")
-      :ok = SessionStorage.create_session(hash, session_attrs(), Arca.Test.Actor.issuance())
 
-      assert {:ok, :removed} = SessionStorage.delete_session(hash, @address)
-      assert {:error, :not_found} = SessionStorage.get_session(hash)
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          hash,
+          session_attrs(),
+          Arca.Test.Actor.issuance()
+        )
+
+      assert {:ok, :removed} =
+               SessionStorage.delete_session(Arca.Test.SuiteBoot.instance(), hash, @address)
+
+      assert {:error, :not_found} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
 
     test "says a session already deleted, or never made, was absent" do
       hash = make_token_hash("delete_twice")
-      :ok = SessionStorage.create_session(hash, session_attrs(), Arca.Test.Actor.issuance())
 
-      assert {:ok, :removed} = SessionStorage.delete_session(hash, @address)
-      assert {:ok, :absent} = SessionStorage.delete_session(hash, @address)
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          hash,
+          session_attrs(),
+          Arca.Test.Actor.issuance()
+        )
+
+      assert {:ok, :removed} =
+               SessionStorage.delete_session(Arca.Test.SuiteBoot.instance(), hash, @address)
 
       assert {:ok, :absent} =
-               SessionStorage.delete_session(make_token_hash("delete_missing"), @address)
+               SessionStorage.delete_session(Arca.Test.SuiteBoot.instance(), hash, @address)
+
+      assert {:ok, :absent} =
+               SessionStorage.delete_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 make_token_hash("delete_missing"),
+                 @address
+               )
     end
 
     test "leaves a session made at another address standing" do
       hash = make_token_hash("delete_elsewhere")
-      :ok = SessionStorage.create_session(hash, session_attrs(), Arca.Test.Actor.issuance())
 
-      assert {:ok, :absent} = SessionStorage.delete_session(hash, "https://cyfr.example")
-      assert {:ok, %{address: @address}} = SessionStorage.get_session(hash)
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          hash,
+          session_attrs(),
+          Arca.Test.Actor.issuance()
+        )
+
+      assert {:ok, :absent} =
+               SessionStorage.delete_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 hash,
+                 "https://cyfr.example"
+               )
+
+      assert {:ok, %{address: @address}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
   end
 
@@ -296,28 +456,38 @@ defmodule Arca.SessionStorageTest do
       here = make_token_hash("here")
       there = make_token_hash("there")
 
-      :ok = SessionStorage.create_session(here, session_attrs(), Arca.Test.Actor.issuance())
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          here,
+          session_attrs(),
+          Arca.Test.Actor.issuance()
+        )
 
       :ok =
         SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
           there,
           session_attrs(%{address: "https://cyfr.example"}),
           Arca.Test.Actor.issuance()
         )
 
       assert {:ok, []} =
-               SessionStorage.delete_elsewhere([
+               SessionStorage.delete_elsewhere(Arca.Test.SuiteBoot.instance(), [
                  "http://h-xeypbemm44chehc5.localhost:4002",
                  "https://cyfr.example"
                ])
 
       assert {:ok, [^there]} =
-               SessionStorage.delete_elsewhere(["http://h-xeypbemm44chehc5.localhost:4002"])
+               SessionStorage.delete_elsewhere(Arca.Test.SuiteBoot.instance(), [
+                 "http://h-xeypbemm44chehc5.localhost:4002"
+               ])
 
       assert {:ok, %{address: "http://h-xeypbemm44chehc5.localhost:4002"}} =
-               SessionStorage.get_session(here)
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), here)
 
-      assert {:error, :not_found} = SessionStorage.get_session(there)
+      assert {:error, :not_found} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), there)
     end
   end
 
@@ -325,9 +495,16 @@ defmodule Arca.SessionStorageTest do
     test "deletes expired sessions globally and returns count" do
       hash = make_token_hash("cleanup")
       attrs = session_attrs(%{expires_at: DateTime.add(DateTime.utc_now(), -60, :second)})
-      :ok = SessionStorage.create_session(hash, attrs, Arca.Test.Actor.issuance())
 
-      {:ok, count} = SessionStorage.cleanup_expired_sessions()
+      :ok =
+        SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
+          hash,
+          attrs,
+          Arca.Test.Actor.issuance()
+        )
+
+      {:ok, count} = SessionStorage.cleanup_expired_sessions(Arca.Test.SuiteBoot.instance())
       assert count >= 1
     end
   end
@@ -337,9 +514,15 @@ defmodule Arca.SessionStorageTest do
       hash = make_token_hash("tenant")
       attrs = session_attrs(%{athanor_id: "ath_alpha"})
 
-      assert :ok = SessionStorage.create_session(hash, attrs, Arca.Test.Actor.issuance())
+      assert :ok =
+               SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 hash,
+                 attrs,
+                 Arca.Test.Actor.issuance()
+               )
 
-      assert {:ok, session} = SessionStorage.get_session(hash)
+      assert {:ok, session} = SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
       assert session.athanor_id == "ath_alpha"
     end
 
@@ -347,9 +530,15 @@ defmodule Arca.SessionStorageTest do
       hash = make_token_hash("tenant_default")
       attrs = session_attrs()
 
-      assert :ok = SessionStorage.create_session(hash, attrs, Arca.Test.Actor.issuance())
+      assert :ok =
+               SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 hash,
+                 attrs,
+                 Arca.Test.Actor.issuance()
+               )
 
-      assert {:ok, session} = SessionStorage.get_session(hash)
+      assert {:ok, session} = SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
       assert session.athanor_id == nil
     end
   end
@@ -358,21 +547,11 @@ defmodule Arca.SessionStorageTest do
     # Writing a person's identity row is fenced by the member's slot: a
     # claimant runs and this member holds its slot, restored after the case.
     setup do
-      keys = [
-        {Arca.ControlPlane, :standing},
-        {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot}
-      ]
-
-      saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
+      cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
       claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
       on_exit(fn ->
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
+        :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
         if is_nil(claim),
           do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -381,7 +560,7 @@ defmodule Arca.SessionStorageTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-ses-#{System.unique_integer([:positive])}"
-      {:ok, _slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      {:ok, _slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
       :ok
     end
 
@@ -392,7 +571,7 @@ defmodule Arca.SessionStorageTest do
 
       {:ok, person} =
         Arca.Test.People.mint(
-          Prima.Actor.system(),
+          Arca.Test.Actor.platform(),
           %{
             id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
             first_seen_at: now,
@@ -414,6 +593,7 @@ defmodule Arca.SessionStorageTest do
       # A head other than the cached head of the person's account is stale.
       assert {:error, :stale_head} =
                SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
                  hash,
                  session_attrs(%{
                    user_id: person.id,
@@ -426,6 +606,7 @@ defmodule Arca.SessionStorageTest do
       # A key and a head are named together.
       assert {:error, {:invalid, %{kid: _}}} =
                SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
                  hash,
                  session_attrs(%{user_id: person.id, kid: kid}),
                  issuance
@@ -433,13 +614,16 @@ defmodule Arca.SessionStorageTest do
 
       assert :ok =
                SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
                  hash,
                  session_attrs(%{user_id: person.id, kid: kid, head: person.head}),
                  issuance
                )
 
       head = person.head
-      assert {:ok, %{kid: ^kid, head: ^head}} = SessionStorage.get_session(hash)
+
+      assert {:ok, %{kid: ^kid, head: ^head}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
 
     test "a session no key signed names neither, and a person with no account has no head to name" do
@@ -448,15 +632,22 @@ defmodule Arca.SessionStorageTest do
 
       assert {:error, :stale_head} =
                SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
                  hash,
                  session_attrs(%{kid: kid, head: Prima.Digest.sha256("head")}),
                  Arca.Test.Actor.issuance()
                )
 
       assert :ok =
-               SessionStorage.create_session(hash, session_attrs(), Arca.Test.Actor.issuance())
+               SessionStorage.create_session(
+                 Arca.Test.SuiteBoot.instance(),
+                 hash,
+                 session_attrs(),
+                 Arca.Test.Actor.issuance()
+               )
 
-      assert {:ok, %{kid: nil, head: nil}} = SessionStorage.get_session(hash)
+      assert {:ok, %{kid: nil, head: nil}} =
+               SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
     end
   end
 end

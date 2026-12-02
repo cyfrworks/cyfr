@@ -18,8 +18,9 @@ defmodule Arca.Execution do
   # actor reads across athanors and legitimately carries none, so they
   # match the actor and let the backstop raise for an athanor-scope actor
   # with no athanor rather than guarding a resolved one in the head. The
-  # sweeps and the retention primitives carry no actor and say why where
-  # they stand.
+  # sweeps, the retention primitives and admission carry no actor: they
+  # take first the CYFR whose file they read (a `Prima.Instance`), and say
+  # why where they stand.
 
   @terminal_statuses Row.terminal_statuses()
   @open_statuses Prima.ExecutionState.open_statuses()
@@ -62,11 +63,11 @@ defmodule Arca.Execution do
   that key.
   """
   @spec child_by_key(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, map()} | :none | {:error, :database_error}
+          {:ok, map()} | :none | {:error, :database_error | :instance_closed}
   def child_by_key(%Prima.Actor{} = actor, parent_execution_id, child_key)
       when is_binary(parent_execution_id) and
              is_binary(child_key) do
-    Arca.Repo.Errors.with_db_rescue("Execution.child_by_key", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.child_by_key", fn ->
       from(e in Row,
         where: e.parent_execution_id == ^parent_execution_id and e.child_key == ^child_key
       )
@@ -92,7 +93,7 @@ defmodule Arca.Execution do
   defp duplicate_child_key(other), do: other
 
   @doc """
-  Whether `reason` is the refusal of one of `admit/2`'s barriers: an
+  Whether `reason` is the refusal of one of `admit/3`'s barriers: an
   expired hold, a superseded step, a parent that ended, an occurrence not
   claimed, a grant whose athanor no longer stands at its generation, an
   admission that named no grant, or a server that no longer holds its
@@ -112,8 +113,8 @@ defmodule Arca.Execution do
       ]
 
   @doc """
-  Admit an execution: the row, its first attempt and, for a root, its
-  budget reservation, in one transaction. `attrs` are the start
+  Admit an execution on `instance`'s file: the row, its first attempt
+  and, for a root, its budget reservation, in one transaction. `attrs` are the start
   changeset's. A root records the `:origin` its caller names
   (`Prima.Origin`, an atom or its wire spelling), and a root naming none
   is refused `{:error, :no_origin}`; a child's row carries its parent's
@@ -125,7 +126,7 @@ defmodule Arca.Execution do
     worker service the attempt is dispatched to; nil, the default, when the
     control plane holds it), `:boot_id` (who holds it: the worker
     service's boot; held here, the owner of the slot the admitting
-    transaction verifies, `Arca.ControlPlane.claimant!/1`, which a
+    transaction verifies, `Arca.ControlPlane.claimant!/2`, which a
     `:boot_id` named must be, or admission is refused
     `{:error, :not_owner}`), `:claimant` (for an attempt dispatched to a
     worker service, the activation the caller acts for, which must be the
@@ -187,7 +188,7 @@ defmodule Arca.Execution do
   The server's slot is the last barrier. After the transaction's last
   write (the occurrence's start) and before the `execution.started`
   event is appended, it reads the slot this server believes it holds
-  (`Arca.ControlPlane.member_slot/0`) and verifies it on the database
+  (`Arca.ControlPlane.member_slot/1`) and verifies it on the database
   (`Arca.ControlPlane.verify_held/1`): a server whose slot was taken
   over, even while the transaction waited for the write lock, admits
   nothing and is refused `{:error, :not_owner}`. Where no claimant runs
@@ -201,18 +202,20 @@ defmodule Arca.Execution do
   (`barrier_refusal?/1`) writes nothing, and neither does a row whose
   `child_key` another child of the same parent already carries:
   `{:error, :duplicate_child_key}`, for the caller to answer with that
-  child (`child_by_key/3`).
+  child (`child_by_key/3`). A closed opening holds no slot and is refused
+  `{:error, :not_owner}` the same way; one that closes after that check
+  is `{:error, :instance_closed}`.
   """
-  @spec admit(map(), keyword()) ::
+  @spec admit(Prima.Instance.t(), map(), keyword()) ::
           {:ok, %{execution: map(), attempt: map()}} | {:error, term()}
-  def admit(attrs, opts) when is_map(attrs) and is_list(opts) do
-    with :ok <- Arca.ControlPlane.claimable() do
-      Arca.Repo.Errors.with_db_rescue("Execution.admit", fn ->
+  def admit(%Prima.Instance{} = instance, attrs, opts) when is_map(attrs) and is_list(opts) do
+    with :ok <- Arca.ControlPlane.claimable(instance) do
+      Arca.Repo.Errors.on_file(instance, "Execution.admit", fn ->
         athanor_id = Map.fetch!(attrs, :athanor_id)
 
         case Arca.ExecutionStanding.inputs(opts, fn -> nil end) do
           {:ok, %Prima.ExecutionGrant{athanor_id: ^athanor_id} = grant, verify} ->
-            admit(attrs, opts, grant, verify)
+            admit(instance, attrs, opts, grant, verify)
 
           {:ok, _other, _verify} ->
             {:error, :not_standing}
@@ -230,24 +233,27 @@ defmodule Arca.Execution do
   # this opening holds no slot, or a `:boot_id` held here, or the
   # `:claimant` a dispatched admission acts for, is not its owner.
   # arca:db-raise-ok inside admit's transaction
-  defp holder!(opts) do
+  defp holder!(instance, opts) do
     case Keyword.get(opts, :service_id) do
       nil ->
-        owner = Arca.ControlPlane.claimant!(Keyword.get(opts, :boot_id))
+        owner = Arca.ControlPlane.claimant!(instance, Keyword.get(opts, :boot_id))
         {owner, owner}
 
       _service ->
-        owner = Arca.ControlPlane.claimant!(Keyword.get(opts, :claimant))
+        owner = Arca.ControlPlane.claimant!(instance, Keyword.get(opts, :claimant))
         {owner, Keyword.get(opts, :boot_id) || owner}
     end
   end
 
   # arca:db-raise-ok its caller rescues around it.
-  # arca:unscoped-ok the row's athanor is the one admit/2 matched to its execution grant's.
-  defp admit(attrs, opts, grant, verify) do
+  # arca:unscoped-ok the row's athanor is the one admit/3 matched to its execution grant's.
+  defp admit(instance, attrs, opts, grant, verify) do
     athanor_id = Map.fetch!(attrs, :athanor_id)
+    # The athanor's actor on `instance`'s file, for the steps inside the
+    # admission's transaction.
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     attempt_id = Keyword.get(opts, :attempt) || Arca.ExecutionAttempts.generate_id()
-    lease_until = Keyword.get(opts, :lease_until) || Arca.ExecutionAttempts.lease_until()
+    lease_until = Keyword.get(opts, :lease_until) || Arca.ExecutionAttempts.lease_until(instance)
     started_at = Map.get(attrs, :started_at) || DateTime.utc_now()
 
     attrs =
@@ -265,17 +271,17 @@ defmodule Arca.Execution do
       # Who holds the attempt: a worker service's boot, or, held here, the
       # owner of the slot this transaction verifies, which a `:boot_id` the
       # caller names must be. The occurrence starts for that owner too.
-      {owner, boot_id} = holder!(opts)
+      {owner, boot_id} = holder!(instance, opts)
 
-      inherits!(athanor_id, Map.get(attrs, :parent_execution_id), grant)
+      inherits!(actor, Map.get(attrs, :parent_execution_id), grant)
       attrs = origin!(athanor_id, attrs)
-      attrs = seed!(athanor_id, attrs, Keyword.get(opts, :step))
+      attrs = seed!(actor, attrs, Keyword.get(opts, :step))
 
       execution =
         attrs |> Row.start_changeset() |> Arca.Repo.insert() |> Arca.Repo.committed()
 
       attempt =
-        Arca.ExecutionAttempts.open!(Prima.Actor.in_athanor(athanor_id), execution.id,
+        Arca.ExecutionAttempts.open!(actor, execution.id,
           attempt: attempt_id,
           service_id: Keyword.get(opts, :service_id),
           boot_id: boot_id,
@@ -286,12 +292,7 @@ defmodule Arca.Execution do
 
       case Keyword.get(opts, :reservation) do
         %{budget_id: budget_id, cap: cap} ->
-          Arca.BudgetReservations.mint!(
-            Prima.Actor.in_athanor(athanor_id),
-            execution.id,
-            budget_id,
-            cap
-          )
+          Arca.BudgetReservations.mint!(actor, execution.id, budget_id, cap)
 
         nil ->
           :ok
@@ -299,13 +300,8 @@ defmodule Arca.Execution do
 
       case Keyword.get(opts, :step) do
         %{id: step_id, generation: generation} ->
-          if Arca.TurnStorage.bind_child!(
-               Prima.Actor.in_athanor(athanor_id),
-               step_id,
-               generation,
-               execution.id
-             ) != 1,
-             do: Arca.Repo.rollback(:step_superseded)
+          if Arca.TurnStorage.bind_child!(actor, step_id, generation, execution.id) != 1,
+            do: Arca.Repo.rollback(:step_superseded)
 
         nil ->
           :ok
@@ -323,7 +319,7 @@ defmodule Arca.Execution do
 
           if is_nil(parent_attempt) or
                Arca.ExecutionAttempts.hold_for_child!(
-                 Prima.Actor.in_athanor(athanor_id),
+                 actor,
                  parent_id,
                  parent_attempt,
                  grant
@@ -338,12 +334,8 @@ defmodule Arca.Execution do
       # every attempt in the lock order (`settle_descendants!/2`).
       case Keyword.get(opts, :charge) do
         %{reservation_id: reservation_id, id: id} ->
-          if Arca.BudgetReservations.admit_hold!(
-               Prima.Actor.in_athanor(athanor_id),
-               reservation_id,
-               id
-             ) != 1,
-             do: Arca.Repo.rollback(:hold_expired)
+          if Arca.BudgetReservations.admit_hold!(actor, reservation_id, id) != 1,
+            do: Arca.Repo.rollback(:hold_expired)
 
         nil ->
           :ok
@@ -356,13 +348,8 @@ defmodule Arca.Execution do
           :ok
 
         {_schedule, occurrence_id} when is_binary(occurrence_id) ->
-          if Arca.ScheduleOccurrences.start!(
-               Prima.Actor.in_athanor(athanor_id),
-               occurrence_id,
-               owner,
-               execution.id
-             ) != 1,
-             do: Arca.Repo.rollback(:occurrence_not_claimed)
+          if Arca.ScheduleOccurrences.start!(actor, occurrence_id, owner, execution.id) != 1,
+            do: Arca.Repo.rollback(:occurrence_not_claimed)
 
         {_schedule, nil} ->
           Arca.Repo.rollback(:occurrence_not_claimed)
@@ -372,13 +359,10 @@ defmodule Arca.Execution do
       # this transaction makes before its event: the cached standing
       # its caller passed is never the authority, and a takeover that
       # committed while this transaction waited refuses it here.
-      Arca.ControlPlane.verify_member!()
+      Arca.ControlPlane.verify_member!(instance)
 
       event =
-        Arca.ExecutionEvents.append!(
-          Prima.Actor.in_athanor(athanor_id),
-          execution.id,
-          "execution.started",
+        Arca.ExecutionEvents.append!(actor, execution.id, "execution.started",
           data: %{"attempt" => attempt_id}
         )
 
@@ -440,12 +424,11 @@ defmodule Arca.Execution do
   # A child inherits its parent's stored grant unchanged: the stamp the
   # parent's current attempt carries, never one read from the athanor now.
   # arca:db-raise-ok inside the caller's transaction
-  defp inherits!(_athanor_id, nil, _grant), do: :ok
+  defp inherits!(_actor, nil, _grant), do: :ok
 
-  defp inherits!(athanor_id, parent_id, %Prima.ExecutionGrant{} = grant) do
-    if Arca.ExecutionStanding.stored_of_execution(Prima.Actor.in_athanor(athanor_id), parent_id) !=
-         grant,
-       do: Arca.Repo.rollback(:not_standing)
+  defp inherits!(actor, parent_id, %Prima.ExecutionGrant{} = grant) do
+    if Arca.ExecutionStanding.stored_of_execution(actor, parent_id) != grant,
+      do: Arca.Repo.rollback(:not_standing)
 
     :ok
   end
@@ -469,10 +452,11 @@ defmodule Arca.Execution do
   - `:status` - Filter by status (`Prima.ExecutionState.statuses/0`, or `:all`)
   - `:parent_execution_id` - Filter by parent
   """
-  @spec list(Prima.Actor.t(), keyword()) :: [map()] | {:error, :no_athanor | :database_error}
-  def list(%Prima.Actor{athanor_id: athanor_id}, opts)
+  @spec list(Prima.Actor.t(), keyword()) ::
+          [map()] | {:error, :no_athanor | :database_error | :instance_closed}
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Execution.list", fn -> list_rows(athanor_id, opts) end)
+    Arca.Repo.Errors.on_file(actor, "Execution.list", fn -> list_rows(athanor_id, opts) end)
     |> Arca.Data.project()
   end
 
@@ -488,10 +472,10 @@ defmodule Arca.Execution do
   Options: `:reference` narrows it to one reference; `:limit` (default 20).
   """
   @spec unresolved_failures(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :database_error}
-  def unresolved_failures(%Prima.Actor{athanor_id: athanor_id}, user_id, opts)
+          {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def unresolved_failures(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Execution.unresolved_failures", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.unresolved_failures", fn ->
       ended = ["completed", "failed"]
 
       # A later end of the same reference by the same person, at the top
@@ -601,9 +585,9 @@ defmodule Arca.Execution do
   closed).
   """
   @spec get_tenant(Prima.Actor.t(), String.t()) ::
-          map() | nil | {:error, :database_error}
+          map() | nil | {:error, :database_error | :instance_closed}
   def get_tenant(%Prima.Actor{} = actor, id) do
-    Arca.Repo.Errors.with_db_rescue("Execution.get_tenant", fn -> row_of(actor, id) end)
+    Arca.Repo.Errors.on_file(actor, "Execution.get_tenant", fn -> row_of(actor, id) end)
     |> Arca.Data.project()
   end
 
@@ -615,12 +599,12 @@ defmodule Arca.Execution do
   row in the caller's athanor.
   """
   @spec read_threads(Prima.Actor.t(), String.t()) ::
-          {:ok, [String.t()]} | {:error, :not_found | :database_error}
+          {:ok, [String.t()]} | {:error, :not_found | :database_error | :instance_closed}
   def read_threads(%Prima.Actor{} = actor, id) when is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Execution.read_threads", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.read_threads", fn ->
       case row_of(actor, id) do
         nil -> {:error, :not_found}
-        %Row{} = row -> {:ok, threads!(row)}
+        %Row{} = row -> {:ok, threads!(actor.instance, row)}
       end
     end)
   end
@@ -643,9 +627,9 @@ defmodule Arca.Execution do
   or a root no consent loaded. `{:error, :not_found}` for no such row.
   """
   @spec root_consent(Prima.Actor.t(), String.t()) ::
-          {:ok, String.t() | nil} | {:error, :not_found | :database_error}
+          {:ok, String.t() | nil} | {:error, :not_found | :database_error | :instance_closed}
   def root_consent(%Prima.Actor{} = actor, id) when is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Execution.root_consent", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.root_consent", fn ->
       case row_of(actor, id) do
         nil -> {:error, :not_found}
         %Row{consent_id: consent_id} -> {:ok, consent_id}
@@ -665,10 +649,10 @@ defmodule Arca.Execution do
   `{:error, :not_found}` for no such row.
   """
   @spec join_threads(Prima.Actor.t(), String.t(), [String.t()]) ::
-          :ok | {:error, :not_found | :database_error}
+          :ok | {:error, :not_found | :database_error | :instance_closed}
   def join_threads(%Prima.Actor{athanor_id: athanor_id} = actor, id, threads)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_list(threads) do
-    Arca.Repo.Errors.with_db_rescue("Execution.join_threads", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.join_threads", fn ->
       case row_of(actor, id) do
         nil ->
           {:error, :not_found}
@@ -740,19 +724,19 @@ defmodule Arca.Execution do
   end
 
   # A row's read threads: a turn root's are its turns'; any other's are
-  # its stored list.
+  # its stored list. `instance` is the CYFR whose file the row is on.
   # arca:db-raise-ok inside the caller's rescue or transaction
-  defp threads!(%Row{kind: "turn", id: id, athanor_id: athanor_id}),
-    do: Arca.TurnStorage.chain_threads!(Prima.Actor.in_athanor(athanor_id), id)
+  defp threads!(instance, %Row{kind: "turn", id: id, athanor_id: athanor_id}),
+    do: Arca.TurnStorage.chain_threads!(Prima.Actor.in_athanor(instance, athanor_id), id)
 
-  defp threads!(%Row{read_threads: stored}), do: Arca.ThreadStorage.threads_of(stored)
+  defp threads!(_instance, %Row{read_threads: stored}), do: Arca.ThreadStorage.threads_of(stored)
 
-  # The seed `admit/2` writes (see its doc): a root's as named; a child's
+  # The seed `admit/3` writes (see its doc): a root's as named; a child's
   # its parent's read threads joined by what its admission names, which
   # joins its ancestors first, their execution rows locked before any
   # attempt row is.
   # arca:db-raise-ok inside the caller's transaction
-  defp seed!(athanor_id, attrs, step) do
+  defp seed!(%Prima.Actor{athanor_id: athanor_id} = actor, attrs, step) do
     named = named_threads!(Map.get(attrs, :read_threads))
 
     case Map.get(attrs, :parent_execution_id) do
@@ -760,7 +744,7 @@ defmodule Arca.Execution do
         Map.put(attrs, :read_threads, Arca.ThreadStorage.threads_text(named))
 
       parent_id ->
-        inherited = parent_threads!(athanor_id, parent_id, step)
+        inherited = parent_threads!(actor, parent_id, step)
         if named != [], do: join_chain!(athanor_id, parent_id, named)
         Map.put(attrs, :read_threads, Arca.ThreadStorage.threads_text(inherited ++ named))
     end
@@ -781,7 +765,7 @@ defmodule Arca.Execution do
   # the child's step belongs to — a step of another root's turn admits
   # nothing — or, with no step, every turn on that root.
   # arca:db-raise-ok inside the caller's transaction
-  defp parent_threads!(athanor_id, parent_id, step) do
+  defp parent_threads!(%Prima.Actor{athanor_id: athanor_id} = actor, parent_id, step) do
     case Arca.Repo.one(from(e in Row, where: e.athanor_id == ^athanor_id and e.id == ^parent_id)) do
       nil ->
         Arca.Repo.rollback(:parent_ended)
@@ -789,21 +773,17 @@ defmodule Arca.Execution do
       %Row{kind: "turn"} ->
         case step do
           %{id: step_id} when is_binary(step_id) ->
-            case Arca.TurnStorage.step_threads!(
-                   Prima.Actor.in_athanor(athanor_id),
-                   step_id,
-                   parent_id
-                 ) do
+            case Arca.TurnStorage.step_threads!(actor, step_id, parent_id) do
               {:ok, threads} -> threads
               :none -> Arca.Repo.rollback(:step_superseded)
             end
 
           _no_step ->
-            Arca.TurnStorage.chain_threads!(Prima.Actor.in_athanor(athanor_id), parent_id)
+            Arca.TurnStorage.chain_threads!(actor, parent_id)
         end
 
       %Row{} = parent ->
-        threads!(parent)
+        threads!(actor.instance, parent)
     end
   end
 
@@ -833,11 +813,11 @@ defmodule Arca.Execution do
   `mcp_log.correlate`.
   """
   @spec list_by_request(Prima.Actor.t(), String.t(), non_neg_integer()) ::
-          [map()] | {:error, :database_error}
+          [map()] | {:error, :database_error | :instance_closed}
   def list_by_request(actor, request_id, limit \\ 100)
 
   def list_by_request(%Prima.Actor{} = actor, request_id, limit) when is_binary(request_id) do
-    Arca.Repo.Errors.with_db_rescue("Execution.list_by_request", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.list_by_request", fn ->
       from(e in Row,
         where: e.request_id == ^request_id,
         order_by: [desc: e.started_at],
@@ -858,9 +838,9 @@ defmodule Arca.Execution do
   `list_by_request/3`.
   """
   @spec count_by_request(Prima.Actor.t(), [String.t()]) ::
-          %{String.t() => non_neg_integer()} | {:error, :database_error}
+          %{String.t() => non_neg_integer()} | {:error, :database_error | :instance_closed}
   def count_by_request(%Prima.Actor{} = actor, request_ids) when is_list(request_ids) do
-    Arca.Repo.Errors.with_db_rescue("Execution.count_by_request", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.count_by_request", fn ->
       case Enum.filter(request_ids, &is_binary/1) do
         [] ->
           %{}
@@ -906,11 +886,11 @@ defmodule Arca.Execution do
   its owner.
   """
   @spec list_by_profile(Prima.Actor.t(), String.t(), pos_integer()) ::
-          {:ok, [profile_run()]} | {:error, :no_athanor | :database_error}
-  def list_by_profile(%Prima.Actor{athanor_id: athanor_id}, profile_id, limit)
+          {:ok, [profile_run()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def list_by_profile(%Prima.Actor{athanor_id: athanor_id} = actor, profile_id, limit)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(profile_id) and
              is_integer(limit) and limit > 0 do
-    Arca.Repo.Errors.with_db_rescue("Execution.list_by_profile", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.list_by_profile", fn ->
       runs =
         from(e in Row,
           where: e.profile_id == ^profile_id,
@@ -945,45 +925,47 @@ defmodule Arca.Execution do
       do: {:error, :no_athanor}
 
   @doc """
-  The ids of an athanor's executions older than its newest `keep`, for the
-  payloads to release before `delete_ids/2` removes them. Members are
-  interchangeable, so retention keeps the N most recent executions per
-  athanor, not per user.
+  The ids of an athanor's executions on `instance`'s file older than its
+  newest `keep`, for the payloads to release before `delete_ids/3`
+  removes them. Members are interchangeable, so retention keeps the N
+  most recent executions per athanor, not per user.
   """
-  @spec stale_ids(non_neg_integer(), keyword()) :: {:ok, [String.t()]} | {:error, :database_error}
-  def stale_ids(keep, opts) when is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Execution.stale_ids", fn ->
+  @spec stale_ids(Prima.Instance.t(), non_neg_integer(), keyword()) ::
+          {:ok, [String.t()]} | {:error, :database_error | :instance_closed}
+  def stale_ids(%Prima.Instance{} = instance, keep, opts) when is_list(opts) do
+    Arca.Repo.Errors.on_file(instance, "Arca.Execution.stale_ids", fn ->
       {:ok, Arca.Repo.all(from(e in stale_query(keep, opts), select: e.id))}
     end)
   end
 
   @doc """
-  The ids of an athanor's executions that started more than `days` ago,
-  the age bound beside the count bound above, for the payloads to release
-  before `delete_ids/2` removes them.
+  The ids of an athanor's executions on `instance`'s file that started
+  more than `days` ago, the age bound beside the count bound above, for
+  the payloads to release before `delete_ids/3` removes them.
   """
-  @spec ids_older_than_days(pos_integer(), keyword()) ::
-          {:ok, [String.t()]} | {:error, :database_error}
-  def ids_older_than_days(days, opts) when is_integer(days) and days > 0 and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Execution.ids_older_than_days", fn ->
+  @spec ids_older_than_days(Prima.Instance.t(), pos_integer(), keyword()) ::
+          {:ok, [String.t()]} | {:error, :database_error | :instance_closed}
+  def ids_older_than_days(%Prima.Instance{} = instance, days, opts)
+      when is_integer(days) and days > 0 and is_list(opts) do
+    Arca.Repo.Errors.on_file(instance, "Arca.Execution.ids_older_than_days", fn ->
       {:ok, Arca.Repo.all(from(e in aged_query(days, opts), select: e.id))}
     end)
   end
 
   @doc """
-  Deletes the named executions of an athanor — the retention kinds' write,
-  after the payloads those rows reference were released
-  (`Arca.ExecutionPayloads.release/2`; the database refuses a row whose
-  payload is still held).
+  Deletes the named executions of an athanor on `instance`'s file — the
+  retention kinds' write, after the payloads those rows reference were
+  released (`Arca.ExecutionPayloads.release/2`; the database refuses a
+  row whose payload is still held).
   """
-  @spec delete_ids([String.t()], keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def delete_ids([], _opts), do: {:ok, 0}
+  @spec delete_ids(Prima.Instance.t(), [String.t()], keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def delete_ids(%Prima.Instance{}, [], _opts), do: {:ok, 0}
 
-  def delete_ids(ids, opts) when is_list(ids) and is_list(opts) do
+  def delete_ids(%Prima.Instance{} = instance, ids, opts) when is_list(ids) and is_list(opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.Execution.delete_ids", fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.Execution.delete_ids", fn ->
       {count, _} =
         from(e in Row, where: e.id in ^ids)
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -993,11 +975,12 @@ defmodule Arca.Execution do
     end)
   end
 
-  @doc "How many ids `ids_older_than_days/2` would answer: the dry-run count."
-  @spec count_older_than_days(pos_integer(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def count_older_than_days(days, opts) when is_integer(days) and days > 0 and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Execution.count_older_than_days", fn ->
+  @doc "How many ids `ids_older_than_days/3` would answer: the dry-run count."
+  @spec count_older_than_days(Prima.Instance.t(), pos_integer(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def count_older_than_days(%Prima.Instance{} = instance, days, opts)
+      when is_integer(days) and days > 0 and is_list(opts) do
+    Arca.Repo.Errors.on_file(instance, "Arca.Execution.count_older_than_days", fn ->
       {:ok, Arca.Repo.aggregate(aged_query(days, opts), :count)}
     end)
   end
@@ -1013,11 +996,11 @@ defmodule Arca.Execution do
     |> Arca.QueryHelpers.where_athanor(athanor_id)
   end
 
-  @doc "How many ids `stale_ids/2` would answer: the dry-run count."
-  @spec count_stale(non_neg_integer(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def count_stale(keep, opts) when is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Execution.count_stale", fn ->
+  @doc "How many ids `stale_ids/3` would answer: the dry-run count."
+  @spec count_stale(Prima.Instance.t(), non_neg_integer(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def count_stale(%Prima.Instance{} = instance, keep, opts) when is_list(opts) do
+    Arca.Repo.Errors.on_file(instance, "Arca.Execution.count_stale", fn ->
       {:ok, Arca.Repo.aggregate(stale_query(keep, opts), :count)}
     end)
   end
@@ -1050,7 +1033,7 @@ defmodule Arca.Execution do
   Settle every descendant still open under `execution_id`, inside the
   caller's terminal transaction, which has already closed the attempt
   that ends `execution_id`: each owning terminal write calls it
-  (`end_owned/7`, `fail_open/5`, `Arca.TurnStorage`'s end of a turn).
+  (`end_owned/7`, `fail_open/6`, `Arca.TurnStorage`'s end of a turn).
 
   ## Lock order
 
@@ -1067,7 +1050,7 @@ defmodule Arca.Execution do
     questions (`end_descendants!/2`); then every descendant's charge rows,
     and last each reservation they were on, each written once
     (`Arca.BudgetReservations.settle!/3`);
-  - `end_owned/7` and `fail_open/5`: the run's row, its attempt, then this
+  - `end_owned/7` and `fail_open/6`: the run's row, its attempt, then this
     settlement, after which they take nothing;
   - `Arca.TurnStorage`'s end of a turn: the turn, the root's row and
     attempt and its descendants' rows and attempts (`end_descendants!/2`);
@@ -1081,7 +1064,7 @@ defmodule Arca.Execution do
     while it takes another's rows. Besides these, it takes only rows of
     the turns and their threads (replies, their work's state, the
     threads' claims), which no other writer listed here takes;
-  - `admit/2`: the ancestors it joins read threads into (rows, root
+  - `admit/3`: the ancestors it joins read threads into (rows, root
     first), the step it binds (`Arca.TurnStorage.bind_child!/4`), its
     parent's attempt (the parent barrier), then its own charge row (the
     hold barrier); its own row and attempt are inserts;
@@ -1120,6 +1103,7 @@ defmodule Arca.Execution do
   # arca:db-raise-ok inside the caller's transaction
   def settle_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    Arca.Repo.Errors.bound!(actor)
     settled = end_descendants!(actor, execution_id)
     charged(settled, Arca.BudgetReservations.settle!(actor, Enum.map(settled, & &1.id), []))
   end
@@ -1140,6 +1124,7 @@ defmodule Arca.Execution do
   # arca:db-raise-ok inside the caller's transaction
   def end_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    Arca.Repo.Errors.bound!(actor)
     now = DateTime.utc_now()
 
     actor
@@ -1227,7 +1212,8 @@ defmodule Arca.Execution do
   end
 
   @doc """
-  Fail an execution that is still open, closing its attempt with it.
+  Fail an execution on `instance`'s file that is still open, closing its
+  attempt with it.
 
   System-internal: the `id` originates from trusted runtime state — the
   `Opus.Sweeper`'s own scan, or a worker service's report of the attempts
@@ -1247,32 +1233,41 @@ defmodule Arca.Execution do
   `{count, event_seq, closed_questions, settled}`: the rows failed, the
   lifecycle event's number, the run's own questions the failure closed in
   its transaction (`Arca.Questions.close_run!/2`) and the descendants it
-  settled; `{0, nil, [], []}` when nothing was failed, the check refused
-  or either input was missing.
+  settled; `{0, nil, [], []}` when nothing was failed, the check refused,
+  either input was missing or that opening is not open here.
   """
-  def mark_failed_if_running(id, attrs, fence \\ []) when is_binary(id) and is_list(fence) do
+  def mark_failed_if_running(%Prima.Instance{} = instance, id, attrs, fence \\ [])
+      when is_binary(id) and is_list(fence) do
     # Fail-open default: a row the store could not fail stays running; the sweep retries next tick.
-    Arca.Repo.Errors.with_db_rescue("Execution.mark_failed_if_running", {0, nil, [], []}, fn ->
-      stored = fn -> stored_of(id) end
+    Arca.Repo.Errors.on_file(
+      instance,
+      "Execution.mark_failed_if_running",
+      {0, nil, [], []},
+      fn ->
+        stored = fn -> stored_by_id(instance, id) end
 
-      case Arca.ExecutionStanding.inputs(fence, stored) do
-        {:ok, grant, verify} -> fail_open(id, attrs, fence, grant, verify)
-        {:error, :missing_grant} -> {0, nil, [], []}
+        case Arca.ExecutionStanding.inputs(fence, stored) do
+          {:ok, grant, verify} -> fail_open(instance, id, attrs, fence, grant, verify)
+          {:error, :missing_grant} -> {0, nil, [], []}
+        end
       end
-    end)
+    )
   end
 
   # arca:unscoped-ok the id comes from trusted runtime state (the
   # sweeper's own scan or a worker service's report), never from caller
   # input; the grant names the athanor.
   # arca:db-raise-ok inside the caller's rescue.
-  defp stored_of(id) do
+  defp stored_by_id(instance, id) do
     case Arca.Repo.one(from(e in Row, where: e.id == ^id, select: e.athanor_id)) do
       nil ->
         nil
 
       athanor_id ->
-        Arca.ExecutionStanding.stored_of_execution(Prima.Actor.in_athanor(athanor_id), id)
+        Arca.ExecutionStanding.stored_of_execution(
+          Prima.Actor.in_athanor(instance, athanor_id),
+          id
+        )
     end
   end
 
@@ -1285,7 +1280,7 @@ defmodule Arca.Execution do
   # the grant contract): there is no stamp to match and no attempt to
   # retire, so it fails on its status alone. A row with an attempt and no
   # grant fails nothing.
-  defp fail_open(id, attrs, fence, grant, verify) do
+  defp fail_open(instance, id, attrs, fence, grant, verify) do
     Arca.Repo.locking_transaction(fn ->
       if grant, do: Arca.ExecutionStanding.verify!(grant, verify)
 
@@ -1307,6 +1302,7 @@ defmodule Arca.Execution do
           {0, nil, [], []}
 
         %Row{} = execution ->
+          actor = Prima.Actor.in_athanor(instance, execution.athanor_id)
           attempt = Keyword.get(fence, :attempt) || execution.current_attempt
 
           retired? =
@@ -1314,7 +1310,7 @@ defmodule Arca.Execution do
               attempt != execution.current_attempt -> false
               is_nil(attempt) -> true
               is_nil(grant) -> false
-              true -> retire_attempt(execution, attempt, fence, grant)
+              true -> retire_attempt(actor, attempt, fence, grant)
             end
 
           if retired? do
@@ -1335,13 +1331,12 @@ defmodule Arca.Execution do
             # (`execution.lapsed`), else failed.
             event =
               Arca.ExecutionEvents.append!(
-                Prima.Actor.in_athanor(execution.athanor_id),
+                actor,
                 id,
                 failure_event(Keyword.get(fence, :lease_until)),
                 data: %{"status" => "failed", "error" => attrs[:error_message]}
               )
 
-            actor = Prima.Actor.in_athanor(execution.athanor_id)
             closed = Arca.Questions.close_run!(actor, id)
             {count, event.seq, closed, settle_descendants!(actor, id)}
           else
@@ -1405,6 +1400,7 @@ defmodule Arca.Execution do
              | :missing_grant
              | :attempt_not_owner
              | :illegal_transition
+             | :instance_closed
              | {:payload_not_retained, term()}
              | {:invalid, Arca.Data.field_errors()}}
   def record_end(%Prima.Actor{} = actor, id, status, attrs, attempt, opts)
@@ -1413,7 +1409,7 @@ defmodule Arca.Execution do
     # attempt in this transaction; `attrs[:event]` is data the lifecycle
     # event carries besides the status, never its type.
     if outcome_allowed?(status, Map.get(attrs, :outcome)) do
-      Arca.Repo.Errors.with_db_rescue("Execution.record_end", fn ->
+      Arca.Repo.Errors.on_file(actor, "Execution.record_end", fn ->
         case Arca.ExecutionStanding.inputs(opts, fn -> stored_of(actor, id) end) do
           {:ok, grant, verify} -> end_owned(actor, id, status, attrs, attempt, grant, verify)
           {:error, :missing_grant} = refused -> refused
@@ -1430,7 +1426,10 @@ defmodule Arca.Execution do
   defp stored_of(actor, id) do
     case row_of(actor, id) do
       %Row{athanor_id: athanor_id} ->
-        Arca.ExecutionStanding.stored_of_execution(Prima.Actor.in_athanor(athanor_id), id)
+        Arca.ExecutionStanding.stored_of_execution(
+          Prima.Actor.in_athanor(actor.instance, athanor_id),
+          id
+        )
 
       _none ->
         nil
@@ -1447,7 +1446,7 @@ defmodule Arca.Execution do
       if grant, do: Arca.ExecutionStanding.verify!(grant, verify)
 
       # The execution row is locked before its attempt is, the order every
-      # execution write keeps (`fail_open/5`, `Arca.TurnStorage`'s
+      # execution write keeps (`fail_open/6`, `Arca.TurnStorage`'s
       # transitions, `Arca.ExecutionAttempts.takeover!/3`;
       # `settle_descendants!/2` states it), so no thread
       # joins the run between this read and the terminal write
@@ -1458,6 +1457,9 @@ defmodule Arca.Execution do
         |> Arca.Repo.one()
 
       if is_nil(execution), do: Arca.Repo.rollback(:not_running)
+
+      # The row's athanor's actor on the caller's CYFR, for the steps below.
+      row_actor = Prima.Actor.in_athanor(actor.instance, execution.athanor_id)
 
       # The attempt ending the row names itself: a row with an attempt is
       # never ended on whichever attempt happens to own it now.
@@ -1479,14 +1481,8 @@ defmodule Arca.Execution do
         do: Arca.Repo.rollback(:missing_grant)
 
       if owner &&
-           Arca.ExecutionAttempts.close!(
-             Prima.Actor.in_athanor(execution.athanor_id),
-             owner,
-             attempt_state,
-             outcome,
-             grant
-           ) == 0,
-         do: Arca.Repo.rollback(stamp_refusal(execution.athanor_id, owner, grant))
+           Arca.ExecutionAttempts.close!(row_actor, owner, attempt_state, outcome, grant) == 0,
+         do: Arca.Repo.rollback(stamp_refusal(row_actor, owner, grant))
 
       commit_payloads!(Map.get(attrs, :payloads, []), owner)
 
@@ -1497,7 +1493,7 @@ defmodule Arca.Execution do
 
       event =
         Arca.ExecutionEvents.append!(
-          Prima.Actor.in_athanor(execution.athanor_id),
+          row_actor,
           id,
           lifecycle_type(status, Map.get(attrs, :outcome)),
           data:
@@ -1519,8 +1515,8 @@ defmodule Arca.Execution do
         |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
         |> Arca.Repo.one!()
 
-      closed = Arca.Questions.close_run!(Prima.Actor.in_athanor(execution.athanor_id), id)
-      settled = settle_descendants!(Prima.Actor.in_athanor(execution.athanor_id), id)
+      closed = Arca.Questions.close_run!(row_actor, id)
+      settled = settle_descendants!(row_actor, id)
 
       %{ended | event_seq: event.seq}
       |> Arca.Data.project()
@@ -1531,8 +1527,8 @@ defmodule Arca.Execution do
   # Why the owning attempt did not close: a stamp other than the grant's
   # is `:not_standing`, any other miss the row not being open.
   # arca:db-raise-ok inside the caller's transaction
-  defp stamp_refusal(athanor_id, attempt, grant) do
-    case Arca.ExecutionStanding.stored(Prima.Actor.in_athanor(athanor_id), attempt) do
+  defp stamp_refusal(actor, attempt, grant) do
+    case Arca.ExecutionStanding.stored(actor, attempt) do
       %Prima.ExecutionGrant{} = stamp when stamp != grant -> :not_standing
       _ -> :not_running
     end
@@ -1545,9 +1541,9 @@ defmodule Arca.Execution do
 
   @doc "The execution's durable event counter, within the athanor."
   @spec event_seq(Prima.Actor.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def event_seq(%Prima.Actor{athanor_id: athanor_id}, id)
+  def event_seq(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Execution.event_seq", fn ->
+    Arca.Repo.Errors.on_file(actor, "Execution.event_seq", fn ->
       case Arca.Repo.one(
              from(e in Row,
                where: e.id == ^id and e.athanor_id == ^athanor_id,
@@ -1585,29 +1581,23 @@ defmodule Arca.Execution do
   # sweeper observed when one is given (a renewal since matches nothing),
   # else as failed.
   # arca:db-raise-ok inside the caller's transaction
-  defp retire_attempt(execution, attempt, fence, grant) do
+  defp retire_attempt(actor, attempt, fence, grant) do
     case Keyword.get(fence, :lease_until) do
       %DateTime{} = seen ->
         ended_by = Keyword.get(fence, :ended_by)
         Arca.ExecutionAttempts.lapse!(attempt, seen, grant, ended_by) == 1
 
       nil ->
-        close_failed(execution, attempt, grant)
+        close_failed(actor, attempt, grant)
     end
   end
 
-  defp close_failed(execution, attempt, grant) do
-    Arca.ExecutionAttempts.close!(
-      Prima.Actor.in_athanor(execution.athanor_id),
-      attempt,
-      "failed",
-      "error",
-      grant
-    ) == 1
-  end
+  defp close_failed(actor, attempt, grant),
+    do: Arca.ExecutionAttempts.close!(actor, attempt, "failed", "error", grant) == 1
 
   @doc """
-  Executions whose current attempt is running with a lease lapsed before
+  Executions on `instance`'s file whose current attempt is running with a
+  lease lapsed before
   `now` (the sweep), each as the row's map with the attempt's `attempt`,
   `athanor_generation`, `service_id`, `boot_id`, `claimed_by` and
   `lease_until` beside it.
@@ -1615,12 +1605,13 @@ defmodule Arca.Execution do
   Intentionally spans all tenants: the `Opus.Sweeper` GC must reap
   orphaned rows left by a crashed runner — this opening's or an earlier
   one's — when no tenant context can be reconstructed. System-internal
-  only — not reachable from a tenant request.
+  only — not reachable from a tenant request. None when that opening is
+  not open here.
   """
-  @spec list_stale_running(DateTime.t(), pos_integer()) :: [map()]
-  def list_stale_running(now, limit \\ 50) do
+  @spec list_stale_running(Prima.Instance.t(), DateTime.t(), pos_integer()) :: [map()]
+  def list_stale_running(%Prima.Instance{} = instance, now, limit \\ 50) do
     # Fail-open default: an unreadable store sweeps nothing this tick; the next tick retries.
-    Arca.Repo.Errors.with_db_rescue("Execution.list_stale_running", [], fn ->
+    Arca.Repo.Errors.on_file(instance, "Execution.list_stale_running", [], fn ->
       # arca:unscoped-ok the sweeper reaps orphaned rows across all tenants
       # when no tenant context can be reconstructed — system-internal only.
       from(a in Arca.Schemas.ExecutionAttempt,
@@ -1639,20 +1630,26 @@ defmodule Arca.Execution do
   end
 
   @doc """
-  The running executions whose current attempt is one of `attempts`,
+  The running executions on `instance`'s file whose current attempt is
+  one of `attempts`,
   running, dispatched to the worker service `service_id` on its boot
   `boot_id` and, when `runner` is given, claimed by that runner, in the
-  shape `list_stale_running/2` answers. Spans every tenant: the ids come
+  shape `list_stale_running/3` answers. Spans every tenant: the ids come
   from a verified worker service report or from an attempt's own state,
   never from a request. `{:error, :database_error}` when the store cannot
   answer.
   """
-  @spec list_running_dispatched([String.t()], String.t() | nil, String.t(), String.t() | nil) ::
-          [map()] | {:error, :database_error}
-  def list_running_dispatched(attempts, service_id, boot_id, runner)
+  @spec list_running_dispatched(
+          Prima.Instance.t(),
+          [String.t()],
+          String.t() | nil,
+          String.t(),
+          String.t() | nil
+        ) :: [map()] | {:error, :database_error | :instance_closed}
+  def list_running_dispatched(%Prima.Instance{} = instance, attempts, service_id, boot_id, runner)
       when is_list(attempts) and (is_binary(service_id) or is_nil(service_id)) and
              is_binary(boot_id) and (is_binary(runner) or is_nil(runner)) do
-    Arca.Repo.Errors.with_db_rescue("Execution.list_running_dispatched", fn ->
+    Arca.Repo.Errors.on_file(instance, "Execution.list_running_dispatched", fn ->
       # arca:unscoped-ok a runner's attempts are lapsed across tenants when
       # its worker service reports its exit; the ids are the report's.
       query =

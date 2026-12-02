@@ -3,7 +3,7 @@
 
 defmodule Sanctum.Vault.OAuthRedirectUriTest do
   @moduledoc """
-  Where the OAuth `redirect_uri` gets its origin (`Sanctum.oauth_return_address/0`).
+  Where the OAuth `redirect_uri` gets its origin (`Sanctum.oauth_return_address/1`).
 
   A server with a browser address registers that address, scheme
   included. One with none registers `http://localhost:<port>`, on its
@@ -15,21 +15,24 @@ defmodule Sanctum.Vault.OAuthRedirectUriTest do
 
   alias Sanctum.Vault.OAuthGrant
 
-  test "a server with a browser address registers that address, with its scheme" do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example.com")
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
-    assert OAuthGrant.redirect_uri() == "https://cyfr.example.com" <> OAuthGrant.callback_path()
+  test "a server with a browser address registers that address, with its scheme" do
+    Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
+
+    assert OAuthGrant.redirect_uri(instance()) ==
+             "https://cyfr.example.com" <> OAuthGrant.callback_path()
   end
 
   test "a server with no browser address registers localhost on its private address's port" do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
-    %URI{port: port} = URI.parse(Sanctum.private_address())
+    Cyfr.Test.SanctumValues.browser!(nil)
+    %URI{port: port} = URI.parse(Sanctum.private_address(instance()))
 
-    assert OAuthGrant.redirect_uri() ==
+    assert OAuthGrant.redirect_uri(instance()) ==
              "http://localhost:#{port}" <> OAuthGrant.callback_path()
 
     # The private name itself is never the return address.
-    refute OAuthGrant.redirect_uri() =~ Sanctum.private_address()
+    refute OAuthGrant.redirect_uri(instance()) =~ Sanctum.private_address(instance())
   end
 
   test "the path is still the one accessor" do

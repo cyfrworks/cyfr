@@ -16,6 +16,8 @@ defmodule Sanctum.CallerTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp new_user do
     n = System.unique_integer([:positive])
 
@@ -36,7 +38,7 @@ defmodule Sanctum.CallerTest do
         verified: true
       })
 
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(row, user.slug)
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance(), row, user.slug)
     %{user | user_id: row.id}
   end
 
@@ -56,11 +58,16 @@ defmodule Sanctum.CallerTest do
 
   # A session made at `address`, the private address by default: the
   # loopback entry's.
-  defp session_for(user, attrs \\ [], address \\ Sanctum.private_address()) do
+  defp session_for(
+         user,
+         attrs \\ [],
+         address \\ Sanctum.private_address(instance())
+       ) do
     ctx =
       Context.build(
         Keyword.merge(
           [
+            instance: instance(),
             user_id: user.user_id,
             email: user.email,
             provider: "github",
@@ -85,7 +92,7 @@ defmodule Sanctum.CallerTest do
   # The person's own athanor, which their admission made: the one a
   # session of theirs resolves to.
   defp member!(user) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(user.user_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(instance(), user.user_id)
     {user, athanor}
   end
 
@@ -94,7 +101,9 @@ defmodule Sanctum.CallerTest do
       {user, home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
 
-      assert {:ok, %Context{} = ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, %Context{} = ctx} =
+               Caller.establish(instance(), session.token, entry: :loopback)
+
       assert ctx.authenticated
       assert ctx.namespace == user.slug
       assert ctx.athanor_id == home.id
@@ -106,7 +115,7 @@ defmodule Sanctum.CallerTest do
       session = session_for(Map.put(user, :namespace, user.slug))
 
       assert {:ok, %Context{athanor_id: focused}} =
-               Caller.establish(session.token, focus: home.id, entry: :loopback)
+               Caller.establish(instance(), session.token, focus: home.id, entry: :loopback)
 
       assert focused == home.id
 
@@ -116,17 +125,22 @@ defmodule Sanctum.CallerTest do
       # `home` is not the other person's: an outsider is told what a
       # missing athanor tells them.
       assert {:error, :not_found} =
-               Caller.establish(other_session.token, focus: home.id, entry: :loopback)
+               Caller.establish(instance(), other_session.token, focus: home.id, entry: :loopback)
 
       assert {:error, :not_found} =
-               Caller.establish(session.token, focus: "ath_does_not_exist", entry: :loopback)
+               Caller.establish(instance(), session.token,
+                 focus: "ath_does_not_exist",
+                 entry: :loopback
+               )
     end
 
     test "a session whose person has no publisher namespace is established like any other" do
       {user, athanor} = new_user() |> known!() |> member!()
       session = session_for(user, namespace: nil)
 
-      assert {:ok, %Context{} = ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, %Context{} = ctx} =
+               Caller.establish(instance(), session.token, entry: :loopback)
+
       assert ctx.user_id == user.user_id
       assert ctx.authenticated
       assert ctx.namespace == nil
@@ -134,11 +148,11 @@ defmodule Sanctum.CallerTest do
     end
 
     test "no token, a blank token, and an unknown token are unauthenticated" do
-      assert {:error, :unauthenticated} = Caller.establish(nil, entry: :loopback)
-      assert {:error, :unauthenticated} = Caller.establish("", entry: :loopback)
+      assert {:error, :unauthenticated} = Caller.establish(instance(), nil, entry: :loopback)
+      assert {:error, :unauthenticated} = Caller.establish(instance(), "", entry: :loopback)
 
       assert {:error, :unauthenticated} =
-               Caller.establish("cyfr_sess_not_a_real_token", entry: :loopback)
+               Caller.establish(instance(), "cyfr_sess_not_a_real_token", entry: :loopback)
     end
 
     test "a person left with nowhere to work holds no session: a denial archives the athanor " <>
@@ -149,14 +163,19 @@ defmodule Sanctum.CallerTest do
       # signed out, never established into an athanor they no longer have.
       {user, home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
-      assert {:ok, %Context{athanor_id: id}} = Caller.establish(session.token, entry: :loopback)
+
+      assert {:ok, %Context{athanor_id: id}} =
+               Caller.establish(instance(), session.token, entry: :loopback)
+
       assert id == home.id
 
-      {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-      {:ok, _denied} = Sanctum.Tenancy.Users.deny(row)
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), user.user_id)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
 
-      assert {:ok, %{status: "archived"}} = Sanctum.Tenancy.Athanors.get(home.id)
-      assert {:error, :unauthenticated} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, %{status: "archived"}} = Sanctum.Tenancy.Athanors.get(instance(), home.id)
+
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), session.token, entry: :loopback)
     end
   end
 
@@ -164,7 +183,10 @@ defmodule Sanctum.CallerTest do
     @browser_address "https://cyfr.example"
 
     setup do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, @browser_address)
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, @browser_address})
+      )
+
       :ok
     end
 
@@ -175,32 +197,42 @@ defmodule Sanctum.CallerTest do
       private = session_for(user)
       browser = session_for(user, [], @browser_address)
 
-      assert {:ok, %Context{entry: :loopback}} = Caller.establish(private.token, entry: :loopback)
-      assert {:error, :unauthenticated} = Caller.establish(private.token, entry: :proxy)
+      assert {:ok, %Context{entry: :loopback}} =
+               Caller.establish(instance(), private.token, entry: :loopback)
 
-      assert {:ok, %Context{entry: :proxy}} = Caller.establish(browser.token, entry: :proxy)
-      assert {:error, :unauthenticated} = Caller.establish(browser.token, entry: :loopback)
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), private.token, entry: :proxy)
+
+      assert {:ok, %Context{entry: :proxy}} =
+               Caller.establish(instance(), browser.token, entry: :proxy)
+
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), browser.token, entry: :loopback)
 
       # A request no listener tagged is at no address.
-      assert {:error, :unauthenticated} = Caller.establish(private.token)
+      assert {:error, :unauthenticated} = Caller.establish(instance(), private.token)
     end
 
     test "a session warm in the memo at its own address is still refused at the other" do
       Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
-      on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_}) end)
+      on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_, :_}) end)
 
       {user, _home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
       hash = Session.token_hash(session.token)
 
-      assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
-      refute Arca.Cache.match(Arca.Cache.Keys.match_established(hash)) == []
+      assert {:ok, _ctx} = Caller.establish(instance(), session.token, entry: :loopback)
+      refute Arca.Cache.match(Arca.Cache.Keys.match_established(instance(), hash)) == []
 
-      assert {:error, :unauthenticated} = Caller.establish(session.token, entry: :proxy)
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), session.token, entry: :proxy)
+
       # The memo answered and still holds the context: the refusal is the
       # address's, not a miss.
-      refute Arca.Cache.match(Arca.Cache.Keys.match_established(hash)) == []
-      assert {:ok, %Context{entry: :loopback}} = Caller.establish(session.token, entry: :loopback)
+      refute Arca.Cache.match(Arca.Cache.Keys.match_established(instance(), hash)) == []
+
+      assert {:ok, %Context{entry: :loopback}} =
+               Caller.establish(instance(), session.token, entry: :loopback)
     end
 
     test "a retained context is refused at revalidation once its entry is not its session's " <>
@@ -208,7 +240,7 @@ defmodule Sanctum.CallerTest do
       {user, _home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
 
-      assert {:ok, ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, ctx} = Caller.establish(instance(), session.token, entry: :loopback)
       assert {:ok, %Context{entry: :loopback}} = Caller.revalidate_session(ctx)
       assert {:error, :unauthenticated} = Caller.revalidate_session(%{ctx | entry: :proxy})
     end
@@ -220,6 +252,7 @@ defmodule Sanctum.CallerTest do
 
       ctx =
         Context.build(
+          instance: instance(),
           user_id: user.user_id,
           email: user.email,
           provider: "github",
@@ -234,6 +267,7 @@ defmodule Sanctum.CallerTest do
 
       ctx =
         Context.build(
+          instance: instance(),
           user_id: user.user_id,
           email: user.email,
           provider: "github",
@@ -250,7 +284,7 @@ defmodule Sanctum.CallerTest do
       Application.put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
 
       on_exit(fn ->
-        Arca.Cache.delete_match({:established, :_, :_})
+        Arca.Cache.delete_match({:established, :_, :_, :_})
 
         if original,
           do: Application.put_env(:sanctum, :caller_memo_ttl_ms, original),
@@ -264,20 +298,45 @@ defmodule Sanctum.CallerTest do
       {user, _home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
 
-      assert {:ok, ctx} = Caller.establish(session.token, entry: :loopback)
-      assert {:ok, %Context{user_id: user_id}} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, ctx} = Caller.establish(instance(), session.token, entry: :loopback)
+
+      assert {:ok, %Context{user_id: user_id}} =
+               Caller.establish(instance(), session.token, entry: :loopback)
+
       assert user_id == ctx.user_id
-      refute Arca.Cache.match({:established, :_, :_}) == []
+      refute Arca.Cache.match({:established, :_, :_, :_}) == []
+    end
+
+    test "a memo answers only the activation that wrote it: a caller of another activation of the CYFR is not answered its context" do
+      {user, _home} = new_user() |> claim!() |> member!()
+      session = session_for(Map.put(user, :namespace, user.slug))
+      live = instance()
+
+      assert {:ok, %Context{instance: ^live}} =
+               Caller.establish(live, session.token, entry: :loopback)
+
+      # A caller of an ended activation is told to retry, where the open
+      # one answers it, and is never signed out.
+      other = %{live | activation: Prima.Instance.new_activation()}
+      result = Caller.establish(other, session.token, entry: :loopback)
+
+      refute match?({:ok, %Context{instance: ^live}}, result),
+             "a caller holding activation #{other.activation} was answered a context of " <>
+               "#{live.activation}"
+
+      assert result == {:error, :unavailable}
     end
 
     test "destroy invalidates the memo: a logged-out session refuses on the next call" do
       {user, _home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
 
-      assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, _ctx} = Caller.establish(instance(), session.token, entry: :loopback)
 
-      {:ok, :removed} = Sanctum.Session.destroy(session.token, :loopback)
-      assert {:error, :unauthenticated} = Caller.establish(session.token, entry: :loopback)
+      {:ok, :removed} = Sanctum.Session.destroy(instance(), session.token, :loopback)
+
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), session.token, entry: :loopback)
     end
 
     test "revoke_all_for_user invalidates every memoized session of the person" do
@@ -286,18 +345,22 @@ defmodule Sanctum.CallerTest do
       s1 = session_for(user)
       s2 = session_for(user)
 
-      assert {:ok, _} = Caller.establish(s1.token, entry: :loopback)
-      assert {:ok, _} = Caller.establish(s2.token, entry: :loopback)
+      assert {:ok, _} = Caller.establish(instance(), s1.token, entry: :loopback)
+      assert {:ok, _} = Caller.establish(instance(), s2.token, entry: :loopback)
 
-      assert {:ok, 2} = Sanctum.Session.revoke_all_for_user(user.user_id)
-      assert {:error, :unauthenticated} = Caller.establish(s1.token, entry: :loopback)
-      assert {:error, :unauthenticated} = Caller.establish(s2.token, entry: :loopback)
+      assert {:ok, 2} = Sanctum.Session.revoke_all_for_user(instance(), user.user_id)
+      assert {:error, :unauthenticated} = Caller.establish(instance(), s1.token, entry: :loopback)
+      assert {:error, :unauthenticated} = Caller.establish(instance(), s2.token, entry: :loopback)
     end
 
     test "refusals are never cached" do
-      assert {:error, :unauthenticated} = Caller.establish("cyfr_sess_nope", entry: :loopback)
-      assert {:error, :unauthenticated} = Caller.establish("cyfr_sess_nope", entry: :loopback)
-      assert Arca.Cache.match({:established, :_, :_}) == []
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), "cyfr_sess_nope", entry: :loopback)
+
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), "cyfr_sess_nope", entry: :loopback)
+
+      assert Arca.Cache.match({:established, :_, :_, :_}) == []
     end
 
     test "an invalidation announces the row key, so every member drops what it holds" do
@@ -305,15 +368,15 @@ defmodule Sanctum.CallerTest do
       session = session_for(Map.put(user, :namespace, user.slug))
       hash = Session.token_hash(session.token)
 
-      assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, _ctx} = Caller.establish(instance(), session.token, entry: :loopback)
       announced!()
 
-      {:ok, :removed} = Session.destroy(session.token, :loopback)
+      {:ok, :removed} = Session.destroy(instance(), session.token, :loopback)
 
       # The member that revoked dropped its own copy synchronously; this
       # is what reaches the rest of the cell.
       assert_receive {:caller_invalidated, ^hash}
-      assert Arca.Cache.match(Arca.Cache.Keys.match_established(hash)) == []
+      assert Arca.Cache.match(Arca.Cache.Keys.match_established(instance(), hash)) == []
     end
 
     test "hearing an announcement drops this member's memo and makes no second one" do
@@ -321,12 +384,12 @@ defmodule Sanctum.CallerTest do
       session = session_for(Map.put(user, :namespace, user.slug))
       hash = Session.token_hash(session.token)
 
-      assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, _ctx} = Caller.establish(instance(), session.token, entry: :loopback)
       announced!()
 
-      assert :ok = Caller.drop_memo(hash)
+      assert :ok = Caller.drop_memo(instance(), hash)
 
-      assert Arca.Cache.match(Arca.Cache.Keys.match_established(hash)) == []
+      assert Arca.Cache.match(Arca.Cache.Keys.match_established(instance(), hash)) == []
       refute_receive {:caller_invalidated, _}, 100
     end
 
@@ -341,40 +404,55 @@ defmodule Sanctum.CallerTest do
       session = session_for(Map.put(user, :namespace, user.slug))
       hash = Session.token_hash(session.token)
 
-      assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, _ctx} = Caller.establish(instance(), session.token, entry: :loopback)
 
-      {:ok, :removed} = Arca.SessionStorage.delete_session(hash, Sanctum.private_address())
+      {:ok, :removed} =
+        Arca.SessionStorage.delete_session(
+          instance(),
+          hash,
+          Sanctum.private_address(instance())
+        )
 
       # The window the TTL exists to bound: the row is gone and this
       # member has heard nothing.
-      assert {:ok, _stale} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, _stale} = Caller.establish(instance(), session.token, entry: :loopback)
 
       # sleep-ok: the member's memo TTL under test runs out, as the comment above says
       Process.sleep(200)
-      assert {:error, :unauthenticated} = Caller.establish(session.token, entry: :loopback)
+
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), session.token, entry: :loopback)
     end
   end
 
   describe "the establish memo at the shipped bound and at 0" do
     test "with no setting, the shipped 2 s: a second establish is the memo's, kept no longer than 2 s" do
       Prima.Test.Env.delete_app_env(:sanctum, :caller_memo_ttl_ms)
-      on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_}) end)
+      on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_, :_}) end)
 
       {user, _home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
       hash = Session.token_hash(session.token)
 
-      assert {:ok, ctx} = Caller.establish(session.token, entry: :loopback)
+      assert {:ok, ctx} = Caller.establish(instance(), session.token, entry: :loopback)
 
       [{_key, %Context{}, expires_at}] =
-        :ets.lookup(Arca.Cache.table_name(), Arca.Cache.Keys.established(hash, nil))
+        :ets.lookup(Arca.Cache.table_name(), Arca.Cache.Keys.established(instance(), hash, nil))
 
       left = expires_at - System.monotonic_time(:millisecond)
       assert left > 0 and left < 2_000
 
       # A row removed below the memo, with no invalidation: the memo answers.
-      {:ok, :removed} = Arca.SessionStorage.delete_session(hash, Sanctum.private_address())
-      assert {:ok, %Context{user_id: user_id}} = Caller.establish(session.token, entry: :loopback)
+      {:ok, :removed} =
+        Arca.SessionStorage.delete_session(
+          instance(),
+          hash,
+          Sanctum.private_address(instance())
+        )
+
+      assert {:ok, %Context{user_id: user_id}} =
+               Caller.establish(instance(), session.token, entry: :loopback)
+
       assert user_id == ctx.user_id
     end
 
@@ -385,12 +463,19 @@ defmodule Sanctum.CallerTest do
       session = session_for(Map.put(user, :namespace, user.slug))
       hash = Session.token_hash(session.token)
 
-      assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
-      assert {:ok, _ctx} = Caller.establish(session.token, entry: :loopback)
-      assert Arca.Cache.match(Arca.Cache.Keys.match_established(hash)) == []
+      assert {:ok, _ctx} = Caller.establish(instance(), session.token, entry: :loopback)
+      assert {:ok, _ctx} = Caller.establish(instance(), session.token, entry: :loopback)
+      assert Arca.Cache.match(Arca.Cache.Keys.match_established(instance(), hash)) == []
 
-      {:ok, :removed} = Arca.SessionStorage.delete_session(hash, Sanctum.private_address())
-      assert {:error, :unauthenticated} = Caller.establish(session.token, entry: :loopback)
+      {:ok, :removed} =
+        Arca.SessionStorage.delete_session(
+          instance(),
+          hash,
+          Sanctum.private_address(instance())
+        )
+
+      assert {:error, :unauthenticated} =
+               Caller.establish(instance(), session.token, entry: :loopback)
     end
   end
 
@@ -408,7 +493,7 @@ defmodule Sanctum.CallerTest do
     test "a session's revalidation keeps the origin, the client and the confirmation" do
       {user, _home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))
-      {:ok, established} = Caller.establish(session.token, entry: :loopback)
+      {:ok, established} = Caller.establish(instance(), session.token, entry: :loopback)
 
       for {field, value} <- @admission do
         assert Map.fetch!(established, field) == nil
@@ -427,7 +512,7 @@ defmodule Sanctum.CallerTest do
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
       name = "revalidation-#{System.unique_integer([:positive])}"
       {:ok, %{api_key: raw}} = Sanctum.TestContext.create_key(ctx, %{name: name})
-      {:ok, key} = Caller.establish({:api_key, raw})
+      {:ok, key} = Caller.establish(instance(), {:api_key, raw})
 
       held = struct!(key, @admission)
       assert {:ok, revalidated} = Caller.revalidate_session(held)
@@ -448,7 +533,7 @@ defmodule Sanctum.CallerTest do
           ip_allowlist: ["192.168.1.0/24"]
         })
 
-      {:ok, key} = Caller.establish({:api_key, raw}, client_ip: "192.168.1.10")
+      {:ok, key} = Caller.establish(instance(), {:api_key, raw}, client_ip: "192.168.1.10")
       key = %{key | client_ip: "192.168.1.10"}
 
       claims =
@@ -456,7 +541,10 @@ defmodule Sanctum.CallerTest do
 
       # Standing while the row reads: both paths admit.
       assert {:ok, _} =
-               Caller.derived_standing(claims, client_ip: "192.168.1.10", entry: :loopback)
+               Caller.derived_standing(instance(), claims,
+                 client_ip: "192.168.1.10",
+                 entry: :loopback
+               )
 
       assert {:ok, _} = Caller.revalidate_session(key)
 
@@ -482,8 +570,10 @@ defmodule Sanctum.CallerTest do
 
         log =
           capture_log(fn ->
-            assert Caller.derived_standing(claims, client_ip: "192.168.1.10", entry: :loopback) ==
-                     {:error, :ip_not_allowed}
+            assert Caller.derived_standing(instance(), claims,
+                     client_ip: "192.168.1.10",
+                     entry: :loopback
+                   ) == {:error, :ip_not_allowed}
 
             assert Caller.revalidate_session(key) == {:error, :unauthenticated}
           end)
@@ -501,17 +591,17 @@ defmodule Sanctum.CallerTest do
       user = known!(new_user())
       other = known!(new_user())
 
-      assert Caller.stands?(user.user_id) == {:ok, true}
-      assert Caller.stands?(other.user_id) == {:ok, true}
+      assert Caller.stands?(instance(), user.user_id) == {:ok, true}
+      assert Caller.stands?(instance(), other.user_id) == {:ok, true}
 
-      {:ok, row} = Sanctum.Tenancy.Users.get(other.user_id)
-      {:ok, _denied} = Sanctum.Tenancy.Users.deny(row)
+      {:ok, row} = Sanctum.Tenancy.Users.get(instance(), other.user_id)
+      {:ok, _denied} = Sanctum.Tenancy.Users.deny(instance(), row)
 
-      assert Caller.stands?(other.user_id) == {:ok, false}
-      assert Caller.stands?(user.user_id) == {:ok, true}
+      assert Caller.stands?(instance(), other.user_id) == {:ok, false}
+      assert Caller.stands?(instance(), user.user_id) == {:ok, true}
 
       for unknown <- [Prima.UUID7.generate_id(Prima.PersonId.prefix()), "", nil] do
-        assert Caller.stands?(unknown) == {:ok, false}, inspect(unknown)
+        assert Caller.stands?(instance(), unknown) == {:ok, false}, inspect(unknown)
       end
     end
   end

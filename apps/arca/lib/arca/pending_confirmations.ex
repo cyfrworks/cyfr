@@ -87,7 +87,7 @@ defmodule Arca.PendingConfirmations do
 
   # Confirming widens what the record lets a change do, so its transaction
   # first proves this server still owns its slot on the database's clock
-  # (`Arca.Repo.owned/2`): a stale owner confirms nothing.
+  # (`Arca.Repo.owned/3`): a stale owner confirms nothing.
 
   @open ~w(pending confirmed)
   @max_asker 4096
@@ -126,7 +126,10 @@ defmodule Arca.PendingConfirmations do
   the caller announces as it announces any void.
   """
   @spec open(Prima.Actor.t(), map()) :: {:ok, row()} | {:error, term()}
-  def open(%Prima.Actor{athanor_id: athanor_id}, %{record: %Confirmation{} = record} = attrs)
+  def open(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        %{record: %Confirmation{} = record} = attrs
+      )
       when is_binary(athanor_id) and athanor_id != "" do
     cond do
       record.athanor != athanor_id ->
@@ -140,7 +143,7 @@ defmodule Arca.PendingConfirmations do
 
       true ->
         with {:ok, asker} <- asker(Map.get(attrs, :asker)) do
-          Arca.Repo.Errors.with_db_rescue("Arca.PendingConfirmations.open", fn ->
+          Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.open", fn ->
             Arca.Repo.locking_transaction(fn ->
               Arca.Repo.committed(open_in(athanor_id, record, attrs.opener, asker))
             end)
@@ -172,7 +175,9 @@ defmodule Arca.PendingConfirmations do
   def confirm(%Prima.Actor{athanor_id: athanor_id} = actor, ref, proof)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(ref) and is_map(proof) do
     with {:ok, proof} <- proof(proof) do
-      Arca.Repo.owned("Arca.PendingConfirmations.confirm", fn -> confirm_in(actor, ref, proof) end)
+      Arca.Repo.owned(actor.instance, "Arca.PendingConfirmations.confirm", fn ->
+        confirm_in(actor, ref, proof)
+      end)
     end
   end
 
@@ -214,7 +219,7 @@ defmodule Arca.PendingConfirmations do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(expected) do
     administrator? = Keyword.get(opts, :administrator, false)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.PendingConfirmations.consume", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.consume", fn ->
       Arca.Repo.locking_transaction(fn ->
         if administrator?, do: :ok = Arca.Users.lock_admins()
         Arca.Repo.committed(consume_in(actor, Confirmation.ref(id), expected, administrator?))
@@ -235,7 +240,7 @@ defmodule Arca.PendingConfirmations do
   @spec check(Prima.Actor.t(), String.t(), expected()) :: :ok | {:error, term()}
   def check(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(expected) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PendingConfirmations.check", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.check", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       with {:ok, record} <- locked(actor, Confirmation.ref(id)),
@@ -252,7 +257,7 @@ defmodule Arca.PendingConfirmations do
   @spec cancel(Prima.Actor.t(), String.t()) :: {:ok, row()} | {:error, term()}
   def cancel(%Prima.Actor{athanor_id: athanor_id} = actor, ref)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(ref) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PendingConfirmations.cancel", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.cancel", fn ->
       Arca.Repo.locking_transaction(fn ->
         Arca.Repo.committed(close(actor, ref, "cancelled"))
       end)
@@ -264,10 +269,10 @@ defmodule Arca.PendingConfirmations do
 
   @doc "The record `ref` in the actor's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def get(%Prima.Actor{athanor_id: athanor_id} = actor, ref)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(ref) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PendingConfirmations.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.get", fn ->
       PendingConfirmation
       |> QueryHelpers.where_tenant(actor)
       |> where([c], c.ref == ^ref)
@@ -281,10 +286,10 @@ defmodule Arca.PendingConfirmations do
 
   @doc "The person's open, unexpired records in the actor's athanor, oldest first."
   @spec list_open(Prima.Actor.t(), String.t()) ::
-          {:ok, [row()]} | {:error, :no_athanor | :database_error}
+          {:ok, [row()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list_open(%Prima.Actor{athanor_id: athanor_id} = actor, user_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PendingConfirmations.list_open", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.PendingConfirmations.list_open", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       {:ok,
@@ -333,6 +338,8 @@ defmodule Arca.PendingConfirmations do
   # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person or a credential.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def void_all(query) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, refs} =
@@ -347,12 +354,14 @@ defmodule Arca.PendingConfirmations do
   @doc false
   @spec delete_all!() :: [String.t()]
   # A declared restore's delete, in its transaction
-  # (`Arca.SecurityTransitions.restore/1`): every record, open or ended,
+  # (`Arca.SecurityTransitions.restore/2`): every record, open or ended,
   # goes, so no confirmation given before the backup was taken proves a
   # change after it. Answers the refs deleted.
   # arca:unscoped-ok a declared restore deletes every pending confirmation of the server.
   # arca:db-raise-ok a transaction step: its caller rescues around the transaction.
   def delete_all! do
+    Arca.Repo.Errors.bound!()
+
     {_count, refs} = Arca.Repo.delete_all(from(c in PendingConfirmation, select: c.ref))
     Enum.sort(refs || [])
   end

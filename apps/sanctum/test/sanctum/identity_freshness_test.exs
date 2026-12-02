@@ -43,11 +43,11 @@ defmodule Sanctum.IdentityFreshnessTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     exposure!(:public)
-    Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable())
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable(instance()))
 
     on_exit(fn ->
       Prima.Test.RateLimiter.reset!()
-      Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable())
+      Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable(instance()))
     end)
 
     dir = DirectoryServer.start!(tls)
@@ -57,9 +57,10 @@ defmodule Sanctum.IdentityFreshnessTest do
   # ---- fixtures ----------------------------------------------------------------
 
   # How far this server reaches, restored after the case.
-  defp exposure!(exposure), do: Prima.Test.Env.put_app_env(:sanctum, :exposure, exposure)
+  defp exposure!(exposure), do: Sanctum.TestContext.change_values!(&%{&1 | exposure: exposure})
 
-  defp system, do: Prima.Actor.system()
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+  defp system, do: Prima.Actor.system(instance())
 
   # A person of this home, made by its row alone.
   defp person! do
@@ -103,10 +104,11 @@ defmodule Sanctum.IdentityFreshnessTest do
     hash = :crypto.strong_rand_bytes(32)
 
     case SessionStorage.create_session(
+           instance(),
            hash,
            %{
              user_id: user_id,
-             address: Sanctum.private_address(),
+             address: Sanctum.private_address(instance()),
              provider: "cyfr",
              kid: kid,
              head: head,
@@ -124,7 +126,7 @@ defmodule Sanctum.IdentityFreshnessTest do
 
   # A device of the account paired here, at `head`, with its certificate.
   defp device!(person, account, {pub, _priv}, head) do
-    athanor = Prima.Actor.in_athanor("ath_if_#{System.unique_integer([:positive])}")
+    athanor = Prima.Actor.in_athanor(instance(), "ath_if_#{System.unique_integer([:positive])}")
     kid = Prima.Identity.Key.kid(pub)
 
     {:ok, client} =
@@ -179,11 +181,13 @@ defmodule Sanctum.IdentityFreshnessTest do
       dir: dir,
       account: alice
     } do
-      assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
-      assert {:refused, :identity_stale} = IdentityFreshness.fresh!(alice.identifier)
+      assert {:refused, :identity_stale} = IdentityFreshness.fresh?(instance(), alice.identifier)
+      assert {:refused, :identity_stale} = IdentityFreshness.fresh!(instance(), alice.identifier)
       assert DirectoryServer.requests() == []
 
-      assert {:ok, head} = IdentityFreshness.fresh!(alice.identifier, directory: dir.url)
+      assert {:ok, head} =
+               IdentityFreshness.fresh!(instance(), alice.identifier, directory: dir.url)
+
       assert head.head_hash == DirectoryServer.head(alice)
       assert head.directory_url == dir.url
       assert head.genesis == Prima.Identity.canonical(hd(alice.log))
@@ -193,7 +197,7 @@ defmodule Sanctum.IdentityFreshnessTest do
 
       # Within the bound the cache answers, with no request.
       _requests = DirectoryServer.requests()
-      assert {:ok, ^head} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, ^head} = IdentityFreshness.fresh?(instance(), alice.identifier)
       assert DirectoryServer.requests() == []
     end
 
@@ -212,7 +216,7 @@ defmodule Sanctum.IdentityFreshnessTest do
 
       capture_log(fn ->
         assert {:refused, :identity_stale} =
-                 IdentityFreshness.fresh!(alice.identifier, directory: elsewhere.url)
+                 IdentityFreshness.fresh!(instance(), alice.identifier, directory: elsewhere.url)
       end)
 
       assert cached(alice.identifier) == nil
@@ -229,10 +233,11 @@ defmodule Sanctum.IdentityFreshnessTest do
 
         capture_log(fn ->
           assert {:refused, :identity_stale} =
-                   IdentityFreshness.fresh!(alice.identifier, directory: dir.url),
+                   IdentityFreshness.fresh!(instance(), alice.identifier, directory: dir.url),
                  "#{exposure}"
 
-          assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
+          assert {:refused, :identity_stale} =
+                   IdentityFreshness.fresh?(instance(), alice.identifier)
         end)
       end
 
@@ -261,7 +266,7 @@ defmodule Sanctum.IdentityFreshnessTest do
       alice = DirectoryServer.remove_key!(dir.dir, alice, DirectoryServer.kid(removed))
       aged!(alice.identifier)
 
-      assert {:ok, head} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, head} = IdentityFreshness.fresh?(instance(), alice.identifier)
       assert head.head_hash == DirectoryServer.head(alice)
 
       assert [%{target: target}] = DirectoryServer.requests()
@@ -293,7 +298,7 @@ defmodule Sanctum.IdentityFreshnessTest do
       DirectoryServer.publish(dir.dir, alice.identifier, alice.log)
       aged!(alice.identifier)
 
-      assert {:ok, %{head_hash: new}} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, %{head_hash: new}} = IdentityFreshness.fresh?(instance(), alice.identifier)
       assert new == DirectoryServer.head(alice)
 
       assert {:ok, state} =
@@ -324,7 +329,7 @@ defmodule Sanctum.IdentityFreshnessTest do
       alice = DirectoryServer.recover!(dir.dir, alice)
       aged!(alice.identifier)
 
-      assert {:ok, %{head_hash: new}} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, %{head_hash: new}} = IdentityFreshness.fresh?(instance(), alice.identifier)
       assert new == DirectoryServer.head(alice)
       refute bound in sessions(person.id)
       assert standing(paired) == {false, "revoked"}
@@ -335,7 +340,7 @@ defmodule Sanctum.IdentityFreshnessTest do
       aged!(alice.identifier)
       head = DirectoryServer.head(alice)
 
-      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(instance(), alice.identifier)
       assert {:ok, %{fresh: true}} = DirectoryHeads.fresh(system(), alice.identifier, 300)
       assert [%{target: "/directory/v1/" <> _}] = Enum.take(DirectoryServer.requests(), -1)
       assert DirectoryServer.log(dir.dir, alice.identifier) == alice.log
@@ -356,7 +361,8 @@ defmodule Sanctum.IdentityFreshnessTest do
 
         log =
           capture_log(fn ->
-            assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
+            assert {:refused, :identity_stale} =
+                     IdentityFreshness.fresh?(instance(), alice.identifier)
           end)
 
         assert log =~ "not_descendant", "#{exposure}"
@@ -381,7 +387,8 @@ defmodule Sanctum.IdentityFreshnessTest do
 
         log =
           capture_log(fn ->
-            assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
+            assert {:refused, :identity_stale} =
+                     IdentityFreshness.fresh?(instance(), alice.identifier)
           end)
 
         assert log =~ "unverified", "#{exposure}"
@@ -413,7 +420,7 @@ defmodule Sanctum.IdentityFreshnessTest do
       alice = DirectoryServer.remove_key!(dir.dir, alice, kid)
       aged!(alice.identifier)
 
-      assert {:ok, head} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, head} = IdentityFreshness.fresh?(instance(), alice.identifier)
       [_genesis, _device, passkey_added, second_added, _removed] = alice.log
       assert {:ok, keys} = IdentityFreshness.keys(head)
 
@@ -424,13 +431,16 @@ defmodule Sanctum.IdentityFreshnessTest do
 
       # A first read of the same log keeps the same.
       Arca.Repo.delete_all(from(h in DirectoryHead, where: h.identifier == ^alice.identifier))
-      assert {:ok, reread} = IdentityFreshness.fresh!(alice.identifier, directory: dir.url)
+
+      assert {:ok, reread} =
+               IdentityFreshness.fresh!(instance(), alice.identifier, directory: dir.url)
+
       assert IdentityFreshness.keys(reread) == {:ok, keys}
 
       # A recovery lists its keys from its own time, their makers unknown.
       alice = DirectoryServer.recover!(dir.dir, alice)
       aged!(alice.identifier)
-      assert {:ok, recovered} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, recovered} = IdentityFreshness.fresh?(instance(), alice.identifier)
       recover = List.last(alice.log)
 
       assert {:ok, [%{key: %{kid: recovered_kid}, added_at: recovered_at, aaguid: nil}]} =
@@ -457,7 +467,7 @@ defmodule Sanctum.IdentityFreshnessTest do
       DirectoryServer.tombstone(dir.dir, alice.identifier)
 
       capture_log(fn ->
-        assert {:refused, :identity_gone} = IdentityFreshness.fresh!(alice.identifier)
+        assert {:refused, :identity_gone} = IdentityFreshness.fresh!(instance(), alice.identifier)
       end)
 
       refute bound in sessions(person.id)
@@ -465,8 +475,8 @@ defmodule Sanctum.IdentityFreshnessTest do
       assert %DateTime{} = cached(alice.identifier).gone_at
 
       _ = DirectoryServer.requests()
-      assert {:refused, :identity_gone} = IdentityFreshness.fresh?(alice.identifier)
-      assert {:refused, :identity_gone} = IdentityFreshness.fresh!(alice.identifier)
+      assert {:refused, :identity_gone} = IdentityFreshness.fresh?(instance(), alice.identifier)
+      assert {:refused, :identity_gone} = IdentityFreshness.fresh!(instance(), alice.identifier)
       assert DirectoryServer.requests() == []
       assert {:error, :stale_head} = session(person.id, DirectoryServer.kid(device), head)
     end
@@ -478,7 +488,7 @@ defmodule Sanctum.IdentityFreshnessTest do
       DirectoryServer.tombstone(dir.dir, alice.identifier)
 
       assert {:refused, :identity_gone} =
-               IdentityFreshness.fresh!(alice.identifier, directory: dir.url)
+               IdentityFreshness.fresh!(instance(), alice.identifier, directory: dir.url)
 
       assert cached(alice.identifier) == nil
     end
@@ -496,16 +506,17 @@ defmodule Sanctum.IdentityFreshnessTest do
 
       log =
         capture_log(fn ->
-          assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
+          assert {:refused, :identity_stale} =
+                   IdentityFreshness.fresh?(instance(), alice.identifier)
         end)
 
       assert log =~ "freshness bound"
 
       exposure!(:private)
-      Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable())
+      Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable(instance()))
 
-      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(alice.identifier)
-      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh!(alice.identifier)
+      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(instance(), alice.identifier)
+      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh!(instance(), alice.identifier)
     end
 
     test "only a directory that did not answer is an outage: a transport failure, a 5xx or a 429",
@@ -523,11 +534,12 @@ defmodule Sanctum.IdentityFreshnessTest do
 
       for answer <- outages do
         DirectoryServer.answer_reads(dir.dir, alice.identifier, answer)
-        Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable())
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable(instance()))
         aged!(alice.identifier)
 
         capture_log(fn ->
-          assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(alice.identifier),
+          assert {:ok, %{head_hash: ^head}} =
+                   IdentityFreshness.fresh?(instance(), alice.identifier),
                  inspect(answer)
         end)
       end
@@ -543,11 +555,12 @@ defmodule Sanctum.IdentityFreshnessTest do
 
       for answer <- answered do
         DirectoryServer.answer_reads(dir.dir, alice.identifier, answer)
-        Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable())
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable(instance()))
         aged!(alice.identifier)
 
         capture_log(fn ->
-          assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier),
+          assert {:refused, :identity_stale} =
+                   IdentityFreshness.fresh?(instance(), alice.identifier),
                  inspect(answer)
         end)
       end
@@ -565,16 +578,17 @@ defmodule Sanctum.IdentityFreshnessTest do
       flush_resolved()
 
       capture_log(fn ->
-        assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
+        assert {:refused, :identity_stale} =
+                 IdentityFreshness.fresh?(instance(), alice.identifier)
       end)
 
       assert_received {:resolved, "dir-a.test"}
-      assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:refused, :identity_stale} = IdentityFreshness.fresh?(instance(), alice.identifier)
       refute_received {:resolved, _}
 
       exposure!(:private)
       head = DirectoryServer.head(alice)
-      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(alice.identifier)
+      assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(instance(), alice.identifier)
       refute_received {:resolved, _}
     end
 
@@ -588,11 +602,12 @@ defmodule Sanctum.IdentityFreshnessTest do
 
       Arca.Repo.transaction(fn ->
         capture_log(fn ->
-          assert {:refused, :identity_stale} = IdentityFreshness.fresh?(alice.identifier)
+          assert {:refused, :identity_stale} =
+                   IdentityFreshness.fresh?(instance(), alice.identifier)
         end)
 
         exposure!(:private)
-        assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(alice.identifier)
+        assert {:ok, %{head_hash: ^head}} = IdentityFreshness.fresh?(instance(), alice.identifier)
       end)
 
       assert DirectoryServer.requests() == []
@@ -601,11 +616,11 @@ defmodule Sanctum.IdentityFreshnessTest do
 
   test "only the directory client's options are taken", %{account: alice} do
     assert_raise ArgumentError, ~r/does not take/, fn ->
-      IdentityFreshness.fresh?(alice.identifier, directory: "https://dir-a.test")
+      IdentityFreshness.fresh?(instance(), alice.identifier, directory: "https://dir-a.test")
     end
 
     assert_raise ArgumentError, ~r/does not take/, fn ->
-      IdentityFreshness.fresh!(alice.identifier, genesis: "{}")
+      IdentityFreshness.fresh!(instance(), alice.identifier, genesis: "{}")
     end
   end
 end

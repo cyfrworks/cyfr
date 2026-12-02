@@ -15,6 +15,7 @@ defmodule Sanctum.AccountKeysTest do
   use ExUnit.Case, async: false
 
   alias Arca.Schemas.User
+  alias Arca.Test.SuiteBoot
   alias Sanctum.{AccountKeys, Context, Session}
   alias Sanctum.Test.DirectoryServer
 
@@ -23,7 +24,7 @@ defmodule Sanctum.AccountKeysTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Sanctum.TestContext.change_values!(&%{&1 | exposure: :public})
 
     person = person!()
     %{account: account, dir: dir} = DirectoryServer.member!(person.id)
@@ -56,10 +57,11 @@ defmodule Sanctum.AccountKeysTest do
 
     :ok =
       Arca.SessionStorage.create_session(
+        SuiteBoot.instance(),
         hash,
         %{
           user_id: person.id,
-          address: Sanctum.private_address(),
+          address: Sanctum.private_address(SuiteBoot.instance()),
           provider: "passkey",
           kid: kid,
           head: DirectoryServer.head(account),
@@ -71,13 +73,14 @@ defmodule Sanctum.AccountKeysTest do
         verify: fn _rows -> :ok end
       )
 
-    {:ok, rows} = Arca.SessionStorage.list_live(person.id)
+    {:ok, rows} = Arca.SessionStorage.list_live(SuiteBoot.instance(), person.id)
     %{hash: hash, id: Enum.find(rows, &(&1.token_hash == hash)).id}
   end
 
   # The device's client here, named as its hello named it.
   defp paired!(person, account, {pub, _priv}, name) do
-    athanor = Prima.Actor.in_athanor("ath_ak_#{System.unique_integer([:positive])}")
+    athanor =
+      Prima.Actor.in_athanor(SuiteBoot.instance(), "ath_ak_#{System.unique_integer([:positive])}")
 
     {:ok, _client} =
       Arca.PairedClients.record(athanor, %{
@@ -104,6 +107,7 @@ defmodule Sanctum.AccountKeysTest do
   defp ctx(person, own_hash),
     do:
       Context.build(
+        instance: SuiteBoot.instance(),
         user_id: person.id,
         auth_method: :session,
         authenticated: true,
@@ -190,9 +194,9 @@ defmodule Sanctum.AccountKeysTest do
     assert {:error, :not_found} = Session.end_own(ctx(person, own.hash), "ses_unknown")
     assert :ok = Session.end_own(ctx(person, own.hash), other.id)
 
-    {:ok, rows} = Arca.SessionStorage.list_live(person.id)
+    {:ok, rows} = Arca.SessionStorage.list_live(SuiteBoot.instance(), person.id)
     assert Enum.map(rows, & &1.id) == [own.id]
-    {:ok, stranger_rows} = Arca.SessionStorage.list_live(stranger.id)
+    {:ok, stranger_rows} = Arca.SessionStorage.list_live(SuiteBoot.instance(), stranger.id)
     assert Enum.map(stranger_rows, & &1.id) == [theirs.id]
   end
 
@@ -212,10 +216,19 @@ defmodule Sanctum.AccountKeysTest do
     paired!(person, account, device, "Moon's terminal")
 
     {:ok, clients} =
-      Arca.PairedClients.list(Prima.Actor.system(), user_id: person.id, standing: :all)
+      Arca.PairedClients.list(Prima.Actor.system(SuiteBoot.instance()),
+        user_id: person.id,
+        standing: :all
+      )
 
     client = Enum.find(clients, &(&1.kid == kid))
-    {:ok, _} = Arca.PairedClients.revoke(Prima.Actor.in_athanor(client.athanor_id), client.id)
+
+    {:ok, _} =
+      Arca.PairedClients.revoke(
+        Prima.Actor.in_athanor(SuiteBoot.instance(), client.athanor_id),
+        client.id
+      )
+
     assert {:ok, %{keys: keys}} = AccountKeys.list(ctx(person, nil))
     row = Enum.find(keys, &(&1.kid == kid))
     assert row.name == "Moon's terminal"

@@ -13,13 +13,15 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
   } do
     Cyfr.Test.Settings.put("mcp_subscription_max_concurrent", 1)
     Cyfr.Test.Settings.put("mcp_subscription_max_ms", 50)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
     # The lease can be lost after the ingress admitted the request.
     # Separate authentication from controller dispatch to put that loss
-    # between them.
+    # between them; the conn is admitted for the suite's CYFR as the
+    # ingress admits one.
     authenticated =
       conn
+      |> CyfrWeb.ConnCase.admitted()
       |> CyfrWeb.Plugs.CallIdentity.call([])
       |> CyfrWeb.Plugs.Authenticate.call(
         CyfrWeb.Plugs.Authenticate.init(errors: Emissary.Web.MCPError)
@@ -43,7 +45,7 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
       )
 
     on_exit(fn -> :telemetry.detach(lost) end)
-    Arca.ControlPlane.record(:lost)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
     first = Emissary.Web.MCPController.handle(authenticated, message())
 
     assert first.status == 400
@@ -65,7 +67,7 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
                )
              )
 
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
 
     # Keep both the credential and the HTTP process, which own the slot.
     second = first |> recycle() |> mcp_post(message())

@@ -4,8 +4,8 @@
 defmodule Prima.Actor do
   @moduledoc """
   Who work runs for. An actor is the projection of a `Sanctum.Context` that
-  Arca's facades and the bus accept, and what an assignment carries to a
-  worker: the tenant (`athanor_id`), the person (`user_id`), the ingress
+  Arca's facades and the bus accept: the CYFR it acts in (`instance`), the
+  tenant (`athanor_id`), the person (`user_id`), the ingress
   request that started it (`request_id`), whether the caller authenticated
   (`authenticated`), the caller's resolved address (`client_ip`), the
   authorization plane the call is on (`plane`), whether the originating
@@ -14,6 +14,13 @@ defmodule Prima.Actor do
   (`system`) and whether the person holds the platform-admin capability
   (`platform_admin`). It attributes work and authorizes nothing: what an
   execution may do is its authority's (`Prima.Authority`).
+
+  `instance` is the opening of the CYFR the actor acts in
+  (`Prima.Instance`), and every actor names one: Arca reaches that CYFR's
+  file and no other for it (`Arca.Instance.bind/3`), and refuses an actor
+  whose opening has ended with `{:error, :instance_closed}`. It comes from
+  the route a request arrived by, or from the opening a process started or
+  claimed its work under, never from a caller's argument.
 
   `plane` is `:external` for every real ingress and `:guest` once the
   context has entered a WASM closure (`Sanctum.Context.enter_guest/1`); an
@@ -46,16 +53,21 @@ defmodule Prima.Actor do
   On the wire (`to_wire/1`) an actor is a JCS-ready map with string keys
   carrying exactly four members: `authenticated`, always present, and
   `user_id`, `request_id` and `client_ip`, each only when it is set. The
-  athanor is a top-level field of the assignment, and the plane, the
-  anonymous flag, the scope, the system flag and the platform-admin
-  capability never cross the wire: `from_wire/1` refuses all five as
-  unknown members and yields their defaults. A worker holds only the authority its assignment was issued
-  with, so the two members that would let a returned actor read another
-  tenant's rows or write a shared path are exactly the two the decoder
-  will not take from it.
+  CYFR and the athanor are not members (the athanor is a top-level field
+  of the assignment), and the plane, the anonymous flag, the scope, the
+  system flag and the platform-admin capability never cross the wire:
+  `from_wire/1` refuses them as unknown members. **A wire actor is not a
+  live actor:** `from_wire/1` answers a `Prima.Actor.Wire`, the four
+  members alone, never a `%Prima.Actor{}`, so nothing a worker hands back
+  names a CYFR, reads another tenant's rows or writes a shared path, and
+  no Arca facade or bus topic takes it.
   """
 
-  defstruct user_id: nil,
+  alias Prima.Actor.Wire
+
+  @enforce_keys [:instance]
+  defstruct instance: nil,
+            user_id: nil,
             request_id: nil,
             authenticated: false,
             client_ip: nil,
@@ -79,6 +91,7 @@ defmodule Prima.Actor do
   @type scope :: Prima.TenancyScope.t()
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t(),
           user_id: String.t() | nil,
           request_id: String.t() | nil,
           authenticated: boolean(),
@@ -100,20 +113,27 @@ defmodule Prima.Actor do
   caller asked for — provisioning a seeded tree, sweeping storage,
   recovering after a restart.
 
-  It carries no tenant and no person, `scope: :platform` so it reads
-  across athanors, and `system: true` so it may mutate the seed, global
-  and tenant-reserved paths. `authenticated: false`, because nothing
+  It acts in `instance` alone, carries no tenant and no person,
+  `scope: :platform` so it reads across that CYFR's athanors and no other
+  CYFR's, and `system: true` so it may mutate the seed, global and
+  tenant-reserved paths. `authenticated: false`, because nothing
   authenticated: its authority is the `system` flag, never a credential
   someone presented.
 
   An internal task that works inside one athanor narrows this actor rather
   than widening a caller's:
-  `%{Prima.Actor.system() | athanor_id: id, scope: :athanor}` keeps the
-  system authority and gives up the cross-tenant read.
+  `%{Prima.Actor.system(instance) | athanor_id: id, scope: :athanor}` keeps
+  the system authority and gives up the cross-tenant read.
   """
-  @spec system() :: t()
-  def system do
-    %__MODULE__{athanor_id: nil, authenticated: false, scope: :platform, system: true}
+  @spec system(Prima.Instance.t()) :: t()
+  def system(%Prima.Instance{} = instance) do
+    %__MODULE__{
+      instance: instance,
+      athanor_id: nil,
+      authenticated: false,
+      scope: :platform,
+      system: true
+    }
   end
 
   @doc """
@@ -122,42 +142,62 @@ defmodule Prima.Actor do
   MAC-verified host call naming its attempt, a schedule's own occurrence
   row, a recovery scan already narrowed to one athanor.
 
-  It carries the athanor and nothing else — `scope: :athanor`, so it
-  reads only that tenant, and `system: false`, so it may not mutate a
-  seed, global or tenant-reserved path. The server's own work uses
-  `system/0` or its documented narrowing instead, and a request's actor
-  comes from the context the identity domain established.
+  It acts in `instance` and carries the athanor and nothing else —
+  `scope: :athanor`, so it reads only that tenant, and `system: false`, so
+  it may not mutate a seed, global or tenant-reserved path. The server's
+  own work uses `system/1` or its documented narrowing instead, and a
+  request's actor comes from the context the identity domain established.
   """
-  @spec in_athanor(String.t()) :: t()
-  def in_athanor(athanor_id) when is_binary(athanor_id) and athanor_id != "" do
-    %__MODULE__{athanor_id: athanor_id, scope: :athanor, system: false}
-  end
-
-  @doc "The actor as its wire map: the four wire members and nothing else."
-  @spec to_wire(t()) :: %{optional(String.t()) => String.t() | boolean()}
-  def to_wire(%__MODULE__{} = actor) do
-    %{"authenticated" => actor.authenticated}
-    |> put_set("user_id", actor.user_id)
-    |> put_set("request_id", actor.request_id)
-    |> put_set("client_ip", actor.client_ip)
+  @spec in_athanor(Prima.Instance.t(), String.t()) :: t()
+  def in_athanor(%Prima.Instance{} = instance, athanor_id)
+      when is_binary(athanor_id) and athanor_id != "" do
+    %__MODULE__{instance: instance, athanor_id: athanor_id, scope: :athanor, system: false}
   end
 
   @doc """
-  An actor back from its wire map. Fail-closed: a member other than the
-  four, a missing or non-boolean `authenticated`, or a present member that
-  is not a string of 1 to 256 bytes is `{:error, :invalid_actor}`. An absent
-  `user_id`, `request_id` or `client_ip` is nil. `athanor_id`, `plane`,
-  `anonymous`, `scope`, `system` and `platform_admin` are not wire
-  members: present, they are refused as unknown; the decoded actor carries
-  their defaults, so what comes back from a worker is athanor-scoped, not
-  the system and no platform admin.
+  The four wire members of `actor` (`Prima.Actor.Wire`), what an
+  assignment carries to a worker: the CYFR, the athanor and every
+  authority left behind.
   """
-  @spec from_wire(term()) :: {:ok, t()} | {:error, :invalid_actor}
+  @spec wire(t()) :: Wire.t()
+  def wire(%__MODULE__{} = actor) do
+    %Wire{
+      user_id: actor.user_id,
+      request_id: actor.request_id,
+      authenticated: actor.authenticated,
+      client_ip: actor.client_ip
+    }
+  end
+
+  @doc """
+  The actor as its wire map: the four wire members and nothing else. A
+  live actor is projected through `wire/1` first.
+  """
+  @spec to_wire(t() | Wire.t()) :: %{optional(String.t()) => String.t() | boolean()}
+  def to_wire(%__MODULE__{} = actor), do: actor |> wire() |> to_wire()
+
+  def to_wire(%Wire{} = wire) do
+    %{"authenticated" => wire.authenticated}
+    |> put_set("user_id", wire.user_id)
+    |> put_set("request_id", wire.request_id)
+    |> put_set("client_ip", wire.client_ip)
+  end
+
+  @doc """
+  A wire actor back from its wire map: a `Prima.Actor.Wire`, never a live
+  actor. Fail-closed: a member other than the four, a missing or
+  non-boolean `authenticated`, or a present member that is not a string of
+  1 to 256 bytes is `{:error, :invalid_actor}`. An absent `user_id`,
+  `request_id` or `client_ip` is nil. `instance`, `athanor_id`, `plane`,
+  `anonymous`, `scope`, `system` and `platform_admin` are not wire
+  members: present, they are refused as unknown.
+  """
+  @spec from_wire(term()) :: {:ok, Wire.t()} | {:error, :invalid_actor}
   def from_wire(%{"authenticated" => authenticated} = wire) when is_boolean(authenticated) do
     with [] <- Map.keys(wire) -- @keys,
          true <- Enum.all?(@optional, &optional_string?(wire, &1)) do
       {:ok,
-       %__MODULE__{
+       %Wire{
          user_id: wire["user_id"],
          request_id: wire["request_id"],
          authenticated: authenticated,

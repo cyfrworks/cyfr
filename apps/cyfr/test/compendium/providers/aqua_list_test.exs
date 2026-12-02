@@ -79,15 +79,10 @@ defmodule Compendium.Providers.AquaListTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "aqua_list_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     n = System.unique_integer([:positive])
@@ -95,6 +90,7 @@ defmodule Compendium.Providers.AquaListTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Arca.Test.SuiteBoot.instance(),
         %{name: "Aqua list #{n}", owner_user_id: user, created_by: user},
         ["aqua-list-#{n}"]
       )
@@ -106,14 +102,7 @@ defmodule Compendium.Providers.AquaListTest do
 
   # The storage adapter for the rest of the test.
   defp storage!(adapter) do
-    original = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, adapter)
-
-    on_exit(fn ->
-      if original,
-        do: Application.put_env(:arca, :storage_adapter, original),
-        else: Application.delete_env(:arca, :storage_adapter)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, adapter)
   end
 
   defp list(ctx), do: Aqua.Ops.call_tool("aqua", ctx, %{"action" => "list", "detail" => true})

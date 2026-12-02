@@ -3,7 +3,7 @@
 
 defmodule Arca.OneFenceTest do
   @moduledoc """
-  A holder-only write has one fence, `Arca.Repo.owned/2` and `owned/3`, and
+  A holder-only write has one fence, `Arca.Repo.owned/3` and `owned/4`, and
   a transaction's `{:ok, value}` or rollback one reading,
   `Arca.Repo.committed/1`: no Arca module writes its own copy of either.
 
@@ -17,7 +17,7 @@ defmodule Arca.OneFenceTest do
       `Arca.ControlPlane.verify_held/1`: directly, or through a function of
       its own or a public function of another module that does, called or
       captured (`&fun/1`, `&Mod.fun/1`) and applied or passed on. A call of
-      `Arca.Repo.owned/2` or `owned/3` is not one: the write it runs is the
+      `Arca.Repo.owned/3` or `owned/4` is not one: the write it runs is the
       caller's code;
     * a **reading** is a set of clauses (a `case`, a `fn`, or a function's
       own clauses) holding both `{:ok, value} -> value` and
@@ -34,8 +34,8 @@ defmodule Arca.OneFenceTest do
   @owners [[:Arca, :Repo], [:Arca, :ControlPlane]]
 
   # Functions that check the member's slot inside a transaction they open,
-  # each with refusals, locks or answers of its own that `owned/2` and
-  # `owned/3` do not carry.
+  # each with refusals, locks or answers of its own that `owned/3` and
+  # `owned/4` do not carry.
   @fences %{
     {"arca/agent_storage.ex", "replace_projection/4"} =>
       "a projection replace under an attempt's provisioning claim, checked inside the projection's own transaction (`Arca.ProvisioningClaims.hold?/4`)",
@@ -50,26 +50,26 @@ defmodule Arca.OneFenceTest do
     {"arca/turn_storage.ex", "accept_message/3"} =>
       "a crew delivery's acceptance carries the consumer's receipt, judged under its job claim and slot as `record/4` judges one (`Arca.ConsumerReceipts.record!/4`), so the receipt lands exactly when the row does; the server's post of a wait carries the nudging job's claim and the member's slot, judged last in the same transaction, so a claim or slot lost lands no post; any other acceptance checks no slot",
     {"arca/budget_reservations.ex", "charge/5"} =>
-      "a charge: the authorizing attempt and the reservation judged first, each refused as itself, then the slot checked with the charge's runner, the owner of the slot verified (`Arca.ControlPlane.claimant!/1`)",
+      "a charge: the authorizing attempt and the reservation judged first, each refused as itself, then the slot checked with the charge's runner, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "start/3"} =>
-      "a turn's start: the turn's fence, root and thread claim judged first, then the slot checked with the runner it names, the owner of the slot verified (`Arca.ControlPlane.claimant!/1`)",
+      "a turn's start: the turn's fence, root and thread claim judged first, then the slot checked with the runner it names, the owner of the slot verified (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "takeover/3"} =>
-      "a turn's recovery: the turn, its recovery spend and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/1`)",
+      "a turn's recovery: the turn, its recovery spend and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/2`)",
     {"arca/turn_storage.ex", "pause_recovered/3"} =>
-      "a recovered turn set down: the turn, its work lock and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/1`)",
+      "a recovered turn set down: the turn, its work lock and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/2`)",
     {"arca/cron_schedule.ex", "guarded/4"} =>
-      "a generic schedule writer: the row locked tenant-scoped first, then the slot checked (`slot_fence/0`)",
-    {"arca/decision_log.ex", "write_admission/2"} =>
-      "a decision's write: the slot checked first in a transaction under the audit write turn and the writer's pool deadline, which `owned/2` does not carry, and a refusal answered as an audit failure",
-    {"arca/decision_log.ex", "write_completion/4"} =>
-      "a completion's write: the slot checked first in a transaction under the audit write turn and the writer's pool deadline, which `owned/2` does not carry, and a refusal answered as an audit failure",
-    {"arca/job_claims.ex", "under_slot/2"} =>
+      "a generic schedule writer: the row locked tenant-scoped first, then the slot checked (`slot_fence/1`)",
+    {"arca/decision_log.ex", "write_admission/3"} =>
+      "a decision's write: the slot checked first in a transaction under the audit write turn and the writer's pool deadline, which `owned/3` does not carry, and a refusal answered as an audit failure",
+    {"arca/decision_log.ex", "write_completion/5"} =>
+      "a completion's write: the slot checked first in a transaction under the audit write turn and the writer's pool deadline, which `owned/3` does not carry, and a refusal answered as an audit failure",
+    {"arca/job_claims.ex", "under_slot/3"} =>
       "a job claim's take, renewal or release under the slot checked with the claim's owner, which may name the slot's activation as its prefix, answering the claim's own `{:busy, row}`, `:lapsed` and `:taken` as well as its row",
-    {"arca/execution.ex", "admit/4"} =>
-      "an admission: the athanor's standing first, then the slot checked with the attempt's holder (`Arca.ControlPlane.claimant!/1`), the execution-then-attempt locks after, and the slot checked again before its event (`Arca.ControlPlane.verify_member!/0`)",
-    {"arca/fenced_publication.ex", "publish/4"} =>
+    {"arca/execution.ex", "admit/5"} =>
+      "an admission: the athanor's standing first, then the slot checked with the attempt's holder (`Arca.ControlPlane.claimant!/2`), the execution-then-attempt locks after, and the slot checked again before its event (`Arca.ControlPlane.verify_member!/1`)",
+    {"arca/fenced_publication.ex", "publish/5"} =>
       "a publication under the writer's slot inside the publication step, with its declared refusals (`:stale`, `:budget`)",
-    {"arca/fenced_publication.ex", "remove/4"} =>
+    {"arca/fenced_publication.ex", "remove/5"} =>
       "a removal under the writer's slot inside the publication step, with its declared refusals (`:stale`, `:budget`)",
     {"arca/file_offers.ex", "commit_acceptance/5"} =>
       "an acceptance's second step, under the slot its first step read, beside the offer's own turn",
@@ -77,18 +77,18 @@ defmodule Arca.OneFenceTest do
       "a claim's take, which answers `{:busy, row}` as well as `{:ok, row}` and commits either, under the caller's slot",
     {"arca/provisioning_claims.ex", "under_slot/2"} =>
       "a write whose answer commits whatever it is, under the caller's slot",
-    {"arca/schedule_occurrences.ex", "claim/3"} =>
-      "an occurrence claim: the schedule row locked first, then the slot checked with its claimant, which must be the slot's owner (`Arca.ControlPlane.claimant!/1`)",
+    {"arca/schedule_occurrences.ex", "claim/4"} =>
+      "an occurrence claim: the schedule row locked first, then the slot checked with its claimant, which must be the slot's owner (`Arca.ControlPlane.claimant!/2`)",
     {"arca/schedule_occurrences.ex", "recover/4"} =>
-      "a recoverer's take of an abandoned occurrence, under the slot checked with its claimant (`Arca.ControlPlane.claimant!/1`), answering `:held` to the loser as well as `:ok`",
-    {"arca/schedule_occurrences.ex", "ending/3"} =>
-      "an occurrence's end (`finish/6`, `settle_dead/5`): the occurrence row locked first, then the slot checked (`Arca.CronSchedule.slot_fence/0`), then the compare-and-set on its claimant and execution",
-    {"arca/security_transitions.ex", "run/3"} =>
-      "a denial or an allow under the slot its caller names, within the transitions' one-minute deadline, which `owned/3`'s default checkout does not carry",
-    {"arca/security_transitions.ex", "restore/1"} =>
+      "a recoverer's take of an abandoned occurrence, under the slot checked with its claimant (`Arca.ControlPlane.claimant!/2`), answering `:held` to the loser as well as `:ok`",
+    {"arca/schedule_occurrences.ex", "ending/4"} =>
+      "an occurrence's end (`finish/6`, `settle_dead/5`): the occurrence row locked first, then the slot checked (`Arca.CronSchedule.slot_fence/1`), then the compare-and-set on its claimant and execution",
+    {"arca/security_transitions.ex", "run/4"} =>
+      "a denial or an allow under the slot its caller names, within the transitions' one-minute deadline, which `owned/4`'s default checkout does not carry",
+    {"arca/security_transitions.ex", "restore/2"} =>
       "the restore transition under the slot the boot names, refused as `:slot_lost`, within its deadline",
-    {"arca/security_transitions/issuance.ex", "owned/1"} =>
-      "a transaction step its callers rescue around: `Arca.ApiKeyStorage.create_key/2` and `Arca.WebhookStorage.create_webhook/2` read a raised unique-index violation as `{:error, :already_exists}`, which `owned/2`'s own rescue would answer `{:error, :database_error}`",
+    {"arca/security_transitions/issuance.ex", "owned/2"} =>
+      "a transaction step its callers rescue around: `Arca.ApiKeyStorage.create_key/3` and `Arca.WebhookStorage.create_webhook/3` read a raised unique-index violation as `{:error, :already_exists}`, which `owned/3`'s own rescue would answer `{:error, :database_error}`",
     {"arca/storage_units.ex", "move_pointer/7"} =>
       "a pointer move: the slot and an attempt's claim row verified under the transaction's write lock, the compare in the update's WHERE",
     {"arca/storage_units.ex", "stamped_retire/4"} =>
@@ -107,11 +107,11 @@ defmodule Arca.OneFenceTest do
 
     # The owners' own definitions are what the scan looks for.
     owners = scan(modules, [])
-    assert {"arca/repo.ex", "owned/3"} in owners.fences
+    assert {"arca/repo.ex", "owned/4"} in owners.fences
     assert {"arca/repo.ex", "committed/1"} in owners.readings
 
     assert fences -- Map.keys(@fences) == [],
-           "these functions open their own slot fence: use Arca.Repo.owned/2 or owned/3, or roster them with why they differ: #{inspect(fences -- Map.keys(@fences))}"
+           "these functions open their own slot fence: use Arca.Repo.owned/3 or owned/4, or roster them with why they differ: #{inspect(fences -- Map.keys(@fences))}"
 
     assert readings -- Map.keys(@readings) == [],
            "these functions read {:ok, value} or roll back themselves: use Arca.Repo.committed/1, or roster them with why they differ: #{inspect(readings -- Map.keys(@readings))}"
@@ -123,7 +123,7 @@ defmodule Arca.OneFenceTest do
            "these rostered readings are gone: remove them from the roster: #{inspect(Map.keys(@readings) -- readings)}"
   end
 
-  test "a fence written another way is still a fence, and a write through owned/2 is not" do
+  test "a fence written another way is still a fence, and a write through owned/3 is not" do
     planted =
       planted_module("arca/planted.ex", ~S'''
       defmodule Arca.Planted do
@@ -152,7 +152,7 @@ defmodule Arca.OneFenceTest do
         # The nine's form, with a comment between the slot read and the
         # transaction, and its own reading.
         defp guarded(write) do
-          with {:ok, slot} <- Arca.ControlPlane.member_slot() do
+          with {:ok, slot} <- Arca.ControlPlane.member_slot(write.instance) do
             # proves the slot first
             Arca.Repo.locking_transaction(fn ->
               case Arca.ControlPlane.verify_held(slot) do
@@ -173,11 +173,11 @@ defmodule Arca.OneFenceTest do
 
         def remote(write) do
           Arca.Repo.locking_transaction(fn ->
-            with :ok <- Arca.CronSchedule.slot_fence(), do: write.()
+            with :ok <- Arca.CronSchedule.slot_fence(write.instance), do: write.()
           end)
         end
 
-        # A reading as a case, and a write through owned/2: only the first
+        # A reading as a case, and a write through owned/3: only the first
         # is a reading, and neither is a fence.
         def read(step) do
           case step.() do
@@ -186,7 +186,7 @@ defmodule Arca.OneFenceTest do
           end
         end
 
-        def through_owned(write), do: Arca.Repo.owned("Arca.Planted", write)
+        def through_owned(write), do: Arca.Repo.owned(write.instance, "Arca.Planted", write)
 
         # The check two local hops away, called; captured and applied inside
         # the transaction; and captured as the transaction's own function.
@@ -382,16 +382,16 @@ defmodule Arca.OneFenceTest do
     hit
   end
 
-  # Code that reaches the slot check. A call of `Arca.Repo.owned/2` or
-  # `owned/3` does not: the write it runs is the caller's code.
+  # Code that reaches the slot check. A call of `Arca.Repo.owned/3` or
+  # `owned/4` does not: the write it runs is the caller's code.
   defp checks?(ast, m, known),
     do: calls?(ast, m, MapSet.reject(known, &match?({[:Arca, :Repo], {:owned, _}}, &1)))
 
   # Code that opens a locking transaction.
   defp opens?(ast, m, known), do: calls?(ast, m, known)
 
-  # A call that opens a transaction, other than `Arca.Repo.owned/2` and
-  # `owned/3`, around code that reaches the check: one of its arguments.
+  # A call that opens a transaction, other than `Arca.Repo.owned/3` and
+  # `owned/4`, around code that reaches the check: one of its arguments.
   defp fence?(clauses, m, checks, openers) do
     opener? = fn call -> not owned?(call) and opens?(bare(call), m, openers) end
     reaches? = &checks?(&1, m, checks)

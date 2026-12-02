@@ -36,7 +36,11 @@ defmodule Compendium.Builds.ClientTest do
   end
 
   defp build(request \\ request(), opts \\ []) do
-    Client.build(request, Keyword.put_new(opts, :deadline, now() + 60_000))
+    Client.build(
+      Arca.Test.SuiteBoot.instance(),
+      request,
+      Keyword.put_new(opts, :deadline, now() + 60_000)
+    )
   end
 
   defp now, do: System.system_time(:millisecond)
@@ -102,7 +106,9 @@ defmodule Compendium.Builds.ClientTest do
       deadline = now() + 60_000
 
       assert {:ok, _built} =
-               Client.build(request(%{resolve: true}), deadline: deadline)
+               Client.build(Arca.Test.SuiteBoot.instance(), request(%{resolve: true}),
+                 deadline: deadline
+               )
 
       # Verified and read by the builder with `Prima.BuilderProtocol`.
       assert [read] = ScriptedBuilder.requests()
@@ -127,6 +133,7 @@ defmodule Compendium.Builds.ClientTest do
       # hold a build to; the grace keeps the request open for its answer.
       assert {:ok, _built} =
                Client.build(
+                 Arca.Test.SuiteBoot.instance(),
                  %{
                    athanor_id: fields["athanor_id"],
                    target_type: String.to_existing_atom(fields["target_type"]),

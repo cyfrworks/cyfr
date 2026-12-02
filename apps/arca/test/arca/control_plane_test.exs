@@ -6,15 +6,19 @@ defmodule Arca.ControlPlaneTest do
   The one `leases` row an opening claims, and the cached standing every
   gate in the product reads.
 
-  The record is process-wide, so each case saves what it finds and puts it
-  back: the suite's other cases read the same term, and a case that leaves
-  its own standing behind would be deciding theirs. The row is the case's
-  own: it is written inside the case's sandbox, and each case names its
-  own node, the BEAM stamped on the row.
+  The record is the suite's opening's, one for the CYFR, so each case
+  saves what it finds and puts it back: the suite's other cases read the
+  same row, and a case that leaves its own standing behind would be
+  deciding theirs. The row is the case's own: it is written inside the
+  case's sandbox, and each case names its own node, the BEAM stamped on
+  the row. The opening's takes are the suite's activation's
+  (`Arca.ControlPlane.take/4`); another opening's, a successor or a peer,
+  are the same transition of the row under another activation, which
+  records nothing in this opening (`Arca.ControlPlane.take_row/3`).
   """
 
-  # Writes the process-wide standing record and the application's claim
-  # switch, so it runs alone and restores both.
+  # Writes the suite's opening's standing record and the application's
+  # claim switch, so it runs alone and restores both.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -22,22 +26,15 @@ defmodule Arca.ControlPlaneTest do
   alias Arca.ControlPlane
   alias Arca.Schemas.Lease
 
-  @standing_key {Arca.ControlPlane, :standing}
-  @generation_key {Arca.ControlPlane, :generation}
-  @slot_key {Arca.ControlPlane, :slot}
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
-    standing = :persistent_term.get(@standing_key, :absent)
-    generation = :persistent_term.get(@generation_key, :absent)
-    slot = :persistent_term.get(@slot_key, :absent)
+    instance = instance()
+    cached = ControlPlane.cached_state(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      restore(@standing_key, standing)
-      restore(@generation_key, generation)
-      restore(@slot_key, slot)
+      ControlPlane.restore_cached_state(instance, cached)
       Application.put_env(:arca, :control_plane_claim_enabled, claim)
     end)
 
@@ -46,92 +43,94 @@ defmodule Arca.ControlPlaneTest do
   end
 
   describe "the hot path" do
-    test "held?/0 answers without a query" do
-      :ok = ControlPlane.record({:held, 60_000})
+    test "held?/1 answers without a query" do
+      :ok = ControlPlane.record(instance(), {:held, 60_000})
 
-      assert assert_queries(0, fn -> ControlPlane.held?() end)
+      assert assert_queries(0, fn -> ControlPlane.held?(instance()) end)
 
       # And the same when it answers no, whichever way it gets there.
-      :ok = ControlPlane.record(:lost)
-      refute assert_queries(0, fn -> ControlPlane.held?() end)
+      :ok = ControlPlane.record(instance(), :lost)
+      refute assert_queries(0, fn -> ControlPlane.held?(instance()) end)
 
       # The one branch that reads anything outside the record reads the
       # deployment's switch, which is an application key and not a query.
       claimed_here(true)
-      :ok = ControlPlane.record(:unclaimed)
-      refute assert_queries(0, fn -> ControlPlane.held?() end)
+      :ok = ControlPlane.record(instance(), :unclaimed)
+      refute assert_queries(0, fn -> ControlPlane.held?(instance()) end)
     end
 
-    test "generation/0 answers without a query" do
-      :ok = ControlPlane.record_generation(7)
-      assert assert_queries(0, fn -> ControlPlane.generation() end) == {:ok, 7}
+    test "generation/1 answers without a query" do
+      :ok = ControlPlane.record_generation(instance(), 7)
+      assert assert_queries(0, fn -> ControlPlane.generation(instance()) end) == {:ok, 7}
 
-      :ok = ControlPlane.forget_generation()
+      :ok = ControlPlane.forget_generation(instance())
       claimed_here(true)
-      assert assert_queries(0, fn -> ControlPlane.generation() end) == {:error, :unavailable}
+
+      assert assert_queries(0, fn -> ControlPlane.generation(instance()) end) ==
+               {:error, :unavailable}
     end
 
     test "a slot won is still answered without a query", %{node: node} do
-      assert {:ok, _slot} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, _slot} = ControlPlane.take(instance(), node, 60_000)
 
-      assert assert_queries(0, fn -> ControlPlane.held?() end)
-      assert assert_queries(0, fn -> ControlPlane.generation() end) == {:ok, 1}
-      assert {:ok, %{node: ^node}} = assert_queries(0, fn -> ControlPlane.held() end)
+      assert assert_queries(0, fn -> ControlPlane.held?(instance()) end)
+      assert assert_queries(0, fn -> ControlPlane.generation(instance()) end) == {:ok, 1}
+      assert {:ok, %{node: ^node}} = assert_queries(0, fn -> ControlPlane.held(instance()) end)
     end
   end
 
   describe "what a member holds" do
     test "a member that has recorded nothing holds nothing while a claimant runs here" do
       claimed_here(true)
-      :ok = ControlPlane.record(:unclaimed)
+      :ok = ControlPlane.record(instance(), :unclaimed)
 
-      refute ControlPlane.held?()
-      assert ControlPlane.generation() == {:error, :unavailable}
+      refute ControlPlane.held?(instance())
+      assert ControlPlane.generation(instance()) == {:error, :unavailable}
     end
 
     test "with no claimant there is no slot to take, so every boot holds and none is fenced" do
       claimed_here(false)
-      :ok = ControlPlane.record(:unclaimed)
-      :ok = ControlPlane.forget_generation()
+      :ok = ControlPlane.record(instance(), :unclaimed)
+      :ok = ControlPlane.forget_generation(instance())
 
-      assert ControlPlane.held?()
-      assert ControlPlane.generation() == :none
+      assert ControlPlane.held?(instance())
+      assert ControlPlane.generation(instance()) == :none
     end
 
     test "a lapse is not held, whatever the deployment's switch says" do
-      :ok = ControlPlane.record(:lost)
+      :ok = ControlPlane.record(instance(), :lost)
 
       claimed_here(false)
-      refute ControlPlane.held?()
+      refute ControlPlane.held?(instance())
 
       claimed_here(true)
-      refute ControlPlane.held?()
+      refute ControlPlane.held?(instance())
     end
   end
 
   describe "the local clock" do
     test "a hold is a duration counted down, and runs out on its own" do
-      :ok = ControlPlane.record({:held, 60})
-      assert ControlPlane.held?()
+      :ok = ControlPlane.record(instance(), {:held, 60})
+      assert ControlPlane.held?(instance())
 
       # sleep-ok: the 60 ms hold under test runs out on the local clock
       Process.sleep(100)
-      refute ControlPlane.held?()
+      refute ControlPlane.held?(instance())
 
       # Recording again is how a renewal is heard; nothing else moves it.
-      :ok = ControlPlane.record({:held, 60_000})
-      assert ControlPlane.held?()
+      :ok = ControlPlane.record(instance(), {:held, 60_000})
+      assert ControlPlane.held?(instance())
     end
 
     test "a hold of no time left is already over" do
-      :ok = ControlPlane.record({:held, 0})
-      refute ControlPlane.held?()
+      :ok = ControlPlane.record(instance(), {:held, 0})
+      refute ControlPlane.held?(instance())
     end
 
     test "the countdown is monotonic: it is stored as an instant, not a wall time" do
-      :ok = ControlPlane.record({:held, 60_000})
+      :ok = ControlPlane.record(instance(), {:held, 60_000})
 
-      assert {:held, deadline} = :persistent_term.get(@standing_key)
+      assert {:held, deadline} = standing()
       assert is_integer(deadline)
 
       # Within a lease of now on the monotonic clock, and far from any
@@ -145,28 +144,29 @@ defmodule Arca.ControlPlaneTest do
     test "a recorded generation is the member's, and forgetting it is not the same as none" do
       claimed_here(true)
 
-      :ok = ControlPlane.record_generation(3)
-      assert ControlPlane.generation() == {:ok, 3}
+      :ok = ControlPlane.record_generation(instance(), 3)
+      assert ControlPlane.generation(instance()) == {:ok, 3}
 
       # A successor's take raises it; nothing else does.
-      :ok = ControlPlane.record_generation(4)
-      assert ControlPlane.generation() == {:ok, 4}
+      :ok = ControlPlane.record_generation(instance(), 4)
+      assert ControlPlane.generation(instance()) == {:ok, 4}
 
-      :ok = ControlPlane.forget_generation()
-      assert ControlPlane.generation() == {:error, :unavailable}
+      :ok = ControlPlane.forget_generation(instance())
+      assert ControlPlane.generation(instance()) == {:error, :unavailable}
 
-      :ok = ControlPlane.record_generation(:none)
-      assert ControlPlane.generation() == :none
+      :ok = ControlPlane.record_generation(instance(), :none)
+      assert ControlPlane.generation(instance()) == :none
     end
   end
 
   describe "taking a slot" do
     test "a slot nobody has held opens at generation 1 and fence 1", %{node: node} do
       before = Arca.ServerMetaStorage.now!()
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
 
-      assert %{node: ^node, owner: "boot_a", generation: 1, fence: 1} = slot
-      assert {:ok, row} = ControlPlane.slot()
+      me = me()
+      assert %{node: ^node, owner: ^me, generation: 1, fence: 1} = slot
+      assert {:ok, row} = ControlPlane.slot(instance())
 
       # The lease is counted from the DATABASE's clock inside the write,
       # not from anything the caller passed in.
@@ -175,73 +175,74 @@ defmodule Arca.ControlPlaneTest do
     end
 
     test "a second member cannot hold a slot while the first's lease stands", %{node: node} do
-      assert {:ok, %{fence: 1}} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, %{fence: 1}} = ControlPlane.take(instance(), node, 60_000)
 
-      assert {:busy, row} = ControlPlane.take(node, "boot_b", 60_000)
-      assert row.owner == "boot_a"
+      assert {:busy, row} = ControlPlane.take_row(node, "boot_b", 60_000)
+      assert row.owner == me()
       assert row.generation == 1
       assert row.fence == 1
 
       # And nothing was written: the refused taker left the row as it
       # found it.
-      assert {:ok, %{owner: "boot_a", generation: 1, fence: 1}} = ControlPlane.slot()
+      me = me()
+      assert {:ok, %{owner: ^me, generation: 1, fence: 1}} = ControlPlane.slot(instance())
     end
 
     test "past lease_until the takeover raises the generation and the fence, and the old " <>
            "owner's writes are refused",
          %{node: node} do
-      assert {:ok, first} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, first} = ControlPlane.take(instance(), node, 60_000)
 
       # The interleaving is made here rather than waited for: the row is
       # put past its lease on the database's clock, which is the one
       # condition a takeover turns on.
       expire()
 
-      assert {:ok, second} = ControlPlane.take(node, "boot_b", 60_000)
+      assert {:ok, second} = ControlPlane.take_row(node, "boot_b", 60_000)
       assert second.owner == "boot_b"
       assert second.generation == first.generation + 1
       assert second.fence == first.fence + 1
 
       # The predecessor's own renew names the fence it last wrote, which
       # the takeover moved: it writes nothing and it holds nothing.
-      :ok = ControlPlane.record_slot(first)
-      :ok = ControlPlane.record({:held, 60_000})
+      :ok = ControlPlane.record_slot(instance(), first)
+      :ok = ControlPlane.record(instance(), {:held, 60_000})
 
-      assert ControlPlane.renew(60_000) == :lost
-      refute ControlPlane.held?()
+      assert ControlPlane.renew(instance(), 60_000) == :lost
+      refute ControlPlane.held?(instance())
       taken_at = second.generation
-      assert {:ok, %{owner: "boot_b", generation: ^taken_at}} = ControlPlane.slot()
+      assert {:ok, %{owner: "boot_b", generation: ^taken_at}} = ControlPlane.slot(instance())
     end
 
     test "the same activation taking its own live row renews it: the fence rises, the " <>
            "generation does not",
          %{node: node} do
-      assert {:ok, first} = ControlPlane.take(node, "boot_a", 60_000)
-      assert {:ok, again} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, first} = ControlPlane.take(instance(), node, 60_000)
+      assert {:ok, again} = ControlPlane.take(instance(), node, 60_000)
 
       assert again.generation == first.generation
       assert again.fence == first.fence + 1
-      assert ControlPlane.held?()
+      assert ControlPlane.held?(instance())
     end
 
     test "a slot released is takeable at once, keeping its owner and its generation", %{
       node: node
     } do
       claimed_here(true)
-      assert {:ok, first} = ControlPlane.take(node, "boot_a", 60_000)
-      assert ControlPlane.release() == :ok
+      assert {:ok, first} = ControlPlane.take(instance(), node, 60_000)
+      assert ControlPlane.release(instance()) == :ok
 
-      refute ControlPlane.held?()
-      assert ControlPlane.generation() == {:error, :unavailable}
-      assert ControlPlane.held() == :none
+      refute ControlPlane.held?(instance())
+      assert ControlPlane.generation(instance()) == {:error, :unavailable}
+      assert ControlPlane.held(instance()) == :none
 
       # The row is kept — never deleted — so the successor's generation
       # carries on from its predecessor's instead of starting again at one.
-      assert {:ok, row} = ControlPlane.slot()
-      assert row.owner == "boot_a"
+      assert {:ok, row} = ControlPlane.slot(instance())
+      assert row.owner == me()
       assert row.generation == first.generation
 
-      assert {:ok, second} = ControlPlane.take(node, "boot_b", 60_000)
+      assert {:ok, second} = ControlPlane.take_row(node, "boot_b", 60_000)
       assert second.generation == first.generation + 1
     end
 
@@ -249,78 +250,80 @@ defmodule Arca.ControlPlaneTest do
            "it as it stood",
          %{node: node} do
       peer = node <> "-peer"
-      assert {:ok, held} = ControlPlane.take(node, "boot_a", 60_000)
-      assert {:ok, row} = ControlPlane.slot()
+      assert {:ok, held} = ControlPlane.take(instance(), node, 60_000)
+      assert {:ok, row} = ControlPlane.slot(instance())
 
       # One opening holds a file: the other's take names the live row and
       # writes nothing.
-      assert {:busy, %{node: ^node, owner: "boot_a"}} = ControlPlane.take(peer, "boot_p1", 60_000)
+      me = me()
+      assert {:busy, %{node: ^node, owner: ^me}} = ControlPlane.take_row(peer, "boot_p1", 60_000)
 
-      assert ControlPlane.slot() == {:ok, row}
-      assert {row.owner, row.generation, row.fence} == {"boot_a", held.generation, held.fence}
+      assert ControlPlane.slot(instance()) == {:ok, row}
+      assert {row.owner, row.generation, row.fence} == {me, held.generation, held.fence}
       assert Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(held) end) == {:ok, :ok}
     end
   end
 
   describe "renewing" do
-    test "a renew that finds a newer generation flips held?/0 to false before returning", %{
+    test "a renew that finds a newer generation flips held?/1 to false before returning", %{
       node: node
     } do
       claimed_here(true)
-      assert {:ok, mine} = ControlPlane.take(node, "boot_a", 60_000)
-      assert ControlPlane.held?()
+      assert {:ok, mine} = ControlPlane.take(instance(), node, 60_000)
+      assert ControlPlane.held?(instance())
 
       # A successor takes the row while this opening believes it holds it.
       expire()
-      assert {:ok, successor} = ControlPlane.take(node, "boot_b", 60_000)
+      assert {:ok, successor} = ControlPlane.take_row(node, "boot_b", 60_000)
       assert successor.generation > mine.generation
 
-      :ok = ControlPlane.record_slot(mine)
-      :ok = ControlPlane.record({:held, 60_000})
-      assert ControlPlane.held?()
+      :ok = ControlPlane.record_slot(instance(), mine)
+      :ok = ControlPlane.record(instance(), {:held, 60_000})
+      assert ControlPlane.held?(instance())
 
       # The renew is this member's own call, so "before returning" is
       # exactly this: nothing of this member's runs between the discovery
       # and the answer, and the answer arrives with the standing already
       # down.
-      assert ControlPlane.renew(60_000) == :lost
-      refute ControlPlane.held?()
-      assert ControlPlane.generation() == {:error, :unavailable}
-      assert ControlPlane.held() == :none
+      assert ControlPlane.renew(instance(), 60_000) == :lost
+      refute ControlPlane.held?(instance())
+      assert ControlPlane.generation(instance()) == {:error, :unavailable}
+      assert ControlPlane.held(instance()) == :none
     end
 
     test "a renewal that finds its own lease run out is a loss: nothing is written, the loss " <>
            "is recorded before it returns, and the next opening takes the row over",
          %{node: node} do
       claimed_here(true)
-      assert {:ok, mine} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, mine} = ControlPlane.take(instance(), node, 60_000)
       expire()
-      {:ok, row} = ControlPlane.slot()
+      {:ok, row} = ControlPlane.slot(instance())
 
       # Nobody took it, and it is still not renewed: the opening that held
       # it has ended.
-      assert ControlPlane.renew(60_000) == :lost
-      assert ControlPlane.slot() == {:ok, row}
+      assert ControlPlane.renew(instance(), 60_000) == :lost
+      assert ControlPlane.slot(instance()) == {:ok, row}
 
-      refute ControlPlane.held?()
-      assert ControlPlane.held() == :none
-      assert ControlPlane.generation() == {:error, :unavailable}
-      assert ControlPlane.renew(60_000) == :unclaimed
+      refute ControlPlane.held?(instance())
+      assert ControlPlane.held(instance()) == :none
+      assert ControlPlane.generation(instance()) == {:error, :unavailable}
+      assert ControlPlane.renew(instance(), 60_000) == :unclaimed
 
       assert Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(mine) end) ==
                {:ok, :lost}
 
       # The next opening is another activation, and its take raises the
-      # generation above the ended one's.
-      assert {:ok, next} = ControlPlane.take(node, "boot_b", 60_000)
+      # generation above the ended one's; it is that opening's, and the
+      # ended one still holds none.
+      assert {:ok, next} = ControlPlane.take_row(node, "boot_b", 60_000)
       assert next.generation == mine.generation + 1
-      assert ControlPlane.generation() == {:ok, next.generation}
+      assert ControlPlane.generation(instance()) == {:error, :unavailable}
     end
 
     test "a member holding nothing renews nothing" do
-      :ok = ControlPlane.forget()
-      assert ControlPlane.renew(60_000) == :unclaimed
-      assert ControlPlane.release() == :unclaimed
+      :ok = ControlPlane.forget(instance())
+      assert ControlPlane.renew(instance(), 60_000) == :unclaimed
+      assert ControlPlane.release(instance()) == :unclaimed
     end
   end
 
@@ -331,14 +334,14 @@ defmodule Arca.ControlPlaneTest do
       for release <- [Prima.Version.current(), "0.0.0-other"] do
         peer = node <> "-peer-" <> release
         peer!(peer, release, 60_000)
-        {:ok, row} = ControlPlane.slot()
-        before = standing()
+        {:ok, row} = ControlPlane.slot(instance())
+        before = ControlPlane.cached_state(instance())
 
         assert {:busy, %{node: ^peer, release: ^release}} =
-                 ControlPlane.take(node, "boot_a", 60_000)
+                 ControlPlane.take(instance(), node, 60_000)
 
-        assert ControlPlane.slot() == {:ok, row}
-        assert standing() == before
+        assert ControlPlane.slot(instance()) == {:ok, row}
+        assert ControlPlane.cached_state(instance()) == before
       end
     end
 
@@ -347,14 +350,15 @@ defmodule Arca.ControlPlaneTest do
     } do
       peer!(node <> "-peer", "0.0.0-other", -1_000)
 
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
       assert slot.release == Prima.Version.current()
       assert slot.generation == 2
-      assert {:ok, %{node: ^node, owner: "boot_a"}} = ControlPlane.slot()
+      me = me()
+      assert {:ok, %{node: ^node, owner: ^me}} = ControlPlane.slot(instance())
     end
 
     test "a take after a loss is refused while the successor's lease stands", %{node: node} do
-      assert {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, _} = ControlPlane.take(instance(), node, 60_000)
 
       # A successor took this row over: the renewal finds it no longer this
       # opening's, and the opening holds nothing.
@@ -364,12 +368,12 @@ defmodule Arca.ControlPlaneTest do
         set: [owner: "boot_b", generation: 2, fence: 2, lease_until: later]
       )
 
-      assert ControlPlane.renew(60_000) == :lost
+      assert ControlPlane.renew(instance(), 60_000) == :lost
 
-      assert {:busy, %{owner: "boot_b"}} = ControlPlane.take(node, "boot_a", 60_000)
-      refute ControlPlane.held?()
-      assert ControlPlane.held() == :none
-      assert {:ok, %{owner: "boot_b"}} = ControlPlane.slot()
+      assert {:busy, %{owner: "boot_b"}} = ControlPlane.take(instance(), node, 60_000)
+      refute ControlPlane.held?(instance())
+      assert ControlPlane.held(instance()) == :none
+      assert {:ok, %{owner: "boot_b"}} = ControlPlane.slot(instance())
     end
   end
 
@@ -378,26 +382,29 @@ defmodule Arca.ControlPlaneTest do
       node: node
     } do
       assert {:ok, %{release: "1.0.0"}} =
-               ControlPlane.take(node, "boot_a", 60_000, release: "1.0.0")
+               ControlPlane.take(instance(), node, 60_000, release: "1.0.0")
 
-      assert {:ok, %{release: "1.0.0"}} = ControlPlane.slot()
+      assert {:ok, %{release: "1.0.0"}} = ControlPlane.slot(instance())
 
       # A live row of another activation is `:busy`.
-      assert {:busy, _row} = ControlPlane.take(node, "boot_b", 60_000, release: "2.0.0")
+      assert {:busy, _row} = ControlPlane.take_row(node, "boot_b", 60_000)
 
       Arca.Repo.update_all(from(l in Lease, where: l.id == 1), set: [release: "0.0.0-older"])
 
       assert {:ok, %{release: "1.0.0"}} =
-               ControlPlane.take(node, "boot_a", 60_000, release: "1.0.0")
+               ControlPlane.take(instance(), node, 60_000, release: "1.0.0")
 
-      assert {:ok, %{release: "1.0.0"}} = ControlPlane.slot()
+      assert {:ok, %{release: "1.0.0"}} = ControlPlane.slot(instance())
 
+      # Another activation's row run out, taken over by this opening.
+      Arca.Repo.update_all(from(l in Lease, where: l.id == 1), set: [owner: "boot_b"])
       expire()
 
       assert {:ok, %{release: "2.0.0"}} =
-               ControlPlane.take(node, "boot_b", 60_000, release: "2.0.0")
+               ControlPlane.take(instance(), node, 60_000, release: "2.0.0")
 
-      assert {:ok, %{owner: "boot_b", release: "2.0.0"}} = ControlPlane.slot()
+      me = me()
+      assert {:ok, %{owner: ^me, release: "2.0.0"}} = ControlPlane.slot(instance())
     end
   end
 
@@ -406,14 +413,14 @@ defmodule Arca.ControlPlaneTest do
            "became takeable",
          %{node: node} do
       lease_ms = 60_000
-      assert {:ok, _slot} = ControlPlane.take(node, "boot_a", lease_ms)
+      assert {:ok, _slot} = ControlPlane.take(instance(), node, lease_ms)
 
       # The member's own belief, and the row's own life, each measured as
       # this case's own delta against the clock that decides it.
-      {:held, deadline} = :persistent_term.get(@standing_key)
+      {:held, deadline} = standing()
       believes_ms = deadline - System.monotonic_time(:millisecond)
 
-      {:ok, row} = ControlPlane.slot()
+      {:ok, row} = ControlPlane.slot(instance())
       row_ms = DateTime.diff(row.lease_until, Arca.ServerMetaStorage.now!(), :millisecond)
 
       # What the member believes runs out FIRST, by the margin it gives up
@@ -428,7 +435,7 @@ defmodule Arca.ControlPlaneTest do
       far = DateTime.add(Arca.ServerMetaStorage.now!(), 3_600_000, :millisecond)
       Arca.Repo.update_all(from(l in Lease, where: l.id == 1), set: [lease_until: far])
 
-      {:held, unchanged} = :persistent_term.get(@standing_key)
+      {:held, unchanged} = standing()
       assert unchanged == deadline
     end
   end
@@ -449,7 +456,7 @@ defmodule Arca.ControlPlaneTest do
 
       # Counted, the lease leaves 500 ms; the pause outlasts it.
       lease_ms = ControlPlane.margin_ms() + 500
-      take = Task.async(fn -> ControlPlane.take(node, "boot_a", lease_ms) end)
+      take = Task.async(fn -> ControlPlane.take(instance(), node, lease_ms) end)
       assert_receive {:paused, taker}, 5_000
 
       # sleep-ok: the pause must outlast the lease on the monotonic clock, which no event marks.
@@ -457,25 +464,25 @@ defmodule Arca.ControlPlaneTest do
       send(taker, :go)
       assert {:ok, _slot} = Task.await(take)
 
-      refute ControlPlane.held?()
+      refute ControlPlane.held?(instance())
     end
   end
 
   describe "the live member" do
-    test "live_member?/1 is asked of an activation, so an ended opening is not live while the " <>
+    test "live_member?/2 is asked of an activation, so an ended opening is not live while the " <>
            "next one holds the row",
          %{node: node} do
-      assert {:ok, _} = ControlPlane.take(node, node <> "#boot_a", 60_000)
-      assert ControlPlane.live_member?(node <> "#boot_a")
+      assert {:ok, _} = ControlPlane.take(instance(), node, 60_000)
+      assert ControlPlane.live_member?(instance(), me())
 
       # The next opening took the row over; what the ended one claimed is
       # no longer held by anyone.
       expire()
-      assert {:ok, _} = ControlPlane.take(node, node <> "#boot_b", 60_000)
+      assert {:ok, _} = ControlPlane.take_row(node, node <> "#boot_b", 60_000)
 
-      assert ControlPlane.live_member?(node <> "#boot_b")
-      refute ControlPlane.live_member?(node <> "#boot_a")
-      refute ControlPlane.live_member?("")
+      assert ControlPlane.live_member?(instance(), node <> "#boot_b")
+      refute ControlPlane.live_member?(instance(), me())
+      refute ControlPlane.live_member?(instance(), "")
     end
   end
 
@@ -484,19 +491,24 @@ defmodule Arca.ControlPlaneTest do
       node: node
     } do
       claimed_here(true)
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
-      cached = {ControlPlane.held(), ControlPlane.generation(), ControlPlane.held?()}
+      assert {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
+
+      cached =
+        {ControlPlane.held(instance()), ControlPlane.generation(instance()),
+         ControlPlane.held?(instance())}
 
       assert {:ok, :ok} = Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(slot) end)
 
-      assert {:ok, %{fence: fence}} = ControlPlane.slot()
+      assert {:ok, %{fence: fence}} = ControlPlane.slot(instance())
       assert fence == slot.fence
-      assert {ControlPlane.held(), ControlPlane.generation(), ControlPlane.held?()} == cached
+
+      assert {ControlPlane.held(instance()), ControlPlane.generation(instance()),
+              ControlPlane.held?(instance())} == cached
     end
 
     test "the claimant's renew moving the fence does not unseat it", %{node: node} do
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
-      assert {:ok, renewed} = ControlPlane.renew(60_000)
+      assert {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
+      assert {:ok, renewed} = ControlPlane.renew(instance(), 60_000)
       assert renewed.fence > slot.fence
 
       # Node, owner and generation name the slot; the fence is the renew's.
@@ -504,7 +516,7 @@ defmodule Arca.ControlPlaneTest do
     end
 
     test "a successor's generation, another owner or a lapsed lease is :lost", %{node: node} do
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
       verify = fn s -> Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(s) end) end
 
       assert {:ok, :lost} = verify.(%{slot | owner: "boot_other"})
@@ -513,13 +525,13 @@ defmodule Arca.ControlPlaneTest do
       expire()
       assert {:ok, :lost} = verify.(slot)
 
-      assert {:ok, successor} = ControlPlane.take(node, "boot_b", 60_000)
+      assert {:ok, successor} = ControlPlane.take_row(node, "boot_b", 60_000)
       assert {:ok, :lost} = verify.(slot)
       assert {:ok, :ok} = verify.(successor)
     end
 
     test "outside a transaction it refuses to answer", %{node: node} do
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
 
       assert_raise ArgumentError, ~r/inside a locking transaction/, fn ->
         ControlPlane.verify_held(slot)
@@ -528,42 +540,42 @@ defmodule Arca.ControlPlaneTest do
   end
 
   describe "the slot a host-owned write names" do
-    test "member_slot/0 answers the slot this member won and still believes it holds", %{
+    test "member_slot/1 answers the slot this member won and still believes it holds", %{
       node: node
     } do
       claimed_here(true)
-      assert {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      assert {:ok, ^slot} = assert_queries(0, fn -> ControlPlane.member_slot() end)
+      assert {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
+      assert {:ok, ^slot} = assert_queries(0, fn -> ControlPlane.member_slot(instance()) end)
 
       # A slot of an activation that is not the open instance's is not this
       # opening's, though it stands.
-      :ok = ControlPlane.record_slot(%{slot | owner: "boot_other"})
-      assert {:error, :not_owner} = ControlPlane.member_slot()
-      :ok = ControlPlane.record_slot(slot)
+      :ok = ControlPlane.record_slot(instance(), %{slot | owner: "boot_other"})
+      assert {:error, :not_owner} = ControlPlane.member_slot(instance())
+      :ok = ControlPlane.record_slot(instance(), slot)
 
       # Its own countdown ran out: no slot to name, whatever the row says.
-      :ok = ControlPlane.record(:lost)
-      assert {:error, :not_owner} = ControlPlane.member_slot()
+      :ok = ControlPlane.record(instance(), :lost)
+      assert {:error, :not_owner} = ControlPlane.member_slot(instance())
     end
 
     test "no slot is :none only where no claimant runs" do
-      :ok = ControlPlane.forget()
-      :ok = ControlPlane.forget_generation()
-      :ok = ControlPlane.record(:unclaimed)
+      :ok = ControlPlane.forget(instance())
+      :ok = ControlPlane.forget_generation(instance())
+      :ok = ControlPlane.record(instance(), :unclaimed)
 
       claimed_here(false)
       refute ControlPlane.claimed?()
-      assert {:ok, :none} = ControlPlane.member_slot()
+      assert {:ok, :none} = ControlPlane.member_slot(instance())
 
       # A generation known with no slot beside it is not a deployment
       # without a claimant.
-      :ok = ControlPlane.record_generation(3)
-      assert {:error, :not_owner} = ControlPlane.member_slot()
-      :ok = ControlPlane.forget_generation()
+      :ok = ControlPlane.record_generation(instance(), 3)
+      assert {:error, :not_owner} = ControlPlane.member_slot(instance())
+      :ok = ControlPlane.forget_generation(instance())
 
       claimed_here(true)
       assert ControlPlane.claimed?()
-      assert {:error, :not_owner} = ControlPlane.member_slot()
+      assert {:error, :not_owner} = ControlPlane.member_slot(instance())
 
       # Only an explicit false turns the claimant off.
       claimed_here(nil)
@@ -628,14 +640,21 @@ defmodule Arca.ControlPlaneTest do
     :ok
   end
 
-  defp standing,
-    do: Enum.map([@standing_key, @generation_key, @slot_key], &:persistent_term.get(&1, :absent))
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # The opening's own activation: the owner its takes write.
+  defp me, do: instance().activation
+
+  # The standing the opening's row holds, as it is stored.
+  defp standing do
+    {_id, _activation, standing, _generation, _slot, _declared} =
+      ControlPlane.cached_state(instance())
+
+    standing
+  end
 
   defp claimed_here(enabled),
     do: Application.put_env(:arca, :control_plane_claim_enabled, enabled)
-
-  defp restore(key, :absent), do: :persistent_term.erase(key)
-  defp restore(key, value), do: :persistent_term.put(key, value)
 
   defp assert_queries(n, fun), do: Arca.Test.QueryCounter.assert_queries(n, fun)
 end
@@ -659,16 +678,19 @@ defmodule Arca.ControlPlaneLockTest do
   alias Arca.Schemas.Lease
   alias Ecto.Adapters.SQL.Sandbox
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  # Outside the sandbox, on a real connection of the suite's opening's
+  # pool, bound to its CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   setup do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = instance()
+    saved = ControlPlane.cached_state(instance)
     node = "node-lock-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
@@ -677,11 +699,7 @@ defmodule Arca.ControlPlaneLockTest do
         Arca.Repo.delete_all(from(m in "server_meta", where: like(m.key, ^"#{node}%")))
       end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      ControlPlane.restore_cached_state(instance, saved)
     end)
 
     {:ok, node: node}
@@ -690,10 +708,10 @@ defmodule Arca.ControlPlaneLockTest do
   test "a verify waiting behind a release answers :lost on the clock read after its wait", %{
     node: node
   } do
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, "boot_a", 60_000) end)
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(instance(), node, 60_000) end)
     test = self()
 
-    releaser = held_open(test, fn -> :ok = ControlPlane.release() end)
+    releaser = held_open(test, fn -> :ok = ControlPlane.release(instance()) end)
     assert_receive {:held_open, _pid}, 5_000
 
     verifier =
@@ -715,14 +733,14 @@ defmodule Arca.ControlPlaneLockTest do
   test "a release waits for a holder-only write that verified its slot, which then commits", %{
     node: node
   } do
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, "boot_a", 60_000) end)
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(instance(), node, 60_000) end)
     test = self()
 
     # Paused after its verification and before its first write.
     writer =
       Task.async(fn ->
         unboxed(fn ->
-          Arca.Repo.owned("lock test", slot, fn ->
+          Arca.Repo.owned(instance(), "lock test", slot, fn ->
             send(test, {:verified, self()})
 
             receive do
@@ -736,7 +754,7 @@ defmodule Arca.ControlPlaneLockTest do
       end)
 
     assert_receive {:verified, writing}, 5_000
-    releaser = Task.async(fn -> unboxed(fn -> ControlPlane.release() end) end)
+    releaser = Task.async(fn -> unboxed(fn -> ControlPlane.release(instance()) end) end)
 
     refute Task.yield(releaser, 300), "the release answered while a verified write was open"
     send(writing, :write)
@@ -748,7 +766,7 @@ defmodule Arca.ControlPlaneLockTest do
     # nothing.
     assert {:error, :not_owner} =
              unboxed(fn ->
-               Arca.Repo.owned("lock test", slot, fn ->
+               Arca.Repo.owned(instance(), "lock test", slot, fn ->
                  mark!(node <> "-second")
                  {:ok, :written}
                end)
@@ -779,7 +797,7 @@ defmodule Arca.ControlPlaneLockTest do
   defp mark!(name), do: {:ok, :recorded} = Arca.ServerMetaStorage.put_new(name, "mark")
 
   defp marked?(name),
-    do: unboxed(fn -> Arca.ServerMetaStorage.get(name) == {:ok, "mark"} end)
+    do: unboxed(fn -> Arca.ServerMetaStorage.get(instance(), name) == {:ok, "mark"} end)
 end
 
 defmodule Arca.ControlPlaneOneServerTest do
@@ -787,7 +805,9 @@ defmodule Arca.ControlPlaneOneServerTest do
   One opening under two real connections, outside the sandbox: two first
   takes of the one row at once, from two BEAMs, and only the write lock
   the locking transaction holds from its start makes the second wait for
-  the first and read its row.
+  the first and read its row. The first is the suite's opening's; the
+  second another opening's, the same transition of the row under another
+  activation (`Arca.ControlPlane.take_row/3`).
   """
 
   use ExUnit.Case, async: false
@@ -798,16 +818,19 @@ defmodule Arca.ControlPlaneOneServerTest do
   alias Arca.Schemas.Lease
   alias Ecto.Adapters.SQL.Sandbox
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  # Outside the sandbox, on a real connection of the suite's opening's
+  # pool, bound to its CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   setup do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = instance()
+    saved = ControlPlane.cached_state(instance)
     prefix = "node-one-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
@@ -815,11 +838,7 @@ defmodule Arca.ControlPlaneOneServerTest do
         Arca.Repo.delete_all(from(l in Lease, where: like(l.node, ^"#{prefix}%")))
       end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      ControlPlane.restore_cached_state(instance, saved)
     end)
 
     {:ok, first: prefix <> "-a", second: prefix <> "-b"}
@@ -837,7 +856,7 @@ defmodule Arca.ControlPlaneOneServerTest do
       Task.async(fn ->
         unboxed(fn ->
           Arca.Repo.locking_transaction(fn ->
-            {:ok, _slot} = ControlPlane.take(first, "boot_a", 60_000)
+            {:ok, _slot} = ControlPlane.take(instance(), first, 60_000)
             send(test, :written)
 
             receive do
@@ -850,14 +869,15 @@ defmodule Arca.ControlPlaneOneServerTest do
     assert_receive :written, 5_000
 
     second_take =
-      Task.async(fn -> unboxed(fn -> ControlPlane.take(second, "boot_b", 60_000) end) end)
+      Task.async(fn -> unboxed(fn -> ControlPlane.take_row(second, "boot_b", 60_000) end) end)
 
     refute Task.yield(second_take, 300), "the second take answered while the first held its lock"
     send(taking.pid, :commit)
     assert {:ok, :ok} = Task.await(taking, 25_000)
 
     assert {:busy, %{node: ^first}} = Task.await(second_take, 25_000)
-    assert {:ok, %{node: ^first, owner: "boot_a"}} = unboxed(fn -> ControlPlane.slot() end)
+    me = instance().activation
+    assert {:ok, %{node: ^first, owner: ^me}} = unboxed(fn -> ControlPlane.slot(instance()) end)
   end
 end
 
@@ -881,13 +901,8 @@ defmodule Arca.ControlPlaneOwnPoolTest do
   alias Arca.Schemas.Lease
   alias Ecto.Adapters.SQL.Sandbox
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup do
+    instance = instance()
     saved = standing()
     pool = Application.get_env(:arca, :control_plane_pool)
     turn = Application.get_env(:arca, :write_turn)
@@ -895,19 +910,15 @@ defmodule Arca.ControlPlaneOwnPoolTest do
 
     # Every process takes a real connection of its own, as a deployment's
     # does; the suite's mode is put back after.
-    Sandbox.mode(Arca.Repo, :auto)
+    {:ok, main} = Arca.Instance.pool(instance)
+    Sandbox.mode(main, :auto)
 
     on_exit(fn ->
       Application.put_env(:arca, :control_plane_pool, pool)
       Application.put_env(:arca, :write_turn, turn)
       run(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
-      Sandbox.mode(Arca.Repo, :manual)
-
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      Arca.Test.SuiteBoot.manual!(instance)
+      ControlPlane.restore_cached_state(instance, saved)
     end)
 
     # The control plane on its own pool, and the writers taking turns at
@@ -921,20 +932,22 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
     test = self()
 
     holders =
       for _ <- 1..Arca.Repo.config()[:pool_size] do
         pid =
           spawn(fn ->
-            Arca.Repo.checkout(
-              fn ->
-                send(test, :out)
-                receive do: (:go -> :ok)
-              end,
-              timeout: :infinity
-            )
+            Arca.Instance.bind(instance(), fn ->
+              Arca.Repo.checkout(
+                fn ->
+                  send(test, :out)
+                  receive do: (:go -> :ok)
+                end,
+                timeout: :infinity
+              )
+            end)
           end)
 
         on_exit(fn -> Process.exit(pid, :kill) end)
@@ -945,8 +958,8 @@ defmodule Arca.ControlPlaneOwnPoolTest do
 
     # Every ordinary connection is out and stays out until the renewal has
     # answered: one waiting for the ordinary pool could not answer at all.
-    assert {:ok, _slot} = ControlPlane.renew(60_000)
-    assert {:ok, _slot} = ControlPlane.member_slot()
+    assert {:ok, _slot} = ControlPlane.renew(instance(), 60_000)
+    assert {:ok, _slot} = ControlPlane.member_slot(instance())
 
     for pid <- holders, do: send(pid, :go)
   end
@@ -954,42 +967,38 @@ defmodule Arca.ControlPlaneOwnPoolTest do
   test "an own pool configured and not running fails the write, and nothing falls back", %{
     node: node
   } do
-    :ok = ControlPlane.forget()
+    :ok = ControlPlane.forget(instance())
 
     log =
       capture_log(fn ->
-        assert {:error, :database_error} = ControlPlane.take(node, "boot_a", 60_000)
+        assert {:error, :database_error} = ControlPlane.take(instance(), node, 60_000)
       end)
 
     assert log =~ "own pool is not running"
-    assert ControlPlane.held() == :none
-    assert {:error, :not_found} = run(fn -> ControlPlane.slot() end)
+    assert ControlPlane.held(instance()) == :none
+    assert {:error, :not_found} = run(fn -> ControlPlane.slot(instance()) end)
 
     # A member already holding a slot keeps its standing: the failed renew
     # publishes nothing and the countdown runs on.
     slot = %{
       node: node,
-      owner: "boot_a",
+      owner: instance().activation,
       generation: 1,
       fence: 1,
       lease_until: DateTime.utc_now(),
       release: Prima.Version.current()
     }
 
-    :ok = ControlPlane.record_slot(slot)
-    :ok = ControlPlane.record({:held, 60_000})
+    :ok = ControlPlane.record_slot(instance(), slot)
+    :ok = ControlPlane.record(instance(), {:held, 60_000})
     before = standing()
 
-    capture_log(fn -> assert {:error, :database_error} = ControlPlane.renew(60_000) end)
-    assert standing() == before
-    assert {:error, :not_found} = run(fn -> ControlPlane.slot() end)
+    capture_log(fn ->
+      assert {:error, :database_error} = ControlPlane.renew(instance(), 60_000)
+    end)
 
-    # A name that is taken but names no started repo fails the same way.
-    squatter = start_supervised!({Agent, fn -> :not_a_pool end})
-    true = Process.register(squatter, ControlPlane.pool_spec().id)
-
-    capture_log(fn -> assert {:error, :database_error} = ControlPlane.renew(60_000) end)
     assert standing() == before
+    assert {:error, :not_found} = run(fn -> ControlPlane.slot(instance()) end)
   end
 
   @tag capture_log: true
@@ -997,28 +1006,28 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
     before = standing()
-    pool = ControlPlane.pool_spec().id
+    pool = ControlPlane.pool_spec(instance()).id
     test = self()
 
     # The pool's one connection is out, so the renewal waits for it.
     holder =
       spawn(fn ->
-        Arca.Repo.put_dynamic_repo(pool)
-
-        Arca.Repo.checkout(
-          fn ->
-            send(test, :holding)
-            receive do: (:never -> :ok)
-          end,
-          timeout: :infinity
-        )
+        Arca.Instance.bind(instance(), :control_plane, fn ->
+          Arca.Repo.checkout(
+            fn ->
+              send(test, :holding)
+              receive do: (:never -> :ok)
+            end,
+            timeout: :infinity
+          )
+        end)
       end)
 
     on_exit(fn -> Process.exit(holder, :kill) end)
     assert_receive :holding, 5_000
-    renewal = Task.async(fn -> ControlPlane.renew(60_000) end)
+    renewal = Task.async(fn -> ControlPlane.renew(instance(), 60_000) end)
     await(fn -> checking_out?(renewal.pid) end)
 
     :ok = stop_supervised(pool)
@@ -1026,24 +1035,60 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     assert standing() == before
   end
 
+  test "an own pool that stops between its lookup and the write fails the write", %{
+    node: node
+  } do
+    own_pool!()
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
+    before = standing()
+    pool = ControlPlane.pool_spec(instance()).id
+    test = self()
+
+    # The renewal runs inside a binding of the control plane's pool, so
+    # its write uses the pool that binding looked up.
+    renewal =
+      Task.async(fn ->
+        Arca.Instance.bind(instance(), :control_plane, fn ->
+          send(test, {:bound, Arca.Repo.get_dynamic_repo()})
+          receive do: (:go -> ControlPlane.renew(instance(), 60_000))
+        end)
+      end)
+
+    assert_receive {:bound, repo}, 5_000
+    :ok = stop_supervised(pool)
+    await(fn -> :ets.lookup(Ecto.Repo.Registry, repo) == [] end)
+
+    log =
+      capture_log(fn ->
+        send(renewal.pid, :go)
+        assert {:error, :database_error} = Task.await(renewal, 10_000)
+      end)
+
+    assert log =~ "own pool is not running"
+    assert standing() == before
+  end
+
   test "a write failing after its update and before its commit publishes nothing", %{
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
-    {:ok, row} = run(fn -> ControlPlane.slot() end)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
+    {:ok, row} = run(fn -> ControlPlane.slot(instance()) end)
     before = standing()
 
     # Raised in the update's own statement, after the row changed.
     fail_after_update!(node)
 
     capture_log(fn ->
-      assert {:error, :database_error} = ControlPlane.renew(60_000)
-      assert {:error, :database_error} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:error, :database_error} = ControlPlane.renew(instance(), 60_000)
+      assert {:error, :database_error} = ControlPlane.take(instance(), node, 60_000)
     end)
 
     assert standing() == before
-    assert {:ok, %{fence: fence, generation: generation}} = run(fn -> ControlPlane.slot() end)
+
+    assert {:ok, %{fence: fence, generation: generation}} =
+             run(fn -> ControlPlane.slot(instance()) end)
+
     assert {fence, generation} == {row.fence, row.generation}
   end
 
@@ -1051,14 +1096,14 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
-    {:ok, row} = run(fn -> ControlPlane.slot() end)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
+    {:ok, row} = run(fn -> ControlPlane.slot(instance()) end)
     before = standing()
     test = self()
 
     renewer =
       spawn(fn ->
-        receive do: (:go -> ControlPlane.renew(60_000))
+        receive do: (:go -> ControlPlane.renew(instance(), 60_000))
         send(test, :returned)
       end)
 
@@ -1074,12 +1119,12 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     assert_receive {:DOWN, ^ref, :process, ^renewer, :killed}, 10_000
     refute_received :returned
     assert standing() == before
-    assert {:ok, %{fence: fence}} = run(fn -> ControlPlane.slot() end)
+    assert {:ok, %{fence: fence}} = run(fn -> ControlPlane.slot(instance()) end)
     assert fence == row.fence
 
     # The pool's connection comes back, and the next renewal lands.
     :telemetry.detach(handler)
-    assert {:ok, %{fence: renewed}} = ControlPlane.renew(60_000)
+    assert {:ok, %{fence: renewed}} = ControlPlane.renew(instance(), 60_000)
     assert renewed == row.fence + 1
   end
 
@@ -1095,7 +1140,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
     prefix = "call_burst_#{System.unique_integer([:positive])}_"
 
     on_exit(fn ->
@@ -1104,10 +1149,10 @@ defmodule Arca.ControlPlaneOwnPoolTest do
       end)
     end)
 
-    sampler = sample(&Arca.DecisionLog.writers/0)
+    sampler = sample(fn -> Arca.DecisionLog.writers(instance()) end)
     # Back to back, so the burst never passes between two renewals.
     renewer = renew_every(10)
-    actor = Prima.Actor.in_athanor("ath_test")
+    actor = Arca.Test.Actor.in_athanor("ath_test")
 
     1..200
     |> Task.async_stream(fn i -> audited_call(actor, prefix <> "#{i}") end,
@@ -1122,7 +1167,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     assert renewals != []
     assert Enum.all?(renewals, &match?({{:ok, _slot}, _ms}, &1)), inspect(renewals)
     assert Enum.max(writers) <= Arca.DecisionLog.max_writers()
-    assert ControlPlane.held?()
+    assert ControlPlane.held?(instance())
   end
 
   # ---- the write lock ----------------------------------------------------------
@@ -1131,14 +1176,21 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
     blocker = hold_write_lock()
 
     # The renewal holds its turn and steps its lock attempt inside the
     # driver before the lock goes: it waits only for the lock's holder,
     # and then at most a lock quantum.
-    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(60_000) end) end)
-    await(fn -> match?(%{holder: %{kind: :control_plane}}, Arca.WriteTurn.status()) end)
+    renewal = Task.async(fn -> timed(fn -> ControlPlane.renew(instance(), 60_000) end) end)
+
+    await(fn ->
+      match?(
+        %{holder: %{kind: :control_plane}},
+        Arca.WriteTurn.status(Arca.Instance.via(instance(), Arca.WriteTurn))
+      )
+    end)
+
     await(fn -> stepping?(renewal.pid) end)
     released = unlock(blocker)
 
@@ -1159,19 +1211,22 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
 
     # A standalone write that holds the lock for a while, standing in for
     # any ordinary write outside the arbiter's order
     # (`Arca.BuildRecords`' `update_all` among them).
     writer =
       Task.async(fn ->
-        Arca.Repo.query!(long_statement(400), [], log: false, timeout: 15_000)
+        Arca.Instance.bind(instance(), fn ->
+          Arca.Repo.query!(long_statement(400), [], log: false, timeout: 15_000)
+        end)
+
         System.monotonic_time(:millisecond)
       end)
 
     await_held!()
-    {result, _ms, done} = timed(fn -> ControlPlane.renew(60_000) end)
+    {result, _ms, done} = timed(fn -> ControlPlane.renew(instance(), 60_000) end)
     ended = Task.await(writer, 15_000)
 
     # That statement and at most a lock quantum more.
@@ -1183,14 +1238,16 @@ defmodule Arca.ControlPlaneOwnPoolTest do
   test "renewals go on answering under a sustained non-audit write burst, never prioritized",
        %{node: node} do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(instance(), node, 60_000)
     noise = node <> "-noise"
     until = System.monotonic_time(:millisecond) + 2_000
     renewer = renew_every(100)
 
     writers =
       for _ <- 1..16 do
-        Task.async(fn -> standalone_writes(noise, until, []) end)
+        Task.async(fn ->
+          Arca.Instance.bind(instance(), fn -> standalone_writes(noise, until, []) end)
+        end)
       end
 
     writes = writers |> Enum.flat_map(&Task.await(&1, 60_000))
@@ -1293,11 +1350,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
   # Raised in the update's own statement, from a trigger on the own pool's
   # one connection, gone with it.
   defp fail_after_update!(node) do
-    pool = ControlPlane.pool_spec().id
-
-    run(fn ->
-      Arca.Repo.put_dynamic_repo(pool)
-
+    run(:control_plane, fn ->
       Arca.Repo.query!(
         "CREATE TEMP TRIGGER r0_fail_after_update AFTER UPDATE ON leases " <>
           "WHEN NEW.node = '#{node}' BEGIN SELECT RAISE(ABORT, 'failed after the update'); END"
@@ -1308,7 +1361,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
   # ---- helpers ------------------------------------------------------------------
 
   defp own_pool!,
-    do: start_supervised!(ControlPlane.pool_spec(pool: DBConnection.ConnectionPool))
+    do: start_supervised!(ControlPlane.pool_spec(instance(), pool: DBConnection.ConnectionPool))
 
   # Waiting in the pool's checkout for a connection.
   defp checking_out?(pid) do
@@ -1336,9 +1389,19 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     end
   end
 
-  defp standing, do: Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  defp run(fun), do: fun |> Task.async() |> Task.await(:infinity)
+  defp standing, do: ControlPlane.cached_state(instance())
+
+  # `fun` in a process of its own, bound to the suite's CYFR's pool of
+  # `role`.
+  defp run(role \\ :main, fun) do
+    instance = instance()
+
+    fn -> Arca.Instance.bind(instance, role, fun) end
+    |> Task.async()
+    |> Task.await(:infinity)
+  end
 
   defp timed(fun) do
     started = System.monotonic_time(:millisecond)
@@ -1370,7 +1433,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
   end
 
   defp renewing(ms, done) do
-    {answer, took, _} = timed(fn -> ControlPlane.renew(60_000) end)
+    {answer, took, _} = timed(fn -> ControlPlane.renew(instance(), 60_000) end)
     done = [{answer, took} | done]
 
     receive do

@@ -15,6 +15,9 @@ defmodule Cyfr.Bus.Entries do
   `changed` asks a reader to read again: after a grant of an entry moved
   it names that entry (`ref`, `name`), and after any other registry
   change it names none.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -23,11 +26,12 @@ defmodule Cyfr.Bus.Entries do
   @fields [:ref, :name, :icon, :version, :update_available, :grant_current]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :installed | :removed | :pushed | :changed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

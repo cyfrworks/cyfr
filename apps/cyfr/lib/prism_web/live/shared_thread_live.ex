@@ -17,7 +17,7 @@ defmodule PrismWeb.SharedThreadLive do
   this CYFR naming the thread (`invitation.create`), offering an optional
   name and saying when the link opens only on this computer
   (`local_only`), or a private one for someone using the CYFR app: the
-  pane shows this CYFR's link to send them first (`Sanctum.Link.link/0`)
+  pane shows this CYFR's link to send them first (`Sanctum.Link.link/1`)
   and takes back the request their app shows, and the invitation link
   admits that app alone. It archives it or leaves it. A pair is a thread of two that gains and loses no one, so
   its only control is leave.
@@ -53,7 +53,7 @@ defmodule PrismWeb.SharedThreadLive do
     ctx = socket.assigns.context
 
     if connected?(socket),
-      do: Cyfr.Bus.subscribe_global(Cyfr.Bus.shared_threads(ctx.user_id))
+      do: Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
 
     limits = Sanctum.SharedThreads.limits()
 
@@ -157,7 +157,10 @@ defmodule PrismWeb.SharedThreadLive do
      socket
      |> update(:inviting?, &(not &1))
      |> assign(:may_invite?, may_invite?)
-     |> assign(:server_link, if(may_invite?, do: Sanctum.Link.link()))}
+     |> assign(
+       :server_link,
+       if(may_invite?, do: Sanctum.Link.link(socket.assigns.context.instance))
+     )}
   end
 
   # With the request the newcomer's CYFR app shows, the invitation is a

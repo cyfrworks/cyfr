@@ -16,6 +16,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
   import Prima.Test.Wait
 
+  alias Arca.Test.SuiteBoot
   alias Prima.Authority.Budget
   alias Sanctum.Authority.BudgetCounter
   alias Sanctum.Authority.BudgetGuard
@@ -32,8 +33,10 @@ defmodule Sanctum.Authority.BudgetGuardTest do
   defp held(budget) do
     refs = :sys.get_state(BudgetGuard).refs
 
+    instance_id = SuiteBoot.instance_id()
+
     slots =
-      for {id, key, holder, charge, ref} <- BudgetCounter.held(),
+      for {^instance_id, id, key, holder, charge, ref} <- BudgetCounter.held(),
           id == budget.id,
           do: {key, holder, charge, Map.get(refs, ref) == {id, key}}
 
@@ -44,7 +47,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
   # budget that names the reservation, and the charge the guard gives back.
   defp charged! do
     {:ok, athanor} =
-      Sanctum.Tenancy.Athanors.create(%{
+      Sanctum.Tenancy.Athanors.create(SuiteBoot.instance(), %{
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
         name: "Guard",
         slug: "guard-#{System.unique_integer([:positive])}",
@@ -53,13 +56,14 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor)
+        Sanctum.Context.internal(SuiteBoot.instance(), athanor_id: athanor.id, scope: :athanor)
       )
 
     budget = Budget.new(1)
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        SuiteBoot.instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.guard:0.1.0",
@@ -70,10 +74,10 @@ defmodule Sanctum.Authority.BudgetGuardTest do
         },
         reservation: %{budget_id: budget.id, cap: 1},
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(SuiteBoot.instance(), &1)
       )
 
-    actor = Prima.Actor.in_athanor(athanor.id)
+    actor = Prima.Actor.in_athanor(SuiteBoot.instance(), athanor.id)
 
     :ok =
       Arca.BudgetReservations.charge(
@@ -110,7 +114,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       end
 
       wait_until(
-        fn -> not Enum.any?(BudgetCounter.held(), &match?({_, _, ^pid, _, _}, &1)) end,
+        fn -> not Enum.any?(BudgetCounter.held(), &match?({_, _, _, ^pid, _, _}, &1)) end,
         2_000,
         "the guard's handling of the holder's death"
       )
@@ -128,7 +132,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       spawn_holder(fn ->
         for key <- keys do
           {key, charge} = if is_binary(key), do: {key, nil}, else: key
-          :ok = BudgetGuard.acquire(budget, key, self(), charge)
+          :ok = BudgetGuard.acquire(SuiteBoot.instance(), budget, key, self(), charge)
         end
 
         send(test_pid, :held)
@@ -166,10 +170,12 @@ defmodule Sanctum.Authority.BudgetGuardTest do
   } do
     holder = holding!(budget, ["chg_a", "chg_b"])
     assert in_flight(budget) == 2
-    assert {:error, :invoke_budget_exhausted} = BudgetGuard.acquire(budget, "chg_c", self())
+
+    assert {:error, :invoke_budget_exhausted} =
+             BudgetGuard.acquire(SuiteBoot.instance(), budget, "chg_c", self())
 
     # One goes back by its key, the other at the holder's death.
-    :ok = BudgetGuard.release(budget.id, "chg_a")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_a")
     assert in_flight(budget) == 1
     kill!(holder)
     assert in_flight(budget) == 0
@@ -183,12 +189,12 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
     # Released by its key from another process, as a settlement releases
     # the slot of a descendant it settled.
-    :ok = BudgetGuard.release(budget.id, "chg_a")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_a")
     assert in_flight(budget) == 1
 
     # The holder's own late release, and then its death, find no slot:
     # the sibling's stays counted.
-    :ok = BudgetGuard.release(budget.id, "chg_a")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_a")
     kill!(holder)
     assert in_flight(budget) == 1
   end
@@ -198,14 +204,36 @@ defmodule Sanctum.Authority.BudgetGuardTest do
   } do
     _holder = holding!(budget, ["chg_a", "chg_a"])
     assert in_flight(budget) == 1
-    :ok = BudgetGuard.release(budget.id, "chg_a")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_a")
     assert in_flight(budget) == 0
+  end
+
+  test "a slot answers only to its CYFR: another CYFR naming its budget id and key releases, takes over and takes again nothing",
+       %{budget: budget} do
+    other = %Prima.Instance{
+      id: Prima.Instance.new_id(),
+      activation: Prima.Instance.new_activation()
+    }
+
+    holder = holding!(budget, ["chg_a"])
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
+
+    :ok = BudgetGuard.release(other, budget.id, "chg_a")
+    :ok = BudgetGuard.release_after_exit(other, budget.id, "chg_a", :shutdown)
+    assert :released = BudgetGuard.handover(other, budget, "chg_a", holder, self())
+
+    assert {:error, :invoke_budget_exhausted} =
+             BudgetGuard.acquire(other, budget, "chg_a", self())
+
+    assert BudgetCounter.lookup(other.id, budget.id, "chg_a") == nil
+
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
   end
 
   test "a key of no slot gives back nothing", %{budget: budget} do
     _holder = holding!(budget, ["chg_a"])
-    :ok = BudgetGuard.release(budget.id, "chg_none")
-    :ok = BudgetGuard.release("bgt_other", "chg_a")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_none")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), "bgt_other", "chg_a")
     assert in_flight(budget) == 1
   end
 
@@ -215,21 +243,27 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
 
     stop_guard!()
-    assert {:error, :invoke_budget_exhausted} = BudgetGuard.acquire(budget, "chg_b", self())
-    assert :released = BudgetGuard.handover(budget, "chg_a", holder, self())
+
+    assert {:error, :invoke_budget_exhausted} =
+             BudgetGuard.acquire(SuiteBoot.instance(), budget, "chg_b", self())
+
+    assert :released = BudgetGuard.handover(SuiteBoot.instance(), budget, "chg_a", holder, self())
 
     # The live holder's slot is watched again, and still counts.
     start_guard!()
     assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
-    assert {:error, :invoke_budget_exhausted} = BudgetGuard.acquire(budget, "chg_b", self())
+
+    assert {:error, :invoke_budget_exhausted} =
+             BudgetGuard.acquire(SuiteBoot.instance(), budget, "chg_b", self())
+
     assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
 
     # Its death, seen by the new guard's monitor, gives it back.
     kill!(holder)
     assert held(budget) == %{in_flight: 0, slots: []}
-    assert :ok = BudgetGuard.acquire(budget, "chg_b", self())
+    assert :ok = BudgetGuard.acquire(SuiteBoot.instance(), budget, "chg_b", self())
     assert held(budget) == %{in_flight: 1, slots: [{"chg_b", self(), nil, true}]}
-    :ok = BudgetGuard.release(budget.id, "chg_b")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_b")
     assert held(budget) == %{in_flight: 0, slots: []}
   end
 
@@ -246,8 +280,10 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert_receive {:DOWN, ^ref, :process, ^holder, :killed}, 1_000
     budget_id = budget.id
 
-    assert [{^budget_id, "chg_w", ^holder, ^charge, _ref}] =
-             Enum.filter(BudgetCounter.held(), &(elem(&1, 0) == budget_id))
+    instance_id = SuiteBoot.instance_id()
+
+    assert [{^instance_id, ^budget_id, "chg_w", ^holder, ^charge, _ref}] =
+             Enum.filter(BudgetCounter.held(), &(elem(&1, 1) == budget_id))
 
     start_guard!()
 
@@ -317,7 +353,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert {:ok, []} = Arca.BudgetReservations.charges(actor, budget.id)
 
     # The budget is whole: its one slot and its one charge are taken again.
-    assert :ok = BudgetGuard.acquire(budget, "chg_next", self())
+    assert :ok = BudgetGuard.acquire(SuiteBoot.instance(), budget, "chg_next", self())
     %{current_attempt: attempt} = Arca.Repo.get!(Arca.Schemas.Execution, root)
 
     assert :ok =
@@ -328,7 +364,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
                1
              )
 
-    :ok = BudgetGuard.release(budget.id, "chg_next")
+    :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_next")
   end
 
   test "a release with no guard running releases directly", %{budget: budget} do
@@ -336,16 +372,16 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
 
     stop_guard!()
-    assert :ok = BudgetGuard.release(budget.id, "chg_a")
+    assert :ok = BudgetGuard.release(SuiteBoot.instance(), budget.id, "chg_a")
     assert in_flight(budget) == 0
-    assert BudgetCounter.lookup(budget.id, "chg_a") == nil
+    assert BudgetCounter.lookup(SuiteBoot.instance_id(), budget.id, "chg_a") == nil
 
     start_guard!()
     kill!(holder)
     assert held(budget) == %{in_flight: 0, slots: []}
   end
 
-  describe "release_after_exit/3: what a release the guard did not answer means for the slot" do
+  describe "release_after_exit/4: what a release the guard did not answer means for the slot" do
     test "a timeout does not release: the queued message still will", %{budget: budget} do
       holder = holding!(budget, ["chg_a"])
 
@@ -353,10 +389,12 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       # reply was given up on, and the guard still releases the slot.
       assert :ok =
                BudgetGuard.release_after_exit(
+                 SuiteBoot.instance(),
                  budget.id,
                  "chg_a",
                  {:timeout,
-                  {GenServer, :call, [BudgetGuard, {:release, budget.id, "chg_a"}, 5000]}}
+                  {GenServer, :call,
+                   [BudgetGuard, {:release, SuiteBoot.instance_id(), budget.id, "chg_a"}, 5000]}}
                )
 
       assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
@@ -367,6 +405,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
 
       assert :ok =
                BudgetGuard.release_after_exit(
+                 SuiteBoot.instance(),
                  budget.id,
                  "chg_a",
                  {:noproc, {GenServer, :call, []}}
@@ -378,7 +417,9 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     test "a guard that died mid-handling still gives the slot back", %{budget: budget} do
       holder = holding!(budget, ["chg_a"])
 
-      assert :ok = BudgetGuard.release_after_exit(budget.id, "chg_a", :shutdown)
+      assert :ok =
+               BudgetGuard.release_after_exit(SuiteBoot.instance(), budget.id, "chg_a", :shutdown)
+
       assert held(budget) == %{in_flight: 0, slots: []}
 
       # The holder's later death finds no slot of its monitor.
@@ -387,7 +428,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     end
   end
 
-  describe "handover/4" do
+  describe "handover/5" do
     test "the slot moves: the old holder's death releases nothing, the new holder's releases it",
          %{budget: budget} do
       from = holding!(budget, ["chg_a"])
@@ -399,7 +440,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
           end
         end)
 
-      assert :ok = BudgetGuard.handover(budget, "chg_a", from, to)
+      assert :ok = BudgetGuard.handover(SuiteBoot.instance(), budget, "chg_a", from, to)
 
       kill!(from)
       assert in_flight(budget) == 1
@@ -416,8 +457,8 @@ defmodule Sanctum.Authority.BudgetGuardTest do
       kill!(from)
       assert in_flight(budget) == 1
 
-      assert :released = BudgetGuard.handover(budget, "chg_a", from, self())
-      assert :released = BudgetGuard.handover(budget, "chg_b", from, self())
+      assert :released = BudgetGuard.handover(SuiteBoot.instance(), budget, "chg_a", from, self())
+      assert :released = BudgetGuard.handover(SuiteBoot.instance(), budget, "chg_b", from, self())
 
       assert held(budget) == %{in_flight: 1, slots: [{"chg_b", other, nil, true}]}
     end

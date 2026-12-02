@@ -26,7 +26,7 @@ defmodule PrismWeb.ShellProgramsTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_programs_#{System.unique_integer([:positive])}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
       File.rm_rf(base)
@@ -43,10 +43,7 @@ defmodule PrismWeb.ShellProgramsTest do
   # The programs controller on a scripted backends service, put back
   # however the test ends.
   defp controller! do
-    on_exit(fn ->
-      :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(:unclaimed)
-    end)
+    Cyfr.Test.Lease.keep!()
 
     fake = Scripted.start(self(), @root)
     Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
@@ -94,7 +91,7 @@ defmodule PrismWeb.ShellProgramsTest do
       })
 
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.markets")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     {:ok, _} =
       Arca.CanvasVersions.publish(
@@ -118,7 +115,13 @@ defmodule PrismWeb.ShellProgramsTest do
   end
 
   defp driven_row!(athanor, name \\ "claude") do
-    ctx = Sanctum.Context.actor(Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor))
+    ctx =
+      Sanctum.Context.actor(
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          athanor_id: athanor.id,
+          scope: :athanor
+        )
+      )
 
     {:ok, row} =
       Arca.McpServerStorage.insert(ctx, %{
@@ -137,6 +140,7 @@ defmodule PrismWeb.ShellProgramsTest do
   defp person(user, athanor),
     do:
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: [:*],

@@ -25,6 +25,7 @@ defmodule Arca.BudgetReservationsTest do
 
     {:ok, %{execution: root, attempt: attempt}} =
       Arca.Execution.admit(
+        actor.instance,
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
           reference: "r:local.demo:1.0.0",
@@ -62,6 +63,7 @@ defmodule Arca.BudgetReservationsTest do
   defp child!(actor, root, id) do
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        actor.instance,
         %{
           id: id,
           reference: "r:local.files:0.1.0",
@@ -157,7 +159,7 @@ defmodule Arca.BudgetReservationsTest do
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(actor, root.id,
         boot_id: "b2",
-        lease_until: ExecutionAttempts.lease_until(),
+        lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
         grant: :stored,
         verify: &Arca.Test.Actor.admits/1
       )

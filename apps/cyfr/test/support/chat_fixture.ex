@@ -189,7 +189,10 @@ defmodule Cyfr.Test.ChatFixture do
   def athanor! do
     {user, own} = person!("chat-fixture")
     {:ok, ctx} = Sanctum.Context.focus(%{Sanctum.TestContext.local() | user_id: user.id}, own)
-    {:ok, %{provisioned_at: %DateTime{}}} = Compendium.Provisioning.provision(own, ctx)
+
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Compendium.Provisioning.provision(ctx.instance, own, ctx)
+
     ctx
   end
 
@@ -478,7 +481,7 @@ defmodule Cyfr.Test.ChatFixture do
     @impl true
     def init({ctx, thread_id}) do
       actor = Sanctum.Context.actor(ctx)
-      :ok = Aqua.Runner.subscribe(thread_id, ctx.athanor_id)
+      :ok = Aqua.Runner.subscribe(ctx.instance, thread_id, ctx.athanor_id)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
       {:ok, %{ctx: ctx, thread: [], started: [], streams: %{}}}
     end
@@ -503,7 +506,7 @@ defmodule Cyfr.Test.ChatFixture do
 
     def handle_info(%Cyfr.Bus.Execution{kind: :started, execution_id: id} = started, state) do
       :ok = Opus.subscribe_events(id, state.ctx)
-      replayed = Opus.events_since(id, {0, 0}, state.ctx.athanor_id)
+      replayed = Opus.events_since(state.ctx.instance, id, {0, 0}, state.ctx.athanor_id)
 
       state =
         Enum.reduce(replayed, %{state | started: [started | state.started]}, &keep(&2, id, &1))
@@ -575,7 +578,7 @@ defmodule Cyfr.Test.ChatFixture do
   def report(ctx, execution_id) do
     reported =
       for %{type: "emit", data: %{"type" => @report} = data} <-
-            Opus.events_since(execution_id, {0, 0}, ctx.athanor_id),
+            Opus.events_since(ctx.instance, execution_id, {0, 0}, ctx.athanor_id),
           do: Map.delete(data, "type")
 
     case List.last(reported) do
@@ -619,7 +622,7 @@ defmodule Cyfr.Test.ChatFixture do
           do: {:table, table, column}
 
     in_files =
-      for path <- files(Application.fetch_env!(:arca, :base_path)),
+      for path <- files(Arca.Test.SuiteBoot.storage_root()),
           shows?.(File.read!(path)),
           do: {:file, path}
 

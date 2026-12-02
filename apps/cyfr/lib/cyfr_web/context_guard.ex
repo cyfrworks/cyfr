@@ -50,7 +50,7 @@ defmodule CyfrWeb.ContextGuard do
   shows the sentence where it lands, and the session stands.
 
   A session is good only at the address it was made at
-  (`Sanctum.Caller.establish/2`): every cookie this module reads is read
+  (`Sanctum.Caller.establish/3`): every cookie this module reads is read
   with the entry of its request, so a cookie from the other address
   signs in nobody.
 
@@ -61,7 +61,7 @@ defmodule CyfrWeb.ContextGuard do
   decides it; nothing a request carries names another.
   """
 
-  import Phoenix.Component, only: [assign: 3]
+  import Phoenix.Component, only: [assign: 3, assign_new: 3]
 
   require Prima.TestSeam
 
@@ -128,7 +128,9 @@ defmodule CyfrWeb.ContextGuard do
   assigns is the revalidated one.
   """
   def on_mount(:protected, _params, session, socket) do
-    token = session[to_string(@session_key)]
+    socket = mounted_instance(socket, session)
+    instance = socket.assigns.instance
+    token = CyfrWeb.SessionCookie.token(session, instance)
 
     # A view acts at its listener's entry (`mounted_entry/2`).
     socket =
@@ -137,8 +139,8 @@ defmodule CyfrWeb.ContextGuard do
       |> assign(:request_peer, mounted_peer(socket, session))
 
     # The mount slides the session when it is due, on Sanctum's own task
-    # pool (`Sanctum.Caller.establish/2`), never on this process.
-    case Caller.establish(token,
+    # pool (`Sanctum.Caller.establish/3`), never on this process.
+    case Caller.establish(instance, token,
            focus: session["athanor_id"],
            entry: socket.assigns.request_entry,
            peer: socket.assigns.request_peer
@@ -425,6 +427,45 @@ defmodule CyfrWeb.ContextGuard do
   # Bare contexts
   # ---------------------------------------------------------------------------
 
+  # A view's CYFR, assigned as `:instance`: the one its request or its
+  # socket's connect was admitted for (`CyfrWeb.Ingress.instance/1`). A
+  # nested view's dead render carries no connect info, and takes its
+  # parent's, which was rendered in the same request.
+  defp mounted_instance(%Socket{} = socket, session) do
+    case CyfrWeb.Ingress.instance(socket) || untagged_instance(socket, session) do
+      %Prima.Instance{} = instance ->
+        assign(socket, :instance, instance)
+
+      nil ->
+        assign_new(socket, :instance, &unadmitted!/0)
+    end
+  end
+
+  @spec unadmitted!() :: no_return()
+  defp unadmitted!, do: raise(ArgumentError, "no CYFR was admitted for this view")
+
+  # `Phoenix.LiveViewTest` joins a nested view with no connect info at all,
+  # where every transport carries the CYFR its connect was admitted for: a
+  # test build reads such a child as at the open CYFR that issued the
+  # session the test client hands it (`CyfrWeb.SessionCookie`). A release
+  # never reads this.
+  defp untagged_instance(%Socket{parent_pid: parent} = socket, session) when is_pid(parent) do
+    if LiveView.connected?(socket) and LiveView.get_connect_info(socket, :x_headers) == nil do
+      Prima.TestSeam.value(nil, fn -> issuer(session) end)
+    end
+  end
+
+  defp untagged_instance(%Socket{}, _session), do: nil
+
+  defp issuer(%{"instance" => id}) when is_binary(id) do
+    case Cyfr.Instances.fetch(id) do
+      {:ok, instance} -> instance
+      :error -> nil
+    end
+  end
+
+  defp issuer(_session), do: nil
+
   # A root view's entry is its listener's tag. A nested view is handed its
   # parent's in the session the server signs for it (`"entry"`, from the
   # parent's `:request_entry`): its static render runs inside its parent's
@@ -528,10 +569,11 @@ defmodule CyfrWeb.ContextGuard do
   @spec authenticate(Plug.Conn.t(), String.t() | nil) ::
           {:ok, Context.t()} | {:error, Caller.refusal()}
   def authenticate(%Plug.Conn{} = conn, athanor_id \\ nil) do
-    token = Plug.Conn.get_session(conn, @session_key)
+    instance = CyfrWeb.Ingress.instance!(conn)
+    token = CyfrWeb.SessionCookie.token(conn, instance)
 
     with {:ok, ctx} <-
-           Caller.establish(token,
+           Caller.establish(instance, token,
              focus: athanor_id,
              entry: Sanctum.ClientIp.ingress(conn),
              peer: Sanctum.ClientIp.peer(conn)
@@ -599,7 +641,7 @@ defmodule CyfrWeb.ContextGuard do
   @spec watch(Context.t(), keyword()) :: watch()
   def watch(%Context{} = ctx, opts \\ []) do
     every = Keyword.get(opts, :every, @stream_recheck_ms)
-    :ok = Cyfr.Bus.subscribe_standing()
+    :ok = Cyfr.Bus.subscribe_standing(ctx.instance)
     %{context: ctx, every: every, timer: arm(every)}
   end
 
@@ -642,9 +684,9 @@ defmodule CyfrWeb.ContextGuard do
 
   @doc "End a watch: unsubscribe, disarm, and drop a recheck already queued."
   @spec unwatch(watch()) :: :ok
-  def unwatch(%{timer: timer}) do
+  def unwatch(%{context: ctx, timer: timer}) do
     Process.cancel_timer(timer)
-    :ok = Cyfr.Bus.unsubscribe_standing()
+    :ok = Cyfr.Bus.unsubscribe_standing(ctx.instance)
 
     receive do
       @recheck -> :ok
@@ -667,10 +709,10 @@ defmodule CyfrWeb.ContextGuard do
   # ---------------------------------------------------------------------------
 
   # Every announcement that can end a context's standing
-  # (`Cyfr.Bus.subscribe_standing/0`). The archive and invalidation topics
-  # are server-wide, so a move to another athanor needs no new
+  # (`Cyfr.Bus.subscribe_standing/1`). The archive and invalidation topics
+  # are the CYFR's, so a move to another athanor needs no new
   # subscription; each holder filters for its own caller.
-  defp subscribe(%Context{}), do: Cyfr.Bus.subscribe_standing()
+  defp subscribe(%Context{instance: instance}), do: Cyfr.Bus.subscribe_standing(instance)
 
   defp refusal_path(:not_member), do: "/"
   defp refusal_path(_session_refused), do: "/login"

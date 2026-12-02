@@ -37,25 +37,25 @@ defmodule Compendium.OCI.Cache do
   # for asking again.
   @entitlement_ttl_ms 300_000
 
-  # All cache operations run under a single global storage context.
-  # The `cache/` prefix is in `Arca.Storage.global_prefixes/0`, so the
-  # adapter writes to root rather than user-scoping by `user_id`.
-  defp actor, do: Prima.Actor.system()
+  # Every cache operation runs as the CYFR's system actor: the `cache/`
+  # prefix is in `Arca.Storage.global_prefixes/0`, so the adapter writes
+  # to that CYFR's storage root rather than user-scoping by `user_id`.
+  defp actor(instance), do: Prima.Actor.system(instance)
 
   @doc """
   Get a cached blob by digest.
 
   Returns `{:ok, bytes}` if cached, `:miss` if not.
   """
-  @spec get_blob(String.t()) :: {:ok, binary()} | :miss
-  def get_blob("sha256:" <> hex = digest) do
-    case Arca.get(actor(), blob_segments(hex)) do
+  @spec get_blob(Prima.Instance.t(), String.t()) :: {:ok, binary()} | :miss
+  def get_blob(%Prima.Instance{} = instance, "sha256:" <> hex = digest) do
+    case Arca.get(actor(instance), blob_segments(hex)) do
       {:ok, bytes} ->
         if Prima.Digest.sha256(bytes) == digest do
           {:ok, bytes}
         else
           Logger.error("[OCI.Cache.get_blob] Corrupt cache entry for #{digest}, removing")
-          Arca.delete(actor(), blob_segments(hex))
+          Arca.delete(actor(instance), blob_segments(hex))
           :miss
         end
 
@@ -67,14 +67,14 @@ defmodule Compendium.OCI.Cache do
     end
   end
 
-  def get_blob(_), do: :miss
+  def get_blob(%Prima.Instance{}, _), do: :miss
 
   @doc """
   Store a blob in the cache by digest.
   """
-  @spec put_blob(String.t(), binary()) :: :ok | {:error, term()}
-  def put_blob("sha256:" <> hex, content) do
-    case Arca.put(actor(), blob_segments(hex), content) do
+  @spec put_blob(Prima.Instance.t(), String.t(), binary()) :: :ok | {:error, term()}
+  def put_blob(%Prima.Instance{} = instance, "sha256:" <> hex, content) do
+    case Arca.put(actor(instance), blob_segments(hex), content) do
       :ok ->
         :ok
 
@@ -84,16 +84,17 @@ defmodule Compendium.OCI.Cache do
     end
   end
 
-  def put_blob(_, _), do: {:error, :invalid_digest_format}
+  def put_blob(%Prima.Instance{}, _, _), do: {:error, :invalid_digest_format}
 
   @doc """
   Get a cached manifest for a registry/repo/tag.
 
   Returns `{:ok, manifest_json, digest}` if cached, `:miss` if not.
   """
-  @spec get_manifest(String.t(), String.t(), String.t()) :: {:ok, String.t(), String.t()} | :miss
-  def get_manifest(registry, repository, tag) do
-    case Arca.get(actor(), manifest_segments(registry, repository, tag)) do
+  @spec get_manifest(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
+          {:ok, String.t(), String.t()} | :miss
+  def get_manifest(%Prima.Instance{} = instance, registry, repository, tag) do
+    case Arca.get(actor(instance), manifest_segments(registry, repository, tag)) do
       {:ok, content} ->
         case Jason.decode(content) do
           {:ok, %{"manifest" => manifest, "digest" => digest}} ->
@@ -111,9 +112,16 @@ defmodule Compendium.OCI.Cache do
   @doc """
   Store a manifest in the cache.
   """
-  @spec put_manifest(String.t(), String.t(), String.t(), String.t(), String.t()) ::
+  @spec put_manifest(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t()
+        ) ::
           :ok | {:error, term()}
-  def put_manifest(registry, repository, tag, manifest_json, digest) do
+  def put_manifest(%Prima.Instance{} = instance, registry, repository, tag, manifest_json, digest) do
     payload = %{
       "manifest" => manifest_json,
       "digest" => digest,
@@ -121,7 +129,7 @@ defmodule Compendium.OCI.Cache do
     }
 
     with {:ok, entry} <- Jason.encode(payload),
-         :ok <- Arca.put(actor(), manifest_segments(registry, repository, tag), entry) do
+         :ok <- Arca.put(actor(instance), manifest_segments(registry, repository, tag), entry) do
       :ok
     else
       {:error, %Jason.EncodeError{} = err} ->
@@ -141,16 +149,16 @@ defmodule Compendium.OCI.Cache do
   Whether the registry has answered `credential` for `repository` within
   the memo's lifetime.
   """
-  @spec entitled?(String.t(), String.t(), String.t()) :: boolean()
-  def entitled?(credential, registry, repository),
+  @spec entitled?(Prima.Instance.t(), String.t(), String.t(), String.t()) :: boolean()
+  def entitled?(%Prima.Instance{}, credential, registry, repository),
     do: Arca.Cache.get(entitlement_key(credential, registry, repository)) == {:ok, true}
 
   @doc """
   Record that the registry answered `credential` for `repository`. A cache
   that cannot take the memo only costs the next read another HEAD.
   """
-  @spec entitle(String.t(), String.t(), String.t()) :: :ok
-  def entitle(credential, registry, repository) do
+  @spec entitle(Prima.Instance.t(), String.t(), String.t(), String.t()) :: :ok
+  def entitle(%Prima.Instance{}, credential, registry, repository) do
     _ =
       Arca.Cache.put(entitlement_key(credential, registry, repository), true, @entitlement_ttl_ms)
 
@@ -158,8 +166,8 @@ defmodule Compendium.OCI.Cache do
   end
 
   @doc "Drop the memo: the registry refused `credential` for `repository`."
-  @spec forget_entitlement(String.t(), String.t(), String.t()) :: :ok
-  def forget_entitlement(credential, registry, repository),
+  @spec forget_entitlement(Prima.Instance.t(), String.t(), String.t(), String.t()) :: :ok
+  def forget_entitlement(%Prima.Instance{}, credential, registry, repository),
     do: Arca.Cache.invalidate(entitlement_key(credential, registry, repository))
 
   # ============================================================================

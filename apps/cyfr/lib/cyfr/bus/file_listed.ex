@@ -22,6 +22,9 @@ defmodule Cyfr.Bus.FileListed do
   The item's own kind is the payload's `kind`, so a file's kind rides as
   `type`. Never a file's contents, a download link, a person's
   identifier or a sender's athanor.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -30,11 +33,12 @@ defmodule Cyfr.Bus.FileListed do
   @fields [:id, :name, :type, :changed_at, :from]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :file | :offer | :removed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

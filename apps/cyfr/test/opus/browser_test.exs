@@ -642,8 +642,8 @@ defmodule Opus.BrowserTest do
       [%{"person" => %{"locale" => locale, "time_zone" => zone}, "argv" => argv} | _] =
         (@vectors |> File.read!() |> Jason.decode!())["person"]["accept"]
 
-      assert :ok = Aqua.put_reading(ctx.user_id, %{"locale" => locale})
-      assert :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => zone})
+      assert :ok = Aqua.put_reading(ctx.instance, ctx.user_id, %{"locale" => locale})
+      assert :ok = Aqua.put_reading(ctx.instance, ctx.user_id, %{"time_zone" => zone})
       {_turn, lineage} = turn!(ctx, origin: :schedule)
 
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
@@ -793,7 +793,7 @@ defmodule Opus.BrowserTest do
       assert [%{session: session}] = browser_sessions(ctx)
 
       set_status(turn, "completed")
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
       # sleep-ok: 100 ms after the turn ended in which its browser session must not close
       Process.sleep(100)
       assert [%{session: ^session}] = browser_sessions(ctx)
@@ -857,7 +857,7 @@ defmodule Opus.BrowserTest do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       [%{session: session}] = browser_sessions(ctx)
 
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(ctx.instance, user)
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^session, reason: :standing}, 5_000
       eventually(fn -> holder(ctx) == nil end, "the holder to stop")
     end
@@ -1017,7 +1017,8 @@ defmodule Opus.BrowserTest do
       eventually(
         fn ->
           Registry.select(Opus.Programs.Registry, [
-            {{{:terminal, :_}, :"$1", {ctx.athanor_id, ctx.user_id, :browser}}, [], [:"$1"]}
+            {{{:terminal, :_}, :"$1", {ctx.instance, {ctx.athanor_id, ctx.user_id, :browser}}},
+             [], [:"$1"]}
           ]) == []
         end,
         "the browser's terminal to end"
@@ -1359,6 +1360,7 @@ defmodule Opus.BrowserTest do
       served =
         Plug.Test.conn(:get, "/")
         |> Sanctum.ClientIp.put_ingress(:loopback)
+        |> CyfrWeb.Ingress.put_instance(ctx.instance)
         |> Emissary.Web.TinctureAssets.serve(
           ctx,
           %{segments: unit, manifest: manifest},
@@ -1523,10 +1525,10 @@ defmodule Opus.BrowserTest do
   describe "a page's call" do
     # The browser alone: the application's `Aqua.PageCalls`, which answers
     # every call it hears, is stopped for each case and started after it.
-    setup do
+    setup %{ctx: ctx} do
       on_exit(&restart_page_calls/0)
       :ok = Supervisor.terminate_child(Aqua.Supervisor, Aqua.PageCalls)
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.page_calls())
+      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.page_calls())
     end
 
     test "naming its window's put is held and announced once, with its window, op, bytes and the put's turn and tincture",
@@ -1557,6 +1559,7 @@ defmodule Opus.BrowserTest do
       assert_receive %PageCall{kind: :call, request: "pgc_" <> _ = request} = page_call, 5_000
 
       assert page_call == %PageCall{
+               instance: ctx.instance,
                kind: :call,
                athanor_id: ctx.athanor_id,
                user_id: ctx.user_id,
@@ -1655,7 +1658,7 @@ defmodule Opus.BrowserTest do
       refute_received %PageCall{}
     end
 
-    test "is answered once through answer/5; a second answer, or one for a request not held, writes nothing",
+    test "is answered once through answer/6; a second answer, or one for a request not held, writes nothing",
          %{driver: driver, ctx: ctx, lineage: lineage} do
       win = lineage["thread_id"]
       put = put!(ctx, lineage, %{"html" => "<p>hello</p>"})
@@ -1663,18 +1666,57 @@ defmodule Opus.BrowserTest do
       assert_receive %PageCall{kind: :call, request: request}, 5_000
 
       answer = Jason.encode!(Prima.TinctureWire.result(%{"n" => 1}))
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, request, 200, answer)
+
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 request,
+                 200,
+                 answer
+               )
+
       assert_receive {:driver, :answer, _s, 3, 200, ^answer}, 5_000
 
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, request, 200, answer)
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, "pcl_unknown", 200, answer)
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, "usr_another", request, 200, answer)
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 request,
+                 200,
+                 answer
+               )
+
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 "pcl_unknown",
+                 200,
+                 answer
+               )
+
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 "usr_another",
+                 request,
+                 200,
+                 answer
+               )
 
       # An answer one frame does not hold is answered with a refusal.
       :ok = Driver.call(driver, 4, win, put, "invoke", ~s({"v":1}))
       assert_receive %PageCall{kind: :call, request: large}, 5_000
       huge = :binary.copy("a", Opus.Browser.Frame.max_to_driver())
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, large, 200, huge)
+
+      assert :ok =
+               Opus.Browser.answer(ctx.instance, ctx.athanor_id, ctx.user_id, large, 200, huge)
+
       assert_receive {:driver, :answer, _s, 4, 400, body}, 5_000
       assert %{"ok" => false, "error" => %{"class" => "invalid_argument"}} = Jason.decode!(body)
 
@@ -1695,9 +1737,15 @@ defmodule Opus.BrowserTest do
       first = spawn(fn -> Process.sleep(:infinity) end)
       runner = spawn(fn -> Process.sleep(:infinity) end)
       holder = holder(ctx)
-      assert {:ok, ^holder} = Opus.Browser.held(ctx.athanor_id, ctx.user_id, request, first)
-      assert {:ok, ^holder} = Opus.Browser.held(ctx.athanor_id, ctx.user_id, request, runner)
-      assert :gone = Opus.Browser.held(ctx.athanor_id, ctx.user_id, "pcl_unknown", first)
+
+      assert {:ok, ^holder} =
+               Opus.Browser.held(ctx.instance, ctx.athanor_id, ctx.user_id, request, first)
+
+      assert {:ok, ^holder} =
+               Opus.Browser.held(ctx.instance, ctx.athanor_id, ctx.user_id, request, runner)
+
+      assert :gone =
+               Opus.Browser.held(ctx.instance, ctx.athanor_id, ctx.user_id, "pcl_unknown", first)
 
       # The process that held it before the runner no longer does.
       Process.exit(first, :kill)
@@ -1712,6 +1760,7 @@ defmodule Opus.BrowserTest do
       assert_receive %PageCall{kind: :ended, request: ^request} = ended, 5_000
 
       assert ended == %PageCall{
+               instance: ctx.instance,
                kind: :ended,
                athanor_id: ctx.athanor_id,
                user_id: ctx.user_id,
@@ -1719,7 +1768,16 @@ defmodule Opus.BrowserTest do
                request: request
              }
 
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, request, 200, ~s({"v":1}))
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 request,
+                 200,
+                 ~s({"v":1})
+               )
+
       assert {:ok, _} = call(ctx, lineage, "read")
       assert_receive {:driver, :req, _s, %{"op" => "read"}}, 5_000
       refute_received {:driver, :answer, _s, _id, _status, _body}
@@ -1740,7 +1798,17 @@ defmodule Opus.BrowserTest do
       # A second end, or one of a call not held, says nothing.
       :ok = Driver.write(driver, callend.(3))
       :ok = Driver.write(driver, callend.(99))
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, request, 200, ~s({"v":1}))
+
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 request,
+                 200,
+                 ~s({"v":1})
+               )
+
       assert {:ok, _} = call(ctx, lineage, "read")
       assert_receive {:driver, :req, _s, %{"op" => "read"}}, 5_000
       refute_received {:driver, :answer, _s, _id, _status, _body}
@@ -1753,13 +1821,16 @@ defmodule Opus.BrowserTest do
       {_other_turn, other} = turn!(ctx)
 
       # Each call held here, as its runner holds it, monitoring the
-      # browser's holder that `held/4` answers.
+      # browser's holder that `held/5` answers.
       held = fn ids ->
         for {id, lineage} <- ids do
           put = put!(ctx, lineage, %{"html" => "<p>hello</p>"})
           :ok = Driver.call(driver, id, lineage["thread_id"], put, "invoke", ~s({"v":1}))
           assert_receive %PageCall{kind: :call, request: request}, 5_000
-          {:ok, holder} = Opus.Browser.held(ctx.athanor_id, ctx.user_id, request, self())
+
+          {:ok, holder} =
+            Opus.Browser.held(ctx.instance, ctx.athanor_id, ctx.user_id, request, self())
+
           Process.monitor(holder)
         end
       end
@@ -1779,7 +1850,7 @@ defmodule Opus.BrowserTest do
 
       # The browser stops, its setting off.
       monitors = held.([{5, lineage}])
-      :ok = Opus.Browser.stop(ctx.athanor_id, ctx.user_id)
+      :ok = Opus.Browser.stop(ctx.instance, ctx.athanor_id, ctx.user_id)
       ends.(monitors)
 
       # Its idle stop.
@@ -1818,6 +1889,7 @@ defmodule Opus.BrowserTest do
       assert_receive %PageCall{kind: :call, body: ~s({"v":"earlier"})} = from_earlier, 5_000
 
       assert from_later == %PageCall{
+               instance: ctx.instance,
                kind: :call,
                athanor_id: ctx.athanor_id,
                user_id: ctx.user_id,
@@ -1829,6 +1901,7 @@ defmodule Opus.BrowserTest do
              }
 
       assert from_earlier == %PageCall{
+               instance: ctx.instance,
                kind: :call,
                athanor_id: ctx.athanor_id,
                user_id: ctx.user_id,
@@ -1888,6 +1961,7 @@ defmodule Opus.BrowserTest do
       assert_receive %PageCall{kind: :call} = held, 5_000
 
       assert held == %PageCall{
+               instance: ctx.instance,
                kind: :call,
                athanor_id: ctx.athanor_id,
                user_id: ctx.user_id,
@@ -1916,7 +1990,17 @@ defmodule Opus.BrowserTest do
       held = inspect(:sys.get_status(holder), limit: :infinity, printable_limit: :infinity)
 
       answer = Jason.encode!(Prima.TinctureWire.result(answered))
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, request, 200, answer)
+
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 request,
+                 200,
+                 answer
+               )
+
       assert_receive {:driver, :answer, _s, 3, 200, ^answer}, 5_000
 
       status = inspect(:sys.get_status(holder), limit: :infinity, printable_limit: :infinity)
@@ -1960,10 +2044,10 @@ defmodule Opus.BrowserTest do
   describe "a window whose thread is put away" do
     # The browser alone, as in "a page's call": a call held in a window is
     # seen to end.
-    setup do
+    setup %{ctx: ctx} do
       on_exit(&restart_page_calls/0)
       :ok = Supervisor.terminate_child(Aqua.Supervisor, Aqua.PageCalls)
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.page_calls())
+      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.page_calls())
     end
 
     test "its thread archived by the person is closed by its holder and the call held there ends; " <>
@@ -2109,7 +2193,9 @@ defmodule Opus.BrowserTest do
       refute_received {:driver, :req, ^person_session, %{"win" => ^win}}
       refute_received {:driver, :req, ^apart_session, %{"win" => ^own}}
 
-      assert Enum.sort(Opus.Browser.windows(ctx.athanor_id, ctx.user_id)) == Enum.sort([win, own])
+      assert Enum.sort(Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id)) ==
+               Enum.sort([win, own])
+
       assert running_rows(ctx) == ["aqua-browser", "aqua-browser-apart"]
     end
 
@@ -2273,7 +2359,7 @@ defmodule Opus.BrowserTest do
          %{ctx: ctx, driver: driver, apart: apart} do
       on_exit(&restart_page_calls/0)
       :ok = Supervisor.terminate_child(Aqua.Supervisor, Aqua.PageCalls)
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.page_calls())
+      :ok = Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.page_calls())
       win = apart["thread_id"]
 
       assert {:ok, _} = call(ctx, apart, "page", %{"html" => "<p>hello</p>"})
@@ -2285,8 +2371,20 @@ defmodule Opus.BrowserTest do
 
       # Its holder is the second Chrome's, which whoever holds the call monitors.
       holder = holder(ctx, :apart)
-      assert {:ok, ^holder} = Opus.Browser.held(ctx.athanor_id, ctx.user_id, request, self())
-      assert :ok = Opus.Browser.answer(ctx.athanor_id, ctx.user_id, request, 200, ~s({"v":1}))
+
+      assert {:ok, ^holder} =
+               Opus.Browser.held(ctx.instance, ctx.athanor_id, ctx.user_id, request, self())
+
+      assert :ok =
+               Opus.Browser.answer(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 ctx.user_id,
+                 request,
+                 200,
+                 ~s({"v":1})
+               )
+
       assert_receive {:driver, :answer, ^apart_session, 3, 200, ~s({"v":1})}, 5_000
       assert holder(ctx, :person) == nil
     end
@@ -2448,7 +2546,7 @@ defmodule Opus.BrowserTest do
          %{ctx: ctx, turn: turn, lineage: lineage} do
       win = lineage["thread_id"]
       set_status(turn, "completed")
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
       assert holder(ctx) == nil
 
       _watch = watch!(ctx, win)
@@ -2462,7 +2560,7 @@ defmodule Opus.BrowserTest do
       assert {:ok, _} = call(ctx, lineage, "open", %{"url" => "https://example.com/"})
       [%{session: session}] = browser_sessions(ctx)
       set_status(turn, "completed")
-      :ok = Programs.end_turn(ctx.athanor_id, turn.id)
+      :ok = Programs.end_turn(ctx.instance, ctx.athanor_id, turn.id)
 
       watch = watch!(ctx, lineage["thread_id"])
       assert_receive {:driver, :req, _s, %{"op" => "cast", "id" => cast}}, 5_000
@@ -2951,7 +3049,8 @@ defmodule Opus.BrowserTest do
   # Review round two, finding 8: a watch is a page's alone.
   describe "a watch from no page" do
     test "a paired device's call is refused, admits no watch and starts nothing", %{ctx: ctx} do
-      CyfrWeb.ServedInstance.serve()
+      # The connect reaches the CYFR whose file holds the device's pairing.
+      CyfrWeb.ServedInstance.serve(acquire: fn _route, _served -> {:ok, ctx.instance} end)
       work = workspace!(ctx)
       paired = Sanctum.Test.Devices.paired!(ctx.user_id, "127.0.0.1")
       channel = Emissary.Web.DeviceChannel
@@ -3065,7 +3164,7 @@ defmodule Opus.BrowserTest do
   # The path of the address a page of `name` is laid out under in the
   # person's athanor.
   defp root(ctx, name) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
     Prima.TinctureUrl.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "local", name)
   end
 

@@ -17,9 +17,9 @@ defmodule Arca.AthanorsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
-  defp in_athanor(id), do: %{Prima.Actor.system() | athanor_id: id, scope: :athanor}
+  defp in_athanor(id), do: %{Arca.Test.Actor.platform() | athanor_id: id, scope: :athanor}
 
   defp owner_id, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
@@ -73,7 +73,12 @@ defmodule Arca.AthanorsTest do
   describe "the actor is the first argument, and a wrong one refuses before any query" do
     test "an actor with no athanor is refused by every inside-the-tenant function" do
       watch_queries!()
-      nobody = %Prima.Actor{athanor_id: nil, user_id: "someone"}
+
+      nobody = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: nil,
+        user_id: "someone"
+      }
 
       assert {:error, :no_athanor} = Athanors.current(nobody)
       assert {:error, :no_athanor} = Athanors.set(nobody, name: "X")
@@ -91,7 +96,7 @@ defmodule Arca.AthanorsTest do
       # identity domain above refuses outright. Taking it would filter
       # on `athanor_id == ""`, match nothing, and turn the refusal into an
       # ordinary empty result.
-      unresolved = %{Prima.Actor.system() | athanor_id: "", scope: :athanor}
+      unresolved = %{Arca.Test.Actor.platform() | athanor_id: "", scope: :athanor}
 
       assert {:error, :no_athanor} = Athanors.current(unresolved)
       assert {:error, :no_athanor} = Athanors.set(unresolved, name: "X")

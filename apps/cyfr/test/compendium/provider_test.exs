@@ -4,6 +4,7 @@
 defmodule Compendium.ProviderTest do
   use ExUnit.Case, async: false
 
+  alias Arca.Test.SuiteBoot
   alias Compendium.Provider
   alias Compendium.Registry
   alias Cyfr.Test.HTTPStub
@@ -81,8 +82,7 @@ defmodule Compendium.ProviderTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_mcp_test_#{System.unique_integer([:positive])}")
     File.mkdir_p!(test_dir)
-    original_base_path = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     # The athanor holds the shipped tree, as a fill leaves it; the fixture
     # then edits the shipped soul and makes two crew members.
@@ -98,7 +98,6 @@ defmodule Compendium.ProviderTest do
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
-      Application.put_env(:arca, :base_path, original_base_path)
 
       if original_registry_url,
         do: Application.put_env(:cyfr, :registry_url, original_registry_url),
@@ -190,6 +189,7 @@ defmodule Compendium.ProviderTest do
       # mints for a no-credential request.
       anon =
         Sanctum.Context.build(
+          instance: SuiteBoot.instance(),
           user_id: nil,
           athanor_id: nil,
           permissions: [],
@@ -628,10 +628,16 @@ defmodule Compendium.ProviderTest do
          %{ctx: ctx} do
       registry = Compendium.RegistryHost.canonical_host()
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "cyfr")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt(~s({"type":"push_token","token":""}), aad)
+
+      {:ok, ciphertext} =
+        Sanctum.Cipher.encrypt(
+          Arca.Test.SuiteBoot.instance(),
+          ~s({"type":"push_token","token":""}),
+          aad
+        )
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
           user_id: ctx.user_id,
           registry: registry,
           namespace_slug: "cyfr",
@@ -760,7 +766,9 @@ defmodule Compendium.ProviderTest do
 
     defp claimed_pusher(ctx) do
       {ctx, user} = Sanctum.TestContext.person!(ctx, %{email: "pusher@example.com"})
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "testns")
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, "testns")
 
       {:ok, _} =
         Registry.publish_bytes(
@@ -820,7 +828,9 @@ defmodule Compendium.ProviderTest do
          %{ctx: ctx} do
       # A claimed namespace is on the users row; the push token beside it.
       {ctx, user} = Sanctum.TestContext.person!(ctx, %{email: "testns@example.com"})
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "testns")
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, "testns")
 
       :ok =
         Registry.CredentialStore.put_push_token(
@@ -981,6 +991,7 @@ defmodule Compendium.ProviderTest do
         Provider.handle(
           "entry",
           %Sanctum.Context{
+            instance: SuiteBoot.instance(),
             user_id: "test",
             athanor_id: "ath_test",
             scope: :athanor,
@@ -2495,13 +2506,13 @@ defmodule Compendium.ProviderTest do
 
     test "a restore refused for ownership answers the ownership refusal and keeps the edit",
          %{ctx: ctx} do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, :not_owner} =
                Provider.handle("aqua", ctx, %{"action" => "reset", "name" => "aqua"})
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       {:ok, %{files: files}} = Provider.handle("aqua", ctx, %{"action" => "status"})
 
       assert %{state: "bundled_modified"} = Enum.find(files, &(&1.path == "aqua/aqua.md"))
@@ -2645,6 +2656,7 @@ defmodule Compendium.ProviderTest do
   describe "permission gates" do
     setup do
       restricted_ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: "restricted_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:entry_read]),
@@ -2677,6 +2689,7 @@ defmodule Compendium.ProviderTest do
 
     test "entry.push is a person's act — an API key with every permission is refused at the gate" do
       key_ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
         permissions: MapSet.new([:*]),
@@ -2710,6 +2723,7 @@ defmodule Compendium.ProviderTest do
     # both from it.
     test "entry.deprecate and entry.yank are a person's acts — an API key is refused at the gate" do
       key_ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
         permissions: MapSet.new([:*]),
@@ -2760,6 +2774,7 @@ defmodule Compendium.ProviderTest do
 
     test "registry's person-only actions refuse an API key at the gate, and discovery hides them" do
       key_ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: "github|https://github.com|keyholder",
         athanor_id: "ath_test",
         permissions: MapSet.new([:*]),

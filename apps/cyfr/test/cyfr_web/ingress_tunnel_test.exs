@@ -77,11 +77,12 @@ defmodule CyfrWeb.IngressTunnelTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
-    # Every route reaches one live CYFR: the link's own checks are this
-    # test's, the choice `CyfrWeb.IngressInstanceTest`'s.
-    CyfrWeb.ServedInstance.serve()
-    Link.changed_all()
-    on_exit(fn -> Link.changed_all() end)
+    # Every route reaches one live CYFR, the suite's, whose file holds the
+    # install rows a peer stands on: the link's own checks are this test's,
+    # the choice `CyfrWeb.IngressInstanceTest`'s.
+    CyfrWeb.ServedInstance.serve(acquire: fn _route, _served -> {:ok, instance()} end)
+    Link.changed_all(instance())
+    on_exit(fn -> Link.changed_all(instance()) end)
     Process.register(self(), @observer)
 
     dir = Path.join(System.tmp_dir!(), "cyfr-tun-#{System.unique_integer([:positive])}")
@@ -110,6 +111,8 @@ defmodule CyfrWeb.IngressTunnelTest do
     {:ok, path: path}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp key, do: :crypto.strong_rand_bytes(32)
   defp hex(key), do: Base.encode16(key, case: :lower)
 
@@ -128,9 +131,9 @@ defmodule CyfrWeb.IngressTunnelTest do
   defp standing do
     {user_id, athanor_id} = person()
     key = key()
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(instance(), athanor_id)
     {:ok, row} = Arca.PairedClients.record_install(actor, %{user_id: user_id, tunnel_key: key})
-    Link.changed_all()
+    Link.changed_all(instance())
     %{peer: hex(key), row: row, actor: actor}
   end
 
@@ -322,7 +325,7 @@ defmodule CyfrWeb.IngressTunnelTest do
          %{path: path} do
       link = "cyfr://link/1/4000/ingress-tunnel-test"
       peer = hex(key())
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
 
       assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
                upgrade(path, "/link/control", [@protocol, {"x-cyfr-link-secret", @secret}])
@@ -331,13 +334,13 @@ defmodule CyfrWeb.IngressTunnelTest do
       :ok = :gen_tcp.send(socket, text_frame(Jason.encode!(%{type: "link", text: link})))
       :ok = :gen_tcp.send(socket, text_frame(Jason.encode!(%{type: "admit", key: peer})))
       assert %{"type" => "answer", "key" => ^peer} = Jason.decode!(read_frame(socket))
-      assert Link.link() == link
+      assert Link.link(instance()) == link
 
-      [{channel, _held}] = Registry.lookup(Sanctum.Link.Channels, :control)
+      [{channel, _held}] = Registry.lookup(Sanctum.Link.Channels, {:control, instance().id})
       ref = Process.monitor(channel)
       :ok = :gen_tcp.close(socket)
       assert_receive {:DOWN, ^ref, :process, ^channel, _reason}, 5_000
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
     end
   end
 
@@ -369,9 +372,9 @@ defmodule CyfrWeb.IngressTunnelTest do
            "and reaches no plug",
          %{path: path} do
       _person = person()
-      Link.changed_all()
+      Link.changed_all(instance())
       peer = hex(key())
-      assert Link.reach(peer) == :refused
+      assert Link.reach(instance(), peer) == :refused
 
       assert {"HTTP/1.1 403 Forbidden", setup} = answer(path, "/setup", [peer_header(peer)])
       assert {"HTTP/1.1 403 Forbidden", none} = answer(path, "/no-such-path", [peer_header(peer)])
@@ -391,7 +394,7 @@ defmodule CyfrWeb.IngressTunnelTest do
   describe "a provisional peer" do
     test "is served the setup surface alone while no person is set up", %{path: path} do
       peer = hex(key())
-      assert Link.reach(peer) == :provisional
+      assert Link.reach(instance(), peer) == :provisional
 
       for target <- ["/setup", "/login"] do
         assert {"HTTP/1.1 200 OK", _body} = answer(path, target, [peer_header(peer)])
@@ -410,7 +413,7 @@ defmodule CyfrWeb.IngressTunnelTest do
     # the endpoint answers it with, and anything else is refused.
     test "reaches its two sockets and its static paths as the machine's own entry does" do
       peer = hex(key())
-      assert Link.reach(peer) == :provisional
+      assert Link.reach(instance(), peer) == :provisional
       tunnel = CyfrWeb.Ingress.init({:tunnel, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
       loopback = CyfrWeb.Ingress.init({:loopback, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
 
@@ -487,7 +490,7 @@ defmodule CyfrWeb.IngressTunnelTest do
       table = Prima.RateLimiter.table_name()
       on_exit(fn -> :ets.delete(table, key) end)
       :ets.delete(table, key)
-      private = Sanctum.private_address()
+      private = Sanctum.private_address(instance())
       live = "/live/websocket?vsn=2.0.0"
 
       assert {"HTTP/1.1 101 Switching Protocols", _none, socket} =
@@ -540,7 +543,7 @@ defmodule CyfrWeb.IngressTunnelTest do
       ref = Process.monitor(holder)
 
       assert {:ok, %{standing: "removed"}} = Arca.PairedClients.remove(actor, row.id)
-      :ok = Link.changed([peer])
+      :ok = Link.changed(instance(), [peer])
 
       assert_receive {:DOWN, ^ref, :process, ^holder, :killed}, 5_000
       assert :gen_tcp.recv(socket, 0, 5_000) == {:error, :closed}

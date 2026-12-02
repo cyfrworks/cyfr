@@ -6,6 +6,9 @@ defmodule Cyfr.Bus.McpServers do
   The athanor's external MCP servers changed, on `Cyfr.Bus.mcp_servers/1`:
   a row written, or a live server's tool list moved. Readers re-read
   them; an MCP listener tells its client `tools/list_changed`.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -14,11 +17,12 @@ defmodule Cyfr.Bus.McpServers do
   @fields []
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind | @fields]
+  defstruct [:instance, :athanor_id, :kind | @fields]
 
   @type kind :: :changed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind()
         }

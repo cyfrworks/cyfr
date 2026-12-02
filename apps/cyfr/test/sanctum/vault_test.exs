@@ -67,7 +67,7 @@ defmodule Sanctum.VaultTest do
   defp payload!(ctx, id) do
     row = row!(ctx, id)
     aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, id, row.provider_hint)
-    {:ok, plaintext} = Sanctum.Cipher.decrypt(row.sealed_payload, aad)
+    {:ok, plaintext} = Sanctum.Cipher.decrypt(ctx.instance, row.sealed_payload, aad)
     {:ok, payload} = Sanctum.Vault.Payload.decode(plaintext)
     payload
   end
@@ -127,6 +127,7 @@ defmodule Sanctum.VaultTest do
 
     {:ok, _consent} =
       Arca.ConsentStorage.insert_revision(
+        ctx.instance,
         %{
           athanor_id: ctx.athanor_id,
           profile_id: profile.id,
@@ -351,7 +352,7 @@ defmodule Sanctum.VaultTest do
 
   describe "a create refused for ownership" do
     test "answers the ownership refusal through the vault tool and seals nothing", %{ctx: ctx} do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      :ok = Cyfr.Test.Lease.keep!(ctx.instance)
 
       args = %{
         "action" => "create",
@@ -368,11 +369,11 @@ defmodule Sanctum.VaultTest do
             Sanctum.Provider.handle("vault", asking, args)
 
           confirmed ->
-            Arca.ControlPlane.record(:lost)
+            Arca.ControlPlane.record(confirmed.instance, :lost)
             Sanctum.Provider.handle("vault", confirmed, args)
         end)
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(ctx.instance, :unclaimed)
       assert {:error, :not_owner} = result
 
       assert {:ok, %{entries: entries}} =
@@ -633,7 +634,7 @@ defmodule Sanctum.VaultTest do
     end
 
     test "another athanor's default is not answered", %{ctx: ctx} do
-      theirs = Prima.Actor.in_athanor("ath_other")
+      theirs = Arca.Test.Actor.in_athanor("ath_other")
 
       for hint <- ["openai.com", "anthropic.com"] do
         {:ok, _entry} =
@@ -1508,7 +1509,12 @@ defmodule Sanctum.VaultTest do
 
       terry = %{
         user: user,
-        actor: %Prima.Actor{athanor_id: own.id, user_id: user.id, scope: :athanor}
+        actor: %Prima.Actor{
+          instance: ctx.instance,
+          athanor_id: own.id,
+          user_id: user.id,
+          scope: :athanor
+        }
       }
 
       ctx = %{ctx | user_id: user.id, athanor_id: own.id}
@@ -1521,8 +1527,17 @@ defmodule Sanctum.VaultTest do
       {:ok, ctx: ctx, terry: terry, view: view, share: share}
     end
 
-    defp announced(kind, share_id, user_id),
-      do: {:share_announced, kind, %{share_id: share_id, kind: kind, user_id: user_id}}
+    # The event names the CYFR it happened in, for the bridge to deliver
+    # it to that CYFR's people alone.
+    defp announced(kind, share_id, user_id) do
+      {:share_announced, kind,
+       %{
+         instance: Arca.Test.SuiteBoot.instance(),
+         share_id: share_id,
+         kind: kind,
+         user_id: user_id
+       }}
+    end
 
     test "a rotation announces rotated for each active share of the entry, and no other",
          %{ctx: ctx, terry: terry, view: view, share: share} do
@@ -1641,7 +1656,7 @@ defmodule Sanctum.VaultTest do
       # NAME at request time, so the reconciler matches servers by the names
       # a signal carries — a deleted row can no longer be read for its name,
       # and a template may still spell the name a rename vacated.
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.vault_changed_global())
+      Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.vault_changed_global())
 
       view = create!(ctx)
       original_name = view.name

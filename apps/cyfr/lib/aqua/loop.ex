@@ -480,10 +480,10 @@ defmodule Aqua.Loop do
   and its workers are confirmed stopped before settlement. A failed fence,
   shutdown or storage transition is returned to the caller.
 
-  `activation` is the opening the abort acts for, the runner's own
-  (`Aqua.Runner`), by default the one acting as it starts: each write of
-  the abort is taken only while that opening still acts
-  (`Arca.ControlPlane.owner?/1`), `{:error, :control_plane_lost}`
+  `activation` is the opening of the context's CYFR the abort acts for,
+  the runner's own (`Aqua.Runner`), by default the context's own: each
+  write of the abort is taken only while that opening still acts
+  (`Arca.ControlPlane.owner?/2`), `{:error, :control_plane_lost}`
   otherwise.
   """
   @spec abort(
@@ -494,16 +494,18 @@ defmodule Aqua.Loop do
           Prima.Instance.activation() | nil
         ) ::
           {:ok, Tape.turn()} | {:error, term()}
-  def abort(%Context{} = ctx, turn, reason, stop \\ fn -> :ok end, activation \\ acting())
-      when is_function(stop, 0) do
+  def abort(%Context{} = ctx, turn, reason, stop \\ fn -> :ok end),
+    do: abort(ctx, turn, reason, stop, ctx.instance.activation)
+
+  def abort(%Context{} = ctx, turn, reason, stop, activation) when is_function(stop, 0) do
     guest = Context.enter_guest(ctx)
     holder = holder(turn.id)
 
-    with :ok <- acting(activation),
+    with :ok <- acting(ctx, activation),
          {:ok, superseded} <- Tape.supersede(guest, turn),
          :ok <- stop_harness(turn.id),
          :ok <- stop_aborted(stop, holder),
-         :ok <- acting(activation),
+         :ok <- acting(ctx, activation),
          :ok <- settle_aborted(ctx, superseded, reason, activation),
          {:ok, _} <- Tape.append_aborted(guest, superseded, reason) do
       {:ok, superseded}
@@ -543,7 +545,7 @@ defmodule Aqua.Loop do
   defp settle_aborted(ctx, turn, reason, activation) do
     guest = Context.enter_guest(ctx)
 
-    with :ok <- acting(activation),
+    with :ok <- acting(ctx, activation),
          {:ok, steps} <- Tape.steps(guest, turn),
          :ok <- settle_aborted_steps(ctx, turn, steps, reason, activation),
          {:ok, _} <- Tape.skip_steps(guest, turn, reason) do
@@ -555,7 +557,7 @@ defmodule Aqua.Loop do
     steps
     |> Enum.filter(&(&1.dispatch_state == "dispatched"))
     |> Enum.reduce_while(:ok, fn step, :ok ->
-      with :ok <- acting(activation),
+      with :ok <- acting(ctx, activation),
            :ok <- cancel_dispatched(ctx, turn, step) do
         guest = Context.enter_guest(ctx)
 
@@ -587,7 +589,7 @@ defmodule Aqua.Loop do
   # child execution and its in-process catalog handler.
   defp cancel_dispatched(ctx, turn, step) do
     with :ok <- cancel_aborted_child(ctx, cancellable(step)) do
-      Aqua.Ops.cancel_call(handle(turn, step))
+      Aqua.Ops.cancel_call(ctx.instance, handle(turn, step))
       :ok
     end
   end
@@ -979,7 +981,7 @@ defmodule Aqua.Loop do
   # the turn's end, and one not kept, or a settling not kept, is an end that
   # could not be written: its end is then not written either.
   defp harness_failed(%State{} = state, sentence) do
-    with :ok <- settle_aborted(ctx(state), state.turn, sentence, acting()),
+    with :ok <- settle_aborted(ctx(state), state.turn, sentence, ctx(state).instance.activation),
          {:ok, _row} <- system_row(state, sentence) do
       {:halt, {:failed, sentence}, state}
     else
@@ -1920,7 +1922,7 @@ defmodule Aqua.Loop do
   # proposed keeps the proposal its thread shows the person to save.
   defp result_row(state, %{purpose: "page"}, _call, outcome, result, text, payload) do
     {status, body} = Aqua.PageCalls.answer(outcome, result, text)
-    mark = Reader.mark(state.turn.thread_id)
+    mark = Reader.mark(ctx(state).instance, state.turn.thread_id)
 
     with_status(%{
       content: Reader.unmarked(body, mark),
@@ -2080,7 +2082,7 @@ defmodule Aqua.Loop do
         # The handle is the dead worker's own generation's, so a successor
         # generation's call is untouched.
         if id = cancellable(fresh), do: Opus.cancel(ctx(state), id)
-        Aqua.Ops.cancel_call(handle(state, step))
+        Aqua.Ops.cancel_call(ctx(state).instance, handle(state, step))
 
         why = describe(reason)
         # A dead waiter handed back no completion result, so what its run
@@ -2203,9 +2205,9 @@ defmodule Aqua.Loop do
     Enum.each(rest, fn %{item: %{step: step} = item, task: task} ->
       if task, do: Aqua.Loop.Worker.shutdown(task)
       if id = cancellable(step), do: Opus.cancel(ctx(state), id)
-      Aqua.Ops.cancel_call(handle(state, step))
+      Aqua.Ops.cancel_call(ctx(state).instance, handle(state, step))
       _ = settle_dead(state, item, :cancelled, :mark)
-      Aqua.Ops.release_call(handle(state, step))
+      Aqua.Ops.release_call(ctx(state).instance, handle(state, step))
     end)
   end
 
@@ -2644,8 +2646,8 @@ defmodule Aqua.Loop do
   # generation is touched.
   defp interrupted(%State{} = state, step) do
     if id = cancellable(step), do: Opus.cancel(ctx(state), id)
-    Aqua.Ops.cancel_call(handle(state, step))
-    Aqua.Ops.release_call(handle(state, step))
+    Aqua.Ops.cancel_call(ctx(state).instance, handle(state, step))
+    Aqua.Ops.release_call(ctx(state).instance, handle(state, step))
   end
 
   defp proposed_items(%State{} = state) do
@@ -3034,23 +3036,18 @@ defmodule Aqua.Loop do
 
   def turn_words(reason), do: describe(reason)
 
-  # The opening that acts now (`Arca.ControlPlane.owner/0`), nil with
-  # none, for which nothing is written.
-  defp acting do
-    case Arca.ControlPlane.owner() do
-      {:ok, activation} -> activation
-      :none -> nil
-    end
-  end
+  # The opening of the context's CYFR the abort acts for still acts. Asked
+  # again at each point of the abort that would write, never once for the
+  # whole of it: an opening that ended between two writes must not take
+  # the second, and the rows are the holder's to settle.
+  defp acting(_ctx, nil), do: {:error, :control_plane_lost}
 
-  # The opening the abort acts for still acts. Asked again at each point of
-  # the abort that would write, never once for the whole of it: an opening
-  # that ended between two writes must not take the second, and the rows
-  # are the holder's to settle.
-  defp acting(nil), do: {:error, :control_plane_lost}
-
-  defp acting(activation),
-    do: if(Arca.ControlPlane.owner?(activation), do: :ok, else: {:error, :control_plane_lost})
+  defp acting(%Context{instance: instance}, activation),
+    do:
+      if(Arca.ControlPlane.owner?(instance, activation),
+        do: :ok,
+        else: {:error, :control_plane_lost}
+      )
 
   defp guest(%State{spec: %Turn{guest: guest}}), do: guest
   defp ctx(%State{spec: %Turn{ctx: ctx}}), do: ctx

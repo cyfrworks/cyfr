@@ -13,7 +13,7 @@ defmodule Sanctum.Policy.EnforcementTest do
 
   defp rows_for(ctx, entry_ref) do
     ctx.athanor_id
-    |> Prima.Actor.in_athanor()
+    |> Arca.Test.Actor.in_athanor()
     |> Arca.PolicyLog.list(limit: 50)
     |> then(fn {:ok, rows} -> rows end)
     |> Enum.filter(&(&1.entry_ref == entry_ref))

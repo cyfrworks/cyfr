@@ -37,6 +37,7 @@ defmodule Sanctum.ContextFocusTest do
 
     ctx = fn user_id, athanor_id, admin? ->
       Context.build(
+        instance: instance(),
         user_id: user_id,
         athanor_id: athanor_id,
         provider: "github",
@@ -51,13 +52,19 @@ defmodule Sanctum.ContextFocusTest do
     {:ok, a: a, b: b, alice: alice, ops: ops, ctx: ctx}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   # The athanor `user_id` owns, as their admission mints it.
   defp own!(user_id, name) do
     name = "#{name} #{System.unique_integer([:positive])}"
     {:ok, slugs} = Athanors.person_slugs(nil, name)
 
     {:ok, athanor} =
-      Athanors.create_personal(%{name: name, owner_user_id: user_id, created_by: user_id}, slugs)
+      Athanors.create_personal(
+        instance(),
+        %{name: name, owner_user_id: user_id, created_by: user_id},
+        slugs
+      )
 
     athanor
   end
@@ -102,7 +109,7 @@ defmodule Sanctum.ContextFocusTest do
 
   test "a stale copy of the row is read for its id alone: focus rereads the standing",
        %{a: a, alice: alice, ctx: ctx} do
-    {:ok, before_archive} = Athanors.get(a.id)
+    {:ok, before_archive} = Athanors.get(instance(), a.id)
     Sanctum.TestContext.archive!(a.id)
 
     # The copy still says active; the row it names does not.
@@ -130,7 +137,9 @@ defmodule Sanctum.ContextFocusTest do
     assert {:error, :unavailable} = Context.focus(c, b.id)
     assert {:error, :unavailable} = Context.focus(ctx.(ops, nil, true), b.id)
 
-    sys = Sanctum.Context.internal(user_id: "_test", athanor_id: a.id, scope: :athanor)
+    sys =
+      Sanctum.Context.internal(instance(), user_id: "_test", athanor_id: a.id, scope: :athanor)
+
     assert {:error, :unavailable} = Context.refocus(sys, a.id)
   end
 
@@ -145,7 +154,9 @@ defmodule Sanctum.ContextFocusTest do
     # The system plane crosses tenants by design (recovery resolving a
     # stored agent has no person to speak as) — but a closed furnace stays
     # closed to it too.
-    sys = Sanctum.Context.internal(user_id: "_test", athanor_id: a.id, scope: :athanor)
+    sys =
+      Sanctum.Context.internal(instance(), user_id: "_test", athanor_id: a.id, scope: :athanor)
+
     assert {:ok, %{athanor_id: bid, scope: :athanor} = crossed} = Context.refocus(sys, b.id)
     assert bid == b.id
 
@@ -292,7 +303,12 @@ defmodule Sanctum.ContextFocusTest do
 
     {:ok, resolved} =
       Sanctum.Tenancy.resolve_status(
-        %Context{user_id: ops, athanor_id: nil, permissions: MapSet.new()},
+        %Context{
+          instance: instance(),
+          user_id: ops,
+          athanor_id: nil,
+          permissions: MapSet.new()
+        },
         force: true
       )
 

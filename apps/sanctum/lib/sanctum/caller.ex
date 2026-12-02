@@ -22,13 +22,13 @@ defmodule Sanctum.Caller do
       allowlist). The athanor is the key row's; the key stands while the athanor is open and
       its creator is not denied.
     * `{:frame_credential, bearer}` — the per-open credential of one
-      frame the shell created (`Sanctum.TinctureAuth.verify_frame_credential/2`,
+      frame the shell created (`Sanctum.TinctureAuth.verify_frame_credential/3`,
       `client_ip:` for a key's allowlist). Its row and its source's rows
       are read at every establish, never from the memo, so each use is
       within the session-freshness bound; a suspended, revoked or expired
       row, or a retired source, refuses it, and a remote person's session
       source pauses it as the session is paused (`:identity_stale`,
-      `derived_standing/2`). The context acts as the person
+      `derived_standing/3`). The context acts as the person
       in the row's athanor, bound to the frame (`Sanctum.Context`'s
       `frame`: the tincture version and its digest, the grant revision,
       the frame id, the row's id and its mode, `:live` or `:validation`
@@ -37,12 +37,12 @@ defmodule Sanctum.Caller do
       establishes the bearer again rather than revalidating the context;
       `held: true` establishes it for a stream it already opened, whose
       credential deadline is then the row's (`held:` of
-      `Sanctum.TinctureAuth.verify_frame_credential/2`).
+      `Sanctum.TinctureAuth.verify_frame_credential/3`).
     * `{:webhook, webhook}` — a verified webhook row (`request_id:`).
       Stands while its athanor is open and its creator is not denied.
 
-  A paired device is established by `establish_device/2`, not
-  `establish/2`: its one caller is `Sanctum.DeviceCerts`, which verified
+  A paired device is established by `establish_device/3`, not
+  `establish/3`: its one caller is `Sanctum.DeviceCerts`, which verified
   the device's proof of possession and certificate on its channel and
   read the rows the context is built from. The branch trusts that caller
   and reads nothing from the store.
@@ -90,12 +90,12 @@ defmodule Sanctum.Caller do
 
   A session of a person admitted by their account (identity provenance
   `remote`) stands, at every establish and every revalidation alike, only
-  on that account's fresh head (`Sanctum.IdentityFreshness.fresh?/2`): a
+  on that account's fresh head (`Sanctum.IdentityFreshness.fresh?/3`): a
   head that cannot be confirmed fresh pauses the work as `:identity_stale`,
   and an account gone is refused `:identity_gone`. A refresh that removes
   the key a session was signed for, or a recovery, has already deleted the
   sessions it retired in its own transaction, and their memos are dropped
-  once it committed (`drop_retired/2`). A local person's session never
+  once it committed (`drop_retired/3`). A local person's session never
   reads a directory. Every person is minted with their identity row, so a
   session or a paired device whose holder has none, whatever the id's
   shape, stands on nothing: the session is `:unauthenticated` and the
@@ -159,7 +159,7 @@ defmodule Sanctum.Caller do
     * `:entry` — the listener that accepted the request
       (`Sanctum.ClientIp.ingress/1`), which the established context
       carries. A session is good only at its own address
-      (`Sanctum.address/1`): one made at the other address, or a request
+      (`Sanctum.address/2`): one made at the other address, or a request
       with no entry, is `{:error, :unauthenticated}`, on a warm memo as on
       a cold read.
     * `:focus` — an athanor id to focus the established context on
@@ -168,17 +168,18 @@ defmodule Sanctum.Caller do
       fire-and-forget under `Sanctum.TaskSupervisor`, so the write never
       blocks the hot path.
   """
-  @spec establish(credential() | String.t() | nil, keyword()) ::
+  @spec establish(Prima.Instance.t(), credential() | String.t() | nil, keyword()) ::
           {:ok, Context.t()} | {:error, refusal()}
-  def establish(credential, opts \\ [])
+  def establish(instance, credential, opts \\ [])
 
   # A bare token is a session token: what the browser cookie and the CLI carry.
-  def establish(token, opts) when is_binary(token) or is_nil(token),
-    do: establish({:session, token}, opts)
+  def establish(%Prima.Instance{} = instance, token, opts) when is_binary(token) or is_nil(token),
+    do: establish(instance, {:session, token}, opts)
 
-  def establish({:session, token}, _opts) when token in [nil, ""], do: {:error, :unauthenticated}
+  def establish(%Prima.Instance{}, {:session, token}, _opts) when token in [nil, ""],
+    do: {:error, :unauthenticated}
 
-  def establish({:session, token}, opts) when is_binary(token) do
+  def establish(%Prima.Instance{} = instance, {:session, token}, opts) when is_binary(token) do
     ttl = memo_ttl_ms()
 
     # A cold page load establishes the same caller several times inside
@@ -186,7 +187,7 @@ defmodule Sanctum.Caller do
     # nested topbar). The short memo collapses those to one pipeline
     # run. Only successes are cached, and every session mutation
     # (`Session.destroy/1`, `destroy_by_hash/1`,
-    # `revoke_all_for_user/1`) calls `invalidate_hash/1`, so a revoked
+    # `revoke_all_for_user/1`) calls `invalidate_hash/2`, so a revoked
     # session misses on its very next establish — the TTL
     # only bounds reads that race the mutation itself, and, on a peer,
     # an announcement the bus did not deliver. What is cached is an
@@ -195,15 +196,17 @@ defmodule Sanctum.Caller do
     # revocation anywhere on the server — the same bound `fresh?/1` holds
     # a retained context to. At a TTL of 0 nothing is memoized
     # (`memoize/3`), so every establish runs the pipeline.
-    key = memo_key(token, opts)
+    key = memo_key(instance, token, opts)
 
+    # A memo answers only the opening that wrote it: one of another
+    # activation of this CYFR is a miss, and this establish replaces it.
     result =
       case Arca.Cache.get(key) do
-        {:ok, %Context{} = ctx} ->
+        {:ok, %Context{instance: ^instance} = ctx} ->
           {:ok, ctx}
 
-        :miss ->
-          result = do_establish(token, opts)
+        _miss_or_other ->
+          result = do_establish(instance, token, opts)
 
           with {:ok, ctx} <- result, do: memoize(key, ctx, ttl)
           result
@@ -217,10 +220,10 @@ defmodule Sanctum.Caller do
          do: at_entry(ctx, Keyword.get(opts, :entry), Keyword.get(opts, :peer))
   end
 
-  def establish({:api_key, raw}, opts) when is_binary(raw) do
-    case Sanctum.ApiKey.validate(raw, client_ip: Keyword.get(opts, :client_ip)) do
+  def establish(%Prima.Instance{} = instance, {:api_key, raw}, opts) when is_binary(raw) do
+    case Sanctum.ApiKey.validate(instance, raw, client_ip: Keyword.get(opts, :client_ip)) do
       {:ok, metadata} ->
-        ctx = entered(Sanctum.ApiKey.context_from_metadata(metadata), opts)
+        ctx = entered(Sanctum.ApiKey.context_from_metadata(instance, metadata), opts)
 
         with :ok <- tenant_ok(ctx), do: {:ok, validated(ctx)}
 
@@ -229,8 +232,9 @@ defmodule Sanctum.Caller do
     end
   end
 
-  def establish({:frame_credential, bearer}, opts) when is_binary(bearer) do
-    case Sanctum.TinctureAuth.verify_frame_credential(bearer,
+  def establish(%Prima.Instance{} = instance, {:frame_credential, bearer}, opts)
+      when is_binary(bearer) do
+    case Sanctum.TinctureAuth.verify_frame_credential(instance, bearer,
            client_ip: Keyword.get(opts, :client_ip),
            entry: Keyword.get(opts, :entry),
            held: Keyword.get(opts, :held, false)
@@ -238,8 +242,9 @@ defmodule Sanctum.Caller do
       {:ok, authority} ->
         ctx =
           Context.build(
+            instance: instance,
             user_id: authority.user_id,
-            namespace: Sanctum.Namespace.lookup(authority.user_id),
+            namespace: Sanctum.Namespace.lookup(instance, authority.user_id),
             athanor_id: authority.athanor_id,
             permissions: frame_permissions(authority.credential_binding),
             scope: :athanor,
@@ -266,15 +271,17 @@ defmodule Sanctum.Caller do
     end
   end
 
-  def establish({:webhook, %{slug: slug} = webhook}, opts) when is_binary(slug) do
+  def establish(%Prima.Instance{} = instance, {:webhook, %{slug: slug} = webhook}, opts)
+      when is_binary(slug) do
     # The stored row must not remain a standing execution channel once its
     # athanor is archived or its creator denied here.
-    if Sanctum.Tenancy.channel_active?(webhook.athanor_id, webhook.created_by) do
+    if Sanctum.Tenancy.channel_active?(instance, webhook.athanor_id, webhook.created_by) do
       ctx =
         Context.build(
+          instance: instance,
           user_id: "webhook:#{webhook.slug}",
           # Identity-only (not path-bearing): the creator's, for attribution.
-          namespace: Sanctum.Namespace.lookup(webhook.created_by),
+          namespace: Sanctum.Namespace.lookup(instance, webhook.created_by),
           permissions: [:execute],
           athanor_id: webhook.athanor_id,
           auth_method: :webhook,
@@ -336,11 +343,14 @@ defmodule Sanctum.Caller do
 
   Host's export roster (`Cyfr.Boundaries`) does not name this function.
   """
-  @spec establish_device(device(), keyword()) :: {:ok, Context.t()} | {:error, refusal()}
-  def establish_device(%{client: client} = device, opts) when is_map(client) and is_list(opts) do
+  @spec establish_device(Prima.Instance.t(), device(), keyword()) ::
+          {:ok, Context.t()} | {:error, refusal()}
+  def establish_device(instance, %{client: client} = device, opts)
+      when is_map(client) and is_list(opts) do
     if device_stands?(device) do
       ctx =
         Context.build(
+          instance: instance,
           user_id: client.user_id,
           email: device.user.email,
           provider: "device",
@@ -497,7 +507,7 @@ defmodule Sanctum.Caller do
   `:unavailable` when the store cannot answer — never read as either
   verdict.
   """
-  @spec derived_standing(map(), keyword()) ::
+  @spec derived_standing(Prima.Instance.t(), map(), keyword()) ::
           {:ok, %{now: DateTime.t(), source_expires_at: DateTime.t() | nil}}
           | {:error,
              :not_standing
@@ -505,19 +515,25 @@ defmodule Sanctum.Caller do
              | :ip_not_allowed
              | :identity_stale
              | :unavailable}
-  def derived_standing(claims, opts \\ []) do
+  def derived_standing(%Prima.Instance{} = instance, claims, opts \\ []) do
     binding = %{
       user_id: claims.user_id,
       athanor_id: claims.athanor_id,
       source: source_row(claims)
     }
 
-    case Arca.CredentialBindings.check(Prima.Actor.system(), binding,
+    case Arca.CredentialBindings.check(Prima.Actor.system(instance), binding,
            verify:
-             &derived_policy(&1, claims, Keyword.get(opts, :client_ip), Keyword.get(opts, :entry))
+             &derived_policy(
+               instance,
+               &1,
+               claims,
+               Keyword.get(opts, :client_ip),
+               Keyword.get(opts, :entry)
+             )
          ) do
       {:ok, standing} ->
-        derived_identity(claims, standing)
+        derived_identity(instance, claims, standing)
 
       {:error, :database_error} ->
         {:error, :unavailable}
@@ -530,9 +546,9 @@ defmodule Sanctum.Caller do
   # A session source is its person's: a remote person's stands on their
   # account's fresh head, as their session does at its revalidation. A
   # key source is the athanor's channel and survives a removed key.
-  defp derived_identity(%{source_kind: :session, user_id: user_id} = claims, standing) do
+  defp derived_identity(instance, %{source_kind: :session, user_id: user_id} = claims, standing) do
     with {:session, hash} when hash != <<>> <- source_row(claims),
-         :ok <- identity_current(user_id, hash) do
+         :ok <- identity_current(instance, user_id, hash) do
       {:ok, standing}
     else
       {:error, reason} when reason in [:identity_stale, :unavailable] -> {:error, reason}
@@ -540,7 +556,7 @@ defmodule Sanctum.Caller do
     end
   end
 
-  defp derived_identity(_claims, standing), do: {:ok, standing}
+  defp derived_identity(_instance, _claims, standing), do: {:ok, standing}
 
   defp source_row(%{source_kind: :session, source_id: id}) do
     case Base.url_decode64(id, padding: false) do
@@ -551,11 +567,12 @@ defmodule Sanctum.Caller do
 
   defp source_row(%{source_kind: :api_key, source_id: id}), do: {:api_key, id}
 
-  defp derived_policy(rows, claims, client_ip, entry) do
+  defp derived_policy(instance, rows, claims, client_ip, entry) do
     with :ok <- derived_person(rows.user, claims),
          :ok <- derived_athanor(rows.athanor, claims),
          :ok <- derived_focus(rows.athanor, claims),
-         {:ok, expires_at} <- derived_source(rows.source, rows.now, claims, {client_ip, entry}) do
+         {:ok, expires_at} <-
+           derived_source(instance, rows.source, rows.now, claims, {client_ip, entry}) do
       {:ok, %{now: rows.now, source_expires_at: expires_at}}
     end
   end
@@ -581,6 +598,7 @@ defmodule Sanctum.Caller do
   defp derived_focus(_athanor, _claims), do: {:error, :not_member}
 
   defp derived_source(
+         instance,
          %{kind: :session, row: %{user_id: user_id} = row},
          now,
          %{
@@ -589,12 +607,13 @@ defmodule Sanctum.Caller do
          {_client_ip, entry}
        ) do
     if DateTime.compare(row.expires_at, now) == :gt and is_binary(row.address) and
-         row.address == Sanctum.address(entry),
+         row.address == Sanctum.address(instance, entry),
        do: {:ok, row.expires_at},
        else: {:error, :not_standing}
   end
 
   defp derived_source(
+         _instance,
          %{
            kind: :api_key,
            row:
@@ -613,7 +632,7 @@ defmodule Sanctum.Caller do
     end
   end
 
-  defp derived_source(_source, _now, _claims, _client_ip), do: {:error, :not_standing}
+  defp derived_source(_instance, _source, _now, _claims, _client_ip), do: {:error, :not_standing}
 
   defp allowed(client_ip, allowlist) do
     if Sanctum.ApiKey.ip_allowed?(client_ip, allowlist),
@@ -621,12 +640,13 @@ defmodule Sanctum.Caller do
       else: {:error, :ip_not_allowed}
   end
 
-  defp do_establish(token, opts) do
-    case Session.load_sliding(token) do
+  defp do_establish(instance, token, opts) do
+    case Session.load_sliding(instance, token) do
       {:ok, %Context{} = ctx, due} ->
         with {:ok, established} <- establish_context(ctx, opts),
-             :ok <- identity_current(established.user_id, established.session_token_hash) do
-          upkeep(token, due, opts)
+             :ok <-
+               identity_current(instance, established.user_id, established.session_token_hash) do
+          upkeep(instance, token, due, opts)
           {:ok, validated(established)}
         end
 
@@ -640,7 +660,7 @@ defmodule Sanctum.Caller do
 
   @doc """
   Establish a Context that already exists — a loaded session's, read from
-  the store by its row key (`Sanctum.Session.load_by_hash/1`), so nothing
+  the store by its row key (`Sanctum.Session.load_by_hash/2`), so nothing
   about its standing can be assumed done.
 
   An unauthenticated context is `{:denied, ctx}` — the door stopped
@@ -649,7 +669,7 @@ defmodule Sanctum.Caller do
   `opts`: `:focus`, and `:entry`, the listener of the request it is
   established for, which the context carries: a session made at another
   address, or a request with no entry, is `{:error, :unauthenticated}`
-  (`establish/2`).
+  (`establish/3`).
   """
   @spec establish_context(Context.t(), keyword()) :: {:ok, Context.t()} | {:error, refusal()}
   def establish_context(ctx, opts \\ [])
@@ -703,7 +723,7 @@ defmodule Sanctum.Caller do
   session row the context's hash names — it must exist, be unexpired and
   belong to the same person — and the person's standing, and the focused
   athanor's; then rebuilds the context from the stored session and the
-  person's current row (`Sanctum.Session.load_by_hash/1`) and
+  person's current row (`Sanctum.Session.load_by_hash/2`) and
   focuses it again on the athanor the caller had in focus
   (`Sanctum.Context.focus/2`). The result carries the caller's request
   correlation and plane, never more permission than the caller held, and
@@ -810,9 +830,9 @@ defmodule Sanctum.Caller do
   own: `Sanctum.Shares` asks it of a share's recipient and its owner when
   it discovers a share for a person and when it resolves one for a use.
   """
-  @spec stands?(String.t()) :: {:ok, boolean()} | {:error, :unavailable}
-  def stands?(user_id) when is_binary(user_id) and user_id != "" do
-    case Sanctum.Tenancy.Users.get(user_id) do
+  @spec stands?(Prima.Instance.t(), String.t()) :: {:ok, boolean()} | {:error, :unavailable}
+  def stands?(instance, user_id) when is_binary(user_id) and user_id != "" do
+    case Sanctum.Tenancy.Users.get(instance, user_id) do
       {:ok, %{status: "active"}} -> {:ok, true}
       {:ok, _not_active} -> {:ok, false}
       {:error, :not_found} -> {:ok, false}
@@ -820,11 +840,11 @@ defmodule Sanctum.Caller do
     end
   end
 
-  def stands?(_no_person), do: {:ok, false}
+  def stands?(_instance, _no_person), do: {:ok, false}
 
   # Which credential the context holds, as far as revalidation goes. A
   # frame credential is a derived credential held to its own rows at every
-  # use (`derived_standing/2`), whatever its source was; a context that
+  # use (`derived_standing/3`), whatever its source was; a context that
   # names a session — by binding or by row key — is revalidated from that
   # session and nothing else, so a binding without its key refuses rather
   # than passing as some other kind.
@@ -876,10 +896,10 @@ defmodule Sanctum.Caller do
 
   defp revalidate_stored(ctx, hash) do
     with :ok <- stored_standing(ctx, hash),
-         {:ok, rebuilt} <- reload(hash),
+         {:ok, rebuilt} <- reload(ctx.instance, hash),
          {:ok, rebuilt} <- at_entry(rebuilt, ctx.entry, ctx.peer),
          :ok <- same_person(rebuilt, ctx),
-         :ok <- identity_current(rebuilt.user_id, hash),
+         :ok <- identity_current(ctx.instance, rebuilt.user_id, hash),
          {:ok, focused} <- refocus(rebuilt, ctx) do
       {:ok, carried(focused, ctx)}
     end
@@ -892,11 +912,11 @@ defmodule Sanctum.Caller do
   is damage: logged and refused as `refusal`. A store that cannot answer
   refuses nothing: `:unavailable`, and the work pauses.
   """
-  @spec holder_identity(String.t(), refusal) ::
+  @spec holder_identity(Prima.Instance.t(), String.t(), refusal) ::
           {:ok, String.t()} | {:error, refusal | :unavailable}
         when refusal: atom()
-  def holder_identity(user_id, refusal) when is_binary(user_id) and is_atom(refusal) do
-    case Arca.PersonIdentities.get(Prima.Actor.system(), user_id) do
+  def holder_identity(instance, user_id, refusal) when is_binary(user_id) and is_atom(refusal) do
+    case Arca.PersonIdentities.get(Prima.Actor.system(instance), user_id) do
       {:ok, %{identifier: identifier}} ->
         {:ok, identifier}
 
@@ -913,32 +933,32 @@ defmodule Sanctum.Caller do
   end
 
   # A person's session stands only on their account's fresh head
-  # (`Sanctum.IdentityFreshness.fresh?/2`): past the bound with the
+  # (`Sanctum.IdentityFreshness.fresh?/3`): past the bound with the
   # directory unable to refresh it, the work pauses as `:identity_stale`,
   # and the session stays; an account gone is refused `:identity_gone`.
   # The refresh's walk retires a session its removed key signed for, and
   # every session of the person on a recovery, so the session is read
   # again once the head is fresh: a session the refresh just retired
   # stands for nothing, whatever was loaded before it. A holder without
-  # an identity row stands on nothing (`holder_identity/2`).
-  defp identity_current(user_id, hash) when is_binary(user_id) and is_binary(hash) do
-    with {:ok, identifier} <- holder_identity(user_id, :unauthenticated),
-         :ok <- account_current(identifier),
-         do: session_survives(hash)
+  # an identity row stands on nothing (`holder_identity/3`).
+  defp identity_current(instance, user_id, hash) when is_binary(user_id) and is_binary(hash) do
+    with {:ok, identifier} <- holder_identity(instance, user_id, :unauthenticated),
+         :ok <- account_current(instance, identifier),
+         do: session_survives(instance, hash)
   end
 
-  defp identity_current(_user_id, _hash), do: {:error, :unauthenticated}
+  defp identity_current(_instance, _user_id, _hash), do: {:error, :unauthenticated}
 
-  defp session_survives(hash) do
-    case Arca.SessionStorage.get_session(hash) do
+  defp session_survives(instance, hash) do
+    case Arca.SessionStorage.get_session(instance, hash) do
       {:ok, _row} -> :ok
       {:error, :not_found} -> {:error, :unauthenticated}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
-  defp account_current(identifier) do
-    case Sanctum.IdentityFreshness.fresh?(identifier, []) do
+  defp account_current(instance, identifier) do
+    case Sanctum.IdentityFreshness.fresh?(instance, identifier, []) do
       {:ok, _head} -> :ok
       {:refused, reason} -> {:error, reason}
       {:error, :unavailable} -> {:error, :unavailable}
@@ -954,7 +974,7 @@ defmodule Sanctum.Caller do
       source: {:session, hash}
     }
 
-    case Arca.CredentialBindings.check(Prima.Actor.system(), binding,
+    case Arca.CredentialBindings.check(Prima.Actor.system(ctx.instance), binding,
            verify: &session_standing(&1, ctx)
          ) do
       :ok ->
@@ -1001,7 +1021,7 @@ defmodule Sanctum.Caller do
     if expired?(deadline) do
       {:error, :unauthenticated}
     else
-      with :ok <- device_identity(ctx.user_id),
+      with :ok <- device_identity(ctx.instance, ctx.user_id),
            :ok <- client_stands(ctx) do
         {:ok, validated(ctx)}
       end
@@ -1019,13 +1039,13 @@ defmodule Sanctum.Caller do
   # A person's device stands on their account's fresh head as their session
   # does: past the bound with the directory unable to refresh it, the work
   # pauses and the pairing stands. A holder without an identity row stands
-  # on nothing (`holder_identity/2`).
-  defp device_identity(user_id) when is_binary(user_id) do
-    with {:ok, identifier} <- holder_identity(user_id, :not_standing),
-         do: account_current(identifier)
+  # on nothing (`holder_identity/3`).
+  defp device_identity(instance, user_id) when is_binary(user_id) do
+    with {:ok, identifier} <- holder_identity(instance, user_id, :not_standing),
+         do: account_current(instance, identifier)
   end
 
-  defp device_identity(_user_id), do: {:error, :not_standing}
+  defp device_identity(_instance, _user_id), do: {:error, :not_standing}
 
   defp expired?(%DateTime{} = deadline), do: DateTime.compare(now(), deadline) != :lt
   defp expired?(nil), do: false
@@ -1040,7 +1060,7 @@ defmodule Sanctum.Caller do
       source: {:api_key, id}
     }
 
-    case Arca.CredentialBindings.check(Prima.Actor.system(), binding,
+    case Arca.CredentialBindings.check(Prima.Actor.system(ctx.instance), binding,
            verify: &key_standing(&1, ctx)
          ) do
       :ok ->
@@ -1089,7 +1109,7 @@ defmodule Sanctum.Caller do
 
   defp stored_key(_source, _ctx), do: {:error, :unauthenticated}
 
-  # The channel rule a key stands by (`Sanctum.Tenancy.channel_active?/2`):
+  # The channel rule a key stands by (`Sanctum.Tenancy.channel_active?/3`):
   # its creator not denied. A creator that names no row stands only as one
   # of the server's own principals.
   defp key_creator(%{status: "denied"}, _user_id), do: {:error, :not_standing}
@@ -1102,8 +1122,8 @@ defmodule Sanctum.Caller do
   defp key_athanor(%{status: "active"}), do: :ok
   defp key_athanor(_athanor), do: {:error, :not_standing}
 
-  defp reload(hash) do
-    case Session.load_by_hash(hash) do
+  defp reload(instance, hash) do
+    case Session.load_by_hash(instance, hash) do
       {:ok, %Context{} = rebuilt} -> {:ok, rebuilt}
       {:error, :invalid_session} -> {:error, :unauthenticated}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -1178,7 +1198,7 @@ defmodule Sanctum.Caller do
   `invalidate_memo_for_user/1` — which is what archiving an athanor uses)
   so a revoked session is a next-request fact rather than a
   TTL-bounded one — the same invalidate-on-write discipline
-  `Sanctum.Namespace.invalidate/1` applies to its cache.
+  `Sanctum.Namespace.invalidate/2` applies to its cache.
 
   The memo table is each member's own, so this member's copy goes first
   and synchronously, before this returns: the caller is usually mid-way
@@ -1189,10 +1209,10 @@ defmodule Sanctum.Caller do
   serving its memo for the rest of its TTL and no longer: the TTL is the
   bound, the announcement is what makes the usual case immediate.
   """
-  @spec invalidate_hash(binary()) :: :ok
-  def invalidate_hash(hash) when is_binary(hash) do
-    drop_memo(hash)
-    Sanctum.Telemetry.caller_invalidated(hash)
+  @spec invalidate_hash(Prima.Instance.t(), binary()) :: :ok
+  def invalidate_hash(instance, hash) when is_binary(hash) do
+    drop_memo(instance, hash)
+    Sanctum.Telemetry.caller_invalidated(instance, hash)
   end
 
   @doc """
@@ -1202,16 +1222,20 @@ defmodule Sanctum.Caller do
   (`Arca.DirectoryHeads`), and once that committed the revocation is
   announced for each person in `user_ids`, so their mounted views let go,
   and then each session's memo is dropped on this member and announced to
-  the rest (`invalidate_hash/1`). Called by
+  the rest (`invalidate_hash/2`). Called by
   `Sanctum.IdentityFreshness` after every refresh that retired sessions.
   """
-  @spec drop_retired([String.t()], [binary()]) :: :ok
-  def drop_retired(user_ids, hashes) when is_list(user_ids) and is_list(hashes) do
+  @spec drop_retired(Prima.Instance.t(), [String.t()], [binary()]) :: :ok
+  def drop_retired(instance, user_ids, hashes) when is_list(user_ids) and is_list(hashes) do
     # A key removed from the account, or a recovery replacing them all,
     # announced before each memo's drop so a page whose session went hears
-    # why first (`Sanctum.Session.announce_revoked/3`).
-    Enum.each(user_ids, &Sanctum.Telemetry.sessions_revoked(&1, :device_removed, hashes))
-    Enum.each(hashes, &invalidate_hash/1)
+    # why first (`Sanctum.Session.announce_revoked/4`).
+    Enum.each(
+      user_ids,
+      &Sanctum.Telemetry.sessions_revoked(instance, &1, :device_removed, hashes)
+    )
+
+    Enum.each(hashes, &invalidate_hash(instance, &1))
   end
 
   @doc """
@@ -1219,12 +1243,12 @@ defmodule Sanctum.Caller do
   announcing nothing.
 
   What a member does when it HEARS an invalidation
-  (`Cyfr.StandingWatch`), and the first half of `invalidate_hash/1`. Kept
+  (`Cyfr.StandingWatch`), and the first half of `invalidate_hash/2`. Kept
   apart from it so hearing an announcement cannot make another.
   """
-  @spec drop_memo(binary()) :: :ok
-  def drop_memo(hash) when is_binary(hash) do
-    Arca.Cache.delete_match(Arca.Cache.Keys.match_established(hash))
+  @spec drop_memo(Prima.Instance.t(), binary()) :: :ok
+  def drop_memo(instance, hash) when is_binary(hash) do
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_established(instance, hash))
     :ok
   end
 
@@ -1243,19 +1267,19 @@ defmodule Sanctum.Caller do
     if left > 0, do: Arca.Cache.put(key, ctx, left), else: :ok
   end
 
-  defp memo_key(token, opts) do
-    Arca.Cache.Keys.established(Session.token_hash(token), Keyword.get(opts, :focus))
+  defp memo_key(instance, token, opts) do
+    Arca.Cache.Keys.established(instance, Session.token_hash(token), Keyword.get(opts, :focus))
   end
 
   # A session is good at either entry of the address it was made at and
-  # at no other (`Sanctum.address/1`); a request with no entry has no
+  # at no other (`Sanctum.address/2`); a request with no entry has no
   # address and stands on no session. A session made through an
   # installation is good only through that installation, on the tunnel
   # entry, and one made on another entry is good nowhere through the
-  # tunnel (`Sanctum.Link.via/2`).
+  # tunnel (`Sanctum.Link.via/3`).
   defp at_entry(%Context{session_address: address, session_via: via} = ctx, entry, peer) do
-    if is_binary(address) and address == Sanctum.address(entry) and
-         via == Sanctum.Link.via(entry, peer),
+    if is_binary(address) and address == Sanctum.address(ctx.instance, entry) and
+         via == Sanctum.Link.via(ctx.instance, entry, peer),
        do: {:ok, %{ctx | entry: entry, peer: peer}},
        else: {:error, :unauthenticated}
   end
@@ -1273,33 +1297,33 @@ defmodule Sanctum.Caller do
   defp focus(ctx, nil), do: {:ok, ctx}
   defp focus(ctx, coordinate), do: Context.focus(ctx, coordinate)
 
-  # `Session.load/1` populates the namespace from the users row, but a
+  # `Session.load/2` populates the namespace from the users row, but a
   # provider-synthesized Context never saw the load — refresh from the
   # row when it is missing.
   defp ensure_namespace(%Context{namespace: ns} = ctx) when is_binary(ns) and ns != "", do: ctx
 
   defp ensure_namespace(%Context{} = ctx),
-    do: %{ctx | namespace: Sanctum.Namespace.lookup(ctx.user_id)}
+    do: %{ctx | namespace: Sanctum.Namespace.lookup(ctx.instance, ctx.user_id)}
 
   # Activity-based upkeep, fire-and-forget so the hot path never waits on
   # the write: the sliding refresh, unless the caller asked for none
   # (`refresh: false`), and the session's sighting, which every use
   # records. Started only when the row the load read is due one
-  # (`Session.load_sliding/1`); each write checks again.
-  defp upkeep(token, due, opts) do
+  # (`Session.load_sliding/2`); each write checks again.
+  defp upkeep(instance, token, due, opts) do
     due = if Keyword.get(opts, :refresh, true), do: due, else: List.delete(due, :slide)
-    if due != [], do: start_upkeep(token, due), else: :ok
+    if due != [], do: start_upkeep(instance, token, due), else: :ok
   end
 
   # Best effort: a pool that does not answer (the node shutting down)
   # costs the upkeep, never the establish.
-  defp start_upkeep(token, due) do
+  defp start_upkeep(instance, token, due) do
     logger_metadata = Prima.LoggerContext.capture()
 
     case Task.Supervisor.start_child(Sanctum.TaskSupervisor, fn ->
            Prima.LoggerContext.restore(logger_metadata)
-           if :slide in due, do: slide(token)
-           if :seen in due, do: sighted(token)
+           if :slide in due, do: slide(instance, token)
+           if :seen in due, do: sighted(instance, token)
          end) do
       {:ok, _pid} ->
         :ok
@@ -1316,8 +1340,8 @@ defmodule Sanctum.Caller do
 
   # The slide swallows a store that cannot answer; a connection taken away
   # under it (its owner gone) is the same unanswered read.
-  defp slide(token) do
-    Session.refresh_if_stale(token)
+  defp slide(instance, token) do
+    Session.refresh_if_stale(instance, token)
   catch
     :exit, reason ->
       Logger.debug(
@@ -1325,8 +1349,8 @@ defmodule Sanctum.Caller do
       )
   end
 
-  defp sighted(token) do
-    Session.seen(token)
+  defp sighted(instance, token) do
+    Session.seen(instance, token)
   catch
     :exit, reason ->
       Logger.debug(

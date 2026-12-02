@@ -97,9 +97,9 @@ defmodule Cyfr.SecretAuditTest do
     TwoServices.watch!()
 
     run_dir = Path.join(System.tmp_dir!(), "secret_audit_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path]
+    keys = [arca: :test_storage]
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.fetch_env(app, key)} end)
-    Application.put_env(:arca, :base_path, run_dir)
+    Application.put_env(:arca, :test_storage, {:local, run_dir})
 
     # Every entry the audit trail records while this case runs, as a
     # deployment's own attach receives it.

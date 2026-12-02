@@ -35,11 +35,13 @@ defmodule Sanctum.Providers.DoorAdminTest do
         user
       end
 
-    {:ok, _} = Tenancy.Users.set_namespace(mira, "mira-#{n}")
+    {:ok, _} = Tenancy.Users.set_namespace(instance(), mira, "mira-#{n}")
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.id)
     admin = Sanctum.TestContext.session!(ops.id) |> Map.put(:platform_admin, true)
     %{ops: ops, mira: mira, admin: admin, n: n}
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp door(ctx, action, person),
     do: Door.handle(ctx, %{"action" => action, "person" => person})
@@ -63,21 +65,21 @@ defmodule Sanctum.Providers.DoorAdminTest do
     assert {:error, {:confirmation_required, %{operation: "door.mark_admin"}}} =
              door(admin, "mark_admin", mira.id)
 
-    refute Tenancy.platform_admin?(mira.id)
+    refute Tenancy.platform_admin?(instance(), mira.id)
   end
 
   test "under its confirmation another person is marked by their name here and allowed, and the mark comes off again",
        %{admin: admin, ops: ops, mira: mira, n: n} do
-    {:ok, identifier} = Users.identifier(mira.id)
+    {:ok, identifier} = Users.identifier(instance(), mira.id)
 
     assert {:ok, %{user_id: user_id, platform_admin: true}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", "@mira-#{n}"))
 
     assert user_id == mira.id
-    assert Tenancy.platform_admin?(mira.id)
+    assert Tenancy.platform_admin?(instance(), mira.id)
 
-    assert {:ok, true} = Sanctum.Door.Store.allowed("identifier", identifier)
-    assert Enum.map(Users.platform_admins(), & &1.id) == [ops.id, mira.id]
+    assert {:ok, true} = Sanctum.Door.Store.allowed(instance(), "identifier", identifier)
+    assert Enum.map(Users.platform_admins(instance()), & &1.id) == [ops.id, mira.id]
 
     # The person marked may now take the first administrator's mark away.
     mira_admin = Sanctum.TestContext.session!(mira.id) |> Map.put(:platform_admin, true)
@@ -86,10 +88,10 @@ defmodule Sanctum.Providers.DoorAdminTest do
              Sanctum.TestContext.confirming(mira_admin, &door(&1, "clear_admin", ops.id))
 
     assert cleared == ops.id
-    refute Tenancy.platform_admin?(ops.id)
+    refute Tenancy.platform_admin?(instance(), ops.id)
 
     # Their allow stays, as every administrator's does.
-    assert {:ok, true} = Sanctum.Door.Store.allowed("identifier", identifier)
+    assert {:ok, true} = Sanctum.Door.Store.allowed(instance(), "identifier", identifier)
   end
 
   test "the last mark is never taken away", %{admin: admin, ops: ops} do
@@ -97,8 +99,8 @@ defmodule Sanctum.Providers.DoorAdminTest do
              Sanctum.TestContext.confirming(admin, &door(&1, "clear_admin", ops.id))
 
     assert sentence =~ "last platform administrator"
-    assert Tenancy.platform_admin?(ops.id)
-    assert [%{id: id}] = Users.platform_admins()
+    assert Tenancy.platform_admin?(instance(), ops.id)
+    assert [%{id: id}] = Users.platform_admins(instance())
     assert id == ops.id
   end
 
@@ -119,18 +121,18 @@ defmodule Sanctum.Providers.DoorAdminTest do
     assert {:error, :platform_admin_required} =
              Sanctum.TestContext.confirming(mira_admin, &door(&1, "mark_admin", mira.id))
 
-    assert Tenancy.platform_admin?(ops.id)
-    refute Tenancy.platform_admin?(mira.id)
+    assert Tenancy.platform_admin?(instance(), ops.id)
+    refute Tenancy.platform_admin?(instance(), mira.id)
   end
 
   test "a proof given while an administrator stays unspent once the mark is taken away, and the mark given back lets it be used once",
        %{admin: admin, ops: ops, mira: mira} do
     {:ok, _} = Sanctum.TestContext.ensure_platform(mira.id)
-    {:ok, ops_row} = Users.get(ops.id)
+    {:ok, ops_row} = Users.get(instance(), ops.id)
 
     for {action, marked?} <- [{"mark_admin", true}, {"clear_admin", false}] do
       assert {:error, {:confirmation_required, %{id: id}}} = door(admin, action, ops.id)
-      {:ok, _} = Users.clear_platform_admin(ops_row, mira.id)
+      {:ok, _} = Users.clear_platform_admin(instance(), ops_row, mira.id)
       row = Sanctum.TestContext.prove!(admin, id)
       proved = %{admin | confirmation_id: id}
 
@@ -139,7 +141,7 @@ defmodule Sanctum.Providers.DoorAdminTest do
       assert {:ok, %{state: "confirmed"}} =
                Arca.PendingConfirmations.get(Sanctum.Context.actor(admin), row.ref)
 
-      {:ok, _} = Users.mark_platform_admin(ops_row, mira.id)
+      {:ok, _} = Users.mark_platform_admin(instance(), ops_row, mira.id)
       assert {:ok, %{platform_admin: ^marked?}} = door(proved, action, ops.id)
 
       assert {:ok, %{state: "consumed"}} =
@@ -150,32 +152,32 @@ defmodule Sanctum.Providers.DoorAdminTest do
   end
 
   test "a deny of the person by their id refuses their marking", %{admin: admin, mira: mira} do
-    {:ok, _} = Sanctum.Door.Store.deny("person", mira.id, admin.user_id)
+    {:ok, _} = Sanctum.Door.Store.deny(instance(), "person", mira.id, admin.user_id)
 
     assert {:error,
             {:invalid_argument, "A deny names that person's account; remove the deny first"}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", mira.id))
 
-    refute Tenancy.platform_admin?(mira.id)
+    refute Tenancy.platform_admin?(instance(), mira.id)
   end
 
   test "a denied person, a deny of their account and a person no one here is are refused", %{
     admin: admin,
     mira: mira
   } do
-    {:ok, identifier} = Users.identifier(mira.id)
-    {:ok, _} = Sanctum.Door.Store.deny("identifier", identifier, admin.user_id)
+    {:ok, identifier} = Users.identifier(instance(), mira.id)
+    {:ok, _} = Sanctum.Door.Store.deny(instance(), "identifier", identifier, admin.user_id)
 
     assert {:error,
             {:invalid_argument, "A deny names that person's account; remove the deny first"}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", mira.id))
 
-    {:ok, _} = Users.deny(mira)
+    {:ok, _} = Users.deny(instance(), mira)
 
     assert {:error, {:invalid_argument, "That person is denied here; allow them first"}} =
              Sanctum.TestContext.confirming(admin, &door(&1, "mark_admin", mira.id))
 
-    refute Tenancy.platform_admin?(mira.id)
+    refute Tenancy.platform_admin?(instance(), mira.id)
 
     assert {:error, {:not_found, "Person", "@nobody-here"}} =
              door(admin, "mark_admin", "@nobody-here")

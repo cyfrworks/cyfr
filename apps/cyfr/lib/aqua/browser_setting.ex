@@ -34,8 +34,9 @@ defmodule Aqua.BrowserSetting do
   `{:error, :unavailable}` when the store cannot answer.
   """
   @spec allowed?(Context.t()) :: {:ok, boolean()} | {:error, :unavailable}
-  def allowed?(%Context{user_id: user_id}) when is_binary(user_id) and user_id != "" do
-    case Sanctum.Tenancy.Users.get(user_id) do
+  def allowed?(%Context{instance: instance, user_id: user_id})
+      when is_binary(user_id) and user_id != "" do
+    case Sanctum.Tenancy.Users.get(instance, user_id) do
       {:ok, user} -> {:ok, read(Sanctum.Tenancy.Users.prefs(user))}
       {:error, :not_found} -> {:ok, false}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -46,16 +47,17 @@ defmodule Aqua.BrowserSetting do
 
   @doc """
   Set the context's person's browser setting to `on`. Turning it off
-  ends their browser (`Opus.Browser.stop/2`): every request waiting is
+  ends their browser (`Opus.Browser.stop/3`): every request waiting is
   answered, and its session closes, its profile kept. The setting is
   written before the browser is stopped, so a holder the stop does not
   find reads it off before it starts anything (`Opus.Browser.act/4`).
   """
   @spec put(Context.t(), boolean()) :: {:ok, boolean()} | {:error, term()}
-  def put(%Context{athanor_id: athanor_id, user_id: user_id}, on)
+  def put(%Context{instance: instance, athanor_id: athanor_id, user_id: user_id}, on)
       when is_binary(user_id) and user_id != "" and is_boolean(on) do
-    with {:ok, _user} <- Sanctum.Tenancy.Users.put_prefs(%{id: user_id}, %{@key => on}) do
-      if not on and is_binary(athanor_id), do: Opus.Browser.stop(athanor_id, user_id)
+    with {:ok, _user} <-
+           Sanctum.Tenancy.Users.put_prefs(instance, %{id: user_id}, %{@key => on}) do
+      if not on and is_binary(athanor_id), do: Opus.Browser.stop(instance, athanor_id, user_id)
       {:ok, on}
     end
   end
@@ -69,8 +71,9 @@ defmodule Aqua.BrowserSetting do
   server does not hold, and when the store cannot answer.
   """
   @spec start(Context.t()) :: {:ok, Opus.Browser.Frame.person()} | :turned_off
-  def start(%Context{user_id: user_id}) when is_binary(user_id) and user_id != "" do
-    with {:ok, user} <- Sanctum.Tenancy.Users.get(user_id),
+  def start(%Context{instance: instance, user_id: user_id})
+      when is_binary(user_id) and user_id != "" do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
          prefs = Sanctum.Tenancy.Users.prefs(user),
          true <- read(prefs) do
       person =

@@ -18,7 +18,14 @@ defmodule Arca.RetentionSettingsTest do
 
   setup do
     athanor = "ath_settings_#{System.unique_integer([:positive])}"
-    {:ok, actor: %Prima.Actor{athanor_id: athanor, user_id: "usr_settings"}, athanor: athanor}
+
+    {:ok,
+     actor: %Prima.Actor{
+       instance: Arca.Test.Actor.instance(),
+       athanor_id: athanor,
+       user_id: "usr_settings"
+     },
+     athanor: athanor}
   end
 
   defp row(athanor), do: Arca.Repo.one(from(r in Row, where: r.athanor_id == ^athanor))
@@ -81,7 +88,7 @@ defmodule Arca.RetentionSettingsTest do
             ]) do
         numbered = "#{athanor}_#{n}"
         store!(numbered, settings)
-        actor = %Prima.Actor{athanor_id: numbered}
+        actor = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: numbered}
 
         assert {:error, :corrupt} = RetentionSettings.get(actor), settings
         assert {:error, :corrupt} = RetentionSettings.patch(actor, %{"builds" => 3}), settings
@@ -117,7 +124,11 @@ defmodule Arca.RetentionSettingsTest do
     end
 
     test "an actor with no athanor is refused before any query" do
-      for nobody <- [%Prima.Actor{}, %Prima.Actor{athanor_id: ""}, %Prima.Actor{scope: :platform}] do
+      for nobody <- [
+            %Prima.Actor{instance: Arca.Test.Actor.instance()},
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""},
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), scope: :platform}
+          ] do
         {answers, %{total: 0}} =
           Arca.Test.QueryCounter.count(fn ->
             {RetentionSettings.get(nobody), RetentionSettings.patch(nobody, %{"executions" => 5})}
@@ -142,7 +153,13 @@ defmodule Arca.RetentionSettingsTest do
       :ok
     end
 
-    defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+    # A connection outside the sandbox, on the suite's pool, with the
+    # calling process bound to the suite's CYFR for its length.
+    defp unboxed(fun) do
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, pool} = Arca.Instance.pool(instance)
+      Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+    end
 
     # After each read of the settings row this process makes — at most
     # `times` of them — a patch from another connection lands first.

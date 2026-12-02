@@ -21,8 +21,8 @@ defmodule Arca.DecisionLogTest do
     n = System.unique_integer([:positive])
 
     {:ok,
-     actor: %{Prima.Actor.in_athanor("ath_decisions_#{n}") | user_id: "usr_#{n}"},
-     other: %{Prima.Actor.in_athanor("ath_decisions_other_#{n}") | user_id: "usr_other_#{n}"},
+     actor: %{Arca.Test.Actor.in_athanor("ath_decisions_#{n}") | user_id: "usr_#{n}"},
+     other: %{Arca.Test.Actor.in_athanor("ath_decisions_other_#{n}") | user_id: "usr_other_#{n}"},
      n: n}
   end
 
@@ -49,7 +49,9 @@ defmodule Arca.DecisionLogTest do
     )
   end
 
-  defp admin, do: %{Prima.Actor.system() | platform_admin: true}
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  defp admin, do: %{Arca.Test.Actor.platform() | platform_admin: true}
 
   # The rows each read of decision_logs for `call_id` returned while `fun`
   # ran, in whichever process ran it (the writers are processes of their
@@ -133,7 +135,7 @@ defmodule Arca.DecisionLogTest do
       decision = admitted()
       assert :ok = DecisionLog.append(actor, decision)
 
-      for stranger <- [other, nil] do
+      for stranger <- [other, instance()] do
         {answer, returned} =
           rows_read(decision.call_id, fn -> DecisionLog.append(stranger, decision) end)
 
@@ -161,7 +163,7 @@ defmodule Arca.DecisionLogTest do
 
     test "a refusal before any caller is the host's row: no tenant, no person" do
       decision = refused(refusal_class: :unauthenticated)
-      assert :ok = DecisionLog.append(nil, decision)
+      assert :ok = DecisionLog.append(instance(), decision)
 
       assert {:ok, stored} = DecisionLog.get_global(admin(), decision.call_id)
       assert stored.athanor_id == nil
@@ -174,7 +176,7 @@ defmodule Arca.DecisionLogTest do
       end
 
       assert_raise ArgumentError, ~r/user_id is the actor's/, fn ->
-        DecisionLog.append(nil, admitted(user_id: "usr_somebody"))
+        DecisionLog.append(instance(), admitted(user_id: "usr_somebody"))
       end
     end
 
@@ -216,7 +218,7 @@ defmodule Arca.DecisionLogTest do
       assert :ok = DecisionLog.append(actor, decision, mcp_log: projection)
 
       assert {:ok, [log]} =
-               Arca.McpLog.list(Prima.Actor.in_athanor(actor.athanor_id),
+               Arca.McpLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
                  request_id: decision.request_id
                )
 
@@ -232,14 +234,16 @@ defmodule Arca.DecisionLogTest do
                )
 
       assert {:ok, [%{status: "success", duration_ms: 3}]} =
-               Arca.McpLog.list(Prima.Actor.in_athanor(actor.athanor_id),
+               Arca.McpLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
                  request_id: decision.request_id
                )
     end
 
     test "a projection needs the actor's athanor" do
       assert_raise ArgumentError, ~r/filed under the actor's athanor/, fn ->
-        DecisionLog.append(nil, refused(), mcp_log: %{id: "x", user_id: "u", status: "pending"})
+        DecisionLog.append(instance(), refused(),
+          mcp_log: %{id: "x", user_id: "u", status: "pending"}
+        )
       end
     end
   end
@@ -248,14 +252,14 @@ defmodule Arca.DecisionLogTest do
     # A claimant runs, with nothing held yet: an opening waiting for the
     # lease. Its standing is cleared again when the case ends.
     defp claimant_runs! do
-      on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
+      on_exit(fn -> :ok = Arca.ControlPlane.reset(instance()) end)
       Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
-      :ok = Arca.ControlPlane.reset()
+      :ok = Arca.ControlPlane.reset(instance())
     end
 
     defp taken! do
       node = "node-decisions-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(instance(), node, 60_000)
       slot
     end
 
@@ -286,7 +290,7 @@ defmodule Arca.DecisionLogTest do
       assert :ok = DecisionLog.append(actor, before)
       assert {:ok, _row} = DecisionLog.get(actor, before.call_id)
 
-      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+      :ok = Arca.ControlPlane.declare_open(instance())
       open = admitted()
       assert :ok = DecisionLog.append(actor, open)
       assert {:ok, _row} = DecisionLog.get(actor, open.call_id)
@@ -337,19 +341,19 @@ defmodule Arca.DecisionLogTest do
                DecisionLog.finish(other, decision.call_id, %{completion: :succeeded})
 
       assert {:error, %AuditFailure{kind: :not_found}} =
-               DecisionLog.finish(nil, decision.call_id, %{completion: :succeeded})
+               DecisionLog.finish(instance(), decision.call_id, %{completion: :succeeded})
 
       assert {:ok, %{completion: nil}} = DecisionLog.get(actor, decision.call_id)
     end
 
     test "the host finishes its own rows, and no tenant reaches them", %{actor: actor} do
       decision = refused()
-      :ok = DecisionLog.append(nil, decision)
+      :ok = DecisionLog.append(instance(), decision)
 
       assert {:error, %AuditFailure{kind: :not_found}} =
                DecisionLog.finish(actor, decision.call_id, %{completion: :cancelled})
 
-      assert :ok = DecisionLog.finish(nil, decision.call_id, %{completion: :cancelled})
+      assert :ok = DecisionLog.finish(instance(), decision.call_id, %{completion: :cancelled})
     end
 
     test "a completion outside the vocabulary raises", %{actor: actor} do
@@ -368,7 +372,7 @@ defmodule Arca.DecisionLogTest do
       tenant = admitted(request_id: "req_shared")
       host = refused(request_id: "req_shared", refusal_class: :unauthenticated)
       :ok = DecisionLog.append(actor, tenant)
-      :ok = DecisionLog.append(nil, host)
+      :ok = DecisionLog.append(instance(), host)
 
       assert {:ok, [only]} = DecisionLog.correlate(actor, "req_shared")
       assert only.call_id == tenant.call_id
@@ -403,7 +407,7 @@ defmodule Arca.DecisionLogTest do
     end
 
     test "refuse an actor with no tenant before any query" do
-      actor = %Prima.Actor{athanor_id: nil}
+      actor = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
       assert {:error, :no_athanor} = DecisionLog.get(actor, "call_x")
       assert {:error, :no_athanor} = DecisionLog.list(actor)
       assert {:error, :no_athanor} = DecisionLog.correlate(actor, "req_x")
@@ -414,12 +418,12 @@ defmodule Arca.DecisionLogTest do
   describe "global readers" do
     test "are the platform admin's alone", %{actor: actor} do
       decision = refused()
-      :ok = DecisionLog.append(nil, decision)
+      :ok = DecisionLog.append(instance(), decision)
 
       assert {:error, :forbidden} = DecisionLog.get_global(actor, decision.call_id)
       assert {:error, :forbidden} = DecisionLog.list_global(actor)
       # The server's own actor reads across tenants, and still is no admin.
-      assert {:error, :forbidden} = DecisionLog.list_global(Prima.Actor.system())
+      assert {:error, :forbidden} = DecisionLog.list_global(Arca.Test.Actor.platform())
 
       assert {:ok, %{call_id: call_id}} = DecisionLog.get_global(admin(), decision.call_id)
       assert call_id == decision.call_id
@@ -429,7 +433,7 @@ defmodule Arca.DecisionLogTest do
       host = refused(request_id: "req_global")
       mine = admitted(request_id: "req_global")
       theirs = admitted(request_id: "req_global")
-      :ok = DecisionLog.append(nil, host)
+      :ok = DecisionLog.append(instance(), host)
       :ok = DecisionLog.append(actor, mine)
       :ok = DecisionLog.append(other, theirs)
 
@@ -455,11 +459,13 @@ defmodule Arca.DecisionLogTest do
       host = refused(inserted_at: ~U[2020-01-01 00:00:00.000000Z])
       for d <- [old, fresh], do: :ok = DecisionLog.append(actor, d)
       :ok = DecisionLog.append(other, theirs)
-      :ok = DecisionLog.append(nil, host)
+      :ok = DecisionLog.append(instance(), host)
 
       cutoff = ~U[2021-01-01 00:00:00Z]
-      assert {:ok, 1} = DecisionLog.count_before(cutoff, athanor_id: actor.athanor_id)
-      assert {:ok, 1} = DecisionLog.delete_before(cutoff, athanor_id: actor.athanor_id)
+      assert {:ok, 1} = DecisionLog.count_before(instance(), cutoff, athanor_id: actor.athanor_id)
+
+      assert {:ok, 1} =
+               DecisionLog.delete_before(instance(), cutoff, athanor_id: actor.athanor_id)
 
       assert {:error, :not_found} = DecisionLog.get(actor, old.call_id)
       assert {:ok, _} = DecisionLog.get(actor, fresh.call_id)
@@ -472,8 +478,8 @@ defmodule Arca.DecisionLogTest do
       host_old = refused(inserted_at: ~U[2020-01-01 00:00:00.000000Z])
       host_fresh = refused()
       tenant_old = admitted(inserted_at: ~U[2020-01-01 00:00:00.000000Z])
-      :ok = DecisionLog.append(nil, host_old)
-      :ok = DecisionLog.append(nil, host_fresh)
+      :ok = DecisionLog.append(instance(), host_old)
+      :ok = DecisionLog.append(instance(), host_fresh)
       :ok = DecisionLog.append(actor, tenant_old)
 
       cutoff = ~U[2021-01-01 00:00:00Z]
@@ -484,11 +490,11 @@ defmodule Arca.DecisionLogTest do
 
       assert {:error, :forbidden} =
                DecisionLog.purge_global(
-                 %{Prima.Actor.system() | athanor_id: actor.athanor_id, scope: :athanor},
+                 %{Arca.Test.Actor.platform() | athanor_id: actor.athanor_id, scope: :athanor},
                  cutoff
                )
 
-      assert {:ok, purged} = DecisionLog.purge_global(Prima.Actor.system(), cutoff)
+      assert {:ok, purged} = DecisionLog.purge_global(Arca.Test.Actor.platform(), cutoff)
       assert purged >= 1
       assert {:error, :not_found} = DecisionLog.get_global(admin(), host_old.call_id)
       assert {:ok, _} = DecisionLog.get_global(admin(), host_fresh.call_id)
@@ -538,6 +544,18 @@ defmodule Arca.DecisionLogBudgetTest do
   # none is closed under a test.
   @budget_ms 500
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # The suite's pool, which the sandbox's mode is set on.
+  defp pool do
+    {:ok, pool} = Arca.Instance.pool(instance())
+    pool
+  end
+
+  # `fun` bound to the suite's CYFR: the test process and the processes it
+  # starts are bound to none.
+  defp bound(fun), do: Arca.Instance.bind(instance(), fun)
+
   defp production_budget!,
     do: Prima.Test.Env.put_app_env(:arca, :decision_log_budget_ms, @budget_ms)
 
@@ -549,34 +567,38 @@ defmodule Arca.DecisionLogBudgetTest do
     # suite's mode is `:manual` once any shared owner has exited, which is
     # what this puts back, with the turns' switch.
     turn = Application.get_env(:arca, :write_turn)
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :auto)
+    Ecto.Adapters.SQL.Sandbox.mode(pool(), :auto)
     Application.put_env(:arca, :write_turn, true)
 
     on_exit(fn ->
       Task.async(fn ->
-        Arca.Repo.delete_all(from(r in "decision_logs", where: r.call_id == ^call_id))
+        bound(fn ->
+          Arca.Repo.delete_all(from(r in "decision_logs", where: r.call_id == ^call_id))
+        end)
       end)
       |> Task.await(:infinity)
 
       Application.put_env(:arca, :write_turn, turn)
-      Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      Ecto.Adapters.SQL.Sandbox.mode(pool(), :manual)
     end)
 
-    {:ok, call_id: call_id, actor: Prima.Actor.in_athanor("ath_budget")}
+    {:ok, call_id: call_id, actor: Arca.Test.Actor.in_athanor("ath_budget")}
   end
 
   # Linked, so a failing assertion takes the lock down with the test.
   defp hold_write_lock(parent) do
     spawn_link(fn ->
-      Arca.Repo.checkout(
-        fn ->
-          Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
-          send(parent, :locked)
-          receive do: (:release -> :ok)
-          Arca.Repo.query!("ROLLBACK", [], log: false)
-        end,
-        timeout: :infinity
-      )
+      bound(fn ->
+        Arca.Repo.checkout(
+          fn ->
+            Arca.Repo.query!("BEGIN IMMEDIATE", [], log: false)
+            send(parent, :locked)
+            receive do: (:release -> :ok)
+            Arca.Repo.query!("ROLLBACK", [], log: false)
+          end,
+          timeout: :infinity
+        )
+      end)
 
       send(parent, :released)
     end)
@@ -597,7 +619,9 @@ defmodule Arca.DecisionLogBudgetTest do
 
   defp rows(call_id) do
     Task.async(fn ->
-      Arca.Repo.aggregate(from(r in "decision_logs", where: r.call_id == ^call_id), :count)
+      bound(fn ->
+        Arca.Repo.aggregate(from(r in "decision_logs", where: r.call_id == ^call_id), :count)
+      end)
     end)
     |> Task.await(:infinity)
   end
@@ -611,7 +635,9 @@ defmodule Arca.DecisionLogBudgetTest do
     result =
       Task.async(fn ->
         try do
-          Arca.Repo.transaction(fn -> :ok end, timeout: 5_000, pool_deadline: deadline)
+          bound(fn ->
+            Arca.Repo.transaction(fn -> :ok end, timeout: 5_000, pool_deadline: deadline)
+          end)
         rescue
           e in Arca.Repo.BusyTimeoutError -> {:raised, e}
         end
@@ -695,7 +721,7 @@ defmodule Arca.DecisionLogBudgetTest do
     # back.
     on_exit(fn ->
       :telemetry.detach(handler)
-      await(fn -> DecisionLog.writers() == 0 end, @hold_ms + 5_000)
+      await(fn -> DecisionLog.writers(instance()) == 0 end, @hold_ms + 5_000)
     end)
 
     log =
@@ -760,7 +786,7 @@ defmodule Arca.DecisionLogBudgetTest do
     on_exit(fn -> delete_rows(ids) end)
     # A failing case still drains its writers before their rows go and the
     # shared state is put back.
-    on_exit(fn -> await(fn -> DecisionLog.writers() == 0 end, 60_000) end)
+    on_exit(fn -> await(fn -> DecisionLog.writers(instance()) == 0 end, 60_000) end)
     blocker = hold_write_lock(self())
     assert_receive :locked, 5_000
     sampler = spawn_link(fn -> sampling([]) end)
@@ -792,7 +818,7 @@ defmodule Arca.DecisionLogBudgetTest do
 
     send(blocker, :release)
     assert_receive :released, 5_000
-    await(fn -> DecisionLog.writers() == 0 end, 60_000)
+    await(fn -> DecisionLog.writers(instance()) == 0 end, 60_000)
 
     send(sampler, {:stop, self()})
     assert_receive {:stopped, counts}
@@ -810,7 +836,7 @@ defmodule Arca.DecisionLogBudgetTest do
     # is put back, whether the case passed or not; a writer still waiting
     # then is answered at its budget.
     on_exit(fn ->
-      await(fn -> DecisionLog.writers() == 0 end, DecisionLog.budget_ms() + 5_000)
+      await(fn -> DecisionLog.writers(instance()) == 0 end, DecisionLog.budget_ms() + 5_000)
     end)
 
     blocker = hold_write_lock(self())
@@ -838,7 +864,7 @@ defmodule Arca.DecisionLogBudgetTest do
     # for the lock, holding their slots, and write once it goes.
     assert_receive {:answered, {:error, %AuditFailure{kind: :timeout}}}, 5_000
     assert Process.alive?(first) and Process.alive?(second)
-    assert DecisionLog.writers() == 2
+    assert DecisionLog.writers(instance()) == 2
     send(blocker, :release)
     assert_receive :released, 5_000
     for ref <- refs, do: assert_receive({:DOWN, ^ref, :process, _, _}, 30_000)
@@ -855,7 +881,9 @@ defmodule Arca.DecisionLogBudgetTest do
     [writer] = writers(caller.pid)
 
     stopping =
-      Task.async(fn -> DynamicSupervisor.terminate_child(Arca.DecisionLog.Writers, writer) end)
+      Task.async(fn ->
+        DynamicSupervisor.terminate_child(Arca.Instance.whereis(instance(), DecisionLog), writer)
+      end)
 
     # The stop has reached the writer, which trapped it and goes on.
     await(fn -> stop_asked?(writer) end)
@@ -871,14 +899,15 @@ defmodule Arca.DecisionLogBudgetTest do
 
   test "the writers start after the turn arbiter, which starts after the repo" do
     started =
-      Arca.Instance
+      instance()
+      |> Arca.Instance.whereis(Arca.Instance)
       |> Supervisor.which_children()
       |> Enum.map(&elem(&1, 0))
       |> Enum.reverse()
 
     at = fn id -> Enum.find_index(started, &(&1 == id)) end
     assert at.(Arca.Repo) < at.(Arca.WriteTurn)
-    assert at.(Arca.WriteTurn) < at.(Arca.DecisionLog.Writers)
+    assert at.(Arca.WriteTurn) < at.(Arca.DecisionLog)
   end
 
   test "a writer killed in its native call frees its slot at its exit",
@@ -894,7 +923,7 @@ defmodule Arca.DecisionLogBudgetTest do
 
     # Its slot is free at once, though its lock wait may still be running
     # inside the driver.
-    await(fn -> DecisionLog.writers() == 0 end, 100)
+    await(fn -> DecisionLog.writers(instance()) == 0 end, 100)
     assert {:error, %AuditFailure{kind: :unavailable}} = Task.await(caller, :infinity)
 
     send(blocker, :release)
@@ -977,10 +1006,12 @@ defmodule Arca.DecisionLogBudgetTest do
     Task.async(fn ->
       {us, _} =
         :timer.tc(fn ->
-          Arca.Repo.query!(
-            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000) " <>
-              "SELECT count(*) FROM c WHERE x < 0"
-          )
+          bound(fn ->
+            Arca.Repo.query!(
+              "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000) " <>
+                "SELECT count(*) FROM c WHERE x < 0"
+            )
+          end)
         end)
 
       rows = max(ms * div(500_000 * 1_000, max(us, 1)), 1_000)
@@ -1012,16 +1043,18 @@ defmodule Arca.DecisionLogBudgetTest do
 
   defp delete_rows(ids) do
     Task.async(fn ->
-      Arca.Repo.delete_all(from(r in "decision_logs", where: r.call_id in ^ids))
+      bound(fn ->
+        Arca.Repo.delete_all(from(r in "decision_logs", where: r.call_id in ^ids))
+      end)
     end)
     |> Task.await(:infinity)
   end
 
   defp sampling(seen) do
     receive do
-      {:stop, from} -> send(from, {:stopped, [DecisionLog.writers() | seen]})
+      {:stop, from} -> send(from, {:stopped, [DecisionLog.writers(instance()) | seen]})
     after
-      2 -> sampling([DecisionLog.writers() | seen])
+      2 -> sampling([DecisionLog.writers(instance()) | seen])
     end
   end
 

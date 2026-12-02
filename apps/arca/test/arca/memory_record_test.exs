@@ -21,7 +21,16 @@ defmodule Arca.MemoryRecordTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    {:ok, claim} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_test", 60_000)
+
+    {:ok, claim} =
+      JobClaims.claim(
+        Arca.Test.Actor.instance(),
+        "memory",
+        JobClaims.instance_key(),
+        "boot_test",
+        60_000
+      )
+
     {:ok, claim: claim}
   end
 
@@ -58,14 +67,24 @@ defmodule Arca.MemoryRecordTest do
   end
 
   defp store(claim, after_rev, report, names \\ %{}),
-    do: MemoryRecord.store(claim, :none, @endpoint, after_rev, report, names, 90)
+    do:
+      MemoryRecord.store(
+        Arca.Test.Actor.instance(),
+        claim,
+        :none,
+        @endpoint,
+        after_rev,
+        report,
+        names,
+        90
+      )
 
-  defp all, do: elem(MemoryRecord.counters(Prima.Actor.system()), 1)
+  defp all, do: elem(MemoryRecord.counters(Arca.Test.Actor.platform()), 1)
 
   defp endpoint,
     do:
       Enum.find(
-        elem(MemoryRecord.endpoints(Prima.Actor.system(), 15_000), 1),
+        elem(MemoryRecord.endpoints(Arca.Test.Actor.platform(), 15_000), 1),
         &(&1.endpoint == @endpoint)
       )
 
@@ -162,8 +181,16 @@ defmodule Arca.MemoryRecordTest do
 
     test "a claim taken by another member stores and advances nothing", %{claim: claim} do
       assert {:ok, %{after: 1}} = store(claim, 0, report([counter(1, "ath_a")]))
-      :ok = JobClaims.release(claim)
-      {:ok, _peer} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_peer", 60_000)
+      :ok = JobClaims.release(Arca.Test.Actor.instance(), claim)
+
+      {:ok, _peer} =
+        JobClaims.claim(
+          Arca.Test.Actor.instance(),
+          "memory",
+          JobClaims.instance_key(),
+          "boot_peer",
+          60_000
+        )
 
       assert :taken = store(claim, 1, report([counter(2, "ath_a")]))
       assert [%{rev: 1}] = all()
@@ -233,7 +260,16 @@ defmodule Arca.MemoryRecordTest do
       page = report([counter(1, "ath_a", day: Date.add(today(), -1)), counter(2, "ath_a")])
 
       assert {:ok, %{stored: 1, dropped: 1}} =
-               MemoryRecord.store(claim, :none, @endpoint, 0, page, %{}, 1)
+               MemoryRecord.store(
+                 Arca.Test.Actor.instance(),
+                 claim,
+                 :none,
+                 @endpoint,
+                 0,
+                 page,
+                 %{},
+                 1
+               )
 
       assert [%{day: day}] = all()
       assert day == today()
@@ -246,6 +282,7 @@ defmodule Arca.MemoryRecordTest do
 
       assert {:ok, _} =
                MemoryRecord.store(
+                 Arca.Test.Actor.instance(),
                  claim,
                  :none,
                  "wrk_kept",
@@ -255,20 +292,29 @@ defmodule Arca.MemoryRecordTest do
                  90
                )
 
-      assert {:ok, 1} = MemoryRecord.forget(claim, :none, ["wrk_kept"])
+      assert {:ok, 1} =
+               MemoryRecord.forget(Arca.Test.Actor.instance(), claim, :none, ["wrk_kept"])
 
       assert {:ok, [%{endpoint: "wrk_kept"}]} =
-               MemoryRecord.endpoints(Prima.Actor.system(), 15_000)
+               MemoryRecord.endpoints(Arca.Test.Actor.platform(), 15_000)
 
       assert length(all()) == 2
     end
 
     test "forgets nothing under a claim another member took", %{claim: claim} do
       assert {:ok, _} = store(claim, 0, report([counter(1, "ath_a")]))
-      :ok = JobClaims.release(claim)
-      {:ok, _peer} = JobClaims.claim("memory", JobClaims.instance_key(), "boot_peer", 60_000)
+      :ok = JobClaims.release(Arca.Test.Actor.instance(), claim)
 
-      assert :taken = MemoryRecord.forget(claim, :none, [])
+      {:ok, _peer} =
+        JobClaims.claim(
+          Arca.Test.Actor.instance(),
+          "memory",
+          JobClaims.instance_key(),
+          "boot_peer",
+          60_000
+        )
+
+      assert :taken = MemoryRecord.forget(Arca.Test.Actor.instance(), claim, :none, [])
       assert %{endpoint: @endpoint} = endpoint()
     end
 
@@ -276,7 +322,8 @@ defmodule Arca.MemoryRecordTest do
       assert {:ok, _} = store(claim, 0, report([counter(1, "ath_a")]))
 
       Prima.Test.Env.with_app_env(:arca, :control_plane_claim_enabled, true, fn ->
-        assert {:error, :not_owner} = MemoryRecord.forget(claim, :none, [])
+        assert {:error, :not_owner} =
+                 MemoryRecord.forget(Arca.Test.Actor.instance(), claim, :none, [])
       end)
 
       assert %{endpoint: @endpoint} = endpoint()
@@ -289,7 +336,16 @@ defmodule Arca.MemoryRecordTest do
       {:ok, _} = store(claim, 0, report([counter(1, "ath_a")]))
 
       {:ok, _} =
-        MemoryRecord.store(claim, :none, "wrk_late", 0, report([counter(1, "ath_b")]), %{}, 90)
+        MemoryRecord.store(
+          Arca.Test.Actor.instance(),
+          claim,
+          :none,
+          "wrk_late",
+          0,
+          report([counter(1, "ath_b")]),
+          %{},
+          90
+        )
 
       now = Arca.ServerMetaStorage.now!()
 
@@ -305,7 +361,7 @@ defmodule Arca.MemoryRecordTest do
 
       assert {:ok,
               [%{endpoint: "wrk_late", answering: false}, %{endpoint: @endpoint, answering: true}]} =
-               MemoryRecord.endpoints(Prima.Actor.system(), 15_000)
+               MemoryRecord.endpoints(Arca.Test.Actor.platform(), 15_000)
     end
   end
 
@@ -331,11 +387,15 @@ defmodule Arca.MemoryRecordTest do
       assert {:ok, b} = MemoryRecord.counters(Arca.Test.Actor.local(athanor_id: "ath_b"))
       assert b |> Enum.map(& &1.athanor_id) |> Enum.uniq() == ["ath_b"]
 
-      assert {:ok, every} = MemoryRecord.counters(Prima.Actor.system())
+      assert {:ok, every} = MemoryRecord.counters(Arca.Test.Actor.platform())
       assert every |> Enum.map(& &1.athanor_id) |> Enum.sort() == ~w(ath_a ath_b ath_b)
 
       assert {:error, :no_athanor} =
-               MemoryRecord.counters(%Prima.Actor{athanor_id: nil, scope: :athanor})
+               MemoryRecord.counters(%Prima.Actor{
+                 instance: Arca.Test.Actor.instance(),
+                 athanor_id: nil,
+                 scope: :athanor
+               })
     end
 
     test "every other athanor's use reaches a person as one sum per endpoint, of its current boot alone",
@@ -368,7 +428,7 @@ defmodule Arca.MemoryRecordTest do
       assert [%{athanor_id: "ath_b", subject: nil, shown: "computer", bytes: 400}] =
                Enum.filter(b, &(&1.kind == "computer"))
 
-      assert {:ok, every} = MemoryRecord.counters(Prima.Actor.system())
+      assert {:ok, every} = MemoryRecord.counters(Arca.Test.Actor.platform())
       assert [%{athanor_id: "ath_b"}] = Enum.filter(every, &(&1.kind == "computer"))
     end
 
@@ -376,10 +436,10 @@ defmodule Arca.MemoryRecordTest do
       assert {:error, :cross_tenant} =
                MemoryRecord.purge(Arca.Test.Actor.local(athanor_id: "ath_a"), today())
 
-      assert {:ok, 0} = MemoryRecord.purge(Prima.Actor.system(), today())
+      assert {:ok, 0} = MemoryRecord.purge(Arca.Test.Actor.platform(), today())
       assert length(all()) == 3
 
-      assert {:ok, 4} = MemoryRecord.purge(Prima.Actor.system(), Date.add(today(), 2))
+      assert {:ok, 4} = MemoryRecord.purge(Arca.Test.Actor.platform(), Date.add(today(), 2))
       assert all() == []
       assert endpoint() == nil
     end
@@ -390,7 +450,7 @@ defmodule Arca.MemoryRecordTest do
       {:ok, _} =
         store(claim, 3, report([counter(4, "ath_a", subject: "srv_old", day: yesterday)]))
 
-      assert {:ok, 1} = MemoryRecord.purge(Prima.Actor.system(), today())
+      assert {:ok, 1} = MemoryRecord.purge(Arca.Test.Actor.platform(), today())
       assert all() |> Enum.map(& &1.day) |> Enum.uniq() == [today()]
       assert %{after: 4} = endpoint()
     end

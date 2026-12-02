@@ -11,7 +11,7 @@ defmodule Sanctum.Namespace do
   every server. The `users` row is the authority for *whether this server
   knows it*: the slug is recorded on `users.namespace` the moment a
   registry answer names it as the person's
-  (`Sanctum.SignIn.record_namespace/2`: a sign-in's lookup of the
+  (`Sanctum.SignIn.record_namespace/3`: a sign-in's lookup of the
   account's name, a name the person offered or typed, or a token mint)
   and read from there ever after. The registry push tokens in
   `Compendium.Registry.CredentialStore` are what a push needs, not who a
@@ -31,14 +31,14 @@ defmodule Sanctum.Namespace do
   alias Sanctum.Tenancy.Users
 
   # Read on every request that carries a session or a bearer credential;
-  # the users row changes only through `Users.set_namespace/2` (which
+  # the users row changes only through `Users.set_namespace/3` (which
   # invalidates below), so a short TTL keeps the read off the hot path.
   # Only positive results cache: an unclaimed person stays on the live path
   # so a fresh claim is visible immediately. A release uses this TTL and
   # never reads `:namespace_cache_ttl_ms`, a test seam only a test build
   # reads (`Prima.TestSeam.value/2`); the test config sets it to 0, since a sandbox
   # rollback is a write no invalidation sees. At 0 an entry is expired on
-  # arrival (`Arca.Cache.get/1` serves one only before its expiry), so every
+  # arrival (`Sanctum.CyfrCache.get/2` serves one only before its expiry), so every
   # read asks the row.
   @cache_ttl_ms 60_000
 
@@ -55,12 +55,12 @@ defmodule Sanctum.Namespace do
   path-unsafe characters into `ctx.namespace`.
 
   A read failure is reported as `nil` — the caller's invariant is
-  "namespace populated when known, nil when not"; `lookup_status/1` is
+  "namespace populated when known, nil when not"; `lookup_status/2` is
   the form that tells a failure from an unclaimed person.
   """
-  @spec lookup(String.t() | nil) :: String.t() | nil
-  def lookup(user_id) do
-    case lookup_status(user_id) do
+  @spec lookup(Prima.Instance.t(), String.t() | nil) :: String.t() | nil
+  def lookup(instance, user_id) do
+    case lookup_status(instance, user_id) do
       {:ok, slug} -> slug
       _ -> nil
     end
@@ -71,25 +71,25 @@ defmodule Sanctum.Namespace do
   namespace is written, so a claim is visible on the next request, not
   after the TTL.
   """
-  @spec invalidate(String.t() | term()) :: :ok
-  def invalidate(user_id) when is_binary(user_id) do
-    Arca.Cache.invalidate({:namespace_slug, user_id})
+  @spec invalidate(Prima.Instance.t(), String.t() | term()) :: :ok
+  def invalidate(instance, user_id) when is_binary(user_id) do
+    Sanctum.CyfrCache.invalidate(instance, {:namespace_slug, user_id})
     :ok
   end
 
-  def invalidate(_), do: :ok
+  def invalidate(_instance, _), do: :ok
 
   @typedoc "Distinguishes a transient store failure from an unclaimed namespace."
   @type status :: {:ok, String.t()} | :not_claimed | {:error, term()}
 
   @doc """
-  Like `lookup/1` but distinguishes a **transient store error**
+  Like `lookup/2` but distinguishes a **transient store error**
   (`{:error, reason}` — retryable; the caller should surface a 503 rather
   than wedge the person at namespace claiming) from a genuinely
   **unclaimed** namespace (`:not_claimed`).
   """
-  @spec lookup_status(String.t() | nil) :: status()
-  def lookup_status(user_id) when is_binary(user_id) and user_id != "" do
+  @spec lookup_status(Prima.Instance.t(), String.t() | nil) :: status()
+  def lookup_status(instance, user_id) when is_binary(user_id) and user_id != "" do
     key = {:namespace_slug, user_id}
     # The bound is a test seam only a test build reads.
     ttl =
@@ -97,15 +97,15 @@ defmodule Sanctum.Namespace do
         Application.get_env(:sanctum, :namespace_cache_ttl_ms, @cache_ttl_ms)
       end)
 
-    case Arca.Cache.get(key) do
+    case Sanctum.CyfrCache.get(instance, key) do
       {:ok, slug} ->
         {:ok, slug}
 
       :miss ->
-        case Users.get(user_id) do
+        case Users.get(instance, user_id) do
           {:ok, %{namespace: slug}} when is_binary(slug) ->
             if Prima.EntryRef.valid_personal_slug?(slug) do
-              Arca.Cache.put(key, slug, ttl)
+              Sanctum.CyfrCache.put(instance, key, slug, ttl)
               {:ok, slug}
             else
               Logger.warning(
@@ -133,5 +133,5 @@ defmodule Sanctum.Namespace do
     end
   end
 
-  def lookup_status(_), do: :not_claimed
+  def lookup_status(_instance, _), do: :not_claimed
 end

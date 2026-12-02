@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Cyfr.Test.Instances do
+  @moduledoc """
+  Two CYFRs in one BEAM, for a test that proves what one of them reaches
+  of the other.
+
+  A is the suite's own opening (`a/0`, `Arca.Test.SuiteBoot.instance/0`).
+  B is opened beside it by `open_b!/1`, through the owner of the openings
+  (`Cyfr.Instances.open/1`), as the boot opens A: its own file and
+  storage root in a folder of its own, and its own keyring, under another
+  CYFR id, seeded by the suite's own seed (`Arca.Test.SuiteBoot.seed!/1`)
+  with **identical local ids** — the athanors, people and rows A's
+  fixtures name by hand are in B's file under the same ids — so a test
+  that finds B's row from A's side, or A's from B's, has crossed a CYFR
+  and not an id. B is closed and its folder removed when the test module
+  ends.
+
+  Routing: `route_hosts!/0` installs `Cyfr.Test.Instances.Resolver` for
+  the calling test, which answers the proxy listener's host
+  `a.cyfr.test` with A and `b.cyfr.test` with B, the loopback listener
+  with A as the configured resolver answers it with its one CYFR, and
+  everything else `:unknown`; the resolver the test found is put back
+  when it exits.
+
+  The database: `checkout!/1` checks a connection out of each opening's
+  pool for the test (`Arca.Test.Sandbox.owner!/2`) and binds the test's
+  process to neither, so every call the test makes names its CYFR through
+  its actor, or binds itself (`Arca.Instance.bind/3`).
+
+  The resolver, the openings and the pools are the BEAM's: a test that
+  uses this module runs with `async: false`.
+  """
+
+  import ExUnit.Callbacks, only: [on_exit: 1]
+
+  alias Cyfr.Instances.{Description, Resolver, Route}
+
+  @hosts %{a: "a.cyfr.test", b: "b.cyfr.test"}
+
+  # B's opening while a module's tests run, a test-run key of no CYFR.
+  @b_key {__MODULE__, :b}
+
+  @typedoc "Which of the two CYFRs."
+  @type side :: :a | :b
+
+  @doc "A: the suite's own opening."
+  @spec a() :: Prima.Instance.t()
+  def a, do: Arca.Test.SuiteBoot.instance()
+
+  @doc """
+  Open B beside A for the calling test module, from its `setup_all`, and
+  answer it. Its file is made and seeded with the local ids A's fixtures
+  name; its CYFR id and keyring are its own. Closed, and its folder
+  removed, when the module's tests have run. Options: `:addresses`, the
+  description's addresses, by default the proxy address `b.cyfr.test`.
+  """
+  @spec open_b!(keyword()) :: Prima.Instance.t()
+  def open_b!(opts \\ []) when is_list(opts) do
+    id = Prima.Instance.new_id()
+    folder = Path.join(Path.dirname(Arca.Test.SuiteBoot.storage_root()), "cyfr-b-" <> id)
+    addresses = Keyword.get(opts, :addresses, %{private: nil, browser: {:proxy, origin(:b)}})
+
+    {:ok, description} =
+      Description.new(%{
+        id: id,
+        database: Path.join(folder, "cyfr.db"),
+        storage: {:local, Path.join(folder, "data")},
+        keyring: %{
+          ring: %{primary: "b", keys: %{"b" => :crypto.strong_rand_bytes(32)}},
+          accept: nil
+        },
+        addresses: addresses,
+        link: :off
+      })
+
+    # Registered before anything opens, so a refusal half-way still
+    # closes what it opened and removes the folder.
+    on_exit(fn -> close_b!(id, folder) end)
+
+    {:ok, b} = Cyfr.Instances.open(description)
+    :ok = Arca.Test.SuiteBoot.seed!(b)
+    :ok = Arca.Test.SuiteBoot.manual!(b)
+    # Its restore runs before B's close, registered above.
+    :ok = Prima.Test.Env.put_persistent_term(@b_key, b)
+    b
+  end
+
+  @doc "B: the opening `open_b!/1` started for the calling test module."
+  @spec b() :: Prima.Instance.t()
+  def b do
+    case :persistent_term.get(@b_key, nil) do
+      %Prima.Instance{} = b -> b
+      nil -> raise "no B is open: call Cyfr.Test.Instances.open_b!/1 from setup_all"
+    end
+  end
+
+  # B's owner stopped (its opening's pieces in reverse, its pools last),
+  # and its folder removed. Its owner is found by B's id: one that ended
+  # and opened again is still B's CYFR.
+  defp close_b!(id, folder) do
+    case Cyfr.Instances.Registry.lookup({:owner, id}) do
+      {:ok, owner, _footprint} ->
+        :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
+
+      :error ->
+        :ok
+    end
+
+    File.rm_rf!(folder)
+    :ok
+  end
+
+  @doc """
+  A sandbox owner on each opening's pool for the calling test (`tags` as
+  `Arca.Test.Sandbox.start_owner!/1` takes them), the test's process
+  bound to neither. Answers the two owners.
+  """
+  @spec checkout!(map()) :: %{a: pid(), b: pid()}
+  def checkout!(tags \\ %{}) when is_map(tags) do
+    %{a: Arca.Test.Sandbox.owner!(a(), tags), b: Arca.Test.Sandbox.owner!(b(), tags)}
+  end
+
+  @doc """
+  Route the proxy listener's two test hosts to the two openings for the
+  calling test (`Cyfr.Test.Instances.Resolver`).
+  """
+  @spec route_hosts!() :: :ok
+  def route_hosts! do
+    previous = :persistent_term.get({Resolver, :impl}, :not_installed)
+
+    on_exit(fn ->
+      case previous do
+        :not_installed -> Resolver.reset()
+        module -> Resolver.install!(module)
+      end
+    end)
+
+    _installed = Resolver.install!(Cyfr.Test.Instances.Resolver)
+    :ok
+  end
+
+  @doc "The proxy listener's host that routes to `side`."
+  @spec host(side()) :: String.t()
+  def host(side) when side in [:a, :b], do: Map.fetch!(@hosts, side)
+
+  @doc "The browser address of `side`'s host on the proxy listener."
+  @spec origin(side()) :: String.t()
+  def origin(side) when side in [:a, :b], do: "https://" <> host(side)
+
+  @doc "The route a request to `side`'s host arrives by on the proxy listener."
+  @spec route(side()) :: Route.t()
+  def route(side) when side in [:a, :b], do: %Route{entry: :proxy, host: host(side)}
+end
+
+defmodule Cyfr.Test.Instances.Resolver do
+  @moduledoc """
+  The resolver `Cyfr.Test.Instances.route_hosts!/0` installs: the proxy
+  listener's `a.cyfr.test` is A, `b.cyfr.test` is B, the loopback
+  listener is A (the suite's CYFR, as the configured resolver answers
+  loopback with its one), and every other route is `:unknown`. It opens
+  nothing at boot and holds no file.
+  """
+
+  @behaviour Cyfr.Instances.Resolver
+
+  @impl Cyfr.Instances.Resolver
+  def boot, do: []
+
+  @impl Cyfr.Instances.Resolver
+  def held, do: []
+
+  @impl Cyfr.Instances.Resolver
+  def acquire(%Cyfr.Instances.Route{entry: :proxy, host: "a.cyfr.test"}),
+    do: {:ok, Cyfr.Test.Instances.a()}
+
+  def acquire(%Cyfr.Instances.Route{entry: :proxy, host: "b.cyfr.test"}),
+    do: {:ok, Cyfr.Test.Instances.b()}
+
+  def acquire(%Cyfr.Instances.Route{entry: :loopback}), do: {:ok, Cyfr.Test.Instances.a()}
+
+  def acquire(%Cyfr.Instances.Route{}), do: {:error, :unknown}
+end

@@ -37,7 +37,9 @@ defmodule Prima.Assignment do
     * `step` — the turn step that dispatched it, as its `id` and
       `generation`; nil when no turn step did.
     * `athanor_id` — the tenant.
-    * `actor` — who it runs for (`Prima.Actor`).
+    * `actor` — who it runs for, as its wire members alone
+      (`Prima.Actor.Wire`): a wire actor is not a live actor, and nothing
+      read from an assignment names a CYFR or carries an authority.
     * `authority` — its authority as `Prima.Authority.to_wire/1`'s map, which
       `Prima.Authority.from_wire/1` must accept. The encoding carries no
       null: a key whose value is nil is omitted at any depth, so a
@@ -151,7 +153,7 @@ defmodule Prima.Assignment do
           root_execution_id: String.t(),
           step: step() | nil,
           athanor_id: String.t(),
-          actor: Actor.t(),
+          actor: Actor.Wire.t(),
           authority: map(),
           reagent: reagent(),
           input_digest: String.t(),
@@ -301,7 +303,7 @@ defmodule Prima.Assignment do
   end
 
   defp write({:optional, type}, value), do: write(type, value)
-  defp write(:actor, %Actor{} = actor), do: Actor.to_wire(actor)
+  defp write(:actor, %Actor.Wire{} = actor), do: Actor.to_wire(actor)
   defp write(:authority, %{} = authority), do: without_nil(authority)
 
   defp write(:step, %{id: id, generation: generation}),

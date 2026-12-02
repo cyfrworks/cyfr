@@ -104,9 +104,11 @@ defmodule Aqua.Aloud do
   # capability is over the instance: letting it bypass the owner would
   # make the copy an export verb out of an athanor or into a thread. An
   # operator who is not the athanor's person is refused like anyone else.
-  defp owns(%Context{user_id: user_id}, athanor_id)
+  defp owns(%Context{instance: instance, user_id: user_id}, athanor_id)
        when is_binary(user_id) and is_binary(athanor_id) do
-    if Users.own_athanor?(user_id, athanor_id), do: :ok, else: {:error, :not_a_member}
+    if Users.own_athanor?(instance, user_id, athanor_id),
+      do: :ok,
+      else: {:error, :not_a_member}
   end
 
   defp owns(_ctx, _athanor_id), do: {:error, :not_a_member}
@@ -146,15 +148,15 @@ defmodule Aqua.Aloud do
   # An assistant's line is the caller's to share only when the source
   # athanor is their own athanor — the one place it was said to them alone.
   defp sayable?(%{author: @agent_author, kind: "text"}, %Context{} = ctx),
-    do: Users.own_athanor?(ctx.user_id, ctx.athanor_id)
+    do: Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id)
 
   defp sayable?(_row, _ctx), do: false
 
   # The shared thread, under the caller's own seat; a thread they do not
   # sit in answers as a missing one, and an archived one says nothing is
   # said there any more.
-  defp seated(%Context{user_id: user_id}, target_id) do
-    case SharedThreads.get(user_id, target_id) do
+  defp seated(%Context{instance: instance, user_id: user_id}, target_id) do
+    case SharedThreads.get(instance, user_id, target_id) do
       {:ok, %{status: "active"} = thread} -> {:ok, thread}
       {:ok, _archived} -> {:error, {:shared_thread, :archived}}
       {:error, _} = refused -> refused
@@ -176,14 +178,14 @@ defmodule Aqua.Aloud do
 
   # Posted under the caller's seat, files and all: the thread stores the
   # bytes under the message's own id before the message lands, and keeps
-  # none of them when it does not (`Sanctum.SharedThreads.post/5`).
+  # none of them when it does not (`Sanctum.SharedThreads.post/6`).
   defp say(ctx, source_id, target_id, row) do
     aloud =
       %{"aloud_from" => %{"thread_id" => source_id, "message_id" => row.id}}
       |> put_shared_agent(row)
 
     with {:ok, files} <- carry(ctx, source_id, row) do
-      SharedThreads.post(ctx.user_id, target_id, row.content || "", files, aloud)
+      SharedThreads.post(ctx.instance, ctx.user_id, target_id, row.content || "", files, aloud)
     end
   end
 

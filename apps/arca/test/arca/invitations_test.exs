@@ -25,10 +25,10 @@ defmodule Arca.InvitationsTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     athanor = "ath_inv_#{System.unique_integer([:positive])}"
-    {:ok, in_athanor: Prima.Actor.in_athanor(athanor), actor: Prima.Actor.system()}
+    {:ok, in_athanor: Arca.Test.Actor.in_athanor(athanor), actor: Arca.Test.Actor.platform()}
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: "usr_inv_#{System.unique_integer([:positive])}"
   defp code_hash, do: Prima.Digest.sha256_hex(:crypto.strong_rand_bytes(32))
 
@@ -346,20 +346,19 @@ defmodule Arca.InvitationsOwnerTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
 
-    for key <- [
-          {Arca.ControlPlane, :standing},
-          {Arca.ControlPlane, :generation},
-          {Arca.ControlPlane, :slot}
-        ],
-        do: Prima.Test.Env.erase_persistent_term(key)
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
+
+    on_exit(fn ->
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
+    end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "invitations-owner-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     {:ok, slot: slot}
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   defp ran(test) do
     send(test, :also_ran)

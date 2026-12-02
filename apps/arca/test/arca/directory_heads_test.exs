@@ -40,25 +40,15 @@ defmodule Arca.DirectoryHeadsTest do
     :ok
   end
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   # The writes under test are fenced by the member's slot: a claimant runs
   # and this member holds its slot. The process-wide standing and the claim
   # switch are restored after each case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -67,11 +57,11 @@ defmodule Arca.DirectoryHeadsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp digest(seed), do: Prima.Digest.sha256("#{seed}-#{System.unique_integer()}")
   defp identifier, do: "per_" <> Prima.Digest.sha256_hex("g-#{System.unique_integer()}")
 
@@ -126,10 +116,11 @@ defmodule Arca.DirectoryHeadsTest do
     %{person: remote_person!(id, head), identifier: id}
   end
 
-  defp athanor, do: Prima.Actor.in_athanor("ath_dh_#{System.unique_integer([:positive])}")
+  defp athanor, do: Arca.Test.Actor.in_athanor("ath_dh_#{System.unique_integer([:positive])}")
 
   defp try_session(user_id, kid, head, hash \\ :crypto.strong_rand_bytes(32)) do
     SessionStorage.create_session(
+      Arca.Test.SuiteBoot.instance(),
       hash,
       %{
         user_id: user_id,
@@ -610,7 +601,7 @@ defmodule Arca.DirectoryHeadsTest do
   end
 
   test "only the platform's own actor reads or writes the cache" do
-    member = Prima.Actor.in_athanor("ath_test")
+    member = Arca.Test.Actor.in_athanor("ath_test")
     assert {:error, :cross_tenant} = DirectoryHeads.get(member, identifier())
     assert {:error, :cross_tenant} = DirectoryHeads.put(member, %{})
     assert {:error, :cross_tenant} = DirectoryHeads.gone(member, identifier())
@@ -695,9 +686,14 @@ defmodule Arca.DirectoryHeadsTest do
       orphan = orphan!(2 * @bound)
 
       for actor <- [
-            Prima.Actor.in_athanor("ath_test"),
+            Arca.Test.Actor.in_athanor("ath_test"),
             %{server() | athanor_id: "ath_test", scope: :athanor},
-            %Prima.Actor{user_id: "usr_admin", scope: :platform, platform_admin: true}
+            %Prima.Actor{
+              instance: Arca.Test.Actor.instance(),
+              user_id: "usr_admin",
+              scope: :platform,
+              platform_admin: true
+            }
           ] do
         assert {:error, :cross_tenant} = DirectoryHeads.sweep(actor, @bound, 100)
       end
@@ -738,14 +734,13 @@ defmodule Arca.DirectoryHeadsRaceTest do
 
   alias Ecto.Adapters.SQL.Sandbox
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp digest(seed), do: Prima.Digest.sha256("#{seed}-#{System.unique_integer()}")
 
   setup do
@@ -810,18 +805,14 @@ defmodule Arca.DirectoryHeadsRaceTest do
   # reads the lease; the lease row, the process-wide standing and the
   # claim switch are given back after the case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -831,13 +822,14 @@ defmodule Arca.DirectoryHeadsRaceTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000) end)
 
     slot
   end
 
   defp session(user_id, kid, head, hash, opts) do
     SessionStorage.create_session(
+      Arca.Test.SuiteBoot.instance(),
       hash,
       %{
         user_id: user_id,

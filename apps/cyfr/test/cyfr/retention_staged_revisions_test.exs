@@ -18,19 +18,24 @@ defmodule Cyfr.RetentionStagedRevisionsTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    instance = Arca.Test.SuiteBoot.instance()
+    # The opening's cached standing as it is now, put back when the test ends.
+    :ok = Cyfr.Test.Lease.keep!(instance)
 
     base = Path.join(System.tmp_dir!(), "retention_staged_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    prev_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, Path.join(base, "data")})
 
     on_exit(fn ->
-      ControlPlane.record(:unclaimed)
-      Application.put_env(:arca, :base_path, prev_base)
+      if prev_storage,
+        do: Application.put_env(:arca, :test_storage, prev_storage),
+        else: Application.delete_env(:arca, :test_storage)
+
       File.rm_rf!(base)
     end)
 
     {:ok, athanor} =
-      Sanctum.Tenancy.Athanors.create(%{
+      Sanctum.Tenancy.Athanors.create(instance, %{
         name: "Staging",
         slug: "staging-#{System.unique_integer([:positive])}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -38,7 +43,7 @@ defmodule Cyfr.RetentionStagedRevisionsTest do
       })
 
     ctx =
-      Sanctum.Context.internal(
+      Sanctum.Context.internal(instance,
         user_id: "system",
         athanor_id: athanor.id,
         scope: :athanor,
@@ -48,6 +53,7 @@ defmodule Cyfr.RetentionStagedRevisionsTest do
     name = "kind-#{System.unique_integer([:positive])}"
 
     {:ok,
+     instance: instance,
      ctx: ctx,
      actor: Sanctum.Context.actor(ctx),
      unit: Compendium.EntryPath.version_dir("r", "local", name, "1.0.0")}
@@ -141,33 +147,37 @@ defmodule Cyfr.RetentionStagedRevisionsTest do
   end
 
   test "refuses on a boot that does not own the control plane", %{
+    instance: instance,
     ctx: ctx,
     actor: actor,
     unit: unit
   } do
     old = lay_orphan(ctx, unit, 3)
 
-    ControlPlane.record(:lost)
+    ControlPlane.record(instance, :lost)
     assert {:error, :control_plane_lost} = Arca.Retention.cleanup(actor, "staging_days")
     assert {:error, :control_plane_lost} = StagedRevisions.prune(actor, 1, true)
     assert staged(ctx, unit) == [old]
   end
 
   test "the retention tick sweeps nothing without ownership, and sweeps once it is regained", %{
+    instance: instance,
     ctx: ctx,
     unit: unit
   } do
     old = lay_orphan(ctx, unit, 3)
     Prima.Test.Env.put_app_env(:cyfr, :retention_scheduler_enabled, true)
 
-    ControlPlane.record(:lost)
+    ControlPlane.record(instance, :lost)
     tick!()
     # Without the slot the tick does nothing at all: it does not even ask
     # for the cycle's claim.
-    assert {:error, :not_found} = Arca.JobClaims.read("retention", Arca.JobClaims.instance_key())
+    assert {:error, :not_found} =
+             Arca.JobClaims.read(instance, "retention", Arca.JobClaims.instance_key())
+
     assert staged(ctx, unit) == [old]
 
-    ControlPlane.record(:unclaimed)
+    ControlPlane.record(instance, :unclaimed)
     tick!()
     assert staged(ctx, unit) == []
   end

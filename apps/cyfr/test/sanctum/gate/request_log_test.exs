@@ -180,7 +180,7 @@ defmodule Sanctum.Gate.RequestLogTest do
     end
 
     test "a decision without a tenant has no row: the decision alone", %{ctx: ctx} do
-      platform = Sanctum.Context.internal()
+      platform = Sanctum.Context.internal(Arca.Test.SuiteBoot.instance())
       decision = decision(platform, request_id: ctx.request_id)
 
       assert :ok = Decisions.open(platform, decision, %{input: %{}})
@@ -194,7 +194,7 @@ defmodule Sanctum.Gate.RequestLogTest do
           reason: "Sign in."
         )
 
-      assert :ok = Decisions.open(nil, refused)
+      assert :ok = Decisions.open(Arca.Test.SuiteBoot.instance(), refused)
       assert row(refused.call_id) == nil
       assert %{athanor_id: nil, user_id: nil, admission: "refused"} = stored(refused.call_id)
     end
@@ -510,7 +510,12 @@ defmodule Sanctum.Gate.RequestLogTest do
   describe "the projections" do
     test "a decision without a tenant projects no row", %{ctx: ctx} do
       assert RequestLog.opened(nil, decision(ctx), %{}) == nil
-      assert RequestLog.opened(Sanctum.Context.internal(), decision(ctx), %{}) == nil
+
+      assert RequestLog.opened(
+               Sanctum.Context.internal(Arca.Test.SuiteBoot.instance()),
+               decision(ctx),
+               %{}
+             ) == nil
     end
 
     test "a completion's columns leave out what it does not name, and never a code",
@@ -562,7 +567,7 @@ defmodule Sanctum.Gate.RequestLogTest do
       for reader <- [
             %{ctx | athanor_id: nil},
             Sanctum.TestContext.platform(platform_admin: true),
-            Sanctum.system_context()
+            Sanctum.system_context(Arca.Test.SuiteBoot.instance())
           ] do
         assert {:error, :no_athanor} = RequestLog.list(reader, request_id: ctx.request_id)
       end

@@ -7,6 +7,9 @@ defmodule Cyfr.Bus.Tinctures do
   changed, on `Cyfr.Bus.tinctures/1`. `changed` is the Compendium's
   projection reconciler announcing a replacement that touched a tincture
   after it committed. `error` is a refusal: its class and sentence.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -15,11 +18,12 @@ defmodule Cyfr.Bus.Tinctures do
   @fields [:request_id, :tincture_ref, :reference, :status, :error]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind | @fields]
+  defstruct [:instance, :athanor_id, :kind | @fields]
 
   @type kind :: :invoke_started | :invoke_stopped | :changed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           request_id: String.t() | nil,

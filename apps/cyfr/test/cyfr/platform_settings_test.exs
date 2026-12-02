@@ -33,10 +33,12 @@ defmodule Cyfr.PlatformSettingsTest do
     # declaration is installed with them again.
     on_exit(fn -> Cyfr.Test.Settings.install!() end)
     Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [])
-    Store.invalidate(:all)
+    instance = Arca.Test.SuiteBoot.instance()
+    Store.invalidate(instance, :all)
 
     ctx =
       Sanctum.Context.build(
+        instance: instance,
         user_id: "ops-#{System.unique_integer([:positive])}",
         provider: "github",
         permissions: [:*],
@@ -45,11 +47,11 @@ defmodule Cyfr.PlatformSettingsTest do
         platform_admin: true
       )
 
-    {:ok, ctx: ctx}
+    {:ok, ctx: ctx, instance: instance}
   end
 
   defp revision do
-    {:ok, %{revision: revision}} = Store.all()
+    {:ok, %{revision: revision}} = Store.all(Arca.Test.SuiteBoot.instance())
     revision
   end
 
@@ -70,7 +72,10 @@ defmodule Cyfr.PlatformSettingsTest do
   end
 
   describe "set and reset" do
-    test "set validates through the roster, records who, and raises the revision", %{ctx: ctx} do
+    test "set validates through the roster, records who, and raises the revision", %{
+      ctx: ctx,
+      instance: instance
+    } do
       before = revision()
 
       assert {:ok, %{key: "health_ready_cache_ms", value: 240, revision: next}} =
@@ -79,14 +84,14 @@ defmodule Cyfr.PlatformSettingsTest do
       assert next == before + 1
 
       assert {:ok, %{value: 240, set_by: set_by, revision: ^next}} =
-               Store.get("health_ready_cache_ms")
+               Store.get(instance, "health_ready_cache_ms")
 
       assert set_by == ctx.user_id
-      assert Store.effective("health_ready_cache_ms") == {:ok, 240}
+      assert Store.effective(instance, "health_ready_cache_ms") == {:ok, 240}
     end
 
     test "a value under a limit's floor is refused naming its range, and nothing is written",
-         %{ctx: ctx} do
+         %{ctx: ctx, instance: instance} do
       before = revision()
 
       assert Settings.set(ctx, "decision_retention_days", "0") ==
@@ -97,7 +102,7 @@ defmodule Cyfr.PlatformSettingsTest do
       assert {:error, {:invalid, "frame_invocation_max", _form}} =
                Settings.set(ctx, "frame_invocation_max", "0")
 
-      assert Store.get("decision_retention_days") == {:error, :not_found}
+      assert Store.get(instance, "decision_retention_days") == {:error, :not_found}
       assert revision() == before
     end
 
@@ -107,14 +112,14 @@ defmodule Cyfr.PlatformSettingsTest do
     end
 
     test "what acts on the whole machine is no setting: each name is unknown, and nothing is written",
-         %{ctx: ctx} do
+         %{ctx: ctx, instance: instance} do
       level = Logger.level()
       before = revision()
 
       for key <- @machine do
         assert Settings.set(ctx, key, "1") == {:error, :unknown_key}
         assert Settings.reset(ctx, key) == {:error, :unknown_key}
-        assert Store.get(key) == {:error, :not_found}
+        assert Store.get(instance, key) == {:error, :not_found}
       end
 
       assert Settings.set(ctx, "log_level", "debug") == {:error, :unknown_key}
@@ -122,15 +127,21 @@ defmodule Cyfr.PlatformSettingsTest do
       assert revision() == before
     end
 
-    test "a key the environment pins is refused for set and reset", %{ctx: ctx} do
+    test "a key the environment pins is refused for set and reset", %{
+      ctx: ctx,
+      instance: instance
+    } do
       Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
 
       assert Settings.set(ctx, "max_athanors", "9") == {:error, :pinned}
       assert Settings.reset(ctx, "max_athanors") == {:error, :pinned}
-      assert Store.get("max_athanors") == {:error, :not_found}
+      assert Store.get(instance, "max_athanors") == {:error, :not_found}
     end
 
-    test "two writers against one revision: the second is refused stale", %{ctx: ctx} do
+    test "two writers against one revision: the second is refused stale", %{
+      ctx: ctx,
+      instance: instance
+    } do
       read = revision()
 
       assert {:ok, _} = Settings.set(ctx, "device_label", "first", revision: read)
@@ -138,10 +149,13 @@ defmodule Cyfr.PlatformSettingsTest do
       assert Settings.set(ctx, "device_label", "second", revision: read) ==
                {:error, :stale}
 
-      assert {:ok, %{value: "first"}} = Store.get("device_label")
+      assert {:ok, %{value: "first"}} = Store.get(instance, "device_label")
     end
 
-    test "a set carrying the revision read before a reset is refused stale", %{ctx: ctx} do
+    test "a set carrying the revision read before a reset is refused stale", %{
+      ctx: ctx,
+      instance: instance
+    } do
       assert {:ok, %{revision: set_at}} = Settings.set(ctx, "session_ttl_hours", "24")
 
       assert {:ok, %{revision: reset_at}} =
@@ -150,17 +164,20 @@ defmodule Cyfr.PlatformSettingsTest do
       assert reset_at == set_at + 1
 
       assert Settings.set(ctx, "session_ttl_hours", "48", revision: set_at) == {:error, :stale}
-      assert Store.get("session_ttl_hours") == {:error, :not_found}
-      assert Store.effective("session_ttl_hours") == {:ok, 720}
+      assert Store.get(instance, "session_ttl_hours") == {:error, :not_found}
+      assert Store.effective(instance, "session_ttl_hours") == {:ok, 720}
     end
 
-    test "a cap set refuses the next creation over it, with no restart", %{ctx: ctx} do
-      {:ok, count} = Sanctum.Tenancy.Athanors.count()
+    test "a cap set refuses the next creation over it, with no restart", %{
+      ctx: ctx,
+      instance: instance
+    } do
+      {:ok, count} = Sanctum.Tenancy.Athanors.count(instance)
 
       mint = fn ->
         n = System.unique_integer([:positive])
 
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(instance, %{
           name: "Capped",
           slug: "capped-#{n}",
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -179,9 +196,12 @@ defmodule Cyfr.PlatformSettingsTest do
       assert {:ok, _} = mint.()
     end
 
-    test "a store that cannot write refuses the set and leaves the running value", %{ctx: ctx} do
+    test "a store that cannot write refuses the set and leaves the running value", %{
+      ctx: ctx,
+      instance: instance
+    } do
       assert {:ok, %{revision: at}} = Settings.set(ctx, "health_ready_cache_ms", "1000")
-      assert Store.effective("health_ready_cache_ms") == {:ok, 1000}
+      assert Store.effective(instance, "health_ready_cache_ms") == {:ok, 1000}
 
       Arca.Repo.query!("DROP TABLE platform_settings")
 
@@ -192,16 +212,19 @@ defmodule Cyfr.PlatformSettingsTest do
         assert Settings.set(ctx, "health_ready_cache_ms", "2000") == {:error, :unavailable}
       end)
 
-      assert Store.effective("health_ready_cache_ms") == {:ok, 1000}
+      assert Store.effective(instance, "health_ready_cache_ms") == {:ok, 1000}
     end
   end
 
   describe "list" do
-    test "each setting's value and source, and the store revision", %{ctx: ctx} do
+    test "each setting's value and source, and the store revision", %{
+      ctx: ctx,
+      instance: instance
+    } do
       Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
       assert {:ok, _} = Settings.set(ctx, "health_ready_cache_ms", "240")
 
-      assert {:ok, listing} = Settings.list()
+      assert {:ok, listing} = Settings.list(instance)
       assert listing.revision == revision()
       assert length(listing.settings) == length(Cyfr.Platform.Settings.Roster.entries())
 
@@ -220,77 +243,79 @@ defmodule Cyfr.PlatformSettingsTest do
       for key <- @machine, do: refute(Map.has_key?(by_key, key))
     end
 
-    test "a stored row of a name that left the settings is ignored: listed nowhere, read by nothing" do
+    test "a stored row of a name that left the settings is ignored: listed nowhere, read by nothing",
+         %{instance: instance} do
       level = Logger.level()
       :ok = row!("log_level", "debug")
       :ok = row!("mcp_rate_limit_max", 1)
 
-      assert Settings.check_store!() == :ok
-      assert {:ok, %{settings: settings}} = Settings.list()
+      assert Settings.check_store!(instance) == :ok
+      assert {:ok, %{settings: settings}} = Settings.list(instance)
       refute Enum.any?(settings, &(&1.key in ["log_level", "mcp_rate_limit_max"]))
-      assert Store.effective("log_level") == {:error, :unknown_key}
+      assert Store.effective(instance, "log_level") == {:error, :unknown_key}
       assert Logger.level() == level
       assert Cyfr.RuntimeConfig.rate_limit(:mcp) == {120, 60_000}
     end
 
-    test "a stored row of a name that left the settings is never decoded: text that is not JSON opens and lists" do
+    test "a stored row of a name that left the settings is never decoded: text that is not JSON opens and lists",
+         %{instance: instance} do
       :ok = text_row!("log_level", "debug, not JSON")
 
-      assert Settings.check_store!() == :ok
-      assert {:ok, %{settings: [_ | _]}} = Settings.list()
+      assert Settings.check_store!(instance) == :ok
+      assert {:ok, %{settings: [_ | _]}} = Settings.list(instance)
     end
 
-    test "a store that cannot answer is unavailable" do
+    test "a store that cannot answer is unavailable", %{instance: instance} do
       Arca.Repo.query!("DROP TABLE platform_settings")
 
       ExUnit.CaptureLog.capture_log(fn ->
-        assert Settings.list() == {:error, :unavailable}
+        assert Settings.list(instance) == {:error, :unavailable}
       end)
     end
   end
 
   describe "the environment's pins" do
     test "a pinned key reads its pin through the accessor, over a stored row; unpinned, the row again",
-         %{ctx: ctx} do
+         %{ctx: ctx, instance: instance} do
       assert {:ok, _} = Settings.set(ctx, "max_schedules_per_athanor", "7")
-      assert Store.effective("max_schedules_per_athanor") == {:ok, 7}
+      assert Store.effective(instance, "max_schedules_per_athanor") == {:ok, 7}
 
       pins = [{"max_schedules_per_athanor", 3}, {"max_feeds_per_athanor", 4}]
       Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, pins)
       Settings.install!()
 
-      assert Store.effective("max_schedules_per_athanor") == {:ok, 3}
-      assert Store.effective("max_feeds_per_athanor") == {:ok, 4}
+      assert Store.effective(instance, "max_schedules_per_athanor") == {:ok, 3}
+      assert Store.effective(instance, "max_feeds_per_athanor") == {:ok, 4}
 
       # The pin removed and the declaration installed again: the value an
       # administrator stored before answers, and with none stored the default.
       Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [])
       Settings.install!()
 
-      assert Store.effective("max_schedules_per_athanor") == {:ok, 7}
-      assert Store.effective("max_feeds_per_athanor") == {:ok, 1000}
+      assert Store.effective(instance, "max_schedules_per_athanor") == {:ok, 7}
+      assert Store.effective(instance, "max_feeds_per_athanor") == {:ok, 1000}
     end
   end
 
   describe "the opening's read" do
-    test "reads the store, and an unreadable store refuses the opening" do
-      assert Settings.check_store!() == :ok
+    test "reads the store, and an unreadable store refuses the opening", %{instance: instance} do
+      assert Settings.check_store!(instance) == :ok
       Arca.Repo.query!("DROP TABLE platform_settings")
 
       ExUnit.CaptureLog.capture_log(fn ->
         assert_raise RuntimeError,
                      ~r/platform settings could not be read/,
-                     &Settings.check_store!/0
+                     fn -> Settings.check_store!(instance) end
       end)
     end
 
-    test "a current setting's row that does not read refuses the opening" do
+    test "a current setting's row that does not read refuses the opening", %{instance: instance} do
       :ok = text_row!("session_ttl_hours", "24, not JSON")
 
       ExUnit.CaptureLog.capture_log(fn ->
         assert_raise RuntimeError,
                      ~r/platform settings could not be read/,
-                     &Settings.check_store!/0
+                     fn -> Settings.check_store!(instance) end
       end)
     end
   end

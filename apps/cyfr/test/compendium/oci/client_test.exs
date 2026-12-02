@@ -37,7 +37,11 @@ defmodule Compendium.OCI.ClientTest do
     test "rejects pull from non-cyfr.run registry" do
       {:error, msg} =
         Client.pull(
-          %Sanctum.Context{user_id: "test", athanor_id: "ath_test"},
+          %Sanctum.Context{
+            instance: Arca.Test.SuiteBoot.instance(),
+            user_id: "test",
+            athanor_id: "ath_test"
+          },
           "ghcr.io/alice/r/data-processor:1.0.0"
         )
 
@@ -61,7 +65,11 @@ defmodule Compendium.OCI.ClientTest do
     test "rejects push to non-cyfr.run registry" do
       {:error, msg} =
         Client.push(
-          %Sanctum.Context{user_id: "test", athanor_id: "ath_test"},
+          %Sanctum.Context{
+            instance: Arca.Test.SuiteBoot.instance(),
+            user_id: "test",
+            athanor_id: "ath_test"
+          },
           "r:local.my-tool:1.0.0",
           "ghcr.io"
         )
@@ -113,7 +121,10 @@ defmodule Compendium.OCI.ClientTest do
 
     setup %{registry: registry, a: a, agent: agent} do
       {pusher, user} = Sanctum.TestContext.person!(a, %{email: "averages@example.com"})
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "alice")
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, "alice")
+
       :ok = CredentialStore.put_push_token(pusher, registry, "alice", "tok_a", "personal")
       allow(agent, ["Bearer tok_a"])
 
@@ -262,14 +273,12 @@ defmodule Compendium.OCI.ClientTest do
       test_dir = Path.join(System.tmp_dir!(), "cyfr_oci_pin_test_#{:rand.uniform(1_000_000)}")
       File.mkdir_p!(test_dir)
 
-      original_base = Application.get_env(:arca, :base_path)
       original_registry = Application.get_env(:cyfr, :oci_registry_url)
 
-      Application.put_env(:arca, :base_path, test_dir)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
       on_exit(fn ->
         File.rm_rf!(test_dir)
-        restore_env(:arca, :base_path, original_base)
         restore_env(:oci_registry_url, original_registry)
       end)
 
@@ -328,7 +337,16 @@ defmodule Compendium.OCI.ClientTest do
       # Poisoned entry: recorded under the pin, claims the pin, but the body
       # is a different manifest. Both blobs are cached, so were the poisoned
       # manifest served, the pull would succeed with the evil bytes.
-      :ok = Cache.put_manifest(registry, "alice/r/pinned", pin, evil_json, pin)
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          registry,
+          "alice/r/pinned",
+          pin,
+          evil_json,
+          pin
+        )
+
       :ok = put_blobs(evil_digest, evil_wasm, wit)
       :ok = put_blobs(good_digest, good_wasm, wit)
 
@@ -346,9 +364,18 @@ defmodule Compendium.OCI.ClientTest do
       registry = "localhost:1"
       Application.put_env(:cyfr, :oci_registry_url, registry)
 
-      :ok = Cache.put_manifest(registry, "alice/r/pinned", pin, manifest_json, pin)
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          registry,
+          "alice/r/pinned",
+          pin,
+          manifest_json,
+          pin
+        )
+
       :ok = put_blobs(wasm_digest, wasm, wit)
-      :ok = Cache.entitle("anonymous", registry, "alice/r/pinned")
+      :ok = Cache.entitle(Arca.Test.SuiteBoot.instance(), "anonymous", registry, "alice/r/pinned")
 
       assert {:ok, %{digest: ^wasm_digest}} =
                Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
@@ -375,9 +402,28 @@ defmodule Compendium.OCI.ClientTest do
       # A's pull warms the cache: its blobs, and the manifest entries a
       # pull leaves under the tag and under the pin.
       assert {:ok, _} = Client.pull(a, "#{registry}/#{@repo}:1.0.0")
-      :ok = Cache.put_manifest(registry, @repo, "1.0.0", ctx.manifest, ctx.pin)
-      :ok = Cache.put_manifest(registry, @repo, ctx.pin, ctx.manifest, ctx.pin)
-      assert {:ok, ^wasm} = Cache.get_blob(ctx.wasm_digest)
+
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          registry,
+          @repo,
+          "1.0.0",
+          ctx.manifest,
+          ctx.pin
+        )
+
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          registry,
+          @repo,
+          ctx.pin,
+          ctx.manifest,
+          ctx.pin
+        )
+
+      assert {:ok, ^wasm} = Cache.get_blob(Arca.Test.SuiteBoot.instance(), ctx.wasm_digest)
       requests(ctx.agent)
 
       # B holds a credential the registry refuses for the repository. A
@@ -392,7 +438,7 @@ defmodule Compendium.OCI.ClientTest do
       # Every refusal was the registry's answer to B's own credential.
       assert [_ | _] = seen = requests(ctx.agent)
       assert Enum.all?(seen, fn {_method, _path, auth} -> auth == "Bearer tok_b" end)
-      refute Cache.entitled?(key(b, ref), registry, @repo)
+      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(b, ref), registry, @repo)
     end
 
     @tag :capture_log
@@ -411,12 +457,13 @@ defmodule Compendium.OCI.ClientTest do
 
       # The memo lapses: the registry is asked again, refuses, and nothing
       # is served or remembered.
-      :ok = Cache.forget_entitlement(key(a, ref), ctx.registry, @repo)
+      :ok =
+        Cache.forget_entitlement(Arca.Test.SuiteBoot.instance(), key(a, ref), ctx.registry, @repo)
 
       assert {:error, refusal} = Client.pull(a, pinned)
       assert refusal =~ "push tokens on the Registry page"
       assert [{"HEAD", _, "Bearer tok_a"}] = requests(ctx.agent)
-      refute Cache.entitled?(key(a, ref), ctx.registry, @repo)
+      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(a, ref), ctx.registry, @repo)
     end
 
     @tag :capture_log
@@ -426,7 +473,16 @@ defmodule Compendium.OCI.ClientTest do
 
       # An anonymous 200 is a public repository's entitlement.
       assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-      :ok = Cache.put_manifest(registry, @repo, "1.0.0", ctx.manifest, ctx.pin)
+
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          registry,
+          @repo,
+          "1.0.0",
+          ctx.manifest,
+          ctx.pin
+        )
 
       stop_supervised!(:registry)
       assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
@@ -438,8 +494,24 @@ defmodule Compendium.OCI.ClientTest do
       allow(ctx.agent, [:anonymous])
 
       assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-      :ok = Cache.put_manifest(registry, @repo, "1.0.0", ctx.manifest, ctx.pin)
-      :ok = Cache.forget_entitlement(key(anonymous, ref), registry, @repo)
+
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          registry,
+          @repo,
+          "1.0.0",
+          ctx.manifest,
+          ctx.pin
+        )
+
+      :ok =
+        Cache.forget_entitlement(
+          Arca.Test.SuiteBoot.instance(),
+          key(anonymous, ref),
+          registry,
+          @repo
+        )
 
       stop_supervised!(:registry)
       assert {:error, message} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
@@ -452,13 +524,23 @@ defmodule Compendium.OCI.ClientTest do
       allow(ctx.agent, [:anonymous])
 
       assert {:ok, %{digest: ^wasm_digest}} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
-      :ok = Cache.put_manifest(registry, @repo, "1.0.0", ctx.manifest, ctx.pin)
-      assert Cache.entitled?(key(anonymous, ref), registry, @repo)
+
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          registry,
+          @repo,
+          "1.0.0",
+          ctx.manifest,
+          ctx.pin
+        )
+
+      assert Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(anonymous, ref), registry, @repo)
 
       Agent.update(ctx.agent, &%{&1 | manifest_status: 404})
       assert {:error, message} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
       assert message =~ "not found"
-      refute Cache.entitled?(key(anonymous, ref), registry, @repo)
+      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(anonymous, ref), registry, @repo)
     end
 
     @tag :capture_log
@@ -866,13 +948,26 @@ defmodule Compendium.OCI.ClientTest do
       # The entry records the signed digest over other bytes: served, the
       # pull would store bytes the signature does not cover.
       forged = ctx.manifest |> Jason.decode!() |> Map.put("annotations", %{"x" => "y"})
-      :ok = Cache.put_manifest(ctx.registry, @repo, "1.0.0", Jason.encode!(forged), ctx.pin)
+
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          ctx.registry,
+          @repo,
+          "1.0.0",
+          Jason.encode!(forged),
+          ctx.pin
+        )
+
       requests(ctx.agent)
 
       assert {:ok, %{manifest_digest: pin}} = Client.pull(ctx.a, ctx.tag_ref)
       assert pin == ctx.pin
       assert {"GET", "/v2/#{@repo}/manifests/1.0.0", "Bearer tok_a"} in requests(ctx.agent)
-      assert {:ok, manifest, ^pin} = Cache.get_manifest(ctx.registry, @repo, "1.0.0")
+
+      assert {:ok, manifest, ^pin} =
+               Cache.get_manifest(Arca.Test.SuiteBoot.instance(), ctx.registry, @repo, "1.0.0")
+
       assert manifest == ctx.manifest
     end
 
@@ -1237,9 +1332,6 @@ defmodule Compendium.OCI.ClientTest do
     end
   end
 
-  defp restore_env(key, value), do: restore_env(:cyfr, key, value)
-
-  # `:base_path` is the storage's key; the registry URL is the host's.
-  defp restore_env(app, key, nil), do: Application.delete_env(app, key)
-  defp restore_env(app, key, value), do: Application.put_env(app, key, value)
+  defp restore_env(key, nil), do: Application.delete_env(:cyfr, key)
+  defp restore_env(key, value), do: Application.put_env(:cyfr, key, value)
 end

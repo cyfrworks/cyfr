@@ -12,15 +12,10 @@ defmodule Arca.ExecutionPayloadsTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "payloads_#{:rand.uniform(1_000_000)}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     Sanctum.TestContext.athanor!()
@@ -356,6 +351,10 @@ defmodule Arca.ExecutionPayloadsTest do
     assert refused == :refused
 
     assert {:ok, []} = ExecutionPayloads.release(actor, [b])
-    assert {:ok, 1} = Arca.Execution.delete_ids([b], athanor_id: actor.athanor_id)
+
+    assert {:ok, 1} =
+             Arca.Execution.delete_ids(Arca.Test.SuiteBoot.instance(), [b],
+               athanor_id: actor.athanor_id
+             )
   end
 end

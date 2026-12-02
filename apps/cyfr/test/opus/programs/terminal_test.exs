@@ -312,7 +312,7 @@ defmodule Opus.Programs.TerminalTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(Sanctum.TestContext.issuer!(ctx), %{name: "terminal-key"})
 
-      {:ok, key} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key} = Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1")
       assert {key.athanor_id, key.user_id} == {ctx.athanor_id, ctx.user_id}
 
       assert {:error, :not_found} = Programs.attach(key, id)
@@ -640,7 +640,7 @@ defmodule Opus.Programs.TerminalTest do
 
       # Another starter of the same person's, and an id changed by one byte.
       assert {:ok, :already_gone} =
-               Programs.close(Programs.browser(ctx.athanor_id, ctx.user_id), id)
+               Programs.close(Programs.browser(ctx.instance, ctx.athanor_id, ctx.user_id), id)
 
       assert {:ok, :already_gone} = Programs.close(ctx, forged(id))
       refute_received {:session, "close", _wire, _fields}
@@ -777,7 +777,7 @@ defmodule Opus.Programs.TerminalTest do
     test "when its row changes or goes", %{ctx: ctx, row: row} do
       {id, session} = start!(ctx, row)
       {:ok, _} = Programs.attach(ctx, id)
-      :ok = Programs.end_mounts(ctx.athanor_id, row.id)
+      :ok = Programs.end_mounts(ctx.instance, ctx.athanor_id, row.id)
       assert_receive {Opus.Programs, ^id, {:ended, :row_changed}}, 2_000
       assert_receive {:session, "close", %{"session" => ^session}, _}, 2_000
     end
@@ -818,6 +818,7 @@ defmodule Opus.Programs.TerminalTest do
       {:ok, _} = Programs.attach(ctx, id)
 
       Cyfr.Bus.broadcast_global(
+        ctx.instance,
         Cyfr.Bus.sessions(),
         %Cyfr.Bus.Session{kind: :revoked, user_id: user.id, reason: :signed_out}
       )
@@ -828,7 +829,7 @@ defmodule Opus.Programs.TerminalTest do
       Process.sleep(100)
       refute gone?(id)
 
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(ctx.instance, user)
       assert_receive {Opus.Programs, ^id, {:ended, :standing}}, 3_000
       assert_receive %Cyfr.Bus.Program{kind: :ended, session: ^id, reason: :standing}, 2_000
     end
@@ -1226,7 +1227,7 @@ defmodule Opus.Programs.TerminalTest do
   defp browser_start(ctx, row_id, held_by \\ self()),
     do:
       Programs.start(
-        Programs.browser(ctx.athanor_id, ctx.user_id),
+        Programs.browser(ctx.instance, ctx.athanor_id, ctx.user_id),
         row_id,
         Map.merge(@size, %{args: [], held_by: held_by})
       )
@@ -1243,10 +1244,10 @@ defmodule Opus.Programs.TerminalTest do
       key = key_of(id)
       assert_receive {:session, "open", %{"key" => ^key}, _fields}, 2_000
 
-      assert [{_pid, {athanor, user, :browser}}] =
+      assert [{_pid, {instance, {athanor, user, :browser}}}] =
                Registry.lookup(Opus.Programs.Registry, {:terminal, id})
 
-      assert {athanor, user} == {ctx.athanor_id, ctx.user_id}
+      assert {instance, athanor, user} == {ctx.instance, ctx.athanor_id, ctx.user_id}
 
       assert {:error, :already_running} = browser_start(ctx, browser.id)
 
@@ -1280,7 +1281,9 @@ defmodule Opus.Programs.TerminalTest do
       assert {:error, :already_running} = browser_start(ctx, browser.id)
       assert {:error, :already_running} = browser_start(ctx, apart.id)
 
-      {:ok, sessions} = Programs.running(Programs.browser(ctx.athanor_id, ctx.user_id))
+      {:ok, sessions} =
+        Programs.running(Programs.browser(ctx.instance, ctx.athanor_id, ctx.user_id))
+
       assert Enum.sort(Enum.map(sessions, & &1.row_id)) == Enum.sort([browser.id, apart.id])
       refute_received {:session, "open", _message, _fields}
     end
@@ -1291,7 +1294,7 @@ defmodule Opus.Programs.TerminalTest do
 
       assert {:error, :invalid_args} =
                Programs.start(
-                 Programs.browser(ctx.athanor_id, ctx.user_id),
+                 Programs.browser(ctx.instance, ctx.athanor_id, ctx.user_id),
                  browser.id,
                  Map.merge(@size, %{args: []})
                )
@@ -1348,14 +1351,14 @@ defmodule Opus.Programs.TerminalTest do
 
     test "its owner stands only while its person does", %{ctx: ctx, user: user} do
       browser = browser_row(ctx)
-      owner = Programs.browser(ctx.athanor_id, ctx.user_id)
+      owner = Programs.browser(ctx.instance, ctx.athanor_id, ctx.user_id)
       assert {:ok, {athanor, user_id, :browser}} = Programs.caller(owner)
       assert {athanor, user_id} == {ctx.athanor_id, ctx.user_id}
 
       {:ok, id} = browser_start(ctx, browser.id)
       assert {:ok, _attached} = Programs.attach(owner, id)
 
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(ctx.instance, user)
       assert_receive {Opus.Programs, ^id, {:ended, :standing}}, 3_000
       assert {:error, :not_standing} = Programs.caller(owner)
     end

@@ -21,7 +21,10 @@ defmodule Sanctum.OAuth.RefreshLock do
       leader's task, so a crashed refresh never leaves a stuck lock. It is
       also what makes the claim below meaningful: `Arca.JobClaims` admits
       one *owner*, and every caller in one opening shares its activation
-      (`Arca.ControlPlane.owner/0`).
+      (`Arca.ControlPlane.owner/1`). The entry's value is the activation
+      that registered it: a caller finding an ended opening's leader
+      neither follows it nor reads its end as a refresh, and contends for
+      the key again once that leader is gone.
 
     * **The `oauth_refresh` claim row** (`Arca.JobClaims`, key
       `"<athanor_id>:<credential_id>"`, a 30 s one-shot lease released as
@@ -52,7 +55,7 @@ defmodule Sanctum.OAuth.RefreshLock do
   one than the claim — it names the resource rather than the lock.
 
   Keys are `{kind, athanor_id, subject_id}` triples: the local registry
-  takes the whole term, and the claim row takes
+  takes the whole term beside the CYFR's id, and the claim row takes
   `"<athanor_id>:<subject_id>"`, which is what the CYFR's roster of
   singleton jobs names an OAuth refresh by.
   """
@@ -85,6 +88,7 @@ defmodule Sanctum.OAuth.RefreshLock do
   so a refresh that landed on another member is read rather than repeated.
   """
   @spec run(
+          Prima.Instance.t(),
           {atom(), String.t(), String.t()},
           (-> result),
           (-> {:ok, term()} | :stale),
@@ -93,6 +97,7 @@ defmodule Sanctum.OAuth.RefreshLock do
           result
         when result: {:ok, term()} | {:error, term()}
   def run(
+        %Prima.Instance{} = instance,
         {_kind, athanor_id, subject_id} = key,
         refresh_fun,
         recheck_fun,
@@ -100,33 +105,21 @@ defmodule Sanctum.OAuth.RefreshLock do
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(subject_id) and
              subject_id != "" do
-    do_run(key, refresh_fun, recheck_fun, timeout_ms, 2)
+    do_run(instance, key, refresh_fun, recheck_fun, timeout_ms, 2)
   end
 
-  defp do_run(_key, _refresh_fun, _recheck_fun, _timeout_ms, 0) do
+  defp do_run(_instance, _key, _refresh_fun, _recheck_fun, _timeout_ms, 0) do
     {:error, {:authorization_required, "token refresh contention did not settle"}}
   end
 
-  defp do_run(key, refresh_fun, recheck_fun, timeout_ms, attempts) do
+  defp do_run(instance, key, refresh_fun, recheck_fun, timeout_ms, attempts) do
     logger_metadata = Prima.LoggerContext.capture()
 
     task =
       Task.Supervisor.async_nolink(@task_supervisor, fn ->
         Prima.LoggerContext.restore(logger_metadata)
 
-        case Registry.register(@registry, key, :leader) do
-          {:ok, _} ->
-            {:leader, claimed(key, refresh_fun, recheck_fun, timeout_ms)}
-
-          {:error, {:already_registered, leader_pid}} ->
-            ref = Process.monitor(leader_pid)
-
-            receive do
-              {:DOWN, ^ref, :process, _pid, _reason} -> :follower_retry
-            after
-              timeout_ms -> :follower_timeout
-            end
-        end
+        contend(instance, key, refresh_fun, recheck_fun, timeout_ms)
       end)
 
     # Allow time for the provider response, CAS write and conflict merge before
@@ -139,7 +132,7 @@ defmodule Sanctum.OAuth.RefreshLock do
       # fresh bundle behind. Ask again as leader, bounded as a follower's
       # `:stale` is.
       {:ok, {:leader, :retry}} ->
-        do_run(key, refresh_fun, recheck_fun, timeout_ms, attempts - 1)
+        do_run(instance, key, refresh_fun, recheck_fun, timeout_ms, attempts - 1)
 
       {:ok, {:leader, :timeout}} ->
         {:error, {:authorization_required, "timed out waiting for a concurrent token refresh"}}
@@ -147,8 +140,13 @@ defmodule Sanctum.OAuth.RefreshLock do
       {:ok, :follower_retry} ->
         case recheck_fun.() do
           {:ok, _} = fresh -> fresh
-          :stale -> do_run(key, refresh_fun, recheck_fun, timeout_ms, attempts - 1)
+          :stale -> do_run(instance, key, refresh_fun, recheck_fun, timeout_ms, attempts - 1)
         end
+
+      # An ended opening's leader is gone; what it did is not this
+      # opening's refresh. Contend again, bounded as a `:stale` retry is.
+      {:ok, :foreign_ended} ->
+        do_run(instance, key, refresh_fun, recheck_fun, timeout_ms, attempts - 1)
 
       {:ok, :follower_timeout} ->
         {:error, {:authorization_required, "timed out waiting for a concurrent token refresh"}}
@@ -171,18 +169,45 @@ defmodule Sanctum.OAuth.RefreshLock do
     end
   end
 
+  # Lead, or follow this opening's leader until it ends. Another
+  # activation's leader is waited out, and the caller contends again.
+  defp contend(instance, key, refresh_fun, recheck_fun, timeout_ms) do
+    case Registry.register(@registry, {instance.id, key}, instance.activation) do
+      {:ok, _} ->
+        {:leader, claimed(instance, key, refresh_fun, recheck_fun, timeout_ms)}
+
+      {:error, {:already_registered, leader_pid}} ->
+        ref = Process.monitor(leader_pid)
+
+        # A leader already gone from the registry is followed: what a
+        # follower does next is re-read the store, which is this opening's.
+        foreign? =
+          case Registry.lookup(@registry, {instance.id, key}) do
+            [{^leader_pid, activation}] -> activation != instance.activation
+            _gone -> false
+          end
+
+        receive do
+          {:DOWN, ^ref, :process, _pid, _reason} when foreign? -> :foreign_ended
+          {:DOWN, ^ref, :process, _pid, _reason} -> :follower_retry
+        after
+          timeout_ms -> :follower_timeout
+        end
+    end
+  end
+
   # This member's turn on its own; now the CYFR's. The claim is released
   # whatever the refresh answered, including a raise, so the next member
   # waits on a provider call and never on a lease.
-  defp claimed(key, refresh_fun, recheck_fun, timeout_ms) do
+  defp claimed(instance, key, refresh_fun, recheck_fun, timeout_ms) do
     claim_key = claim_key(key)
 
-    with {:ok, owner} <- Arca.ControlPlane.owner(),
-         {:ok, claim} <- JobClaims.claim(@kind, claim_key, owner, @claim_lease_ms) do
+    with {:ok, owner} <- Arca.ControlPlane.owner(instance),
+         {:ok, claim} <- JobClaims.claim(instance, @kind, claim_key, owner, @claim_lease_ms) do
       try do
         {:done, refresh_fun.()}
       after
-        JobClaims.release(claim)
+        JobClaims.release(instance, claim)
       end
     else
       # No opening acts, or the one read here ended before the claim: the
@@ -192,7 +217,12 @@ defmodule Sanctum.OAuth.RefreshLock do
         {:done, {:error, :database_error}}
 
       {:busy, _peer} ->
-        await_peer(claim_key, recheck_fun, System.monotonic_time(:millisecond) + timeout_ms)
+        await_peer(
+          instance,
+          claim_key,
+          recheck_fun,
+          System.monotonic_time(:millisecond) + timeout_ms
+        )
 
       # The store that holds the claim is the store that holds the bundle:
       # a refresh serialized by nothing is the one thing that must not
@@ -205,28 +235,33 @@ defmodule Sanctum.OAuth.RefreshLock do
   # A peer holds the CYFR's claim. Read what it writes rather than POSTing
   # beside it; give up the wait at the deadline, and take the claim once
   # the row is free.
-  defp await_peer(claim_key, recheck_fun, deadline) do
+  defp await_peer(instance, claim_key, recheck_fun, deadline) do
     case recheck_fun.() do
       {:ok, _} = fresh ->
         {:done, fresh}
 
       :stale ->
         cond do
-          System.monotonic_time(:millisecond) >= deadline -> :timeout
-          peer_holds?(claim_key) -> sleep_then(claim_key, recheck_fun, deadline)
-          true -> :retry
+          System.monotonic_time(:millisecond) >= deadline ->
+            :timeout
+
+          peer_holds?(instance, claim_key) ->
+            sleep_then(instance, claim_key, recheck_fun, deadline)
+
+          true ->
+            :retry
         end
     end
   end
 
-  defp sleep_then(claim_key, recheck_fun, deadline) do
+  defp sleep_then(instance, claim_key, recheck_fun, deadline) do
     Process.sleep(@peer_poll_ms)
-    await_peer(claim_key, recheck_fun, deadline)
+    await_peer(instance, claim_key, recheck_fun, deadline)
   end
 
-  defp peer_holds?(claim_key) do
-    case JobClaims.read(@kind, claim_key) do
-      {:ok, claim} -> JobClaims.live?(claim)
+  defp peer_holds?(instance, claim_key) do
+    case JobClaims.read(instance, @kind, claim_key) do
+      {:ok, claim} -> JobClaims.live?(instance, claim)
       # A row that vanished is free; a store that cannot answer is not
       # evidence that nobody holds it, so the wait goes on to its deadline.
       {:error, :not_found} -> false

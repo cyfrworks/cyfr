@@ -17,6 +17,8 @@ defmodule Aqua.SeatTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
 
   alias Aqua.Tape
@@ -50,7 +52,7 @@ defmodule Aqua.SeatTest do
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
 
     # The seed's Aqua runs on its own crew member on the openai brain
@@ -72,14 +74,16 @@ defmodule Aqua.SeatTest do
       )
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
+
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
     ScriptedWorker.fresh_limits!(ctx, [@model, @openrouter, "r:local.files", "r:local.http"])
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Aqua.Runner.subscribe(room.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
     {:ok, ctx: ctx, room: room, holder: Cyfr.Test.SeedBundle.seat_member()}
   end
 
@@ -180,7 +184,7 @@ defmodule Aqua.SeatTest do
   end
 
   defp seat_prompt do
-    {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent("aqua")
+    {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent(Instances.a(), "aqua")
     String.trim_trailing(prompt)
   end
 
@@ -263,7 +267,7 @@ defmodule Aqua.SeatTest do
         }
       })
 
-    assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(ctx.athanor_id)
+    assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
 
     [%{turn_id: job}] =
       Enum.filter(
@@ -276,7 +280,7 @@ defmodule Aqua.SeatTest do
 
   defp running!(thread) do
     assert_receive {:scripted_probe, call, _}, 60_000
-    runner = Aqua.Runner.whereis(thread.id)
+    runner = Aqua.Runner.whereis(Instances.a(), thread.id)
     %{live: %{task: %Aqua.Loop.Worker.Handle{pid: loop}}} = :sys.get_state(runner)
     %{runner: runner, loop: loop, call: call}
   end
@@ -343,8 +347,9 @@ defmodule Aqua.SeatTest do
              seat_prompt() <>
                "\n\n---\n\n" <>
                Aqua.Reader.deliver(
-                 Aqua.Prompt.briefing(false, false, false, true),
-                 Aqua.Reader.mark(room.id)
+                 Instances.a(),
+                 Aqua.Prompt.briefing(Instances.a(), false, false, false, true),
+                 Aqua.Reader.mark(Instances.a(), room.id)
                ) <>
                "\n\n---\n\n## Choices as buttons\n\nWhen you ask the person to decide, you " <>
                "may offer the choices as buttons: end that reply with a block and nothing after " <>
@@ -423,8 +428,9 @@ defmodule Aqua.SeatTest do
 
     assert opening ==
              Aqua.Reader.deliver(
-               Aqua.Prompt.crew_briefing(false, false, false, true),
-               Aqua.Reader.mark(child.id)
+               Instances.a(),
+               Aqua.Prompt.crew_briefing(Instances.a(), false, false, false, true),
+               Aqua.Reader.mark(Instances.a(), child.id)
              )
 
     refute system =~ seat_prompt()
@@ -741,7 +747,7 @@ defmodule Aqua.SeatTest do
          %{ctx: ctx, room: room, holder: holder} do
       script!([{:probe, self()}])
       {:ok, child} = Threads.crew_thread(actor(ctx), room.id, holder)
-      :ok = Aqua.Runner.subscribe(child.id, ctx.athanor_id)
+      :ok = Aqua.Runner.subscribe(Instances.a(), child.id, ctx.athanor_id)
       job = handed!(ctx, room, child, holder, "tidy the notes")
       pids = running!(child)
 
@@ -768,7 +774,7 @@ defmodule Aqua.SeatTest do
          %{ctx: ctx, room: room, holder: holder} do
       script!([{:probe, self()}])
       {:ok, child} = Threads.crew_thread(actor(ctx), room.id, holder)
-      :ok = Aqua.Runner.subscribe(child.id, ctx.athanor_id)
+      :ok = Aqua.Runner.subscribe(Instances.a(), child.id, ctx.athanor_id)
       job = handed!(ctx, room, child, holder, "tidy the notes")
       pids = running!(child)
 

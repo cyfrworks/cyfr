@@ -74,11 +74,13 @@ defmodule Arca.StorageUnits do
 
   ## Tenancy
 
-  Every function takes the `Prima.Actor` first and scopes every query to
-  its athanor. An actor with no athanor is refused as
-  `{:error, :no_athanor}` before any query. A store that cannot answer is
-  `{:error, :outcome_unknown}`: the outcome is unknown and nothing may be
-  assumed.
+  Every function takes the `Prima.Actor` first, runs bound to its CYFR
+  (`{:error, :instance_closed}` when that opening is not open here) and
+  scopes every query to its athanor. A write for the server asks its slot
+  first, and a closed opening holds none: `{:error, :not_owner}`. An actor
+  with no athanor is refused as `{:error, :no_athanor}` before any query.
+  A store that cannot answer is `{:error, :outcome_unknown}`: the outcome
+  is unknown and nothing may be assumed.
   """
 
   import Ecto.Query, only: [from: 2]
@@ -89,7 +91,7 @@ defmodule Arca.StorageUnits do
 
   @draft_ttl_ms :timer.minutes(15)
 
-  @type refusal :: {:error, :no_athanor | :outcome_unknown}
+  @type refusal :: {:error, :no_athanor | :outcome_unknown | :instance_closed}
 
   @typedoc "What a commit records beside the pointer move."
   @type identity :: %{
@@ -131,7 +133,7 @@ defmodule Arca.StorageUnits do
       when is_binary(root) and is_binary(unit_key) and is_binary(writer_token) and
              writer_token != "" do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("register_draft", fn ->
+      rescuing_db(actor, "register_draft", fn ->
         now = Arca.ServerMetaStorage.now!()
         ensure_row(athanor, root, unit_key, now)
         take_draft(athanor, root, unit_key, writer_token, now)
@@ -151,7 +153,7 @@ defmodule Arca.StorageUnits do
   def abandon_draft(%Prima.Actor{} = actor, %StorageUnit{} = unit, writer_token)
       when is_binary(writer_token) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("abandon_draft", fn -> release_draft(athanor, unit.id, writer_token) end)
+      rescuing_db(actor, "abandon_draft", fn -> release_draft(athanor, unit.id, writer_token) end)
     end
   end
 
@@ -168,7 +170,7 @@ defmodule Arca.StorageUnits do
   def held(%Prima.Actor{} = actor, root, unit_key, writer_token)
       when is_binary(root) and is_binary(unit_key) and is_binary(writer_token) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("held", fn -> held_by(fetch(athanor, root, unit_key), writer_token) end)
+      rescuing_db(actor, "held", fn -> held_by(fetch(athanor, root, unit_key), writer_token) end)
     end
   end
 
@@ -187,7 +189,7 @@ defmodule Arca.StorageUnits do
       when is_binary(writer_token) and is_binary(revision) do
     with {:ok, athanor} <- tenant(actor),
          :ok <- owned(athanor, unit) do
-      rescuing_db("release_served", fn ->
+      rescuing_db(actor, "release_served", fn ->
         served =
           from(u in where_athanor(StorageUnit, athanor),
             where:
@@ -229,7 +231,7 @@ defmodule Arca.StorageUnits do
   server does not hold its slot.
 
   The slot is the one this server holds as the commit begins
-  (`Arca.ControlPlane.member_slot/0`, a term read), and the locking
+  (`Arca.ControlPlane.member_slot/1`, a term read), and the locking
   transaction verifies it live before it touches the row
   (`Arca.ControlPlane.verify_held/1`): a takeover of the server's slot
   either lands first, and the pointer does not move, or waits for the
@@ -262,7 +264,8 @@ defmodule Arca.StorageUnits do
              | :missing_unit
              | :not_owner
              | :outcome_unknown
-             | :no_athanor}
+             | :no_athanor
+             | :instance_closed}
   def stamped_commit(
         %Prima.Actor{} = actor,
         %StorageUnit{} = unit,
@@ -276,8 +279,8 @@ defmodule Arca.StorageUnits do
              is_list(opts) do
     with {:ok, athanor} <- tenant(actor),
          :ok <- owned(athanor, unit),
-         {:ok, writer} <- writer(Keyword.get(opts, :claim)) do
-      rescuing_db("commit", fn ->
+         {:ok, writer} <- writer(actor, Keyword.get(opts, :claim)) do
+      rescuing_db(actor, "commit", fn ->
         move_pointer(actor, athanor, unit, expected_revision, writer_token, identity, writer)
       end)
     end
@@ -286,11 +289,11 @@ defmodule Arca.StorageUnits do
   # Who a commit or a removal is written for: the server as it stands, or
   # the provisioning attempt a claim names, with the slot it was taken
   # under. A server that holds no slot is refused before any transaction.
-  defp writer(nil) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(), do: {:ok, {:member, slot}}
+  defp writer(%Prima.Actor{instance: instance}, nil) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance), do: {:ok, {:member, slot}}
   end
 
-  defp writer(%{owner: owner, fence: fence, slot: slot})
+  defp writer(_actor, %{owner: owner, fence: fence, slot: slot})
        when is_binary(owner) and is_integer(fence),
        do: {:ok, {:claim, owner, fence, slot}}
 
@@ -311,7 +314,7 @@ defmodule Arca.StorageUnits do
   def current(%Prima.Actor{} = actor, root, unit_key)
       when is_binary(root) and is_binary(unit_key) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("current", fn ->
+      rescuing_db(actor, "current", fn ->
         case fetch(athanor, root, unit_key) do
           %StorageUnit{state: "committed"} = unit -> {:ok, unit}
           _absent_draft_or_retired -> {:error, :not_found}
@@ -326,7 +329,7 @@ defmodule Arca.StorageUnits do
           {:ok, %{String.t() => map()}} | refusal()
   def current_under(%Prima.Actor{} = actor, root) when is_binary(root) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("current_under", fn -> {:ok, committed_under(athanor, root)} end)
+      rescuing_db(actor, "current_under", fn -> {:ok, committed_under(athanor, root)} end)
     end
     |> Arca.Data.project()
   end
@@ -344,7 +347,7 @@ defmodule Arca.StorageUnits do
   def identities_under(%Prima.Actor{} = actor, root, prefix)
       when is_binary(root) and is_binary(prefix) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("identities_under", fn ->
+      rescuing_db(actor, "identities_under", fn ->
         rows =
           from(u in where_athanor(StorageUnit, athanor),
             left_join: c in StorageCommit,
@@ -387,7 +390,7 @@ defmodule Arca.StorageUnits do
 
   The writer is verified before the row moves, in this transaction, as
   `stamped_commit/6` verifies a commit's: the slot this server holds as
-  the removal begins (`Arca.ControlPlane.member_slot/0`), verified live
+  the removal begins (`Arca.ControlPlane.member_slot/1`), verified live
   in the locking transaction (`Arca.ControlPlane.verify_held/1`), so a
   server whose slot a successor took over retires
   nothing and deletes nothing, however its cached standing reads, and is
@@ -406,11 +409,11 @@ defmodule Arca.StorageUnits do
   def stamped_retire(%Prima.Actor{} = actor, root, unit_key, opts \\ [])
       when is_binary(root) and is_binary(unit_key) and is_list(opts) do
     with {:ok, athanor} <- tenant(actor),
-         {:ok, writer} <- writer(Keyword.get(opts, :claim)) do
+         {:ok, writer} <- writer(actor, Keyword.get(opts, :claim)) do
       token = new_writer_token()
 
       answer =
-        rescuing_db("retire", fn ->
+        rescuing_db(actor, "retire", fn ->
           Arca.Repo.locking_transaction(fn ->
             unless writes?(actor, writer), do: Arca.Repo.rollback(:not_owner)
 
@@ -423,7 +426,7 @@ defmodule Arca.StorageUnits do
 
       case answer do
         {:ok, generation} ->
-          StorageProjectionChanges.announce(athanor, root, generation, false)
+          StorageProjectionChanges.announce(actor.instance, athanor, root, generation, false)
           {:retiring, generation, token}
 
         {:error, _} = refusal ->
@@ -446,7 +449,7 @@ defmodule Arca.StorageUnits do
   def finish_retire(%Prima.Actor{} = actor, root, unit_key, token)
       when is_binary(root) and is_binary(unit_key) and is_binary(token) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("finish_retire", fn ->
+      rescuing_db(actor, "finish_retire", fn ->
         retiring =
           from(u in by_key(where_athanor(StorageUnit, athanor), root, unit_key),
             where: u.state == "retiring" and u.draft_writer_token == ^token
@@ -488,8 +491,9 @@ defmodule Arca.StorageUnits do
   defp owned(athanor, %StorageUnit{athanor_id: athanor}), do: :ok
   defp owned(_athanor, %StorageUnit{}), do: {:error, :missing_unit}
 
-  defp rescuing_db(entry, fun) do
-    case Arca.Repo.Errors.with_db_rescue("Arca.StorageUnits.#{entry}", fun) do
+  # Bound to the actor's CYFR, whose file holds the rows.
+  defp rescuing_db(actor, entry, fun) do
+    case Arca.Repo.Errors.on_file(actor, "Arca.StorageUnits.#{entry}", fun) do
       {:error, :database_error} -> {:error, :outcome_unknown}
       answer -> answer
     end
@@ -669,7 +673,7 @@ defmodule Arca.StorageUnits do
     end)
     |> case do
       {:ok, {root, generation}} ->
-        StorageProjectionChanges.announce(athanor, root, generation, false)
+        StorageProjectionChanges.announce(actor.instance, athanor, root, generation, false)
         {:committed, generation}
 
       {:error, reason} ->

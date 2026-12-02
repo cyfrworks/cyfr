@@ -207,42 +207,48 @@ defmodule Arca.FileOffers do
   def offer(%Prima.Actor{athanor_id: athanor_id, user_id: sender} = actor, recipient, files)
       when resolved(athanor_id) and is_binary(sender) and sender != "" and
              is_binary(recipient) and recipient != "" and is_list(files) do
-    with {:ok, sources} <- sources(files),
-         :ok <- shared(sender, recipient),
-         {:ok, contents} <- read_sources(actor, sources),
-         :ok <- Prima.Caps.check_storage(actor, total(contents)),
-         {:ok, expires_at} <- expiry(actor) do
-      offer_id = Prima.UUID7.generate_id("ofr")
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, sources} <- sources(files),
+           :ok <- shared(actor.instance, sender, recipient),
+           {:ok, contents} <- read_sources(actor, sources),
+           :ok <- Prima.Caps.check_storage(actor, total(contents)),
+           {:ok, expires_at} <- expiry(actor) do
+        offer_id = Prima.UUID7.generate_id("ofr")
 
-      case write_snapshot(actor, offer_id, contents) do
-        :ok ->
-          case insert_offer(actor, offer_id, recipient, contents, expires_at) do
-            {:ok, rows} ->
-              Enum.each(rows, &announce(:offered, &1))
+        case write_snapshot(actor, offer_id, contents) do
+          :ok ->
+            case insert_offer(actor, offer_id, recipient, contents, expires_at) do
+              {:ok, rows} ->
+                Enum.each(rows, &announce(actor.instance, :offered, &1))
 
-              {:ok,
-               %{offer_id: offer_id, expires_at: expires_at, files: Enum.map(rows, &offer_view/1)}}
+                {:ok,
+                 %{
+                   offer_id: offer_id,
+                   expires_at: expires_at,
+                   files: Enum.map(rows, &offer_view/1)
+                 }}
 
-            # The insert is not known to have rolled back (`:database_error`:
-            # a connection lost at COMMIT among others), and rows it landed
-            # name the snapshot, so the snapshot is left to the offers sweep,
-            # which releases one no offer row names only after a day and one
-            # an offer names only once it has ended.
-            {:error, :database_error} = error ->
-              error
+              # The insert is not known to have rolled back (`:database_error`:
+              # a connection lost at COMMIT among others), and rows it landed
+              # name the snapshot, so the snapshot is left to the offers sweep,
+              # which releases one no offer row names only after a day and one
+              # an offer names only once it has ended.
+              {:error, :database_error} = error ->
+                error
 
-            # Refused under the parties' locks, before any row was written.
-            {:error, _} = error ->
-              release_snapshot(actor, offer_id)
-              error
-          end
+              # Refused under the parties' locks, before any row was written.
+              {:error, _} = error ->
+                release_snapshot(actor, offer_id)
+                error
+            end
 
-        # No row was written, so nothing names the snapshot's bytes.
-        {:error, _} = error ->
-          release_snapshot(actor, offer_id)
-          error
+          # No row was written, so nothing names the snapshot's bytes.
+          {:error, _} = error ->
+            release_snapshot(actor, offer_id)
+            error
+        end
       end
-    end
+    end)
   end
 
   def offer(%Prima.Actor{}, recipient, files) when is_binary(recipient) and is_list(files),
@@ -251,8 +257,8 @@ defmodule Arca.FileOffers do
   @doc "The offers addressed to the actor's person, newest first, from any sender."
   @spec inbox(Prima.Actor.t()) :: {:ok, [offer_row()]} | {:error, term()}
   # arca:unscoped-ok a person's incoming offers cross senders' athanors and are addressed by person
-  def inbox(%Prima.Actor{user_id: user_id}) when is_binary(user_id) and user_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.inbox", fn ->
+  def inbox(%Prima.Actor{user_id: user_id} = actor) when is_binary(user_id) and user_id != "" do
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.inbox", fn ->
       rows =
         from(o in FileOffer,
           where: o.recipient_user_id == ^user_id,
@@ -279,9 +285,9 @@ defmodule Arca.FileOffers do
   def awaiting(actor, now, opts \\ [])
 
   # arca:unscoped-ok a person's incoming offers cross senders' athanors and are addressed by person
-  def awaiting(%Prima.Actor{user_id: user_id}, %DateTime{} = now, opts)
+  def awaiting(%Prima.Actor{user_id: user_id} = actor, %DateTime{} = now, opts)
       when is_binary(user_id) and user_id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.awaiting", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.awaiting", fn ->
       query =
         from(o in FileOffer,
           where: o.recipient_user_id == ^user_id and o.status == "offered",
@@ -310,9 +316,9 @@ defmodule Arca.FileOffers do
 
   @doc "The offers the actor's person sent from the actor's athanor, newest first."
   @spec outbox(Prima.Actor.t()) :: {:ok, [offer_row()]} | {:error, term()}
-  def outbox(%Prima.Actor{athanor_id: athanor_id, user_id: user_id})
+  def outbox(%Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor)
       when resolved(athanor_id) and is_binary(user_id) and user_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.outbox", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.outbox", fn ->
       rows =
         from(o in FileOffer,
           where: o.sender_user_id == ^user_id,
@@ -352,39 +358,41 @@ defmodule Arca.FileOffers do
           | {:error, term()}
   def accept(%Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor, offer_id, folder)
       when resolved(athanor_id) and is_binary(user_id) and user_id != "" and is_binary(offer_id) do
-    attempt = attempt_token()
+    Arca.Instance.bind(actor.instance, fn ->
+      attempt = attempt_token()
 
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
-         {:ok, folder} <- data_folder(folder),
-         {:ok, rows} <- custody(actor, offer_id, attempt) do
-      case commit_acceptance(actor, slot, rows, folder, attempt) do
-        {:ok, receipts} ->
-          release_snapshot(sender_actor(rows), offer_id)
-          Enum.each(rows, &announce(:accepted, %{&1 | status: "accepted"}))
+      with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
+           {:ok, folder} <- data_folder(folder),
+           {:ok, rows} <- custody(actor, offer_id, attempt) do
+        case commit_acceptance(actor, slot, rows, folder, attempt) do
+          {:ok, receipts} ->
+            release_snapshot(sender_actor(actor.instance, rows), offer_id)
+            Enum.each(rows, &announce(actor.instance, :accepted, %{&1 | status: "accepted"}))
 
-          for receipt <- receipts, do: complete(actor, receipt.id)
+            for receipt <- receipts, do: complete(actor, receipt.id)
 
-          {:ok,
-           %{
-             offer_id: offer_id,
-             folder: Enum.join(folder, "/"),
-             receipts: Enum.map(receipts, &reread(actor, &1))
-           }}
+            {:ok,
+             %{
+               offer_id: offer_id,
+               folder: Enum.join(folder, "/"),
+               receipts: Enum.map(receipts, &reread(actor, &1))
+             }}
 
-        # A refusal the transaction rolled back is definite: no receipt
-        # names this attempt's copy, so it goes now. An outcome the
-        # database did not answer (`:database_error`: a connection lost at
-        # COMMIT among others) may have committed receipts that name the
-        # copy, so it is left to the orphan sweep, which releases only a
-        # copy no receipt names, after a day.
-        {:error, :database_error} = error ->
-          error
+          # A refusal the transaction rolled back is definite: no receipt
+          # names this attempt's copy, so it goes now. An outcome the
+          # database did not answer (`:database_error`: a connection lost at
+          # COMMIT among others) may have committed receipts that name the
+          # copy, so it is left to the orphan sweep, which releases only a
+          # copy no receipt names, after a day.
+          {:error, :database_error} = error ->
+            error
 
-        {:error, _} = error ->
-          release_attempt(actor, rows, attempt)
-          error
+          {:error, _} = error ->
+            release_attempt(actor, rows, attempt)
+            error
+        end
       end
-    end
+    end)
   end
 
   def accept(%Prima.Actor{}, offer_id, _folder) when is_binary(offer_id),
@@ -397,9 +405,9 @@ defmodule Arca.FileOffers do
   """
   @spec decline(Prima.Actor.t(), String.t()) :: :ok | {:error, term()}
   # arca:unscoped-ok a person's incoming offers cross senders' athanors and are addressed by person
-  def decline(%Prima.Actor{user_id: user_id}, offer_id)
+  def decline(%Prima.Actor{user_id: user_id} = actor, offer_id)
       when is_binary(user_id) and user_id != "" and is_binary(offer_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.decline", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.decline", fn ->
       query =
         from(o in FileOffer,
           where:
@@ -417,7 +425,7 @@ defmodule Arca.FileOffers do
           |> not_ended()
 
         {:ok, rows} ->
-          after_end(rows)
+          after_end(actor.instance, rows)
           :ok
 
         {:error, _} = error ->
@@ -435,9 +443,9 @@ defmodule Arca.FileOffers do
   and its copy stands.
   """
   @spec withdraw(Prima.Actor.t(), String.t()) :: :ok | {:error, term()}
-  def withdraw(%Prima.Actor{athanor_id: athanor_id, user_id: user_id}, offer_id)
+  def withdraw(%Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor, offer_id)
       when resolved(athanor_id) and is_binary(user_id) and user_id != "" and is_binary(offer_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.withdraw", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.withdraw", fn ->
       query =
         from(o in FileOffer,
           where:
@@ -458,7 +466,7 @@ defmodule Arca.FileOffers do
           |> not_ended()
 
         {:ok, rows} ->
-          after_end(rows)
+          after_end(actor.instance, rows)
           :ok
 
         {:error, _} = error ->
@@ -477,9 +485,9 @@ defmodule Arca.FileOffers do
   @spec expire(Prima.Actor.t(), keyword()) :: {:ok, non_neg_integer()} | {:error, term()}
   def expire(actor, opts \\ [])
 
-  def expire(%Prima.Actor{athanor_id: athanor_id}, opts)
+  def expire(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when resolved(athanor_id) and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.expire", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.expire", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       query =
@@ -491,7 +499,7 @@ defmodule Arca.FileOffers do
         {:ok, Arca.Repo.aggregate(query, :count)}
       else
         with {:ok, rows} <- end_offers(query, "expired", now) do
-          after_end(rows)
+          after_end(actor.instance, rows)
           {:ok, length(rows)}
         end
       end
@@ -507,7 +515,7 @@ defmodule Arca.FileOffers do
   # declined. Only the rows the one ordered lock took are written: an
   # offer that commits after it is none of them, and none can, since an
   # offer waits on the person the deny holds; the deny's postcondition
-  # refuses one left. Answers the rows ended, for `after_end/1` once the
+  # refuses one left. Answers the rows ended, for `after_end/2` once the
   # transaction commits.
   @spec end_for_person!(String.t(), [String.t()]) :: [FileOffer.t()]
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
@@ -560,14 +568,15 @@ defmodule Arca.FileOffers do
 
   @doc false
   # After a transition that ended offers commits: each snapshot released
-  # and each file's transition announced.
-  @spec after_end([FileOffer.t()]) :: :ok
-  def after_end(rows) when is_list(rows) do
+  # and each file's transition announced, each snapshot released on
+  # `instance`, the CYFR whose file the rows were read from.
+  @spec after_end(Prima.Instance.t(), [FileOffer.t()]) :: :ok
+  def after_end(%Prima.Instance{} = instance, rows) when is_list(rows) do
     rows
     |> Enum.uniq_by(&{&1.athanor_id, &1.offer_id})
-    |> Enum.each(&release_snapshot(Prima.Actor.in_athanor(&1.athanor_id), &1.offer_id))
+    |> Enum.each(&release_snapshot(Prima.Actor.in_athanor(instance, &1.athanor_id), &1.offer_id))
 
-    Enum.each(rows, &announce(String.to_existing_atom(&1.status), &1))
+    Enum.each(rows, &announce(instance, String.to_existing_atom(&1.status), &1))
   end
 
   # ---------------------------------------------------------------------------
@@ -589,8 +598,8 @@ defmodule Arca.FileOffers do
   @spec complete(Prima.Actor.t(), String.t()) :: {:ok, receipt()} | {:error, term()}
   def complete(%Prima.Actor{athanor_id: athanor_id} = actor, receipt_id)
       when resolved(athanor_id) and is_binary(receipt_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.complete", fn ->
-      case claim(athanor_id, receipt_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.complete", fn ->
+      case claim(actor.instance, athanor_id, receipt_id) do
         {:claimed, row, token} ->
           result = drive(actor, row, token, 2 * @max_index)
 
@@ -623,9 +632,9 @@ defmodule Arca.FileOffers do
   one state, or to any of a list of them.
   """
   @spec receipts(Prima.Actor.t(), keyword()) :: {:ok, [receipt()]} | {:error, term()}
-  def receipts(%Prima.Actor{athanor_id: athanor_id}, opts \\ [])
+  def receipts(%Prima.Actor{athanor_id: athanor_id} = actor, opts \\ [])
       when resolved(athanor_id) and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.receipts", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.receipts", fn ->
       query =
         from(r in FileReceipt, order_by: [desc: r.inserted_at, asc: r.filename])
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -653,7 +662,7 @@ defmodule Arca.FileOffers do
           {:ok, non_neg_integer()} | {:error, term()}
   def fail_stale(%Prima.Actor{athanor_id: athanor_id} = actor, %DateTime{} = cutoff, dry_run)
       when resolved(athanor_id) and is_boolean(dry_run) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.fail_stale", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.fail_stale", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       query =
@@ -675,7 +684,7 @@ defmodule Arca.FileOffers do
         rows = rows || []
 
         for row <- rows do
-          announce(:failed, row)
+          announce(actor.instance, :failed, row)
           release_custody(actor, row)
 
           Logger.warning(
@@ -699,9 +708,9 @@ defmodule Arca.FileOffers do
   # many went, or on a dry run would.
   @spec delete_failed(Prima.Actor.t(), DateTime.t(), boolean()) ::
           {:ok, non_neg_integer()} | {:error, term()}
-  def delete_failed(%Prima.Actor{athanor_id: athanor_id}, %DateTime{} = cutoff, dry_run)
+  def delete_failed(%Prima.Actor{athanor_id: athanor_id} = actor, %DateTime{} = cutoff, dry_run)
       when resolved(athanor_id) and is_boolean(dry_run) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.delete_failed", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FileOffers.delete_failed", fn ->
       query =
         from(r in FileReceipt,
           where: r.athanor_id == ^athanor_id and r.status == "failed" and r.updated_at < ^cutoff
@@ -724,18 +733,20 @@ defmodule Arca.FileOffers do
   @spec sweep_custody(Prima.Actor.t(), boolean()) :: {:ok, non_neg_integer()} | {:error, term()}
   def sweep_custody(%Prima.Actor{athanor_id: athanor_id} = actor, dry_run)
       when resolved(athanor_id) and is_boolean(dry_run) do
-    with {:ok, keys} <- Arca.Storage.list_prefix(actor, Arca.Storage.receipts_prefix()) do
-      Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.sweep_custody", fn ->
-        states = receipt_states(athanor_id, keys)
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, keys} <- Arca.Storage.list_prefix(actor, Arca.Storage.receipts_prefix()) do
+        Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.sweep_custody", fn ->
+          states = receipt_states(athanor_id, keys)
 
-        released =
-          Enum.count(keys, fn key ->
-            releasable?(actor, key, states) and (dry_run or delete_reserved(actor, key) == :ok)
-          end)
+          released =
+            Enum.count(keys, fn key ->
+              releasable?(actor, key, states) and (dry_run or delete_reserved(actor, key) == :ok)
+            end)
 
-        {:ok, released}
-      end)
-    end
+          {:ok, released}
+        end)
+      end
+    end)
   end
 
   @doc false
@@ -745,20 +756,22 @@ defmodule Arca.FileOffers do
           {:ok, non_neg_integer()} | {:error, term()}
   def sweep_snapshots(%Prima.Actor{athanor_id: athanor_id} = actor, dry_run)
       when resolved(athanor_id) and is_boolean(dry_run) do
-    with {:ok, keys} <- Arca.Storage.list_prefix(actor, Arca.Storage.offers_prefix()) do
-      Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.sweep_snapshots", fn ->
-        offers = keys |> Enum.map(&Enum.at(&1, 2)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
-        states = offer_states(athanor_id, offers)
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, keys} <- Arca.Storage.list_prefix(actor, Arca.Storage.offers_prefix()) do
+        Arca.Repo.Errors.with_db_rescue("Arca.FileOffers.sweep_snapshots", fn ->
+          offers = keys |> Enum.map(&Enum.at(&1, 2)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+          states = offer_states(athanor_id, offers)
 
-        released =
-          Enum.count(keys, fn key ->
-            snapshot_releasable?(actor, key, states) and
-              (dry_run or delete_reserved(actor, key) == :ok)
-          end)
+          released =
+            Enum.count(keys, fn key ->
+              snapshot_releasable?(actor, key, states) and
+                (dry_run or delete_reserved(actor, key) == :ok)
+            end)
 
-        {:ok, released}
-      end)
-    end
+          {:ok, released}
+        end)
+      end
+    end)
   end
 
   # ---------------------------------------------------------------------------
@@ -822,8 +835,8 @@ defmodule Arca.FileOffers do
 
   defp segments(_path), do: :error
 
-  defp shared(sender, recipient) do
-    case Arca.SharedThreadMembers.together?(Prima.Actor.system(), sender, recipient) do
+  defp shared(instance, sender, recipient) do
+    case Arca.SharedThreadMembers.together?(Prima.Actor.system(instance), sender, recipient) do
       {:ok, true} -> :ok
       {:ok, false} -> {:error, :not_shared}
       {:error, _} = error -> error
@@ -880,7 +893,7 @@ defmodule Arca.FileOffers do
   end
 
   defp insert_offer(
-         %Prima.Actor{athanor_id: athanor_id, user_id: sender},
+         %Prima.Actor{athanor_id: athanor_id, user_id: sender, instance: instance},
          offer_id,
          recipient,
          contents,
@@ -890,7 +903,7 @@ defmodule Arca.FileOffers do
       Arca.Repo.locking_transaction(fn ->
         with :ok <- hold_parties(sender, recipient, athanor_id),
              :ok <- hold_shared_threads(sender, recipient),
-             :ok <- shared(sender, recipient),
+             :ok <- shared(instance, sender, recipient),
              {:ok, rows} <-
                insert_rows(athanor_id, offer_id, sender, recipient, contents, expires_at) do
           rows
@@ -1000,7 +1013,7 @@ defmodule Arca.FileOffers do
     with {:ok, rows, now} <- result,
          :ok <- acceptable(rows, now),
          :ok <- Prima.Caps.check_storage(actor, 2 * Enum.reduce(rows, 0, &(&1.size + &2))),
-         {:ok, contents} <- read_snapshot(rows) do
+         {:ok, contents} <- read_snapshot(actor.instance, rows) do
       copied =
         Arca.Overlay.with_internal_writes(fn ->
           Enum.reduce_while(contents, :ok, fn {row, bytes}, :ok ->
@@ -1039,8 +1052,8 @@ defmodule Arca.FileOffers do
 
   # The one cross-tenant storage read: the sender's snapshot, by the offer
   # row that names it, held to the row's digest.
-  defp read_snapshot(rows) do
-    sender = sender_actor(rows)
+  defp read_snapshot(instance, rows) do
+    sender = sender_actor(instance, rows)
 
     Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, acc} ->
       case Arca.get(sender, snapshot_path(row.offer_id, row.filename)) do
@@ -1147,7 +1160,7 @@ defmodule Arca.FileOffers do
 
   # Ends with `status` the rows of the offers `query` names that its lock
   # took (`lock_offers!/1`, the one order), by id, in one transaction.
-  # Answers the rows ended, for `after_end/1` once it has committed.
+  # Answers the rows ended, for `after_end/2` once it has committed.
   defp end_offers(query, status, now) do
     Arca.Repo.locking_transaction(fn ->
       query
@@ -1166,8 +1179,8 @@ defmodule Arca.FileOffers do
     |> Arca.Repo.all()
   end
 
-  defp sender_actor([%FileOffer{athanor_id: athanor_id} | _]),
-    do: Prima.Actor.in_athanor(athanor_id)
+  defp sender_actor(instance, [%FileOffer{athanor_id: athanor_id} | _]),
+    do: Prima.Actor.in_athanor(instance, athanor_id)
 
   # Why a decline or withdrawal that wrote nothing wrote nothing: no such
   # offer for the caller, or one no longer `offered`.
@@ -1180,9 +1193,9 @@ defmodule Arca.FileOffers do
 
   # The claim: a conditional write of this completer's token and lease
   # where the row holds no live claim and still has work.
-  defp claim(athanor_id, receipt_id) do
+  defp claim(instance, athanor_id, receipt_id) do
     now = Arca.ServerMetaStorage.now!()
-    token = token()
+    token = token(instance)
 
     query =
       from(r in FileReceipt,
@@ -1225,9 +1238,9 @@ defmodule Arca.FileOffers do
     :ok
   end
 
-  defp token do
+  defp token(instance) do
     generation =
-      case Arca.ControlPlane.generation() do
+      case Arca.ControlPlane.generation(instance) do
         {:ok, generation} -> Integer.to_string(generation)
         _none -> "0"
       end
@@ -1359,7 +1372,7 @@ defmodule Arca.FileOffers do
   defp finish(actor, row, token) do
     case record(row, token, status: "completed") do
       {:ok, row} ->
-        announce(:landed, row)
+        announce(actor.instance, :landed, row)
 
         with {:error, reason} <- release_custody(actor, row) do
           Logger.warning(
@@ -1611,23 +1624,35 @@ defmodule Arca.FileOffers do
   # Announcements and views
   # ---------------------------------------------------------------------------
 
-  defp announce(:offered, row), do: emit([:cyfr, :arca, :file_offer, :offered], :offered, row)
-  defp announce(:accepted, row), do: emit([:cyfr, :arca, :file_offer, :accepted], :accepted, row)
-  defp announce(:declined, row), do: emit([:cyfr, :arca, :file_offer, :declined], :declined, row)
+  defp announce(instance, :offered, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :offered], :offered, row)
 
-  defp announce(:withdrawn, row),
-    do: emit([:cyfr, :arca, :file_offer, :withdrawn], :withdrawn, row)
+  defp announce(instance, :accepted, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :accepted], :accepted, row)
 
-  defp announce(:expired, row), do: emit([:cyfr, :arca, :file_offer, :expired], :expired, row)
+  defp announce(instance, :declined, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :declined], :declined, row)
+
+  defp announce(instance, :withdrawn, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :withdrawn], :withdrawn, row)
+
+  defp announce(instance, :expired, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :expired], :expired, row)
 
   # A receipt's failure or landing: the row is the recipient's receipt,
   # which names the same offer, people and file as the offer row it came
   # from.
-  defp announce(:failed, row), do: emit([:cyfr, :arca, :file_offer, :failed], :failed, row)
-  defp announce(:landed, row), do: emit([:cyfr, :arca, :file_offer, :landed], :landed, row)
+  defp announce(instance, :failed, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :failed], :failed, row)
 
-  defp emit(event, kind, row) do
+  defp announce(instance, :landed, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :landed], :landed, row)
+
+  # Every event names the CYFR whose file the row is in: the bridge
+  # publishes it on that CYFR's topics alone.
+  defp emit(instance, event, kind, row) do
     :telemetry.execute(event, %{system_time: System.system_time()}, %{
+      instance: instance,
       offer_id: row.offer_id,
       kind: kind,
       sender_user_id: row.sender_user_id,

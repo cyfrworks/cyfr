@@ -23,8 +23,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   """
 
   # Starts the scheduler, takes a slot through `Arca.ControlPlane` (the
-  # process-wide standing record) and switches the claimant on for the
-  # ownership cases; each restores what it changed.
+  # suite's opening's cached standing) and switches the claimant on for
+  # the ownership cases; each restores what it changed.
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
@@ -43,13 +43,6 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   @reference "r:local.test"
   @profile_id "prof_test"
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   # The scheduler's recheck tick: a claim older than two of them is
   # abandoned whoever made it.
   @tick_ms 30_000
@@ -59,7 +52,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "fence_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :base_path]
+    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:cyfr, :cron_scheduler_enabled, true)
 
@@ -69,7 +62,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       ScriptedWorker.workers(@reference, prev[{:cyfr, :locus_runtime_workers}])
     )
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
@@ -100,7 +93,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # standing still says it holds it, so the scheduler fires, and only the
     # claim's own check stands between it and the row.
     take_over!(slot)
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(instance())
 
     scheduler = scheduler!()
 
@@ -112,7 +105,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     assert Process.read_timer(state.recovery_ref) <= @tick_ms
 
     assert occurrences(actor, schedule.id) == []
-    assert {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+    assert {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
     assert DateTime.compare(row.next_run_at, schedule.next_run_at) == :eq
     assert %{run_count: 0, error_count: 0} = row
     assert ScriptedWorker.calls() == []
@@ -131,7 +124,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # member's cached standing still says it holds it, so the pass tries
     # the take, and only the take's own transaction refuses it.
     take_over!(slot)
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(instance())
 
     # Every end of an occurrence is a finish (`finish/6`), counted here.
     ends = {ScheduleOccurrences, :finish, 6}
@@ -164,7 +157,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     wait_until(fn -> match?([%{state: "claimed"}], occurrences(actor, schedule.id)) end)
 
     take_over!(slot)
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(instance())
 
     log =
       capture_log(fn ->
@@ -185,7 +178,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # No decision is written, under a slot this member no longer holds; no
     # error is recorded and no failure is announced.
     assert [] = fire_decisions()
-    assert {:ok, %{run_count: 0, error_count: 0}} = CronSchedule.get_for_daemon(schedule.id)
+
+    assert {:ok, %{run_count: 0, error_count: 0}} =
+             CronSchedule.get_for_daemon(instance(), schedule.id)
+
     refute_received {:schedule_outcome, _}
     assert log =~ "no longer owns its slot"
   end
@@ -226,7 +222,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # Its own decision is closed with the run's answer; nothing else is
     # written or announced.
     assert [%{completion: "failed"}] = fire_decisions()
-    assert {:ok, %{run_count: 0, error_count: 0}} = CronSchedule.get_for_daemon(schedule.id)
+
+    assert {:ok, %{run_count: 0, error_count: 0}} =
+             CronSchedule.get_for_daemon(instance(), schedule.id)
+
     refute_received {:schedule_outcome, _}
     assert log =~ "stale"
   end
@@ -235,7 +234,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
        %{ctx: ctx, actor: actor} do
     script!([{:probe, self()}, %{"ran" => true}])
     watch_outcomes()
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
+    :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
     schedule = due!(create_schedule(ctx))
     scheduler = scheduler!()
     assert_receive {:scripted_probe, worker, _execution_id}, 10_000
@@ -262,7 +261,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # No run is recorded on the schedule's row and nothing is published or
     # announced; the closer's word stands.
     assert {:ok, %{run_count: 0, last_run_at: nil, last_execution_id: nil}} =
-             CronSchedule.get_for_daemon(schedule.id)
+             CronSchedule.get_for_daemon(instance(), schedule.id)
 
     assert [%{state: "uncertain"}] = occurrences(actor, schedule.id)
     refute_received %ScheduleCompleted{}
@@ -278,7 +277,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     slot = claimant!()
     script!([{:probe, self()}, %{"ran" => true}])
     watch_outcomes()
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
+    :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
     schedule = due!(create_schedule(ctx))
     scheduler = scheduler!()
     assert_receive {:scripted_probe, worker, _execution_id}, 10_000
@@ -290,7 +289,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # member still believes it holds it, so only the finish's own check
     # refuses the end.
     take_over!(slot)
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(instance())
     released = System.monotonic_time(:millisecond)
 
     log =
@@ -317,7 +316,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # No run is recorded on the schedule's row and nothing is published or
     # announced; this member's own decision is closed with the run's answer.
     assert {:ok, %{run_count: 0, last_run_at: nil, last_execution_id: nil}} =
-             CronSchedule.get_for_daemon(schedule.id)
+             CronSchedule.get_for_daemon(instance(), schedule.id)
 
     refute_received %ScheduleCompleted{}
     refute_received {:schedule_outcome, _}
@@ -361,7 +360,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       end)
 
     assert [%{state: "uncertain"}] = occurrences(actor, schedule.id)
-    assert {:ok, %{run_count: 0, error_count: 0}} = CronSchedule.get_for_daemon(schedule.id)
+
+    assert {:ok, %{run_count: 0, error_count: 0}} =
+             CronSchedule.get_for_daemon(instance(), schedule.id)
+
     assert log =~ "stale"
   end
 
@@ -406,7 +408,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
       assert next_id != occurrence_id
       assert [_, _] = ScriptedWorker.calls()
-      assert {:ok, %{next_run_at: next_run}} = CronSchedule.get_for_daemon(schedule.id)
+
+      assert {:ok, %{next_run_at: next_run}} =
+               CronSchedule.get_for_daemon(instance(), schedule.id)
+
       assert DateTime.compare(next_run, DateTime.utc_now()) == :gt
     end
 
@@ -423,8 +428,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
       # The run waits at the worker while this member's cached countdown
       # runs out, as it does when a renew comes late.
-      Arca.ControlPlane.record({:held, 0})
-      refute Arca.ControlPlane.held?()
+      Arca.ControlPlane.record(instance(), {:held, 0})
+      refute Arca.ControlPlane.held?(instance())
 
       # The scheduler is held while the run answers, so it sees the exit
       # only after the late renew has put the standing back under the
@@ -433,8 +438,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       send(worker, :continue)
       assert_receive {:DOWN, ^ref, :process, ^task, _reason}, 10_000
       exited = System.monotonic_time(:millisecond)
-      Arca.ControlPlane.record({:held, 60_000})
-      assert {:ok, slot.generation} == Arca.ControlPlane.generation()
+      Arca.ControlPlane.record(instance(), {:held, 60_000})
+      assert {:ok, slot.generation} == Arca.ControlPlane.generation(instance())
       :ok = :sys.resume(scheduler)
 
       # The exit is seen as still ours, and still a pass is asked for, due
@@ -443,7 +448,9 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       assert is_reference(state.recovery_ref)
       assert state.recovery_due >= due_after(exited)
       assert [%{state: "started"}] = occurrences(actor, schedule.id)
-      assert {:ok, %{run_count: 0, error_count: 0}} = CronSchedule.get_for_daemon(schedule.id)
+
+      assert {:ok, %{run_count: 0, error_count: 0}} =
+               CronSchedule.get_for_daemon(instance(), schedule.id)
     end
 
     test "one timer serves both requests: the first pass re-arms for the later due it recorded",
@@ -481,7 +488,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       :ok = :sys.suspend(Opus.Schedules.TaskSupervisor)
       on_exit(fn -> :sys.resume(Opus.Schedules.TaskSupervisor) end)
       stuck = due!(stuck)
-      send(scheduler, {:fire, stuck.id})
+      send(scheduler, {:fire, instance(), stuck.id})
       {_occurrence_id, released} = left_to_recovery!(scheduler, actor, stuck, slot)
 
       state = :sys.get_state(scheduler)
@@ -613,7 +620,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       assert [%{id: ^occurrence_id, state: "claimed", claimed_by: ^boot}] =
                occurrences(actor, schedule.id)
 
-      assert {:ok, %{error_count: 0}} = CronSchedule.get_for_daemon(schedule.id)
+      assert {:ok, %{error_count: 0}} = CronSchedule.get_for_daemon(instance(), schedule.id)
       assert is_reference(state.recovery_ref)
       assert state.recovery_due >= due_after(taken)
     end
@@ -631,12 +638,12 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
       # The standing runs out while the run waits, and is still lost when
       # the scheduler sees the exit: the not-still-ours branch.
-      Arca.ControlPlane.record({:held, 0})
+      Arca.ControlPlane.record(instance(), {:held, 0})
       :ok = :sys.suspend(scheduler)
       send(worker, :continue)
       assert_receive {:DOWN, ^ref, :process, ^task, _reason}, 10_000
       exited = System.monotonic_time(:millisecond)
-      refute Arca.ControlPlane.held?()
+      refute Arca.ControlPlane.held?(instance())
       :ok = :sys.resume(scheduler)
 
       state = :sys.get_state(scheduler)
@@ -668,7 +675,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       :erlang.suspend_process(scheduler)
 
       try do
-        Arca.ControlPlane.record({:held, 0})
+        Arca.ControlPlane.record(instance(), {:held, 0})
         :ok = :sys.resume(sup)
         _ = :sys.get_state(sup)
 
@@ -697,7 +704,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       claimant!()
       schedule = create_schedule(ctx)
       scheduler = scheduler!()
-      generation = Arca.ControlPlane.generation()
+      # The token a run carries: its CYFR and the generation captured.
+      generation = {instance(), Arca.ControlPlane.generation(instance())}
       gone = spawn(fn -> :ok end)
       ref = Process.monitor(gone)
       assert_receive {:DOWN, ^ref, :process, ^gone, _reason}
@@ -762,7 +770,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # scheduler is not suspended, so it can timestamp recovery before the
       # test observes DOWN on its separate monitor. Read the lower bound
       # before releasing the run so it precedes either observation.
-      Arca.ControlPlane.record({:held, 0})
+      Arca.ControlPlane.record(instance(), {:held, 0})
       released = System.monotonic_time(:millisecond)
       send(worker, :continue)
       assert_receive {:DOWN, ^ref, :process, ^task, reason}, 10_000
@@ -801,7 +809,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
         missed_bound_ms: Opus.Schedules.Scheduler.missed_bound_ms()
       }
 
-      {:ok, %{id: occurrence_id}} = ScheduleOccurrences.claim(schedule, activation(), cadence)
+      {:ok, %{id: occurrence_id}} =
+        ScheduleOccurrences.claim(instance(), schedule, activation(), cadence)
 
       started = System.monotonic_time(:millisecond)
       scheduler = scheduler!()
@@ -833,7 +842,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # A person edits the schedule while run A is in flight and its cursor
       # is due: run B of the same schedule claims, runs and ends.
       due!(schedule)
-      Scheduler.update(schedule.id)
+      Scheduler.update(instance(), schedule.id)
 
       wait_until(
         fn ->
@@ -850,7 +859,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
       # A answers after the cached standing ran out, and the late renew
       # lands before the scheduler sees its end.
-      Arca.ControlPlane.record({:held, 0})
+      Arca.ControlPlane.record(instance(), {:held, 0})
       :ok = :sys.suspend(scheduler)
       send(worker_a, :continue)
       assert_receive {:DOWN, ^ref_a, :process, ^task_a, reason}, 10_000
@@ -903,7 +912,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # The schedule's next fire claims another occurrence, whose run waits
       # in flight.
       due!(schedule)
-      send(scheduler, {:fire, schedule.id})
+      send(scheduler, {:fire, instance(), schedule.id})
       assert_receive {:scripted_probe, worker_b, _exec_b}, 10_000
       _ = :sys.get_state(scheduler)
       assert map_size(:sys.get_state(scheduler).tasks) == 1
@@ -1082,7 +1091,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
       assert_receive {:DOWN, ^ref, :process, ^task, _reason}, 10_000
       _ = :sys.get_state(second)
-      {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+      {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
       assert [%{id: ^occurrence_id, state: "completed"}] = occurrences(actor, schedule.id)
       assert row.run_count == 1
       assert row.last_execution_id == execution_id
@@ -1173,7 +1182,9 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       send(held, {once, :release})
 
       # The pass saw it lapsed only after the close: its grace starts there.
-      assert Map.fetch!(seen(scheduler), occurrence_id) >= closed
+      cyfr = instance().id
+      assert {^cyfr, seen_at} = Map.fetch!(seen(scheduler), occurrence_id)
+      assert seen_at >= closed
     end
 
     test "after a slow first sighting, the next standing pass ends the occurrence, two ticks and at most a second later",
@@ -1202,7 +1213,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       wait_until(fn -> System.monotonic_time(:millisecond) >= held_at + 300 end)
       send(held, {once, :release})
       state = :sys.get_state(scheduler)
-      first = Map.fetch!(state.lapsed_seen, occurrence_id)
+      cyfr = instance().id
+      {^cyfr, first} = Map.fetch!(state.lapsed_seen, occurrence_id)
       now = System.monotonic_time(:millisecond)
       next = now + Process.read_timer(state.standing_ref)
       assert [%{state: "started"}] = occurrences(actor, schedule.id)
@@ -1216,7 +1228,11 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       # occurrence: the sighting is set back by the time still to wait.
       :sys.replace_state(scheduler, fn state ->
         left = next - System.monotonic_time(:millisecond)
-        %{state | lapsed_seen: Map.update!(state.lapsed_seen, occurrence_id, &(&1 - left))}
+
+        seen =
+          Map.update!(state.lapsed_seen, occurrence_id, fn {cyfr, at} -> {cyfr, at - left} end)
+
+        %{state | lapsed_seen: seen}
       end)
 
       standing_fires!(scheduler)
@@ -1280,14 +1296,14 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       scheduler = scheduler!()
       {occurrence_id, _released} = left_to_recovery!(scheduler, actor, schedule, slot)
       # The row was taken again, under the next generation.
-      {:ok, generation} = Arca.ControlPlane.generation()
+      {:ok, generation} = Arca.ControlPlane.generation(instance())
       no_pass!(scheduler)
       age!(occurrence_id)
       reads = watch_recovery_reads()
 
       # The standing is lost: the pass reads nothing and re-runs nothing,
       # and comes again two ticks later.
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(instance(), :lost)
       first = standing_fires!(scheduler)
       state = :sys.get_state(scheduler)
       refute_received {^reads, :read}
@@ -1431,16 +1447,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # the only one a member's write is made under, and the opening is
   # declared open, as its owner declares it once its checks pass.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    :ok = Cyfr.Test.Lease.keep!(instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -1448,8 +1458,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-fence-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(slot.owner)
+    {:ok, slot} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     slot
   end
 
@@ -1462,7 +1472,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # with, which is due at once.
   defp deferred?(scheduler, schedule_id) do
     case :sys.get_state(scheduler).timers[schedule_id] do
-      {timer, _armed_for} -> (Process.read_timer(timer) || 0) > div(@tick_ms, 2)
+      {timer, _armed_for, _cyfr} -> (Process.read_timer(timer) || 0) > div(@tick_ms, 2)
       nil -> false
     end
   end
@@ -1546,7 +1556,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   defp seen_long_ago!(scheduler) do
     :sys.replace_state(scheduler, fn state ->
       Map.update(state, :lapsed_seen, %{}, fn seen ->
-        Map.new(seen, fn {id, at} -> {id, at - 2 * @tick_ms - 1_000} end)
+        Map.new(seen, fn {id, {cyfr, at}} -> {id, {cyfr, at - 2 * @tick_ms - 1_000}} end)
       end)
     end)
   end
@@ -1557,7 +1567,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     :sys.replace_state(scheduler, fn state ->
       Map.update(state, :lapsed_seen, %{}, fn seen ->
         at = System.monotonic_time(:millisecond) - ms
-        Map.new(seen, fn {id, _first} -> {id, at} end)
+        Map.new(seen, fn {id, {cyfr, _first}} -> {id, {cyfr, at}} end)
       end)
     end)
   end
@@ -1628,7 +1638,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     {occurrence.id, execution.id}
   end
 
-  # What the scheduler has seen lapsed, by occurrence id.
+  # What the scheduler has seen lapsed, by occurrence id: its CYFR's id and
+  # the instant first seen.
   defp seen(scheduler), do: Map.get(:sys.get_state(scheduler), :lapsed_seen, %{})
 
   # A live member's started occurrence whose run is gone and whose execution
@@ -1674,7 +1685,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # The run's own task ended its occurrence completed and recorded the run.
   defp ended_by_its_run!(scheduler, actor, schedule, occurrence_id, execution_id) do
     wait_until(fn -> :sys.get_state(scheduler).tasks == %{} end, 10_000)
-    {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+    {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
     assert [%{id: ^occurrence_id, state: "completed"}] = occurrences(actor, schedule.id)
     assert row.run_count == 1
     assert row.last_execution_id == execution_id
@@ -1739,6 +1750,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # with `verb`, in that statement's transaction; the test is told when.
   defp lapse_at!(verb) do
     test = self()
+    instance = instance()
     handler = "fence-lapse-#{System.unique_integer([:positive])}"
 
     :telemetry.attach(
@@ -1747,8 +1759,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
       fn _event, _measurements, meta, _config ->
         if Process.whereis(Scheduler) == self() and meta[:source] == "schedule_occurrences" and
              is_binary(meta[:query]) and String.starts_with?(meta[:query], verb) and
-             Arca.ControlPlane.held?() do
-          Arca.ControlPlane.record({:held, 0})
+             Arca.ControlPlane.held?(instance) do
+          Arca.ControlPlane.record(instance, {:held, 0})
           send(test, {:lapsed, System.monotonic_time(:millisecond)})
         end
       end,
@@ -1761,9 +1773,9 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
   # The late renew lands: the standing is back under the same generation.
   defp renewed!(slot) do
-    Arca.ControlPlane.record({:held, 60_000})
-    assert {:ok, slot.generation} == Arca.ControlPlane.generation()
-    assert Arca.ControlPlane.held?()
+    Arca.ControlPlane.record(instance(), {:held, 60_000})
+    assert {:ok, slot.generation} == Arca.ControlPlane.generation(instance())
+    assert Arca.ControlPlane.held?(instance())
   end
 
   # An occurrence a member that is gone claimed and never invoked: the
@@ -1784,7 +1796,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   end
 
   # This opening's lease runs out on the store's clock with no successor:
-  # the row still names it, and nothing renews it back (`renew/1` answers
+  # the row still names it, and nothing renews it back (`renew/2` answers
   # `:lost`).
   defp lapse!(%{node: node}) do
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
@@ -1813,8 +1825,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     released = System.monotonic_time(:millisecond)
     :ok = :sys.resume(Opus.Schedules.TaskSupervisor)
     wait_until(fn -> :sys.get_state(scheduler).tasks == %{} end)
-    assert {:ok, _} = Arca.ControlPlane.take(slot.node, activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(activation())
+    assert {:ok, _} = Arca.ControlPlane.take(instance(), slot.node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
 
     # Left claimed by this live boot, never invoked.
     boot = activation()
@@ -1835,7 +1847,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     {occurrence_id, released} = left_to_recovery!(scheduler, actor, schedule, slot)
 
     schedule = due!(schedule)
-    send(scheduler, {:fire, schedule.id})
+    send(scheduler, {:fire, instance(), schedule.id})
     state = :sys.get_state(scheduler)
     assert [%{id: ^occurrence_id, state: "claimed"}] = occurrences(actor, schedule.id)
     {scheduler, schedule, occurrence_id, released, state}
@@ -1891,6 +1903,9 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation, do: Arca.Test.SuiteBoot.activation()
+
+  # The suite's CYFR, whose opening every claimant and scheduler acts in.
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end
 
 defmodule Opus.Schedules.OwnershipFenceFeedsTest do
@@ -1920,13 +1935,6 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   @pinned "r:local.markets:1.0.0"
   @profile_id "prof_feeds"
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   # The scheduler's recheck tick.
   @tick_ms 30_000
 
@@ -1935,7 +1943,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "fence_feeds_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :base_path]
+    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:cyfr, :cron_scheduler_enabled, true)
 
@@ -1945,7 +1953,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
       ScriptedWorker.workers(@reference, prev[{:cyfr, :locus_runtime_workers}])
     )
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
@@ -1979,14 +1987,14 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
     scheduler = scheduler!()
     wait_until(fn -> match?([%{state: "claimed"}], occurrences(actor, feed.id)) end)
     take_over!(slot)
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(instance())
     released = System.monotonic_time(:millisecond)
     :ok = :sys.resume(Opus.Schedules.TaskSupervisor)
     wait_until(fn -> :sys.get_state(scheduler).tasks == %{} end)
 
     state = :sys.get_state(scheduler)
     assert [%{state: "claimed"}] = occurrences(actor, feed.id)
-    assert {:ok, %{feed_fire_seq: 0}} = CronSchedule.get_for_daemon(feed.id)
+    assert {:ok, %{feed_fire_seq: 0}} = CronSchedule.get_for_daemon(instance(), feed.id)
     assert is_reference(state.recovery_ref)
     assert state.recovery_due >= due_after(released)
   end
@@ -2011,7 +2019,7 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
 
     state = :sys.get_state(scheduler)
     assert [%{state: "started"}] = occurrences(actor, feed.id)
-    assert {:ok, %{feed_result_seq: 0}} = CronSchedule.get_for_daemon(feed.id)
+    assert {:ok, %{feed_result_seq: 0}} = CronSchedule.get_for_daemon(instance(), feed.id)
     assert is_reference(state.recovery_ref)
     assert state.recovery_due >= due_after(released)
   end
@@ -2114,16 +2122,10 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   # slot; the standing record and the switch are restored when the case
   # ends.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    :ok = Cyfr.Test.Lease.keep!(instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -2131,10 +2133,13 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-fence-feeds-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(slot.owner)
+    {:ok, slot} = Arca.ControlPlane.take(instance(), node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance())
     slot
   end
+
+  # The suite's CYFR, whose opening the claimant and scheduler act in.
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # A successor takes the slot over after this member read it: this member
   # still believes it holds it.

@@ -9,6 +9,7 @@ defmodule Cyfr.LoggerContextSanctumTest do
   test "set_from_context/1 sets Logger metadata from a Sanctum.Context" do
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "user_123",
         athanor_id: "ath_abc",
         permissions: [:execute],

@@ -20,12 +20,6 @@ defmodule Arca.InstallationClaimsTest do
   alias Arca.{ControlPlane, InstallationClaims, Users}
   alias Arca.Schemas.{Lease, ServerMeta, User}
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     slot = hold_slot!()
@@ -40,15 +34,11 @@ defmodule Arca.InstallationClaimsTest do
   # and this member holds its slot. The process-wide standing and the claim
   # switch are restored after each case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -57,11 +47,11 @@ defmodule Arca.InstallationClaimsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   defp person_attrs do
     n = System.unique_integer([:positive])
@@ -205,7 +195,11 @@ defmodule Arca.InstallationClaimsTest do
     end
 
     test "is refused to any actor but the platform's" do
-      assert {:error, :cross_tenant} = InstallationClaims.setup(%Prima.Actor{user_id: "per_x"})
+      assert {:error, :cross_tenant} =
+               InstallationClaims.setup(%Prima.Actor{
+                 instance: Arca.Test.Actor.instance(),
+                 user_id: "per_x"
+               })
     end
 
     test "reads and writes nothing it holds: no row is added" do
@@ -255,14 +249,13 @@ defmodule Arca.InstallationClaimsRaceTest do
   alias Arca.Schemas.{Lease, User}
   alias Ecto.Adapters.SQL.Sandbox
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     hold_slot!()
@@ -288,18 +281,14 @@ defmodule Arca.InstallationClaimsRaceTest do
   # reads the lease; the lease row, the process-wide standing and the
   # claim switch are given back after the case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -309,7 +298,7 @@ defmodule Arca.InstallationClaimsRaceTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000) end)
 
     slot
   end

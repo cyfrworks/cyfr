@@ -9,7 +9,7 @@ defmodule Arca.Adapters.Local do
 
   The logical→physical mapping is `Arca.Storage.physical_segments/2` — the
   one place the layout is written down. This adapter joins its output under
-  `:base_path`; seed media (`["seed", root | rest]`) is the sole exception,
+  the bound CYFR's storage root (`base_path/0`); seed media (`["seed", root | rest]`) is the sole exception,
   read in place from the one seed tree (`:seed_path`,
   `Arca.Storage.seed_roots/0`).
 
@@ -17,7 +17,7 @@ defmodule Arca.Adapters.Local do
 
   The tree this adapter lays out is drawn once, in `Arca.Storage`'s
   moduledoc (the layout table's home) — this module only joins
-  `physical_segments/2` under `:base_path`.
+  `physical_segments/2` under the bound CYFR's storage root.
 
   ## Conditional writes
 
@@ -79,10 +79,11 @@ defmodule Arca.Adapters.Local do
 
   ## Configuration
 
-      config :arca,
-        storage_adapter: Arca.Adapters.Local,
-        base_path: "./data",
-        seed_path: "./seed"
+  The storage root is the bound CYFR's (`Arca.Storage.storage!/0`): every
+  callback runs inside the binding its caller made, as the `Arca` facade
+  does. Seed media is the server's:
+
+      config :arca, seed_path: "./seed"
   """
 
   @behaviour Arca.Storage
@@ -875,7 +876,7 @@ defmodule Arca.Adapters.Local do
   staged or retired trees older than `max_age_seconds` — orphans of
   crashed writes. Listings never surface them; this reclaims the bytes.
   Returns `{:ok, removed_count}`, a settled journal counting once.
-  `Arca.sweep_stale_tmp/0` is the one caller and supplies the age.
+  `Arca.sweep_stale_tmp/1` is the one caller: it binds the CYFR and supplies the age.
 
   A journal is settled whatever its age, under its path's lock and only
   when the lock is free (a swap in flight holds it), before the aged
@@ -985,7 +986,8 @@ defmodule Arca.Adapters.Local do
 
   Seed media (`["seed", root | rest]`) is read in place from its configured
   directory (`Arca.Storage.seed_roots/0`); every other path joins
-  `Arca.Storage.physical_segments/2` under `:base_path`. The reserved roots
+  `Arca.Storage.physical_segments/2` under the bound CYFR's storage root
+  (`base_path/0`). The reserved roots
   are gated by `Arca.Storage.authorize_path/2` before any adapter call.
 
   This is the adapter's one validation chokepoint: every callback reaches
@@ -1034,9 +1036,15 @@ defmodule Arca.Adapters.Local do
     end
   end
 
-  @doc "Get the expanded base path for storage."
+  @doc """
+  The expanded root of the bound CYFR's local storage
+  (`Arca.Storage.storage!/0`). Raises where that storage is not local.
+  """
+  @spec base_path() :: Path.t()
   def base_path do
-    Application.fetch_env!(:arca, :base_path)
-    |> Path.expand()
+    case Arca.Storage.storage!() do
+      {:local, root} -> Path.expand(root)
+      {:s3, _options} -> raise ArgumentError, "the bound CYFR's storage is not local"
+    end
   end
 end

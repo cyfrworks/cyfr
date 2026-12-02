@@ -13,10 +13,10 @@ defmodule Arca.ConsentProofStorage do
 
   alias Arca.Schemas.ConsentProof
 
-  @spec insert(map()) :: :ok | {:error, term()}
+  @spec insert(Prima.Instance.t(), map()) :: :ok | {:error, term()}
   # arca:unscoped-ok the attrs are built by Sanctum.Consent.Proof.DB, athanor included and digest-bound.
-  def insert(attrs) when is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentProofStorage.insert", fn ->
+  def insert(%Prima.Instance{} = instance, attrs) when is_map(attrs) do
+    Arca.Repo.Errors.on_file(instance, "Arca.ConsentProofStorage.insert", fn ->
       case Arca.Repo.insert(struct(ConsentProof, attrs)) do
         {:ok, _} -> :ok
         {:error, reason} -> {:error, reason}
@@ -28,36 +28,43 @@ defmodule Arca.ConsentProofStorage do
   @doc """
   Read-then-delete by token hash. Exactly one concurrent caller sees
   `{:ok, row}` — everyone else gets `:not_found`, including the loser
-  who read the row an instant before the winner's delete landed.
+  who read the row an instant before the winner's delete landed. A closed
+  CYFR answers `:not_found` too rather than `:instance_closed`, as
+  `Arca.Health.check/1` keeps its answer.
   """
-  @spec take(String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec take(Prima.Instance.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
   # arca:unscoped-ok proofs are token-keyed and single-use; the hash is the
   # whole address, and the row names its own athanor.
-  def take(token_hash) when is_binary(token_hash) do
+  def take(%Prima.Instance{} = instance, token_hash) when is_binary(token_hash) do
     # Deliberate default: an outage reads as an unusable proof (:not_found) —
     # fail closed, a proof the store cannot confirm consumed never grants.
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentProofStorage.take", {:error, :not_found}, fn ->
-      case Arca.Repo.get(ConsentProof, token_hash) do
-        nil ->
-          {:error, :not_found}
+    Arca.Repo.Errors.on_file(
+      instance,
+      "Arca.ConsentProofStorage.take",
+      {:error, :not_found},
+      fn ->
+        case Arca.Repo.get(ConsentProof, token_hash) do
+          nil ->
+            {:error, :not_found}
 
-        row ->
-          case Arca.Repo.delete_all(from(p in ConsentProof, where: p.token_hash == ^token_hash)) do
-            {1, _} -> {:ok, row}
-            {0, _} -> {:error, :not_found}
-          end
+          row ->
+            case Arca.Repo.delete_all(from(p in ConsentProof, where: p.token_hash == ^token_hash)) do
+              {1, _} -> {:ok, row}
+              {0, _} -> {:error, :not_found}
+            end
+        end
       end
-    end)
+    )
     |> Arca.Data.project()
   end
 
-  @spec purge_expired(DateTime.t()) :: non_neg_integer()
-  def purge_expired(now) do
+  @spec purge_expired(Prima.Instance.t(), DateTime.t()) :: non_neg_integer()
+  def purge_expired(%Prima.Instance{} = instance, now) do
     # Deliberate default: housekeeping — a sweep the store missed is retried
     # on the next cadence, and expired proofs stay refused by their timestamp.
     # arca:unscoped-ok proofs are keyed by token hash, not tenant; the sweep
     # reclaims expired rows server-wide.
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentProofStorage.purge_expired", 0, fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.ConsentProofStorage.purge_expired", 0, fn ->
       {count, _} = Arca.Repo.delete_all(from(p in ConsentProof, where: p.expires_at <= ^now))
       count
     end)

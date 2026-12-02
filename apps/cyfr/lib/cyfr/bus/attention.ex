@@ -12,6 +12,9 @@ defmodule Cyfr.Bus.Attention do
   on it; it is never a second record of its own, and never an operator's
   item. A `removed` names how the item left (`outcome`, one of
   `outcomes/0`); a waiting item's is nil.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -29,7 +32,7 @@ defmodule Cyfr.Bus.Attention do
   @fields [:id, :label, :since, :destination, :outcome]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind ::
           :grant_request
@@ -43,6 +46,7 @@ defmodule Cyfr.Bus.Attention do
   @type outcome :: :resolved | :expired | :withdrawn
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

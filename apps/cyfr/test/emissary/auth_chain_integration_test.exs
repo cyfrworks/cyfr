@@ -17,8 +17,7 @@ defmodule Emissary.AuthChainIntegrationTest do
 
     File.mkdir_p!(test_dir)
 
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
 
@@ -28,7 +27,10 @@ defmodule Emissary.AuthChainIntegrationTest do
     # namespace would be nil and any tenant-scoped storage call would raise).
     # The keys are the person's, in their own athanor.
     {ctx, user} = Sanctum.TestContext.person!(ctx, %{email: "testns@example.com"})
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, ctx.namespace)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, ctx.namespace)
+
     ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
 
     # Create an app key with only execute scope (no storage_read)
@@ -47,12 +49,6 @@ defmodule Emissary.AuthChainIntegrationTest do
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
-
-      if original_base_path do
-        Application.put_env(:arca, :base_path, original_base_path)
-      else
-        Application.delete_env(:arca, :base_path)
-      end
     end)
 
     {:ok, limited_key: limited_key.api_key, reader_key: reader_key.api_key}

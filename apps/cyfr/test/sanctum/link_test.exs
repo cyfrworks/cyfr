@@ -18,8 +18,8 @@ defmodule Sanctum.LinkTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
-    Link.changed_all()
-    on_exit(fn -> Link.changed_all() end)
+    Link.changed_all(instance())
+    on_exit(fn -> Link.changed_all(instance()) end)
     :ok
   end
 
@@ -36,7 +36,8 @@ defmodule Sanctum.LinkTest do
     {user_id, Sanctum.Test.People.athanor!(user_id).id}
   end
 
-  defp actor(athanor_id), do: Prima.Actor.in_athanor(athanor_id)
+  defp actor(athanor_id), do: Arca.Test.Actor.in_athanor(athanor_id)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   describe "the request and its code" do
     test "each request names its key, and its code and check are the vectors'" do
@@ -57,16 +58,16 @@ defmodule Sanctum.LinkTest do
   describe "reach" do
     test "a key is provisional while no person is set up, and refused once one is" do
       peer = hex(key())
-      assert Link.reach(peer) == :provisional
-      assert Link.admit(peer)
+      assert Link.reach(instance(), peer) == :provisional
+      assert Link.admit(instance(), peer)
 
       _person = person()
-      Link.changed_all()
+      Link.changed_all(instance())
 
-      assert Link.reach(peer) == :refused
-      refute Link.admit(peer)
-      assert Link.reach(nil) == :refused
-      assert Link.reach("not a key") == :refused
+      assert Link.reach(instance(), peer) == :refused
+      refute Link.admit(instance(), peer)
+      assert Link.reach(instance(), nil) == :refused
+      assert Link.reach(instance(), "not a key") == :refused
     end
 
     test "an install row's key stands, through that row, and no other key does" do
@@ -82,10 +83,10 @@ defmodule Sanctum.LinkTest do
       assert row.source_kind == "install" and row.source_id == hex(key) and
                row.standing == "active"
 
-      assert Link.reach(hex(key)) == {:standing, row.id}
-      assert Link.via(:tunnel, hex(key)) == row.id
-      assert Link.via(:tunnel, hex(key())) == :none
-      assert Link.via(:loopback, hex(key)) == nil
+      assert Link.reach(instance(), hex(key)) == {:standing, row.id}
+      assert Link.via(instance(), :tunnel, hex(key)) == row.id
+      assert Link.via(instance(), :tunnel, hex(key())) == :none
+      assert Link.via(instance(), :loopback, hex(key)) == nil
 
       # One active row holds a key on this server, whoever's.
       {other, other_athanor} = person()
@@ -101,50 +102,55 @@ defmodule Sanctum.LinkTest do
     test "a refused key is kept, and its code resolves to it once" do
       _person = person()
       peer = hex(key())
-      refute Link.admit(peer)
+      refute Link.admit(instance(), peer)
       :sys.get_state(Link)
 
-      assert Link.resolve(Link.code(peer).code) == {:ok, peer}
-      assert Link.resolve(String.upcase(Link.code(peer).code)) == {:ok, peer}
-      assert Link.resolve("0000000000000000") == {:error, :no_match}
-      assert Link.resolve("not a code") == {:error, :no_match}
+      assert Link.resolve(instance(), Link.code(peer).code) == {:ok, peer}
+      assert Link.resolve(instance(), String.upcase(Link.code(peer).code)) == {:ok, peer}
+      assert Link.resolve(instance(), "0000000000000000") == {:error, :no_match}
+      assert Link.resolve(instance(), "not a code") == {:error, :no_match}
     end
 
     test "a code two pending keys share resolves to neither, and drops both" do
       _person = person()
       [a, b] = [hex(key()), hex(key())]
-      refute Link.admit(a)
-      refute Link.admit(b)
+      refute Link.admit(instance(), a)
+      refute Link.admit(instance(), b)
       :sys.get_state(Link)
 
       # No two keys' digests share a code in practice: the two kept
       # requests are given one, as the server keeps a request's code.
-      :sys.replace_state(Link, fn state ->
-        update_in(state.pending, fn pending ->
-          Map.new(pending, fn
-            {peer, {at, order, _code}} when peer in [a, b] ->
-              {peer, {at, order, "00000000000000aa"}}
+      # The suite's CYFR's requests, kept under its id with the activation
+      # that kept them.
+      id = instance().id
 
-            other ->
-              other
-          end)
+      :sys.replace_state(Link, fn state ->
+        update_in(state.pending[id], fn {activation, pending} ->
+          {activation,
+           Map.new(pending, fn
+             {peer, {at, order, _code}} when peer in [a, b] ->
+               {peer, {at, order, "00000000000000aa"}}
+
+             other ->
+               other
+           end)}
         end)
       end)
 
-      assert Link.resolve("00000000000000aa") == {:error, :ambiguous}
-      assert Link.resolve(Link.code(a).code) == {:error, :no_match}
-      assert Link.resolve(Link.code(b).code) == {:error, :no_match}
+      assert Link.resolve(instance(), "00000000000000aa") == {:error, :ambiguous}
+      assert Link.resolve(instance(), Link.code(a).code) == {:error, :no_match}
+      assert Link.resolve(instance(), Link.code(b).code) == {:error, :no_match}
     end
 
     test "at most 32 are kept, the least recently asked replaced first" do
       _person = person()
       [first | rest] = for _ <- 1..33, do: hex(key())
-      refute Link.admit(first)
-      for peer <- rest, do: refute(Link.admit(peer))
+      refute Link.admit(instance(), first)
+      for peer <- rest, do: refute(Link.admit(instance(), peer))
       :sys.get_state(Link)
 
-      assert Link.resolve(Link.code(first).code) == {:error, :no_match}
-      assert Link.resolve(Link.code(List.last(rest)).code) == {:ok, List.last(rest)}
+      assert Link.resolve(instance(), Link.code(first).code) == {:error, :no_match}
+      assert Link.resolve(instance(), Link.code(List.last(rest)).code) == {:ok, List.last(rest)}
     end
   end
 
@@ -203,7 +209,7 @@ defmodule Sanctum.LinkTest do
       _person = person()
       size = :ets.info(Sanctum.Link.Memo, :size)
 
-      for _ <- 1..50, do: refute(Link.admit(hex(key())))
+      for _ <- 1..50, do: refute(Link.admit(instance(), hex(key())))
 
       assert :ets.info(Sanctum.Link.Memo, :size) == size
     end
@@ -214,12 +220,12 @@ defmodule Sanctum.LinkTest do
            "told to drop the peer" do
       _person = person()
       peer = hex(key())
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, {:control, instance().id}, nil)
       test = self()
 
       socket =
         spawn(fn ->
-          :ok = Link.track(peer, self())
+          :ok = Link.track(instance(), peer, self())
           send(test, :still_open)
           receive do: (:never -> :ok)
         end)
@@ -235,18 +241,18 @@ defmodule Sanctum.LinkTest do
   describe "the link" do
     test "is the newest open channel's, kept through an older one's close, and none once " <>
            "every channel has ended, a killed one included" do
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
 
       first = channel!("cyfr://link/1/4000/first")
-      assert Link.link() == "cyfr://link/1/4000/first"
+      assert Link.link(instance()) == "cyfr://link/1/4000/first"
       second = channel!("cyfr://link/1/4000/second")
-      assert Link.link() == "cyfr://link/1/4000/second"
+      assert Link.link(instance()) == "cyfr://link/1/4000/second"
 
       ended!(first, fn -> send(first, :close) end)
-      assert Link.link() == "cyfr://link/1/4000/second"
+      assert Link.link(instance()) == "cyfr://link/1/4000/second"
 
       ended!(second, fn -> Process.exit(second, :kill) end)
-      assert Link.link() == nil
+      assert Link.link(instance()) == nil
     end
   end
 
@@ -257,7 +263,7 @@ defmodule Sanctum.LinkTest do
 
     pid =
       spawn(fn ->
-        :ok = Link.channel_open(text)
+        :ok = Link.channel_open(instance(), text)
         send(test, {:opened, self()})
         receive do: (:close -> :ok)
       end)
@@ -282,12 +288,12 @@ defmodule Sanctum.LinkTest do
       {:ok, row} =
         Arca.PairedClients.record_install(actor(athanor_id), %{user_id: user_id, tunnel_key: key})
 
-      :ok = Link.channel_open("cyfr://link/1/4000/test")
-      :ok = Link.reconcile(%{hex(key) => "relay"})
+      :ok = Link.channel_open(instance(), "cyfr://link/1/4000/test")
+      :ok = Link.reconcile(instance(), %{hex(key) => "relay"})
       refute_received {:link_drop, _peer}
 
       {:ok, _removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)
-      :ok = Link.changed_all()
+      :ok = Link.changed_all(instance())
 
       peer = hex(key)
       assert_received {:link_drop, ^peer}
@@ -295,14 +301,14 @@ defmodule Sanctum.LinkTest do
 
     test "a provisional peer is kept while no person is set up, and dropped once one is" do
       peer = hex(key())
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, {:control, instance().id}, nil)
 
-      :ok = Link.reconcile(%{peer => "relay"})
+      :ok = Link.reconcile(instance(), %{peer => "relay"})
       refute_received {:link_drop, ^peer}
 
       _person = person()
-      Link.changed_all()
-      :ok = Link.reconcile(%{peer => "relay"})
+      Link.changed_all(instance())
+      :ok = Link.reconcile(instance(), %{peer => "relay"})
       assert_received {:link_drop, ^peer}
     end
   end
@@ -312,6 +318,7 @@ defmodule Sanctum.LinkTest do
     defp ctx(user_id, athanor_id, admin? \\ false) do
       built =
         Sanctum.Context.build(
+          instance: instance(),
           user_id: user_id,
           athanor_id: athanor_id,
           permissions: [:*],
@@ -332,7 +339,7 @@ defmodule Sanctum.LinkTest do
     end
 
     defp name_of(user_id) do
-      {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+      {:ok, user} = Sanctum.Tenancy.Users.get(instance(), user_id)
       user.namespace
     end
 
@@ -343,7 +350,7 @@ defmodule Sanctum.LinkTest do
 
       pid =
         spawn(fn ->
-          :ok = Link.channel_open(text)
+          :ok = Link.channel_open(instance(), text)
           send(test, {:opened, self()})
           reporting()
         end)
@@ -356,7 +363,7 @@ defmodule Sanctum.LinkTest do
     defp reporting do
       receive do
         {:report, paths, from} ->
-          :ok = Link.reconcile(paths)
+          :ok = Link.reconcile(instance(), paths)
           send(from, {:reported, self()})
           reporting()
       end
@@ -373,24 +380,24 @@ defmodule Sanctum.LinkTest do
       {_id, peer} = install!(ada, ada_athanor)
 
       first = reporting!("cyfr://link/1/4000/first")
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
       report!(first, %{peer => "direct"})
-      assert Link.path(peer) == "direct"
+      assert Link.path(instance(), peer) == "direct"
 
       second = reporting!("cyfr://link/1/4000/second")
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
       report!(second, %{peer => "relay"})
-      assert Link.path(peer) == "relay"
+      assert Link.path(instance(), peer) == "relay"
 
       ended!(first, fn -> Process.exit(first, :kill) end)
-      assert Link.path(peer) == "relay"
+      assert Link.path(instance(), peer) == "relay"
       ended!(second, fn -> Process.exit(second, :kill) end)
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
 
       third = reporting!("cyfr://link/1/4000/third")
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
       report!(third, %{})
-      assert Link.path(peer) == nil
+      assert Link.path(instance(), peer) == nil
     end
 
     test "a person's list gives each of their installations the path the link service last " <>
@@ -420,7 +427,8 @@ defmodule Sanctum.LinkTest do
       ]
 
       {keys, paths} = Enum.unzip(reported)
-      state = control.(%{"type" => "link", "text" => "cyfr://link/1/4000/test"}, %{open: false})
+      opened = %{instance: instance(), open: false}
+      state = control.(%{"type" => "link", "text" => "cyfr://link/1/4000/test"}, opened)
       _state = control.(%{"type" => "peers", "keys" => keys, "paths" => paths}, state)
 
       paths = fn ctx ->
@@ -470,8 +478,8 @@ defmodule Sanctum.LinkTest do
 
       # A report outlives the channel that sent it: with none open, nothing
       # is connected.
-      :ok = Registry.unregister(Sanctum.Link.Channels, :control)
-      assert Link.link() == nil
+      :ok = Registry.unregister(Sanctum.Link.Channels, {:control, instance().id})
+      assert Link.link(instance()) == nil
 
       assert paths.(ctx(ada, ada_athanor)) == [
                {direct, "active", nil},
@@ -494,7 +502,7 @@ defmodule Sanctum.LinkTest do
 
       socket =
         spawn(fn ->
-          Link.track(peer, self())
+          Link.track(instance(), peer, self())
           send(test, {:tracked, self()})
           receive do: (:never -> :ok)
         end)
@@ -504,15 +512,15 @@ defmodule Sanctum.LinkTest do
       # it: a socket killed inside that read would end the test's one
       # shared connection with it.
       assert_receive {:tracked, ^socket}
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, {:control, instance().id}, nil)
 
       assert {:ok, removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)
       assert removed.standing == "removed"
-      :ok = Link.changed([peer])
+      :ok = Link.changed(instance(), [peer])
 
       assert_receive {:DOWN, ^ref, :process, ^socket, :killed}
       assert_receive {:link_drop, ^peer}
-      assert Link.reach(peer) == :refused
+      assert Link.reach(instance(), peer) == :refused
 
       # A removed key stays off until it is allowed again.
       assert Arca.PairedClients.record_install(actor(athanor_id), %{

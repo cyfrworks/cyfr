@@ -6,8 +6,9 @@ defmodule Sanctum.Context do
   Execution context that flows through all CYFR service calls.
 
   Context represents whoever is using the server — a user, an API key,
-  a webhook receiver, a scheduled job, or the system itself. It carries
-  the persistent identity (user_id, email, provider, permissions,
+  a webhook receiver, a scheduled job, or the system itself — in one
+  CYFR. It carries the opening of the CYFR it acts in (`instance`,
+  `Prima.Instance`), the persistent identity (user_id, email, provider, permissions,
   athanor_id) plus per-request decoration (request_id, api_key_id, scope,
   auth_method, authenticated).
 
@@ -24,6 +25,13 @@ defmodule Sanctum.Context do
   authorizes nothing, is not projected onto the actor and survives
   `enter_guest/1` unchanged. It is nil outside any admission.
 
+  `instance` is set by every constructor (`build/1`, `internal/2`,
+  `for_scheduled/3`, `Sanctum.system_context/1` and
+  `Sanctum.build_tincture_context/2`), from the route a request arrived by
+  or the opening a process works under, and never changes for the life of
+  a context: `scope: :platform` reads every athanor of that CYFR and no
+  other's, and `actor/1` projects it onto the actor Arca binds by.
+
   Tests construct permissive single-user contexts via
   `Sanctum.TestContext.local/0`, which lives in test support and so is
   compiled only in `:test`.
@@ -39,7 +47,7 @@ defmodule Sanctum.Context do
   Context carries the tenant coordinate `athanor_id` and its `scope`. Every
   request context is `:athanor` — it works inside one athanor, the one its
   session or `focus/2` named. `:platform` is the server itself: the internal
-  contexts `internal/1` builds for sweepers, retention, health probes and
+  contexts `internal/2` builds for sweepers, retention, health probes and
   seeding, which cross athanors by nature. A platform admin (the operator)
   is a person like any other, focused on their own athanor only; the
   capability rides on the context as `platform_admin: true`, is re-derived
@@ -122,7 +130,7 @@ defmodule Sanctum.Context do
 
   @typedoc """
   The frame a context acts for, when a frame credential established it
-  (`Sanctum.Caller.establish({:frame_credential, bearer}, …)`): the
+  (`Sanctum.Caller.establish(instance, {:frame_credential, bearer}, …)`): the
   credential row's `id`, the shell's `frame_id`, the tincture version the
   frame opened (`reference`) and its release digest (`version_digest`),
   the `grant_revision` the frame was opened under, and its `mode`:
@@ -139,6 +147,7 @@ defmodule Sanctum.Context do
         }
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t(),
           user_id: String.t() | nil,
           email: String.t() | nil,
           provider: String.t() | nil,
@@ -171,7 +180,11 @@ defmodule Sanctum.Context do
         }
 
   @derive {Inspect, except: [:confirmation_id]}
+  @enforce_keys [:instance]
   defstruct [
+    # The opening of the CYFR this context acts in (`Prima.Instance`). Set
+    # by every constructor and never changed afterwards.
+    :instance,
     :user_id,
     :email,
     :provider,
@@ -295,11 +308,12 @@ defmodule Sanctum.Context do
   @doc """
   Context for scheduled (cron) executions.
 
-  Grants execute and storage permissions inside the schedule's athanor,
-  attributed to the originating user, with the origin `schedule`.
-  `:athanor_id` is required.
+  Grants execute and storage permissions inside the schedule's athanor of
+  `instance`, attributed to the originating user, with the origin
+  `schedule`. `:athanor_id` is required.
   """
-  def for_scheduled(user_id, opts \\ []) do
+  @spec for_scheduled(Prima.Instance.t(), String.t() | nil, keyword()) :: t()
+  def for_scheduled(%Prima.Instance{} = instance, user_id, opts \\ []) do
     # Delegates to the single builder; cron's divergences from the
     # `:system` default are the `:scheduled` provenance tag and the
     # `schedule` origin. namespace is pure identity (not path-bearing), so
@@ -307,9 +321,9 @@ defmodule Sanctum.Context do
     # files land.
     #
     # Permissions are stated explicitly rather than inherited from
-    # internal/1's defaults, so what a schedule runs with is visible here
+    # internal/2's defaults, so what a schedule runs with is visible here
     # and can't silently widen if the internal default ever changes.
-    internal(
+    internal(instance,
       user_id: user_id,
       namespace: Keyword.get(opts, :namespace),
       athanor_id: Keyword.fetch!(opts, :athanor_id),
@@ -330,13 +344,15 @@ defmodule Sanctum.Context do
 
   ## Options
 
+  - `:instance` - the opening of the CYFR the context acts in
+    (`Prima.Instance`), required: a missing or malformed one raises
   - `:user_id` - User ID (required for authenticated contexts)
   - `:athanor_id` - The athanor the context works in. Taken as given, never
     coerced: `""` is rejected; `nil` is the transient state before the
     caller's athanor is resolved (or a platform context working in none) and
     is refused downstream by the tenant gate
   - `:permissions` - List or MapSet of permission atoms
-  - `:scope` - Scope atom (`:athanor` default; `:platform` only through `internal/1`)
+  - `:scope` - Scope atom (`:athanor` default; `:platform` only through `internal/2`)
   - `:platform_admin` - Boolean (default: false); the operator capability
   - `:auth_method` - Authentication method atom
   - `:api_key_id` - API key identifier
@@ -352,8 +368,10 @@ defmodule Sanctum.Context do
 
   ## Examples
 
-      iex> Sanctum.Context.build(user_id: "user_1", permissions: [:execute], auth_method: :session, authenticated: true)
-      %Sanctum.Context{user_id: "user_1", permissions: MapSet.new([:execute]), auth_method: :session, authenticated: true}
+      iex> instance = %Prima.Instance{id: "aaaaaaaaaaaaaaaa", activation: "aaaaaaaaaaaaaaaaaaaaaaaaaa"}
+      iex> ctx = Sanctum.Context.build(instance: instance, user_id: "user_1", permissions: [:execute], auth_method: :session, authenticated: true)
+      iex> {ctx.instance, ctx.user_id, ctx.permissions, ctx.auth_method, ctx.authenticated}
+      {instance, "user_1", MapSet.new([:execute]), :session, true}
   """
   @spec build(keyword() | map()) :: t()
   def build(attrs) when is_list(attrs) do
@@ -378,6 +396,7 @@ defmodule Sanctum.Context do
   @valid_planes [:external, :guest]
 
   def build(attrs) when is_map(attrs) do
+    instance = instance!(Map.get(attrs, :instance))
     scope = Map.get(attrs, :scope, :athanor)
 
     unless scope in @valid_scopes do
@@ -461,6 +480,7 @@ defmodule Sanctum.Context do
       end
 
     ctx = %__MODULE__{
+      instance: instance,
       user_id: Map.get(attrs, :user_id),
       email: Map.get(attrs, :email),
       provider: Map.get(attrs, :provider),
@@ -492,8 +512,8 @@ defmodule Sanctum.Context do
     }
 
     # Gate every platform-scope construction. `:platform` bypasses ALL tenant
-    # checks, so it has exactly one construction path: `internal/1` (and its
-    # `system_context/0` facade), which sets the private `__platform_ok__`
+    # checks, so it has exactly one construction path: `internal/2` (and its
+    # `system_context/1` facade), which sets the private `__platform_ok__`
     # marker. A direct `Context.build(scope: :platform, ...)` is refused —
     # a log line is not a gate. Telemetry still records every construction.
     # Test fixtures use `Sanctum.TestContext.platform/1`.
@@ -502,6 +522,18 @@ defmodule Sanctum.Context do
   end
 
   @binding_sources [:identity, :session, :api_key, :device]
+
+  # Every context acts in one CYFR: one built without its opening is a
+  # construction bug, caught here rather than as a query on no file.
+  defp instance!(%Prima.Instance{id: id, activation: activation} = instance)
+       when is_binary(id) and is_binary(activation),
+       do: instance
+
+  defp instance!(other) do
+    raise ArgumentError,
+          "Sanctum.Context.build/1: :instance must be a %Prima.Instance{}, got " <>
+            Prima.LoggerContext.shape(other)
+  end
 
   # A binding is data the issuance check trusts, so a malformed one is a
   # construction bug caught here rather than a refusal found later.
@@ -614,11 +646,12 @@ defmodule Sanctum.Context do
 
   Every non-interactive context — secret-store bootstrap, execution-record
   write-back, filesystem scans, sweepers, health checks, retention, audit
-  fan-out, and cron (via `for_scheduled/2`) — flows through here so there is
+  fan-out, and cron (via `for_scheduled/3`) — flows through here so there is
   exactly one construction path. `auth_method` records provenance only (audit/
   telemetry); it does not grant access.
 
-  Options (all optional):
+  `instance` is the opening of the CYFR the task works in. Options (all
+  optional):
 
     * `:user_id`        — default `"system"`
     * `:namespace`      — default `nil`
@@ -633,13 +666,15 @@ defmodule Sanctum.Context do
 
   ## Examples
 
-      iex> ctx = Sanctum.Context.internal()
+      iex> instance = %Prima.Instance{id: "aaaaaaaaaaaaaaaa", activation: "aaaaaaaaaaaaaaaaaaaaaaaaaa"}
+      iex> ctx = Sanctum.Context.internal(instance)
       iex> {ctx.auth_method, ctx.scope, ctx.user_id, ctx.athanor_id}
       {:system, :platform, "system", nil}
   """
-  @spec internal(keyword()) :: t()
-  def internal(opts \\ []) do
+  @spec internal(Prima.Instance.t(), keyword()) :: t()
+  def internal(%Prima.Instance{} = instance, opts \\ []) do
     build(
+      instance: instance,
       user_id: Keyword.get(opts, :user_id, "system"),
       namespace: Keyword.get(opts, :namespace),
       athanor_id: Keyword.get(opts, :athanor_id),
@@ -725,9 +760,9 @@ defmodule Sanctum.Context do
   end
 
   @doc """
-  The actor this context projects: a `Prima.Actor` with `athanor_id`,
-  `plane`, `anonymous`, `user_id`, `request_id`, `authenticated` and
-  `client_ip` copied one field each, with the meanings they carry here. The
+  The actor this context projects: a `Prima.Actor` with `instance`,
+  `athanor_id`, `plane`, `anonymous`, `user_id`, `request_id`,
+  `authenticated` and `client_ip` copied one field each, with the meanings they carry here. The
   context stays the owner of those fields and stores no duplicate `:actor`;
   the actor is the projection every Arca facade and bus topic takes, and
   this is the only construction path for that use — a facade accepts no
@@ -753,6 +788,7 @@ defmodule Sanctum.Context do
   @spec actor(t()) :: Prima.Actor.t()
   def actor(%__MODULE__{} = ctx) do
     %Prima.Actor{
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       plane: ctx.plane,
       anonymous: ctx.anonymous,
@@ -875,7 +911,7 @@ defmodule Sanctum.Context do
   end
 
   defp read_and_focus(ctx, athanor_id, admit) do
-    case Sanctum.Tenancy.Athanors.get(athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, athanor_id) do
       {:ok, %{id: ^athanor_id} = athanor} -> admit.(ctx, athanor)
       {:error, :not_found} -> {:error, :not_found}
       {:error, _unreadable} -> {:error, :unavailable}
@@ -938,7 +974,7 @@ defmodule Sanctum.Context do
           {:ok, t()} | {:error, :not_found | :archived | :unavailable}
   def refocus(%__MODULE__{auth_method: :system} = ctx, athanor_id)
       when is_binary(athanor_id) do
-    case Sanctum.Tenancy.Athanors.get(athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, athanor_id) do
       {:ok, %{status: "archived"}} -> {:error, :archived}
       {:ok, _} -> {:ok, %{ctx | athanor_id: athanor_id, scope: :athanor}}
       {:error, :not_found} -> {:error, :not_found}
@@ -1133,7 +1169,7 @@ defmodule Sanctum.Context do
     unless sanctioned? do
       raise ArgumentError,
             "Sanctum.Context.build/1: a platform-scope context is built only by " <>
-              "Sanctum.Context.internal/1 / Sanctum.system_context/0 " <>
+              "Sanctum.Context.internal/2 / Sanctum.system_context/1 " <>
               "(tests: Sanctum.TestContext.platform/1); " <>
               "caller=#{caller} user=#{ctx.user_id} auth_method=#{ctx.auth_method}"
     end

@@ -172,8 +172,10 @@ defmodule Arca.ObjectRevisions do
   @spec read(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, binary(), [String.t()]} | {:error, term()}
   def read(%Prima.Actor{} = actor, path) do
-    with {:ok, bytes, threads, _generation} <- observe(actor, path, @read_attempts),
-         do: {:ok, bytes, threads}
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, bytes, threads, _generation} <- observe(actor, path, @read_attempts),
+           do: {:ok, bytes, threads}
+    end)
   end
 
   @doc """
@@ -183,8 +185,10 @@ defmodule Arca.ObjectRevisions do
   @spec read_for_update(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, binary(), {:generation, pos_integer()}} | {:error, term()}
   def read_for_update(%Prima.Actor{} = actor, path) do
-    with {:ok, bytes, _threads, generation} <- observe(actor, path, @read_attempts),
-         do: {:ok, bytes, {:generation, generation}}
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, bytes, _threads, generation} <- observe(actor, path, @read_attempts),
+           do: {:ok, bytes, {:generation, generation}}
+    end)
   end
 
   @doc "The settled bytes at `path` — `read/2` without its read threads, as an adapter's `get/2` answers."
@@ -224,8 +228,9 @@ defmodule Arca.ObjectRevisions do
   @doc "Stream the settled object at `path` to `conn` (`Arca.serve_to_conn/4`)."
   @spec serve_to_conn(Plug.Conn.t(), Prima.Actor.t(), Arca.Storage.path(), keyword()) ::
           {:ok, Plug.Conn.t()} | {:error, term()}
-  def serve_to_conn(conn, %Prima.Actor{} = actor, path, opts),
-    do: serve(conn, actor, path, opts, @read_attempts)
+  def serve_to_conn(conn, %Prima.Actor{} = actor, path, opts) do
+    Arca.Instance.bind(actor.instance, fn -> serve(conn, actor, path, opts, @read_attempts) end)
+  end
 
   defp serve(conn, actor, path, opts, attempts) do
     with {:ok, athanor_id} <- athanor(actor) do
@@ -245,12 +250,27 @@ defmodule Arca.ObjectRevisions do
     end
   end
 
-  @doc "Whether a settled object is at `path` — files only, as `Arca.exists?/2`."
+  @doc """
+  Whether a settled object is at `path` — files only, as `Arca.exists?/2`.
+  It has no fallback: a store that cannot answer raises, and so does a
+  CYFR that is not open here, since `false` would say the file is absent.
+  """
   @spec exists?(Prima.Actor.t(), Arca.Storage.path()) :: boolean()
   def exists?(%Prima.Actor{} = actor, path) do
-    case athanor(actor) do
-      {:ok, athanor_id} -> match?({:ok, %ObjectRevision{}}, visible(athanor_id, key(path)))
-      {:error, _} -> false
+    answer =
+      Arca.Instance.bind(actor.instance, fn ->
+        case athanor(actor) do
+          {:ok, athanor_id} ->
+            {:bound, match?({:ok, %ObjectRevision{}}, visible(athanor_id, key(path)))}
+
+          {:error, _} ->
+            {:bound, false}
+        end
+      end)
+
+    case answer do
+      {:bound, exists?} -> exists?
+      {:error, :instance_closed} -> raise ArgumentError, "the actor's CYFR is not open here"
     end
   end
 
@@ -262,19 +282,21 @@ defmodule Arca.ObjectRevisions do
   @spec list_typed(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, [{String.t(), :file | :dir}]} | {:error, term()}
   def list_typed(%Prima.Actor{} = actor, path) do
-    with {:ok, athanor_id} <- athanor(actor),
-         {:ok, rows} <- settled_under(athanor_id, path, :with_self) do
-      prefix = key(path)
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, athanor_id} <- athanor(actor),
+           {:ok, rows} <- settled_under(athanor_id, path, :with_self) do
+        prefix = key(path)
 
-      if Enum.any?(rows, &(&1.path == prefix)) do
-        {:error, :enotdir}
-      else
-        {:ok,
-         rows
-         |> Enum.map(&child(&1.path, prefix))
-         |> Enum.uniq()}
+        if Enum.any?(rows, &(&1.path == prefix)) do
+          {:error, :enotdir}
+        else
+          {:ok,
+           rows
+           |> Enum.map(&child(&1.path, prefix))
+           |> Enum.uniq()}
+        end
       end
-    end
+    end)
   end
 
   defp child(row_path, prefix) do
@@ -288,10 +310,12 @@ defmodule Arca.ObjectRevisions do
   @spec list_recursive(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, [Arca.Storage.path()]} | {:error, term()}
   def list_recursive(%Prima.Actor{} = actor, path) do
-    with {:ok, athanor_id} <- athanor(actor),
-         {:ok, rows} <- settled_under(athanor_id, path, :below) do
-      {:ok, Enum.map(rows, &String.split(&1.path, "/"))}
-    end
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, athanor_id} <- athanor(actor),
+           {:ok, rows} <- settled_under(athanor_id, path, :below) do
+        {:ok, Enum.map(rows, &String.split(&1.path, "/"))}
+      end
+    end)
   end
 
   @doc """
@@ -304,7 +328,7 @@ defmodule Arca.ObjectRevisions do
           {:ok, [%{path: String.t(), changed_at: DateTime.t()}]} | {:error, term()}
   def recent(%Prima.Actor{} = actor, limit) when is_integer(limit) and limit > 0 do
     with {:ok, athanor_id} <- athanor(actor) do
-      Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.recent", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ObjectRevisions.recent", fn ->
         {:ok,
          Arca.Repo.all(
            from(r in ObjectRevision,
@@ -326,26 +350,29 @@ defmodule Arca.ObjectRevisions do
   @spec changed_at(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, DateTime.t()} | {:error, term()}
   def changed_at(%Prima.Actor{} = actor, path) do
-    with {:ok, athanor_id} <- athanor(actor) do
-      case visible(athanor_id, key(path)) do
-        {:ok, %ObjectRevision{settled_at: changed_at}} -> {:ok, changed_at}
-        {:ok, nil} -> {:error, :not_found}
-        {:error, _} = error -> error
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, athanor_id} <- athanor(actor) do
+        case visible(athanor_id, key(path)) do
+          {:ok, %ObjectRevision{settled_at: changed_at}} -> {:ok, changed_at}
+          {:ok, nil} -> {:error, :not_found}
+          {:error, _} = error -> error
+        end
       end
-    end
+    end)
   end
 
   @doc """
   Announce, once its settlement or delete has committed, that what
   `path` names under `data/` changed: `[:cyfr, :arca, :file, :changed]`
-  with the athanor and the path's console spelling, a file's or, for a
+  with the actor's CYFR, the athanor and the path's console spelling, a file's or, for a
   folder's delete, the folder's. The announcement names the path alone; a
   reader reads what the path holds now.
   """
   @spec announce(Prima.Actor.t(), Arca.Storage.path()) :: :ok
-  def announce(%Prima.Actor{athanor_id: athanor_id}, [@root | _] = path)
+  def announce(%Prima.Actor{athanor_id: athanor_id} = actor, [@root | _] = path)
       when is_binary(athanor_id) and athanor_id != "" do
     :telemetry.execute([:cyfr, :arca, :file, :changed], %{system_time: System.system_time()}, %{
+      instance: actor.instance,
       athanor_id: athanor_id,
       path: Enum.join(path, "/")
     })
@@ -364,7 +391,7 @@ defmodule Arca.ObjectRevisions do
     with {:ok, athanor_id} <- athanor(actor) do
       prefix = key(path)
 
-      Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.usage", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ObjectRevisions.usage", fn ->
         {files, bytes} =
           from(r in ObjectRevision,
             join: g in ObjectGeneration,
@@ -392,7 +419,7 @@ defmodule Arca.ObjectRevisions do
           {:ok, %{generations: non_neg_integer(), bytes: non_neg_integer()}} | {:error, term()}
   def physical(%Prima.Actor{} = actor) do
     with {:ok, athanor_id} <- athanor(actor) do
-      Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.physical", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ObjectRevisions.physical", fn ->
         {count, bytes} =
           from(g in ObjectGeneration,
             where: g.athanor_id == ^athanor_id,
@@ -418,7 +445,7 @@ defmodule Arca.ObjectRevisions do
 
   defp usage_exact(actor, path) do
     with {:ok, athanor_id} <- athanor(actor) do
-      Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.visible_size", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ObjectRevisions.visible_size", fn ->
         case visible_bytes!(athanor_id, key(path)) do
           nil -> {:ok, %{files: 0, bytes: 0}}
           bytes -> {:ok, %{files: 1, bytes: bytes}}
@@ -455,12 +482,14 @@ defmodule Arca.ObjectRevisions do
         ) ::
           :ok | {:error, term()}
   def write(%Prima.Actor{} = actor, path, op, content, opts \\ []) when is_binary(content) do
-    threads = Keyword.get(opts, :threads, [])
+    Arca.Instance.bind(actor.instance, fn ->
+      threads = Keyword.get(opts, :threads, [])
 
-    with {:ok, _athanor_id} <- athanor(actor),
-         {:ok, op} <- host_op(op) do
-      host_write(actor, path, op, content, threads, 1)
-    end
+      with {:ok, _athanor_id} <- athanor(actor),
+           {:ok, op} <- host_op(op) do
+        host_write(actor, path, op, content, threads, 1)
+      end
+    end)
   end
 
   defp host_op({:if_match, {:generation, generation}}) when is_integer(generation),
@@ -554,26 +583,34 @@ defmodule Arca.ObjectRevisions do
   new base as a refused settlement would make it.
   """
   @spec store(Prima.Actor.t(), mark(), binary()) :: :ok | {:error, term()}
-  def store(%Prima.Actor{} = actor, %Mark{op: :append, base: nil} = mark, suffix),
-    do: adapter().put(actor, object_key(mark.generation, mark.segments), suffix)
+  def store(%Prima.Actor{} = actor, %Mark{op: :append, base: nil} = mark, suffix) do
+    Arca.Instance.bind(actor.instance, fn ->
+      adapter().put(actor, object_key(mark.generation, mark.segments), suffix)
+    end)
+  end
 
   def store(%Prima.Actor{} = actor, %Mark{op: :append, base: base} = mark, suffix) do
-    case adapter().get(actor, object_key(base, mark.segments)) do
-      {:ok, settled} ->
-        adapter().put(actor, object_key(mark.generation, mark.segments), settled <> suffix)
+    Arca.Instance.bind(actor.instance, fn ->
+      case adapter().get(actor, object_key(base, mark.segments)) do
+        {:ok, settled} ->
+          adapter().put(actor, object_key(mark.generation, mark.segments), settled <> suffix)
 
-      {:error, :not_found} ->
-        {:error, :base_moved}
+        {:error, :not_found} ->
+          {:error, :base_moved}
 
-      {:error, _} = error ->
-        error
-    end
+        {:error, _} = error ->
+          error
+      end
+    end)
   end
 
   def store(%Prima.Actor{}, %Mark{op: :delete}, _content), do: :ok
 
-  def store(%Prima.Actor{} = actor, %Mark{} = mark, content),
-    do: adapter().put(actor, object_key(mark.generation, mark.segments), content)
+  def store(%Prima.Actor{} = actor, %Mark{} = mark, content) do
+    Arca.Instance.bind(actor.instance, fn ->
+      adapter().put(actor, object_key(mark.generation, mark.segments), content)
+    end)
+  end
 
   @doc """
   Delete the settled object at `path` for a caller with no attempt, in
@@ -584,7 +621,7 @@ defmodule Arca.ObjectRevisions do
   @spec delete(Prima.Actor.t(), Arca.Storage.path()) :: :ok | {:error, term()}
   def delete(%Prima.Actor{} = actor, path) do
     with {:ok, _athanor_id} <- athanor(actor) do
-      Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.delete", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ObjectRevisions.delete", fn ->
         Arca.Repo.locking_transaction(fn ->
           case mark!(actor, path, :delete, %{bytes: 0, threads: []}) do
             {:ok, mark} -> settle!(actor, mark, [])
@@ -611,7 +648,7 @@ defmodule Arca.ObjectRevisions do
       prefix = key(path)
       now = DateTime.utc_now()
 
-      Arca.Repo.Errors.with_db_rescue("Arca.ObjectRevisions.delete_tree", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ObjectRevisions.delete_tree", fn ->
         Arca.Repo.locking_transaction(fn ->
           # Tombstoned by the paths this scan returned, never by the
           # prefix again: a write ordered after this delete settles in a
@@ -690,14 +727,16 @@ defmodule Arca.ObjectRevisions do
           (Arca.Storage.path(), binary() -> :ok | {:error, term()})
         ) :: :ok | {:error, term()}
   def move(%Prima.Actor{} = actor, src, dest, admit) when is_function(admit, 2) do
-    with {:ok, athanor_id} <- athanor(actor),
-         {:ok, read} <- read_source(actor, athanor_id, src),
-         placed = Enum.map(read, &place(&1, src, dest)),
-         :ok <- admit_all(placed, admit),
-         {:ok, marks} <- mark_moves(actor, placed),
-         :ok <- store_moves(actor, marks, placed) do
-      publish_move(actor, athanor_id, {src, dest}, read, marks)
-    end
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, athanor_id} <- athanor(actor),
+           {:ok, read} <- read_source(actor, athanor_id, src),
+           placed = Enum.map(read, &place(&1, src, dest)),
+           :ok <- admit_all(placed, admit),
+           {:ok, marks} <- mark_moves(actor, placed),
+           :ok <- store_moves(actor, marks, placed) do
+        publish_move(actor, athanor_id, {src, dest}, read, marks)
+      end
+    end)
   end
 
   # The source's settled objects as `{path, generation, threads, bytes}`,
@@ -903,8 +942,9 @@ defmodule Arca.ObjectRevisions do
           threads: [String.t()]
         }) :: {:ok, mark()} | {:refused, atom()}
   # arca:db-raise-ok inside the caller's transaction
-  def mark!(%Prima.Actor{athanor_id: athanor_id}, path, :delete, _what)
+  def mark!(%Prima.Actor{athanor_id: athanor_id} = actor, path, :delete, _what)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
     key = key(path)
     lock_ancestors!(athanor_id, path)
 
@@ -930,8 +970,13 @@ defmodule Arca.ObjectRevisions do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  def mark!(%Prima.Actor{athanor_id: athanor_id}, path, op, %{bytes: bytes, threads: threads})
+  def mark!(%Prima.Actor{athanor_id: athanor_id} = actor, path, op, %{
+        bytes: bytes,
+        threads: threads
+      })
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     key = key(path)
     lock_ancestors!(athanor_id, path)
     ensure_row!(athanor_id, key)
@@ -1086,8 +1131,10 @@ defmodule Arca.ObjectRevisions do
   """
   @spec settle!(Prima.Actor.t(), mark(), [String.t()], keyword()) :: settlement() | :expired
   # arca:db-raise-ok inside the caller's transaction
-  def settle!(%Prima.Actor{athanor_id: athanor_id}, %Mark{} = mark, threads, opts \\ [])
+  def settle!(%Prima.Actor{athanor_id: athanor_id} = actor, %Mark{} = mark, threads, opts \\ [])
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     # Ancestors, own row, then every row under it. Whichever of a file and
     # a path under it settles second runs after the first commits, under
     # the transaction's write lock, and reads the shape the first left.
@@ -1198,18 +1245,20 @@ defmodule Arca.ObjectRevisions do
   @spec collect(Prima.Actor.t(), DateTime.t(), boolean()) ::
           {:ok, non_neg_integer()} | {:error, term()}
   def collect(%Prima.Actor{} = actor, %DateTime{} = cutoff, dry_run) when is_boolean(dry_run) do
-    with {:ok, athanor_id} <- athanor(actor),
-         {:ok, candidates} <- candidates(athanor_id, cutoff) do
-      if dry_run do
-        with {:ok, orphans} <- orphans(actor, athanor_id, cutoff),
-             do: {:ok, length(candidates) + length(orphans)}
-      else
-        with {:ok, collected} <- collect_rows(actor, athanor_id, cutoff, candidates),
-             {:ok, orphans} <- orphans(actor, athanor_id, cutoff) do
-          {:ok, collected + delete_orphans(actor, orphans)}
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, athanor_id} <- athanor(actor),
+           {:ok, candidates} <- candidates(athanor_id, cutoff) do
+        if dry_run do
+          with {:ok, orphans} <- orphans(actor, athanor_id, cutoff),
+               do: {:ok, length(candidates) + length(orphans)}
+        else
+          with {:ok, collected} <- collect_rows(actor, athanor_id, cutoff, candidates),
+               {:ok, orphans} <- orphans(actor, athanor_id, cutoff) do
+            {:ok, collected + delete_orphans(actor, orphans)}
+          end
         end
       end
-    end
+    end)
   end
 
   defp candidates(athanor_id, cutoff) do
@@ -1523,7 +1572,7 @@ defmodule Arca.ObjectRevisions do
     case Arca.Storage.configured_adapter() do
       Arca.Overlay ->
         raise ArgumentError,
-              ":storage_adapter must name a real adapter (Local or S3) — " <>
+              "the storage adapter must be a real one (Local or S3) — " <>
                 "Arca.Overlay is the decorator the facade already wraps around it"
 
       adapter ->

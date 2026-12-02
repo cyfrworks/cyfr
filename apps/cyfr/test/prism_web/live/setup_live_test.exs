@@ -21,7 +21,7 @@ defmodule PrismWeb.SetupLiveTest do
   setup do
     Prima.Test.RateLimiter.reset!()
     on_exit(&Prima.Test.RateLimiter.reset!/0)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, "https://dir.example")
     Arca.Repo.delete_all(Arca.Schemas.User)
     :ok
@@ -84,7 +84,12 @@ defmodule PrismWeb.SetupLiveTest do
     render_hook(login, "account_answer", %{"answer" => answer})
     assert {"/auth/passkey/complete/" <> _ticket, _flash} = assert_redirect(login, 5_000)
 
-    assert {:ok, %{namespace: nil}} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+    assert {:ok, %{namespace: nil}} =
+             Sanctum.Tenancy.Users.get_by_identifier(
+               Arca.Test.SuiteBoot.instance(),
+               account.identifier
+             )
+
     assert_received {:registry_request, %{path: "/v1/identities/" <> rest}}
     assert rest == account.identifier <> "/handle"
     refute_received {:registry_request, %{path: "/v1/handles/" <> _}}
