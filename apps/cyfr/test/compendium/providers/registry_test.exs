@@ -554,6 +554,7 @@ defmodule Compendium.Providers.RegistryTest do
       {:ok, session} =
         Sanctum.TestContext.create_session(
           Sanctum.Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
             user_id: user.id,
             athanor_id: athanor.id,
             provider: "passkey",

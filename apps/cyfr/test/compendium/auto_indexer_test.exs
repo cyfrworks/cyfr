@@ -45,7 +45,12 @@ defmodule Compendium.AutoIndexerTest do
     athanor = Keyword.get(opts, :athanor, Sanctum.TestContext.athanor_id())
 
     fixture_ctx =
-      Sanctum.Context.build(user_id: "fixture", athanor_id: athanor, authenticated: true)
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: "fixture",
+        athanor_id: athanor,
+        authenticated: true
+      )
 
     manifest = %{
       "version" => version,

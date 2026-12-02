@@ -37,6 +37,7 @@ defmodule Compendium.Providers.LayoutTest do
 
   defp person_ctx(user_id \\ Prima.UUID7.generate_id(Prima.PersonId.prefix())) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user_id,
       athanor_id: Sanctum.TestContext.athanor_id(),
       permissions: Context.person_permissions(),

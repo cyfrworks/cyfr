@@ -1021,7 +1021,7 @@ defmodule Compendium.OCI.Client do
     # rule) remaps to the caller's claimed personal namespace; anything
     # else pushes under its own name.
     if Compendium.EntryPath.local_publisher?(cref.namespace) do
-      case Sanctum.Namespace.lookup_status(ctx.user_id) do
+      case Sanctum.Namespace.lookup_status(ctx.instance, ctx.user_id) do
         {:ok, slug} ->
           {:ok, slug}
 

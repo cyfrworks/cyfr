@@ -37,7 +37,11 @@ defmodule Compendium.OCI.ClientTest do
     test "rejects pull from non-cyfr.run registry" do
       {:error, msg} =
         Client.pull(
-          %Sanctum.Context{user_id: "test", athanor_id: "ath_test"},
+          %Sanctum.Context{
+            instance: Arca.Test.SuiteBoot.instance(),
+            user_id: "test",
+            athanor_id: "ath_test"
+          },
           "ghcr.io/alice/r/data-processor:1.0.0"
         )
 
@@ -61,7 +65,11 @@ defmodule Compendium.OCI.ClientTest do
     test "rejects push to non-cyfr.run registry" do
       {:error, msg} =
         Client.push(
-          %Sanctum.Context{user_id: "test", athanor_id: "ath_test"},
+          %Sanctum.Context{
+            instance: Arca.Test.SuiteBoot.instance(),
+            user_id: "test",
+            athanor_id: "ath_test"
+          },
           "r:local.my-tool:1.0.0",
           "ghcr.io"
         )

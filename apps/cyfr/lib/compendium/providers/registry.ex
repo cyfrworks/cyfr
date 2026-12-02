@@ -416,7 +416,7 @@ defmodule Compendium.Providers.Registry do
          :ok <- ensure_present(details, "details"),
          :ok <- ensure_target(target_namespace, target_entry_ref),
          {:ok, attested} <- statement(category, Map.get(args, "attestations_signed")),
-         {:ok, entry_id} <- resolve_entry_id(target_entry_ref),
+         {:ok, entry_id} <- resolve_entry_id(ctx, target_entry_ref),
          {:ok, bearer} <- any_push_token(ctx),
          {:ok, body} <-
            Compendium.Registry.Client.create_abuse_report(
@@ -664,15 +664,15 @@ defmodule Compendium.Providers.Registry do
   # wants a UUID. We resolve via the index —
   # GET /v1/entries/:namespace/:kind/:name/:version.
   # Nil ref is fine (namespace-only report); empty string same.
-  defp resolve_entry_id(nil), do: {:ok, nil}
-  defp resolve_entry_id(""), do: {:ok, nil}
+  defp resolve_entry_id(_ctx, nil), do: {:ok, nil}
+  defp resolve_entry_id(_ctx, ""), do: {:ok, nil}
 
-  defp resolve_entry_id(ref) when is_binary(ref) do
+  defp resolve_entry_id(%Context{} = ctx, ref) when is_binary(ref) do
     with {:ok, %Prima.EntryRef{} = r} <- Prima.EntryRef.parse(ref),
          :ok <- Shared.ensure_fully_qualified(r),
          {:ok, entry} <-
            Compendium.Registry.Client.get_entry(
-             Sanctum.system_context(),
+             Sanctum.system_context(ctx.instance),
              r.kind,
              r.namespace,
              r.name,

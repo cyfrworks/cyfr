@@ -4,6 +4,7 @@
 defmodule Compendium.OCI.CacheTest do
   use ExUnit.Case
 
+  alias Arca.Test.SuiteBoot
   alias Compendium.OCI.Cache
 
   describe "blob operations" do
@@ -38,7 +39,7 @@ defmodule Compendium.OCI.CacheTest do
 
       assert :miss = Cache.get_blob(digest)
       # The corrupt entry is removed on detection, not left to be re-read.
-      refute Arca.exists?(Prima.Actor.system(), blob_segments(digest))
+      refute Arca.exists?(Prima.Actor.system(SuiteBoot.instance()), blob_segments(digest))
     end
 
     defp blob_segments("sha256:" <> hex), do: ["cache", "oci", "blobs", "sha256", hex]
@@ -101,7 +102,11 @@ defmodule Compendium.OCI.CacheTest do
       # they may fall in different milliseconds.
       assert expires_at in (before + 300_000)..(later + 300_000)
 
-      refute Arca.exists?(Prima.Actor.system(), ["cache", "oci", "entitlements"])
+      refute Arca.exists?(Prima.Actor.system(SuiteBoot.instance()), [
+               "cache",
+               "oci",
+               "entitlements"
+             ])
     end
   end
 
@@ -111,7 +116,7 @@ defmodule Compendium.OCI.CacheTest do
       digest = Prima.Digest.sha256(content)
       Cache.put_blob(digest, content)
 
-      ctx = Sanctum.system_context()
+      ctx = Sanctum.system_context(SuiteBoot.instance())
       {:ok, leaves} = Arca.list_recursive(Sanctum.Context.actor(ctx), ["cache"])
 
       assert leaves != []
