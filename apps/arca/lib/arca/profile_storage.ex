@@ -24,10 +24,10 @@ defmodule Arca.ProfileStorage do
   alias Arca.Schemas.Profile
 
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
-  def get(%Prima.Actor{athanor_id: athanor_id}, id)
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProfileStorage.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProfileStorage.get", fn ->
       case Arca.Repo.get_by(Profile, id: id, athanor_id: athanor_id) do
         nil -> {:error, :not_found}
         profile -> {:ok, profile}
@@ -40,9 +40,9 @@ defmodule Arca.ProfileStorage do
 
   @doc "Non-revoked profiles for a name-level source ref within an athanor."
   @spec list_for_source(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def list_for_source(%Prima.Actor{athanor_id: athanor_id}, source_ref)
+  def list_for_source(%Prima.Actor{athanor_id: athanor_id} = actor, source_ref)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProfileStorage.list_for_source", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProfileStorage.list_for_source", fn ->
       rows =
         from(p in Profile,
           where: p.source_ref == ^source_ref and p.status != "revoked",
@@ -76,13 +76,15 @@ defmodule Arca.ProfileStorage do
   revocation names its cause (the moduledoc).
   """
   @spec transition(Prima.Actor.t(), String.t(), :any | String.t() | [String.t()], String.t()) ::
-          :ok | {:error, :no_athanor | :not_found | :illegal_transition | :database_error}
-  def transition(%Prima.Actor{athanor_id: athanor_id}, id, from, to)
+          :ok
+          | {:error,
+             :no_athanor | :not_found | :illegal_transition | :database_error | :instance_closed}
+  def transition(%Prima.Actor{athanor_id: athanor_id} = actor, id, from, to)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(to) do
     from = sources(from, to)
 
     if to != "revoked" and from != [] and admitted?(from, to) do
-      Arca.Repo.Errors.with_db_rescue("Arca.ProfileStorage.transition", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ProfileStorage.transition", fn ->
         case Arca.Repo.update_all(
                from(p in Profile, where: p.id == ^id and p.status in ^from)
                |> Arca.QueryHelpers.where_athanor(athanor_id),
@@ -139,13 +141,13 @@ defmodule Arca.ProfileStorage do
   `{:error, :not_found}`.
   """
   @spec revoke_by_person(Prima.Actor.t(), String.t()) ::
-          :ok | {:error, :no_athanor | :not_found | :database_error}
-  def revoke_by_person(%Prima.Actor{athanor_id: athanor_id}, id)
+          :ok | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def revoke_by_person(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
     {:ok, from} = Arca.StatusTransitions.from(:profiles, "revoked")
     standing = from -- ["revoked"]
 
-    Arca.Repo.Errors.with_db_rescue("Arca.ProfileStorage.revoke_by_person", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProfileStorage.revoke_by_person", fn ->
       stamped(fn now ->
         ended =
           from(p in Profile, where: p.id == ^id and p.status in ^standing)
@@ -193,10 +195,10 @@ defmodule Arca.ProfileStorage do
   profile keeps its history.
   """
   @spec revoke_for_source(Prima.Actor.t(), String.t()) ::
-          {:ok, [String.t()]} | {:error, :no_athanor | :database_error}
-  def revoke_for_source(%Prima.Actor{athanor_id: athanor_id}, source_ref)
+          {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def revoke_for_source(%Prima.Actor{athanor_id: athanor_id} = actor, source_ref)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(source_ref) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProfileStorage.revoke_for_source", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProfileStorage.revoke_for_source", fn ->
       stamped(fn now ->
         {_count, ids} =
           from(p in Profile,
@@ -237,9 +239,9 @@ defmodule Arca.ProfileStorage do
   """
   @spec advance_head(Prima.Actor.t(), String.t(), String.t() | nil, String.t()) ::
           :ok | {:error, :no_athanor | :head_moved | term()}
-  def advance_head(%Prima.Actor{athanor_id: athanor_id}, id, expected, new_consent_id)
+  def advance_head(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected, new_consent_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProfileStorage.advance_head", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProfileStorage.advance_head", fn ->
       base =
         from(p in Profile, where: p.id == ^id)
         |> Arca.QueryHelpers.where_athanor(athanor_id)

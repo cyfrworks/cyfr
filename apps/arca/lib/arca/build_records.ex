@@ -35,7 +35,7 @@ defmodule Arca.BuildRecords do
   # restart, dropped task) and no `record_finished/4` is coming.
   @started_grace_ms :timer.hours(1)
 
-  @type refusal :: {:error, :no_athanor | :database_error}
+  @type refusal :: {:error, :no_athanor | :database_error | :instance_closed}
 
   @doc """
   Record a build as started. Overwrites the actor's own stale row with the
@@ -52,7 +52,7 @@ defmodule Arca.BuildRecords do
   def record_started(%Prima.Actor{athanor_id: athanor_id} = actor, build_id, reference)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(build_id) and
              is_binary(reference) do
-    Arca.Repo.Errors.with_db_rescue("Arca.BuildRecords.record_started", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BuildRecords.record_started", fn ->
       start_row(athanor_id, actor.user_id, build_id, reference, DateTime.utc_now())
     end)
     |> Arca.Data.project()
@@ -118,10 +118,10 @@ defmodule Arca.BuildRecords do
   """
   @spec record_finished(Prima.Actor.t(), String.t(), String.t(), map() | String.t()) ::
           :ok | {:error, :not_found} | refusal()
-  def record_finished(%Prima.Actor{athanor_id: athanor_id}, build_id, status, outcome)
+  def record_finished(%Prima.Actor{athanor_id: athanor_id} = actor, build_id, status, outcome)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(build_id) and
              status in ["compiled", "failed"] do
-    Arca.Repo.Errors.with_db_rescue("Arca.BuildRecords.record_finished", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BuildRecords.record_finished", fn ->
       updates =
         case status do
           "compiled" -> [result: Jason.encode!(outcome)]
@@ -148,9 +148,9 @@ defmodule Arca.BuildRecords do
   in left out.
   """
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, map()} | {:error, :not_found} | refusal()
-  def get(%Prima.Actor{athanor_id: athanor_id}, build_id)
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, build_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(build_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.BuildRecords.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BuildRecords.get", fn ->
       case row(athanor_id, build_id) do
         nil -> {:error, :not_found}
         record -> {:ok, to_map(record)}
@@ -171,9 +171,9 @@ defmodule Arca.BuildRecords do
           {:ok, non_neg_integer()} | refusal()
   def prune(actor, keep, opts \\ [])
 
-  def prune(%Prima.Actor{athanor_id: athanor_id}, keep, opts)
+  def prune(%Prima.Actor{athanor_id: athanor_id} = actor, keep, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(keep) and keep >= 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.BuildRecords.prune", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BuildRecords.prune", fn ->
       # Keep the newest rows and recently started builds. Started rows also
       # need an age limit because builds have no lease sweeper. Use a survivor
       # subquery to avoid SQLite's unsupported bare OFFSET.

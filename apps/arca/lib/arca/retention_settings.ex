@@ -35,8 +35,10 @@ defmodule Arca.RetentionSettings do
   ## Tenancy
 
   Every function takes the `Prima.Actor` first and refuses one with no
-  athanor as `{:error, :no_athanor}` before any query. A store that
-  cannot answer is `{:error, :database_error}`.
+  athanor as `{:error, :no_athanor}` before any query, and reads and
+  writes the file of the actor's CYFR: `{:error, :instance_closed}` when
+  it is not open here. A store that cannot answer is
+  `{:error, :database_error}`.
   """
 
   import Ecto.Query, only: [from: 2]
@@ -54,11 +56,13 @@ defmodule Arca.RetentionSettings do
   0}` when it has none.
   """
   @spec get(Prima.Actor.t()) ::
-          {:ok, stored()} | {:error, :no_athanor | :corrupt | :database_error}
+          {:ok, stored()}
+          | {:error, :no_athanor | :corrupt | :database_error | :instance_closed}
   def get(%Prima.Actor{} = actor) do
-    with {:ok, athanor} <- tenant(actor),
-         {:ok, row} <- read(athanor) do
-      decode(row)
+    with {:ok, athanor} <- tenant(actor) do
+      Arca.Instance.bind(actor.instance, fn ->
+        with {:ok, row} <- read(athanor), do: decode(row)
+      end)
     end
   end
 
@@ -70,10 +74,11 @@ defmodule Arca.RetentionSettings do
   """
   @spec patch(Prima.Actor.t(), %{String.t() => non_neg_integer()}) ::
           {:ok, stored()}
-          | {:error, :no_athanor | :corrupt | :database_error | :settings_conflict}
+          | {:error,
+             :no_athanor | :corrupt | :database_error | :settings_conflict | :instance_closed}
   def patch(%Prima.Actor{} = actor, changes) when is_map(changes) do
     with {:ok, athanor} <- tenant(actor) do
-      merge(athanor, changes, @retries)
+      Arca.Instance.bind(actor.instance, fn -> merge(athanor, changes, @retries) end)
     end
   end
 

@@ -79,7 +79,7 @@ defmodule Arca.DirectoryHeads do
 
   # Publishing a head decides which keys this home accepts, so each write
   # first proves this server still owns its slot on the database's clock
-  # (`Arca.Repo.owned/2`): a stale owner publishes nothing.
+  # (`Arca.Repo.owned/3`): a stale owner publishes nothing.
 
   @typedoc "A cached head, as a plain map."
   @type row :: map()
@@ -97,9 +97,9 @@ defmodule Arca.DirectoryHeads do
 
   @doc "The cached head of `identifier`."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error}
-  def get(%Prima.Actor{scope: :platform}, identifier) when is_binary(identifier) do
-    Arca.Repo.Errors.with_db_rescue("Arca.DirectoryHeads.get", fn ->
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
+  def get(%Prima.Actor{scope: :platform} = actor, identifier) when is_binary(identifier) do
+    Arca.Repo.Errors.on_file(actor, "Arca.DirectoryHeads.get", fn ->
       case Arca.Repo.get(DirectoryHead, identifier) do
         nil -> {:error, :not_found}
         head -> {:ok, head}
@@ -118,10 +118,10 @@ defmodule Arca.DirectoryHeads do
   """
   @spec fresh(Prima.Actor.t(), String.t(), pos_integer()) ::
           {:ok, %{head: row(), fresh: boolean()}}
-          | {:error, :not_found | :cross_tenant | :database_error}
-  def fresh(%Prima.Actor{scope: :platform}, identifier, max_age_seconds)
+          | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
+  def fresh(%Prima.Actor{scope: :platform} = actor, identifier, max_age_seconds)
       when is_binary(identifier) and is_integer(max_age_seconds) and max_age_seconds > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.DirectoryHeads.fresh", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.DirectoryHeads.fresh", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       case Arca.Repo.get(DirectoryHead, identifier) do
@@ -146,12 +146,12 @@ defmodule Arca.DirectoryHeads do
   through `advance/5`.
   """
   @spec put(Prima.Actor.t(), map()) :: {:ok, row()} | {:error, term()}
-  def put(%Prima.Actor{scope: :platform, system: true}, attrs) when is_map(attrs) do
+  def put(%Prima.Actor{scope: :platform, system: true} = actor, attrs) when is_map(attrs) do
     attrs = Map.new(attrs)
 
     with :ok <-
            valid(attrs, [:identifier, :genesis, :directory_url, :head_hash, :state, :keys_added]) do
-      Arca.Repo.owned("Arca.DirectoryHeads.put", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.DirectoryHeads.put", fn ->
         now = Arca.ServerMetaStorage.now!()
 
         row = %{
@@ -195,7 +195,7 @@ defmodule Arca.DirectoryHeads do
   @spec advance(Prima.Actor.t(), String.t(), String.t(), map(), [step()]) ::
           {:ok, %{head: row(), retired: retired()}} | {:error, term()}
   def advance(
-        %Prima.Actor{scope: :platform, system: true},
+        %Prima.Actor{scope: :platform, system: true} = actor,
         identifier,
         expected_head,
         attrs,
@@ -207,7 +207,7 @@ defmodule Arca.DirectoryHeads do
 
     with :ok <- valid(attrs, [:genesis, :directory_url, :head_hash, :state, :keys_added]),
          :ok <- valid_steps(steps) do
-      Arca.Repo.owned("Arca.DirectoryHeads.advance", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.DirectoryHeads.advance", fn ->
         advance_in(identifier, expected_head, attrs, steps)
       end)
     end
@@ -222,10 +222,10 @@ defmodule Arca.DirectoryHeads do
   `head_hash` and the account is not gone. `{:error, :stale}` otherwise.
   """
   @spec touch(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :stale | :cross_tenant | :database_error}
-  def touch(%Prima.Actor{scope: :platform, system: true}, identifier, head_hash)
+          {:ok, row()} | {:error, :stale | :cross_tenant | :database_error | :instance_closed}
+  def touch(%Prima.Actor{scope: :platform, system: true} = actor, identifier, head_hash)
       when is_binary(identifier) and is_binary(head_hash) do
-    Arca.Repo.owned("Arca.DirectoryHeads.touch", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.DirectoryHeads.touch", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       from(h in DirectoryHead,
@@ -254,9 +254,9 @@ defmodule Arca.DirectoryHeads do
   """
   @spec gone(Prima.Actor.t(), String.t()) ::
           {:ok, %{head: row(), retired: retired()}} | {:error, term()}
-  def gone(%Prima.Actor{scope: :platform, system: true}, identifier)
+  def gone(%Prima.Actor{scope: :platform, system: true} = actor, identifier)
       when is_binary(identifier) do
-    Arca.Repo.owned("Arca.DirectoryHeads.gone", fn -> gone_in(identifier) end)
+    Arca.Repo.owned(actor.instance, "Arca.DirectoryHeads.gone", fn -> gone_in(identifier) end)
   end
 
   def gone(%Prima.Actor{}, _identifier), do: {:error, :cross_tenant}
@@ -273,10 +273,10 @@ defmodule Arca.DirectoryHeads do
   delete reaches, so one a refresh has just verified stays.
   """
   @spec sweep(Prima.Actor.t(), pos_integer(), pos_integer()) ::
-          {:ok, non_neg_integer()} | {:error, :cross_tenant | :database_error}
-  def sweep(%Prima.Actor{scope: :platform, system: true}, older_than_ms, limit)
+          {:ok, non_neg_integer()} | {:error, :cross_tenant | :database_error | :instance_closed}
+  def sweep(%Prima.Actor{scope: :platform, system: true} = actor, older_than_ms, limit)
       when is_integer(older_than_ms) and older_than_ms > 0 and is_integer(limit) and limit > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.DirectoryHeads.sweep", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.DirectoryHeads.sweep", fn ->
       Arca.Repo.locking_transaction(fn -> unheld_swept(older_than_ms, limit) end)
     end)
   end
@@ -293,6 +293,8 @@ defmodule Arca.DirectoryHeads do
   # name: `:stale_head`, as for any other head.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   def fence!(user_id, head) when is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
     lock_person!(user_id)
 
     cached =
@@ -316,6 +318,8 @@ defmodule Arca.DirectoryHeads do
   # The person's row, locked: the first lock of every standing order.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   def lock_person!(user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
     from(u in User, where: u.id == ^user_id, select: u.id)
     |> Arca.Repo.one()
   end

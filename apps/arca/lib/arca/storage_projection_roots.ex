@@ -62,6 +62,8 @@ defmodule Arca.StorageProjectionRoots do
   # the change it stamps back with it.
   def advance!(%Prima.Actor{} = actor, root, %{unit_key: unit_key} = change)
       when is_binary(root) and is_binary(unit_key) do
+    Arca.Repo.Errors.bound!(actor)
+
     athanor = athanor!(actor, "advance!/3")
 
     unless Arca.Repo.in_transaction?() do
@@ -93,10 +95,10 @@ defmodule Arca.StorageProjectionRoots do
   store cannot answer.
   """
   @spec epoch(Prima.Actor.t(), String.t()) ::
-          {:ok, standing()} | {:error, :no_athanor | :unavailable}
+          {:ok, standing()} | {:error, :no_athanor | :unavailable | :instance_closed}
   def epoch(%Prima.Actor{} = actor, root) when is_binary(root) do
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("epoch", fn ->
+      rescuing_db(actor, "epoch", fn ->
         Arca.Repo.read_transaction(fn -> standing(athanor, root) end)
       end)
     end
@@ -107,6 +109,8 @@ defmodule Arca.StorageProjectionRoots do
   @spec standing(String.t(), String.t()) :: standing()
   # arca:db-raise-ok a read inside the caller's transaction, which rescues.
   def standing(athanor, root) do
+    Arca.Repo.Errors.bound!()
+
     from(r in where_athanor(StorageProjectionRoot, athanor),
       where: r.root == ^root,
       select: %{epoch: r.epoch, acknowledged_epoch: r.acknowledged_epoch}
@@ -169,8 +173,9 @@ defmodule Arca.StorageProjectionRoots do
     end
   end
 
-  defp rescuing_db(entry, fun) do
-    case Arca.Repo.Errors.with_db_rescue("Arca.StorageProjectionRoots.#{entry}", fun) do
+  # Bound to the actor's CYFR, whose file holds the rows.
+  defp rescuing_db(actor, entry, fun) do
+    case Arca.Repo.Errors.on_file(actor, "Arca.StorageProjectionRoots.#{entry}", fun) do
       {:error, :database_error} -> {:error, :unavailable}
       answer -> answer
     end

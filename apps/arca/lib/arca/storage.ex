@@ -36,7 +36,7 @@ defmodule Arca.Storage do
   | E | Repo-local code generation | The output is a source file under version control, never an athanor's tree; there is no tenant, adapter or context in reach. | `Mix.Tasks.Ops.Gen.Cli` |
 
   Any code that doesn't fit one of these groups must use `Arca` (which dispatches
-  to the configured adapter via `Application.get_env(:arca, :storage_adapter, ...)`).
+  to the bound CYFR's adapter, `configured_adapter/0`).
 
   ## Path Scoping
 
@@ -78,8 +78,8 @@ defmodule Arca.Storage do
 
   ## Storage Structure
 
-  One runtime root (`:base_path`, default `data/`; an object-store adapter
-  mirrors the same key shape under its configured prefix):
+  One runtime root per CYFR, its storage (`storage!/0`): a local root, or
+  an object store that mirrors the same key shape under its prefix:
 
       data/
       ├── cyfr.db                        # SQLite database (all structured data)
@@ -111,7 +111,7 @@ defmodule Arca.Storage do
 
   Two trees, two lifetimes — the split is load-bearing, never merge them:
 
-  - everything under `:base_path` is **mutable state**: volume-mounted,
+  - everything under a CYFR's storage root is **mutable state**: volume-mounted,
     backed up, gitignored (CI asserts it), owned by athanors or the server.
   - everything under `:seed_path` is **install media**: git-tracked or
     image-baked, read-only at this facade and at every adapter. A new
@@ -133,21 +133,25 @@ defmodule Arca.Storage do
 
   ## Implementations
 
-  - `Arca.Adapters.Local` - filesystem storage (the default)
-  - a configured object-store adapter - S3-compatible storage, selected via
-    `config :arca, :storage_adapter`
+  - `Arca.Adapters.Local` - filesystem storage, for a CYFR whose storage
+    is a local root
+  - `Arca.Adapters.S3` - S3-compatible storage, for a CYFR whose storage
+    is an object store
+
+  `configured_adapter/0` picks one by the bound CYFR's storage
+  (`storage!/0`).
 
   > #### Deployment isolation {: .warning}
   >
-  > **Two deployments must not share a storage root.** Use separate
-  > filesystem paths (`base_path` config) or separate object-store
-  > buckets/prefixes. Single-deployment-per-root is the assumed topology.
+  > **Two CYFRs must not share a storage root.** Each opening names its
+  > own filesystem path or object-store bucket/prefix
+  > (`Arca.Instance.Target`).
 
   ## Tenancy
 
   Tenant-scoped paths use the athanor id built by `tenant_segments/1`.
-  Every athanor on a server shares one storage root (filesystem path or
-  object-store bucket prefix); isolation comes from the athanor segment.
+  Every athanor of a CYFR shares that CYFR's storage root (filesystem path
+  or object-store bucket prefix); isolation comes from the athanor segment.
 
   `Prima.Actor.user_id` (a person's `usr_…`, or a synthetic principal
   such as `"webhook:<slug>"`) and `namespace` are identity
@@ -157,9 +161,9 @@ defmodule Arca.Storage do
 
   ## Usage
 
-  Services use the main `Arca` module which dispatches to the configured adapter:
+  Services use the main `Arca` module which dispatches to the bound CYFR's adapter:
 
-      actor = Prima.Actor.in_athanor("ath_test")
+      actor = Prima.Actor.in_athanor(instance, "ath_test")
 
       # Tenant-scoped (auto-prefixed with {athanor_id}/)
       Arca.put(actor, ["data", "notes.txt"], content)
@@ -232,10 +236,12 @@ defmodule Arca.Storage do
   #   `:system` is the server's own and is not shown at all.
   #
   # The volume holds more than Arca paths: `cyfr.db` (+ WAL/SHM) lives
-  # inside `:base_path`, and Caddy keeps its own named volumes — none of
+  # inside a local storage root (`storage!/0`), and Caddy keeps its own named volumes — none of
   # them are, or should become, rows here.
   # Arca addresses tenant and global blobs; everything else on the volume
   # is another program's file.
+  require Prima.TestSeam
+
   @entries_root hd(Prima.EntryPath.base_prefix())
 
   @layout [
@@ -282,14 +288,45 @@ defmodule Arca.Storage do
   ]
 
   @doc """
-  The configured tenant adapter — the one spelling of the
-  `:storage_adapter` read and its Local default, shared by the `Arca`
-  facade and the `Arca.Overlay` decorator so the two can never disagree
-  about the fallback.
+  The adapter of the CYFR the calling process is bound to, by its storage
+  (`storage!/0`): `Arca.Adapters.Local` for a local root,
+  `Arca.Adapters.S3` for the object store. The one spelling, shared by
+  the `Arca` facade and the `Arca.Overlay` decorator so the two can never
+  disagree. A test build may name another (`:test_storage_adapter`, a
+  test seam: `Prima.TestSeam`), for a fault double.
   """
   @spec configured_adapter() :: module()
   def configured_adapter do
-    Application.get_env(:arca, :storage_adapter, Arca.Adapters.Local)
+    Prima.TestSeam.value(nil, fn -> Application.get_env(:arca, :test_storage_adapter) end) ||
+      adapter_of(storage!())
+  end
+
+  defp adapter_of({:local, _root}), do: Arca.Adapters.Local
+  defp adapter_of({:s3, _options}), do: Arca.Adapters.S3
+
+  @doc """
+  The storage of the CYFR the calling process is bound to
+  (`Arca.Instance.binding/0`), as its opening was given it
+  (`Arca.Instance.Target`): `{:local, root}` or `{:s3, options}`. Every
+  root a storage call resolves comes from here, so one CYFR's call never
+  reaches another's tree. Raises `ArgumentError` outside a binding of an
+  open CYFR, as a repo call does. A test build may name another
+  (`:test_storage`, a test seam: `Prima.TestSeam`).
+  """
+  @spec storage!() :: Arca.Instance.Target.storage()
+  def storage! do
+    Prima.TestSeam.value(nil, fn -> Application.get_env(:arca, :test_storage) end) ||
+      bound_storage!()
+  end
+
+  defp bound_storage! do
+    with {:ok, %Prima.Instance{} = instance, _role} <- Arca.Instance.binding(),
+         {:ok, %Arca.Instance.Target{storage: storage}} <- Arca.Instance.target(instance) do
+      storage
+    else
+      _unbound_or_closed ->
+        raise ArgumentError, "a storage call outside a binding of an open CYFR"
+    end
   end
 
   @doc """
@@ -861,7 +898,10 @@ defmodule Arca.Storage do
   """
   @spec read_subtree_via(module(), Prima.Actor.t(), path(), keyword()) ::
           {:ok, [{path(), binary()}]} | error()
-  def read_subtree_via(adapter, %Prima.Actor{} = actor, path, opts \\ []) do
+  def read_subtree_via(adapter, %Prima.Actor{} = actor, path, opts \\ []),
+    do: Arca.Instance.bind(actor.instance, fn -> subtree_via(adapter, actor, path, opts) end)
+
+  defp subtree_via(adapter, actor, path, opts) do
     with {:ok, leaf_segments} <- adapter.list_recursive(actor, path) do
       case leaf_segments do
         [] ->
@@ -879,8 +919,12 @@ defmodule Arca.Storage do
           # hung or crashed per-leaf read into a typed error instead of
           # killing the caller — the contract promises a tuple, and the
           # callers of a bulk read are request handlers, not supervisors.
+          # A binding is the process's own, so each task binds again.
           leaves
-          |> Task.async_stream(fn segs -> {segs, adapter.get(actor, segs)} end,
+          |> Task.async_stream(
+            fn segs ->
+              {segs, Arca.Instance.bind(actor.instance, fn -> adapter.get(actor, segs) end)}
+            end,
             max_concurrency: concurrency,
             timeout: Keyword.get(opts, :timeout, 30_000),
             on_timeout: :kill_task,
@@ -949,7 +993,7 @@ defmodule Arca.Storage do
   age in seconds, answering how many were removed. Local's write-then-
   rename discipline leaves `.tmp.<n>` files behind on a crash; an adapter
   with no in-flight artifacts to reclaim (an object store) simply does not
-  export this — `Arca.sweep_stale_tmp/0` answers `{:ok, 0}` without
+  export this — `Arca.sweep_stale_tmp/1` answers `{:ok, 0}` without
   asking.
   """
   @callback sweep_stale_tmp(non_neg_integer()) :: {:ok, non_neg_integer()} | {:error, term()}
@@ -1064,7 +1108,8 @@ defmodule Arca.Storage do
   @optional_callbacks sweep_stale_tmp: 1, replace_tree: 3, last_modified: 2
 
   @doc """
-  `c:put_if_none_match/3` on the configured adapter. A thin dispatch: the
+  `c:put_if_none_match/3` on the adapter of the actor's CYFR, bound to it.
+  A thin dispatch: the
   caller owns path authorization, the storage cap and usage accounting,
   as `Arca.mutating/5` does for a plain write. A gated conditional write
   is `Arca.put_if_match/5`.
@@ -1072,40 +1117,46 @@ defmodule Arca.Storage do
   @spec put_if_none_match(Prima.Actor.t(), path(), iodata()) ::
           {:ok, precondition()} | {:error, :exists | :unsupported | term()}
   def put_if_none_match(%Prima.Actor{} = actor, path, content),
-    do: configured_adapter().put_if_none_match(actor, path, content)
+    do: on_storage(actor, & &1.put_if_none_match(actor, path, content))
 
-  @doc "`c:put_if_match/4` on the configured adapter. A thin dispatch, as `put_if_none_match/3`."
+  @doc "`c:put_if_match/4` on the actor's adapter: a thin dispatch, as `put_if_none_match/3`."
   @spec put_if_match(Prima.Actor.t(), path(), iodata(), precondition()) ::
           {:ok, precondition()}
           | {:error, :precondition_failed | :missing | :unsupported | term()}
   def put_if_match(%Prima.Actor{} = actor, path, content, precondition),
-    do: configured_adapter().put_if_match(actor, path, content, precondition)
+    do: on_storage(actor, & &1.put_if_match(actor, path, content, precondition))
 
-  @doc "`c:get_for_update/2` on the configured adapter. A thin dispatch, as `put_if_none_match/3`."
+  @doc "`c:get_for_update/2` on the actor's adapter: a thin dispatch, as `put_if_none_match/3`."
   @spec get_for_update(Prima.Actor.t(), path()) ::
           {:ok, binary(), precondition()} | {:error, :not_found | :unsupported | term()}
   def get_for_update(%Prima.Actor{} = actor, path),
-    do: configured_adapter().get_for_update(actor, path)
+    do: on_storage(actor, & &1.get_for_update(actor, path))
 
-  @doc "`c:list_prefix/2` on the configured adapter. A thin dispatch, as `put_if_none_match/3`."
+  @doc "`c:list_prefix/2` on the actor's adapter: a thin dispatch, as `put_if_none_match/3`."
   @spec list_prefix(Prima.Actor.t(), path()) :: {:ok, [path()]} | {:error, term()}
   def list_prefix(%Prima.Actor{} = actor, prefix),
-    do: configured_adapter().list_prefix(actor, prefix)
+    do: on_storage(actor, & &1.list_prefix(actor, prefix))
 
   @doc """
-  `c:last_modified/2` on the configured adapter, `{:error, :unsupported}`
+  `c:last_modified/2` on the actor's CYFR's adapter, `{:error, :unsupported}`
   from one that does not export it. A thin dispatch, as
   `put_if_none_match/3`.
   """
   @spec last_modified(Prima.Actor.t(), path()) ::
           {:ok, DateTime.t()} | {:error, :not_found | :unsupported | term()}
   def last_modified(%Prima.Actor{} = actor, path) do
-    adapter = configured_adapter()
-
-    if Code.ensure_loaded?(adapter) and function_exported?(adapter, :last_modified, 2),
-      do: adapter.last_modified(actor, path),
-      else: {:error, :unsupported}
+    on_storage(actor, fn adapter ->
+      if Code.ensure_loaded?(adapter) and function_exported?(adapter, :last_modified, 2),
+        do: adapter.last_modified(actor, path),
+        else: {:error, :unsupported}
+    end)
   end
+
+  # A dispatch runs bound to the actor's CYFR, whose storage names the
+  # adapter and its root; `{:error, :instance_closed}` when that opening
+  # is not open here.
+  defp on_storage(%Prima.Actor{instance: instance}, fun),
+    do: Arca.Instance.bind(instance, fn -> fun.(configured_adapter()) end)
 
   # ---------------------------------------------------------------------------
   # Staging for a fenced publication
@@ -1173,17 +1224,19 @@ defmodule Arca.Storage do
   """
   @spec stage(Prima.Actor.t(), String.t(), binary() | Enumerable.t()) ::
           {:ok, String.t()}
-          | {:error, :no_athanor | :expired | :database_error | term()}
+          | {:error, :no_athanor | :expired | :database_error | :instance_closed | term()}
   def stage(%Prima.Actor{athanor_id: athanor_id} = actor, attempt, content)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(attempt) and attempt != "" do
     if athanor_ready?(actor) do
       id = ulid()
       path = [@staging_root, id]
 
-      with :ok <- reserve(actor, id, attempt, path),
-           :ok <- stage_bytes(actor, id, path, content) do
-        {:ok, id}
-      end
+      Arca.Instance.bind(actor.instance, fn ->
+        with :ok <- reserve(actor, id, attempt, path),
+             :ok <- stage_bytes(actor, id, path, content) do
+          {:ok, id}
+        end
+      end)
     else
       {:error, :no_athanor}
     end
@@ -1200,10 +1253,10 @@ defmodule Arca.Storage do
   reclaimed, or never staged.
   """
   @spec cancel_stage(Prima.Actor.t(), String.t()) ::
-          :ok | {:error, :not_found | :no_athanor | :database_error}
+          :ok | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def cancel_stage(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Storage.cancel_stage", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Storage.cancel_stage", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       reserved(actor, id)

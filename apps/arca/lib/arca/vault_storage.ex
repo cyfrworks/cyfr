@@ -152,7 +152,7 @@ defmodule Arca.VaultStorage do
   @typedoc "The shares of the entry a status write or a tombstone revoked."
   @type ended :: %{revoked_share_ids: [String.t()]}
 
-  @type refusal :: {:error, :no_athanor | :database_error}
+  @type refusal :: {:error, :no_athanor | :database_error | :instance_closed}
 
   # What a binding move may write. `oauth_endpoints` is not among them: an
   # OAuth entry's endpoints are fixed when it is created.
@@ -180,7 +180,7 @@ defmodule Arca.VaultStorage do
   becomes it in the same transaction.
 
   `opts` may name the issuance the entry is written under (`lock:` and
-  `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the row is then
+  `verify:`, `Arca.SecurityTransitions.Issuance.held/3`): the row is then
   inserted in that transaction, once the caller's standing rows are
   locked and its policy agrees, and a refusal writes nothing. Either way
   it is written only by a server that still owns its slot, and a stale
@@ -202,8 +202,8 @@ defmodule Arca.VaultStorage do
     end
 
     with :ok <- destination_attr(attrs) do
-      Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.put", fn ->
-        Arca.SecurityTransitions.Issuance.held(opts, fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.put", fn ->
+        Arca.SecurityTransitions.Issuance.held(actor.instance, opts, fn ->
           transact(fn -> insert(actor, attrs) end)
         end)
       end)
@@ -282,8 +282,9 @@ defmodule Arca.VaultStorage do
   @doc "The entry with this id in the actor's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, entry()} | {:error, :not_found} | refusal()
-  def get(%Prima.Actor{athanor_id: athanor_id}, id) when resolved(athanor_id) and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.get", fn ->
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
+      when resolved(athanor_id) and is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.get", fn ->
       # Not found and belongs-to-another-athanor are deliberately the same
       # answer: a distinct error would tell a caller that an id it guessed
       # exists somewhere else.
@@ -299,9 +300,9 @@ defmodule Arca.VaultStorage do
   @doc "The living entry with this name in the actor's athanor, if any."
   @spec get_by_name(Prima.Actor.t(), String.t()) ::
           {:ok, entry()} | {:error, :not_found} | refusal()
-  def get_by_name(%Prima.Actor{athanor_id: athanor_id}, name)
+  def get_by_name(%Prima.Actor{athanor_id: athanor_id} = actor, name)
       when resolved(athanor_id) and is_binary(name) do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.get_by_name", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.get_by_name", fn ->
       row =
         from(v in VaultEntry, where: v.name == ^name and v.status != "tombstoned")
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -319,8 +320,8 @@ defmodule Arca.VaultStorage do
 
   @doc "Living entries in the actor's athanor: every one not tombstoned."
   @spec list(Prima.Actor.t()) :: {:ok, [entry()]} | refusal()
-  def list(%Prima.Actor{athanor_id: athanor_id}) when resolved(athanor_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.list", fn ->
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor) when resolved(athanor_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.list", fn ->
       query =
         from(v in VaultEntry, where: v.status != "tombstoned", order_by: v.name)
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -334,9 +335,9 @@ defmodule Arca.VaultStorage do
   @doc "Update the mutable label. Everything else has its own verb."
   @spec update_meta(Prima.Actor.t(), String.t(), %{name: String.t()}) ::
           :ok | {:error, :not_found} | refusal()
-  def update_meta(%Prima.Actor{athanor_id: athanor_id}, id, %{name: name})
+  def update_meta(%Prima.Actor{athanor_id: athanor_id} = actor, id, %{name: name})
       when resolved(athanor_id) and is_binary(id) and is_binary(name) and name != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.update_meta", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.update_meta", fn ->
       write(athanor_id, id, name: name, updated_at: now())
     end)
   end
@@ -364,7 +365,7 @@ defmodule Arca.VaultStorage do
       when resolved(athanor_id) and is_binary(id) and is_binary(status) do
     case Arca.StatusTransitions.from(:credentials, status) do
       {:ok, from} ->
-        Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.set_status", fn ->
+        Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.set_status", fn ->
           query =
             from(v in VaultEntry, where: v.id == ^id and v.status in ^from)
             |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -397,7 +398,7 @@ defmodule Arca.VaultStorage do
           {:ok, ended()} | {:error, :not_found} | refusal()
   def tombstone(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when resolved(athanor_id) and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.tombstone", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.tombstone", fn ->
       transact(fn ->
         with :ok <-
                write(athanor_id, id, status: "tombstoned", sealed_payload: nil, updated_at: now()),
@@ -452,7 +453,7 @@ defmodule Arca.VaultStorage do
   def move_binding(actor, id, from_digest, changes, blocked_status, opts \\ [])
 
   def move_binding(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         id,
         from_digest,
         changes,
@@ -465,10 +466,10 @@ defmodule Arca.VaultStorage do
     verify = Keyword.get(opts, :verify, fn -> :ok end)
 
     with :ok <- movable(changes) do
-      Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.move_binding", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.move_binding", fn ->
         transact(fn ->
           with :ok <- verify.() do
-            rebind(athanor_id, id, %{
+            rebind(actor, id, %{
               from_digest: from_digest,
               changes: changes,
               blocked_status: blocked_status
@@ -500,10 +501,10 @@ defmodule Arca.VaultStorage do
   """
   @spec rotate_payload(Prima.Actor.t(), String.t(), non_neg_integer(), binary()) ::
           :ok | {:error, :payload_conflict | {:entry_unavailable, String.t()}} | refusal()
-  def rotate_payload(%Prima.Actor{athanor_id: athanor_id}, id, expected_rev, sealed)
+  def rotate_payload(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected_rev, sealed)
       when resolved(athanor_id) and is_binary(id) and is_integer(expected_rev) and
              expected_rev >= 0 and is_binary(sealed) do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.rotate_payload", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.rotate_payload", fn ->
       cas_payload(athanor_id, id, expected_rev, sealed)
     end)
   end
@@ -552,7 +553,7 @@ defmodule Arca.VaultStorage do
   flip and the binding move with it, and never the reverse.
 
   `opts` may name the issuance the material is written under (`lock:` and
-  `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the writes then
+  `verify:`, `Arca.SecurityTransitions.Issuance.held/3`): the writes then
   run in that transaction, once the caller's standing rows are locked and
   its policy agrees, and a refusal writes none of them. Either way they
   are written only by a server that still owns its slot, and a stale
@@ -577,7 +578,7 @@ defmodule Arca.VaultStorage do
   def commit_payload(actor, id, plan, opts \\ [])
 
   def commit_payload(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         id,
         %{
           expected_rev: expected_rev,
@@ -594,7 +595,7 @@ defmodule Arca.VaultStorage do
     commit = fn ->
       with :ok <- still_living(athanor_id, id),
            :ok <- maybe_status(athanor_id, id, status),
-           {:ok, moved} <- maybe_rebind(athanor_id, id, rebind),
+           {:ok, moved} <- maybe_rebind(actor, id, rebind),
            :ok <- cas_payload(athanor_id, id, expected_rev, sealed) do
         {:ok, Map.put(moved, :payload_rev, expected_rev + 1)}
       end
@@ -602,8 +603,8 @@ defmodule Arca.VaultStorage do
 
     with :ok <- plan_status(status),
          :ok <- movable_plan(rebind) do
-      Arca.Repo.Errors.with_db_rescue("Arca.VaultStorage.commit_payload", fn ->
-        Arca.SecurityTransitions.Issuance.held(opts, commit)
+      Arca.Repo.Errors.on_file(actor, "Arca.VaultStorage.commit_payload", fn ->
+        Arca.SecurityTransitions.Issuance.held(actor.instance, opts, commit)
       end)
     end
   end
@@ -626,9 +627,9 @@ defmodule Arca.VaultStorage do
 
   @doc "Mark an entry read now — bookkeeping, written behind by `Arca.RecordSink`."
   @spec touch_last_used(Prima.Actor.t(), String.t()) :: :ok | {:error, :no_athanor}
-  def touch_last_used(%Prima.Actor{athanor_id: athanor_id}, id)
+  def touch_last_used(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when resolved(athanor_id) and is_binary(id) do
-    Arca.RecordSink.enqueue({:vault_touch, athanor_id, id})
+    Arca.RecordSink.enqueue(actor.instance, {:vault_touch, athanor_id, id})
   end
 
   def touch_last_used(%Prima.Actor{}, id) when is_binary(id),
@@ -723,9 +724,9 @@ defmodule Arca.VaultStorage do
     |> Arca.Repo.one()
   end
 
-  defp maybe_rebind(_athanor_id, _id, nil), do: {:ok, %{affected: [], rebound_share_ids: []}}
+  defp maybe_rebind(_actor, _id, nil), do: {:ok, %{affected: [], rebound_share_ids: []}}
 
-  defp maybe_rebind(athanor_id, id, %{} = rebind), do: rebind(athanor_id, id, rebind)
+  defp maybe_rebind(actor, id, %{} = rebind), do: rebind(actor, id, rebind)
 
   # What a binding move may not carry, refused before any write: the OAuth
   # endpoints, fixed at creation, and a destination that is not a
@@ -747,7 +748,7 @@ defmodule Arca.VaultStorage do
   # The entry is held by the compare-and-set's write from here on, so a
   # share created against it waits and reads the moved row, and the shares
   # read next are the ones the move carries.
-  defp rebind(athanor_id, id, %{
+  defp rebind(%Prima.Actor{athanor_id: athanor_id} = actor, id, %{
          from_digest: from_digest,
          changes: changes,
          blocked_status: blocked_status
@@ -757,7 +758,7 @@ defmodule Arca.VaultStorage do
          :ok <- shareable_while_shared(id, changes, share_ids),
          {:ok, blocked} <-
            Arca.ConsentStorage.block_dependents(
-             Prima.Actor.in_athanor(athanor_id),
+             Prima.Actor.in_athanor(actor.instance, athanor_id),
              {athanor_id, id},
              share_ids,
              blocked_status

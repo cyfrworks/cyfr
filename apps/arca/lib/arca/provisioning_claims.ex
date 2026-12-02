@@ -47,12 +47,12 @@ defmodule Arca.ProvisioningClaims do
   # many rounds whoever keeps winning holds it.
   @rounds 3
 
-  @type refusal :: {:error, :no_athanor | :database_error}
+  @type refusal :: {:error, :no_athanor | :database_error | :instance_closed}
 
   @doc """
   Take the actor's athanor's claim for `owner`, entering through
   `entry_kind`, for `lease_ms`, under the claiming server's `slot`
-  (`Arca.ControlPlane.member_slot/0`).
+  (`Arca.ControlPlane.member_slot/1`).
 
   The slot is verified live in the take's own transaction before the row
   is read (`Arca.ControlPlane.verify_held/1`; the transaction holds the
@@ -72,11 +72,11 @@ defmodule Arca.ProvisioningClaims do
           Arca.ControlPlane.slot() | :none
         ) ::
           {:ok, map()} | {:busy, map()} | {:error, :not_owner} | refusal()
-  def claim(%Prima.Actor{athanor_id: athanor_id}, owner, entry_kind, lease_ms, slot)
+  def claim(%Prima.Actor{athanor_id: athanor_id} = actor, owner, entry_kind, lease_ms, slot)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(owner) and
              is_binary(entry_kind) and
              is_integer(lease_ms) and lease_ms > 0 do
-    with :ok <- Arca.ControlPlane.claimable() do
+    with :ok <- Arca.ControlPlane.claimable(actor.instance) do
       if entry_kind not in ProvisioningClaim.entry_kinds(),
         do:
           raise(
@@ -84,7 +84,7 @@ defmodule Arca.ProvisioningClaims do
             "unknown provisioning entry kind #{Prima.LoggerContext.shape(entry_kind)}"
           )
 
-      Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.claim", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.ProvisioningClaims.claim", fn ->
         Arca.Repo.locking_transaction(fn ->
           with :ok <- Arca.ControlPlane.verify_held(slot),
                true <- slot_owns?(slot, owner) do
@@ -130,10 +130,10 @@ defmodule Arca.ProvisioningClaims do
           Arca.ControlPlane.slot() | :none
         ) ::
           :ok | :stale | {:error, :not_owner} | refusal()
-  def renew(%Prima.Actor{athanor_id: athanor_id}, owner, fence, lease_ms, slot)
+  def renew(%Prima.Actor{athanor_id: athanor_id} = actor, owner, fence, lease_ms, slot)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(owner) and is_integer(fence) and
              is_integer(lease_ms) and lease_ms > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.renew", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProvisioningClaims.renew", fn ->
       under_slot(slot, fn ->
         now = now()
 
@@ -190,7 +190,7 @@ defmodule Arca.ProvisioningClaims do
       do:
         raise(ArgumentError, "unknown provisioning outcome #{Prima.LoggerContext.shape(outcome)}")
 
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.settle", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProvisioningClaims.settle", fn ->
       under_slot(slot, fn ->
         with :ok <- write_outcome(athanor_id, owner, fence, outcome, detail) do
           stamp(actor, stamps)
@@ -212,9 +212,9 @@ defmodule Arca.ProvisioningClaims do
   publishes nothing by giving the claim back.
   """
   @spec release(Prima.Actor.t(), String.t(), pos_integer()) :: :ok | :stale | refusal()
-  def release(%Prima.Actor{athanor_id: athanor_id}, owner, fence)
+  def release(%Prima.Actor{athanor_id: athanor_id} = actor, owner, fence)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(owner) and is_integer(fence) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.release", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProvisioningClaims.release", fn ->
       write_outcome(athanor_id, owner, fence, "released", nil)
     end)
   end
@@ -224,9 +224,9 @@ defmodule Arca.ProvisioningClaims do
   @doc "The athanor's claim row as it reads now."
   @spec current(Prima.Actor.t()) ::
           {:ok, map()} | {:error, :not_found} | refusal()
-  def current(%Prima.Actor{athanor_id: athanor_id})
+  def current(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.current", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ProvisioningClaims.current", fn ->
       case read(athanor_id) do
         nil -> {:error, :not_found}
         claim -> {:ok, claim}
@@ -260,8 +260,10 @@ defmodule Arca.ProvisioningClaims do
   @spec hold?(Prima.Actor.t(), String.t(), pos_integer(), Arca.ControlPlane.slot() | :none) ::
           boolean()
   # arca:db-raise-ok inside the caller's locking transaction
-  def hold?(%Prima.Actor{athanor_id: athanor_id}, owner, fence, slot)
+  def hold?(%Prima.Actor{athanor_id: athanor_id} = actor, owner, fence, slot)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(owner) and is_integer(fence) do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.ControlPlane.verify_held(slot) == :ok and
       athanor_id
       |> held(owner, fence)
@@ -275,32 +277,34 @@ defmodule Arca.ProvisioningClaims do
 
   @doc """
   Whether `claim`, as `claim/5` or `current/1` answered it, still stands on
-  the lease clock: unsettled, its lease not run out.
+  the lease clock of `instance`'s database: unsettled, its lease not run
+  out.
   """
-  @spec live?(map()) :: boolean()
-  def live?(%{outcome: _, lease_until: %DateTime{}} = claim) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.live?", false, fn ->
-      live?(claim, now())
+  @spec live?(Prima.Instance.t(), map()) :: boolean()
+  def live?(%Prima.Instance{} = instance, %{outcome: _, lease_until: %DateTime{}} = claim) do
+    Arca.Repo.Errors.on_file(instance, "Arca.ProvisioningClaims.live?", false, fn ->
+      live_at?(claim, now())
     end)
   end
 
   @doc """
-  How long ago, in milliseconds on the lease clock, `claim` was last
-  written — what a backoff after a settled failure is measured on.
+  How long ago, in milliseconds on the lease clock of `instance`'s
+  database, `claim` was last written — what a backoff after a settled
+  failure is measured on.
   """
-  @spec age_ms(map()) :: integer()
-  def age_ms(%{updated_at: %DateTime{} = at}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.age_ms", 0, fn ->
+  @spec age_ms(Prima.Instance.t(), map()) :: integer()
+  def age_ms(%Prima.Instance{} = instance, %{updated_at: %DateTime{} = at}) do
+    Arca.Repo.Errors.on_file(instance, "Arca.ProvisioningClaims.age_ms", 0, fn ->
       DateTime.diff(now(), at, :millisecond)
     end)
   end
 
   # ---- internal --------------------------------------------------------------
 
-  defp live?(%{outcome: nil, lease_until: until}, now),
+  defp live_at?(%{outcome: nil, lease_until: until}, now),
     do: DateTime.compare(until, now) == :gt
 
-  defp live?(%{}, _now), do: false
+  defp live_at?(%{}, _now), do: false
 
   defp take(athanor_id, _owner, _entry_kind, _lease_ms, 0) do
     case read(athanor_id) do
@@ -320,10 +324,10 @@ defmodule Arca.ProvisioningClaims do
 
       %ProvisioningClaim{} = claim ->
         cond do
-          live?(claim, now) and claim.owner == owner ->
+          live_at?(claim, now) and claim.owner == owner ->
             {:ok, claim}
 
-          live?(claim, now) ->
+          live_at?(claim, now) ->
             {:busy, claim}
 
           take_over(claim, owner, entry_kind, lease_ms, now) ->
@@ -414,7 +418,7 @@ defmodule Arca.ProvisioningClaims do
   # `write` in one locking transaction that first verifies `slot` live, as
   # `claim/5` does: a slot that is not the server's rolls back as
   # `{:error, :not_owner}` with nothing written. The public entry that
-  # calls it holds the `with_db_rescue`, as the row-plane convention has it
+  # calls it holds the `on_file`, as the row-plane convention has it
   # (`Arca.DbRescueCoverageTest` reads each public entry's own body).
   defp under_slot(slot, write) do
     Arca.Repo.locking_transaction(fn ->
@@ -436,6 +440,6 @@ defmodule Arca.ProvisioningClaims do
 
   # The database's lease clock, shared with every other leased row.
   # It raises when the store cannot answer, which each entry point's
-  # `with_db_rescue` turns into this module's own refusal.
+  # `on_file` turns into this module's own refusal.
   defp now, do: Arca.ServerMetaStorage.now!()
 end

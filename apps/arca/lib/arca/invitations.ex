@@ -60,15 +60,21 @@ defmodule Arca.Invitations do
   read from their row (the module doc).
 
   An invitation widens who reaches this CYFR, so it is written only by
-  the server holding the control plane's slot (`Arca.Repo.owned/2`).
+  the server holding the control plane's slot (`Arca.Repo.owned/3`).
   """
   @spec insert(Prima.Actor.t(), map()) ::
           {:ok, row()}
-          | {:error, :conflict | {:invalid, map()} | :cross_tenant | :not_owner | :database_error}
+          | {:error,
+             :conflict
+             | {:invalid, map()}
+             | :cross_tenant
+             | :not_owner
+             | :database_error
+             | :instance_closed}
   # arca:unscoped-ok an invitation is to this CYFR; it names at most a shared thread.
-  def insert(%Prima.Actor{scope: :platform}, attrs) when is_map(attrs) do
+  def insert(%Prima.Actor{scope: :platform} = actor, attrs) when is_map(attrs) do
     with {:ok, fields} <- fields(Map.new(attrs)) do
-      Arca.Repo.owned("Arca.Invitations.insert", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.Invitations.insert", fn ->
         with {:ok, generation} <- issuer_generation(fields.issued_by) do
           now = Arca.ServerMetaStorage.now!()
 
@@ -98,11 +104,11 @@ defmodule Arca.Invitations do
 
   @doc "The invitation `id` names."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error}
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok an invitation is read by its id for its issuer or the
   # platform administrator, whom `Sanctum.Invitations` decides.
-  def get(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Invitations.get", fn ->
+  def get(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.get", fn ->
       found(Arca.Repo.get(Invitation, id))
     end)
     |> Arca.Data.project()
@@ -116,12 +122,12 @@ defmodule Arca.Invitations do
   on.
   """
   @spec by_code_hash(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error}
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok the pre-authentication read of an invitation by the
   # hash of its bearer code: no actor or athanor exists yet, and the hash is
   # the only key.
-  def by_code_hash(%Prima.Actor{scope: :platform}, code_hash) when is_binary(code_hash) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Invitations.by_code_hash", fn ->
+  def by_code_hash(%Prima.Actor{scope: :platform} = actor, code_hash) when is_binary(code_hash) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.by_code_hash", fn ->
       found(Arca.Repo.get_by(Invitation, code_hash: code_hash))
     end)
     |> Arca.Data.project()
@@ -135,12 +141,12 @@ defmodule Arca.Invitations do
   invitation's installation.
   """
   @spec by_tunnel_key(Prima.Actor.t(), binary()) ::
-          {:ok, [row()]} | {:error, :cross_tenant | :database_error}
+          {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok the pre-authentication read of a private invitation by
   # the tunnel key it is bound to: a peer's reach is decided before any
   # person or athanor is known, and the key is the only one.
-  def by_tunnel_key(%Prima.Actor{scope: :platform}, <<_::256>> = key) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Invitations.by_tunnel_key", fn ->
+  def by_tunnel_key(%Prima.Actor{scope: :platform} = actor, <<_::256>> = key) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.by_tunnel_key", fn ->
       {:ok, Arca.Repo.all(from(i in Invitation, where: i.tunnel_key == ^key))}
     end)
     |> Arca.Data.project()
@@ -153,11 +159,11 @@ defmodule Arca.Invitations do
   person issued.
   """
   @spec list(Prima.Actor.t(), keyword()) ::
-          {:ok, [row()]} | {:error, :cross_tenant | :database_error}
+          {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok an issuer's invitations are listed by their issuer,
   # and the platform administrator lists them all.
-  def list(%Prima.Actor{scope: :platform}, opts) when is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Invitations.list", fn ->
+  def list(%Prima.Actor{scope: :platform} = actor, opts) when is_list(opts) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.list", fn ->
       query = from(i in Invitation, order_by: [desc: i.inserted_at, desc: i.id])
 
       query =
@@ -178,11 +184,12 @@ defmodule Arca.Invitations do
   One revoked already answers as it stands; one redeemed is `:redeemed`.
   """
   @spec revoke(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :redeemed | :cross_tenant | :database_error}
+          {:ok, row()}
+          | {:error, :not_found | :redeemed | :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok an invitation is revoked by its id for its issuer or
   # the platform administrator, whom `Sanctum.Invitations` decides.
-  def revoke(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Invitations.revoke", fn ->
+  def revoke(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Invitations.revoke", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       Arca.Repo.update_all(
@@ -216,8 +223,10 @@ defmodule Arca.Invitations do
   # athanor yet, by the hash of the bearer code they present.
   # arca:db-raise-ok a step inside the admission's transaction, whose mint
   # rescues around it.
-  def redeem(%Prima.Actor{scope: :platform}, code_hash, user_id)
+  def redeem(%Prima.Actor{scope: :platform} = actor, code_hash, user_id)
       when is_binary(code_hash) and is_binary(user_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = Arca.ServerMetaStorage.now!()
 
     marked =
@@ -240,7 +249,7 @@ defmodule Arca.Invitations do
 
   @doc """
   `redeem/3` for a person who already exists, in one transaction of its
-  own under this server's slot (`Arca.Repo.owned/2`, `:not_owner` once
+  own under this server's slot (`Arca.Repo.owned/3`, `:not_owner` once
   a successor holds it): the conditional write, then `opts[:also]`, the higher
   owner's closure (`ARCHITECTURE.md` §4.4), handed the redeemed row. It
   answers `:ok` or `{:error, reason}`, which rolls the redemption back
@@ -254,7 +263,7 @@ defmodule Arca.Invitations do
       when is_binary(code_hash) and is_binary(user_id) and is_list(opts) do
     also = Keyword.fetch!(Keyword.validate!(opts, [:also]), :also)
 
-    Arca.Repo.owned("Arca.Invitations.redeem_for", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.Invitations.redeem_for", fn ->
       with {:ok, row} <- redeem(actor, code_hash, user_id),
            :ok <- also.(row),
            do: {:ok, row}
@@ -266,12 +275,14 @@ defmodule Arca.Invitations do
   @doc false
   @spec revoke_all!() :: [String.t()]
   # A declared restore's revocation, in its transaction
-  # (`Arca.SecurityTransitions.restore/1`): every open invitation, expired
+  # (`Arca.SecurityTransitions.restore/2`): every open invitation, expired
   # or not, is revoked, so no invitation issued before the backup was taken
   # admits a person after it. Answers the ids revoked, sorted.
   # arca:unscoped-ok a declared restore revokes every open invitation of the server.
   # arca:db-raise-ok a transaction step: its caller rescues around the transaction.
   def revoke_all! do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, ids} =

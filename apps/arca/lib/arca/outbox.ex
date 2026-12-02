@@ -63,10 +63,12 @@ defmodule Arca.Outbox do
   @spec put!(Prima.Actor.t(), Prima.OutboxRecord.t()) :: :ok | {:error, :exists}
   # arca:db-raise-ok a step inside the source's transaction; a raise rolls it back.
   def put!(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         %Prima.OutboxRecord{athanor_id: athanor_id} = record
       )
       when is_binary(athanor_id) and athanor_id != "" do
+    Errors.bound!(actor)
+
     {:ok, snapshot} = Prima.OutboxRecord.encode_snapshot(record)
 
     row = %{
@@ -99,10 +101,11 @@ defmodule Arca.Outbox do
   on, and it stays for an operator to see.
   """
   @spec pending(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, [Prima.OutboxRecord.t()]} | {:error, :no_athanor | :database_error}
-  def pending(%Prima.Actor{athanor_id: athanor_id}, consumer, kind)
+          {:ok, [Prima.OutboxRecord.t()]}
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def pending(%Prima.Actor{athanor_id: athanor_id} = actor, consumer, kind)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(consumer) and is_binary(kind) do
-    Errors.with_db_rescue("Arca.Outbox.pending", fn ->
+    Errors.on_file(actor, "Arca.Outbox.pending", fn ->
       rows =
         Arca.Repo.all(
           from(r in OutboxRecord,
@@ -120,15 +123,17 @@ defmodule Arca.Outbox do
   def pending(%Prima.Actor{}, _consumer, _kind), do: {:error, :no_athanor}
 
   @doc """
-  The athanors holding a record of `kind` that `consumer` has not
-  receipted: where a consumer has work, read once across athanors.
+  The athanors on `instance`'s file holding a record of `kind` that
+  `consumer` has not receipted: where a consumer has work, read once
+  across athanors.
   """
-  @spec pending_athanors(String.t(), String.t()) ::
-          {:ok, [String.t()]} | {:error, :database_error}
+  @spec pending_athanors(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok the consumers' read spans every athanor; each one is
   # then read and acted on under its own actor.
-  def pending_athanors(consumer, kind) when is_binary(consumer) and is_binary(kind) do
-    Errors.with_db_rescue("Arca.Outbox.pending_athanors", fn ->
+  def pending_athanors(%Prima.Instance{} = instance, consumer, kind)
+      when is_binary(consumer) and is_binary(kind) do
+    Errors.on_file(instance, "Arca.Outbox.pending_athanors", fn ->
       {:ok,
        Arca.Repo.all(
          from(r in OutboxRecord,
@@ -150,10 +155,10 @@ defmodule Arca.Outbox do
   records went (or would go).
   """
   @spec prune(Prima.Actor.t(), DateTime.t(), boolean()) ::
-          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error}
-  def prune(%Prima.Actor{athanor_id: athanor_id}, %DateTime{} = cutoff, dry_run)
+          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error | :instance_closed}
+  def prune(%Prima.Actor{athanor_id: athanor_id} = actor, %DateTime{} = cutoff, dry_run)
       when is_binary(athanor_id) and athanor_id != "" and is_boolean(dry_run) do
-    Errors.with_db_rescue("Arca.Outbox.prune", fn ->
+    Errors.on_file(actor, "Arca.Outbox.prune", fn ->
       Arca.Repo.locking_transaction(fn ->
         done =
           for {kind, consumers} <- @consumers,
