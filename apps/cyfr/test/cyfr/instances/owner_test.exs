@@ -31,6 +31,52 @@ defmodule Cyfr.Instances.OwnerTest do
     assert Cyfr.Instances.fetch(suite.id) == {:ok, suite}
   end
 
+  describe "an opening beside an open CYFR's places" do
+    # Each case holds an open CYFR's footprint in the registry under an id
+    # of its own, as that CYFR's owner holds it, and opens another CYFR:
+    # the registry's table is all the check reads.
+    test "is refused when one of its places equals, holds or lies inside one of the other's, " <>
+           "naming its own field" do
+      for {open, opening, field} <- [
+            # A whole bucket and a prefix in it, both ways.
+            {s3("b", nil), s3("b", "cyfrs/x"), :storage},
+            {s3("b", "cyfrs/x"), s3("b", nil), :storage},
+            {s3("b", "/"), s3("b", "x"), :storage},
+            {s3("b", "cyfrs"), s3("b", "/cyfrs/x/"), :storage},
+            # The root holds every path, both ways.
+            {local("/srv/open/cyfr.db", "/"), local("/srv/b/cyfr.db", "/srv/b"), :database},
+            {local("/srv/open/cyfr.db", "/srv/open"), local("/srv/b/cyfr.db", "/"), :storage},
+            # A database inside the other's storage root, both ways.
+            {local("/srv/a/cyfr.db", "/srv/a"), local("/srv/a/x/cyfr.db", "/srv/b"), :database},
+            {local("/srv/a/storage/cyfr.db", "/srv/a/s"), local("/srv/b/cyfr.db", "/srv/a/storage"),
+             :storage},
+            # Equal paths, spelled apart.
+            {local("/srv/a/cyfr.db", "/srv/a/s"), local("/srv/a/../a/cyfr.db", "/srv/b"),
+             :database},
+            {local("/srv/a/cyfr.db", "/srv/s"), local("/srv/b/cyfr.db", "/srv/s/"), :storage},
+            {s3("b", "x"), s3("b", "/x/"), :storage}
+          ] do
+        assert holding(open, fn -> Cyfr.Instances.open(opening) end) ==
+                 {:error, {:shared, field}},
+               "#{inspect(opening.storage)} opened beside #{inspect(open.storage)}"
+      end
+    end
+
+    test "is not refused beside places that only share a string prefix or are elsewhere" do
+      for {open, opening} <- [
+            {local("/srv/a/b/cyfr.db", "/srv/a/b"), local("/srv/a/bc/cyfr.db", "/srv/a/bc")},
+            {local("/srv/a/b.db", "/srv/a/s"), local("/srv/a/b.db-wal", "/srv/a/s2")},
+            {s3("b", "x/a"), s3("b", "x/ab")},
+            {s3("b", nil), s3("c", nil)}
+          ] do
+        # It reaches its owner's start, which the suite's own opening
+        # refuses: Arca's supervisor of a file runs for that CYFR.
+        assert {:error, {:already_running, _sentence}} =
+                 holding(open, fn -> Cyfr.Instances.open(opening) end)
+      end
+    end
+  end
+
   describe "an opening that has just ended" do
     setup :close_the_suites_opening
 
@@ -67,6 +113,32 @@ defmodule Cyfr.Instances.OwnerTest do
         storage: {:local, dir},
         addresses: %{private: nil, browser: nil}
     }
+  end
+
+  defp local(database, root),
+    do: %{description("/unused") | database: database, storage: {:local, root}}
+
+  defp s3(bucket, prefix) do
+    options = if prefix, do: [bucket: bucket, prefix: prefix], else: [bucket: bucket]
+
+    %{
+      description("/unused")
+      | database: "/srv/#{Prima.Instance.new_id()}/cyfr.db",
+        storage: {:s3, options}
+    }
+  end
+
+  # `fun` run while this process holds `open`'s footprint in the registry
+  # under `open`'s id, as an open CYFR's owner holds it.
+  defp holding(open, fun) do
+    {:ok, _owner} =
+      Registry.register(Openings, {:owner, open.id}, Cyfr.Instances.Owner.footprint(open))
+
+    try do
+      fun.()
+    after
+      :ok = Registry.unregister(Openings, {:owner, open.id})
+    end
   end
 
   # The suite's CYFR closes for the case, and opens again after it as the

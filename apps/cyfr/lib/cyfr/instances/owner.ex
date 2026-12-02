@@ -84,26 +84,41 @@ defmodule Cyfr.Instances.Owner do
     )
   end
 
+  @typedoc """
+  A place a CYFR writes, in its filesystem or its S3 bucket, as its path's
+  segments: `{:local, ["/", "srv", "cyfr"]}`, `{{:s3, bucket}, ["cyfrs",
+  "x"]}`, and `{{:s3, bucket}, []}` for the whole bucket.
+  """
+  @type place :: {:local | {:s3, String.t()}, [String.t()]}
+
   @doc """
-  What of `description` no other CYFR may share: its database, its storage
-  (the root, or the bucket and prefix) and its browser address's routing
-  host. No secret is in it, since it is kept in the registry's table.
+  What of `description` no other CYFR may share: the places it writes, its
+  database and its storage (the root, or the bucket and prefix), and its
+  browser address's routing host. No secret is in it, since it is kept in
+  the registry's table; a description names no secret's path, its keyring
+  being the parsed ring.
   """
   @spec footprint(Description.t()) :: %{
-          database: Path.t(),
-          storage: {:local, Path.t()} | {:s3, String.t(), String.t() | nil},
+          places: [{:database | :storage, place()}],
           host: String.t() | nil
         }
   def footprint(%Description{database: database, storage: storage} = description) do
     %{
-      database: database,
-      storage:
-        case storage do
-          {:local, root} -> {:local, root}
-          {:s3, options} -> {:s3, options[:bucket], options[:prefix]}
-        end,
+      places: [database: place({:local, database}), storage: place(storage)],
       host: Description.browser_host(description)
     }
+  end
+
+  defp place({:local, path}), do: {:local, Path.split(Path.expand(path))}
+
+  # The prefix as the S3 adapter puts it before every key, without its
+  # outer slashes and then a slash: none, or slashes alone, is the whole
+  # bucket.
+  defp place({:s3, options}) do
+    case String.trim(options[:prefix] || "", "/") do
+      "" -> {{:s3, options[:bucket]}, []}
+      prefix -> {{:s3, options[:bucket]}, String.split(prefix, "/")}
+    end
   end
 
   @doc """
