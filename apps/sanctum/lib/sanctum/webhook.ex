@@ -649,7 +649,13 @@ defmodule Sanctum.Webhook do
   """
   @spec verify_with_grace(Prima.Instance.t(), map(), binary(), binary(), binary() | nil) ::
           :ok | {:error, atom()}
-  def verify_with_grace(instance, webhook, raw_body, received_signature, timestamp \\ nil)
+  def verify_with_grace(
+        %Prima.Instance{} = instance,
+        webhook,
+        raw_body,
+        received_signature,
+        timestamp \\ nil
+      )
       when is_map(webhook) do
     {current, previous} = secret_sources(webhook)
 

@@ -122,7 +122,7 @@ defmodule Sanctum.Newcomer do
   """
   @spec admit(Prima.Instance.t(), admission(), account(), keyword()) ::
           {:ok, admitted()} | {:error, term()}
-  def admit(instance, admission, account, opts \\ []) when is_list(opts) do
+  def admit(%Prima.Instance{} = instance, admission, account, opts \\ []) when is_list(opts) do
     with :ok <- taken(admission, account),
          name = account_name(account),
          :ok <- admissible(instance, admission, account, name, Keyword.get(opts, :peer)),

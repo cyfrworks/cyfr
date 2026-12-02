@@ -162,7 +162,7 @@ defmodule Sanctum.DeviceUnlock do
   def hello(instance, client_id, hello, entry, peer \\ nil)
 
   def hello(
-        instance,
+        %Prima.Instance{} = instance,
         "pcl_" <> _ = client_id,
         %{kid: kid, identifier: identifier, holder_kind: holder_kind, display_name: name} = hello,
         entry,
@@ -183,7 +183,7 @@ defmodule Sanctum.DeviceUnlock do
     end
   end
 
-  def hello(_instance, _client_id, _hello, _entry, _peer), do: unnamed()
+  def hello(%Prima.Instance{}, _client_id, _hello, _entry, _peer), do: unnamed()
 
   defp named(kid, identifier, holder_kind, name) do
     if Encoding.digest?(kid) and Encoding.identifier?(identifier) and
