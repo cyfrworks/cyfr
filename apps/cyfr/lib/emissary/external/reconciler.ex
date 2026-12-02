@@ -361,25 +361,26 @@ defmodule Emissary.External.Reconciler do
 
   defp schedule_sweep, do: Process.send_after(self(), :sweep, @sweep_interval_ms)
 
-  # Every kept home the box holds whose row is gone or no longer keeps a
-  # home is retired, under the athanor its row was in (a home whose row is
-  # gone has no athanor to name: "-", which holds no session). A box or
-  # store that cannot answer, or a CYFR that does not act, retires nothing
-  # this sweep. The box's homes are the machine's until S3 keys them by
-  # their CYFR, so the sweep runs only while exactly one CYFR is open.
+  # Each open CYFR that acts judges the kept homes the box holds that name
+  # it: one whose row in its file is gone or no longer keeps a home is
+  # retired, under the athanor its row was in (a home whose row is gone has
+  # no athanor to name: "-", which holds no session). A home naming another
+  # CYFR, open or closed, or naming none, is no CYFR's to judge here. A box
+  # or store that cannot answer, or a CYFR that does not act, retires
+  # nothing this sweep.
   @doc false
   @spec sweep_homes() :: :ok
   def sweep_homes do
-    with [instance] <- Cyfr.Instances.open_instances() do
-      while_acting(instance, fn -> sweep_homes(instance) end)
+    with {:ok, [_ | _] = homes} <- Opus.Programs.homes() do
+      for instance <- Cyfr.Instances.open_instances(),
+          do: while_acting(instance, fn -> sweep_homes(instance, homes) end)
     end
 
     :ok
   end
 
-  defp sweep_homes(instance) do
-    with {:ok, [_ | _] = homes} <- Opus.Programs.homes(),
-         [_ | _] = own <- own_homes(instance, homes),
+  defp sweep_homes(instance, homes) do
+    with [_ | _] = own <- own_homes(instance, homes),
          {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, own) do
       orphans
       |> Enum.group_by(fn {_home, athanor} -> athanor || "-" end, &elem(&1, 0))

@@ -11,7 +11,8 @@ defmodule Opus.ProgramsMountsTest do
   program and shows none of its output in its status; and the periodic
   sweep retires every kept home the box holds that no kept row holds,
   an archived athanor's row among those that do, while a store that
-  cannot answer retires nothing.
+  cannot answer retires nothing; with two CYFRs open each judges only the
+  homes that name it.
   """
   use ExUnit.Case, async: false
 
@@ -373,6 +374,32 @@ defmodule Opus.ProgramsMountsTest do
 
       assert {:ok, %{id: ^live_id, home: "kept"}} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "claude")
+    end
+
+    # A and B open with identical local ids, C a CYFR no opening here
+    # holds: the box holds a folder of the same local id for each. A's row
+    # stands, B's file has none: B's folder alone is retired, under B's CYFR.
+    test "with two CYFRs open, each retires only its own homes whose rows are gone",
+         %{ctx: ctx, fake: fake} do
+      b = Cyfr.Test.Instances.open_b!()
+      _owner = Arca.Test.Sandbox.owner!(b, %{})
+      :ok = Cyfr.Test.Lease.keep!(b)
+      closed = Prima.Instance.new_id()
+
+      id = driven_row(ctx).id
+
+      [a_home, b_home, c_home] =
+        for cyfr <- [ctx.instance, b, closed], do: Wire.encode_home(cyfr, id)
+
+      Scripted.set(fake, :homes, MapSet.new([a_home, b_home, c_home]))
+
+      assert :ok = Emissary.External.Reconciler.sweep_homes()
+
+      assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^b_home} = retire, _},
+                     3_000
+
+      assert retire["athanor"] == Wire.encode(b, "-")
+      refute_receive {:control, "home", %{"op" => "retire"}, _fields}, 300
     end
 
     test "a store that cannot answer retires nothing", %{ctx: ctx, fake: fake} do
