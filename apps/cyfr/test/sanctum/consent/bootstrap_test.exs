@@ -229,7 +229,10 @@ defmodule Sanctum.Consent.BootstrapTest do
           fn _event, _measurements, meta, _config ->
             if self() == test and meta[:source] == table do
               :telemetry.detach(handler)
-              Task.async(fun) |> Task.await(30_000)
+              # The task is a process of its own: it reaches the suite's CYFR
+              # through a binding, as the test's entered process does.
+              instance = Arca.Test.SuiteBoot.instance()
+              Task.async(fn -> Arca.Instance.bind(instance, fun) end) |> Task.await(30_000)
             end
           end,
           nil
@@ -323,7 +326,9 @@ defmodule Sanctum.Consent.BootstrapTest do
     # share: run from the walk's first read of a share, once.
     def revoke_share_after_facts(_event, _measurements, meta, %{test: test, revoke: revoke}) do
       if self() == test and meta[:source] == "shares" and Process.get(:share_revoked) == nil do
-        Process.put(:share_revoked, Task.async(revoke) |> Task.await(30_000))
+        instance = Arca.Test.SuiteBoot.instance()
+        task = Task.async(fn -> Arca.Instance.bind(instance, revoke) end)
+        Process.put(:share_revoked, Task.await(task, 30_000))
       end
     end
 
