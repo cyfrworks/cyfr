@@ -53,6 +53,8 @@ defmodule Cyfr.ReleaseTest do
     test "holders/0 reads every held file: none for no file, none when idle, a live lease as it stands",
          %{held: [a, b]} do
       assert Cyfr.Release.holders() == []
+      # Reading a file that is not there makes none.
+      refute File.exists?(a.database) or File.exists?(b.database)
 
       :ok = Cyfr.Release.migrate()
       assert Cyfr.Release.holders() == []

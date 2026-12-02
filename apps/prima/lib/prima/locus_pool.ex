@@ -33,7 +33,11 @@ defmodule Prima.LocusPool do
   keeper charges that VM once, by its reading: its sessions are charged
   nothing of their own, and the start that boots it holds the VM's own
   allowance (`machine_bytes/1`), which follows the guest's size, beside its
-  session's.
+  session's. The VM is the person's computer: its counter and a refusal's
+  holding of it, of kind `computer` (`counter_kinds/0`), are its charge
+  less its sessions' readings, beside which each session is counted and
+  held at its reading, so a person's counters, and their holdings, of a VM
+  together are its charge.
 
   A runner's least is a base of its own and the reagents' hard ceiling
   together (`Prima.Limits.Ceiling`'s compiled `max_memory_bytes`), so one
@@ -86,8 +90,11 @@ defmodule Prima.LocusPool do
   one wire form every wire that passes it on speaks (`encode_held/1`,
   `read_held/1`): what the start needs and what was free, the charges of
   the asking place's own athanor's places, each with its `subject` only
-  where the place is the asking role's, and everyone else's as one sum,
-  `others_bytes`. No other athanor's name, subject or holding is in it.
+  where the place is the asking role's, its computer as one holding of
+  kind `computer` with no subject, and everyone else's as one sum,
+  `others_bytes`. No other athanor's name, subject, holding or computer is
+  in it. This is the one definition of `held` on every wire that carries
+  one.
   `refusal_sentence/2` is the one sentence a person reads of it, for
   every kind of start, built from `held` and the names CYFR read for its
   subjects.
@@ -105,8 +112,11 @@ defmodule Prima.LocusPool do
   by the reading's bytes to `mib_ms`; the first reading adds nothing and a
   longer gap goes uncounted. A counter's `bytes` is the sum of its places'
   latest readings, real use and not a charge, so during a start's first
-  `allowance_ms/0` it shows less than the start is charged; `peak_bytes`
-  is the most it held. A kill for memory is counted at the release, once,
+  `allowance_ms/0` it shows less than the start is charged, and a reading
+  gone stale shows its last; `peak_bytes` is the most it held. An
+  athanor's computer is counted with no subject, kind `computer`, at its
+  charge less its sessions' readings: a start's allowance its VM holds
+  shows there for its seconds. A kill for memory is counted at the release, once,
   in `cap`, `machine` or `either`, on the counter of whoever held the place
   then, whether or not a reading followed. A place moved to another kind,
   athanor or subject takes its bytes along, and at a day's end every live
@@ -133,8 +143,8 @@ defmodule Prima.LocusPool do
 
   Each Locus service, runtime, builds and backends, serves its role's
   report at `POST #{"/locus/v1/pool"}` (`route/0`). The body is
-  `{"v": 1, "after": rev}` (`request_body/1`, `read_request_body/1`), read
-  within `max_request_bytes/0`; the answer `{"v": 1, "report": report}`
+  `{"v": 2, "after": rev}` (`request_body/1`, `read_request_body/1`), read
+  within `max_request_bytes/0`; the answer `{"v": 2, "report": report}`
   (`answer/1`, `read_answer/1`). A request is signed, carried in
   `x-cyfr-auth`, as `Prima.MacEnvelope` signs: the prefix
   `cyfr-locus/v1/<service>/pool`, the kind `pool`, the field `ts` and the
@@ -173,6 +183,9 @@ defmodule Prima.LocusPool do
     "program" => :session,
     "terminal" => :session
   }
+  # A counter's and a holding's kinds: the places', in the vector's order,
+  # and an athanor's computer, its person's VM, which no place may be.
+  @counter_kinds ~w(warm run build program terminal computer)
   @allowance_bytes %{runner: @floor_bytes, build: 800 * @mib, session: 384 * @mib}
   @build_cap_bytes 1024 * @mib
   @least_cap_bytes %{
@@ -185,7 +198,7 @@ defmodule Prima.LocusPool do
   @keep_ms 48 * 3_600_000
   @reading_gap_ms 2_000
 
-  @version 1
+  @version 2
   @poll_ms 5_000
   @route "/locus/v1/pool"
   @services [:runtime, :builds, :backends]
@@ -306,6 +319,14 @@ defmodule Prima.LocusPool do
   @doc "Each place's kind and its class."
   @spec kinds() :: %{String.t() => class()}
   def kinds, do: @kinds
+
+  @doc """
+  Every kind a counter or a refusal's holding may carry: each place's
+  kind (`kinds/0`), and `computer`, an athanor's computer, its person's VM,
+  which no place may be.
+  """
+  @spec counter_kinds() :: [String.t()]
+  def counter_kinds, do: @counter_kinds
 
   @doc "What a start of the class needs and is charged at least for its first `allowance_ms/0`."
   @spec allowance_bytes(class()) :: pos_integer()
@@ -606,7 +627,8 @@ defmodule Prima.LocusPool do
     with true <- Enum.all?(numbers ++ ~w(day kind), &Map.has_key?(c, &1)),
          true <- optional -- ~w(athanor subject) == [],
          true <- Enum.all?(numbers, &whole?(c[&1])) and rev?(c["rev"]),
-         true <- is_map_key(@kinds, c["kind"]),
+         true <- c["kind"] in @counter_kinds,
+         true <- c["kind"] != "computer" or not Map.has_key?(c, "subject"),
          {:ok, day} <- read_day(c["day"]),
          {:ok, athanor} <- read_optional(c, "athanor", &athanor?/1),
          {:ok, subject} <- read_optional(c, "subject", &Prima.KeeperProtocol.id?/1) do
@@ -694,13 +716,14 @@ defmodule Prima.LocusPool do
 
   defp read_holdings(_mine), do: :error
 
-  defp read_holding(%{"kind" => kind, "bytes" => bytes} = h) when is_map_key(@kinds, kind) do
+  defp read_holding(%{"kind" => kind, "bytes" => bytes} = h) when kind in @counter_kinds do
     members = Map.keys(h) -- ~w(kind bytes)
 
+    # A computer's holding has no subject: its person's VM is no row's.
     subject =
       case {members, h} do
         {[], _} -> {:ok, nil}
-        {["subject"], %{"subject" => s}} when is_binary(s) -> subject(s)
+        {["subject"], %{"subject" => s}} when is_binary(s) and kind != "computer" -> subject(s)
         _ -> :error
       end
 
@@ -727,7 +750,8 @@ defmodule Prima.LocusPool do
     {"program", {"program", "programs"}},
     {"terminal", {"terminal", "terminals"}},
     {"browser", {"browser", "browsers"}},
-    {"tool", {"mcp program", "mcp programs"}}
+    {"tool", {"mcp program", "mcp programs"}},
+    {"computer", {"computer", "computers"}}
   ]
   @holder_kinds Enum.map(@holder_words, &elem(&1, 0))
 
@@ -737,7 +761,8 @@ defmodule Prima.LocusPool do
     {"program", ["program"]},
     {"terminal", ["terminal"]},
     {"build", ["build"]},
-    {"run", ["run", "warm"]}
+    {"run", ["run", "warm"]},
+    {"computer", ["computer"]}
   ]
   @stoppable ~w(program terminal)
   @withheld "This CYFR has not enough memory free. Stop one on the Programs page, or wait."
@@ -754,8 +779,10 @@ defmodule Prima.LocusPool do
   whose subject `names` does not name is counted by its kind, so no
   other person's name or row is in it. With nothing of the person's own
   in `held` it never says "others": it says what is under way uses the
-  memory. A runner's place is no athanor's until its work is assigned,
-  so a refused run's `held` holds nothing of the person's own; a caller
+  memory. The person's computer, their VM, is said as their computer,
+  after the rest of theirs. A runner's place is no
+  athanor's until its work is assigned, so a refused run's `held` holds
+  nothing of the person's own; a caller
   that knows the person's holders from elsewhere hands them as `mine`
   with their subjects, and their names here. When the start needs more
   than everything held and free together, nothing anyone stops makes
@@ -829,16 +856,18 @@ defmodule Prima.LocusPool do
 
       {one, several} = holder_words(word)
 
-      case length(held) do
-        1 -> "a #{one} uses #{bytes}"
-        n -> "#{n} #{several} use #{bytes}"
+      case {word, length(held)} do
+        {"computer", _one_a_machine} -> "your #{one} uses #{bytes}"
+        {_word, 1} -> "a #{one} uses #{bytes}"
+        {_word, n} -> "#{n} #{several} use #{bytes}"
       end
     end
   end
 
   @doc """
   What a person calls a kind of holder (`run`, `build`, `program`,
-  `terminal`, `browser` or `tool`): its word for one and for several. A
+  `terminal`, `browser`, `tool` or `computer`, their own computer):
+  its word for one and for several. A
   sentence of what holds memory, here or on a page, takes its words from
   this one table.
   """

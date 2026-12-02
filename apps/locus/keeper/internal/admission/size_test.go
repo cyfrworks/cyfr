@@ -32,6 +32,7 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 		AllowanceMs    int64             `json:"allowance_ms"`
 		StaleMs        int64             `json:"stale_ms"`
 		Kinds          map[string]string `json:"kinds"`
+		CounterKinds   []string          `json:"counter_kinds"`
 		AllowanceBytes map[string]uint64 `json:"allowance_bytes"`
 		CapBytes       map[string]uint64 `json:"cap_bytes"`
 		LeastCapBytes  map[string]uint64 `json:"least_cap_bytes"`
@@ -67,6 +68,17 @@ func TestThePoolsNumbersArePrimasLocusPools(t *testing.T) {
 	}
 	if len(v.Kinds) != len(Kinds) {
 		t.Fatalf("the vector's kinds %v, the keeper's %v", v.Kinds, Kinds)
+	}
+	// A counter or a holding carries a place's kind or ComputerKind, the
+	// one counter kind no place has.
+	var beyond []string
+	for _, kind := range v.CounterKinds {
+		if _, isPlace := Kinds[kind]; !isPlace {
+			beyond = append(beyond, kind)
+		}
+	}
+	if len(beyond) != 1 || beyond[0] != ComputerKind || len(v.CounterKinds) != len(Kinds)+1 {
+		t.Fatalf("the vector's counter kinds %v: want the places' kinds and %q", v.CounterKinds, ComputerKind)
 	}
 	for kind, class := range v.Kinds {
 		if c, ok := Kinds[kind]; !ok || names[class] != c {

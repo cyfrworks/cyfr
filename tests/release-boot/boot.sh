@@ -18,9 +18,10 @@
 #            `Cyfr.Release.holders/0`, the offline read `cyfr update`
 #            makes before it snapshots a CYFR, run as the update runs it
 #            (`bin/cyfr eval`, which starts no application), answers the
-#            running CYFR's one holder under this release, and none once
-#            the CYFR has stopped. Through the same cold eval, with no
-#            application of CYFR's started, on a file of its own:
+#            running CYFR's one holder under this release, none once
+#            the CYFR has stopped, and none for a database file that is
+#            not there, which it does not make. Through the same cold eval,
+#            with no application of CYFR's started, on a file of its own:
 #            `holders/0` answers none for no file, `migrate/0` makes it,
 #            `mark_restore/0` declares a restore in it, whose marker that
 #            file then holds, and leaves no holder, `cipher_audit/0` reads
@@ -316,12 +317,22 @@ grep -q '\[Cyfr\] Not set up:.*/setup#…' "$CELL/boot.log" ||
 echo "the boot: $(grep -o '\[Cyfr\] Not set up:.*' "$CELL/boot.log" | head -1)"
 
 step "the boot migrated the schema itself"
-if ! grep -q "== Migrated" "$CELL/boot.log"; then
-  echo "::error::the boot log does not report a migration it ran" >&2
-  redact_log "$CELL" <"$CELL/boot.log" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
-  exit 1
-fi
-grep -E "== (Running|Migrated)" "$CELL/boot.log"
+# No file was there before the boot, so what the file records the boot
+# wrote: read on a read-only SQLite connection of the proof's own, which
+# makes and changes no file, and held to the migrations this release
+# carries, each by the version its file name begins with.
+migrated="$(python3 -I -c '
+import pathlib, sqlite3, sys
+db = sqlite3.connect(pathlib.Path(sys.argv[1]).absolute().as_uri() + "?mode=ro", uri=True)
+print(" ".join(str(v) for (v,) in db.execute("SELECT version FROM schema_migrations ORDER BY version")))' \
+  "$CELL/data/cyfr.db")" || fail "the database file the boot made records no migration"
+carried="$(for file in "$ROOT"/apps/arca/priv/repo/migrations/*.exs; do
+  file="${file##*/}"
+  printf '%s\n' "${file%%_*}"
+done | sort | paste -sd ' ')"
+[ "$migrated" = "$carried" ] ||
+  fail "the database file the boot made records the migrations '$migrated', not this release's '$carried'"
+echo "the boot's file records this release's migrations: $migrated"
 
 # Liveness beside readiness, so a half-open server cannot pass as a boot.
 curl -fsS -m 10 "http://127.0.0.1:$PORT/api/health" >"$CELL/health.json"
@@ -408,6 +419,16 @@ import json, sys
 sys.exit(0 if json.load(sys.stdin)["slots"] == [] else 1)' ||
   fail "the stopped CYFR's file still had a holder: $stopped"
 echo "the stopped CYFR: $stopped"
+
+step "holders: none for a database file that is not there, which the read does not make"
+UNMADE="$WORK/unmade/cyfr.db"
+mkdir -p "${UNMADE%/*}"
+unmade="$(cell_cyfr "$CELL" CYFR_DATABASE_PATH="$UNMADE" eval \
+  'IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(Cyfr.Release.holders()))' |
+  sed -n 's/^CYFR_LIVE_SLOTS=//p')" || true
+[ "$unmade" = "[]" ] || fail "the holders of a database file that is not there were not none: ${unmade:-no answer}"
+[ ! -e "$UNMADE" ] || fail "reading the holders made the database file $UNMADE"
+echo "a database file that is not there: none, and the read made none"
 
 step "schema: the stopped CYFR's fingerprint offline is the one its database records"
 stopped_schema="$(schema_read "$CELL" eval)"

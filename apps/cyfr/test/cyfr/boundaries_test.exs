@@ -2788,7 +2788,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "compendium/boundary_plant.ex",
       """
       defmodule Compendium.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all()
+        def plant, do: Aqua.Runner.recover_all("activation")
       end
       """,
       [
@@ -2947,7 +2947,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "cyfr/boundary_plant.ex",
       """
       defmodule Cyfr.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all()
+        def plant, do: Aqua.Runner.recover_all("activation")
       end
       """,
       [

@@ -41,6 +41,14 @@ var Kinds = map[string]Class{
 	"terminal": Session,
 }
 
+// ComputerKind is the kind of a person's VM in the ledger (NewMachine): of
+// its counter and of a refusal's holding of it, which hold what the VM
+// holds beyond its sessions' readings. It is no place's kind, so no role
+// places one: a counter or a holding carries one of Kinds or it
+// (Prima.LocusPool's counter kinds, which tests/fixtures/locus_pool.json
+// carries to this package's test).
+const ComputerKind = "computer"
+
 // FloorKind says whether only the floor's role places the kind: a runner's.
 func FloorKind(kind string) bool {
 	c, ok := Kinds[kind]

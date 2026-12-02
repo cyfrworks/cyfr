@@ -1691,7 +1691,9 @@ func (svc composeService) mounts() ([]composeMount, error) {
 }
 
 // readConfig reads cyfr's effective environment and mounts from compose and
-// derives what the snapshot copies, refusing a setting it cannot snapshot.
+// derives what the snapshot copies, refusing a setting it cannot snapshot
+// and, for an update, one without the CYFR's id, which the release it
+// starts refuses.
 func (u *updater) readConfig() error {
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
@@ -1799,6 +1801,12 @@ func (u *updater) readConfig() error {
 		return engineFailure(err)
 	}
 	c.keyring = string(keyringText)
+	// The CYFR's id, which init mints into a new .env alone: the release
+	// an update starts refuses its boot without it, so the update refuses
+	// before anything stops. A backup starts no other release.
+	if u.command == "update" && env(instanceIDVar) == "" {
+		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; nothing was changed. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, instanceIDVar)
+	}
 	if f, err := os.Open(".env"); err != nil {
 		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; nothing was changed", u.command, err)
 	} else {

@@ -20,13 +20,17 @@ defmodule PrismWeb.MemoryWords do
   end
 
   @doc """
-  What holds a machine's memory now, a line each: a named holder by its
-  name, its holdings on that machine as one, then the rest by kind and
-  count in `Prima.LocusPool.holder_kinds/0`'s order. A line keeps its place
-  when a size changes, so a control under the pointer stays where it is.
-  Each line carries the name it is for, or nil.
+  The person's own rows of what holds a machine's memory now, a label and
+  a size each: a named holder by its name, its holdings on that machine as
+  one, then the rest by kind and count in `Prima.LocusPool.holder_kinds/0`'s
+  order, the person's computer last as `Your computer`. A row keeps its
+  place when a size changes, so a control under the pointer stays where it
+  is. Each row carries the name it is for, or nil, and the kind of an
+  unnamed one.
   """
-  @spec holders([map()]) :: [%{name: String.t() | nil, text: String.t()}]
+  @spec holders([map()]) :: [
+          %{name: String.t() | nil, kind: atom() | nil, label: String.t(), size: String.t()}
+        ]
   def holders(holders) do
     {named, unnamed} = Enum.split_with(holders, &is_binary(&1.name))
 
@@ -44,11 +48,23 @@ defmodule PrismWeb.MemoryWords do
 
     (by_name ++ by_kind)
     |> Enum.map(fn
-      {name, bytes, nil} -> %{name: name, text: "#{name} uses #{size(bytes)}"}
-      {nil, bytes, {kind, 1}} -> %{name: nil, text: "A #{kind(kind)} uses #{size(bytes)}"}
-      {nil, bytes, {kind, n}} -> %{name: nil, text: "#{n} #{kinds(kind)} use #{size(bytes)}"}
+      {name, bytes, nil} ->
+        %{name: name, kind: nil, label: name, size: size(bytes)}
+
+      {nil, bytes, {:computer, _one}} ->
+        %{name: nil, kind: :computer, label: "Your computer", size: size(bytes)}
+
+      {nil, bytes, {kind, 1}} ->
+        %{name: nil, kind: kind, label: "A #{kind(kind)}", size: size(bytes)}
+
+      {nil, bytes, {kind, n}} ->
+        %{name: nil, kind: kind, label: "#{n} #{kinds(kind)}", size: size(bytes)}
     end)
   end
+
+  @doc "How full a machine is: what it charges its work, over the whole its work may use."
+  @spec in_use(%{used: non_neg_integer(), work: non_neg_integer()}) :: String.t()
+  def in_use(%{used: used, work: work}), do: "#{size(used)} / #{size(work)}"
 
   @doc """
   The administrator's rows of what holds a machine's memory: by person,
@@ -63,10 +79,10 @@ defmodule PrismWeb.MemoryWords do
   defp place(kind),
     do: Enum.find_index(Prima.LocusPool.holder_kinds(), &(&1 == Atom.to_string(kind)))
 
-  @doc "Everyone else's use on a machine, or nil when it holds none."
+  @doc "Everyone else's use on a machine, as a size, or nil when it holds none."
   @spec others(map()) :: String.t() | nil
   def others(%{others: 0}), do: nil
-  def others(%{others: bytes}), do: "Others use #{size(bytes)}."
+  def others(%{others: bytes}), do: size(bytes)
 
   @doc "How fresh a machine's count is: it answered within three polls."
   @spec counted(map()) :: String.t()

@@ -2143,6 +2143,20 @@ defmodule PrismWeb.ProgramsLiveTest do
       :ok
     end
 
+    # The memory panel's rows as a person reads them, each its label and its
+    # size: how full the machine is, each holder, then everyone else's.
+    defp memory_rows(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(
+        ~s([data-test="memory-in-use"], [data-test="memory-holder"], [data-test="memory-others"])
+      )
+      |> Enum.map(fn row ->
+        row |> LazyHTML.query("span") |> Enum.take(2) |> Enum.map_join(" ", &LazyHTML.text/1)
+      end)
+    end
+
     defp held(rev, athanor, kind, subject, mib) do
       %{
         rev: rev,
@@ -2194,10 +2208,14 @@ defmodule PrismWeb.ProgramsLiveTest do
       panel = view |> element(~s([data-test="memory"])) |> render()
 
       assert panel =~ "Memory in use now"
-      assert panel =~ "claude uses 300.0 MB"
-      assert panel =~ "A run uses 40.0 MB"
-      assert panel =~ "Others use 500.0 MB."
-      assert panel =~ "Counted a few seconds ago."
+
+      assert memory_rows(view) == [
+               "In use: 1000.0 MB / 4.7 GB",
+               "claude 300.0 MB",
+               "A run 40.0 MB",
+               "Others 500.0 MB"
+             ]
+
       refute panel =~ "their-secret-tool"
       refute panel =~ "Machine "
       PrismWeb.Vocabulary.refute_vocabulary(panel)
@@ -2233,7 +2251,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       panel = view |> element(~s([data-test="memory"])) |> render()
 
-      assert panel =~ "claude uses 213.0 MB"
+      assert "claude 213.0 MB" in memory_rows(view)
+      assert panel =~ "Memory in use now"
 
       assert view |> element(~s([data-test="memory-terminals"])) |> render() =~
                "All of that is its terminals. CYFR does not measure each one."
@@ -2327,7 +2346,8 @@ defmodule PrismWeb.ProgramsLiveTest do
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       panel = view |> element(~s([data-test="memory"])) |> render()
 
-      assert panel =~ "everything uses 480.0 MB"
+      assert "everything 480.0 MB" in memory_rows(view)
+      assert panel =~ "Memory in use now"
 
       assert view |> element(~s([data-test="memory-terminals"])) |> render() =~
                "Its terminals use 233.0 MB of that. CYFR does not measure each one. " <>
@@ -2379,7 +2399,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       send(view.pid, :memory)
 
-      assert view |> element(~s([data-test="memory"])) |> render() =~ "claude uses 350.0 MB"
+      assert "claude 350.0 MB" in memory_rows(view)
 
       assert view |> element(~s([data-test="memory-terminals"])) |> render() =~
                "Its terminals use 50.0 MB of that. CYFR does not measure each one. " <>
@@ -2432,7 +2452,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      assert view |> element(~s([data-test="memory"])) |> render() =~ "github uses 247.0 MB"
+      assert "github 247.0 MB" in memory_rows(view)
       assert list_status(view) == "running"
 
       # The program holds nothing any more: the next read names it no longer.
@@ -2465,7 +2485,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      assert view |> element(~s([data-test="memory"])) |> render() =~ "claude uses 211.0 MB"
+      assert "claude 211.0 MB" in memory_rows(view)
       assert status.(view) == "running"
 
       # Its row's own line, opened, says the same word.
@@ -2652,7 +2672,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       panel = view |> element(~s([data-test="memory"])) |> render()
 
       assert panel =~ "Nothing of yours uses memory now."
-      assert panel =~ "Others use 500.0 MB."
+      assert memory_rows(view) == ["In use: 1000.0 MB / 4.7 GB", "Others 500.0 MB"]
       refute panel =~ "their-secret-tool"
     end
 
@@ -2691,8 +2711,7 @@ defmodule PrismWeb.ProgramsLiveTest do
       panel = view |> element(~s([data-test="memory"])) |> render()
 
       refute panel =~ "Machine"
-      assert panel =~ "A build uses 600.0 MB"
-      assert panel =~ "Counted a few seconds ago."
+      assert "A build 600.0 MB" in memory_rows(view)
 
       assert panel =~
                "Some of it cannot be counted right now; that part was last counted at " <>
@@ -2721,19 +2740,13 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
 
-      lines = fn ->
-        view
-        |> render()
-        |> LazyHTML.from_fragment()
-        |> LazyHTML.query(~s([data-test="memory-holder"] > span:first-child))
-        |> Enum.map(&LazyHTML.text/1)
-      end
+      lines = fn -> memory_rows(view) |> Enum.drop(1) end
 
       assert lines.() == [
-               "abe uses 100.0 MB",
-               "zed uses 600.0 MB",
-               "A run uses 300.0 MB",
-               "A build uses 900.0 MB"
+               "abe 100.0 MB",
+               "zed 600.0 MB",
+               "A run 300.0 MB",
+               "A build 900.0 MB"
              ]
 
       recorded!(
@@ -2749,11 +2762,37 @@ defmodule PrismWeb.ProgramsLiveTest do
       send(view.pid, :memory)
 
       assert lines.() == [
-               "abe uses 800.0 MB",
-               "zed uses 50.0 MB",
-               "A run uses 1000.0 MB",
-               "A build uses 100.0 MB"
+               "abe 800.0 MB",
+               "zed 50.0 MB",
+               "A run 1000.0 MB",
+               "A build 100.0 MB"
              ]
+    end
+
+    test "the person's computer is a row of its own, which takes no terminal or session line, beside an unnamed terminal",
+         %{conn: conn, athanor: athanor} do
+      recorded!([
+        held(1, athanor, "terminal", nil, 20),
+        held(2, athanor, "computer", nil, 368)
+      ])
+
+      {view, _html} = mount_athanor(conn, "/programs", athanor)
+
+      assert memory_rows(view) == [
+               "In use: 1000.0 MB / 4.7 GB",
+               "A terminal 20.0 MB",
+               "Your computer 368.0 MB"
+             ]
+
+      under =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(~s([data-test="memory-terminals"]))
+        |> Enum.map(&LazyHTML.text/1)
+        |> Enum.map(&String.trim/1)
+
+      assert under == ["All of that is its terminals. CYFR does not measure each one."]
     end
 
     test "before the first read it says nothing of theirs, and a read that fails says it cannot be read",

@@ -333,7 +333,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	t.Cleanup(func() { profiles = saved })
 	profiles = strings.Join(composePrefixArgs(access.ProjectName(s.project), scenarioHead), " ") + " "
 
-	environment := map[string]any{"CYFR_SECRET_KEY_BASE": keyBase, "CYFR_CRYPTO_KEYRING": keyring, "CYFR_HOST": "localhost"}
+	environment := map[string]any{"CYFR_SECRET_KEY_BASE": keyBase, "CYFR_CRYPTO_KEYRING": keyring, "CYFR_INSTANCE_ID": "scenarioscenario", "CYFR_HOST": "localhost"}
 	for k, v := range env {
 		environment[k] = v
 	}
@@ -2306,6 +2306,31 @@ func TestUpdateRefusesANonBindMountUnderTheStorageRoot(t *testing.T) {
 			s.addVolume(map[string]any{"type": kind, "source": "cyfr-compendium", "target": "/app/data/compendium"})
 			out, err := s.run(context.Background())
 			if err == nil || !strings.Contains(err.Error(), kind+" mount at /app/data/compendium") {
+				t.Fatalf("update answered %v\n%s", err, out)
+			}
+			s.nothingStopped()
+			s.composeUnchanged()
+			s.noBackups()
+		})
+	}
+}
+
+// The release an update starts refuses its boot without the CYFR's id,
+// which init mints into a new .env alone: with CYFR_INSTANCE_ID unset or
+// blank for cyfr, the update is refused naming it before anything stops.
+func TestUpdateRefusesACYFRWithoutItsID(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		unset func(environment map[string]any)
+	}{
+		{"unset", func(environment map[string]any) { delete(environment, "CYFR_INSTANCE_ID") }},
+		{"blank", func(environment map[string]any) { environment["CYFR_INSTANCE_ID"] = " " }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), nil)
+			s.editCyfr(func(cyfr map[string]any) { tc.unset(cyfr["environment"].(map[string]any)) })
+			out, err := s.run(context.Background())
+			if err == nil || !strings.HasPrefix(err.Error(), "CYFR_INSTANCE_ID is not set for cyfr, and release "+testVersion+" does not start without it; nothing was changed. Set CYFR_INSTANCE_ID to this CYFR's id") {
 				t.Fatalf("update answered %v\n%s", err, out)
 			}
 			s.nothingStopped()

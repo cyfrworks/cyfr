@@ -440,7 +440,8 @@ func (s *server) bootMachine(m *machine, at keptAt, r *role, what string) string
 
 // machineMiB is a person's VM's memory: rest, all a person's work may use;
 // the host's group over every VMM holds them to it together, and each
-// gives back what it frees by free-page reporting.
+// gives back by free-page reporting what it frees, its page cache among it,
+// which its first process drops each second (cmd/cyfr-guest).
 func (s *server) machineMiB() int {
 	return int(max(s.rest>>20, 128))
 }
