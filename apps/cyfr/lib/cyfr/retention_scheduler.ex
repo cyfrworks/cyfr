@@ -30,12 +30,13 @@ defmodule Cyfr.RetentionScheduler do
 
   ## Only a current claimant acts
 
-  A tick does nothing unless this server holds its slot
-  (`Arca.ControlPlane.held?/0` — a term read, no query) *and* wins the
-  claim row, taken for the activation that holds the lease
-  (`Arca.ControlPlane.owner/0`, read at each cycle). An opening that finds
-  another live owner holding it answers `{:busy, owner}` and does nothing;
-  it does not take a live claim. The claim is leased for five minutes and
+  A tick does nothing unless an opening acts (`Arca.ControlPlane.owner/0` —
+  a term read, no query: it holds the lease and has passed its checks)
+  *and* wins the claim row, taken for that activation. The cycle acts for
+  that activation alone, and stops at the next step once it no longer
+  acts (`Arca.ControlPlane.owner?/1`), a cycle that spans a reopening
+  included. An opening that finds another live owner holding it answers
+  `{:busy, owner}` and does nothing; it does not take a live claim. The claim is leased for five minutes and
   renewed about once a minute, so an opening that ends mid-cycle is
   succeeded within a lease and one tick.
 
@@ -168,8 +169,9 @@ defmodule Cyfr.RetentionScheduler do
   Run one retention cycle under the CYFR's `retention` claim.
 
   `opts`: `:key` (the claim key, `"instance"` by default), `:owner` (the
-  owner the claim is taken for, the open activation by default; with no
-  opening nothing is claimed and the answer is `{:error, :not_owner}`),
+  owner the claim is taken for, the acting activation by default; with no
+  opening acting nothing is claimed and the answer is
+  `{:error, :not_owner}`),
   `:renew_ms` and
   `:interval` (how old a recorded cycle may be and still be resumed).
 
@@ -186,19 +188,21 @@ defmodule Cyfr.RetentionScheduler do
   def cycle(opts \\ []) when is_list(opts) do
     key = Keyword.get(opts, :key, JobClaims.instance_key())
 
-    with {:ok, owner} <- owner(opts),
-         {:ok, claim} <- JobClaims.claim(@kind, key, owner, @lease_ms) do
-      open(claim, opts, @lease_ms)
+    with {:ok, activation} <- acting(),
+         {:ok, claim} <-
+           JobClaims.claim(@kind, key, Keyword.get(opts, :owner, activation), @lease_ms) do
+      open(claim, activation, opts, @lease_ms)
     else
       {:busy, %{owner: peer}} -> {:busy, peer}
       {:error, _reason} = unavailable -> unavailable
     end
   end
 
-  defp owner(opts) do
-    with :error <- Keyword.fetch(opts, :owner),
-         :none <- Arca.ControlPlane.owner(),
-         do: {:error, :not_owner}
+  defp acting do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> {:ok, activation}
+      :none -> {:error, :not_owner}
+    end
   end
 
   # ---------------------------------------------------------------------------
@@ -206,18 +210,20 @@ defmodule Cyfr.RetentionScheduler do
   # ---------------------------------------------------------------------------
 
   defp tick(%{interval: interval}) do
-    if Arca.ControlPlane.held?() do
+    if match?({:ok, _activation}, Arca.ControlPlane.owner()) do
       report(cycle(interval: interval))
     end
   end
 
-  defp open(claim, opts, lease_ms) do
+  defp open(claim, activation, opts, lease_ms) do
     case store_now() do
       {:ok, now} ->
         cursor = resume(claim, now, Keyword.get(opts, :interval, @interval_ms))
 
         walk(%{
           claim: claim,
+          # The opening this cycle acts for, and only while it acts.
+          activation: activation,
           lease_ms: lease_ms,
           renew_ms: Keyword.get(opts, :renew_ms, @renew_ms),
           due: System.monotonic_time(:millisecond) + Keyword.get(opts, :renew_ms, @renew_ms),
@@ -274,10 +280,11 @@ defmodule Cyfr.RetentionScheduler do
 
   defp walk(state) do
     cond do
-      not Arca.ControlPlane.held?() ->
-        # This opening's slot lapsed under it. The rows are the
-        # holder's to settle, so it gives the claim up rather than going
-        # on: a successor takes it at once and resumes from the cursor.
+      not Arca.ControlPlane.owner?(state.activation) ->
+        # This opening's slot lapsed under it, or it ended. The rows are
+        # the holder's to settle, so it gives the claim up rather than
+        # going on: a successor takes it at once and resumes from the
+        # cursor.
         _ = JobClaims.release(state.claim)
         {:stopped, :not_held, state.summary}
 
@@ -323,7 +330,7 @@ defmodule Cyfr.RetentionScheduler do
 
   defp sweep_athanors(state, [athanor_id | rest]) do
     cond do
-      not Arca.ControlPlane.held?() ->
+      not Arca.ControlPlane.owner?(state.activation) ->
         _ = JobClaims.release(state.claim)
         {:stopped, :not_held, state.summary}
 

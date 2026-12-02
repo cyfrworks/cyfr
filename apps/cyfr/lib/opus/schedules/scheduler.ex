@@ -51,9 +51,9 @@ defmodule Opus.Schedules.Scheduler do
   overran, or retries after store errors, since why a time waited is not
   kept and a restart during the wait would read as downtime anyway.
 
-  Every write this scheduler makes is gated twice: on the member holding
-  its slot (`Arca.ControlPlane.held?/0`) and on the generation it
-  captured when the work began. A member taken over raises its successor's
+  Every write this scheduler makes is gated twice: on an opening acting
+  (`Arca.ControlPlane.owner/0`: it holds the lease and has passed its
+  checks) and on the generation it captured when the work began. A member taken over raises its successor's
   generation, so a task that outlived the take-over stops where it stands
   instead of writing after the successor has begun.
 
@@ -333,7 +333,7 @@ defmodule Opus.Schedules.Scheduler do
   def handle_info({:fire, schedule_id}, state) do
     state = cancel_timer(schedule_id, state)
 
-    if Arca.ControlPlane.held?(),
+    if acting?(),
       do: {:noreply, fire_schedule(schedule_id, state)},
       else: {:noreply, recheck_later(schedule_id, state)}
   end
@@ -368,7 +368,7 @@ defmodule Opus.Schedules.Scheduler do
   def handle_info({:recheck, schedule_id}, state) do
     state = cancel_timer(schedule_id, state)
 
-    if Arca.ControlPlane.held?(),
+    if acting?(),
       do: {:noreply, schedule_timer(schedule_id, state)},
       else: {:noreply, recheck_later(schedule_id, state)}
   end
@@ -648,8 +648,10 @@ defmodule Opus.Schedules.Scheduler do
   # holder's". A generation this member could not read authorizes nothing.
   defp still_ours?(expected) do
     known? = expected == :none or match?({:ok, n} when is_integer(n) and n > 0, expected)
-    known? and Arca.ControlPlane.held?() and Arca.ControlPlane.generation() == expected
+    known? and acting?() and Arca.ControlPlane.generation() == expected
   end
+
+  defp acting?, do: match?({:ok, _activation}, Arca.ControlPlane.owner())
 
   defp recover_later(state), do: request_recovery(state, @recheck_ms)
 
@@ -919,12 +921,18 @@ defmodule Opus.Schedules.Scheduler do
         :held
 
       claimant ->
-        ScheduleOccurrences.recover(
-          Prima.Actor.in_athanor(occurrence.athanor_id),
-          occurrence.id,
-          occurrence.claimed_by,
-          claimant
-        )
+        case ScheduleOccurrences.recover(
+               Prima.Actor.in_athanor(occurrence.athanor_id),
+               occurrence.id,
+               occurrence.claimed_by,
+               claimant
+             ) do
+          # The take verified no slot of this opening's (lost, or the
+          # claimant read before a reopening): nothing was taken, and the
+          # occurrence is the holder's, as one a peer took first is.
+          {:error, :not_owner} -> :held
+          answer -> answer
+        end
     end
   end
 

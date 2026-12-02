@@ -336,6 +336,20 @@ defmodule Cyfr.RetentionSchedulerTest do
       assert %{"step" => "retention", "athanor" => ^first} = Jason.decode!(row.detail)
     end
 
+    test "a reopening under the walk stops the cycle: it acts for the opening it began in alone",
+         %{key: key} do
+      first = List.first(active_ids())
+
+      # Another activation of this CYFR holds the lease from the first
+      # athanor on. No renewal falls due before the next athanor, so what
+      # stops the walk is the cycle asking whether its own still acts.
+      on_first_athanor(&Cyfr.Test.Lease.held_by_another!/0)
+
+      assert {:stopped, :not_held, summary} = RetentionScheduler.cycle(key: key)
+      refute "sessions" in summary.steps
+      assert summary.athanors == [first]
+    end
+
     test "a claim a peer took stops the cycle, and the loser writes nothing more", %{key: key} do
       steal_on_first_athanor(key, "member-b")
 
@@ -426,6 +440,27 @@ defmodule Cyfr.RetentionSchedulerTest do
       refute summary.resumed
       assert "flush" in summary.steps
       assert summary.athanors == active_ids()
+    end
+  end
+
+  describe "an opening that has not been declared open" do
+    test "a tick of a reopening that holds the lease before its checks pass claims nothing and sweeps nothing" do
+      test = self()
+      on_first_athanor(fn -> send(test, :swept) end)
+      before = JobClaims.read(@kind, JobClaims.instance_key())
+
+      # The lease is the open opening's own, and its checks have not all
+      # passed: it holds the row and does not act yet.
+      open = Cyfr.Test.Lease.held_undeclared!()
+      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.owner() == :none
+
+      state = %{interval: :timer.hours(999)}
+      assert {:noreply, ^state} = RetentionScheduler.handle_info(:run_cleanup, state)
+
+      assert JobClaims.read(@kind, JobClaims.instance_key()) == before
+      refute_received :swept
+      assert {:ok, %{owner: ^open}} = Arca.ControlPlane.held()
     end
   end
 

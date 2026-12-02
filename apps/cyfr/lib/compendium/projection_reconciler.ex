@@ -61,9 +61,11 @@ defmodule Compendium.ProjectionReconciler do
   whose handler only sends to this process's registered name, and
   reconciles the athanor a ready change names. It recovers every athanor a
   root is behind in once it has started (`handle_continue/2`, never
-  `init/1`) and every `interval_ms` while this member holds its slot
-  (`Arca.ControlPlane.held?/0`), settling first the changes whose writer
-  is gone (`Arca.StorageProjectionChanges.settle_stale/3`). It takes no job
+  `init/1`) and every `interval_ms` while an opening acts
+  (`Arca.ControlPlane.owner/0`), so each opening is recovered within an
+  interval of its start and none before its checks pass, settling first
+  the changes whose writer is gone
+  (`Arca.StorageProjectionChanges.settle_stale/3`). It takes no job
   claim: a replacement is generation-checked, and two members replacing
   one root replace it the same. Nothing here is required for a read to
   be right — a lost notification, a crashed or absent process costs the
@@ -349,7 +351,7 @@ defmodule Compendium.ProjectionReconciler do
 
   @impl true
   def handle_info(:tick, state) do
-    if Arca.ControlPlane.held?(), do: recover(state)
+    if match?({:ok, _activation}, Arca.ControlPlane.owner()), do: recover(state)
     {:noreply, schedule(state)}
   end
 

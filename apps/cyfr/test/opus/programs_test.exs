@@ -367,6 +367,35 @@ defmodule Opus.ProgramsTest do
       refute_receive {:control, "release", _release, _fields}, 200
     end
 
+    # The box lives across openings. What it cached for one that has ended
+    # is that opening's: the row stands as the ended opening left it, to
+    # run out, and the owner under it stands down here.
+    test "a claim cached for an opening that has ended is not renewed, and its backend stands down",
+         %{ctx: ctx, fake: fake} do
+      controller = start_controller(fake)
+      vault_entry(ctx)
+      row = mcp_row(ctx, "ended-opening")
+      pid = connect(ctx, row)
+      assert_receive {:control, "sync", _sync, _fields}, 2_000
+      watched = Process.monitor(pid)
+      key = {ctx.athanor_id, row.id}
+
+      # The claim as an ended opening's box held it: the row taken under
+      # that activation, live, and cached here for it.
+      assert :ok = JobClaims.release(claim_row(ctx, row))
+      ended = Prima.Instance.new_activation()
+      assert {:ok, cached} = JobClaims.claim("mcp_backend", claim_key(ctx, row), ended, 30_000)
+      :sys.replace_state(controller, &%{&1 | claims: Map.put(&1.claims, key, cached)})
+
+      tick(controller)
+
+      assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
+      assert claim_row(ctx, row) == cached
+      state = await_idle(controller)
+      assert state.owners == %{}
+      assert state.claims == %{}
+    end
+
     # Only the claim lapses: its row's lease is run out here, as a member
     # that could not write its renewal leaves it, while the service still
     # holds the owner under the lease its sync set. A wait for the claim's

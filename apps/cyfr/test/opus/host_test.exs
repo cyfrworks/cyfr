@@ -828,6 +828,18 @@ defmodule Opus.HostTest do
       assert terminal_events(fixture) == []
     end
 
+    # An attempt acts for the opening it was started under. The next
+    # opening holds the file, and acts: the attempt is not its work.
+    test "an open attempt of an ended opening stops on its own within a second, without closing its run" do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
+      _next = Cyfr.Test.Lease.held_by_another!()
+      assert Arca.ControlPlane.held?()
+
+      wait_until(fn -> not Process.alive?(fixture.pid) end, 3_000)
+      assert %{status: "running"} = row(fixture)
+      assert terminal_events(fixture) == []
+    end
+
     test "a run refused before its runner started is left for the holder, not closed" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
       Arca.ControlPlane.record(:lost)
