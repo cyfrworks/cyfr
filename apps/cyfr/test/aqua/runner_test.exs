@@ -1421,6 +1421,24 @@ defmodule Aqua.RunnerTest do
     assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 2
   end
 
+  # A runner is its CYFR's and its opening's: a lookup under another CYFR
+  # finds nothing, and a caller of an ended opening of the same CYFR is
+  # told so, its runner neither handed out nor stopped.
+  test "a runner answers only to its own CYFR's opening", %{ctx: ctx, thread: thread} do
+    open = Instances.a()
+    {:ok, runner} = Runner.ensure(open, thread.id, ctx.athanor_id)
+
+    other = %Prima.Instance{id: Prima.Instance.new_id(), activation: open.activation}
+    ended = %{open | activation: Prima.Instance.new_activation()}
+
+    assert Runner.whereis(other, thread.id) == nil
+    assert Runner.whereis(ended, thread.id) == nil
+    assert {:error, :control_plane_lost} = Runner.ensure(ended, thread.id, ctx.athanor_id)
+
+    assert Runner.whereis(open, thread.id) == runner
+    assert {:ok, ^runner} = Runner.ensure(open, thread.id, ctx.athanor_id)
+  end
+
   # The opening acts on its cached standing; a successor took the row in
   # the database. The acceptance's own transaction is what finds the slot
   # lost, and the runner writes nothing more and retires.

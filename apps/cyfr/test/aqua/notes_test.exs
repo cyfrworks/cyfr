@@ -5,8 +5,6 @@ defmodule Aqua.NotesTest do
   # The notes domain owns the text rendered for each write outcome.
   use ExUnit.Case, async: true
 
-  alias Cyfr.Test.Instances
-
   alias Aqua.Notes
 
   test "describe/1 has one sentence per outcome the writes can answer with" do
@@ -78,6 +76,7 @@ defmodule Aqua.NotesStoreTest do
   alias Aqua.Notes
   alias Aqua.NotesTest.Interleave
   alias Arca.Schemas.Lease
+  alias Cyfr.Test.Instances
 
   @standing [
     {Arca.ControlPlane, :standing},
@@ -477,6 +476,7 @@ defmodule Aqua.NotesRunReadTest do
 
   alias Aqua.Notes
   alias Arca.{CronSchedule, ScheduleOccurrences}
+  alias Cyfr.Test.Instances
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
