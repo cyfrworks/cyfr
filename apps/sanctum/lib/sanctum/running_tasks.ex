@@ -8,7 +8,6 @@ defmodule Sanctum.RunningTasks do
 
   Keyed by the CYFR the call is for (its id and activation) and the
   server-minted `Sanctum.Context.request_id`, minted at
-
   ingress (`CyfrWeb.Plugs.CallIdentity` for the HTTP routes). Client
   JSON-RPC ids may repeat across callers and must not identify running
   tasks.
@@ -92,19 +91,6 @@ defmodule Sanctum.RunningTasks do
   # ============================================================================
   # Public API
   # ============================================================================
-
-  @doc """
-  The requests of `instance`'s activation with a task running and the
-  handles it still holds, for its close to wait on.
-  """
-  @impl Prima.InstanceParticipant
-  def outstanding(%Prima.Instance{id: id, activation: activation}) do
-    requests = :ets.match(@table, {{id, activation, :"$1"}, :_})
-    handles = :ets.match(@handles, {{id, activation, :"$1"}, :_})
-
-    Enum.uniq(for([name] <- requests, do: {:request, name})) ++
-      for([name] <- handles, do: {:handle, name})
-  end
 
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)

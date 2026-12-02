@@ -27,11 +27,10 @@ defmodule Emissary.Web.TinctureAssetsTest do
       Path.join(System.tmp_dir!(), "tincture_assets_test_#{System.unique_integer([:positive])}")
 
     # Tinctures are routed via the `entries/` Arca prefix. Pointing the
-    # storage root (`:base_path`) at a tmp dir gives us an isolated sandbox.
+    # storage root at a tmp dir gives us an isolated sandbox.
     # Entry reads are pinned per athanor, so the fixture files live in
     # the test context's athanor's entries subtree.
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, root)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, root})
 
     ctx = Sanctum.TestContext.local()
     base = Arca.Adapters.Local.build_path(Sanctum.Context.actor(ctx), ["entries"])
@@ -52,7 +51,6 @@ defmodule Emissary.Web.TinctureAssetsTest do
 
     on_exit(fn ->
       File.rm_rf!(root)
-      if prev, do: Application.put_env(:arca, :base_path, prev), else: :ok
     end)
 
     # The version's files sit at the athanor's `entries/` root, so the

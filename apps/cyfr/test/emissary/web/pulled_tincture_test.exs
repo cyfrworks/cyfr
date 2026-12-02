@@ -37,14 +37,9 @@ defmodule Emissary.Web.PulledTinctureTest do
 
   setup do
     base = Path.join(System.tmp_dir!(), "pulled_tincture_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
-
       File.rm_rf!(base)
     end)
 

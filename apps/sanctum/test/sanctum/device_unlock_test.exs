@@ -43,9 +43,8 @@ defmodule Sanctum.DeviceUnlockTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token, exposure: :public})
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
     %{dir: dir}
@@ -131,7 +130,10 @@ defmodule Sanctum.DeviceUnlockTest do
 
   describe "unlock through the proxy listener" do
     test "a ticket minted on the proxy entry is refused on the loopback entry", %{dir: dir} do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://cyfr.example"})
+      )
+
       device = enrolled!(%{dir: dir}, :proxy)
       ctx = connected!(device, :proxy)
       answer = unlocked!(ctx, device.key)
@@ -183,7 +185,10 @@ defmodule Sanctum.DeviceUnlockTest do
       device: device,
       ctx: ctx
     } do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://cyfr.example"})
+      )
+
       answer = unlocked!(ctx, device.key)
 
       assert {:error, :invalid_ticket} = DeviceUnlock.redeem(answer.ticket, :proxy, nil)
@@ -194,14 +199,19 @@ defmodule Sanctum.DeviceUnlockTest do
       # address.
       answer = unlocked!(ctx, device.key)
       assert {:ok, %{token: _token}} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
-      assert session_row(answer.session_id).address == Sanctum.private_address()
+
+      assert session_row(answer.session_id).address ==
+               Sanctum.private_address(Arca.Test.SuiteBoot.instance())
     end
 
     test "a proof answers its challenge only at the entry the challenge was issued at", %{
       device: device,
       ctx: ctx
     } do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://cyfr.example"})
+      )
+
       {_public, private} = device.key
       {:ok, %{challenge: challenge}} = DeviceUnlock.unlock(ctx, %{})
       proof = signed(challenge, private)
@@ -216,7 +226,7 @@ defmodule Sanctum.DeviceUnlockTest do
       assert %Session{provider: "unlock_reserved", address: address} =
                session_row(challenge.session_id)
 
-      assert address == Sanctum.private_address()
+      assert address == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
     end
 
     test "a ticket that is not one, or another's, redeems nothing", %{device: device, ctx: ctx} do

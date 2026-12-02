@@ -29,8 +29,8 @@ defmodule Cyfr.BootstrapFirstRunTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "first_run_#{System.unique_integer([:positive])}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     # The REAL tracked bundle as the seed tree — what a fill copies from.
     original_seed_path = Application.get_env(:arca, :seed_path)
@@ -39,9 +39,9 @@ defmodule Cyfr.BootstrapFirstRunTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
 
       if original_seed_path,
         do: Application.put_env(:arca, :seed_path, original_seed_path),

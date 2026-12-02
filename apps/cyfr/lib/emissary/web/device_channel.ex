@@ -1101,10 +1101,14 @@ defmodule Emissary.Web.DeviceChannel do
 
   defp revoke_frames_on_close(_state, _code), do: []
 
-  # One refused decision under the call id assigned the refused message.
+  # One refused decision under the call id assigned the refused message,
+  # in the channel's CYFR: under the established client, or under no
+  # person before one is.
   defp record(state, refusal, tool, action) do
+    subject = state.client || state.instance
+
     decision =
-      Sanctum.Decisions.refused(state.client, refusal,
+      Sanctum.Decisions.refused(subject, refusal,
         call_id: state.call_id,
         request_id: state.ctx.request_id,
         plane: :external,
@@ -1112,7 +1116,7 @@ defmodule Emissary.Web.DeviceChannel do
         action: action
       )
 
-    Sanctum.Decisions.open(state.client, decision, %{method: "device", input: state.received})
+    Sanctum.Decisions.open(subject, decision, %{method: "device", input: state.received})
   end
 
   defp close(state, code, reason, []), do: {:stop, :normal, {code, reason}, state}

@@ -45,10 +45,15 @@ defmodule Sanctum.DeviceHelloTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
 
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, @origin)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+
+    Sanctum.TestContext.change_values!(
+      &%{
+        put_in(&1.addresses.browser, {:domain, @origin})
+        | setup_token: @token,
+          exposure: :public
+      }
+    )
 
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
@@ -95,7 +100,7 @@ defmodule Sanctum.DeviceHelloTest do
       assert certificate.client_id == admitted.client_id
       assert certificate.identifier == account.identifier
       assert certificate.head == DirectoryServer.head(account)
-      assert certificate.audience == Sanctum.private_address()
+      assert certificate.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
 
       assert admitted.standing == %{
                client_id: admitted.client_id,
@@ -108,7 +113,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:ok, _} =
                DeviceCert.verify(certificate, installation,
-                 home: Sanctum.private_address(),
+                 home: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
                  head: certificate.head,
                  now: System.system_time(:millisecond),
                  skew: 0
@@ -270,9 +275,11 @@ defmodule Sanctum.DeviceHelloTest do
 
       account = DirectoryServer.add_device!(dir.dir, account)
       private = Devices.admitted!(account, List.last(account.devices))
-      assert private.certificate.audience == Sanctum.private_address()
 
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
+      assert private.certificate.audience ==
+               Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+
+      Sanctum.TestContext.change_values!(&put_in(&1.addresses.browser, nil))
       assert {:ok, %{certificates: 1}} = Sanctum.Session.retire_elsewhere()
 
       state = fn admitted ->
@@ -333,7 +340,9 @@ defmodule Sanctum.DeviceHelloTest do
     test "issued at the private address, it connects there and at no other address", %{
       admitted: admitted
     } do
-      assert admitted.certificate.audience == Sanctum.private_address()
+      assert admitted.certificate.audience ==
+               Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+
       {_pub, priv} = admitted.key
       challenge = Devices.challenge(admitted)
       connection = %{client_id: admitted.client_id, certificate: admitted.certificate}

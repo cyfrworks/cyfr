@@ -178,14 +178,14 @@ defmodule Aqua.Aloud do
 
   # Posted under the caller's seat, files and all: the thread stores the
   # bytes under the message's own id before the message lands, and keeps
-  # none of them when it does not (`Sanctum.SharedThreads.post/5`).
+  # none of them when it does not (`Sanctum.SharedThreads.post/6`).
   defp say(ctx, source_id, target_id, row) do
     aloud =
       %{"aloud_from" => %{"thread_id" => source_id, "message_id" => row.id}}
       |> put_shared_agent(row)
 
     with {:ok, files} <- carry(ctx, source_id, row) do
-      SharedThreads.post(ctx.user_id, target_id, row.content || "", files, aloud)
+      SharedThreads.post(ctx.instance, ctx.user_id, target_id, row.content || "", files, aloud)
     end
   end
 

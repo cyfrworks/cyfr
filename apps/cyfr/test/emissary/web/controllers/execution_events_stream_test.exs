@@ -54,7 +54,11 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
   end
 
   defp publish!(exec, type, seq, data \\ %{}),
-    do: :ok = Events.publish(exec.id, exec, type, seq, data)
+    do: :ok = Events.publish(exec.id, producer(exec), type, seq, data)
+
+  # The producer an execution's events are emitted under: its athanor in
+  # the suite's CYFR, whose buffer and rows they are.
+  defp producer(exec), do: Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), exec.athanor_id)
 
   defp ids(body) do
     ~r/^id: (\S+)$/m |> Regex.scan(body) |> Enum.map(fn [_, id] -> id end)
@@ -104,10 +108,10 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
        %{conn: conn, exec: exec} do
     # 1 is execution.started (admission). Deltas under it, a step row, a
     # delta under that, the end.
-    {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, exec, origin: "host")
+    {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, producer(exec), origin: "host")
     two = durable!(exec, "step.closed", %{"step" => "s"})
     publish!(exec, "step.closed", two)
-    {:ok, "2.1"} = Events.push(exec.id, %{"i" => 2}, exec, origin: "host")
+    {:ok, "2.1"} = Events.push(exec.id, %{"i" => 2}, producer(exec), origin: "host")
     three = durable!(exec, "execution.completed", %{"status" => "completed"})
     publish!(exec, "execution.completed", three)
     assert {two, three} == {2, 3}
@@ -146,10 +150,10 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
     task = Task.async(fn -> stream(conn, exec).resp_body end)
     await_live(task)
 
-    {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, exec, origin: "host")
+    {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, producer(exec), origin: "host")
     two = durable!(exec, "step.closed", %{"step" => "a"})
     publish!(exec, "step.closed", two)
-    {:ok, "2.1"} = Events.push(exec.id, %{"i" => 2}, exec, origin: "host")
+    {:ok, "2.1"} = Events.push(exec.id, %{"i" => 2}, producer(exec), origin: "host")
     three = durable!(exec, "execution.failed", %{"status" => "failed"})
     publish!(exec, "execution.failed", three)
 
@@ -247,7 +251,7 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
       {:ok, _} =
         Sanctum.Session.revoke_all_for_user(Arca.Test.SuiteBoot.instance(), person.user_id)
 
-      {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, exec, origin: "host")
+      {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, producer(exec), origin: "host")
 
       {conn, elapsed} = Task.await(task, 10_000)
       assert conn.status == 200
@@ -285,7 +289,7 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
       send(task.pid, CyfrWeb.ContextGuard.recheck_message())
       # Revalidated, the stream is back in its loop, still delivering.
       await_live(task)
-      {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, exec, origin: "host")
+      {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, producer(exec), origin: "host")
       two = durable!(exec, "execution.completed", %{"status" => "completed"})
       publish!(exec, "execution.completed", two)
 
