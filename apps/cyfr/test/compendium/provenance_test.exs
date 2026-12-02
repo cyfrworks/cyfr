@@ -254,14 +254,14 @@ defmodule Compendium.ProvenanceTest do
 
   describe "a server that lost its control-plane slot" do
     setup do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
     end
 
     test "the entry tool's reset refused for ownership answers the ownership refusal and keeps the edit",
          %{ctx: ctx} do
       edited = @valid_wasm <> <<0>>
       :ok = Arca.put(Sanctum.Context.actor(ctx), @bundled_dir ++ ["reagent.wasm"], edited)
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, :not_owner} =
                Compendium.Providers.Entry.handle(ctx, %{
@@ -280,7 +280,7 @@ defmodule Compendium.ProvenanceTest do
         wasm: @valid_wasm
       )
 
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, :not_owner} =
                Compendium.Providers.Entry.handle(ctx, %{

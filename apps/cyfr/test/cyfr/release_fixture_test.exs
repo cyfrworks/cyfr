@@ -49,16 +49,6 @@ defmodule Cyfr.ReleaseFixtureTest do
     Cyfr.Test.Sandbox.setup!(tags)
     instance = Arca.Test.SuiteBoot.instance()
 
-    # The values the suite's opening handed Sanctum (`Sanctum.open/2`),
-    # handed back when the test ends, registered before a case changes
-    # any (`reopen!/2`). An opening that ended meanwhile is no one's.
-    {:ok, opened} = Sanctum.Values.fetch(instance)
-
-    on_exit(fn ->
-      if match?({:ok, _}, Sanctum.Values.fetch(instance)),
-        do: :ok = Sanctum.open(instance, opened)
-    end)
-
     # The deployment's directory, a scripted one the fixture publishes
     # each account at.
     DirectoryServer.listen!()
@@ -95,13 +85,6 @@ defmodule Cyfr.ReleaseFixtureTest do
 
     {fixture, _bindings} = Code.eval_file(@fixture)
     %{fixture: fixture, dir: dir, directory: directory, instance: instance}
-  end
-
-  # The suite's opening as a restart under another configuration leaves
-  # it: its values handed Sanctum again, `change` applied to them.
-  defp reopen!(instance, change) do
-    {:ok, values} = Sanctum.Values.fetch(instance)
-    :ok = Sanctum.open(instance, change.(values))
   end
 
   defp person!(fixture, sub, at \\ []) do
@@ -235,9 +218,7 @@ defmodule Cyfr.ReleaseFixtureTest do
        %{fixture: fixture, dir: dir, instance: instance} do
     Sanctum.Test.Newcomers.directory!("https://cyfr.run")
 
-    reopen!(instance, fn values ->
-      put_in(values.addresses.browser, {:proxy, "https://cyfr.example"})
-    end)
+    Cyfr.Test.SanctumValues.browser!(instance, {:proxy, "https://cyfr.example"})
 
     first = person!(fixture, "fixture-first", ["loopback"])
     record = Path.join(dir, "device-#{identifier_of(first)}.json")
@@ -262,7 +243,7 @@ defmodule Cyfr.ReleaseFixtureTest do
 
   test "each account is published at the deployment's directory, and its person's session stands past the freshness bound on a public server",
        %{fixture: fixture, directory: directory, instance: instance} do
-    reopen!(instance, &%{&1 | exposure: :public})
+    Cyfr.Test.SanctumValues.exposure!(instance, :public)
     first = person!(fixture, "fixture-first")
     {:ok, _} = Sanctum.Door.Store.allow(instance, "wildcard", "*", "test")
     second = person!(fixture, "fixture-second")

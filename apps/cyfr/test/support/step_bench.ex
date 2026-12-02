@@ -273,11 +273,13 @@ defmodule Cyfr.Test.StepBench do
     run_dir =
       Path.join(System.tmp_dir!(), "step_bench_#{System.unique_integer([:positive])}_#{suffix}")
 
-    keys = [:base_path, :seed_path]
+    # The storage a test build names in place of the description's
+    # (`Arca.Storage`'s `:test_storage` seam).
+    keys = [:test_storage, :seed_path]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
 
     try do
-      Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
+      Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
       Application.put_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
       Arca.Cache.init()
       fun.()

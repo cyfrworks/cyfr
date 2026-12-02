@@ -181,7 +181,7 @@ defmodule Cyfr.Test.RegistryStub do
 
     File.mkdir_p!(test_dir)
     on_exit(fn -> File.rm_rf!(test_dir) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     # The guest reagent and its WIT folder: a pull that gets as far as
     # storing it stores it.

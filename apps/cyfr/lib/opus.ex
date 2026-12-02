@@ -84,12 +84,6 @@ defmodule Opus do
   alias Sanctum.Context
 
   @typedoc """
-  What an event stream is scoped by: anything carrying the `:athanor_id`
-  of the athanor that owns the execution — a `Sanctum.Context`, or the
-  execution record itself where the viewer's context carries another
-  athanor.
-  """
-  @typedoc """
   Whose event stream: a context, an actor or any map naming the CYFR
   (`instance`) and the athanor (`athanor_id`) that owns the execution.
   """

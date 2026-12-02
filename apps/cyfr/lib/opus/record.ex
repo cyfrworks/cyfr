@@ -105,6 +105,10 @@ defmodule Opus.Record do
   # What admission alone needs to write the row (its grant, its consent
   # revision, its reservation, its payloads' retention class and retained
   # input) is admission's (`write_started/3`), not the row's.
+  #
+  # One execution row, field for field, and `instance`, the CYFR whose file
+  # holds it: no field is merged to stay under the struct-size check.
+  # credo:disable-for-next-line Credo.Check.Warning.StructFieldAmount
   defstruct [
     :id,
     # The CYFR whose file holds the row: the context's that admitted or
@@ -608,8 +612,9 @@ defmodule Opus.Record do
   defp stage(ctx, %__MODULE__{} = record, kind, bytes, class),
     do: Arca.ExecutionPayloads.stage(Sanctum.Context.actor(ctx), record.id, kind, bytes, class)
 
-  @doc "A fresh lease expiry from now."
-  def lease_until, do: Arca.ExecutionAttempts.lease_until()
+  @doc "A fresh lease expiry from now, by the clock of `instance`'s file."
+  @spec lease_until(Prima.Instance.t()) :: DateTime.t()
+  def lease_until(%Prima.Instance{} = instance), do: Arca.ExecutionAttempts.lease_until(instance)
 
   @doc """
   Renew the lease this attempt holds on its running execution.
@@ -626,7 +631,7 @@ defmodule Opus.Record do
           {:ok, DateTime.t()} | :lost | :unavailable
   def renew_lease(%Prima.Instance{} = instance, execution_id, attempt)
       when is_binary(execution_id) and is_binary(attempt) do
-    Arca.ExecutionAttempts.renew(instance, attempt, lease_until(),
+    Arca.ExecutionAttempts.renew(instance, attempt, lease_until(instance),
       grant: :stored,
       verify: &Sanctum.ExecutionStanding.verify(instance, &1)
     )

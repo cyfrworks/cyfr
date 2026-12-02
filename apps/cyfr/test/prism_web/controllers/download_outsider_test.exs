@@ -50,13 +50,15 @@ defmodule PrismWeb.DownloadOutsiderTest do
       test "refuses a session made at the browser address on the loopback listener, and " <>
              "takes it on the proxy listener",
            %{conn: conn} do
-        Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+        Cyfr.Test.Instances.route_hosts!()
+        browser = Cyfr.Test.Instances.origin(:a)
+        Cyfr.Test.SanctumValues.browser!({:proxy, browser})
         user = test_user()
-        conn = log_in_user(conn, user, address: "https://cyfr.example")
+        conn = log_in_user(conn, user, address: browser)
         route = Athanors.route_slug(Sanctum.Test.People.athanor!(user.user_id))
 
         # Signed in at its own address, the session finds nothing there.
-        at_browser = conn |> Sanctum.ClientIp.put_ingress(:proxy) |> get("/a/#{route}" <> @suffix)
+        at_browser = conn |> CyfrWeb.ConnCase.at(:a) |> get("/a/#{route}" <> @suffix)
         assert at_browser.status == 404
 
         # At the private address it is no one's session.

@@ -564,9 +564,9 @@ defmodule Opus.HostListenerTest do
     end
 
     @tag :capture_log
-    test "a call on an attempt its runner's exit lapsed is answered lost before its body: " <>
-           "its attempt is open in no CYFR",
-         %{url: url} do
+    test "a call on an attempt its runner's exit lapsed is answered ended before its body", %{
+      url: url
+    } do
       fixture =
         AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
 
@@ -575,7 +575,7 @@ defmodule Opus.HostListenerTest do
       assert {:error, {:uncertain, "Execution terminated: runner stopped without cleanup"}} =
                AttemptWaiter.await(fixture.pid, fixture.close)
 
-      assert {401, %{"v" => 4, "error" => "lost"}} == push(url, fixture, "after the lapse")
+      assert {200, %{"v" => 4, "error" => "ended"}} == push(url, fixture, "after the lapse")
     end
   end
 
@@ -609,8 +609,7 @@ defmodule Opus.HostListenerTest do
 
     @tag :capture_log
     test "a cancel that lands after the listener passed a child's fail is answered ended by its " <>
-           "attempt, and a complete after the attempt stopped is lost by the listener, before " <>
-           "its body: its attempt is open in no CYFR",
+           "attempt, and a complete after the attempt stopped by the listener, before its body",
          %{ctx: ctx, listener: listener, url: url} do
       %{child: child} = admitted!(ctx)
       pid = Attempt.whereis(instance(), child.execution_id)
@@ -639,26 +638,20 @@ defmodule Opus.HostListenerTest do
       assert {fence, runner} == {child.fence, child.runner}
 
       port = HostListener.port(listener)
-      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
 
       log =
         capture_log(fn ->
-          assert {401, %{"connection" => "close"}, %{"v" => 4, "error" => "lost"}} ==
-                   unread_post(port, WorkerWire.host_route(:complete), [
-                     live_header(child,
-                       ts: now(),
-                       nonce: "n_#{System.unique_integer([:positive])}"
-                     )
-                   ])
+          assert unread_answer(port, child, :complete, [], child.keys.seal) ==
+                   %{"v" => 4, "error" => "ended"}
         end)
 
-      assert log =~ "complete refused: the attempt it names is open in no CYFR"
+      assert log =~ "complete refused ended"
       assert ended_row(child) == ended
     end
 
     @tag :capture_log
-    test "a child its parent's close ended is answered lost before the body once its attempt " <>
-           "stopped, whatever the call names: its attempt is open in no CYFR",
+    test "a child its parent's close ended is answered ended before the body once its attempt " <>
+           "stopped; another runner, another fence and a renewal are lost",
          %{ctx: ctx, listener: listener} do
       %{parent: parent, child: child} = admitted!(ctx)
       pid = Attempt.whereis(instance(), child.execution_id)
@@ -671,7 +664,6 @@ defmodule Opus.HostListenerTest do
 
       # The parent's close stopped the child's attempt.
       assert_receive {:DOWN, ^watch, :process, ^pid, :normal}, 5_000
-      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
 
       ended = ended_row(child)
       assert %{status: "failed", error_message: "Parent execution ended"} = ended.execution
@@ -687,37 +679,38 @@ defmodule Opus.HostListenerTest do
 
       log =
         capture_log(fn ->
-          for {fixture, route, opts} <- [
-                {child, :fail, []},
-                {child, :complete, []},
-                {child, :fail, [runner: "runner_elsewhere"]},
-                {child, :complete, [runner: "runner_elsewhere"]},
-                {child, :complete, [fence: child.fence + 1, call_key: refenced.call]},
-                {rowless, :complete, []},
-                {child, :renew, []}
-              ] do
-            opts =
-              Keyword.merge([ts: now(), nonce: "n_#{System.unique_integer([:positive])}"], opts)
+          for route <- [:fail, :complete] do
+            assert unread_answer(port, child, route, [], child.keys.seal) ==
+                     %{"v" => 4, "error" => "ended"},
+                   Atom.to_string(route)
+          end
 
-            assert {401, %{"connection" => "close"}, %{"v" => 4, "error" => "lost"}} ==
-                     unread_post(port, WorkerWire.host_route(route), [live_header(fixture, opts)]),
+          for {fixture, route, opts, seal_key} <- [
+                {child, :fail, [runner: "runner_elsewhere"], child.keys.seal},
+                {child, :complete, [runner: "runner_elsewhere"], child.keys.seal},
+                {child, :complete, [fence: child.fence + 1, call_key: refenced.call],
+                 refenced.seal},
+                {rowless, :complete, [], rowless.keys.seal},
+                {child, :renew, [], child.keys.seal}
+              ] do
+            assert unread_answer(port, fixture, route, opts, seal_key) ==
+                     %{"v" => 4, "error" => "lost"},
                    inspect({fixture.attempt, route, opts})
           end
         end)
 
-      assert log =~ "fail refused: the attempt it names is open in no CYFR"
-      assert log =~ "complete refused: the attempt it names is open in no CYFR"
-      assert log =~ "renew refused: the attempt it names is open in no CYFR"
+      assert log =~ "fail refused ended"
+      assert log =~ "complete refused ended"
+      assert log =~ "renew refused lost"
       assert ended_row(child) == ended
     end
 
-    # A call reaches `Opus.Host`, which names its CYFR as the open one in
-    # which the attempt the header names is live (`Opus.Host.opening/2`);
-    # with no process left for the execution there is none, and the call
-    # is lost whatever its row says.
+    # Once past the listener's check, a call reaches `Opus.Host`, which
+    # hands it to `Opus.Attempt.call/3`; with no process left for the
+    # execution, the answer is read off the row the header names.
     @tag :capture_log
-    test "a call that finds no attempt process is answered lost: no attempt of it is live in " <>
-           "any open CYFR",
+    test "a call that finds no attempt process is answered ended when its row ended under the " <>
+           "caller's claim, else lost",
          %{ctx: ctx} do
       %{parent: parent, child: child} = admitted!(ctx)
       pid = Attempt.whereis(instance(), child.execution_id)
@@ -736,8 +729,9 @@ defmodule Opus.HostListenerTest do
       rowless = rowless(child)
       late = %{"outcome" => AttemptFixtures.outcome(child, "completed", %{"output" => %{}})}
 
+      assert AttemptFixtures.call(child, "complete", late) == %{"v" => 4, "error" => "ended"}
+
       for {fixture, opts} <- [
-            {child, []},
             {child, [runner: "runner_elsewhere"]},
             {child, [fence: child.fence + 1, call_key: refenced.call]},
             {rowless, []}
@@ -837,6 +831,22 @@ defmodule Opus.HostListenerTest do
   defp waiting_call?(pid, nonce) do
     {:messages, messages} = Process.info(pid, :messages)
     Enum.any?(messages, &match?({:"$gen_call", _from, {:call, %{nonce: ^nonce}, _op}}, &1))
+  end
+
+  # A call of `route` on `fixture`'s attempt, `opts` overriding its header
+  # as `fields/2` takes them, over a body never sent: the answer the
+  # listener gave without reading one, on a connection it closed, opened as
+  # the `:answer` of the header's call under `seal_key`.
+  defp unread_answer(port, fixture, route, opts, seal_key) do
+    opts = Keyword.merge([ts: now(), nonce: "n_#{System.unique_integer([:positive])}"], opts)
+
+    assert {200, %{"connection" => "close"}, sealed} =
+             unread_post(port, WorkerWire.host_route(route), [live_header(fixture, opts)],
+               raw: true
+             )
+
+    assert {:ok, json} = WorkerAuth.open_call(seal_key, :answer, fields(fixture, opts), sealed)
+    Jason.decode!(json)
   end
 
   describe "the seal" do

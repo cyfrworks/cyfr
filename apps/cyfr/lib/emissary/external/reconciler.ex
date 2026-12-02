@@ -133,7 +133,7 @@ defmodule Emissary.External.Reconciler do
 
   @impl GenServer
   def handle_cast({:row_deleted, instance, athanor_id, row_id, kept?}, state) do
-    Opus.Programs.end_mounts(athanor_id, row_id)
+    Opus.Programs.end_mounts(instance, athanor_id, row_id)
     if kept?, do: retire_homes(instance, athanor_id, [row_id])
     {:noreply, state}
   end
@@ -295,7 +295,7 @@ defmodule Emissary.External.Reconciler do
     ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
     names = changed_names(meta)
 
-    _released = Opus.Programs.release_referencing(athanor_id, names)
+    _released = Opus.Programs.release_referencing(instance, athanor_id, names)
 
     with {:ok, servers} <- Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
       servers
@@ -411,7 +411,7 @@ defmodule Emissary.External.Reconciler do
          [_ | _] = moved <- moved(held, current) do
       ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
       moved_names = moved |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()
-      _released = Opus.Programs.release_referencing(athanor_id, moved_names)
+      _released = Opus.Programs.release_referencing(instance, athanor_id, moved_names)
 
       with {:ok, servers} <- Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
         server_names = MapSet.new(moved, &elem(&1, 0))

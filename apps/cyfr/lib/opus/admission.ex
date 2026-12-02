@@ -247,7 +247,7 @@ defmodule Opus.Admission do
       outcome =
         if as_root?,
           do: Prima.Authority.Transition.step(authority, :call, target),
-          else: Sanctum.Authority.step(authority, :call, target, {:guarded, slot})
+          else: Sanctum.Authority.step(ctx.instance, authority, :call, target, {:guarded, slot})
 
       case outcome do
         {:child, child} -> {:ok, Map.merge(decision, %{authority: child, bound?: true})}

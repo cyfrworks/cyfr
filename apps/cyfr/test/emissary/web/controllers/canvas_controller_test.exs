@@ -168,7 +168,9 @@ defmodule Emissary.Web.CanvasControllerTest do
   defp endpoint_origin,
     do:
       TinctureAssets.endpoint_origin(
-        Sanctum.ClientIp.put_ingress(Plug.Test.conn(:get, "/"), :loopback)
+        Plug.Test.conn(:get, "/")
+        |> CyfrWeb.ConnCase.admitted()
+        |> Sanctum.ClientIp.put_ingress(:loopback)
       )
 
   # What a canvas page starts with, ahead of the entry's bytes: a doctype,

@@ -59,7 +59,11 @@ defmodule Emissary.External.InChainProbeTest do
     {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
     own = Sanctum.Test.People.athanor!(user)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
-    {:ok, session} = Sanctum.Session.create(issuer, address: Sanctum.private_address())
+
+    {:ok, session} =
+      Sanctum.Session.create(issuer,
+        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      )
 
     {:ok, server} =
       Arca.McpServerStorage.insert(Sanctum.Context.actor(issuer), %{

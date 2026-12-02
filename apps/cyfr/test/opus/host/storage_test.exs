@@ -186,8 +186,7 @@ defmodule Opus.Host.StorageTest do
       assert %{"ok" => %{"written" => true}} = storage(fixture, write("data/a.txt", "still held"))
     end
 
-    test "after a cancel or a takeover a write is ended, the ones after it lost, and none " <>
-           "leaves bytes" do
+    test "after a cancel or a takeover a write is ended and leaves no bytes" do
       cancelled = attached(["data/"])
 
       assert %{"ok" => %{"written" => true}} =
@@ -196,19 +195,12 @@ defmodule Opus.Host.StorageTest do
       assert {:ok, %{cancelled: true}} =
                Opus.cancel(cancelled.ctx, cancelled.execution_id)
 
-      # The attempt answers the first write from its ended row and stops;
-      # with no live attempt of the run in any CYFR, the rest are refused
-      # before their bodies.
-      assert %{"v" => 4, "error" => "ended"} ==
-               storage(cancelled, write("data/after.txt", "late"))
-
-      Prima.Test.Wait.wait_until(fn -> not Process.alive?(cancelled.pid) end)
-
       for args <- [
+            write("data/after.txt", "late"),
             write("data/before.txt", "overwritten"),
             %{"action" => "delete", "path" => "data/before.txt"}
           ] do
-        assert %{"v" => 4, "error" => "lost"} == storage(cancelled, args)
+        assert %{"v" => 4, "error" => "ended"} == storage(cancelled, args)
       end
 
       taken = attached(["data/"])

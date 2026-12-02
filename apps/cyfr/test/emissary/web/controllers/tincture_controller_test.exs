@@ -388,7 +388,9 @@ defmodule Emissary.Web.TinctureControllerTest do
       # is sandboxed.
       endpoint =
         Emissary.Web.TinctureAssets.endpoint_origin(
-          Sanctum.ClientIp.put_ingress(Plug.Test.conn(:get, "/"), :loopback)
+          Plug.Test.conn(:get, "/")
+          |> CyfrWeb.ConnCase.admitted()
+          |> Sanctum.ClientIp.put_ingress(:loopback)
         )
 
       assert csp ==
@@ -559,7 +561,7 @@ defmodule Emissary.Web.TinctureControllerTest do
       # resolve it (athanor isolation), an unknown athanor is a 404 too, and
       # so is the test athanor's bare slug: the segment is `@<namespace>`.
       {:ok, _} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           name: "Other",
           slug: "other",
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -722,7 +724,9 @@ defmodule Emissary.Web.TinctureControllerTest do
                Compendium.tincture_frame_policy(manifest, %{
                  endpoint:
                    Emissary.Web.TinctureAssets.endpoint_origin(
-                     Sanctum.ClientIp.put_ingress(Plug.Test.conn(:get, "/"), :loopback)
+                     Plug.Test.conn(:get, "/")
+                     |> CyfrWeb.ConnCase.admitted()
+                     |> Sanctum.ClientIp.put_ingress(:loopback)
                    ),
                  nonce: nonce
                })
@@ -734,12 +738,16 @@ defmodule Emissary.Web.TinctureControllerTest do
     test "a credential minted under a session at the private address serves nothing at the " <>
            "browser address",
          %{ctx: ctx} do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+      Cyfr.Test.SanctumValues.browser!({:domain, Cyfr.Test.Instances.origin(:a)})
       path = served(credential(ctx), ["index.html"])
-
-      # Refused as a credential whose source no longer stands.
-      assert get(Sanctum.ClientIp.put_ingress(build_conn(), :proxy), path).status == 403
       assert get(Sanctum.ClientIp.put_ingress(build_conn(), :loopback), path).status == 200
+
+      # Refused as a credential whose source no longer stands, on the proxy
+      # listener at the host that routes to this CYFR. The test resolver
+      # routes no loopback request, so it is installed after the loopback
+      # one.
+      Cyfr.Test.Instances.route_hosts!()
+      assert get(CyfrWeb.ConnCase.at(build_conn(), :a), path).status == 403
     end
 
     test "its pages, its files and their refusals refuse the camera, the microphone and screen capture",
@@ -904,7 +912,9 @@ defmodule Emissary.Web.TinctureControllerTest do
       credential = credential(ctx)
       assert get(conn, served(credential, ["app.js"])).status == 200
 
-      {:ok, :removed} = Sanctum.Session.destroy(session.token, :loopback)
+      {:ok, :removed} =
+        Sanctum.Session.destroy(Arca.Test.SuiteBoot.instance(), session.token, :loopback)
+
       gone = get(build_conn(), served(credential, ["app.js"]))
       assert json_response(gone, 403)["code"] == "forbidden"
       refute gone.resp_body =~ "auth app"

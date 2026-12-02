@@ -319,7 +319,13 @@ defmodule Cyfr.Test.AttemptFixtures do
       :runner,
       :member
     ])
-    |> Map.merge(%{ts: System.system_time(:millisecond), nonce: nonce()})
+    |> Map.merge(%{
+      ts: System.system_time(:millisecond),
+      nonce: nonce(),
+      # The CYFR the host listener admits a call into, as it puts it on the
+      # caller it hands a handler (`Opus.Host`): the suite's.
+      instance: Arca.Test.SuiteBoot.instance()
+    })
   end
 
   @doc """

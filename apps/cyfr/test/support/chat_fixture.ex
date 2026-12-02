@@ -506,7 +506,7 @@ defmodule Cyfr.Test.ChatFixture do
 
     def handle_info(%Cyfr.Bus.Execution{kind: :started, execution_id: id} = started, state) do
       :ok = Opus.subscribe_events(id, state.ctx)
-      replayed = Opus.events_since(id, {0, 0}, state.ctx.athanor_id)
+      replayed = Opus.events_since(state.ctx.instance, id, {0, 0}, state.ctx.athanor_id)
 
       state =
         Enum.reduce(replayed, %{state | started: [started | state.started]}, &keep(&2, id, &1))
@@ -578,7 +578,7 @@ defmodule Cyfr.Test.ChatFixture do
   def report(ctx, execution_id) do
     reported =
       for %{type: "emit", data: %{"type" => @report} = data} <-
-            Opus.events_since(execution_id, {0, 0}, ctx.athanor_id),
+            Opus.events_since(ctx.instance, execution_id, {0, 0}, ctx.athanor_id),
           do: Map.delete(data, "type")
 
     case List.last(reported) do
@@ -622,7 +622,7 @@ defmodule Cyfr.Test.ChatFixture do
           do: {:table, table, column}
 
     in_files =
-      for path <- files(Application.fetch_env!(:arca, :base_path)),
+      for path <- files(Arca.Test.SuiteBoot.storage_root()),
           shows?.(File.read!(path)),
           do: {:file, path}
 

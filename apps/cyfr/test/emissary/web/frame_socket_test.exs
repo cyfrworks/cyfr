@@ -943,7 +943,7 @@ defmodule Emissary.Web.FrameSocketTest do
   test "a frame credential minted under a session at the private address subscribes nothing " <>
          "on a stream that came in at the browser address",
        %{source: source} do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+    Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
     frame = canvas_frame!(source)
     socket = Socket.connect({:canvas, frame.frame_id})
     Socket.update(socket, &%{&1 | entry: :proxy})
@@ -1137,7 +1137,9 @@ defmodule Emissary.Web.FrameSocketTest do
 
     wait_until(
       fn ->
-        TinctureAuth.verify_frame_credential(frame.bearer, entry: :loopback) ==
+        TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), frame.bearer,
+          entry: :loopback
+        ) ==
           {:error, :expired_credential}
       end,
       5_000

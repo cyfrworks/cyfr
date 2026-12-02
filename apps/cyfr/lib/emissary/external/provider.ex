@@ -552,7 +552,7 @@ defmodule Emissary.External.Provider do
   defp after_change(ctx, %{transport: "program"} = stored, %{transport: "program"} = server) do
     if same_definition?(stored, server),
       do: :ok,
-      else: Opus.Programs.end_mounts(ctx.athanor_id, stored.id)
+      else: Opus.Programs.end_mounts(ctx.instance, ctx.athanor_id, stored.id)
   end
 
   defp after_change(_ctx, _stored, _server), do: :ok
@@ -1015,7 +1015,7 @@ defmodule Emissary.External.Provider do
   defp confirm_change(_ctx, _name, _tool_server, _tool_server_or_nothing), do: :ok
 
   defp confirm_with_grants(ctx, operation, name, stored, row, becomes) do
-    case Sanctum.Mount.granted_to(ctx.athanor_id, stored) do
+    case Sanctum.Mount.granted_to(ctx.instance, ctx.athanor_id, stored) do
       {:ok, grants} -> confirmed(ctx, definition_change(operation, name, row, grants, becomes))
       {:error, :unavailable} -> {:error, grants_unavailable(name)}
     end
@@ -1410,7 +1410,7 @@ defmodule Emissary.External.Provider do
               _ -> []
             end
 
-          case Sanctum.Mount.granted_to(ctx.athanor_id, server) do
+          case Sanctum.Mount.granted_to(ctx.instance, ctx.athanor_id, server) do
             {:ok, grants} ->
               {:ok,
                Map.merge(summary(server, %{}), %{
@@ -1448,7 +1448,7 @@ defmodule Emissary.External.Provider do
   defp program_status(_ctx, %{enabled: false}), do: nil
 
   defp program_status(ctx, %{transport: "program"} = server) do
-    case Opus.Programs.status(ctx.athanor_id, server.id) do
+    case Opus.Programs.status(ctx.instance, ctx.athanor_id, server.id) do
       {:ok, %{"programs" => programs}} -> programs
       _ -> nil
     end

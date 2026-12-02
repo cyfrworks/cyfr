@@ -7,7 +7,7 @@ defmodule Sanctum.Test.Devices do
   `Sanctum.DeviceUnlock`'s public entries, against the scripted directory
   (`Sanctum.Test.DirectoryServer`), whose seam the calling test set; and
   its channel's context, as a connect proof establishes it
-  (`Sanctum.DeviceCerts.verify_connect/3`).
+  (`Sanctum.DeviceCerts.verify_connect/4`).
   """
 
   alias Prima.DeviceCert.{Challenge, Proof}
@@ -38,7 +38,12 @@ defmodule Sanctum.Test.Devices do
     client_id = Prima.UUID7.generate_id("pcl")
 
     {:ok, request} =
-      Sanctum.DeviceUnlock.hello(client_id, hello(account, device, admission, holder), entry)
+      Sanctum.DeviceUnlock.hello(
+        Arca.Test.SuiteBoot.instance(),
+        client_id,
+        hello(account, device, admission, holder),
+        entry
+      )
 
     {client_id, request}
   end
@@ -50,7 +55,7 @@ defmodule Sanctum.Test.Devices do
   `device` of `account` admitted by its hello under `admission`, on a
   channel that came in by `entry` (the loopback listener by default),
   through the tunnel peer `peer` on the tunnel entry: what
-  `Sanctum.DeviceUnlock.admit/4` answers, with the key and the person.
+  `Sanctum.DeviceUnlock.admit/5` answers, with the key and the person.
   """
   def admitted!(
         account,
@@ -61,8 +66,19 @@ defmodule Sanctum.Test.Devices do
         peer \\ nil
       ) do
     {client_id, request} = hello!(account, device, admission, holder, entry)
-    {:ok, admitted} = Sanctum.DeviceUnlock.admit(client_id, answer(request, device), entry, peer)
-    {:ok, user} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+
+    {:ok, admitted} =
+      Sanctum.DeviceUnlock.admit(
+        Arca.Test.SuiteBoot.instance(),
+        client_id,
+        answer(request, device),
+        entry,
+        peer
+      )
+
+    {:ok, user} =
+      Sanctum.Tenancy.Users.get_by_identifier(Arca.Test.SuiteBoot.instance(), account.identifier)
+
     Map.merge(admitted, %{key: device, user: user})
   end
 
@@ -96,6 +112,7 @@ defmodule Sanctum.Test.Devices do
 
     {:ok, ctx} =
       Sanctum.DeviceCerts.verify_connect(
+        Arca.Test.SuiteBoot.instance(),
         %{
           client_id: certificate.client_id,
           certificate: certificate,
@@ -114,7 +131,7 @@ defmodule Sanctum.Test.Devices do
   of their account this CYFR admitted them by: their account
   (`Sanctum.TestContext.account!/1`), the device's client in their own
   athanor, reporting `holder` (`holder/0` by default), with its first
-  certificate under the head cached here (`Sanctum.DeviceUnlock.pair/4`),
+  certificate under the head cached here (`Sanctum.DeviceUnlock.pair/5`),
   and its channel's context from `source`. Answers `%{client_id,
   certificate, key, ctx}`, `key` the device's key pair.
   """
@@ -125,12 +142,24 @@ defmodule Sanctum.Test.Devices do
     {:ok, key} = Key.new(alg: :ed25519, kind: :device, pub: pub)
     client_id = Prima.UUID7.generate_id("pcl")
     device = Map.merge(holder, %{client_id: client_id, entry: :loopback, peer: nil})
-    :ok = Sanctum.DeviceUnlock.pair(%{id: user_id}, device, key, account.head)
 
-    {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(user_id)
+    :ok =
+      Sanctum.DeviceUnlock.pair(
+        Arca.Test.SuiteBoot.instance(),
+        %{id: user_id},
+        device,
+        key,
+        account.head
+      )
+
+    {:ok, %{id: athanor_id}} =
+      Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user_id)
 
     {:ok, %{certificate: bytes}} =
-      Arca.DeviceCertificates.current(Prima.Actor.in_athanor(athanor_id), client_id)
+      Arca.DeviceCertificates.current(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+        client_id
+      )
 
     {:ok, certificate} = bytes |> Jason.decode!() |> Prima.DeviceCert.decode()
     paired = %{client_id: client_id, certificate: certificate, key: {pub, priv}}

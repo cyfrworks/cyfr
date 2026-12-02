@@ -56,7 +56,12 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
     Application.put_env(:sanctum, :scripted_oauth_provider, CallbackIdp)
 
     person = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
-    {:ok, session} = Sanctum.Session.create(person, address: Sanctum.private_address())
+
+    {:ok, session} =
+      Sanctum.Session.create(person,
+        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      )
+
     {:ok, ctx} = Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
 
     :ok =
@@ -127,8 +132,8 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
   test "with no browser address the return is localhost on the private address's port, and " <>
          "the callback completes there on the loopback listener with no cookie",
        %{conn: conn, ctx: ctx} do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
-    %URI{port: port} = URI.parse(Sanctum.private_address())
+    Cyfr.Test.SanctumValues.browser!(nil)
+    %URI{port: port} = URI.parse(Sanctum.private_address(Arca.Test.SuiteBoot.instance()))
 
     assert OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance()) ==
              "http://localhost:#{port}/auth/oauth/callback"

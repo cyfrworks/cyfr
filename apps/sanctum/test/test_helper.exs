@@ -33,6 +33,10 @@ Application.put_env(:phoenix, :filter_parameters, Prima.Sanitizer.filter_paramet
 
 # The boot identity, the storage roots, the schema check, the sandbox mode
 # and the seeded athanors, as every database app's suite has them.
-Arca.Test.SuiteBoot.boot!(seed: &Sanctum.TestContext.seed_athanors!/0, stand_ins: true)
+Arca.Test.SuiteBoot.boot!(seed: &Sanctum.TestContext.seed_athanors!/1, stand_ins: true)
+
+# The suite CYFR's values, handed to Sanctum as its owner hands them at
+# opening: its addresses, exposure, keyring and setup token.
+Sanctum.TestContext.open_values!(Arca.Test.SuiteBoot.instance())
 
 ExUnit.start(assert_receive_timeout: Prima.Test.Wait.receive_ms())

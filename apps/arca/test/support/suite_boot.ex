@@ -126,16 +126,27 @@ defmodule Arca.Test.SuiteBoot do
   def instance_id, do: @instance_id
 
   @doc """
+  The local storage root of the suite's CYFR, as the test configuration
+  names it (`config :arca, Arca.Test.SuiteBoot, storage: {:local, root}`,
+  read by test support alone).
+  """
+  @spec storage_root() :: Path.t()
+  def storage_root do
+    {:local, root} = Application.fetch_env!(:arca, __MODULE__)[:storage]
+    root
+  end
+
+  @doc """
   The opening `boot!/1` starts: the suite's CYFR under a new activation,
   on the file and the storage root the test configuration names.
   """
   @spec opening(Path.t()) :: {Prima.Instance.t(), Arca.Instance.Target.t()}
-  def opening(base_path \\ Application.fetch_env!(:arca, :base_path)) do
+  def opening(root \\ storage_root()) do
     instance = %Prima.Instance{id: @instance_id, activation: Prima.Instance.new_activation()}
 
     target = %Arca.Instance.Target{
       database: Application.fetch_env!(:arca, Arca.Repo)[:database],
-      storage: {:local, base_path}
+      storage: {:local, root}
     }
 
     {instance, target}
@@ -264,7 +275,7 @@ defmodule Arca.Test.SuiteBoot do
   # The throwaway storage roots `config/test.exs` names: the tenant root,
   # and a seed tree with an empty bundle plus the templates asked for.
   defp make_roots!(templates) do
-    base_path = Application.fetch_env!(:arca, :base_path)
+    base_path = storage_root()
     File.mkdir_p!(base_path)
 
     seed_path = Application.fetch_env!(:arca, :seed_path)

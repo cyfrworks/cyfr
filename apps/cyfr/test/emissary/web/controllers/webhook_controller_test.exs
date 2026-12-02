@@ -247,7 +247,7 @@ defmodule Emissary.Web.WebhookControllerTest do
       {1, _} = Arca.Repo.update_all(unbind_query(slug), set: [created_by: creator.id])
 
       # a denied creator closes it too
-      {:ok, _} = Sanctum.Tenancy.Users.deny(creator)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(Arca.Test.SuiteBoot.instance(), creator)
       assert post_signed(conn, slug, secret, ~s({})).status == 404
     end
 
@@ -656,7 +656,7 @@ defmodule Emissary.Web.WebhookControllerTest do
       assert decision.completion == "uncertain"
       actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
       assert %{outcome: "uncertain"} = Arca.ExecutionAttempts.current(actor, first_execution)
-      {:ok, hook} = Arca.WebhookStorage.get_by_slug(slug)
+      {:ok, hook} = Arca.WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), slug)
 
       settled_claim =
         Arca.Repo.get_by!(Arca.Schemas.WebhookDelivery,

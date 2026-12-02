@@ -1833,6 +1833,9 @@ defmodule Cyfr.Boundaries do
       registry_base_url: 1,
       # The one address a copied URL and the setup notice name.
       shared_address: 1,
+      # The modules the composition root names as holding work for a CYFR
+      # (`Cyfr.Instances.install_participants!/1`).
+      participants: 0,
       # The not-set-up notice asks whether the opening holds a setup token
       # (`Cyfr.Application`).
       setup_token: 1,
@@ -1852,7 +1855,7 @@ defmodule Cyfr.Boundaries do
     # read from the store and from no context (`Opus.Programs.Terminal`).
     "Sanctum.Caller" => [
       drop_memo: 2,
-      establish: 2,
+      establish: 3,
       establish_context: 2,
       fresh?: 1,
       revalidate_session: 1,
@@ -1962,8 +1965,8 @@ defmodule Cyfr.Boundaries do
       build: 1,
       enter_guest: 1,
       focus: 2,
-      for_scheduled: 2,
-      internal: 1,
+      for_scheduled: 3,
+      internal: 2,
       key_bound?: 1,
       refocus: 2,
       require_permission: 2,
@@ -1983,7 +1986,7 @@ defmodule Cyfr.Boundaries do
     "Sanctum.DeviceUnlock" => [
       admit: 5,
       closed: 4,
-      hello: 4,
+      hello: 5,
       redeem: 4,
       report_storage: 2,
       slide: 2
@@ -2003,7 +2006,7 @@ defmodule Cyfr.Boundaries do
     # The invitation page reads an invitation through the peer it came by;
     # a shared thread's pane shows the link only where its person may
     # invite.
-    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 2],
+    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 3],
     # The device list's roster: the tunnel listener decides each peer's
     # reach and tracks its sockets, its control channel answers the link
     # service, the console shows the link and reads a pasted request, and
@@ -2034,7 +2037,7 @@ defmodule Cyfr.Boundaries do
       bounded_work: 3,
       filled_athanors: 1,
       holding: 3,
-      lost: 2,
+      lost: 1,
       mark_filled: 2,
       mint_per_hour_range: 0,
       ready: 1,
@@ -2097,11 +2100,11 @@ defmodule Cyfr.Boundaries do
       tail: 4
     ],
     "Sanctum.SignIn" => [
-      answer: 3,
+      answer: 4,
       binding: 1,
       directory_host: 0,
       record_namespace: 3,
-      request: 3
+      request: 4
     ],
     "Sanctum.Tenancy" => [channel_active?: 3, continuation: 4, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
@@ -2119,7 +2122,7 @@ defmodule Cyfr.Boundaries do
       display_name: 2,
       get: 2,
       identifier: 2,
-      list_by_id: 1,
+      list_by_id: 2,
       own_athanor?: 3,
       prefs: 1,
       public_name: 2,
@@ -2136,7 +2139,7 @@ defmodule Cyfr.Boundaries do
       resume_frame: 2,
       revoke_frame: 2,
       suspend_frame: 2,
-      verify_asset_credential: 2
+      verify_asset_credential: 3
     ],
     # `definition/1`: the one digest a program's confirmation and its
     # grants are both held to, which Emissary's provider compares to decide
@@ -2176,7 +2179,7 @@ defmodule Cyfr.Boundaries do
       decode_args_template: 1,
       disable_for_entry: 2,
       resolve_ingress: 2,
-      verify_with_grace: 4
+      verify_with_grace: 5
     ]
   }
 
