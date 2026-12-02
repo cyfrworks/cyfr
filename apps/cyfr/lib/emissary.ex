@@ -41,14 +41,14 @@ defmodule Emissary do
   @doc """
   Every module of Emissary that holds work for a CYFR between requests
   (`Prima.InstanceParticipant`): the external server processes, their
-  reconciler, the frames' stream connections and the MCP subscriptions.
+  reconciler and the MCP subscriptions. Its web layer's are
+  `Emissary.Web.participants/0`.
   """
   @spec participants() :: [module()]
   def participants,
     do: [
       Emissary.External.ServerSupervisor,
       Emissary.External.Reconciler,
-      Emissary.Web.FrameSocket,
       Emissary.MCP.Subscriptions
     ]
 end

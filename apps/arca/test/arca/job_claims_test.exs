@@ -34,13 +34,15 @@ defmodule Arca.JobClaimsTest do
     {:ok, key: "svc-#{System.unique_integer([:positive])}"}
   end
 
+  defp inst, do: Arca.Test.SuiteBoot.instance()
+
   defp watch(key, owner, lease_ms \\ @lease_ms),
-    do: JobClaims.claim("worker_watch", key, owner, lease_ms)
+    do: JobClaims.claim(inst(), "worker_watch", key, owner, lease_ms)
 
   # A claim with a lease this short has run out by the time anyone looks.
   defp lapsed!(key, owner) do
     {:ok, claim} = watch(key, owner, 1)
-    wait_until(fn -> not JobClaims.live?(claim) end, 2_000, "the lease to run out")
+    wait_until(fn -> not JobClaims.live?(inst(), claim) end, 2_000, "the lease to run out")
     claim
   end
 
@@ -53,7 +55,7 @@ defmodule Arca.JobClaimsTest do
       before = rows(key)
 
       assert {:ok, %{owner: "boot_a", fence: 1} = held} = watch(key, "boot_a")
-      assert JobClaims.live?(held)
+      assert JobClaims.live?(inst(), held)
 
       assert {:busy, busy} = watch(key, "boot_b")
       assert busy.owner == "boot_a"
@@ -73,20 +75,23 @@ defmodule Arca.JobClaimsTest do
       assert {:ok, taken} = watch(key, "boot_b")
       assert taken.owner == "boot_b"
       assert taken.fence == lapsed.fence + 1
-      assert JobClaims.live?(taken)
+      assert JobClaims.live?(inst(), taken)
       assert rows(key) == 1
     end
 
     test "the same key under another kind is another job", %{key: key} do
       assert {:ok, _} = watch(key, "boot_a")
-      assert {:ok, other} = JobClaims.claim("seed_release", key, "boot_b", @lease_ms)
+      assert {:ok, other} = JobClaims.claim(inst(), "seed_release", key, "boot_b", @lease_ms)
       assert other.fence == 1
       assert rows(key) == 2
     end
 
     test "a kind the schema does not name is a caller's bug, not a silent pass", %{key: key} do
-      assert_raise ArgumentError, fn -> JobClaims.claim("whenever", key, "boot_a", @lease_ms) end
-      assert_raise ArgumentError, fn -> JobClaims.read("whenever", key) end
+      assert_raise ArgumentError, fn ->
+        JobClaims.claim(inst(), "whenever", key, "boot_a", @lease_ms)
+      end
+
+      assert_raise ArgumentError, fn -> JobClaims.read(inst(), "whenever", key) end
       assert rows(key) == 0
     end
 
@@ -119,11 +124,11 @@ defmodule Arca.JobClaimsTest do
       stale = lapsed!(key, "boot_a")
       {:ok, taken} = watch(key, "boot_b")
 
-      assert :taken = JobClaims.renew(stale, @lease_ms)
-      assert :taken = JobClaims.record(stale, "boot_a was here")
-      assert :taken = JobClaims.release(stale)
+      assert :taken = JobClaims.renew(inst(), stale, @lease_ms)
+      assert :taken = JobClaims.record(inst(), stale, "boot_a was here")
+      assert :taken = JobClaims.release(inst(), stale)
 
-      assert {:ok, unchanged} = JobClaims.read("worker_watch", key)
+      assert {:ok, unchanged} = JobClaims.read(inst(), "worker_watch", key)
       assert unchanged.owner == "boot_b"
       assert unchanged.fence == taken.fence
       assert unchanged.lease_until == taken.lease_until
@@ -136,35 +141,35 @@ defmodule Arca.JobClaimsTest do
 
       # Nobody has taken it: the holder was only too slow, which is the
       # answer that means ask again rather than stop.
-      assert :lapsed = JobClaims.renew(lapsed, @lease_ms)
+      assert :lapsed = JobClaims.renew(inst(), lapsed, @lease_ms)
 
-      assert {:ok, untouched} = JobClaims.read("worker_watch", key)
+      assert {:ok, untouched} = JobClaims.read(inst(), "worker_watch", key)
       assert untouched.owner == "boot_a"
       assert untouched.fence == lapsed.fence
 
       # And asking again wins it back, one fence up.
       assert {:ok, again} = watch(key, "boot_a")
       assert again.fence == lapsed.fence + 1
-      assert JobClaims.live?(again)
+      assert JobClaims.live?(inst(), again)
     end
 
     test "a release by a member that no longer holds the fence changes nothing", %{key: key} do
       {:ok, held} = watch(key, "boot_a")
-      {:ok, renewed} = JobClaims.renew(held, @lease_ms)
+      {:ok, renewed} = JobClaims.renew(inst(), held, @lease_ms)
       assert renewed.fence == held.fence + 1
 
       # The row this caller read is two writes ago; its release is refused
       # and the live lease stands.
-      assert :taken = JobClaims.release(held)
-      assert {:ok, standing} = JobClaims.read("worker_watch", key)
+      assert :taken = JobClaims.release(inst(), held)
+      assert {:ok, standing} = JobClaims.read(inst(), "worker_watch", key)
       assert standing.fence == renewed.fence
-      assert JobClaims.live?(standing)
+      assert JobClaims.live?(inst(), standing)
 
       # Released at the fence it does hold, the row is takeable at once
       # and its owner is still on it.
-      assert :ok = JobClaims.release(renewed)
-      assert {:ok, given_up} = JobClaims.read("worker_watch", key)
-      refute JobClaims.live?(given_up)
+      assert :ok = JobClaims.release(inst(), renewed)
+      assert {:ok, given_up} = JobClaims.read(inst(), "worker_watch", key)
+      refute JobClaims.live?(inst(), given_up)
       assert given_up.owner == "boot_a"
     end
   end
@@ -172,11 +177,11 @@ defmodule Arca.JobClaimsTest do
   describe "the evidence a successor inherits" do
     test "detail written by the winner is what the next taker reads", %{key: key} do
       {:ok, held} = watch(key, "boot_a", 1)
-      assert {:ok, noted} = JobClaims.record(held, ~s({"misses":2}))
+      assert {:ok, noted} = JobClaims.record(inst(), held, ~s({"misses":2}))
       assert noted.detail == ~s({"misses":2})
       assert noted.fence == held.fence + 1
 
-      wait_until(fn -> not JobClaims.live?(noted) end, 2_000, "the lease to run out")
+      wait_until(fn -> not JobClaims.live?(inst(), noted) end, 2_000, "the lease to run out")
 
       # The takeover moves the owner and the fence and leaves the evidence
       # alone, which is what lets a miss count survive a rotation instead
@@ -187,42 +192,42 @@ defmodule Arca.JobClaimsTest do
       assert successor.detail == ~s({"misses":2})
 
       # And the successor writes its own over it.
-      assert {:ok, reset} = JobClaims.record(successor, ~s({"misses":0}))
+      assert {:ok, reset} = JobClaims.record(inst(), successor, ~s({"misses":0}))
       assert reset.detail == ~s({"misses":0})
     end
 
     test "recording writes evidence under the fence without extending the lease", %{key: key} do
       {:ok, held} = watch(key, "boot_a")
 
-      assert {:ok, noted} = JobClaims.record(held, "one miss")
+      assert {:ok, noted} = JobClaims.record(inst(), held, "one miss")
       assert noted.lease_until == held.lease_until
       assert noted.fence == held.fence + 1
 
       # A stale copy of the row cannot write over it: every write raises
       # the fence, so the holder carries the row it last wrote.
-      assert :taken = JobClaims.record(held, "two misses")
-      assert {:ok, %{detail: "one miss"}} = JobClaims.read("worker_watch", key)
+      assert :taken = JobClaims.record(inst(), held, "two misses")
+      assert {:ok, %{detail: "one miss"}} = JobClaims.read(inst(), "worker_watch", key)
     end
 
     test "a renew carries the evidence in the same write as the lease", %{key: key} do
       {:ok, held} = watch(key, "boot_a")
 
-      assert {:ok, renewed} = JobClaims.renew(held, @lease_ms, detail: "heard")
+      assert {:ok, renewed} = JobClaims.renew(inst(), held, @lease_ms, detail: "heard")
       assert renewed.detail == "heard"
       assert DateTime.compare(renewed.lease_until, held.lease_until) == :gt
 
       # Omitted, it is kept rather than cleared: a renewal is not an
       # erasure of what the job knows.
-      assert {:ok, again} = JobClaims.renew(renewed, @lease_ms)
+      assert {:ok, again} = JobClaims.renew(inst(), renewed, @lease_ms)
       assert again.detail == "heard"
 
       # And an explicit nil does clear it.
-      assert {:ok, cleared} = JobClaims.renew(again, @lease_ms, detail: nil)
+      assert {:ok, cleared} = JobClaims.renew(inst(), again, @lease_ms, detail: nil)
       assert cleared.detail == nil
     end
 
     test "a claim that has never been written has no evidence and reads as absent", %{key: key} do
-      assert {:error, :not_found} = JobClaims.read("worker_watch", key)
+      assert {:error, :not_found} = JobClaims.read(inst(), "worker_watch", key)
       assert {:ok, %{detail: nil}} = watch(key, "boot_a")
     end
   end
@@ -270,19 +275,19 @@ defmodule Arca.JobClaimsTest do
       send(holder, :go)
 
       assert {:ok, %{owner: "boot_a", fence: 1} = mine} = Task.await(task)
-      assert :taken = JobClaims.release(mine)
-      assert {:ok, ^successor} = JobClaims.read("worker_watch", key)
+      assert :taken = JobClaims.release(inst(), mine)
+      assert {:ok, ^successor} = JobClaims.read(inst(), "worker_watch", key)
     end
 
     test "a renewal paused after its write is answered its own row", %{key: key} do
       {:ok, held} = watch(key, "boot_a")
-      {task, holder} = paused_after_write(fn -> JobClaims.renew(held, @lease_ms) end)
+      {task, holder} = paused_after_write(fn -> JobClaims.renew(inst(), held, @lease_ms) end)
       successor = taken_over!(key)
       send(holder, :go)
 
       assert {:ok, %{owner: "boot_a", fence: 2} = mine} = Task.await(task)
-      assert :taken = JobClaims.release(mine)
-      assert {:ok, ^successor} = JobClaims.read("worker_watch", key)
+      assert :taken = JobClaims.release(inst(), mine)
+      assert {:ok, ^successor} = JobClaims.read(inst(), "worker_watch", key)
     end
 
     test "an opening that ends between its caller's check and the write takes no claim", %{
@@ -316,7 +321,7 @@ defmodule Arca.JobClaimsTest do
 
     test "an opening that does not hold the file's lease takes no claim", %{key: key} do
       Arca.Test.Lease.hold!()
-      :ok = Arca.ControlPlane.record(:lost)
+      :ok = Arca.ControlPlane.record(inst(), :lost)
 
       assert {:error, :not_owner} = watch(key, Arca.Test.SuiteBoot.activation())
       assert rows(key) == 0
@@ -328,11 +333,11 @@ defmodule Arca.JobClaimsTest do
       {:ok, held} = watch(key, Arca.Test.SuiteBoot.activation())
 
       # The opening ended: its activation is no longer the one that acts.
-      :ok = Arca.ControlPlane.record(:lost)
+      :ok = Arca.ControlPlane.record(inst(), :lost)
 
-      assert :taken = JobClaims.renew(held, @lease_ms)
-      assert :taken = JobClaims.release(held)
-      assert {:ok, row} = JobClaims.read("worker_watch", key)
+      assert :taken = JobClaims.renew(inst(), held, @lease_ms)
+      assert :taken = JobClaims.release(inst(), held)
+      assert {:ok, row} = JobClaims.read(inst(), "worker_watch", key)
       assert {row.owner, row.fence, row.lease_until} == {held.owner, held.fence, held.lease_until}
     end
   end
@@ -341,30 +346,33 @@ defmodule Arca.JobClaimsTest do
     test "the held row is answered as locked at the fence it was taken at", %{key: key} do
       {:ok, held} = watch(key, "boot_a")
 
-      assert {:ok, {:ok, locked}} = Arca.Repo.locking_transaction(fn -> JobClaims.hold(held) end)
+      assert {:ok, {:ok, locked}} =
+               Arca.Repo.locking_transaction(fn -> JobClaims.hold(inst(), held) end)
 
       assert locked.fence == held.fence
       assert locked.lease_until == held.lease_until
-      assert :ok = JobClaims.release(locked)
+      assert :ok = JobClaims.release(inst(), locked)
     end
 
     test "a fence another write moved is :taken, and a lease that ran out is :lapsed", %{
       key: key
     } do
       {:ok, held} = watch(key, "boot_a")
-      {:ok, _moved} = JobClaims.record(held, "moved")
+      {:ok, _moved} = JobClaims.record(inst(), held, "moved")
       in_tx = fn fun -> Arca.Repo.locking_transaction(fun) end
 
-      assert {:ok, :taken} = in_tx.(fn -> JobClaims.hold(held) end)
+      assert {:ok, :taken} = in_tx.(fn -> JobClaims.hold(inst(), held) end)
 
       lapsed = lapsed!(key <> "-l", "boot_a")
-      assert {:ok, :lapsed} = in_tx.(fn -> JobClaims.hold(lapsed) end)
+      assert {:ok, :lapsed} = in_tx.(fn -> JobClaims.hold(inst(), lapsed) end)
     end
 
     test "outside a transaction it does not answer", %{key: key} do
       {:ok, held} = watch(key, "boot_a")
 
-      assert_raise ArgumentError, ~r/inside a locking transaction/, fn -> JobClaims.hold(held) end
+      assert_raise ArgumentError, ~r/inside a locking transaction/, fn ->
+        JobClaims.hold(inst(), held)
+      end
     end
   end
 end
@@ -386,7 +394,14 @@ defmodule Arca.JobClaimsLockTest do
   alias Arca.Schemas.JobClaim
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp inst, do: Arca.Test.SuiteBoot.instance()
+
+  # Outside the sandbox's owner: the run is on the suite's pool, bound to
+  # the suite's CYFR in whichever process runs it.
+  defp unboxed(fun) do
+    {:ok, pool} = Arca.Instance.pool(inst())
+    Sandbox.unboxed_run(pool, fn -> Arca.Instance.bind(inst(), fun) end)
+  end
 
   setup do
     key = "svc-lock-#{System.unique_integer([:positive])}"
@@ -416,12 +431,12 @@ defmodule Arca.JobClaimsLockTest do
 
   defp holder(claim) do
     Task.async(fn ->
-      unboxed(fn -> Arca.Repo.locking_transaction(fn -> JobClaims.hold(claim) end) end)
+      unboxed(fn -> Arca.Repo.locking_transaction(fn -> JobClaims.hold(inst(), claim) end) end)
     end)
   end
 
   test "a lease that runs out while the holder waits for the row is :lapsed", %{key: key} do
-    {:ok, claim} = unboxed(fn -> JobClaims.claim("worker_watch", key, "boot_a", 400) end)
+    {:ok, claim} = unboxed(fn -> JobClaims.claim(inst(), "worker_watch", key, "boot_a", 400) end)
 
     blocking = blocker(claim, fn -> :ok end)
     assert_receive :blocking, 5_000
@@ -437,7 +452,8 @@ defmodule Arca.JobClaimsLockTest do
   end
 
   test "a takeover committed while the holder waits is :taken", %{key: key} do
-    {:ok, claim} = unboxed(fn -> JobClaims.claim("worker_watch", key, "boot_a", 60_000) end)
+    {:ok, claim} =
+      unboxed(fn -> JobClaims.claim(inst(), "worker_watch", key, "boot_a", 60_000) end)
 
     blocking =
       blocker(claim, fn ->

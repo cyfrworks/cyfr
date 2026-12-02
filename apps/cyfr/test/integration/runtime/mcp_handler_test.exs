@@ -27,17 +27,17 @@ defmodule Cyfr.ReagentCatalogCallsTest do
 
     test_dir = Path.join(System.tmp_dir!(), "catalog_calls_test_#{:rand.uniform(100_000)}")
     File.mkdir_p!(test_dir)
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local(:api)
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()

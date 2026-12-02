@@ -518,17 +518,17 @@ defmodule Emissary.Web.FrameSocket do
   end
 
   # A refusal made here, before the gate, is an admission's: recorded
-  # once, under the frame's context once one is established, then
-  # answered.
+  # once, in the socket's CYFR, under the frame's context once one is
+  # established and under no person before, then answered.
   defp refuse(sub, refusal, state, ctx \\ nil) do
     refusal = %{refusal | stage: :admission}
-    record(state, refusal, ctx || (state.caller && state.caller.ctx))
+    record(state, refusal, ctx || (state.caller && state.caller.ctx) || state.instance)
     {:push, [text(TinctureWire.ended(sub, refusal))], idle_if_empty(state)}
   end
 
-  defp record(state, refusal, ctx) do
+  defp record(state, refusal, subject) do
     decision =
-      Sanctum.Decisions.refused(ctx, refusal,
+      Sanctum.Decisions.refused(subject, refusal,
         call_id: Prima.UUID7.generate_id("call"),
         request_id: state.request_id,
         plane: :external,
@@ -536,7 +536,7 @@ defmodule Emissary.Web.FrameSocket do
         action: "stream"
       )
 
-    Sanctum.Decisions.open(ctx, decision, %{method: "stream", input: %{}})
+    Sanctum.Decisions.open(subject, decision, %{method: "stream", input: %{}})
   end
 
   # ---------------------------------------------------------------------------

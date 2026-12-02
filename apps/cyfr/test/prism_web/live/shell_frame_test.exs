@@ -347,7 +347,9 @@ defmodule PrismWeb.ShellFrameTest do
       assert {:ok, %{frame_id: ^frame_id, id: id}} =
                Sanctum.TinctureAuth.verify_frame_credential(
                  Arca.Test.SuiteBoot.instance(),
-                 bearer, entry: :loopback)
+                 bearer,
+                 entry: :loopback
+               )
 
       assert id == row.id
 
@@ -365,7 +367,9 @@ defmodule PrismWeb.ShellFrameTest do
       assert {:error, :revoked} =
                Sanctum.TinctureAuth.verify_frame_credential(
                  Arca.Test.SuiteBoot.instance(),
-                 bearer, entry: :loopback)
+                 bearer,
+                 entry: :loopback
+               )
     end
 
     test "the archived-athanor notice ends the view and revokes every credential it minted",
@@ -447,7 +451,7 @@ defmodule PrismWeb.ShellFrameTest do
 
   describe "hidden and shown" do
     setup do
-      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      Cyfr.Test.Lease.keep!()
     end
 
     test "a hidden frame without a background grant is suspended, and resumed when shown",
@@ -558,7 +562,7 @@ defmodule PrismWeb.ShellFrameTest do
 
   describe "renewal" do
     setup do
-      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      Cyfr.Test.Lease.keep!()
     end
 
     test "a live frame's credential is renewed before its deadline and handed over its port",

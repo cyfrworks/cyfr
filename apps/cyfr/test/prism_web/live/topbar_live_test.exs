@@ -318,6 +318,7 @@ defmodule PrismWeb.TopbarLiveTest do
 
     {:ok, %{execution: root}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_topbar_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
@@ -343,6 +344,7 @@ defmodule PrismWeb.TopbarLiveTest do
 
     {1, _, _, []} =
       Arca.Execution.mark_failed_if_running(
+        Arca.Test.SuiteBoot.instance(),
         root.id,
         %{error_message: "ended"},
         Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)

@@ -1848,7 +1848,7 @@ defmodule Cyfr.Boundaries do
     ],
     "Sanctum.ApiKey" => [admit_tool: 2, looks_like_key?: 1, permissions: 0, presets: 0],
     "Sanctum.Attach" => [resolve: 5],
-    "Sanctum.Authority" => [release_invoke: 2, step: 4, take_over_invoke: 3],
+    "Sanctum.Authority" => [release_invoke: 3, step: 5, take_over_invoke: 4],
     "Sanctum.BearerToken" => [read: 1],
     # `stands?/1`: a program's terminal session belongs to a person, not
     # to a browser credential, and ends when that person no longer stands,

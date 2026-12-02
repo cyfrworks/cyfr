@@ -216,11 +216,9 @@ defmodule Emissary.Web.CanvasControllerTest do
   # configured one restored after it.
   defp own_storage(_context) do
     root = Path.join(System.tmp_dir!(), "canvas_page_#{System.unique_integer([:positive])}")
-    previous = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, root)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, root})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, previous)
       File.rm_rf!(root)
     end)
 

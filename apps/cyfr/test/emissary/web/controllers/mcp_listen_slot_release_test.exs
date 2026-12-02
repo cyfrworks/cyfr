@@ -17,9 +17,11 @@ defmodule Emissary.Web.McpListenSlotReleaseTest do
 
     # The lease can be lost after the ingress admitted the request.
     # Separate authentication from controller dispatch to put that loss
-    # between them.
+    # between them; the conn is admitted for the suite's CYFR as the
+    # ingress admits one.
     authenticated =
       conn
+      |> CyfrWeb.ConnCase.admitted()
       |> CyfrWeb.Plugs.CallIdentity.call([])
       |> CyfrWeb.Plugs.Authenticate.call(
         CyfrWeb.Plugs.Authenticate.init(errors: Emissary.Web.MCPError)

@@ -11,13 +11,8 @@ defmodule Arca.EnsureRootsTest do
     # `data/` is counted from its rows (`Arca.ObjectRevisions`).
     Arca.Test.Sandbox.setup!(tags)
     base = Path.join(System.tmp_dir!(), "ensure_roots_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
-
-    on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
-      File.rm_rf!(base)
-    end)
+    on_exit(fn -> File.rm_rf!(base) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     {:ok, actor: Arca.Test.Actor.local()}
   end

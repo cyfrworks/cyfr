@@ -53,9 +53,8 @@ defmodule Sanctum.PairingTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token, exposure: :public})
     Arca.Repo.delete_all(User)
 
     account = DirectoryServer.account!(dir.dir, dir.url)
@@ -349,7 +348,11 @@ defmodule Sanctum.PairingTest do
       {:ok, record} =
         Arca.PendingConfirmations.get(Context.actor(session_ctx), Prima.Confirmation.ref(id))
 
-      {:ok, home} = Prima.Identity.Encoding.canonical_home(Sanctum.private_address())
+      {:ok, home} =
+        Prima.Identity.Encoding.canonical_home(
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{
@@ -378,7 +381,11 @@ defmodule Sanctum.PairingTest do
       {:ok, record} =
         Arca.PendingConfirmations.get(Context.actor(session_ctx), Prima.Confirmation.ref(id))
 
-      {:ok, home} = Prima.Identity.Encoding.canonical_home(Sanctum.private_address())
+      {:ok, home} =
+        Prima.Identity.Encoding.canonical_home(
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{
@@ -422,13 +429,16 @@ defmodule Sanctum.PairingTest do
     test "a change asked at the browser address is confirmed by a device at the private " <>
            "address, and its record names the browser address",
          %{account: account, dir: dir, device: device} do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://cyfr.example"})
+      )
+
       session_ctx = session_ctx!(device, :proxy)
       assert session_ctx.entry == :proxy
 
       account = DirectoryServer.add_device!(dir.dir, account)
       other = Devices.admitted!(account, List.last(account.devices))
-      assert other.certificate.audience == Sanctum.private_address()
+      assert other.certificate.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
       change = &Pairing.remove(&1, device.client_id)
 
       {:error, {:confirmation_required, %{id: id}}} = change.(session_ctx)
@@ -446,7 +456,7 @@ defmodule Sanctum.PairingTest do
       {:ok, %{request: request}} =
         Sanctum.SignIn.request(:confirm, binding, [ctx: device_ctx, ref: ref] ++ opts)
 
-      assert request.audience == Sanctum.private_address()
+      assert request.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
 
       assert {:ok, %{purpose: :confirm, ref: ^ref}} =
                Sanctum.SignIn.answer(Devices.answer(request, other.key), binding,
@@ -612,7 +622,11 @@ defmodule Sanctum.PairingTest do
           Prima.Confirmation.ref(confirmation)
         )
 
-      {:ok, home} = Prima.Identity.Encoding.canonical_home(Sanctum.private_address())
+      {:ok, home} =
+        Prima.Identity.Encoding.canonical_home(
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{

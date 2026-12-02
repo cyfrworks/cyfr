@@ -165,7 +165,10 @@ defmodule Cyfr.StoredJsonTest do
         ip_allowlist: ["127.0.0.1"]
       })
 
-    {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+    {:ok, key_ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw},
+        client_ip: "127.0.0.1"
+      )
 
     Arca.Repo.update_all(from(k in Arca.Schemas.ApiKey, where: k.name == ^name),
       set: [ip_allowlist: @corrupt]
