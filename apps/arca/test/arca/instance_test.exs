@@ -371,6 +371,38 @@ defmodule Arca.InstanceTest do
       assert Arca.ControlPlane.owner() == :none
     end
 
+    test "a database named as the old writability probe was survives its reopening",
+         %{dir: dir} do
+      {instance, target} = opening(dir, ".cyfr_write_test")
+      start_supervised!({Arca.Instance, {instance, target}})
+      :ok = stop_supervised!(Arca.Instance)
+      before = File.read!(target.database)
+
+      # Another CYFR's opening of it is refused, the file left as it was;
+      # the CYFR's own next opening opens it.
+      {other, _} = opening(dir)
+      assert Arca.Instance.start_link({other, target}) == {:error, :wrong_instance}
+      assert File.read!(target.database) == before
+
+      again = %Prima.Instance{instance | activation: Prima.Instance.new_activation()}
+      assert {:ok, _pid} = start_supervised({Arca.Instance, {again, target}})
+      assert read_meta(target.database, "instance_id") == instance.id
+    end
+
+    test "a file beside the database, of any name, is left alone by the probe", %{dir: dir} do
+      beside = Path.join(dir, ".cyfr_write_test")
+      File.write!(beside, "the person's own")
+      {instance, target} = opening(dir)
+
+      start_supervised!({Arca.Instance, {instance, target}})
+
+      assert File.read!(beside) == "the person's own"
+
+      assert dir |> File.ls!() |> Enum.reject(&String.starts_with?(&1, "cyfr.db")) == [
+               ".cyfr_write_test"
+             ]
+    end
+
     test "a file it cannot make is refused, with nothing started", %{dir: dir} do
       blocker = Path.join(dir, "not-a-folder")
       File.write!(blocker, "")

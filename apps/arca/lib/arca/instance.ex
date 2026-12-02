@@ -14,7 +14,8 @@ defmodule Arca.Instance do
   no name and stopped before it returns, so no connection of the real
   pools is held while the schema moves, and two openings never share one:
 
-    1. the file's directory is made, and probed for writing;
+    1. the file's directory is made, and probed for writing with a file
+       of the probe's own, created where no file stands and removed after;
     2. the baseline migration runs: a fresh file is built, and one already
        at the baseline is left as it is;
     3. the schema fingerprint is compared with this release's
@@ -129,14 +130,36 @@ defmodule Arca.Instance do
 
     # arca:bypass-ok=B — the file's directory, before any repo opens it.
     with :ok <- File.mkdir_p(dir),
-         probe = Path.join(dir, ".cyfr_write_test"),
-         # arca:bypass-ok=B — a writability probe, before any repo opens the file.
-         :ok <- File.touch(probe) do
-      # arca:bypass-ok=B — the probe removed.
-      _ = File.rm(probe)
+         :ok <- probe(dir, 3) do
       :ok
     else
       {:error, reason} -> {:error, {:unopenable, unwritable(dir, reason)}}
+    end
+  end
+
+  # A file of the probe's own: a random name, created only where nothing
+  # stands under it (`:exclusive`), so no existing file — the database
+  # among them, whatever its name — is ever opened, written or removed;
+  # only the file the probe created is removed. A name some file already
+  # holds is passed over for another.
+  defp probe(_dir, 0), do: {:error, :eexist}
+
+  defp probe(dir, tries) do
+    path = Path.join(dir, ".cyfr-write-probe-" <> Base.encode16(:crypto.strong_rand_bytes(8)))
+
+    # arca:bypass-ok=B — a writability probe, before any repo opens the file.
+    case File.open(path, [:write, :exclusive]) do
+      {:ok, device} ->
+        :ok = File.close(device)
+        # arca:bypass-ok=B — the probe this opening created, removed.
+        _ = File.rm(path)
+        :ok
+
+      {:error, :eexist} ->
+        probe(dir, tries - 1)
+
+      {:error, _reason} = refused ->
+        refused
     end
   end
 
