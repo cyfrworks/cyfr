@@ -166,14 +166,12 @@ type Machine struct {
 	// (runRetire), at its end.
 	clear func() error
 	// mu guards how the machine ended: exited is that the VMM's stage was
-	// reaped, answered closes once an End has read the guest's answer,
-	// acked that the answer was EndAck, and how is what Kill or the waiter
-	// recorded first.
-	mu       sync.Mutex
-	exited   bool
-	answered chan struct{}
-	acked    bool
-	how      Ended
+	// reaped, acked that an End read EndAck, and how is what Kill or the
+	// waiter recorded first.
+	mu     sync.Mutex
+	exited bool
+	acked  bool
+	how    Ended
 	// What the end found, once done has closed: what it could not clear,
 	// the processes left in the group, and the group's processor time.
 	leftOver  error
@@ -473,22 +471,16 @@ func (m *Machine) route(conn *os.File, fn func(uid int, netns, udp, tcp, nl *os.
 	return nil
 }
 
-// wait is the VMM's waiter: once its stage is reaped it clears what the
-// machine held, whoever ended it, and records how it ended before Done
-// closes, so HowEnded is never empty once Done has: killed where Kill came
-// first, acknowledged where an End read EndAck, its own exit otherwise. An
-// End under way is waited for until it has read the guest's answer, which
-// its own bound holds.
+// wait is the VMM's waiter: once its stage is reaped it records how the
+// machine ended, waiting for nothing, and clears what it held, whoever
+// ended it, before Done closes, so HowEnded is never empty once Done has:
+// killed where Kill came first, acknowledged where an End had read EndAck,
+// its own exit otherwise. An acknowledgement End reads only after the VMM
+// was reaped reads as its own exit.
 func (m *Machine) wait() {
 	<-m.stage.Done()
 	m.mu.Lock()
 	m.exited = true
-	answered := m.answered
-	m.mu.Unlock()
-	if answered != nil {
-		<-answered
-	}
-	m.mu.Lock()
 	if m.how == "" {
 		m.how = EndOwnExit
 		if m.acked {
@@ -844,27 +836,23 @@ const (
 // acknowledged and the VMM exits, or the VMM has exited of its own, or it
 // is killed; End says which.
 func (m *Machine) End(d time.Duration) Ended {
-	answered := make(chan struct{})
-	m.mu.Lock()
-	m.answered = answered
-	m.mu.Unlock()
-	deadline := time.Now().Add(d)
-	acked := false
 	select {
 	case <-m.done:
+		return m.HowEnded()
 	default:
-		if conn, err := m.Dial(EndPort, d); err == nil {
-			_ = conn.SetReadDeadline(deadline)
-			answer := make([]byte, len(EndAck))
-			_, err := io.ReadFull(conn, answer)
-			acked = err == nil && string(answer) == EndAck
-			_ = conn.Close()
-		}
 	}
-	m.mu.Lock()
-	m.acked = m.acked || acked
-	m.mu.Unlock()
-	close(answered)
+	deadline := time.Now().Add(d)
+	if conn, err := m.Dial(EndPort, d); err == nil {
+		_ = conn.SetReadDeadline(deadline)
+		answer := make([]byte, len(EndAck))
+		_, err := io.ReadFull(conn, answer)
+		if err == nil && string(answer) == EndAck {
+			m.mu.Lock()
+			m.acked = true
+			m.mu.Unlock()
+		}
+		_ = conn.Close()
+	}
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {

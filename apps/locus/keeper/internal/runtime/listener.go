@@ -48,11 +48,13 @@ import (
 //
 // A handler's panic fails its own request alone: net/http recovers it and
 // closes that connection, and a handler holds nothing to leave half
-// changed. Nothing a request carries is logged: a refusal of a request
-// whose header verified is logged by its route and reason, and one answered
-// before (no route, no header, or one that does not verify) is not logged:
-// anyone who reaches the port can send one, and the image's own health
-// probe (apps/locus/health.sh) sends an unsigned status every ten seconds.
+// changed. Nothing a request carries is logged. A worker route's refusal
+// is logged by its route and reason, except a request's that sent no auth
+// header, which is not logged, nor is a request on no route: anyone who
+// reaches the port can send one, and the image's own health probe
+// (apps/locus/health.sh) sends an unsigned status every ten seconds. A
+// header that was sent and does not verify is logged: there an operator
+// reads a key or a clock that does not match the core's.
 func (s *Service) Handler() http.Handler { return handler{s} }
 
 // handler is the service's listener, its Handler.
@@ -87,7 +89,7 @@ func (l handler) worker(w http.ResponseWriter, r *http.Request, path string, now
 	}
 	v, err := workerauth.VerifyRequestHeader(l.s.o.Credentials.Dispatch, header, now.UnixMilli())
 	if err != nil {
-		turnAway(w, http.StatusUnauthorized, headerRefusal(err))
+		l.refuse(w, r, path, http.StatusUnauthorized, headerRefusal(err), true)
 		return
 	}
 	// The MAC verified under this service's key, so the header is CYFR's;
@@ -216,9 +218,9 @@ func (l handler) status(w http.ResponseWriter, r *http.Request, path string, arg
 	answer(w, http.StatusOK, workerwire.Ok(wire))
 }
 
-// refuse answers a refusal of a request whose header verified by its
-// name, logged by the route and the reason. One made before the body was
-// read closes the connection at once (turnAway).
+// refuse answers a refusal by its name, logged by the route and the
+// reason. One made before the body was read closes the connection at once
+// (turnAway).
 func (l handler) refuse(w http.ResponseWriter, r *http.Request, path string, status int, reason string, beforeBody bool) {
 	l.s.o.Log.Warn("%s %q refused: %s", r.Method, path, reason)
 	if beforeBody {
@@ -230,8 +232,8 @@ func (l handler) refuse(w http.ResponseWriter, r *http.Request, path string, sta
 
 // turnAway answers a refusal by its name before the body was read, and
 // closes the connection at once: the body the caller sent, or has yet to
-// send, is never read. It logs nothing; a request refused before its header
-// verified goes here alone.
+// send, is never read. It logs nothing; a request on no route or with no
+// auth header goes here alone.
 func turnAway(w http.ResponseWriter, status int, reason string) {
 	w.Header().Set("Connection", "close")
 	answer(w, status, workerwire.Error(reason, nil))

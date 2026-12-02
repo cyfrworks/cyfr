@@ -478,3 +478,34 @@ func TestAnAskedIdleEndIsSaidWithItsReasonAndAnUnaskedOneIsAWarning(t *testing.T
 		t.Fatalf("the VMs' ends were said %q, want %q", got, want)
 	}
 }
+
+// An idle VM asked to end, whose guest acknowledged, and whose VMM the
+// kernel then killed for memory before it exited by itself (its machine
+// says acknowledged), is the kernel ending a VM for memory: a warning.
+func TestAnAcknowledgedEndTheKernelKilledForMemoryIsAWarning(t *testing.T) {
+	idleFor(t, 0)
+	k := newVMKeeper(t)
+	log := &lockedLog{}
+	k.s.log = logx.NewWriter(log, "cyfr-locus", false)
+	k.disk(t, "ath_a", "vlt_a1")
+	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	ms := int64(0)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+	k.expect(t, "released")
+	f := k.guest.booted()[0]
+	f.mu.Lock()
+	f.stuck = true
+	f.mu.Unlock()
+	m := k.machineOfAthanor("ath_a")
+	k.s.endIdleMachines()
+	f.end(vm.EndAcknowledged, cgroup.Above)
+	select {
+	case <-m.done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the VM was not released")
+	}
+	want := []string{"[cyfr-locus] warning: a person's VM ended (acknowledged; its VMM ended with 0): its 0 sessions end with it"}
+	if got := log.lines("VM ended"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("an acknowledged end the kernel killed for memory was said %q, want %q", got, want)
+	}
+}

@@ -124,14 +124,20 @@ func TestAnUnacknowledgedEndIsTheVMMsOwnExit(t *testing.T) {
 
 // How an asked end ended is recorded by the time Done closes, before End
 // returns: a watcher of Done reads acknowledged where the guest's first
-// process acknowledged, its own exit where it did not, and never nothing.
-// Each case is run several times, as the watcher and End both wake at Done.
+// process acknowledged (its VMM exiting once End has read it), its own exit
+// where it did not, and never nothing. Each case is run several times, as
+// the watcher and End both wake at Done.
 func TestHowAnAskedEndEndedIsSaidOnceDoneCloses(t *testing.T) {
 	for range 10 {
 		for answer, want := range map[string]Ended{EndAck: EndAcknowledged, "": EndOwnExit} {
 			stage, stdin := standIn(t, "read x")
 			m, l := fakeMachine(t, stage)
-			answerEnd(t, l, answer, func() { _ = stdin.Close() })
+			answerEnd(t, l, answer, func() {
+				for answer == EndAck && !m.ackRead() {
+					time.Sleep(time.Millisecond) // sleep-ok: until End has read the acknowledgement
+				}
+				_ = stdin.Close()
+			})
 			ended := make(chan Ended, 1)
 			go func() { ended <- m.End(5 * time.Second) }()
 			<-m.Done()
@@ -142,6 +148,53 @@ func TestHowAnAskedEndEndedIsSaidOnceDoneCloses(t *testing.T) {
 				t.Fatalf("answered %q, End said %q, want %q", answer, got, want)
 			}
 		}
+	}
+}
+
+// ackRead is whether an End has read the guest's acknowledgement.
+func (m *Machine) ackRead() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.acked
+}
+
+// A VMM that exits by itself while an End is still dialling a guest end port
+// that does not answer closes Done at once, not at the End's bound.
+func TestDoneIsNotHeldByAnEndStillDialling(t *testing.T) {
+	stage, stdin := standIn(t, "read x")
+	m, l := fakeMachine(t, stage)
+	_ = l.Close() // the device answers no CONNECT: Dial retries until its bound
+	go m.End(5 * time.Second)
+	time.Sleep(300 * time.Millisecond) // sleep-ok: the End is in its Dial
+	exited := time.Now()
+	_ = stdin.Close()
+	select {
+	case <-m.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("Done never closed")
+	}
+	if late := time.Since(exited); late > time.Second {
+		t.Fatalf("Done closed %s after the VMM exited, held by an End still dialling", late)
+	}
+	if got := m.HowEnded(); got != EndOwnExit {
+		t.Fatalf("a VMM that exited while its End dialled ended %q, not %q", got, EndOwnExit)
+	}
+}
+
+// Kill while an End is still dialling returns at once, and says killed.
+func TestKillIsNotHeldByAnEndStillDialling(t *testing.T) {
+	stage, _ := standIn(t, "read x")
+	m, l := fakeMachine(t, stage)
+	_ = l.Close()
+	go m.End(5 * time.Second)
+	time.Sleep(300 * time.Millisecond) // sleep-ok: the End is in its Dial
+	began := time.Now()
+	m.Kill()
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("Kill took %s, held by an End still dialling", took)
+	}
+	if got := m.HowEnded(); got != EndKilled {
+		t.Fatalf("killed, said %q", got)
 	}
 }
 

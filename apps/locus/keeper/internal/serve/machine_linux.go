@@ -546,11 +546,12 @@ func (s *server) machineEnded(m *machine) {
 	asked := m.asked
 	s.mu.Unlock()
 	memory := memoryOf(m.vm.KilledFor())
-	// An end the keeper asked for, which its guest acknowledged and which
-	// took no session, is the VM's ordinary end; any other is said as a
-	// warning (an asked end not acknowledged is warned of by its asker too).
+	// An end the keeper asked for, which its guest acknowledged, which the
+	// kernel did not end for memory and which took no session, is the VM's
+	// ordinary end; any other is said as a warning (an asked end not
+	// acknowledged is warned of by its asker too).
 	how := m.vm.HowEnded()
-	if asked != "" && how == vm.EndAcknowledged && len(sessions) == 0 {
+	if asked != "" && how == vm.EndAcknowledged && memory == nil && len(sessions) == 0 {
 		s.log.Info("a person's VM ended: %s (%s; its VMM %s)", asked, how, vmmEnd(m.vm))
 	} else {
 		s.log.Warn("a person's VM ended (%s; its VMM %s): its %d sessions end with it", how, vmmEnd(m.vm), len(sessions))
