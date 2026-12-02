@@ -71,9 +71,13 @@ defmodule Arca.Retention.FileOffersTest do
     on_exit(fn ->
       :telemetry.detach(handler)
 
-      for who <- [sender, recipient] do
-        File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), []))
-      end
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+        for who <- [sender, recipient] do
+          File.rm_rf(
+            Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), [])
+          )
+        end
+      end)
     end)
 
     {:ok, sender: sender, recipient: recipient, sweeper: sweeper(sender)}

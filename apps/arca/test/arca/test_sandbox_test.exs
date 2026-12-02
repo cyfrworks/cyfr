@@ -22,11 +22,16 @@ defmodule Arca.Test.SandboxTest do
 
   setup tags do
     before = PlatformSettings.installed()
+    instance = instance()
 
     on_exit(fn ->
+      {:ok, pool} = Arca.Instance.pool(instance)
+
       after_rollback =
-        Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fn ->
-          PlatformSettings.effective(@key)
+        Arca.Instance.bind(instance, fn ->
+          Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fn ->
+            PlatformSettings.effective(instance, @key)
+          end)
         end)
 
       if before,
@@ -41,14 +46,16 @@ defmodule Arca.Test.SandboxTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp put!(value) do
-    {:ok, %{revision: revision}} = PlatformSettings.all()
-    {:ok, _next} = PlatformSettings.put(@key, value, revision, "test")
+    {:ok, %{revision: revision}} = PlatformSettings.all(instance())
+    {:ok, _next} = PlatformSettings.put(instance(), @key, value, revision, "test")
   end
 
   test "a setting the test wrote and read is not read from the cache after its rollback" do
     put!(1_000_000)
-    assert PlatformSettings.effective(@key) == {:ok, 1_000_000}
+    assert PlatformSettings.effective(instance(), @key) == {:ok, 1_000_000}
   end
 
   test "a setting written and read in a transaction the test rolled back itself is not read " <>
@@ -56,17 +63,18 @@ defmodule Arca.Test.SandboxTest do
     assert {:error, :undone} =
              Arca.Repo.transaction(fn ->
                put!(1_000_000)
-               assert PlatformSettings.effective(@key) == {:ok, 1_000_000}
+               assert PlatformSettings.effective(instance(), @key) == {:ok, 1_000_000}
                Arca.Repo.rollback(:undone)
              end)
 
-    assert PlatformSettings.get(@key) == {:error, :not_found}
+    assert PlatformSettings.get(instance(), @key) == {:error, :not_found}
   end
 
   test "a setting read after the test's own invalidation, as its work ends, is not read from " <>
          "the cache after its rollback" do
     put!(1_000_000)
-    on_exit(fn -> PlatformSettings.effective(@key) end)
-    PlatformSettings.invalidate(@key)
+    instance = instance()
+    on_exit(fn -> PlatformSettings.effective(instance, @key) end)
+    PlatformSettings.invalidate(instance, @key)
   end
 end

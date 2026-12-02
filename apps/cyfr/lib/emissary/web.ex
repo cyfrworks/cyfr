@@ -49,6 +49,13 @@ defmodule Emissary.Web do
   end
 
   @doc """
+  Every module of Emissary's web layer that holds work for a CYFR between
+  requests (`Prima.InstanceParticipant`): the frames' stream connections.
+  """
+  @spec participants() :: [module()]
+  def participants, do: [Emissary.Web.FrameSocket]
+
+  @doc """
   When used, dispatch to the appropriate definition.
   """
   defmacro __using__(which) when is_atom(which) do

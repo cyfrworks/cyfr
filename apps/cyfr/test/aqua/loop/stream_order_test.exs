@@ -135,7 +135,7 @@ defmodule Aqua.Loop.StreamOrderTest do
     refute Enum.any?(forwarded, &(&1 =~ secret))
 
     assert [chat_id] = chat_calls()
-    stream = Opus.events_since(chat_id, {0, 0}, ctx.athanor_id)
+    stream = Opus.events_since(Instances.a(), chat_id, {0, 0}, ctx.athanor_id)
     emitted = for %{type: "emit", data: data} <- stream, do: data
 
     assert [

@@ -19,7 +19,7 @@ defmodule Arca.FencedPublicationTest do
   """
 
   # Takes and renews a slot through `Arca.ControlPlane`, which writes the
-  # process-wide standing record; each case saves and restores it.
+  # suite's CYFR's cached standing; each case saves and restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -29,23 +29,10 @@ defmodule Arca.FencedPublicationTest do
   alias Arca.FencedPublication.Change
   alias Arca.Schemas.{Lease, RetentionSettings, StorageStaging}
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-    end)
+    cached = ControlPlane.cached_state(inst())
+    on_exit(fn -> :ok = ControlPlane.restore_cached_state(inst(), cached) end)
 
     {:ok, actor: actor(), key: "doc-#{System.unique_integer([:positive])}"}
   end
@@ -60,7 +47,7 @@ defmodule Arca.FencedPublicationTest do
       expire!(slot)
 
       assert {:error, :not_owner} =
-               FencedPublication.publish(document(actor, key, staged), 0, slot)
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
 
       assert :not_found = FencedPublication.document(actor, key)
       assert %StorageStaging{state: "reserved"} = staging(staged)
@@ -75,9 +62,10 @@ defmodule Arca.FencedPublicationTest do
       successor = take_over!(slot)
 
       assert {:error, :not_owner} =
-               FencedPublication.publish(document(actor, key, staged), 0, slot)
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
 
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, successor)
+      assert {:ok, 1} =
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, successor)
     end
 
     test "an ordinary renewal between the read and the publication still publishes", %{
@@ -85,18 +73,18 @@ defmodule Arca.FencedPublicationTest do
       key: key
     } do
       node = "node-fp-#{System.unique_integer([:positive])}"
-      assert {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+      assert {:ok, slot} = ControlPlane.take(inst(), node, 60_000)
       staged = stage!(actor, "v1")
 
       # The writer reads the document, and the claimant renews while it writes.
       assert :not_found = FencedPublication.document(actor, key)
-      assert {:ok, renewed} = ControlPlane.renew(60_000)
+      assert {:ok, renewed} = ControlPlane.renew(inst(), 60_000)
       assert renewed.fence > slot.fence
 
       # The slot the writer carries still names the fence it read; the
       # fence is the renewal's token and no part of the publication.
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, slot)
-      assert {:ok, %{fence: fence}} = ControlPlane.slot()
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
+      assert {:ok, %{fence: fence}} = ControlPlane.slot(inst())
       assert fence == renewed.fence
     end
 
@@ -105,12 +93,16 @@ defmodule Arca.FencedPublicationTest do
       staged = stage!(actor, "v1")
       change = document(actor, key, staged)
 
-      assert {:error, :not_owner} = FencedPublication.publish(change, 0, %{slot | owner: "other"})
+      assert {:error, :not_owner} =
+               FencedPublication.publish(inst(), change, 0, %{slot | owner: "other"})
 
       assert {:error, :not_owner} =
-               FencedPublication.publish(change, 0, %{slot | generation: slot.generation + 1})
+               FencedPublication.publish(inst(), change, 0, %{
+                 slot
+                 | generation: slot.generation + 1
+               })
 
-      assert {:ok, 1} = FencedPublication.publish(change, 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), change, 0, slot)
     end
   end
 
@@ -124,11 +116,13 @@ defmodule Arca.FencedPublicationTest do
 
       # Both read revision 0. The first lands, and the second loses on the
       # revision, under the same live slot.
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, first), 0, slot)
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, second), 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, first), 0, slot)
+
+      assert {:error, :stale} =
+               FencedPublication.publish(inst(), document(actor, key, second), 0, slot)
 
       # Read again, the loser publishes over the revision it now read.
-      assert {:ok, 2} = FencedPublication.publish(document(actor, key, second), 1, slot)
+      assert {:ok, 2} = FencedPublication.publish(inst(), document(actor, key, second), 1, slot)
       assert %{revision: 2, blob_key: blob_key} = FencedPublication.document(actor, key)
       assert blob_key == "staging/" <> second
     end
@@ -142,6 +136,7 @@ defmodule Arca.FencedPublicationTest do
 
       assert {:ok, 2} =
                FencedPublication.publish(
+                 inst(),
                  %Change{resource: resource, attrs: %{settings: ~s({"a":1})}},
                  1,
                  slot
@@ -149,6 +144,7 @@ defmodule Arca.FencedPublicationTest do
 
       assert {:error, :stale} =
                FencedPublication.publish(
+                 inst(),
                  %Change{resource: resource, attrs: %{settings: ~s({"b":2})}},
                  1,
                  slot
@@ -166,16 +162,20 @@ defmodule Arca.FencedPublicationTest do
       first = stage!(actor, "v1")
       second = stage!(actor, "v2")
 
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, first), 0, slot)
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, second), 0, slot)
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, second), 4, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, first), 0, slot)
+
+      assert {:error, :stale} =
+               FencedPublication.publish(inst(), document(actor, key, second), 0, slot)
+
+      assert {:error, :stale} =
+               FencedPublication.publish(inst(), document(actor, key, second), 4, slot)
 
       assert %{revision: 1, digest: digest} = FencedPublication.document(actor, key)
       assert digest == Prima.Digest.sha256("v1")
 
       # The losing attempt is still reserved, and publishes once read again.
       assert %StorageStaging{state: "reserved"} = staging(second)
-      assert {:ok, 2} = FencedPublication.publish(document(actor, key, second), 1, slot)
+      assert {:ok, 2} = FencedPublication.publish(inst(), document(actor, key, second), 1, slot)
     end
   end
 
@@ -185,16 +185,25 @@ defmodule Arca.FencedPublicationTest do
       slot = slot!()
 
       assert {:ok, 1} =
-               FencedPublication.publish(document(actor, key, stage!(actor, "v1")), 0, slot)
+               FencedPublication.publish(
+                 inst(),
+                 document(actor, key, stage!(actor, "v1")),
+                 0,
+                 slot
+               )
 
-      assert :ok = FencedPublication.remove(removal(actor, key), 1, slot)
+      assert :ok = FencedPublication.remove(inst(), removal(actor, key), 1, slot)
 
       again = stage!(actor, "again")
-      assert {:ok, created} = FencedPublication.publish(document(actor, key, again), 0, slot)
+
+      assert {:ok, created} =
+               FencedPublication.publish(inst(), document(actor, key, again), 0, slot)
 
       # A writer that read revision 1 before the removal publishes now.
       stale = stage!(actor, "stale")
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, stale), 1, slot)
+
+      assert {:error, :stale} =
+               FencedPublication.publish(inst(), document(actor, key, stale), 1, slot)
 
       assert created == 2
       assert %{revision: 2, blob_key: blob_key} = FencedPublication.document(actor, key)
@@ -209,14 +218,21 @@ defmodule Arca.FencedPublicationTest do
       slot = slot!()
 
       assert {:ok, 1} =
-               FencedPublication.publish(document(actor, key, stage!(actor, "v1")), 0, slot)
+               FencedPublication.publish(
+                 inst(),
+                 document(actor, key, stage!(actor, "v1")),
+                 0,
+                 slot
+               )
 
-      assert :ok = FencedPublication.remove(removal(actor, key), 1, slot)
+      assert :ok = FencedPublication.remove(inst(), removal(actor, key), 1, slot)
 
       again = stage!(actor, "again")
-      assert {:ok, created} = FencedPublication.publish(document(actor, key, again), 0, slot)
 
-      assert {:error, :stale} = FencedPublication.remove(removal(actor, key), 1, slot)
+      assert {:ok, created} =
+               FencedPublication.publish(inst(), document(actor, key, again), 0, slot)
+
+      assert {:error, :stale} = FencedPublication.remove(inst(), removal(actor, key), 1, slot)
       assert created == 2
       assert %{revision: 2} = FencedPublication.document(actor, key)
       assert %StorageStaging{state: "published"} = staging(again)
@@ -229,20 +245,22 @@ defmodule Arca.FencedPublicationTest do
       for {bytes, revision_read} <- [{"v1", 0}, {"v2", 1}, {"v3", 2}] do
         assert {:ok, _} =
                  FencedPublication.publish(
+                   inst(),
                    document(actor, key, stage!(actor, bytes)),
                    revision_read,
                    slot
                  )
       end
 
-      assert :ok = FencedPublication.remove(removal(actor, key), 3, slot)
+      assert :ok = FencedPublication.remove(inst(), removal(actor, key), 3, slot)
 
       change = document(actor, key, stage!(actor, "again"))
-      assert {:ok, 4} = FencedPublication.publish(change, 0, slot)
-      assert {:ok, 4} = FencedPublication.publish(change, 0, slot)
+      assert {:ok, 4} = FencedPublication.publish(inst(), change, 0, slot)
+      assert {:ok, 4} = FencedPublication.publish(inst(), change, 0, slot)
 
       assert {:ok, 4} =
                FencedPublication.publish(
+                 inst(),
                  %{change | digest: Prima.Digest.sha256("again")},
                  0,
                  slot
@@ -250,8 +268,11 @@ defmodule Arca.FencedPublicationTest do
 
       # Another attempt's identical bytes are no replay of this one.
       other = stage!(actor, "again")
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, other), 0, slot)
-      assert {:error, :stale} = FencedPublication.publish(change, 4, slot)
+
+      assert {:error, :stale} =
+               FencedPublication.publish(inst(), document(actor, key, other), 0, slot)
+
+      assert {:error, :stale} = FencedPublication.publish(inst(), change, 4, slot)
       assert %{revision: 4} = FencedPublication.document(actor, key)
       assert floor_of(actor) == 3
     end
@@ -266,6 +287,7 @@ defmodule Arca.FencedPublicationTest do
       for name <- ["a", "b"] do
         assert {:ok, 1} =
                  FencedPublication.publish(
+                   inst(),
                    document(actor, prefix <> name, stage!(actor, name)),
                    0,
                    slot
@@ -278,6 +300,7 @@ defmodule Arca.FencedPublicationTest do
       for revision_read <- 1..3 do
         assert {:ok, revision} =
                  FencedPublication.publish(
+                   inst(),
                    document(actor, prefix <> "a", stage!(actor, "a#{revision_read}")),
                    revision_read,
                    slot
@@ -287,8 +310,8 @@ defmodule Arca.FencedPublicationTest do
       end
 
       # A removal raises the floor to the revision removed, and never lowers it.
-      assert :ok = FencedPublication.remove(removal(actor, prefix <> "a"), 4, slot)
-      assert :ok = FencedPublication.remove(removal(actor, prefix <> "b"), 1, slot)
+      assert :ok = FencedPublication.remove(inst(), removal(actor, prefix <> "a"), 4, slot)
+      assert :ok = FencedPublication.remove(inst(), removal(actor, prefix <> "b"), 1, slot)
       assert floor_of(actor) == 4
 
       # Every create of the athanor now starts above it, the names removed
@@ -296,6 +319,7 @@ defmodule Arca.FencedPublicationTest do
       for name <- ["b", "c"] do
         assert {:ok, 5} =
                  FencedPublication.publish(
+                   inst(),
                    document(actor, prefix <> name, stage!(actor, name <> "2")),
                    0,
                    slot
@@ -309,6 +333,7 @@ defmodule Arca.FencedPublicationTest do
 
       assert {:ok, 1} =
                FencedPublication.publish(
+                 inst(),
                  document(other, prefix <> "a", stage!(other, "o")),
                  0,
                  slot
@@ -319,22 +344,32 @@ defmodule Arca.FencedPublicationTest do
       slot = slot!()
 
       assert {:ok, 1} =
-               FencedPublication.publish(document(actor, key, stage!(actor, "v1")), 0, slot)
+               FencedPublication.publish(
+                 inst(),
+                 document(actor, key, stage!(actor, "v1")),
+                 0,
+                 slot
+               )
 
       assert floor_of(actor) == 0
 
       # A create that lost to the document already there, and a removal of
       # a revision it no longer holds, roll back what they wrote.
       assert {:error, :stale} =
-               FencedPublication.publish(document(actor, key, stage!(actor, "late")), 0, slot)
+               FencedPublication.publish(
+                 inst(),
+                 document(actor, key, stage!(actor, "late")),
+                 0,
+                 slot
+               )
 
-      assert {:error, :stale} = FencedPublication.remove(removal(actor, key), 7, slot)
+      assert {:error, :stale} = FencedPublication.remove(inst(), removal(actor, key), 7, slot)
       assert floor_of(actor) == 0
 
       successor = take_over!(slot)
-      assert {:error, :not_owner} = FencedPublication.remove(removal(actor, key), 1, slot)
+      assert {:error, :not_owner} = FencedPublication.remove(inst(), removal(actor, key), 1, slot)
       assert floor_of(actor) == 0
-      assert :ok = FencedPublication.remove(removal(actor, key), 1, successor)
+      assert :ok = FencedPublication.remove(inst(), removal(actor, key), 1, successor)
       assert floor_of(actor) == 1
     end
   end
@@ -348,14 +383,19 @@ defmodule Arca.FencedPublicationTest do
       staged = stage!(actor, "v1")
       change = document(actor, key, staged)
 
-      assert {:ok, 1} = FencedPublication.publish(change, 0, slot)
-      assert {:ok, 1} = FencedPublication.publish(change, 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), change, 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), change, 0, slot)
 
       assert {:ok, 1} =
-               FencedPublication.publish(%{change | digest: Prima.Digest.sha256("v1")}, 0, slot)
+               FencedPublication.publish(
+                 inst(),
+                 %{change | digest: Prima.Digest.sha256("v1")},
+                 0,
+                 slot
+               )
 
-      assert {:error, :stale} = FencedPublication.publish(change, 1, slot)
-      assert {:error, :stale} = FencedPublication.publish(change, 5, slot)
+      assert {:error, :stale} = FencedPublication.publish(inst(), change, 1, slot)
+      assert {:error, :stale} = FencedPublication.publish(inst(), change, 5, slot)
       assert %{revision: 1} = FencedPublication.document(actor, key)
       assert %StorageStaging{state: "published"} = staging(staged)
     end
@@ -372,10 +412,12 @@ defmodule Arca.FencedPublicationTest do
       assert staging(first).digest == staging(second).digest
       assert staging(first).key != staging(second).key
 
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, first), 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, first), 0, slot)
       # The same bytes, but another attempt's: not a replay of the first.
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, second), 0, slot)
-      assert {:ok, 2} = FencedPublication.publish(document(actor, key, second), 1, slot)
+      assert {:error, :stale} =
+               FencedPublication.publish(inst(), document(actor, key, second), 0, slot)
+
+      assert {:ok, 2} = FencedPublication.publish(inst(), document(actor, key, second), 1, slot)
       assert %{revision: 2, blob_key: blob_key} = FencedPublication.document(actor, key)
       assert blob_key == "staging/" <> second
     end
@@ -388,13 +430,18 @@ defmodule Arca.FencedPublicationTest do
       resource = {:row, RetentionSettings, actor.athanor_id}
       change = %Change{resource: resource, attrs: %{settings: ~s({"a":1})}}
 
-      assert {:ok, 4} = FencedPublication.publish(change, 3, slot)
-      assert {:ok, 4} = FencedPublication.publish(change, 3, slot)
+      assert {:ok, 4} = FencedPublication.publish(inst(), change, 3, slot)
+      assert {:ok, 4} = FencedPublication.publish(inst(), change, 3, slot)
 
       assert {:error, :stale} =
-               FencedPublication.publish(%{change | attrs: %{settings: ~s({"b":1})}}, 3, slot)
+               FencedPublication.publish(
+                 inst(),
+                 %{change | attrs: %{settings: ~s({"b":1})}},
+                 3,
+                 slot
+               )
 
-      assert {:error, :stale} = FencedPublication.publish(change, 2, slot)
+      assert {:error, :stale} = FencedPublication.publish(inst(), change, 2, slot)
       assert %RetentionSettings{revision: 4} = Arca.Repo.get!(RetentionSettings, actor.athanor_id)
     end
 
@@ -402,7 +449,7 @@ defmodule Arca.FencedPublicationTest do
       slot = slot!()
       change = %Change{resource: {:row, RetentionSettings, actor.athanor_id}, attrs: %{}}
 
-      assert {:error, :stale} = FencedPublication.publish(change, 0, slot)
+      assert {:error, :stale} = FencedPublication.publish(inst(), change, 0, slot)
     end
   end
 
@@ -418,10 +465,10 @@ defmodule Arca.FencedPublicationTest do
       assert :ok = Arca.Storage.cancel_stage(actor, cancelled)
 
       assert {:error, :expired} =
-               FencedPublication.publish(document(actor, key, expired), 0, slot)
+               FencedPublication.publish(inst(), document(actor, key, expired), 0, slot)
 
       assert {:error, :expired} =
-               FencedPublication.publish(document(actor, key, cancelled), 0, slot)
+               FencedPublication.publish(inst(), document(actor, key, cancelled), 0, slot)
 
       assert :not_found = FencedPublication.document(actor, key)
     end
@@ -435,7 +482,8 @@ defmodule Arca.FencedPublicationTest do
           set: [state: "deleting"]
         )
 
-      assert {:error, :expired} = FencedPublication.publish(document(actor, key, staged), 0, slot)
+      assert {:error, :expired} =
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
     end
 
     test "an attempt reclaimed by the sweep, or never staged, is refused :expired", %{
@@ -447,10 +495,12 @@ defmodule Arca.FencedPublicationTest do
       expire_staging!(staged)
       assert {:ok, 1} = Arca.Retention.FencedStaging.prune(actor, 1, false)
 
-      assert {:error, :expired} = FencedPublication.publish(document(actor, key, staged), 0, slot)
+      assert {:error, :expired} =
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
 
       assert {:error, :expired} =
                FencedPublication.publish(
+                 inst(),
                  document(actor, key, "01NEVERSTAGED0000000000000"),
                  0,
                  slot
@@ -462,7 +512,7 @@ defmodule Arca.FencedPublicationTest do
       staged = stage!(actor, "v1")
       change = %{document(actor, key, staged) | digest: Prima.Digest.sha256("v2")}
 
-      assert {:error, :expired} = FencedPublication.publish(change, 0, slot)
+      assert {:error, :expired} = FencedPublication.publish(inst(), change, 0, slot)
       assert %StorageStaging{state: "reserved"} = staging(staged)
     end
 
@@ -473,7 +523,9 @@ defmodule Arca.FencedPublicationTest do
       slot = slot!()
       theirs = stage!(actor("ath_fp_theirs_#{System.unique_integer([:positive])}"), "theirs")
 
-      assert {:error, :expired} = FencedPublication.publish(document(actor, key, theirs), 0, slot)
+      assert {:error, :expired} =
+               FencedPublication.publish(inst(), document(actor, key, theirs), 0, slot)
+
       assert :not_found = FencedPublication.document(actor, key)
       assert %StorageStaging{state: "reserved"} = staging(theirs)
     end
@@ -490,7 +542,8 @@ defmodule Arca.FencedPublicationTest do
           set: [digest: nil]
         )
 
-      assert {:error, :expired} = FencedPublication.publish(document(actor, key, staged), 0, slot)
+      assert {:error, :expired} =
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
     end
   end
 
@@ -507,7 +560,7 @@ defmodule Arca.FencedPublicationTest do
             %Change{resource: {:row, RetentionSettings, actor.athanor_id}, attrs: %{"a" => 1}},
             %Change{resource: {:elsewhere, key}}
           ] do
-        assert_raise ArgumentError, fn -> FencedPublication.publish(change, 0, slot) end
+        assert_raise ArgumentError, fn -> FencedPublication.publish(inst(), change, 0, slot) end
       end
     end
   end
@@ -519,7 +572,7 @@ defmodule Arca.FencedPublicationTest do
     } do
       slot = slot!()
       staged = stage!(actor, "v1")
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
 
       assert %{athanor_id: athanor, key: ^key, revision: 1, blob_key: blob_key, digest: digest} =
                FencedPublication.document(actor, key)
@@ -538,17 +591,21 @@ defmodule Arca.FencedPublicationTest do
          %{actor: actor, key: key} do
       claimed(false)
       staged = stage!(actor, "v1")
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, :none)
-      assert {:error, :stale} = FencedPublication.publish(document(actor, key, staged), 3, :none)
-      assert {:error, :stale} = FencedPublication.remove(removal(actor, key), 0, :none)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, staged), 0, :none)
+
+      assert {:error, :stale} =
+               FencedPublication.publish(inst(), document(actor, key, staged), 3, :none)
+
+      assert {:error, :stale} = FencedPublication.remove(inst(), removal(actor, key), 0, :none)
 
       claimed(true)
       again = stage!(actor, "v2")
 
       assert {:error, :not_owner} =
-               FencedPublication.publish(document(actor, key, again), 1, :none)
+               FencedPublication.publish(inst(), document(actor, key, again), 1, :none)
 
-      assert {:error, :not_owner} = FencedPublication.remove(removal(actor, key), 1, :none)
+      assert {:error, :not_owner} =
+               FencedPublication.remove(inst(), removal(actor, key), 1, :none)
 
       assert %{revision: 1, digest: digest} = FencedPublication.document(actor, key)
       assert digest == Prima.Digest.sha256("v1")
@@ -559,7 +616,7 @@ defmodule Arca.FencedPublicationTest do
       staged = stage!(actor, "v1")
 
       assert_raise ArgumentError, fn ->
-        FencedPublication.publish(document(actor, key, staged), 0, :someone)
+        FencedPublication.publish(inst(), document(actor, key, staged), 0, :someone)
       end
     end
   end
@@ -575,19 +632,29 @@ defmodule Arca.FencedPublicationTest do
         staged = stage!(actor, key)
 
         assert {:ok, 1} =
-                 FencedPublication.publish(document(actor, prefix <> key, staged), 0, slot)
+                 FencedPublication.publish(
+                   inst(),
+                   document(actor, prefix <> key, staged),
+                   0,
+                   slot
+                 )
       end
 
       # A key that only shares the prefix's letters, a pattern character
       # and another athanor's document are not listed.
       staged = stage!(actor, "near")
       near = String.trim_trailing(prefix, "/") <> "-near/x.md"
-      assert {:ok, 1} = FencedPublication.publish(document(actor, near, staged), 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, near, staged), 0, slot)
       other = actor("ath_fp_list_other_#{System.unique_integer([:positive])}")
       theirs = stage!(other, "theirs")
 
       assert {:ok, 1} =
-               FencedPublication.publish(document(other, prefix <> "a.md", theirs), 0, slot)
+               FencedPublication.publish(
+                 inst(),
+                 document(other, prefix <> "a.md", theirs),
+                 0,
+                 slot
+               )
 
       assert {:ok, docs} = FencedPublication.list(actor, prefix)
 
@@ -610,36 +677,39 @@ defmodule Arca.FencedPublicationTest do
       slot = slot!()
       first = stage!(actor, "v1")
       second = stage!(actor, "v2")
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, first), 0, slot)
-      assert {:ok, 2} = FencedPublication.publish(document(actor, key, second), 1, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, first), 0, slot)
+      assert {:ok, 2} = FencedPublication.publish(inst(), document(actor, key, second), 1, slot)
 
-      assert {:error, :stale} = FencedPublication.remove(removal(actor, key), 1, slot)
+      assert {:error, :stale} = FencedPublication.remove(inst(), removal(actor, key), 1, slot)
       assert %{revision: 2} = FencedPublication.document(actor, key)
       assert %StorageStaging{state: "published"} = staging(second)
 
-      assert :ok = FencedPublication.remove(removal(actor, key), 2, slot)
+      assert :ok = FencedPublication.remove(inst(), removal(actor, key), 2, slot)
       assert :not_found = FencedPublication.document(actor, key)
       assert %StorageStaging{state: "deleting"} = staging(second)
 
       # Removed is absent: nothing to remove again, and a publication that
       # read it absent creates it anew, above every revision it held.
-      assert {:error, :stale} = FencedPublication.remove(removal(actor, key), 2, slot)
+      assert {:error, :stale} = FencedPublication.remove(inst(), removal(actor, key), 2, slot)
       third = stage!(actor, "v3")
-      assert {:ok, 3} = FencedPublication.publish(document(actor, key, third), 0, slot)
+      assert {:ok, 3} = FencedPublication.publish(inst(), document(actor, key, third), 0, slot)
     end
 
     test "a slot taken over, or run out, removes nothing", %{actor: actor, key: key} do
       slot = slot!()
       staged = stage!(actor, "v1")
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
 
       successor = take_over!(slot)
-      assert {:error, :not_owner} = FencedPublication.remove(removal(actor, key), 1, slot)
+      assert {:error, :not_owner} = FencedPublication.remove(inst(), removal(actor, key), 1, slot)
       assert %{revision: 1} = FencedPublication.document(actor, key)
       assert %StorageStaging{state: "published"} = staging(staged)
 
       expire!(successor)
-      assert {:error, :not_owner} = FencedPublication.remove(removal(actor, key), 1, successor)
+
+      assert {:error, :not_owner} =
+               FencedPublication.remove(inst(), removal(actor, key), 1, successor)
+
       assert %{revision: 1} = FencedPublication.document(actor, key)
     end
 
@@ -652,7 +722,7 @@ defmodule Arca.FencedPublicationTest do
             %Change{resource: {:document, actor.athanor_id, key}, attrs: %{a: 1}},
             %Change{resource: {:row, RetentionSettings, actor.athanor_id}}
           ] do
-        assert_raise ArgumentError, fn -> FencedPublication.remove(change, 1, slot) end
+        assert_raise ArgumentError, fn -> FencedPublication.remove(inst(), change, 1, slot) end
       end
     end
   end
@@ -690,7 +760,7 @@ defmodule Arca.FencedPublicationTest do
       test = self()
 
       assert {:ok, 1} =
-               FencedPublication.publish(document(actor, key, staged), 0, slot,
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot,
                  verify: fn ->
                    send(test, {:verify, Arca.Repo.in_transaction?()})
                    :ok
@@ -713,7 +783,7 @@ defmodule Arca.FencedPublicationTest do
       {also, source} = receipt_beside(actor)
 
       assert {:error, :authority_gone} =
-               FencedPublication.publish(document(actor, key, staged), 0, slot,
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot,
                  verify: fn -> {:error, :authority_gone} end,
                  also: also
                )
@@ -729,7 +799,7 @@ defmodule Arca.FencedPublicationTest do
       staged = stage!(actor, "v1")
 
       assert {:error, :receipted} =
-               FencedPublication.publish(document(actor, key, staged), 0, slot,
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot,
                  also: fn _revision -> {:error, :receipted} end
                )
 
@@ -745,7 +815,7 @@ defmodule Arca.FencedPublicationTest do
       staged = stage!(actor, "v1")
 
       assert_raise ArgumentError, ~r/answers :ok or \{:error, reason\}/, fn ->
-        FencedPublication.publish(document(actor, key, staged), 0, slot,
+        FencedPublication.publish(inst(), document(actor, key, staged), 0, slot,
           also: fn _revision -> :done end
         )
       end
@@ -754,7 +824,9 @@ defmodule Arca.FencedPublicationTest do
       assert %StorageStaging{state: "reserved"} = staging(staged)
 
       assert_raise ArgumentError, ~r/arity 0/, fn ->
-        FencedPublication.publish(document(actor, key, staged), 0, slot, verify: fn _ -> :ok end)
+        FencedPublication.publish(inst(), document(actor, key, staged), 0, slot,
+          verify: fn _ -> :ok end
+        )
       end
     end
 
@@ -766,7 +838,7 @@ defmodule Arca.FencedPublicationTest do
       test = self()
 
       assert {:error, :not_owner} =
-               FencedPublication.publish(document(actor, key, staged), 0, slot,
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot,
                  verify: fn ->
                    send(test, :verified)
                    :ok
@@ -786,12 +858,12 @@ defmodule Arca.FencedPublicationTest do
       change = document(actor, key, staged)
       {also, source} = receipt_beside(actor)
 
-      assert {:ok, 1} = FencedPublication.publish(change, 0, slot, also: also)
+      assert {:ok, 1} = FencedPublication.publish(inst(), change, 0, slot, also: also)
       assert_received {:also, 1}
 
       # The same attempt again: its row is there already, which the
       # owner's closure answers, and the replay with it.
-      assert {:error, :receipted} = FencedPublication.publish(change, 0, slot, also: also)
+      assert {:error, :receipted} = FencedPublication.publish(inst(), change, 0, slot, also: also)
       assert_received {:also, 1}
       assert %{revision: 1} = FencedPublication.document(actor, key)
       assert {:ok, "applied"} = receipted(actor, source)
@@ -808,7 +880,7 @@ defmodule Arca.FencedPublicationTest do
       staged = stage!(actor, "v1")
 
       assert {:error, :budget} =
-               FencedPublication.publish(document(actor, key, staged), 0, slot,
+               FencedPublication.publish(inst(), document(actor, key, staged), 0, slot,
                  verify: past_budget()
                )
 
@@ -820,12 +892,14 @@ defmodule Arca.FencedPublicationTest do
     test "a removal whose transaction outran it removes nothing", %{actor: actor, key: key} do
       slot = slot!()
       staged = stage!(actor, "v1")
-      assert {:ok, 1} = FencedPublication.publish(document(actor, key, staged), 0, slot)
+      assert {:ok, 1} = FencedPublication.publish(inst(), document(actor, key, staged), 0, slot)
       before = FencedPublication.document(actor, key)
       floor = floors(actor)
 
       assert {:error, :budget} =
-               FencedPublication.remove(removal(actor, key), 1, slot, verify: past_budget())
+               FencedPublication.remove(inst(), removal(actor, key), 1, slot,
+                 verify: past_budget()
+               )
 
       assert %{revision: 1} = before
       assert FencedPublication.document(actor, key) == before
@@ -855,6 +929,8 @@ defmodule Arca.FencedPublicationTest do
   end
 
   # ---- helpers ---------------------------------------------------------------
+
+  defp inst, do: Arca.Test.SuiteBoot.instance()
 
   defp actor(athanor_id \\ "ath_fp_#{System.unique_integer([:positive])}"),
     do: Arca.Test.Actor.local(athanor_id: athanor_id)
@@ -982,7 +1058,14 @@ defmodule Arca.FencedPublicationFloorRaceTest do
   alias Arca.Schemas.{Lease, FencedDocument}
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp inst, do: Arca.Test.SuiteBoot.instance()
+
+  # Outside the sandbox's owner: the run is on the suite's pool, bound to
+  # the suite's CYFR in whichever process runs it.
+  defp unboxed(fun) do
+    {:ok, pool} = Arca.Instance.pool(inst())
+    Sandbox.unboxed_run(pool, fn -> Arca.Instance.bind(inst(), fun) end)
+  end
 
   setup do
     actor = Arca.Test.Actor.local(athanor_id: "ath_fpr_#{System.unique_integer([:positive])}")
@@ -1006,7 +1089,7 @@ defmodule Arca.FencedPublicationFloorRaceTest do
       assert {:ok, 1} = publish(ctx, stage!(ctx.actor, "v1"), 0, slot)
       assert {:ok, 2} = publish(ctx, stage!(ctx.actor, "v2"), 1, slot)
       assert {:ok, 3} = publish(ctx, stage!(ctx.actor, "v3"), 2, slot)
-      assert :ok = FencedPublication.remove(removal(ctx), 3, slot)
+      assert :ok = FencedPublication.remove(inst(), removal(ctx), 3, slot)
     end)
 
     first = unboxed(fn -> stage!(ctx.actor, "first") end)
@@ -1096,6 +1179,7 @@ defmodule Arca.FencedPublicationFloorRaceTest do
 
   defp publish(ctx, staged, revision, slot) do
     FencedPublication.publish(
+      inst(),
       %Change{resource: {:document, ctx.actor.athanor_id, ctx.key}, staged: staged},
       revision,
       slot

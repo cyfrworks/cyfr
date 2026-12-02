@@ -105,25 +105,16 @@ defmodule Arca.StorageGCTest do
     Arca.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "storage_gc_#{System.unique_integer([:positive])}")
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    prev_seed = Application.fetch_env!(:arca, :seed_path)
-    prev_adapter = Application.get_env(:arca, :storage_adapter)
-
-    File.mkdir_p!(Path.join(base, "seed/entries"))
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
-    Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
-    Application.put_env(:arca, :storage_adapter, Adapter)
 
     on_exit(fn ->
-      if prev_adapter,
-        do: Application.put_env(:arca, :storage_adapter, prev_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
-
       Adapter.clear()
-      Application.put_env(:arca, :base_path, prev_base)
-      Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
+
+    File.mkdir_p!(Path.join(base, "seed/entries"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
+    Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(base, "seed"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Adapter)
 
     actor = Arca.Test.Actor.local()
     name = "gc-#{System.unique_integer([:positive])}"

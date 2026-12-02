@@ -28,7 +28,7 @@ defmodule Opus.InputDepthTest do
 
   setup do
     test_path = Path.join(System.tmp_dir!(), "input_depth_#{System.unique_integer([:positive])}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf!(test_path) end)
 
     ctx = Sanctum.TestContext.local(:api)

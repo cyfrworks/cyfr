@@ -22,9 +22,9 @@ defmodule Cyfr.RetainedInputTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "retained_#{System.unique_integer([:positive])}")
-    keys = [:base_path]
+    keys = [:test_storage]
     prev = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)

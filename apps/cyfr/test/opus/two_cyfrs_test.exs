@@ -76,7 +76,9 @@ defmodule Opus.TwoCyfrsTest do
     assert {:ok, _activation} = Arca.ControlPlane.owner(a)
     assert {:ok, _activation} = Arca.ControlPlane.owner(b)
 
-    {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+    # The test process is bound to neither CYFR: the person is made in A.
+    {ctx, _person} =
+      Arca.Instance.bind(a, fn -> Sanctum.TestContext.person!(Sanctum.TestContext.local()) end)
 
     {:ok, schedule} =
       CronSchedule.create(Sanctum.Context.actor(ctx), %{

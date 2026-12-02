@@ -535,33 +535,17 @@ defmodule PrismWeb.ShellCanvasTest do
   defp layout_notes(view),
     do: length(Regex.scan(~r/data-canvas-layout="unavailable"/, render(view)))
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
 
   # A claimant runs, as a deployment's does, and this member holds its
   # slot: the umbrella's test configuration runs none.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
-    claim = Application.get_env(:arca, :control_plane_claim_enabled)
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
-      if is_nil(claim),
-        do: Application.delete_env(:arca, :control_plane_claim_enabled),
-        else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
-    end)
-
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
+    instance = Arca.Test.SuiteBoot.instance()
+    # What the opening cached is put back when the test ends, registered
+    # before the switch and the take change it (`Cyfr.Test.Lease`).
+    :ok = Cyfr.Test.Lease.keep!(instance)
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-shell-canvas-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
     slot
   end
 

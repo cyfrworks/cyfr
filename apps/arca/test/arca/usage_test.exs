@@ -26,18 +26,16 @@ defmodule Arca.UsageTest do
     Arca.Test.Sandbox.setup!(tags)
     base = Path.join(System.tmp_dir!(), "usage_#{System.unique_integer([:positive])}")
 
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
-    Arca.Cache.init()
-
     actor = Arca.Test.Actor.local()
-    Arca.Usage.invalidate(actor)
 
     on_exit(fn ->
       Arca.Usage.invalidate(actor)
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(base)
     end)
+
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
+    Arca.Cache.init()
+    Arca.Usage.invalidate(actor)
 
     {:ok, actor: actor}
   end

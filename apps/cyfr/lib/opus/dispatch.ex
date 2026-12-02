@@ -255,7 +255,7 @@ defmodule Opus.Dispatch do
     end)
 
     after_settled(descendant, "telemetry", fn ->
-      Telemetry.row_failed(descendant, %{
+      Telemetry.row_failed(instance, descendant, %{
         error: descendant.error_message,
         error_class: :cancelled,
         ended_at: descendant.completed_at,

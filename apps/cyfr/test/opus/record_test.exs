@@ -990,18 +990,12 @@ defmodule Opus.RecordTest do
       :ok = Record.write_started(ctx, record)
 
       # DDL stays inside this synchronous test's sandbox transaction.
-      Ecto.Adapters.SQL.query!(
-        Arca.Repo,
-        "ALTER TABLE executions RENAME TO unavailable_executions"
-      )
+      Arca.Repo.query!("ALTER TABLE executions RENAME TO unavailable_executions")
 
       try do
         assert {:error, :database_error} = Record.cancel(ctx, record.id)
       after
-        Ecto.Adapters.SQL.query!(
-          Arca.Repo,
-          "ALTER TABLE unavailable_executions RENAME TO executions"
-        )
+        Arca.Repo.query!("ALTER TABLE unavailable_executions RENAME TO executions")
       end
 
       assert {:ok, %{status: :running}} = Record.get(ctx, record.id)
