@@ -61,10 +61,9 @@ defmodule Arca.Instance.Offline do
           {:ok, [holder()]} | {:error, :database_error | {:unopenable, String.t()}}
   def holders(%Target{database: database}) do
     if exists?(database) do
-      # Read-only, and no journal mode set: setting one is a write.
       Arca.Instance.on_own_repo(
         database,
-        [mode: :readonly, journal_mode: nil, pool_size: 1],
+        [pool_size: 1] ++ Arca.Repo.read_only(),
         fn _repo ->
           with {:ok, rows} <- Arca.ControlPlane.roster(), do: {:ok, Enum.map(rows, &holder/1)}
         end

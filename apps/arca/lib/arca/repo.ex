@@ -542,6 +542,15 @@ defmodule Arca.Repo do
 
   defp busy_timeout_ms(config), do: config[:busy_timeout] || @default_busy_timeout_ms
 
+  @doc """
+  The options that open a repo's connections read-only
+  (`Arca.Instance.on_own_repo/3`): SQLite's read-only open, and no journal
+  mode set, since setting one is a write. A file opened so takes no lock a
+  writer waits for.
+  """
+  @spec read_only() :: keyword()
+  def read_only, do: [mode: :readonly, journal_mode: nil]
+
   @doc "Where this application's migrations live."
   @spec migrations_path() :: String.t()
   def migrations_path, do: Application.app_dir(:arca, "priv/repo/migrations")

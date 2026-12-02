@@ -36,9 +36,7 @@ defmodule Cyfr.TestSeamsTest do
   @unnamed_applications %{
     {"apps/cyfr/lib/cyfr/platform/settings.ex", :configured} =>
       "the platform settings' reader: each entry's application and key are the " <>
-        "settings roster's (`Cyfr.Platform.Settings.Roster`), which holds no seam's key",
-    {"apps/cyfr/lib/cyfr/release.ex", :repos} =>
-      "the release tasks' read of the repositories under `@app`, which is `:arca`"
+        "settings roster's (`Cyfr.Platform.Settings.Roster`), which holds no seam's key"
   }
 
   # The seams each application's code reads through the gate, each once. A
