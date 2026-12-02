@@ -12,26 +12,26 @@ defmodule Cyfr.Instances.Owner do
   refuses or a process the opening holds, in the order today's boot made
   the same checks:
 
-    1. its gate (`Cyfr.Instances.Gate`), `:opening`, admitting nothing;
-    2. Arca's supervisor of its file (`Arca.Instance`), which migrates a
+    1. Arca's supervisor of its file (`Arca.Instance`), which migrates a
        fresh file or checks the schema's fingerprint and the tenant roster,
        records or checks the CYFR's id, and starts the file's pools and
        write order;
-    3. the lease (`Cyfr.Instances.Lease`), taken under the activation;
-    4. the keyring's fingerprint against the file (`Cyfr.KeyringFingerprint`);
-    5. the CYFR's settings, read, an unreadable store refusing
+    2. the lease (`Cyfr.Instances.Lease`), taken under the activation;
+    3. the keyring's fingerprint against the file (`Cyfr.KeyringFingerprint`);
+    4. the CYFR's settings, read, an unreadable store refusing
        (`Cyfr.Platform.Settings`);
-    6. the sessions and device certificates of an address the CYFR no
+    5. the sessions and device certificates of an address the CYFR no
        longer has, retired against the addresses it has
        (`Sanctum.Session.retire_elsewhere/0`); until the actor carries its
        CYFR, those addresses are the application environment's, set before
        the boot from the same configuration as the description;
-    7. a declared restore, run (`declare_restore/1`);
-    8. the storage reserve's latch, set for the filesystems of its
+    6. a declared restore, run (`declare_restore/1`);
+    7. the storage reserve's latch, set for the filesystems of its
        database and of its storage root (`Cyfr.StorageReserve`): a
        depleted filesystem does not refuse the opening;
-    9. its gate, opened, and `:opened` published on `Cyfr.Bus.instances/0`,
-       where the work that recovers at each opening hears it.
+    8. its gate (`Cyfr.Instances.Gate`), started open, and `:opened`
+       published on `Cyfr.Bus.instances/0`, where the work that recovers at
+       each opening hears it.
 
   A refusal at any step stops what the opening started, in reverse order,
   and is the opening's answer. The suite's own boot leaves out the steps
@@ -45,8 +45,10 @@ defmodule Cyfr.Instances.Owner do
   `:closed` is published, and the owner exits, so its supervisor
   (`Cyfr.Instances.Supervisor`) starts a new opening with a new activation.
   Nothing serves the ended activation again. At the server's stop the
-  owner shuts its gate first, then stops the pieces in reverse order: the
-  lease is released while the file's pools are still open.
+  owner stops the pieces in reverse order too. Either way the gate, the
+  last piece, stops first, so admission ends before anything else of the
+  opening stops, whatever the lease's countdown says; and the lease is
+  released while the file's pools are still open.
   """
 
   use GenServer
@@ -163,8 +165,6 @@ defmodule Cyfr.Instances.Owner do
   def terminate(_reason, %{opening: nil}), do: :ok
 
   def terminate(_reason, %{instance: instance, opening: opening}) do
-    :ok = Gate.shut(instance)
-
     try do
       Supervisor.stop(opening, :shutdown, @stop_ms)
     catch
@@ -179,7 +179,6 @@ defmodule Cyfr.Instances.Owner do
 
   defp pieces(instance, description) do
     List.flatten([
-      Supervisor.child_spec({Gate, {instance, []}}, restart: :permanent),
       Supervisor.child_spec(
         {Arca.Instance, {instance, target(description)}},
         shutdown: :infinity
@@ -190,7 +189,9 @@ defmodule Cyfr.Instances.Owner do
       if(database_checks?(), do: [step(:addresses, &addresses/0)], else: []),
       if(boot_work?(), do: [step(:declared_restore, &declare_restore/0)], else: []),
       if(boot_work?(), do: [reserve(description)], else: []),
-      step(:open, fn -> Gate.open(instance) end)
+      # Last, so every teardown, the server's stop or any piece's exit,
+      # stops it first: admission ends before anything else stops.
+      Supervisor.child_spec({Gate, {instance, []}}, restart: :permanent)
     ])
   end
 

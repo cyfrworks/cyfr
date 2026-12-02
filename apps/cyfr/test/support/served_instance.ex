@@ -49,7 +49,6 @@ defmodule CyfrWeb.ServedInstance do
       Supervisor.child_spec({Gate, {instance, held?: fn -> true end}}, id: {Gate, instance.id})
     )
 
-    :ok = Gate.open(instance)
     Prima.Test.Env.put_persistent_term(@answer, {acquire, instance})
     Resolver.install!(__MODULE__)
     instance
