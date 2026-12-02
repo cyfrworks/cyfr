@@ -38,7 +38,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "archive_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :locus_runtime_workers, arca: :base_path]
+    keys = [cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
     Application.put_env(
@@ -47,7 +47,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
       ScriptedWorker.workers(@reference, prev[{:cyfr, :locus_runtime_workers}])
     )
 
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -97,8 +97,11 @@ defmodule Sanctum.Tenancy.ArchiveTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp member_ctx(athanor_id, user_id) do
     Context.build(
+      instance: instance(),
       user_id: user_id,
       athanor_id: athanor_id,
       permissions: [:*],
@@ -201,7 +204,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
     Application.put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
 
     on_exit(fn ->
-      Arca.Cache.delete_match({:established, :_, :_})
+      Arca.Cache.delete_match({:established, instance().id, :_, :_})
 
       if original,
         do: Application.put_env(:sanctum, :caller_memo_ttl_ms, original),
@@ -220,13 +223,15 @@ defmodule Sanctum.Tenancy.ArchiveTest do
       })
 
     assert {:ok, %Context{athanor_id: cached}} =
-             Sanctum.Caller.establish(session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance(), session.token, entry: :loopback)
 
     assert cached == own.id
 
     # The member's memos, by their session: the cache is the node's, and
     # a caller established elsewhere on it is not this member's.
-    memos = Arca.Cache.Keys.match_established(Sanctum.Session.token_hash(session.token))
+    memos =
+      Arca.Cache.Keys.match_established(instance(), Sanctum.Session.token_hash(session.token))
+
     refute Arca.Cache.match(memos) == []
 
     assert %{status: "archived"} = Sanctum.TestContext.archive!(own.id)
@@ -236,7 +241,7 @@ defmodule Sanctum.Tenancy.ArchiveTest do
 
     refute match?(
              {:ok, %Context{athanor_id: ^cached}},
-             Sanctum.Caller.establish(session.token, entry: :loopback)
+             Sanctum.Caller.establish(instance(), session.token, entry: :loopback)
            )
   end
 
@@ -251,14 +256,14 @@ defmodule Sanctum.Tenancy.ArchiveTest do
     {personal_run, personal_waiter} = running!(personal.id, u.id)
 
     Cyfr.Bus.subscribe(
-      Prima.Actor.in_athanor(personal.id),
-      Cyfr.Bus.notify(Prima.Actor.in_athanor(personal.id))
+      Arca.Test.Actor.in_athanor(personal.id),
+      Cyfr.Bus.notify(Arca.Test.Actor.in_athanor(personal.id))
     )
 
-    assert {:ok, %{status: "denied"}} = Users.deny(u)
+    assert {:ok, %{status: "denied"}} = Users.deny(instance(), u)
 
-    assert {:ok, %{status: "archived"}} = Athanors.get(personal.id)
-    assert {:error, :revoked} = Sanctum.ApiKey.validate(personal_key, [])
+    assert {:ok, %{status: "archived"}} = Athanors.get(instance(), personal.id)
+    assert {:error, :revoked} = Sanctum.ApiKey.validate(instance(), personal_key, [])
     athanor_id = personal.id
     assert_receive %Cyfr.Bus.Notify{athanor_id: ^athanor_id, kind: :athanor_changed}
 

@@ -100,6 +100,7 @@ defmodule Sanctum.ProviderVaultStatusTest do
 
     {:ok, _consent} =
       Arca.ConsentStorage.insert_revision(
+        ctx.instance,
         %{
           athanor_id: ctx.athanor_id,
           profile_id: profile.id,

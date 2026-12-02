@@ -38,19 +38,19 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
 
     # The case owns the setting's row outright: it stores one and deletes
     # it, so there must be none to restore.
-    unboxed(fn -> {:error, :not_found} = Store.get(@key) end)
+    unboxed(fn -> {:error, :not_found} = Store.get(instance(), @key) end)
 
     on_exit(fn ->
       unboxed(fn ->
-        with {:ok, _} <- Store.get(@key) do
-          {:ok, %{revision: revision}} = Store.all()
-          {:ok, _} = Store.delete(@key, revision)
+        with {:ok, _} <- Store.get(instance(), @key) do
+          {:ok, %{revision: revision}} = Store.all(instance())
+          {:ok, _} = Store.delete(instance(), @key, revision)
         end
 
         cleanup!(run)
       end)
 
-      Store.invalidate(@key)
+      Store.invalidate(instance(), @key)
     end)
 
     {:ok, run: run}
@@ -69,14 +69,17 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     owners = for i <- 1..@racers, do: person!(run, i)
     cap = cap!(2)
 
-    answers = race(Enum.map(owners, fn owner -> fn -> Athanors.create(personal(owner)) end end))
+    answers =
+      race(
+        Enum.map(owners, fn owner -> fn -> Athanors.create(instance(), personal(owner)) end end)
+      )
 
     assert Enum.count(answers, &match?({:ok, _}, &1)) == 2
     assert Enum.count(answers, &(&1 == refused(cap))) == @racers - 2
     assert active() == cap
 
     for {owner, answer} <- Enum.zip(owners, answers), answer == refused(cap) do
-      assert {:error, :not_found} = unboxed(fn -> Athanors.get_by_owner(owner.id) end)
+      assert {:error, :not_found} = unboxed(fn -> Athanors.get_by_owner(instance(), owner.id) end)
     end
   end
 
@@ -92,7 +95,7 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     assert active() == cap
 
     for {owner, answer} <- Enum.zip(owners, answers), answer == refused(cap) do
-      assert {:error, :not_found} = unboxed(fn -> Athanors.get_by_owner(owner.id) end)
+      assert {:error, :not_found} = unboxed(fn -> Athanors.get_by_owner(instance(), owner.id) end)
     end
   end
 
@@ -101,15 +104,16 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     denied = for i <- 1..2, do: denied_owner!(run, i)
     cap = cap!(1)
 
-    answers = race(Enum.map(denied, fn {user, _own} -> fn -> Users.allow(user) end end))
+    answers =
+      race(Enum.map(denied, fn {user, _own} -> fn -> Users.allow(instance(), user) end end))
 
     assert Enum.count(answers, &match?({:ok, _}, &1)) == 1
     assert Enum.count(answers, &(&1 == refused(cap))) == 1
     assert active() == cap
 
     for {{user, own}, answer} <- Enum.zip(denied, answers), answer == refused(cap) do
-      assert {:ok, %{status: "denied"}} = unboxed(fn -> Users.get(user.id) end)
-      assert {:ok, %{status: "archived"}} = unboxed(fn -> Athanors.get(own.id) end)
+      assert {:ok, %{status: "denied"}} = unboxed(fn -> Users.get(instance(), user.id) end)
+      assert {:ok, %{status: "archived"}} = unboxed(fn -> Athanors.get(instance(), own.id) end)
     end
   end
 
@@ -120,8 +124,8 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
 
     answers =
       race([
-        fn -> Users.allow(user) end,
-        fn -> Athanors.create(personal(owner)) end
+        fn -> Users.allow(instance(), user) end,
+        fn -> Athanors.create(instance(), personal(owner)) end
       ])
 
     assert Enum.count(answers, &match?({:ok, _}, &1)) == 1
@@ -147,18 +151,18 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     cap = active() + places
 
     unboxed(fn ->
-      {:ok, %{revision: revision}} = Store.all()
-      {:ok, _} = Store.put(@key, cap, revision, "test")
+      {:ok, %{revision: revision}} = Store.all(instance())
+      {:ok, _} = Store.put(instance(), @key, cap, revision, "test")
     end)
 
-    Store.invalidate(@key)
+    Store.invalidate(instance(), @key)
     cap
   end
 
   defp refused(cap), do: {:error, {:limit_reached, :max_athanors, cap}}
 
   defp active do
-    {:ok, count} = unboxed(&Athanors.count/0)
+    {:ok, count} = unboxed(fn -> Athanors.count(instance()) end)
     count
   end
 
@@ -171,7 +175,7 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     {:ok, %{id: user_id}} =
       unboxed(fn ->
         Arca.Test.People.mint(
-          Prima.Actor.system(),
+          Prima.Actor.system(instance()),
           %{
             id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
             email: "census#{run}-#{i}@example.com",
@@ -184,7 +188,7 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
         )
       end)
 
-    {:ok, user} = unboxed(fn -> Users.get(user_id) end)
+    {:ok, user} = unboxed(fn -> Users.get(instance(), user_id) end)
     user
   end
 
@@ -204,8 +208,9 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     attrs = personal(owner)
 
     Arca.Repo.transaction(fn ->
-      with :ok <- Athanors.personal_place(),
-           {:ok, athanor} <- Athanors.create_personal(Map.delete(attrs, :slug), [attrs.slug]) do
+      with :ok <- Athanors.personal_place(instance()),
+           {:ok, athanor} <-
+             Athanors.create_personal(instance(), Map.delete(attrs, :slug), [attrs.slug]) do
         athanor
       else
         {:error, reason} -> Arca.Repo.rollback(reason)
@@ -219,8 +224,8 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     user = person!(run, i)
 
     unboxed(fn ->
-      {:ok, own} = Athanors.create(personal(user))
-      {:ok, denied} = Users.deny(user)
+      {:ok, own} = Athanors.create(instance(), personal(user))
+      {:ok, denied} = Users.deny(instance(), user)
       {denied, own}
     end)
   end
@@ -241,5 +246,13 @@ defmodule Sanctum.Tenancy.AthanorCensusTest do
     Arca.Repo.delete_all(from(a in Athanor, where: a.id in ^athanors))
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a connection of the suite's CYFR's own pool:
+  # this case's process is entered into no CYFR, so the call is bound.
+  defp unboxed(fun) do
+    instance = instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

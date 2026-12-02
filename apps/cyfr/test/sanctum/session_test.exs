@@ -76,7 +76,7 @@ defmodule Sanctum.SessionTest do
 
       refute Map.has_key?(session, :permissions)
 
-      assert {:ok, %{permissions: permissions}} = Session.load(session.token)
+      assert {:ok, %{permissions: permissions}} = Session.load(instance(), session.token)
       assert MapSet.equal?(permissions, MapSet.new(Sanctum.Context.person_permissions()))
       refute MapSet.member?(permissions, :*)
     end
@@ -85,7 +85,7 @@ defmodule Sanctum.SessionTest do
   describe "the address it was made at" do
     test "is recorded, and one the server does not have is refused", %{ctx: ctx} do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
-      {:ok, loaded} = Session.load(session.token)
+      {:ok, loaded} = Session.load(instance(), session.token)
       assert loaded.session_address == Sanctum.private_address(instance())
 
       for address <- [nil, "https://cyfr.example", "http://localhost:4002"] do
@@ -119,11 +119,11 @@ defmodule Sanctum.SessionTest do
     end
   end
 
-  describe "load/1" do
+  describe "load/2" do
     test "returns context for a valid session; a person with no publisher namespace is signed in",
          %{ctx: ctx} do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
-      {:ok, retrieved_ctx} = Session.load(session.token)
+      {:ok, retrieved_ctx} = Session.load(instance(), session.token)
 
       assert retrieved_ctx.user_id == ctx.user_id
       assert retrieved_ctx.email == "test@example.com"
@@ -146,11 +146,12 @@ defmodule Sanctum.SessionTest do
           verified: true
         })
 
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(row, "sess#{n}")
+      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance(), row, "sess#{n}")
       user_id = row.id
 
       ctx =
         Sanctum.Context.build(
+          instance: instance(),
           user_id: user_id,
           email: "sess#{n}@example.com",
           provider: "github",
@@ -161,7 +162,7 @@ defmodule Sanctum.SessionTest do
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
       assert {:ok, %{authenticated: true, namespace: ns}} =
-               Session.load(session.token)
+               Session.load(instance(), session.token)
 
       assert ns == "sess#{n}"
 
@@ -169,7 +170,13 @@ defmodule Sanctum.SessionTest do
       # deleting one changes nothing about who the person is.
       registry = Compendium.RegistryHost.canonical_host()
 
-      person = Sanctum.Context.build(user_id: user_id, authenticated: true, auth_method: :session)
+      person =
+        Sanctum.Context.build(
+          instance: instance(),
+          user_id: user_id,
+          authenticated: true,
+          auth_method: :session
+        )
 
       :ok =
         Compendium.Registry.CredentialStore.put_push_token(
@@ -181,17 +188,17 @@ defmodule Sanctum.SessionTest do
         )
 
       Sanctum.TestContext.drop_registry_credential!(person, registry, "sess#{n}")
-      Sanctum.Namespace.invalidate(user_id)
-      assert {:ok, %{authenticated: true}} = Session.load(session.token)
+      Sanctum.Namespace.invalidate(instance(), user_id)
+      assert {:ok, %{authenticated: true}} = Session.load(instance(), session.token)
     end
 
     test "returns error for invalid token", %{ctx: _ctx} do
-      assert {:error, :invalid_session} = Session.load("invalid_token")
+      assert {:error, :invalid_session} = Session.load(instance(), "invalid_token")
     end
 
     test "a loaded session carries the interactive class", %{ctx: ctx} do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
-      assert {:ok, %{auth_method: :session}} = Session.load(session.token)
+      assert {:ok, %{auth_method: :session}} = Session.load(instance(), session.token)
     end
 
     test "returns error for expired session", %{ctx: ctx} do
@@ -206,11 +213,11 @@ defmodule Sanctum.SessionTest do
       from(s in Arca.Schemas.Session, where: s.token_hash == ^token_hash)
       |> Arca.Repo.update_all(set: [expires_at: past])
 
-      assert {:error, :invalid_session} = Session.load(session.token)
+      assert {:error, :invalid_session} = Session.load(instance(), session.token)
     end
   end
 
-  describe "refresh/1" do
+  describe "refresh/2" do
     test "extends session expiration", %{ctx: ctx} do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
       {:ok, original_expires, _} = DateTime.from_iso8601(session.expires_at)
@@ -220,7 +227,7 @@ defmodule Sanctum.SessionTest do
       # comment above says
       :timer.sleep(10)
 
-      {:ok, refreshed} = Session.refresh(session.token)
+      {:ok, refreshed} = Session.refresh(instance(), session.token)
       {:ok, new_expires, _} = DateTime.from_iso8601(refreshed.expires_at)
 
       # New expiration should be later than original
@@ -228,18 +235,18 @@ defmodule Sanctum.SessionTest do
     end
 
     test "returns error for invalid token", %{ctx: _ctx} do
-      assert {:error, :invalid_session} = Session.refresh("invalid_token")
+      assert {:error, :invalid_session} = Session.refresh(instance(), "invalid_token")
     end
   end
 
-  describe "refresh_if_stale/1" do
+  describe "refresh_if_stale/2" do
     test "no-ops for a freshly created session", %{ctx: ctx} do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
       {:ok, before, _} = DateTime.from_iso8601(session.expires_at)
 
-      assert :ok = Session.refresh_if_stale(session.token)
+      assert :ok = Session.refresh_if_stale(instance(), session.token)
 
-      {:ok, after_} = Session.expires_at_by_hash(Session.token_hash(session.token))
+      {:ok, after_} = Session.expires_at_by_hash(instance(), Session.token_hash(session.token))
       assert DateTime.compare(after_, before) == :eq
     end
 
@@ -254,14 +261,14 @@ defmodule Sanctum.SessionTest do
       from(s in Arca.Schemas.Session, where: s.token_hash == ^token_hash)
       |> Arca.Repo.update_all(set: [expires_at: soon])
 
-      assert :ok = Session.refresh_if_stale(session.token)
+      assert :ok = Session.refresh_if_stale(instance(), session.token)
 
-      {:ok, refreshed} = Session.expires_at_by_hash(token_hash)
+      {:ok, refreshed} = Session.expires_at_by_hash(instance(), token_hash)
       assert DateTime.diff(refreshed, DateTime.utc_now(), :hour) >= 719
     end
 
     test "is a no-op for invalid tokens", %{ctx: _ctx} do
-      assert :ok = Session.refresh_if_stale("nope")
+      assert :ok = Session.refresh_if_stale(instance(), "nope")
     end
 
     test "establishing slides a session only when it is due, on Sanctum's own pool" do
@@ -276,15 +283,15 @@ defmodule Sanctum.SessionTest do
         )
 
       token_hash = :crypto.hash(:sha256, session.token)
-      expiry = fn -> elem(Session.expires_at_by_hash(token_hash), 1) end
+      expiry = fn -> elem(Session.expires_at_by_hash(instance(), token_hash), 1) end
       refresh = {Task.Supervisor, :start_child, 2}
 
       # A fresh session is not due: the load says so and no refresh starts.
-      assert {:ok, %Context{}, []} = Session.load_sliding(session.token)
+      assert {:ok, %Context{}, []} = Session.load_sliding(instance(), session.token)
 
       {_ok, calls} =
         traced([refresh], fn ->
-          {:ok, _} = Sanctum.Caller.establish(session.token, entry: :loopback)
+          {:ok, _} = Sanctum.Caller.establish(instance(), session.token, entry: :loopback)
         end)
 
       refute started_refresh?(calls)
@@ -295,11 +302,11 @@ defmodule Sanctum.SessionTest do
       from(s in Arca.Schemas.Session, where: s.token_hash == ^token_hash)
       |> Arca.Repo.update_all(set: [expires_at: soon])
 
-      assert {:ok, %Context{}, [:slide]} = Session.load_sliding(session.token)
+      assert {:ok, %Context{}, [:slide]} = Session.load_sliding(instance(), session.token)
 
       {_ok, calls} =
         traced([refresh], fn ->
-          {:ok, _} = Sanctum.Caller.establish(session.token, entry: :loopback)
+          {:ok, _} = Sanctum.Caller.establish(instance(), session.token, entry: :loopback)
         end)
 
       assert started_refresh?(calls)
@@ -313,7 +320,7 @@ defmodule Sanctum.SessionTest do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
       Cyfr.Test.Settings.put("session_ttl_hours", 0)
 
-      assert :ok = Session.refresh_if_stale(session.token)
+      assert :ok = Session.refresh_if_stale(instance(), session.token)
     end
   end
 
@@ -368,14 +375,15 @@ defmodule Sanctum.SessionTest do
 
       # Seen within the minute: not due, and a sighting writes nothing.
       recent = seen_ago!(session.token, 30)
-      assert {:ok, %Context{}, []} = Session.load_sliding(session.token)
-      assert :ok = Session.seen(session.token)
+      assert {:ok, %Context{}, []} = Session.load_sliding(instance(), session.token)
+      assert :ok = Session.seen(instance(), session.token)
       assert row(session.token).last_seen_at == recent
 
       # Over a minute ago: due, and the establish that read it records it, once.
       stale = seen_ago!(session.token, 120)
-      assert {:ok, %Context{}, [:seen]} = Session.load_sliding(session.token)
-      {:ok, _} = Sanctum.Caller.establish(session.token, refresh: false, entry: :loopback)
+      assert {:ok, %Context{}, [:seen]} = Session.load_sliding(instance(), session.token)
+      {:ok, _} =
+        Sanctum.Caller.establish(instance(), session.token, refresh: false, entry: :loopback)
 
       Prima.Test.Wait.wait_until(fn ->
         DateTime.compare(row(session.token).last_seen_at, stale) == :gt
@@ -383,31 +391,31 @@ defmodule Sanctum.SessionTest do
 
       seen = row(session.token).last_seen_at
       assert DateTime.diff(DateTime.utc_now(), seen, :second) < 60
-      assert :ok = Session.seen(session.token)
+      assert :ok = Session.seen(instance(), session.token)
       assert row(session.token).last_seen_at == seen
     end
   end
 
-  describe "destroy/1" do
+  describe "destroy/3" do
     test "removes session", %{ctx: ctx} do
       {:ok, session} = Session.create(ctx, address: Sanctum.private_address(instance()))
 
       # Session should exist
-      {:ok, _} = Session.load(session.token)
+      {:ok, _} = Session.load(instance(), session.token)
 
       # Destroy it
-      assert {:ok, :removed} = Session.destroy(session.token, :loopback)
+      assert {:ok, :removed} = Session.destroy(instance(), session.token, :loopback)
 
       # Session should no longer exist
-      assert {:error, :invalid_session} = Session.load(session.token)
+      assert {:error, :invalid_session} = Session.load(instance(), session.token)
     end
 
     test "destroying non-existent session succeeds", %{ctx: _ctx} do
-      assert {:ok, :absent} = Session.destroy("nonexistent_token", :loopback)
+      assert {:ok, :absent} = Session.destroy(instance(), "nonexistent_token", :loopback)
     end
   end
 
-  describe "cleanup/0" do
+  describe "cleanup/1" do
     test "removes expired sessions", %{ctx: ctx} do
       # Create a valid session
       {:ok, valid_session} = Session.create(ctx, address: Sanctum.private_address(instance()))
@@ -424,14 +432,14 @@ defmodule Sanctum.SessionTest do
       |> Arca.Repo.update_all(set: [expires_at: past])
 
       # Run cleanup
-      {:ok, removed_count} = Session.cleanup()
+      {:ok, removed_count} = Session.cleanup(instance())
       assert removed_count == 1
 
       # Valid session should still work
-      {:ok, _} = Session.load(valid_session.token)
+      {:ok, _} = Session.load(instance(), valid_session.token)
 
       # Expired session should be gone
-      assert {:error, :invalid_session} = Session.load(expired_session.token)
+      assert {:error, :invalid_session} = Session.load(instance(), expired_session.token)
     end
   end
 
@@ -446,7 +454,7 @@ defmodule Sanctum.SessionTest do
       DirectoryServer.seam!(tls)
 
       on_exit(fn ->
-        Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable())
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_identity_unreachable(instance()))
       end)
 
       directory = DirectoryServer.start!(tls)
@@ -459,7 +467,7 @@ defmodule Sanctum.SessionTest do
       do: Arca.Repo.all(from(s in Arca.Schemas.Session, where: s.user_id == ^user_id))
 
     defp bound(%{token: token}) do
-      {:ok, session} = Arca.SessionStorage.get_session(Session.token_hash(token))
+      {:ok, session} = Arca.SessionStorage.get_session(instance(), Session.token_hash(token))
       {session.kid, session.head}
     end
 
@@ -480,7 +488,9 @@ defmodule Sanctum.SessionTest do
       # A key lands after the sign-in verified under `verified`, and a
       # refresh here reads it: a session under the old head is refused.
       moved = DirectoryServer.add_device!(dir, account)
-      assert {:ok, %{head_hash: current}} = Sanctum.IdentityFreshness.fresh!(account.identifier)
+      assert {:ok, %{head_hash: current}} =
+               Sanctum.IdentityFreshness.fresh!(instance(), account.identifier)
+
       assert current == DirectoryServer.head(moved)
 
       before = sessions(ctx.user_id)
@@ -522,6 +532,7 @@ defmodule Sanctum.SessionTest do
 
       local =
         Context.build(
+          instance: instance(),
           user_id: "github|https://github.com|local-#{System.unique_integer([:positive])}",
           email: "local@example.com",
           provider: "github",

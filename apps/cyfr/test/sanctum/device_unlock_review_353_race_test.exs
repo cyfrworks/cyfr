@@ -22,7 +22,13 @@ defmodule Sanctum.DeviceUnlockReview353RaceTest do
 
   @token String.duplicate("52", 32)
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Bound to the suite's CYFR, so the repo's calls, and the sandbox's own,
+  # reach its pool from this unentered test process and its task.
+  defp unboxed(fun),
+    do:
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+        Sandbox.unboxed_run(Arca.Repo, fun)
+      end)
 
   setup do
     Arca.Cache.init()
@@ -97,7 +103,7 @@ defmodule Sanctum.DeviceUnlockReview353RaceTest do
       Task.async(fn ->
         unboxed(fn ->
           Process.put(:review353_redemption, true)
-          DeviceUnlock.redeem(answer.ticket, :loopback, nil)
+          DeviceUnlock.redeem(Arca.Test.SuiteBoot.instance(), answer.ticket, :loopback, nil)
         end)
       end)
 

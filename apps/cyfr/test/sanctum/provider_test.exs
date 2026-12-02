@@ -9,21 +9,15 @@ defmodule Sanctum.ProviderTest do
   alias Sanctum.Context
   alias Sanctum.Provider
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     # Use a test-specific base path to avoid polluting real config
     test_path = Path.join(System.tmp_dir!(), "sanctum_mcp_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
-
-    on_exit(fn ->
-      File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
+    on_exit(fn -> File.rm_rf!(test_path) end)
 
     {:ok, ctx: Sanctum.TestContext.local(), test_path: test_path}
   end
@@ -169,7 +163,9 @@ defmodule Sanctum.ProviderTest do
 
       whoami = fn key_name ->
         {:ok, %{api_key: raw}} = Sanctum.TestContext.create_key(issuer, %{name: key_name})
-        {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+        {:ok, key_ctx} =
+          Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+
         {:ok, result} = Provider.handle("session", key_ctx, %{"action" => "whoami"})
         Map.take(result, [:user_id, :key_name, :name, :role, :platform_admin])
       end
@@ -191,7 +187,7 @@ defmodule Sanctum.ProviderTest do
     end
 
     test "whoami returns error when not authenticated" do
-      ctx = %Context{authenticated: false, permissions: MapSet.new()}
+      ctx = %Context{instance: instance(), authenticated: false, permissions: MapSet.new()}
       {:error, msg} = Provider.handle("session", ctx, %{"action" => "whoami"})
       assert err_msg(msg) =~ "Not authenticated"
     end
@@ -199,6 +195,7 @@ defmodule Sanctum.ProviderTest do
     test "whoami surfaces :email and :provider from the Context" do
       ctx =
         Context.build(
+          instance: instance(),
           user_id: "usr_whoami",
           email: "alice@example.com",
           provider: "github",
@@ -217,6 +214,7 @@ defmodule Sanctum.ProviderTest do
     test "whoami returns nil :email when Context has no email (e.g. API-key auth)" do
       ctx =
         Context.build(
+          instance: instance(),
           user_id: "github|https://github.com|12345",
           permissions: [:*],
           scope: :athanor,
@@ -232,27 +230,28 @@ defmodule Sanctum.ProviderTest do
     test "whoami names when the calling session ends: its row's expiry, as RFC 3339",
          %{ctx: ctx} do
       ctx = Sanctum.TestContext.issuer!(ctx)
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
+      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
       hash = Sanctum.Session.token_hash(session.token)
       session_ctx = %{ctx | session_token_hash: hash}
 
       {:ok, result} = Provider.handle("session", session_ctx, %{"action" => "whoami"})
-      {:ok, expires_at} = Sanctum.Session.expires_at_by_hash(hash)
+      {:ok, expires_at} = Sanctum.Session.expires_at_by_hash(instance(), hash)
 
       assert {:ok, answered, 0} = DateTime.from_iso8601(result.session_expires_at)
       assert DateTime.compare(answered, expires_at) == :eq
       assert DateTime.compare(answered, DateTime.utc_now()) == :gt
 
       # A session that ended answers none, as a key does.
-      {:ok, :removed} = Sanctum.Session.destroy(session.token, :loopback)
+      {:ok, :removed} = Sanctum.Session.destroy(instance(), session.token, :loopback)
       {:ok, ended} = Provider.handle("session", session_ctx, %{"action" => "whoami"})
       assert ended.session_expires_at == nil
-      assert Sanctum.Session.expires_at_by_hash(hash) == {:error, :invalid_session}
+      assert Sanctum.Session.expires_at_by_hash(instance(), hash) == {:error, :invalid_session}
     end
 
     test "whoami names no session end for a caller an API key authenticated" do
       ctx =
         Context.build(
+          instance: instance(),
           user_id: "usr_keyed",
           permissions: [:*],
           scope: :athanor,
@@ -269,20 +268,20 @@ defmodule Sanctum.ProviderTest do
 
     test "logout retires the session that called it", %{ctx: ctx} do
       ctx = Sanctum.TestContext.issuer!(ctx)
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-      assert {:ok, _} = Sanctum.Session.load(session.token)
+      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
+      assert {:ok, _} = Sanctum.Session.load(instance(), session.token)
 
       session_ctx = %{
         ctx
         | session_token_hash: Sanctum.Session.token_hash(session.token),
-          session_address: Sanctum.private_address()
+          session_address: Sanctum.private_address(instance())
       }
 
       {:ok, result} = Provider.handle("session", session_ctx, %{"action" => "logout"})
       assert result.message =~ "Logged out"
 
       # The whole point: the credential must not survive its own logout.
-      assert {:error, _} = Sanctum.Session.load(session.token)
+      assert {:error, _} = Sanctum.Session.load(instance(), session.token)
     end
 
     test "end signs one session of the caller's own out, and refuses an id that is none of theirs",
@@ -290,9 +289,9 @@ defmodule Sanctum.ProviderTest do
       {person, user} = Sanctum.TestContext.person!(ctx)
       own_athanor = Sanctum.Test.People.athanor!(user)
       ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: own_athanor.id})
-      {:ok, own} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-      {:ok, other} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-      {:ok, rows} = Arca.SessionStorage.list_live(ctx.user_id)
+      {:ok, own} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
+      {:ok, other} = Sanctum.Session.create(ctx, address: Sanctum.private_address(instance()))
+      {:ok, rows} = Arca.SessionStorage.list_live(instance(), ctx.user_id)
       hash = Sanctum.Session.token_hash(other.token)
       other_id = Enum.find(rows, &(&1.token_hash == hash)).id
 
@@ -305,8 +304,8 @@ defmodule Sanctum.ProviderTest do
       assert {:ok, %{ended: true}} =
                Provider.handle("session", person, %{"action" => "end", "session_id" => other_id})
 
-      assert {:error, _} = Sanctum.Session.load(other.token)
-      assert {:ok, _} = Sanctum.Session.load(own.token)
+      assert {:error, _} = Sanctum.Session.load(instance(), other.token)
+      assert {:ok, _} = Sanctum.Session.load(instance(), own.token)
 
       assert {:error, %Prima.Refusal{class: :not_found}} =
                Provider.handle("session", person, %{"action" => "end", "session_id" => other_id})
@@ -485,12 +484,12 @@ defmodule Sanctum.ProviderTest do
 
     test "a key create refused for ownership answers the ownership refusal and mints nothing",
          %{ctx: ctx} do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      Cyfr.Test.Lease.keep!()
 
       assert {:error, :not_owner} =
                key_tool_after_losing_slot(ctx, %{"action" => "create", "name" => "unowned-key"})
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance(), :unclaimed)
       assert {:error, :not_found} = Sanctum.ApiKey.get(ctx, "unowned-key")
     end
 
@@ -498,12 +497,12 @@ defmodule Sanctum.ProviderTest do
          %{ctx: ctx} do
       {:ok, _} = key_tool(ctx, %{"action" => "create", "name" => "kept-key"})
       {:ok, %{key_prefix: prefix}} = Sanctum.ApiKey.get(ctx, "kept-key")
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      Cyfr.Test.Lease.keep!()
 
       assert {:error, :not_owner} =
                key_tool_after_losing_slot(ctx, %{"action" => "rotate", "name" => "kept-key"})
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance(), :unclaimed)
       assert {:ok, %{key_prefix: ^prefix}} = Sanctum.ApiKey.get(ctx, "kept-key")
     end
 
@@ -515,12 +514,12 @@ defmodule Sanctum.ProviderTest do
       Ecto.Query.from(k in Arca.Schemas.ApiKey, where: k.id == ^id)
       |> Arca.Repo.update_all(set: [suspended: true])
 
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      Cyfr.Test.Lease.keep!()
 
       assert {:error, :not_owner} =
                key_tool_after_losing_slot(ctx, %{"action" => "reenable", "key_id" => id})
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance(), :unclaimed)
       assert %{suspended: true} = Arca.Repo.get!(Arca.Schemas.ApiKey, id)
     end
   end
@@ -534,7 +533,7 @@ defmodule Sanctum.ProviderTest do
         Provider.handle("key", asking, args)
 
       confirmed ->
-        Arca.ControlPlane.record(:lost)
+        Arca.ControlPlane.record(instance(), :lost)
         Provider.handle("key", confirmed, args)
     end)
   end
@@ -544,6 +543,7 @@ defmodule Sanctum.ProviderTest do
   describe "permission gates" do
     setup do
       restricted_ctx = %Context{
+        instance: instance(),
         user_id: "restricted_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:execute]),
@@ -914,6 +914,7 @@ defmodule Sanctum.ProviderTest do
     setup do
       scoped =
         Context.build(
+          instance: instance(),
           user_id: "github|https://github.com|ext_user",
           namespace: "ext_ns",
           permissions: [:*],
@@ -925,6 +926,7 @@ defmodule Sanctum.ProviderTest do
 
       unresolved =
         Context.build(
+          instance: instance(),
           user_id: "ext_user",
           namespace: "ext_ns",
           athanor_id: nil,

@@ -3,10 +3,11 @@
 
 defmodule Sanctum.ProvisioningOpeningsTest do
   @moduledoc """
-  A wait for an athanor's provisioning claim (`Sanctum.Provisioning.await_claim/5`)
-  names its owner for the opening that acts at each attempt, never the
-  one that acted when the wait began: a wait that spans a reopening wins
-  the claim under the new opening's activation.
+  A wait for an athanor's provisioning claim (`Sanctum.Provisioning.await_claim/6`)
+  acts for the opening it is handed and asks at each attempt whether that
+  opening still acts: a wait that spans a reopening never takes the claim
+  under the ended opening's owner, and stops (`{:error, :not_owner}`) even
+  once the claim is free.
   """
   # Closes the suite's CYFR and opens one of its own in its place: alone.
   use ExUnit.Case, async: false
@@ -20,7 +21,7 @@ defmodule Sanctum.ProvisioningOpeningsTest do
 
   setup :close_the_suites_opening
 
-  test "a wait that spans a reopening wins the claim under the new opening's owner", %{
+  test "a wait that spans a reopening stops, never taking the claim for the ended opening", %{
     tmp_dir: dir
   } do
     description = %{
@@ -33,7 +34,7 @@ defmodule Sanctum.ProvisioningOpeningsTest do
 
     {:ok, first} = Cyfr.Instances.open(description)
     athanor_id = "ath_openings_#{System.unique_integer([:positive])}"
-    actor = Sanctum.Provisioning.actor(athanor_id)
+    actor = Sanctum.Provisioning.actor(first, athanor_id)
 
     # A peer holds the athanor's claim, so the wait goes round.
     {:ok, _peer} = Claims.claim(actor, "peer/attempt", "provision", 60_000, :none)
@@ -41,7 +42,7 @@ defmodule Sanctum.ProvisioningOpeningsTest do
 
     waiter =
       Task.async(fn ->
-        Sanctum.Provisioning.await_claim(athanor_id, "provision", 60_000, 20, fn claim ->
+        Sanctum.Provisioning.await_claim(first, athanor_id, "provision", 60_000, 20, fn claim ->
           send(test, {:won, claim.owner})
           :ok
         end)
@@ -60,15 +61,16 @@ defmodule Sanctum.ProvisioningOpeningsTest do
     assert second.activation != first.activation
 
     {1, _} =
-      Arca.Repo.update_all(Arca.Schemas.ProvisioningClaim,
-        set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
-      )
+      Arca.Instance.bind(second, fn ->
+        Arca.Repo.update_all(Arca.Schemas.ProvisioningClaim,
+          set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
+        )
+      end)
 
     true = :erlang.resume_process(waiter.pid)
 
-    assert_receive {:won, owner}, 10_000
-    assert String.starts_with?(owner, second.activation <> "/")
-    assert :ok = Task.await(waiter, 10_000)
+    assert {:error, :not_owner} = Task.await(waiter, 10_000)
+    refute_received {:won, _owner}
   end
 
   defp close!(id) do
@@ -87,7 +89,7 @@ defmodule Sanctum.ProvisioningOpeningsTest do
           do: DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, left)
 
       :ignore = Cyfr.Application.open_at_boot()
-      :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      :ok = Arca.Test.SuiteBoot.manual!(Arca.Test.SuiteBoot.instance())
     end)
 
     close!(Cyfr.RuntimeConfig.instance_description().id)
