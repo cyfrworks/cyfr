@@ -101,14 +101,16 @@ defmodule Sanctum.Cipher.RotationTest do
     {:ok, ct} = Cipher.encrypt(instance(), plaintext, aad)
 
     :ok =
-      Arca.ProviderCredentialStorage.put(%{
+      Arca.ProviderCredentialStorage.put(instance(), %{
         athanor_id: @athanor,
         provider: provider,
         payload_ciphertext: ct,
         created_by: "user_1"
       })
 
-    {:ok, row} = Arca.ProviderCredentialStorage.get(Prima.Actor.in_athanor(@athanor), provider)
+    {:ok, row} =
+      Arca.ProviderCredentialStorage.get(Prima.Actor.in_athanor(instance(), @athanor), provider)
+
     row.id
   end
 
@@ -125,14 +127,15 @@ defmodule Sanctum.Cipher.RotationTest do
       {:ok, rt_ct} = Cipher.encrypt(instance(), ~s({"token":"cyfr_pt_x"}), rt_aad)
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(instance(), %{
           user_id: "user_1",
           registry: "registry.test",
           namespace_slug: "alice",
           credential_ciphertext: rt_ct
         })
 
-      {:ok, rt_row} = Arca.RegistryTokenStorage.get("user_1", "registry.test", "alice")
+      {:ok, rt_row} =
+        Arca.RegistryTokenStorage.get(instance(), "user_1", "registry.test", "alice")
 
       pc = put_provider_credential_row("google", ~s({"client_id":"cid","client_secret":"cs"}))
 
@@ -388,7 +391,7 @@ defmodule Sanctum.Cipher.RotationTest do
     # rotation tool does not walk is a key an operator retires while it still
     # seals live secrets. `reencrypt_all/2` and `audit/0` walk one roster —
     # `Arca.CipherRotation.tables/0`, where the schemas are — and the AAD
-    # each row is re-sealed under is a `rotate_row/3` clause here. The two
+    # each row is re-sealed under is a `rotate_row/4` clause here. The two
     # lists live in different files, so this test is what keeps them one.
     @root Path.expand("../../../../..", __DIR__)
     @purpose_tables %{
@@ -421,8 +424,8 @@ defmodule Sanctum.Cipher.RotationTest do
       rot_src = File.read!(Path.join(@root, "apps/sanctum/lib/sanctum/cipher/rotation.ex"))
 
       for {purpose, tables} <- @purpose_tables, table <- tables do
-        assert rot_src =~ "defp rotate_row(:#{table}, ",
-               "rotation has no rotate_row/3 clause for :#{table} (purpose :#{purpose})"
+        assert rot_src =~ "defp rotate_row(instance, :#{table}, ",
+               "rotation has no rotate_row/4 clause for :#{table} (purpose :#{purpose})"
       end
     end
   end
@@ -451,14 +454,14 @@ defmodule Sanctum.Cipher.RotationTest do
       {:ok, ct} = Cipher.encrypt(instance(), ~s({"token":"cyfr_pt_x"}), aad)
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(instance(), %{
           user_id: "user_1",
           registry: "registry.test",
           namespace_slug: "alice",
           credential_ciphertext: ct
         })
 
-      {:ok, row} = Arca.RegistryTokenStorage.get("user_1", "registry.test", "alice")
+      {:ok, row} = Arca.RegistryTokenStorage.get(instance(), "user_1", "registry.test", "alice")
 
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 

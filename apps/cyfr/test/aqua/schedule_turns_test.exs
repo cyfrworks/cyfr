@@ -785,6 +785,7 @@ defmodule Aqua.ScheduleTurnsTest do
                kind: kind,
                occurrence_id: claimed.id,
                scheduled_for: claimed.scheduled_for,
+               instance: ctx.instance,
                athanor_id: ctx.athanor_id,
                user_id: ctx.user_id,
                execution_id: root,

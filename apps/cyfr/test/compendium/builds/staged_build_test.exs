@@ -33,11 +33,9 @@ defmodule Compendium.Builds.StagedBuildTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     dir = Path.join(System.tmp_dir!(), "staged_build_#{System.unique_integer([:positive])}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
 
     on_exit(fn ->
-      if prev, do: Application.put_env(:arca, :base_path, prev)
       File.rm_rf!(dir)
     end)
 

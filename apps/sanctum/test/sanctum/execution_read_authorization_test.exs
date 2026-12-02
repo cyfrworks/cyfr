@@ -18,6 +18,7 @@ defmodule Sanctum.ExecutionReadAuthorizationTest do
   defp ctx(perms, opts \\ []) do
     Context.build(
       [
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "owner-1",
         namespace: "ns",
         athanor_id: "ath_a",
@@ -66,7 +67,12 @@ defmodule Sanctum.ExecutionReadAuthorizationTest do
   end
 
   test "unauthenticated context is refused" do
-    unauth = %Context{authenticated: false, user_id: "owner-1"}
+    unauth = %Context{
+      instance: Arca.Test.SuiteBoot.instance(),
+      authenticated: false,
+      user_id: "owner-1"
+    }
+
     assert {:error, _} = Context.authorize(unauth, :storage_read, {:execution, @exec})
   end
 

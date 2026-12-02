@@ -20,8 +20,7 @@ defmodule Arca.IntegrationTest do
   setup tags do
     rand_id = :rand.uniform(100_000)
     test_path = Path.join(System.tmp_dir!(), "arca_integration_#{rand_id}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     # Checkout Ecto sandbox for SQLite-based operations
     Cyfr.Test.Sandbox.setup!(tags)
@@ -30,6 +29,7 @@ defmodule Arca.IntegrationTest do
     # per-athanor, so a unique id isolates each test from shared-state pollution.
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "integration_test_user_#{rand_id}",
         namespace: "integration_test_user_#{rand_id}",
         athanor_id: "ath_integration_#{rand_id}",
@@ -43,10 +43,6 @@ defmodule Arca.IntegrationTest do
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: ctx, actor: actor, test_path: test_path}
@@ -90,6 +86,7 @@ defmodule Arca.IntegrationTest do
   # A member of `athanor`, as the identity domain would establish them.
   defp member_ctx(user_id, athanor_id) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user_id,
       namespace: user_id,
       athanor_id: athanor_id,
@@ -133,7 +130,7 @@ defmodule Arca.IntegrationTest do
 
       # Verify all 5 exist
       records =
-        Arca.Execution.list(Prima.Actor.in_athanor(actor.athanor_id),
+        Arca.Execution.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
           user_id: actor.user_id,
           limit: 100
         )
@@ -148,7 +145,7 @@ defmodule Arca.IntegrationTest do
 
       # 5. Verify only 3 remain
       records =
-        Arca.Execution.list(Prima.Actor.in_athanor(actor.athanor_id),
+        Arca.Execution.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
           user_id: actor.user_id,
           limit: 100
         )
@@ -227,12 +224,12 @@ defmodule Arca.IntegrationTest do
   describe "user isolation" do
     test "members of the same athanor share files; different athanors are isolated" do
       # Same athanor, different users — interchangeable members share storage.
-      member1 = Prima.Actor.in_athanor("ath_test")
+      member1 = Arca.Test.Actor.in_athanor("ath_test")
 
-      member2 = Prima.Actor.in_athanor("ath_test")
+      member2 = Arca.Test.Actor.in_athanor("ath_test")
 
       # A different athanor must remain isolated.
-      other_tenant = Prima.Actor.in_athanor("ath_other")
+      other_tenant = Arca.Test.Actor.in_athanor("ath_other")
 
       :ok = Arca.put(member1, ["data", "private", "secret.txt"], "shared secret")
 
@@ -249,6 +246,7 @@ defmodule Arca.IntegrationTest do
       athanor = "ath_cleanup_#{rand_id}"
 
       user1_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "cleanup_user_1",
         namespace: "cleanup_user_1",
         athanor_id: athanor,
@@ -258,6 +256,7 @@ defmodule Arca.IntegrationTest do
       }
 
       user2_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "cleanup_user_2",
         namespace: "cleanup_user_2",
         athanor_id: athanor,
@@ -301,7 +300,7 @@ defmodule Arca.IntegrationTest do
       assert {:ok, 4} =
                Retention.cleanup(Sanctum.Context.actor(user1_ctx), "executions", value: 2)
 
-      remaining = Arca.Execution.list(Prima.Actor.in_athanor(athanor), limit: 100)
+      remaining = Arca.Execution.list(Arca.Test.Actor.in_athanor(athanor), limit: 100)
 
       assert length(remaining) == 2
     end
@@ -329,6 +328,7 @@ defmodule Arca.IntegrationTest do
     test "the cache is the server's, shared by its internal contexts and closed to tenants",
          %{actor: _ctx} do
       user_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "cache_user_1",
         namespace: "cache_user_1",
         athanor_id: "ath_test",
@@ -339,11 +339,11 @@ defmodule Arca.IntegrationTest do
       }
 
       # The server caches a blob under the global root...
-      :ok = Arca.put(Prima.Actor.system(), ["cache", "oci", "sha256_abc"], "cached blob")
+      :ok = Arca.put(Arca.Test.Actor.platform(), ["cache", "oci", "sha256_abc"], "cached blob")
 
       # ...another internal context reads it back...
       {:ok, content} =
-        Arca.get(%{Prima.Actor.system() | user_id: "_probe"}, ["cache", "oci", "sha256_abc"])
+        Arca.get(%{Arca.Test.Actor.platform() | user_id: "_probe"}, ["cache", "oci", "sha256_abc"])
 
       assert content == "cached blob"
 
@@ -357,6 +357,7 @@ defmodule Arca.IntegrationTest do
 
     test "executions in SQLite are user-scoped" do
       user1_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "exec_user_1",
         namespace: "exec_user_1",
         athanor_id: "ath_test",
@@ -366,6 +367,7 @@ defmodule Arca.IntegrationTest do
       }
 
       _user2_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "exec_user_2",
         namespace: "exec_user_2",
         athanor_id: "ath_test",
@@ -388,7 +390,7 @@ defmodule Arca.IntegrationTest do
 
       # User 1 can see it
       u1_records =
-        Arca.Execution.list(Prima.Actor.in_athanor("ath_test"),
+        Arca.Execution.list(Arca.Test.Actor.in_athanor("ath_test"),
           user_id: "exec_user_1",
           limit: 100
         )
@@ -397,7 +399,7 @@ defmodule Arca.IntegrationTest do
 
       # User 2 cannot see it (different user_id)
       u2_records =
-        Arca.Execution.list(Prima.Actor.in_athanor("ath_test"),
+        Arca.Execution.list(Arca.Test.Actor.in_athanor("ath_test"),
           user_id: "exec_user_2",
           limit: 100
         )

@@ -30,6 +30,7 @@ defmodule Sanctum.PersonPermissionsTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "usr_person",
         permissions: person,
         auth_method: :session,

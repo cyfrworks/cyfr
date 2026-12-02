@@ -78,7 +78,8 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
   defp pending!(ctx, name) do
     state = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
-    Arca.Cache.put(
+    Sanctum.CyfrCache.put(
+      ctx.instance,
       {:vault_oauth_pending, state},
       %{
         target: %{

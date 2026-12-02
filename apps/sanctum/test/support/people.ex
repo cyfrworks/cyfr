@@ -15,6 +15,10 @@ defmodule Sanctum.Test.People do
   admission's own mint (`Arca.Users.mint/3`), so the platform
   administrator's mark is the product's. A test of admission itself goes
   through `Sanctum.Newcomer`.
+
+  Each acts in the CYFR the calling process is bound to, the suite's when
+  it is bound to none (`Sanctum.TestContext.bound_instance/0`): a person
+  minted inside another CYFR's binding is that CYFR's.
   """
 
   alias Arca.Schemas.User
@@ -32,7 +36,7 @@ defmodule Sanctum.Test.People do
   @spec linked(map()) :: {:ok, Sanctum.Tenancy.Users.user()}
   def linked(%{id: key} = info) when is_binary(key) do
     {:ok, %{id: user_id}} = mint(info)
-    Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
+    Sanctum.Tenancy.Users.get(Sanctum.TestContext.bound_instance(), user_id)
   end
 
   @doc """
@@ -45,7 +49,7 @@ defmodule Sanctum.Test.People do
 
   def athanor!(user_id) when is_binary(user_id) do
     {:ok, athanor} =
-      Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user_id)
+      Sanctum.Tenancy.Athanors.get_by_owner(Sanctum.TestContext.bound_instance(), user_id)
 
     athanor
   end
@@ -68,17 +72,20 @@ defmodule Sanctum.Test.People do
     {:ok, %{id: user_id}} =
       insert(info, "remote", fn person ->
         {:ok, _} =
-          Arca.PersonIdentities.create(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
-            user_id: person.id,
-            identifier: identifier,
-            directory_url: directory,
-            head_hash: head
-          })
+          Arca.PersonIdentities.create(
+            Prima.Actor.system(Sanctum.TestContext.bound_instance()),
+            %{
+              user_id: person.id,
+              identifier: identifier,
+              directory_url: directory,
+              head_hash: head
+            }
+          )
 
         :ok
       end)
 
-    Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
+    Sanctum.Tenancy.Users.get(Sanctum.TestContext.bound_instance(), user_id)
   end
 
   @doc """
@@ -105,25 +112,28 @@ defmodule Sanctum.Test.People do
       )
 
     {:ok, %{id: user_id}} =
-      Arca.Users.mint(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), user_attrs,
+      Arca.Users.mint(Prima.Actor.system(Sanctum.TestContext.bound_instance()), user_attrs,
         admission: "setup",
         also: fn person ->
           _account = Sanctum.TestContext.account!(person.id)
 
           with {:ok, _athanor} <-
-                 Sanctum.Provisioning.mint_personal(Arca.Test.SuiteBoot.instance(), person),
+                 Sanctum.Provisioning.mint_personal(Sanctum.TestContext.bound_instance(), person),
                do: :ok
         end
       )
 
-    {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
+    {:ok, user} = Sanctum.Tenancy.Users.get(Sanctum.TestContext.bound_instance(), user_id)
     user
   end
 
   defp mint(info) do
     insert(info, "open", fn person ->
       _account = Sanctum.TestContext.account!(person.id)
-      {:ok, _athanor} = Sanctum.Provisioning.mint_personal(Arca.Test.SuiteBoot.instance(), person)
+
+      {:ok, _athanor} =
+        Sanctum.Provisioning.mint_personal(Sanctum.TestContext.bound_instance(), person)
+
       :ok
     end)
   end

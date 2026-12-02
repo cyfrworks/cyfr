@@ -144,7 +144,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
     end
 
     test "an actor with no athanor is refused before any row is read", %{request_id: request_id} do
-      none = %Prima.Actor{athanor_id: nil, scope: :athanor}
+      none = %Prima.Actor{instance: instance(), athanor_id: nil, scope: :athanor}
 
       for args <- [
             %{"action" => "list"},
@@ -156,7 +156,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
 
       # A platform actor passes the door's check; the log's list reads one
       # athanor, so it refuses one with none rather than reading every tenant.
-      platform = %Prima.Actor{athanor_id: nil, scope: :platform}
+      platform = %Prima.Actor{instance: instance(), athanor_id: nil, scope: :platform}
 
       assert MCP.handle("policy_log", platform, %{"action" => "list"}) ==
                {:error, :missing_tenant}
@@ -202,6 +202,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
   describe "authorization" do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
+        instance: instance(),
         user_id: "no_perm_user",
         athanor_id: "ath_test",
         permissions: MapSet.new(),
@@ -252,6 +253,8 @@ defmodule Sanctum.Providers.PolicyLogTest do
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp record!(athanor_id, fields) do
     attrs =
       Map.merge(
@@ -268,7 +271,7 @@ defmodule Sanctum.Providers.PolicyLogTest do
         Map.new(fields)
       )
 
-    {:ok, row} = Arca.PolicyLog.record(attrs)
+    {:ok, row} = Arca.PolicyLog.record(instance(), attrs)
     row
   end
 end

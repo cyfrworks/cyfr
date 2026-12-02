@@ -214,7 +214,10 @@ defmodule Arca.AuditHandlerTest do
 
     test "a platform-context entry records the construction and names no athanor" do
       user_id = "svc-audit-#{System.unique_integer([:positive])}"
-      recorded(fn -> Sanctum.Context.internal(user_id: user_id) end)
+
+      recorded(fn ->
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), user_id: user_id)
+      end)
 
       assert_receive {:recorded,
                       %Arca.Audit.Event{

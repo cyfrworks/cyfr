@@ -50,11 +50,11 @@ defmodule Sanctum.MountTest do
       gone = row!(ctx, %{name: "gone"})
       Arca.Repo.delete!(gone)
 
-      assert {:ok, orphans} = Mount.orphaned_homes([kept.id, scratch.id, gone.id])
+      assert {:ok, orphans} = Mount.orphaned_homes(ctx.instance, [kept.id, scratch.id, gone.id])
       assert Enum.sort(orphans) == Enum.sort([{scratch.id, ctx.athanor_id}, {gone.id, nil}])
 
       Arca.Test.Actor.archive!(ctx.athanor_id)
-      assert {:ok, []} = Mount.orphaned_homes([kept.id])
+      assert {:ok, []} = Mount.orphaned_homes(ctx.instance, [kept.id])
     end
   end
 end

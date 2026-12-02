@@ -39,6 +39,11 @@ defmodule CyfrWeb.SignInResponseTest do
   test "a passkey ticket completes only at the entry its sign-in page came in by" do
     binding = "csrf-of-the-signing-browser"
 
+    # The proxy listener's request reaches the suite's CYFR at its host on
+    # that listener (`Cyfr.Test.Instances.route_hosts!/0`), as one the
+    # ingress admits does; the loopback listener's reaches it at any host.
+    Cyfr.Test.Instances.route_hosts!()
+
     complete = fn entry ->
       ticket = Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
 
@@ -48,8 +53,10 @@ defmodule CyfrWeb.SignInResponseTest do
         60_000
       )
 
-      build_conn()
-      |> Sanctum.ClientIp.put_ingress(entry)
+      case entry do
+        :proxy -> at(build_conn(), :a)
+        :loopback -> Sanctum.ClientIp.put_ingress(build_conn(), :loopback)
+      end
       |> init_test_session(%{"_csrf_token" => binding})
       |> get("/auth/passkey/complete/" <> ticket)
     end

@@ -97,7 +97,7 @@ defmodule Sanctum.OAuth.RefreshLock do
           result
         when result: {:ok, term()} | {:error, term()}
   def run(
-        instance,
+        %Prima.Instance{} = instance,
         {_kind, athanor_id, subject_id} = key,
         refresh_fun,
         recheck_fun,

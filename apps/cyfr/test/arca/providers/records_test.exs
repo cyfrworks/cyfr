@@ -18,15 +18,10 @@ defmodule Arca.Providers.RecordsTest do
 
     # Use a test-specific base path to avoid polluting real config
     test_path = Path.join(System.tmp_dir!(), "arca_mcp_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local(:api), test_path: test_path}
@@ -135,7 +130,7 @@ defmodule Arca.Providers.RecordsTest do
       :ok = Arca.put(actor(ctx), ["data", "x"], "bytes")
 
       for tenantless <- [
-            Sanctum.Context.actor(Sanctum.Context.internal()),
+            Sanctum.Context.actor(Sanctum.Context.internal(Arca.Test.SuiteBoot.instance())),
             %{actor(ctx) | athanor_id: nil},
             %{actor(ctx) | athanor_id: ""}
           ] do
@@ -403,8 +398,10 @@ defmodule Arca.Providers.RecordsTest do
     end
 
     test "a kind whose store refuses renders as retention cleanup unavailable", %{ctx: ctx} do
-      Arca.ControlPlane.record(:lost)
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      instance = Arca.Test.SuiteBoot.instance()
+      cached = Arca.ControlPlane.cached_state(instance)
+      on_exit(fn -> Arca.ControlPlane.restore_cached_state(instance, cached) end)
+      Arca.ControlPlane.record(instance, :lost)
 
       assert {:error, {:unavailable, "Retention cleanup"} = reason} =
                MCP.handle("retention", actor(ctx), %{
@@ -426,9 +423,12 @@ defmodule Arca.Providers.RecordsTest do
   describe "retention through the gate" do
     test "an actor with no athanor is refused, whatever its scope" do
       platform =
-        Sanctum.Context.internal(permissions: [:storage_read, :storage_write, :admin])
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          permissions: [:storage_read, :storage_write, :admin]
+        )
 
       tenantless = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "no_tenant_user",
         athanor_id: nil,
         permissions: MapSet.new([:storage_read, :storage_write, :admin]),
@@ -613,6 +613,7 @@ defmodule Arca.Providers.RecordsTest do
   describe "retention authorization with application API key" do
     setup do
       app_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "app_user",
         namespace: "app_user",
         athanor_id: "ath_test",
@@ -652,6 +653,7 @@ defmodule Arca.Providers.RecordsTest do
   describe "retention authorization with a signed-in session" do
     setup do
       session_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "session_user",
         namespace: "session_user",
         athanor_id: "ath_test",
@@ -693,6 +695,7 @@ defmodule Arca.Providers.RecordsTest do
   describe "record authorization with non-admin context" do
     setup do
       non_admin_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "regular_user",
         athanor_id: "ath_test",
         permissions: MapSet.new([:execute, :storage_read]),
@@ -708,6 +711,7 @@ defmodule Arca.Providers.RecordsTest do
       # Create execution in athanor alpha
       ctx_a =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "user_a",
           athanor_id: "ath_alpha",
           permissions: [:*],
@@ -734,6 +738,7 @@ defmodule Arca.Providers.RecordsTest do
       # Different tenant tries to get it
       ctx_b =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "user_b",
           athanor_id: "ath_beta",
           permissions: [:*],
@@ -894,6 +899,7 @@ defmodule Arca.Providers.RecordsTest do
   describe "declared tool actions all authorize" do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "no_perm_user",
         athanor_id: "ath_test",
         permissions: MapSet.new(),

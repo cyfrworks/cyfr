@@ -55,6 +55,7 @@ defmodule Sanctum.Providers.DecisionTest do
     setup %{ctx: ctx} do
       other =
         Sanctum.Context.build(
+          instance: instance(),
           user_id: "user_other_decision",
           athanor_id: "ath_other_decision",
           permissions: [:*],
@@ -350,6 +351,7 @@ defmodule Sanctum.Providers.DecisionTest do
   describe "declared tool actions all authorize" do
     test "every declared action denies a context without permissions" do
       no_perm_ctx = %Context{
+        instance: instance(),
         user_id: "no_perm_user",
         athanor_id: "ath_test",
         permissions: MapSet.new(),
@@ -392,8 +394,10 @@ defmodule Sanctum.Providers.DecisionTest do
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
 
-  # One decision appended under `ctx`'s actor, or under none for the
-  # host's row, with `fields` over an admitted default.
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # One decision appended under `ctx`'s actor, or under the bare CYFR for
+  # the host's row, with `fields` over an admitted default.
   defp append!(ctx, fields) do
     decision =
       Prima.Decision.new(
@@ -412,7 +416,7 @@ defmodule Sanctum.Providers.DecisionTest do
         )
       )
 
-    :ok = Arca.DecisionLog.append(ctx && actor(ctx), decision)
+    :ok = Arca.DecisionLog.append(if(ctx, do: actor(ctx), else: instance()), decision)
     decision
   end
 

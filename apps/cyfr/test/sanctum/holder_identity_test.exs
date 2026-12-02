@@ -4,7 +4,7 @@
 defmodule Sanctum.HolderIdentityTest do
   @moduledoc """
   A session stands only on its holder's identity row
-  (`Sanctum.Caller.holder_identity/2`): a real session token whose holder
+  (`Sanctum.Caller.holder_identity/3`): a real session token whose holder
   has no identity row, whatever the id's shape, the server's own
   principals among them, is refused at the bearer plug and at a console
   mount, each with the answer that door gives it; with the row it stands;
@@ -33,6 +33,7 @@ defmodule Sanctum.HolderIdentityTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         email: user.email,
         provider: "github",
@@ -109,8 +110,18 @@ defmodule Sanctum.HolderIdentityTest do
 
   defp bearer(conn, token) do
     conn
+    |> CyfrWeb.ConnCase.admitted()
     |> put_req_header("authorization", "Bearer " <> token)
     |> Authenticate.call(Authenticate.init([]))
+  end
+
+  # The session's cookie, naming the suite's CYFR as its issuer, as
+  # sign-in writes it (`CyfrWeb.SessionCookie.put/3`).
+  defp signed_in(conn, token) do
+    Plug.Test.init_test_session(conn, %{
+      session_key() => token,
+      instance: Arca.Test.SuiteBoot.instance().id
+    })
   end
 
   describe "a session presented as a bearer" do
@@ -155,7 +166,7 @@ defmodule Sanctum.HolderIdentityTest do
   describe "a session mounting the console" do
     test "stands on its holder's identity row", %{conn: conn} do
       seated = seated!()
-      conn = Plug.Test.init_test_session(conn, %{session_key() => seated.token})
+      conn = signed_in(conn, seated.token)
 
       assert {:ok, _view, _html} = live(conn, athanor_path("/settings", seated.athanor))
     end
@@ -163,7 +174,7 @@ defmodule Sanctum.HolderIdentityTest do
     for {label, holder, _answer, to} <- @holders do
       test "whose holder is #{label} with no identity row is sent to #{to}", %{conn: conn} do
         seated = rowless!(seated!(), unquote(holder))
-        conn = Plug.Test.init_test_session(conn, %{session_key() => seated.token})
+        conn = signed_in(conn, seated.token)
 
         capture_log(fn ->
           assert {:error, {:redirect, %{to: unquote(to)}}} =
@@ -176,7 +187,7 @@ defmodule Sanctum.HolderIdentityTest do
       conn: conn
     } do
       seated = seated!()
-      conn = Plug.Test.init_test_session(conn, %{session_key() => seated.token})
+      conn = signed_in(conn, seated.token)
       outage!()
 
       capture_log(fn ->

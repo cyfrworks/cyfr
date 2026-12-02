@@ -34,11 +34,6 @@ defmodule Arca.DbRescueSeamTest do
     "apps/arca/lib/arca/api_key_storage.ex" => 1,
     # create_webhook: same constraint-vs-outage branch as create_key.
     "apps/arca/lib/arca/webhook_storage.ex" => 1,
-    # write/1 + write_single/1: the write-behind's own fallback logic — a
-    # failed batch retries per item, so the rescue cannot answer the one
-    # constant the helper returns. DB errors only: a structurally-bad
-    # queued item must crash, never be dropped with :ok.
-    "apps/arca/lib/arca/record_sink.ex" => 2,
     # the budgeted append and finish: the answer is a typed audit failure
     # that tells a timeout from an outage (a `DBConnection.ConnectionError`
     # past the deadline, or SQLite's lock wait, is `:timeout`; the rest are

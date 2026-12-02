@@ -215,7 +215,7 @@ defmodule Sanctum.Tenancy.Users do
   `limit:` (default and ceiling `Arca.Users.max_page/0`) and `offset:`.
   """
   @spec list(Prima.Instance.t(), keyword()) :: [user()]
-  def list(instance, opts \\ []) do
+  def list(%Prima.Instance{} = instance, opts \\ []) do
     # Deliberate default: the operator's people page — a display read that
     # decides nothing; an outage renders an empty page, not a refusal.
     rows_or_empty(Arca.Users.list(server(instance), opts))
@@ -232,7 +232,7 @@ defmodule Sanctum.Tenancy.Users do
   who may be named is never answered with nobody.
   """
   @spec list_by_id(Prima.Instance.t(), keyword()) :: {:ok, [user()]} | {:error, term()}
-  def list_by_id(instance, opts \\ []) when is_list(opts),
+  def list_by_id(%Prima.Instance{} = instance, opts \\ []) when is_list(opts),
     do: Arca.Users.list(server(instance), Keyword.put(opts, :order, :id))
 
   @doc """

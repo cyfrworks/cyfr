@@ -26,20 +26,9 @@ defmodule Sanctum.ProvisioningClosureTest do
     copy_bundle!(Path.join(seed_dir, "entries"))
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
-    keys = [arca: :base_path, arca: :seed_path]
-    prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, test_dir)
-    Application.put_env(:arca, :seed_path, seed_dir)
-
-    on_exit(fn ->
-      for {{app, key}, value} <- prev do
-        if value,
-          do: Application.put_env(app, key, value),
-          else: Application.delete_env(app, key)
-      end
-
-      File.rm_rf!(test_dir)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed_dir)
+    on_exit(fn -> File.rm_rf!(test_dir) end)
 
     # The fill runs in the background under the paths above: it stops
     # before they are put back.
@@ -53,6 +42,7 @@ defmodule Sanctum.ProvisioningClosureTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "github|https://github.com|offline-#{n}",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: [:*],
@@ -66,6 +56,7 @@ defmodule Sanctum.ProvisioningClosureTest do
 
     {:ok, athanor} =
       Athanors.create_personal(
+        ctx.instance,
         %{name: "Offline #{n}", owner_user_id: ctx.user_id, created_by: ctx.user_id},
         slugs
       )
@@ -77,7 +68,7 @@ defmodule Sanctum.ProvisioningClosureTest do
                Provisioning.start_provisioning(in_athanor)
              end)
 
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(ctx.instance, athanor.id)
 
     assert %DateTime{} = athanor.provisioned_at,
            "the athanor did not provision: #{inspect(Athanors.settings(athanor))}"
@@ -101,7 +92,9 @@ defmodule Sanctum.ProvisioningClosureTest do
     assert auth.cursor == {:bound, "agent:local.aqua"}
 
     # A second provisioning is a no-op.
-    assert {:ok, %{provisioned_at: at}} = Provisioning.provision(athanor, in_athanor)
+    assert {:ok, %{provisioned_at: at}} =
+             Provisioning.provision(ctx.instance, athanor, in_athanor)
+
     assert at == athanor.provisioned_at
   end
 

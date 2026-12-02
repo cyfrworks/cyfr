@@ -128,7 +128,7 @@ defmodule CyfrWeb.ContextGuard do
   assigns is the revalidated one.
   """
   def on_mount(:protected, _params, session, socket) do
-    socket = mounted_instance(socket)
+    socket = mounted_instance(socket, session)
     instance = socket.assigns.instance
     token = CyfrWeb.SessionCookie.token(session, instance)
 
@@ -427,19 +427,12 @@ defmodule CyfrWeb.ContextGuard do
   # Bare contexts
   # ---------------------------------------------------------------------------
 
-  # A root view's entry is its listener's tag. A nested view is handed its
-  # parent's in the session the server signs for it (`"entry"`, from the
-  # parent's `:request_entry`): its static render runs inside its parent's
-  # request and reads no connect info, so it takes that one; connected, it
-  # runs on a transport of its own, whose tag is its entry, and a child
-  # whose transport is at another entry than its parent's has none, and is
-  # refused.
   # A view's CYFR, assigned as `:instance`: the one its request or its
   # socket's connect was admitted for (`CyfrWeb.Ingress.instance/1`). A
   # nested view's dead render carries no connect info, and takes its
   # parent's, which was rendered in the same request.
-  defp mounted_instance(%Socket{} = socket) do
-    case CyfrWeb.Ingress.instance(socket) do
+  defp mounted_instance(%Socket{} = socket, session) do
+    case CyfrWeb.Ingress.instance(socket) || untagged_instance(socket, session) do
       %Prima.Instance{} = instance ->
         assign(socket, :instance, instance)
 
@@ -450,6 +443,35 @@ defmodule CyfrWeb.ContextGuard do
     end
   end
 
+  # `Phoenix.LiveViewTest` joins a nested view with no connect info at all,
+  # where every transport carries the CYFR its connect was admitted for: a
+  # test build reads such a child as at the open CYFR that issued the
+  # session the test client hands it (`CyfrWeb.SessionCookie`). A release
+  # never reads this.
+  defp untagged_instance(%Socket{parent_pid: parent} = socket, session) when is_pid(parent) do
+    if LiveView.connected?(socket) and LiveView.get_connect_info(socket, :x_headers) == nil do
+      Prima.TestSeam.value(nil, fn -> issuer(session) end)
+    end
+  end
+
+  defp untagged_instance(%Socket{}, _session), do: nil
+
+  defp issuer(%{"instance" => id}) when is_binary(id) do
+    case Cyfr.Instances.fetch(id) do
+      {:ok, instance} -> instance
+      :error -> nil
+    end
+  end
+
+  defp issuer(_session), do: nil
+
+  # A root view's entry is its listener's tag. A nested view is handed its
+  # parent's in the session the server signs for it (`"entry"`, from the
+  # parent's `:request_entry`): its static render runs inside its parent's
+  # request and reads no connect info, so it takes that one; connected, it
+  # runs on a transport of its own, whose tag is its entry, and a child
+  # whose transport is at another entry than its parent's has none, and is
+  # refused.
   defp mounted_entry(%Socket{parent_pid: nil} = socket, _session), do: entry(socket)
 
   defp mounted_entry(%Socket{} = socket, %{"entry" => signed})
