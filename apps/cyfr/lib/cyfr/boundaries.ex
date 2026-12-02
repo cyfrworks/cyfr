@@ -2480,6 +2480,10 @@ defmodule Cyfr.Boundaries do
     # Test seams: a hook a test sets and no release does.
     tenancy_resolver_override: :seam,
     record_sink_inline: :seam,
+    # Pauses a test holds Arca's lease standing and a job claim's write
+    # at, to place a renewal or a reread inside a takeover.
+    control_plane_before_standing: :seam,
+    job_claims_after_write: :seam,
     # The directory client's resolver and trusted certificates
     # (`Sanctum.Directory.Client`), which a suite sets to reach its
     # scripted directory through paths that pass no options; a caller's

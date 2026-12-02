@@ -46,9 +46,11 @@ defmodule Cyfr.TestSeamsTest do
   # `Cyfr.Boundaries` and the test configurations.
   @seams_read %{
     arca: [
+      :control_plane_before_standing,
       :control_plane_claim_enabled,
       :control_plane_pool,
       :decision_log_budget_ms,
+      :job_claims_after_write,
       :record_sink_inline,
       :write_turn
     ],
