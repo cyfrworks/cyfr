@@ -41,7 +41,9 @@ defmodule Cyfr.StorageReserveTest do
     @moduledoc false
     # The free space the test sets, per path or for every path, and an
     # allocation that fails when the test says so; otherwise the real
-    # allocation, so the reserve file is a real file of the real size.
+    # allocation, so the reserve file is a real file of the real size. Set
+    # for every path, they are one filesystem; set per path, each path is
+    # a filesystem of its own.
     # Every allocation's file is recorded, in order, and a made file takes
     # its bytes from the free space of its directory, as a filesystem does.
 
@@ -57,6 +59,13 @@ defmodule Cyfr.StorageReserveTest do
         free when is_integer(free) -> {:ok, free}
         %{^path => free} when is_integer(free) -> {:ok, free}
         _unread -> {:error, :unread}
+      end
+    end
+
+    def device(path) do
+      case Agent.get(__MODULE__, & &1.free) do
+        free when is_map(free) -> {:ok, path}
+        _one -> {:ok, :one}
       end
     end
 
@@ -763,5 +772,171 @@ defmodule Cyfr.StorageReserveTwoCyfrsTest do
 
     assert {readings, Disk.free_bytes(dir), File.stat!(file).size} ==
              {List.duplicate({:ok, :ok}, 3), {:ok, @bytes + div(@bytes, 2)}, @bytes}
+  end
+
+  # A root on a filesystem other than the reserve directory's, with the
+  # reserve file there.
+  defp elsewhere!(a, dir) do
+    Disk.set_free(%{dir => 10 * @bytes, "/other" => 10 * @bytes})
+    by_a = monitor!(a, "/other", dir)
+    assert File.stat!(Cyfr.StorageReserve.file(dir)).size == @bytes
+    by_a
+  end
+
+  test "a root elsewhere hovering at its mark stays depleted and does not flap",
+       %{a: a, dir: dir} do
+    by_a = elsewhere!(a, dir)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        readings =
+          for free <- [@bytes - 1, @bytes, @bytes - 1, @bytes, @bytes - 1, @bytes] do
+            Disk.set_free(%{dir => 9 * @bytes, "/other" => free})
+            Cyfr.StorageReserve.poll(by_a)
+          end
+
+        send(self(), {:readings, readings})
+      end)
+
+    assert_received {:readings, readings}
+    lines = String.split(log, "\n")
+
+    assert {readings, Enum.count(lines, &(&1 =~ "below the storage reserve's mark")),
+            Enum.count(lines, &(&1 =~ "held again"))} ==
+             {List.duplicate(:depleted, 6), 1, 0}
+  end
+
+  test "a root elsewhere comes back above the mark plus the reserve", %{a: a, dir: dir} do
+    by_a = elsewhere!(a, dir)
+
+    readings =
+      for free <- [@bytes - 1, 2 * @bytes, 2 * @bytes + 1] do
+        Disk.set_free(%{dir => 9 * @bytes, "/other" => free})
+        Cyfr.StorageReserve.poll(by_a)
+      end
+
+    assert readings == [:depleted, :depleted, :ok]
+  end
+
+  defmodule FilledDisk do
+    @moduledoc false
+    # One filesystem holding the reserve directory and every root: its free
+    # space is its capacity less the bytes of the directory's files, so a
+    # make, a removal and a leftover file each count as on a real one. When
+    # held, an allocation of a `.part` tells the test and waits for `:go`.
+    def start_link(dir, capacity),
+      do: Agent.start_link(fn -> %{dir: dir, capacity: capacity, hold: nil} end, name: __MODULE__)
+
+    def set_capacity(capacity), do: Agent.update(__MODULE__, &%{&1 | capacity: capacity})
+    def hold(test_pid), do: Agent.update(__MODULE__, &%{&1 | hold: test_pid})
+
+    def free_bytes(_path) do
+      %{dir: dir, capacity: capacity} = Agent.get(__MODULE__, & &1)
+
+      used =
+        Enum.sum(
+          for name <- File.ls!(dir),
+              %File.Stat{type: :regular, size: size} <- [File.stat!(Path.join(dir, name))],
+              do: size
+        )
+
+      {:ok, capacity - used}
+    end
+
+    def device(_path), do: {:ok, :one}
+
+    def allocate(file, bytes) do
+      :ok = Cyfr.StorageReserve.Disk.allocate(file, bytes)
+
+      with pid when is_pid(pid) <- Agent.get(__MODULE__, & &1.hold),
+           true <- String.ends_with?(file, ".part") do
+        send(pid, {:making, self()})
+        receive do: (:go -> :ok)
+      end
+
+      :ok
+    end
+  end
+
+  defp filled!(instance, dir, bytes, tag) do
+    start_supervised!(
+      Supervisor.child_spec(
+        {Cyfr.StorageReserve,
+         instance: instance,
+         name: {:global, {__MODULE__, instance.id, tag}},
+         bytes: bytes,
+         directory: dir,
+         roots: ["/fs"],
+         disk: FilledDisk,
+         interval: :infinity},
+        id: {Cyfr.StorageReserve, instance.id, tag}
+      )
+    )
+  end
+
+  defp polls(monitors, n),
+    do: for(_poll <- 1..n, do: List.to_tuple(Enum.map(monitors, &Cyfr.StorageReserve.poll/1)))
+
+  # A's monitor stopped as its owner stops it at A's close, inside a make:
+  # its `.part` stays, and A opens again beside B with room for the reserve
+  # above the mark once the leftover is gone.
+  test "a maker stopped at its close leaves a .part, which the next openings clear",
+       %{a: a, b: b, dir: dir} do
+    start_supervised!(%{id: FilledDisk, start: {FilledDisk, :start_link, [dir, @bytes - 1]}})
+    first = filled!(a, dir, @bytes, :first)
+    part = Cyfr.StorageReserve.file(dir) <> ".part"
+
+    FilledDisk.set_capacity(2 * @bytes + div(@bytes, 2))
+    FilledDisk.hold(self())
+    send(first, :poll)
+    assert_receive {:making, _maker}, 30_000
+    :ok = stop_supervised({Cyfr.StorageReserve, a.id, :first})
+    FilledDisk.hold(nil)
+    assert {File.stat!(part).size, File.exists?(Cyfr.StorageReserve.file(dir))} == {@bytes, false}
+
+    again = filled!(a, dir, @bytes, :again)
+    by_b = filled!(b, dir, @bytes, :b)
+
+    assert {polls([again, by_b], 2), File.exists?(part)} == {[{:ok, :ok}, {:ok, :ok}], false}
+  end
+
+  test "a file made under an earlier reserve size is cleared and the reserve made at today's",
+       %{a: a, b: b, dir: dir} do
+    start_supervised!(%{id: FilledDisk, start: {FilledDisk, :start_link, [dir, 5 * @bytes]}})
+    earlier = filled!(a, dir, 2 * @bytes, :earlier)
+    assert Cyfr.StorageReserve.poll(earlier) == :ok
+    :ok = stop_supervised({Cyfr.StorageReserve, a.id, :earlier})
+
+    # 1.5 reserves free beside the earlier file, 3.5 without it.
+    FilledDisk.set_capacity(3 * @bytes + div(@bytes, 2))
+    again = filled!(a, dir, @bytes, :again)
+    by_b = filled!(b, dir, @bytes, :b)
+
+    assert {polls([again, by_b], 2), File.stat!(Cyfr.StorageReserve.file(dir)).size} ==
+             {[{:ok, :ok}, {:ok, :ok}], @bytes}
+  end
+
+  # The clearing never takes a live maker's `.part`: B's poll during A's
+  # make finds the maker's lock held, clears nothing and stays depleted;
+  # A's make then lands, and B finds the file.
+  test "a live maker's .part is not cleared by another opening's poll", %{a: a, b: b, dir: dir} do
+    start_supervised!(%{id: FilledDisk, start: {FilledDisk, :start_link, [dir, @bytes - 1]}})
+    by_a = filled!(a, dir, @bytes, :a)
+    by_b = filled!(b, dir, @bytes, :b)
+    part = Cyfr.StorageReserve.file(dir) <> ".part"
+
+    FilledDisk.set_capacity(2 * @bytes + div(@bytes, 2))
+    FilledDisk.hold(self())
+    making = Task.async(fn -> Cyfr.StorageReserve.poll(by_a) end)
+    assert_receive {:making, maker}, 30_000
+    FilledDisk.hold(nil)
+
+    assert {Cyfr.StorageReserve.poll(by_b), File.stat!(part).size} == {:depleted, @bytes}
+
+    send(maker, :go)
+
+    assert {Task.await(making, 30_000), Cyfr.StorageReserve.poll(by_b),
+            File.stat!(Cyfr.StorageReserve.file(dir)).size, File.exists?(part)} ==
+             {:ok, :ok, @bytes, false}
   end
 end

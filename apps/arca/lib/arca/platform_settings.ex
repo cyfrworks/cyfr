@@ -42,8 +42,8 @@ defmodule Arca.PlatformSettings do
   opening's of the same CYFR. A write's invalidation, made once it
   committed, raises the opening's one generation; a cached value read
   under an earlier generation, or under an earlier installation of the
-  defaults, is never answered again, so a read begun before a write
-  cannot publish what it read over the write. When the store cannot
+  defaults, is never answered as fresh again, so a read begun before a
+  write cannot publish what it read over the write. When the store cannot
   answer, the key's stale policy decides: `:refuse` answers
   `{:error, :unavailable}`, and `:serve` answers the last value that
   opening read (the default when it never read one) and emits

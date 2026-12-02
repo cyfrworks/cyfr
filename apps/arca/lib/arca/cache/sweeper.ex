@@ -101,15 +101,15 @@ defmodule Arca.Cache.Sweeper do
   # kind of their key: removing them can interrupt a sign-in or admit a
   # duplicate scan. The sign-in state spared is what a signed-in person or
   # a paired device holds between two requests: an OAuth return's pending
-  # grant, a device's session ticket, a registry signature's nonce, the
-  # login page's passkey ticket, and the established-caller memo. A
-  # sign-in request and its new-passkey wait are not spared: anyone with
-  # no account makes them, bounded per address alone, and the cap is the
-  # table's bound; evicted, the person is asked again.
+  # grant, a device's session ticket, the login page's passkey ticket, and
+  # the established-caller memo. A sign-in request and its new-passkey wait
+  # are not spared: anyone with no account makes them, bounded per address
+  # alone, and the cap is the table's bound; evicted, the person is asked
+  # again. Nor is a registry signature's nonce: its answer needs the
+  # request it names, which is evictable beside it.
   @protected_kinds [
     :vault_oauth_pending,
     :device_ticket,
-    :sign_in_registry_nonce,
     :login_passkey_ticket,
     :established,
     :tincture_scan_running

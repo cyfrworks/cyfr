@@ -74,7 +74,6 @@ defmodule Arca.CacheEvictionTest do
       [
         {instance.id, {:vault_oauth_pending, "state_same"}},
         {instance.id, {:device_ticket, "digest_same"}},
-        {instance.id, {:sign_in_registry_nonce, "nonce_same"}},
         {instance.id, {:login_passkey_ticket, "ticket_same"}},
         Arca.Cache.Keys.established(instance, "hash_same", "focus_same"),
         Arca.Cache.Keys.tincture_scan_running(actor)
@@ -99,7 +98,7 @@ defmodule Arca.CacheEvictionTest do
 
     Arca.Cache.Sweeper.sweep()
 
-    assert Enum.map(protected, &Arca.Cache.get/1) == List.duplicate({:ok, :held}, 12)
+    assert Enum.map(protected, &Arca.Cache.get/1) == List.duplicate({:ok, :held}, 10)
     assert Enum.map(evictable, &Arca.Cache.get/1) == [:miss, :miss]
   end
 
@@ -115,7 +114,6 @@ defmodule Arca.CacheEvictionTest do
     protected = [
       {instance.id, {:vault_oauth_pending, "state_held"}},
       {instance.id, {:device_ticket, "digest_held"}},
-      {instance.id, {:sign_in_registry_nonce, "nonce_held"}},
       {instance.id, {:login_passkey_ticket, "ticket_held"}},
       Arca.Cache.Keys.established(instance, "hash_held", "focus_held"),
       Arca.Cache.Keys.tincture_scan_running(Prima.Actor.in_athanor(instance, "ath_held"))
@@ -137,6 +135,27 @@ defmodule Arca.CacheEvictionTest do
     Arca.Cache.Sweeper.sweep()
 
     assert {:ets.info(table, :size) <= max, Enum.map(protected, &Arca.Cache.get/1)} ==
-             {true, List.duplicate({:ok, :held}, 6)}
+             {true, List.duplicate({:ok, :held}, 5)}
+  end
+
+  # A registry request is held as two rows (`Sanctum.SignIn`): the request
+  # under its challenge and the challenge under the registry request's
+  # nonce, put together with one lifetime. Its answer takes the nonce's row,
+  # then the request's: over the cap both go, never the request alone
+  # under a nonce that is spared.
+  test "over the cap a registry request's nonce row goes with its request row" do
+    instance = Arca.Test.SuiteBoot.instance()
+    request = {instance.id, {:sign_in_request, "challenge_reg"}}
+    nonce = {instance.id, {:sign_in_registry_nonce, "nonce_reg"}}
+    fillers = for i <- 1..Arca.Cache.max_entries(), do: {:eviction_filler, i}
+    on_exit(fn -> for key <- [request, nonce | fillers], do: Arca.Cache.invalidate(key) end)
+
+    :ok = Arca.Cache.put(request, %{request: :held}, 30_000)
+    :ok = Arca.Cache.put(nonce, "challenge_reg", 30_000)
+    for key <- fillers, do: :ok = Arca.Cache.put(key, :filler, 600_000)
+
+    Arca.Cache.Sweeper.sweep()
+
+    assert {Arca.Cache.get(nonce), Arca.Cache.get(request)} == {:miss, :miss}
   end
 end
