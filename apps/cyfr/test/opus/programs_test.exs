@@ -785,6 +785,15 @@ defmodule Opus.ProgramsTest do
 
     tick(controller)
     assert_receive {:control, "renew", %{"lease_ms" => 6_000}, _fields}, 2_000
+
+    # Read once, as the controller starts: a value written after it is not
+    # the controller's.
+    Cyfr.Test.Settings.machine(:locus_backends_lease_ms, 9_000)
+    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 268_435_456)
+    tick(controller)
+
+    assert %{lease_ms: 6_000, athanor_memory_bytes: 536_870_912, tick_ms: 2_000} =
+             :sys.get_state(controller)
   end
 
   test "the first home call after a backends restart greets the new boot and is sent again",
@@ -3032,16 +3041,19 @@ defmodule Opus.ProgramsTest do
       assert %{^session => %{running: true}} = Scripted.sessions(fake, row.id)
     end
 
-    test "a close while the caller's open waits behind its owner's first sync is confirmed, and that open is never sent",
+    test "a close while the caller's open waits behind its owner's sync is confirmed, and that open is never sent",
          %{fake: fake, row: row} do
-      Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 2_147_483_648)
-      Scripted.hold(fake, "sync")
       controller = start_controller(fake)
       holder = box_holder(row)
+      assert {:ok, _} = box_open(holder, "before")
+      flush_sessions()
 
-      send(holder, {:open_beside, "after", soon()})
+      Scripted.hold(fake, "sync")
+      Scripted.resync(controller)
       assert_receive {:held, "sync", held}, 2_000
       on_exit(fn -> send(held, :go) end)
+
+      send(holder, {:open_beside, "after", soon()})
 
       eventually(
         fn ->
@@ -3604,32 +3616,33 @@ defmodule Opus.ProgramsTest do
     {entry_row, share_row, usage}
   end
 
-  # The ceiling is the operator's, read once as the controller starts: an
-  # owner's first sync carries it, and an open waits for that sync.
-  test "an open waits for its owner's first sync, which carries the ceiling",
+  test "an open waits for its owner's sync under the same boot, which carries the ceiling",
        %{ctx: ctx, fake: fake} do
     Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 536_870_912)
-    Scripted.hold(fake, "sync")
     controller = start_controller(fake)
     row = driven_row(ctx, "ceiling-open")
     holder = box_holder(row)
-    send(holder, {:open, "first", soon()})
+    assert {:ok, _} = box_open(holder, "before")
+    assert_receive {:session, "open", %{"key" => "before"}, _}, 2_000
+
+    Scripted.hold(fake, "sync")
+    Scripted.resync(controller)
     assert_receive {:held, "sync", held}, 2_000
     on_exit(fn -> send(held, :go) end)
-    assert :sys.get_state(controller).athanor_memory_bytes == 536_870_912
+
+    send(holder, {:open, "after", soon()})
 
     overtook =
       receive do
-        {:session, "open", %{"key" => "first"}, _} -> true
+        {:session, "open", %{"key" => "after"}, _} -> true
       after
         300 -> false
       end
 
     send(held, :go)
-    assert_receive {:opened, ^holder, "first", {:ok, _}}, 5_000
-    assert_receive {:control, "sync", %{"athanor_memory_bytes" => 536_870_912}, _}, 2_000
+    assert_receive {:opened, ^holder, "after", {:ok, _}}, 5_000
     await_idle(controller)
-    refute overtook, "an open reached the service before its owner's first sync"
+    refute overtook, "an open reached the service while its owner's sync was held"
   end
 
   # The open activation: the lease's owner every claimant names.

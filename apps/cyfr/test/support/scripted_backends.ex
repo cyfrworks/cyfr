@@ -479,12 +479,13 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   @doc """
   Have `controller` (`Opus.Programs.Box`) sync each owner it holds again
-  under the same boot, at its next tick: every owner's confirmed ceiling
-  forgotten, as when a sync's confirmation was lost, which the controller
-  repairs with a sync. The ceiling itself is the operator's, fixed at the
-  controller's start. Run in the test, once the controller has nothing in
-  flight or queued: the syncs it heard before are then dropped from its
-  mailbox, so the next one it hears is this one.
+  under the same boot, at its next tick: every owner's confirmed ceiling is
+  set unconfirmed, a state a running controller no longer reaches now that
+  the ceiling is the operator's, fixed at its start. It is the one way a
+  test reaches a same-boot sync of a held owner, and the parking of opens
+  behind it. Run in the test, once the controller has nothing in flight or
+  queued: the syncs it heard before are then dropped from its mailbox, so
+  the next one it hears is this one.
   """
   def resync(controller) do
     idle(controller, System.monotonic_time(:millisecond) + 3_000)

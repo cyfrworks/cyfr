@@ -625,6 +625,11 @@ defmodule Opus.WorkerWatchTest do
       Cyfr.Test.Settings.machine(:locus_runtime_watch_poll_ms, 2_000)
       {:ok, pid} = WorkerWatch.start_link(workers: [], name: :configured_watch)
       assert %{poll_ms: 2_000, misses: 2, lease_ms: 4_000} = :sys.get_state(pid)
+
+      # Read once: a value written after the start is not the watch's.
+      Cyfr.Test.Settings.machine(:locus_runtime_watch_poll_ms, 3_000)
+      send(pid, :poll)
+      assert %{poll_ms: 2_000, lease_ms: 4_000} = :sys.get_state(pid)
       GenServer.stop(pid)
     end
 
