@@ -9,14 +9,14 @@ defmodule Sanctum.Handle do
 
   The registry's answer is navigation, never authority: it names an
   identifier and the directory that orders it, and carries no keys and no
-  address. `resolve/1` then reads the account's log at that directory
-  (`Sanctum.IdentityFreshness.fresh!/2`, which verifies it and caches its
+  address. `resolve/2` then reads the account's log at that directory
+  (`Sanctum.IdentityFreshness.fresh!/3`, which verifies it and caches its
   head), so a handle the registry later reassigns moves no access, and an
   account its directory answers gone resolves to nothing, as no holder
   does: the registry keeps a gone account's name reserved, and it names
   no one who can sign.
 
-  `resolve/1` asks `GET /v1/handles/{handle}` of the registry this
+  `resolve/2` asks `GET /v1/handles/{handle}` of the registry this
   deployment names (`Sanctum.registry_host/0`), for that one exact handle:
   there is no listing or search. `name_of/1` asks the reverse,
   `GET /v1/identities/{identifier}/handle`, for the one name an identifier
@@ -48,15 +48,15 @@ defmodule Sanctum.Handle do
           :invalid_handle | :not_found | :registry_unavailable | :malformed_answer
 
   @doc "Resolve `handle` at this deployment's registry (the module doc)."
-  @spec resolve(String.t()) :: {:ok, HandleAnswer.t()} | {:error, reason()}
-  def resolve(handle) when is_binary(handle) do
+  @spec resolve(Prima.Instance.t(), String.t()) :: {:ok, HandleAnswer.t()} | {:error, reason()}
+  def resolve(instance, handle) when is_binary(handle) do
     with :ok <- spelled(handle),
          {:ok, answer} <- asked(Sanctum.registry_host(), handle) do
-      keys(answer)
+      keys(instance, answer)
     end
   end
 
-  def resolve(_handle), do: {:error, :invalid_handle}
+  def resolve(_instance, _handle), do: {:error, :invalid_handle}
 
   @doc """
   The name `identifier` holds at this deployment's registry (the module
@@ -83,7 +83,7 @@ defmodule Sanctum.Handle do
 
   @doc """
   The identifier `handle` names, for a write that keeps the identifier and
-  never the handle (an allowlist entry, a membership): `resolve/1`, its
+  never the handle (an allowlist entry, a membership): `resolve/2`, its
   refusals as the writer answers them. A spelling the slug grammar refuses
   is an invalid argument that says what a handle is; no one holding the
   handle is `:handle_not_found`; an unreadable answer is
@@ -92,14 +92,14 @@ defmodule Sanctum.Handle do
   resolves first and writes after leaves no row of its own when it stops
   between the two.
   """
-  @spec identifier(String.t()) ::
+  @spec identifier(Prima.Instance.t(), String.t()) ::
           {:ok, String.t()}
           | {:error,
              {:invalid_argument, String.t()}
              | :handle_not_found
              | :registry_unavailable}
-  def identifier(handle) do
-    case resolve(handle) do
+  def identifier(instance, handle) do
+    case resolve(instance, handle) do
       {:ok, %HandleAnswer{identifier: identifier}} ->
         {:ok, identifier}
 
@@ -131,8 +131,8 @@ defmodule Sanctum.Handle do
 
   # The account the answer names, read at its directory: one gone there
   # has no holder.
-  defp keys(%HandleAnswer{identifier: identifier, directory: directory} = answer) do
-    case Sanctum.IdentityFreshness.fresh!(identifier, directory: directory) do
+  defp keys(instance, %HandleAnswer{identifier: identifier, directory: directory} = answer) do
+    case Sanctum.IdentityFreshness.fresh!(instance, identifier, directory: directory) do
       {:ok, _head} ->
         {:ok, answer}
 

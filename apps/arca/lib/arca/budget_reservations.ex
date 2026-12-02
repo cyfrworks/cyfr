@@ -53,8 +53,10 @@ defmodule Arca.BudgetReservations do
   """
   @spec mint!(Prima.Actor.t(), String.t(), String.t(), pos_integer()) :: BudgetReservation.t()
   # arca:db-raise-ok inside the caller's transaction
-  def mint!(%Prima.Actor{athanor_id: athanor_id}, root_execution_id, budget_id, cap)
+  def mint!(%Prima.Actor{athanor_id: athanor_id} = actor, root_execution_id, budget_id, cap)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(cap) and cap >= 0 do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.Repo.insert!(%BudgetReservation{
       id: budget_id,
       athanor_id: athanor_id,
@@ -223,9 +225,15 @@ defmodule Arca.BudgetReservations do
           String.t() => [%{reservation_id: String.t(), id: String.t()}]
         }
   # arca:db-raise-ok inside the caller's transaction
-  def settle!(%Prima.Actor{athanor_id: athanor_id}, holder_execution_ids, root_execution_ids)
+  def settle!(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        holder_execution_ids,
+        root_execution_ids
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_list(holder_execution_ids) and
              is_list(root_execution_ids) do
+    Arca.Repo.Errors.bound!(actor)
+
     given =
       from(c in BudgetCharge,
         where: c.athanor_id == ^athanor_id and c.holder_execution_id in ^holder_execution_ids
@@ -260,8 +268,10 @@ defmodule Arca.BudgetReservations do
   """
   @spec admit_hold!(Prima.Actor.t(), String.t(), String.t()) :: non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def admit_hold!(%Prima.Actor{athanor_id: athanor_id}, reservation_id, id)
+  def admit_hold!(%Prima.Actor{athanor_id: athanor_id} = actor, reservation_id, id)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     now = Arca.ServerMetaStorage.now!()
 
     {count, _} =

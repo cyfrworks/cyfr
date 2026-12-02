@@ -40,8 +40,10 @@ defmodule Arca.ExecutionEvents do
   def append!(actor, execution_id, type, opts \\ [])
 
   # arca:db-raise-ok inside the caller's transaction
-  def append!(%Prima.Actor{athanor_id: athanor_id}, execution_id, type, opts)
+  def append!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, type, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(type) do
+    Arca.Repo.Errors.bound!(actor)
+
     {count, _} =
       from(e in Arca.Schemas.Execution,
         where: e.id == ^execution_id and e.athanor_id == ^athanor_id

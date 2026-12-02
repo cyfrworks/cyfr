@@ -96,7 +96,7 @@ defmodule Sanctum.Providers.Athanor do
   def handle(%Context{} = ctx, %{"action" => "settings", "settings" => patch} = args)
       when is_map(patch) do
     with {:ok, athanor, _focused} <- resolve(ctx, args) do
-      case Athanors.put_settings(athanor, patch) do
+      case Athanors.put_settings(ctx.instance, athanor, patch) do
         {:ok, updated} ->
           {:ok, render(updated)}
 
@@ -115,7 +115,7 @@ defmodule Sanctum.Providers.Athanor do
   # while the athanor is unfilled, never as a failure.
   def handle(%Context{} = ctx, %{"action" => "provision"} = args) do
     with {:ok, athanor, focused} <- resolve(ctx, args) do
-      case Sanctum.Provisioning.provision(athanor, focused) do
+      case Sanctum.Provisioning.provision(ctx.instance, athanor, focused) do
         {:ok, provisioned} ->
           {:ok, render(provisioned)}
 
@@ -178,17 +178,20 @@ defmodule Sanctum.Providers.Athanor do
       else: {:error, {:invalid_argument, "That athanor is archived"}}
   end
 
-  defp lookup(%Context{athanor_id: id}, nil, _opts) when is_binary(id), do: get(id)
+  defp lookup(%Context{instance: instance, athanor_id: id}, nil, _opts) when is_binary(id),
+    do: get(instance, id)
 
   defp lookup(%Context{}, nil, _opts),
     do: {:error, {:invalid_argument, "No athanor in focus — pass athanor"}}
 
-  defp lookup(%Context{}, segment, opts) when is_binary(segment) do
+  defp lookup(%Context{instance: instance}, segment, opts) when is_binary(segment) do
     if Athanors.athanor_id?(segment) do
-      get(segment)
+      get(instance, segment)
     else
-      segment
-      |> Athanors.by_route_slug(include_archived: Keyword.get(opts, :include_archived, false))
+      instance
+      |> Athanors.by_route_slug(segment,
+        include_archived: Keyword.get(opts, :include_archived, false)
+      )
       |> or_not_found(segment)
     end
   end
@@ -196,7 +199,7 @@ defmodule Sanctum.Providers.Athanor do
   # An archived row is found like any other: whether the caller may hear
   # that it is archived is `resolve/3`'s to decide once focus has read the
   # owner, so an outsider's refusal for it is the missing athanor's.
-  defp get(id), do: or_not_found(Athanors.get(id), id)
+  defp get(instance, id), do: or_not_found(Athanors.get(instance, id), id)
 
   # The refusal names what the caller named — an id or a route slug — and
   # nothing else about the athanor. A store that cannot answer is

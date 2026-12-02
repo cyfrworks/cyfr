@@ -9,12 +9,12 @@ defmodule Sanctum.ExecutionStanding do
   A root is admitted under a grant `capture/1` reads from its athanor's
   current active standing, and every attempt stores it. An archive raises
   the athanor's generation and a reopen raises it again, so the grant of
-  work admitted before an archive never stands again: `verify/1` refuses
+  work admitted before an archive never stands again: `verify/2` refuses
   it for good, whether or not anyone heard of the archive. A reopened
   athanor admits fresh roots under a fresh grant; an old one is never
   rebuilt from the standing it has now.
 
-  `verify/1` is asked inside the execution write's own transaction
+  `verify/2` is asked inside the execution write's own transaction
   (`Arca.ExecutionStanding`), which it passes to the storage APIs as their
   `verify:` check. It holds the athanor's row shared: execution writes and
   host effects never wait for one another on it, while an archive waits
@@ -43,8 +43,9 @@ defmodule Sanctum.ExecutionStanding do
   """
   @spec capture(Context.t()) ::
           {:ok, Prima.ExecutionGrant.t()} | {:error, :not_standing | :unavailable}
-  def capture(%Context{athanor_id: athanor_id}) when is_binary(athanor_id) and athanor_id != "" do
-    case Arca.ExecutionStanding.current(Prima.Actor.in_athanor(athanor_id), athanor_id) do
+  def capture(%Context{instance: instance, athanor_id: athanor_id})
+      when is_binary(athanor_id) and athanor_id != "" do
+    case Arca.ExecutionStanding.current(Prima.Actor.in_athanor(instance, athanor_id), athanor_id) do
       {:ok, row} -> grant_of(row)
       {:error, _reason} -> {:error, :unavailable}
     end
@@ -59,9 +60,10 @@ defmodule Sanctum.ExecutionStanding do
   `{:error, :not_standing}`, or `{:error, :unavailable}` when the store
   cannot answer.
   """
-  @spec verify(Prima.ExecutionGrant.t()) :: :ok | {:error, :not_standing | :unavailable}
-  def verify(%Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}) do
-    case Arca.ExecutionStanding.locked(Prima.Actor.in_athanor(athanor_id), athanor_id) do
+  @spec verify(Prima.Instance.t(), Prima.ExecutionGrant.t()) ::
+          :ok | {:error, :not_standing | :unavailable}
+  def verify(instance, %Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}) do
+    case Arca.ExecutionStanding.locked(Prima.Actor.in_athanor(instance, athanor_id), athanor_id) do
       {:ok, %{status: "active", security_generation: ^generation}} -> :ok
       {:ok, _retired} -> {:error, :not_standing}
       {:error, _reason} -> {:error, :unavailable}
@@ -69,11 +71,11 @@ defmodule Sanctum.ExecutionStanding do
   end
 
   @doc """
-  The check a retirement write runs in place of `verify/1`: nothing of
+  The check a retirement write runs in place of `verify/2`: nothing of
   the athanor is asked, and the storage write matches the attempt's stored
   stamp alone. Only a failure, a cancel, a lease lapse and the sweep's
   cancellation pass this; a completion, new output and a renewal pass
-  `verify/1`.
+  `verify/2`.
   """
   @spec stamp_only(Prima.ExecutionGrant.t()) :: :ok
   def stamp_only(%Prima.ExecutionGrant{}), do: :ok

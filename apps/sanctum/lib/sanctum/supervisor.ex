@@ -14,9 +14,10 @@ defmodule Sanctum.Supervisor do
     # configuration wrote it, and when none did.
     directory_url!(Application.get_env(:sanctum, :directory_url))
 
-    # The setup token, refused here in its own form whichever
-    # configuration wrote it, and never printed.
-    setup_token!(Application.get_env(:sanctum, :setup_token))
+    # Each open CYFR's values and the keys derived from its keyring
+    # (`Sanctum.Values`), owned by the application master so they outlive
+    # every process that reads them.
+    Sanctum.Values.ensure_tables()
 
     # The invoke-budget slots, owned by the application master so they
     # outlive every request that charges them and the guard that watches
@@ -60,21 +61,6 @@ defmodule Sanctum.Supervisor do
       max_restarts: 10,
       max_seconds: 60
     )
-  end
-
-  # A malformed value refuses the boot naming the key and never the value:
-  # the token is a secret, and a URL may carry what an operator did not
-  # mean to print.
-  defp setup_token!(nil), do: :ok
-
-  defp setup_token!(token) do
-    if Prima.Device.setup_token?(token),
-      do: :ok,
-      else:
-        raise(
-          "[Sanctum] FATAL: the setup token (:sanctum, :setup_token, from " <>
-            "CYFR_SETUP_TOKEN) must be exactly 64 lowercase hexadecimal characters"
-        )
   end
 
   defp directory_url!(url) do

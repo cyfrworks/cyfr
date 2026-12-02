@@ -488,7 +488,7 @@ defmodule Sanctum.Providers.Webhook do
   defp reenable_refusal(reason), do: reason
 
   defp broadcast_webhooks_changed(ctx),
-    do: Sanctum.Telemetry.webhooks_changed(Sanctum.Context.athanor!(ctx))
+    do: Sanctum.Telemetry.webhooks_changed(ctx.instance, Sanctum.Context.athanor!(ctx))
 
   # Translate string-keyed JSON args from the MCP boundary into the atom-keyed
   # map shape that `Sanctum.Webhook.{create,update}` expect. Only known fields
