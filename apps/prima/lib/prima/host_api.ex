@@ -460,6 +460,7 @@ defmodule Prima.HostAPI do
   alias Prima.Assignment
   alias Prima.Delta
   alias Prima.Outcome
+  alias Prima.WorkerAuth
 
   @typedoc """
   A verified call: its header's fields (`Prima.WorkerAuth.host_call/0`),

@@ -69,8 +69,12 @@ defmodule Prima.MacEnvelope do
   @typedoc "A service signing under the island's domain."
   @type service :: :builds | :backends | :runtime
 
-  @typedoc "A message's fields by name: strings and non-negative integers."
-  @type message :: %{optional(atom()) => String.t() | non_neg_integer()}
+  @typedoc """
+  A message: the values of the envelope's fields by name, each a string or
+  a non-negative integer (another value is `t:invalid_field/0`). Its other
+  keys are not read.
+  """
+  @type message :: %{optional(atom()) => term()}
 
   @type invalid_field :: {:invalid_field, atom()}
 
