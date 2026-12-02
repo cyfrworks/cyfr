@@ -72,6 +72,7 @@ defmodule Arca.UnscopedQuerySeamTest do
     "prepare_query" => "the query hook",
     "prepare_transaction" => "the transaction hook",
     "put_dynamic_repo" => "sets the process's repository",
+    "read_only" => "the options that open a connection read-only",
     "read_transaction" => "a transaction, whose own queries the scan reads",
     "rollback" => "ends a transaction",
     "start_link" => "starts the repository",
