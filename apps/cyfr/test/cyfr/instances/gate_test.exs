@@ -23,7 +23,8 @@ defmodule Cyfr.Instances.GateTest do
     assert Gate.tickets(instance) == 0
   end
 
-  test "another activation of the same CYFR is not this gate's", %{instance: instance} do
+  test "another activation of the same CYFR is not this gate's",
+       %{instance: %Instance{} = instance} do
     other = %Instance{instance | activation: Instance.new_activation()}
     assert {:error, :closed} = Gate.admit(other)
     assert Gate.state(other) == :closed
