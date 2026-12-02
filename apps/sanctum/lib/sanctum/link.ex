@@ -70,7 +70,7 @@ defmodule Sanctum.Link do
   tunnel listener's): when the peer is refused, its standing ended or the
   first person set up while it was provisional, every one is ended at
   once, and the link service is told to drop the peer (`drop` on every
-  open control channel, `CyfrWeb.Ingress.LinkControl`), which neither
+  open control channel of its CYFR, `CyfrWeb.Ingress.LinkControl`), which neither
   waits on. A socket is tracked once its upgrade is served, and the
   standing is read once more from the store then, so a drop that landed
   between the request's reach and its tracking still ends it. A control
@@ -79,10 +79,12 @@ defmodule Sanctum.Link do
   report is kept, so a change of every peer's standing reads the peers
   the service holds as well as the sockets (`changed_all/1`), and so the
   device list says the path each installation's connection takes
-  (`path/1`); a report is its channel's own and ends with it. The link
+  (`path/2`); a report is its channel's own and ends with it. A channel
+  is its admitted CYFR's (`channel_open/2`): a CYFR reads, drops through
+  and shows the link of its own channels alone. The link
   the service sends when its channel opens is the value of that
   channel's registration, so it ends with the channel's process, a kill
-  included: `link/0` answers the newest open channel's link, and `nil`
+  included: `link/1` answers the newest open channel's link, and `nil`
   once none is open, which each caller says as the link not connected
   until the service connects again and sends its current one. A new
   channel that opens before the old one ends keeps its own link through
@@ -101,8 +103,9 @@ defmodule Sanctum.Link do
   # The memo, the tracked sockets and the pending requests are each CYFR's,
   # keyed by its id, each holding the activation that wrote it: the memo
   # and the pending requests answer only the opening that wrote them, and
-  # a peer's drop ends its sockets of every opening. The control channel
-  # is the machine's one (S2b keys it).
+  # a peer's drop ends its sockets of every opening. A control channel is
+  # registered under its admitted CYFR's id, so a CYFR reads, drops
+  # through and shows its own channels alone.
   @memo __MODULE__.Memo
   @peers __MODULE__.Peers
   @channels __MODULE__.Channels
@@ -364,7 +367,9 @@ defmodule Sanctum.Link do
     tracked = Registry.select(@peers, [{{{id, :"$1"}, :_, :_}, [], [:"$1"]}])
 
     reported =
-      for {_opened, _text, {_number, paths}} <- open_channels(), peer <- Map.keys(paths), do: peer
+      for {_opened, _text, {_number, paths}} <- open_channels(instance),
+          peer <- Map.keys(paths),
+          do: peer
 
     changed(instance, tracked ++ reported)
   end
@@ -374,14 +379,14 @@ defmodule Sanctum.Link do
   the channel's own process: every one that is refused is dropped. A
   provisional peer, served the setup surface while no person is set up,
   is kept. The report replaces the channel's one before it, kept with its
-  link in its registration (`channel_open/1`) for `changed_all/1` and
-  `path/1`, so it ends with the channel.
+  link in its registration (`channel_open/2`) for `changed_all/1` and
+  `path/2`, so it ends with the channel.
   """
   @spec reconcile(Prima.Instance.t(), %{ClientIp.peer() => path()}) :: :ok
   def reconcile(instance, paths) when is_map(paths) do
     paths = Map.filter(paths, fn {peer, path} -> ClientIp.peer?(peer) and path in @paths end)
 
-    keep_report(paths)
+    keep_report(instance, paths)
     for {peer, _path} <- paths, refused?(instance, peer), do: drop(instance, peer)
     :ok
   end
@@ -391,17 +396,19 @@ defmodule Sanctum.Link do
   # registered before the old one, named by its own number, is removed,
   # so the channel is never absent. A process that is no open channel
   # keeps no report.
-  defp keep_report(paths) do
+  defp keep_report(instance, paths) do
+    key = channel_key(instance)
+
     case for(
-           {pid, {_o, _t, {_n, _p}} = held} <- Registry.lookup(@channels, :control),
+           {pid, {_o, _t, {_n, _p}} = held} <- Registry.lookup(@channels, key),
            pid == self(),
            do: held
          ) do
       [{opened, text, {number, _paths}} | _rest] ->
         {:ok, _owner} =
-          Registry.register(@channels, :control, {opened, text, {System.unique_integer(), paths}})
+          Registry.register(@channels, key, {opened, text, {System.unique_integer(), paths}})
 
-        Registry.unregister_match(@channels, :control, {opened, text, {number, :_}})
+        Registry.unregister_match(@channels, key, {opened, text, {number, :_}})
 
       [] ->
         :ok
@@ -410,23 +417,23 @@ defmodule Sanctum.Link do
 
   @doc """
   The path the connection of the peer `peer` takes, as the newest open
-  control channel's last report gave it (`t:path/0`), or `nil`: not
+  control channel of `instance`'s CYFR last reported it (`t:path/0`), or `nil`: not
   connected, for a peer that report did not carry, for every peer before
   that channel's first report, and while no channel is open.
   """
-  @spec path(ClientIp.peer()) :: path() | nil
-  def path(peer) do
-    case newest_channel() do
+  @spec path(Prima.Instance.t(), ClientIp.peer()) :: path() | nil
+  def path(%Prima.Instance{} = instance, peer) do
+    case newest_channel(instance) do
       {_opened, _text, {_number, paths}} -> Map.get(paths, peer)
       nil -> nil
     end
   end
 
   # A peer is ended: the link service told to drop it on every open
-  # control channel, then each socket it opened. The service is told
+  # control channel of the CYFR, then each socket it opened. The service is told
   # first, since a socket that ends itself (`track/3`) is among them.
   defp drop(instance, peer) do
-    Registry.dispatch(@channels, :control, fn channels ->
+    Registry.dispatch(@channels, channel_key(instance), fn channels ->
       for {pid, _value} <- channels, do: send(pid, {:link_drop, peer})
     end)
 
@@ -437,28 +444,32 @@ defmodule Sanctum.Link do
   defp refused?(instance, peer), do: reach(instance, peer) == :refused
 
   @doc """
-  Register the calling process as an open control channel, holding the
+  Register the calling process as an open control channel of
+  `instance`'s CYFR, the one its connection was admitted to, holding the
   link it received, and its peers' report once it sends one
   (`reconcile/2`), for as long as the process lives. A channel receives
   one link (`CyfrWeb.Ingress.LinkControl`); a new link comes with a new
   channel, which has reported nothing yet.
   """
-  @spec channel_open(String.t()) :: :ok
-  def channel_open(link) when is_binary(link) do
+  @spec channel_open(Prima.Instance.t(), String.t()) :: :ok
+  def channel_open(%Prima.Instance{} = instance, link) when is_binary(link) do
     {:ok, _owner} =
       Registry.register(
         @channels,
-        :control,
+        channel_key(instance),
         {System.unique_integer([:monotonic]), link, {System.unique_integer(), %{}}}
       )
 
     :ok
   end
 
-  @doc "The link of the newest open control channel, or `nil` while none is open."
-  @spec link() :: String.t() | nil
-  def link do
-    case newest_channel() do
+  @doc """
+  The link of the newest open control channel of `instance`'s CYFR, or
+  `nil` while none of its is open.
+  """
+  @spec link(Prima.Instance.t()) :: String.t() | nil
+  def link(%Prima.Instance{} = instance) do
+    case newest_channel(instance) do
       {_opened, text, _paths} -> text
       nil -> nil
     end
@@ -467,15 +478,17 @@ defmodule Sanctum.Link do
   # The open control channels, each when it opened, its link and its last
   # report. The registry removes an ended process's entry after it ends,
   # not as it does, so a channel counts only while it lives.
-  defp open_channels do
+  defp open_channels(instance) do
     for {pid, {_opened, _text, {_number, _paths}} = channel} <-
-          Registry.lookup(@channels, :control),
+          Registry.lookup(@channels, channel_key(instance)),
         Process.alive?(pid),
         do: channel
   end
 
-  defp newest_channel do
-    case open_channels() do
+  defp channel_key(%Prima.Instance{id: id}), do: {:control, id}
+
+  defp newest_channel(instance) do
+    case open_channels(instance) do
       [] -> nil
       open -> Enum.max_by(open, fn {opened, _text, _paths} -> opened end)
     end

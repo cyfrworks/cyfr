@@ -2847,7 +2847,13 @@ defmodule Emissary.Web.DeviceChannelTest do
   defp invited(_context) do
     first = Sanctum.Test.People.first!()
     on_exit(fn -> Sanctum.Link.changed_all(Arca.Test.SuiteBoot.instance()) end)
-    :ok = Sanctum.Link.channel_open("cyfr://link/1/4000/device-channel-test")
+
+    :ok =
+      Sanctum.Link.channel_open(
+        Arca.Test.SuiteBoot.instance(),
+        "cyfr://link/1/4000/device-channel-test"
+      )
+
     tunnel_key = :crypto.strong_rand_bytes(32)
     ctx = admin_of(first.id)
 

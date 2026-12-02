@@ -153,7 +153,7 @@ defmodule PrismWeb.SettingsLive do
       |> assign(:installs, {:ok, []})
       |> assign(:new_link, nil)
       |> assign(:new_link_local, false)
-      |> assign(:server_link, Sanctum.Link.link())
+      |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
       |> assign(:platform_settings, [])
       |> assign(:host_decisions, [])
       |> assign(:host_decision, nil)
@@ -325,7 +325,7 @@ defmodule PrismWeb.SettingsLive do
          socket
          |> assign(:new_link, link)
          |> assign(:new_link_local, Map.get(answer, :local_only, false))
-         |> assign(:server_link, Sanctum.Link.link())
+         |> assign(:server_link, Sanctum.Link.link(socket.assigns.context.instance))
          |> load_invitations()}
 
       {:error, reason} ->

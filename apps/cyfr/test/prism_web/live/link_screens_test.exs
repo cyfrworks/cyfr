@@ -62,7 +62,7 @@ defmodule PrismWeb.LinkScreensTest do
 
   # The link the link service sent when its channel opened, held by this
   # test's process as the open channel, so it ends with the test.
-  defp link!(text), do: :ok = Link.channel_open(text)
+  defp link!(text), do: :ok = Link.channel_open(Arca.Test.SuiteBoot.instance(), text)
 
   defp invitation_of(code) do
     {:ok, hash} = Sanctum.Invitations.code_hash(code)

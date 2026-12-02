@@ -16,7 +16,7 @@ defmodule Sanctum.Providers.Invitation do
   newcomer's CYFR app shows, it is a private invitation instead: bound to
   that installation alone, which reaches this CYFR through its link while
   the invitation is open, its `invitation_url` this CYFR's link with
-  `/invite#<code>` (`Sanctum.Link.link/0`), never `local_only`, refused
+  `/invite#<code>` (`Sanctum.Link.link/1`), never `local_only`, refused
   `link_unavailable` while the link service has not connected. The code travels in the fragment,
   so no server log records it; both keys are ones the request log redacts
   (`Prima.Sanitizer`), and the code is never stored or shown again. A
@@ -96,7 +96,7 @@ defmodule Sanctum.Providers.Invitation do
 
   def handle(%Context{} = ctx, %{"action" => "create", "request" => request} = args)
       when is_binary(request) do
-    with {:ok, link} <- linked(),
+    with {:ok, link} <- linked(ctx.instance),
          {:ok, %{invitation: invitation, code: code}} <-
            Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name"), request) do
       {:ok,
@@ -140,8 +140,8 @@ defmodule Sanctum.Providers.Invitation do
 
   # A private invitation travels as the link: one the link service has not
   # sent yet makes none.
-  defp linked do
-    case Sanctum.Link.link() do
+  defp linked(instance) do
+    case Sanctum.Link.link(instance) do
       link when is_binary(link) -> {:ok, link}
       nil -> {:error, :link_unavailable}
     end

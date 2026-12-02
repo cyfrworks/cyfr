@@ -259,7 +259,7 @@ defmodule PrismWeb.SystemLayer.Pairing do
   @doc """
   The path an installation's connection takes now, as a person reads it:
   directly, through the link's relay, or not connected (`nil`), as
-  `Sanctum.Link.path/1` answers it.
+  `Sanctum.Link.path/2` answers it.
   """
   @spec path_words(String.t() | nil) :: String.t()
   def path_words("direct"), do: "Connected directly through the link."

@@ -198,12 +198,14 @@ defmodule Sanctum.Caller do
     # (`memoize/3`), so every establish runs the pipeline.
     key = memo_key(instance, token, opts)
 
+    # A memo answers only the opening that wrote it: one of another
+    # activation of this CYFR is a miss, and this establish replaces it.
     result =
       case Arca.Cache.get(key) do
-        {:ok, %Context{} = ctx} ->
+        {:ok, %Context{instance: ^instance} = ctx} ->
           {:ok, ctx}
 
-        :miss ->
+        _miss_or_other ->
           result = do_establish(instance, token, opts)
 
           with {:ok, ctx} <- result, do: memoize(key, ctx, ttl)

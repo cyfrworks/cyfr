@@ -16,7 +16,7 @@ defmodule CyfrWeb.Ingress.LinkControl do
   Each text frame is one JSON object:
 
     * from the service, `link {text}` when the channel opens, kept for
-      whoever shows the link (`Sanctum.Link.channel_open/1`); `admit
+      whoever shows the link (`Sanctum.Link.channel_open/2`); `admit
       {key}`, answered `answer {key, admit}` (`Sanctum.Link.admit/2`);
       `peers {keys, paths}`, each reported peer that does not stand
       dropped and each one's path kept for the device list
@@ -71,7 +71,7 @@ defmodule CyfrWeb.Ingress.LinkControl do
   def handle_in({text, opcode: :text}, state) do
     case {decode(text), state.open} do
       {{:ok, %{"type" => "link", "text" => link}}, false} ->
-        :ok = Sanctum.Link.channel_open(link)
+        :ok = Sanctum.Link.channel_open(state.instance, link)
         {:ok, %{state | open: true}}
 
       {{:ok, %{"type" => "admit", "key" => key}}, true} ->

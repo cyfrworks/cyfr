@@ -83,7 +83,7 @@ defmodule Sanctum.LinkRosterChangesTest do
 
   # The link the link service sent when its channel opened, held by this
   # test's process as the open channel, so it ends with the test.
-  defp link!(text), do: :ok = Link.channel_open(text)
+  defp link!(text), do: :ok = Link.channel_open(instance(), text)
 
   defp installs,
     do: Arca.Repo.all(from(p in PairedClient, where: p.source_kind == "install"))
@@ -235,7 +235,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       peer = hex(key())
       assert Link.reach(instance(), peer) == :provisional
       assert Link.admit(instance(), peer)
-      assert Registry.lookup(Sanctum.Link.Channels, :control) == []
+      assert Registry.lookup(Sanctum.Link.Channels, {:control, instance().id}) == []
       {socket, ref} = tracked!(peer)
 
       _user = set_up!(dir, :loopback)
@@ -337,7 +337,7 @@ defmodule Sanctum.LinkRosterChangesTest do
 
     test "no private invitation is made while no link was received", %{ctx: ctx} do
       # No control channel is open in this test.
-      nil = Link.link()
+      nil = Link.link(instance())
 
       assert {:error, :link_unavailable} =
                create(ctx, %{"request" => Link.request(hex(key()))})

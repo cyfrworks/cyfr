@@ -2026,8 +2026,8 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Link" => [
       admit: 2,
       changed_all: 1,
-      channel_open: 1,
-      link: 0,
+      channel_open: 2,
+      link: 1,
       reach: 2,
       reconcile: 2,
       request_key: 1,
