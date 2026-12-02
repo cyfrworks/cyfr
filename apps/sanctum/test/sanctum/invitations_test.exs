@@ -39,6 +39,8 @@ defmodule Sanctum.InvitationsTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp person!(attrs \\ %{}) do
     n = System.unique_integer([:positive])
 
@@ -68,10 +70,15 @@ defmodule Sanctum.InvitationsTest do
 
   defp thread!(creator, people \\ []) do
     {:ok, thread} =
-      SharedThreads.create(creator.id, "Invited #{System.unique_integer([:positive])}")
+      SharedThreads.create(
+        instance(),
+        creator.id,
+        "Invited #{System.unique_integer([:positive])}"
+      )
 
-    for person <- people,
-        do: {:ok, :added} = SharedThreads.add(creator.id, thread.id, user_id: person.id)
+    for person <- people do
+      {:ok, :added} = SharedThreads.add(instance(), creator.id, thread.id, user_id: person.id)
+    end
 
     thread
   end
@@ -101,12 +108,15 @@ defmodule Sanctum.InvitationsTest do
         }
       )
 
-    if name, do: {:ok, _} = Arca.Users.update(Prima.Actor.system(), user.id, %{namespace: name})
+    if name do
+      {:ok, _} = Arca.Users.update(Prima.Actor.system(instance()), user.id, %{namespace: name})
+    end
+
     Map.put(user, :identifier, identifier)
   end
 
   defp door(identifier),
-    do: Enum.filter(Sanctum.Door.Store.list(), &(&1.value == identifier))
+    do: Enum.filter(Sanctum.Door.Store.list(instance()), &(&1.value == identifier))
 
   # The person's seat in the thread, as its row of people.
   defp seat(user, thread) do
@@ -136,12 +146,13 @@ defmodule Sanctum.InvitationsTest do
   # transaction redeems it.
   defp redeemed(code, user_id) do
     {:ok, hash} = Invitations.code_hash(code)
-    Arca.Invitations.redeem(Prima.Actor.system(), hash, user_id)
+    Arca.Invitations.redeem(Prima.Actor.system(instance()), hash, user_id)
   end
 
   # Whether the invitation `code` opens would admit an account now.
   defp redeemable(code) do
-    with {:ok, hash} <- Invitations.code_hash(code), do: Invitations.redeemable_hash(hash)
+    with {:ok, hash} <- Invitations.code_hash(code),
+         do: Invitations.redeemable_hash(instance(), hash)
   end
 
   describe "create/3" do
@@ -192,7 +203,7 @@ defmodule Sanctum.InvitationsTest do
                Invitations.create(ctx(alice), thread.id, "mira")
 
       assert row(invitation.id).name == "mira"
-      assert {:ok, %{name: "mira"}} = Invitations.lookup(code)
+      assert {:ok, %{name: "mira"}} = Invitations.lookup(instance(), code)
 
       before = invitations()
 
@@ -229,7 +240,7 @@ defmodule Sanctum.InvitationsTest do
       assert {:error, {:not_found, "Thread", _}} = Invitations.create(ctx(admin), thread.id)
       assert invitations() == 0
 
-      {:ok, :added} = SharedThreads.add(alice.id, thread.id, user_id: admin.id)
+      {:ok, :added} = SharedThreads.add(instance(), alice.id, thread.id, user_id: admin.id)
       assert {:ok, _} = Invitations.create(ctx(admin), thread.id)
     end
 
@@ -237,9 +248,9 @@ defmodule Sanctum.InvitationsTest do
       alice = person!()
       bob = person!()
       shared = thread!(alice, [bob])
-      {:ok, pair} = SharedThreads.pair(alice.id, bob.id)
+      {:ok, pair} = SharedThreads.pair(instance(), alice.id, bob.id)
       archived = thread!(alice, [bob])
-      {:ok, _} = SharedThreads.archive(alice.id, archived.id)
+      {:ok, _} = SharedThreads.archive(instance(), alice.id, archived.id)
       own = Sanctum.Test.People.athanor!(alice)
 
       assert {:error, {:shared_thread, :pair}} = Invitations.create(ctx(alice), pair.id)
@@ -336,7 +347,7 @@ defmodule Sanctum.InvitationsTest do
       thread = thread!(alice)
       {:ok, %{invitation: invitation, code: code}} = Invitations.create(ctx(alice), thread.id)
 
-      assert {:ok, shown} = Invitations.lookup(code)
+      assert {:ok, shown} = Invitations.lookup(instance(), code)
 
       assert shown == %{
                inviter: "Alice Example",
@@ -349,7 +360,7 @@ defmodule Sanctum.InvitationsTest do
       handled = person!()
 
       {:ok, handled} =
-        Users.set_namespace(handled, "handled#{System.unique_integer([:positive])}")
+        Users.set_namespace(instance(), handled, "handled#{System.unique_integer([:positive])}")
 
       plain = person!()
       admin = admin!()
@@ -359,12 +370,12 @@ defmodule Sanctum.InvitationsTest do
             {plain, "someone on this CYFR"}
           ] do
         {:ok, %{code: code}} = Invitations.create(ctx(issuer), thread!(issuer).id)
-        assert {:ok, %{inviter: ^expected}} = Invitations.lookup(code)
+        assert {:ok, %{inviter: ^expected}} = Invitations.lookup(instance(), code)
         refute expected =~ "@example.com"
       end
 
       {:ok, %{code: code}} = Invitations.create(ctx(admin), nil)
-      assert {:ok, shown} = Invitations.lookup(code)
+      assert {:ok, shown} = Invitations.lookup(instance(), code)
       assert shown.inviter == "someone on this CYFR"
       refute Map.has_key?(shown, :thread)
     end
@@ -387,7 +398,7 @@ defmodule Sanctum.InvitationsTest do
       unknown = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
       for code <- [expired_code, redeemed_code, revoked_code, unknown, "not a code", "", nil] do
-        assert {:error, :invitation_invalid} = Invitations.lookup(code)
+        assert {:error, :invitation_invalid} = Invitations.lookup(instance(), code)
         assert {:error, :invitation_invalid} = redeemable(code)
       end
     end
@@ -399,16 +410,16 @@ defmodule Sanctum.InvitationsTest do
       thread = thread!(alice, [bob, carol])
       {:ok, %{code: left}} = Invitations.create(ctx(bob), thread.id)
       {:ok, %{code: denied}} = Invitations.create(ctx(alice), thread.id)
-      assert {:ok, _} = Invitations.lookup(left)
-      assert {:ok, _} = Invitations.lookup(denied)
+      assert {:ok, _} = Invitations.lookup(instance(), left)
+      assert {:ok, _} = Invitations.lookup(instance(), denied)
 
       # Carol stays seated, so the thread stays active.
-      {:ok, %{ended: false}} = SharedThreads.leave(bob.id, thread.id)
-      {:ok, _} = Users.deny(alice)
-      assert {:ok, %{status: "active"}} = SharedThreads.get(carol.id, thread.id)
+      {:ok, %{ended: false}} = SharedThreads.leave(instance(), bob.id, thread.id)
+      {:ok, _} = Users.deny(instance(), alice)
+      assert {:ok, %{status: "active"}} = SharedThreads.get(instance(), carol.id, thread.id)
 
       for code <- [left, denied] do
-        assert {:error, :invitation_invalid} = Invitations.lookup(code)
+        assert {:error, :invitation_invalid} = Invitations.lookup(instance(), code)
         assert {:error, :invitation_invalid} = redeemable(code)
       end
     end
@@ -431,18 +442,18 @@ defmodule Sanctum.InvitationsTest do
       {:ok, _} = Invitations.revoke(ctx(alice), revoked.id)
       {:ok, %{code: redeemed_code}} = Invitations.create(ctx(alice), thread.id)
       {:ok, _} = redeemed(redeemed_code, person!().id)
-      {:ok, _} = SharedThreads.leave(bob.id, thread.id)
+      {:ok, _} = SharedThreads.leave(instance(), bob.id, thread.id)
 
       assert :ok = redeemable(open)
-      assert :ok = Invitations.redeemable_hash(hash(open))
+      assert :ok = Invitations.redeemable_hash(instance(), hash(open))
 
       for code <- [left, expired_code, revoked_code, redeemed_code] do
         assert {:error, :invitation_invalid} = redeemable(code)
-        assert {:error, :invitation_invalid} = Invitations.redeemable_hash(hash(code))
+        assert {:error, :invitation_invalid} = Invitations.redeemable_hash(instance(), hash(code))
       end
 
       for value <- [open, String.upcase(hash(open)), "", nil, 7, hash(open) <> "0"] do
-        assert {:error, :invitation_invalid} = Invitations.redeemable_hash(value)
+        assert {:error, :invitation_invalid} = Invitations.redeemable_hash(instance(), value)
       end
     end
 
@@ -453,7 +464,7 @@ defmodule Sanctum.InvitationsTest do
       {:ok, %{code: archived}} = Invitations.create(ctx(alice), thread.id)
       {:ok, %{code: platform}} = Invitations.create(ctx(admin), nil)
 
-      {:ok, _} = SharedThreads.archive(alice.id, thread.id)
+      {:ok, _} = SharedThreads.archive(instance(), alice.id, thread.id)
 
       {1, _} =
         Arca.Repo.update_all(from(u in Arca.Schemas.User, where: u.id == ^admin.id),
@@ -461,7 +472,7 @@ defmodule Sanctum.InvitationsTest do
         )
 
       for code <- [archived, platform] do
-        assert {:error, :invitation_invalid} = Invitations.lookup(code)
+        assert {:error, :invitation_invalid} = Invitations.lookup(instance(), code)
       end
     end
   end
@@ -473,16 +484,11 @@ defmodule Sanctum.InvitationsTest do
       carol = remote!()
       {:ok, %{invitation: invitation, code: code}} = Invitations.create(ctx(alice), thread.id)
 
-      keys = [
-        {Arca.ControlPlane, :standing},
-        {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot}
-      ]
-
-      for key <- keys, do: Prima.Test.Env.erase_persistent_term(key)
+      cached = Arca.ControlPlane.cached_state(instance())
+      on_exit(fn -> :ok = Arca.ControlPlane.restore_cached_state(instance(), cached) end)
       Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
       node = "invitation-stale-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(instance(), node, 60_000)
 
       {1, _} =
         Arca.Repo.update_all(Arca.Schemas.Lease,
@@ -492,7 +498,7 @@ defmodule Sanctum.InvitationsTest do
       assert {:ok, :lost} =
                Arca.Repo.locking_transaction(fn -> Arca.ControlPlane.verify_held(slot) end)
 
-      answer = Invitations.redeem_for(hash(code), carol.id)
+      answer = Invitations.redeem_for(instance(), hash(code), carol.id)
 
       actual = %{
         redeemed_by: row(invitation.id).redeemed_by,
@@ -511,7 +517,9 @@ defmodule Sanctum.InvitationsTest do
       {:ok, %{invitation: invitation, code: code}} = Invitations.create(ctx(alice), thread.id)
       note = "invitation " <> invitation.id
 
-      assert {:ok, %{redeemed_by: redeemed_by}} = Invitations.redeem_for(hash(code), carol.id)
+      assert {:ok, %{redeemed_by: redeemed_by}} =
+               Invitations.redeem_for(instance(), hash(code), carol.id)
+
       assert redeemed_by == carol.id
       assert %SharedThreadMember{status: "active", added_by: seated_by} = seat(carol, thread)
       assert seated_by == alice.id
@@ -531,8 +539,13 @@ defmodule Sanctum.InvitationsTest do
 
       # Once: a second redemption, by anyone, finds it used and writes nothing.
       dave = remote!()
-      assert {:error, :invitation_invalid} = Invitations.redeem_for(hash(code), dave.id)
-      assert {:error, :invitation_invalid} = Invitations.redeem_for(hash(code), carol.id)
+
+      assert {:error, :invitation_invalid} =
+               Invitations.redeem_for(instance(), hash(code), dave.id)
+
+      assert {:error, :invitation_invalid} =
+               Invitations.redeem_for(instance(), hash(code), carol.id)
+
       refute seated?(dave, thread)
       assert door(dave.identifier) == []
       assert length(door(carol.identifier)) == 1
@@ -544,25 +557,25 @@ defmodule Sanctum.InvitationsTest do
       carol = remote!()
       {:ok, %{code: code}} = Invitations.create(ctx(admin), nil)
 
-      assert {:ok, _} = Invitations.redeem_for(hash(code), carol.id)
+      assert {:ok, _} = Invitations.redeem_for(instance(), hash(code), carol.id)
       assert [%{effect: "allow", label: nil}] = door(carol.identifier)
-      assert {:ok, []} = SharedThreads.list(carol.id)
+      assert {:ok, []} = SharedThreads.list(instance(), carol.id)
     end
 
     test "one naming no thread is left unspent by a person the door admits already; one naming a thread is spent" do
       admin = admin!()
       alice = person!()
       carol = remote!()
-      {:ok, _} = Sanctum.Door.Store.allow("identifier", carol.identifier, admin.id)
+      {:ok, _} = Sanctum.Door.Store.allow(instance(), "identifier", carol.identifier, admin.id)
       {:ok, %{invitation: open, code: code}} = Invitations.create(ctx(admin), nil)
 
-      assert {:ok, :unspent} = Invitations.redeem_for(hash(code), carol.id)
+      assert {:ok, :unspent} = Invitations.redeem_for(instance(), hash(code), carol.id)
       assert %{redeemed_at: nil, redeemed_by: nil} = row(open.id)
       assert :ok = redeemable(code)
 
       thread = thread!(alice)
       {:ok, %{invitation: seated, code: code}} = Invitations.create(ctx(alice), thread.id)
-      assert {:ok, %{redeemed_by: by}} = Invitations.redeem_for(hash(code), carol.id)
+      assert {:ok, %{redeemed_by: by}} = Invitations.redeem_for(instance(), hash(code), carol.id)
       assert by == carol.id
       assert %{redeemed_at: %DateTime{}} = row(seated.id)
     end
@@ -573,11 +586,14 @@ defmodule Sanctum.InvitationsTest do
       carol = remote!()
       dave = remote!()
       {:ok, %{invitation: invitation, code: code}} = Invitations.create(ctx(alice), thread.id)
-      {:ok, identifier_deny} = Sanctum.Door.Store.deny("identifier", carol.identifier, "ops")
-      {:ok, _person_deny} = Sanctum.Door.Store.deny("person", dave.id, "ops")
 
-      assert {:error, {:door, :denied}} = Invitations.redeem_for(hash(code), carol.id)
-      assert {:error, {:door, :denied}} = Invitations.redeem_for(hash(code), dave.id)
+      {:ok, identifier_deny} =
+        Sanctum.Door.Store.deny(instance(), "identifier", carol.identifier, "ops")
+
+      {:ok, _person_deny} = Sanctum.Door.Store.deny(instance(), "person", dave.id, "ops")
+
+      assert {:error, {:door, :denied}} = Invitations.redeem_for(instance(), hash(code), carol.id)
+      assert {:error, {:door, :denied}} = Invitations.redeem_for(instance(), hash(code), dave.id)
 
       assert %{redeemed_at: nil, redeemed_by: nil} = row(invitation.id)
       refute seated?(carol, thread)
@@ -605,7 +621,10 @@ defmodule Sanctum.InvitationsTest do
 
       for code <- [spent, revoked_code, expired_code] do
         carol = remote!()
-        assert {:error, :invitation_invalid} = Invitations.redeem_for(hash(code), carol.id)
+
+        assert {:error, :invitation_invalid} =
+                 Invitations.redeem_for(instance(), hash(code), carol.id)
+
         refute seated?(carol, thread)
         assert door(carol.identifier) == []
       end
@@ -619,7 +638,7 @@ defmodule Sanctum.InvitationsTest do
       Sanctum.Test.Settings.put("max_people_per_thread", 1)
 
       assert {:error, {:limit_reached, :max_people_per_thread, 1}} =
-               Invitations.redeem_for(hash(code), carol.id)
+               Invitations.redeem_for(instance(), hash(code), carol.id)
 
       assert %{redeemed_at: nil, redeemed_by: nil} = row(invitation.id)
       refute seated?(carol, thread)
@@ -657,6 +676,7 @@ defmodule Sanctum.InvitationsRaceTest do
   alias Sanctum.Invitations
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   setup do
     n = System.unique_integer([:positive])
@@ -668,8 +688,8 @@ defmodule Sanctum.InvitationsRaceTest do
 
     unboxed(fn ->
       {:ok, issuer} = Sanctum.Test.People.linked(%{id: key, provider: "github", email: email})
-      {:ok, thread} = Sanctum.SharedThreads.create(issuer.id, "Race #{n}")
-      ctx = Sanctum.Context.build(user_id: issuer.id)
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), issuer.id, "Race #{n}")
+      ctx = Sanctum.Context.build(instance: instance(), user_id: issuer.id)
       {:ok, %{invitation: invitation, code: code}} = Invitations.create(ctx, thread.id)
       {:ok, hash} = Invitations.code_hash(code)
 
@@ -708,17 +728,17 @@ defmodule Sanctum.InvitationsRaceTest do
     redeeming =
       Task.async(fn ->
         unboxed(fn ->
-          checked = Store.denied(carol.id, identifier)
+          checked = Store.denied(instance(), carol.id, identifier)
           send(test, {:checked, checked})
 
           receive do
-            :go -> Invitations.redeem_for(hash, carol.id)
+            :go -> Invitations.redeem_for(instance(), hash, carol.id)
           end
         end)
       end)
 
     assert_receive {:checked, {:ok, false}}, 5_000
-    {:ok, _deny} = unboxed(fn -> Store.deny("identifier", identifier, "ops") end)
+    {:ok, _deny} = unboxed(fn -> Store.deny(instance(), "identifier", identifier, "ops") end)
     send(redeeming.pid, :go)
 
     assert {:error, {:door, :denied}} = Task.await(redeeming, 25_000)
@@ -732,17 +752,17 @@ defmodule Sanctum.InvitationsRaceTest do
     redeeming =
       Task.async(fn ->
         unboxed(fn ->
-          checked = Store.denied(carol.id, identifier)
+          checked = Store.denied(instance(), carol.id, identifier)
           send(test, {:checked, checked})
 
           receive do
-            :go -> Invitations.redeem_for(hash, carol.id)
+            :go -> Invitations.redeem_for(instance(), hash, carol.id)
           end
         end)
       end)
 
     assert_receive {:checked, {:ok, false}}, 5_000
-    {:ok, _deny} = unboxed(fn -> Store.deny("person", carol.id, "ops") end)
+    {:ok, _deny} = unboxed(fn -> Store.deny(instance(), "person", carol.id, "ops") end)
     send(redeeming.pid, :go)
 
     assert {:error, {:door, :denied}} = Task.await(redeeming, 25_000)

@@ -17,6 +17,7 @@ defmodule Sanctum.SharesRaceTest do
   import Ecto.Query
 
   alias Arca.Test.Shares, as: Fixture
+  alias Arca.Test.SuiteBoot
   alias Ecto.Adapters.SQL.Sandbox
 
   @inside %{uri: URI.parse("https://api.example.com/v1/quotes"), method: "GET"}
@@ -32,7 +33,14 @@ defmodule Sanctum.SharesRaceTest do
     {:ok, made: made}
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # A connection of its own on the suite's CYFR's pool, the calling process
+  # bound to that CYFR for its length: neither the case nor its tasks are
+  # entered into it.
+  defp unboxed(fun) do
+    instance = SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   # A person and their own athanor, recorded for the purge.
   defp owned!(made) do
@@ -45,7 +53,10 @@ defmodule Sanctum.SharesRaceTest do
   defp thread!(made, creator) do
     {:ok, thread} =
       unboxed(fn ->
-        Arca.SharedThreads.create(Prima.Actor.system(), %{title: "Desk", created_by: creator})
+        Arca.SharedThreads.create(Prima.Actor.system(SuiteBoot.instance()), %{
+          title: "Desk",
+          created_by: creator
+        })
       end)
 
     :ok = Agent.update(made, &[%{thread: thread} | &1])
@@ -60,7 +71,11 @@ defmodule Sanctum.SharesRaceTest do
         do: Arca.Repo.delete_all(from(t in Arca.Schemas.SharedThread, where: t.id == ^thread.id))
 
     for %{athanor: athanor, user: user} <- owners do
-      {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor.id))
+      {:ok, _} =
+        Arca.Test.TenantTables.delete_all_for(
+          Prima.Actor.in_athanor(SuiteBoot.instance(), athanor.id)
+        )
+
       Arca.Repo.delete_all(from(a in Arca.Schemas.Athanor, where: a.id == ^athanor.id))
 
       if user do
@@ -84,7 +99,9 @@ defmodule Sanctum.SharesRaceTest do
     share = unboxed(fn -> Fixture.share!(terry.actor, entry.id) end)
 
     {:ok, %{source: source}} =
-      unboxed(fn -> Arca.Shares.get_for_source(Prima.Actor.system(), share.id) end)
+      unboxed(fn ->
+        Arca.Shares.get_for_source(Prima.Actor.system(SuiteBoot.instance()), share.id)
+      end)
 
     {:ok, approved} = Sanctum.VaultReader.binding_digest(source)
     parent = self()

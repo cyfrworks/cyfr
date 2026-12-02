@@ -4,6 +4,9 @@
 defmodule Sanctum.Consent.ProofDBTest do
   use ExUnit.Case, async: false
 
+  alias Arca.Test.SuiteBoot
+  alias Sanctum.Consent.Proof.DB
+
   @digest "sha256:" <> String.duplicate("ab", 32)
 
   setup tags do
@@ -26,7 +29,7 @@ defmodule Sanctum.Consent.ProofDBTest do
   end
 
   defp mint!(b \\ bindings(), opts \\ []) do
-    {:ok, token} = Sanctum.Consent.Proof.DB.mint(b, Keyword.get(opts, :ttl_ms, 120_000))
+    {:ok, token} = DB.mint(SuiteBoot.instance(), b, Keyword.get(opts, :ttl_ms, 120_000))
     token
   end
 
@@ -34,8 +37,8 @@ defmodule Sanctum.Consent.ProofDBTest do
     test "a proof consumes exactly once for its exact bindings" do
       token = mint!()
 
-      assert :ok = Sanctum.Consent.Proof.DB.consume(token, bindings())
-      assert {:error, :not_found} = Sanctum.Consent.Proof.DB.consume(token, bindings())
+      assert :ok = DB.consume(SuiteBoot.instance(), token, bindings())
+      assert {:error, :not_found} = DB.consume(SuiteBoot.instance(), token, bindings())
     end
 
     test "the token itself is never stored — only its hash" do
@@ -52,10 +55,10 @@ defmodule Sanctum.Consent.ProofDBTest do
       wrong = bindings(%{commit_digest: "sha256:" <> String.duplicate("cd", 32)})
 
       assert {:error, {:binding_mismatch, :commit_digest}} =
-               Sanctum.Consent.Proof.DB.consume(token, wrong)
+               DB.consume(SuiteBoot.instance(), token, wrong)
 
       # Burned: even the correct bindings cannot use it now.
-      assert {:error, :not_found} = Sanctum.Consent.Proof.DB.consume(token, bindings())
+      assert {:error, :not_found} = DB.consume(SuiteBoot.instance(), token, bindings())
     end
 
     test "each divergent optional binding is named" do
@@ -67,7 +70,7 @@ defmodule Sanctum.Consent.ProofDBTest do
         token = mint!()
 
         assert {:error, {:binding_mismatch, ^field}} =
-                 Sanctum.Consent.Proof.DB.consume(token, bindings(%{field => value}))
+                 DB.consume(SuiteBoot.instance(), token, bindings(%{field => value}))
       end
     end
 
@@ -75,7 +78,7 @@ defmodule Sanctum.Consent.ProofDBTest do
       token = mint!(bindings(%{kind: :plan}))
 
       assert {:error, {:binding_mismatch, :kind}} =
-               Sanctum.Consent.Proof.DB.consume(token, bindings(%{kind: :consent_commit}))
+               DB.consume(SuiteBoot.instance(), token, bindings(%{kind: :consent_commit}))
     end
 
     test "an expired proof is rejected and burned" do
@@ -83,8 +86,8 @@ defmodule Sanctum.Consent.ProofDBTest do
       # sleep-ok: the proof's 1 ms lifespan runs out before the consume
       Process.sleep(10)
 
-      assert {:error, :expired} = Sanctum.Consent.Proof.DB.consume(token, bindings())
-      assert {:error, :not_found} = Sanctum.Consent.Proof.DB.consume(token, bindings())
+      assert {:error, :expired} = DB.consume(SuiteBoot.instance(), token, bindings())
+      assert {:error, :not_found} = DB.consume(SuiteBoot.instance(), token, bindings())
     end
 
     test "minting purges expired rows opportunistically" do
@@ -106,7 +109,7 @@ defmodule Sanctum.Consent.ProofDBTest do
         for _ <- 1..2 do
           Task.async(fn ->
             Ecto.Adapters.SQL.Sandbox.allow(Arca.Repo, parent, self())
-            Sanctum.Consent.Proof.DB.consume(token, bindings())
+            DB.consume(SuiteBoot.instance(), token, bindings())
           end)
         end
 

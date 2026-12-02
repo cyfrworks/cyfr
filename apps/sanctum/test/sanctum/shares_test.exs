@@ -67,6 +67,7 @@ defmodule Sanctum.SharesTest do
       Sanctum.Test.People.linked(%{id: "local|local|shares-#{n}", provider: "local", name: name})
 
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.id,
       provider: "local",
       namespace: "shares#{n}",
@@ -80,10 +81,12 @@ defmodule Sanctum.SharesTest do
 
   # A shared thread `creator` made, with `members` seated in it by them.
   defp thread!(creator, members \\ []) do
-    {:ok, thread} = SharedThreads.create(creator.user_id, "Traders #{uniq()}")
+    {:ok, thread} = SharedThreads.create(creator.instance, creator.user_id, "Traders #{uniq()}")
 
-    for member <- members,
-        do: {:ok, :added} = SharedThreads.add(creator.user_id, thread.id, user_id: member.user_id)
+    for member <- members do
+      {:ok, :added} =
+        SharedThreads.add(creator.instance, creator.user_id, thread.id, user_id: member.user_id)
+    end
 
     thread
   end
@@ -228,8 +231,8 @@ defmodule Sanctum.SharesTest do
 
   # The person denied through the transition the door's deny runs.
   defp deny!(ctx) do
-    {:ok, user} = Users.get(ctx.user_id)
-    {:ok, _denied} = Users.deny(user)
+    {:ok, user} = Users.get(ctx.instance, ctx.user_id)
+    {:ok, _denied} = Users.deny(ctx.instance, user)
     :ok
   end
 
@@ -241,8 +244,8 @@ defmodule Sanctum.SharesTest do
   # What every preview of `ctx`'s change names besides its resource and
   # details: this home, the athanor by name and the operation.
   defp preview_frame(ctx, operation) do
-    {:ok, home} = Prima.Identity.Encoding.canonical_home(Sanctum.private_address())
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+    {:ok, home} = Prima.Identity.Encoding.canonical_home(Sanctum.private_address(ctx.instance))
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
     %{"home" => home, "athanor" => athanor.name, "operation" => operation}
   end
 
@@ -287,7 +290,7 @@ defmodule Sanctum.SharesTest do
       share = share!(terry, entry)
       plaintext = ~s({"v":3,"fields":{"KEY":"#{@secret}","OTHER":"sk-unmapped-canary")
       aad = Sanctum.CipherAAD.vault_entry(terry.athanor_id, entry.id, entry.provider_hint)
-      {:ok, sealed} = Sanctum.Cipher.encrypt(plaintext, aad)
+      {:ok, sealed} = Sanctum.Cipher.encrypt(terry.instance, plaintext, aad)
 
       {1, _} =
         Arca.Repo.update_all(
@@ -535,14 +538,16 @@ defmodule Sanctum.SharesTest do
       assert {:ok, []} = Shares.offered(bob)
       before = stored_share(terry, share)
 
-      :ok = SharedThreads.remove(terry.user_id, traders.id, user_id: alice.user_id)
+      :ok =
+        SharedThreads.remove(terry.instance, terry.user_id, traders.id, user_id: alice.user_id)
 
       assert {:error, :not_offered} = Shares.binding(alice, share.id)
       assert {:ok, []} = Shares.offered(alice)
       assert {:error, :not_offered} = resolve(alice, share, digest!(entry))
       untouched!(terry, share, entry)
 
-      {:ok, :added} = SharedThreads.add(terry.user_id, traders.id, user_id: bob.user_id)
+      {:ok, :added} =
+        SharedThreads.add(terry.instance, terry.user_id, traders.id, user_id: bob.user_id)
 
       assert {:ok, [%{id: ^id, owner: "Terry"}]} = Shares.offered(bob)
       assert stored_share(terry, share) == before
@@ -642,14 +647,14 @@ defmodule Sanctum.SharesTest do
     end
   end
 
-  describe "binding_facts/1" do
+  describe "binding_facts/2" do
     test "answers an active share's source facts, naming no person, and refuses a revoked or " <>
            "absent share",
          %{terry: terry} do
       entry = key!(terry, %{fields: %{"KEY" => @secret, "ORG" => "org-1"}})
       share = share!(terry, entry)
 
-      assert Shares.binding_facts(share.id) ==
+      assert Shares.binding_facts(terry.instance, share.id) ==
                {:ok,
                 %{
                   audience: "everyone",
@@ -663,8 +668,10 @@ defmodule Sanctum.SharesTest do
                 }}
 
       :ok = revoke!(terry, share)
-      assert {:error, :not_offered} = Shares.binding_facts(share.id)
-      assert {:error, :not_offered} = Shares.binding_facts(Prima.UUID7.generate_id("shr"))
+      assert {:error, :not_offered} = Shares.binding_facts(terry.instance, share.id)
+
+      assert {:error, :not_offered} =
+               Shares.binding_facts(terry.instance, Prima.UUID7.generate_id("shr"))
     end
   end
 
@@ -745,7 +752,7 @@ defmodule Sanctum.SharesTest do
 
         assert {:ok, []} = Shares.offered(alice), inspect(damage)
         assert {:error, :corrupt} = Shares.binding(alice, share.id)
-        assert {:error, :corrupt} = Shares.binding_facts(share.id)
+        assert {:error, :corrupt} = Shares.binding_facts(terry.instance, share.id)
         assert {:error, :corrupt} = resolve(alice, share, digest)
         untouched!(terry, share, entry)
       end
@@ -771,7 +778,7 @@ defmodule Sanctum.SharesTest do
 
         refute moved == approved
         assert {:ok, [%{field_names: []}]} = Shares.offered(alice)
-        assert {:ok, %{field_names: []}} = Shares.binding_facts(share.id)
+        assert {:ok, %{field_names: []}} = Shares.binding_facts(terry.instance, share.id)
         assert {:error, :binding_went_stale} = resolve(alice, share, approved)
       end
 
@@ -788,7 +795,7 @@ defmodule Sanctum.SharesTest do
          %{terry: terry} do
       # A context of Terry's naming an athanor not their own.
       {:ok, traders} =
-        Athanors.create(%{
+        Athanors.create(terry.instance, %{
           name: "Traders",
           slug: "traders-#{uniq()}",
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -1267,7 +1274,13 @@ defmodule Sanctum.SharesTest do
 
       for kind <- [:created, :caps, :audience, :revoked] do
         assert_received {:share, ^kind, metadata}
-        assert metadata == %{share_id: id, kind: kind, user_id: terry.user_id}
+
+        assert metadata == %{
+                 instance: terry.instance,
+                 share_id: id,
+                 kind: kind,
+                 user_id: terry.user_id
+               }
       end
 
       refute_received {:share, _, _}
