@@ -291,7 +291,7 @@ defmodule Aqua.WorkspaceStopTest do
     second = opening_turn!(ctx, early)
     assert_receive {:scripted_probe, player, execution}, 60_000
     send(player, :continue)
-    attempt = Opus.Attempt.whereis(execution)
+    attempt = Opus.Attempt.whereis(Instances.a(), execution)
     waiter = :sys.get_state(attempt).waiter
     assert is_pid(waiter)
     :erlang.trace(attempt, true, [:send])

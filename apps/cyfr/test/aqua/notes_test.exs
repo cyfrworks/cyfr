@@ -67,8 +67,9 @@ defmodule Aqua.NotesStoreTest do
   since the read is a conflict, never overwritten.
   """
 
-  # Takes a member slot through `Arca.ControlPlane`, which writes the
-  # process-wide standing, and installs a storage cap: both restored.
+  # Takes a member slot through `Arca.ControlPlane`, which writes what the
+  # suite's opening caches (`Cyfr.Test.Lease`), and installs a storage cap:
+  # both restored.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -78,36 +79,23 @@ defmodule Aqua.NotesStoreTest do
   alias Arca.Schemas.Lease
   alias Cyfr.Test.Instances
 
-  @standing [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "notes_store_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
-    saved = Map.new(@standing, &{&1, :persistent_term.get(&1, :absent)})
+    original = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
+    Cyfr.Test.Lease.keep!()
     installed = Prima.Caps.impl!()
     Prima.Caps.install!(Interleave)
 
     on_exit(fn ->
       Prima.Caps.install!(installed)
-
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       File.rm_rf!(base)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     n = System.unique_integer([:positive])
@@ -482,17 +470,17 @@ defmodule Aqua.NotesRunReadTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "notes_run_read_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
+    original = Application.get_env(:arca, :test_storage)
 
     on_exit(fn ->
       File.rm_rf!(base)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
-    Application.put_env(:arca, :base_path, base)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     n = System.unique_integer([:positive])
     user = "local|idp|run-read-#{n}"

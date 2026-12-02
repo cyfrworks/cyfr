@@ -121,7 +121,7 @@ defmodule Aqua.Loop.AbortTest do
     assert_receive {:handler, handler}, 1_000
     ref = monitor!(handler)
 
-    on_exit(fn -> Arca.ControlPlane.record(Instances.a(), :unclaimed) end)
+    Cyfr.Test.Lease.keep!()
 
     stop = fn ->
       worker_ref = Process.monitor(worker)

@@ -291,7 +291,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   defp dying_try(fun) do
     {answer, _log} =
       ExUnit.CaptureLog.with_log(fn ->
-        Prima.Test.Env.with_app_env(:arca, :storage_adapter, __MODULE__.DyingCopy, fun)
+        Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.DyingCopy, fun)
       end)
 
     answer
@@ -302,7 +302,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   defp lost_database(fun) do
     {answer, _log} =
       ExUnit.CaptureLog.with_log(fn ->
-        Prima.Test.Env.with_app_env(:arca, :storage_adapter, __MODULE__.LostDatabase, fun)
+        Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.LostDatabase, fun)
       end)
 
     answer

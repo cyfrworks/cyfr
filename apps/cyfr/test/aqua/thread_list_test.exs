@@ -23,7 +23,7 @@ defmodule Aqua.ThreadListTest do
 
     test_path = Path.join(System.tmp_dir!(), "thread_list_#{System.unique_integer([:positive])}")
     # The restore is registered before the change.
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf!(test_path) end)
 
     {:ok, ada: ShareFixtures.person!("Ada"), bob: ShareFixtures.person!("Bob")}

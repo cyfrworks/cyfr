@@ -2154,7 +2154,11 @@ defmodule Aqua.CrewTest do
       )
 
     assert :ok = Runner.stop_cancelled(Instances.a(), cancelled)
-    wait_until(fn -> Enum.all?(executions, &is_nil(Opus.Attempt.whereis(&1))) end, 30_000)
+
+    wait_until(
+      fn -> Enum.all?(executions, &is_nil(Opus.Attempt.whereis(Instances.a(), &1))) end,
+      30_000
+    )
 
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     assert %{status: "answered"} = row(ctx, request.id)
@@ -2226,19 +2230,13 @@ defmodule Aqua.CrewTest do
     assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
   end
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   # This member holds a real slot, its lease row in the case's sandbox;
-  # each process-wide value it changes is given back after the case,
-  # registered before it changes (`Prima.Test.Env`).
+  # what the suite's opening cached is given back after the case,
+  # registered before it changes (`Cyfr.Test.Lease`).
   defp hold_slot! do
     node = "node-#{System.unique_integer([:positive])}"
-    for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
+    Cyfr.Test.Lease.keep!()
+    :ok = Arca.ControlPlane.reset(Instances.a())
     {:ok, slot} = Arca.ControlPlane.take(Instances.a(), node, 60_000)
     slot
   end
@@ -2565,7 +2563,7 @@ defmodule Aqua.CrewTest do
 
     _request = filed_request!(ctx, room, "what is this?", message_id, refs)
 
-    Prima.Test.Env.with_app_env(:arca, :storage_adapter, __MODULE__.ReadOutage, fn ->
+    Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.ReadOutage, fn ->
       assert {:ok, outcome} = drain(ctx)
       refute Map.has_key?(outcome, "refused")
       assert [_waits] = pending(ctx, "crew_request")

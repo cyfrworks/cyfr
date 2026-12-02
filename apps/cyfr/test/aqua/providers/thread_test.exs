@@ -365,15 +365,15 @@ defmodule Aqua.Providers.ThreadTest do
   describe "aloud on the wire" do
     setup %{ctx: ctx} do
       test_path = Path.join(System.tmp_dir!(), "thread_tool_aloud_#{:rand.uniform(1_000_000)}")
-      original = Application.get_env(:arca, :base_path)
-      Application.put_env(:arca, :base_path, test_path)
+      original = Application.get_env(:arca, :test_storage)
+      Application.put_env(:arca, :test_storage, {:local, test_path})
 
       on_exit(fn ->
         File.rm_rf!(test_path)
 
         if original,
-          do: Application.put_env(:arca, :base_path, original),
-          else: Application.delete_env(:arca, :base_path)
+          do: Application.put_env(:arca, :test_storage, original),
+          else: Application.delete_env(:arca, :test_storage)
       end)
 
       # A person of their own (`Sanctum.TestContext.person!/1`), working in

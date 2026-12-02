@@ -42,7 +42,7 @@ defmodule Aqua.RunnerRecoveryTest do
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "recovery_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path]
+    keys = [arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
     on_exit(fn ->
@@ -55,7 +55,7 @@ defmodule Aqua.RunnerRecoveryTest do
       end
     end)
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     # The runners run under the paths restored above.
@@ -316,7 +316,7 @@ defmodule Aqua.RunnerRecoveryTest do
     watch_abandoned!()
 
     open = acting()
-    on_exit(fn -> Arca.ControlPlane.record(Instances.a(), :unclaimed) end)
+    Cyfr.Test.Lease.keep!()
     Arca.ControlPlane.record(Instances.a(), :lost)
 
     assert Runner.recover_all(open, wait_reported()) == :not_owner

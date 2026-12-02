@@ -21,7 +21,7 @@ defmodule Aqua.RoomExcerptTest do
     test_path = Path.join(System.tmp_dir!(), "room_excerpt_#{:rand.uniform(1_000_000)}")
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf!(test_path) end)
 
     reader = Cyfr.Test.ShareFixtures.person!("Rae")

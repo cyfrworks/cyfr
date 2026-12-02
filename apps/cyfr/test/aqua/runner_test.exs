@@ -286,7 +286,7 @@ defmodule Aqua.RunnerTest do
         :expired -> {:held, 0}
       end
 
-    on_exit(fn -> Arca.ControlPlane.record(Instances.a(), :unclaimed) end)
+    Cyfr.Test.Lease.keep!()
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     Arca.Repo.checkout(fn ->
@@ -1580,8 +1580,8 @@ defmodule Aqua.RunnerTest do
       {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
       pids = running!(thread)
 
+      Cyfr.Test.Lease.keep!()
       Arca.ControlPlane.record(Instances.a(), :lost)
-      on_exit(fn -> Arca.ControlPlane.record(Instances.a(), :unclaimed) end)
       :ok = kill_and_await!(pids)
 
       assert nil == Runner.whereis(Instances.a(), thread.id)

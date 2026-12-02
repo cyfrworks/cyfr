@@ -36,9 +36,9 @@ defmodule Aqua.Loop.FlushTest do
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "flush_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path, cyfr: :locus_runtime_workers]
+    keys = [arca: :test_storage, cyfr: :locus_runtime_workers]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
 
     on_exit(fn ->

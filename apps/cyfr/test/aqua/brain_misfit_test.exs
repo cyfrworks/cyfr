@@ -42,7 +42,7 @@ defmodule Aqua.BrainMisfitTest do
     File.rm_rf!(Path.join(unit, "wit"))
     Cyfr.Test.Guests.lay!(unit, :reagent)
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
     # The seed names no published entry, and nothing may be dialled.
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:19")

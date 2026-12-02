@@ -43,17 +43,17 @@ defmodule Aqua.TurnReadThreadsTest do
   setup %{conn: conn} do
     Arca.Cache.init()
     test_path = Path.join(System.tmp_dir!(), "read_threads_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
+    original = Application.get_env(:arca, :test_storage)
 
     on_exit(fn ->
       File.rm_rf(test_path)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     user = test_user()
 

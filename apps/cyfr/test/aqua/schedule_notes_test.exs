@@ -49,18 +49,18 @@ defmodule Aqua.ScheduleNotesTest do
     test_path =
       Path.join(System.tmp_dir!(), "schedule_notes_#{System.unique_integer([:positive])}")
 
-    original = Application.get_env(:arca, :base_path)
+    original = Application.get_env(:arca, :test_storage)
 
     on_exit(fn ->
       File.rm_rf!(test_path)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
-    Application.put_env(:arca, :base_path, test_path)
-    on_exit(fn -> ControlPlane.record(Instances.a(), :unclaimed) end)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
+    Cyfr.Test.Lease.keep!()
 
     # The suite starts no keeper (`:schedule_notes_enabled`): a case drains
     # by hand, and a case about the process starts its own.
@@ -531,17 +531,7 @@ defmodule Aqua.ScheduleNotesTest do
 
   describe "the member's slot" do
     setup context do
-      keys = [{ControlPlane, :standing}, {ControlPlane, :generation}, {ControlPlane, :slot}]
-      saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
-
-      on_exit(fn ->
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
-      end)
-
+      Cyfr.Test.Lease.keep!()
       with_between(context)
       node = "node-sched-#{System.unique_integer([:positive])}"
       {:ok, slot} = ControlPlane.take(Instances.a(), node, 60_000)
@@ -760,7 +750,7 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
       cyfr: :cron_scheduler_enabled,
       cyfr: :schedule_notes_enabled,
       cyfr: :locus_runtime_workers,
-      arca: :base_path
+      arca: :test_storage
     ]
 
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
@@ -788,7 +778,7 @@ defmodule Aqua.ScheduleNotesSchedulerTest do
       ScriptedWorker.workers(@reference, prev[{:cyfr, :locus_runtime_workers}])
     )
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     Sanctum.TestContext.ready!(ctx.athanor_id)

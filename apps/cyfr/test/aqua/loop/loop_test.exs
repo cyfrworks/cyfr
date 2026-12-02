@@ -188,7 +188,7 @@ defmodule Aqua.LoopTest do
     # The message is accepted, and then this server loses its slot: the
     # root's admission is refused. A server that lost it accepts nothing.
     turn = accept!(ctx, thread, "hello")
-    on_exit(fn -> Arca.ControlPlane.record(Instances.a(), :unclaimed) end)
+    Cyfr.Test.Lease.keep!()
     Arca.ControlPlane.record(Instances.a(), :lost)
 
     assert {:failed, :not_owner} = Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
@@ -531,7 +531,7 @@ defmodule Aqua.LoopTest do
   end
 
   defp count_listings! do
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Aqua.LoopTest.CountStore)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.LoopTest.CountStore)
     Prima.Test.Env.put_persistent_term(Aqua.LoopTest.CountStore.observer(), self())
   end
 
@@ -1954,7 +1954,7 @@ defmodule Aqua.LoopTest do
       file = %{"filename" => "later.txt", "media_type" => "text/plain", "bytes" => "later"}
       {id, refs} = stored!(ctx, thread, [file])
       steer!(ctx, thread, turn, id, "one more thing", refs)
-      Prima.Test.Env.put_app_env(:arca, :storage_adapter, Aqua.LoopTest.DrainGapStore)
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Aqua.LoopTest.DrainGapStore)
 
       Prima.Test.Env.put_persistent_term(
         Aqua.LoopTest.DrainGapStore,
@@ -3236,7 +3236,7 @@ defmodule Aqua.LoopTest do
     assert :ok = Sanctum.RunningTasks.register_handle(Instances.a(), handle, handler)
 
     # The loop's worker waits on the call's child: it dies.
-    %{waiter: worker} = :sys.get_state(Opus.Attempt.whereis(child))
+    %{waiter: worker} = :sys.get_state(Opus.Attempt.whereis(Instances.a(), child))
     Process.exit(worker, :kill)
 
     assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 10_000
