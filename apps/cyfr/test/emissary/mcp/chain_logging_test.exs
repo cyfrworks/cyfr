@@ -32,7 +32,7 @@ defmodule Emissary.MCP.ChainLoggingTest do
     n = System.unique_integer([:positive])
 
     {:ok, athanor} =
-      Sanctum.Tenancy.Athanors.create(%{
+      Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
         name: "Chain log #{n}",
         slug: "chain-log-#{n}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -228,7 +228,9 @@ defmodule Emissary.MCP.ChainLoggingTest do
     {:ok, _} = Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
 
     assert Arca.McpLog.list(
-             Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id), limit: 100) ==
+             Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id),
+             limit: 100
+           ) ==
              {:ok, []},
            "a discovery or log read wrote a row to the log"
 

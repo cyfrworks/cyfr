@@ -1137,7 +1137,9 @@ defmodule Emissary.Web.FrameSocketTest do
 
     wait_until(
       fn ->
-        TinctureAuth.verify_frame_credential(frame.bearer, entry: :loopback) ==
+        TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), frame.bearer,
+          entry: :loopback
+        ) ==
           {:error, :expired_credential}
       end,
       5_000
