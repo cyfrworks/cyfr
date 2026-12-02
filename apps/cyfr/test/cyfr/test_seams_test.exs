@@ -50,7 +50,7 @@ defmodule Cyfr.TestSeamsTest do
       :control_plane_claim_enabled,
       :control_plane_pool,
       :decision_log_budget_ms,
-      :job_claims_after_write,
+      :job_claims_pause,
       :record_sink_inline,
       :write_turn
     ],
