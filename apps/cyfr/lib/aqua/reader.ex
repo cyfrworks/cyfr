@@ -85,7 +85,7 @@ defmodule Aqua.Reader do
          {:ok, refused} <- Tape.refused_posts(guest, joined.rows ++ joined.cited) do
       reading = %{
         me: if(read == :history, do: turn.agent, else: :nobody),
-        frames: if(read == :history, do: token()),
+        frames: if(read == :history, do: token(guest.instance)),
         open: [turn.id | joined.open],
         refused: refused,
         named?: true,
@@ -102,13 +102,13 @@ defmodule Aqua.Reader do
   @token_key "cyfr-frame-token|"
 
   @doc """
-  The thread's mark, `cyfr-` and 16 base32 characters: HMAC-SHA256 of the
-  thread's id under a key derived from the server's secret under a label
-  of its own. The same thread has the same mark for as long as the secret
-  stands, with nothing stored.
+  The mark of `instance`'s thread, `cyfr-` and 16 base32 characters:
+  HMAC-SHA256 of the thread's id under a key derived from the server's
+  secret under a label of its own. The same thread has the same mark for
+  as long as the secret stands, with nothing stored.
   """
-  @spec mark(String.t()) :: String.t()
-  def mark(thread_id) when is_binary(thread_id) do
+  @spec mark(Prima.Instance.t(), String.t()) :: String.t()
+  def mark(%Prima.Instance{}, thread_id) when is_binary(thread_id) do
     key = :crypto.hash(:sha256, @mark_key <> key_base())
     tag = :crypto.mac(:hmac, :sha256, key, thread_id) |> binary_part(0, 10)
     "cyfr-" <> Base.encode32(tag, padding: false)
@@ -119,10 +119,11 @@ defmodule Aqua.Reader do
   `deliver/2` makes each the mark: derived from the server's secret and
   this node's own start, so it differs at every boot and no stored or
   outside text can hold it. Nothing that holds it is stored or handed on
-  but through `deliver/2`.
+  but through `deliver/3`. One stand-in serves every CYFR of this boot
+  until S2f gives each its own.
   """
-  @spec token() :: String.t()
-  def token do
+  @spec token(Prima.Instance.t()) :: String.t()
+  def token(%Prima.Instance{}) do
     case :persistent_term.get({__MODULE__, :token}, nil) do
       nil ->
         boot = "#{node()}|#{System.pid()}|#{:erlang.system_info(:start_time)}"
@@ -147,9 +148,9 @@ defmodule Aqua.Reader do
   engine assembles what a model reads, a request or a program's line, it
   hands `deliver/2`'s answer and writes nothing after it.
   """
-  @spec deliver(term(), String.t()) :: term()
-  def deliver(term, mark) when is_binary(mark) and mark != "",
-    do: delivered(term, mark, token())
+  @spec deliver(Prima.Instance.t(), term(), String.t()) :: term()
+  def deliver(%Prima.Instance{} = instance, term, mark) when is_binary(mark) and mark != "",
+    do: delivered(term, mark, token(instance))
 
   defp delivered(text, mark, token) when is_binary(text),
     do: text |> unmarked(mark) |> String.replace(token, mark)

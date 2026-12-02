@@ -26,7 +26,7 @@ defmodule Aqua.Nudge do
   turn's own person, origin and brain options; with no turn open there
   it opens one, bound to the thread's current work: the newest turn of
   Aqua's there, whose person, origin and brain options it keeps, the
-  person's standing asked again (`Sanctum.Tenancy.continuation/3`). While an
+  person's standing asked again (`Sanctum.Tenancy.continuation/4`). While an
   opening waits for its turn, or a turn is queued with nothing holding
   the thread, that is the work and no nudge opens a turn. The tick binds
   to the turn it read, and the acceptance refuses a binding the thread's
@@ -78,7 +78,7 @@ defmodule Aqua.Nudge do
 
   `:nudge_enabled` false leaves it unstarted: under the test sandbox a
   tick would work another test's threads, so the suite turns it off and
-  ticks by hand (`tick/0`).
+  ticks by hand (`tick/1`).
   """
 
   use GenServer
@@ -150,7 +150,7 @@ defmodule Aqua.Nudge do
 
   @impl true
   def handle_info(:tick, state) do
-    _ = tick()
+    Enum.each(Cyfr.Instances.open_instances(), &tick/1)
     Process.send_after(self(), :tick, state.tick_ms)
     {:noreply, state}
   end
@@ -161,13 +161,13 @@ defmodule Aqua.Nudge do
   end
 
   @doc """
-  One tick: each page of candidates in turn, each athanor of it under its
-  claim. Answers what each athanor's work landed, by athanor. Never
-  raises.
+  One tick of `instance`'s CYFR: each page of candidates in turn, each
+  athanor of it under its claim. Answers what each athanor's work
+  landed, by athanor. Never raises.
   """
-  @spec tick() :: %{String.t() => map() | :busy | {:stopped, term()}}
-  def tick do
-    pages(nil, %{})
+  @spec tick(Prima.Instance.t()) :: %{String.t() => map() | :busy | {:stopped, term()}}
+  def tick(%Prima.Instance{} = instance) do
+    pages(instance, nil, %{})
   catch
     # A tick has no caller to answer to: a read that raises must not take
     # the process down, whose restart would tick again at once.
@@ -182,20 +182,20 @@ defmodule Aqua.Nudge do
   # The CYFR's candidates a page at a time, each page's athanors worked as
   # they come: what one landed stays landed whatever a later page does,
   # and a page not read ends the tick.
-  defp pages(cursor, answers) do
-    case TurnStorage.nudge_candidates(cursor, @page) do
+  defp pages(instance, cursor, answers) do
+    case TurnStorage.nudge_candidates(instance, cursor, @page) do
       {:ok, rows} ->
         answers =
           rows
           |> Enum.chunk_by(& &1.athanor_id)
           |> Enum.reduce(answers, fn [%{athanor_id: athanor_id} | _] = threads, answers ->
-            answer = athanor(athanor_id, threads)
+            answer = athanor(instance, athanor_id, threads)
             Map.update(answers, athanor_id, answer, &merged(&1, answer))
           end)
 
         case rows do
           rows when length(rows) < @page -> answers
-          rows -> pages({List.last(rows).athanor_id, List.last(rows).id}, answers)
+          rows -> pages(instance, {List.last(rows).athanor_id, List.last(rows).id}, answers)
         end
 
       {:error, reason} ->
@@ -209,23 +209,24 @@ defmodule Aqua.Nudge do
   defp merged(_first, second), do: second
 
   # One athanor's candidates, under its claim, given up when the work
-  # ends. The claim is the open activation's (`Arca.ControlPlane.owner/0`),
-  # read at each claim; with no opening nothing is claimed.
-  defp athanor(athanor_id, threads) do
-    with {:ok, owner} <- Arca.ControlPlane.owner(),
-         {:ok, claim} <- JobClaims.claim("aqua_nudge", athanor_id, owner, @lease_ms) do
-      {answer, last} = work(Prima.Actor.in_athanor(athanor_id), threads, claim)
-      _ = JobClaims.release(last)
+  # ends. The claim is the instance's activation's while it is the one
+  # that acts (`Arca.ControlPlane.owner?/2`), read at each claim; with
+  # that opening not acting nothing is claimed.
+  defp athanor(%Prima.Instance{activation: owner} = instance, athanor_id, threads) do
+    with true <- Arca.ControlPlane.owner?(instance, owner),
+         {:ok, claim} <- JobClaims.claim(instance, "aqua_nudge", athanor_id, owner, @lease_ms) do
+      {answer, last} = work(Prima.Actor.in_athanor(instance, athanor_id), threads, claim)
+      _ = JobClaims.release(instance, last)
       answer
     else
-      :none -> {:stopped, :not_owner}
+      false -> {:stopped, :not_owner}
       {:busy, _claim} -> :busy
       {:error, reason} -> {:stopped, reason}
     end
   end
 
   defp work(actor, threads, claim) do
-    case Arca.ControlPlane.member_slot() do
+    case Arca.ControlPlane.member_slot(actor.instance) do
       {:ok, slot} -> work(actor, threads, claim, slot)
       {:error, reason} -> {{:stopped, reason}, claim}
     end
@@ -252,7 +253,7 @@ defmodule Aqua.Nudge do
     views
     |> Enum.filter(&(&1.due? and is_map(&1.work)))
     |> Enum.reduce_while({:ok, %{}, claim}, fn view, {:ok, counts, claim} ->
-      case renewed(claim) do
+      case renewed(actor.instance, claim) do
         {:ok, fresh} ->
           outcome =
             case bound(actor, view.work) do
@@ -279,7 +280,7 @@ defmodule Aqua.Nudge do
     waits =
       for %{state: state, waits_since: %DateTime{} = since, archived?: false} = view <- views,
           state in ["needs_you", "error"],
-          TurnStorage.waited?(since, @quiet_seconds) == true,
+          TurnStorage.waited?(actor.instance, since, @quiet_seconds) == true,
           do: %{view | waits_since: since}
 
     with [_ | _] <- waits,
@@ -290,7 +291,7 @@ defmodule Aqua.Nudge do
 
         with {:ok, daily} <- Aqua.Day.current(ctx),
              {:error, :not_found} <- Tape.accepted(ctx, daily.id, client_id) do
-          case renewed(claim) do
+          case renewed(actor.instance, claim) do
             {:ok, fresh} ->
               outcome = posted(ctx, daily.id, view, client_id, fresh, slot)
               {:cont, {:ok, count(counts, "reminded:" <> outcome), fresh}}
@@ -334,8 +335,8 @@ defmodule Aqua.Nudge do
 
   # The claim renewed before an acceptance, which holds it again in its
   # own transaction; a claim lost stops the athanor's work for this tick.
-  defp renewed(claim) do
-    case JobClaims.renew(claim, @lease_ms) do
+  defp renewed(instance, claim) do
+    case JobClaims.renew(instance, claim, @lease_ms) do
       {:ok, renewed} -> {:ok, renewed}
       {:error, reason} -> {:lost, reason}
       lost -> {:lost, lost}
@@ -344,13 +345,19 @@ defmodule Aqua.Nudge do
 
   # The nudge's turn as the thread's current work's person, under its
   # origin, the person's standing asked again.
-  defp bound(%Prima.Actor{athanor_id: athanor_id}, %{person: person, origin: origin}),
-    do: Sanctum.Tenancy.continuation(person, athanor_id, origin)
+  defp bound(%Prima.Actor{} = actor, %{person: person, origin: origin}),
+    do: Sanctum.Tenancy.continuation(actor.instance, person, actor.athanor_id, origin)
 
   # The server's post as the athanor's person, under `schedule`.
-  defp person(%Prima.Actor{athanor_id: athanor_id}) do
-    with {:ok, %{owner_user_id: person}} <- Sanctum.Tenancy.Athanors.get(athanor_id),
-         do: Sanctum.Tenancy.continuation(person, athanor_id, Prima.Origin.to_wire(:schedule))
+  defp person(%Prima.Actor{instance: instance, athanor_id: athanor_id}) do
+    with {:ok, %{owner_user_id: person}} <- Sanctum.Tenancy.Athanors.get(instance, athanor_id),
+         do:
+           Sanctum.Tenancy.continuation(
+             instance,
+             person,
+             athanor_id,
+             Prima.Origin.to_wire(:schedule)
+           )
   end
 
   # What the work's turn was asked to work under: the brain options it set.

@@ -24,7 +24,7 @@ defmodule Aqua.ScheduleTurns do
 
   On a wake-up, at each opening and on a tick, this consumer reads the
   occurrences of Aqua lines the open activation holds still `claimed`
-  (`Arca.CronSchedule.aqua_claims/1`): only the activation that holds a
+  (`Arca.CronSchedule.aqua_claims/2`): only the activation that holds a
   claim starts its turn, so the root's admission, which starts the
   occurrence only for the claiming activation (`Arca.Execution.admit/2`),
   can succeed, and a claim an ended opening left waits for the
@@ -133,30 +133,37 @@ defmodule Aqua.ScheduleTurns do
 
   @impl true
   def init(opts) do
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_turns())
     # Each opening drains as the first one does: this process lives across
     # them, and an occurrence claimed by an ended opening is the new one's
-    # once the scheduler has taken it over.
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+    # once the scheduler has taken it over. Subscribed to the host's
+    # openings before the open ones are read, so none is missed.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+    Enum.each(Cyfr.Instances.open_instances(), &subscribe/1)
     send(self(), :drain)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
 
   @impl true
-  def handle_info(%ScheduleTurnDue{}, state) do
-    _ = drain()
+  def handle_info(%ScheduleTurnDue{instance: %Prima.Instance{} = instance}, state) do
+    _ = drain(instance)
     {:noreply, state}
   end
 
-  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
-    _ = drain()
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    :ok = subscribe(instance)
+    _ = drain(instance)
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :closed, instance: instance}, state) do
+    :ok = Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.schedule_turns())
     {:noreply, state}
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain, state) do
-    _ = drain()
+    Enum.each(Cyfr.Instances.open_instances(), &drain/1)
     Process.send_after(self(), :drain, state.tick_ms)
     {:noreply, state}
   end
@@ -166,19 +173,21 @@ defmodule Aqua.ScheduleTurns do
     {:noreply, state}
   end
 
+  defp subscribe(instance), do: Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.schedule_turns())
+
   @doc """
-  Start or end every claim the opening that holds the lease holds of an
-  Aqua line (its activation, `Arca.ControlPlane.owner/0`, read at each
-  drain), oldest due first, while it acts. Answers each
-  occurrence's outcome by id. Never raises.
+  Start or end every claim `instance`'s opening holds of an Aqua line,
+  while it is the one that acts (`Arca.ControlPlane.owner?/2`, read at
+  each drain), oldest due first. Answers each occurrence's outcome by id;
+  nothing for an opening that does not act. Never raises.
   """
-  @spec drain() :: %{String.t() => outcome()}
-  def drain do
-    with {:ok, activation} <- Arca.ControlPlane.owner(),
-         {:ok, claims} <- Arca.CronSchedule.aqua_claims(activation) do
-      Map.new(claims, &{&1.id, guarded(&1)})
+  @spec drain(Prima.Instance.t()) :: %{String.t() => outcome()}
+  def drain(%Prima.Instance{activation: activation} = instance) do
+    with true <- Arca.ControlPlane.owner?(instance, activation),
+         {:ok, claims} <- Arca.CronSchedule.aqua_claims(instance, activation) do
+      Map.new(claims, &{&1.id, guarded(instance, &1)})
     else
-      :none ->
+      false ->
         %{}
 
       {:error, reason} ->
@@ -202,8 +211,8 @@ defmodule Aqua.ScheduleTurns do
 
   # One claim that raises waits for the next drain, and keeps none of the
   # others from theirs.
-  defp guarded(claim) do
-    work(claim)
+  defp guarded(instance, claim) do
+    work(instance, claim)
   catch
     kind, reason ->
       Logger.warning(
@@ -214,8 +223,8 @@ defmodule Aqua.ScheduleTurns do
       {:wait, :crashed}
   end
 
-  defp work(claim) do
-    with {:ok, ctx} <- person(claim),
+  defp work(instance, claim) do
+    with {:ok, ctx} <- person(instance, claim),
          {:ok, line} <- line(claim),
          {:ok, thread_id} <- thread(ctx, claim) do
       ctx
@@ -225,9 +234,9 @@ defmodule Aqua.ScheduleTurns do
         schedule: %{schedule_id: claim.schedule_id, occurrence_id: claim.id},
         payload: %{"schedule" => %{"id" => claim.schedule_id, "name" => claim.name}}
       )
-      |> sent(ctx, thread_id, claim)
+      |> sent(instance, ctx, thread_id, claim)
     else
-      {:error, reason} -> refused(claim, reason)
+      {:error, reason} -> refused(instance, claim, reason)
     end
   end
 
@@ -238,8 +247,8 @@ defmodule Aqua.ScheduleTurns do
   # thread.
   defp client_id(claim), do: "#{claim.id}:#{claim.claimed_by}"
 
-  defp person(claim) do
-    Sanctum.Tenancy.continuation(claim.user_id, claim.athanor_id, "schedule")
+  defp person(instance, claim) do
+    Sanctum.Tenancy.continuation(instance, claim.user_id, claim.athanor_id, "schedule")
   end
 
   # The line is the schedule's input, `{"line": text}` as the row stores it.
@@ -272,15 +281,15 @@ defmodule Aqua.ScheduleTurns do
   # A new turn waits for its root; a turn this occurrence opened before is
   # either still to start or has ended without starting the occurrence,
   # since a turn that started it ended it on its own end.
-  defp sent({:ok, %{replayed: false}}, _ctx, _thread_id, _claim), do: :sent
+  defp sent(_instance, {:ok, %{replayed: false}}, _ctx, _thread_id, _claim), do: :sent
 
-  defp sent({:ok, %{replayed: true, turn_id: turn_id}}, ctx, _thread_id, claim)
+  defp sent(instance, {:ok, %{replayed: true, turn_id: turn_id}}, ctx, _thread_id, claim)
        when is_binary(turn_id) do
     case Tape.turn(ctx, turn_id) do
       {:ok, %{status: status} = turn} when status in @terminal ->
         if Tape.schedule_of(turn) == %{schedule_id: claim.schedule_id, occurrence_id: claim.id},
-          do: ended(claim, turn.error || "the turn ended before it started"),
-          else: ended(claim, "its message was taken by another")
+          do: ended(instance, claim, turn.error || "the turn ended before it started"),
+          else: ended(instance, claim, "its message was taken by another")
 
       {:ok, _open} ->
         :waiting
@@ -290,25 +299,25 @@ defmodule Aqua.ScheduleTurns do
     end
   end
 
-  defp sent({:ok, %{replayed: true}}, _ctx, _thread_id, claim),
-    do: ended(claim, "its message was taken by another")
+  defp sent(instance, {:ok, %{replayed: true}}, _ctx, _thread_id, claim),
+    do: ended(instance, claim, "its message was taken by another")
 
-  defp sent({:error, reason}, _ctx, _thread_id, claim), do: refused(claim, reason)
+  defp sent(instance, {:error, reason}, _ctx, _thread_id, claim), do: refused(instance, claim, reason)
 
-  defp refused(claim, :no_line), do: ended(claim, "the schedule holds no line for Aqua")
+  defp refused(instance, claim, :no_line), do: ended(instance, claim, "the schedule holds no line for Aqua")
 
   # The workspace thread the schedule names was archived since it was set:
   # the fire lands nothing there and leaves it archived.
-  defp refused(claim, :thread_archived),
-    do: ended(claim, "its workspace thread was archived since the schedule was set")
+  defp refused(instance, claim, :thread_archived),
+    do: ended(instance, claim, "its workspace thread was archived since the schedule was set")
 
   # Another message of the thread holds the occurrence's id: the fire's own
   # line can never land under it.
-  defp refused(claim, :client_id_reused), do: ended(claim, "its message was taken by another")
+  defp refused(instance, claim, :client_id_reused), do: ended(instance, claim, "its message was taken by another")
 
-  defp refused(claim, reason) do
+  defp refused(instance, claim, reason) do
     if for_good?(reason),
-      do: ended(claim, Aqua.Ops.render_refusal(reason)),
+      do: ended(instance, claim, Aqua.Ops.render_refusal(reason)),
       else: {:wait, reason}
   end
 
@@ -317,8 +326,8 @@ defmodule Aqua.ScheduleTurns do
   defp for_good?(_reason), do: false
 
   # A claim whose turn will never start ends failed, as this opening's.
-  defp ended(claim, reason) when is_binary(reason) do
-    actor = Prima.Actor.in_athanor(claim.athanor_id)
+  defp ended(instance, claim, reason) when is_binary(reason) do
+    actor = Prima.Actor.in_athanor(instance, claim.athanor_id)
 
     case Opus.end_schedule_turn(actor, claim.id, nil, reason) do
       {:ok, _state} ->

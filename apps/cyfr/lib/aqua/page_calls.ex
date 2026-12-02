@@ -56,35 +56,55 @@ defmodule Aqua.PageCalls do
 
   @impl true
   def init(_opts) do
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.page_calls())
+    # Subscribed to the host's openings before the open ones are read, so
+    # none is missed.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+    Enum.each(Cyfr.Instances.open_instances(), &subscribe/1)
     {:ok, %{}}
   end
 
   @impl true
-  def handle_info(%PageCall{kind: :call} = call, state) do
+  def handle_info(%PageCall{kind: :call, instance: %Prima.Instance{}} = call, state) do
     take(call)
     {:noreply, state}
   end
 
-  def handle_info(%PageCall{kind: :ended} = ended, state) do
-    Aqua.Runner.page_call_ended(ended.thread_id, ended.athanor_id, ended.request)
+  def handle_info(%PageCall{kind: :ended, instance: %Prima.Instance{} = instance} = ended, state) do
+    Aqua.Runner.page_call_ended(instance, ended.thread_id, ended.athanor_id, ended.request)
     {:noreply, state}
   end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    :ok = subscribe(instance)
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :closed, instance: instance}, state) do
+    :ok = Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.page_calls())
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(message, state) do
     Prima.LoggerContext.unexpected(__MODULE__, message)
     {:noreply, state}
   end
 
+  defp subscribe(instance), do: Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.page_calls())
+
   defp take(%PageCall{} = call) do
-    with {:ok, browser} <- Opus.Browser.held(call.athanor_id, call.user_id, call.request, self()),
+    with {:ok, browser} <-
+           Opus.Browser.held(call.instance, call.athanor_id, call.user_id, call.request, self()),
          {:ok, kind, request} <- decode(call),
          :ok <- declared(call, kind, request),
          :ok <- charge(call) do
       taken = call_of(call, kind, request, browser)
 
-      case Aqua.Runner.page_call(call.thread_id, call.athanor_id, taken) do
-        {:ok, runner} -> Opus.Browser.held(call.athanor_id, call.user_id, call.request, runner)
+      case Aqua.Runner.page_call(call.instance, call.thread_id, call.athanor_id, taken) do
+        {:ok, runner} ->
+          Opus.Browser.held(call.instance, call.athanor_id, call.user_id, call.request, runner)
+
         {:error, reason} -> refuse(call, Sanctum.Refusals.classify(reason))
       end
     else
@@ -122,7 +142,7 @@ defmodule Aqua.PageCalls do
   # nothing.
   defp declared(%PageCall{put: %{tincture: reference}} = call, kind, request)
        when is_binary(reference) do
-    ctx = context(call.athanor_id)
+    ctx = context(call.instance, call.athanor_id)
 
     with {:ok, %{"manifest" => manifest}} <- Compendium.inspect_entry(ctx, reference),
          manifest = manifest(manifest),
@@ -158,9 +178,9 @@ defmodule Aqua.PageCalls do
 
   defp manifest(_manifest), do: %{}
 
-  defp charge(%PageCall{thread_id: thread_id}) do
-    {:ok, max} = Arca.PlatformSettings.effective("frame_invocation_max")
-    {:ok, window} = Arca.PlatformSettings.effective("frame_invocation_window_ms")
+  defp charge(%PageCall{instance: instance, thread_id: thread_id}) do
+    {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
+    {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
 
     case Prima.RateLimiter.check({:page_call, thread_id}, max, window) do
       :ok -> :ok
@@ -194,11 +214,16 @@ defmodule Aqua.PageCalls do
 
   defp refuse(%PageCall{} = call, %Prima.Refusal{} = refusal) do
     {status, body} = refusal_answer(refusal)
-    Opus.Browser.answer(call.athanor_id, call.user_id, call.request, status, body)
+    Opus.Browser.answer(call.instance, call.athanor_id, call.user_id, call.request, status, body)
   end
 
-  defp context(athanor_id),
-    do: Sanctum.Context.internal(user_id: "_threads", athanor_id: athanor_id, scope: :athanor)
+  defp context(instance, athanor_id),
+    do:
+      Sanctum.Context.internal(instance,
+        user_id: "_threads",
+        athanor_id: athanor_id,
+        scope: :athanor
+      )
 
   # ---------------------------------------------------------------------------
   # The step and its answer
