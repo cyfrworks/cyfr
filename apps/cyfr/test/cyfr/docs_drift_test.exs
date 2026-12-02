@@ -1515,7 +1515,13 @@ defmodule Cyfr.DocsDriftTest do
     end
 
     [_, recovery] = String.split(text, "## Recovery without the console\n", parts: 2)
-    assert recovery =~ "bin/cyfr rpc" and recovery =~ "bin/cyfr eval"
+    # The running server's recipes, and the recovery with none: no store is
+    # written without an opening, so the environment's pin overrules it.
+    assert recovery =~ "bin/cyfr rpc"
+    refute recovery =~ "bin/cyfr eval"
+
+    assert recovery =~
+             ~r/set\s+the\s+setting's\s+variable\s+in\s+`\.env`\s+and\s+restart\s+the\s+server/
   end
 
   # ==========================================================================
