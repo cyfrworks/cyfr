@@ -5,9 +5,10 @@ defmodule Arca.Adapters.S3 do
   @moduledoc """
   S3-compatible object storage adapter for Arca.
 
-  Opt-in via `:arca, :storage_adapter, Arca.Adapters.S3` at runtime.
-  Implements the `Arca.Storage` behaviour. Routes Arca paths to S3 keys
-  under a configurable bucket and prefix. Compatible with AWS S3, MinIO,
+  The adapter of a CYFR whose storage is an object store
+  (`{:s3, options}`, `Arca.Storage.storage!/0`). Implements the
+  `Arca.Storage` behaviour. Routes Arca paths to S3 keys under that
+  store's bucket and prefix. Compatible with AWS S3, MinIO,
   Cloudflare R2, Wasabi, and any S3-API service.
 
   ## Path Scoping
@@ -141,18 +142,18 @@ defmodule Arca.Adapters.S3 do
 
   ## Configuration
 
-      config :arca,
-        storage_adapter: Arca.Adapters.S3
+  The options are the bound CYFR's object store (`{:s3, options}` of its
+  `Arca.Instance.Target`), read inside the binding its caller made, as the
+  `Arca` facade does:
 
-  Runtime env:
-
-  - `CYFR_S3_BUCKET` — required
-  - `CYFR_S3_REGION` — required (e.g. `"us-east-1"`)
-  - `CYFR_S3_ENDPOINT` — optional (default `https://s3.<region>.amazonaws.com`);
-    set to `http://localhost:9000` for MinIO, `https://<account>.r2.cloudflarestorage.com` for R2
-  - `CYFR_S3_ACCESS_KEY_ID` / `CYFR_S3_SECRET_ACCESS_KEY` — required
-  - `CYFR_S3_PREFIX` — optional key prefix shared across all writes (e.g. `cyfr/prod`)
-  - `CYFR_S3_PATH_STYLE` — `"true"` to use path-style URLs (required by MinIO; default `false` for AWS S3)
+  - `:bucket` — required
+  - `:region` — required (e.g. `"us-east-1"`)
+  - `:endpoint` — optional (default `https://s3.<region>.amazonaws.com`);
+    `http://localhost:9000` for MinIO, `https://<account>.r2.cloudflarestorage.com` for R2
+  - `:access_key_id` / `:secret_access_key` — required
+  - `:prefix` — optional key prefix shared across all writes (e.g. `cyfr/prod`)
+  - `:path_style` — `true` to use path-style URLs (required by MinIO; default `false` for AWS S3)
+  - `:receive_timeout_ms` — optional (default 60 000)
   """
 
   @behaviour Arca.Storage
@@ -984,17 +985,18 @@ defmodule Arca.Adapters.S3 do
   defp method_string(:delete), do: "DELETE"
   defp method_string(:head), do: "HEAD"
 
+  # The bound CYFR's object-store options (`Arca.Storage.storage!/0`).
   defp config(key) do
-    Application.get_env(:arca, :s3, [])[key]
+    case Arca.Storage.storage!() do
+      {:s3, options} -> options[key]
+      {:local, _root} -> raise ArgumentError, "the bound CYFR's storage is not the object store"
+    end
   end
 
   defp config!(key) do
     case config(key) do
       nil ->
-        raise """
-        [Arca.S3] Required config :s3, #{inspect(key)} is not set.
-        Set CYFR_S3_#{key |> Atom.to_string() |> String.upcase()} in your environment.
-        """
+        raise "[Arca.S3] the bound CYFR's object store names no #{inspect(key)}"
 
       val ->
         val

@@ -21,13 +21,13 @@ defmodule Arca.PolicyLog do
   alias Arca.Schemas.PolicyLog, as: Row
 
   @doc """
-  Inserts a new policy log entry.
+  Inserts a new policy log entry into `instance`'s file.
   """
-  @spec record(map()) :: {:ok, map()} | {:error, term()}
+  @spec record(Prima.Instance.t(), map()) :: {:ok, map()} | {:error, term()}
   # arca:unscoped-ok a system writer: the row's athanor is the enforcement context's
   # (Sanctum.Policy.Enforcement), passed as data and required by the changeset.
-  def record(attrs) do
-    Arca.Repo.Errors.with_db_rescue("PolicyLog.record", fn ->
+  def record(%Prima.Instance{} = instance, attrs) do
+    Arca.Repo.Errors.on_file(instance, "PolicyLog.record", fn ->
       attrs
       |> Row.create_changeset()
       |> Arca.Repo.insert()
@@ -50,10 +50,10 @@ defmodule Arca.PolicyLog do
   - `:with_consent` - Join each row's consent attribution (default: false)
   """
   @spec list(Prima.Actor.t(), keyword()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :database_error}
-  def list(%Prima.Actor{athanor_id: athanor_id}, opts)
+          {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("PolicyLog.list", fn -> {:ok, do_list(athanor_id, opts)} end)
+    Arca.Repo.Errors.on_file(actor, "PolicyLog.list", fn -> {:ok, do_list(athanor_id, opts)} end)
     |> Arca.Data.project()
   end
 
@@ -127,10 +127,10 @@ defmodule Arca.PolicyLog do
   Returns `{:ok, count}` — or `{:error, :database_error}` when the store cannot answer.
   """
   @spec delete_before(Prima.Actor.t(), DateTime.t()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def delete_before(%Prima.Actor{athanor_id: athanor_id}, %DateTime{} = datetime)
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def delete_before(%Prima.Actor{athanor_id: athanor_id} = actor, %DateTime{} = datetime)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.PolicyLog.delete_before", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.PolicyLog.delete_before", fn ->
       {count, _} =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -143,10 +143,10 @@ defmodule Arca.PolicyLog do
 
   @doc "How many rows `delete_before/2` would remove — the dry-run count."
   @spec count_before(Prima.Actor.t(), DateTime.t()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def count_before(%Prima.Actor{athanor_id: athanor_id}, %DateTime{} = datetime)
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def count_before(%Prima.Actor{athanor_id: athanor_id} = actor, %DateTime{} = datetime)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.PolicyLog.count_before", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.PolicyLog.count_before", fn ->
       count =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -162,9 +162,10 @@ defmodule Arca.PolicyLog do
 
   Platform scope bypasses tenant filtering.
   """
-  @spec get_tenant(Prima.Actor.t(), String.t()) :: map() | nil | {:error, :database_error}
+  @spec get_tenant(Prima.Actor.t(), String.t()) ::
+          map() | nil | {:error, :database_error | :instance_closed}
   def get_tenant(%Prima.Actor{} = actor, id) do
-    Arca.Repo.Errors.with_db_rescue("PolicyLog.get_tenant", fn ->
+    Arca.Repo.Errors.on_file(actor, "PolicyLog.get_tenant", fn ->
       from(l in Row, where: l.id == ^id)
       |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
       |> Arca.Repo.one()
@@ -178,9 +179,9 @@ defmodule Arca.PolicyLog do
   Platform scope bypasses tenant filtering.
   """
   @spec get_by_request_id_tenant(Prima.Actor.t(), String.t()) ::
-          map() | nil | {:error, :database_error}
+          map() | nil | {:error, :database_error | :instance_closed}
   def get_by_request_id_tenant(%Prima.Actor{} = actor, request_id) do
-    Arca.Repo.Errors.with_db_rescue("PolicyLog.get_by_request_id_tenant", fn ->
+    Arca.Repo.Errors.on_file(actor, "PolicyLog.get_by_request_id_tenant", fn ->
       from(l in Row, where: l.request_id == ^request_id, limit: 1)
       |> Arca.QueryHelpers.where_tenant_unless_platform(actor)
       |> Arca.Repo.one()

@@ -6,7 +6,7 @@ defmodule Arca.ScheduleOccurrences do
   Row-plane storage for a schedule's occurrences
   (`Arca.Schemas.ScheduleOccurrence`).
 
-  An occurrence is taken once: `claim/3` advances the schedule's cursor
+  An occurrence is taken once: `claim/4` advances the schedule's cursor
   and inserts the occurrence row in one transaction, so of two claimants
   firing the same due time one holds the row and the other is told
   `:held`. A schedule whose `concurrency` is `forbid` is
@@ -15,7 +15,7 @@ defmodule Arca.ScheduleOccurrences do
   claimed only under the server's live slot, checked in the same
   transaction (`:not_owner` otherwise). The execution's admission moves
   the occurrence to `started` inside its own transaction (`start!/4`,
-  from `Arca.Execution.admit/2`), and only for the opening that claims it:
+  from `Arca.Execution.admit/3`), and only for the opening that claims it:
   a claimant whose claim a recoverer took over (`recover/4`) starts
   nothing, so only the recoverer's re-run runs. A `claimed` occurrence is
   one nothing ever invoked, and the run's end closes it (`finish/6`).
@@ -23,7 +23,7 @@ defmodule Arca.ScheduleOccurrences do
   An occurrence is ended only by the claimant that holds it, for the
   execution it intends to end, and only under the server's live slot:
   `finish/6` and `settle_dead/5` each check the slot inside their locking
-  transaction (`Arca.CronSchedule.slot_fence/0`) and then
+  transaction (`Arca.CronSchedule.slot_fence/1`) and then
   compare-and-set the claimant and the execution, in the one transaction
   that writes the terminal state and the outcome's record. A server whose
   slot a successor took over ends nothing and records nothing, however
@@ -32,8 +32,8 @@ defmodule Arca.ScheduleOccurrences do
   (`:stale`).
 
   `claimed_by` names the OPENING that took the occurrence, its activation
-  (`Arca.ControlPlane.owner/0`): an occurrence is held while its claimant
-  holds the lease (`Arca.ControlPlane.live_member?/1`), and the next
+  (`Arca.ControlPlane.owner/1`): an occurrence is held while its claimant
+  holds the lease (`Arca.ControlPlane.live_member?/2`), and the next
   opening of the same CYFR is another activation, whose recovery may take
   the ended opening's work. Whether the occurrence
   is due, and when it was claimed, are decided on DATABASE time
@@ -43,8 +43,9 @@ defmodule Arca.ScheduleOccurrences do
   matches it in its head; an actor whose athanor is nil or the empty
   string is refused before any query, as `{:error, :no_athanor}` from an
   entry point and as a raise from `start!/4`, which runs inside
-  admission's transaction. `claim/3` takes the schedule it advances and
-  `recoverable/1` is the daemon's read across every athanor. Every row a
+  admission's transaction. `claim/4` takes the schedule it advances and
+  `recoverable/2` is the daemon's read across every athanor, each on the
+  file of the CYFR it takes first (a `t:Prima.Instance.t/0`). Every row a
   function here answers is a plain map (`Arca.Data`).
   """
 
@@ -64,7 +65,8 @@ defmodule Arca.ScheduleOccurrences do
   def open_states, do: @open
 
   @doc """
-  Take the occurrence `schedule.next_run_at` names for the opening
+  Take the occurrence `schedule.next_run_at` names, on `instance`'s file,
+  for the opening
   `claimant` (its activation), and move the cursor past it: `{:ok, occurrence}` when this
   call won it, `:skipped` when the due time was missed and the schedule
   declares `skip` (the cursor moved on, nothing fired), `:held` when it
@@ -114,7 +116,7 @@ defmodule Arca.ScheduleOccurrences do
   Every row, a schedule's and a feed's alike, is claimed only under the
   server's live slot, and only for its owner: the slot is checked inside
   the claim's locking transaction before the cursor moves, and
-  `claimant` must be its owner (`Arca.ControlPlane.claimant!/1`), so a
+  `claimant` must be its owner (`Arca.ControlPlane.claimant!/2`), so a
   server that lost its slot, even while it waited for the transaction's
   write lock, and a claimant of another opening are answered
   `{:error, :not_owner}` with the cursor unmoved and no occurrence
@@ -125,25 +127,26 @@ defmodule Arca.ScheduleOccurrences do
           required(:missed_bound_ms) => non_neg_integer()
         }
 
-  @spec claim(map(), String.t(), cadence()) ::
+  @spec claim(Prima.Instance.t(), map(), String.t(), cadence()) ::
           {:ok, map()}
           | :skipped
           | :held
           | :overlapping
-          | {:error, :not_owner | :database_error}
-  def claim(%{next_run_at: nil}, _claimant, _cadence), do: :held
+          | {:error, :not_owner | :database_error | :instance_closed}
+  def claim(%Prima.Instance{}, %{next_run_at: nil}, _claimant, _cadence), do: :held
 
   def claim(
+        %Prima.Instance{} = instance,
         %{id: id, next_run_at: %DateTime{} = due_for} = schedule,
         claimant,
         %{next_after: next_after, missed_bound_ms: bound_ms}
       )
       when is_binary(id) and is_binary(claimant) and is_function(next_after, 1) and
              is_integer(bound_ms) and bound_ms >= 0 do
-    with :ok <- Arca.ControlPlane.claimable() do
+    with :ok <- Arca.ControlPlane.claimable(instance) do
       athanor_id = Map.fetch!(schedule, :athanor_id)
 
-      Errors.with_db_rescue("ScheduleOccurrences.claim", fn ->
+      Errors.on_file(instance, "ScheduleOccurrences.claim", fn ->
         now = Arca.ServerMetaStorage.now!()
 
         Arca.Repo.locking_transaction(fn ->
@@ -155,7 +158,7 @@ defmodule Arca.ScheduleOccurrences do
           # The claimant is the owner of the slot verified here, or the
           # claim is refused: a scheduler that read an ended opening's
           # activation before a reopening claims nothing for it.
-          claimant = Arca.ControlPlane.claimant!(claimant)
+          claimant = Arca.ControlPlane.claimant!(instance, claimant)
 
           row = due_row(athanor_id, id, due_for, now) || Arca.Repo.rollback(:held)
           horizon = DateTime.add(now, -bound_ms, :millisecond)
@@ -414,11 +417,13 @@ defmodule Arca.ScheduleOccurrences do
           String.t(),
           keyword()
         ) ::
-          {:ok, 1} | {:error, :stale | :not_owner | :no_athanor | :database_error | term()}
+          {:ok, 1}
+          | {:error,
+             :stale | :not_owner | :no_athanor | :database_error | :instance_closed | term()}
   def finish(actor, occurrence_id, claimed_by, execution_id, state, opts \\ [])
 
   def finish(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         occurrence_id,
         claimed_by,
         execution_id,
@@ -435,8 +440,8 @@ defmodule Arca.ScheduleOccurrences do
 
     also = Keyword.get(opts, :also)
 
-    Errors.with_db_rescue("ScheduleOccurrences.finish", fn ->
-      ending(athanor_id, occurrence_id, fn ->
+    Errors.on_file(actor, "ScheduleOccurrences.finish", fn ->
+      ending(actor.instance, athanor_id, occurrence_id, fn ->
         with {:ok, 1} <- ended(query, state),
              :ok <- ran(also, athanor_id, occurrence_id) do
           {:ok, 1}
@@ -450,18 +455,18 @@ defmodule Arca.ScheduleOccurrences do
 
   # An occurrence's end (`finish/6`, `settle_dead/5`): one locking
   # transaction that checks the server's slot
-  # (`Arca.CronSchedule.slot_fence/0`) and only then runs `write`, whose
+  # (`Arca.CronSchedule.slot_fence/1`) and only then runs `write`, whose
   # `{:ok, value}` commits and whose `{:error, reason}` rolls the
   # transaction back (`Arca.Repo.committed/1`). The write lock is held
   # before the slot is read, so a server whose slot was taken over while
   # it waited for the lock writes nothing, and a takeover that starts
   # after the check waits for the end to commit.
   # arca:db-raise-ok inside the caller's rescue
-  defp ending(athanor_id, occurrence_id, write) do
+  defp ending(instance, athanor_id, occurrence_id, write) do
     Arca.Repo.locking_transaction(fn ->
       lock_occurrence(athanor_id, occurrence_id)
 
-      with {:error, reason} <- Arca.CronSchedule.slot_fence(),
+      with {:error, reason} <- Arca.CronSchedule.slot_fence(instance),
            do: Arca.Repo.rollback(reason)
 
       write.() |> Arca.Repo.committed()
@@ -546,10 +551,10 @@ defmodule Arca.ScheduleOccurrences do
   @spec unread(Prima.Actor.t(), String.t()) ::
           {:ok, %{id: String.t(), schedule_id: String.t(), metadata: String.t() | nil}}
           | :none
-          | {:error, :no_athanor | :database_error}
-  def unread(%Prima.Actor{athanor_id: athanor_id}, execution_id)
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def unread(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
-    Errors.with_db_rescue("ScheduleOccurrences.unread", fn ->
+    Errors.on_file(actor, "ScheduleOccurrences.unread", fn ->
       from(o in ScheduleOccurrence,
         join: s in CronSchedule,
         on: s.id == o.schedule_id and s.athanor_id == o.athanor_id,
@@ -576,11 +581,16 @@ defmodule Arca.ScheduleOccurrences do
   holds it started.
   """
   @spec note_read(Prima.Actor.t(), String.t(), String.t(), non_neg_integer()) ::
-          :ok | :unchanged | {:error, :no_athanor | :database_error}
-  def note_read(%Prima.Actor{athanor_id: athanor_id}, occurrence_id, execution_id, revision)
+          :ok | :unchanged | {:error, :no_athanor | :database_error | :instance_closed}
+  def note_read(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        occurrence_id,
+        execution_id,
+        revision
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(occurrence_id) and
              is_binary(execution_id) and is_integer(revision) and revision >= 0 do
-    Errors.with_db_rescue("ScheduleOccurrences.note_read", fn ->
+    Errors.on_file(actor, "ScheduleOccurrences.note_read", fn ->
       from(o in ScheduleOccurrence,
         where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
         where: o.execution_id == ^execution_id and o.state == "started",
@@ -660,11 +670,11 @@ defmodule Arca.ScheduleOccurrences do
   outcomes land in.
   """
   @spec scheduled_for(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, DateTime.t()} | :none | {:error, :no_athanor | :database_error}
-  def scheduled_for(%Prima.Actor{athanor_id: athanor_id}, schedule_id, execution_id)
+          {:ok, DateTime.t()} | :none | {:error, :no_athanor | :database_error | :instance_closed}
+  def scheduled_for(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_id, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) and
              is_binary(execution_id) do
-    Errors.with_db_rescue("ScheduleOccurrences.scheduled_for", fn ->
+    Errors.on_file(actor, "ScheduleOccurrences.scheduled_for", fn ->
       from(o in ScheduleOccurrence,
         where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
         where: o.execution_id == ^execution_id,
@@ -700,11 +710,12 @@ defmodule Arca.ScheduleOccurrences do
   """
   @spec settle_dead(Prima.Actor.t(), String.t(), String.t() | nil, String.t() | nil, keyword()) ::
           {:ok, String.t()}
-          | {:error, :stale | :not_owner | :no_athanor | :database_error | term()}
+          | {:error,
+             :stale | :not_owner | :no_athanor | :database_error | :instance_closed | term()}
   def settle_dead(actor, occurrence_id, claimed_by, execution_id, opts \\ [])
 
   def settle_dead(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         occurrence_id,
         claimed_by,
         execution_id,
@@ -715,8 +726,8 @@ defmodule Arca.ScheduleOccurrences do
              (is_binary(execution_id) or is_nil(execution_id)) and is_list(opts) do
     also = Keyword.get(opts, :also)
 
-    Errors.with_db_rescue("ScheduleOccurrences.settle_dead", fn ->
-      ending(athanor_id, occurrence_id, fn ->
+    Errors.on_file(actor, "ScheduleOccurrences.settle_dead", fn ->
+      ending(actor.instance, athanor_id, occurrence_id, fn ->
         never_invoked =
           athanor_id
           |> open_held_by(occurrence_id, claimed_by)
@@ -801,10 +812,10 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc "The occurrence, by id, within the actor's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
-  def get(%Prima.Actor{athanor_id: athanor_id}, id)
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Errors.with_db_rescue("ScheduleOccurrences.get", fn ->
+    Errors.on_file(actor, "ScheduleOccurrences.get", fn ->
       case Arca.Repo.get_by(ScheduleOccurrence, athanor_id: athanor_id, id: id) do
         nil -> {:error, :not_found}
         row -> {:ok, row}
@@ -817,12 +828,12 @@ defmodule Arca.ScheduleOccurrences do
 
   @doc "The schedule's occurrences within the actor's athanor, newest first."
   @spec list(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :database_error}
+          {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list(actor, schedule_id, opts \\ [])
 
-  def list(%Prima.Actor{athanor_id: athanor_id}, schedule_id, opts)
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_id, opts)
       when is_binary(athanor_id) and athanor_id != "" do
-    Errors.with_db_rescue("ScheduleOccurrences.list", fn ->
+    Errors.on_file(actor, "ScheduleOccurrences.list", fn ->
       limit = Keyword.get(opts, :limit, 20)
 
       {:ok,
@@ -842,17 +853,18 @@ defmodule Arca.ScheduleOccurrences do
   @doc """
   The athanor's `limit:` newest occurrences of rows of kind `schedule`,
   newest due time first (the id breaks a tie), a feed's never among them.
-  Read only while this server still holds its slot (`Arca.Repo.owned/2`),
+  Read only while this server still holds its slot (`Arca.Repo.owned/3`),
   so a server that lost it answers `:not_owner` rather than what its
   store last held.
   """
   @spec recent(Prima.Actor.t(), keyword()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :not_owner | :database_error}
-  def recent(%Prima.Actor{athanor_id: athanor_id}, opts)
+          {:ok, [map()]}
+          | {:error, :no_athanor | :not_owner | :database_error | :instance_closed}
+  def recent(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" do
     limit = Keyword.fetch!(opts, :limit)
 
-    Arca.Repo.owned("ScheduleOccurrences.recent", fn ->
+    Arca.Repo.owned(actor.instance, "ScheduleOccurrences.recent", fn ->
       {:ok,
        Arca.Repo.all(
          from(o in ScheduleOccurrence,
@@ -880,8 +892,9 @@ defmodule Arca.ScheduleOccurrences do
   server holds its slot, as `recent/2` is.
   """
   @spec failing(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :not_owner | :database_error}
-  def failing(%Prima.Actor{athanor_id: athanor_id}, user_id, opts)
+          {:ok, [map()]}
+          | {:error, :no_athanor | :not_owner | :database_error | :instance_closed}
+  def failing(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_list(opts) do
     later =
       from(l in ScheduleOccurrence,
@@ -912,13 +925,16 @@ defmodule Arca.ScheduleOccurrences do
         :error -> query
       end
 
-    Arca.Repo.owned("ScheduleOccurrences.failing", fn -> {:ok, Arca.Repo.all(query)} end)
+    Arca.Repo.owned(actor.instance, "ScheduleOccurrences.failing", fn ->
+      {:ok, Arca.Repo.all(query)}
+    end)
   end
 
   def failing(%Prima.Actor{}, _user_id, _opts), do: {:error, :no_athanor}
 
   @doc """
-  What a server may take over: the occurrences claimed and never invoked
+  What a server may take over on `instance`'s file: the occurrences
+  claimed and never invoked
   (their execution admission never happened, so they run once), and the
   started ones whose execution has ended or was swept while the occurrence
   stayed open (the run's outcome is unknown here: uncertain).
@@ -945,13 +961,13 @@ defmodule Arca.ScheduleOccurrences do
   All three reads seek the occurrences' `(state, claimed_at)` index, so a pass
   reads the open occurrences and never the kept history.
   """
-  @spec recoverable(DateTime.t()) ::
+  @spec recoverable(Prima.Instance.t(), DateTime.t()) ::
           {:ok, %{never_invoked: [map()], lapsed: [map()], lapsed_live: [map()]}}
-          | {:error, :database_error}
+          | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok the daemon's read spans every athanor; each row is
   # acted on under its own schedule's actor.
-  def recoverable(%DateTime{} = claimed_before) do
-    Errors.with_db_rescue("ScheduleOccurrences.recoverable", fn ->
+  def recoverable(%Prima.Instance{} = instance, %DateTime{} = claimed_before) do
+    Errors.on_file(instance, "ScheduleOccurrences.recoverable", fn ->
       live = Arca.ControlPlane.live_owners(Arca.ServerMetaStorage.now!())
       abandoned = abandoned(claimed_before, live)
 
@@ -991,19 +1007,19 @@ defmodule Arca.ScheduleOccurrences do
   abandoned on the next pass.
 
   `claimant` must be the owner of the server's slot, verified in the same
-  locking transaction (`Arca.ControlPlane.claimant!/1`): a server that
+  locking transaction (`Arca.ControlPlane.claimant!/2`): a server that
   lost its slot, or a claimant of another opening, takes nothing,
   `{:error, :not_owner}`.
   """
   @spec recover(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          :ok | :held | {:error, :not_owner | :no_athanor | :database_error}
-  def recover(%Prima.Actor{athanor_id: athanor_id}, occurrence_id, previous, claimant)
+          :ok | :held | {:error, :not_owner | :no_athanor | :database_error | :instance_closed}
+  def recover(%Prima.Actor{athanor_id: athanor_id} = actor, occurrence_id, previous, claimant)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(previous) and
              is_binary(claimant) do
-    with :ok <- Arca.ControlPlane.claimable() do
-      Errors.with_db_rescue("ScheduleOccurrences.recover", fn ->
+    with :ok <- Arca.ControlPlane.claimable(actor.instance) do
+      Errors.on_file(actor, "ScheduleOccurrences.recover", fn ->
         Arca.Repo.locking_transaction(fn ->
-          claimant = Arca.ControlPlane.claimant!(claimant)
+          claimant = Arca.ControlPlane.claimant!(actor.instance, claimant)
 
           from(o in ScheduleOccurrence,
             where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
@@ -1029,9 +1045,9 @@ defmodule Arca.ScheduleOccurrences do
 
   # Occurrences no live opening is holding: the claimant is not the
   # lease's live owner, or the claim is older than the caller's window
-  # whoever made it. `claimed_by` is never null for a row `claim/3` wrote;
+  # whoever made it. `claimed_by` is never null for a row `claim/4` wrote;
   # one that is has no claimant to be alive. The query is built here and
-  # run by `recoverable/1`, which carries the tenancy marker for it.
+  # run by `recoverable/2`, which carries the tenancy marker for it.
   defp abandoned(claimed_before, live) do
     from(o in ScheduleOccurrence,
       where:

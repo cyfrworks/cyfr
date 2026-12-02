@@ -26,14 +26,14 @@ defmodule Arca.Retention.FrameCredentials do
   def unit, do: :days
 
   @impl true
-  def prune(%Prima.Actor{athanor_id: athanor}, days, dry_run)
+  def prune(%Prima.Actor{athanor_id: athanor, instance: instance}, days, dry_run)
       when is_binary(athanor) and athanor != "" and is_integer(days) and days > 0 do
     cutoff = Kind.days_cutoff(days)
     opts = [athanor_id: athanor]
 
     if dry_run,
-      do: Arca.FrameCredentials.count_revoked_before(cutoff, opts),
-      else: Arca.FrameCredentials.delete_revoked_before(cutoff, opts)
+      do: Arca.FrameCredentials.count_revoked_before(instance, cutoff, opts),
+      else: Arca.FrameCredentials.delete_revoked_before(instance, cutoff, opts)
   end
 
   def prune(%Prima.Actor{}, _days, _dry_run), do: {:error, :no_athanor}

@@ -85,7 +85,7 @@ defmodule Arca.StorageGC do
   @default_grace_ms :timer.hours(24)
   @default_limit 200
 
-  @type refusal :: {:error, :no_athanor | :unavailable}
+  @type refusal :: {:error, :no_athanor | :unavailable | :instance_closed}
   @type revision_key :: {root :: String.t(), unit_key :: String.t(), revision :: String.t()}
 
   @typedoc """
@@ -140,46 +140,48 @@ defmodule Arca.StorageGC do
   """
   @spec sweep(Prima.Actor.t(), keyword()) :: {:ok, report()} | {:error, term()} | refusal()
   def sweep(%Prima.Actor{} = actor, opts \\ []) do
-    started = System.monotonic_time(:millisecond)
+    Arca.Instance.bind(actor.instance, fn ->
+      started = System.monotonic_time(:millisecond)
 
-    with {:ok, athanor} <- tenant(actor),
-         {:ok, {now, _grace_ms}} <- clock(opts),
-         opts = Keyword.put(opts, :now, now),
-         {:ok, roots, listing} <- snapshot(actor),
-         {:ok, candidates} <- candidates(actor, roots, Keyword.put(opts, :listing, listing)) do
-      limit = Keyword.get(opts, :limit, @default_limit)
-      dry_run = Keyword.get(opts, :dry_run, false)
+      with {:ok, athanor} <- tenant(actor),
+           {:ok, {now, _grace_ms}} <- clock(opts),
+           opts = Keyword.put(opts, :now, now),
+           {:ok, roots, listing} <- snapshot(actor),
+           {:ok, candidates} <- candidates(actor, roots, Keyword.put(opts, :listing, listing)) do
+        limit = Keyword.get(opts, :limit, @default_limit)
+        dry_run = Keyword.get(opts, :dry_run, false)
 
-      report =
-        %{
-          examined: map_size(listing.groups),
-          collected: 0,
-          kept: %{},
-          unaged: 0,
-          unrecognized: listing.unrecognized,
-          errors: []
-        }
-        |> collect_each(actor, Enum.take(candidates, limit), opts, dry_run)
+        report =
+          %{
+            examined: map_size(listing.groups),
+            collected: 0,
+            kept: %{},
+            unaged: 0,
+            unrecognized: listing.unrecognized,
+            errors: []
+          }
+          |> collect_each(actor, Enum.take(candidates, limit), opts, dry_run)
 
-      report =
-        if dry_run,
-          do: report,
-          else: date_unaged(report, actor, listing, roots, now)
+        report =
+          if dry_run,
+            do: report,
+            else: date_unaged(report, actor, listing, roots, now)
 
-      :telemetry.execute(
-        [:cyfr, :storage_gc, :sweep],
-        %{
-          examined: report.examined,
-          collected: report.collected,
-          kept: report.kept |> Map.values() |> Enum.sum(),
-          errors: length(report.errors),
-          duration_ms: System.monotonic_time(:millisecond) - started
-        },
-        %{athanor_id: athanor, dry_run: dry_run}
-      )
+        :telemetry.execute(
+          [:cyfr, :storage_gc, :sweep],
+          %{
+            examined: report.examined,
+            collected: report.collected,
+            kept: report.kept |> Map.values() |> Enum.sum(),
+            errors: length(report.errors),
+            duration_ms: System.monotonic_time(:millisecond) - started
+          },
+          %{athanor_id: athanor, dry_run: dry_run}
+        )
 
-      {:ok, report}
-    end
+        {:ok, report}
+      end
+    end)
   end
 
   @doc """
@@ -190,7 +192,9 @@ defmodule Arca.StorageGC do
   """
   @spec roots(Prima.Actor.t()) :: {:ok, roots()} | {:error, term()} | refusal()
   def roots(%Prima.Actor{} = actor) do
-    with {:ok, roots, _listing} <- snapshot(actor), do: {:ok, roots}
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, roots, _listing} <- snapshot(actor), do: {:ok, roots}
+    end)
   end
 
   # Step 1 and step 2 off one listing: the rows, then the keys.
@@ -229,30 +233,32 @@ defmodule Arca.StorageGC do
   @spec candidates(Prima.Actor.t(), roots(), keyword()) ::
           {:ok, [candidate()]} | {:error, term()} | refusal()
   def candidates(%Prima.Actor{} = actor, %{current: _, drafts: _} = roots, opts \\ []) do
-    with {:ok, _athanor} <- tenant(actor),
-         {:ok, {now, grace_ms}} <- clock(opts),
-         {:ok, listing} <- given_listing(actor, opts) do
-      inner = internal_actor(actor)
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, _athanor} <- tenant(actor),
+           {:ok, {now, grace_ms}} <- clock(opts),
+           {:ok, listing} <- given_listing(actor, opts) do
+        inner = internal_actor(actor)
 
-      found =
-        for {{root, key, revision} = id, keys} <- listing.groups,
-            not MapSet.member?(roots.current, id),
-            unit = UnitLocator.unit_path(root, key),
-            {:ok, marker?} = {:ok, marker?(keys)},
-            not (marker? and live_draft?(Map.get(roots.drafts, {root, key}), now, grace_ms)),
-            older_than?(aged_from(inner, unit, revision, marker?, roots), now, grace_ms) do
-          %{
-            root: root,
-            unit_key: key,
-            unit: unit,
-            revision: revision,
-            prefix: UnitLocator.revision_prefix(unit, revision),
-            marker?: marker?
-          }
-        end
+        found =
+          for {{root, key, revision} = id, keys} <- listing.groups,
+              not MapSet.member?(roots.current, id),
+              unit = UnitLocator.unit_path(root, key),
+              {:ok, marker?} = {:ok, marker?(keys)},
+              not (marker? and live_draft?(Map.get(roots.drafts, {root, key}), now, grace_ms)),
+              older_than?(aged_from(inner, unit, revision, marker?, roots), now, grace_ms) do
+            %{
+              root: root,
+              unit_key: key,
+              unit: unit,
+              revision: revision,
+              prefix: UnitLocator.revision_prefix(unit, revision),
+              marker?: marker?
+            }
+          end
 
-      {:ok, Enum.sort_by(found, & &1.revision)}
-    end
+        {:ok, Enum.sort_by(found, & &1.revision)}
+      end
+    end)
   end
 
   @doc """
@@ -269,16 +275,18 @@ defmodule Arca.StorageGC do
           | refusal()
   def collect(%Prima.Actor{} = actor, %{unit: unit, revision: revision} = candidate, opts \\ [])
       when is_binary(revision) do
-    with {:ok, athanor} <- tenant(actor),
-         {:ok, {now, grace_ms}} <- clock(opts) do
-      inner = internal_actor(actor)
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, athanor} <- tenant(actor),
+           {:ok, {now, grace_ms}} <- clock(opts) do
+        inner = internal_actor(actor)
 
-      with :ok <- retire_dead_draft(actor, athanor, candidate, now, grace_ms),
-           :ok <- unrooted(athanor, inner, candidate, now, grace_ms),
-           :ok <- outside_replacement_grace(athanor, candidate, now, grace_ms) do
-        delete_prefix(inner, unit, revision)
+        with :ok <- retire_dead_draft(actor, athanor, candidate, now, grace_ms),
+             :ok <- unrooted(athanor, inner, candidate, now, grace_ms),
+             :ok <- outside_replacement_grace(athanor, candidate, now, grace_ms) do
+          delete_prefix(inner, unit, revision)
+        end
       end
-    end
+    end)
   end
 
   # ---------------------------------------------------------------------------
@@ -616,9 +624,15 @@ defmodule Arca.StorageGC do
   # attribution only. The server's own actor NARROWED to this athanor:
   # `system: true` is what lets the sweep write the date files under a
   # reserved root, and `scope: :athanor` is what keeps its
-  # listings inside the one athanor. A bare `Prima.Actor.system/0` here
-  # would widen every sweep to platform scope with nothing to fail.
-  defp internal_actor(%Prima.Actor{athanor_id: athanor}) do
-    %{Prima.Actor.system() | athanor_id: athanor, scope: :athanor, user_id: "_storage_gc"}
+  # listings inside the one athanor. A bare `Prima.Actor.system/1` here
+  # would widen every sweep to platform scope with nothing to fail. The
+  # CYFR is the caller's.
+  defp internal_actor(%Prima.Actor{instance: instance, athanor_id: athanor}) do
+    %{
+      Prima.Actor.system(instance)
+      | athanor_id: athanor,
+        scope: :athanor,
+        user_id: "_storage_gc"
+    }
   end
 end

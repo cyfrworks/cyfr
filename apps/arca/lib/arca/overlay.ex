@@ -8,7 +8,7 @@ defmodule Arca.Overlay do
   shipped default.
 
   An ADAPTER DECORATOR, not a facade layer: this module implements the
-  `Arca.Storage` behaviour, wrapping the configured tenant adapter. Every
+  `Arca.Storage` behaviour, wrapping the bound CYFR's tenant adapter. Every
   read answers from the athanor's tree alone; the seed tree — install
   media, read-only, on local disk — is where shipped units are copied
   FROM: at provisioning (`materialize_shipped/2`), and when a person
@@ -410,7 +410,7 @@ defmodule Arca.Overlay do
 
   @impl true
   def delete(%Prima.Actor{} = actor, path) do
-    with :ok <- deletable(path) do
+    with :ok <- deletable(actor, path) do
       case {at_unit(path), whole_unit(path)} do
         {nil, {unit, rel}} ->
           ordinary_edit(actor, unit, rel, :delete)
@@ -427,7 +427,7 @@ defmodule Arca.Overlay do
 
   @impl true
   def delete_tree(%Prima.Actor{} = actor, path) do
-    with :ok <- deletable(path),
+    with :ok <- deletable(actor, path),
          :ok <- tree_deletable(actor, path) do
       case {at_unit(path), whole_unit(path)} do
         {nil, {unit, rel}} -> ordinary_edit(actor, unit, rel, :delete_tree)
@@ -1012,22 +1012,24 @@ defmodule Arca.Overlay do
   @spec read_subtree(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, [{Arca.Storage.path(), binary()}]} | {:error, term()}
   def read_subtree(%Prima.Actor{} = actor, path) do
-    case Arca.Storage.locate(path) do
-      :not_overlaid ->
-        Arca.Storage.read_subtree_via(tenant(), actor, path)
+    Arca.Instance.bind(actor.instance, fn ->
+      case Arca.Storage.locate(path) do
+        :not_overlaid ->
+          Arca.Storage.read_subtree_via(tenant(), actor, path)
 
-      :above_unit ->
-        if UnitLocator.staging?(path),
-          do: Arca.Storage.read_subtree_via(tenant(), actor, path),
-          else: subtree_above_units(actor, path)
+        :above_unit ->
+          if UnitLocator.staging?(path),
+            do: Arca.Storage.read_subtree_via(tenant(), actor, path),
+            else: subtree_above_units(actor, path)
 
-      loc ->
-        case revision_of(actor, loc) do
-          {:ok, revision} -> unit_subtree(actor, loc, revision, path)
-          {:error, :not_found} -> {:ok, []}
-          {:error, _} = error -> error
-        end
-    end
+        loc ->
+          case revision_of(actor, loc) do
+            {:ok, revision} -> unit_subtree(actor, loc, revision, path)
+            {:error, :not_found} -> {:ok, []}
+            {:error, _} = error -> error
+          end
+      end
+    end)
   end
 
   # Above the units: the tenant's own leaves under the path — nothing of
@@ -1119,17 +1121,19 @@ defmodule Arca.Overlay do
   @spec unit_status(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, unit_status()} | {:error, term()}
   def unit_status(%Prima.Actor{} = actor, path) do
-    case Arca.Storage.locate(path) do
-      loc when loc in [:not_overlaid, :above_unit] ->
-        {:ok, :absent}
+    Arca.Instance.bind(actor.instance, fn ->
+      case Arca.Storage.locate(path) do
+        loc when loc in [:not_overlaid, :above_unit] ->
+          {:ok, :absent}
 
-      loc ->
-        # The same classification the batch form applies over its listed
-        # keys — the parity test in overlay_test pins the two together.
-        with {:ok, held} <- held_state(actor, loc) do
-          {:ok, classify(held, seed_unit_present?(loc))}
-        end
-    end
+        loc ->
+          # The same classification the batch form applies over its listed
+          # keys — the parity test in overlay_test pins the two together.
+          with {:ok, held} <- held_state(actor, loc) do
+            {:ok, classify(held, seed_unit_present?(actor, loc))}
+          end
+      end
+    end)
   end
 
   @doc """
@@ -1144,45 +1148,47 @@ defmodule Arca.Overlay do
   @spec unit_statuses(Prima.Actor.t(), String.t()) ::
           {:ok, %{Arca.Storage.path() => unit_status()}} | {:error, term()}
   def unit_statuses(%Prima.Actor{} = actor, root) when is_binary(root) do
-    if root in Arca.Storage.overlay_roots() do
-      with {:ok, pointers} <- StorageUnits.current_under(actor, root),
-           {:ok, staged} <- tenant().list_recursive(actor, UnitLocator.staging_area(root)),
-           {:ok, seed_leaves} <- seed_list_recursive([root]) do
-        staged = MapSet.new(staged)
-        seed_locs = MapSet.new(for leaf <- seed_leaves, loc = leaf_loc(leaf), do: loc)
+    Arca.Instance.bind(actor.instance, fn ->
+      if root in Arca.Storage.overlay_roots() do
+        with {:ok, pointers} <- StorageUnits.current_under(actor, root),
+             {:ok, staged} <- tenant().list_recursive(actor, UnitLocator.staging_area(root)),
+             {:ok, seed_leaves} <- seed_list_recursive(actor, [root]) do
+          staged = MapSet.new(staged)
+          seed_locs = MapSet.new(for leaf <- seed_leaves, loc = leaf_loc(leaf), do: loc)
 
-        # A row the grammar no longer names as a unit is an orphan of a
-        # release that changed it (`orphan_units/2`), and no status.
-        committed =
-          for {key, %{current_revision: revision}} <- pointers,
-              unit = UnitLocator.unit_path(root, key),
-              named_unit?(unit),
-              into: %{},
-              do: {Arca.Storage.locate(unit), revision}
+          # A row the grammar no longer names as a unit is an orphan of a
+          # release that changed it (`orphan_units/2`), and no status.
+          committed =
+            for {key, %{current_revision: revision}} <- pointers,
+                unit = UnitLocator.unit_path(root, key),
+                named_unit?(unit),
+                into: %{},
+                do: {Arca.Storage.locate(unit), revision}
 
-        all_locs = MapSet.union(seed_locs, MapSet.new(Map.keys(committed)))
+          all_locs = MapSet.union(seed_locs, MapSet.new(Map.keys(committed)))
 
-        statuses =
-          Map.new(all_locs, fn loc ->
-            held =
-              case Map.fetch(committed, loc) do
-                {:ok, revision} ->
-                  if MapSet.member?(staged, completion_in(loc, revision)),
-                    do: :complete,
-                    else: :partial
+          statuses =
+            Map.new(all_locs, fn loc ->
+              held =
+                case Map.fetch(committed, loc) do
+                  {:ok, revision} ->
+                    if MapSet.member?(staged, completion_in(loc, revision)),
+                      do: :complete,
+                      else: :partial
 
-                :error ->
-                  :empty
-              end
+                  :error ->
+                    :empty
+                end
 
-            {unit_of(loc), classify(held, MapSet.member?(seed_locs, loc))}
-          end)
+              {unit_of(loc), classify(held, MapSet.member?(seed_locs, loc))}
+            end)
 
-        {:ok, statuses}
+          {:ok, statuses}
+        end
+      else
+        {:ok, %{}}
       end
-    else
-      {:ok, %{}}
-    end
+    end)
   end
 
   # What the athanor holds of one unit: `:complete` when its row is
@@ -1245,25 +1251,27 @@ defmodule Arca.Overlay do
            }}
           | {:error, term()}
   def diff_unit(%Prima.Actor{} = actor, path) do
-    case Arca.Storage.locate(path) do
-      :not_overlaid ->
-        {:error, :not_overlaid}
+    Arca.Instance.bind(actor.instance, fn ->
+      case Arca.Storage.locate(path) do
+        :not_overlaid ->
+          {:error, :not_overlaid}
 
-      :above_unit ->
-        {:error, :not_a_unit}
+        :above_unit ->
+          {:error, :not_a_unit}
 
-      {:file, unit} = loc ->
-        with {:ok, tenant_pairs} <- file_pairs(fn -> held_file(actor, loc) end),
-             {:ok, seed_pairs} <- file_pairs(fn -> seed_get(unit) end) do
-          {:ok, diff_pairs(tenant_pairs, seed_pairs)}
-        end
+        {:file, unit} = loc ->
+          with {:ok, tenant_pairs} <- file_pairs(fn -> held_file(actor, loc) end),
+               {:ok, seed_pairs} <- file_pairs(fn -> seed_get(actor, unit) end) do
+            {:ok, diff_pairs(tenant_pairs, seed_pairs)}
+          end
 
-      {:dir, unit, _sentinel} = loc ->
-        with {:ok, tenant_pairs} <- subtree_pairs(fn -> held_subtree(actor, loc) end),
-             {:ok, seed_pairs} <- subtree_pairs(fn -> seed_read_subtree(unit) end) do
-          {:ok, diff_pairs(tenant_pairs, seed_pairs)}
-        end
-    end
+        {:dir, unit, _sentinel} = loc ->
+          with {:ok, tenant_pairs} <- subtree_pairs(fn -> held_subtree(actor, loc) end),
+               {:ok, seed_pairs} <- subtree_pairs(fn -> seed_read_subtree(actor, unit) end) do
+            {:ok, diff_pairs(tenant_pairs, seed_pairs)}
+          end
+      end
+    end)
   end
 
   # The athanor's side of a diff: the committed revision's objects, read
@@ -1313,23 +1321,25 @@ defmodule Arca.Overlay do
   @spec pull_shipped(Prima.Actor.t(), Arca.Storage.path(), keyword()) ::
           :ok | {:error, :not_shipped | :not_a_unit | :not_overlaid | term()}
   def pull_shipped(%Prima.Actor{} = actor, unit, opts \\ []) when is_list(opts) do
-    case Arca.Storage.locate(unit) do
-      loc when loc in [:not_overlaid, :above_unit] ->
-        {:error, :not_overlaid}
+    Arca.Instance.bind(actor.instance, fn ->
+      case Arca.Storage.locate(unit) do
+        loc when loc in [:not_overlaid, :above_unit] ->
+          {:error, :not_overlaid}
 
-      loc ->
-        cond do
-          unit_of(loc) != unit -> {:error, :not_a_unit}
-          not seed_unit_present?(loc) -> {:error, :not_shipped}
-          true -> do_pull_shipped(actor, loc, Keyword.take(opts, [:claim]))
-        end
-    end
+        loc ->
+          cond do
+            unit_of(loc) != unit -> {:error, :not_a_unit}
+            not seed_unit_present?(actor, loc) -> {:error, :not_shipped}
+            true -> do_pull_shipped(actor, loc, Keyword.take(opts, [:claim]))
+          end
+      end
+    end)
   end
 
   defp do_pull_shipped(actor, {:dir, unit, sentinel}, claim) do
     seed_dir = seed(unit)
 
-    with :ok <- seed_sentinel_present(seed_dir, sentinel),
+    with :ok <- seed_sentinel_present(actor, seed_dir, sentinel),
          {:ok, _written} <-
            commit_unit(
              actor,
@@ -1343,7 +1353,7 @@ defmodule Arca.Overlay do
   end
 
   defp do_pull_shipped(actor, {:file, unit}, claim) do
-    with {:ok, bytes} <- seed_get(unit),
+    with {:ok, bytes} <- seed_get(actor, unit),
          {:ok, _written} <-
            commit_unit(actor, unit, {:files, [{[], bytes}]}, [cap: :exempt] ++ claim) do
       Logger.info("[Arca.Overlay] copied shipped #{Enum.join(unit, "/")} for #{actor.athanor_id}")
@@ -1403,18 +1413,20 @@ defmodule Arca.Overlay do
   @spec drop_unit(Prima.Actor.t(), Arca.Storage.path()) ::
           {:ok, :deleted} | {:error, :bundled | :not_found | :not_overlaid | term()}
   def drop_unit(%Prima.Actor{} = actor, path) do
-    case Arca.Storage.locate(path) do
-      loc when loc in [:not_overlaid, :above_unit] ->
-        {:error, :not_overlaid}
+    Arca.Instance.bind(actor.instance, fn ->
+      case Arca.Storage.locate(path) do
+        loc when loc in [:not_overlaid, :above_unit] ->
+          {:error, :not_overlaid}
 
-      loc ->
-        case unit_status(actor, path) do
-          {:ok, :own} -> with :ok <- delete_unit(actor, loc), do: {:ok, :deleted}
-          {:ok, :shipped} -> {:error, :bundled}
-          {:ok, _available_or_absent} -> {:error, :not_found}
-          {:error, _} = error -> error
-        end
-    end
+        loc ->
+          case unit_status(actor, path) do
+            {:ok, :own} -> with :ok <- delete_unit(actor, loc), do: {:ok, :deleted}
+            {:ok, :shipped} -> {:error, :bundled}
+            {:ok, _available_or_absent} -> {:error, :not_found}
+            {:error, _} = error -> error
+          end
+      end
+    end)
   end
 
   @doc """
@@ -1439,28 +1451,30 @@ defmodule Arca.Overlay do
   @spec orphan_units(Prima.Actor.t(), String.t()) ::
           {:ok, [{Arca.Storage.path(), [{Arca.Storage.path(), binary()}]}]} | {:error, term()}
   def orphan_units(%Prima.Actor{} = actor, root) when is_binary(root) do
-    internal = internal_actor(actor)
+    Arca.Instance.bind(actor.instance, fn ->
+      internal = internal_actor(actor)
 
-    with {:ok, pointers} <- StorageUnits.current_under(actor, root) do
-      pointers
-      |> Enum.sort()
-      |> Enum.map(fn {key, %{current_revision: revision}} ->
-        {UnitLocator.unit_path(root, key), revision}
-      end)
-      |> Enum.reject(fn {unit, _revision} -> named_unit?(unit) end)
-      |> Enum.reduce_while({:ok, []}, fn {unit, revision}, {:ok, acc} ->
-        # The row's shape is gone with its grammar: read its prefix as a
-        # directory's, which a file unit's one object answers as `[]`.
-        case orphan_pairs(internal, unit, revision) do
-          {:ok, pairs} -> {:cont, {:ok, [{unit, pairs} | acc]}}
-          {:error, _} = error -> {:halt, error}
+      with {:ok, pointers} <- StorageUnits.current_under(actor, root) do
+        pointers
+        |> Enum.sort()
+        |> Enum.map(fn {key, %{current_revision: revision}} ->
+          {UnitLocator.unit_path(root, key), revision}
+        end)
+        |> Enum.reject(fn {unit, _revision} -> named_unit?(unit) end)
+        |> Enum.reduce_while({:ok, []}, fn {unit, revision}, {:ok, acc} ->
+          # The row's shape is gone with its grammar: read its prefix as a
+          # directory's, which a file unit's one object answers as `[]`.
+          case orphan_pairs(internal, unit, revision) do
+            {:ok, pairs} -> {:cont, {:ok, [{unit, pairs} | acc]}}
+            {:error, _} = error -> {:halt, error}
+          end
+        end)
+        |> case do
+          {:ok, orphans} -> {:ok, Enum.reverse(orphans)}
+          error -> error
         end
-      end)
-      |> case do
-        {:ok, orphans} -> {:ok, Enum.reverse(orphans)}
-        error -> error
       end
-    end
+    end)
   end
 
   @doc """
@@ -1471,7 +1485,9 @@ defmodule Arca.Overlay do
   """
   @spec drop_orphan(Prima.Actor.t(), Arca.Storage.path()) :: :ok | {:error, term()}
   def drop_orphan(%Prima.Actor{} = actor, unit) do
-    if named_unit?(unit), do: {:error, :not_an_orphan}, else: removal(actor, unit)
+    if named_unit?(unit),
+      do: {:error, :not_an_orphan},
+      else: Arca.Instance.bind(actor.instance, fn -> removal(actor, unit) end)
   end
 
   defp named_unit?(unit) do
@@ -1564,43 +1580,45 @@ defmodule Arca.Overlay do
   @spec commit_unit(Prima.Actor.t(), Arca.Storage.path(), commit_source(), keyword()) ::
           {:ok, [Arca.Storage.path()]} | {:error, term()}
   def commit_unit(%Prima.Actor{} = actor, unit, source, opts) do
-    cap = Keyword.fetch!(opts, :cap)
-    override = Keyword.get(opts, :sentinel)
+    Arca.Instance.bind(actor.instance, fn ->
+      cap = Keyword.fetch!(opts, :cap)
+      override = Keyword.get(opts, :sentinel)
 
-    loc =
-      case Arca.Storage.locate(unit) do
-        {:file, ^unit} = loc ->
-          file_unit_source!(unit, source, override)
-          loc
+      loc =
+        case Arca.Storage.locate(unit) do
+          {:file, ^unit} = loc ->
+            file_unit_source!(unit, source, override)
+            loc
 
-        {:dir, ^unit, _sentinel} = loc ->
-          loc
+          {:dir, ^unit, _sentinel} = loc ->
+            loc
 
-        other ->
-          raise ArgumentError,
-                "commit_unit needs a unit path; the unit locates to #{Prima.LoggerContext.shape(other)}"
+          other ->
+            raise ArgumentError,
+                  "commit_unit needs a unit path; the unit locates to #{Prima.LoggerContext.shape(other)}"
+        end
+
+      internal = internal_actor(actor)
+      if_absent = Keyword.get(opts, :if_absent, false)
+
+      # Resolved before the draft and before any write: a commit that could
+      # never be completed must not write a byte or hold the unit.
+      with {:ok, entries} <- entries(internal, loc, source, override),
+           :ok <- check_commit_cap(actor, cap) do
+        actor
+        |> write(
+          internal,
+          loc,
+          fn draft ->
+            if if_absent and occupied?(draft),
+              do: {:error, :exists},
+              else: {:ok, entries}
+          end,
+          Keyword.take(opts, [:claim])
+        )
+        |> created(if_absent, actor, loc)
       end
-
-    internal = internal_actor(actor)
-    if_absent = Keyword.get(opts, :if_absent, false)
-
-    # Resolved before the draft and before any write: a commit that could
-    # never be completed must not write a byte or hold the unit.
-    with {:ok, entries} <- entries(internal, loc, source, override),
-         :ok <- check_commit_cap(actor, cap) do
-      actor
-      |> write(
-        internal,
-        loc,
-        fn draft ->
-          if if_absent and occupied?(draft),
-            do: {:error, :exists},
-            else: {:ok, entries}
-        end,
-        Keyword.take(opts, [:claim])
-      )
-      |> created(if_absent, actor, loc)
-    end
+    end)
   end
 
   # A create refused the draft because another writer holds it: the unit
@@ -1660,28 +1678,30 @@ defmodule Arca.Overlay do
         opts
       )
       when is_list(files) do
-    cap = Keyword.fetch!(opts, :cap)
+    Arca.Instance.bind(actor.instance, fn ->
+      cap = Keyword.fetch!(opts, :cap)
 
-    case Arca.Storage.locate(unit) do
-      {:dir, ^unit, sentinel} = loc when top != sentinel ->
-        internal = internal_actor(actor)
+      case Arca.Storage.locate(unit) do
+        {:dir, ^unit, sentinel} = loc when top != sentinel ->
+          internal = internal_actor(actor)
 
-        with :ok <- subtree_files(files),
-             :ok <- check_commit_cap(actor, cap),
-             {:ok, _written} <-
-               write(actor, internal, loc, fn draft ->
-                 if draft.state == "committed",
-                   do: carried_entries(internal, loc, subtree, files),
-                   else: {:error, :not_found}
-               end) do
-          :ok
-        end
+          with :ok <- subtree_files(files),
+               :ok <- check_commit_cap(actor, cap),
+               {:ok, _written} <-
+                 write(actor, internal, loc, fn draft ->
+                   if draft.state == "committed",
+                     do: carried_entries(internal, loc, subtree, files),
+                     else: {:error, :not_found}
+                 end) do
+            :ok
+          end
 
-      other ->
-        raise ArgumentError,
-              "replace_subtree needs a directory unit and a subtree other than its sentinel; " <>
-                "the unit locates to #{Prima.LoggerContext.shape(other)}"
-    end
+        other ->
+          raise ArgumentError,
+                "replace_subtree needs a directory unit and a subtree other than its sentinel; " <>
+                  "the unit locates to #{Prima.LoggerContext.shape(other)}"
+      end
+    end)
   end
 
   defp subtree_files(files) do
@@ -1726,13 +1746,15 @@ defmodule Arca.Overlay do
           {:ok, :repaired | :nothing_pending}
           | {:error, :staged_incomplete | :stale_writer | :not_found | term()}
   def repair_unit(%Prima.Actor{} = actor, unit) do
-    case Arca.Storage.locate(unit) do
-      loc when loc in [:not_overlaid, :above_unit] ->
-        {:error, :not_overlaid}
+    Arca.Instance.bind(actor.instance, fn ->
+      case Arca.Storage.locate(unit) do
+        loc when loc in [:not_overlaid, :above_unit] ->
+          {:error, :not_overlaid}
 
-      loc ->
-        if unit_of(loc) == unit, do: repair(actor, loc), else: {:error, :not_a_unit}
-    end
+        loc ->
+          if unit_of(loc) == unit, do: repair(actor, loc), else: {:error, :not_a_unit}
+      end
+    end)
   end
 
   defp repair(actor, loc) do
@@ -1822,13 +1844,15 @@ defmodule Arca.Overlay do
              | {:reserved_path, Arca.Storage.path()}
              | term()}
   def update(%Prima.Actor{} = actor, path, fun) when is_function(fun, 1) do
-    with :ok <- reserved(path) do
-      case {Arca.Storage.locate(path), whole_unit(path)} do
-        {loc, _whole} when loc in [:not_overlaid, :above_unit] -> {:error, :not_overlaid}
-        {_inside, {unit, rel}} -> ordinary_edit(actor, unit, rel, {:rewrite, fun})
-        {_inside_a_unit, nil} -> compare_and_set(actor, path, fun, 1)
+    Arca.Instance.bind(actor.instance, fn ->
+      with :ok <- reserved(path) do
+        case {Arca.Storage.locate(path), whole_unit(path)} do
+          {loc, _whole} when loc in [:not_overlaid, :above_unit] -> {:error, :not_overlaid}
+          {_inside, {unit, rel}} -> ordinary_edit(actor, unit, rel, {:rewrite, fun})
+          {_inside_a_unit, nil} -> compare_and_set(actor, path, fun, 1)
+        end
       end
-    end
+    end)
   end
 
   defp compare_and_set(actor, path, fun, attempt) do
@@ -1905,34 +1929,36 @@ defmodule Arca.Overlay do
         ) :: :ok | {:error, term()}
   def edit_unit(%Prima.Actor{} = actor, unit, fun, opts \\ [])
       when is_function(fun, 1) and is_list(opts) do
-    loc =
-      case Arca.Storage.locate(unit) do
-        {:dir, ^unit, _sentinel} = loc ->
-          loc
+    Arca.Instance.bind(actor.instance, fn ->
+      loc =
+        case Arca.Storage.locate(unit) do
+          {:dir, ^unit, _sentinel} = loc ->
+            loc
 
-        other ->
-          raise ArgumentError,
-                "edit_unit needs a directory unit's path; it locates to " <>
-                  Prima.LoggerContext.shape(other)
+          other ->
+            raise ArgumentError,
+                  "edit_unit needs a directory unit's path; it locates to " <>
+                    Prima.LoggerContext.shape(other)
+        end
+
+      internal = internal_actor(actor)
+
+      gate = fn draft ->
+        with {:ok, current} <- committed_pairs(internal, loc, draft),
+             {:ok, next} <- fun.(current),
+             :ok <- check_commit_cap(actor, {:checked, added_bytes(current, next)}),
+             do: whole_entries(loc, next)
       end
 
-    internal = internal_actor(actor)
+      case write(actor, internal, loc, gate, Keyword.take(opts, [:claim])) do
+        {:ok, _relatives} ->
+          Arca.Usage.invalidate(actor)
+          :ok
 
-    gate = fn draft ->
-      with {:ok, current} <- committed_pairs(internal, loc, draft),
-           {:ok, next} <- fun.(current),
-           :ok <- check_commit_cap(actor, {:checked, added_bytes(current, next)}),
-           do: whole_entries(loc, next)
-    end
-
-    case write(actor, internal, loc, gate, Keyword.take(opts, [:claim])) do
-      {:ok, _relatives} ->
-        Arca.Usage.invalidate(actor)
-        :ok
-
-      {:error, _} = refused ->
-        refused
-    end
+        {:error, _} = refused ->
+          refused
+      end
+    end)
   end
 
   # The unit a write inside lands in whole, and the path inside it: a
@@ -2436,11 +2462,11 @@ defmodule Arca.Overlay do
   # Narrowed, never widened: the server's own actor with this athanor and
   # `scope: :athanor`, so the internal write keeps the system authority it
   # needs for the reserved roots and gives up the cross-tenant read. A bare
-  # `Prima.Actor.system/0` here would put every internal overlay write on
-  # platform scope, and no test would fail.
-  defp internal_actor(%Prima.Actor{athanor_id: athanor_id}) do
+  # `Prima.Actor.system/1` here would put every internal overlay write on
+  # platform scope, and no test would fail. The CYFR is the caller's.
+  defp internal_actor(%Prima.Actor{instance: instance, athanor_id: athanor_id}) do
     %{
-      Prima.Actor.system()
+      Prima.Actor.system(instance)
       | athanor_id: athanor_id,
         scope: :athanor,
         user_id: "_overlay"
@@ -2494,14 +2520,14 @@ defmodule Arca.Overlay do
   # (`reserved/1`). A file inside a directory unit deletes as an edit;
   # the athanor's own unit deletes normally. Only the internal-write scope
   # is exempt.
-  defp deletable(path) do
+  defp deletable(actor, path) do
     if internal_writes?() do
       :ok
     else
       with :ok <- reserved(path) do
         case Arca.Storage.locate(path) do
-          {:file, unit} = loc when unit == path -> refuse_shipped(loc)
-          {:dir, unit, _sentinel} = loc when unit == path -> refuse_shipped(loc)
+          {:file, unit} = loc when unit == path -> refuse_shipped(actor, loc)
+          {:dir, unit, _sentinel} = loc when unit == path -> refuse_shipped(actor, loc)
           _inside_above_or_outside -> :ok
         end
       end
@@ -2528,22 +2554,22 @@ defmodule Arca.Overlay do
       else: :ok
   end
 
-  defp refuse_shipped(loc) do
-    if seed_unit_present?(loc), do: {:error, :bundled}, else: :ok
+  defp refuse_shipped(actor, loc) do
+    if seed_unit_present?(actor, loc), do: {:error, :bundled}, else: :ok
   end
 
   # ---------------------------------------------------------------------------
   # Internals
   # ---------------------------------------------------------------------------
 
-  # The inner tenant adapter — the configured one. This module is the
-  # decorator the facade always wraps around it; configured as the
-  # adapter itself it would recurse without bound, so refuse loudly.
+  # The inner tenant adapter — the bound CYFR's. This module is the
+  # decorator the facade always wraps around it; named as the adapter
+  # itself it would recurse without bound, so refuse loudly.
   defp tenant do
     case Arca.Storage.configured_adapter() do
       __MODULE__ ->
         raise ArgumentError,
-              ":storage_adapter must name a real adapter (Local or S3) — " <>
+              "the storage adapter must be a real one (Local or S3) — " <>
                 "Arca.Overlay is the decorator the facade already wraps around it"
 
       adapter ->
@@ -2595,10 +2621,10 @@ defmodule Arca.Overlay do
   # Whether the seed ships the unit — shaped as the grammar declares it,
   # so a stray seed file where a directory unit belongs reads as absent
   # (broken install media is never copied anyway).
-  defp seed_unit_present?({:file, unit}), do: seed_exists?(unit)
+  defp seed_unit_present?(actor, {:file, unit}), do: seed_exists?(actor, unit)
 
-  defp seed_unit_present?({:dir, unit, _sentinel}) do
-    case seed_list_typed(unit) do
+  defp seed_unit_present?(actor, {:dir, unit, _sentinel}) do
+    case seed_list_typed(actor, unit) do
       {:ok, [_ | _]} -> true
       _ -> false
     end
@@ -2606,8 +2632,8 @@ defmodule Arca.Overlay do
 
   # A seed unit without its sentinel is broken install media — the copy
   # could never be marked complete, so refuse before writing a byte.
-  defp seed_sentinel_present(seed_dir, sentinel) do
-    if Arca.Adapters.Local.exists?(seed_actor(), seed_dir ++ [sentinel]) do
+  defp seed_sentinel_present(actor, seed_dir, sentinel) do
+    if Arca.Adapters.Local.exists?(seed_actor(actor), seed_dir ++ [sentinel]) do
       :ok
     else
       {:error, {:materialize_failed, :seed_sentinel_missing}}
@@ -2661,22 +2687,26 @@ defmodule Arca.Overlay do
   defp seed([root | rest]), do: Arca.Storage.seed_prefix(root) ++ rest
 
   # The seed side is always the Local adapter, reading install media in
-  # place — whatever tenant adapter is configured.
-  defp seed_get(path), do: Arca.Adapters.Local.get(seed_actor(), seed(path))
-  defp seed_exists?(path), do: Arca.Adapters.Local.exists?(seed_actor(), seed(path))
-  defp seed_list_typed(path), do: Arca.Adapters.Local.list_typed(seed_actor(), seed(path))
+  # place — whatever the CYFR's tenant adapter is.
+  defp seed_get(actor, path), do: Arca.Adapters.Local.get(seed_actor(actor), seed(path))
+
+  defp seed_exists?(actor, path),
+    do: Arca.Adapters.Local.exists?(seed_actor(actor), seed(path))
+
+  defp seed_list_typed(actor, path),
+    do: Arca.Adapters.Local.list_typed(seed_actor(actor), seed(path))
 
   # Total in practice (Local answers {:ok, []} for a missing tree), but
   # the adapter tuple propagates — install media that cannot be listed is
   # a fault, not an empty bundle.
-  defp seed_list_recursive(path) do
-    with {:ok, leaves} <- Arca.Adapters.Local.list_recursive(seed_actor(), seed(path)) do
+  defp seed_list_recursive(actor, path) do
+    with {:ok, leaves} <- Arca.Adapters.Local.list_recursive(seed_actor(actor), seed(path)) do
       {:ok, Enum.map(leaves, &Arca.Storage.seed_logical/1)}
     end
   end
 
-  defp seed_read_subtree(path),
-    do: Arca.Storage.read_subtree_via(Arca.Adapters.Local, seed_actor(), seed(path))
+  defp seed_read_subtree(actor, path),
+    do: Arca.Storage.read_subtree_via(Arca.Adapters.Local, seed_actor(actor), seed(path))
 
   # The context the overlay's DIRECT `Arca.Adapters.Local` seed reads run
   # under — the one read path that does not pass through the `Arca` facade.
@@ -2686,8 +2716,8 @@ defmodule Arca.Overlay do
   # (`Arca.Adapters.Local.refuse_seed_write!/1`), and the seed tree is
   # tracked source, never tenant data. If any of the three moves, this
   # bypass must move with it.
-  # The server acting as itself: no athanor, platform scope, and the
-  # system authority `Arca.Storage.authorize_path/2` requires of anything
-  # that reads the seed roots.
-  defp seed_actor, do: Prima.Actor.system()
+  # The server acting as itself in the caller's CYFR: no athanor, platform
+  # scope, and the system authority `Arca.Storage.authorize_path/2`
+  # requires of anything that reads the seed roots.
+  defp seed_actor(%Prima.Actor{instance: instance}), do: Prima.Actor.system(instance)
 end

@@ -16,7 +16,7 @@ defmodule Arca.Users do
 
   So every function here is a cross-tenant read or write and says so in
   its head: it matches `scope: :platform` and refuses an athanor-scoped
-  actor with `{:error, :cross_tenant}`. `Prima.Actor.system/0` is the
+  actor with `{:error, :cross_tenant}`. `Prima.Actor.system/1` is the
   server's own actor, which is what the door, sign-in and tenancy
   resolution act as. Who may see a person, and which of these rows they
   may act on, is decided above this layer.
@@ -25,14 +25,14 @@ defmodule Arca.Users do
   as a plain map (`Arca.Data`). A refusal is
   `:conflict` (a unique index — a concurrent admission won it, so the
   loser re-reads), `{:invalid, %{field => [message]}}`, `:not_found`,
-  `:cross_tenant` or `:database_error`.
+  `:cross_tenant`, `:database_error` or `:instance_closed`.
   """
 
   import Ecto.Query, only: [from: 2]
 
   alias Arca.Schemas.{DirectoryHead, PersonIdentity, User}
 
-  @type refusal :: {:error, :cross_tenant | :database_error}
+  @type refusal :: {:error, :cross_tenant | :database_error | :instance_closed}
   @type write_refusal ::
           {:error, :conflict | {:invalid, %{atom() => [String.t()]}} | :database_error}
 
@@ -44,8 +44,8 @@ defmodule Arca.Users do
 
   @doc "The person this id names."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, map()} | {:error, :not_found} | refusal()
-  def get(%Prima.Actor{scope: :platform}, id) when is_binary(id) and id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.Users.get", fn -> found(Arca.Repo.get(User, id)) end)
+  def get(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) and id != "" do
+    Arca.Repo.Errors.on_file(actor, "Arca.Users.get", fn -> found(Arca.Repo.get(User, id)) end)
     |> Arca.Data.project()
   end
 
@@ -55,9 +55,9 @@ defmodule Arca.Users do
   @doc "The person whose cyfr.run namespace this is, if any."
   @spec get_by_namespace(Prima.Actor.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found} | refusal()
-  def get_by_namespace(%Prima.Actor{scope: :platform}, namespace)
+  def get_by_namespace(%Prima.Actor{scope: :platform} = actor, namespace)
       when is_binary(namespace) and namespace != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.Users.get_by_namespace", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Users.get_by_namespace", fn ->
       found(Arca.Repo.get_by(User, namespace: namespace))
     end)
     |> Arca.Data.project()
@@ -80,11 +80,11 @@ defmodule Arca.Users do
   @spec list(Prima.Actor.t(), keyword()) :: {:ok, [map()]} | refusal()
   def list(actor, opts \\ [])
 
-  def list(%Prima.Actor{scope: :platform}, opts) when is_list(opts) do
+  def list(%Prima.Actor{scope: :platform} = actor, opts) when is_list(opts) do
     limit = opts |> Keyword.get(:limit, @max_page) |> min(@max_page) |> max(1)
     query = page_query(Keyword.get(opts, :order), opts, limit)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.Users.list", fn -> {:ok, Arca.Repo.all(query)} end)
+    Arca.Repo.Errors.on_file(actor, "Arca.Users.list", fn -> {:ok, Arca.Repo.all(query)} end)
     |> Arca.Data.project()
   end
 
@@ -114,15 +114,15 @@ defmodule Arca.Users do
   @doc """
   Record `namespace`, the registry's personal namespace for the person
   `user_id` names, as a write only the control plane's holder makes
-  (`Arca.Repo.owned/2`): it follows a registry's answer, and a server
+  (`Arca.Repo.owned/3`): it follows a registry's answer, and a server
   whose slot was taken while the registry answered writes nothing
   (`{:error, :not_owner}`).
   """
   @spec set_namespace(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, :not_found | :not_owner} | refusal() | write_refusal()
-  def set_namespace(%Prima.Actor{scope: :platform}, user_id, namespace)
+  def set_namespace(%Prima.Actor{scope: :platform} = actor, user_id, namespace)
       when is_binary(user_id) and user_id != "" and is_binary(namespace) do
-    Arca.Repo.owned("Arca.Users.set_namespace", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.Users.set_namespace", fn ->
       with {:ok, user} <- found(Arca.Repo.get(User, user_id)) do
         user
         |> User.update_changeset(%{namespace: namespace, updated_at: DateTime.utc_now()})
@@ -140,8 +140,8 @@ defmodule Arca.Users do
   @doc "The active people carrying the platform administrator's mark, oldest mark first."
   @spec platform_admins(Prima.Actor.t()) :: {:ok, [map()]} | refusal()
   # arca:unscoped-ok the platform administrators are the instance's, held by no athanor.
-  def platform_admins(%Prima.Actor{scope: :platform}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Users.platform_admins", fn ->
+  def platform_admins(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Users.platform_admins", fn ->
       {:ok, Arca.Repo.all(from(u in admins(), order_by: [asc: u.platform_admin_at, asc: u.id]))}
     end)
     |> Arca.Data.project()
@@ -180,7 +180,7 @@ defmodule Arca.Users do
   @doc """
   Write the platform administrator's mark on the person `user_id` names
   (`mark?` true) or clear it (false), as one transaction only the control
-  plane's holder runs (`Arca.Repo.owned/2`), under the administrators'
+  plane's holder runs (`Arca.Repo.owned/3`), under the administrators'
   lock (`lock_admins/0`), so two changes never each count the other's
   administrator and leave none: clearing the mark of the last
   administrator who can still act is refused `:last_admin`. An
@@ -201,12 +201,12 @@ defmodule Arca.Users do
           | refusal()
   def set_platform_admin(actor, user_id, mark?, opts \\ [])
 
-  def set_platform_admin(%Prima.Actor{scope: :platform}, user_id, mark?, opts)
+  def set_platform_admin(%Prima.Actor{scope: :platform} = actor, user_id, mark?, opts)
       when is_binary(user_id) and is_boolean(mark?) and is_list(opts) do
     by = Keyword.fetch!(opts, :by)
     also = Keyword.get(opts, :also, fn _user -> :ok end)
 
-    Arca.Repo.owned("Arca.Users.set_platform_admin", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.Users.set_platform_admin", fn ->
       :ok = lock_admins()
       marked = Arca.Repo.all(from(u in admins(), select: u.id))
 
@@ -286,7 +286,7 @@ defmodule Arca.Users do
 
   @doc """
   Run `write` as one transaction only the control plane's holder runs
-  (`Arca.Repo.owned/2`), under the administrators' lock (`lock_admins/0`),
+  (`Arca.Repo.owned/3`), under the administrators' lock (`lock_admins/0`),
   taken before `write` reads anything. `write` gets `marked?`, which
   answers whether the person `{kind, value}` names, by their id
   (`"person"`) or their account's identifier (`"identifier"`), carries
@@ -303,8 +303,9 @@ defmodule Arca.Users do
           Prima.Actor.t(),
           (({String.t(), String.t()} -> boolean()) -> {:ok, term()} | {:error, term()})
         ) :: {:ok, term()} | {:error, :not_owner | term()} | refusal()
-  def with_admins_locked(%Prima.Actor{scope: :platform}, write) when is_function(write, 1) do
-    Arca.Repo.owned("Arca.Users.with_admins_locked", fn ->
+  def with_admins_locked(%Prima.Actor{scope: :platform} = actor, write)
+      when is_function(write, 1) do
+    Arca.Repo.owned(actor.instance, "Arca.Users.with_admins_locked", fn ->
       :ok = lock_admins()
       write.(&marked?/1)
     end)
@@ -331,9 +332,9 @@ defmodule Arca.Users do
   """
   @spec update(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()} | {:error, :not_found} | refusal() | write_refusal()
-  def update(%Prima.Actor{scope: :platform}, user_id, attrs)
+  def update(%Prima.Actor{scope: :platform} = actor, user_id, attrs)
       when is_binary(user_id) and user_id != "" and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Users.update", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Users.update", fn ->
       with {:ok, user} <- found(Arca.Repo.get(User, user_id)) do
         user
         |> User.update_changeset(Map.put(Map.new(attrs), :updated_at, DateTime.utc_now()))
@@ -356,9 +357,9 @@ defmodule Arca.Users do
   """
   @spec merge_prefs(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()} | {:error, :not_found} | refusal() | write_refusal()
-  def merge_prefs(%Prima.Actor{scope: :platform}, user_id, patch)
+  def merge_prefs(%Prima.Actor{scope: :platform} = actor, user_id, patch)
       when is_binary(user_id) and user_id != "" and is_map(patch) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Users.merge_prefs", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Users.merge_prefs", fn ->
       Arca.Repo.transaction(fn ->
         query = from(u in User, where: u.id == ^user_id)
 
@@ -397,7 +398,7 @@ defmodule Arca.Users do
 
   @doc """
   Mint a person, as ONE transaction run only by the control plane's
-  holder (`Arca.Repo.owned/2`): a server whose slot was taken mints no one
+  holder (`Arca.Repo.owned/3`): a server whose slot was taken mints no one
   (`{:error, :not_owner}`).
 
   `opts`:
@@ -442,12 +443,12 @@ defmodule Arca.Users do
           | write_refusal()
   def mint(actor, user_attrs, opts)
 
-  def mint(%Prima.Actor{scope: :platform}, user_attrs, opts)
+  def mint(%Prima.Actor{scope: :platform} = actor, user_attrs, opts)
       when is_map(user_attrs) and is_list(opts) do
     admission = Keyword.fetch!(opts, :admission)
 
     if admission in User.admissions() do
-      mint_guarded(admission, user_attrs, opts)
+      mint_guarded(actor, admission, user_attrs, opts)
     else
       {:error, {:invalid, %{admission: ["is not an admission"]}}}
     end
@@ -455,12 +456,12 @@ defmodule Arca.Users do
 
   def mint(%Prima.Actor{}, _user_attrs, _opts), do: {:error, :cross_tenant}
 
-  defp mint_guarded(admission, user_attrs, opts) do
+  defp mint_guarded(actor, admission, user_attrs, opts) do
     verify = Keyword.get(opts, :verify, fn -> :ok end)
     also = Keyword.get(opts, :also, fn _user -> :ok end)
     user_attrs = user_attrs |> Map.new() |> Map.put(:admission, admission)
 
-    Arca.Repo.owned("Arca.Users.mint", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.Users.mint", fn ->
       case Arca.InstallationClaims.guard!(admission) do
         {:error, _reason} = refusal ->
           refusal

@@ -21,6 +21,8 @@ defmodule Arca.Cache do
   - `{:wasm_bytes, "sha256:…"}`
   """
 
+  use Prima.InstanceParticipant
+
   require Logger
 
   @table_name :arca_cache

@@ -456,8 +456,17 @@ defmodule Prima.OperationTest do
     def threads_answer(_actor, %{threads: ids}), do: ids
     def threads_answer(_actor, _answer), do: :unreadable
 
+    defp actor do
+      instance = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      %Prima.Actor{instance: instance, athanor_id: "ath_1"}
+    end
+
     test "a success is what the declaration reads from the answer; nothing declared carries none" do
-      actor = %Prima.Actor{athanor_id: "ath_1"}
+      actor = actor()
       reader = read_with({__MODULE__, :threads_answer})
 
       assert Operation.read_threads(reader, actor, {:ok, %{threads: ["thr_b", "thr_a", "thr_b"]}}) ==
@@ -472,7 +481,7 @@ defmodule Prima.OperationTest do
     end
 
     test "a refusal or any other failure carries none, whatever the action declares" do
-      actor = %Prima.Actor{athanor_id: "ath_1"}
+      actor = actor()
 
       admission = %Prima.Refusal{
         class: :forbidden,

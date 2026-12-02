@@ -129,12 +129,13 @@ defmodule Arca.ThreadStorage do
   pattern (a daily thread's title is its date). `nil` matches every
   title.
   """
-  @spec list(Prima.Actor.t(), keyword()) :: [map()] | {:error, :no_athanor | :database_error}
+  @spec list(Prima.Actor.t(), keyword()) ::
+          [map()] | {:error, :no_athanor | :database_error | :instance_closed}
   def list(actor, opts \\ [])
 
   def list(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.list", fn ->
       limit = Keyword.get(opts, :limit, 200)
 
       query =
@@ -188,10 +189,10 @@ defmodule Arca.ThreadStorage do
 
   @doc "One thread of the context's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.get", fn -> thread_row(actor, id) end)
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.get", fn -> thread_row(actor, id) end)
     |> Arca.Data.project()
   end
 
@@ -223,10 +224,10 @@ defmodule Arca.ThreadStorage do
   """
   @spec daily(Prima.Actor.t(), Date.t()) ::
           {:ok, map()}
-          | {:error, :no_athanor | {:invalid, map()} | :database_error}
+          | {:error, :no_athanor | {:invalid, map()} | :database_error | :instance_closed}
   def daily(%Prima.Actor{athanor_id: athanor_id} = actor, %Date{} = day)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.daily", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.daily", fn ->
       case Repo.locking_transaction(fn -> day_or_new(actor, day) end) do
         {:error, %Ecto.Changeset{errors: errors}} = refused ->
           if unique_day?(errors), do: day_row(actor, day), else: refused
@@ -245,10 +246,10 @@ defmodule Arca.ThreadStorage do
   a read, which makes nothing. `{:error, :not_found}` for a day with none.
   """
   @spec day(Prima.Actor.t(), Date.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def day(%Prima.Actor{athanor_id: athanor_id} = actor, %Date{} = day)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.day", fn -> day_row(actor, day) end)
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.day", fn -> day_row(actor, day) end)
     |> Arca.Data.project()
   end
 
@@ -294,10 +295,10 @@ defmodule Arca.ThreadStorage do
   (`:after`). `{:error, :not_found}` when there is none that way.
   """
   @spec adjacent_day(Prima.Actor.t(), Date.t(), :before | :after) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def adjacent_day(%Prima.Actor{athanor_id: athanor_id} = actor, %Date{} = day, side)
       when is_binary(athanor_id) and athanor_id != "" and side in [:before, :after] do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.adjacent_day", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.adjacent_day", fn ->
       query =
         case side do
           :before ->
@@ -328,11 +329,12 @@ defmodule Arca.ThreadStorage do
   stands after the statement.
   """
   @spec mark_read(Prima.Actor.t(), String.t(), non_neg_integer()) ::
-          {:ok, non_neg_integer()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, non_neg_integer()}
+          | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def mark_read(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, seq)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_integer(seq) and seq >= 0 do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.mark_read", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.mark_read", fn ->
       last =
         from(m in Message,
           where: m.thread_id == ^thread_id and m.athanor_id == ^athanor_id,
@@ -360,11 +362,11 @@ defmodule Arca.ThreadStorage do
   no posts.
   """
   @spec unread(Prima.Actor.t(), map()) ::
-          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error}
+          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error | :instance_closed}
   def unread(%Prima.Actor{athanor_id: athanor_id} = actor, %{id: thread_id, read_seq: mark})
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_integer(mark) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.unread", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.unread", fn ->
       count =
         from(m in Message,
           where: m.thread_id == ^thread_id and m.seq > ^mark and m.kind in ^@post_kinds,
@@ -484,10 +486,15 @@ defmodule Arca.ThreadStorage do
   """
   @spec update(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()}
-          | {:error, :no_athanor | :not_found | :database_error | {:invalid, map()}}
+          | {:error,
+             :no_athanor
+             | :not_found
+             | :database_error
+             | :instance_closed
+             | {:invalid, map()}}
   def update(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.update", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.update", fn ->
       with {:ok, thread} <- thread_row(actor, id) do
         attrs =
           attrs
@@ -521,11 +528,12 @@ defmodule Arca.ThreadStorage do
              :no_athanor
              | :not_found
              | :not_a_room
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def crew_thread(%Prima.Actor{athanor_id: athanor_id} = actor, room_id, member)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) and
              is_binary(member) and member != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.crew_thread", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.crew_thread", fn ->
       Repo.locking_transaction(fn ->
         lock_athanor(actor)
 
@@ -561,10 +569,11 @@ defmodule Arca.ThreadStorage do
   end
 
   @doc "The child threads of the room `room_id`, retired ones included, oldest first."
-  @spec children(Prima.Actor.t(), String.t()) :: [map()] | {:error, :no_athanor | :database_error}
+  @spec children(Prima.Actor.t(), String.t()) ::
+          [map()] | {:error, :no_athanor | :database_error | :instance_closed}
   def children(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.children", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.children", fn ->
       from(c in Thread,
         where: c.kind == "crew" and c.parent_id == ^room_id,
         order_by: [asc: c.inserted_at, asc: c.id]
@@ -592,12 +601,12 @@ defmodule Arca.ThreadStorage do
   """
   @spec retire(Prima.Actor.t(), String.t(), map()) ::
           {:ok, %{thread: map(), cancelled: [map()]}}
-          | {:error, :no_athanor | :not_found | :not_crew | :database_error}
+          | {:error, :no_athanor | :not_found | :not_crew | :database_error | :instance_closed}
   def retire(actor, id, attrs \\ %{})
 
   def retire(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.retire", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.retire", fn ->
       Repo.locking_transaction(fn ->
         case thread_row(actor, id) do
           # The turns first and the thread after them, the order a turn's
@@ -675,10 +684,10 @@ defmodule Arca.ThreadStorage do
   caller to close their holders after the commit.
   """
   @spec forget_sessions(Prima.Actor.t(), String.t()) ::
-          {:ok, [forgotten()]} | {:error, :no_athanor | :database_error}
+          {:ok, [forgotten()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def forget_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, row_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.forget_sessions", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.forget_sessions", fn ->
       Repo.locking_transaction(fn ->
         candidates = Enum.uniq(stored_with(actor, row_id) ++ pinned_to(actor, row_id))
 
@@ -727,10 +736,10 @@ defmodule Arca.ThreadStorage do
   them.
   """
   @spec saved_sessions(Prima.Actor.t(), [String.t()]) ::
-          {:ok, [saved()]} | {:error, :no_athanor | :database_error}
+          {:ok, [saved()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def saved_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, row_ids)
       when is_binary(athanor_id) and athanor_id != "" and is_list(row_ids) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.saved_sessions", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.saved_sessions", fn ->
       saved =
         from(c in Thread, where: not is_nil(c.brain_session) and not is_nil(c.brain_progress))
         |> QueryHelpers.where_tenant(actor)
@@ -757,10 +766,10 @@ defmodule Arca.ThreadStorage do
   transcripts lay on is removed, or may be. Answers how many it cleared.
   """
   @spec clear_sessions(Prima.Actor.t(), [saved()]) ::
-          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error}
+          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error | :instance_closed}
   def clear_sessions(%Prima.Actor{athanor_id: athanor_id} = actor, sessions)
       when is_binary(athanor_id) and athanor_id != "" and is_list(sessions) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.clear_sessions", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.clear_sessions", fn ->
       Repo.locking_transaction(fn ->
         Enum.reduce(sessions, 0, fn %{thread_id: id, session: session, generation: generation},
                                     cleared ->
@@ -824,10 +833,10 @@ defmodule Arca.ThreadStorage do
   yet, whose delivery is still to come.
   """
   @spec pending_requests(Prima.Actor.t(), keyword()) ::
-          [map()] | {:error, :no_athanor | :database_error}
+          [map()] | {:error, :no_athanor | :database_error | :instance_closed}
   def pending_requests(%Prima.Actor{athanor_id: athanor_id} = actor, opts \\ [])
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.pending_requests", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.pending_requests", fn ->
       query =
         from(m in Message,
           # A reply answers a request and is none.
@@ -890,11 +899,12 @@ defmodule Arca.ThreadStorage do
              | :not_found
              | :stale
              | {:held_elsewhere, String.t()}
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def claim(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, turn_id, turn_seq)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_binary(turn_id) and is_integer(turn_seq) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.claim", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.claim", fn ->
       claimed =
         from(c in Thread,
           where: c.id == ^thread_id and c.athanor_id == ^athanor_id,
@@ -942,11 +952,11 @@ defmodule Arca.ThreadStorage do
   person. Every terminal transition releases it.
   """
   @spec release(Prima.Actor.t(), String.t(), String.t()) ::
-          :ok | {:error, :no_athanor | :not_held | :database_error}
+          :ok | {:error, :no_athanor | :not_held | :database_error | :instance_closed}
   def release(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_binary(turn_id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.release", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.release", fn ->
       case release_all!(actor, thread_id, turn_id) do
         {1, _} -> :ok
         {0, _} -> {:error, :not_held}
@@ -995,7 +1005,7 @@ defmodule Arca.ThreadStorage do
   liveness test, or another live opening's running turn would be
   recoverable by the first caller to name it. This opening's own turns
   are its own — a `runner_id` equal to its activation
-  (`Arca.ControlPlane.owner/0`) is never another live opening — so it
+  (`Arca.ControlPlane.owner/1`) is never another live opening — so it
   picks up what it left behind without waiting for anything; an ended
   opening's turns are another activation's, which no longer holds the
   lease. Rolls the caller's transaction back with `:held_elsewhere` when
@@ -1003,7 +1013,7 @@ defmodule Arca.ThreadStorage do
   """
   @spec take_claim!(Prima.Actor.t(), String.t(), String.t()) :: :ok
   # arca:db-raise-ok inside the caller's transaction
-  def take_claim!(%Prima.Actor{athanor_id: athanor_id}, thread_id, turn_id)
+  def take_claim!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_binary(turn_id) do
     taken =
@@ -1011,7 +1021,7 @@ defmodule Arca.ThreadStorage do
         where: c.id == ^thread_id and c.athanor_id == ^athanor_id,
         where:
           is_nil(c.active_turn_id) or
-            c.active_turn_id not in subquery(live_peer_turns(athanor_id))
+            c.active_turn_id not in subquery(live_peer_turns(actor.instance, athanor_id))
       )
       |> Repo.update_all(set: [active_turn_id: turn_id])
 
@@ -1041,12 +1051,12 @@ defmodule Arca.ThreadStorage do
              runner_id: String.t() | nil,
              live_peer?: boolean()
            }}
-          | {:error, :no_athanor | :not_found | :database_error}
+          | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def claim_holder(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.claim_holder", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.claim_holder", fn ->
       with {:ok, thread} <- thread_row(actor, thread_id) do
-        {:ok, holder_of(athanor_id, thread)}
+        {:ok, holder_of(actor.instance, athanor_id, thread)}
       end
     end)
     |> Arca.Data.project()
@@ -1054,10 +1064,10 @@ defmodule Arca.ThreadStorage do
 
   def claim_holder(%Prima.Actor{}, _thread_id), do: {:error, :no_athanor}
 
-  defp holder_of(_athanor_id, %Thread{active_turn_id: nil}),
+  defp holder_of(_instance, _athanor_id, %Thread{active_turn_id: nil}),
     do: %{turn_id: nil, runner_id: nil, live_peer?: false}
 
-  defp holder_of(athanor_id, %Thread{active_turn_id: turn_id}) do
+  defp holder_of(instance, athanor_id, %Thread{active_turn_id: turn_id}) do
     runner_id =
       Repo.one(
         from(t in Arca.Schemas.Turn,
@@ -1066,7 +1076,9 @@ defmodule Arca.ThreadStorage do
         )
       )
 
-    live? = Repo.exists?(from(t in live_peer_turns(athanor_id), where: t.id == ^turn_id))
+    live? =
+      Repo.exists?(from(t in live_peer_turns(instance, athanor_id), where: t.id == ^turn_id))
+
     %{turn_id: turn_id, runner_id: runner_id, live_peer?: live?}
   end
 
@@ -1079,9 +1091,9 @@ defmodule Arca.ThreadStorage do
   # The instant is read a moment before the write: that can only make a
   # lapsed holder look live, which refuses a take; it can never make a
   # live holder look lapsed.
-  defp live_peer_turns(athanor_id) do
+  defp live_peer_turns(instance, athanor_id) do
     me =
-      case Arca.ControlPlane.owner() do
+      case Arca.ControlPlane.owner(instance) do
         {:ok, activation} -> activation
         :none -> ""
       end
@@ -1138,12 +1150,15 @@ defmodule Arca.ThreadStorage do
              :no_athanor
              | :not_found
              | :thread_in_use
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def delete(actor, id, attrs \\ %{})
 
   def delete(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.delete", fn -> do_delete(actor, id, attrs) end)
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.delete", fn ->
+      do_delete(actor, id, attrs)
+    end)
     |> Arca.Data.project()
   end
 
@@ -1516,7 +1531,7 @@ defmodule Arca.ThreadStorage do
   @spec sweep_orphaned_blobs(Prima.Actor.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def sweep_orphaned_blobs(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.sweep_orphaned_blobs", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.sweep_orphaned_blobs", fn ->
       do_sweep_orphaned_blobs(actor)
     end)
     |> Arca.Data.project()
@@ -1571,12 +1586,12 @@ defmodule Arca.ThreadStorage do
   what a turn writes for itself; `status:` only the rows of that status.
   """
   @spec messages(Prima.Actor.t(), String.t(), keyword()) ::
-          [map()] | {:error, :no_athanor | :database_error}
+          [map()] | {:error, :no_athanor | :database_error | :instance_closed}
   def messages(actor, thread_id, opts \\ [])
 
   def messages(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.messages", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.messages", fn ->
       query =
         from(m in Message, where: m.thread_id == ^thread_id, order_by: [asc: m.seq])
 
@@ -1636,14 +1651,14 @@ defmodule Arca.ThreadStorage do
   """
   @spec search(Prima.Actor.t(), String.t(), keyword()) ::
           {:ok, %{posts: [map()], next: String.t() | nil, scanned: non_neg_integer()}}
-          | {:error, :no_athanor | :not_found | :database_error}
+          | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def search(actor, needle, opts \\ [])
 
   def search(%Prima.Actor{athanor_id: athanor_id} = actor, needle, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(needle) and needle != "" do
     limit = opts |> Keyword.get(:limit, @search_max) |> min(@search_max) |> max(1)
 
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.search", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.search", fn ->
       with {:ok, cursor} <- search_cursor(actor, Keyword.get(opts, :before)) do
         {posts, scanned} = search_pages(actor, String.downcase(needle), cursor, limit, [], 0)
         next = if length(posts) == limit, do: List.last(posts).message.id
@@ -1739,7 +1754,7 @@ defmodule Arca.ThreadStorage do
   def latest_messages(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, n, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and is_integer(n) and
              n > 0 and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.latest_messages", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.latest_messages", fn ->
       query =
         from(m in Message,
           where: m.thread_id == ^thread_id,
@@ -1765,10 +1780,12 @@ defmodule Arca.ThreadStorage do
 
   @doc "One message of the context's athanor."
   @spec get_message(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def get_message(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.get_message", fn -> message_row(actor, id) end)
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.get_message", fn ->
+      message_row(actor, id)
+    end)
     |> Arca.Data.project()
   end
 
@@ -1796,7 +1813,12 @@ defmodule Arca.ThreadStorage do
   """
   @spec append(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()}
-          | {:error, :no_athanor | :not_found | :seq_conflict | {:invalid, map()}}
+          | {:error,
+             :no_athanor
+             | :not_found
+             | :seq_conflict
+             | :instance_closed
+             | {:invalid, map()}}
   def append(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     # Rescued like every other write here: the transaction is inside the
@@ -1804,7 +1826,7 @@ defmodule Arca.ThreadStorage do
     # public heads for repo calls) could not see it — so an outage raised
     # `DBConnection.ConnectionError` into the runner and the LiveView
     # instead of the module's `{:error, :database_error}`.
-    Arca.Repo.Errors.with_db_rescue("Arca.ThreadStorage.append", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ThreadStorage.append", fn ->
       with {:ok, thread} <- thread_row(actor, thread_id) do
         do_append(actor, thread, attrs, 3)
       end
@@ -1857,10 +1879,10 @@ defmodule Arca.ThreadStorage do
   per thread, so two daily threads holding it is no answer either.
   """
   @spec daily_message(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def daily_message(%Prima.Actor{athanor_id: athanor_id} = actor, client_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.daily_message", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.daily_message", fn ->
       from(m in Message,
         join: c in Thread,
         on: c.id == m.thread_id and c.athanor_id == m.athanor_id,
@@ -1881,11 +1903,11 @@ defmodule Arca.ThreadStorage do
 
   @doc "The message a sender accepted under `client_id` in this thread, if any."
   @spec get_by_client_id(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
   def get_by_client_id(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, client_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_binary(client_id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.get_by_client_id", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.get_by_client_id", fn ->
       case Repo.one(
              from(m in Message,
                where: m.thread_id == ^thread_id and m.athanor_id == ^actor.athanor_id,
@@ -1978,10 +2000,15 @@ defmodule Arca.ThreadStorage do
   @doc "Replace a message's content/payload (the runner finalising a streamed turn)."
   @spec update_message(Prima.Actor.t(), String.t(), map()) ::
           {:ok, map()}
-          | {:error, :no_athanor | :not_found | :database_error | {:invalid, map()}}
+          | {:error,
+             :no_athanor
+             | :not_found
+             | :database_error
+             | :instance_closed
+             | {:invalid, map()}}
   def update_message(%Prima.Actor{athanor_id: athanor_id} = actor, id, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.update_message", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.update_message", fn ->
       with {:ok, msg} <- message_row(actor, id) do
         attrs =
           attrs
@@ -2025,10 +2052,16 @@ defmodule Arca.ThreadStorage do
   """
   @spec archive(Prima.Actor.t(), String.t()) ::
           {:ok, map()}
-          | {:error, :no_athanor | :not_found | :not_a_room | :working | :database_error}
+          | {:error,
+             :no_athanor
+             | :not_found
+             | :not_a_room
+             | :working
+             | :database_error
+             | :instance_closed}
   def archive(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.archive", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.archive", fn ->
       Repo.locking_transaction(fn ->
         case held_row(actor, id) do
           nil ->
@@ -2073,10 +2106,10 @@ defmodule Arca.ThreadStorage do
   `archive/2` announces one.
   """
   @spec archive_idle(Prima.Actor.t(), DateTime.t()) ::
-          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error}
+          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error | :instance_closed}
   def archive_idle(%Prima.Actor{athanor_id: athanor_id} = actor, %DateTime{} = cutoff)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.archive_idle", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.archive_idle", fn ->
       case idle_ids(actor, cutoff) do
         [] ->
           {:ok, []}
@@ -2108,10 +2141,10 @@ defmodule Arca.ThreadStorage do
   count, by the same rule.
   """
   @spec count_idle(Prima.Actor.t(), DateTime.t()) ::
-          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error}
+          {:ok, non_neg_integer()} | {:error, :no_athanor | :database_error | :instance_closed}
   def count_idle(%Prima.Actor{athanor_id: athanor_id} = actor, %DateTime{} = cutoff)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ThreadStorage.count_idle", fn ->
+    Arca.Repo.Errors.on_file(actor, "ThreadStorage.count_idle", fn ->
       {:ok, length(idle_ids(actor, cutoff))}
     end)
   end
