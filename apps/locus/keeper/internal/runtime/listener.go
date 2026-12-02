@@ -49,8 +49,9 @@ import (
 // A handler's panic fails its own request alone: net/http recovers it and
 // closes that connection, and a handler holds nothing to leave half
 // changed. Nothing a request carries is logged. A worker route's refusal
-// is logged by its route and reason, except a request's that sent no auth
-// header, which is not logged, nor is a request on no route: anyone who
+// is logged by its route and reason, except a request's that sent no single
+// auth header (none, or more than one), which is not logged, nor is a
+// request on no route: anyone who
 // reaches the port can send one, and the image's own health probe
 // (apps/locus/health.sh) sends an unsigned status every ten seconds. A
 // header that was sent and does not verify is logged: there an operator
@@ -233,7 +234,7 @@ func (l handler) refuse(w http.ResponseWriter, r *http.Request, path string, sta
 // turnAway answers a refusal by its name before the body was read, and
 // closes the connection at once: the body the caller sent, or has yet to
 // send, is never read. It logs nothing; a request on no route or with no
-// auth header goes here alone.
+// single auth header goes here alone.
 func turnAway(w http.ResponseWriter, status int, reason string) {
 	w.Header().Set("Connection", "close")
 	answer(w, status, workerwire.Error(reason, nil))

@@ -158,6 +158,29 @@ func TestHowAnAskedEndEndedIsSaidOnceDoneCloses(t *testing.T) {
 	}
 }
 
+// An End that read the acknowledgement says acknowledged, though its VMM
+// exits the instant the acknowledgement is written (not the guest's order)
+// and the waiter may record its own exit first: its asker, which warns of
+// an end End did not say acknowledged, never warns. HowEnded is either,
+// never empty. Run many times, to meet both orders.
+func TestAnEndThatReadTheAcknowledgementSaysSoWhicheverOrderTheWaiterMet(t *testing.T) {
+	orders := map[Ended]int{}
+	for range 200 {
+		stage, stdin := standIn(t, "read x")
+		m, l := fakeMachine(t, stage)
+		answerEnd(t, l, EndAck, func() { _ = stdin.Close() })
+		if got := m.End(5 * time.Second); got != EndAcknowledged {
+			t.Fatalf("an End that read the acknowledgement said %q", got)
+		}
+		how := m.HowEnded()
+		if how != EndAcknowledged && how != EndOwnExit {
+			t.Fatalf("the waiter recorded %q", how)
+		}
+		orders[how]++
+	}
+	t.Logf("the waiter recorded %v", orders)
+}
+
 // ackRead is whether an End has read the guest's acknowledgement.
 func (m *Machine) ackRead() bool {
 	m.mu.Lock()

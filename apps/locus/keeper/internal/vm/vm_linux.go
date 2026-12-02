@@ -834,7 +834,10 @@ const (
 // End asks the guest's first process to end the machine: its keeper stops,
 // ending every role and space, and the guest resets. Within d the end is
 // acknowledged and the VMM exits, or the VMM has exited of its own, or it
-// is killed; End says which.
+// is killed; End says which, from what it read itself: an end whose
+// acknowledgement it read and whose VMM exited by itself is acknowledged,
+// though the waiter, reaping the VMM before End's read, recorded its own
+// exit (HowEnded).
 func (m *Machine) End(d time.Duration) Ended {
 	select {
 	case <-m.done:
@@ -842,11 +845,13 @@ func (m *Machine) End(d time.Duration) Ended {
 	default:
 	}
 	deadline := time.Now().Add(d)
+	acked := false
 	if conn, err := m.Dial(EndPort, d); err == nil {
 		_ = conn.SetReadDeadline(deadline)
 		answer := make([]byte, len(EndAck))
 		_, err := io.ReadFull(conn, answer)
 		if err == nil && string(answer) == EndAck {
+			acked = true
 			m.mu.Lock()
 			m.acked = true
 			m.mu.Unlock()
@@ -860,7 +865,10 @@ func (m *Machine) End(d time.Duration) Ended {
 	case <-timer.C:
 		m.Kill()
 	}
-	return m.HowEnded()
+	if how := m.HowEnded(); how != EndOwnExit || !acked {
+		return how
+	}
+	return EndAcknowledged
 }
 
 // Control is the host's control connection to the guest: the relay's
