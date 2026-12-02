@@ -289,4 +289,24 @@ func TestAReportCountsEachPersonsComputerUnderThemAlone(t *testing.T) {
 		t.Fatalf("the computers %v and the people's counters %v under used %v, want computers %v and each person's VM's charge %v",
 			computers, held, report["used"], want, charges)
 	}
+	// Both VMs end, their sessions released and their places freed, before
+	// the test does: nothing of theirs reads the clock a later test sets.
+	var ends []*machine
+	for athanor := range charges {
+		m := k.machineOfAthanor(athanor)
+		k.s.mu.Lock()
+		f := m.vm.(*fakeVM)
+		k.s.mu.Unlock()
+		f.Kill()
+		ends = append(ends, m)
+	}
+	k.expect(t, "released")
+	k.expect(t, "released")
+	for _, m := range ends {
+		select {
+		case <-m.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a VM of the test was not released within 10 s")
+		}
+	}
 }
