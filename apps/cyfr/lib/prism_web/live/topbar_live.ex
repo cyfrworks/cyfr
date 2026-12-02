@@ -58,18 +58,19 @@ defmodule PrismWeb.TopbarLive do
 
     if connected?(socket) do
       if ctx.platform_admin,
-        do: Bus.subscribe_global(Bus.platform_notify())
+        do: Bus.subscribe_global(ctx.instance, Bus.platform_notify())
 
       if is_binary(ctx.user_id),
-        do: Bus.subscribe_global(Bus.file_offers(ctx.user_id))
+        do: Bus.subscribe_global(ctx.instance, Bus.file_offers(ctx.user_id))
 
       if ui_mode == "dev", do: subscribe_indicators(ctx)
       send(self(), :load_topbar)
     end
 
-    # Named as people are named (`Sanctum.Tenancy.Users.display_name/1`),
+    # Named as people are named (`Sanctum.Tenancy.Users.display_name/2`),
     # never by their id.
-    person = if connected?(socket), do: Sanctum.Tenancy.Users.display_name(ctx.user_id)
+    person =
+      if connected?(socket), do: Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id)
 
     # Use cheap defaults for the disconnected render. Defer database reads,
     # cache writes and tool calls to the connected mount.

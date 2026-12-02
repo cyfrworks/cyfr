@@ -22,8 +22,8 @@ defmodule PrismWeb.AquaLiveTest do
 
   setup do
     test_path = Path.join(System.tmp_dir!(), "aqua_live_#{:rand.uniform(1_000_000)}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       # A turn the test left finishing may still write under the path; the
@@ -31,8 +31,8 @@ defmodule PrismWeb.AquaLiveTest do
       File.rm_rf(test_path)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     :ok
@@ -65,13 +65,13 @@ defmodule PrismWeb.AquaLiveTest do
 
   # The storage adapter for the rest of the test.
   defp storage!(adapter) do
-    original = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, adapter)
+    original = Application.get_env(:arca, :test_storage_adapter)
+    Application.put_env(:arca, :test_storage_adapter, adapter)
 
     on_exit(fn ->
       if original,
-        do: Application.put_env(:arca, :storage_adapter, original),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, original),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
   end
 
@@ -5510,7 +5510,13 @@ defmodule PrismWeb.AquaLiveTest do
           )
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        name,
+        ctx.athanor_id
+      )
+    end)
   end
 
   # The held requests a scripted server has told the test of so far.
@@ -6282,7 +6288,7 @@ defmodule PrismWeb.AquaLiveTest do
   defp backends! do
     on_exit(fn ->
       :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     end)
 
     fake = Cyfr.Test.ScriptedBackends.start(self(), @backends_root)

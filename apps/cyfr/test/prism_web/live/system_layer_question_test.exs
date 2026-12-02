@@ -91,6 +91,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: Context.person_permissions(),
@@ -195,7 +196,12 @@ defmodule PrismWeb.SystemLayerQuestionTest do
     answer = Authenticator.answer(authenticator, request, account.identifier)
 
     assert {:ok, %{purpose: :confirm, ref: ^ref}} =
-             Sanctum.SignIn.answer(answer, {:session, ctx.session_token_hash}, entry: :loopback)
+             Sanctum.SignIn.answer(
+               Arca.Test.SuiteBoot.instance(),
+               answer,
+               {:session, ctx.session_token_hash},
+               entry: :loopback
+             )
   end
 
   # The open card's heading as a person reads it.
@@ -216,6 +222,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   # context, as a frame's is.
   defp guest_context(ctx) do
     [
+      instance: ctx.instance,
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,
       permissions: [:*],
@@ -743,7 +750,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
 
       {:ok, other} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: ctx.athanor_id,
           refresh: false,
           entry: :loopback
@@ -1386,7 +1393,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # as no longer waiting, and the card goes.
       {:ok, _ended} =
         Arca.Execution.record_end(
-          Prima.Actor.in_athanor(setup.ctx.athanor_id),
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), setup.ctx.athanor_id),
           run.execution_id,
           "cancelled",
           %{completed_at: DateTime.utc_now(), duration_ms: 1},

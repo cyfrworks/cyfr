@@ -100,7 +100,14 @@ defmodule PrismWeb.LinkScreensTest do
          %{conn: conn} do
       link!(@link)
       alice = test_user()
-      {:ok, thread} = Sanctum.SharedThreads.create(alice.user_id, "Link #{alice.namespace}")
+
+      {:ok, thread} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          alice.user_id,
+          "Link #{alice.namespace}"
+        )
+
       key = key()
 
       {:ok, pane, _html} =
@@ -131,8 +138,19 @@ defmodule PrismWeb.LinkScreensTest do
       link!(@link)
       alice = test_user()
       bob = test_user()
-      {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Link #{alice.namespace}")
-      {:ok, :added} = Sanctum.SharedThreads.add(alice.user_id, plans.id, user_id: bob.user_id)
+
+      {:ok, plans} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          alice.user_id,
+          "Link #{alice.namespace}"
+        )
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, plans.id,
+          user_id: bob.user_id
+        )
+
       {:ok, pair} = Sanctum.SharedThreads.pair(alice.user_id, bob.user_id)
 
       {:ok, pane, _html} =
@@ -157,10 +175,13 @@ defmodule PrismWeb.LinkScreensTest do
       key = key()
 
       {:ok, row} =
-        Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_id), %{
-          user_id: user_id,
-          tunnel_key: key
-        })
+        Arca.PairedClients.record_install(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          %{
+            user_id: user_id,
+            tunnel_key: key
+          }
+        )
 
       {row, hex(key)}
     end
@@ -295,7 +316,12 @@ defmodule PrismWeb.LinkScreensTest do
       answer = Authenticator.answer(authenticator, request, account.identifier)
 
       assert {:ok, %{purpose: :confirm, ref: ^ref}} =
-               Sanctum.SignIn.answer(answer, {:session, ctx.session_token_hash}, entry: :loopback)
+               Sanctum.SignIn.answer(
+                 Arca.Test.SuiteBoot.instance(),
+                 answer,
+                 {:session, ctx.session_token_hash},
+                 entry: :loopback
+               )
     end
 
     defp approvals(user_id) do

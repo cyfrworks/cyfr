@@ -836,11 +836,25 @@ defmodule PrismWeb.FilesLiveTest do
     test "the picker lists someone who shares only a thread with the person, and a copy reaches them",
          %{conn: conn, ctx: ctx} do
       rita = test_user(name: "Thread Rita")
-      {:ok, thread} = Sanctum.SharedThreads.create(ctx.user_id, "Plans")
-      {:ok, :added} = Sanctum.SharedThreads.add(ctx.user_id, thread.id, user_id: rita.user_id)
-      {:ok, gone} = Sanctum.SharedThreads.create(ctx.user_id, "Gone")
+
+      {:ok, thread} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), ctx.user_id, "Plans")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, thread.id,
+          user_id: rita.user_id
+        )
+
+      {:ok, gone} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), ctx.user_id, "Gone")
+
       ola = test_user(name: "Archived Ola")
-      {:ok, :added} = Sanctum.SharedThreads.add(ctx.user_id, gone.id, user_id: ola.user_id)
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, gone.id,
+          user_id: ola.user_id
+        )
+
       {:ok, _} = Sanctum.SharedThreads.archive(ctx.user_id, gone.id)
       :ok = Arca.put(actor(ctx), ["data", "a.txt"], "alpha")
 
@@ -898,11 +912,21 @@ defmodule PrismWeb.FilesLiveTest do
     person = test_user(attrs)
     own = Sanctum.Test.People.athanor!(person.user_id)
 
-    {:ok, thread} = Sanctum.SharedThreads.create(ctx.user_id, "Shared #{person.namespace}")
-    {:ok, :added} = Sanctum.SharedThreads.add(ctx.user_id, thread.id, user_id: person.user_id)
+    {:ok, thread} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        ctx.user_id,
+        "Shared #{person.namespace}"
+      )
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, thread.id,
+        user_id: person.user_id
+      )
 
     session =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: person.user_id,
         athanor_id: own.id,
         permissions: Sanctum.Context.person_permissions(),
@@ -924,21 +948,26 @@ defmodule PrismWeb.FilesLiveTest do
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
 
   # The retention sweep's actor for the athanor: the server's own, narrowed.
-  defp sweeper(ctx), do: %{Prima.Actor.system() | athanor_id: ctx.athanor_id, scope: :athanor}
+  defp sweeper(ctx),
+    do: %{
+      Prima.Actor.system(Arca.Test.SuiteBoot.instance())
+      | athanor_id: ctx.athanor_id,
+        scope: :athanor
+    }
 
   # Storage under `StalledStore` for the rest of the test, its custody
   # reads failing until `StalledStore.reset/0`.
   defp stall_publication! do
-    previous = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, StalledStore)
+    previous = Application.get_env(:arca, :test_storage_adapter)
+    Application.put_env(:arca, :test_storage_adapter, StalledStore)
     StalledStore.arm()
 
     on_exit(fn ->
       StalledStore.reset()
 
       if previous,
-        do: Application.put_env(:arca, :storage_adapter, previous),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, previous),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
   end
 

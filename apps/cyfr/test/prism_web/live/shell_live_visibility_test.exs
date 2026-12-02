@@ -28,8 +28,8 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_visibility_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", @tincture, "1.0.0",
       manifest: %{
@@ -41,10 +41,10 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
       files: [{"index.html", "<html><body>visibility</body></html>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -172,8 +172,10 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
   # picker, and a tincture's grant.
   test "in lite the desktop's picker, its notices and a tincture's sheet say tincture, with its sentence",
        %{conn: conn, ctx: ctx, user: user} do
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "lite"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "visibility-two", "1.0.0",
       manifest: %{
@@ -185,7 +187,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
       files: [{"index.html", "<html><body>two</body></html>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     {view, html} = mount_desktop(conn)
 
@@ -286,7 +288,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     )
 
     public_profile!(ctx, :active, "acme")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     {view, _html} = mount_desktop(conn)
 

@@ -31,7 +31,7 @@ defmodule PrismWeb.WorkspaceLiveTest do
     # Removed after the setting is restored: a turn the test left finishing
     # may still write under the path, so the removal tolerates it.
     on_exit(fn -> File.rm_rf(test_path) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     user = test_user()
     mine = Sanctum.Test.People.athanor!(user.user_id)

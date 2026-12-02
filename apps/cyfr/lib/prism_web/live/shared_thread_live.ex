@@ -53,7 +53,7 @@ defmodule PrismWeb.SharedThreadLive do
     ctx = socket.assigns.context
 
     if connected?(socket),
-      do: Cyfr.Bus.subscribe_global(Cyfr.Bus.shared_threads(ctx.user_id))
+      do: Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
 
     limits = Sanctum.SharedThreads.limits()
 

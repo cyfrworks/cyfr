@@ -41,8 +41,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "pane_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_base_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       # A turn the test left finishing may still write under the path; the
@@ -50,8 +50,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       File.rm_rf(test_path)
 
       if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original_base_path),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     user = test_user()
@@ -156,7 +156,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   test "a session that no longer establishes is sent to sign in", %{athanor: athanor} do
     stale =
       Plug.Test.init_test_session(build_conn(), %{
-        to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session"
+        to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session",
+        "instance" => Arca.Test.SuiteBoot.instance_id()
       })
 
     assert {:error, {:redirect, %{to: "/login"}}} =
@@ -975,7 +976,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     again |> element(~s(button[phx-click="dismiss_reads_notice"])) |> render_click()
     refute has_element?(again, ~s([id$="-reads-notice"]))
 
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
     assert Sanctum.Tenancy.Users.prefs(row)["aqua_reads_threads_seen"] == true
 
     # Kept on the person's own row: no mount says it again.
@@ -1171,7 +1172,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert html =~ "You are asking…"
     refute html =~ "You is asking"
 
-    assert starting.(other) =~ "#{PrismWeb.People.label(other, nil)} is asking…"
+    assert starting.(other) =~
+             "#{PrismWeb.People.label(other, Arca.Test.SuiteBoot.instance())} is asking…"
   end
 
   test "a screenshot Aqua posted is drawn in place, opens large, and its address gives the picture",
@@ -2645,13 +2647,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   # The storage adapter for the rest of the test.
   defp storage!(adapter) do
-    original = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, adapter)
+    original = Application.get_env(:arca, :test_storage_adapter)
+    Application.put_env(:arca, :test_storage_adapter, adapter)
 
     on_exit(fn ->
       if original,
-        do: Application.put_env(:arca, :storage_adapter, original),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, original),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
   end
 

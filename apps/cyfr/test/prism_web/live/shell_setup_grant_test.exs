@@ -51,7 +51,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
       })
     )
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(dir, "base"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(dir, "base")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:19")
 
@@ -76,7 +76,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
              end)
 
     # The registry half failed where it pulls, and the athanor is not filled.
-    {:ok, row} = Athanors.get(athanor.id)
+    {:ok, row} = Athanors.get(Arca.Test.SuiteBoot.instance(), athanor.id)
     assert row.provisioned_at == nil
     assert %{step: "closure"} = Athanors.provisioning_failure(row)
 

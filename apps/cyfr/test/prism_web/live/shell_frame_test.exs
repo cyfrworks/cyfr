@@ -34,11 +34,11 @@ defmodule PrismWeb.ShellFrameTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_frame_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -90,7 +90,7 @@ defmodule PrismWeb.ShellFrameTest do
 
     acknowledged!(ctx)
     if Keyword.get(opts, :granted, true), do: owner_profile!(ctx, name, 1)
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
 
@@ -236,7 +236,7 @@ defmodule PrismWeb.ShellFrameTest do
     hashes = Arca.Repo.all(from(s in sessions, select: s.token_hash))
     assert hashes != []
     Arca.Repo.update_all(sessions, set: [expires_at: at])
-    Enum.each(hashes, &Sanctum.Caller.invalidate_hash/1)
+    Enum.each(hashes, &Sanctum.Caller.invalidate_hash(Arca.Test.SuiteBoot.instance(), &1))
     at
   end
 
@@ -439,7 +439,7 @@ defmodule PrismWeb.ShellFrameTest do
 
   describe "hidden and shown" do
     setup do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
     end
 
     test "a hidden frame without a background grant is suspended, and resumed when shown",
@@ -538,7 +538,7 @@ defmodule PrismWeb.ShellFrameTest do
       open!(view, "other-dash")
       assert row(id).state == "suspended"
 
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
       html = open!(view, "slotless-dash")
 
       assert %{state: :refused, refusal: :unavailable} = frame(view, "slotless-dash")
@@ -550,7 +550,7 @@ defmodule PrismWeb.ShellFrameTest do
 
   describe "renewal" do
     setup do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
     end
 
     test "a live frame's credential is renewed before its deadline and handed over its port",

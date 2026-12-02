@@ -43,11 +43,11 @@ defmodule Prism.CanvasValidationTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "canvas_validation_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -98,7 +98,7 @@ defmodule Prism.CanvasValidationTest do
       })
 
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   defp versions!(ctx, fields) do
@@ -129,6 +129,7 @@ defmodule Prism.CanvasValidationTest do
   defp layout!(user, athanor) do
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: Sanctum.Context.person_permissions(),
@@ -217,7 +218,7 @@ defmodule Prism.CanvasValidationTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-validation-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
@@ -228,7 +229,7 @@ defmodule Prism.CanvasValidationTest do
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
   end
 
   describe "whether to validate" do

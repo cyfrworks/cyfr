@@ -189,9 +189,9 @@ defmodule PrismWeb.AquaLive.NotesComponent do
   defp by_aqua?(%{kept_by: by}), do: by == Prima.Author.agent()
   defp by_aqua?(_note), do: false
 
-  defp provenance_line(%{kept_by: by, kept_at: at, thread: thread}) do
+  defp provenance_line(%{kept_by: by, kept_at: at, thread: thread}, instance) do
     [
-      "kept by " <> if(is_binary(by), do: principal_label(by), else: "someone"),
+      "kept by " <> if(is_binary(by), do: principal_label(instance, by), else: "someone"),
       is_binary(at) && "on " <> at,
       is_binary(thread) && "from a thread"
     ]
@@ -369,7 +369,7 @@ defmodule PrismWeb.AquaLive.NotesComponent do
                 ×
               </button>
             </div>
-            <p class="text-[10px] text-gray-500">{provenance_line(@note_open)}</p>
+            <p class="text-[10px] text-gray-500">{provenance_line(@note_open, @context.instance)}</p>
             <pre class="whitespace-pre-wrap text-xs text-gray-300 font-sans">{@note_open.content}</pre>
           </div>
         </div>

@@ -88,7 +88,11 @@ defmodule PrismWeb.VaultLiveTest do
 
   defp seed_ctx,
     do:
-      Sanctum.Context.internal(user_id: "_test", athanor_id: seated_athanor().id, scope: :athanor)
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        user_id: "_test",
+        athanor_id: seated_athanor().id,
+        scope: :athanor
+      )
 
   # The labels the create form suggests, as its list offers them.
   defp label_options(view) do
@@ -138,6 +142,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: own.id,
         permissions: [:*],
@@ -725,6 +730,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: seated_athanor().id,
         permissions: [:*],
@@ -1052,12 +1058,20 @@ defmodule PrismWeb.VaultLiveTest do
     # A person signed in to their own athanor, named as others read them.
     defp named!(name) do
       user = test_user()
-      {:ok, _} = Arca.Users.update(Prima.Actor.system(), user.user_id, %{display_name: name})
+
+      {:ok, _} =
+        Arca.Users.update(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), user.user_id, %{
+          display_name: name
+        })
+
       conn = log_in_user(build_conn(), user)
-      {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(user.user_id)
+
+      {:ok, own} =
+        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user.user_id)
 
       ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: user.user_id,
           athanor_id: own.id,
           permissions: [:*],
@@ -1074,10 +1088,18 @@ defmodule PrismWeb.VaultLiveTest do
     defp traders! do
       terry = named!("Terry")
       alice = named!("Alice")
-      {:ok, traders} = Sanctum.SharedThreads.create(terry.user.user_id, "Traders")
+
+      {:ok, traders} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          terry.user.user_id,
+          "Traders"
+        )
 
       {:ok, :added} =
-        Sanctum.SharedThreads.add(terry.user.user_id, traders.id, user_id: alice.user.user_id)
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), terry.user.user_id, traders.id,
+          user_id: alice.user.user_id
+        )
 
       %{terry: terry, alice: alice, traders: traders}
     end
@@ -1379,8 +1401,13 @@ defmodule PrismWeb.VaultLiveTest do
       # without a reload.
       bob = named!("Bob")
       bob_id = bob.user.user_id
-      {:ok, desk} = Sanctum.SharedThreads.create(bob_id, "Desk")
-      {:ok, :added} = Sanctum.SharedThreads.add(bob_id, desk.id, user_id: terry.user.user_id)
+      {:ok, desk} = Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), bob_id, "Desk")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), bob_id, desk.id,
+          user_id: terry.user.user_id
+        )
+
       joined = [hd(offered), {"shared_thread:#{desk.id}", "Desk"} | tl(offered)]
 
       wait_until(
@@ -2136,7 +2163,12 @@ defmodule PrismWeb.VaultLiveTest do
       market = key!(terry, "market key", @market)
       share = share!(terry, market, %{"audience" => "thread", "thread_id" => traders.id})
 
-      {:ok, _marked} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+      {:ok, _marked} =
+        Arca.SecurityTransitions.mark_restore(
+          Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+          :none
+        )
+
       {:ok, %{restore_id: _}} = Arca.SecurityTransitions.restore(slot: :none)
 
       terry = %{terry | conn: log_in_user(build_conn(), terry.user)}
@@ -2170,6 +2202,7 @@ defmodule PrismWeb.VaultLiveTest do
   describe "a confirmed form sent again that no longer reads" do
     defp seated_ctx(user) do
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: seated_athanor().id,
         permissions: [:*],

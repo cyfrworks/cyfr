@@ -122,10 +122,10 @@ defmodule PrismWeb.VaultLive do
     if connected?(socket) do
       actor = Sanctum.Context.actor(socket.assigns[:context])
       Cyfr.Bus.subscribe(actor, Cyfr.Bus.vault_changed(actor))
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.shares())
+      Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shares())
 
       if is_binary(actor.user_id),
-        do: Cyfr.Bus.subscribe_global(Cyfr.Bus.shared_threads(actor.user_id))
+        do: Cyfr.Bus.subscribe_global(actor.instance, Cyfr.Bus.shared_threads(actor.user_id))
     end
 
     socket =

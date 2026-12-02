@@ -187,8 +187,8 @@ defmodule PrismWeb.ThreadPaneLive do
   @reads_notice_seen "aqua_reads_threads_seen"
 
   # A person whose row cannot be read is told again rather than never.
-  defp reads_notice_seen?(%{user_id: user_id}) when is_binary(user_id) do
-    case Users.get(user_id) do
+  defp reads_notice_seen?(%{instance: instance, user_id: user_id}) when is_binary(user_id) do
+    case Users.get(instance, user_id) do
       {:ok, user} -> Users.prefs(user)[@reads_notice_seen] == true
       _unread -> false
     end
@@ -196,9 +196,9 @@ defmodule PrismWeb.ThreadPaneLive do
 
   defp reads_notice_seen?(_ctx), do: false
 
-  defp keep_reads_notice_seen(%{user_id: user_id}) when is_binary(user_id) do
-    with {:ok, user} <- Users.get(user_id),
-         {:ok, _user} <- Users.put_prefs(user, %{@reads_notice_seen => true}) do
+  defp keep_reads_notice_seen(%{instance: instance, user_id: user_id}) when is_binary(user_id) do
+    with {:ok, user} <- Users.get(instance, user_id),
+         {:ok, _user} <- Users.put_prefs(instance, user, %{@reads_notice_seen => true}) do
       :ok
     else
       {:error, _unkept} -> Logger.warning("[ThreadPaneLive] the reads notice was not kept")
@@ -220,7 +220,7 @@ defmodule PrismWeb.ThreadPaneLive do
     if connected?(socket), do: subscribe_athanor(ctx)
 
     athanor =
-      case Sanctum.Tenancy.Athanors.get(ctx.athanor_id) do
+      case Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id) do
         {:ok, athanor} -> athanor
         _ -> nil
       end
@@ -331,8 +331,8 @@ defmodule PrismWeb.ThreadPaneLive do
 
     case {connected?(socket), thread} do
       {true, %{} = thread} ->
-        follow_thread(thread.id, thread.athanor_id)
-        live = Aqua.thread_state(thread.id, thread.athanor_id)
+        follow_thread(socket.assigns.context.instance, thread.id, thread.athanor_id)
+        live = Aqua.thread_state(socket.assigns.context.instance, thread.id, thread.athanor_id)
 
         # Newest window only: unbounded, this read loaded every row of a
         # long-lived thread into every viewer's socket. The runner's
@@ -635,20 +635,20 @@ defmodule PrismWeb.ThreadPaneLive do
   defp seen(socket, _seq), do: socket
 
   defp unsubscribe_thread(%{assigns: %{thread: %{id: id, athanor_id: athanor_id}}} = socket) do
-    unfollow_thread(id, athanor_id)
+    unfollow_thread(socket.assigns.context.instance, id, athanor_id)
     socket
   end
 
   defp unsubscribe_thread(socket), do: socket
 
   # A thread's broadcasts: the bus topic its athanor's actor names.
-  defp follow_thread(thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp follow_thread(instance, thread_id, athanor_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread_id))
   end
 
-  defp unfollow_thread(thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp unfollow_thread(instance, thread_id, athanor_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread_id))
   end
 
@@ -1095,7 +1095,7 @@ defmodule PrismWeb.ThreadPaneLive do
   def handle_info(%Cyfr.Bus.Notify{kind: :athanor_changed}, socket) do
     ctx = socket.assigns.context
 
-    case Sanctum.Tenancy.Athanors.get(ctx.athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id) do
       {:ok, athanor} ->
         socket = assign(socket, :athanor, athanor)
 
