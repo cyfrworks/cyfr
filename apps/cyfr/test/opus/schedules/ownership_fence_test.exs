@@ -46,7 +46,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   # The scheduler's recheck tick: a claim older than two of them is
@@ -245,7 +246,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
   test "a completion whose finish is refused :not_owner records no outcome and no run, and leaves the occurrence to recovery",
        %{ctx: ctx, actor: actor} do
-    slot = claimant!(activation())
+    slot = claimant!()
     script!([{:probe, self()}, %{"ran" => true}])
     watch_outcomes()
     :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
@@ -415,7 +416,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     test "one timer serves both requests: the first pass re-arms for the later due it recorded",
          %{ctx: ctx, actor: actor} do
       script!([%{"ran" => true}])
-      slot = claimant!(activation())
+      slot = claimant!()
 
       # A `forbid` schedule held back by an open occurrence of this live
       # member's: its overlap asks for a pass a tick away.
@@ -472,7 +473,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     test "a claim whose standing runs out before its run starts asks for the two-tick pass",
          %{ctx: ctx, actor: actor} do
       script!([%{"ran" => true}])
-      slot = claimant!(activation())
+      slot = claimant!()
       schedule = due!(create_schedule(ctx))
 
       # The countdown runs out while the claim's INSERT is in its
@@ -495,7 +496,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     test "a take whose standing runs out before its re-run starts asks for the two-tick pass",
          %{ctx: ctx, actor: actor} do
       script!([%{"ran" => true}])
-      slot = claimant!(activation())
+      slot = claimant!()
       schedule = create_schedule(ctx)
       occurrence_id = abandoned!(ctx, schedule)
 
@@ -522,7 +523,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     test "a re-taken occurrence of a paused schedule left unended asks for the two-tick pass",
          %{ctx: ctx, actor: actor} do
       script!([%{"ran" => true}])
-      slot = claimant!(activation())
+      slot = claimant!()
       schedule = create_schedule(ctx)
       occurrence_id = abandoned!(ctx, schedule)
 
@@ -552,7 +553,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     test "a re-taken occurrence whose athanor no longer stands, left unended, asks for the two-tick pass",
          %{ctx: ctx, actor: actor} do
       script!([%{"ran" => true}])
-      slot = claimant!(activation())
+      slot = claimant!()
       schedule = create_schedule(ctx)
       occurrence_id = abandoned!(ctx, schedule)
 
@@ -615,7 +616,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   describe "a run's end reaches the scheduler" do
     test "a run spawned while the scheduler is held before its monitor waits for it, so no exit goes unseen",
          %{ctx: ctx, actor: actor} do
-      slot = claimant!(activation())
+      slot = claimant!()
       script!([%{"ran" => true}])
       schedule = due!(create_schedule(ctx))
       sup = Process.whereis(Opus.Schedules.TaskSupervisor)
@@ -660,7 +661,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "a run whose own exit reason never reached the scheduler (:noproc) asks for the two-tick pass",
          %{ctx: ctx} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       scheduler = scheduler!()
       generation = Arca.ControlPlane.generation()
@@ -702,7 +703,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   describe "a scheduler started again in the same boot" do
     test "watches the runs its predecessor left in flight, and one left to recovery asks for the two-tick pass",
          %{ctx: ctx, actor: actor} do
-      slot = claimant!(activation())
+      slot = claimant!()
       script!([{:probe, self()}, %{"ran" => true}])
       schedule = due!(create_schedule(ctx))
       first = scheduler!()
@@ -743,7 +744,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     end
 
     test "asks at its start for a pass two ticks away", _context do
-      claimant!(activation())
+      claimant!()
       started = System.monotonic_time(:millisecond)
       scheduler = scheduler!()
       state = :sys.get_state(scheduler)
@@ -754,7 +755,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "reaches a claim committed just before its predecessor died whose run never started",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       script!([%{"ran" => true}])
       schedule = due!(create_schedule(ctx))
 
@@ -787,7 +788,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   describe "an `allow` schedule's overlapping runs" do
     test "a run still in flight when a second of its schedule starts stays held, and its exit left to recovery asks for the two-tick pass",
          %{ctx: ctx, actor: actor} do
-      slot = claimant!(activation())
+      slot = claimant!()
       script!([{:probe, self()}, %{"ran" => true}])
       schedule = ctx |> create_schedule(%{concurrency: "allow"}) |> due!()
       scheduler = scheduler!()
@@ -838,7 +839,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "a run this process does not hold, ending left to recovery, asks for the two-tick pass",
          _context do
-      claimant!(activation())
+      claimant!()
       scheduler = scheduler!()
       no_pass!(scheduler)
       before = System.monotonic_time(:millisecond)
@@ -854,7 +855,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "a pass re-runs a left occurrence while another run of its schedule is in flight",
          %{ctx: ctx, actor: actor} do
-      slot = claimant!(activation())
+      slot = claimant!()
       # Run B's answer after its probe, and X's re-run's.
       script!([{:probe, self()}, %{"ran" => true}, %{"ran" => true}])
       schedule = ctx |> create_schedule(%{concurrency: "allow"}) |> due!()
@@ -897,7 +898,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   describe "the standing pass" do
     test "reaches an occurrence left to recovery when no exit asked for a pass at all",
          %{ctx: ctx, actor: actor} do
-      slot = claimant!(activation())
+      slot = claimant!()
       script!([%{"ran" => true}])
       schedule = due!(create_schedule(ctx))
       :ok = :sys.suspend(Opus.Schedules.TaskSupervisor)
@@ -941,7 +942,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "leaves a run in flight to end its own occurrence, though its execution has just closed",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       script!([{:probe, self()}, %{"ran" => true}])
       schedule = due!(create_schedule(ctx))
       scheduler = scheduler!()
@@ -961,7 +962,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "leaves a run in flight to end its own occurrence, though it has been seen lapsed for two ticks",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       script!([{:probe, self()}, %{"ran" => true}])
       schedule = due!(create_schedule(ctx))
       scheduler = scheduler!()
@@ -984,7 +985,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "lets a run its restarted scheduler adopted end its own occurrence, though its member's clock lags the store's",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       script!([{:probe, self()}, %{"ran" => true}])
       schedule = due!(create_schedule(ctx))
       first = scheduler!()
@@ -1056,7 +1057,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "ends a live member's lapsed occurrence its member's clock stamped an hour ahead, two ticks after first seeing it",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       lapsed_live!(ctx, schedule, DateTime.add(DateTime.utc_now(), 3_600, :second))
 
@@ -1074,7 +1075,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "gives a live member's occurrence whose execution row is gone the same two ticks",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       occurrence_id = lapsed_live!(ctx, schedule, nil)
 
@@ -1091,7 +1092,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "leaves a live member's lapsed occurrence it has seen so for one tick, and ends it at two",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       lapsed_live!(ctx, schedule, DateTime.utc_now())
       scheduler = scheduler!()
@@ -1110,7 +1111,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "stamps a lapsed occurrence first seen no earlier than the read that saw it",
          %{ctx: ctx} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       {occurrence_id, execution_id} = running_live!(ctx, schedule)
       scheduler = scheduler!()
@@ -1144,7 +1145,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "after a slow first sighting, the next standing pass ends the occurrence, two ticks and at most a second later",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       {occurrence_id, execution_id} = running_live!(ctx, schedule)
       scheduler = scheduler!()
@@ -1191,7 +1192,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "graces a live member's lapsed occurrence until two ticks of its own clock have passed",
          %{ctx: ctx, actor: actor} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       occurrence_id = lapsed_live!(ctx, schedule, DateTime.utc_now())
       scheduler = scheduler!()
@@ -1214,7 +1215,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     end
 
     test "forgets an occurrence it saw lapsed once it is no longer lapsed", %{ctx: ctx} do
-      claimant!(activation())
+      claimant!()
       schedule = create_schedule(ctx)
       occurrence_id = lapsed_live!(ctx, schedule, DateTime.utc_now())
       scheduler = scheduler!()
@@ -1238,7 +1239,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     test "runs nothing while this member does not hold its slot, and reaches the occurrence once it does",
          %{ctx: ctx, actor: actor} do
-      slot = claimant!(activation())
+      slot = claimant!()
       script!([%{"ran" => true}])
       schedule = due!(create_schedule(ctx))
       :ok = :sys.suspend(Opus.Schedules.TaskSupervisor)
@@ -1393,11 +1394,10 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
   # A claimant runs, as a deployment's does, and this member holds its
   # slot: the umbrella's test configuration runs none, which would leave a
-  # write's live check nothing to check.
-  #
-  # `owner` is the boot the slot is held for: a stand-in's by default, or
-  # this boot's own, which makes the occurrences it claims a live member's.
-  defp claimant!(owner \\ nil) do
+  # write's live check nothing to check. The slot is the open opening's,
+  # the only one a member's write is made under, and the opening is
+  # declared open, as its owner declares it once its checks pass.
+  defp claimant! do
     saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
@@ -1415,7 +1415,8 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-fence-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, owner || node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(slot.owner)
     slot
   end
 
@@ -1780,6 +1781,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     :ok = :sys.resume(Opus.Schedules.TaskSupervisor)
     wait_until(fn -> :sys.get_state(scheduler).tasks == %{} end)
     assert {:ok, _} = Arca.ControlPlane.take(slot.node, activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(activation())
 
     # Left claimed by this live boot, never invoked.
     boot = activation()
@@ -1792,7 +1794,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # scheduler, the schedule, the occurrence's id, the instant the run was
   # let go and the scheduler's state after the overlap.
   defp stuck!(ctx, actor) do
-    slot = claimant!(activation())
+    slot = claimant!()
     schedule = due!(create_schedule(ctx))
     :ok = :sys.suspend(Opus.Schedules.TaskSupervisor)
     on_exit(fn -> :sys.resume(Opus.Schedules.TaskSupervisor) end)
@@ -1855,10 +1857,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   end
 
   # The open activation: the lease's owner every claimant names.
-  defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
-    activation
-  end
+  defp activation, do: Arca.Test.SuiteBoot.activation()
 end
 
 defmodule Opus.Schedules.OwnershipFenceFeedsTest do
@@ -1891,7 +1890,8 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   # The scheduler's recheck tick.
@@ -2098,7 +2098,8 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-fence-feeds-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(slot.owner)
     slot
   end
 
