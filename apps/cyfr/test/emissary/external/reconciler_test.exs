@@ -459,7 +459,10 @@ defmodule Emissary.External.ReconcilerTest do
     sync_reconciler()
 
     [{pid, _digest}] =
-      Registry.lookup(Emissary.External.ServerRegistry, {"movedsrv", ctx.athanor_id})
+      Registry.lookup(
+        Emissary.External.ServerRegistry,
+        Emissary.External.Server.key(ctx.instance, "movedsrv", ctx.athanor_id)
+      )
 
     watched = Process.monitor(pid)
 

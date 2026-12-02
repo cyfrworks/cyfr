@@ -24,21 +24,25 @@ defmodule Emissary.External.InChainProbeTest do
   @arguments %{"name" => "PROBE_SECRET", "stderr" => true}
 
   # The server process an mcp program's calls reach, registered where the
-  # supervisor finds one: under the row's configuration digest. It answers
+  # supervisor finds one: under the row's registration. It answers
   # every call with the backends service's masked `echo_env` and tells the test.
   defmodule BackendStub do
     use GenServer
 
     def start(ctx, server, test) do
       config = Emissary.External.Servers.server_config(server, ctx)
-      digest = Emissary.External.ServerSupervisor.config_digest(config)
-      GenServer.start(__MODULE__, {server.name, ctx.athanor_id, digest, test})
+      registration = Emissary.External.ServerSupervisor.registration(config)
+
+      GenServer.start(
+        __MODULE__,
+        {Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id), registration,
+         test}
+      )
     end
 
     @impl true
-    def init({name, athanor_id, digest, test}) do
-      {:ok, _} =
-        Registry.register(Emissary.External.ServerRegistry, {name, athanor_id}, digest)
+    def init({key, registration, test}) do
+      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, registration)
 
       {:ok, test}
     end

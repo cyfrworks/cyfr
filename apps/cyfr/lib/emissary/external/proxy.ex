@@ -148,7 +148,7 @@ defmodule Emissary.External.Proxy do
   @impl Sanctum.Proxy
   @spec server_tools(Context.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def server_tools(%Context{} = ctx, server_name) when is_binary(server_name),
-    do: Emissary.External.Server.get_tools(server_name, ctx.athanor_id)
+    do: Emissary.External.Server.get_tools(ctx.instance, server_name, ctx.athanor_id)
 
   @doc """
   Returns each external server's name, consent digest, exposure patterns
@@ -263,7 +263,7 @@ defmodule Emissary.External.Proxy do
 
   # Each enabled tool server of the athanor `listed?` keeps, read now: its
   # row, the consent digest of that row (nil when it has none), and what it
-  # offers (`Emissary.External.Server.offerings/2`), read from the process
+  # offers (`Emissary.External.Server.offerings/3`), read from the process
   # serving that very row's configuration.
   defp read_servers(%Context{} = ctx, listed?) do
     case Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
@@ -309,9 +309,13 @@ defmodule Emissary.External.Proxy do
   defp read_server(server, ctx) do
     with {:ok, pid} <-
            Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(server, ctx)),
-         {:ok, offerings} <- Emissary.External.Server.offerings(server.name, ctx.athanor_id) do
-      case Registry.lookup(Emissary.External.ServerRegistry, {server.name, ctx.athanor_id}) do
-        [{^pid, _digest}] -> {:ok, offerings}
+         {:ok, offerings} <-
+           Emissary.External.Server.offerings(ctx.instance, server.name, ctx.athanor_id) do
+      case Registry.lookup(
+             Emissary.External.ServerRegistry,
+             Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id)
+           ) do
+        [{^pid, _registration}] -> {:ok, offerings}
         _replaced -> {:error, :configuration_moved}
       end
     end
@@ -432,7 +436,7 @@ defmodule Emissary.External.Proxy do
   gate one dynamic tool name on a page would reach any upstream tool. The
   opt-in is per server, self-set by whoever may create the server row:
   its job is stopping accidental or attacker-influenced dynamic dispatch,
-  not defending against the member's own deliberate configuration. The
+  not defending against the athanor's own deliberate configuration. The
   flag is not part of the server's consent digest
   (`Sanctum.ToolServerDigest` pins url/enabled/headers/patterns), so
   setting it never invalidates existing grants.

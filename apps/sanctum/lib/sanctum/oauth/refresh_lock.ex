@@ -13,7 +13,8 @@ defmodule Sanctum.OAuth.RefreshLock do
 
   ## Two locks, because they answer two different questions
 
-    * **A node-local `Registry`** serializes the callers on ONE member.
+    * **This BEAM's `Registry`**, keyed by the CYFR's id, serializes one
+      CYFR's callers in this BEAM.
       Each call runs in a supervised task that tries to register the key.
       The winner (leader) goes on; a loser (follower) monitors the
       leader's task and, when it goes down, reports back so the caller can
@@ -28,14 +29,14 @@ defmodule Sanctum.OAuth.RefreshLock do
 
     * **The `oauth_refresh` claim row** (`Arca.JobClaims`, key
       `"<athanor_id>:<credential_id>"`, a 30 s one-shot lease released as
-      soon as the refresh returns) serializes the members. A member that
-      finds a live peer holding it does not POST: it waits for the peer,
-      re-reading the stored bundle, and takes the claim itself only once
-      the row is free again.
+      soon as the refresh returns) serializes the openings of the CYFR's
+      file. An opening that finds another's live claim does not POST: it
+      waits for that one, re-reading the stored bundle, and takes the
+      claim itself only once the row is free again.
 
   ## What the claim does not do, and the compare-and-set that does
 
-  The claim stops N members refreshing at once. It cannot make a refresh
+  The claim stops N openings refreshing at once. It cannot make a refresh
   that overran its 30 s lease harmless, because the provider call has
   already happened by then. The property — **an old refresh cannot
   replace a newer bundle** — is enforced by the write, not by the lock:
@@ -68,7 +69,7 @@ defmodule Sanctum.OAuth.RefreshLock do
   @task_supervisor Sanctum.OAuth.RefreshTaskSupervisor
 
   @kind "oauth_refresh"
-  # One-shot: the lease is a ceiling on a member that died holding it, not
+  # One-shot: the lease is a ceiling on an opening that died holding it, not
   # a budget the refresh renews. Released as soon as the binding is written.
   @claim_lease_ms 30_000
   @peer_poll_ms 250
@@ -84,8 +85,8 @@ defmodule Sanctum.OAuth.RefreshLock do
   `recheck_fun` is invoked when another caller's refresh completed first; it
   must re-read the stored token and return `{:ok, token}` when fresh or
   `:stale` to trigger one bounded retry (covers a leader that crashed
-  mid-refresh). It is also what a member waiting on a PEER's claim polls,
-  so a refresh that landed on another member is read rather than repeated.
+  mid-refresh). It is also what an opening waiting on another's claim
+  polls, so a refresh that landed there is read rather than repeated.
   """
   @spec run(
           Prima.Instance.t(),
@@ -128,7 +129,7 @@ defmodule Sanctum.OAuth.RefreshLock do
       {:ok, {:leader, {:done, result}}} ->
         result
 
-      # The peer that held the CYFR's claim gave it up without leaving a
+      # The opening that held the CYFR's claim gave it up without leaving a
       # fresh bundle behind. Ask again as leader, bounded as a follower's
       # `:stale` is.
       {:ok, {:leader, :retry}} ->
@@ -196,8 +197,8 @@ defmodule Sanctum.OAuth.RefreshLock do
     end
   end
 
-  # This member's turn on its own; now the CYFR's. The claim is released
-  # whatever the refresh answered, including a raise, so the next member
+  # This opening's turn on its own; now the CYFR's. The claim is released
+  # whatever the refresh answered, including a raise, so the next opening
   # waits on a provider call and never on a lease.
   defp claimed(instance, key, refresh_fun, recheck_fun, timeout_ms) do
     claim_key = claim_key(key)
@@ -232,7 +233,7 @@ defmodule Sanctum.OAuth.RefreshLock do
     end
   end
 
-  # A peer holds the CYFR's claim. Read what it writes rather than POSTing
+  # Another opening holds the CYFR's claim. Read what it writes rather than POSTing
   # beside it; give up the wait at the deadline, and take the claim once
   # the row is free.
   defp await_peer(instance, claim_key, recheck_fun, deadline) do

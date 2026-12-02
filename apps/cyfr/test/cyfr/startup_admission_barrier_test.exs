@@ -983,7 +983,11 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
 
     assert {:ok, now_backend} = Arca.McpServerStorage.get_by_id(actor, backend.id)
     assert now_backend.epoch == backend.epoch
-    assert Registry.lookup(Emissary.External.ServerRegistry, backend.id) == []
+
+    assert Registry.lookup(
+             Emissary.External.ServerRegistry,
+             Emissary.External.Server.key(actor.instance, backend.name, backend.athanor_id)
+           ) == []
 
     refute_receive %Cyfr.Bus.Execution{kind: :started}
     refute_receive %Cyfr.Bus.ScheduleRun{kind: :fired}
