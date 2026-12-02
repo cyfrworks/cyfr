@@ -15,13 +15,12 @@ defmodule Opus.Programs.Box do
   `Emissary.External.Server` for an `mcp` program, a brain's holder
   (`Opus.Brain`) or a terminal (`Opus.Programs.Terminal`), each of
   whose sessions the box records and closes should the holder die). The service
-  runs an owner's programs at a version `(g, e)`: `g` is the generation the
-  box speaks, the highest control-plane generation of the open CYFRs this
-  BEAM owns (`Arca.ControlPlane.generation/1`; a CYFR whose BEAM holds
-  no claim speaks generation 1), never lower than one it spoke before, and
-  `e` is the row's epoch. An owner is one CYFR's (`instance` on the owner
-  its holder names) and lives while one of its holders does; the last
-  one's stop or exit releases it.
+  runs an owner's programs at a version `(g, e)`: `g` is this boot's
+  generation (`Cyfr.HostState`), above every earlier boot's and the same
+  for a box its supervisor restarts, and `e` is the row's epoch. An owner
+  is one CYFR's (`instance` on the owner its holder names, the opening it
+  was held under) and lives while one of its holders does; the last one's
+  stop or exit releases it.
 
   Every athanor and kept home the service is sent names its CYFR
   (`Prima.Instance.Wire`), so two CYFRs' owners and homes differ on the
@@ -41,23 +40,22 @@ defmodule Opus.Programs.Box do
   refuses its holder `:claimed_elsewhere` — distinct from
   `:claim_unavailable`, the row failing to answer at all.
 
-  Four checks decide whether this controller may act for an owner: the
+  Three checks decide whether this controller may act for an owner: the
   claim's **fence** (every write is a compare-and-set on it), the claim's
   **owner** (the activation that holds the owner's CYFR's lease,
-  `Arca.ControlPlane.owner/1`, read as each claim is asked for), the row's
-  **epoch**
-  (a config change, a disable and a vault reconcile raise it, and an owner
-  that fails that fence is released and its holders told to stand down),
-  and this BEAM's **generation** (it rises only when this BEAM's slot
-  is taken over, so a BEAM that won its slot back greets the service
-  again and re-syncs).
+  `Arca.ControlPlane.owner/1`, read as each claim is asked for), and the
+  row's **epoch** (a config change, a disable and a vault reconcile raise
+  it, and an owner that fails that fence is released and its holders told
+  to stand down).
 
   A renewal round is put ahead of everything else queued. A controller that
-  finds its claim taken **stands down**: it tells the owner's holders
-  `{Opus.Programs, :stand_down, {athanor_id, server_id}}`, forgets the
-  claim and drops any release still pending for it, because the owner on
-  the service is another BEAM's now. Opus names no holder's module: each holder
-  stops itself on that message.
+  finds its claim lost, its CYFR's lease gone to a later opening or its
+  CYFR closed, **stands down**: it tells the owner's holders
+  `{Opus.Programs, :stand_down, {athanor_id, server_id}}`, releases the
+  owner on the service and forgets the claim without writing it, which is
+  no longer this opening's. So one CYFR's lease lost, or its close,
+  releases that CYFR's owners alone, and greets the service for none.
+  Opus names no holder's module: each holder stops itself on that message.
 
   ## Messages
 
@@ -79,10 +77,11 @@ defmodule Opus.Programs.Box do
   `release` and `home`, with `hello` and `reconcile` ahead of them — is
   sent before any `sync` or `status` still waiting:
 
-    * `hello` at start, and whenever the service's boot id or this boot's
-      generation changes; then `reconcile`, which releases every owner the
-      service runs that is not kept here at its version, and a `sync` of
-      every owner still registered here;
+    * `hello` as the box starts and whenever the service's boot id
+      changes; then `reconcile`, which releases every owner the service
+      runs that is not kept here at its version (at a start, every owner
+      an earlier boot or box left), and a `sync` of every owner still
+      registered here;
     * `sync` when a holder asks for its owner: the row is read again
       (fenced: the same epoch, enabled, a program, its athanor
       active), its program read from its definition and its program columns
@@ -139,14 +138,21 @@ defmodule Opus.Programs.Box do
   so every sync names the one ceiling, and a session opens only under an
   owner a sync has admitted.
 
-  Nothing is sent, and no claim renewed, while no open CYFR's opening acts
-  here (`Arca.ControlPlane.owner/1`) or none's generation can be read; an
-  owner, home or disk of a CYFR whose opening does not act here is refused
-  `:control_plane_lost`. A claim
-  held for an opening that no longer acts is never renewed: the box lives
-  across openings, and the claims it cached for an ended one are lost to
-  it, so the owners under them stand down and the next sync takes the
-  claim for the opening that acts.
+  The box greets the service, renews and releases whether or not a CYFR
+  is open. An owner, home, disk, terminal or status of a CYFR is asked
+  for, and its work sent, only while the opening it was asked under acts
+  (`Arca.ControlPlane.owner?/2`), and is refused `:control_plane_lost`
+  otherwise. A claim held for an opening that no longer acts is never
+  renewed: the box lives across openings, so the owners under the claims
+  it cached for an ended one stand down, and the next sync takes the claim
+  for the opening that acts.
+
+  Before a `sync` or a `home` names an athanor to the service, the box
+  records it in the host's athanor ledger (`Cyfr.HostState`), durably, so
+  every disk the keeper may hold for a CYFR is found there whatever state
+  the CYFR's file is in; a sync or home whose record fails sends nothing
+  and is refused `:backends_unavailable`. The entry goes once a
+  `remove_disk` is answered `removed`.
 
   A refusal is its code (`Prima.LocusBackends.classes/0`) as an atom, except
   that a bad signature is `:backends_refused_signature`, an unavailable
@@ -177,9 +183,10 @@ defmodule Opus.Programs.Box do
   `stale_boot`, by the box or by the service, and never sent again: the
   caller holds the owner again, for a grant of the boot that runs, and
   mints another. The box makes
-  the open itself, in a process it monitors, and only while this BEAM
-  holds its slot at that lifetime's generation, read as the open is sent
-  and again as its answer is handed over. An owner whose last sync defined
+  the open itself, in a process it monitors, and only while the opening
+  the owner was held under acts and the lifetime is of this boot's
+  generation, read as the open is sent and again as its answer is handed
+  over. An owner whose last sync defined
   a program that loads the person's packs has them held for the lifetime
   first, in that process, by `Opus.Programs.Session.open/3`. The answer is
   given to the caller that asked while it waits inside its deadline and
@@ -201,9 +208,9 @@ defmodule Opus.Programs.Box do
   Every try of a close is signed as the generation and epoch in its
   lifetime's name, at the service's current boot, so it needs no owner.
   One that fails is sent again on every tick, and once the service is
-  greeted, while this BEAM holds its slot. Without the slot, or before a
-  greeting, nothing is sent: the close is kept and whoever waits on it is
-  answered `{:error, :unanswered}` at once. The box sends no release of an
+  greeted, whether or not its CYFR is open. Before a greeting nothing is
+  sent: the close is kept and whoever waits on it is answered
+  `{:error, :unanswered}` at once. The box sends no release of an
   owner while a close for it is out. A box that starts knows no lifetime:
   its reconcile keeps no owner, so the service drains what an earlier one
   left, as it drains a lease no BEAM renews, and starts a key's next
@@ -317,8 +324,8 @@ defmodule Opus.Programs.Box do
       :cyfr_boot,
       :boot,
       :generation,
+      :host_state,
       :inflight,
-      generation_source: &Arca.ControlPlane.generation/1,
       lease_ms: 30_000,
       idle_ms: 900_000,
       athanor_memory_bytes: nil,
@@ -378,10 +385,10 @@ defmodule Opus.Programs.Box do
       (`Cyfr.RuntimeConfig.backends_lease_ms/0`, `backends_idle_ms/0` and
       `athanor_program_memory_bytes/0`).
     * `:tick_ms` — the renewal cadence; default a third of the lease.
-    * `:generation` — the one-arity function a CYFR's generation is read
-      from, given the CYFR: `{:ok, generation}`, `:none` (generation 1) or
-      anything else (nothing is sent for it). Default
-      `Arca.ControlPlane.generation/1`.
+    * `:generation` — this boot's generation (`Cyfr.HostState.generation/0`);
+      required.
+    * `:host_state` — the host's state folder (`Cyfr.HostState.root/0`),
+      whose athanor ledger the box writes; required.
     * `:disk_wait_ms` — how long a `remove_disk` waits for its answer;
       default `disk_wait_ms/0`.
   """
@@ -519,6 +526,13 @@ defmodule Opus.Programs.Box do
   @impl true
   def init(opts) do
     root = Keyword.fetch!(opts, :root)
+    generation = Keyword.fetch!(opts, :generation)
+    host_state = Keyword.fetch!(opts, :host_state)
+
+    # Without them no message could be fenced above an earlier boot's, nor
+    # a disk recorded before it is made: the box refuses to start.
+    unless is_integer(generation) and generation > 0 and is_binary(host_state),
+      do: raise(ArgumentError, "the programs controller needs a generation and a host state")
 
     fixed = Keyword.take(opts, [:lease_ms, :idle_ms, :athanor_memory_bytes, :tick_ms])
 
@@ -530,7 +544,8 @@ defmodule Opus.Programs.Box do
         control_key: LocusBackends.control_key(root),
         seal_key: LocusBackends.seal_key(root),
         cyfr_boot: Prima.Boot.id(),
-        generation_source: Keyword.get(opts, :generation, &Arca.ControlPlane.generation/1),
+        generation: generation,
+        host_state: host_state,
         disk_wait_ms: Keyword.get(opts, :disk_wait_ms, disk_wait_ms())
       })
 
@@ -544,7 +559,7 @@ defmodule Opus.Programs.Box do
     epoch = owner.epoch
 
     cond do
-      plane_generation(state, owner.instance) == :not_owner ->
+      not acting?(owner.instance) ->
         {:reply, {:error, :control_plane_lost}, state}
 
       match?(%{epoch: registered} when registered > epoch, state.owners[key]) ->
@@ -622,16 +637,16 @@ defmodule Opus.Programs.Box do
   def handle_call({:terminal_id, principal, owner, home_id}, from, state) do
     named = {principal, owner, home_id}
 
-    case plane_generation(state, owner.instance) do
-      :not_owner ->
+    cond do
+      not acting?(owner.instance) ->
         {:reply, {:error, :control_plane_lost}, state}
 
       # A terminal's id carries the service's boot, so it waits for the hello.
-      {:ok, _generation} when state.boot == nil ->
+      state.boot == nil ->
         {:noreply, state |> enqueue({:terminal_id, from, named}) |> dispatch()}
 
-      {:ok, generation} ->
-        {:reply, {:ok, terminal_id(state, named, generation)}, state}
+      true ->
+        {:reply, {:ok, terminal_id(state, named, state.generation)}, state}
     end
   end
 
@@ -684,9 +699,9 @@ defmodule Opus.Programs.Box do
   def handle_call({:status, instance, {athanor_id, server_id}}, from, state) do
     key = {Wire.encode(instance, athanor_id), server_id}
 
-    if plane_generation(state, instance) == :not_owner,
-      do: {:reply, {:error, :control_plane_lost}, state},
-      else: {:noreply, state |> enqueue({:status, key, from}) |> dispatch()}
+    if acting?(instance),
+      do: {:noreply, state |> enqueue({:status, key, from}) |> dispatch()},
+      else: {:reply, {:error, :control_plane_lost}, state}
   end
 
   def handle_call(:homes, from, state) do
@@ -694,7 +709,7 @@ defmodule Opus.Programs.Box do
   end
 
   def handle_call({:home, instance, athanor, home_id, op}, from, state) do
-    if plane_generation(state, instance) == :not_owner do
+    if not acting?(instance) do
       {:reply, {:error, :control_plane_lost}, state}
     else
       hkey = {Wire.encode(instance, athanor), Wire.encode_home(instance, home_id)}
@@ -723,9 +738,9 @@ defmodule Opus.Programs.Box do
   # by the box; the service answers a second one while the first runs
   # `conflict`.
   def handle_call({:remove_disk, instance, athanor, pointers}, from, state) do
-    if plane_generation(state, instance) == :not_owner,
-      do: {:reply, {:error, :control_plane_lost}, state},
-      else: {:noreply, state |> enqueue({:disk, instance, athanor, pointers, from}) |> dispatch()}
+    if acting?(instance),
+      do: {:noreply, state |> enqueue({:disk, instance, athanor, pointers, from}) |> dispatch()},
+      else: {:reply, {:error, :control_plane_lost}, state}
   end
 
   def handle_call({:release_referencing, instance, athanor_id, names}, _from, state) do
@@ -751,21 +766,12 @@ defmodule Opus.Programs.Box do
   def handle_info(:tick, state) do
     Process.send_after(self(), :tick, state.tick_ms)
 
-    state =
-      case plane_generation(state) do
-        {:ok, generation} ->
-          state = check_generation(state, generation)
-          state = if state.boot == nil, do: enqueue(state, {:hello}), else: state
-          state = if live_keys(state) != [], do: enqueue(state, {:renew}), else: state
-          state = Enum.reduce(Map.keys(state.homes), state, &enqueue(&2, {:home, &1}))
-          state = enqueue_release(state)
-          renew_claims(state)
+    state = if state.boot == nil, do: enqueue(state, {:hello}), else: state
+    state = if live_keys(state) != [], do: enqueue(state, {:renew}), else: state
+    state = Enum.reduce(Map.keys(state.homes), state, &enqueue(&2, {:home, &1}))
+    state = state |> enqueue_release() |> renew_claims()
 
-        :not_owner ->
-          state
-      end
-
-    # Without the slot a retry sends nothing and answers whoever waits.
+    # Before a greeting a retry sends nothing and answers whoever waits.
     {:noreply, state |> retry_closing() |> dispatch()}
   end
 
@@ -1028,11 +1034,13 @@ defmodule Opus.Programs.Box do
   defp renew_claims(%State{claims: claims} = state) when claims == %{}, do: state
   defp renew_claims(state), do: enqueue_front(state, {:claims})
 
-  # The row is another BEAM's now: the holders stand down, the claim is forgotten
-  # and no release goes out for an owner this controller no longer runs.
+  # The claim is no longer this opening's: its CYFR's lease went to a later
+  # opening, or the CYFR closed. The holders stand down and the owner is
+  # released on the service, whose one controller this box is; the claim's
+  # row is left as it is, the later opening's to take.
   defp stand_down(state, {_athanor, server} = key) do
     Logger.warning(
-      "[Opus.Programs] the claim on #{server} is held elsewhere; standing down without releasing it"
+      "[Opus.Programs] the claim on #{server} is no longer this opening's; standing down"
     )
 
     state =
@@ -1043,13 +1051,14 @@ defmodule Opus.Programs.Box do
         entry ->
           notify_holders(entry, key)
           Enum.each(entry.waiters, &GenServer.reply(&1, {:error, :claimed_elsewhere}))
-          state |> put_owner(key, %{entry | waiters: []}) |> drop_owner(key)
+
+          state
+          |> put_owner(key, %{entry | waiters: []})
+          |> drop_owner(key)
+          |> pend_release(key, entry.epoch)
       end
 
-    state
-    |> forget_claims([key])
-    |> Map.update!(:releases, &Map.delete(&1, key))
-    |> reply_release_waiters([key])
+    state |> forget_claims([key]) |> enqueue_release()
   end
 
   defp supersede_release(state, key, epoch) do
@@ -1094,51 +1103,14 @@ defmodule Opus.Programs.Box do
   end
 
   # ============================================================================
-  # Lifetimes and generations
+  # Openings and the service's boot
   # ============================================================================
 
-  # The generation the box speaks: the highest of the open CYFRs this BEAM
-  # owns, never below the one it spoke last, so a CYFR that closes lowers
-  # nothing the service fences on. `:not_owner` while it owns none.
-  defp plane_generation(state) do
-    readable = Enum.flat_map(Cyfr.Instances.open_instances(), &cyfr_generation(state, &1))
-
-    case readable do
-      [] -> :not_owner
-      generations -> {:ok, Enum.max([state.generation || 1 | generations])}
-    end
-  end
-
-  # The same, for work of one CYFR: `:not_owner` unless this BEAM owns it.
-  defp plane_generation(state, instance) do
-    if cyfr_generation(state, instance) == [],
-      do: :not_owner,
-      else: plane_generation(state)
-  end
-
-  defp cyfr_generation(state, instance) do
-    if match?({:ok, _activation}, Arca.ControlPlane.owner(instance)) do
-      case state.generation_source.(instance) do
-        {:ok, generation} when is_integer(generation) and generation > 0 -> [generation]
-        :none -> [1]
-        _unreadable -> []
-      end
-    else
-      []
-    end
-  end
-
-  defp check_generation(%State{generation: nil} = state, _generation), do: state
-
-  defp check_generation(state, generation) do
-    if generation == state.generation do
-      state
-    else
-      Logger.warning("[Opus.Programs] the control-plane generation changed; greeting the service")
-
-      forget_service(state)
-    end
-  end
+  # Work of one CYFR goes out only while the opening it was asked under
+  # holds the CYFR's lease: an ended opening's asks are refused, whatever
+  # a later opening of the same CYFR holds.
+  defp acting?(%Prima.Instance{activation: activation} = instance),
+    do: Arca.ControlPlane.owner?(instance, activation)
 
   defp observe_boot(state, nil), do: state
   defp observe_boot(%State{boot: nil} = state, _boot), do: state
@@ -1204,21 +1176,9 @@ defmodule Opus.Programs.Box do
         state
 
       {job, state} ->
-        generation = plane_generation(state)
-
         cond do
-          generation == :not_owner ->
-            state |> refuse(job, :control_plane_lost) |> dispatch()
-
           not job_owned?(state, job) ->
             state |> refuse(job, :control_plane_lost) |> dispatch()
-
-          job != {:hello} and state.boot != nil and generation != {:ok, state.generation} ->
-            state
-            |> forget_service()
-            |> enqueue_front(job)
-            |> enqueue_front({:hello})
-            |> dispatch()
 
           job != {:hello} and state.boot == nil ->
             state |> enqueue_front(job) |> enqueue_front({:hello}) |> dispatch()
@@ -1229,9 +1189,7 @@ defmodule Opus.Programs.Box do
             dispatch(state)
 
           true ->
-            {:ok, speaking} = generation
-
-            case prepare(job, %{state | generation: speaking}) do
+            case prepare(job, state) do
               :skip ->
                 dispatch(state)
 
@@ -1257,7 +1215,7 @@ defmodule Opus.Programs.Box do
   defp job_owned?(state, job) do
     case job_instance(state, job) do
       nil -> true
-      instance -> plane_generation(state, instance) != :not_owner
+      instance -> acting?(instance)
     end
   end
 
@@ -1394,7 +1352,8 @@ defmodule Opus.Programs.Box do
             server_id: server_id,
             epoch: entry.epoch,
             idle_ms: state.idle_ms,
-            athanor_memory_bytes: state.athanor_memory_bytes
+            athanor_memory_bytes: state.athanor_memory_bytes,
+            host_state: state.host_state
           })
           |> Map.put(:claim_lease_ms, state.lease_ms)
 
@@ -1457,7 +1416,15 @@ defmodule Opus.Programs.Box do
 
       %{op: op, waiters: waiters} ->
         body = %{type: :home, op: op, athanor: athanor, home_id: home_id}
-        spec = Map.merge(base_spec(state, :home), %{body: body, home: hkey, op: op})
+
+        spec =
+          Map.merge(base_spec(state, :home), %{
+            body: body,
+            home: hkey,
+            op: op,
+            host_state: state.host_state
+          })
+
         {:send, Map.put(spec, :waiters, waiters)}
     end
   end
@@ -1518,10 +1485,13 @@ defmodule Opus.Programs.Box do
 
   defp do_perform(%{kind: :sync} = spec, keys) do
     case claim_owner(spec, claim_owner_of(spec.instance)) do
-      {:ok, claim} -> {:claimed, claim, sync_claimed(spec, keys)}
+      {:ok, claim} -> {:claimed, claim, ledgered(spec, fn -> sync_claimed(spec, keys) end)}
       refused -> refused
     end
   end
+
+  defp do_perform(%{kind: :home} = spec, keys),
+    do: ledgered(spec, fn -> post(spec, keys.control, spec.body) end)
 
   defp do_perform(%{kind: :claims} = spec, _keys) do
     {:claims_held, Map.new(spec.claims, &{elem(&1, 0), keep_claim(&1, spec)})}
@@ -1567,6 +1537,25 @@ defmodule Opus.Programs.Box do
   end
 
   defp do_perform(spec, keys), do: post(spec, keys.control, spec.body)
+
+  # The athanor is in the host's ledger, durably, before the service hears
+  # of work that can make its disk.
+  defp ledgered(spec, send) do
+    athanor = if spec.kind == :sync, do: spec.athanor, else: spec.body.athanor
+
+    case Cyfr.HostState.record_athanor(spec.host_state, athanor) do
+      :ok ->
+        send.()
+
+      {:error, reason} ->
+        Logger.error(
+          "[Opus.Programs] the athanor ledger could not be written, so nothing is sent: " <>
+            inspect(reason)
+        )
+
+        {:error, :backends_unavailable}
+    end
+  end
 
   defp sync_claimed(spec, keys) do
     owner = %{athanor_id: spec.athanor_id, server_id: spec.server_id, epoch: spec.epoch}
@@ -2166,6 +2155,8 @@ defmodule Opus.Programs.Box do
          %{body: %{athanor: asked}},
          {:http, 200, _boot, %{athanor: asked, state: disk}}
        ) do
+    # A disk the keeper has retired leaves the ledger.
+    if disk == :removed, do: forget_athanor(state, asked)
     tell_threads(instance, athanor, pointers, from, {:ok, disk})
     revoke_athanor(state, instance, athanor)
   end
@@ -2215,6 +2206,14 @@ defmodule Opus.Programs.Box do
   defp settle_job(state, {:status, _key, from}, _spec, result) do
     GenServer.reply(from, {:error, refusal(result)})
     state
+  end
+
+  defp forget_athanor(state, athanor) do
+    with {:error, reason} <- Cyfr.HostState.forget_athanor(state.host_state, athanor) do
+      Logger.error(
+        "[Opus.Programs] a removed disk's ledger entry could not be deleted: " <> inspect(reason)
+      )
+    end
   end
 
   # A disk removed, or that may be: every owner of the athanor is revoked
@@ -2327,9 +2326,9 @@ defmodule Opus.Programs.Box do
   # Sessions
   # ============================================================================
 
-  # The one place an open is sent from: only while this BEAM holds its
-  # slot at the lifetime's generation and the service runs the lifetime's
-  # boot, and in a process of its own, monitored here, whose wait reaches
+  # The one place an open is sent from: only while the owner's opening
+  # acts, the lifetime is of this boot's generation and the service runs
+  # the lifetime's boot, and in a process of its own, monitored here, whose wait reaches
   # just past the deadline, or to the connect timeout where that is later:
   # the box's own timer ends the open at the deadline either way. That
   # process is the open's worker: a watcher of its own ends it with the box
@@ -2408,13 +2407,13 @@ defmodule Opus.Programs.Box do
 
   defp holds_slot?(state, lifetime) do
     case state.owners[owner_of(lifetime)] do
-      %{instance: instance} -> plane_generation(state, instance) == {:ok, lifetime.generation}
+      %{instance: instance} -> lifetime.generation == state.generation and acting?(instance)
       nil -> false
     end
   end
 
   # How an open went: handed over only inside its deadline, to a holder
-  # that holds the owner, by a BEAM that still holds its slot.
+  # that holds the owner, while the owner's opening still acts.
   defp session_opened(state, ref, result) do
     {open, opens} = Map.pop(state.opens, ref)
     state = %{state | opens: opens}
@@ -2541,7 +2540,7 @@ defmodule Opus.Programs.Box do
     record = state.closing[lifetime]
 
     cond do
-      state.boot == nil or plane_generation(state) == :not_owner ->
+      state.boot == nil ->
         unanswered(state, lifetime)
 
       record.inflight != nil ->

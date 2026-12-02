@@ -8,7 +8,8 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
   answers, against the scripted backends service
   (`Cyfr.Test.ScriptedBackends`): the same athanor and row held in each
   CYFR are two owners on the service, each named under its own CYFR; one
-  CYFR's failing store holds back its own owners alone.
+  CYFR's failing store holds back its own owners alone, and one CYFR's
+  lost lease releases its own owners alone.
   """
   use ExUnit.Case, async: false
 
@@ -141,6 +142,39 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
                  "e" => b_row.epoch
                }
              ])
+  end
+
+  # A's lease lost, A's opening no longer acts: its owner is released at
+  # the service, which this box alone controls, and its claim renewed no
+  # more. No one is greeted, and B's owner of the same athanor and row is
+  # renewed and stays.
+  test "one CYFR's lease lost releases its own owners alone, and greets no one",
+       %{a: a, b: b, controller: controller} do
+    a_row = held_owner(a, "lease-lost")
+    b_row = held_owner(b, "lease-lost", a_row.id)
+    await_idle(controller)
+    flush_control()
+
+    Arca.ControlPlane.record(a.instance, :lost)
+    send(controller, :tick)
+
+    a_owner = %{
+      "athanor" => Prima.Instance.Wire.encode(a.instance, a.athanor_id),
+      "server" => a_row.id,
+      "e" => a_row.epoch
+    }
+
+    b_owner = %{
+      "athanor" => Prima.Instance.Wire.encode(b.instance, b.athanor_id),
+      "server" => b_row.id,
+      "e" => b_row.epoch
+    }
+
+    assert_receive {:control, "release", %{"owners" => [^a_owner]}, _fields}, 2_000
+    assert_receive {:control, "renew", %{"owners" => [^b_owner]}, _fields}, 2_000
+    state = await_idle(controller)
+    refute_received {:control, "hello", _hello, _fields}
+    assert Map.keys(state.owners) == [{b_owner["athanor"], b_row.id}]
   end
 
   # B's programs table is renamed in the test's transaction, so B's fence

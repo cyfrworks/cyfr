@@ -119,8 +119,11 @@ defmodule Opus.Programs do
 
   @doc """
   Start the controller. Options, from the composition root: `:url` and
-  `:root` (the local box's service URL and 32-byte key). With either of the first two absent or invalid the local
-  box's start answers `:ignore` and there is no box. The registry comes
+  `:root` (the local box's service URL and 32-byte key), `:generation`
+  (this boot's, `Cyfr.HostState.generation/0`) and `:host_state` (the
+  host's state folder, which holds the athanor ledger). With either of the
+  first two absent or invalid the local box's start answers `:ignore` and
+  there is no box. The registry comes
   first, then the supervisor of terminals, then the box: a box that dies restarts
   alone, and its holders, refused by the service once its lease lapses,
   hold their owners again.
@@ -133,7 +136,9 @@ defmodule Opus.Programs do
       [
         {Registry, keys: :unique, name: @registry},
         {DynamicSupervisor, name: @relays, strategy: :one_for_one},
-        box_child(box: @local, url: Keyword.get(opts, :url), root: Keyword.get(opts, :root))
+        box_child(
+          [box: @local] ++ Keyword.take(opts, [:url, :root, :generation, :host_state])
+        )
       ],
       strategy: :rest_for_one,
       max_restarts: 10,

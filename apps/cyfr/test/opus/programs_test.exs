@@ -229,6 +229,48 @@ defmodule Opus.ProgramsTest do
     refute Map.has_key?(state, :pool_size)
   end
 
+  # The host's ledger holds an athanor durably before the service hears of
+  # work that can make its disk: the sync, held at the service, finds the
+  # entry there, and a sync answered leaves it.
+  test "an athanor is in the host's ledger before its first sync reaches the service, and stays",
+       %{ctx: ctx, fake: fake} do
+    controller = start_controller(fake)
+    athanor = Wire.encode(ctx.instance, ctx.athanor_id)
+    digest = Base.encode16(:crypto.hash(:sha256, athanor), case: :lower)
+
+    entry =
+      Path.join([
+        :sys.get_state(controller).host_state,
+        "controller",
+        "athanors",
+        ctx.instance.id,
+        digest
+      ])
+
+    refute File.exists?(entry)
+
+    row = driven_row(ctx, "ledgered")
+    Scripted.hold(fake, "sync", 10_000)
+
+    holding =
+      Task.async(fn ->
+        Programs.hold(%{
+          instance: ctx.instance,
+          athanor_id: ctx.athanor_id,
+          server_id: row.id,
+          epoch: 1
+        })
+      end)
+
+    assert_receive {:held, "sync", syncing}, 2_000
+    assert File.read!(entry) == athanor
+    send(syncing, :go)
+
+    assert {:ok, _grant} = Task.await(holding)
+    await_idle(controller)
+    assert File.read!(entry) == athanor
+  end
+
   test "an mcp program syncs with its env sealed for its version and lifetime, and signs every request",
        %{ctx: ctx, fake: fake} do
     start_controller(fake)
@@ -356,7 +398,11 @@ defmodule Opus.ProgramsTest do
       assert {instance, owner} == {ctx.instance, activation()}
     end
 
-    test "a member that loses its claim stops the backend here and revokes nothing a peer now runs",
+    # The lease runs out where this BEAM cannot renew it, and another
+    # opening takes the row over at a fence this one has never read. The
+    # box is the machine's one controller of the service, so the owner is
+    # released there; the row is the other opening's.
+    test "an opening that loses its claim stops the backend here, releases it at the service, and leaves the row to the opening that took it",
          %{ctx: ctx, fake: fake} do
       controller = start_controller(fake, lease_ms: 300)
       vault_entry(ctx)
@@ -366,30 +412,27 @@ defmodule Opus.ProgramsTest do
       watched = Process.monitor(pid)
       held = claim_row(ctx, row)
 
-      # The lease runs out where this BEAM cannot renew it, and another BEAM
-      # takes the row over at a fence this BEAM has never read.
       eventually(
         fn -> not JobClaims.live?(SuiteBoot.instance(), held) end,
         "the backend claim to run out"
       )
 
-      peer = claimed_by_peer(ctx, row)
+      taken = claimed_by_peer(ctx, row)
 
       tick(controller)
 
       assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
-      refute_received {:control, "release", _release, _fields}
+      assert_released(row, 1)
       state = await_idle(controller)
       assert state.owners == %{}
       assert state.claims == %{}
       assert state.releases == %{}
 
-      # The other BEAM's row is untouched by the BEAM that stood down, and what
-      # that BEAM still holds writes nothing: the fence refuses it.
+      # The row stays as the other opening took it, and the claim this
+      # opening held writes nothing: the fence refuses it.
       assert %{owner: @peer, fence: fence} = claim_row(ctx, row)
-      assert fence == peer.fence
+      assert fence == taken.fence
       assert :taken = JobClaims.release(SuiteBoot.instance(), held)
-      refute_receive {:control, "release", _release, _fields}, 200
     end
 
     # The box lives across openings. What it cached for one that has ended
@@ -498,70 +541,36 @@ defmodule Opus.ProgramsTest do
       assert JobClaims.live?(SuiteBoot.instance(), taken)
     end
 
-    test "a member that does not hold the control plane renews no claim and sends nothing",
+    # Its CYFR's lease lost, the opening no longer acts: its backends stand
+    # down and are released at the service, no one is greeted, and the
+    # claim is left to run out, renewed no more.
+    test "an opening that no longer acts releases its backends at the service and renews no claim",
          %{ctx: ctx, fake: fake} do
       controller = start_controller(fake)
       vault_entry(ctx)
       row = mcp_row(ctx, "headless-claim")
-      connect(ctx, row)
+      pid = connect(ctx, row)
       assert_receive {:control, "sync", _sync, _fields}, 2_000
+      watched = Process.monitor(pid)
       before = claim_row(ctx, row)
 
       Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
       tick(controller)
 
-      refute_receive {:control, _type, _message, _fields}, 200
+      assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
+      assert_released(row, 1)
+      refute_received {:control, "hello", _hello, _fields}
       assert claim_row(ctx, row).fence == before.fence
 
-      # And the tick that finds the slot again renews both.
-      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
-      tick(controller)
-      assert_receive {:control, "renew", _renew, _fields}, 2_000
-      assert claim_row(ctx, row).fence > before.fence
+      state = await_idle(controller)
+      assert state.owners == %{}
+      assert state.claims == %{}
     end
 
-    test "a controller whose generation cannot be read renews no claim and admits no sync",
-         %{ctx: ctx, fake: fake} do
-      reading = start_supervised!({Agent, fn -> :none end}, id: :claim_generation)
-
-      controller =
-        start_controller(fake, generation: fn _instance -> Agent.get(reading, & &1) end)
-
-      vault_entry(ctx)
-      row = mcp_row(ctx, "ungenerated")
-      connect(ctx, row)
-      assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
-      before = claim_row(ctx, row)
-
-      Agent.update(reading, fn _ -> {:error, :unavailable} end)
-      tick(controller)
-
-      refute_receive {:control, _type, _message, _fields}, 200
-      assert claim_row(ctx, row).fence == before.fence
-
-      other = mcp_row(ctx, "ungenerated-too", %{"NODE_ENV" => "production"})
-
-      assert {:error, :control_plane_lost} =
-               Programs.hold(%{
-                 instance: ctx.instance,
-                 athanor_id: ctx.athanor_id,
-                 server_id: other.id,
-                 epoch: 1
-               })
-
-      assert {:error, :not_found} =
-               JobClaims.read(SuiteBoot.instance(), "mcp_backend", claim_key(ctx, other))
-
-      assert claim_row(ctx, row).fence == before.fence
-
-      # And the tick that reads a generation again renews the claim.
-      Agent.update(reading, fn _ -> :none end)
-      tick(controller)
-      assert_receive {:control, "renew", _renew, %{generation: 1}}, 2_000
-      assert claim_row(ctx, row).fence > before.fence
-    end
-
-    test "a generation of this member's own keeps the backend's claim, and sends nothing under the old one",
+    # The controller speaks to the service at its boot's generation, not
+    # at any CYFR's lease generation: a CYFR's moving greets no one, and
+    # its backend runs on under the claim it holds.
+    test "a CYFR's lease generation moving greets no one, and its backend runs on",
          %{ctx: ctx, fake: fake} do
       controller = start_controller(fake)
       vault_entry(ctx)
@@ -573,13 +582,10 @@ defmodule Opus.ProgramsTest do
       :ok = next_generation!()
       tick(controller)
 
-      assert_receive {:control, "hello", %{"g" => 2}, %{generation: 2}}, 2_000
-      refute_received {:control, "renew", _renew, %{generation: 1}}
-      assert_receive {:control, "sync", %{"e" => 1}, %{generation: 2}}, 2_000
-      await_grant(pid, &(&1.generation == 2))
+      assert_receive {:control, "renew", %{"owners" => [%{"e" => 1}]}, %{generation: 1}}, 2_000
+      refute_received {:control, "hello", _hello, _fields}
+      assert Process.alive?(pid)
 
-      # The claim is the BEAM's and not the generation's: the same BEAM
-      # goes on holding the backend across its own generation change.
       after_change = claim_row(ctx, row)
       assert after_change.owner == before.owner
       assert JobClaims.live?(SuiteBoot.instance(), after_change)
@@ -934,23 +940,29 @@ defmodule Opus.ProgramsTest do
            "the closed lifetime came back, and its old close ended the replacement"
   end
 
-  test "a new generation is greeted, and every live owner synced and granted under it",
+  # One boot, one generation: a controller its supervisor restarts greets
+  # the service at the generation it was started with, above the mark the
+  # one before left (its seq is later), and keeps no owner; a holder whose
+  # next call finds its owner gone makes it again.
+  test "a controller restarted inside one boot greets the service at the boot's generation, and a holder makes its owner again",
        %{ctx: ctx, fake: fake} do
     controller = start_controller(fake)
     vault_entry(ctx)
-    row = mcp_row(ctx, "regen")
+    row = mcp_row(ctx, "restarted-controller")
     pid = connect(ctx, row)
     assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
 
-    :ok = next_generation!()
-    tick(controller)
+    Process.exit(controller, :kill)
 
-    assert_receive {:control, "hello", %{"g" => 2}, %{generation: 2}}, 2_000
-    assert_receive {:control, "reconcile", %{"keep" => []}, %{generation: 2}}, 2_000
-    assert_receive {:control, "sync", _sync, %{generation: 2}}, 2_000
-    await_grant(pid, &(&1.generation == 2))
+    assert_receive {:control, "hello", %{"g" => 1}, %{generation: 1}}, 2_000
+    assert_receive {:control, "reconcile", %{"keep" => []}, %{generation: 1}}, 2_000
+    restarted = GenServer.whereis(Programs.via("local"))
+    refute restarted == controller
+    await_idle(restarted)
+
     assert {:ok, _} = Emissary.External.Server.call_tool(pid, "search", %{})
-    assert_receive {:invoke, "tools/call", %{generation: 2, epoch: 1}}
+    assert_receive {:control, "sync", %{"e" => 1}, %{generation: 1}}, 2_000
+    assert_receive {:invoke, "tools/call", %{generation: 1, epoch: 1}}, 2_000
   end
 
   test "nothing is sent, and no owner synced, while this boot does not own the control plane",
@@ -969,39 +981,6 @@ defmodule Opus.ProgramsTest do
 
     tick(controller)
     refute_receive {:control, _type, _message, _fields}, 200
-  end
-
-  test "while the generation cannot be read nothing is sent and no owner synced, and the next tick that reads it goes on",
-       %{ctx: ctx, fake: fake} do
-    reading = start_supervised!({Agent, fn -> :none end}, id: :generation_reading)
-    controller = start_controller(fake, generation: fn _instance -> Agent.get(reading, & &1) end)
-    row = mcp_row(ctx, "unreadable", %{"NODE_ENV" => "production"})
-    connect(ctx, row)
-    assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
-
-    Agent.update(reading, fn _ -> {:error, :unavailable} end)
-    tick(controller)
-    refute_receive {:control, _type, _message, _fields}, 200
-
-    assert {:error, :control_plane_lost} =
-             Programs.hold(%{
-               instance: ctx.instance,
-               athanor_id: ctx.athanor_id,
-               server_id: row.id,
-               epoch: 1
-             })
-
-    assert Process.alive?(controller)
-    assert %{generation: 1, boot: "bb_first"} = :sys.get_state(controller)
-
-    Agent.update(reading, fn _ -> :none end)
-    tick(controller)
-
-    assert_receive {:control, "renew", %{"owners" => [%{"server" => server}]}, %{generation: 1}},
-                   2_000
-
-    assert server == row.id
-    refute_received {:control, "hello", _hello, _fields}
   end
 
   test "a call refused as epoch_ahead syncs again and is sent once more", %{ctx: ctx, fake: fake} do
@@ -3086,7 +3065,7 @@ defmodule Opus.ProgramsTest do
       assert %{^session => %{running: false}} = Scripted.sessions(fake, row.id)
     end
 
-    test "a close whose answer was lost waits for the slot, then is confirmed by the opening grant",
+    test "a close whose answer was lost is sent again whether or not its CYFR acts, and confirmed by the opening grant",
          %{fake: fake, row: row} do
       controller = start_controller(fake)
       holder = box_holder(row)
@@ -3099,20 +3078,12 @@ defmodule Opus.ProgramsTest do
       assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 3_000
       flush_sessions()
 
-      # Without the slot a tick sends nothing, and a waiter hears so at once.
+      # Its CYFR's lease lost and the service of a later lifetime: a close
+      # is the machine's to send, and the retry is the opening grant's, at
+      # the current boot.
       Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
-      tick(controller)
-      send(holder, {:close, "k"})
-      assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 1_000
-      refute_receive {:session, "close", _wire, _fields}, 200
-      assert map_size(:sys.get_state(controller).closing) == 1
-
-      # The slot back under a later generation and a service of a later
-      # lifetime: the retry is the opening grant's, at the current boot.
       Scripted.set(fake, :boot, "bb_second")
       Scripted.set(fake, :hwm, {0, 0})
-      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
-      :ok = Arca.ControlPlane.record_generation(SuiteBoot.instance(), 2)
 
       for _ <- 1..2, do: tick(controller)
 
@@ -3123,45 +3094,24 @@ defmodule Opus.ProgramsTest do
       eventually(fn -> :sys.get_state(controller).closing == %{} end, "the close to be confirmed")
     end
 
-    test "without the slot a lapse ends the session at the service, and no one is told closed",
+    # Its CYFR's lease lost, the owner is released at the service, and a
+    # close of the session it held is still sent and confirmed.
+    test "a CYFR whose lease is lost has its owner released, and a close of its session is sent and confirmed",
          %{fake: fake, row: row} do
-      controller = start_controller(fake, lease_ms: 500)
+      controller = start_controller(fake)
       holder = box_holder(row)
       assert {:ok, %{session: session}} = box_open(holder, "k")
       flush_sessions()
+
       Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
+      tick(controller)
+      assert_released(row, 1)
 
       send(holder, {:close, "k"})
-      assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 1_000
-      assert %{^session => %{running: true}} = Scripted.sessions(fake, row.id)
-
-      eventually(
-        fn ->
-          Agent.get(fake.agent, fn st ->
-            Enum.any?(st.leases, fn {_key, until} ->
-              until <= System.monotonic_time(:millisecond)
-            end)
-          end)
-        end,
-        "the backend owner's lease to expire"
-      )
-
-      tick(controller)
-
-      # The slot still lost, the service's own sweep gives the place back.
-      Scripted.lapse(fake)
-      assert %{^session => %{running: false}} = Scripted.sessions(fake, row.id)
-      refute Arca.ControlPlane.held?(SuiteBoot.instance())
-
-      send(holder, {:close, "k"})
-      assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 1_000
-      refute_received {:session, "close", _wire, _fields}
-
-      # The slot back, the close finds what the lapse gave back.
-      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
-      tick(controller)
       assert_receive {:session, "close", %{"session" => ^session}, _fields}, 2_000
-      eventually(fn -> :sys.get_state(controller).closing == %{} end, "the close to be confirmed")
+      assert_receive {:closed, ^holder, "k", :ok}, 3_000
+      assert %{^session => %{running: false}} = Scripted.sessions(fake, row.id)
+      assert :sys.get_state(controller).closing == %{}
     end
 
     test "a second close of a lifetime waits on the first, whoever asks, its dead holder's successor too",

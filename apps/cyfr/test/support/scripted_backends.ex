@@ -445,10 +445,29 @@ defmodule Cyfr.Test.ScriptedBackends do
   nothing left to send.
   """
   def supervise_controller(opts) do
-    opts = Keyword.merge([box: Opus.Programs.local(), name: Opus.Programs.via("local")], opts)
+    opts = Keyword.merge(controller_defaults(), opts)
     controller = ExUnit.Callbacks.start_supervised!({Opus.Programs.Box, opts})
     ExUnit.Callbacks.start_supervised!({Teardown, &quiesce/0}, shutdown: 10_000)
     controller
+  end
+
+  @doc """
+  The options a test's controller starts with unless it names its own: the
+  local box, generation 1 and a host's state folder of the test's own,
+  removed when the test ends.
+  """
+  def controller_defaults do
+    host_state =
+      Path.join(System.tmp_dir!(), "cyfr_box_host_#{System.unique_integer([:positive])}")
+
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(host_state) end)
+
+    [
+      box: Opus.Programs.local(),
+      name: Opus.Programs.via("local"),
+      generation: 1,
+      host_state: host_state
+    ]
   end
 
   defp quiesce(deadline \\ System.monotonic_time(:millisecond) + 3_000) do
