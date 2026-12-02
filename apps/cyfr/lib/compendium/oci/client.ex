@@ -97,7 +97,15 @@ defmodule Compendium.OCI.Client do
       # Cache manifest for future use, under the same key fetch_manifest
       # reads (a digest-pinned pull must never overwrite a tag entry).
       tag = ref.tag || ref.digest || "latest"
-      Cache.put_manifest(ref.registry, ref.repository, tag, manifest_json, manifest_digest)
+
+      Cache.put_manifest(
+        ctx.instance,
+        ref.registry,
+        ref.repository,
+        tag,
+        manifest_json,
+        manifest_digest
+      )
 
       result = %{
         status: "pulled",
@@ -367,7 +375,7 @@ defmodule Compendium.OCI.Client do
     tag = ref.tag || ref.digest || "latest"
 
     with {:ok, credential} <- Transport.credential_key(ctx, ref) do
-      case Cache.get_manifest(ref.registry, ref.repository, tag) do
+      case Cache.get_manifest(ctx.instance, ref.registry, ref.repository, tag) do
         {:ok, cached_manifest, cached_digest} ->
           if is_nil(ref.tag) and is_binary(ref.digest),
             do: cached_pin(ctx, ref, credential, cached_manifest),
@@ -565,7 +573,7 @@ defmodule Compendium.OCI.Client do
           {:ok, binary()} | {:error, term()}
   defp fetch_blob(ctx, %Reference{} = ref, digest) do
     with {:ok, credential} <- Transport.credential_key(ctx, ref) do
-      case Cache.get_blob(digest) do
+      case Cache.get_blob(ctx.instance, digest) do
         {:ok, bytes} ->
           with :ok <- entitled(ctx, ref, credential), do: {:ok, bytes}
 
@@ -580,7 +588,7 @@ defmodule Compendium.OCI.Client do
       {:ok, bytes} ->
         Cache.entitle(credential, ref.registry, ref.repository)
 
-        case Cache.put_blob(digest, bytes) do
+        case Cache.put_blob(ctx.instance, digest, bytes) do
           :ok ->
             :ok
 

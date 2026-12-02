@@ -43,7 +43,7 @@ defmodule Compendium.Registry.CredentialStoreTest do
       assert retrieved.token == token
       assert retrieved.namespace == "alice"
       assert retrieved.role == "personal"
-      assert retrieved.label == CredentialStore.device_label()
+      assert retrieved.label == CredentialStore.device_label(Arca.Test.SuiteBoot.instance())
     end
 
     test "namespaces under the same user are independent slots" do
@@ -193,22 +193,22 @@ defmodule Compendium.Registry.CredentialStoreTest do
     end
   end
 
-  describe "device_label/0" do
+  describe "device_label/1" do
     # The `device_label` platform setting, which CYFR_DEVICE_LABEL pins; the
     # module reads it through the accessor, so the OS env is not consulted
     # here.
     test "reads the device_label setting, with no restart" do
       Cyfr.Test.Settings.put("device_label", "stored-label")
-      assert CredentialStore.device_label() == "stored-label"
+      assert CredentialStore.device_label(Arca.Test.SuiteBoot.instance()) == "stored-label"
 
       Cyfr.Test.Settings.put("device_label", "another-label")
-      assert CredentialStore.device_label() == "another-label"
+      assert CredentialStore.device_label(Arca.Test.SuiteBoot.instance()) == "another-label"
     end
 
     test "falls back to machine hostname when unset" do
       Cyfr.Test.Settings.reset("device_label")
 
-      label = CredentialStore.device_label()
+      label = CredentialStore.device_label(Arca.Test.SuiteBoot.instance())
       assert is_binary(label)
       assert label != ""
     end

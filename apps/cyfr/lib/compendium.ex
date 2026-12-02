@@ -321,11 +321,12 @@ defmodule Compendium do
   @doc """
   The versions this install's seed bundle ships for the local entry
   `name` of `kind` (its letter), newest first
-  (`Compendium.Provenance.shipped_versions/2`): what the fallback's
+  (`Compendium.Provenance.shipped_versions/3`): what the fallback's
   shipped canvas is read from.
   """
-  @spec shipped_versions(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  defdelegate shipped_versions(kind, name), to: Compendium.Provenance
+  @spec shipped_versions(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  defdelegate shipped_versions(instance, kind, name), to: Compendium.Provenance
 
   # ---------------------------------------------------------------------------
   # The layout (`Compendium.Providers.Layout`)

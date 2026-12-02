@@ -72,7 +72,7 @@ defmodule Compendium.Registry.ClientSyncTest do
     setup :point_at_stub
 
     test "issue_additional_token/3 with a nil label sends device_label()", %{stub: stub} do
-      label = CredentialStore.device_label()
+      label = CredentialStore.device_label(Arca.Test.SuiteBoot.instance())
 
       HTTPStub.expect_once(stub, "POST", "/v1/namespaces/alice/tokens", fn conn ->
         assert auth_header(conn) == "Bearer fake-bearer"
@@ -82,7 +82,13 @@ defmodule Compendium.Registry.ClientSyncTest do
         json_resp(conn, 200, %{"id" => "t3", "token" => "cyfr_pt_t3", "label" => label})
       end)
 
-      assert {:ok, %{"id" => "t3"}} = Client.issue_additional_token("alice", "fake-bearer", nil)
+      assert {:ok, %{"id" => "t3"}} =
+               Client.issue_additional_token(
+                 Arca.Test.SuiteBoot.instance(),
+                 "alice",
+                 "fake-bearer",
+                 nil
+               )
     end
 
     test "deprecate_entry/6 leaves a legitimate slug, name and version untouched", %{
@@ -431,7 +437,8 @@ defmodule Compendium.Registry.ClientSyncTest do
       manifest = manifest_json(config, wasm, functions, wit)
 
       for blob <- [config, wasm, functions, wit],
-          do: :ok = Cache.put_blob(Prima.Digest.sha256(blob), blob)
+          do:
+            :ok = Cache.put_blob(Arca.Test.SuiteBoot.instance(), Prima.Digest.sha256(blob), blob)
 
       {:ok,
        registry: registry,
@@ -447,7 +454,16 @@ defmodule Compendium.Registry.ClientSyncTest do
     test "an anonymous pull served from a stale cache answers its warning", c do
       # A cached body that does not hash to its recorded digest is never
       # served: the pull refetches, and the registry does not answer.
-      :ok = Cache.put_manifest(c.registry, c.repository, "1.0.0", c.manifest <> " ", c.digest)
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          c.registry,
+          c.repository,
+          "1.0.0",
+          c.manifest <> " ",
+          c.digest
+        )
+
       entitle!(credential_key(c.ctx, c.ref), c)
 
       assert {:error, refused} =
@@ -458,7 +474,15 @@ defmodule Compendium.Registry.ClientSyncTest do
 
       assert refused =~ "Failed to connect to #{c.registry}"
 
-      :ok = Cache.put_manifest(c.registry, c.repository, "1.0.0", c.manifest, c.digest)
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          c.registry,
+          c.repository,
+          "1.0.0",
+          c.manifest,
+          c.digest
+        )
 
       assert {:ok, result} =
                Provider.handle("entry", c.ctx, %{
@@ -472,7 +496,16 @@ defmodule Compendium.Registry.ClientSyncTest do
     end
 
     test "an anonymous pull refused for ownership answers the ownership refusal", c do
-      :ok = Cache.put_manifest(c.registry, c.repository, "1.0.0", c.manifest, c.digest)
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          c.registry,
+          c.repository,
+          "1.0.0",
+          c.manifest,
+          c.digest
+        )
+
       entitle!(credential_key(c.ctx, c.ref), c)
       on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
       Arca.ControlPlane.record(:lost)
@@ -487,7 +520,16 @@ defmodule Compendium.Registry.ClientSyncTest do
     test "a signed-in pull is served from a stale cache only under its own entitlement", c do
       signed_in = Sanctum.TestContext.local()
       :ok = CredentialStore.put_push_token(signed_in, c.registry, "alice", "tok_a", "personal")
-      :ok = Cache.put_manifest(c.registry, c.repository, "1.0.0", c.manifest, c.digest)
+
+      :ok =
+        Cache.put_manifest(
+          Arca.Test.SuiteBoot.instance(),
+          c.registry,
+          c.repository,
+          "1.0.0",
+          c.manifest,
+          c.digest
+        )
 
       # The anonymous memo is not this caller's: the registry is asked
       # under its credential, does not answer, and nothing is served.
@@ -680,7 +722,12 @@ defmodule Compendium.Registry.ClientSyncTest do
       end)
 
       assert {:ok, %{"token" => "cyfr_pt_new_xyz", "id" => "t2"}} =
-               Client.issue_additional_token("alice", "cyfr_pt_alice_abc", "workstation")
+               Client.issue_additional_token(
+                 Arca.Test.SuiteBoot.instance(),
+                 "alice",
+                 "cyfr_pt_alice_abc",
+                 "workstation"
+               )
     end
 
     test "revoke_token/3 — DELETE /v1/namespaces/{slug}/tokens/{id} returns :ok", %{
@@ -850,7 +897,8 @@ defmodule Compendium.Registry.ClientSyncTest do
 
       log =
         with_info_log(fn ->
-          {:ok, _} = Client.issue_additional_token("alice", "bearer", "l")
+          {:ok, _} =
+            Client.issue_additional_token(Arca.Test.SuiteBoot.instance(), "alice", "bearer", "l")
         end)
 
       assert log =~ "[REDACTED]"

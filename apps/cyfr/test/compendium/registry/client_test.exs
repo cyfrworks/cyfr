@@ -83,7 +83,12 @@ defmodule Compendium.Registry.ClientTest do
   describe "issue_additional_token/3 - error handling" do
     test "returns %Errors{} naming the configured registry when it is unreachable" do
       {:error, %Errors{} = err} =
-        Client.issue_additional_token("alice", "fake-bearer", "ci-laptop")
+        Client.issue_additional_token(
+          Arca.Test.SuiteBoot.instance(),
+          "alice",
+          "fake-bearer",
+          "ci-laptop"
+        )
 
       assert err.reason == :registry_unavailable
     end

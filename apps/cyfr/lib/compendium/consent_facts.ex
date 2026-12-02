@@ -104,7 +104,7 @@ defmodule Compendium.ConsentFacts do
     case Map.get(row, :kind) do
       ^agent -> seed_agent_digest(ctx, Map.get(row, :name))
       "t" -> pristine_tincture_digest(ctx, row)
-      "r" -> Provenance.shipped_release_digest(row)
+      "r" -> Provenance.shipped_release_digest(ctx.instance, row)
       _other -> :error
     end
   end

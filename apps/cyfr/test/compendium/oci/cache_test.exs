@@ -12,32 +12,33 @@ defmodule Compendium.OCI.CacheTest do
       content = :crypto.strong_rand_bytes(256)
       digest = Prima.Digest.sha256(content)
 
-      assert :ok = Cache.put_blob(digest, content)
-      assert {:ok, ^content} = Cache.get_blob(digest)
+      assert :ok = Cache.put_blob(SuiteBoot.instance(), digest, content)
+      assert {:ok, ^content} = Cache.get_blob(SuiteBoot.instance(), digest)
     end
 
     test "get_blob returns :miss for uncached digest" do
       assert :miss =
                Cache.get_blob(
+                 SuiteBoot.instance(),
                  "sha256:0000000000000000000000000000000000000000000000000000000000000000"
                )
     end
 
     test "get_blob returns :miss for invalid digest format" do
-      assert :miss = Cache.get_blob("invalid")
+      assert :miss = Cache.get_blob(SuiteBoot.instance(), "invalid")
     end
 
     test "detects corrupted cache entries" do
       content = "test content"
       digest = Prima.Digest.sha256(content)
-      Cache.put_blob(digest, content)
+      Cache.put_blob(SuiteBoot.instance(), digest, content)
 
       # `put_blob/2` writes whatever bytes it is given at the path the digest
       # names — it does not verify them — so storing the wrong content under a
       # digest IS the corruption, without reaching around Arca for a real path.
-      Cache.put_blob(digest, "corrupted data")
+      Cache.put_blob(SuiteBoot.instance(), digest, "corrupted data")
 
-      assert :miss = Cache.get_blob(digest)
+      assert :miss = Cache.get_blob(SuiteBoot.instance(), digest)
       # The corrupt entry is removed on detection, not left to be re-read.
       refute Arca.exists?(Prima.Actor.system(SuiteBoot.instance()), blob_segments(digest))
     end
@@ -53,12 +54,14 @@ defmodule Compendium.OCI.CacheTest do
       manifest = ~s({"schemaVersion":2})
       digest = "sha256:abc123"
 
-      assert :ok = Cache.put_manifest(registry, repo, tag, manifest, digest)
-      assert {:ok, ^manifest, ^digest} = Cache.get_manifest(registry, repo, tag)
+      assert :ok = Cache.put_manifest(SuiteBoot.instance(), registry, repo, tag, manifest, digest)
+
+      assert {:ok, ^manifest, ^digest} =
+               Cache.get_manifest(SuiteBoot.instance(), registry, repo, tag)
     end
 
     test "get_manifest returns :miss for uncached" do
-      assert :miss = Cache.get_manifest("unknown.io", "test/repo", "latest")
+      assert :miss = Cache.get_manifest(SuiteBoot.instance(), "unknown.io", "test/repo", "latest")
     end
   end
 
@@ -114,7 +117,7 @@ defmodule Compendium.OCI.CacheTest do
     test "the cache lives under a global root — never a tenant's tree" do
       content = "layout-witness"
       digest = Prima.Digest.sha256(content)
-      Cache.put_blob(digest, content)
+      Cache.put_blob(SuiteBoot.instance(), digest, content)
 
       ctx = Sanctum.system_context(SuiteBoot.instance())
       {:ok, leaves} = Arca.list_recursive(Sanctum.Context.actor(ctx), ["cache"])

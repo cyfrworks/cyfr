@@ -744,13 +744,14 @@ defmodule Compendium.Providers.Registry do
          %{"action" => "verify_publisher", "slug" => slug} = args
        )
        when is_binary(user_id) do
-    body = %{"slug" => slug, "label" => CredentialStore.wire_label()}
+    body = %{"slug" => slug, "label" => CredentialStore.wire_label(ctx.instance)}
     signed(ctx, "publisher.verify", body, args)
   end
 
   defp handle_gated(%Context{user_id: user_id} = ctx, %{"action" => "sync"} = args)
        when is_binary(user_id),
-       do: signed(ctx, "tokens.mint", %{"label" => CredentialStore.wire_label()}, args)
+       do:
+         signed(ctx, "tokens.mint", %{"label" => CredentialStore.wire_label(ctx.instance)}, args)
 
   # A push token outlives the session that asks for it: the issuing is
   # confirmed fresh (`Sanctum.RegistryCredentials.confirm_issuance/4`)
@@ -758,7 +759,9 @@ defmodule Compendium.Providers.Registry do
   # the registry is asked. The label is settled first, so the preview
   # names the one the token will carry.
   defp handle_gated(%Context{} = ctx, %{"action" => "tokens_issue", "slug" => slug} = args) do
-    label = Map.get(args, "label") || Compendium.Registry.CredentialStore.device_label()
+    label =
+      Map.get(args, "label") || Compendium.Registry.CredentialStore.device_label(ctx.instance)
+
     registry = Compendium.RegistryHost.canonical_host()
 
     with {:ok, bearer} <- Shared.namespace_bearer(ctx, slug),
@@ -767,7 +770,8 @@ defmodule Compendium.Providers.Registry do
              "slug" => slug,
              "label" => label
            }),
-         {:ok, body} <- Compendium.Registry.Client.issue_additional_token(slug, bearer, label) do
+         {:ok, body} <-
+           Compendium.Registry.Client.issue_additional_token(ctx.instance, slug, bearer, label) do
       {:ok, body}
     else
       {:error, err} -> refuse(err)
