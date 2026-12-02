@@ -10,10 +10,10 @@ defmodule Cyfr.Test.Lease do
   it cached registered before it changes (`keep!/1`). Each takes the
   instance whose opening it changes, the suite's by default.
 
-    * `held_by_another!/0` — another activation of this CYFR holds the
+    * `held_by_another!/1` — another activation of this CYFR holds the
       lease: the opening the test began under has ended, and no
       activation acts here.
-    * `held_undeclared!/0` — the open opening holds the lease, its row
+    * `held_undeclared!/1` — the open opening holds the lease, its row
       taken in the calling test's sandbox, and has not declared itself
       open (`Arca.ControlPlane.declare_open/1`): a reopening whose checks
       have not all passed, which does not act yet, though a write's own
