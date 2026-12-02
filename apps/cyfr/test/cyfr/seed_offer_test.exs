@@ -91,6 +91,18 @@ defmodule Cyfr.SeedOfferTest do
     refute_received {:event, _, _, _}
   end
 
+  # A claimant runs, the open opening holds the lease and acts, and the
+  # offer names another owner: the claim is refused it in the take, and
+  # the offer ends as it does with no opening acting.
+  test "an owner that is not the acting opening's is refused the claim, and the offer ends",
+       %{key: key} do
+    _slot = Arca.Test.Lease.hold!()
+    pid = offer!(key: key, owner: "member-b", sync: fn -> flunk("synced without a claim") end)
+
+    assert_receive {:EXIT, ^pid, {:shutdown, {:error, :not_owner}}}, 5_000
+    assert {:error, :not_found} = JobClaims.read("seed_release", key)
+  end
+
   @tag :capture_log
   test "a failed offer is logged and never stops the boot", %{key: key} do
     for failure <- [

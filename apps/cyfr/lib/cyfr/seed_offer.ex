@@ -106,7 +106,9 @@ defmodule Cyfr.SeedOffer do
       {:noreply,
        renew_later(%{state | activation: activation, claim: claim, task: task, began: began})}
     else
-      :none ->
+      # No opening acts, or the owner named for the claim is not the one
+      # that does.
+      refused when refused in [:none, {:error, :not_owner}] ->
         Logger.info("[Cyfr.SeedOffer] no opening acts; skipping the seed offer")
         {:stop, {:shutdown, {:error, :not_owner}}, state}
 

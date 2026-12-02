@@ -944,10 +944,19 @@ defmodule Aqua.Runner do
       {:error, :turn_over} ->
         accept_turn(state, ctx, name, text, opts)
 
+      {:error, :not_owner} ->
+        lost(state)
+
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
   end
+
+  # The acceptance's own transaction found this opening's slot lost: the
+  # runner writes nothing more and retires, as at any act once its
+  # opening no longer acts.
+  defp lost(state),
+    do: {:stop, :normal, {:error, :control_plane_lost}, retire_runtime(state)}
 
   # A turn stopped on a call whose outcome is unknown continues on its
   # sender's next line — the one past the boundary the stop moved, sent
@@ -1000,6 +1009,9 @@ defmodule Aqua.Runner do
       {:ok, %{message: row, turn: turn}} ->
         state = admitted(%{state | agent: name}, ctx, turn)
         {:reply, {:ok, result(row, turn.id, false, :turn)}, touch(state)}
+
+      {:error, :not_owner} ->
+        lost(state)
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -1540,7 +1552,7 @@ defmodule Aqua.Runner do
         {:stop, :normal, {:error, reason}, retire_runtime(held)}
 
       {:error, :not_owner} ->
-        {:stop, :normal, {:error, :control_plane_lost}, retire_runtime(state)}
+        lost(state)
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}

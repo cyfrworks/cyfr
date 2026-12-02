@@ -1512,6 +1512,8 @@ defmodule Opus.Programs.Box do
          ) do
       {:ok, claim} -> {:ok, claim}
       {:busy, _peers} -> {:error, :claimed_elsewhere}
+      # The owner read for this job no longer acts: as with no owner.
+      {:error, :not_owner} -> {:error, :claim_unavailable}
       {:error, :database_error} -> {:error, :claim_unavailable}
     end
   end
@@ -1536,6 +1538,8 @@ defmodule Opus.Programs.Box do
     case JobClaims.claim(@claim_kind, claim_key(key), spec.claim_owner, spec.claim_lease_ms) do
       {:ok, claim} -> {:ok, claim}
       {:busy, _peers} -> :lost
+      # The opening the claim was kept for no longer acts: not this one's.
+      {:error, :not_owner} -> :lost
       {:error, :database_error} -> :unverified
     end
   end

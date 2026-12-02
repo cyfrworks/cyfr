@@ -1408,6 +1408,24 @@ defmodule Aqua.RunnerTest do
     assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 2
   end
 
+  # The opening acts on its cached standing; a successor took the row in
+  # the database. The acceptance's own transaction is what finds the slot
+  # lost, and the runner writes nothing more and retires.
+  test "a send whose acceptance finds the slot lost retires the runner, writing nothing",
+       %{ctx: ctx, thread: thread} do
+    {:ok, runner} = Runner.ensure(thread.id, ctx.athanor_id)
+    ref = Process.monitor(runner)
+    before = Threads.messages(Sanctum.Context.actor(ctx), thread.id)
+
+    slot = Arca.Test.Lease.hold!()
+    :ok = Arca.Test.Lease.take_over!(slot)
+    assert Arca.ControlPlane.owner?(Arca.Test.SuiteBoot.activation())
+
+    assert {:error, :control_plane_lost} = Runner.send_message(ctx, thread.id, "@aqua go")
+    assert_receive {:DOWN, ^ref, :process, ^runner, :normal}, 5_000
+    assert Threads.messages(Sanctum.Context.actor(ctx), thread.id) == before
+  end
+
   test "a pause on an unknown outcome keeps the thread's claim", %{ctx: ctx, thread: thread} do
     script_http!([fetch("c1"), {:crash, :before_response}])
 

@@ -921,12 +921,18 @@ defmodule Opus.Schedules.Scheduler do
         :held
 
       claimant ->
-        ScheduleOccurrences.recover(
-          Prima.Actor.in_athanor(occurrence.athanor_id),
-          occurrence.id,
-          occurrence.claimed_by,
-          claimant
-        )
+        case ScheduleOccurrences.recover(
+               Prima.Actor.in_athanor(occurrence.athanor_id),
+               occurrence.id,
+               occurrence.claimed_by,
+               claimant
+             ) do
+          # The take verified no slot of this opening's (lost, or the
+          # claimant read before a reopening): nothing was taken, and the
+          # occurrence is the holder's, as one a peer took first is.
+          {:error, :not_owner} -> :held
+          answer -> answer
+        end
     end
   end
 

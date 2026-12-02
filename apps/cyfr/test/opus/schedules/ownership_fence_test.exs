@@ -120,6 +120,35 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     refute_received {:schedule_outcome, _}
   end
 
+  test "a take refused :not_owner takes nothing and ends nothing: the occurrence stays its holder's",
+       %{ctx: ctx, actor: actor} do
+    script!([%{"ran" => true}])
+    slot = claimant!()
+    schedule = create_schedule(ctx)
+    occurrence_id = abandoned!(ctx, schedule)
+
+    # A successor takes the slot over before the start's pass; this
+    # member's cached standing still says it holds it, so the pass tries
+    # the take, and only the take's own transaction refuses it.
+    take_over!(slot)
+    assert Arca.ControlPlane.held?()
+
+    # Every end of an occurrence is a finish (`finish/6`), counted here.
+    ends = {ScheduleOccurrences, :finish, 6}
+    on_exit(fn -> :erlang.trace_pattern(ends, false, [:call_count]) end)
+    Code.ensure_loaded!(ScheduleOccurrences)
+    1 = :erlang.trace_pattern(ends, true, [:call_count])
+
+    scheduler = scheduler!()
+    _state = :sys.get_state(scheduler)
+
+    assert [%{id: ^occurrence_id, state: "claimed", claimed_by: "gone"}] =
+             occurrences(actor, schedule.id)
+
+    assert {:call_count, 0} = :erlang.trace_info(ends, :call_count)
+    assert ScriptedWorker.calls() == []
+  end
+
   test "an admission refused :not_owner leaves the claimed occurrence to recovery, writing nothing",
        %{ctx: ctx, actor: actor} do
     slot = claimant!()
