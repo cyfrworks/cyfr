@@ -19,8 +19,8 @@ defmodule Emissary.Web.FrameSocket do
   (`Emissary.Web.FrameAdmission.charge/1`); later subscriptions are not
   charged, and one presenting another frame's credential is refused
   `forbidden` (`frame_connection_mismatch`). A frame holds one connection:
-  binding closes every older connection of the same frame credential on
-  this member (`replaced`). A connection carries at most
+  binding closes every older connection of the same frame credential in
+  its CYFR (`replaced`). A connection carries at most
   `Prima.TinctureWire.max_subscriptions/0` subscriptions at once and takes
   no message over `Prima.TinctureWire.max_message_bytes/0` payload bytes,
   however many frames it arrives in (`too_big`); one that does not read as
@@ -464,11 +464,12 @@ defmodule Emissary.Web.FrameSocket do
 
   defp bind(_another_frame, _state), do: {:error, frame_connection_mismatch()}
 
-  # One connection per frame on this member: the newest is the frame's,
-  # and every older one is told to close. The lock makes two connections
-  # binding at once take their turns.
-  defp claim_frame(%Context{athanor_id: athanor_id, frame: %{id: id}}) do
-    key = {:frame_socket, athanor_id, id}
+  # One connection per frame in its CYFR: the newest is the frame's, and
+  # every older one of that CYFR is told to close; another CYFR's frame of
+  # the same athanor and id is not this one. The lock makes two
+  # connections binding at once take their turns.
+  defp claim_frame(%Context{instance: instance, athanor_id: athanor_id, frame: %{id: id}}) do
+    key = {:frame_socket, instance.id, athanor_id, id}
 
     :global.trans(
       {{__MODULE__, key}, self()},
@@ -824,7 +825,7 @@ defmodule Emissary.Web.FrameSocket do
 
   # On one subscription, a later change of an item always carries a
   # higher revision than the one before it, whatever the clock of the
-  # member that told it: a revision lower than the item's last is raised
+  # process that told it: a revision lower than the item's last is raised
   # past it. An equal one is the same change heard again, and keeps it.
   # An item is named by the stream's key, the stream itself when it has
   # none.
