@@ -563,7 +563,7 @@ defmodule Opus.HostTest do
         Arca.ExecutionAttempts.takeover(
           Prima.Actor.in_athanor(fixture.athanor_id),
           fixture.execution_id,
-          boot_id: Opus.Record.boot_id(),
+          boot_id: Arca.Test.SuiteBoot.activation(),
           lease_until: Arca.ExecutionAttempts.lease_until(),
           grant: :stored,
           verify: &Sanctum.ExecutionStanding.verify/1

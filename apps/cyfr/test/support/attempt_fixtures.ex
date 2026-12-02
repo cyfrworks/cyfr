@@ -91,7 +91,7 @@ defmodule Cyfr.Test.AttemptFixtures do
     record = Record.new(ctx, entry_ref, input, function: input["function"])
 
     service_id = Keyword.get(opts, :service_id, "wrk_fixture")
-    boot_id = Keyword.get_lazy(opts, :boot_id, &Record.boot_id/0)
+    boot_id = Keyword.get_lazy(opts, :boot_id, &Arca.Test.SuiteBoot.activation/0)
     timeout_ms = Keyword.get(opts, :timeout_ms, 60_000)
     deadline = System.system_time(:millisecond) + timeout_ms
     admission = [grant: grant, retention_class: Record.default_retention_class(ctx)]

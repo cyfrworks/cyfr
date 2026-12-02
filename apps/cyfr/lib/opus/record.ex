@@ -598,23 +598,6 @@ defmodule Opus.Record do
   defp stage(ctx, %__MODULE__{} = record, kind, bytes, class),
     do: Arca.ExecutionPayloads.stage(Sanctum.Context.actor(ctx), record.id, kind, bytes, class)
 
-  @doc """
-  The activation of the opening that acts (`Arca.ControlPlane.owner/0`):
-  the boot a run this control plane holds itself names to its attempt
-  process and its runtime (`Opus.Admission`). The row's own holder is
-  written in the admission's transaction, from the slot it verifies. Each
-  opening has a different one, so an attempt an ended opening held reads
-  abandoned to the next. nil before any opening and after one ends, when
-  nothing is admitted.
-  """
-  @spec boot_id() :: String.t() | nil
-  def boot_id do
-    case Arca.ControlPlane.owner() do
-      {:ok, activation} -> activation
-      :none -> nil
-    end
-  end
-
   @doc "A fresh lease expiry from now."
   def lease_until, do: Arca.ExecutionAttempts.lease_until()
 

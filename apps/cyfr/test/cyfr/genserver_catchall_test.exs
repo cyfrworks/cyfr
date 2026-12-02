@@ -275,7 +275,7 @@ defmodule Cyfr.GenServerCatchallTest do
                 entry_ref: "r:local.catchall:0.1.0",
                 close: %Opus.Close{ctx: ctx, record: record, admission: []},
                 worker: Cyfr.Test.AttemptFixtures.unreachable_worker("wrk_catchall"),
-                boot_id: Opus.Record.boot_id(),
+                boot_id: Arca.Test.SuiteBoot.activation(),
                 activation: Arca.Test.SuiteBoot.activation()
               )
 
