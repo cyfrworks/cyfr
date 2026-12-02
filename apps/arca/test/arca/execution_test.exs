@@ -1372,6 +1372,20 @@ defmodule Arca.ExecutionTest do
       nothing_written!(id)
     end
 
+    test "a dispatched admission acts for the opening it names: an ended one is refused, " <>
+           "nothing written, the open one admitted" do
+      slot = Arca.Test.Lease.hold!()
+      dispatched = [service_id: "svc_dispatch", boot_id: "worker-boot"]
+
+      {answer, id} = admit_root([claimant: Prima.Instance.new_activation()] ++ dispatched)
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+
+      assert {{:ok, %{attempt: attempt}}, _id} = admit_root([claimant: slot.owner] ++ dispatched)
+      assert attempt.boot_id == "worker-boot"
+      assert attempt.service_id == "svc_dispatch"
+    end
+
     test "an opening that holds the lease and is not yet declared open admits nothing" do
       on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
       Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
