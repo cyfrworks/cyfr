@@ -237,7 +237,7 @@ defmodule Emissary.External.ServerProgramTest do
              Emissary.External.Server.status(row.name, ctx.athanor_id)
 
     assert {:ok, %{"programs" => [%{"status" => "idle", "sessions" => 0}]}} =
-             Opus.Programs.status(ctx.athanor_id, row.id)
+             Opus.Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
     Scripted.set(fake, :refuse_initialize, %{})
 
