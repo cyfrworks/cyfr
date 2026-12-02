@@ -121,6 +121,7 @@ defmodule Opus.Tincture do
     Prima.LoggerContext.set_from_context(run_ctx)
 
     meta = %{
+      instance: run_ctx.instance,
       request_id: run_ctx.request_id,
       tincture_ref: tincture_ref,
       reference: reference,

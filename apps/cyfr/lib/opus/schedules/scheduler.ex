@@ -1235,6 +1235,7 @@ defmodule Opus.Schedules.Scheduler do
         scheduled_for: occurrence.scheduled_for,
         reference: schedule.resolved_reference,
         execution_id: nil,
+        instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         user_id: ctx.user_id
       }
@@ -1446,6 +1447,7 @@ defmodule Opus.Schedules.Scheduler do
         scheduled_for: occurrence.scheduled_for,
         reference: exec_reference,
         execution_id: execution_id,
+        instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         user_id: ctx.user_id
       }
@@ -1511,6 +1513,7 @@ defmodule Opus.Schedules.Scheduler do
                   occurrence_id: occurrence.id,
                   reference: exec_reference,
                   execution_id: execution_id,
+                  instance: ctx.instance,
                   athanor_id: ctx.athanor_id,
                   user_id: ctx.user_id
                 }
@@ -1835,6 +1838,7 @@ defmodule Opus.Schedules.Scheduler do
         occurrence_id: occurrence.id,
         reference: schedule.resolved_reference,
         execution_id: execution_id,
+        instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         user_id: ctx.user_id
       }
@@ -1943,6 +1947,7 @@ defmodule Opus.Schedules.Scheduler do
       occurrence_id: occurrence.id,
       reference: fired.reference,
       execution_id: fired.execution_id,
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       user_id: ctx.user_id
     }
@@ -2200,6 +2205,7 @@ defmodule Opus.Schedules.Scheduler do
       kind: schedule.kind,
       occurrence_id: occurrence && occurrence.id,
       scheduled_for: occurrence && occurrence.scheduled_for,
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       user_id: ctx.user_id,
       execution_id: execution_id,
