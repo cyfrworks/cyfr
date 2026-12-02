@@ -370,7 +370,10 @@ defmodule Opus.TwoCyfrsTest do
         end)
       end
 
+      # Its start's passes (`handle_continue/2`) are done before a case
+      # writes a row they would otherwise read.
       scheduler = start_supervised!(Scheduler)
+      _ = :sys.get_state(scheduler)
       {:ok, schedule: schedule, scheduler: scheduler}
     end
 
