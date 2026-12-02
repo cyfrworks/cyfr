@@ -197,8 +197,11 @@ defmodule Arca.SharedThreadMembers do
   @spec seated?(String.t(), String.t()) :: boolean()
   # arca:unscoped-ok a shared thread is no athanor's; a seat is read by its thread and person.
   # arca:db-raise-ok a step inside the caller's transaction.
-  def seated?(thread_id, user_id) when is_binary(thread_id) and is_binary(user_id),
-    do: Arca.Repo.exists?(seat_of(thread_id, user_id))
+  def seated?(thread_id, user_id) when is_binary(thread_id) and is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
+    Arca.Repo.exists?(seat_of(thread_id, user_id))
+  end
 
   def seated?(_thread_id, _user_id), do: false
 
@@ -500,6 +503,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a shared thread is no athanor's; two people's threads are locked by their seats.
   # arca:db-raise-ok a step inside the caller's transaction.
   def lock_shared!(user_a, user_b) when is_binary(user_a) and is_binary(user_b) do
+    Arca.Repo.Errors.bound!()
+
     seated = fn user_id ->
       from(m in SharedThreadMember,
         where: m.user_id == ^user_id and m.status == "active",
@@ -524,6 +529,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a shared thread is no athanor's; two people's seats are read by their ids.
   # arca:db-raise-ok a step inside the caller's transaction.
   def together!(user_a, user_b) when is_binary(user_a) and is_binary(user_b) do
+    Arca.Repo.Errors.bound!()
+
     Arca.Repo.exists?(
       from(a in SharedThreadMember,
         join: b in SharedThreadMember,
@@ -620,6 +627,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a shared thread is no athanor's; its first seats are written by its id.
   # arca:db-raise-ok a step inside the caller's transaction.
   def seat!(thread_id, user_id, added_by, %DateTime{} = now) do
+    Arca.Repo.Errors.bound!()
+
     {1, _} =
       Arca.Repo.insert_all(SharedThreadMember, [
         %{
@@ -643,6 +652,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a person is no athanor's; people are locked by their own ids.
   # arca:db-raise-ok a step inside the caller's transaction.
   def hold_people!(user_ids) when is_list(user_ids) do
+    Arca.Repo.Errors.bound!()
+
     from(u in User, where: u.id in ^user_ids, order_by: [asc: u.id], select: u.id)
     |> Arca.Repo.all()
 

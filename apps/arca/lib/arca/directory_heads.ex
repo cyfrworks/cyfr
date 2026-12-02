@@ -293,6 +293,8 @@ defmodule Arca.DirectoryHeads do
   # name: `:stale_head`, as for any other head.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   def fence!(user_id, head) when is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
     lock_person!(user_id)
 
     cached =
@@ -316,6 +318,8 @@ defmodule Arca.DirectoryHeads do
   # The person's row, locked: the first lock of every standing order.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   def lock_person!(user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
     from(u in User, where: u.id == ^user_id, select: u.id)
     |> Arca.Repo.one()
   end

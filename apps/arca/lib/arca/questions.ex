@@ -596,6 +596,8 @@ defmodule Arca.Questions do
   # arca:db-raise-ok inside the caller's transaction
   def delete_entry!(actor, publisher, kind, name)
       when athanor(actor) and is_binary(publisher) and is_binary(kind) and is_binary(name) do
+    Arca.Repo.Errors.bound!(actor)
+
     {count, _} = actor |> entry_answers(publisher, kind, name) |> Arca.Repo.delete_all()
     count
   end

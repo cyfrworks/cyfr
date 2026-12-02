@@ -74,10 +74,12 @@ defmodule Arca.ConsumerReceipts do
   @spec put!(Prima.Actor.t(), receipt()) :: :ok | {:error, :receipted}
   # arca:db-raise-ok a step inside the consumer's transaction; a raise rolls it back.
   def put!(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         %{outcome: outcome, consumer: consumer} = receipt
       )
       when is_binary(athanor_id) and athanor_id != "" and outcome in @outcomes do
+    Errors.bound!(actor)
+
     unless consumer in Arca.Outbox.all_consumers() do
       raise ArgumentError,
             "no outbox kind declares the consumer #{Prima.LoggerContext.shape(consumer)}"
@@ -177,6 +179,8 @@ defmodule Arca.ConsumerReceipts do
   # arca:db-raise-ok a step inside the consumer's transaction; a refusal rolls it back.
   def record!(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = claim, slot, %{} = receipt)
       when is_binary(athanor_id) and athanor_id != "" do
+    Errors.bound!(actor)
+
     # The claim is asked again after the slot is verified: a claim that
     # ran out meanwhile is judged on the clock read after it, and writes
     # nothing.

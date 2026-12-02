@@ -556,6 +556,8 @@ defmodule Arca.Shares do
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   def revoke_by_entry(%Prima.Actor{athanor_id: athanor_id} = actor, entry_id, blocked_status)
       when resolved(athanor_id) and is_binary(entry_id) and is_binary(blocked_status) do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.Repo.locking_transaction(fn ->
       actor
       |> revoking(
@@ -582,6 +584,8 @@ defmodule Arca.Shares do
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   def revoke_by_athanor(%Prima.Actor{athanor_id: athanor_id} = actor, blocked_status)
       when resolved(athanor_id) and is_binary(blocked_status) do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.Repo.locking_transaction(fn ->
       actor
       |> revoking(from(s in Share, where: s.status == "active"), blocked_status)
@@ -603,6 +607,8 @@ defmodule Arca.Shares do
   # arca:unscoped-ok a declared restore revokes every share of the server, in every athanor.
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   def revoke_all(actor) when platform(actor) do
+    Arca.Repo.Errors.bound!(actor)
+
     {from, to} = Arca.StatusTransitions.restored(:shares)
 
     {_count, ids} =

@@ -110,8 +110,10 @@ defmodule Arca.VaultDefaults do
     do: :ok
 
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def put_new!(%Prima.Actor{athanor_id: athanor_id}, provider_hint, entry_id)
+  def put_new!(%Prima.Actor{athanor_id: athanor_id} = actor, provider_hint, entry_id)
       when resolved(athanor_id) and provider(provider_hint) and is_binary(entry_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = now()
 
     Arca.Repo.insert_all(
@@ -138,8 +140,10 @@ defmodule Arca.VaultDefaults do
   # athanor names an entry that is gone.
   @spec drop_entry!(Prima.Actor.t(), String.t()) :: :ok
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def drop_entry!(%Prima.Actor{athanor_id: athanor_id}, entry_id)
+  def drop_entry!(%Prima.Actor{athanor_id: athanor_id} = actor, entry_id)
       when resolved(athanor_id) and is_binary(entry_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     {_count, _} =
       from(d in VaultDefault, where: d.vault_entry_id == ^entry_id)
       |> Arca.QueryHelpers.where_athanor(athanor_id)

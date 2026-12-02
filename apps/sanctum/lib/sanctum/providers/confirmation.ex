@@ -36,7 +36,7 @@ defmodule Sanctum.Providers.Confirmation do
       request was bound to) or a device's (`{challenge, kid, sig}`, on
       its own channel). The answer must be to that record's request, by a
       key the person's account lists under the head this CYFR reads
-      (`Sanctum.SignIn.answer/3`), and the record is then confirmed by
+      (`Sanctum.SignIn.answer/4`), and the record is then confirmed by
       that key at that head.
     * `pending` answers the person's open confirmations, or with a
       `request` the one record that ref names, with the previews the CYFR
@@ -140,7 +140,7 @@ defmodule Sanctum.Providers.Confirmation do
     with {:ok, user_id} <- person(ctx),
          {:ok, _row} <- own(Context.actor(ctx), ref, user_id),
          {:ok, binding, opts} <- Sanctum.SignIn.binding(ctx) do
-      case Sanctum.SignIn.request(:confirm, binding, [ctx: ctx, ref: ref] ++ opts) do
+      case Sanctum.SignIn.request(ctx.instance, :confirm, binding, [ctx: ctx, ref: ref] ++ opts) do
         {:ok, %{request: request, url: url}} ->
           {:ok, Prima.MapUtil.put_present(%{request: Prima.SignIn.encode(request)}, :url, url)}
 
@@ -158,7 +158,7 @@ defmodule Sanctum.Providers.Confirmation do
          {:ok, _row} <- own(Context.actor(ctx), ref, user_id),
          {:ok, binding, _opts} <- Sanctum.SignIn.binding(ctx),
          {:ok, answer} <- answer(answer) do
-      case Sanctum.SignIn.answer(answer, binding, ref: ref, entry: ctx.entry) do
+      case Sanctum.SignIn.answer(ctx.instance, answer, binding, ref: ref, entry: ctx.entry) do
         {:ok, %{purpose: :confirm, ref: ^ref}} ->
           confirmed(ctx, ref)
 
@@ -176,8 +176,8 @@ defmodule Sanctum.Providers.Confirmation do
       methods = if device?(ctx), do: ["device"], else: ["passkey"]
 
       confirmations =
-        rows
-        |> requested(args["request"])
+        ctx.instance
+        |> requested(rows, args["request"])
         |> Enum.map(&pending(&1, methods))
 
       {:ok, %{confirmations: confirmations}}
@@ -193,7 +193,7 @@ defmodule Sanctum.Providers.Confirmation do
          {:ok, _row} <- own(actor, ref, user_id) do
       case Arca.PendingConfirmations.cancel(actor, ref) do
         {:ok, row} ->
-          Sanctum.Consent.Authz.announce(:cancelled, row)
+          Sanctum.Consent.Authz.announce(ctx.instance, :cancelled, row)
           {:ok, %{ref: row.ref, state: row.state}}
 
         {:error, :not_open} ->
@@ -256,10 +256,10 @@ defmodule Sanctum.Providers.Confirmation do
   # every open one. While the storage reserve is depleted, only those of
   # an action declared `reduces_authority` (`Sanctum.Catalog`), whose
   # confirmations the gate still admits.
-  defp requested(rows, request) do
+  defp requested(instance, rows, request) do
     rows = if is_binary(request), do: Enum.filter(rows, &(&1.ref == request)), else: rows
 
-    if Arca.StorageReserve.depleted?(),
+    if Arca.StorageReserve.depleted?(instance),
       do: Enum.filter(rows, &Sanctum.Catalog.reduces_authority?(&1.operation)),
       else: rows
   end

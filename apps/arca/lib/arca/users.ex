@@ -235,6 +235,8 @@ defmodule Arca.Users do
   # arca:db-raise-ok a step inside the caller's transaction
   # arca:unscoped-ok the platform administrators are the instance's, held by no athanor.
   def acting_admin?(user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
     marked = Arca.Repo.all(from(u in admins(), where: u.id == ^user_id, select: u.id))
     user_id in standing(marked)
   end

@@ -198,6 +198,8 @@ defmodule Arca.DeviceCertificates do
   # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person or an account's key.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def revoke_all(query) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, revoked} =
@@ -245,6 +247,8 @@ defmodule Arca.DeviceCertificates do
   # arca:unscoped-ok the certificates addressed by the install row the caller removes, in whichever athanor they were issued.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def revoke_via!(via) when is_binary(via) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, revoked} =
@@ -272,6 +276,8 @@ defmodule Arca.DeviceCertificates do
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def standing_count!(%Prima.Actor{athanor_id: athanor_id} = actor, client_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = Arca.ServerMetaStorage.now!()
 
     Arca.Repo.aggregate(

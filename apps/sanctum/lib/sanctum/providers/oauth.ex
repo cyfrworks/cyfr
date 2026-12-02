@@ -96,7 +96,7 @@ defmodule Sanctum.Providers.OAuth do
          %{
            providers: rows,
            count: length(rows),
-           redirect_uri: Sanctum.Vault.OAuthGrant.redirect_uri(),
+           redirect_uri: Sanctum.Vault.OAuthGrant.redirect_uri(ctx.instance),
            presets: Sanctum.Vault.OAuth.preset_providers()
          }}
 

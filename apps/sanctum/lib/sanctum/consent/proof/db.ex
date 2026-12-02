@@ -25,10 +25,11 @@ defmodule Sanctum.Consent.Proof.DB do
   @optional_binding_keys ~w(actor profile_id expected_revision)
 
   @doc "Store a single-use proof for `bindings`, valid for `ttl_ms`."
-  @spec mint(Proof.bindings(), pos_integer()) :: {:ok, Proof.token()} | {:error, term()}
-  def mint(bindings, ttl_ms) do
+  @spec mint(Prima.Instance.t(), Proof.bindings(), pos_integer()) ::
+          {:ok, Proof.token()} | {:error, term()}
+  def mint(instance, bindings, ttl_ms) do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-    Arca.ConsentProofStorage.purge_expired(now)
+    Arca.ConsentProofStorage.purge_expired(instance, now)
 
     token = Sanctum.Consent.Proof.mint_token()
 
@@ -42,17 +43,18 @@ defmodule Sanctum.Consent.Proof.DB do
       inserted_at: now
     }
 
-    case Arca.ConsentProofStorage.insert(row) do
+    case Arca.ConsentProofStorage.insert(instance, row) do
       :ok -> {:ok, token}
       {:error, reason} -> {:error, reason}
     end
   end
 
   @doc "Take the proof `token` names and hold it to `presented`, once."
-  @spec consume(Proof.token(), Proof.bindings()) :: :ok | {:error, Proof.consume_error()}
-  def consume(token, presented) do
+  @spec consume(Prima.Instance.t(), Proof.token(), Proof.bindings()) ::
+          :ok | {:error, Proof.consume_error()}
+  def consume(instance, token, presented) do
     # Take first — same burn-on-mismatch contract as the Memory store.
-    case Arca.ConsentProofStorage.take(hash(token)) do
+    case Arca.ConsentProofStorage.take(instance, hash(token)) do
       {:error, :not_found} ->
         {:error, :not_found}
 

@@ -343,7 +343,7 @@ defmodule Sanctum.Providers.Key do
       Enum.map_join(Sanctum.ApiKey.permissions(), ", ", fn {name, what} -> "#{name} (#{what})" end)
 
   defp broadcast_api_keys_changed(ctx),
-    do: Sanctum.Telemetry.api_keys_changed(Sanctum.Context.athanor!(ctx))
+    do: Sanctum.Telemetry.api_keys_changed(ctx.instance, Sanctum.Context.athanor!(ctx))
 
   defp action_enum, do: Prima.Provider.action_enum(definition())
 end

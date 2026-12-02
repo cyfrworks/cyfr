@@ -109,11 +109,11 @@ defmodule Sanctum.AccountKeys do
           | IdentityFreshness.refusal()
   def list(%Context{} = ctx) do
     with {:ok, user_id} <- person(ctx),
-         {:ok, identifier} <- identifier(user_id),
-         {:ok, head} <- fresh(identifier),
+         {:ok, identifier} <- identifier(ctx.instance, user_id),
+         {:ok, head} <- fresh(ctx.instance, identifier),
          {:ok, keys} <- listed(head),
-         {:ok, sessions} <- sessions(user_id),
-         {:ok, names} <- names(user_id) do
+         {:ok, sessions} <- sessions(ctx.instance, user_id),
+         {:ok, names} <- names(ctx.instance, user_id) do
       by_kid = Enum.group_by(sessions, & &1.kid)
 
       listed =
@@ -141,8 +141,8 @@ defmodule Sanctum.AccountKeys do
 
   defp person(%Context{}), do: {:error, :unauthenticated}
 
-  defp identifier(user_id) do
-    case Arca.PersonIdentities.get(Prima.Actor.system(), user_id) do
+  defp identifier(instance, user_id) do
+    case Arca.PersonIdentities.get(Prima.Actor.system(instance), user_id) do
       {:ok, %{identifier: identifier}} when is_binary(identifier) -> {:ok, identifier}
       {:ok, _none} -> {:error, :unauthenticated}
       {:error, :not_found} -> {:error, :unauthenticated}
@@ -150,8 +150,8 @@ defmodule Sanctum.AccountKeys do
     end
   end
 
-  defp fresh(identifier) do
-    case IdentityFreshness.fresh?(identifier) do
+  defp fresh(instance, identifier) do
+    case IdentityFreshness.fresh?(instance, identifier) do
       {:ok, head} -> {:ok, head}
       {:refused, _why} = refused -> refused
       {:error, :unavailable} -> {:error, :unavailable}
@@ -165,8 +165,8 @@ defmodule Sanctum.AccountKeys do
     end
   end
 
-  defp sessions(user_id) do
-    case Arca.SessionStorage.list_live(user_id) do
+  defp sessions(instance, user_id) do
+    case Arca.SessionStorage.list_live(instance, user_id) do
       {:ok, rows} -> {:ok, rows}
       {:error, _unanswered} -> {:error, :unavailable}
     end
@@ -175,8 +175,8 @@ defmodule Sanctum.AccountKeys do
   # Each device's name, as its newest client here was paired with it,
   # whatever that client's standing: a client signed out here, or one a
   # restore suspended, leaves its key on the account and its name known.
-  defp names(user_id) do
-    case Arca.PairedClients.list(Prima.Actor.system(), user_id: user_id, standing: :all) do
+  defp names(instance, user_id) do
+    case Arca.PairedClients.list(Prima.Actor.system(instance), user_id: user_id, standing: :all) do
       {:ok, clients} ->
         {:ok,
          clients

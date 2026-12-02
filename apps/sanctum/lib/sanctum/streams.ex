@@ -105,7 +105,7 @@ defmodule Sanctum.Streams do
   # every other check admitted.
   defp admit(ctx, name, tool, subject, now) do
     with :ok <- external_plane(ctx, tool),
-         :ok <- control_plane(),
+         :ok <- control_plane(ctx.instance),
          {:ok, {_provider, stream}} <- declared(name),
          :ok <- filtered_for_frame(stream, ctx),
          :ok <- Catalog.authorize_stream(tool, ctx),
@@ -133,8 +133,8 @@ defmodule Sanctum.Streams do
   defp external_plane(%Context{}, _tool), do: :ok
 
   # A member that lost its slot admits no work, and a grant is work's door.
-  defp control_plane do
-    if Arca.ControlPlane.held?(), do: :ok, else: {:error, :control_plane_lost}
+  defp control_plane(instance) do
+    if Arca.ControlPlane.held?(instance), do: :ok, else: {:error, :control_plane_lost}
   end
 
   defp declared(name) do

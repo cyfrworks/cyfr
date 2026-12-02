@@ -41,11 +41,11 @@ defmodule Sanctum.Vault do
   (`Sanctum.Issuance.device_hold/1`), so a revocation that commits after
   the request was verified writes nothing and answers
   `{:error, :not_standing}`. Each announces the change by entry, verb and name
-  (`Sanctum.Telemetry.vault_entry_changed/4`) so dependents (external MCP
+  (`Sanctum.Telemetry.vault_entry_changed/5`) so dependents (external MCP
   server processes holding resolved headers) reconcile immediately.
 
   An entry offered through shares tells their recipients, in other
-  athanors, once the change committed (`Sanctum.Shares.announce_each/3`):
+  athanors, once the change committed (`Sanctum.Shares.announce_each/4`):
   a rebind announces `rebound` for each share it carried, a rotation
   `rotated` for each active share of the entry, and a revoke or a delete
   `revoked` for each share it revoked.
@@ -344,7 +344,7 @@ defmodule Sanctum.Vault do
          id = Prima.UUID7.generate_id("vlt"),
          hint = Map.get(params, :provider_hint, ""),
          aad = CipherAAD.vault_entry(Context.athanor!(ctx), id, hint),
-         {:ok, sealed} <- seal(json, aad) do
+         {:ok, sealed} <- seal(ctx.instance, json, aad) do
       binding = %{
         provider_hint: hint,
         field_names: Jason.encode!(Enum.sort(Map.keys(fields))),
@@ -389,7 +389,7 @@ defmodule Sanctum.Vault do
 
   It is announced like every other mutation even so. Consents bind an entry
   *id*, but an external MCP server's headers and backend env bind a
-  `vault:<name>` reference that `Sanctum.VaultReader.unseal_for/3` and
+  `vault:<name>` reference that `Sanctum.VaultReader.unseal_for/4` and
   `unseal_disclosed/2` resolve at connect time — so moving a name from one
   entry to another changes what a running server dispenses without any
   entry's material changing. That is a resolution change, and the
@@ -438,7 +438,7 @@ defmodule Sanctum.Vault do
          {:ok, oauth} <- rotation_oauth(current, Map.get(params, :oauth)),
          {:ok, json} <- Payload.encode_material(fields, oauth),
          aad = CipherAAD.vault_entry(Context.athanor!(ctx), entry.id, entry.provider_hint),
-         {:ok, sealed} <- seal(json, aad) do
+         {:ok, sealed} <- seal(ctx.instance, json, aad) do
       # The material and the reactivation that belongs to it are one
       # transaction, the same one an OAuth grant commits through: a rotate
       # that fails part-way leaves the entry at the version it was already
@@ -551,7 +551,7 @@ defmodule Sanctum.Vault do
              confirmation
            ) do
       if confirmation != [], do: Authz.consumed(ctx)
-      Sanctum.Shares.announce_each(ctx, :rebound, share_ids)
+      Sanctum.Shares.announce_each(ctx.instance, ctx, :rebound, share_ids)
       {:ok, %{binding_digest: digest, affected: affected}}
     end
   end
@@ -694,7 +694,7 @@ defmodule Sanctum.Vault do
            Arca.VaultStorage.set_status(Context.actor(ctx), id, "revoked") do
       # The revocation committed: its shares are announced whatever the
       # read of the profiles after it answers.
-      Sanctum.Shares.announce_each(ctx, :revoked, share_ids)
+      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
 
       with {:ok, affected} <-
              Arca.ConsentStorage.head_profiles_referencing(Context.actor(ctx), id) do
@@ -712,7 +712,7 @@ defmodule Sanctum.Vault do
          {:ok, %{revoked_share_ids: share_ids}} <-
            Arca.VaultStorage.tombstone(Context.actor(ctx), id) do
       broadcast(ctx, id, :delete, %{name: entry.name})
-      Sanctum.Shares.announce_each(ctx, :revoked, share_ids)
+      Sanctum.Shares.announce_each(ctx.instance, ctx, :revoked, share_ids)
       :ok
     end
   end
@@ -929,12 +929,12 @@ defmodule Sanctum.Vault do
     end
   end
 
-  # `Sanctum.Cipher.encrypt/2` raises rather than returning errors — boot
+  # `Sanctum.Cipher.encrypt/3` raises rather than returning errors — boot
   # validates the keyring, so a raise here is a mid-flight misconfiguration
   # (a rotated-away label, a truncated key). The request path answers with
   # a typed refusal instead of a bare MatchError taking the caller down.
-  defp seal(json, aad) do
-    Sanctum.Cipher.encrypt(json, aad)
+  defp seal(instance, json, aad) do
+    Sanctum.Cipher.encrypt(instance, json, aad)
   rescue
     e ->
       Logger.error("[Sanctum.Vault] sealing failed: #{Prima.LogFilter.exception_message(e)}")
@@ -950,7 +950,7 @@ defmodule Sanctum.Vault do
     aad = CipherAAD.vault_entry(Context.athanor!(ctx), entry.id, entry.provider_hint)
 
     with sealed when is_binary(sealed) <- entry.sealed_payload,
-         {:ok, plaintext} <- Sanctum.Cipher.decrypt(sealed, aad) do
+         {:ok, plaintext} <- Sanctum.Cipher.decrypt(ctx.instance, sealed, aad) do
       Payload.decode(plaintext)
     else
       _ -> {:error, :unseal_failed}
@@ -1015,7 +1015,7 @@ defmodule Sanctum.Vault do
     case Arca.Shares.list(Context.actor(ctx)) do
       {:ok, shares} ->
         ids = for %{id: id, vault_entry_id: ^entry_id, status: "active"} <- shares, do: id
-        Sanctum.Shares.announce_each(ctx, :rotated, ids)
+        Sanctum.Shares.announce_each(ctx.instance, ctx, :rotated, ids)
 
       {:error, reason} ->
         Logger.warning(
@@ -1031,7 +1031,14 @@ defmodule Sanctum.Vault do
   # see every mutation. Both are the host bridge's to broadcast.
   defp broadcast(ctx, entry_id, verb, %{name: _} = meta) do
     meta = Map.merge(meta, standing(Context.actor(ctx), entry_id))
-    Sanctum.Telemetry.vault_entry_changed(Context.athanor!(ctx), entry_id, verb, meta)
+
+    Sanctum.Telemetry.vault_entry_changed(
+      ctx.instance,
+      Context.athanor!(ctx),
+      entry_id,
+      verb,
+      meta
+    )
   end
 
   @doc """

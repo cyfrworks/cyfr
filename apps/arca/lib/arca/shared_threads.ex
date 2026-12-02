@@ -358,6 +358,8 @@ defmodule Arca.SharedThreads do
   # arca:unscoped-ok a shared thread is no athanor's; it is locked by its id.
   # arca:db-raise-ok a step inside the caller's transaction.
   def lock!(id) when is_binary(id) do
+    Arca.Repo.Errors.bound!()
+
     by_id(id) |> Arca.Repo.one()
   end
 

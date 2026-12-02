@@ -462,6 +462,8 @@ defmodule Arca.ThreadStorage do
   # arca:db-raise-ok inside the caller's transaction
   def lock_threads!(%Prima.Actor{athanor_id: athanor_id} = actor, ids)
       when is_binary(athanor_id) and athanor_id != "" and is_list(ids) do
+    Repo.Errors.bound!(actor)
+
     lock_athanor(actor)
 
     from(c in Thread, where: c.id in ^ids, order_by: [asc: c.id])
@@ -975,9 +977,11 @@ defmodule Arca.ThreadStorage do
   @spec release_all!(Prima.Actor.t(), String.t(), String.t()) ::
           {non_neg_integer(), nil | [term()]}
   # arca:db-raise-ok inside the caller's transaction
-  def release_all!(%Prima.Actor{athanor_id: athanor_id}, thread_id, turn_id)
+  def release_all!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_binary(turn_id) do
+    Repo.Errors.bound!(actor)
+
     from(c in Thread,
       where: c.id == ^thread_id and c.athanor_id == ^athanor_id,
       where: c.active_turn_id == ^turn_id
@@ -1016,6 +1020,8 @@ defmodule Arca.ThreadStorage do
   def take_claim!(%Prima.Actor{athanor_id: athanor_id} = actor, thread_id, turn_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(thread_id) and
              is_binary(turn_id) do
+    Repo.Errors.bound!(actor)
+
     taken =
       from(c in Thread,
         where: c.id == ^thread_id and c.athanor_id == ^athanor_id,
@@ -1850,6 +1856,8 @@ defmodule Arca.ThreadStorage do
   # arca:db-raise-ok inside the caller's transaction
   def insert_message!(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{} = thread, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
+    Repo.Errors.bound!(actor)
+
     now = DateTime.utc_now()
 
     seq =
@@ -2167,6 +2175,8 @@ defmodule Arca.ThreadStorage do
   # arca:db-raise-ok inside the caller's transaction
   def unarchive!(%Prima.Actor{athanor_id: athanor_id} = actor, room_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(room_id) do
+    Repo.Errors.bound!(actor)
+
     {_count, _} =
       from(c in Thread, where: c.id == ^room_id)
       |> QueryHelpers.where_tenant(actor)
