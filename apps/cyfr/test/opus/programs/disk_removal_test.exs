@@ -444,7 +444,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       assert_receive {:held, "remove_disk", responder}, 5_000
       assert [_sender] = box |> :sys.get_state() |> Map.fetch!(:beside) |> Map.keys()
-      :ok = Sanctum.RunningTasks.cancel_handle(handle)
+      :ok = Sanctum.RunningTasks.cancel_handle(SuiteBoot.instance(), handle)
       assert {:error, refusal} = Task.await(call)
       assert uncertain?(refusal)
       assert kept_session(mine) == "previous-session"
@@ -525,7 +525,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert_receive {:held, "remove_disk", responder}, 5_000
       [sender] = box |> :sys.get_state() |> Map.fetch!(:beside) |> Map.keys()
       sent = Process.monitor(sender)
-      :ok = Sanctum.RunningTasks.cancel_handle(handle)
+      :ok = Sanctum.RunningTasks.cancel_handle(SuiteBoot.instance(), handle)
       assert {:error, refusal} = Task.await(call)
       assert uncertain?(refusal)
 
