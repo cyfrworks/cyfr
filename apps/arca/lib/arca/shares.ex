@@ -184,7 +184,7 @@ defmodule Arca.Shares do
              | :no_athanor
              | :no_person
              | term()}
-  def create(%Prima.Actor{athanor_id: athanor_id, user_id: user_id}, attrs, opts)
+  def create(%Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor, attrs, opts)
       when resolved(athanor_id) and is_binary(user_id) and user_id != "" and is_map(attrs) and
              is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
@@ -204,7 +204,7 @@ defmodule Arca.Shares do
     if changeset.valid? do
       row = Ecto.Changeset.apply_changes(changeset)
 
-      Arca.Repo.Errors.with_db_rescue("Arca.Shares.create", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.Shares.create", fn ->
         Arca.Repo.locking_transaction(fn ->
           with :ok <- creator_stands(user_id),
                :ok <- places_admit(athanor_id, user_id, row),
@@ -377,8 +377,8 @@ defmodule Arca.Shares do
 
   @doc "The actor's athanor's shares, active and revoked, oldest first."
   @spec list(Prima.Actor.t()) :: {:ok, [share()]} | {:error, :no_athanor | term()}
-  def list(%Prima.Actor{athanor_id: athanor_id}) when resolved(athanor_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Shares.list", fn ->
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor) when resolved(athanor_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.list", fn ->
       shares =
         from(s in Share, order_by: [s.inserted_at, s.id])
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -394,8 +394,9 @@ defmodule Arca.Shares do
   @doc "The share with this id in the actor's athanor."
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, share()} | {:error, :not_found | :no_athanor | term()}
-  def get(%Prima.Actor{athanor_id: athanor_id}, id) when resolved(athanor_id) and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Shares.get", fn ->
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
+      when resolved(athanor_id) and is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.get", fn ->
       case owned_share(athanor_id, id) |> Arca.Repo.one() do
         nil -> {:error, :not_found}
         share -> {:ok, view(share)}
@@ -431,10 +432,10 @@ defmodule Arca.Shares do
              | {:invalid, map()}
              | :no_athanor
              | term()}
-  def set_audience(%Prima.Actor{athanor_id: athanor_id}, id, expected, audience)
+  def set_audience(%Prima.Actor{athanor_id: athanor_id} = actor, id, expected, audience)
       when resolved(athanor_id) and is_binary(id) do
     if Share.audience_valid?(expected) and Share.audience_valid?(audience) do
-      Arca.Repo.Errors.with_db_rescue("Arca.Shares.set_audience", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.Shares.set_audience", fn ->
         Arca.Repo.locking_transaction(fn ->
           with %Athanor{} <- lock_athanor(athanor_id) || {:error, :not_found},
                {:ok, share} <- fetch(athanor_id, id),
@@ -495,10 +496,10 @@ defmodule Arca.Shares do
           | {:error,
              :not_found | {:share_unavailable, String.t()} | {:invalid, map()} | :no_athanor}
           | {:error, term()}
-  def set_caps(%Prima.Actor{athanor_id: athanor_id}, id, person_daily, total_daily)
+  def set_caps(%Prima.Actor{athanor_id: athanor_id} = actor, id, person_daily, total_daily)
       when resolved(athanor_id) and is_binary(id) do
     if Share.cap?(person_daily) and Share.cap?(total_daily) do
-      Arca.Repo.Errors.with_db_rescue("Arca.Shares.set_caps", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.Shares.set_caps", fn ->
         query =
           from(s in Share, where: s.id == ^id and s.status == "active", select: s)
           |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -529,11 +530,11 @@ defmodule Arca.Shares do
   """
   @spec revoke(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, revoked()} | {:error, :not_found | :no_athanor | term()}
-  def revoke(%Prima.Actor{athanor_id: athanor_id}, id, blocked_status)
+  def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id, blocked_status)
       when resolved(athanor_id) and is_binary(id) and is_binary(blocked_status) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Shares.revoke", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.revoke", fn ->
       Arca.Repo.locking_transaction(fn ->
-        athanor_id
+        actor
         |> revoking(from(s in Share, where: s.id == ^id), blocked_status)
         |> one_revoked()
         |> Arca.Repo.committed()
@@ -553,10 +554,12 @@ defmodule Arca.Shares do
   @spec revoke_by_entry(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, revoked()} | {:error, :no_athanor | term()}
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def revoke_by_entry(%Prima.Actor{athanor_id: athanor_id}, entry_id, blocked_status)
+  def revoke_by_entry(%Prima.Actor{athanor_id: athanor_id} = actor, entry_id, blocked_status)
       when resolved(athanor_id) and is_binary(entry_id) and is_binary(blocked_status) do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.Repo.locking_transaction(fn ->
-      athanor_id
+      actor
       |> revoking(
         from(s in Share, where: s.vault_entry_id == ^entry_id and s.status == "active"),
         blocked_status
@@ -579,10 +582,12 @@ defmodule Arca.Shares do
   @spec revoke_by_athanor(Prima.Actor.t(), String.t()) ::
           {:ok, revoked()} | {:error, :no_athanor | term()}
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def revoke_by_athanor(%Prima.Actor{athanor_id: athanor_id}, blocked_status)
+  def revoke_by_athanor(%Prima.Actor{athanor_id: athanor_id} = actor, blocked_status)
       when resolved(athanor_id) and is_binary(blocked_status) do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.Repo.locking_transaction(fn ->
-      athanor_id
+      actor
       |> revoking(from(s in Share, where: s.status == "active"), blocked_status)
       |> Arca.Repo.committed()
     end)
@@ -602,6 +607,8 @@ defmodule Arca.Shares do
   # arca:unscoped-ok a declared restore revokes every share of the server, in every athanor.
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
   def revoke_all(actor) when platform(actor) do
+    Arca.Repo.Errors.bound!(actor)
+
     {from, to} = Arca.StatusTransitions.restored(:shares)
 
     {_count, ids} =
@@ -614,11 +621,15 @@ defmodule Arca.Shares do
 
   def revoke_all(%Prima.Actor{}), do: {:error, :cross_tenant}
 
-  # The shares of `athanor_id` that `query` names, read in id order and
-  # moved to `revoked` from what the domain admits, then their
+  # The shares of the actor's athanor that `query` names, read in id order
+  # and moved to `revoked` from what the domain admits, then their
   # dependents blocked. Answers the shares it held, so a caller asking for
   # one share can tell an absent one apart.
-  defp revoking(athanor_id, query, blocked_status) do
+  defp revoking(
+         %Prima.Actor{athanor_id: athanor_id, instance: instance},
+         query,
+         blocked_status
+       ) do
     {:ok, from} = Arca.StatusTransitions.from(:shares, "revoked")
 
     held =
@@ -635,7 +646,7 @@ defmodule Arca.Shares do
 
     with {:ok, blocked} <-
            Arca.ConsentStorage.block_dependents(
-             Prima.Actor.in_athanor(athanor_id),
+             Prima.Actor.in_athanor(instance, athanor_id),
              nil,
              ids,
              blocked_status
@@ -664,9 +675,9 @@ defmodule Arca.Shares do
   # arca:unscoped-ok a share is offered across athanors: the shares whose
   # audience holds one person, read by that person's seats in shared
   # threads and the audience column, each answered with the athanor it is in.
-  def offered_to(%Prima.Actor{user_id: user_id}, opts)
+  def offered_to(%Prima.Actor{user_id: user_id} = actor, opts)
       when is_binary(user_id) and user_id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Shares.offered_to", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.offered_to", fn ->
       threads =
         from(m in SharedThreadMember,
           join: t in SharedThread,
@@ -707,7 +718,7 @@ defmodule Arca.Shares do
   def member?(%Prima.Actor{} = actor, thread_id, user_id)
       when is_binary(thread_id) and is_binary(user_id) and user_id != "" do
     if platform(actor) or actor.user_id == user_id do
-      Arca.Repo.Errors.with_db_rescue("Arca.Shares.member?", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.Shares.member?", fn ->
         {:ok, active_member?(thread_id, user_id)}
       end)
     else
@@ -726,8 +737,8 @@ defmodule Arca.Shares do
   # arca:unscoped-ok a binding names a share of another athanor by its bare
   # id: one share and its source entry, read by that id, answered with the
   # athanor they are in.
-  def get_for_source(%Prima.Actor{}, share_id) when is_binary(share_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Shares.get_for_source", fn ->
+  def get_for_source(%Prima.Actor{} = actor, share_id) when is_binary(share_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.get_for_source", fn ->
       from([s, v, a] in sources(), where: s.id == ^share_id, select: {s, v, a.owner_user_id})
       |> Arca.Repo.one()
       |> case do
@@ -747,8 +758,8 @@ defmodule Arca.Shares do
   # arca:unscoped-ok the administrator's shares are in their own athanor,
   # read for a person of another: every active share to everyone, kept by
   # its owner's platform administrator's mark.
-  def administrator_shares(%Prima.Actor{}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Shares.administrator_shares", fn ->
+  def administrator_shares(%Prima.Actor{} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Shares.administrator_shares", fn ->
       query =
         from([s, v, a] in offered_base(),
           join: u in User,

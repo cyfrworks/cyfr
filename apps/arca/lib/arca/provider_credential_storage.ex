@@ -21,10 +21,10 @@ defmodule Arca.ProviderCredentialStorage do
 
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, map()}
-          | {:error, :no_athanor | :not_found | :database_error}
-  def get(%Prima.Actor{athanor_id: athanor_id}, provider)
+          | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get(%Prima.Actor{athanor_id: athanor_id} = actor, provider)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(provider) do
-    Arca.Repo.Errors.with_db_rescue("ProviderCredentialStorage.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "ProviderCredentialStorage.get", fn ->
       query =
         from(c in OauthProviderCredential, where: c.provider == ^provider, limit: 1)
         |> where_athanor(athanor_id)
@@ -40,19 +40,20 @@ defmodule Arca.ProviderCredentialStorage do
   def get(%Prima.Actor{}, _provider), do: {:error, :no_athanor}
 
   @doc """
-  Store (or replace) the row of `attrs.provider` in `attrs.athanor_id`.
+  Store (or replace) the row of `attrs.provider` in `attrs.athanor_id` of
+  `instance`'s file.
 
   `opts` may name the issuance the credentials are written under (`lock:`
-  and `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the row is
+  and `verify:`, `Arca.SecurityTransitions.Issuance.held/3`): the row is
   then written in that transaction, once the caller's standing rows are
   locked and its policy agrees, and a refusal writes nothing. Either way
   it is written only by a server that still owns its slot, and a stale
   one writes nothing (`{:error, :not_owner}`).
   """
-  @spec put(map(), keyword()) :: :ok | {:error, term()}
-  def put(attrs, opts \\ []) when is_map(attrs) and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("ProviderCredentialStorage.put", fn ->
-      case Arca.SecurityTransitions.Issuance.held(opts, fn -> upsert(attrs) end) do
+  @spec put(Prima.Instance.t(), map(), keyword()) :: :ok | {:error, term()}
+  def put(%Prima.Instance{} = instance, attrs, opts \\ []) when is_map(attrs) and is_list(opts) do
+    Arca.Repo.Errors.on_file(instance, "ProviderCredentialStorage.put", fn ->
+      case Arca.SecurityTransitions.Issuance.held(instance, opts, fn -> upsert(attrs) end) do
         {:ok, :written} -> :ok
         {:error, _reason} = refusal -> refusal
       end
@@ -82,10 +83,10 @@ defmodule Arca.ProviderCredentialStorage do
   end
 
   @spec delete(Prima.Actor.t(), String.t()) ::
-          :ok | {:error, :no_athanor | :not_found | :database_error}
-  def delete(%Prima.Actor{athanor_id: athanor_id}, provider)
+          :ok | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def delete(%Prima.Actor{athanor_id: athanor_id} = actor, provider)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(provider) do
-    Arca.Repo.Errors.with_db_rescue("ProviderCredentialStorage.delete", fn ->
+    Arca.Repo.Errors.on_file(actor, "ProviderCredentialStorage.delete", fn ->
       query =
         from(c in OauthProviderCredential, where: c.provider == ^provider)
         |> where_athanor(athanor_id)
@@ -103,10 +104,10 @@ defmodule Arca.ProviderCredentialStorage do
   @doc "The athanor's rows, by provider name — never the ciphertext."
   @spec list(Prima.Actor.t()) ::
           {:ok, [%{provider: String.t(), created_by: String.t() | nil, updated_at: DateTime.t()}]}
-          | {:error, :no_athanor | :database_error}
-  def list(%Prima.Actor{athanor_id: athanor_id})
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ProviderCredentialStorage.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "ProviderCredentialStorage.list", fn ->
       rows =
         from(c in OauthProviderCredential,
           order_by: [asc: c.provider],

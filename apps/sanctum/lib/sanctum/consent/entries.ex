@@ -24,7 +24,7 @@ defmodule Sanctum.Consent.Entries do
   `Prima.Manifest.Needs`, `Prima.Manifest.Caps`, `Prima.EntryPath`,
   `Prima.EntryRow` and `Prima.AgentRef`. Carrying them through a
   callback would be an indirection around data that changes nothing.
-  What is here takes a context and reads state, except `fill/3`.
+  What is here takes a context and reads state, except `fill/4`.
 
   ## Filling an athanor
 
@@ -32,10 +32,10 @@ defmodule Sanctum.Consent.Entries do
   the seed bundle copied in and registered, the published closure pulled,
   the agents indexed. Identity owns the athanor's claim, the baseline
   consents the fill mints and the readiness written on the row
-  (`Sanctum.Provisioning`), and asks for the fill through `fill/3`, the
+  (`Sanctum.Provisioning`), and asks for the fill through `fill/4`, the
   one upward call this port carries that writes. The implementation calls
   back down into `Sanctum.Provisioning` for the claim and the consents, so
-  `fill/3` is asked with no transaction open and no lock held.
+  `fill/4` is asked with no transaction open and no lock held.
 
   The implementation is written at boot: `Cyfr.Application` installs it
   with `install!/1`, and `impl!/0` reads it.
@@ -51,7 +51,7 @@ defmodule Sanctum.Consent.Entries do
   must never read as an entry that does not exist, and neither must
   read as a denial. `impl!/0`, which a caller asks only when it needs
   the module itself, raises `Sanctum.Consent.Entries.NotInstalledError`
-  instead, and so does `fill/3`: an athanor nothing can fill is a boot
+  instead, and so does `fill/4`: an athanor nothing can fill is a boot
   that wired no port, not an athanor that failed.
   """
 
@@ -149,9 +149,9 @@ defmodule Sanctum.Consent.Entries do
   @callback tincture_kind(Context.t(), map()) :: {:ok, :desktop | :app} | {:error, term()}
 
   @doc """
-  Fill `athanor` with its entries, acting as `acting_ctx` (the
-  person's context focused on the athanor, whose pull credential is used;
-  nil fills as the server).
+  Fill `athanor`, of the CYFR `instance`, with its entries, acting as
+  `acting_ctx` (the person's context focused on the athanor, whose pull
+  credential is used; nil fills as the server).
 
   `entry_kind` names who asked, as the athanor's claim records it.
   `"provision"` is the explicit verb: the attempt runs in the caller's
@@ -164,7 +164,7 @@ defmodule Sanctum.Consent.Entries do
   hook no request path may wait on: the attempt is started in the
   background and `:ok` answers at once.
   """
-  @callback fill(map(), Context.t() | nil, String.t()) ::
+  @callback fill(Prima.Instance.t(), map(), Context.t() | nil, String.t()) ::
               :ok | {:ok, map()} | {:error, term()}
 
   @doc """
@@ -261,15 +261,16 @@ defmodule Sanctum.Consent.Entries do
     do: call(& &1.tincture_kind(ctx, row))
 
   @doc """
-  Fill `athanor`, as `c:fill/3` describes. Raises
+  Fill `athanor`, as `c:fill/4` describes. Raises
   `Sanctum.Consent.Entries.NotInstalledError` when no implementation is
   installed.
   """
-  @spec fill(map(), Context.t() | nil, String.t()) :: :ok | {:ok, map()} | {:error, term()}
-  def fill(%{id: athanor_id} = athanor, acting_ctx, entry_kind)
+  @spec fill(Prima.Instance.t(), map(), Context.t() | nil, String.t()) ::
+          :ok | {:ok, map()} | {:error, term()}
+  def fill(%Prima.Instance{} = instance, %{id: athanor_id} = athanor, acting_ctx, entry_kind)
       when is_binary(athanor_id) and (is_nil(acting_ctx) or is_struct(acting_ctx, Context)) and
              is_binary(entry_kind),
-      do: impl!().fill(athanor, acting_ctx, entry_kind)
+      do: impl!().fill(instance, athanor, acting_ctx, entry_kind)
 
   # An uninstalled port is an unreadable athanor, not an empty one: every
   # caller refuses on this word, and none of them may mistake it for

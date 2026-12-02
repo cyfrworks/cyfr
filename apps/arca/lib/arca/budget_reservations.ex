@@ -53,8 +53,10 @@ defmodule Arca.BudgetReservations do
   """
   @spec mint!(Prima.Actor.t(), String.t(), String.t(), pos_integer()) :: BudgetReservation.t()
   # arca:db-raise-ok inside the caller's transaction
-  def mint!(%Prima.Actor{athanor_id: athanor_id}, root_execution_id, budget_id, cap)
+  def mint!(%Prima.Actor{athanor_id: athanor_id} = actor, root_execution_id, budget_id, cap)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(cap) and cap >= 0 do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.Repo.insert!(%BudgetReservation{
       id: budget_id,
       athanor_id: athanor_id,
@@ -73,7 +75,7 @@ defmodule Arca.BudgetReservations do
           {:ok, map()} | {:error, term()}
   def mint(%Prima.Actor{athanor_id: athanor_id} = actor, root_execution_id, budget_id, cap)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.mint", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BudgetReservations.mint", fn ->
       Arca.Repo.transaction(fn -> mint!(actor, root_execution_id, budget_id, cap) end)
     end)
     |> Arca.Data.project()
@@ -87,7 +89,7 @@ defmodule Arca.BudgetReservations do
   increment); `:exhausted` when the cap is full; `:stale_attempt` when
   the authorizing attempt does not own its execution; `:released` when
   the reservation is closed; `{:error, :not_owner}` when this opening
-  holds no slot to charge under (`Arca.ControlPlane.claimant!/1`: the
+  holds no slot to charge under (`Arca.ControlPlane.claimant!/2`: the
   charge's `runner_id` is the owner of the slot its transaction verified),
   with nothing written. `opts`: `:holder_window_ms`, for a charge
   without a holder execution, how long it is held: its `holder_deadline`
@@ -98,15 +100,15 @@ defmodule Arca.BudgetReservations do
   def charge(actor, reservation_id, charge, n, opts \\ [])
 
   def charge(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         reservation_id,
         %{id: id, attempt: attempt} = charge,
         n,
         opts
       )
       when is_binary(athanor_id) and athanor_id != "" and is_integer(n) and n > 0 do
-    with :ok <- Arca.ControlPlane.claimable() do
-      Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.charge", fn ->
+    with :ok <- Arca.ControlPlane.claimable(actor.instance) do
+      Arca.Repo.Errors.on_file(actor, "Arca.BudgetReservations.charge", fn ->
         Arca.Repo.transaction(fn ->
           now = Arca.ServerMetaStorage.now!()
 
@@ -126,7 +128,7 @@ defmodule Arca.BudgetReservations do
                 generation: Map.get(charge, :generation, 0),
                 holder_execution_id: Map.get(charge, :holder_execution_id),
                 n: n,
-                runner_id: Arca.ControlPlane.claimant!(nil),
+                runner_id: Arca.ControlPlane.claimant!(actor.instance, nil),
                 admit_by:
                   if(Map.get(charge, :holder_execution_id),
                     do: DateTime.add(now, @admission_window_seconds, :second)
@@ -184,9 +186,9 @@ defmodule Arca.BudgetReservations do
   already released answers `:ok` and changes nothing.
   """
   @spec release(Prima.Actor.t(), String.t(), String.t()) :: :ok | {:error, term()}
-  def release(%Prima.Actor{athanor_id: athanor_id}, reservation_id, id)
+  def release(%Prima.Actor{athanor_id: athanor_id} = actor, reservation_id, id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.release", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BudgetReservations.release", fn ->
       Arca.Repo.transaction(fn ->
         from(c in BudgetCharge,
           where: c.athanor_id == ^athanor_id and c.reservation_id == ^reservation_id,
@@ -223,9 +225,15 @@ defmodule Arca.BudgetReservations do
           String.t() => [%{reservation_id: String.t(), id: String.t()}]
         }
   # arca:db-raise-ok inside the caller's transaction
-  def settle!(%Prima.Actor{athanor_id: athanor_id}, holder_execution_ids, root_execution_ids)
+  def settle!(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        holder_execution_ids,
+        root_execution_ids
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_list(holder_execution_ids) and
              is_list(root_execution_ids) do
+    Arca.Repo.Errors.bound!(actor)
+
     given =
       from(c in BudgetCharge,
         where: c.athanor_id == ^athanor_id and c.holder_execution_id in ^holder_execution_ids
@@ -260,8 +268,10 @@ defmodule Arca.BudgetReservations do
   """
   @spec admit_hold!(Prima.Actor.t(), String.t(), String.t()) :: non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
-  def admit_hold!(%Prima.Actor{athanor_id: athanor_id}, reservation_id, id)
+  def admit_hold!(%Prima.Actor{athanor_id: athanor_id} = actor, reservation_id, id)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     now = Arca.ServerMetaStorage.now!()
 
     {count, _} =
@@ -279,9 +289,9 @@ defmodule Arca.BudgetReservations do
 
   @doc "A reservation by its id, within the athanor."
   @spec lookup(Prima.Actor.t(), String.t()) :: map() | nil | {:error, term()}
-  def lookup(%Prima.Actor{athanor_id: athanor_id}, id)
+  def lookup(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.lookup", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BudgetReservations.lookup", fn ->
       Arca.Repo.one(
         from(r in BudgetReservation, where: r.athanor_id == ^athanor_id and r.id == ^id)
       )
@@ -293,9 +303,9 @@ defmodule Arca.BudgetReservations do
 
   @doc "The live charges of a reservation."
   @spec charges(Prima.Actor.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def charges(%Prima.Actor{athanor_id: athanor_id}, reservation_id)
+  def charges(%Prima.Actor{athanor_id: athanor_id} = actor, reservation_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.charges", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BudgetReservations.charges", fn ->
       {:ok,
        Arca.Repo.all(
          from(c in BudgetCharge,
@@ -321,9 +331,9 @@ defmodule Arca.BudgetReservations do
   never overwritten. Answers the number of charges reclaimed.
   """
   @spec sweep(Prima.Actor.t()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def sweep(%Prima.Actor{athanor_id: athanor_id})
+  def sweep(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.sweep", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.BudgetReservations.sweep", fn ->
       Arca.Repo.locking_transaction(fn ->
         now = Arca.ServerMetaStorage.now!()
         terminal = Arca.ExecutionAttempts.terminal_states()

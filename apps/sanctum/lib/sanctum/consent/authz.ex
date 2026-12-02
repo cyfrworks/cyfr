@@ -107,10 +107,10 @@ defmodule Sanctum.Consent.Authz do
   since the caller's transaction rolls back on its refusal, and the
   caller announces the consumption after its commit (`consumed/1`).
 
-  The arguments are bound by a keyed digest (`args_digest/1`), so a
+  The arguments are bound by a keyed digest (`args_digest/2`), so a
   record names its change without holding anything guessable about a
   secret argument. The lifecycle is announced through
-  `Sanctum.Telemetry.confirmation/4`, carrying the ref, the operation and
+  `Sanctum.Telemetry.confirmation/5`, carrying the ref, the operation and
   the expiry and never the secret, the arguments or the preview.
 
   Overrides — granting a source more than its author declared — are
@@ -279,7 +279,7 @@ defmodule Sanctum.Consent.Authz do
   def consumed(%Context{confirmation_id: id, athanor_id: a} = ctx)
       when is_binary(id) and id != "" and is_binary(a) and a != "" do
     case PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(id)) do
-      {:ok, %{state: "consumed"} = row} -> announce(:consumed, row)
+      {:ok, %{state: "consumed"} = row} -> announce(ctx.instance, :consumed, row)
       _other -> :ok
     end
   end
@@ -289,7 +289,7 @@ defmodule Sanctum.Consent.Authz do
   @doc """
   The digest a confirmation binds its change's arguments by: HMAC-SHA256,
   under a key derived from Sanctum's cipher for this purpose
-  (`derived_key/1`), over the JCS bytes of `arguments`, printed
+  (`derived_key/2`), over the JCS bytes of `arguments`, printed
   `sha256:<hex>`. So a record holds nothing from which a low-entropy
   secret argument could be guessed.
 
@@ -300,17 +300,17 @@ defmodule Sanctum.Consent.Authz do
   that is not UTF-8, any other struct or term, and a map whose keys
   collide once spelled as strings are `{:error, :invalid_request}`.
   """
-  @spec args_digest(map()) :: {:ok, String.t()} | {:error, :invalid_request}
-  def args_digest(arguments) when is_map(arguments) and not is_struct(arguments) do
+  @spec args_digest(Prima.Instance.t(), map()) :: {:ok, String.t()} | {:error, :invalid_request}
+  def args_digest(instance, arguments) when is_map(arguments) and not is_struct(arguments) do
     with {:ok, canonical} <- canonical(arguments),
          {:ok, bytes} <- Prima.JCS.encode(canonical) do
-      {:ok, Prima.Digest.hmac_sha256(derived_key("args-digest"), bytes)}
+      {:ok, Prima.Digest.hmac_sha256(derived_key(instance, "args-digest"), bytes)}
     else
       _invalid -> {:error, :invalid_request}
     end
   end
 
-  def args_digest(_arguments), do: {:error, :invalid_request}
+  def args_digest(_instance, _arguments), do: {:error, :invalid_request}
 
   @doc """
   The key Sanctum derives from its cipher's primary key for one purpose of
@@ -321,9 +321,9 @@ defmodule Sanctum.Consent.Authz do
   digest was taken under the old one no longer matches, and is asked for
   again.
   """
-  @spec derived_key(String.t()) :: binary()
-  def derived_key(purpose) when is_binary(purpose) and purpose != "" do
-    %{primary: label, keys: keys} = Sanctum.Cipher.keyring!()
+  @spec derived_key(Prima.Instance.t(), String.t()) :: binary()
+  def derived_key(instance, purpose) when is_binary(purpose) and purpose != "" do
+    %{primary: label, keys: keys} = Sanctum.Cipher.keyring!(instance)
     :crypto.mac(:hmac, :sha256, Map.fetch!(keys, label), "cyfr-confirmation-key/v1|" <> purpose)
   end
 
@@ -447,7 +447,7 @@ defmodule Sanctum.Consent.Authz do
   # its argument digest from here on.
   defp decide(ctx, action, change, mode) do
     with :ok <- known_action(action),
-         {:ok, change} <- change(change) do
+         {:ok, change} <- change(ctx.instance, change) do
       if Sanctum.Pairing.sensitive?(action),
         do: sensitive(ctx, action, change, mode),
         else: :ok
@@ -458,18 +458,18 @@ defmodule Sanctum.Consent.Authz do
     if action in Sanctum.Pairing.actions(), do: :ok, else: {:error, :invalid_request}
   end
 
-  defp change(%{operation: operation, arguments: arguments} = change)
+  defp change(instance, %{operation: operation, arguments: arguments} = change)
        when is_binary(operation) and is_map(arguments) do
     with true <- Prima.Manifest.Tincture.operation_name?(operation),
          [] <- Map.keys(change) -- [:operation, :arguments, :resource, :details],
-         {:ok, digest} <- args_digest(arguments) do
+         {:ok, digest} <- args_digest(instance, arguments) do
       {:ok, Map.put(change, :args_digest, digest)}
     else
       _malformed -> {:error, :invalid_request}
     end
   end
 
-  defp change(_change), do: {:error, :invalid_request}
+  defp change(_instance, _change), do: {:error, :invalid_request}
 
   # A person who could give a proof, in an athanor, off the guest plane; a
   # person whose keys are here; and the preview the record binds.
@@ -511,7 +511,7 @@ defmodule Sanctum.Consent.Authz do
   # the athanor by name, the operation, the resource by name and the
   # public facts the site passed. A detail named as a secret refuses.
   defp preview(ctx, change) do
-    with {:ok, athanor} <- athanor_name(ctx.athanor_id),
+    with {:ok, athanor} <- athanor_name(ctx.instance, ctx.athanor_id),
          {:ok, home} <- home(ctx) do
       case Prima.Confirmation.Preview.new(
              home: home,
@@ -551,7 +551,7 @@ defmodule Sanctum.Consent.Authz do
              (is_nil(resource) or is_binary(resource)) do
     with {:ok, details} <- request_details(args),
          {:ok, home} <- home(ctx),
-         {:ok, athanor} <- athanor_name(ctx.athanor_id) do
+         {:ok, athanor} <- athanor_name(ctx.instance, ctx.athanor_id) do
       case Prima.Confirmation.Preview.new(
              home: home,
              athanor: athanor,
@@ -624,8 +624,8 @@ defmodule Sanctum.Consent.Authz do
         "#{Prima.Confirmation.Preview.max_details()} arguments, each named in lowercase " <>
         "and each value at most #{Prima.Confirmation.Preview.max_text()} bytes of text."
 
-  defp athanor_name(athanor_id) do
-    case Sanctum.Tenancy.Athanors.get(athanor_id) do
+  defp athanor_name(instance, athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(instance, athanor_id) do
       {:ok, %{name: name}} when is_binary(name) and name != "" ->
         if Prima.Identity.Encoding.text?(name, Prima.Confirmation.Preview.max_text()),
           do: {:ok, name},
@@ -668,7 +668,7 @@ defmodule Sanctum.Consent.Authz do
         :confirm ->
           case PendingConfirmations.consume(actor, id, expected, consuming) do
             {:ok, row} ->
-              announce(:consumed, row)
+              announce(ctx.instance, :consumed, row)
               :ok
 
             {:error, :not_admin} ->
@@ -737,7 +737,7 @@ defmodule Sanctum.Consent.Authz do
 
   defp reask(ctx, asked, id, :expired) do
     case PendingConfirmations.get(Context.actor(ctx), Prima.Confirmation.ref(id)) do
-      {:ok, row} -> announce(:expired, row)
+      {:ok, row} -> announce(ctx.instance, :expired, row)
       _other -> :ok
     end
 
@@ -755,7 +755,7 @@ defmodule Sanctum.Consent.Authz do
   defp ask(ctx, {action, change, preview}, _mode) do
     secret = Prima.CredentialShape.mint(:confirmation_secret)
 
-    with {:ok, seconds} <- confirmation_seconds(),
+    with {:ok, seconds} <- confirmation_seconds(ctx.instance),
          {:ok, home} <- home(ctx),
          {:ok, record} <-
            Prima.Confirmation.new(
@@ -778,7 +778,7 @@ defmodule Sanctum.Consent.Authz do
            }) do
         {:ok, row} ->
           announce_voided(ctx, Map.get(row, :voided, []))
-          announce(:opened, row)
+          announce(ctx.instance, :opened, row)
           {:error, {:confirmation_required, signal(secret, row)}}
 
         {:error, reason} ->
@@ -802,7 +802,7 @@ defmodule Sanctum.Consent.Authz do
   defp announce_voided(ctx, refs) do
     for ref <- refs do
       case PendingConfirmations.get(Context.actor(ctx), ref) do
-        {:ok, %{state: "voided"} = row} -> announce(:voided, row)
+        {:ok, %{state: "voided"} = row} -> announce(ctx.instance, :voided, row)
         _unread -> :ok
       end
     end
@@ -852,8 +852,9 @@ defmodule Sanctum.Consent.Authz do
        when is_binary(id) and id != "",
        do: named_asker("key", key_name(ctx, id))
 
-  defp asker(%Context{session_token_hash: hash}) when is_binary(hash) and hash != "" do
-    case Arca.SessionStorage.get_session(hash) do
+  defp asker(%Context{instance: instance, session_token_hash: hash})
+       when is_binary(hash) and hash != "" do
+    case Arca.SessionStorage.get_session(instance, hash) do
       {:ok, %{provider: provider, inserted_at: %DateTime{} = since}} ->
         "session"
         |> named_asker(provider)
@@ -879,7 +880,8 @@ defmodule Sanctum.Consent.Authz do
     end
   end
 
-  defp asked_at(%Context{entry: entry}), do: Sanctum.address(entry) || Sanctum.shared_address()
+  defp asked_at(%Context{instance: instance, entry: entry}),
+    do: Sanctum.address(instance, entry) || Sanctum.shared_address(instance)
 
   # The name is cut to at most 255 bytes at a UTF-8 boundary, never 255
   # graphemes, so however many bytes its characters take the asker stays
@@ -926,10 +928,10 @@ defmodule Sanctum.Consent.Authz do
 
   @doc false
   # The lifecycle announcement for a stored record: its ref, operation,
-  # opening and expiry, and nothing else (`Sanctum.Telemetry.confirmation/4`).
-  @spec announce(Sanctum.Telemetry.confirmation_kind(), map()) :: :ok
-  def announce(kind, %{ref: ref, athanor_id: athanor_id, user_id: user_id} = row) do
-    Sanctum.Telemetry.confirmation(kind, athanor_id, user_id, %{
+  # opening and expiry, and nothing else (`Sanctum.Telemetry.confirmation/5`).
+  @spec announce(Prima.Instance.t(), Sanctum.Telemetry.confirmation_kind(), map()) :: :ok
+  def announce(instance, kind, %{ref: ref, athanor_id: athanor_id, user_id: user_id} = row) do
+    Sanctum.Telemetry.confirmation(instance, kind, athanor_id, user_id, %{
       ref: ref,
       operation: row.operation,
       opened_at: row.opened_at,
@@ -939,15 +941,16 @@ defmodule Sanctum.Consent.Authz do
 
   @doc false
   # How long a pending confirmation stays open (`confirmation_seconds`).
-  @spec confirmation_seconds() :: {:ok, pos_integer()} | {:error, :unavailable}
-  def confirmation_seconds, do: seconds_setting("confirmation_seconds")
+  @spec confirmation_seconds(Prima.Instance.t()) :: {:ok, pos_integer()} | {:error, :unavailable}
+  def confirmation_seconds(instance), do: seconds_setting(instance, "confirmation_seconds")
 
   @doc false
   # A duration setting of this domain, in whole positive seconds: an
   # unreadable store is `:unavailable`, and an uninstalled roster raises.
-  @spec seconds_setting(String.t()) :: {:ok, pos_integer()} | {:error, :unavailable}
-  def seconds_setting(key) when is_binary(key) do
-    case Arca.PlatformSettings.effective(key) do
+  @spec seconds_setting(Prima.Instance.t(), String.t()) ::
+          {:ok, pos_integer()} | {:error, :unavailable}
+  def seconds_setting(instance, key) when is_binary(key) do
+    case Arca.PlatformSettings.effective(instance, key) do
       {:ok, seconds} when is_integer(seconds) and seconds > 0 ->
         {:ok, seconds}
 
@@ -967,7 +970,7 @@ defmodule Sanctum.Consent.Authz do
     end
   end
 
-  # The arguments in the digest's domain (`args_digest/1`).
+  # The arguments in the digest's domain (`args_digest/2`).
   defp canonical(nil), do: :drop
   defp canonical(value) when is_boolean(value), do: {:ok, value}
   defp canonical(value) when is_atom(value), do: {:ok, Atom.to_string(value)}

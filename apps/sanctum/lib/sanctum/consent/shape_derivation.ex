@@ -124,19 +124,19 @@ defmodule Sanctum.Consent.ShapeDerivation do
     {:ok, digest}
   end
 
-  defp epoch(%Sanctum.Context{athanor_id: athanor_id})
+  defp epoch(%Sanctum.Context{instance: instance, athanor_id: athanor_id})
        when is_binary(athanor_id) and athanor_id != "",
        do:
          Arca.Cache.Epoch.current(
-           Arca.Cache.Keys.registry_epoch(Prima.Actor.in_athanor(athanor_id))
+           Arca.Cache.Keys.registry_epoch(Prima.Actor.in_athanor(instance, athanor_id))
          )
 
   defp epoch(_ctx), do: nil
 
-  defp live_shape_key(%Sanctum.Context{athanor_id: athanor_id}, source_ref)
+  defp live_shape_key(%Sanctum.Context{instance: instance, athanor_id: athanor_id}, source_ref)
        when is_binary(athanor_id) and athanor_id != "" and
               (is_binary(source_ref) or is_tuple(source_ref)),
-       do: Arca.Cache.Keys.live_shape(Prima.Actor.in_athanor(athanor_id), source_ref)
+       do: Arca.Cache.Keys.live_shape(Prima.Actor.in_athanor(instance, athanor_id), source_ref)
 
   defp live_shape_key(_ctx, _source_ref), do: nil
 

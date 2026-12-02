@@ -35,7 +35,9 @@ defmodule Arca.QueryHelpers do
 
   Three spellings, each at its own altitude, none interchangeable: a
   database outage at a storage entry point is `{:error, :database_error}`
-  (`Arca.Repo.Errors.with_db_rescue/2`); an entry point that answers
+  (`Arca.Repo.Errors.on_file/3`, which answers `{:error, :instance_closed}`
+  before any checkout when the actor's CYFR is not open here); an entry
+  point that answers
   tagged tuples refuses an actor with no athanor as
   `{:error, :no_athanor}` before any query; and an actor with no athanor
   reaching a backstop or a `!` entry point that runs inside a caller's
