@@ -109,6 +109,8 @@ defmodule Sanctum.Provisioning do
   instead.
   """
 
+  use Prima.InstanceParticipant
+
   require Logger
 
   alias Arca.ProvisioningClaims, as: Claims

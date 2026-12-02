@@ -316,13 +316,15 @@ defmodule Sanctum do
   @doc """
   Every module of Sanctum that holds work or state of a CYFR's opening in
   its own memory (`Prima.InstanceParticipant`): the link's memo and
-  pending requests, and the tasks running for a request. What Sanctum
+  pending requests, the tasks running for a request, and a provisioning
+  attempt's keeper, which renews its athanor's claim past the request
+  that took it. What Sanctum
   keeps in `Arca.Cache` is keyed by the CYFR's id and is Arca's to drop;
   the values `open/2` handed over are taken back by `close/1`, after the
   participants close.
   """
   @spec participants() :: [module()]
-  def participants, do: [Sanctum.Link, Sanctum.RunningTasks]
+  def participants, do: [Sanctum.Link, Sanctum.Provisioning, Sanctum.RunningTasks]
 
   @doc """
   The directory this deployment enrolls its local people at
