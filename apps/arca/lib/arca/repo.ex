@@ -63,13 +63,31 @@ defmodule Arca.Repo do
   # the node holds the file, open without one. A file that cannot be opened
   # refuses the start, naming it. Two OS processes opening one fresh file at
   # once are not ordered here.
+  #
+  # A pool of an opening (`:instance` and `:role` in its options, which
+  # go no further) registers its supervisor, the pid Ecto addresses it by,
+  # under its CYFR and role (`Arca.Instance.register_pool/2`), from this
+  # process, so the registration ends with the pool however it stops.
   @impl true
   def init(:supervisor, config) do
+    {instance, config} = Keyword.pop(config, :instance)
+    {role, config} = Keyword.pop(config, :role)
     initialized!(config)
+    if instance, do: registered!(instance, role)
     {:ok, config}
   end
 
   def init(:runtime, config), do: {:ok, config}
+
+  defp registered!(%Prima.Instance{id: id} = instance, role) do
+    case Arca.Instance.register_pool(instance, role) do
+      :ok ->
+        :ok
+
+      {:error, {:already_open, _pid}} ->
+        raise "[Arca] the CYFR #{id} already has a #{role} pool open in this BEAM"
+    end
+  end
 
   # The pool's `:before_disconnect` hook is for the pool's connections: this
   # one closes before any of them opens.
@@ -152,8 +170,8 @@ defmodule Arca.Repo do
   (`prepare_transaction/2`), so a second one waits there and then reads
   what the first committed.
 
-  `write_turn: :audit | :control_plane` names a writer `Arca.WriteTurn`
-  orders: the lock step asks for its turn once the connection
+  `write_turn: :audit | :control_plane` names a writer the bound
+  opening's `Arca.WriteTurn` orders: the lock step asks for its turn once the connection
   is held and before the lock, within the same deadline, and the turn is
   given back here once the transaction has committed or rolled back,
   whatever it answered or raised. A process that already holds a turn
@@ -562,7 +580,14 @@ defmodule Arca.Repo do
   end
 
   defp turn!(kind, deadline, deadline_ms) do
-    case Arca.WriteTurn.acquire(kind, deadline) do
+    case write_order() do
+      nil -> :ok
+      server -> turn!(server, kind, deadline, deadline_ms)
+    end
+  end
+
+  defp turn!(server, kind, deadline, deadline_ms) do
+    case Arca.WriteTurn.acquire(kind, deadline, server) do
       {:ok, _turn} ->
         :ok
 
@@ -571,6 +596,18 @@ defmodule Arca.Repo do
 
       {:error, :capacity} ->
         raise Arca.WriteTurn.CapacityError
+    end
+  end
+
+  # The write order of the bound instance's opening. A binding of a file
+  # no opening here holds (a maintenance command's, `Arca.Instance.bound/3`)
+  # has none: no writer of an opening runs on that file to be ordered.
+  defp write_order do
+    with {:ok, %Prima.Instance{} = instance, _role} <- Arca.Instance.binding(),
+         true <- Arca.Instance.open?(instance) do
+      Arca.Instance.via(instance, Arca.WriteTurn)
+    else
+      _no_opening -> nil
     end
   end
 
