@@ -248,10 +248,11 @@ func TestAReportCountsEachPersonsComputerUnderThemAlone(t *testing.T) {
 	k.disk(t, "ath_b", "vlt_b1")
 	k.session(t, "s1", "ath_a", "vlt_a1", nil)
 	k.session(t, "s2", "ath_b", "vlt_b1", nil)
-	saved := now
-	t.Cleanup(func() { now = saved })
-	now = func() time.Time { return saved().Add(admission.AllowanceFor + time.Minute) }
-	charges := map[string]uint64{"ath_a": 700 * mibs, "ath_b": 400 * mibs}
+	// Each VM's reading is above what its start still holds (its own
+	// allowance and its session's, about 2 GiB at the test's pool), so its
+	// charge is its reading without the clock moved, which its goroutines
+	// read past the test.
+	charges := map[string]uint64{"ath_a": 3000 * mibs, "ath_b": 2500 * mibs}
 	for athanor, charge := range charges {
 		m := k.machineOfAthanor(athanor)
 		k.s.mu.Lock()
@@ -284,7 +285,7 @@ func TestAReportCountsEachPersonsComputerUnderThemAlone(t *testing.T) {
 	}
 	session := uint64(90 * mibs)
 	want := map[string]uint64{"ath_a": charges["ath_a"] - session, "ath_b": charges["ath_b"] - session}
-	if !maps.Equal(computers, want) || !maps.Equal(held, charges) || uint64(report["used"].(float64)) != 1100*mibs {
+	if !maps.Equal(computers, want) || !maps.Equal(held, charges) || uint64(report["used"].(float64)) != 5500*mibs {
 		t.Fatalf("the computers %v and the people's counters %v under used %v, want computers %v and each person's VM's charge %v",
 			computers, held, report["used"], want, charges)
 	}
