@@ -37,7 +37,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
   # refresh past its bound, and a session of theirs. Answers its token.
   defp remote_session! do
     n = System.unique_integer([:positive])
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Cyfr.Test.SanctumValues.exposure!(instance(), :public)
 
     {:ok, user} =
       Sanctum.Test.People.linked(%{
@@ -304,20 +304,6 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
 
   describe "API key authentication" do
     setup do
-      # Use a temp directory for API key tests
-      test_dir =
-        Path.join(
-          System.tmp_dir!(),
-          "cyfr_api_key_mcp_test_#{System.unique_integer([:positive])}"
-        )
-
-      File.mkdir_p!(test_dir)
-
-      # Store original configs
-      original_base_path = Application.get_env(:arca, :base_path)
-
-      Application.put_env(:arca, :base_path, test_dir)
-
       # Create a test API key
       ctx = Sanctum.TestContext.issuer!(Sanctum.TestContext.local())
 
@@ -326,17 +312,7 @@ defmodule CyfrWeb.Plugs.AuthenticateTest do
           name: "test-mcp-key"
         })
 
-      on_exit(fn ->
-        File.rm_rf!(test_dir)
-
-        if original_base_path do
-          Application.put_env(:arca, :base_path, original_base_path)
-        else
-          Application.delete_env(:arca, :base_path)
-        end
-      end)
-
-      {:ok, test_dir: test_dir, api_key: key_result.api_key}
+      {:ok, api_key: key_result.api_key}
     end
 
     test "a key whose creator names nobody is refused at the plug", %{

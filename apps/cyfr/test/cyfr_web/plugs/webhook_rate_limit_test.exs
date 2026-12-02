@@ -204,10 +204,13 @@ defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
       conn = build_conn(slug, {10, 0, 0, 78})
 
       # With no keyring any decryption raises, so a limiter that opened a
-      # secret at the lookup would crash here rather than answer.
-      keyring = Application.fetch_env!(:sanctum, :crypto_keyring)
-      Application.delete_env(:sanctum, :crypto_keyring)
-      on_exit(fn -> Application.put_env(:sanctum, :crypto_keyring, keyring) end)
+      # secret at the lookup would crash here rather than answer: Sanctum
+      # gives back what the CYFR's opening handed it (`Sanctum.close/1`),
+      # its keyring among it, until the CYFR hands it over again.
+      instance = Arca.Test.SuiteBoot.instance()
+      {:ok, values} = Sanctum.Values.fetch(instance)
+      on_exit(fn -> :ok = Sanctum.open(instance, values) end)
+      :ok = Sanctum.close(instance)
 
       passed = WebhookRateLimit.call(conn, %{})
       refute passed.halted
@@ -216,7 +219,7 @@ defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
 
       assert WebhookRateLimit.call(conn, %{}).status == 429
 
-      Application.put_env(:sanctum, :crypto_keyring, keyring)
+      :ok = Sanctum.open(instance, values)
     end
   end
 end

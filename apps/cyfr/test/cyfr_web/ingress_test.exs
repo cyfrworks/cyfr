@@ -271,9 +271,8 @@ defmodule CyfrWeb.IngressTest do
   describe "a socket transport's origin" do
     @browser "https://cyfr.tail.ts.net"
 
-    setup do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, @browser)
-      :ok
+    setup %{instance: instance} do
+      Cyfr.Test.SanctumValues.browser!(instance, {:tailnet, @browser})
     end
 
     test "an upgrade carrying the other entry's address as its origin answers 403", %{
@@ -321,10 +320,13 @@ defmodule CyfrWeb.IngressTest do
 
     # A browser serialises an http origin on port 80 with no port, and
     # the private address the boot resolves for port 80 is that origin.
-    test "the private address on port 80 is the origin its page sends", %{ports: ports} do
+    test "the private address on port 80 is the origin its page sends", %{
+      ports: ports,
+      instance: instance
+    } do
       %{"public" => public} = hd(Jason.decode!(File.read!(@link))["names"])
       assert {:ok, private} = Cyfr.RuntimeConfig.resolve_link(public, 80, true)
-      Prima.Test.Env.put_app_env(:sanctum, :private_address, private)
+      Cyfr.Test.SanctumValues.private!(instance, private)
 
       origin = "http://" <> URI.parse(private).host
       assert upgrade(ports.loopback, [{"origin", origin}]) == "HTTP/1.1 101 Switching Protocols"
@@ -336,7 +338,7 @@ defmodule CyfrWeb.IngressTest do
     # address that port, as the boot resolves it from .env, and the
     # socket's origin is compared with it whole.
     test "behind a proxy on another port, its own origin opens the socket and no other does",
-         %{ports: ports} do
+         %{ports: ports, instance: instance} do
       env = %{
         "CYFR_BROWSER" => "proxy",
         "CYFR_HOST" => "cyfr.example.com:8443",
@@ -347,7 +349,7 @@ defmodule CyfrWeb.IngressTest do
       assert {:ok, %{browser_address: "https://cyfr.example.com:8443" = browser}} =
                Cyfr.RuntimeConfig.resolve_access(%{file: env, process: env, release?: true})
 
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, browser)
+      Cyfr.Test.SanctumValues.browser!(instance, {:proxy, browser})
 
       assert upgrade(ports.proxy, [{"origin", browser}]) == "HTTP/1.1 101 Switching Protocols"
       assert ClientIp.ingress_from_connect_info(connected()) == :proxy
