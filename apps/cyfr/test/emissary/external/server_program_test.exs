@@ -66,7 +66,10 @@ defmodule Emissary.External.ServerProgramTest do
 
   defp server_pid(ctx, row) do
     [{pid, _digest}] =
-      Registry.lookup(Emissary.External.ServerRegistry, {row.name, ctx.athanor_id})
+      Registry.lookup(
+        Emissary.External.ServerRegistry,
+        Emissary.External.Server.key(ctx.instance, row.name, ctx.athanor_id)
+      )
 
     pid
   end
@@ -197,8 +200,13 @@ defmodule Emissary.External.ServerProgramTest do
   test "a reinitialize whose program's session resumes keeps what the program declared",
        %{ctx: ctx, row: row} do
     assert {:ok, tools} = Servers.ensure_started(row, ctx)
-    assert {:ok, :ready} = Emissary.External.Server.reinitialize(row.name, ctx.athanor_id)
-    assert {:ok, ^tools} = Emissary.External.Server.get_tools(row.name, ctx.athanor_id)
+
+    assert {:ok, :ready} =
+             Emissary.External.Server.reinitialize(ctx.instance, row.name, ctx.athanor_id)
+
+    assert {:ok, ^tools} =
+             Emissary.External.Server.get_tools(ctx.instance, row.name, ctx.athanor_id)
+
     assert Enum.map(tools, & &1["name"]) == @tools
   end
 
@@ -215,14 +223,21 @@ defmodule Emissary.External.ServerProgramTest do
     Scripted.set(fake, :silent, ["initialize"])
 
     assert {:error, "timeout: gh did not answer"} = Servers.ensure_started(row, ctx)
-    assert %{status: :error} = Emissary.External.Server.status(row.name, ctx.athanor_id)
+
+    assert %{status: :error} =
+             Emissary.External.Server.status(ctx.instance, row.name, ctx.athanor_id)
+
     assert_receive {:invoke, "initialize", _fields}
     refute_received {:invoke, "tools/list", _fields}
 
     Scripted.set(fake, :silent, [])
 
-    assert {:ok, :ready} = Emissary.External.Server.reinitialize(row.name, ctx.athanor_id)
-    assert {:ok, tools} = Emissary.External.Server.get_tools(row.name, ctx.athanor_id)
+    assert {:ok, :ready} =
+             Emissary.External.Server.reinitialize(ctx.instance, row.name, ctx.athanor_id)
+
+    assert {:ok, tools} =
+             Emissary.External.Server.get_tools(ctx.instance, row.name, ctx.athanor_id)
+
     assert Enum.map(tools, & &1["name"]) == @tools
   end
 
@@ -234,15 +249,19 @@ defmodule Emissary.External.ServerProgramTest do
     assert [{ended, %{running: false}}] = Map.to_list(Scripted.sessions(fake, row.id))
 
     assert %{status: :error, tool_count: 0} =
-             Emissary.External.Server.status(row.name, ctx.athanor_id)
+             Emissary.External.Server.status(ctx.instance, row.name, ctx.athanor_id)
 
     assert {:ok, %{"programs" => [%{"status" => "idle", "sessions" => 0}]}} =
              Opus.Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
     Scripted.set(fake, :refuse_initialize, %{})
 
-    assert {:ok, :ready} = Emissary.External.Server.reinitialize(row.name, ctx.athanor_id)
-    assert {:ok, tools} = Emissary.External.Server.get_tools(row.name, ctx.athanor_id)
+    assert {:ok, :ready} =
+             Emissary.External.Server.reinitialize(ctx.instance, row.name, ctx.athanor_id)
+
+    assert {:ok, tools} =
+             Emissary.External.Server.get_tools(ctx.instance, row.name, ctx.athanor_id)
+
     assert Enum.map(tools, & &1["name"]) == @tools
     assert [fresh] = for({id, %{running: true}} <- Scripted.sessions(fake, row.id), do: id)
     refute fresh == ended
@@ -304,7 +323,7 @@ defmodule Emissary.External.ServerProgramTest do
     assert_received {:session, "open", _wire, _fields}
 
     assert {:ok, %{tools: [], declared: [:resources]}} =
-             Emissary.External.Server.offerings(row.name, ctx.athanor_id)
+             Emissary.External.Server.offerings(ctx.instance, row.name, ctx.athanor_id)
   end
 
   test "a program that declares neither is never asked for them", %{ctx: ctx, row: row} do
