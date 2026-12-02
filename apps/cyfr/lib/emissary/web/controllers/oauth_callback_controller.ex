@@ -31,9 +31,12 @@ defmodule Emissary.Web.OAuthCallbackController do
     # The whole URI has one owner, `Sanctum.Vault.OAuthGrant`: the exchange
     # fails if this differs by so much as a scheme from the one `authorize`
     # sent, so it is never rebuilt here from the endpoint.
-    redirect_uri = Sanctum.Vault.OAuthGrant.redirect_uri()
+    # The grant is the CYFR's the route admitted: a state another CYFR
+    # issued is unknown here.
+    instance = CyfrWeb.Ingress.instance!(conn)
+    redirect_uri = Sanctum.Vault.OAuthGrant.redirect_uri(instance)
 
-    case Sanctum.Vault.OAuthGrant.complete(state, code, redirect_uri) do
+    case Sanctum.Vault.OAuthGrant.complete(instance, state, code, redirect_uri) do
       {:ok, result} ->
         success_page(conn, result.provider, result.name)
 

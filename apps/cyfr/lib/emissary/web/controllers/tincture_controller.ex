@@ -44,7 +44,7 @@ defmodule Emissary.Web.TinctureController do
         "publisher" => publisher,
         "tincture_name" => tincture_name
       }) do
-    with {:ok, tincture, ctx} <- resolve_public(athanor, publisher, tincture_name),
+    with {:ok, tincture, ctx} <- resolve_public(conn, athanor, publisher, tincture_name),
          {:ok, entry} <- Compendium.tincture_entry(tincture) do
       TinctureAssets.serve(conn, ctx, tincture, String.split(entry, "/"),
         cache: :revalidate,
@@ -62,7 +62,7 @@ defmodule Emissary.Web.TinctureController do
         "tincture_name" => tincture_name,
         "path" => segments
       }) do
-    case resolve_public(athanor, publisher, tincture_name) do
+    case resolve_public(conn, athanor, publisher, tincture_name) do
       {:ok, tincture, ctx} ->
         TinctureAssets.serve(conn, ctx, tincture, segments,
           cache: {:public, @public_max_age},
@@ -95,12 +95,13 @@ defmodule Emissary.Web.TinctureController do
            Prima.TinctureUrl.parse_asset_path([Prima.TinctureUrl.asset_prefix() | segments]),
          client_ip = Sanctum.ClientIp.resolve(conn),
          entry = Sanctum.ClientIp.ingress(conn),
+         instance = CyfrWeb.Ingress.instance!(conn),
          {:ok, authority} <-
-           Sanctum.TinctureAuth.verify_asset_credential(credential,
+           Sanctum.TinctureAuth.verify_asset_credential(instance, credential,
              client_ip: client_ip,
              entry: entry
            ),
-         ctx = asset_context(authority, client_ip, entry),
+         ctx = asset_context(instance, authority, client_ip, entry),
          {:ok, tincture} <- version(ctx, publisher, name, version, authority.version_digest) do
       TinctureAssets.serve(conn, ctx, tincture, file,
         cache: {:private, authority.remaining_s},
@@ -132,16 +133,19 @@ defmodule Emissary.Web.TinctureController do
   @doc """
   What an asset credential opens, as a context, for every route that
   serves under one (a tincture's files here, a canvas's page in
-  `Emissary.Web.CanvasController`): reads in the person's athanor, bound
-  to the credential's source and deadline, at the entry the request came
-  in by. It is not an authenticated
-  caller — only `Sanctum.Caller.establish/2` builds one — and carries no
+  `Emissary.Web.CanvasController`): reads in the person's athanor of the
+  CYFR the route admitted and the credential was verified in, bound to
+  the credential's source and deadline, at the entry the request came in
+  by. It is not an authenticated
+  caller — only `Sanctum.Caller.establish/3` builds one — and carries no
   permission: it names whose rows and bytes are read, and nothing runs
   under it.
   """
-  @spec asset_context(map(), String.t() | nil, Sanctum.entry() | nil) :: Sanctum.Context.t()
-  def asset_context(authority, client_ip, entry) do
+  @spec asset_context(Prima.Instance.t(), map(), String.t() | nil, Sanctum.entry() | nil) ::
+          Sanctum.Context.t()
+  def asset_context(%Prima.Instance{} = instance, authority, client_ip, entry) do
     Sanctum.Context.build(
+      instance: instance,
       user_id: authority.user_id,
       athanor_id: authority.athanor_id,
       scope: :athanor,
@@ -212,8 +216,9 @@ defmodule Emissary.Web.TinctureController do
   # context its bytes are read under. An athanor segment that names no
   # active athanor is not found, and one the store cannot resolve is
   # unavailable.
-  defp resolve_public(athanor, publisher, tincture_name) do
-    with {:ok, public_ctx} <- TinctureAccess.public_context(athanor),
+  defp resolve_public(conn, athanor, publisher, tincture_name) do
+    with {:ok, public_ctx} <-
+           TinctureAccess.public_context(CyfrWeb.Ingress.instance!(conn), athanor),
          {:ok, tincture} <- TinctureAccess.get_public(public_ctx, publisher, tincture_name),
          :ok <- not_canvas(tincture) do
       {:ok, tincture, public_ctx}

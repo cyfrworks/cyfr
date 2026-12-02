@@ -78,12 +78,13 @@ defmodule Emissary.Web.FrameAdmission do
   (`Sanctum.TinctureAuth.verify_frame_credential/2`), never for a new
   request.
   """
-  @spec frame(String.t(), String.t() | nil, keyword()) ::
+  @spec frame(Prima.Instance.t(), String.t(), String.t() | nil, keyword()) ::
           {:ok, caller()} | {:error, Prima.Refusal.t()}
-  def frame(bearer, client_ip, opts \\ []) when is_binary(bearer) do
+  def frame(%Prima.Instance{} = instance, bearer, client_ip, opts \\ []) when is_binary(bearer) do
     path = Keyword.get(opts, :path, :shared)
 
-    with {:ok, ctx} <- establish(bearer, client_ip, Keyword.take(opts, [:held, :entry])),
+    with {:ok, ctx} <-
+           establish(instance, bearer, client_ip, Keyword.take(opts, [:held, :entry])),
          :ok <- on_path(ctx, path),
          {:ok, grant} <- frame_grant(ctx) do
       {:ok,
@@ -100,8 +101,12 @@ defmodule Emissary.Web.FrameAdmission do
 
   # The context carries the frame path's origin from here on, which the
   # runs it starts record.
-  defp establish(bearer, client_ip, opts) do
-    case Sanctum.Caller.establish({:frame_credential, bearer}, [client_ip: client_ip] ++ opts) do
+  defp establish(instance, bearer, client_ip, opts) do
+    case Sanctum.Caller.establish(
+           instance,
+           {:frame_credential, bearer},
+           [client_ip: client_ip] ++ opts
+         ) do
       {:ok, %Context{frame: %{}} = ctx} -> {:ok, interactive(ctx)}
       {:error, reason} -> {:error, credential_refusal(reason)}
     end
@@ -205,9 +210,9 @@ defmodule Emissary.Web.FrameAdmission do
   credential, per address and tincture for a public page.
   """
   @spec charge(caller()) :: :ok | {:error, Prima.Refusal.t()}
-  def charge(%{rate_key: key}) do
-    {:ok, max} = Arca.PlatformSettings.effective("frame_invocation_max")
-    {:ok, window} = Arca.PlatformSettings.effective("frame_invocation_window_ms")
+  def charge(%{rate_key: key, ctx: %Context{instance: instance}}) do
+    {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
+    {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
 
     case Prima.RateLimiter.check({:frame_invocation, key}, max, window) do
       :ok -> :ok

@@ -612,7 +612,8 @@ defmodule Emissary.External.Proxy do
            |> maybe_put(:charge, Keyword.get(opts, :hold))
            |> maybe_put(:step, Keyword.get(opts, :step)),
          {:ok, staged} <- stage(ctx, id, "input", input, class),
-         {:ok, attempt} <- admit(attrs, [{:payloads, [staged]} | admission], staged) do
+         {:ok, attempt} <-
+           admit(ctx.instance, attrs, [{:payloads, [staged]} | admission], staged) do
       {:ok, watch} = Opus.start_lease_watch(id, attempt)
 
       try do
@@ -664,8 +665,8 @@ defmodule Emissary.External.Proxy do
     end
   end
 
-  defp admit(attrs, admission, staged) do
-    case Arca.Execution.admit(attrs, admission) do
+  defp admit(instance, attrs, admission, staged) do
+    case Arca.Execution.admit(instance, attrs, admission) do
       {:ok, %{attempt: %{attempt: attempt}}} ->
         {:ok, attempt}
 

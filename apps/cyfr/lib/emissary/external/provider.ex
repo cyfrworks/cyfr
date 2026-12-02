@@ -84,7 +84,7 @@ defmodule Emissary.External.Provider do
   env names no active disclosed entry, reading the entries'
   metadata and unsealing nothing; the refusal names the header or the
   variable, never the entry. A connect holds the entries to the same
-  rules again (`Sanctum.VaultReader.unseal_for/3`, `unseal_disclosed/2`),
+  rules again (`Sanctum.VaultReader.unseal_for/4`, `unseal_disclosed/2`),
   so a row changed underneath sends nothing outside them.
 
   The servers one athanor may hold is the platform setting
@@ -98,7 +98,7 @@ defmodule Emissary.External.Provider do
   update, delete, disable, restart — stops the server's process, which
   releases a program on the backends service; the next use starts it
   again at the new epoch. A removed program's sessions end and its kept
-  home is retired (`Emissary.External.Reconciler.row_deleted/2`), whether
+  home is retired (`Emissary.External.Reconciler.row_deleted/3`), whether
   its row was deleted or made a tool server elsewhere.
 
   A literal credential in a credential-shaped header is refused rather than
@@ -454,7 +454,7 @@ defmodule Emissary.External.Provider do
   # a stale value, and no fallback number stands in for it.
   defp handle_create(ctx, args) do
     with {:ok, name, attrs} <- server_args(ctx, args),
-         {:ok, cap} <- server_cap(),
+         {:ok, cap} <- server_cap(ctx),
          :ok <- confirm_change(ctx, name, nil, attrs) do
       attrs = Map.merge(attrs, %{name: name, cap: cap})
 
@@ -547,7 +547,7 @@ defmodule Emissary.External.Provider do
   # whose confirmed definition moved ends its sessions the same way and
   # keeps its folder, so no session runs on under the old definition.
   defp after_change(ctx, %{transport: "program"} = stored, %{transport: "http"}),
-    do: Emissary.External.Reconciler.row_deleted(ctx.athanor_id, stored)
+    do: Emissary.External.Reconciler.row_deleted(ctx.instance, ctx.athanor_id, stored)
 
   defp after_change(ctx, %{transport: "program"} = stored, %{transport: "program"} = server) do
     if same_definition?(stored, server),
@@ -728,8 +728,8 @@ defmodule Emissary.External.Provider do
     end
   end
 
-  defp server_cap do
-    case Arca.PlatformSettings.effective("max_external_servers_per_athanor") do
+  defp server_cap(ctx) do
+    case Arca.PlatformSettings.effective(ctx.instance, "max_external_servers_per_athanor") do
       {:ok, cap} when is_integer(cap) and cap >= 0 -> {:ok, cap}
       {:error, :unavailable} -> {:error, {:unavailable, "The server store"}}
     end
@@ -936,7 +936,7 @@ defmodule Emissary.External.Provider do
            ) do
         {:ok, server} ->
           stop_process(ctx, name)
-          Emissary.External.Reconciler.row_deleted(ctx.athanor_id, server)
+          Emissary.External.Reconciler.row_deleted(ctx.instance, ctx.athanor_id, server)
           changed(ctx)
           {:ok, %{deleted: name, id: server.id}}
 
@@ -1255,7 +1255,7 @@ defmodule Emissary.External.Provider do
     with {:ok, name} <- name_arg(args),
          {:ok, server} <- program_row(ctx, name),
          :ok <- kept(server) do
-      case Opus.Programs.home(ctx.athanor_id, server.id, :reset) do
+      case Opus.Programs.home(ctx.instance, ctx.athanor_id, server.id, :reset) do
         :ok ->
           {:ok, %{reset: name}}
 
@@ -1635,7 +1635,7 @@ defmodule Emissary.External.Provider do
   defp name_arg(_args), do: {:error, {:invalid_argument, "Missing required parameter: name"}}
 
   defp stop_process(ctx, name),
-    do: Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id)
+    do: Emissary.External.ServerSupervisor.stop(ctx.instance, name, ctx.athanor_id)
 
   defp changed(ctx) do
     Proxy.invalidate_external_tools_cache(ctx)
