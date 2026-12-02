@@ -143,7 +143,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     :ets.new(@ids, [:named_table, :public, :bag])
     restore_busy = production_busy_timeout!()
     # Every process takes a connection of its own, as a deployment's does.
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :auto)
+    Ecto.Adapters.SQL.Sandbox.mode(pool!(), :auto)
     # The suite turns the established-context memo off; a memo hit is one
     # of the scenarios, so it is on, long enough that every memoized sample
     # hits it.
@@ -167,11 +167,21 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       isolated(&delete_bench_decisions!/0)
       :ets.delete(@ids)
       restore_busy.()
-      Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      Ecto.Adapters.SQL.Sandbox.mode(pool!(), :manual)
     end
   end
 
-  defp isolated(fun), do: fun |> Task.async() |> Task.await(:infinity)
+  # A process of its own reaches the suite's CYFR through a binding: the
+  # run's processes are not the sandbox's, so none is entered into it.
+  defp isolated(fun), do: Task.async(fn -> on_suite(fun) end) |> Task.await(:infinity)
+
+  defp on_suite(fun), do: Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fun)
+
+  # The suite's pool, as it runs now: a restart starts another.
+  defp pool! do
+    {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
+    pool
+  end
 
   # Whatever the run started and is still running — an audit write that
   # outlived its caller's answer — is waited out before the repo restarts
@@ -221,9 +231,12 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     end
   end
 
+  # The suite's pool is a child of its CYFR's opening, started anew under
+  # the repo's configuration as it stands.
   defp restart_repo! do
-    :ok = Supervisor.terminate_child(Arca.Supervisor, Arca.Repo)
-    {:ok, _} = Supervisor.restart_child(Arca.Supervisor, Arca.Repo)
+    opening = Arca.Instance.whereis(Arca.Test.SuiteBoot.instance(), Arca.Instance)
+    :ok = Supervisor.terminate_child(opening, Arca.Repo)
+    {:ok, _} = Supervisor.restart_child(opening, Arca.Repo)
     :ok
   end
 
@@ -444,7 +457,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # own `disconnect_all/3` reaches the connection pool beneath it. Every
   # idle connection is closed at its next checkout, which reconnects.
   defp disconnect_all! do
-    %{pid: manager} = Ecto.Adapter.lookup_meta(Arca.Repo)
+    %{pid: manager} = Ecto.Adapter.lookup_meta(pool!())
     :ok = DBConnection.Ownership.disconnect_all(manager, 0, [])
   end
 
@@ -483,7 +496,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # first: a sample still waiting at the release was held by the lock.
   defp blocked(sample) do
     parent = self()
-    {blocker, monitor} = spawn_monitor(fn -> hold_lock(parent) end)
+    {blocker, monitor} = spawn_monitor(fn -> on_suite(fn -> hold_lock(parent) end) end)
 
     receive do
       {:locked, ^blocker} ->
