@@ -3,8 +3,8 @@
 
 defmodule Cyfr.Providers.Settings do
   @moduledoc """
-  The `settings` tool: the platform settings, for the server's operators
-  only (`scope: :platform` on every action). The console's card, the CLI
+  The `settings` tool: the platform settings, for this CYFR's
+  administrators only (`scope: :platform` on every action). The console's card, the CLI
   and the release's remote shell are adapters over the same three
   actions of `Cyfr.Platform.Settings`.
 

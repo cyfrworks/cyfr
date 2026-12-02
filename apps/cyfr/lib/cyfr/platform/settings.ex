@@ -29,7 +29,7 @@ defmodule Cyfr.Platform.Settings do
   ## Writes
 
   `set/4` and `reset/3` are compare-and-set on the store revision
-  (`Arca.PlatformSettings.put/4`, `delete/2`): two operators serialize
+  (`Arca.PlatformSettings.put/4`, `delete/2`): two administrators serialize
   through that row, the second refused `:stale`, and a write carrying a
   revision read before another write is refused the same way. A key the
   environment pins is refused `:pinned`. A committed write is read by
@@ -39,8 +39,8 @@ defmodule Cyfr.Platform.Settings do
   ## Without the console
 
   `reset/3` and `set/4` are public functions, so an operator without the
-  console reaches them on a running node through the release's remote
-  shell:
+  console reaches them on a running server through the release's
+  remote shell:
 
       bin/cyfr rpc 'Cyfr.Platform.Settings.reset(Sanctum.system_context(hd(Cyfr.Instances.open_instances())), "session_ttl_hours")'
 
@@ -225,7 +225,7 @@ defmodule Cyfr.Platform.Settings do
     end
   end
 
-  # The environment's value, which no operator write may replace.
+  # The environment's value, which no administrator's write may replace.
   defp unpinned(key) do
     if List.keymember?(pinned(), key, 0), do: {:error, :pinned}, else: :ok
   end
