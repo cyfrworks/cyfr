@@ -101,11 +101,18 @@ func TestAVMMsOwnExitIsNotAnAcknowledgedEnd(t *testing.T) {
 }
 
 // An end the guest's first process acknowledged, after which the VMM exits,
-// is the acknowledged one.
+// is the acknowledged one. The stand-in's VMM exits once End has read the
+// acknowledgement, as the guest's does: its first process stops its keeper,
+// writes its disk and resets after it answers (cyfr-guest's init).
 func TestAnAcknowledgedEndIsSaidSo(t *testing.T) {
 	stage, stdin := standIn(t, "read x")
 	m, l := fakeMachine(t, stage)
-	answerEnd(t, l, EndAck, func() { _ = stdin.Close() })
+	answerEnd(t, l, EndAck, func() {
+		for !m.ackRead() {
+			time.Sleep(time.Millisecond) // sleep-ok: until End has read the acknowledgement
+		}
+		_ = stdin.Close()
+	})
 	if got := m.End(5 * time.Second); got != EndAcknowledged {
 		t.Fatalf("an acknowledged end was said as %q", got)
 	}
