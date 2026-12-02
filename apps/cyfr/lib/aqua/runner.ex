@@ -1308,14 +1308,7 @@ defmodule Aqua.Runner do
   # What the loop answers
   # ---------------------------------------------------------------------------
 
-  # A thread's topic and the tray's are heard by every CYFR's runner of a
-  # thread of that athanor and id: a message about another CYFR's thread
-  # is no news of this one's.
   @impl true
-  def handle_info(%message{instance: %Prima.Instance{id: about}}, state)
-      when message in [ThreadEvent, Notify] and about != state.instance.id,
-      do: {:noreply, state}
-
   def handle_info(message, state) do
     if acting(state) == :ok do
       handle_owned_info(message, state)
