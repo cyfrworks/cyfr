@@ -34,15 +34,10 @@ defmodule Arca.ExecutionAttemptsWriteTest do
       Path.join(System.tmp_dir!(), "attempt_write_test_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     ctx = Sanctum.TestContext.local(:api)
@@ -50,6 +45,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_write_#{System.unique_integer([:positive])}",
           reference: "r:local.write:0.1.0",
@@ -121,7 +117,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(actor, execution.id,
         boot_id: Arca.Test.SuiteBoot.activation(),
-        lease_until: ExecutionAttempts.lease_until(),
+        lease_until: ExecutionAttempts.lease_until(Arca.Test.SuiteBoot.instance()),
         grant: :stored,
         verify: &Arca.Test.Actor.admits/1
       )
@@ -337,7 +333,15 @@ defmodule Arca.ExecutionAttemptsWriteTest do
     test "a lapse between the intent and the settlement is uncertain", test do
       io = fn ->
         lease = attempt_row(test).lease_until
-        assert {:ok, 1} = ExecutionAttempts.lapse(test.attempt, lease, Arca.Test.Actor.stored())
+
+        assert {:ok, 1} =
+                 ExecutionAttempts.lapse(
+                   Arca.Test.SuiteBoot.instance(),
+                   test.attempt,
+                   lease,
+                   Arca.Test.Actor.stored()
+                 )
+
         put(test).()
       end
 
@@ -458,12 +462,27 @@ defmodule Arca.ExecutionAttemptsWriteTest do
       cutoff = Arca.Retention.Kind.days_cutoff(30)
       opts = [athanor_id: actor.athanor_id]
 
-      assert {:ok, 1} = ExecutionAttempts.count_intents_before(cutoff, opts)
-      assert {:ok, 1} = ExecutionAttempts.delete_intents_before(cutoff, opts)
+      assert {:ok, 1} =
+               ExecutionAttempts.count_intents_before(
+                 Arca.Test.SuiteBoot.instance(),
+                 cutoff,
+                 opts
+               )
+
+      assert {:ok, 1} =
+               ExecutionAttempts.delete_intents_before(
+                 Arca.Test.SuiteBoot.instance(),
+                 cutoff,
+                 opts
+               )
+
       assert states(test) == [{"pending", nil}]
 
       # And nothing of another athanor's is counted or taken.
-      assert {:ok, 0} = ExecutionAttempts.count_intents_before(cutoff, athanor_id: "ath_gamma")
+      assert {:ok, 0} =
+               ExecutionAttempts.count_intents_before(Arca.Test.SuiteBoot.instance(), cutoff,
+                 athanor_id: "ath_gamma"
+               )
 
       # Stopped before the sandbox connection is given back. An assertion
       # that failed earlier stops it too: `Task.async/1` links it to this
@@ -478,8 +497,20 @@ defmodule Arca.ExecutionAttemptsWriteTest do
       cutoff = Arca.Retention.Kind.days_cutoff(30)
       opts = [athanor_id: actor.athanor_id]
 
-      assert {:ok, 0} = ExecutionAttempts.count_intents_before(cutoff, opts)
-      assert {:ok, 0} = ExecutionAttempts.delete_intents_before(cutoff, opts)
+      assert {:ok, 0} =
+               ExecutionAttempts.count_intents_before(
+                 Arca.Test.SuiteBoot.instance(),
+                 cutoff,
+                 opts
+               )
+
+      assert {:ok, 0} =
+               ExecutionAttempts.delete_intents_before(
+                 Arca.Test.SuiteBoot.instance(),
+                 cutoff,
+                 opts
+               )
+
       assert [{"confirmed", nil}] = states(test)
     end
 
@@ -515,11 +546,15 @@ defmodule Arca.ExecutionAttemptsWriteTest do
   test "an intent is another athanor's to neither read nor settle", test do
     assert {:ok, {:confirmed, :ok}} = write(test, put(test))
 
-    assert [] = ExecutionAttempts.write_intents(Prima.Actor.in_athanor("ath_gamma"), test.attempt)
+    assert [] =
+             ExecutionAttempts.write_intents(
+               Arca.Test.Actor.in_athanor("ath_gamma"),
+               test.attempt
+             )
 
     assert {:error, :lost} =
              ExecutionAttempts.while_held(
-               Prima.Actor.in_athanor("ath_gamma"),
+               Arca.Test.Actor.in_athanor("ath_gamma"),
                test.attempt,
                1,
                @runner,

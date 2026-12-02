@@ -11,11 +11,9 @@ defmodule Arca.TenantIsolationTest do
 
     test_dir = Path.join(System.tmp_dir!(), "tenant_test_#{:rand.uniform(100_000)}")
     File.mkdir_p!(test_dir)
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(test_dir)
     end)
 
@@ -263,12 +261,12 @@ defmodule Arca.TenantIsolationTest do
         })
 
       # Query with A's tenant filters
-      a_results = Arca.Execution.list(Prima.Actor.in_athanor(ctx_a.athanor_id), [])
+      a_results = Arca.Execution.list(Arca.Test.Actor.in_athanor(ctx_a.athanor_id), [])
       assert length(a_results) == 1
       assert hd(a_results).id == "exec_tenant_a"
 
       # Query with B's tenant filters
-      b_results = Arca.Execution.list(Prima.Actor.in_athanor(ctx_b.athanor_id), [])
+      b_results = Arca.Execution.list(Arca.Test.Actor.in_athanor(ctx_b.athanor_id), [])
       assert length(b_results) == 1
       assert hd(b_results).id == "exec_tenant_b"
     end
@@ -543,7 +541,7 @@ defmodule Arca.TenantIsolationTest do
             {"policy_old_b", ctx_b, old}
           ] do
         {:ok, _} =
-          Arca.PolicyLog.record(%{
+          Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
             id: id,
             user_id: ctx.user_id,
             athanor_id: ctx.athanor_id,
@@ -609,13 +607,13 @@ defmodule Arca.TenantIsolationTest do
 
       # Tenant A has 2
       a_results =
-        Arca.Execution.list(Prima.Actor.in_athanor(ctx_a.athanor_id), limit: 100)
+        Arca.Execution.list(Arca.Test.Actor.in_athanor(ctx_a.athanor_id), limit: 100)
 
       assert length(a_results) == 2
 
       # Tenant B still has 5
       b_results =
-        Arca.Execution.list(Prima.Actor.in_athanor(ctx_b.athanor_id), limit: 100)
+        Arca.Execution.list(Arca.Test.Actor.in_athanor(ctx_b.athanor_id), limit: 100)
 
       assert length(b_results) == 5
     end
@@ -653,7 +651,7 @@ defmodule Arca.TenantIsolationTest do
 
       # Tenant B unaffected
       b_results =
-        Arca.Execution.list(Prima.Actor.in_athanor(ctx_b.athanor_id), limit: 100)
+        Arca.Execution.list(Arca.Test.Actor.in_athanor(ctx_b.athanor_id), limit: 100)
 
       assert length(b_results) == 4
     end
@@ -692,7 +690,7 @@ defmodule Arca.TenantIsolationTest do
                )
 
       # All records still exist
-      all_a = Arca.Execution.list(Prima.Actor.in_athanor(ctx_a.athanor_id), limit: 100)
+      all_a = Arca.Execution.list(Arca.Test.Actor.in_athanor(ctx_a.athanor_id), limit: 100)
       assert length(all_a) == 3
     end
   end
@@ -758,7 +756,7 @@ defmodule Arca.TenantIsolationTest do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
       {:ok, _} =
-        Arca.PolicyLog.record(%{
+        Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
           id: "plog_cross_a",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
@@ -779,7 +777,7 @@ defmodule Arca.TenantIsolationTest do
       {ctx_a, _ctx_b} = TestContext.two_contexts()
 
       {:ok, _} =
-        Arca.PolicyLog.record(%{
+        Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
           id: "plog_platform_test",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
@@ -808,7 +806,7 @@ defmodule Arca.TenantIsolationTest do
       {ctx_a, ctx_b} = TestContext.two_contexts()
 
       {:ok, _} =
-        Arca.PolicyLog.record(%{
+        Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
           id: "plog_reqid_a",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
@@ -836,7 +834,7 @@ defmodule Arca.TenantIsolationTest do
       {ctx_a, _ctx_b} = TestContext.two_contexts()
 
       {:ok, _} =
-        Arca.PolicyLog.record(%{
+        Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
           id: "plog_reqid_plat",
           user_id: ctx_a.user_id,
           athanor_id: ctx_a.athanor_id,
@@ -899,14 +897,14 @@ defmodule Arca.TenantIsolationTest do
 
       # Stats for A should show 3
       stats_a =
-        Arca.McpLog.stats(Prima.Actor.in_athanor(ctx_a.athanor_id), [])
+        Arca.McpLog.stats(Arca.Test.Actor.in_athanor(ctx_a.athanor_id), [])
         |> then(fn {:ok, s} -> s end)
 
       assert stats_a.total == 3
 
       # Stats for B should show 2
       stats_b =
-        Arca.McpLog.stats(Prima.Actor.in_athanor(ctx_b.athanor_id), [])
+        Arca.McpLog.stats(Arca.Test.Actor.in_athanor(ctx_b.athanor_id), [])
         |> then(fn {:ok, s} -> s end)
 
       assert stats_b.total == 2
@@ -924,6 +922,7 @@ defmodule Arca.TenantIsolationTest do
       # Create key for ath_alpha
       :ok =
         Arca.ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
           %{
             name: "cross-athanor-key",
             key_hash: key_hash,
@@ -940,7 +939,7 @@ defmodule Arca.TenantIsolationTest do
       # key's OWN athanor from the row. Cross-tenant rejection happens on the
       # resulting Sanctum.Context (require_tenant!), covered by
       # Arca.AthanorLessFailClosedTest and Sanctum.ApiKeyTest.
-      {:ok, row} = Arca.ApiKeyStorage.get_key_by_hash(key_hash)
+      {:ok, row} = Arca.ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), key_hash)
       assert row.athanor_id == "ath_alpha"
     end
 
@@ -949,6 +948,7 @@ defmodule Arca.TenantIsolationTest do
 
       :ok =
         Arca.ApiKeyStorage.create_key(
+          Arca.Test.SuiteBoot.instance(),
           %{
             name: "metadata-key",
             key_hash: key_hash,
@@ -962,7 +962,7 @@ defmodule Arca.TenantIsolationTest do
         )
 
       # Verify the row returned by get_key_by_hash includes athanor_id
-      {:ok, row} = Arca.ApiKeyStorage.get_key_by_hash(key_hash)
+      {:ok, row} = Arca.ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), key_hash)
       assert row.athanor_id == "ath_gamma"
     end
   end
@@ -989,7 +989,7 @@ defmodule Arca.TenantIsolationTest do
   # A request-log row as the gate writes one: the projection of an
   # admission decision, appended with it in one transaction.
   defp seed_log(%{id: id, athanor_id: athanor_id, user_id: user_id, timestamp: at} = attrs) do
-    actor = %{Prima.Actor.in_athanor(athanor_id) | user_id: user_id}
+    actor = %{Arca.Test.Actor.in_athanor(athanor_id) | user_id: user_id}
 
     decision =
       Prima.Decision.new(

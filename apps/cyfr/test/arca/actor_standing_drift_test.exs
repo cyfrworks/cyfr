@@ -101,7 +101,7 @@ defmodule Arca.ActorStandingDriftTest do
 
   defp standing(athanor) do
     {:ok, row} =
-      Arca.ExecutionStanding.current(Prima.Actor.in_athanor(athanor.id), athanor.id)
+      Arca.ExecutionStanding.current(Arca.Test.Actor.in_athanor(athanor.id), athanor.id)
 
     row
   end
@@ -110,7 +110,7 @@ defmodule Arca.ActorStandingDriftTest do
 
   defp athanor! do
     {:ok, athanor} =
-      Athanors.create(%{
+      Athanors.create(Arca.Test.SuiteBoot.instance(), %{
         name: "Drift",
         slug: "drift-#{System.unique_integer([:positive])}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),

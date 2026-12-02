@@ -147,13 +147,11 @@ defmodule Arca.OverlayTest do
     File.write!(Path.join(bundle_version, "src/lib.rs"), "fn main() {}")
     File.write!(Path.join(bundle_version, "src/target/junk.o"), "DROPPINGS")
 
-    prev_base = Application.fetch_env!(:arca, :base_path)
     prev_seed = Application.fetch_env!(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, seed)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
@@ -192,11 +190,10 @@ defmodule Arca.OverlayTest do
 
   # Park the next commit while it stages (`GatedStagingAdapter`).
   defp gate_staging! do
-    Application.put_env(:arca, :storage_adapter, Arca.OverlayTest.GatedStagingAdapter)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Arca.OverlayTest.GatedStagingAdapter)
 
     on_exit(fn ->
       Arca.OverlayTest.GatedStagingAdapter.disarm()
-      Application.put_env(:arca, :storage_adapter, Arca.Adapters.Local)
     end)
 
     Arca.OverlayTest.GatedStagingAdapter.arm(self())
@@ -416,14 +413,11 @@ defmodule Arca.OverlayTest do
     end
 
     test "a failed copy rolls back — nothing lingers, and the healed pull lands", %{actor: actor} do
-      original = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Arca.OverlayTest.FailingCopyAdapter)
-
-      on_exit(fn ->
-        if original,
-          do: Application.put_env(:arca, :storage_adapter, original),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        Arca.OverlayTest.FailingCopyAdapter
+      )
 
       assert {:error, :enospc} =
                Arca.Overlay.pull_shipped(actor, @version_dir)
@@ -436,7 +430,7 @@ defmodule Arca.OverlayTest do
       assert Arca.Overlay.unit_status(actor, @version_dir) ==
                {:ok, :available}
 
-      Application.put_env(:arca, :storage_adapter, original || Arca.Adapters.Local)
+      Application.delete_env(:arca, :test_storage_adapter)
       assert :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
       assert Arca.Overlay.unit_status(actor, @version_dir) == {:ok, :shipped}
     end
@@ -491,7 +485,7 @@ defmodule Arca.OverlayTest do
       :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
 
       shaped = %{
-        Prima.Actor.system()
+        Arca.Test.Actor.platform()
         | user_id: "_overlay",
           athanor_id: actor.athanor_id,
           scope: :athanor
@@ -553,14 +547,11 @@ defmodule Arca.OverlayTest do
       {root, key} = Arca.Storage.UnitLocator.unit_key(unit)
       {:ok, %{current_revision: revision}} = Arca.StorageUnits.current(actor, root, key)
 
-      prev_adapter = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Arca.OverlayTest.UndeletableAdapter)
-
-      on_exit(fn ->
-        if prev_adapter,
-          do: Application.put_env(:arca, :storage_adapter, prev_adapter),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        Arca.OverlayTest.UndeletableAdapter
+      )
 
       # The caller is told. The row is retired whatever the delete
       # answered: no reader finds the unit, the tombstone is ready, the
@@ -1112,14 +1103,7 @@ defmodule Arca.OverlayTest do
     end
 
     test "configuring the overlay as the adapter raises instead of recursing", %{actor: actor} do
-      original = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Arca.Overlay)
-
-      on_exit(fn ->
-        if original,
-          do: Application.put_env(:arca, :storage_adapter, original),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Arca.Overlay)
 
       assert_raise ArgumentError, ~r/decorator/, fn ->
         Arca.get(actor, ["data", "x"])
@@ -1130,7 +1114,7 @@ defmodule Arca.OverlayTest do
   describe "seed stays read-only" do
     test "no write reaches the seed side, whoever asks", %{actor: actor} do
       system = %{
-        Prima.Actor.system()
+        Arca.Test.Actor.platform()
         | user_id: "_test",
           athanor_id: actor.athanor_id,
           scope: :athanor
@@ -1247,7 +1231,13 @@ defmodule Arca.OverlayTest do
     end
   end
 
-  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+  # Bound to the suite's CYFR, so it also serves an on_exit callback,
+  # which runs in a process of its own.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fun) end)
+  end
 
   # An athanor no other case names, committed, whose rows go with it when
   # the case ends: a commit also moves the athanor's projection root, a
@@ -1609,14 +1599,7 @@ defmodule Arca.OverlayTest do
     end
 
     test "an adapter that cannot swap a tree publishes the subtree all the same", %{actor: actor} do
-      original = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Arca.OverlayTest.NoSwapAdapter)
-
-      on_exit(fn ->
-        if original,
-          do: Application.put_env(:arca, :storage_adapter, original),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Arca.OverlayTest.NoSwapAdapter)
 
       assert :ok =
                Arca.Overlay.replace_subtree(
@@ -1988,14 +1971,7 @@ defmodule Arca.OverlayTest do
       :ok = Arca.put(actor, @version_dir ++ ["notes.txt"], "edited")
       assert Arca.Overlay.unit_status(actor, @version_dir) == {:ok, :shipped}
 
-      original = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Arca.OverlayTest.DownAdapter)
-
-      on_exit(fn ->
-        if original,
-          do: Application.put_env(:arca, :storage_adapter, original),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Arca.OverlayTest.DownAdapter)
 
       :ok
     end
@@ -2113,8 +2089,8 @@ defmodule Arca.OverlayTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-overlay-#{name}-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+      {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
       slot
     end
 
@@ -2155,14 +2131,24 @@ defmodule Arca.OverlayTest do
          %{actor: actor} do
       original = claimant!("regain")
       node = original.node
-      {:ok, claim} = Sanctum.Provisioning.take_claim(actor.athanor_id, "first_need")
+
+      {:ok, claim} =
+        Sanctum.Provisioning.take_claim(
+          Arca.Test.SuiteBoot.instance(),
+          actor.athanor_id,
+          "first_need"
+        )
+
       assert claim.slot == original
 
-      Application.put_env(:arca, :storage_adapter, Arca.OverlayTest.ListingBarrierAdapter)
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        Arca.OverlayTest.ListingBarrierAdapter
+      )
 
       on_exit(fn ->
         Arca.OverlayTest.ListingBarrierAdapter.disarm()
-        Application.put_env(:arca, :storage_adapter, Arca.Adapters.Local)
       end)
 
       test_pid = self()
@@ -2182,11 +2168,18 @@ defmodule Arca.OverlayTest do
       # own bytes at the unit: its writes are made in this BEAM, so it takes
       # the row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
-      {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+      {:ok, successor} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
       assert successor.generation > original.generation
       :ok = lapse_claim!(actor.athanor_id)
-      {:ok, next} = Sanctum.Provisioning.take_claim(actor.athanor_id, "first_need")
+
+      {:ok, next} =
+        Sanctum.Provisioning.take_claim(
+          Arca.Test.SuiteBoot.instance(),
+          actor.athanor_id,
+          "first_need"
+        )
+
       assert next.fence > claim.fence
 
       assert {:ok, _} =
@@ -2206,8 +2199,8 @@ defmodule Arca.OverlayTest do
 
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
-      {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+      {:ok, regained} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
       assert regained.generation > successor.generation
 
       send(old_pid, :proceed)
@@ -2228,7 +2221,11 @@ defmodule Arca.OverlayTest do
       original = claimant!("install")
       node = original.node
       ctx = Sanctum.TestContext.local()
-      claims_actor = %Prima.Actor{athanor_id: actor.athanor_id}
+
+      claims_actor = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: actor.athanor_id
+      }
 
       # The install parks once it holds the athanor's claim, before it reads
       # or writes anything: its lease keeper cannot start while the
@@ -2259,10 +2256,17 @@ defmodule Arca.OverlayTest do
       # bytes at the unit: its writes are made in this BEAM, so it takes the
       # row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
-      {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+      {:ok, successor} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
       :ok = lapse_claim!(actor.athanor_id)
-      {:ok, next} = Sanctum.Provisioning.take_claim(actor.athanor_id, "first_need")
+
+      {:ok, next} =
+        Sanctum.Provisioning.take_claim(
+          Arca.Test.SuiteBoot.instance(),
+          actor.athanor_id,
+          "first_need"
+        )
+
       assert next.fence > held.fence
 
       assert {:ok, _} =
@@ -2282,8 +2286,8 @@ defmodule Arca.OverlayTest do
 
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
-      {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+      {:ok, regained} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.instance())
       assert regained.generation > successor.generation
 
       :ok = :sys.resume(supervisor)
@@ -2320,7 +2324,7 @@ defmodule Arca.OverlayTest do
       # slot, and every cached check since answers that it does.
       assert_receive {:staging, committer_pid}, 10_000
       :ok = take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
       send(committer_pid, :proceed)
 
       assert {:error, :not_owner} = Task.await(committer, 30_000)
