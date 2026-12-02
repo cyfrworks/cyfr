@@ -942,8 +942,9 @@ defmodule Arca.ObjectRevisions do
           threads: [String.t()]
         }) :: {:ok, mark()} | {:refused, atom()}
   # arca:db-raise-ok inside the caller's transaction
-  def mark!(%Prima.Actor{athanor_id: athanor_id}, path, :delete, _what)
+  def mark!(%Prima.Actor{athanor_id: athanor_id} = actor, path, :delete, _what)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
     key = key(path)
     lock_ancestors!(athanor_id, path)
 
@@ -1130,8 +1131,10 @@ defmodule Arca.ObjectRevisions do
   """
   @spec settle!(Prima.Actor.t(), mark(), [String.t()], keyword()) :: settlement() | :expired
   # arca:db-raise-ok inside the caller's transaction
-  def settle!(%Prima.Actor{athanor_id: athanor_id}, %Mark{} = mark, threads, opts \\ [])
+  def settle!(%Prima.Actor{athanor_id: athanor_id} = actor, %Mark{} = mark, threads, opts \\ [])
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     # Ancestors, own row, then every row under it. Whichever of a file and
     # a path under it settles second runs after the first commits, under
     # the transaction's write lock, and reads the shape the first left.

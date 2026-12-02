@@ -1181,9 +1181,11 @@ defmodule Arca.TurnStorage do
   # (`Arca.ThreadStorage.archive/2`). An in-transaction helper.
   @spec work_remains?(Prima.Actor.t(), Thread.t()) :: boolean()
   # arca:db-raise-ok inside the caller's transaction
-  def work_remains?(%Prima.Actor{athanor_id: athanor_id}, %Thread{kind: kind} = room)
-      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"],
-      do: work!(athanor_id, room)
+  def work_remains?(%Prima.Actor{athanor_id: athanor_id} = actor, %Thread{kind: kind} = room)
+      when is_binary(athanor_id) and athanor_id != "" and kind in ["daily", "workspace"] do
+    Arca.Repo.Errors.bound!(actor)
+    work!(athanor_id, room)
+  end
 
   # What the one rule reads of a room, a daily or a workspace thread, and
   # the crew threads under it: whether work remains there. Work remains
@@ -1995,6 +1997,9 @@ defmodule Arca.TurnStorage do
   @doc """
   Whether the wait `waits_since` began at least `seconds` ago by the
   clock of `instance`'s database: a reminder of it is due no sooner.
+  `{:error, :database_error}` when the store cannot answer, and for a
+  closed CYFR too rather than `:instance_closed`, as `Arca.Health.check/1`
+  keeps its answer.
   """
   @spec waited?(Prima.Instance.t(), DateTime.t(), pos_integer()) ::
           boolean() | {:error, :database_error}
@@ -5731,7 +5736,9 @@ defmodule Arca.TurnStorage do
   all its tenants, as `{athanor_id, thread_id}` pairs — an opening's
   recovery scan. `{:error, :unavailable}` when the database cannot
   answer or that opening is not open here, never an empty list a caller
-  would read as nothing to recover. System-internal only.
+  would read as nothing to recover. A closed CYFR keeps that answer
+  rather than `:instance_closed`, as `Arca.Health.check/1` does.
+  System-internal only.
   """
   @spec with_open_turns(Prima.Instance.t()) ::
           {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}

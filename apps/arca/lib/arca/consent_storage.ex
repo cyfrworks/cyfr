@@ -915,6 +915,8 @@ defmodule Arca.ConsentStorage do
         ) :: {:ok, [{String.t(), String.t()}]} | {:error, :cross_tenant | term()}
   def block_dependents(%Prima.Actor{} = actor, entry, share_ids, blocked_status)
       when is_list(share_ids) and is_binary(blocked_status) do
+    Arca.Repo.Errors.bound!(actor)
+
     with :ok <- owned_by(actor, entry, share_ids) do
       pairs = Enum.sort(Enum.uniq(entry_heads(actor, entry) ++ binding_heads(share_ids)))
       unrevoked = Arca.StatusTransitions.statuses(:profiles) -- ["revoked"]

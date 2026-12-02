@@ -1054,6 +1054,8 @@ defmodule Arca.CronSchedule do
   # whose file the caller's transaction is on.
   @spec slot_fence(Prima.Instance.t()) :: :ok | {:error, :not_owner}
   def slot_fence(%Prima.Instance{} = instance) do
+    Arca.Repo.Errors.bound!(instance)
+
     with {:ok, slot} <- Arca.ControlPlane.member_slot(instance), do: held(slot)
   end
 

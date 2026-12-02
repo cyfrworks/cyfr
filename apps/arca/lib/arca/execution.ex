@@ -202,8 +202,9 @@ defmodule Arca.Execution do
   (`barrier_refusal?/1`) writes nothing, and neither does a row whose
   `child_key` another child of the same parent already carries:
   `{:error, :duplicate_child_key}`, for the caller to answer with that
-  child (`child_by_key/3`). `{:error, :instance_closed}` when that
-  opening is not open here.
+  child (`child_by_key/3`). A closed opening holds no slot and is refused
+  `{:error, :not_owner}` the same way; one that closes after that check
+  is `{:error, :instance_closed}`.
   """
   @spec admit(Prima.Instance.t(), map(), keyword()) ::
           {:ok, %{execution: map(), attempt: map()}} | {:error, term()}
@@ -1102,6 +1103,7 @@ defmodule Arca.Execution do
   # arca:db-raise-ok inside the caller's transaction
   def settle_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    Arca.Repo.Errors.bound!(actor)
     settled = end_descendants!(actor, execution_id)
     charged(settled, Arca.BudgetReservations.settle!(actor, Enum.map(settled, & &1.id), []))
   end
@@ -1122,6 +1124,7 @@ defmodule Arca.Execution do
   # arca:db-raise-ok inside the caller's transaction
   def end_descendants!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    Arca.Repo.Errors.bound!(actor)
     now = DateTime.utc_now()
 
     actor
