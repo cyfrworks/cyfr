@@ -143,11 +143,14 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     :ets.new(@ids, [:named_table, :public, :bag])
     restore_busy = production_busy_timeout!()
     # Every process takes a connection of its own, as a deployment's does.
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :auto)
+    Ecto.Adapters.SQL.Sandbox.mode(pool!(), :auto)
     # The suite turns the established-context memo off; a memo hit is one
     # of the scenarios, so it is on, long enough that every memoized sample
     # hits it.
     restore = put_env(:sanctum, :caller_memo_ttl_ms, 60_000)
+    # Every sample comes from one client address; what is measured is
+    # admission, so the machine's per-address limit is out of its way.
+    Prima.Test.Env.put_app_env(:cyfr, :mcp_rate_limit_max, 1_000_000)
 
     # Fixture work runs in a process of its own too: under `:auto`
     # ownership a process keeps its connection until it exits, and one
@@ -167,11 +170,21 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       isolated(&delete_bench_decisions!/0)
       :ets.delete(@ids)
       restore_busy.()
-      Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      Ecto.Adapters.SQL.Sandbox.mode(pool!(), :manual)
     end
   end
 
-  defp isolated(fun), do: fun |> Task.async() |> Task.await(:infinity)
+  # A process of its own reaches the suite's CYFR through a binding: the
+  # run's processes are not the sandbox's, so none is entered into it.
+  defp isolated(fun), do: Task.async(fn -> on_suite(fun) end) |> Task.await(:infinity)
+
+  defp on_suite(fun), do: Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fun)
+
+  # The suite's pool, as it runs now: a restart starts another.
+  defp pool! do
+    {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
+    pool
+  end
 
   # Whatever the run started and is still running — an audit write that
   # outlived its caller's answer — is waited out before the repo restarts
@@ -221,9 +234,12 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     end
   end
 
+  # The suite's pool is a child of its CYFR's opening, started anew under
+  # the repo's configuration as it stands.
   defp restart_repo! do
-    :ok = Supervisor.terminate_child(Arca.Supervisor, Arca.Repo)
-    {:ok, _} = Supervisor.restart_child(Arca.Supervisor, Arca.Repo)
+    opening = Arca.Instance.whereis(Arca.Test.SuiteBoot.instance(), Arca.Instance)
+    :ok = Supervisor.terminate_child(opening, Arca.Repo)
+    {:ok, _} = Supervisor.restart_child(opening, Arca.Repo)
     :ok
   end
 
@@ -444,7 +460,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # own `disconnect_all/3` reaches the connection pool beneath it. Every
   # idle connection is closed at its next checkout, which reconnects.
   defp disconnect_all! do
-    %{pid: manager} = Ecto.Adapter.lookup_meta(Arca.Repo)
+    %{pid: manager} = Ecto.Adapter.lookup_meta(pool!())
     :ok = DBConnection.Ownership.disconnect_all(manager, 0, [])
   end
 
@@ -483,7 +499,7 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # first: a sample still waiting at the release was held by the lock.
   defp blocked(sample) do
     parent = self()
-    {blocker, monitor} = spawn_monitor(fn -> hold_lock(parent) end)
+    {blocker, monitor} = spawn_monitor(fn -> on_suite(fn -> hold_lock(parent) end) end)
 
     receive do
       {:locked, ^blocker} ->
@@ -525,7 +541,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
 
   defp scenario_fun(:fresh_session, %{token: token}) do
     hash = Sanctum.Session.token_hash(token)
-    {fn -> Sanctum.Caller.drop_memo(hash) end, fn -> mcp(token) end}
+
+    {fn -> Sanctum.Caller.drop_memo(Arca.Test.SuiteBoot.instance(), hash) end,
+     fn -> mcp(token) end}
   end
 
   defp scenario_fun(:memo_hit, %{token: token}), do: {&noop/0, fn -> mcp(token) end}
@@ -631,11 +649,33 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: athanor.id})
 
-    {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-    {:ok, dead} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-    Sanctum.Session.destroy(dead.token, :loopback)
+    {:ok, session} =
+      Sanctum.Session.create(ctx,
+        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      )
+
+    {:ok, dead} =
+      Sanctum.Session.create(ctx,
+        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      )
+
+    Sanctum.Session.destroy(Arca.Test.SuiteBoot.instance(), dead.token, :loopback)
 
     guest = Sanctum.Context.enter_guest(ctx)
+    # The chain's root is a console admission, so it carries the origin
+    # Prism's path gives (`interactive`); a root with none is refused.
+    lineage = Cyfr.Test.AttemptFixtures.lineage!(Sanctum.TestContext.via(guest, :prism))
+    authority = authority_granting(["#{NoOp.tool()}.run"])
+
+    # A call on a running attempt is charged to its root's reservation of
+    # the authority's budget, as the root's admission mints it.
+    {:ok, _} =
+      Arca.BudgetReservations.mint(
+        Sanctum.Context.actor(guest),
+        lineage.root_execution_id,
+        authority.budget.id,
+        authority.budget.cap
+      )
 
     %{
       athanor_id: athanor.id,
@@ -643,10 +683,8 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       token: session.token,
       dead_token: dead.token,
       guest: guest,
-      # The chain's root is a console admission, so it carries the origin
-      # Prism's path gives (`interactive`); a root with none is refused.
-      lineage: Cyfr.Test.AttemptFixtures.lineage!(Sanctum.TestContext.via(guest, :prism)),
-      authority: authority_granting(["#{NoOp.tool()}.run"])
+      lineage: lineage,
+      authority: authority
     }
   end
 
@@ -690,8 +728,13 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # The rows are committed, so they are deleted: the athanor's through the
   # tenant roster, then the athanor, the person and their identities.
   defp cleanup!(%{athanor_id: athanor_id, user_id: user_id}) do
-    Arca.RecordSink.flush()
-    {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor_id))
+    Arca.RecordSink.flush(Arca.Test.SuiteBoot.instance())
+
+    {:ok, _} =
+      Arca.Test.TenantTables.delete_all_for(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id)
+      )
+
     Arca.Repo.delete_all(from(a in "athanors", where: a.id == ^athanor_id))
     Arca.Repo.delete_all(from(u in "users", where: u.id == ^user_id))
     :ok

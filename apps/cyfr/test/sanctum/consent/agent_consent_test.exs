@@ -24,15 +24,10 @@ defmodule Sanctum.Consent.AgentConsentTest do
     test_path =
       Path.join(System.tmp_dir!(), "agent_consent_#{System.unique_integer([:positive])}")
 
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     Arca.Cache.init()

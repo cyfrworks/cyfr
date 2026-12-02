@@ -527,7 +527,7 @@ defmodule Sanctum.Gate.ProviderTest do
       Arca.Cache.init()
       test_path = Path.join(System.tmp_dir!(), "tools_list_ref_#{:rand.uniform(1_000_000)}")
       on_exit(fn -> File.rm_rf!(test_path) end)
-      Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
       {:ok, ctx: Sanctum.TestContext.local()}
     end
