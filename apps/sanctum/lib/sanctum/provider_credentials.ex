@@ -14,7 +14,7 @@ defmodule Sanctum.ProviderCredentials do
     like every `vault.*` mutation: this is the athanor's OAuth app identity,
     and a key that could rewrite it could point the next consent screen at
     another app. `list/1` is a read and keeps `:vault_read`.
-  - **Use** (`fetch_for_oauth/2`) takes an explicit athanor id and no
+  - **Use** (`fetch_for_oauth/3`) takes an explicit athanor id and no
     caller context at all — it is reachable only from the host's OAuth
     exchange/refresh plane, never through a caller's permission set, and
     every read emits telemetry. A provider with no stored credentials is
@@ -54,9 +54,14 @@ defmodule Sanctum.ProviderCredentials do
       payload = Jason.encode!(%{"client_id" => client_id, "client_secret" => client_secret})
 
       {:ok, ciphertext} =
-        Sanctum.Cipher.encrypt(payload, CipherAAD.provider_credential(athanor_id, provider))
+        Sanctum.Cipher.encrypt(
+          ctx.instance,
+          payload,
+          CipherAAD.provider_credential(athanor_id, provider)
+        )
 
       Arca.ProviderCredentialStorage.put(
+        ctx.instance,
         %{
           athanor_id: athanor_id,
           provider: provider,
@@ -98,13 +103,17 @@ defmodule Sanctum.ProviderCredentials do
   Returns `{:ok, %{"client_id" => ..., "client_secret" => ... | nil}}`, or
   `{:error, {:oauth_client_required, provider}}` when none is stored.
   """
-  @spec fetch_for_oauth(String.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def fetch_for_oauth(athanor_id, provider) do
+  @spec fetch_for_oauth(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, term()}
+  def fetch_for_oauth(instance, athanor_id, provider) do
     with :ok <- validate_provider(provider) do
-      case Arca.ProviderCredentialStorage.get(Prima.Actor.in_athanor(athanor_id), provider) do
+      case Arca.ProviderCredentialStorage.get(
+             Prima.Actor.in_athanor(instance, athanor_id),
+             provider
+           ) do
         {:ok, row} ->
           emit_fetch(provider)
-          unseal(row)
+          unseal(instance, row)
 
         {:error, :not_found} ->
           {:error, {:oauth_client_required, provider}}
@@ -130,10 +139,10 @@ defmodule Sanctum.ProviderCredentials do
     Context.actor(ctx)
   end
 
-  defp unseal(row) do
+  defp unseal(instance, row) do
     aad = CipherAAD.provider_credential(row.athanor_id, row.provider)
 
-    with {:ok, payload} <- Sanctum.Cipher.decrypt(row.payload_ciphertext, aad),
+    with {:ok, payload} <- Sanctum.Cipher.decrypt(instance, row.payload_ciphertext, aad),
          {:ok, %{"client_id" => _} = creds} <- Jason.decode(payload) do
       {:ok, Map.take(creds, ["client_id", "client_secret"])}
     else

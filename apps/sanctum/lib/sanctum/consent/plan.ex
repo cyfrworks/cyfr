@@ -234,7 +234,7 @@ defmodule Sanctum.Consent.Plan do
 
     * a profile list, a lender's head, or the entry a lender's head binds,
       that could not be read refuses the plan `{:lender_unavailable, dep}`
-      (for the entry, any refusal of `Sanctum.VaultReader.usable/3` or
+      (for the entry, any refusal of `Sanctum.VaultReader.usable/4` or
       `Sanctum.Shares.binding/2` that is not one of the answers below);
     * a profile row, a lender's head, or a head's policy that does not
       decode, or whose bytes fail their digest, refuses it
@@ -1853,13 +1853,13 @@ defmodule Sanctum.Consent.Plan do
   end
 
   defp lent_entry(ctx, %{entry_id: id, binding_digest: digest}) do
-    case Sanctum.VaultReader.usable(ctx.athanor_id, id, digest) do
+    case Sanctum.VaultReader.usable(ctx.instance, ctx.athanor_id, id, digest) do
       {:ok, entry} -> {:ok, %{source: "own", id: entry.id, name: entry.name}}
       {:error, reason} -> if own_entry_answer?(reason), do: :absent, else: :unread
     end
   end
 
-  # `Sanctum.VaultReader.usable/3`'s answers about the entry itself: not
+  # `Sanctum.VaultReader.usable/4`'s answers about the entry itself: not
   # held, not active, or no longer at the digest bound.
   defp own_entry_answer?(:not_found), do: true
   defp own_entry_answer?({:entry_unavailable, _name, _status}), do: true
@@ -1887,6 +1887,6 @@ defmodule Sanctum.Consent.Plan do
       }
       |> Prima.MapUtil.put_present(:profile_id, profile_id)
 
-    Proof.mint(bindings, ttl_ms: @plan_ttl_ms)
+    Proof.mint(ctx.instance, bindings, ttl_ms: @plan_ttl_ms)
   end
 end

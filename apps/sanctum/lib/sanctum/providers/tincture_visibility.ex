@@ -119,7 +119,7 @@ defmodule Sanctum.Providers.TinctureVisibility do
   # The finished public URL, so no client composes the route shape itself.
   # An athanor that cannot be resolved (archived mid-request) yields nil.
   defp public_url(ctx, publisher, name) do
-    case Sanctum.Tenancy.Athanors.get(ctx.athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id) do
       {:ok, athanor} ->
         Prima.TinctureUrl.path(
           Sanctum.Tenancy.Athanors.route_slug(athanor),

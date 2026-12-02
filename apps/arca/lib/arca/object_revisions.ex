@@ -955,8 +955,13 @@ defmodule Arca.ObjectRevisions do
   end
 
   # arca:db-raise-ok inside the caller's transaction
-  def mark!(%Prima.Actor{athanor_id: athanor_id}, path, op, %{bytes: bytes, threads: threads})
+  def mark!(%Prima.Actor{athanor_id: athanor_id} = actor, path, op, %{
+        bytes: bytes,
+        threads: threads
+      })
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     key = key(path)
     lock_ancestors!(athanor_id, path)
     ensure_row!(athanor_id, key)

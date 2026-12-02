@@ -338,6 +338,8 @@ defmodule Arca.PendingConfirmations do
   # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person or a credential.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def void_all(query) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, refs} =
@@ -358,6 +360,8 @@ defmodule Arca.PendingConfirmations do
   # arca:unscoped-ok a declared restore deletes every pending confirmation of the server.
   # arca:db-raise-ok a transaction step: its caller rescues around the transaction.
   def delete_all! do
+    Arca.Repo.Errors.bound!()
+
     {_count, refs} = Arca.Repo.delete_all(from(c in PendingConfirmation, select: c.ref))
     Enum.sort(refs || [])
   end

@@ -11,7 +11,7 @@ defmodule Sanctum.Issuance do
   # a key's, or a paired device's), or — for the few fixtures that build a
   # context by hand, and only in a build compiled with
   # `:prima, :test_seams_permitted` — a `:generation_snapshot` read from the
-  # rows (`Sanctum.Tenancy.generation_snapshot/2`). Neither is
+  # rows (`Sanctum.Tenancy.generation_snapshot/3`). Neither is
   # `{:error, :missing_generation}`, and so is a key with no person behind
   # it. The rows it names are then locked and reread inside the issuing
   # transaction (`Arca.SecurityTransitions.Issuance`): the person must be
@@ -227,7 +227,7 @@ defmodule Sanctum.Issuance do
   def device_held(%Context{auth_method: :device} = ctx) do
     with {:ok, expectation} <- expectation(ctx, []) do
       # The policy answers `:ok` or a refusal, never a value.
-      case Arca.CredentialBindings.check(Prima.Actor.system(), lock(expectation),
+      case Arca.CredentialBindings.check(Prima.Actor.system(ctx.instance), lock(expectation),
              verify: verify(expectation)
            ) do
         :ok -> :ok
