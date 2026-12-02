@@ -78,7 +78,8 @@ defmodule Aqua.CrewTest do
 
     # Filled now, through the explicit verb, as a person's athanor stands
     # once its fill has run.
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
 
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
 
@@ -1017,7 +1018,10 @@ defmodule Aqua.CrewTest do
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(other), [])
     tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(elsewhere, other)
+
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(other.instance, elsewhere, other)
+
     Sanctum.Test.ConsentFixtures.bind_key!(other, @model, %{"OPENAI_API_KEY" => "sk-other"})
     ScriptedWorker.fresh_limits!(other, [@model, "r:local.files", "r:local.http"])
     member!(other, "planner")

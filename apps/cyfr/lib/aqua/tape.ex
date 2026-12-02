@@ -340,7 +340,7 @@ defmodule Aqua.Tape do
              status,
              attrs
              |> Map.put_new(:fence, turn.fence)
-             |> standing(if(status == "completed", do: :current, else: :retiring))
+             |> standing(if(status == "completed", do: {:current, ctx.instance}, else: :retiring))
            ) do
       Opus.descendants_settled(ctx.instance, finished.settled)
       Opus.end_turn_programs(ctx.instance, finished.athanor_id, finished.id)
@@ -419,14 +419,19 @@ defmodule Aqua.Tape do
       TurnStorage.takeover(
         Sanctum.Context.actor(ctx),
         turn.id,
-        standing(%{fence: turn.fence}, :current)
+        standing(%{fence: turn.fence}, {:current, ctx.instance})
       )
 
   # The grant a write on the turn's root attempt runs under: the stamp that
   # attempt stores (`TurnStorage`'s "The root's grant"), which must still
-  # stand, or — for a turn that retires its work — need only be carried.
-  defp standing(attrs, :current),
-    do: Map.merge(attrs, %{grant: :stored, verify: &Sanctum.ExecutionStanding.verify/1})
+  # stand in the turn's CYFR, or — for a turn that retires its work —
+  # need only be carried.
+  defp standing(attrs, {:current, instance}),
+    do:
+      Map.merge(attrs, %{
+        grant: :stored,
+        verify: &Sanctum.ExecutionStanding.verify(instance, &1)
+      })
 
   defp standing(attrs, :retiring),
     do: Map.merge(attrs, %{grant: :stored, verify: &Sanctum.ExecutionStanding.stamp_only/1})
@@ -716,7 +721,7 @@ defmodule Aqua.Tape do
       TurnStorage.pause_recovered(
         Sanctum.Context.actor(ctx),
         turn.id,
-        standing(%{content: content, fence: turn.fence}, :current)
+        standing(%{content: content, fence: turn.fence}, {:current, ctx.instance})
       )
 
   @doc "Whether the turn holds an uncertainty its sender has not acknowledged."

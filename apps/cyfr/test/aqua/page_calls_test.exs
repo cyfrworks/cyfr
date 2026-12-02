@@ -80,7 +80,9 @@ defmodule Aqua.PageCallsTest do
 
     # Filled, as a person's athanor stands once its fill has run; the
     # soul's consent is among what it minted.
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     browser_row!(ctx)
 

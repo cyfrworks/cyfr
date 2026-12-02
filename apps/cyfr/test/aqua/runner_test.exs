@@ -93,7 +93,9 @@ defmodule Aqua.RunnerTest do
 
     # Filled now, through the explicit verb, as a person's athanor stands
     # once its fill has run; the soul's consent is among what it minted.
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+
     {:ok, [_soul]} = Arca.ConsentStorage.profiles(Sanctum.Context.actor(ctx), @soul)
     # The brain unseals its key when its runner attaches; the key
     # is lent to a script's turns over the API as well as the person's.
