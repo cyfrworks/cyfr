@@ -46,7 +46,7 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
     run_dir = Path.join(System.tmp_dir!(), "emit_ack_lost_#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf!(run_dir) end)
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     ctx = Sanctum.TestContext.local(:prism)
     Cyfr.Test.Sandbox.stop_work_on_exit()
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -76,7 +76,7 @@ defmodule Cyfr.Integration.Runtime.EmitAckLostTest do
 
     observed = %{
       live: emits(live_events()),
-      replayed: emits(Opus.Events.since(id, {0, 0}, ctx.athanor_id)),
+      replayed: emits(Opus.Events.since(ctx.instance, id, {0, 0}, ctx.athanor_id)),
       charged: emit_charges(ctx, id),
       posted: seen(:push_deltas)
     }

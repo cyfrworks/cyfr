@@ -54,9 +54,9 @@ defmodule Cyfr.SharedLimitsTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     run_dir = Path.join(System.tmp_dir!(), "shared_limits_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path, arca: :seed_path, cyfr: :locus_runtime_workers]
+    keys = [arca: :test_storage, arca: :seed_path, cyfr: :locus_runtime_workers]
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
 
     ctx = Sanctum.TestContext.local(:prism)
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -224,7 +224,13 @@ defmodule Cyfr.SharedLimitsTest do
     # its waiter has the row's answer and the task holds nothing.
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
     assert {{:error, "Execution cancelled"}, ^queued} = Task.await(waiter, 10_000)
-    wait_until(fn -> Attempt.whereis(queued) == nil end, 10_000, "the queued attempt stopped")
+
+    wait_until(
+      fn -> Attempt.whereis(ctx.instance, queued) == nil end,
+      10_000,
+      "the queued attempt stopped"
+    )
+
     assert %{state: "cancelled", claimed_by: nil} = attempt(ctx, queued)
     assert_held(ctx, authority, [on_runtime], before + filler.held)
     assert_slots(%{available: 0, queued: 0})
@@ -292,7 +298,13 @@ defmodule Cyfr.SharedLimitsTest do
     # Cancelled as a turn cancels a task: its waiter is killed. The task
     # gives back what it held at the kill, with every slot still held.
     assert Task.shutdown(waiter, :brutal_kill) == nil
-    wait_until(fn -> Attempt.whereis(queued) == nil end, 10_000, "the queued attempt stopped")
+
+    wait_until(
+      fn -> Attempt.whereis(ctx.instance, queued) == nil end,
+      10_000,
+      "the queued attempt stopped"
+    )
+
     assert %{state: "lapsed", claimed_by: nil} = attempt(ctx, queued)
     assert_held(ctx, authority, [on_runtime], before + filler.held)
     assert_slots(%{available: 0, queued: 0})
@@ -347,7 +359,12 @@ defmodule Cyfr.SharedLimitsTest do
     past = DateTime.add(DateTime.utc_now(), -1, :second)
 
     assert {:ok, ^past} =
-             Arca.ExecutionAttempts.renew(lapsing, past, Cyfr.Test.AttemptFixtures.stored())
+             Arca.ExecutionAttempts.renew(
+               ctx.instance,
+               lapsing,
+               past,
+               Cyfr.Test.AttemptFixtures.stored()
+             )
 
     :ok = Sweeper.sweep()
 
@@ -500,7 +517,12 @@ defmodule Cyfr.SharedLimitsTest do
   defp cancel!(ctx, %{id: id, task: task}) do
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, id)
     assert {{:error, _cancelled}, ^id} = Task.await(task, 30_000)
-    wait_until(fn -> Attempt.whereis(id) == nil end, 10_000, "the attempt of #{id} stopped")
+
+    wait_until(
+      fn -> Attempt.whereis(ctx.instance, id) == nil end,
+      10_000,
+      "the attempt of #{id} stopped"
+    )
   end
 
   # ---------------------------------------------------------------------------
@@ -529,7 +551,7 @@ defmodule Cyfr.SharedLimitsTest do
     assert accounting(ctx, authority) == expected
 
     for %{id: id} <- tasks do
-      assert is_pid(Attempt.whereis(id))
+      assert is_pid(Attempt.whereis(ctx.instance, id))
       assert %{state: "running"} = attempt(ctx, id)
     end
   end

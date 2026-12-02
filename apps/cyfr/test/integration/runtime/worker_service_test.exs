@@ -61,9 +61,9 @@ defmodule Cyfr.WorkerServiceWireTest do
     test_path =
       Path.join(System.tmp_dir!(), "worker_service_#{System.unique_integer([:positive])}")
 
-    keys = [:base_path]
+    keys = [:test_storage]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     ctx = Sanctum.TestContext.local(:api)
     Sanctum.TestContext.ready!(ctx.athanor_id)
@@ -91,6 +91,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: root_id,
           reference: Probe.probe_ref(),
@@ -101,7 +102,7 @@ defmodule Cyfr.WorkerServiceWireTest do
         },
         reservation: %{budget_id: authority.budget.id, cap: 2},
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
     {:ok, ctx: ctx, authority: authority, root_id: root_id, attempt: attempt.attempt}
@@ -134,7 +135,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     # Its attempt stops, and the service was asked to end its runner,
     # whose exit it reports: nothing of the run is left running.
-    wait_until(fn -> Attempt.whereis(id) == nil end)
+    wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end)
     wait_until(fn -> reported_exit?(runner) end, 10_000, "the runner's exit report")
     wait_until(fn -> RuntimeService.status().attempts == [] end, 10_000)
     wait_until(fn -> Slots.status(@slots).child_active == children_before end)
@@ -160,7 +161,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     assert_receive {:held, sibling, sibling_held}, 30_000
     exited_runner = runner_of(ctx, exited)
     refute runner_of(ctx, sibling) == exited_runner
-    sibling_attempt = Attempt.whereis(sibling)
+    sibling_attempt = Attempt.whereis(ctx.instance, sibling)
 
     kill_runner_process!(exited_runner)
 
@@ -168,9 +169,9 @@ defmodule Cyfr.WorkerServiceWireTest do
     assert %{status: "failed", error_message: @lapsed} = row(exited)
     assert %{state: "lapsed", outcome: "uncertain"} = attempt_row(ctx, exited)
     wait_until(fn -> reported_exit?(exited_runner) end, 10_000, "the runner's exit report")
-    wait_until(fn -> Attempt.whereis(exited) == nil end)
+    wait_until(fn -> Attempt.whereis(ctx.instance, exited) == nil end)
 
-    assert Attempt.whereis(sibling) == sibling_attempt
+    assert Attempt.whereis(ctx.instance, sibling) == sibling_attempt
     assert row(sibling).status == "running"
 
     TwoServices.release!(sibling_held)
@@ -209,7 +210,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     assert %{state: "failed", outcome: "error", claimed_by: nil} = attempt_row(ctx, id)
     refute "execution.lapsed" in event_types(ctx, id)
 
-    wait_until(fn -> Attempt.whereis(id) == nil end)
+    wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end)
     wait_until(fn -> Slots.status(@slots).child_active == children_before end)
     wait_until(fn -> charges(ctx, authority) == [] end)
     assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
@@ -274,7 +275,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     for id <- ids do
       wait_until(fn -> row(id).status == "failed" end, 10_000)
-      wait_until(fn -> Attempt.whereis(id) == nil end)
+      wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end)
     end
 
     wait_until(fn -> Slots.status(@slots).child_active == children_before end)
@@ -415,7 +416,7 @@ defmodule Cyfr.WorkerServiceWireTest do
       assert %{state: "failed", outcome: "error", claimed_by: nil} = attempt_row(fixture.ctx, id)
 
       assert event_types(fixture.ctx, id) == ["execution.started", "execution.failed"]
-      wait_until(fn -> Attempt.whereis(id) == nil end)
+      wait_until(fn -> Attempt.whereis(fixture.ctx.instance, id) == nil end)
       assert %{runners: %{busy: 0}, attempts: []} = RuntimeService.status()
 
       # The runner asked CYFR to attach, once, and CYFR refused it.

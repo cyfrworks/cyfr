@@ -55,9 +55,9 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     run_dir = Path.join(System.tmp_dir!(), "masked_output_#{System.unique_integer([:positive])}")
-    keys = [:base_path, :seed_path]
+    keys = [:test_storage, :seed_path]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Application.put_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
 
     ctx = Sanctum.TestContext.local(:prism)
@@ -114,7 +114,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     assert streamed_text(live) == text
     refute_unmasked(live, secrets)
 
-    replayed = Opus.Events.since(id, {0, 0}, ctx.athanor_id)
+    replayed = Opus.Events.since(ctx.instance, id, {0, 0}, ctx.athanor_id)
     assert streamed_text(replayed) == text
     refute_unmasked(replayed, secrets)
 
@@ -187,7 +187,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
 
     assert [child] = Arca.Repo.all(children_of(parent_id))
     refute_unmasked(child, secrets)
-    refute_unmasked(Opus.Events.since(child.id, {0, 0}, ctx.athanor_id), secrets)
+    refute_unmasked(Opus.Events.since(ctx.instance, child.id, {0, 0}, ctx.athanor_id), secrets)
     refute_unmasked(event_rows(ctx, child.id), secrets)
 
     assert {:ok, _row, payload} =
@@ -212,7 +212,7 @@ defmodule Cyfr.ExecutorMaskedOutputTest do
     # nothing of it has reached the host yet.
     assert_receive {:held, ^id, held}, 30_000
 
-    attempt = Opus.Attempt.whereis(id)
+    attempt = Opus.Attempt.whereis(ctx.instance, id)
     ref = Process.monitor(attempt)
     Process.exit(attempt, :kill)
     assert_receive {:DOWN, ^ref, :process, ^attempt, :killed}
