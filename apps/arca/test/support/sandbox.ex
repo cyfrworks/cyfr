@@ -69,7 +69,7 @@ defmodule Arca.Test.Sandbox do
     owner = Ecto.Adapters.SQL.Sandbox.start_owner!(pool, opts)
 
     ExUnit.Callbacks.on_exit(fn ->
-      Ecto.Adapters.SQL.Sandbox.stop_owner(owner)
+      :ok = stop_owner(pool, owner)
       Arca.PlatformSettings.invalidate(instance, :all)
     end)
 
@@ -77,7 +77,7 @@ defmodule Arca.Test.Sandbox do
     owner
   end
 
-  # A sync test runs alone, but not on a quiet store: `stop_owner/1`
+  # A sync test runs alone, but not on a quiet store: `stop_owner/2`
   # answers once the owner before it is gone, and the pool rolls that
   # owner's transaction back on its connection afterwards, as it does each
   # async test's when the async tests end. A transaction that has read
@@ -93,6 +93,27 @@ defmodule Arca.Test.Sandbox do
     end)
 
     :ok
+  end
+
+  @doc """
+  Stop `owner`, a sandbox owner on `pool`, so that when this answers the
+  pool names it no more: a process with no connection of its own is then
+  told so (`DBConnection.OwnershipError`) and checks one out.
+
+  A stop alone answers once the owner is gone, while its connection and
+  the pool's manager learn of that afterwards, each from its own monitor:
+  until the manager has, it still shares the owner's connection with any
+  process that has none, and that connection's end exits the process. So
+  the owner first checks its connection in, which the manager takes in
+  the call, and stops only then. An owner on a pool that has closed with
+  its opening (a test that closes it) has nothing to check in.
+  """
+  @spec stop_owner(pid(), pid()) :: :ok
+  def stop_owner(pool, owner) do
+    if Process.alive?(pool),
+      do: Agent.get(owner, fn _state -> Ecto.Adapters.SQL.Sandbox.checkin(pool) end)
+
+    Ecto.Adapters.SQL.Sandbox.stop_owner(owner)
   end
 
   @doc "The owner, for a test that starts no work of its own."
