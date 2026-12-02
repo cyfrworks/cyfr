@@ -6,6 +6,32 @@ defmodule PrismWeb.MemoryWordsTest do
 
   alias PrismWeb.MemoryWords
 
+  test "the person's rows are a label and a size each, their computer last as Your computer" do
+    mib = 1024 * 1024
+
+    running = [
+      %{kind: :computer, name: nil, bytes: 368 * mib},
+      %{kind: :program, name: "openai-codex", bytes: 239 * mib},
+      %{kind: :terminal, name: nil, bytes: 20 * mib}
+    ]
+
+    assert MemoryWords.holders(running) == [
+             %{name: "openai-codex", kind: nil, label: "openai-codex", size: "239.0 MB"},
+             %{name: nil, kind: :terminal, label: "A terminal", size: "20.0 MB"},
+             %{name: nil, kind: :computer, label: "Your computer", size: "368.0 MB"}
+           ]
+
+    # With no program running it is the same row, and nothing more.
+    assert MemoryWords.holders([%{kind: :computer, name: nil, bytes: 370 * mib}]) == [
+             %{name: nil, kind: :computer, label: "Your computer", size: "370.0 MB"}
+           ]
+
+    assert MemoryWords.in_use(%{used: 3686 * mib, work: 4832 * mib}) == "3.6 GB / 4.7 GB"
+    assert MemoryWords.others(%{others: 3 * 1024 * mib}) == "3.0 GB"
+    assert MemoryWords.others(%{others: 0}) == nil
+    assert MemoryWords.kind(:computer) == "computer"
+  end
+
   test "a length of time is said in words" do
     assert Enum.map(
              [0, 999, 1_000, 49_999, 60_000, 179_000, 3_600_000, 3_660_000, 7_500_000],

@@ -163,7 +163,7 @@ func TestEveryPoolListenerCaseIsAnsweredAsItSays(t *testing.T) {
 		case "given_key":
 			header = poolHeader(t, prefix, worker, now, body)
 		case "other_body":
-			header = poolHeader(t, prefix, poolKey, now, []byte(`{"v":1,"after":1}`))
+			header = poolHeader(t, prefix, poolKey, now, []byte(`{"v":2,"after":1}`))
 		}
 		a := postPool(t, addr, header, body, c.ContentLength)
 		want := ""

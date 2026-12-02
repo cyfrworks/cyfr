@@ -98,9 +98,10 @@ which hold nothing of the container's /probe mount.
 - The ledger (plan native-locus section 23), on the pool report: while a
   person's first session starts, `used` holds at least a session's
   allowance and the VM's own; past the allowance's time it is the VMM's
-  group's reading, and the counters' bytes, the sessions' by subject, sum
-  to no more. A second session of the person joins and `used` is still
-  the VM's reading, not the VM's and the session's. In a pool that holds
+  group's reading, and the counters' bytes, the session's by its subject
+  and the rest as the person's computer, sum to it. A second session of
+  the person joins and `used` is still the VM's reading, not the VM's and
+  the session's. In a pool that holds
   one VM's start and not two, a second person's start is refused
   `capacity` while the first person's session lives on; once that session
   has ended, the second person's start makes the first person's idle VM
@@ -1086,10 +1087,16 @@ def ledger_one_vm(image):
               flush=True)
         expect(report["used"] <= current + CHARGE_SLACK, "used is no more than the VMM group's memory.current",
                [report["used"], current])
+        computers = [k for k in counters if k["kind"] == "computer"]
         expect(len(theirs) == 1 and theirs[0]["kind"] == "program" and theirs[0]["bytes"] > 0
-               and all(k.get("athanor") and k.get("subject") for k in counters),
-               "the session's reading is counted under its subject, and every counter is a session's", counters)
-        expect(sum(k["bytes"] for k in counters) <= report["used"], "the counters' bytes sum to no more than used",
+               and len(computers) == 1 and computers[0].get("athanor") == owner["athanor"]
+               and "subject" not in computers[0]
+               and all(k.get("athanor") == owner["athanor"] and (k.get("subject") or k["kind"] == "computer")
+                       for k in counters),
+               "the session's reading is counted under its subject, the rest of the VM's charge as the person's "
+               "computer, and every counter is theirs", counters)
+        expect(sum(k["bytes"] for k in counters) == report["used"],
+               "the person's counters, their session and their computer, together are used, the VM's charge",
                [counters, report["used"]])
 
         expect(c.mcp(owner, "probe", key="b", home_id=row_of(owner)).request("tools/list", {})[0] == 200,

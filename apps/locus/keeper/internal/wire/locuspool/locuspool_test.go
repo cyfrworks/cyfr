@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,8 +90,9 @@ type wireSection struct {
 type vectors struct {
 	// Kinds are a place's kinds, each with its class, which the keeper's
 	// admission reads.
-	Kinds map[string]string `json:"kinds"`
-	Wire  wireSection       `json:"wire"`
+	Kinds        map[string]string `json:"kinds"`
+	CounterKinds []string          `json:"counter_kinds"`
+	Wire         wireSection       `json:"wire"`
 }
 
 func loadAll(t *testing.T) vectors {
@@ -187,15 +189,21 @@ func TestEachServicesPoolKeyHeaderBodyAndAnswerAreTheVectors(t *testing.T) {
 	}
 }
 
-// The kinds a counter may have are the vector's, every kind its class's.
+// The kinds a counter may have are the vector's counter kinds: every
+// place's kind and an athanor's computer.
 func TestEveryKindIsTheVectors(t *testing.T) {
 	v := loadAll(t)
-	if len(v.Kinds) != len(kinds) {
-		t.Errorf("the vector's kinds %v, the package's %v", v.Kinds, kinds)
+	if len(v.CounterKinds) != len(kinds) {
+		t.Errorf("the vector's counter kinds %v, the package's %v", v.CounterKinds, kinds)
 	}
-	for kind := range v.Kinds {
+	for _, kind := range v.CounterKinds {
 		if !kinds[kind] {
 			t.Errorf("%s is no kind of the package's", kind)
+		}
+	}
+	for kind := range v.Kinds {
+		if !slices.Contains(v.CounterKinds, kind) {
+			t.Errorf("the place's kind %s is no counter kind of the vector's", kind)
 		}
 	}
 }

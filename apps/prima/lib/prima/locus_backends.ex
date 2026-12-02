@@ -136,9 +136,8 @@ defmodule Prima.LocusBackends do
   `athanor_memory_bytes`, a positive count of bytes, is the ceiling of the
   owner's athanor on what its sessions hold in that pool (absent: none but
   the pool's). An open the pool finds no room for within its wait is
-  refused `capacity` with `held` (`Prima.LocusPool.encode_held/1`): what
-  the session needs, what was free, the charges of the owner's own
-  athanor and everyone else's as one sum. A `capacity` for the uids of
+  refused `capacity` with `held`, whose one definition is
+  `Prima.LocusPool`'s (`encode_held/1`). A `capacity` for the uids of
   the box's pool carries no `held`.
 
   A status reports each program as `{name, status, restarts, error?,
