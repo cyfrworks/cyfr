@@ -138,6 +138,12 @@ defmodule Cyfr.RuntimeConfigWiringTest do
       )
     end
 
+    test "and keeps the host's state in `host` under the data root" do
+      with_env(%{"CYFR_DATA_PATH" => "/srv/cyfr"}, fn ->
+        assert Keyword.fetch!(read_prod_config!()[:cyfr], :host_state_path) == "/srv/cyfr/host"
+      end)
+    end
+
     test "and supplies the SQLite file's connection config" do
       with_env(%{}, fn ->
         repo_config = read_prod_config!() |> get_in([:arca, Arca.Repo])

@@ -62,6 +62,7 @@ defmodule Cyfr do
       Bus.VaultEntry,
       Bus.VaultEntryChanged,
       Bus.Webhooks,
+      HostState,
       Instances,
       Instances.Description,
       Instances.Gate,

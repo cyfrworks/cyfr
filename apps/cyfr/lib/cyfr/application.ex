@@ -112,6 +112,12 @@ defmodule Cyfr.Application do
     Prima.Boot.mint()
     Opus.Keys.mint()
 
+    # This boot's generation for the programs controller, above every
+    # earlier boot's (`Cyfr.HostState`): minted once, before the
+    # controller's first hello, so a controller its supervisor restarts
+    # speaks the same one.
+    Cyfr.HostState.mint_generation()
+
     # OpenTelemetry instrumentation for Phoenix and Bandit, once the SDK is
     # known to export through the configured exporter.
     if Application.get_env(:cyfr, :opentelemetry_enabled, false) do
