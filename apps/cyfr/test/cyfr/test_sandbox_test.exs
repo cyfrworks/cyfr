@@ -110,7 +110,7 @@ defmodule Cyfr.Test.SandboxTest do
   test "every dynamic supervisor the repository's running applications start is swept" do
     running = repository_dynamic_supervisors()
     assert running != []
-    assert Enum.sort(running) == Enum.sort(Enum.filter(Sandbox.supervisors(), &Process.whereis/1))
+    assert Enum.sort(running) == Enum.sort(Enum.filter(Sandbox.supervisors(), &Sandbox.whereis/1))
   end
 
   @tag ownership_timeout: 1_000
@@ -1186,8 +1186,10 @@ defmodule Cyfr.Test.SandboxTest do
         source && String.starts_with?(List.to_string(source), @apps_root),
         {:ok, top} <- [:application.get_supervisor(app)],
         pid <- dynamic_supervisors(top) do
-      case Process.info(pid, :registered_name) do
-        {:registered_name, name} when is_atom(name) and name != [] -> name
+      case {Process.info(pid, :registered_name), Registry.keys(Arca.Instance.Registry, pid)} do
+        {{:registered_name, name}, _} when is_atom(name) and name != [] -> name
+        # A supervisor the opening registers under it (`Arca.Instance.via/2`).
+        {_unregistered, [{_id, name}]} when is_atom(name) -> {:opening, name}
         _ -> flunk("an unnamed dynamic supervisor cannot be swept: #{inspect(pid)}")
       end
     end
@@ -1198,8 +1200,8 @@ defmodule Cyfr.Test.SandboxTest do
   # function of its own. A library's own supervisor
   # is not descended into, and a dynamic supervisor's children are the work
   # a sweep stops, but for the openings' supervisor, whose children are
-  # owners: the walk goes through it to the open opening's file supervisor
-  # (`Arca.Instance`, the one opening this release holds) and its own
+  # owners: the walk goes through it to the suite's opening's file
+  # supervisor (`Arca.Instance`, registered under the opening) and its own
   # dynamic supervisors.
   defp dynamic_supervisors(supervisor) do
     Enum.flat_map(Supervisor.which_children(supervisor), fn
@@ -1220,7 +1222,7 @@ defmodule Cyfr.Test.SandboxTest do
     do: Enum.any?(Sandbox.openings_supervisors(), &(Process.whereis(&1) == pid))
 
   defp opening_dynamic_supervisors do
-    case Process.whereis(Arca.Instance) do
+    case Arca.Instance.whereis(Arca.Test.SuiteBoot.instance(), Arca.Instance) do
       nil -> []
       instance -> dynamic_supervisors(instance)
     end

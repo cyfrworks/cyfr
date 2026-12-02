@@ -434,9 +434,10 @@ defmodule Cyfr.Test.RegistryStub do
 
   @doc "The reagent's config blob, its component and its WIT layer, in the blob cache."
   def put_blobs(wasm_digest, wasm, wit) do
-    :ok = Cache.put_blob(Prima.Digest.sha256(config_fixture()), config_fixture())
-    :ok = Cache.put_blob(Prima.Digest.sha256(wit), wit)
-    Cache.put_blob(wasm_digest, wasm)
+    instance = Arca.Test.SuiteBoot.instance()
+    :ok = Cache.put_blob(instance, Prima.Digest.sha256(config_fixture()), config_fixture())
+    :ok = Cache.put_blob(instance, Prima.Digest.sha256(wit), wit)
+    Cache.put_blob(instance, wasm_digest, wasm)
   end
 
   @doc """

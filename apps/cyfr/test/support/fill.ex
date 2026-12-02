@@ -113,7 +113,12 @@ defmodule Cyfr.Test.Fill do
         await(athanor_id, handler, deadline)
 
       {^handler, task} ->
-        case Sanctum.Provisioning.status(Sanctum.Context.build(athanor_id: athanor_id)) do
+        case Sanctum.Provisioning.status(
+               Sanctum.Context.build(
+                 instance: Arca.Test.SuiteBoot.instance(),
+                 athanor_id: athanor_id
+               )
+             ) do
           settled when settled in [:ready, :failed] ->
             ended!(athanor_id, task, deadline)
             settled

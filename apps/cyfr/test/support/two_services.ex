@@ -531,7 +531,7 @@ defmodule Cyfr.Test.TwoServices do
     end
 
     defp open(_callback, header, body) do
-      with {:ok, standing} <- Keys.standing(),
+      with {:ok, standing} <- Keys.standing(Arca.Test.SuiteBoot.instance()),
            {:ok, fields, _hash} <-
              WorkerAuth.verify_host_call_header(Keys.root(), header, now(), standing),
            {:ok, seal_key} <- WorkerAuth.attempt_seal_key(Keys.root(), fields),
@@ -797,6 +797,7 @@ defmodule Cyfr.Test.TwoServices do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: root_id,
           reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
@@ -807,7 +808,7 @@ defmodule Cyfr.Test.TwoServices do
         },
         reservation: %{budget_id: budget.id, cap: Keyword.get(opts, :cap, budget.cap)},
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
     %{id: root_id, attempt: attempt.attempt}

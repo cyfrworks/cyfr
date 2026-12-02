@@ -35,7 +35,7 @@ defmodule Sanctum.Test.AuthorityFixtures do
         },
         reservation: %{budget_id: auth.budget.id, cap: auth.budget.cap},
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/2
+        verify: &Sanctum.ExecutionStanding.verify(instance, &1)
       )
 
     auth

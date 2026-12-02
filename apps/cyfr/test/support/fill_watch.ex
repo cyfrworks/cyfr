@@ -37,13 +37,13 @@ defmodule Cyfr.Test.FillWatch do
   end
 
   @impl true
-  def fill(%{id: athanor_id} = athanor, ctx, entry_kind) do
+  def fill(instance, %{id: athanor_id} = athanor, ctx, entry_kind) do
     case :persistent_term.get({__MODULE__, athanor_id}, nil) do
       nil -> :ok
       test -> send(test, {:fill_requested, athanor_id, entry_kind, Arca.Repo.in_transaction?()})
     end
 
-    real().fill(athanor, ctx, entry_kind)
+    real().fill(instance, athanor, ctx, entry_kind)
   end
 
   @impl true

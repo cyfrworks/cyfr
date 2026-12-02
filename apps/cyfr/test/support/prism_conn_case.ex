@@ -169,8 +169,9 @@ defmodule PrismWeb.ConnCase do
   way the registry's answer to a handle claim does.
   """
   def record_namespace!(%{user_id: user_id, namespace: slug}) do
-    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(row, slug)
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, row} = Sanctum.Tenancy.Users.get(instance, user_id)
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance, row, slug)
     :ok
   end
 
