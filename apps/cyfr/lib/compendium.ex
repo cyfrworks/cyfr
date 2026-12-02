@@ -321,11 +321,12 @@ defmodule Compendium do
   @doc """
   The versions this install's seed bundle ships for the local entry
   `name` of `kind` (its letter), newest first
-  (`Compendium.Provenance.shipped_versions/2`): what the fallback's
+  (`Compendium.Provenance.shipped_versions/3`): what the fallback's
   shipped canvas is read from.
   """
-  @spec shipped_versions(String.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  defdelegate shipped_versions(kind, name), to: Compendium.Provenance
+  @spec shipped_versions(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  defdelegate shipped_versions(instance, kind, name), to: Compendium.Provenance
 
   # ---------------------------------------------------------------------------
   # The layout (`Compendium.Providers.Layout`)
@@ -528,9 +529,19 @@ defmodule Compendium do
     to: Compendium.ProjectionReconciler,
     as: :acknowledged_epoch
 
-  @doc "Refresh every filled athanor's seeded entries (`Compendium.Provisioning.sync_seeds/0`)."
-  @spec sync_seeds() :: :ok
-  defdelegate sync_seeds(), to: Compendium.Provisioning
+  @doc """
+  Every module of the Compendium that holds work for a CYFR between
+  requests (`Prima.InstanceParticipant`): the builds started and the
+  requests to the builds service, the fills of an athanor, and the
+  reconciler of the seeded roots' projections.
+  """
+  @spec participants() :: [module()]
+  def participants,
+    do: [Compendium.Builds, Compendium.Provisioning, Compendium.ProjectionReconciler]
+
+  @doc "Refresh every filled athanor's seeded entries of `instance` (`Compendium.Provisioning.sync_seeds/1`)."
+  @spec sync_seeds(Prima.Instance.t()) :: :ok
+  defdelegate sync_seeds(instance), to: Compendium.Provisioning
 
   @doc """
   Complete a registry request the person's passkey signed at the account

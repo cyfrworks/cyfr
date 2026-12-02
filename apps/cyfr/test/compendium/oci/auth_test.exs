@@ -18,6 +18,7 @@ defmodule Compendium.OCI.AuthTest do
 
   defp ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: @user,
       athanor_id: "ath_test",
       permissions: [:*],

@@ -19,6 +19,7 @@ defmodule Compendium.Registry.IdentityTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: @user,
         athanor_id: "ath_test",
         permissions: [:*],

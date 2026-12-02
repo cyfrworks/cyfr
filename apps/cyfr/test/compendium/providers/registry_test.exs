@@ -335,8 +335,12 @@ defmodule Compendium.Providers.RegistryTest do
             {%{"action" => "claim_publisher", "slug" => "acme.com"}, "publisher.claim",
              %{"slug" => "acme.com"}},
             {%{"action" => "verify_publisher", "slug" => "acme.com"}, "publisher.verify",
-             %{"slug" => "acme.com", "label" => CredentialStore.wire_label()}},
-            {%{"action" => "sync"}, "tokens.mint", %{"label" => CredentialStore.wire_label()}}
+             %{
+               "slug" => "acme.com",
+               "label" => CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())
+             }},
+            {%{"action" => "sync"}, "tokens.mint",
+             %{"label" => CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())}}
           ] do
         assert {:ok, %{request: request} = answer} = RegistryProvider.handle(ctx, args)
 
@@ -390,7 +394,9 @@ defmodule Compendium.Providers.RegistryTest do
     test "a sync mints, records the personal namespace and stores every token, naming none",
          %{ctx: ctx, device: device, user: user} do
       registry(device, fn %{path: "/v1/tokens/mint", signed: signed} ->
-        assert signed.body == %{"label" => CredentialStore.wire_label()}
+        assert signed.body == %{
+                 "label" => CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())
+               }
 
         {200,
          RegistryStub.answer(%{
@@ -554,6 +560,7 @@ defmodule Compendium.Providers.RegistryTest do
       {:ok, session} =
         Sanctum.TestContext.create_session(
           Sanctum.Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
             user_id: user.id,
             athanor_id: athanor.id,
             provider: "passkey",

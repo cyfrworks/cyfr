@@ -85,7 +85,7 @@ defmodule Compendium.Pull do
       when is_binary(reference) and is_list(opts) do
     with {:ok, %Prima.EntryRef{} = cref} <- Prima.EntryRef.parse(reference),
          :ok <- local_ref(cref),
-         {:ok, version} <- shipped_version(cref),
+         {:ok, version} <- shipped_version(ctx.instance, cref),
          unit =
            Compendium.EntryPath.version_dir(cref.kind, cref.namespace, cref.name, version),
          :ok <-
@@ -106,8 +106,8 @@ defmodule Compendium.Pull do
 
   # The version the seed ships for the ref: the named one when it does,
   # else the newest.
-  defp shipped_version(%Prima.EntryRef{} = cref) do
-    with {:ok, versions} <- Compendium.Provenance.shipped_versions(cref.kind, cref.name) do
+  defp shipped_version(instance, %Prima.EntryRef{} = cref) do
+    with {:ok, versions} <- Compendium.Provenance.shipped_versions(instance, cref.kind, cref.name) do
       cond do
         is_nil(cref.version) and versions != [] -> {:ok, hd(versions)}
         cref.version in versions -> {:ok, cref.version}

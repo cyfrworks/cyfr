@@ -416,7 +416,7 @@ defmodule Compendium.Providers.Registry do
          :ok <- ensure_present(details, "details"),
          :ok <- ensure_target(target_namespace, target_entry_ref),
          {:ok, attested} <- statement(category, Map.get(args, "attestations_signed")),
-         {:ok, entry_id} <- resolve_entry_id(target_entry_ref),
+         {:ok, entry_id} <- resolve_entry_id(ctx, target_entry_ref),
          {:ok, bearer} <- any_push_token(ctx),
          {:ok, body} <-
            Compendium.Registry.Client.create_abuse_report(
@@ -588,7 +588,7 @@ defmodule Compendium.Providers.Registry do
   defp succeeded(ctx, "tokens.mint", _body, answer) do
     with {:ok, %{personal: personal, memberships: memberships}} <- minted(answer),
          {:ok, fresh} <- still_standing(ctx),
-         :ok <- record_personal(fresh.user_id, personal),
+         :ok <- record_personal(ctx.instance, fresh.user_id, personal),
          :ok <- store_tokens(fresh, List.wrap(personal) ++ memberships) do
       {:ok,
        %{
@@ -664,15 +664,15 @@ defmodule Compendium.Providers.Registry do
   # wants a UUID. We resolve via the index —
   # GET /v1/entries/:namespace/:kind/:name/:version.
   # Nil ref is fine (namespace-only report); empty string same.
-  defp resolve_entry_id(nil), do: {:ok, nil}
-  defp resolve_entry_id(""), do: {:ok, nil}
+  defp resolve_entry_id(_ctx, nil), do: {:ok, nil}
+  defp resolve_entry_id(_ctx, ""), do: {:ok, nil}
 
-  defp resolve_entry_id(ref) when is_binary(ref) do
+  defp resolve_entry_id(%Context{} = ctx, ref) when is_binary(ref) do
     with {:ok, %Prima.EntryRef{} = r} <- Prima.EntryRef.parse(ref),
          :ok <- Shared.ensure_fully_qualified(r),
          {:ok, entry} <-
            Compendium.Registry.Client.get_entry(
-             Sanctum.system_context(),
+             Sanctum.system_context(ctx.instance),
              r.kind,
              r.namespace,
              r.name,
@@ -744,13 +744,14 @@ defmodule Compendium.Providers.Registry do
          %{"action" => "verify_publisher", "slug" => slug} = args
        )
        when is_binary(user_id) do
-    body = %{"slug" => slug, "label" => CredentialStore.wire_label()}
+    body = %{"slug" => slug, "label" => CredentialStore.wire_label(ctx.instance)}
     signed(ctx, "publisher.verify", body, args)
   end
 
   defp handle_gated(%Context{user_id: user_id} = ctx, %{"action" => "sync"} = args)
        when is_binary(user_id),
-       do: signed(ctx, "tokens.mint", %{"label" => CredentialStore.wire_label()}, args)
+       do:
+         signed(ctx, "tokens.mint", %{"label" => CredentialStore.wire_label(ctx.instance)}, args)
 
   # A push token outlives the session that asks for it: the issuing is
   # confirmed fresh (`Sanctum.RegistryCredentials.confirm_issuance/4`)
@@ -758,7 +759,9 @@ defmodule Compendium.Providers.Registry do
   # the registry is asked. The label is settled first, so the preview
   # names the one the token will carry.
   defp handle_gated(%Context{} = ctx, %{"action" => "tokens_issue", "slug" => slug} = args) do
-    label = Map.get(args, "label") || Compendium.Registry.CredentialStore.device_label()
+    label =
+      Map.get(args, "label") || Compendium.Registry.CredentialStore.device_label(ctx.instance)
+
     registry = Compendium.RegistryHost.canonical_host()
 
     with {:ok, bearer} <- Shared.namespace_bearer(ctx, slug),
@@ -767,7 +770,8 @@ defmodule Compendium.Providers.Registry do
              "slug" => slug,
              "label" => label
            }),
-         {:ok, body} <- Compendium.Registry.Client.issue_additional_token(slug, bearer, label) do
+         {:ok, body} <-
+           Compendium.Registry.Client.issue_additional_token(ctx.instance, slug, bearer, label) do
       {:ok, body}
     else
       {:error, err} -> refuse(err)
@@ -895,11 +899,11 @@ defmodule Compendium.Providers.Registry do
   defp token?(token), do: is_binary(token) and token != ""
 
   # The personal namespace a mint answers, recorded on the person's row
-  # (`Sanctum.SignIn.record_namespace/2`) before its token is stored.
-  defp record_personal(_user_id, nil), do: :ok
+  # (`Sanctum.SignIn.record_namespace/3`) before its token is stored.
+  defp record_personal(_instance, _user_id, nil), do: :ok
 
-  defp record_personal(user_id, {slug, _token, _role}) do
-    case Sanctum.SignIn.record_namespace(user_id, slug) do
+  defp record_personal(instance, user_id, {slug, _token, _role}) do
+    case Sanctum.SignIn.record_namespace(instance, user_id, slug) do
       {:ok, _user} ->
         :ok
 
