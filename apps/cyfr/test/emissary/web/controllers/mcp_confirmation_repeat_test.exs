@@ -278,7 +278,13 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
       Logger.configure(level: previous)
 
       seen = drain_telemetry()
-      assert Enum.any?(seen, &match?({_, [:cyfr, :emissary, :request], _, _}, &1))
+      instance = Arca.Test.SuiteBoot.instance()
+
+      # The bridge drops an event that names no CYFR: the request's own does.
+      assert Enum.any?(
+               seen,
+               &match?({_, [:cyfr, :emissary, :request], _, %{instance: ^instance}}, &1)
+             )
 
       assert {:ok, %{logs: logs}} =
                Sanctum.Gate.call_external("mcp_log", ctx, %{"action" => "list", "limit" => 100})

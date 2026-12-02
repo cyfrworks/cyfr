@@ -711,9 +711,10 @@ defmodule Emissary.Web.MCPController do
     duration = System.monotonic_time() - start_time
     duration_ms = System.convert_time_unit(duration, :native, :millisecond)
 
-    # Carry the athanor so the host's bridge (`Cyfr.TelemetryBridge`) routes
-    # the message to this athanor's dashboard subscribers.
-    metadata = Map.put(metadata, :athanor_id, context.athanor_id)
+    # Carry the CYFR and the athanor so the host's bridge
+    # (`Cyfr.TelemetryBridge`) routes the message to this athanor's dashboard
+    # subscribers in this CYFR; it drops an event that names no CYFR.
+    metadata = Map.merge(metadata, %{instance: context.instance, athanor_id: context.athanor_id})
 
     :telemetry.execute(
       [:cyfr, :emissary, :request],
