@@ -40,7 +40,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    owner = node <> "#boot"
+    owner = Arca.Test.SuiteBoot.activation()
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(where(Lease, owner: ^owner)) end)
