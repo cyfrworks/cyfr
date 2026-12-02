@@ -139,7 +139,7 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 		case "given_key":
 			header = sign(prefix, root, now, body)
 		case "other_body":
-			header = sign(prefix, keys.PoolKey(), now, []byte(`{"v":1,"after":1}`))
+			header = sign(prefix, keys.PoolKey(), now, []byte(`{"v":2,"after":1}`))
 		}
 		var head strings.Builder
 		fmt.Fprintf(&head, "POST %s HTTP/1.1\r\nHost: b\r\n", locuspool.Route)

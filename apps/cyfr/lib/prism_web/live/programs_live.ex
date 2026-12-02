@@ -1686,6 +1686,13 @@ defmodule PrismWeb.ProgramsLive do
             {MemoryWords.heading(@memory, machine.machine)}
           </h4>
           <div
+            class="flex flex-wrap items-center gap-3 text-sm text-gray-300"
+            data-test="memory-in-use"
+          >
+            <span class="min-w-40">In use:</span>
+            <span>{MemoryWords.in_use(machine)}</span>
+          </div>
+          <div
             :for={line <- MemoryWords.holders(machine.holders)}
             class="space-y-1"
           >
@@ -1693,7 +1700,8 @@ defmodule PrismWeb.ProgramsLive do
               class="flex flex-wrap items-center gap-3 text-sm text-gray-300"
               data-test="memory-holder"
             >
-              <span>{line.text}</span>
+              <span class="min-w-40">{line.label}</span>
+              <span>{line.size}</span>
               <.button
                 :for={server <- disabling(@servers, line.name)}
                 variant="ghost"
@@ -1707,25 +1715,27 @@ defmodule PrismWeb.ProgramsLive do
               </.button>
             </div>
             <p
-              :for={words <- terminal_words(machine.holders, line.name)}
+              :for={words <- terminal_words(machine.holders, line)}
               class="text-xs text-gray-400"
               data-test="memory-terminals"
             >
               {words}
             </p>
             <.session_line
-              :for={session <- sessions(@running, line.name)}
+              :for={session <- sessions(@running, line)}
               session={session}
               shown={@shown}
               test="memory"
             />
           </div>
-          <p :if={MemoryWords.others(machine)} class="text-sm text-gray-300">
-            {MemoryWords.others(machine)}
-          </p>
-          <p class="text-xs text-gray-500" data-test="memory-counted">
-            {MemoryWords.counted(machine)}
-          </p>
+          <div
+            :if={MemoryWords.others(machine)}
+            class="flex flex-wrap items-center gap-3 text-sm text-gray-300"
+            data-test="memory-others"
+          >
+            <span class="min-w-40">Others</span>
+            <span>{MemoryWords.others(machine)}</span>
+          </div>
         </div>
         <p
           :if={is_map(@memory) and MemoryWords.stale(@memory)}
@@ -1758,6 +1768,11 @@ defmodule PrismWeb.ProgramsLive do
 
   # A program's running sessions, oldest first (`Opus.Programs.running/1`'s
   # order), so a session's line keeps its place.
+  # The sessions of a row's name. Under the memory panel's rows, a named
+  # holder's alone: the person's computer, a row of its own kind, takes
+  # none, nor does a row of no name.
+  defp sessions(_running, %{kind: :computer}), do: []
+  defp sessions(running, %{name: name}), do: sessions(running, name)
   defp sessions(_running, nil), do: []
   defp sessions(running, name), do: Enum.filter(running, &(&1.name == name))
 
@@ -1797,9 +1812,11 @@ defmodule PrismWeb.ProgramsLive do
   # holds by itself (the holders of one name, kind `:terminal` and the
   # row's own). No size is said of anything the read gives none for: not
   # of a session, nor of the sessions this page lists.
-  defp terminal_words(holders, name) do
+  defp terminal_words(_holders, %{kind: :computer}), do: []
+
+  defp terminal_words(holders, %{name: name}) do
     terminals = for %{name: ^name, kind: :terminal, bytes: bytes} <- holders, do: bytes
-    rest = Enum.find(holders, &(&1.name == name and &1.kind != :terminal))
+    rest = Enum.find(holders, &(&1.name == name and &1.kind not in [:terminal, :computer]))
 
     case {terminals, rest} do
       {[], _rest} ->

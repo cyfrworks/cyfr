@@ -352,6 +352,26 @@ defmodule Arca.MemoryRecordTest do
       assert Map.get(others, @endpoint, 0) == 0
     end
 
+    test "another athanor's computer reaches a person inside that one sum alone, and the platform as that athanor's",
+         %{claim: claim} do
+      {:ok, _} =
+        store(claim, 3, report([counter(4, "ath_b", kind: "computer", subject: nil, bytes: 400)]))
+
+      assert {:ok, %{@endpoint => 750}} =
+               MemoryRecord.others_bytes(Arca.Test.Actor.local(athanor_id: "ath_a"))
+
+      assert {:ok, [%{athanor_id: "ath_a", subject: "srv_a"}]} =
+               MemoryRecord.counters(Arca.Test.Actor.local(athanor_id: "ath_a"))
+
+      assert {:ok, b} = MemoryRecord.counters(Arca.Test.Actor.local(athanor_id: "ath_b"))
+
+      assert [%{athanor_id: "ath_b", subject: nil, shown: "computer", bytes: 400}] =
+               Enum.filter(b, &(&1.kind == "computer"))
+
+      assert {:ok, every} = MemoryRecord.counters(Prima.Actor.system())
+      assert [%{athanor_id: "ath_b"}] = Enum.filter(every, &(&1.kind == "computer"))
+    end
+
     test "only the platform purges, and the purge takes the days before the one named" do
       assert {:error, :cross_tenant} =
                MemoryRecord.purge(Arca.Test.Actor.local(athanor_id: "ath_a"), today())

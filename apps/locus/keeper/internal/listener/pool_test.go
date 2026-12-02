@@ -131,7 +131,7 @@ func TestEveryPoolListenerCaseIsServedAsItSaysForEachService(t *testing.T) {
 			case "given_key":
 				header = poolHeader(t, prefix, held, now, body)
 			case "other_body":
-				header = poolHeader(t, prefix, poolKey, now, []byte(`{"v":1,"after":1}`))
+				header = poolHeader(t, prefix, poolKey, now, []byte(`{"v":2,"after":1}`))
 			}
 			var request strings.Builder
 			fmt.Fprintf(&request, "POST %s HTTP/1.1\r\nHost: l\r\n", locuspool.Route)
