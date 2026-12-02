@@ -514,7 +514,7 @@ defmodule Compendium.Providers.Registry do
     with {:ok, binding, _opts} <- Sanctum.SignIn.binding(ctx),
          {:ok, answer} <- answer(answer),
          {:ok, outcome} <-
-           Sanctum.SignIn.answer(answer, binding,
+           Sanctum.SignIn.answer(ctx.instance, answer, binding,
              operation: operation,
              body: body,
              entry: ctx.entry
@@ -529,6 +529,7 @@ defmodule Compendium.Providers.Registry do
     with {:ok, binding, opts} <- Sanctum.SignIn.binding(ctx),
          {:ok, %{request: request, url: url}} <-
            Sanctum.SignIn.request(
+             ctx.instance,
              :registry,
              binding,
              [ctx: ctx, operation: operation, body: body] ++ opts

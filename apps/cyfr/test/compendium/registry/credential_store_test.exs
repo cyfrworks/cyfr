@@ -64,7 +64,7 @@ defmodule Compendium.Registry.CredentialStoreTest do
     test "a stored credential of any other type is damaged, not absent" do
       for plaintext <- [~s({"type":1}), ~s({"type":"session"}), ~s({"type":null})] do
         aad = Sanctum.CipherAAD.registry_token(@user, @reg, "alice")
-        {:ok, ciphertext} = Sanctum.Cipher.encrypt(plaintext, aad)
+        {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), plaintext, aad)
 
         :ok =
           Arca.RegistryTokenStorage.put(%{
@@ -158,7 +158,7 @@ defmodule Compendium.Registry.CredentialStoreTest do
 
     test "a damaged row fails the bearer choice closed, never skipped for another token" do
       aad = Sanctum.CipherAAD.registry_token(@user, @reg, "alice")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt("not json", aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{

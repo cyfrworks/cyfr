@@ -122,7 +122,7 @@ defmodule Compendium.Providers.RegistryTest do
          %{ctx: ctx} do
       registry = Compendium.RegistryHost.canonical_host()
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "damagedslug")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt("not json", aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
@@ -151,7 +151,7 @@ defmodule Compendium.Providers.RegistryTest do
         )
 
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "alice")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt("not json", aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
@@ -266,7 +266,10 @@ defmodule Compendium.Providers.RegistryTest do
       user = RegistryStub.person!()
       device = Sanctum.Test.Devices.paired!(user.id)
       {:ok, ctx} = Sanctum.DeviceCerts.verify_request(device.certificate, device.ctx)
-      {:ok, identifier} = Sanctum.Tenancy.Users.identifier(user.id)
+
+      {:ok, identifier} =
+        Sanctum.Tenancy.Users.identifier(Arca.Test.SuiteBoot.instance(), user.id)
+
       %{user: user, device: device, ctx: ctx, identifier: identifier}
     end
 
@@ -308,7 +311,7 @@ defmodule Compendium.Providers.RegistryTest do
     end
 
     defp namespace(user_id) do
-      {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+      {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
       user.namespace
     end
 
@@ -571,7 +574,7 @@ defmodule Compendium.Providers.RegistryTest do
         )
 
       {:ok, ctx} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
           entry: :loopback

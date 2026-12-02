@@ -630,7 +630,13 @@ defmodule Compendium.ProviderTest do
          %{ctx: ctx} do
       registry = Compendium.RegistryHost.canonical_host()
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "cyfr")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt(~s({"type":"push_token","token":""}), aad)
+
+      {:ok, ciphertext} =
+        Sanctum.Cipher.encrypt(
+          Arca.Test.SuiteBoot.instance(),
+          ~s({"type":"push_token","token":""}),
+          aad
+        )
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
@@ -762,7 +768,9 @@ defmodule Compendium.ProviderTest do
 
     defp claimed_pusher(ctx) do
       {ctx, user} = Sanctum.TestContext.person!(ctx, %{email: "pusher@example.com"})
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "testns")
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, "testns")
 
       {:ok, _} =
         Registry.publish_bytes(
@@ -822,7 +830,9 @@ defmodule Compendium.ProviderTest do
          %{ctx: ctx} do
       # A claimed namespace is on the users row; the push token beside it.
       {ctx, user} = Sanctum.TestContext.person!(ctx, %{email: "testns@example.com"})
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "testns")
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, "testns")
 
       :ok =
         Registry.CredentialStore.put_push_token(

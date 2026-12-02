@@ -33,7 +33,7 @@ defmodule Compendium.OCI.AuthTest do
   # it is stored at.
   defp plant!(slug, plaintext) do
     aad = Sanctum.CipherAAD.registry_token(@user, @registry, slug)
-    {:ok, ciphertext} = Sanctum.Cipher.encrypt(plaintext, aad)
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), plaintext, aad)
 
     :ok =
       Arca.RegistryTokenStorage.put(%{

@@ -655,7 +655,7 @@ defmodule Compendium.Registry.ClientSyncTest do
         )
 
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "alice")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt("not json", aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
