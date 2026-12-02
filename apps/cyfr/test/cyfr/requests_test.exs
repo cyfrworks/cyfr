@@ -35,6 +35,37 @@ defmodule Cyfr.RequestsTest do
     assert Cyfr.Requests.decide(ctx.instance, Prima.UUID7.request_id(), :resolved) == :decided
   end
 
+  # B holds A's athanor and person ids: a request held at A is A's alone.
+  # B lists none of it and decides none of it, and its opening and end
+  # are told on A's attention topic, which B's subscriber does not hear.
+  test "a request of A's is listed, decided and told nowhere at B", %{ctx: ctx} do
+    b = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
+    at_a = Sanctum.Context.actor(ctx)
+    at_b = %{at_a | instance: b}
+    :ok = Cyfr.Bus.subscribe(at_b, Cyfr.Bus.attention(at_b, ctx.user_id))
+    :ok = Cyfr.Bus.subscribe(at_a, Cyfr.Bus.attention(at_a, ctx.user_id))
+
+    id = Prima.UUID7.request_id()
+    :ok = Cyfr.Requests.open(ctx, id, "schedule.update")
+    a = ctx.instance
+    assert_receive %Cyfr.Bus.Attention{instance: ^a, kind: :grant_request}
+    refute_received %Cyfr.Bus.Attention{}
+
+    assert Cyfr.Requests.waiting(b, ctx.athanor_id, ctx.user_id) == []
+
+    for outcome <- [:resolved, :expired, :withdrawn],
+        do: assert(Cyfr.Requests.decide(b, id, outcome) == :decided)
+
+    assert Cyfr.Requests.approve(b, id) == :decided
+    assert [%{id: ^id}] = Cyfr.Requests.waiting(a, ctx.athanor_id, ctx.user_id)
+
+    assert Cyfr.Requests.approve(a, id) == :ok
+    assert Cyfr.Requests.settle(b, id, :resolved) == :decided
+    assert Cyfr.Requests.settle(a, id, :resolved) == :ok
+    assert_receive %Cyfr.Bus.Attention{instance: ^a, kind: :removed}
+    refute_received %Cyfr.Bus.Attention{}
+  end
+
   test "an approved request waits on, listed, until its call settles it, and nothing else ends it",
        %{ctx: ctx} do
     id = Prima.UUID7.request_id()

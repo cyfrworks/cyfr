@@ -5,10 +5,11 @@ defmodule CyfrWeb.Plugs.TinctureRateLimit do
   @moduledoc """
   Transport-level rate limiting for the public tincture surface.
 
-  Keys buckets per (bucket, client IP, athanor, publisher, tincture_name)
-  so one hot dashboard can't starve another, one hostile IP can't exhaust
-  a shared budget, and two athanors hosting the same publisher/name never
-  share a counter. The IP comes from `Sanctum.ClientIp.resolve/1`,
+  Keys buckets per (CYFR, bucket, client IP, athanor, publisher,
+  tincture_name) so one hot dashboard can't starve another, one hostile IP
+  can't exhaust a shared budget, and two athanors hosting the same
+  publisher/name never share a counter, nor two CYFRs that hold the same
+  athanor id. The IP comes from `Sanctum.ClientIp.resolve/1`,
   honoring the same X-Forwarded-For trust boundary as the other limiters.
   Configured per pipeline via `init/1` opts:
 
@@ -69,7 +70,11 @@ defmodule CyfrWeb.Plugs.TinctureRateLimit do
       Prima.TestSeam.value(nil, fn -> Application.get_env(:cyfr, :tincture_rate_limit_max) end) ||
         default_max
 
-    case Prima.RateLimiter.check(key(conn, bucket), max_requests, window_ms) do
+    case Prima.RateLimiter.check(
+           {CyfrWeb.Ingress.instance!(conn).id, key(conn, bucket)},
+           max_requests,
+           window_ms
+         ) do
       :ok ->
         conn
 
@@ -78,7 +83,8 @@ defmodule CyfrWeb.Plugs.TinctureRateLimit do
     end
   end
 
-  # A served private file is its asset credential's; everything else is
+  # Within the request's CYFR, whose id leads every key (`call/2`): a
+  # served private file is its asset credential's; everything else is
   # its address's, per tincture where the route names one.
   defp key(%Plug.Conn{path_info: [@asset_prefix, credential | _]}, bucket)
        when is_binary(credential) do

@@ -4,7 +4,13 @@
 defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
   alias CyfrWeb.Plugs.WebhookRateLimit
+
+  setup_all do
+    Instances.open_b!()
+    :ok
+  end
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -122,6 +128,32 @@ defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
         end)
 
       assert log =~ "unparseable rate_limit"
+    end
+  end
+
+  # B's file holds A's webhook row, its id and slug alike: a slug's bucket
+  # is its CYFR's, so A's throttled slug leaves B's same slug served.
+  describe "two CYFRs holding the same slug" do
+    test "a slug throttled at A is served at B", %{ctx: ctx} = tags do
+      b = Instances.b()
+      _owner = Arca.Test.Sandbox.owner!(b, tags)
+
+      slug = create_webhook!(ctx, "rl-twin-#{:rand.uniform(1_000_000)}", %{rate_limit: "2/1m"})
+      row = Arca.Repo.get_by!(Arca.Schemas.Webhook, slug: slug)
+      fields = row |> Map.from_struct() |> Map.take(Arca.Schemas.Webhook.__schema__(:fields))
+
+      {1, _} =
+        Arca.Instance.bind(b, fn -> Arca.Repo.insert_all(Arca.Schemas.Webhook, [fields]) end)
+
+      at_a = build_conn(slug, {10, 7, 7, 7})
+      at_b = CyfrWeb.Ingress.put_instance(build_conn(slug, {10, 7, 7, 7}), b)
+
+      for _ <- 1..2, do: refute(WebhookRateLimit.call(at_a, %{}).halted)
+      assert WebhookRateLimit.call(at_a, %{}).status == 429
+
+      served = WebhookRateLimit.call(at_b, %{})
+      refute served.halted
+      assert {:ok, %{slug: ^slug}} = served.assigns.webhook_lookup
     end
   end
 
