@@ -219,7 +219,7 @@ defmodule Arca.FileOffers do
           :ok ->
             case insert_offer(actor, offer_id, recipient, contents, expires_at) do
               {:ok, rows} ->
-                Enum.each(rows, &announce(:offered, &1))
+                Enum.each(rows, &announce(actor.instance, :offered, &1))
 
                 {:ok,
                  %{
@@ -367,7 +367,7 @@ defmodule Arca.FileOffers do
         case commit_acceptance(actor, slot, rows, folder, attempt) do
           {:ok, receipts} ->
             release_snapshot(sender_actor(actor.instance, rows), offer_id)
-            Enum.each(rows, &announce(:accepted, %{&1 | status: "accepted"}))
+            Enum.each(rows, &announce(actor.instance, :accepted, %{&1 | status: "accepted"}))
 
             for receipt <- receipts, do: complete(actor, receipt.id)
 
@@ -576,7 +576,7 @@ defmodule Arca.FileOffers do
     |> Enum.uniq_by(&{&1.athanor_id, &1.offer_id})
     |> Enum.each(&release_snapshot(Prima.Actor.in_athanor(instance, &1.athanor_id), &1.offer_id))
 
-    Enum.each(rows, &announce(String.to_existing_atom(&1.status), &1))
+    Enum.each(rows, &announce(instance, String.to_existing_atom(&1.status), &1))
   end
 
   # ---------------------------------------------------------------------------
@@ -684,7 +684,7 @@ defmodule Arca.FileOffers do
         rows = rows || []
 
         for row <- rows do
-          announce(:failed, row)
+          announce(actor.instance, :failed, row)
           release_custody(actor, row)
 
           Logger.warning(
@@ -1372,7 +1372,7 @@ defmodule Arca.FileOffers do
   defp finish(actor, row, token) do
     case record(row, token, status: "completed") do
       {:ok, row} ->
-        announce(:landed, row)
+        announce(actor.instance, :landed, row)
 
         with {:error, reason} <- release_custody(actor, row) do
           Logger.warning(
@@ -1624,23 +1624,35 @@ defmodule Arca.FileOffers do
   # Announcements and views
   # ---------------------------------------------------------------------------
 
-  defp announce(:offered, row), do: emit([:cyfr, :arca, :file_offer, :offered], :offered, row)
-  defp announce(:accepted, row), do: emit([:cyfr, :arca, :file_offer, :accepted], :accepted, row)
-  defp announce(:declined, row), do: emit([:cyfr, :arca, :file_offer, :declined], :declined, row)
+  defp announce(instance, :offered, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :offered], :offered, row)
 
-  defp announce(:withdrawn, row),
-    do: emit([:cyfr, :arca, :file_offer, :withdrawn], :withdrawn, row)
+  defp announce(instance, :accepted, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :accepted], :accepted, row)
 
-  defp announce(:expired, row), do: emit([:cyfr, :arca, :file_offer, :expired], :expired, row)
+  defp announce(instance, :declined, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :declined], :declined, row)
+
+  defp announce(instance, :withdrawn, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :withdrawn], :withdrawn, row)
+
+  defp announce(instance, :expired, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :expired], :expired, row)
 
   # A receipt's failure or landing: the row is the recipient's receipt,
   # which names the same offer, people and file as the offer row it came
   # from.
-  defp announce(:failed, row), do: emit([:cyfr, :arca, :file_offer, :failed], :failed, row)
-  defp announce(:landed, row), do: emit([:cyfr, :arca, :file_offer, :landed], :landed, row)
+  defp announce(instance, :failed, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :failed], :failed, row)
 
-  defp emit(event, kind, row) do
+  defp announce(instance, :landed, row),
+    do: emit(instance, [:cyfr, :arca, :file_offer, :landed], :landed, row)
+
+  # Every event names the CYFR whose file the row is in: the bridge
+  # publishes it on that CYFR's topics alone.
+  defp emit(instance, event, kind, row) do
     :telemetry.execute(event, %{system_time: System.system_time()}, %{
+      instance: instance,
       offer_id: row.offer_id,
       kind: kind,
       sender_user_id: row.sender_user_id,

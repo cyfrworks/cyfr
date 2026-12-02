@@ -2238,10 +2238,11 @@ defmodule Arca.ThreadStorage do
   # Each archived thread, told after its commit: the person's list moves
   # it behind its filter, and a browser holding its window closes it
   # (`Cyfr.TelemetryBridge`).
-  defp announce_archived(%Prima.Actor{athanor_id: athanor_id}, ids) do
+  defp announce_archived(%Prima.Actor{athanor_id: athanor_id} = actor, ids) do
     for id <- ids,
         do:
           :telemetry.execute([:cyfr, :arca, :thread, :archived], %{count: 1}, %{
+            instance: actor.instance,
             athanor_id: athanor_id,
             thread_id: id
           })

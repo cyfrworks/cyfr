@@ -16,13 +16,13 @@ defmodule Arca.Test.Lease do
   import Ecto.Query, only: [from: 2]
 
   @doc """
-  Hold the lease as the open opening, declared open, and answer its slot.
-  The row is written in the calling test's sandbox.
+  Hold the lease as `instance`'s opening (the suite's CYFR by default),
+  declared open, and answer its slot. The row is written in the calling
+  test's sandbox.
   """
-  @spec hold!() :: Arca.ControlPlane.slot()
-  def hold! do
+  @spec hold!(Prima.Instance.t()) :: Arca.ControlPlane.slot()
+  def hold!(%Prima.Instance{} = instance \\ Arca.Test.SuiteBoot.instance()) do
     # What the case leaves behind is cleared as a new opening clears it.
-    instance = Arca.Test.SuiteBoot.instance()
     on_exit(fn -> :ok = Arca.ControlPlane.reset(instance) end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
@@ -34,16 +34,21 @@ defmodule Arca.Test.Lease do
   end
 
   @doc """
-  A successor, another activation, takes the row over in the database;
-  this opening's cached standing is left as it was, so only a write's own
-  transaction can tell.
+  A successor, another activation, takes `instance`'s row (the suite's
+  CYFR by default) over in its file; that opening's cached standing is
+  left as it was, so only a write's own transaction can tell.
   """
-  @spec take_over!(Arca.ControlPlane.slot()) :: :ok
-  def take_over!(%{node: node, generation: generation}) do
+  @spec take_over!(Arca.ControlPlane.slot(), Prima.Instance.t()) :: :ok
+  def take_over!(
+        %{node: node, generation: generation},
+        %Prima.Instance{} = instance \\ Arca.Test.SuiteBoot.instance()
+      ) do
     {1, _} =
-      Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
-        set: [owner: Prima.Instance.new_activation(), generation: generation + 1]
-      )
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.update_all(from(l in Arca.Schemas.Lease, where: l.node == ^node),
+          set: [owner: Prima.Instance.new_activation(), generation: generation + 1]
+        )
+      end)
 
     :ok
   end

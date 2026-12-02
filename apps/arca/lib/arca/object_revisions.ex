@@ -364,14 +364,15 @@ defmodule Arca.ObjectRevisions do
   @doc """
   Announce, once its settlement or delete has committed, that what
   `path` names under `data/` changed: `[:cyfr, :arca, :file, :changed]`
-  with the athanor and the path's console spelling, a file's or, for a
+  with the actor's CYFR, the athanor and the path's console spelling, a file's or, for a
   folder's delete, the folder's. The announcement names the path alone; a
   reader reads what the path holds now.
   """
   @spec announce(Prima.Actor.t(), Arca.Storage.path()) :: :ok
-  def announce(%Prima.Actor{athanor_id: athanor_id}, [@root | _] = path)
+  def announce(%Prima.Actor{athanor_id: athanor_id} = actor, [@root | _] = path)
       when is_binary(athanor_id) and athanor_id != "" do
     :telemetry.execute([:cyfr, :arca, :file, :changed], %{system_time: System.system_time()}, %{
+      instance: actor.instance,
       athanor_id: athanor_id,
       path: Enum.join(path, "/")
     })

@@ -1004,6 +1004,7 @@ defmodule Arca.FileOffersTest do
       assert_receive {:offer_event, [:cyfr, :arca, :file_offer, :failed], metadata}
 
       assert metadata == %{
+               instance: Arca.Test.Actor.instance(),
                offer_id: offer_id,
                kind: :failed,
                sender_user_id: sender.user_id,
@@ -1086,6 +1087,7 @@ defmodule Arca.FileOffersTest do
         assert_receive {:offer_event, [:cyfr, :arca, :file_offer, :landed], metadata}
 
         assert metadata == %{
+                 instance: Arca.Test.Actor.instance(),
                  offer_id: offer_id,
                  kind: :landed,
                  sender_user_id: sender.user_id,
