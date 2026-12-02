@@ -14,32 +14,32 @@ defmodule CyfrWeb.Plugs.PrivateNameTest do
 
   use CyfrWeb.ConnCase, async: false
 
-  defp at(host, entry \\ :loopback) do
+  defp to_host(host, entry \\ :loopback) do
     Sanctum.ClientIp.put_ingress(%{build_conn() | host: host}, entry)
   end
 
   test "a page at localhost or 127.0.0.1 is sent to the same path and query at the private address" do
     private = Sanctum.private_address(Arca.Test.SuiteBoot.instance())
 
-    assert redirected_to(get(at("localhost"), "/"), 302) == private <> "/"
+    assert redirected_to(get(to_host("localhost"), "/"), 302) == private <> "/"
 
-    assert redirected_to(get(at("127.0.0.1"), "/login?error=signed_out"), 302) ==
+    assert redirected_to(get(to_host("127.0.0.1"), "/login?error=signed_out"), 302) ==
              private <> "/login?error=signed_out"
 
     # Whatever the request names as its host, the destination is the
     # configured one.
-    assert redirected_to(get(at("evil.example"), "/login"), 302) == private <> "/login"
+    assert redirected_to(get(to_host("evil.example"), "/login"), 302) == private <> "/login"
   end
 
   test "a page at the private name is served" do
     host = URI.parse(Sanctum.private_address(Arca.Test.SuiteBoot.instance())).host
 
-    assert get(at(host), "/login").status == 200
-    assert get(at(String.upcase(host)), "/login").status == 200
+    assert get(to_host(host), "/login").status == 200
+    assert get(to_host(String.upcase(host)), "/login").status == 200
   end
 
   test "a route a program calls is served under localhost as before" do
-    health = get(at("localhost"), "/api/health")
+    health = get(to_host("localhost"), "/api/health")
 
     assert health.status == 200
     assert get_resp_header(health, "location") == []
@@ -54,7 +54,7 @@ defmodule CyfrWeb.Plugs.PrivateNameTest do
     Cyfr.Test.SanctumValues.browser!(instance, {:domain, "https://cyfr.example"})
 
     for host <- ["cyfr.example", "localhost"] do
-      assert get(at(host, :proxy), "/login").status == 200, host
+      assert get(to_host(host, :proxy), "/login").status == 200, host
     end
   end
 end
