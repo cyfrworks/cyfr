@@ -6,9 +6,16 @@ defmodule CyfrWeb.SessionCookieTest do
   # its own cookies only (`CyfrWeb.SessionCookie`). Two CYFRs open side by
   # side hold identical local ids, so a token whose hash B holds, carried
   # in a cookie A signed, finds B's row unless the issuer is checked first.
-  use CyfrWeb.ConnCase, async: false
+  # Not `CyfrWeb.ConnCase`, which owns A's sandbox alone: an owner on each
+  # opening's pool (`Cyfr.Test.Instances.checkout!/1`).
+  use ExUnit.Case, async: false
+
+  import Phoenix.ConnTest
+  import CyfrWeb.ConnCase, only: [at: 2]
 
   alias Cyfr.Test.Instances
+
+  @endpoint CyfrWeb.Endpoint
 
   @session_key CyfrWeb.ContextGuard.session_key()
 
