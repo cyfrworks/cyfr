@@ -911,7 +911,7 @@ defmodule Sanctum.Context do
   end
 
   defp read_and_focus(ctx, athanor_id, admit) do
-    case Sanctum.Tenancy.Athanors.get(athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, athanor_id) do
       {:ok, %{id: ^athanor_id} = athanor} -> admit.(ctx, athanor)
       {:error, :not_found} -> {:error, :not_found}
       {:error, _unreadable} -> {:error, :unavailable}
@@ -974,7 +974,7 @@ defmodule Sanctum.Context do
           {:ok, t()} | {:error, :not_found | :archived | :unavailable}
   def refocus(%__MODULE__{auth_method: :system} = ctx, athanor_id)
       when is_binary(athanor_id) do
-    case Sanctum.Tenancy.Athanors.get(athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, athanor_id) do
       {:ok, %{status: "archived"}} -> {:error, :archived}
       {:ok, _} -> {:ok, %{ctx | athanor_id: athanor_id, scope: :athanor}}
       {:error, :not_found} -> {:error, :not_found}

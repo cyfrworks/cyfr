@@ -34,10 +34,10 @@ defmodule Opus.AdmissionTest do
     test_path =
       Path.join(System.tmp_dir!(), "admission_test_#{System.unique_integer([:positive])}")
 
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     ctx = %Context{
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "admission_test_user_#{System.unique_integer([:positive])}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,
@@ -72,10 +72,6 @@ defmodule Opus.AdmissionTest do
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: ctx, root: root_entry}
@@ -770,7 +766,14 @@ defmodule Opus.AdmissionTest do
         Admission.step_invoke(auth, "#{@target_node}:0.1.0", nil, child_opts(ctx))
 
       assert Sanctum.TestContext.invoke_budget(decision.authority).in_flight == 1
-      :ok = Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
+
+      :ok =
+        Sanctum.Authority.release_invoke(
+          ctx.instance,
+          decision.authority.budget.id,
+          decision.slot
+        )
+
       assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
       # A depth-capped step consumes nothing.
@@ -1389,8 +1392,9 @@ defmodule Opus.AdmissionTest do
 
   describe "the opening's standing" do
     test "a member that holds no slot admits nothing, and asking costs no query", %{ctx: ctx} do
-      Arca.ControlPlane.record(:lost)
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      instance = Arca.Test.SuiteBoot.instance()
+      :ok = Cyfr.Test.Lease.keep!(instance)
+      Arca.ControlPlane.record(instance, :lost)
 
       # Every road into the engine passes here, so the check that refuses
       # is a term read: it must not put a query in front of every start.
@@ -1401,7 +1405,7 @@ defmodule Opus.AdmissionTest do
 
       # With the standing back, admission is past this gate and refuses
       # for its own reasons, not the cell's.
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance, :unclaimed)
 
       assert {:error, refusal} = Admission.admit(ctx, "#{@root_node}:0.1.0", @call, [])
       refute refusal == :control_plane_lost
@@ -1421,7 +1425,7 @@ defmodule Opus.AdmissionTest do
         slot = claimant!()
         lifecycle = watch_lifecycle()
         take_over!(slot)
-        assert Arca.ControlPlane.held?()
+        assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
         execution_id = Prima.UUID7.execution_id()
 
         log =
@@ -1457,28 +1461,16 @@ defmodule Opus.AdmissionTest do
     %{"function" => "api#run", "args" => %{"blob" => blob}}
   end
 
-  @standing_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   # A claimant runs, as a deployment's does, and this member holds its
   # slot: the umbrella's test configuration runs none, which would leave
   # admission's live check nothing to check. The standing record and the
   # switch are restored when the case ends.
   defp claimant! do
-    saved = Map.new(@standing_keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = Arca.Test.SuiteBoot.instance()
+    :ok = Cyfr.Test.Lease.keep!(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -1486,8 +1478,8 @@ defmodule Opus.AdmissionTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-admission-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(slot.owner)
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance)
     slot
   end
 

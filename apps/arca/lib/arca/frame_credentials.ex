@@ -462,6 +462,8 @@ defmodule Arca.FrameCredentials do
   # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person or a source.
   # arca:db-raise-ok a transaction step: its callers rescue around it, so a raise rolls a transition back.
   def revoke_all(query) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, ids} =

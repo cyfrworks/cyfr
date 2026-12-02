@@ -38,4 +38,12 @@ defmodule Prism do
       TinctureRegistry
     ],
     check: [aliases: true]
+
+  @doc """
+  Prism's modules that hold something of an opening of a CYFR between
+  requests (`Prima.InstanceParticipant`), for the owner of the openings:
+  the tincture registry's rows of that CYFR's athanors.
+  """
+  @spec participants() :: [module()]
+  def participants, do: [Prism.TinctureRegistry]
 end

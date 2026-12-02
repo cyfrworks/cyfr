@@ -9,9 +9,9 @@ defmodule Emissary.Web.CanvasController do
   page loads, `GET` at its one path (`sdk/2`).
 
   The page is served only for an asset credential that stands
-  (`Sanctum.TinctureAuth.verify_asset_credential/2`) and a frame id naming
+  (`Sanctum.TinctureAuth.verify_asset_credential/3`) and a frame id naming
   a standing frame of the credential's person, athanor and version
-  (`Sanctum.TinctureAuth.page_frame/2`), while that version's release
+  (`Sanctum.TinctureAuth.page_frame/3`), while that version's release
   digest is still the credential's and it declares the desktop block. Every
   refusal is 404 with an empty body, whatever its cause, so the page says
   nothing of what a credential or a frame id names; an entry that cannot
@@ -49,7 +49,7 @@ defmodule Emissary.Web.CanvasController do
 
   use Emissary.Web, :controller
 
-  import Emissary.Web.TinctureController, only: [asset_context: 3]
+  import Emissary.Web.TinctureController, only: [asset_context: 4]
 
   alias Emissary.Web.TinctureAssets
 
@@ -87,17 +87,18 @@ defmodule Emissary.Web.CanvasController do
   @doc "The page of the canvas open the path's frame id names."
   @spec show(Plug.Conn.t(), map()) :: Plug.Conn.t()
   def show(conn, %{"credential" => credential, "frame_id" => frame_id}) do
+    instance = CyfrWeb.Ingress.instance!(conn)
     client_ip = Sanctum.ClientIp.resolve(conn)
     entry = Sanctum.ClientIp.ingress(conn)
 
     with :ok <- grammar(credential, frame_id),
          {:ok, authority} <-
-           Sanctum.TinctureAuth.verify_asset_credential(credential,
+           Sanctum.TinctureAuth.verify_asset_credential(instance, credential,
              client_ip: client_ip,
              entry: entry
            ),
-         {:ok, frame} <- Sanctum.TinctureAuth.page_frame(authority, frame_id),
-         ctx = asset_context(authority, client_ip, entry),
+         {:ok, frame} <- Sanctum.TinctureAuth.page_frame(instance, authority, frame_id),
+         ctx = asset_context(instance, authority, client_ip, entry),
          {:ok, version} <- canvas_version(ctx, frame.reference, authority.version_digest) do
       page(conn, ctx, version, credential, frame_id)
     else

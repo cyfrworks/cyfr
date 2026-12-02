@@ -267,7 +267,7 @@ defmodule Compendium.Scaffold do
   defp check_not_exists(ctx, name, kind, version) do
     path = base_path(name, kind, version) ++ [Compendium.EntryPath.manifest_name()]
 
-    case Compendium.Provenance.shipped_versions(kind, name) do
+    case Compendium.Provenance.shipped_versions(ctx.instance, kind, name) do
       {:ok, shipped} ->
         cond do
           version in shipped ->

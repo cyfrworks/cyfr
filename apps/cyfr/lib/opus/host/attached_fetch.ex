@@ -56,7 +56,7 @@ defmodule Opus.Host.AttachedFetch do
   Admitted, the value is audited as `[:cyfr, :opus, :secret, :dispensed]`
   (the attempt's identity, the connection, the field it fills and the
   request's `scheme://host:port`, never the value), joins the attempt's
-  masking set (`Opus.Attempt.call/3` with `{:attached, value}`), and
+  masking set (`Opus.Attempt.call/4` with `{:attached, value}`), and
   the need's rule is applied: a header, or a query member, rendered by
   `Prima.Manifest.Needs.render_attach/2`. Only a whole answer as the
   upstream wrote it can be masked, so the request asks for
@@ -143,7 +143,7 @@ defmodule Opus.Host.AttachedFetch do
   """
   @spec run(Attempt.caller(), AttachedRequest.t(), Prima.HostAPI.emit()) :: answer()
   def run(caller, %AttachedRequest{} = request, emit) when is_function(emit, 1) do
-    with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain) do
+    with {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain) do
       case admit(caller, chain, request) do
         {:ok, admitted} ->
           transfer(caller, chain, request, admitted, emit)
@@ -352,6 +352,7 @@ defmodule Opus.Host.AttachedFetch do
   # 6. The rate, charged once per attached request, here.
   defp rate(caller, chain) do
     case Attempt.call(
+           caller.instance,
            caller.execution_id,
            step(caller, "rate"),
            {:take_rate, "http:" <> chain.entry_ref}
@@ -448,7 +449,12 @@ defmodule Opus.Host.AttachedFetch do
   # The value joins the attempt's masking set before the request is made,
   # so a failure message is masked against it as well.
   defp masked(caller, value) do
-    case Attempt.call(caller.execution_id, step(caller, "attached"), {:attached, value}) do
+    case Attempt.call(
+           caller.instance,
+           caller.execution_id,
+           step(caller, "attached"),
+           {:attached, value}
+         ) do
       :ok -> :ok
       {:error, reason} when reason in [:lost, :unavailable] -> {:error, reason}
       {:error, _other} -> {:error, :lost}

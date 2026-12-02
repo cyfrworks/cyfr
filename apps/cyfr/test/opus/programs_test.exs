@@ -36,6 +36,7 @@ defmodule Opus.ProgramsTest do
   require Ecto.Query
 
   alias Arca.JobClaims
+  alias Arca.Test.SuiteBoot
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Opus.Programs
   alias Emissary.External.Servers
@@ -44,7 +45,6 @@ defmodule Opus.ProgramsTest do
 
   @root :crypto.strong_rand_bytes(32)
   @secret "ghp_backends-test-secret-0123456789"
-  @generation_key {Arca.ControlPlane, :generation}
   # An owner that is not the open activation. Every claim assertion below
   # reads the one row of a freshly inserted server id, so it measures this
   # test's own delta on a key nothing else in the suite writes.
@@ -57,12 +57,8 @@ defmodule Opus.ProgramsTest do
     Arca.Cache.init()
 
     ctx = Sanctum.TestContext.local()
+    Cyfr.Test.Lease.keep!(ctx.instance)
     fake = Scripted.start(self(), @root)
-
-    on_exit(fn ->
-      :persistent_term.erase(@generation_key)
-      Arca.ControlPlane.record(:unclaimed)
-    end)
 
     {:ok, ctx: ctx, fake: fake}
   end
@@ -202,13 +198,21 @@ defmodule Opus.ProgramsTest do
 
   # The one `job_claims` row of this backend, as it reads now.
   defp claim_row(ctx, row) do
-    assert {:ok, %{} = claim} = JobClaims.read("mcp_backend", claim_key(ctx, row))
+    assert {:ok, %{} = claim} =
+             JobClaims.read(SuiteBoot.instance(), "mcp_backend", claim_key(ctx, row))
+
     claim
   end
 
   defp claimed_by_peer(ctx, row) do
     assert {:ok, %{} = peer} =
-             JobClaims.claim("mcp_backend", claim_key(ctx, row), @peer, 30_000)
+             JobClaims.claim(
+               SuiteBoot.instance(),
+               "mcp_backend",
+               claim_key(ctx, row),
+               @peer,
+               30_000
+             )
 
     peer
   end
@@ -283,7 +287,12 @@ defmodule Opus.ProgramsTest do
       peer = claimed_by_peer(ctx, row)
 
       assert {:error, :claimed_elsewhere} =
-               Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+               Programs.hold(%{
+                 instance: ctx.instance,
+                 athanor_id: ctx.athanor_id,
+                 server_id: row.id,
+                 epoch: 1
+               })
 
       # Nothing was sent, and nothing read: the row comes before the store
       # and before the vault, so a member that holds no claim resolves no
@@ -294,21 +303,32 @@ defmodule Opus.ProgramsTest do
       assert fence == peer.fence
 
       # The peer gives it up and this member takes it: one backend, one row.
-      assert :ok = JobClaims.release(peer)
+      assert :ok = JobClaims.release(SuiteBoot.instance(), peer)
 
       assert {:ok, %{epoch: 1}} =
-               Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+               Programs.hold(%{
+                 instance: ctx.instance,
+                 athanor_id: ctx.athanor_id,
+                 server_id: row.id,
+                 epoch: 1
+               })
 
       assert_receive {:control, "sync", %{"e" => 1}, _fields}, 2_000
       assert %{owner: owner} = taken = claim_row(ctx, row)
       assert owner == activation()
-      assert JobClaims.live?(taken)
+      assert JobClaims.live?(SuiteBoot.instance(), taken)
 
       # And giving the owner up here gives the row up with it, lease run
       # out, so the next member takes the backend at once.
-      Programs.release(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+      Programs.release(%{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: 1
+      })
+
       given_up = claim_row(ctx, row)
-      refute JobClaims.live?(given_up)
+      refute JobClaims.live?(SuiteBoot.instance(), given_up)
       assert given_up.fence > taken.fence
     end
 
@@ -331,8 +351,8 @@ defmodule Opus.ProgramsTest do
       # the redaction whole, holding nothing that has to be redacted.
       {:status, _pid, _module, items} = :sys.get_status(controller)
       assert %Opus.Programs.Box.State{claims: held} = status_state(items, Opus.Programs.Box.State)
-      assert [%{owner: owner}] = Map.values(held)
-      assert owner == activation()
+      assert [{instance, %{owner: owner}}] = Map.values(held)
+      assert {instance, owner} == {ctx.instance, activation()}
     end
 
     test "a member that loses its claim stops the backend here and revokes nothing a peer now runs",
@@ -347,7 +367,11 @@ defmodule Opus.ProgramsTest do
 
       # The lease runs out where this member cannot renew it, and a peer
       # takes the row over at a fence this member has never read.
-      eventually(fn -> not JobClaims.live?(held) end, "the backend claim to run out")
+      eventually(
+        fn -> not JobClaims.live?(SuiteBoot.instance(), held) end,
+        "the backend claim to run out"
+      )
+
       peer = claimed_by_peer(ctx, row)
 
       tick(controller)
@@ -363,7 +387,7 @@ defmodule Opus.ProgramsTest do
       # that member still holds writes nothing: the fence refuses it.
       assert %{owner: @peer, fence: fence} = claim_row(ctx, row)
       assert fence == peer.fence
-      assert :taken = JobClaims.release(held)
+      assert :taken = JobClaims.release(SuiteBoot.instance(), held)
       refute_receive {:control, "release", _release, _fields}, 200
     end
 
@@ -382,10 +406,22 @@ defmodule Opus.ProgramsTest do
 
       # The claim as an ended opening's box held it: the row taken under
       # that activation, live, and cached here for it.
-      assert :ok = JobClaims.release(claim_row(ctx, row))
+      assert :ok = JobClaims.release(SuiteBoot.instance(), claim_row(ctx, row))
       ended = Prima.Instance.new_activation()
-      assert {:ok, cached} = JobClaims.claim("mcp_backend", claim_key(ctx, row), ended, 30_000)
-      :sys.replace_state(controller, &%{&1 | claims: Map.put(&1.claims, key, cached)})
+
+      assert {:ok, cached} =
+               JobClaims.claim(
+                 SuiteBoot.instance(),
+                 "mcp_backend",
+                 claim_key(ctx, row),
+                 ended,
+                 30_000
+               )
+
+      :sys.replace_state(
+        controller,
+        &%{&1 | claims: Map.put(&1.claims, key, {ctx.instance, cached})}
+      )
 
       tick(controller)
 
@@ -416,13 +452,13 @@ defmodule Opus.ProgramsTest do
           set: [lease_until: DateTime.add(DateTime.utc_now(), -1, :second)]
         )
 
-      refute JobClaims.live?(claim_row(ctx, row))
+      refute JobClaims.live?(SuiteBoot.instance(), claim_row(ctx, row))
       tick(controller)
 
       assert %{owner: owner, fence: fence} = retaken = claim_row(ctx, row)
       assert owner == activation()
       assert fence > held.fence
-      assert JobClaims.live?(retaken)
+      assert JobClaims.live?(SuiteBoot.instance(), retaken)
       assert Process.alive?(pid)
       refute_received {:control, "release", _release, _fields}
       assert_receive {:control, "renew", %{"owners" => [%{"e" => 1}]}, _fields}, 2_000
@@ -448,7 +484,7 @@ defmodule Opus.ProgramsTest do
       given_up = claim_row(ctx, row)
       assert given_up.owner == activation()
       assert given_up.fence > first.fence
-      refute JobClaims.live?(given_up)
+      refute JobClaims.live?(SuiteBoot.instance(), given_up)
 
       assert {:ok, %{epoch: 2} = moved} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "reconfigured")
@@ -458,7 +494,7 @@ defmodule Opus.ProgramsTest do
       taken = claim_row(ctx, row)
       assert taken.owner == activation()
       assert taken.fence > given_up.fence
-      assert JobClaims.live?(taken)
+      assert JobClaims.live?(SuiteBoot.instance(), taken)
     end
 
     test "a member that does not hold the control plane renews no claim and sends nothing",
@@ -470,14 +506,14 @@ defmodule Opus.ProgramsTest do
       assert_receive {:control, "sync", _sync, _fields}, 2_000
       before = claim_row(ctx, row)
 
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
       tick(controller)
 
       refute_receive {:control, _type, _message, _fields}, 200
       assert claim_row(ctx, row).fence == before.fence
 
       # And the tick that finds the slot again renews both.
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
       tick(controller)
       assert_receive {:control, "renew", _renew, _fields}, 2_000
       assert claim_row(ctx, row).fence > before.fence
@@ -486,7 +522,10 @@ defmodule Opus.ProgramsTest do
     test "a controller whose generation cannot be read renews no claim and admits no sync",
          %{ctx: ctx, fake: fake} do
       reading = start_supervised!({Agent, fn -> :none end}, id: :claim_generation)
-      controller = start_controller(fake, generation: fn -> Agent.get(reading, & &1) end)
+
+      controller =
+        start_controller(fake, generation: fn _instance -> Agent.get(reading, & &1) end)
+
       vault_entry(ctx)
       row = mcp_row(ctx, "ungenerated")
       connect(ctx, row)
@@ -502,9 +541,16 @@ defmodule Opus.ProgramsTest do
       other = mcp_row(ctx, "ungenerated-too", %{"NODE_ENV" => "production"})
 
       assert {:error, :control_plane_lost} =
-               Programs.hold(%{athanor_id: ctx.athanor_id, server_id: other.id, epoch: 1})
+               Programs.hold(%{
+                 instance: ctx.instance,
+                 athanor_id: ctx.athanor_id,
+                 server_id: other.id,
+                 epoch: 1
+               })
 
-      assert {:error, :not_found} = JobClaims.read("mcp_backend", claim_key(ctx, other))
+      assert {:error, :not_found} =
+               JobClaims.read(SuiteBoot.instance(), "mcp_backend", claim_key(ctx, other))
+
       assert claim_row(ctx, row).fence == before.fence
 
       # And the tick that reads a generation again renews the claim.
@@ -535,7 +581,7 @@ defmodule Opus.ProgramsTest do
       # goes on holding the backend across its own generation change.
       after_change = claim_row(ctx, row)
       assert after_change.owner == before.owner
-      assert JobClaims.live?(after_change)
+      assert JobClaims.live?(SuiteBoot.instance(), after_change)
     end
   end
 
@@ -543,7 +589,7 @@ defmodule Opus.ProgramsTest do
     setup %{ctx: ctx, fake: fake} do
       controller = start_controller(fake)
       row = driven_row(ctx, "left-behind")
-      owner = %{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1}
+      owner = %{instance: ctx.instance, athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1}
       Scripted.hold(fake, "sync", 10_000)
       {:ok, controller: controller, row: row, owner: owner}
     end
@@ -566,7 +612,7 @@ defmodule Opus.ProgramsTest do
         send(syncing, :go)
         assert_released(row, 1)
         settled = claim_row(ctx, row)
-        live? = JobClaims.live?(settled)
+        live? = JobClaims.live?(SuiteBoot.instance(), settled)
 
         tick(controller)
         ticked = claim_row(ctx, row)
@@ -582,10 +628,20 @@ defmodule Opus.ProgramsTest do
         after_it = %{
           live: live?,
           renewed: ticked != settled,
-          peer: elem(JobClaims.claim("mcp_backend", claim_key(ctx, row), @peer, 30_000), 0),
+          peer:
+            elem(
+              JobClaims.claim(
+                SuiteBoot.instance(),
+                "mcp_backend",
+                claim_key(ctx, row),
+                @peer,
+                30_000
+              ),
+              0
+            ),
           released_again: released_again?,
           held: Map.take(state, [:owners, :claims, :releases, :releasing]),
-          at_the_service: Programs.status(ctx.athanor_id, row.id)
+          at_the_service: Programs.status(ctx.instance, ctx.athanor_id, row.id)
         }
 
         assert after_it == %{
@@ -628,7 +684,7 @@ defmodule Opus.ProgramsTest do
 
       kept = claim_row(ctx, row)
       assert kept.fence == taken.fence
-      assert JobClaims.live?(kept)
+      assert JobClaims.live?(SuiteBoot.instance(), kept)
 
       watched = Process.monitor(holder)
       send(holder, :done)
@@ -728,6 +784,7 @@ defmodule Opus.ProgramsTest do
       start_supervised!(Emissary.External.Reconciler)
 
       Cyfr.Bus.broadcast_global(
+        ctx.instance,
         Cyfr.Bus.athanor_archived_global(),
         Cyfr.Bus.AthanorArchived.new(ctx.athanor_id)
       )
@@ -772,7 +829,7 @@ defmodule Opus.ProgramsTest do
        %{ctx: ctx, fake: fake} do
     # Rows an earlier release stored under the old settings' names are no
     # period and no ceiling: the machine's environment is their one source.
-    {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(ctx.instance)
 
     {2, _} =
       Arca.Repo.insert_all(Arca.PlatformSettings.Row, [
@@ -829,7 +886,7 @@ defmodule Opus.ProgramsTest do
        %{ctx: ctx, fake: fake} do
     start_controller(fake)
     Scripted.restart(fake, "bb_second")
-    assert :ok = Programs.home(ctx.athanor_id, "vlt_restart", :reset)
+    assert :ok = Programs.home(ctx.instance, ctx.athanor_id, "vlt_restart", :reset)
     assert_receive {:control, "hello", _message, %{boot: "-"}}, 2_000
     assert_receive {:control, "home", %{"op" => "reset"}, %{boot: "bb_second"}}, 2_000
   end
@@ -899,10 +956,15 @@ defmodule Opus.ProgramsTest do
        %{ctx: ctx, fake: fake} do
     controller = start_controller(fake)
     row = mcp_row(ctx, "headless", %{"NODE_ENV" => "production"})
-    Arca.ControlPlane.record(:lost)
+    Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
 
     assert {:error, :control_plane_lost} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: row.id,
+               epoch: 1
+             })
 
     tick(controller)
     refute_receive {:control, _type, _message, _fields}, 200
@@ -911,7 +973,7 @@ defmodule Opus.ProgramsTest do
   test "while the generation cannot be read nothing is sent and no owner synced, and the next tick that reads it goes on",
        %{ctx: ctx, fake: fake} do
     reading = start_supervised!({Agent, fn -> :none end}, id: :generation_reading)
-    controller = start_controller(fake, generation: fn -> Agent.get(reading, & &1) end)
+    controller = start_controller(fake, generation: fn _instance -> Agent.get(reading, & &1) end)
     row = mcp_row(ctx, "unreadable", %{"NODE_ENV" => "production"})
     connect(ctx, row)
     assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
@@ -921,7 +983,12 @@ defmodule Opus.ProgramsTest do
     refute_receive {:control, _type, _message, _fields}, 200
 
     assert {:error, :control_plane_lost} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: row.id,
+               epoch: 1
+             })
 
     assert Process.alive?(controller)
     assert %{generation: 1, boot: "bb_first"} = :sys.get_state(controller)
@@ -1009,7 +1076,12 @@ defmodule Opus.ProgramsTest do
     assert_receive {:control, "sync", %{"owner" => %{"server" => ^first_id}}, _fields}, 2_000
 
     assert {:ok, %{epoch: 1}} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: second.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: second.id,
+               epoch: 1
+             })
 
     second_id = second.id
     assert_receive {:control, "sync", %{"owner" => %{"server" => ^second_id}}, _fields}, 2_000
@@ -1023,7 +1095,12 @@ defmodule Opus.ProgramsTest do
     row = mcp_row(ctx, "unresolved", %{"GITHUB_TOKEN" => "vault:absent"})
 
     assert {:error, {:env_unresolved, "GITHUB_TOKEN"}} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: row.id,
+               epoch: 1
+             })
 
     refute_receive {:control, "sync", _sync, _fields}, 200
   end
@@ -1080,7 +1157,12 @@ defmodule Opus.ProgramsTest do
     underneath = mcp_row(ctx, "underneath")
 
     assert {:error, :disclosure_refused} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: underneath.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: underneath.id,
+               epoch: 1
+             })
 
     refute_receive {:control, "sync", _sync, _fields}, 200
     refute_received {:sealed_env, _server, _env}
@@ -1129,7 +1211,12 @@ defmodule Opus.ProgramsTest do
       })
 
     assert {:error, :disclosure_refused} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: row.id,
+               epoch: 1
+             })
 
     assert {:ok, %{last_used_at: nil}} =
              Arca.VaultStorage.get(Sanctum.Context.actor(ctx), disclosed.id)
@@ -1142,7 +1229,12 @@ defmodule Opus.ProgramsTest do
     absent = mcp_row(ctx, "absent", %{"A_TOKEN" => "vault:gh-token", "B_TOKEN" => "vault:nope"})
 
     assert {:error, {:env_unresolved, "B_TOKEN"}} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: absent.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: absent.id,
+               epoch: 1
+             })
 
     assert {:ok, %{last_used_at: nil}} =
              Arca.VaultStorage.get(Sanctum.Context.actor(ctx), disclosed.id)
@@ -1166,7 +1258,12 @@ defmodule Opus.ProgramsTest do
     row = mcp_row(ctx, "shared-named", %{"GITHUB_TOKEN" => "vault:" <> entry_name})
 
     assert {:error, {:env_unresolved, "GITHUB_TOKEN"}} =
-             Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1})
+             Programs.hold(%{
+               instance: ctx.instance,
+               athanor_id: ctx.athanor_id,
+               server_id: row.id,
+               epoch: 1
+             })
 
     refute_receive {:control, "sync", _sync, _fields}, 200
     refute_received {:sealed_env, _server, _env}
@@ -1174,7 +1271,9 @@ defmodule Opus.ProgramsTest do
     # The reader the sync would unseal through, asked directly: no entry of
     # the athanor, nothing unsealed. The sync above refuses before it
     # reaches it.
-    assert {:error, :not_found} = Sanctum.VaultReader.unseal_disclosed(ctx.athanor_id, entry_name)
+    assert {:error, :not_found} =
+             Sanctum.VaultReader.unseal_disclosed(ctx.instance, ctx.athanor_id, entry_name)
+
     assert shared_state(shared) == before
   end
 
@@ -1296,7 +1395,12 @@ defmodule Opus.ProgramsTest do
           })
       })
 
-    owner = %{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch}
+    owner = %{
+      instance: ctx.instance,
+      athanor_id: ctx.athanor_id,
+      server_id: row.id,
+      epoch: row.epoch
+    }
 
     log =
       capture_log(fn ->
@@ -1415,6 +1519,7 @@ defmodule Opus.ProgramsTest do
 
     {:ok, _} =
       Arca.ConsentStorage.insert_revision(
+        ctx.instance,
         %{
           athanor_id: ctx.athanor_id,
           profile_id: profile_id,
@@ -1471,7 +1576,12 @@ defmodule Opus.ProgramsTest do
       row = mcp_row(ctx, name, %{"NODE_ENV" => "production"})
 
       {:ok, grant} =
-        Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch})
+        Programs.hold(%{
+          instance: ctx.instance,
+          athanor_id: ctx.athanor_id,
+          server_id: row.id,
+          epoch: row.epoch
+        })
 
       grant
     end
@@ -1483,7 +1593,14 @@ defmodule Opus.ProgramsTest do
 
     defp asked(grant, lifetime) do
       size = if lifetime.mode == :terminal, do: %{rows: 24, cols: 80}, else: %{}
-      {:ok, answer} = Opus.Programs.Session.open(grant, Map.put(size, :lifetime, lifetime))
+
+      {:ok, answer} =
+        Opus.Programs.Session.open(
+          SuiteBoot.instance(),
+          grant,
+          Map.put(size, :lifetime, lifetime)
+        )
+
       answer
     end
 
@@ -1508,7 +1625,7 @@ defmodule Opus.ProgramsTest do
       %{session: in_home} = opened(grant, "vlt_reset", :run)
       %{session: elsewhere} = opened(grant, "vlt_spared", :run)
 
-      assert :ok = Programs.home(ctx.athanor_id, "vlt_reset", :reset)
+      assert :ok = Programs.home(ctx.instance, ctx.athanor_id, "vlt_reset", :reset)
 
       assert {:ok, %{running: false}} = Opus.Programs.Session.recv(grant, in_home, 0, 0)
       assert {:ok, %{running: true}} = Opus.Programs.Session.recv(grant, elsewhere, 0, 0)
@@ -1664,7 +1781,13 @@ defmodule Opus.ProgramsTest do
          %{ctx: ctx, fake: fake} do
       start_controller(fake)
       row = driven_row(ctx, "claude")
-      owner = %{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch}
+
+      owner = %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
 
       assert {:ok, %{epoch: 1, url: url}} = Programs.hold(owner)
       assert url == fake.url
@@ -1692,7 +1815,13 @@ defmodule Opus.ProgramsTest do
          %{ctx: ctx, fake: fake} do
       start_controller(fake)
       listed = driven_row(ctx, "listed", %{hosts: Jason.encode!(["api.anthropic.com"])})
-      owner = %{athanor_id: ctx.athanor_id, server_id: listed.id, epoch: listed.epoch}
+
+      owner = %{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: listed.id,
+        epoch: listed.epoch
+      }
 
       assert {:ok, _held} = Programs.hold(owner)
 
@@ -1708,7 +1837,12 @@ defmodule Opus.ProgramsTest do
       broken = driven_row(ctx, "broken", %{hosts: ~s(["API.example.com"])})
 
       assert {:error, {:invalid_argument, sentence}} =
-               Programs.hold(%{athanor_id: ctx.athanor_id, server_id: broken.id, epoch: 1})
+               Programs.hold(%{
+                 instance: ctx.instance,
+                 athanor_id: ctx.athanor_id,
+                 server_id: broken.id,
+                 epoch: 1
+               })
 
       assert sentence =~ "hosts"
       refute_receive {:control, "sync", _sync, _fields}, 200
@@ -2550,7 +2684,7 @@ defmodule Opus.ProgramsTest do
          %{ctx: ctx, row: row} do
       root = Path.join(System.tmp_dir!(), "programs_coder_#{System.unique_integer([:positive])}")
       on_exit(fn -> File.rm_rf!(root) end)
-      Prima.Test.Env.put_app_env(:arca, :base_path, root)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, root})
       actor = Sanctum.Context.actor(ctx)
       :ok = Arca.put(actor, Compendium.AquaPath.soul_file(), "---\n---\n\nsoul\n")
 
@@ -2571,7 +2705,7 @@ defmodule Opus.ProgramsTest do
       keep_session!(moved, "claude-session-2", "mcp_another")
       keep_session!(other, "other-session-1")
 
-      assert :ok = Programs.home(ctx.athanor_id, row.id, :reset)
+      assert :ok = Programs.home(ctx.instance, ctx.athanor_id, row.id, :reset)
 
       assert {:ok, %{brain_session: nil, brain_generation: 1}} =
                Arca.ThreadStorage.get(actor, coder.id)
@@ -2586,7 +2720,10 @@ defmodule Opus.ProgramsTest do
     test "a retire that does not land is sent again on every tick until it does",
          %{ctx: ctx, fake: fake, controller: controller} do
       Scripted.refuse_once(fake, "home", "unavailable")
-      assert {:error, :backends_unavailable} = Programs.home(ctx.athanor_id, "vlt_gone", :retire)
+
+      assert {:error, :backends_unavailable} =
+               Programs.home(ctx.instance, ctx.athanor_id, "vlt_gone", :retire)
+
       assert_receive {:control, "home", %{"op" => "retire"}, _fields}, 2_000
       assert %{homes: homes} = await_idle(controller)
       assert %{op: :retire} = homes[{ctx.athanor_id, "vlt_gone"}]
@@ -2620,7 +2757,13 @@ defmodule Opus.ProgramsTest do
   # opened, then releases the owner, as theirs does.
   defp box_holder(row) do
     test = self()
-    owner = %{athanor_id: row.athanor_id, server_id: row.id, epoch: row.epoch}
+
+    owner = %{
+      instance: SuiteBoot.instance(),
+      athanor_id: row.athanor_id,
+      server_id: row.id,
+      epoch: row.epoch
+    }
 
     holder =
       spawn(fn ->
@@ -2795,11 +2938,11 @@ defmodule Opus.ProgramsTest do
       start_controller(fake)
       holder = box_holder(row)
       flush_sessions()
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
 
       assert box_open(holder, "k") == {:error, :control_plane_lost}
       refute_receive {:session, "open", _wire, _fields}, 300
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
     end
 
     test "a slot lost before handover gives no session, and its lifetime is closed once the slot is back",
@@ -2810,12 +2953,12 @@ defmodule Opus.ProgramsTest do
       send(holder, {:open, "k", soon()})
       assert_receive {:held, "opened", answering}, 2_000
 
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
       send(answering, :go)
       assert_receive {:opened, ^holder, "k", answer}, 3_000
       assert answer == {:error, :control_plane_lost}
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
       tick(controller)
 
       eventually(
@@ -2955,7 +3098,7 @@ defmodule Opus.ProgramsTest do
       flush_sessions()
 
       # Without the slot a tick sends nothing, and a waiter hears so at once.
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
       tick(controller)
       send(holder, {:close, "k"})
       assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 1_000
@@ -2966,8 +3109,8 @@ defmodule Opus.ProgramsTest do
       # lifetime: the retry is the opening grant's, at the current boot.
       Scripted.set(fake, :boot, "bb_second")
       Scripted.set(fake, :hwm, {0, 0})
-      Arca.ControlPlane.record(:unclaimed)
-      Prima.Test.Env.put_persistent_term(@generation_key, 2)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
+      :ok = Arca.ControlPlane.record_generation(SuiteBoot.instance(), 2)
 
       for _ <- 1..2, do: tick(controller)
 
@@ -2984,7 +3127,7 @@ defmodule Opus.ProgramsTest do
       holder = box_holder(row)
       assert {:ok, %{session: session}} = box_open(holder, "k")
       flush_sessions()
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
 
       send(holder, {:close, "k"})
       assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 1_000
@@ -3006,14 +3149,14 @@ defmodule Opus.ProgramsTest do
       # The slot still lost, the service's own sweep gives the place back.
       Scripted.lapse(fake)
       assert %{^session => %{running: false}} = Scripted.sessions(fake, row.id)
-      refute Arca.ControlPlane.held?()
+      refute Arca.ControlPlane.held?(SuiteBoot.instance())
 
       send(holder, {:close, "k"})
       assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 1_000
       refute_received {:session, "close", _wire, _fields}
 
       # The slot back, the close finds what the lapse gave back.
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(SuiteBoot.instance(), :unclaimed)
       tick(controller)
       assert_receive {:session, "close", %{"session" => ^session}, _fields}, 2_000
       eventually(fn -> :sys.get_state(controller).closing == %{} end, "the close to be confirmed")
@@ -3362,7 +3505,14 @@ defmodule Opus.ProgramsTest do
     test "a hold that finds its owner lapsed while another holder's close is out is answered once that close and the release have landed",
          %{fake: fake, row: row} do
       controller = start_controller(fake)
-      owner = %{athanor_id: row.athanor_id, server_id: row.id, epoch: row.epoch}
+
+      owner = %{
+        instance: SuiteBoot.instance(),
+        athanor_id: row.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
       key = {row.athanor_id, row.id}
       test = self()
 
@@ -3424,14 +3574,14 @@ defmodule Opus.ProgramsTest do
     test "is nil for an owner the service runs nothing for, its entry for one it runs, and names no more owners than the service's bound",
          %{ctx: ctx, fake: fake} do
       start_controller(fake)
-      assert {:ok, nil} = Programs.status(ctx.athanor_id, "mcp_nothing")
+      assert {:ok, nil} = Programs.status(ctx.instance, ctx.athanor_id, "mcp_nothing")
       assert_receive {:control, "status", %{"owners" => [%{"server" => "mcp_nothing"}]}, _}, 2_000
 
       row = mcp_row(ctx, "running", %{"NODE_ENV" => "production"})
       connect(ctx, row)
 
       assert {:ok, %{"e" => 1, "programs" => [%{"name" => "program", "home" => "scratch"}]}} =
-               Programs.status(ctx.athanor_id, row.id)
+               Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       assert_receive {:control, "status", %{"owners" => owners}, _fields}, 2_000
       assert length(owners) <= LocusBackends.max_status_owners()
@@ -3444,16 +3594,18 @@ defmodule Opus.ProgramsTest do
       connect(ctx, row)
 
       Scripted.refuse_once(fake, "status", "too_many_owners", 400)
-      assert {:error, :too_many_owners} = Programs.status(ctx.athanor_id, row.id)
+      assert {:error, :too_many_owners} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       Scripted.refuse_once(fake, "status", "status_too_large")
-      assert {:error, :status_too_large} = Programs.status(ctx.athanor_id, row.id)
+      assert {:error, :status_too_large} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       Scripted.down(fake)
-      assert {:error, :backends_unavailable} = Programs.status(ctx.athanor_id, row.id)
+
+      assert {:error, :backends_unavailable} =
+               Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       Scripted.up(fake)
-      assert {:ok, %{"e" => 1}} = Programs.status(ctx.athanor_id, row.id)
+      assert {:ok, %{"e" => 1}} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
     end
 
     test "an answer the service did not bound is stopped at the answer bound and is status_too_large as well: neither read whole, emptied nor unavailable",
@@ -3462,10 +3614,10 @@ defmodule Opus.ProgramsTest do
       row = mcp_row(ctx, "verbose", %{"NODE_ENV" => "production"})
       connect(ctx, row)
       Scripted.set(fake, :stderr_bytes, LocusBackends.max_status_answer_bytes() + 1)
-      assert {:error, :status_too_large} = Programs.status(ctx.athanor_id, row.id)
+      assert {:error, :status_too_large} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       Scripted.set(fake, :stderr_bytes, 0)
-      assert {:ok, %{"e" => 1}} = Programs.status(ctx.athanor_id, row.id)
+      assert {:ok, %{"e" => 1}} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
     end
 
     # The controller asks a status for at most `max_status_owners/0` owners
@@ -3494,20 +3646,24 @@ defmodule Opus.ProgramsTest do
       connect(ctx, row)
 
       Scripted.refuse_once(fake, "status", "unauthorized")
-      assert {:error, :backends_refused_signature} = Programs.status(ctx.athanor_id, row.id)
+
+      assert {:error, :backends_refused_signature} =
+               Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       Scripted.refuse_once(fake, "status", "version")
-      assert {:error, :protocol_mismatch} = Programs.status(ctx.athanor_id, row.id)
+      assert {:error, :protocol_mismatch} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       Scripted.set(fake, :answer_version, LocusBackends.version() + 1)
-      assert {:error, :protocol_mismatch} = Programs.status(ctx.athanor_id, row.id)
+      assert {:error, :protocol_mismatch} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
 
       # A code that is not the one its status carries reads as nothing.
       Scripted.set(fake, :answer_version, LocusBackends.version())
       Scripted.refuse_once(fake, "status", "too_many_owners", 409)
-      assert {:error, {:backends_status, 409}} = Programs.status(ctx.athanor_id, row.id)
 
-      assert {:ok, %{"e" => 1}} = Programs.status(ctx.athanor_id, row.id)
+      assert {:error, {:backends_status, 409}} =
+               Programs.status(ctx.instance, ctx.athanor_id, row.id)
+
+      assert {:ok, %{"e" => 1}} = Programs.status(ctx.instance, ctx.athanor_id, row.id)
     end
   end
 
@@ -3684,7 +3840,7 @@ defmodule Opus.ProgramsTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(SuiteBoot.instance())
     activation
   end
 
@@ -3692,23 +3848,21 @@ defmodule Opus.ProgramsTest do
   # first ran out, so it holds a slot at generation 2: a member that won its
   # slot back. The generation is the slot's, and only the open opening's
   # slot is a member's, so a generation with no slot behind it names none.
-  # Each cached term's restore is registered before it changes.
+  # The opening's cached lease state's restore is registered before it
+  # changes.
   defp next_generation! do
-    for term <- [:standing, :generation, :slot, :declared],
-        do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, term})
-
+    instance = SuiteBoot.instance()
+    :ok = Cyfr.Test.Lease.keep!(instance)
+    :ok = Arca.ControlPlane.reset(instance)
     node = "node-regen-#{System.unique_integer([:positive])}"
-
-    {:ok, %{generation: 1}} =
-      Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, %{generation: 1}} = Arca.ControlPlane.take(instance, node, 60_000)
 
     {1, _} =
       Arca.Repo.update_all(Arca.Schemas.Lease,
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, %{generation: 2}} =
-      Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, %{generation: 2}} = Arca.ControlPlane.take(instance, node, 60_000)
 
     :ok
   end

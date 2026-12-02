@@ -230,7 +230,10 @@ defmodule Emissary.Web.FrameSocketTest do
     own = Sanctum.Test.People.athanor!(user)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, source} = Sanctum.Caller.establish(session.token, entry: :loopback)
+
+    {:ok, source} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
     {:ok, source: source}
   end
 
@@ -1394,7 +1397,7 @@ defmodule Emissary.Web.FrameSocketTest do
         cap: 1_000
       })
 
-    {:ok, slot} = Arca.ControlPlane.member_slot()
+    {:ok, slot} = Arca.ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
     {:ok, seq} = Arca.CronSchedule.claim_feed_seq(actor, row.id)
 
     {:ok, envelope} =
@@ -1680,7 +1683,10 @@ defmodule Emissary.Web.FrameSocketTest do
     own = Sanctum.Test.People.athanor!(user)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, ctx} = Sanctum.Caller.establish(session.token, entry: :loopback)
+
+    {:ok, ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
     ctx
   end
 end

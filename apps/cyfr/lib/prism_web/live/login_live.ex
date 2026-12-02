@@ -8,7 +8,7 @@ defmodule PrismWeb.LoginLive do
 
   **Sign in with your account**, or **Create your account**: this CYFR
   mints a sign-in request bound to this browser, by its session's forgery
-  token (`Sanctum.SignIn.request/3`), and the page sends the browser to the
+  token (`Sanctum.SignIn.request/4`), and the page sends the browser to the
   account pages with it (`account:hop`, the system layer's hop), at the
   sign page or the new-account page. Minting
   is bounded per address, per node, before anything else is read; a
@@ -20,7 +20,7 @@ defmodule PrismWeb.LoginLive do
   fragment, clears it from the address and hands it here
   (`account_answer`), and the page answers it under every binding this
   browser's session cookie holds: its forgery token, and its session when
-  it has one (`Sanctum.SignIn.answer/3`). A sign-in hands a one-time
+  it has one (`Sanctum.SignIn.answer/4`). A sign-in hands a one-time
   ticket bound to this browser to `GET /auth/passkey/complete/:ticket`,
   which sets the session's cookie (`PrismWeb.PasskeyController`). A new
   passkey, which the account pages answer for a browser holding none of
@@ -48,7 +48,7 @@ defmodule PrismWeb.LoginLive do
   signature completes, the registry's current version
   (`registry/legal_version`: `policy_version`, `updated_at`) is held to
   the version this person was last shown, their own preference
-  `registry_terms_seen` (`Sanctum.Tenancy.Users.put_prefs/2`). A version
+  `registry_terms_seen` (`Sanctum.Tenancy.Users.put_prefs/3`). A version
   they were not shown is said in this tab, beside what the act did, with
   the date it changed and the way to read it, and is recorded only when
   the person goes on from it (Continue): a tab closed before that records
@@ -110,13 +110,18 @@ defmodule PrismWeb.LoginLive do
 
   @impl true
   def mount(params, session, socket) do
+    # The CYFR the route admitted: read here, where `connect_info` is
+    # readable, and carried for the page's events and tasks.
+    instance = CyfrWeb.Ingress.instance!(socket)
+
     {:ok,
      socket
+     |> assign(:instance, instance)
      # The browser that starts a sign-in is the only one allowed to finish
      # it: the session's CSRF token is the handle this origin already has
      # on that browser, and a person's session the one their requests for
      # a confirmation are bound to.
-     |> assign(:bindings, bindings(session))
+     |> assign(:bindings, bindings(session, instance))
      |> assign(:browser_binding, session["_csrf_token"])
      # The listener this page came in by: a request is minted, and its
      # answer taken, at that entry's address alone.
@@ -128,7 +133,7 @@ defmodule PrismWeb.LoginLive do
      # The browser and system the session it signs in records.
      |> assign(:user_agent, if(connected?(socket), do: get_connect_info(socket, :user_agent)))
      |> assign(:page_title, "Sign in")
-     |> assign(:set_up, set_up?())
+     |> assign(:set_up, set_up?(instance))
      # True while an answer handed here is checked, and a registry
      # signature it carries sent.
      |> assign(:checking, false)
@@ -146,9 +151,10 @@ defmodule PrismWeb.LoginLive do
 
   # Every binding this browser's session cookie holds. The session is
   # held by its row key (`Sanctum.Session.token_hash/1`), never its token,
-  # since a socket's assigns print in its crash reports.
-  defp bindings(session) do
-    token = session[to_string(CyfrWeb.SignInResponse.session_key())]
+  # since a socket's assigns print in its crash reports; a cookie another
+  # CYFR issued holds none here (`CyfrWeb.SessionCookie.token/2`).
+  defp bindings(session, instance) do
+    token = CyfrWeb.SessionCookie.token(session, instance)
 
     [{:browser, session["_csrf_token"]}] ++
       if(is_binary(token) and token != "",
@@ -163,9 +169,11 @@ defmodule PrismWeb.LoginLive do
 
   # Only what the page holds is used; the event's parameters are not read.
   def handle_event("terms_seen", _params, %{assigns: %{terms_changed: %{} = notice}} = socket) do
-    case session_caller(socket.assigns.bindings, socket.assigns.entry, socket.assigns.peer) do
+    %{instance: instance, bindings: bindings, entry: entry, peer: peer} = socket.assigns
+
+    case session_caller(instance, bindings, entry, peer) do
       {:ok, %{user_id: user_id}} when user_id == notice.user_id ->
-        record_seen(user_id, notice.version)
+        record_seen(instance, user_id, notice.version)
         {:noreply, redirect(socket, to: notice.back)}
 
       _ended ->
@@ -193,7 +201,7 @@ defmodule PrismWeb.LoginLive do
 
   defp minted(socket, page) do
     cond do
-      not Arca.ControlPlane.held?() ->
+      not Arca.ControlPlane.held?(socket.assigns.instance) ->
         {:error, @not_owner}
 
       not is_binary(socket.assigns.browser_binding) ->
@@ -203,7 +211,10 @@ defmodule PrismWeb.LoginLive do
         {:error, @rate_limited}
 
       true ->
-        case Sanctum.SignIn.request(:sign_in, {:browser, socket.assigns.browser_binding},
+        case Sanctum.SignIn.request(
+               socket.assigns.instance,
+               :sign_in,
+               {:browser, socket.assigns.browser_binding},
                page: page,
                entry: socket.assigns.entry
              ) do
@@ -257,7 +268,7 @@ defmodule PrismWeb.LoginLive do
 
   # The answer, checked off the event against the request it answers,
   # under the bindings the page read from this browser's cookie at mount,
-  # and what its purpose does done (`Sanctum.SignIn.answer/3`). It acts as
+  # and what its purpose does done (`Sanctum.SignIn.answer/4`). It acts as
   # no session: the request it answers, taken from the store when the
   # check begins, is bound to this browser and names whose answer it must
   # be. A registry signature it carries is completed in the same call
@@ -270,29 +281,33 @@ defmodule PrismWeb.LoginLive do
   # page: the sign-in's one-time ticket and the redirect, which only a
   # browser still there can use.
   defp check(socket, answer) do
-    bindings = socket.assigns.bindings
-    user_agent = socket.assigns.user_agent
-    entry = socket.assigns.entry
-    peer = socket.assigns.peer
+    %{instance: instance, bindings: bindings, user_agent: user_agent} = socket.assigns
+    %{entry: entry, peer: peer} = socket.assigns
 
     start_async(
       socket,
       :answer,
-      fn -> run_to_end(fn -> checked(answer, bindings, user_agent, entry, peer) end) end,
+      fn ->
+        run_to_end(fn -> checked(instance, answer, bindings, user_agent, entry, peer) end)
+      end,
       supervisor: Prism.TaskSupervisor
     )
   end
 
-  defp checked(answer, bindings, user_agent, entry, peer) do
-    case Sanctum.SignIn.answer(answer, bindings, user_agent: user_agent, entry: entry, peer: peer) do
+  defp checked(instance, answer, bindings, user_agent, entry, peer) do
+    case Sanctum.SignIn.answer(instance, answer, bindings,
+           user_agent: user_agent,
+           entry: entry,
+           peer: peer
+         ) do
       {:ok, %{purpose: :registry} = outcome} ->
-        {result, notice} = registered(bindings, entry, peer, outcome)
+        {result, notice} = registered(instance, bindings, entry, peer, outcome)
         {:registered, outcome.back || ~p"/", result, notice}
 
       # A sign-in begun in a tab whose binding another tab's sign-in
       # replaced: this browser holds a session now, which is said.
       {:error, :answer_refused} = refused ->
-        if match?({:ok, _}, session_caller(bindings, entry, peer)),
+        if match?({:ok, _}, session_caller(instance, bindings, entry, peer)),
           do: {:error, :signed_in_already},
           else: refused
 
@@ -301,8 +316,8 @@ defmodule PrismWeb.LoginLive do
     end
   end
 
-  defp registered(bindings, entry, peer, outcome) do
-    with {:ok, ctx} <- session_caller(bindings, entry, peer),
+  defp registered(instance, bindings, entry, peer, outcome) do
+    with {:ok, ctx} <- session_caller(instance, bindings, entry, peer),
          {:ok, result} <- Compendium.complete_registry(ctx, outcome) do
       {{:info, done(outcome.registry_request, result)}, terms_notice(ctx)}
     else
@@ -331,7 +346,7 @@ defmodule PrismWeb.LoginLive do
         notice
 
       {:ok, {:record, user_id, version}} ->
-        record_seen(user_id, version)
+        record_seen(ctx.instance, user_id, version)
         nil
 
       {:ok, :nothing} ->
@@ -351,7 +366,7 @@ defmodule PrismWeb.LoginLive do
   defp read_terms(ctx) do
     with {:ok, answer} <- Ops.call_tool(ctx, "registry/legal_version", %{}),
          {:ok, version, changed} <- terms(answer),
-         {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.user_id) do
+         {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       case Sanctum.Tenancy.Users.prefs(user)["registry_terms_seen"] do
         ^version -> :nothing
         nil -> {:record, user.id, version}
@@ -385,10 +400,10 @@ defmodule PrismWeb.LoginLive do
 
   # The person's own record of the version they were shown; one not
   # written is said again at their next act.
-  defp record_seen(user_id, version) do
-    with {:ok, user} <- Sanctum.Tenancy.Users.get(user_id),
+  defp record_seen(instance, user_id, version) do
+    with {:ok, user} <- Sanctum.Tenancy.Users.get(instance, user_id),
          {:ok, _user} <-
-           Sanctum.Tenancy.Users.put_prefs(user, %{"registry_terms_seen" => version}) do
+           Sanctum.Tenancy.Users.put_prefs(instance, user, %{"registry_terms_seen" => version}) do
       :ok
     else
       {:error, reason} ->
@@ -401,19 +416,19 @@ defmodule PrismWeb.LoginLive do
 
   # The caller a registry signature completes under: the session its
   # request was bound to, read from the store when the answer arrives, as
-  # a holder of a session's row key reads it (`Sanctum.Session.load_by_hash/1`),
+  # a holder of a session's row key reads it (`Sanctum.Session.load_by_hash/2`),
   # then established at this page's entry and held to the person's
   # standing as a session is.
-  defp session_caller(bindings, entry, peer) do
+  defp session_caller(instance, bindings, entry, peer) do
     with {:session, hash} <- List.keyfind(bindings, :session, 0, {:error, :unauthenticated}),
-         {:ok, stored} <- stored_session(hash),
+         {:ok, stored} <- stored_session(instance, hash),
          {:ok, ctx} <- Sanctum.Caller.establish_context(stored, entry: entry, peer: peer) do
       Sanctum.Caller.revalidate_session(ctx)
     end
   end
 
-  defp stored_session(hash) do
-    case Sanctum.Session.load_by_hash(hash) do
+  defp stored_session(instance, hash) do
+    case Sanctum.Session.load_by_hash(instance, hash) do
       {:ok, ctx} -> {:ok, ctx}
       {:error, :invalid_session} -> {:error, :unauthenticated}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -481,8 +496,8 @@ defmodule PrismWeb.LoginLive do
   # Whether anyone is here yet: a CYFR with no person is set up by its
   # first person, through the setup link. A store that cannot answer shows
   # the sign-in, which answers for itself.
-  defp set_up? do
-    case Sanctum.Tenancy.Users.list_by_id(limit: 1) do
+  defp set_up?(instance) do
+    case Sanctum.Tenancy.Users.list_by_id(instance, limit: 1) do
       {:ok, []} -> false
       _people_or_unanswered -> true
     end

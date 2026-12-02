@@ -35,7 +35,7 @@ defmodule Opus.Attempt do
     (`Opus.Host.Children`): the run's authority, its root, the
     declared needs and activation digest the resolver gave its reagent;
   - what its assignment is signed from, so a child admitted under a key
-    its runner minted is handed to that runner again (`admitted/2`);
+    its runner minted is handed to that runner again (`admitted/3`);
   - the worker service the run is dispatched to (its
     `t:Prima.WorkerAPI.endpoint/0` and boot id) and the digest of the
     reagent its runner runs;
@@ -56,8 +56,8 @@ defmodule Opus.Attempt do
   to the attempt, waits for the slot and then holds it for the attempt,
   and the attempt answers `take_slot/3` when the holder reports. While its
   run is queued the attempt therefore hears everything it hears at any
-  other time: its waiter's exit, a row that ended (`stop_ended/1`,
-  `stop_unclosed/2`), its owner check and its supervisor's stop. Whatever
+  other time: its waiter's exit, a row that ended (`stop_ended/2`,
+  `stop_unclosed/3`), its owner check and its supervisor's stop. Whatever
   stops the attempt ends the holder, and `Prima.Slots` takes a dead process
   out of its queue or takes its slot back, whichever it had, so the slot
   goes back once on every path and a run that leaves its wait never takes
@@ -69,40 +69,40 @@ defmodule Opus.Attempt do
   holder reports the grant, where one whose row ended while it waited
   stops: `take_slot/3` answers `:ok` only for a run whose start may
   follow. A row that ends after that answer is told to the attempt by
-  whoever ended it (`stop_ended/1`), and the claim its runner's attach
+  whoever ended it (`stop_ended/2`), and the claim its runner's attach
   needs (`Arca.ExecutionAttempts.claim/4`) is refused by the row itself.
 
   ## Stopping
 
   A run whose runner was not started is closed failed (`refuse/2`), as is
-  one whose runner ended before it took it (`stop_unclosed/2`); one
+  one whose runner ended before it took it (`stop_unclosed/3`); one
   whose runner attached is never refused, since the start it answers for
   happened.
 
   It stops without closing the run, sending nothing it held and giving
   back what the run held, when a call finds the attempt no longer holds its
   row (another attempt took it over, it was cancelled or it lapsed), when
-  its row was ended before a runner attached (`stop_ended/1`), when
-  its row lapsed (`stop_unclosed/2`), and when its waiter exits. A
+  its row was ended before a runner attached (`stop_ended/2`), when
+  its row lapsed (`stop_unclosed/3`), and when its waiter exits. A
   waiter that exits kills the run: the attempt asks its worker service to
   kill the runner (`c:Prima.WorkerAPI.kill/1`), unless the run is still
   waiting for its slot and so has none, counts a kill of a runner
-  that had attached against the athanor (`note_unreaped/2`), and lapses
+  that had attached against the athanor (`note_unreaped/3`), and lapses
   its row (`Opus.Lapse`). A waiter whose attempt stops without closing
   closes the run lost (`Opus.Close.lost/1`), which writes nothing
   over a row the attempt no longer holds. An attempt handed to its runner
   has no waiter: it is registered under its execution's id in
   `Opus.Registry` as dispatched to its worker service, its own end of an
   ended row kills its run through that worker service, and the worker
-  service's report of its runner's end (`stop_unclosed/2`) stops it. That report names every attempt the
+  service's report of its runner's end (`stop_unclosed/3`) stops it. That report names every attempt the
   worker service assigned the runner, a child cancelled inside it
   included, so it is the one signal that stops an attempt whose runner
   attached.
 
   A runner that ended on its own is the one stop the attempt closes the
   run for: the worker service reports that runner's exit
-  (`stop_unclosed/2` naming it), nothing of the run is running any more,
-  and no caller asked for a kill (`stop_ended/1`), so the attempt closes
+  (`stop_unclosed/3` naming it), nothing of the run is running any more,
+  and no caller asked for a kill (`stop_ended/2`), so the attempt closes
   the run lost itself and tells its waiter the result. The waiter then
   neither kills a runner the worker service already reported ended nor
   counts that kill against the athanor: a crash, a memory kill or a
@@ -123,7 +123,7 @@ defmodule Opus.Attempt do
   A run's row is ended under its attempt by a cancel, a lapse or its
   parent's end, which settles it in its own transaction
   (`Arca.Execution.settle_descendants!/2`). The attempt owns what follows
-  for itself: whoever ended the row tells it (`stop_ended/1`), and its own
+  for itself: whoever ended the row tells it (`stop_ended/2`), and its own
   check reads its row each second and acts at the second reading that
   finds it ended, so a closer that died after its commit leaves nothing
   held. The second reading leaves a living closer its usual time to tell
@@ -136,13 +136,13 @@ defmodule Opus.Attempt do
   once that start has answered. One whose runner attached asks its worker
   service to kill what runs the run (`c:Prima.WorkerAPI.kill/1`), once,
   and counts a kill that found a runner against the athanor
-  (`note_unreaped/2`); it gives back its invoke-budget slot and charge
+  (`note_unreaped/3`); it gives back its invoke-budget slot and charge
   row; and it answers its waiter, if it has one, as the row stands
   (`Opus.Close.lost/1`, which writes nothing over an ended row), so the
   waiter neither writes nor kills. It stops at once when its worker
   service holds nothing of the run (a child admitted for a runner that
   never learned of it), and otherwise at the report of that runner's end
-  (`stop_unclosed/2`), since its execution slot counts work the runner may
+  (`stop_unclosed/3`), since its execution slot counts work the runner may
   still be doing. A kill its worker service did not answer is asked again
   at the next check.
 
@@ -165,7 +165,7 @@ defmodule Opus.Attempt do
   An attempt holds the grant its run was admitted under
   (`Prima.ExecutionGrant`), which its row stores. Every effect a call asks
   for is admitted only while that grant stands
-  (`Sanctum.ExecutionStanding.verify/1`), checked in the same transaction
+  (`Sanctum.ExecutionStanding.verify/2`), checked in the same transaction
   as the row's hold. Five effects write no row, and are checked in a
   read transaction that takes no write lock
   (`Arca.Repo.read_transaction/1`): a storage read, list or exists, an
@@ -176,7 +176,7 @@ defmodule Opus.Attempt do
   value attached to one (`{:attached, value}`). Every other effect is
   checked in a locking transaction (`Arca.Repo.locking_transaction/2`):
   attach and the vault fields it projects, a keyed child's re-handed
-  fields (`admitted/2`), `complete`, `push_deltas`, `oauth_token`, storage
+  fields (`admitted/3`), `complete`, `push_deltas`, `oauth_token`, storage
   writes, appends and deletes, denials, children and catalog tools. A
   call under a grant that no longer stands (its athanor was archived,
   whether or not anyone heard) is `lost` and stops the attempt without
@@ -192,6 +192,7 @@ defmodule Opus.Attempt do
   text or what its last call carried.
   """
 
+  use Prima.InstanceParticipant
   use GenServer, restart: :temporary
 
   require Logger
@@ -375,7 +376,7 @@ defmodule Opus.Attempt do
   attempt takes over), `:charge` (the charge row that
   slot holds, `%{id: charge_id}`) and `:assignment` (what the run's
   assignment is signed from, `t:Opus.Assignments.admitted/0`,
-  which `admitted/2` answers to the runner holding the claim), `:grant`
+  which `admitted/3` answers to the runner holding the claim), `:grant`
   (the `Prima.ExecutionGrant` the run was admitted under; without one,
   every effect is refused).
 
@@ -398,17 +399,29 @@ defmodule Opus.Attempt do
   end
 
   @doc false
+  # The registration's value carries the CYFR the attempt acts in (its
+  # admission context's), so a lookup answers only for its own.
   def start_link(opts) do
-    via = {:via, Registry, {@registry, Keyword.fetch!(opts, :execution_id), opts[:attempt]}}
+    %Context{instance: %Prima.Instance{} = instance} = Keyword.fetch!(opts, :ctx)
+    value = {instance, opts[:attempt]}
+    via = {:via, Registry, {@registry, Keyword.fetch!(opts, :execution_id), value}}
     GenServer.start_link(__MODULE__, opts, name: via)
   end
 
-  @doc "The process of the open attempt of `execution_id`, or nil."
-  @spec whereis(String.t()) :: pid() | nil
-  def whereis(execution_id) when is_binary(execution_id) do
+  @doc """
+  The live process of the open attempt of `execution_id` in `instance`, or
+  nil: an attempt of another CYFR, or of another opening of this one, is
+  none, and so is one that has exited, which the registry may still list
+  until it has handled the exit.
+  """
+  @spec whereis(Prima.Instance.t(), String.t()) :: pid() | nil
+  def whereis(%Prima.Instance{} = instance, execution_id) when is_binary(execution_id) do
     case Registry.lookup(@registry, execution_id) do
-      [{pid, _}] -> pid
-      [] -> nil
+      [{pid, {registered, _attempt}}] ->
+        if Prima.Instance.same?(registered, instance) and Process.alive?(pid), do: pid
+
+      [] ->
+        nil
     end
   end
 
@@ -445,9 +458,13 @@ defmodule Opus.Attempt do
   is; a queued one re-reads its row when its slot is granted, and the
   check reads it again.
   """
-  @spec stop_ended(String.t()) :: :ok
-  def stop_ended(execution_id) when is_binary(execution_id),
-    do: GenServer.cast(via(execution_id), :stop_ended)
+  @spec stop_ended(Prima.Instance.t(), String.t()) :: :ok
+  def stop_ended(%Prima.Instance{} = instance, execution_id) when is_binary(execution_id) do
+    case whereis(instance, execution_id) do
+      nil -> :ok
+      pid -> GenServer.cast(pid, :stop_ended)
+    end
+  end
 
   @doc """
   Close the run of the attempt `pid` failed with `sentence`, for a run
@@ -520,11 +537,12 @@ defmodule Opus.Attempt do
   another attempt, fence or worker service, or an attempt that is not open,
   is `:lost`.
   """
-  @spec attach(String.t(), caller()) ::
+  @spec attach(Prima.Instance.t(), String.t(), caller()) ::
           {:ok, %{optional(String.t()) => String.t()}}
           | {:error, :lost | :replayed | {:setup_required, map()}}
-  def attach(execution_id, caller) when is_binary(execution_id) and is_map(caller) do
-    call(execution_id, {:attach, caller})
+  def attach(%Prima.Instance{} = instance, execution_id, caller)
+      when is_binary(execution_id) and is_map(caller) do
+    call(instance, execution_id, {:attach, caller})
   end
 
   @doc """
@@ -534,7 +552,7 @@ defmodule Opus.Attempt do
   presented before, and the attempt row must still be held by it
   (`Arca.ExecutionAttempts.held?/4`). A caller that fails the first two is
   `:lost`; a row no longer held stops the attempt and is `:ended` when
-  another write ended it under the caller's claim (`ended?/1`), else
+  another write ended it under the caller's claim (`ended?/2`), else
   `:lost`; a store that cannot answer is `:unavailable`.
 
   - `:chain` answers what the run's guest's children and catalog tools are
@@ -556,7 +574,7 @@ defmodule Opus.Attempt do
   - `{:fail, outcome}` closes the run failed with the outcome's error:
     `{:ok, message}`, the failure as the close recorded it, masked. An
     `abandoned` outcome is first counted against the athanor as a kill
-    whose native work may still run (`note_unreaped/2`), and closes
+    whose native work may still run (`note_unreaped/3`), and closes
     uncertain (`Opus.Close.abandoned/3`): what the run did is not known.
   - `{:push_deltas, deltas}` emits each delta's event on the attempt's
     stream, masked with its set: `{:ok, replies}`, one reply per delta, the
@@ -589,13 +607,17 @@ defmodule Opus.Attempt do
   An outcome or delta naming another attempt than the caller's is refused
   without closing anything.
   """
-  @spec call(String.t(), caller(), op()) :: term()
-  def call(execution_id, caller, op) when is_binary(execution_id) and is_map(caller) do
-    GenServer.call(via(execution_id), {:call, caller, op}, :infinity)
+  @spec call(Prima.Instance.t(), String.t(), caller(), op()) :: term()
+  def call(%Prima.Instance{} = instance, execution_id, caller, op)
+      when is_binary(execution_id) and is_map(caller) do
+    case whereis(instance, execution_id) do
+      nil -> {:error, gone(instance, caller)}
+      pid -> GenServer.call(pid, {:call, caller, op}, :infinity)
+    end
   catch
     # No process holds the attempt here: its row ended under the caller's
-    # claim (`ended?/1`), or the claim is gone.
-    :exit, _reason -> {:error, gone(caller)}
+    # claim (`ended?/2`), or the claim is gone.
+    :exit, _reason -> {:error, gone(instance, caller)}
   end
 
   @typedoc """
@@ -621,7 +643,7 @@ defmodule Opus.Attempt do
 
   @doc """
   Whether another write already ended the attempt a host call's verified
-  header names while its runner held it: the attempt's row is terminal
+  header names, in `instance`, while its runner held it: the attempt's row is terminal
   (`Prima.ExecutionState.terminal_attempt_states/0`: a cancel, a lapse,
   its parent's close, or its own close), at the header's fence and claimed
   by the header's runner. `false` when the claim is gone (another fence,
@@ -629,15 +651,20 @@ defmodule Opus.Attempt do
   the store cannot answer. The HostAPI answers such a call `ended`
   (`Prima.HostAPI`), and `lost` only when the claim is gone.
   """
-  @spec ended?(%{
+  @spec ended?(Prima.Instance.t(), %{
           required(:athanor_id) => String.t(),
           required(:attempt) => String.t(),
           required(:fence) => pos_integer(),
           required(:runner) => String.t(),
           optional(atom()) => term()
         }) :: boolean() | :unavailable
-  def ended?(%{athanor_id: athanor_id, attempt: attempt, fence: fence, runner: runner}) do
-    case Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(athanor_id), attempt) do
+  def ended?(%Prima.Instance{} = instance, %{
+        athanor_id: athanor_id,
+        attempt: attempt,
+        fence: fence,
+        runner: runner
+      }) do
+    case Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(instance, athanor_id), attempt) do
       %{state: state, fence: ^fence, claimed_by: ^runner} ->
         state in @terminal_attempt_states
 
@@ -650,7 +677,7 @@ defmodule Opus.Attempt do
   end
 
   @doc """
-  What the attempt of `execution_id` was admitted with, for the runner
+  What the attempt of `execution_id` in `instance` was admitted with, for the runner
   that holds its claim to be handed it again: what its assignment is
   signed from (`t:Opus.Assignments.admitted/0`, the `:assignment`
   it was opened with) and the secrets its attach unsealed. `holder` must
@@ -660,23 +687,24 @@ defmodule Opus.Attempt do
   runner holds, is `{:error, :lost}`; a store that cannot answer is
   `{:error, :unavailable}`.
   """
-  @spec admitted(String.t(), holder()) ::
+  @spec admitted(Prima.Instance.t(), String.t(), holder()) ::
           {:ok, %{assignment: Opus.Assignments.admitted(), secrets: map()}}
           | {:error, :lost | :unavailable}
-  def admitted(execution_id, %{runner: runner} = holder)
+  def admitted(%Prima.Instance{} = instance, execution_id, %{runner: runner} = holder)
       when is_binary(execution_id) and is_binary(runner) do
-    call(execution_id, {:admitted, holder})
+    call(instance, execution_id, {:admitted, holder})
   end
 
   @doc """
-  Stop the open attempt `attempt` held by `holder`: its runner exited, or
-  its row lapsed. An attempt held by another service, boot or runner, or
-  none open, is left alone.
+  Stop the open attempt `attempt` of `instance` held by `holder`: its
+  runner exited, or its row lapsed. An attempt held by another service,
+  boot or runner, one of another CYFR or opening, or none open, is left
+  alone.
 
   A `holder` naming a runner is a worker service's report of that runner's
   exit (`Opus.Host.runner_exited/2`), so nothing of the run is
   running any more. Unless a caller ended the row first and is killing what
-  ran it (`stop_ended/1`), such an attempt closes the run lost
+  ran it (`stop_ended/2`), such an attempt closes the run lost
   (`Opus.Close.lost/2`), saying that it ran out of memory where the
   holder's `memory` names the limit that ended its runner
   (`Opus.Lapse.ended_for_memory/1`), and tells its waiter the result, which
@@ -694,10 +722,13 @@ defmodule Opus.Attempt do
   of the keeper's refusal of the runner, or answers the row as it stands
   if that ended.
   """
-  @spec stop_unclosed(String.t(), holder()) :: :ok
-  def stop_unclosed(attempt, %{boot_id: boot_id} = holder)
+  @spec stop_unclosed(Prima.Instance.t(), String.t(), holder()) :: :ok
+  def stop_unclosed(%Prima.Instance{} = instance, attempt, %{boot_id: boot_id} = holder)
       when is_binary(attempt) and is_binary(boot_id) do
-    for pid <- Registry.select(@registry, [{{:_, :"$1", attempt}, [], [:"$1"]}]) do
+    held =
+      Registry.select(@registry, [{{:_, :"$1", {:"$2", attempt}}, [], [{{:"$1", :"$2"}}]}])
+
+    for {pid, registered} <- held, Prima.Instance.same?(registered, instance) do
       try do
         GenServer.call(pid, {:stop_unclosed, attempt, holder}, :infinity)
       catch
@@ -709,18 +740,18 @@ defmodule Opus.Attempt do
   end
 
   @doc """
-  Count a kill of `execution_id` whose native work may still run against
-  `tenant`'s execution slots (`Prima.Slots.note_unreaped/3`), and emit
+  Count a kill of `instance`'s `execution_id` whose native work may still
+  run against `tenant`'s execution slots (`Prima.Slots.note_unreaped/3`), and emit
   `[:cyfr, :opus, :execution, :unreaped_kill]` with the tenant's live
   count. From any process: a cancel runs in the canceller's, never the
   holder's, and the note is acknowledged before the kill it precedes. A
   nil tenant charges nobody; a kill the slots could not be told of is
   uncharged, and logged by execution.
   """
-  @spec note_unreaped(String.t() | nil, String.t()) :: :ok
-  def note_unreaped(nil, _execution_id), do: :ok
+  @spec note_unreaped(Prima.Instance.t(), String.t() | nil, String.t()) :: :ok
+  def note_unreaped(%Prima.Instance{}, nil, _execution_id), do: :ok
 
-  def note_unreaped(tenant, execution_id) when is_binary(tenant) do
+  def note_unreaped(%Prima.Instance{}, tenant, execution_id) when is_binary(tenant) do
     case Slots.note_unreaped(@slots, tenant, execution_id) do
       {:ok, count} ->
         :telemetry.execute(
@@ -739,13 +770,14 @@ defmodule Opus.Attempt do
     :ok
   end
 
-  defp call(execution_id, message) do
-    GenServer.call(via(execution_id), message, :infinity)
+  defp call(instance, execution_id, message) do
+    case whereis(instance, execution_id) do
+      nil -> {:error, :lost}
+      pid -> GenServer.call(pid, message, :infinity)
+    end
   catch
     :exit, _reason -> {:error, :lost}
   end
-
-  defp via(execution_id), do: {:via, Registry, {@registry, execution_id}}
 
   # ---------------------------------------------------------------------------
   # Server
@@ -800,7 +832,8 @@ defmodule Opus.Attempt do
       charge: Keyword.get(opts, :charge),
       assignment: Keyword.get(opts, :assignment),
       grant: Keyword.get(opts, :grant),
-      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner),
+      held_invoke:
+        take_over_invoke(ctx.instance, Keyword.get(opts, :held_invoke), authority, owner),
       activation: Keyword.get(opts, :activation)
     }
 
@@ -810,13 +843,13 @@ defmodule Opus.Attempt do
 
   # The waiter holds the slot under the invoke-budget guard until here; a
   # waiter that died first had its slot given back already.
-  defp take_over_invoke(slot, authority, owner) when is_binary(slot) do
-    if Sanctum.Authority.take_over_invoke(authority, slot, owner) == :ok, do: slot
+  defp take_over_invoke(instance, slot, authority, owner) when is_binary(slot) do
+    if Sanctum.Authority.take_over_invoke(instance, authority, slot, owner) == :ok, do: slot
   end
 
-  defp take_over_invoke(nil, _authority, _owner), do: nil
+  defp take_over_invoke(_instance, nil, _authority, _owner), do: nil
 
-  # A row can end before its attempt is registered, where no `stop_ended/1`
+  # A row can end before its attempt is registered, where no `stop_ended/2`
   # finds it: a parent's end waits on the lock its child's admission
   # holds, and lands as that admission commits. So the row is read before
   # the wait as well as at the grant, and every row that ends later finds a
@@ -853,7 +886,7 @@ defmodule Opus.Attempt do
     case Registry.register(
            Opus.Registry,
            state.execution_id,
-           {:dispatched, state.worker}
+           {state.ctx.instance, {:dispatched, state.worker}}
          ) do
       {:ok, _owner} ->
         Process.demonitor(state.owner, [:flush])
@@ -940,7 +973,9 @@ defmodule Opus.Attempt do
   end
 
   defp acts?(%__MODULE__{activation: nil}), do: false
-  defp acts?(%__MODULE__{activation: activation}), do: Arca.ControlPlane.owner?(activation)
+
+  defp acts?(%__MODULE__{ctx: ctx, activation: activation}),
+    do: Arca.ControlPlane.owner?(ctx.instance, activation)
 
   # The vault fields are projected, and projected again to the runner
   # already attached, only under a grant that stands: the claim the runner
@@ -978,9 +1013,9 @@ defmodule Opus.Attempt do
   end
 
   # What a call on a row no longer held answers: `ended` when another
-  # write ended it under the caller's claim (`ended?/1`), else `lost`.
-  defp gone(caller) do
-    case ended?(caller) do
+  # write ended it under the caller's claim (`ended?/2`), else `lost`.
+  defp gone(instance, caller) do
+    case ended?(instance, caller) do
       true -> :ended
       false -> :lost
       :unavailable -> :unavailable
@@ -1122,7 +1157,12 @@ defmodule Opus.Attempt do
 
   defp give_back_budget(state) do
     if state.held_invoke,
-      do: Sanctum.Authority.release_invoke(state.authority.budget.id, state.held_invoke)
+      do:
+        Sanctum.Authority.release_invoke(
+          state.ctx.instance,
+          state.authority.budget.id,
+          state.held_invoke
+        )
 
     if state.charge, do: give_back_charge(state)
     %{state | held_invoke: nil, charge: nil}
@@ -1146,9 +1186,9 @@ defmodule Opus.Attempt do
   defp kill_ended(%__MODULE__{runner_killed: killed} = state) when killed != false, do: state
 
   defp kill_ended(state) do
-    case Opus.WorkerClient.kill(state.worker, state.execution_id) do
+    case Opus.WorkerClient.kill(state.ctx.instance, state.worker, state.execution_id) do
       :ok ->
-        note_unreaped(state.ctx.athanor_id, state.execution_id)
+        note_unreaped(state.ctx.instance, state.ctx.athanor_id, state.execution_id)
         %{state | runner_killed: :killed}
 
       {:error, :not_found} ->
@@ -1327,10 +1367,10 @@ defmodule Opus.Attempt do
   defp kill_runner(%__MODULE__{slot: {:waiting, _holder, _from}}), do: :ok
 
   defp kill_runner(state) do
-    killed = Opus.WorkerClient.kill(state.worker, state.execution_id)
+    killed = Opus.WorkerClient.kill(state.ctx.instance, state.worker, state.execution_id)
 
     if killed == :ok and is_binary(state.claimed_by),
-      do: note_unreaped(state.ctx.athanor_id, state.execution_id)
+      do: note_unreaped(state.ctx.instance, state.ctx.athanor_id, state.execution_id)
 
     :ok
   end
@@ -1526,7 +1566,7 @@ defmodule Opus.Attempt do
   # effects that write no row are checked.
   defp held(state, caller, {:question, _texts}) do
     case Arca.ExecutionAttempts.live?(
-           Prima.Actor.in_athanor(caller.athanor_id),
+           Prima.Actor.in_athanor(state.ctx.instance, caller.athanor_id),
            caller.attempt,
            caller.fence,
            caller.runner,
@@ -1540,7 +1580,7 @@ defmodule Opus.Attempt do
 
   defp held(state, caller, :chain) do
     case Arca.ExecutionAttempts.live?(
-           Prima.Actor.in_athanor(caller.athanor_id),
+           Prima.Actor.in_athanor(state.ctx.instance, caller.athanor_id),
            caller.attempt,
            caller.fence,
            caller.runner,
@@ -1553,9 +1593,9 @@ defmodule Opus.Attempt do
   end
 
   # A failure retires the run: it needs the hold, never a standing grant.
-  defp held(_state, caller, {:fail, _outcome}) do
+  defp held(state, caller, {:fail, _outcome}) do
     case Arca.ExecutionAttempts.held?(
-           Prima.Actor.in_athanor(caller.athanor_id),
+           Prima.Actor.in_athanor(state.ctx.instance, caller.athanor_id),
            caller.attempt,
            caller.fence,
            caller.runner
@@ -1568,7 +1608,7 @@ defmodule Opus.Attempt do
 
   defp held(state, caller, op) do
     case Arca.ExecutionAttempts.held?(
-           Prima.Actor.in_athanor(caller.athanor_id),
+           Prima.Actor.in_athanor(state.ctx.instance, caller.athanor_id),
            caller.attempt,
            caller.fence,
            caller.runner,
@@ -1597,7 +1637,10 @@ defmodule Opus.Attempt do
   # The grant contract's inputs for this attempt's effects
   # (`Arca.ExecutionStanding`).
   defp standing(state),
-    do: [grant: state.grant || :missing, verify: &Sanctum.ExecutionStanding.verify/1]
+    do: [
+      grant: state.grant || :missing,
+      verify: &Sanctum.ExecutionStanding.verify(state.ctx.instance, &1)
+    ]
 
   defp run(:chain, state) do
     chain = %{
@@ -1651,7 +1694,8 @@ defmodule Opus.Attempt do
   # runtime's message.
   defp run({:fail, %Outcome{status: :failed} = outcome}, state) do
     if names_outcome?(state, outcome) do
-      if outcome.abandoned, do: note_unreaped(state.ctx.athanor_id, state.execution_id)
+      if outcome.abandoned,
+        do: note_unreaped(state.ctx.instance, state.ctx.athanor_id, state.execution_id)
 
       state = recording(state, outcome)
 

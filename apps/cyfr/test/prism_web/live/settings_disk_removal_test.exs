@@ -25,14 +25,17 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
     assert_receive {:control, "hello", _hello, _fields}, 2_000
     assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(ops.user_id)
+
+    {:ok, own} =
+      Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), ops.user_id)
 
     admin =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: ops.user_id,
         athanor_id: own.id,
         permissions: [:*],
@@ -43,9 +46,12 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     mira = test_user()
     record_namespace!(mira)
-    {:ok, mira_row} = Users.get(mira.user_id)
-    {:ok, _} = Sanctum.Door.Store.deny("person", mira.user_id, ops.user_id)
-    {:ok, _} = Users.deny(mira_row)
+    {:ok, mira_row} = Users.get(Arca.Test.SuiteBoot.instance(), mira.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.deny(Arca.Test.SuiteBoot.instance(), "person", mira.user_id, ops.user_id)
+
+    {:ok, _} = Users.deny(Arca.Test.SuiteBoot.instance(), mira_row)
 
     %{
       fake: fake,
@@ -99,9 +105,13 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     nobody =
       "per_" <> Prima.Digest.sha256_hex("never-joined-#{System.unique_integer([:positive])}")
 
-    {:ok, _} = Sanctum.Door.Store.deny("identifier", nobody, ops.user_id)
+    {:ok, _} =
+      Sanctum.Door.Store.deny(Arca.Test.SuiteBoot.instance(), "identifier", nobody, ops.user_id)
+
     allowed = "per_" <> Prima.Digest.sha256_hex("allowed-#{System.unique_integer([:positive])}")
-    {:ok, _} = Sanctum.Door.Store.allow("identifier", allowed, ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "identifier", allowed, ops.user_id)
 
     view = mount!(setup)
 

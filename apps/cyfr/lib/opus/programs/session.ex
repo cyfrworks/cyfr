@@ -3,7 +3,7 @@
 
 defmodule Opus.Programs.Session do
   @moduledoc """
-  The session routes of `Prima.LocusBackends`: `open/2` and the close
+  The session routes of `Prima.LocusBackends`: `open/3` and the close
   route (`close/3`), which the box alone speaks, each for one lifetime
   under the grant of the version in its name
   (`Opus.Programs.Box`, "Sessions"); and what a holder speaks under the
@@ -33,7 +33,8 @@ defmodule Opus.Programs.Session do
   abandoned, for at most 60 s or to the open's own deadline
   (`within_ms`), whichever comes first, then ends `:packs_unready`; the
   archive it built is put again, the set not read again. The packs are
-  read under the grant's athanor, the one the requests are signed for. The open
+  read under the grant's athanor, the one the requests are signed for, in
+  the CYFR the open is made for. The open
   then names as its `packs` the digest the `held` answer named: the one
   read, but for an open of a lifetime whose session lives, which the
   service holds at the generation that session's open named, packs changed
@@ -91,7 +92,8 @@ defmodule Opus.Programs.Session do
   def busy_bounds, do: %{every_ms: @busy_every_ms, wait_ms: @busy_wait_ms}
 
   @doc """
-  Open the session of `params.lifetime`: the service answers the process running for
+  Open the session of `params.lifetime`, a lifetime of an owner of
+  `instance`: the service answers the process running for
   it, or starts its program with `argv`, mode `:run` on pipes and mode
   `:terminal` on a pseudo-terminal of `rows` by `cols`, in the kept home
   it names, with the person's packs held first when `loads_packs` (see
@@ -99,7 +101,7 @@ defmodule Opus.Programs.Session do
   wait for each answer, and `:within_ms` (default the same) the wait for
   another put of the person's.
   """
-  @spec open(grant(), %{
+  @spec open(Prima.Instance.t(), grant(), %{
           required(:lifetime) => Opus.Programs.Box.lifetime(),
           optional(:argv) => Opus.Programs.Words.t(),
           optional(:rows) => pos_integer(),
@@ -111,14 +113,14 @@ defmodule Opus.Programs.Session do
         }) ::
           {:ok, %{session: String.t(), resumed: boolean()}}
           | {:error, refusal() | :packs_unready | :packs_moved}
-  def open(grant, %{lifetime: lifetime} = params) do
+  def open(%Prima.Instance{} = instance, grant, %{lifetime: lifetime} = params) do
     timeout_ms = Map.get(params, :timeout_ms, @open_timeout_ms)
     argv = params |> Map.get(:argv, Opus.Programs.Words.new([])) |> Opus.Programs.Words.list()
 
     until = now_ms() + Map.get(params, :within_ms, timeout_ms)
     loads_packs = Map.get(params, :loads_packs, false)
 
-    with {:ok, packs} <- packs(grant, lifetime, loads_packs, timeout_ms, until),
+    with {:ok, packs} <- packs(instance, grant, lifetime, loads_packs, timeout_ms, until),
          message =
            base(:open, grant)
            |> Map.merge(of_lifetime(lifetime))
@@ -135,12 +137,13 @@ defmodule Opus.Programs.Session do
 
   # The digest the open names, the one the service holds for the
   # lifetime; nil for a program that loads no packs. Read under the grant's
-  # athanor, which the requests are signed for. `until` is the open's own
-  # deadline (monotonic milliseconds), which ends a wait for another put.
-  defp packs(_grant, _lifetime, false, _timeout_ms, _until), do: {:ok, nil}
+  # athanor of `instance`, which the requests are signed for. `until` is
+  # the open's own deadline (monotonic milliseconds), which ends a wait for
+  # another put.
+  defp packs(_instance, _grant, _lifetime, false, _timeout_ms, _until), do: {:ok, nil}
 
-  defp packs(grant, lifetime, true, timeout_ms, until) do
-    ctx = Sanctum.Context.internal(athanor_id: grant.athanor, scope: :athanor)
+  defp packs(instance, grant, lifetime, true, timeout_ms, until) do
+    ctx = Sanctum.Context.internal(instance, athanor_id: grant.athanor, scope: :athanor)
 
     start = %{
       grant: grant,

@@ -7,17 +7,17 @@ defmodule Sanctum.Provisioning do
   what it is allowed to run once it is, and what the row says went wrong.
 
   A person's own athanor is minted inside their admission's transaction
-  (`mint_personal/1`, called by `Sanctum.Newcomer`): a person needs no
+  (`mint_personal/2`, called by `Sanctum.Newcomer`): a person needs no
   registry, no namespace and no claim to have one, and a cap that refuses
   it refuses the admission before the person's row
-  (`personal_admissible/0`), so no person is made without the athanor. It
+  (`personal_admissible/1`), so no person is made without the athanor. It
   is filled after the admission commits, and again the first time something
   reads its bundle while it is unfilled (`start_provisioning/1`).
   Provisioning is idempotent — `provisioned_at`
   marks completion and every step tolerates being repeated — and loud: a
   failure leaves the row unprovisioned with its step and reason on the row
   (`provisioning_failure`), and the next read of the bundle or the next
-  sign-in tries again (`after_sign_in/1`).
+  sign-in tries again (`after_sign_in/2`).
 
   ## What this module does, and what it does not
 
@@ -28,7 +28,7 @@ defmodule Sanctum.Provisioning do
   bootstrap** the fill mints, the **readiness and failure writes** on the
   row, and the **tenancy writes** that mint a person their own athanor. It
   asks for the fill through the entry-facts port
-  (`Sanctum.Consent.Entries.fill/3`), which the Compendium
+  (`Sanctum.Consent.Entries.fill/4`), which the Compendium
   implements; nothing here names it. The port is asked with no transaction
   open, because the fill calls back down into this module for the claim
   and the consents.
@@ -42,7 +42,7 @@ defmodule Sanctum.Provisioning do
   fence. What differs per entry point is what it does when the claim is
   held:
 
-    * `after_sign_in/1`'s personal fill (`sign_in`): the row and the seat
+    * `after_sign_in/2`'s personal fill (`sign_in`): the row and the seat
       were written by the admission. The sign-in runs the fill's local
       half in its own request, under the claim and before the person's
       session exists, which mints the shipped entries' baseline
@@ -57,14 +57,14 @@ defmodule Sanctum.Provisioning do
       answer — filled, filling, failed — and ask for a fill only when
       nothing holds the claim and no fill failed within the last minute.
       Readers that ask at once coalesce on the claim.
-    * `provision/2`, behind the explicit `athanor.provision`
+    * `provision/3`, behind the explicit `athanor.provision`
       (`provision`): asks for an attempt and answers where the athanor
       stands once it has run. No backoff: a person who asks is never told
       to wait out a failure, and a claim another attempt holds answers
       `{:error, :provisioning_busy}` rather than queueing behind it.
     * `Compendium.Provisioning`'s `install_shipped/2` (`install_shipped`)
       and `sync_seeds/0` (`seed_sync`) take the claim through
-      `under_claim/3` and `await_claim/5` here.
+      `under_claim/4` and `await_claim/6` here.
 
   The claim is taken under the open activation's own slot
   (`Arca.ControlPlane.member_slot/0`), verified live in the claim's
@@ -152,16 +152,16 @@ defmodule Sanctum.Provisioning do
 
   @doc """
   Called after an admission commits, at every later sign-in, and whenever
-  the person's namespace is recorded (`Sanctum.SignIn.record_namespace/2`):
+  the person's namespace is recorded (`Sanctum.SignIn.record_namespace/3`):
   asks for the fill of their own athanor while it is unfilled, whose local
   half runs in this call (the moduledoc's entry points). Mints no athanor:
-  a person's athanor is their admission's (`mint_personal/1`).
+  a person's athanor is their admission's (`mint_personal/2`).
   """
-  @spec after_sign_in(String.t()) :: :ok
-  def after_sign_in(user_id) when is_binary(user_id) do
-    case Athanors.get_by_owner(user_id) do
+  @spec after_sign_in(Prima.Instance.t(), String.t()) :: :ok
+  def after_sign_in(instance, user_id) when is_binary(user_id) do
+    case Athanors.get_by_owner(instance, user_id) do
       {:ok, %{status: "active"} = athanor} ->
-        fill_after_sign_in(athanor, person_ctx(user_id, athanor.id))
+        fill_after_sign_in(instance, athanor, person_ctx(instance, user_id, athanor.id))
 
       _none ->
         :ok
@@ -170,8 +170,10 @@ defmodule Sanctum.Provisioning do
     :ok
   end
 
-  defp fill_after_sign_in(%{provisioned_at: %DateTime{}}, _ctx), do: :ok
-  defp fill_after_sign_in(athanor, ctx), do: request_fill(athanor, ctx, "sign_in")
+  defp fill_after_sign_in(_instance, %{provisioned_at: %DateTime{}}, _ctx), do: :ok
+
+  defp fill_after_sign_in(instance, athanor, ctx),
+    do: request_fill(instance, athanor, ctx, "sign_in")
 
   @doc """
   Mint the person's own athanor inside their admission's transaction
@@ -180,22 +182,22 @@ defmodule Sanctum.Provisioning do
   owned by the person. Writes only through Arca and makes no network
   call; its refusal rolls the admission back.
 
-  It counts no cap: the admission asked `personal_admissible/0` before
+  It counts no cap: the admission asked `personal_admissible/1` before
   the person's row, or made the installation's administrator.
 
   `athanor_id`, when given, is the id the athanor takes: the one a
   protected device's enrollment reserved, which its challenge and
   certificate already name (`Sanctum.DeviceUnlock`).
   """
-  @spec mint_personal(Sanctum.Tenancy.Users.user(), String.t() | nil) ::
+  @spec mint_personal(Prima.Instance.t(), Sanctum.Tenancy.Users.user(), String.t() | nil) ::
           {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
-  def mint_personal(%{id: user_id} = user, athanor_id \\ nil) do
+  def mint_personal(instance, %{id: user_id} = user, athanor_id \\ nil) do
     name = personal_name(user)
     attrs = %{name: name, owner_user_id: user_id, created_by: user_id}
     attrs = if is_binary(athanor_id), do: Map.put(attrs, :id, athanor_id), else: attrs
 
     with {:ok, slugs} <- Athanors.person_slugs(user[:namespace], name) do
-      Athanors.create_personal(attrs, slugs)
+      Athanors.create_personal(instance, attrs, slugs)
     end
   end
 
@@ -205,16 +207,16 @@ defmodule Sanctum.Provisioning do
   (`Sanctum.Newcomer`, `Arca.Users.mint/3`'s `verify:`), so a refused
   admission writes no row: the mint rate, then the server cap, counted
   under the census lock the transaction then holds to its end
-  (`Sanctum.Tenancy.Athanors.personal_place/0`). `CYFR_MINT_PER_HOUR` bounds how fast
+  (`Sanctum.Tenancy.Athanors.personal_place/1`). `CYFR_MINT_PER_HOUR` bounds how fast
   people may arrive, and this is its only enforcement.
 
   The installation's first person, its administrator, is not asked: a
   server at capacity, or holding a mint rate it cannot use, must still be
   set up by the person who can act on it.
   """
-  @spec personal_admissible() :: :ok | {:error, term()}
-  def personal_admissible do
-    with :ok <- mint_allowed(), do: Athanors.personal_place()
+  @spec personal_admissible(Prima.Instance.t()) :: :ok | {:error, term()}
+  def personal_admissible(instance) do
+    with :ok <- mint_allowed(instance), do: Athanors.personal_place(instance)
   end
 
   @doc """
@@ -224,9 +226,9 @@ defmodule Sanctum.Provisioning do
   bundle itself.
   """
   @spec provisioned?(Context.t()) :: boolean()
-  def provisioned?(%Context{athanor_id: athanor_id})
+  def provisioned?(%Context{athanor_id: athanor_id, instance: instance})
       when is_binary(athanor_id) and athanor_id != "" do
-    match?({:ok, %{provisioned_at: %DateTime{}}}, Athanors.get(athanor_id))
+    match?({:ok, %{provisioned_at: %DateTime{}}}, Athanors.get(instance, athanor_id))
   end
 
   def provisioned?(_ctx), do: false
@@ -243,12 +245,14 @@ defmodule Sanctum.Provisioning do
   @spec start_provisioning(Context.t()) :: :ok
   def start_provisioning(%Context{athanor_id: athanor_id} = ctx)
       when is_binary(athanor_id) and athanor_id != "" do
-    case Athanors.get(athanor_id) do
+    case Athanors.get(ctx.instance, athanor_id) do
       {:ok, %{provisioned_at: %DateTime{}}} ->
         :ok
 
       {:ok, athanor} ->
-        if fill_state(athanor) == :unfilled, do: request_fill(athanor, ctx, "first_need")
+        if fill_state(ctx.instance, athanor) == :unfilled,
+          do: request_fill(ctx.instance, athanor, ctx, "first_need")
+
         :ok
 
       _ ->
@@ -270,10 +274,11 @@ defmodule Sanctum.Provisioning do
     * `:unavailable` — the claim could not be read, or there is no athanor.
   """
   @spec status(Context.t()) :: :ready | :filling | :failed | :unfilled | :unavailable
-  def status(%Context{athanor_id: athanor_id}) when is_binary(athanor_id) and athanor_id != "" do
-    case Athanors.get(athanor_id) do
+  def status(%Context{athanor_id: athanor_id, instance: instance})
+      when is_binary(athanor_id) and athanor_id != "" do
+    case Athanors.get(instance, athanor_id) do
       {:ok, %{provisioned_at: %DateTime{}}} -> :ready
-      {:ok, athanor} -> fill_state(athanor)
+      {:ok, athanor} -> fill_state(instance, athanor)
       _ -> :unavailable
     end
   end
@@ -285,17 +290,17 @@ defmodule Sanctum.Provisioning do
 
   # An unfilled athanor, by its claim. A reader never takes the claim: the
   # fill it asks for does, from its own task.
-  defp fill_state(%{id: athanor_id} = athanor) do
-    case Claims.current(actor(athanor_id)) do
+  defp fill_state(instance, %{id: athanor_id} = athanor) do
+    case Claims.current(actor(instance, athanor_id)) do
       {:ok, claim} ->
         cond do
-          Claims.live?(claim) -> :filling
-          recently_failed?(athanor, claim) -> :failed
+          Claims.live?(instance, claim) -> :filling
+          recently_failed?(instance, athanor, claim) -> :failed
           true -> :unfilled
         end
 
       {:error, :not_found} ->
-        if recently_failed?(athanor, nil), do: :failed, else: :unfilled
+        if recently_failed?(instance, athanor, nil), do: :failed, else: :unfilled
 
       {:error, _} ->
         :unavailable
@@ -307,15 +312,15 @@ defmodule Sanctum.Provisioning do
   # the reload's reads would start another attempt, fail the same way, and
   # announce again: a loop nobody asked for, from one failure.
   #
-  # Only automatic fills back off. `athanor.provision` reaches `provision/2`
+  # Only automatic fills back off. `athanor.provision` reaches `provision/3`
   # directly, so a person who asks is never told to wait.
-  defp recently_failed?(_athanor, %{outcome: "failed"} = claim),
-    do: Claims.age_ms(claim) < @retry_after_failure_ms
+  defp recently_failed?(instance, _athanor, %{outcome: "failed"} = claim),
+    do: Claims.age_ms(instance, claim) < @retry_after_failure_ms
 
-  defp recently_failed?(%{provisioning_failed_at: %DateTime{} = failed_at}, _claim),
+  defp recently_failed?(_instance, %{provisioning_failed_at: %DateTime{} = failed_at}, _claim),
     do: DateTime.diff(DateTime.utc_now(), failed_at, :millisecond) < @retry_after_failure_ms
 
-  defp recently_failed?(_athanor, _claim), do: false
+  defp recently_failed?(_instance, _athanor, _claim), do: false
 
   @doc """
   Ask for the fill if needed, and say whether the athanor can run a turn
@@ -353,14 +358,14 @@ defmodule Sanctum.Provisioning do
   why, and the outcome is on the row either way. A boot that installed no
   filler raises (`Sanctum.Consent.Entries.NotInstalledError`).
   """
-  @spec provision(Sanctum.Tenancy.Athanors.athanor(), Context.t() | nil) ::
+  @spec provision(Prima.Instance.t(), Sanctum.Tenancy.Athanors.athanor(), Context.t() | nil) ::
           {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
-  def provision(%{provisioned_at: %DateTime{}} = athanor, _ctx), do: {:ok, athanor}
+  def provision(_instance, %{provisioned_at: %DateTime{}} = athanor, _ctx), do: {:ok, athanor}
 
   # The port's fill answers :ok only for a hook's entry kinds, which start
   # in the background; the explicit verb answers where the athanor stands.
-  def provision(athanor, acting_ctx) do
-    case Sanctum.Consent.Entries.fill(athanor, acting_ctx, "provision") do
+  def provision(instance, athanor, acting_ctx) do
+    case Sanctum.Consent.Entries.fill(instance, athanor, acting_ctx, "provision") do
       {:ok, _athanor} = filled -> filled
       {:error, _reason} = refused -> refused
     end
@@ -369,9 +374,9 @@ defmodule Sanctum.Provisioning do
   # ---- the athanor's filler ---------------------------------------------------
 
   # A hook's fill: the Compendium answers `:ok` without waiting on a
-  # registry; a sign-in's local half has run by then (`after_sign_in/1`).
-  defp request_fill(athanor, acting_ctx, entry_kind) do
-    :ok = Sanctum.Consent.Entries.fill(athanor, acting_ctx, entry_kind)
+  # registry; a sign-in's local half has run by then (`after_sign_in/2`).
+  defp request_fill(instance, athanor, acting_ctx, entry_kind) do
+    :ok = Sanctum.Consent.Entries.fill(instance, athanor, acting_ctx, entry_kind)
   end
 
   # ---- the claim -------------------------------------------------------------
@@ -380,8 +385,8 @@ defmodule Sanctum.Provisioning do
   # (`Arca.ControlPlane.owner/0`, read at each take), and a token of the
   # attempt's own — never another opening's, and never another attempt's.
   # With no opening nothing is taken.
-  defp owner do
-    case Arca.ControlPlane.owner() do
+  defp owner(instance) do
+    case Arca.ControlPlane.owner(instance) do
       {:ok, activation} -> {:ok, activation <> "/" <> Prima.UUID7.generate_id("own")}
       :none -> {:error, :not_owner}
     end
@@ -391,19 +396,19 @@ defmodule Sanctum.Provisioning do
   The actor a claim on `athanor_id` is taken under. The claim is the
   athanor's, whoever acts: the actor names the tenant and nothing else.
   """
-  @spec actor(String.t()) :: Prima.Actor.t()
-  def actor(athanor_id), do: Context.actor(seed_ctx(athanor_id))
+  @spec actor(Prima.Instance.t(), String.t()) :: Prima.Actor.t()
+  def actor(instance, athanor_id), do: Context.actor(seed_ctx(instance, athanor_id))
 
   @doc """
   Try the athanor's claim once and run `fun` holding it. A held claim is
   answered as in progress at once, never waited out.
   """
-  @spec under_claim(String.t(), String.t(), (claim() -> result)) ::
+  @spec under_claim(Prima.Instance.t(), String.t(), String.t(), (claim() -> result)) ::
           result | {:error, :provisioning_busy} | {:error, term()}
         when result: term()
-  def under_claim(athanor_id, entry_kind, fun) when is_function(fun, 1) do
-    case take_claim(athanor_id, entry_kind) do
-      {:ok, claim} -> held(actor(athanor_id), claim, fun)
+  def under_claim(instance, athanor_id, entry_kind, fun) when is_function(fun, 1) do
+    case take_claim(instance, athanor_id, entry_kind) do
+      {:ok, claim} -> held(actor(instance, athanor_id), claim, fun)
       {:error, _} = error -> error
     end
   end
@@ -411,14 +416,14 @@ defmodule Sanctum.Provisioning do
   @doc """
   Take the athanor's claim once, under this member's own slot, without
   holding it: no keeper renews or releases what this takes, so its lease
-  is the bound. `under_claim/3` takes the claim here and holds it.
+  is the bound. `under_claim/4` takes the claim here and holds it.
   """
-  @spec take_claim(String.t(), String.t()) ::
+  @spec take_claim(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, claim()} | {:error, :provisioning_busy | :not_owner} | {:error, term()}
-  def take_claim(athanor_id, entry_kind) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
-         {:ok, owner} <- owner() do
-      case Claims.claim(actor(athanor_id), owner, entry_kind, @lease_ms, slot) do
+  def take_claim(instance, athanor_id, entry_kind) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
+         {:ok, owner} <- owner(instance) do
+      case Claims.claim(actor(instance, athanor_id), owner, entry_kind, @lease_ms, slot) do
         {:ok, claim} -> {:ok, Map.put(claim, :slot, slot)}
         {:busy, _claim} -> {:error, :provisioning_busy}
         {:error, _} = error -> error
@@ -432,11 +437,19 @@ defmodule Sanctum.Provisioning do
   to, so it waits — but one held athanor must not keep the boot from the
   next, which is what the bound is for.
   """
-  @spec await_claim(String.t(), String.t(), non_neg_integer(), pos_integer(), (claim() -> result)) ::
+  @spec await_claim(
+          Prima.Instance.t(),
+          String.t(),
+          String.t(),
+          non_neg_integer(),
+          pos_integer(),
+          (claim() -> result)
+        ) ::
           result | {:error, :provisioning_busy} | {:error, term()}
         when result: term()
-  def await_claim(athanor_id, entry_kind, wait_ms, poll_ms, fun) when is_function(fun, 1) do
-    actor = actor(athanor_id)
+  def await_claim(instance, athanor_id, entry_kind, wait_ms, poll_ms, fun)
+      when is_function(fun, 1) do
+    actor = actor(instance, athanor_id)
 
     with {:ok, claim} <- wait_for_claim(actor, entry_kind, now_ms() + wait_ms, poll_ms) do
       held(actor, claim, fun)
@@ -449,8 +462,8 @@ defmodule Sanctum.Provisioning do
   # not), and a round never names an earlier opening's owner. The round
   # that wins keeps the slot and the owner it won under.
   defp wait_for_claim(actor, entry_kind, deadline, poll_ms) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
-         {:ok, owner} <- owner() do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
+         {:ok, owner} <- owner(actor.instance) do
       case Claims.claim(actor, owner, entry_kind, @lease_ms, slot) do
         {:ok, claim} ->
           {:ok, Map.put(claim, :slot, slot)}
@@ -747,9 +760,9 @@ defmodule Sanctum.Provisioning do
   Whether the athanor's claim still reads this attempt's owner and fence,
   asked before a write the claim's own settle cannot carry.
   """
-  @spec holding(String.t(), claim()) :: :ok | {:error, :claim_lost}
-  def holding(athanor_id, claim) when is_binary(athanor_id),
-    do: holding_actor(actor(athanor_id), claim)
+  @spec holding(Prima.Instance.t(), String.t(), claim()) :: :ok | {:error, :claim_lost}
+  def holding(instance, athanor_id, claim) when is_binary(athanor_id),
+    do: holding_actor(actor(instance, athanor_id), claim)
 
   defp holding_actor(actor, claim) do
     case Claims.current(actor) do
@@ -768,17 +781,17 @@ defmodule Sanctum.Provisioning do
   the row's `provisioned_at`, with any earlier failure forgotten, lands in
   the verdict's own transaction (`Arca.ProvisioningClaims.settle/7`), so
   the athanor is marked filled exactly when the claim says so and only by
-  the attempt that still holds both. `mark_filled/1` announces it once
+  the attempt that still holds both. `mark_filled/2` announces it once
   this has answered `:ok`. A claim a successor took and a slot this member
   lost are both `{:error, :claim_lost}`: the athanor is no longer this
   attempt's to speak for, and nothing is written.
   """
-  @spec settle(String.t(), claim(), String.t(), String.t() | nil) ::
+  @spec settle(Prima.Instance.t(), String.t(), claim(), String.t(), String.t() | nil) ::
           :ok | {:error, :claim_lost} | {:error, term()}
-  def settle(athanor_id, claim, "ready", detail) when is_binary(athanor_id) do
+  def settle(instance, athanor_id, claim, "ready", detail) when is_binary(athanor_id) do
     now = DateTime.utc_now()
 
-    verdict(athanor_id, claim, "ready", detail,
+    verdict(instance, athanor_id, claim, "ready", detail,
       provisioned_at: now,
       provisioning_failed_at: nil,
       provisioning_failure: nil,
@@ -786,13 +799,13 @@ defmodule Sanctum.Provisioning do
     )
   end
 
-  def settle(athanor_id, claim, outcome, detail) when is_binary(athanor_id),
-    do: verdict(athanor_id, claim, outcome, detail, [])
+  def settle(instance, athanor_id, claim, outcome, detail) when is_binary(athanor_id),
+    do: verdict(instance, athanor_id, claim, outcome, detail, [])
 
   # The verdict and `stamps`, the athanor row's record of it, in one write.
-  defp verdict(athanor_id, claim, outcome, detail, stamps) do
+  defp verdict(instance, athanor_id, claim, outcome, detail, stamps) do
     case Claims.settle(
-           actor(athanor_id),
+           actor(instance, athanor_id),
            claim.owner,
            claim.fence,
            outcome,
@@ -828,16 +841,17 @@ defmodule Sanctum.Provisioning do
   The athanor row, for a filler that holds only its id. Reading tenancy
   rows is this domain's; the Compendium never queries them.
   """
-  @spec athanor(String.t()) :: {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
-  defdelegate athanor(athanor_id), to: Athanors, as: :get
+  @spec athanor(Prima.Instance.t(), String.t()) ::
+          {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
+  defdelegate athanor(instance, athanor_id), to: Athanors, as: :get
 
   @doc """
   Every filled athanor a boot's seed sync offers new media to — active,
   and already provisioned.
   """
-  @spec filled_athanors() :: [Sanctum.Tenancy.Athanors.athanor()]
-  def filled_athanors do
-    for athanor <- Athanors.list_active(), not is_nil(athanor.provisioned_at), do: athanor
+  @spec filled_athanors(Prima.Instance.t()) :: [Sanctum.Tenancy.Athanors.athanor()]
+  def filled_athanors(instance) do
+    for athanor <- Athanors.list_active(instance), not is_nil(athanor.provisioned_at), do: athanor
   end
 
   @doc """
@@ -904,15 +918,15 @@ defmodule Sanctum.Provisioning do
   end
 
   @doc """
-  Tell the athanor's subscribers it is filled, once `settle/4`'s verdict
+  Tell the athanor's subscribers it is filled, once `settle/5`'s verdict
   `ready` has committed readiness: announcing a fill that did not finish
   would have every listener read the bundle again and ask for another
   attempt. Writes nothing; answers the row as it now reads.
   """
-  @spec mark_filled(Sanctum.Tenancy.Athanors.athanor()) ::
+  @spec mark_filled(Prima.Instance.t(), Sanctum.Tenancy.Athanors.athanor()) ::
           {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
-  def mark_filled(%{id: athanor_id} = athanor) do
-    case announce(athanor) do
+  def mark_filled(instance, %{id: athanor_id} = athanor) do
+    case announce(instance, athanor) do
       {:ok, %{provisioned_at: %DateTime{}}} = filled ->
         filled
 
@@ -926,14 +940,17 @@ defmodule Sanctum.Provisioning do
   # athanor's own topic — the kind every console subscriber already
   # re-reads the row on, so a page rendering "still being prepared" clears
   # itself rather than waiting for a reload.
-  defp announce(%{id: athanor_id} = athanor) do
-    case athanor(athanor_id) do
+  defp announce(instance, %{id: athanor_id} = athanor) do
+    case athanor(instance, athanor_id) do
       {:ok, row} = read ->
-        Sanctum.Notify.broadcast(athanor_id, :athanor_changed, %{name: row.name})
+        Sanctum.Notify.broadcast(instance, athanor_id, :athanor_changed, %{name: row.name})
         read
 
       {:error, _} = error ->
-        Sanctum.Notify.broadcast(athanor_id, :athanor_changed, %{name: Map.get(athanor, :name)})
+        Sanctum.Notify.broadcast(instance, athanor_id, :athanor_changed, %{
+          name: Map.get(athanor, :name)
+        })
+
         error
     end
   end
@@ -941,7 +958,7 @@ defmodule Sanctum.Provisioning do
   @doc """
   Record where a fill stopped. The claim's verdict `failed` and the row's
   record of the failure land in one write, only while the claim and the
-  slot it was taken under are still this attempt's (as `settle/4`'s): an
+  slot it was taken under are still this attempt's (as `settle/5`'s): an
   attempt that lost either leaves the successor's record alone.
 
   The `bootstrap` step's list of sources that did not mint
@@ -952,9 +969,15 @@ defmodule Sanctum.Provisioning do
   details and every other step are recorded as the term reads. The
   answer carries the original term either way.
   """
-  @spec record_failure(claim(), Sanctum.Tenancy.Athanors.athanor(), atom(), term()) ::
+  @spec record_failure(
+          Prima.Instance.t(),
+          claim(),
+          Sanctum.Tenancy.Athanors.athanor(),
+          atom(),
+          term()
+        ) ::
           {:error, term()}
-  def record_failure(claim, athanor, step, detail) do
+  def record_failure(instance, claim, athanor, step, detail) do
     said = failure_detail(step, detail)
     now = DateTime.utc_now()
 
@@ -964,16 +987,17 @@ defmodule Sanctum.Provisioning do
       updated_at: now
     ]
 
-    case verdict(athanor.id, claim, "failed", "#{step}: #{said}", stamps) do
+    case verdict(instance, athanor.id, claim, "failed", "#{step}: #{said}", stamps) do
       :ok ->
         Logger.warning("[Provisioning] #{athanor.id} not provisioned at #{step}: #{said}")
 
         :telemetry.execute([:cyfr, :sanctum, :provisioning, :failed], %{count: 1}, %{
+          instance: instance,
           athanor_id: athanor.id,
           step: step
         })
 
-        _ = announce(athanor)
+        _ = announce(instance, athanor)
 
         {:error, {:provisioning_failed, step, detail}}
 
@@ -1022,9 +1046,10 @@ defmodule Sanctum.Provisioning do
   provenance honestly — this context exists because the person signed
   in; no gate on this path requires the interactive class.
   """
-  @spec person_ctx(String.t(), String.t()) :: Context.t()
-  def person_ctx(user_id, athanor_id) do
+  @spec person_ctx(Prima.Instance.t(), String.t(), String.t()) :: Context.t()
+  def person_ctx(instance, user_id, athanor_id) do
     Context.build(
+      instance: instance,
       user_id: user_id,
       athanor_id: athanor_id,
       permissions: [:storage_read, :storage_write],
@@ -1035,9 +1060,9 @@ defmodule Sanctum.Provisioning do
   end
 
   @doc "The server's own context inside `athanor_id` — what a fill runs as."
-  @spec seed_ctx(String.t()) :: Context.t()
-  def seed_ctx(athanor_id) do
-    Sanctum.Context.internal(user_id: "_seed", athanor_id: athanor_id, scope: :athanor)
+  @spec seed_ctx(Prima.Instance.t(), String.t()) :: Context.t()
+  def seed_ctx(instance, athanor_id) do
+    Sanctum.Context.internal(instance, user_id: "_seed", athanor_id: athanor_id, scope: :athanor)
   end
 
   # ---- the person's own athanor ----------------------------------------------
@@ -1075,13 +1100,13 @@ defmodule Sanctum.Provisioning do
   # refuses), a count that fails, and a stored value outside the roster's
   # range (a row written past the roster, a 0 among them), since an
   # invalid bound read as no bound would open the door.
-  defp mint_allowed do
-    case Arca.PlatformSettings.effective("mint_per_hour") do
+  defp mint_allowed(instance) do
+    case Arca.PlatformSettings.effective(instance, "mint_per_hour") do
       {:ok, nil} ->
         :ok
 
       {:ok, bound} when is_integer(bound) and bound in @mint_per_hour_range ->
-        mints_below(bound)
+        mints_below(instance, bound)
 
       {:ok, invalid} ->
         Logger.warning(
@@ -1103,8 +1128,8 @@ defmodule Sanctum.Provisioning do
     end
   end
 
-  defp mints_below(bound) do
-    case Athanors.count_created_since(DateTime.add(DateTime.utc_now(), -3600)) do
+  defp mints_below(instance, bound) do
+    case Athanors.count_created_since(instance, DateTime.add(DateTime.utc_now(), -3600)) do
       {:ok, minted} when minted < bound ->
         :ok
 

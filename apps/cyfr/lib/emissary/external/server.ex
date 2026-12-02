@@ -40,7 +40,7 @@ defmodule Emissary.External.Server do
 
   A connect checks every `vault:` header template against this server's
   URL from the entries' metadata (`Sanctum.Vault.destination_matches?/3`)
-  before it unseals any (`Sanctum.VaultReader.unseal_for/3`): an entry
+  before it unseals any (`Sanctum.VaultReader.unseal_for/4`): an entry
   whose destination does not admit a `POST` there fails the connect
   `destination_mismatch` with nothing unsealed or sent. A failed connect
   answers its caller with the sentence it keeps as its status error, the
@@ -97,7 +97,7 @@ defmodule Emissary.External.Server do
 
   Before a connect resolves anything, the process reads the revision token
   of every vault entry its header and env templates name
-  (`Sanctum.VaultReader.revisions/2`: the payload revision and the binding
+  (`Sanctum.VaultReader.revisions/3`: the payload revision and the binding
   digest) and keeps them for as long as it serves with what it resolved
   (`vault_revisions/1`). The reconciler's periodic pass compares them with
   the store, so a rotation, rebind or revocation whose announcement never
@@ -195,8 +195,23 @@ defmodule Emissary.External.Server do
     end
   end
 
+  @doc false
+  # The CYFR a server config belongs to (`Emissary.External.Servers.server_config/2`
+  # sets it from the context that read the row). Required: every read the
+  # process makes is that CYFR's.
+  def instance!(config) do
+    case config[:instance] do
+      %Prima.Instance{} = instance ->
+        instance
+
+      other ->
+        raise ArgumentError,
+              "Emissary.External.Server: config requires :instance, got #{Prima.LoggerContext.shape(other)}"
+    end
+  end
+
   @doc """
-  The revision token (`Sanctum.VaultReader.revisions/2`) of each vault
+  The revision token (`Sanctum.VaultReader.revisions/3`) of each vault
   entry the server process `pid` resolved its credentials against, or
   `:none` while it is not connected and serves with nothing resolved. A
   process that does not answer within 5 s answers `:none` too; the next
@@ -329,6 +344,9 @@ defmodule Emissary.External.Server do
       :name,
       :url,
       :timeout_ms,
+      # The CYFR the row is in: every context and actor this process
+      # builds is that CYFR's.
+      :instance,
       :athanor_id,
       :server_id,
       :epoch,
@@ -405,6 +423,7 @@ defmodule Emissary.External.Server do
           config[:timeout_ms] || Emissary.External.Servers.default_timeout_ms(),
           @max_upstream_timeout_ms
         ),
+      instance: instance!(config),
       athanor_id: athanor_id!(config)
     }
 
@@ -773,7 +792,7 @@ defmodule Emissary.External.Server do
   end
 
   defp after_refusal(state, from, _call, :stale_epoch) do
-    ctx = Sanctum.Context.internal(athanor_id: state.athanor_id, scope: :athanor)
+    ctx = Sanctum.Context.internal(state.instance, athanor_id: state.athanor_id, scope: :athanor)
 
     state =
       case Arca.McpServerStorage.get_by_id(Sanctum.Context.actor(ctx), state.server_id) do
@@ -817,7 +836,7 @@ defmodule Emissary.External.Server do
             "[Emissary.External.Server] #{state.name}: #{length(tools)} tools after a change"
           )
 
-          tools_changed(state.athanor_id)
+          tools_changed(state)
         end
 
         %{state | tools: tools}
@@ -829,12 +848,12 @@ defmodule Emissary.External.Server do
 
   defp relist_tools(state), do: state
 
-  defp tools_changed(athanor_id) do
+  defp tools_changed(%State{instance: instance, athanor_id: athanor_id}) do
     Emissary.External.Proxy.invalidate_external_tools_cache(
-      Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+      Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
     )
 
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     Cyfr.Bus.broadcast(
       actor,
@@ -1053,7 +1072,7 @@ defmodule Emissary.External.Server do
     do: {:ok, %{state | vault_revisions: %{}}}
 
   defp record_revisions(state) do
-    case Sanctum.VaultReader.revisions(state.athanor_id, state.vault_names) do
+    case Sanctum.VaultReader.revisions(state.instance, state.athanor_id, state.vault_names) do
       {:ok, revisions} -> {:ok, %{state | vault_revisions: revisions}}
       {:error, _reason} -> {:error, {:unavailable, "Vault"}, state}
     end
@@ -1084,7 +1103,7 @@ defmodule Emissary.External.Server do
     # default (reset on every `:reinitialize`), which masks nothing, so an
     # upstream echoing the Authorization header into its error body would
     # carry it out whole through `state.error`.
-    case resolve_headers(state.raw_headers, {state.athanor_id, state.url}) do
+    case resolve_headers(state.raw_headers, {state.instance, state.athanor_id, state.url}) do
       {:error, reason} ->
         fail_initialize(state, reason)
 
@@ -1289,7 +1308,7 @@ defmodule Emissary.External.Server do
     if :tools in offers or state.tools == [] do
       %{state | offers: offers}
     else
-      tools_changed(state.athanor_id)
+      tools_changed(state)
       %{state | offers: offers, tools: []}
     end
   end
@@ -2288,10 +2307,10 @@ defmodule Emissary.External.Server do
   # Secret Resolution
   # ============================================================================
 
-  # `target` is the athanor the server belongs to and the URL it posts
-  # to: a header's entry is read only for a URL its destination admits.
+  # `target` is the CYFR and athanor the server belongs to and the URL it
+  # posts to: a header's entry is read only for a URL its destination admits.
   # Every header is checked before any entry is unsealed.
-  defp resolve_headers(headers, {_athanor_id, _url} = target) when is_map(headers) do
+  defp resolve_headers(headers, {_instance, _athanor_id, _url} = target) when is_map(headers) do
     with :ok <- check_headers(headers, target) do
       unseal_headers(headers, target)
     end
@@ -2302,8 +2321,8 @@ defmodule Emissary.External.Server do
   # or bound elsewhere, refuses the whole set before any entry is
   # unsealed, so one covered header beside one that is not sends nothing
   # and records no use. The answers are the ones the unseal would give.
-  defp check_headers(headers, {athanor_id, url}) do
-    ctx = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+  defp check_headers(headers, {instance, athanor_id, url}) do
+    ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
 
     Enum.find_value(headers, :ok, fn {key, value} ->
       case Prima.VaultRef.classify(value) do
@@ -2311,7 +2330,7 @@ defmodule Emissary.External.Server do
           cond do
             not is_binary(url) -> {:error, :destination_mismatch}
             Sanctum.Vault.destination_matches?(ctx, name, url) -> nil
-            active?(athanor_id, name) -> {:error, :destination_mismatch}
+            active?(instance, athanor_id, name) -> {:error, :destination_mismatch}
             true -> unresolved(key)
           end
 
@@ -2324,8 +2343,11 @@ defmodule Emissary.External.Server do
     end)
   end
 
-  defp active?(athanor_id, name) do
-    match?({:ok, %{^name => {_rev, _digest}}}, Sanctum.VaultReader.revisions(athanor_id, [name]))
+  defp active?(instance, athanor_id, name) do
+    match?(
+      {:ok, %{^name => {_rev, _digest}}},
+      Sanctum.VaultReader.revisions(instance, athanor_id, [name])
+    )
   end
 
   # Report only the header name (caller-supplied config), never the
@@ -2370,11 +2392,11 @@ defmodule Emissary.External.Server do
   end
 
   # A server without a URL posts nowhere, so no destination covers it.
-  defp resolve_template(_template, {_athanor_id, url}) when not is_binary(url),
+  defp resolve_template(_template, {_instance, _athanor_id, url}) when not is_binary(url),
     do: {:error, :destination_mismatch}
 
-  defp resolve_template(%{name: entry_name} = template, {athanor_id, url}) do
-    case Sanctum.VaultReader.unseal_for(athanor_id, entry_name, url) do
+  defp resolve_template(%{name: entry_name} = template, {instance, athanor_id, url}) do
+    case Sanctum.VaultReader.unseal_for(instance, athanor_id, entry_name, url) do
       {:ok, fields} ->
         case Map.values(fields) do
           [value] ->

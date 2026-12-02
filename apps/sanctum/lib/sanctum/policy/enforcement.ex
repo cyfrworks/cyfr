@@ -96,7 +96,7 @@ defmodule Sanctum.Policy.Enforcement do
       :ok
   end
 
-  defp do_record(%{ctx: %Context{} = ctx} = attrs) do
+  defp do_record(%{ctx: %Context{instance: instance} = ctx} = attrs) do
     event_type = attrs[:event_type] || :denied
     decision = attrs[:decision] || :denied
     now = DateTime.utc_now()
@@ -132,11 +132,11 @@ defmodule Sanctum.Policy.Enforcement do
     # A denial is on disk before the refusal returns; an allowed line is
     # bookkeeping and rides the write-behind.
     if decision == :allowed do
-      Arca.RecordSink.enqueue({:policy_log, record_attrs})
+      Arca.RecordSink.enqueue(instance, {:policy_log, record_attrs})
       emit_telemetry(record_attrs)
       :ok
     else
-      case Arca.PolicyLog.record(record_attrs) do
+      case Arca.PolicyLog.record(instance, record_attrs) do
         {:ok, _} ->
           emit_telemetry(record_attrs)
           :ok

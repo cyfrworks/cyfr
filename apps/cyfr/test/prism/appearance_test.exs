@@ -111,7 +111,7 @@ defmodule Prism.AppearanceTest do
   end
 
   test "a person with no display name, or none the wire takes, is told as none" do
-    assert Appearance.person_name(nil) == nil
-    assert Appearance.person_name("usr_not_anyone") == nil
+    assert Appearance.person_name(Arca.Test.SuiteBoot.instance(), nil) == nil
+    assert Appearance.person_name(Arca.Test.SuiteBoot.instance(), "usr_not_anyone") == nil
   end
 end

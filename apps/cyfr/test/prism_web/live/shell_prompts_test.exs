@@ -45,11 +45,11 @@ defmodule PrismWeb.ShellPromptsTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_prompts_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -107,7 +107,7 @@ defmodule PrismWeb.ShellPromptsTest do
 
     acknowledged!(ctx)
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
 
@@ -224,6 +224,7 @@ defmodule PrismWeb.ShellPromptsTest do
   # The person's own context, as another of their sessions holds it.
   defp person(user, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.user_id,
       athanor_id: athanor.id,
       permissions: Sanctum.Context.person_permissions(),

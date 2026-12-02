@@ -143,7 +143,9 @@ defmodule Arca.Doors do
   """
   @spec lock(Prima.Actor.t(), String.t()) :: {:ok, entry()} | {:error, :not_found} | refusal()
   # arca:db-raise-ok raises outside a transaction, as its doc says; its caller holds one
-  def lock(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
+  def lock(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.Errors.bound!(actor)
+
     unless Arca.Repo.in_transaction?(),
       do: raise("Arca.Doors.lock/2 called outside a transaction")
 
@@ -224,8 +226,10 @@ defmodule Arca.Doors do
           {:ok, entry()} | {:error, :denied | {:invalid, map()} | :not_platform}
   # arca:db-raise-ok a step inside the redemption's transaction, whose caller
   # rescues around it.
-  def allow_unless_denied(%Prima.Actor{scope: :platform}, {kind, value}, attrs)
+  def allow_unless_denied(%Prima.Actor{scope: :platform} = actor, {kind, value}, attrs)
       when is_binary(kind) and is_binary(value) and is_map(attrs) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = DateTime.utc_now()
 
     changeset =

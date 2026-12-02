@@ -51,6 +51,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
 
   defp key(permissions) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "user_resource_key",
       athanor_id: Sanctum.TestContext.local(:api).athanor_id,
       permissions: permissions,
@@ -61,6 +62,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
 
   defp anonymous do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: nil,
       athanor_id: nil,
       permissions: [],
@@ -316,8 +318,8 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
     end
 
     test "a member that lost its control-plane slot admits no resource read", %{ctx: ctx} do
-      ControlPlane.record(:lost)
-      on_exit(fn -> ControlPlane.record(:unclaimed) end)
+      ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
+      on_exit(fn -> ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
       for {tool, action, _permission, _auth, _scheme, uri} <- @declarations do
         assert {:error, %Prima.Refusal{stage: :admission, reason: :control_plane_lost}} =
@@ -327,7 +329,7 @@ defmodule Emissary.MCP.ResourceAdmissionTest do
         assert message == Prima.Refusal.message(:control_plane_lost)
       end
 
-      ControlPlane.record(:unclaimed)
+      ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       assert {:ok, _} = read(ctx, "arca://files/data/reach.txt")
     end
   end

@@ -36,7 +36,7 @@ defmodule Aqua.Runner do
   outcome but a pause; a turn paused around a launch or on an uncertain
   outcome waits for what continues it — the tape tells the runner — and
   continues as the person who sent it
-  (`Sanctum.Tenancy.continuation/3`), or ends uncertain when the athanor
+  (`Sanctum.Tenancy.continuation/4`), or ends uncertain when the athanor
   is no longer that person's. A loop that dies without an answer is aborted
   from here (`Aqua.Loop.abort/4`) and its turn ended uncertain, or
   cancelled when a cancel asked for it. A turn whose end could not be
@@ -80,12 +80,12 @@ defmodule Aqua.Runner do
 
   ## Recovery
 
-  A runner starts only for the opening that acts now
-  (`Arca.ControlPlane.owner/0`) — started on demand or restarted after a
-  crash alike — records that activation, and acts only while it is still
-  the one that acts (`Arca.ControlPlane.owner?/1`); and only for a thread
-  the row says nobody else is running. A runner of an ended opening is
-  never handed out as the next one's: `ensure/2` stops it, and the
+  A runner starts only for an opening of its CYFR that acts now
+  (`Arca.ControlPlane.owner?/2`) — started on demand or restarted after a
+  crash alike — holds that instance, and acts only while its activation
+  is still the one that acts; and only for a thread the row says nobody
+  else is running. A runner of an ended opening is never handed out as
+  the next one's: `ensure/3` stops it, and the
   runner started in its place takes its turns over through the thread
   claim, which raises their fence, so nothing the ended one still had in
   flight settles them. Finding no local runner is not finding no runner: the thread
@@ -125,11 +125,12 @@ defmodule Aqua.Runner do
   under a raised fence (the person's stop of a workspace thread, a
   deletion or an archive of its room, each committed in storage first
   and announced on the thread after) is stopped here then, as
-  `stop_cancelled/1` stops it on the writer's own member, not at its
+  `stop_cancelled/2` stops it on the writer's own member, not at its
   root's next lease tick (`ended_elsewhere/1`).
   """
 
   use GenServer, restart: :transient
+  use Prima.InstanceParticipant
 
   require Logger
 
@@ -169,33 +170,38 @@ defmodule Aqua.Runner do
   # ---------------------------------------------------------------------------
 
   @doc false
-  # Registered under its thread with the activation it acts for as the
-  # value, so `ensure/2` tells a runner of an ended opening from this one's.
-  def start_link({thread_id, athanor_id, activation}) do
-    GenServer.start_link(__MODULE__, {thread_id, athanor_id, activation},
-      name: {:via, Registry, {@registry, thread_id, activation}}
+  # Registered under its CYFR's id and its thread with the instance it
+  # acts for as the value, so `ensure/3` tells a runner of an ended opening
+  # from this one's and a lookup answers only for its own CYFR.
+  def start_link({%Prima.Instance{} = instance, thread_id, athanor_id}) do
+    GenServer.start_link(__MODULE__, {instance, thread_id, athanor_id},
+      name: {:via, Registry, {@registry, {instance.id, thread_id}, instance}}
     )
   end
 
   @doc """
-  The runner for a thread, started if it is not running. With no opening
-  acting none starts (`{:error, :control_plane_lost}`), and neither does
+  The runner for a thread of `instance`'s CYFR, started if it is not
+  running. With `instance`'s opening not acting none starts (`{:error, :control_plane_lost}`), and neither does
   one whose thread row says a live peer is running a turn there
   (`{:error, :held_elsewhere}`). A runner of an ended opening is stopped,
   never answered: the one started in its place takes the thread's turns
   over.
   """
-  @spec ensure(String.t(), String.t()) :: {:ok, pid()} | {:error, term()}
-  def ensure(thread_id, athanor_id)
+  @spec ensure(Prima.Instance.t(), String.t(), String.t()) :: {:ok, pid()} | {:error, term()}
+  def ensure(%Prima.Instance{} = instance, thread_id, athanor_id)
       when is_binary(thread_id) and is_binary(athanor_id) do
-    case Registry.lookup(@registry, thread_id) do
-      [{pid, activation}] ->
-        if Arca.ControlPlane.owner?(activation),
-          do: {:ok, pid},
-          else: replace(pid, thread_id, athanor_id)
+    case Registry.lookup(@registry, {instance.id, thread_id}) do
+      [{pid, held}] ->
+        # The runner's own opening still acts: it is the thread's, and a
+        # caller of an ended opening is told so rather than handed it.
+        cond do
+          acting(held) != :ok -> replace(pid, instance, thread_id, athanor_id)
+          Prima.Instance.same?(held, instance) -> {:ok, pid}
+          true -> {:error, :control_plane_lost}
+        end
 
       [] ->
-        start_new(thread_id, athanor_id)
+        start_new(instance, thread_id, athanor_id)
     end
   end
 
@@ -203,7 +209,7 @@ defmodule Aqua.Runner do
   # for nothing now, and whatever it was doing (a suspended handler, a
   # loop result on its way) must not reach the tape. Its registration
   # goes with it.
-  defp replace(pid, thread_id, athanor_id) do
+  defp replace(pid, instance, thread_id, athanor_id) do
     ref = Process.monitor(pid)
     Process.exit(pid, :kill)
 
@@ -211,28 +217,27 @@ defmodule Aqua.Runner do
       {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
     end
 
-    start_new(thread_id, athanor_id)
+    start_new(instance, thread_id, athanor_id)
   end
 
-  defp start_new(thread_id, athanor_id) do
-    with {:ok, activation} <- acting(),
-         :ok <- not_a_peers(thread_id, athanor_id),
-         do: start_runner(thread_id, athanor_id, activation)
+  defp start_new(instance, thread_id, athanor_id) do
+    with :ok <- acting(instance),
+         :ok <- not_a_peers(instance, thread_id, athanor_id),
+         do: start_runner(instance, thread_id, athanor_id)
   end
 
-  # The opening that acts now (`Arca.ControlPlane.owner/0`), a term read,
-  # asked on every entry.
-  defp acting do
-    case Arca.ControlPlane.owner() do
-      {:ok, activation} -> {:ok, activation}
-      :none -> {:error, :control_plane_lost}
-    end
-  end
+  # Does this opening of its CYFR still act (`Arca.ControlPlane.owner?/2`),
+  # a term read? Asked on every entry, and again on every loop result,
+  # notification, timer and write of a runner, for the instance it was
+  # started for.
+  defp acting(%Prima.Instance{activation: activation} = instance),
+    do:
+      if(Arca.ControlPlane.owner?(instance, activation),
+        do: :ok,
+        else: {:error, :control_plane_lost}
+      )
 
-  # Does the activation this runner was started for still act? Asked
-  # again on every loop result, notification, timer and write.
-  defp acting(%{activation: activation}),
-    do: if(Arca.ControlPlane.owner?(activation), do: :ok, else: {:error, :control_plane_lost})
+  defp acting(%{instance: %Prima.Instance{} = instance}), do: acting(instance)
 
   # The rule that makes a join harmless to a running turn. A member that
   # finds no local runner has found NOTHING: absence from a registry is
@@ -245,8 +250,8 @@ defmodule Aqua.Runner do
   #
   # A store that cannot answer admits nothing: the claim is the authority
   # and an unread authority is not a free one.
-  defp not_a_peers(thread_id, athanor_id) do
-    case Tape.claim_holder(internal_context(athanor_id), thread_id) do
+  defp not_a_peers(instance, thread_id, athanor_id) do
+    case Tape.claim_holder(internal_context(instance, athanor_id), thread_id) do
       {:ok, %{live_peer?: false}} -> :ok
       {:ok, %{live_peer?: true}} -> {:error, :held_elsewhere}
       {:error, :not_found} -> {:error, :not_found}
@@ -254,28 +259,33 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp internal_context(athanor_id),
-    do: Sanctum.Context.internal(user_id: "_threads", athanor_id: athanor_id, scope: :athanor)
+  defp internal_context(instance, athanor_id),
+    do:
+      Sanctum.Context.internal(instance,
+        user_id: "_threads",
+        athanor_id: athanor_id,
+        scope: :athanor
+      )
 
   # A runner that declines to start answers why: its opening ended in
   # between, or the thread is not an active athanor's.
-  defp start_runner(thread_id, athanor_id, activation) do
+  defp start_runner(instance, thread_id, athanor_id) do
     case DynamicSupervisor.start_child(
            @supervisor,
-           {__MODULE__, {thread_id, athanor_id, activation}}
+           {__MODULE__, {instance, thread_id, athanor_id}}
          ) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, pid}} -> {:ok, pid}
-      :ignore -> with :ok <- acting(%{activation: activation}), do: {:error, :not_found}
+      :ignore -> with :ok <- acting(instance), do: {:error, :not_found}
       {:error, reason} -> {:error, reason}
     end
   end
 
-  @doc "The runner's pid when one is running."
-  @spec whereis(String.t()) :: pid() | nil
-  def whereis(thread_id) do
-    case Registry.lookup(@registry, thread_id) do
-      [{pid, _}] -> pid
+  @doc "The runner's pid when one of `instance`'s opening is running."
+  @spec whereis(Prima.Instance.t(), String.t()) :: pid() | nil
+  def whereis(%Prima.Instance{} = instance, thread_id) do
+    case Registry.lookup(@registry, {instance.id, thread_id}) do
+      [{pid, held}] -> if Prima.Instance.same?(held, instance), do: pid
       [] -> nil
     end
   end
@@ -291,7 +301,7 @@ defmodule Aqua.Runner do
   """
   @spec turn_running?(Context.t(), String.t()) :: boolean()
   def turn_running?(%Context{athanor_id: athanor_id} = ctx, thread_id) do
-    case whereis(thread_id) do
+    case whereis(ctx.instance, thread_id) do
       nil ->
         match?({:ok, %{live_peer?: true}}, Tape.claim_holder(ctx, thread_id))
 
@@ -304,9 +314,9 @@ defmodule Aqua.Runner do
   end
 
   @doc "Subscribe the calling process to a thread's broadcasts."
-  @spec subscribe(String.t(), String.t()) :: :ok | {:error, term()}
-  def subscribe(thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  @spec subscribe(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def subscribe(%Prima.Instance{} = instance, thread_id, athanor_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread_id))
   end
 
@@ -315,9 +325,9 @@ defmodule Aqua.Runner do
   # ---------------------------------------------------------------------------
 
   @doc "The live part of the thread for a viewer joining now."
-  @spec state(String.t(), String.t()) :: map() | {:error, term()}
-  def state(thread_id, athanor_id) do
-    with {:ok, pid} <- ensure(thread_id, athanor_id), do: safe_call(pid, :state)
+  @spec state(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
+  def state(%Prima.Instance{} = instance, thread_id, athanor_id) do
+    with {:ok, pid} <- ensure(instance, thread_id, athanor_id), do: safe_call(pid, :state)
   end
 
   @doc """
@@ -370,7 +380,7 @@ defmodule Aqua.Runner do
   @spec send_message(Context.t(), String.t(), String.t(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
   def send_message(%Context{} = ctx, thread_id, text, opts \\ []) do
-    with {:ok, _activation} <- acting(), do: call(ctx, thread_id, {:send, ctx, text, opts})
+    with :ok <- acting(ctx.instance), do: call(ctx, thread_id, {:send, ctx, text, opts})
   end
 
   @doc """
@@ -388,7 +398,7 @@ defmodule Aqua.Runner do
   """
   @spec nudge(Context.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def nudge(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
-    with {:ok, _activation} <- acting() do
+    with :ok <- acting(ctx.instance) do
       case call(ctx, thread_id, {:nudge, ctx, attrs}) do
         {:error, :held_elsewhere} -> Tape.nudge(ctx, thread_id, Map.put(attrs, :join_only, true))
         answer -> answer
@@ -403,11 +413,12 @@ defmodule Aqua.Runner do
   page and the browser's holder (`Opus.Browser.held/4`). Answers the
   runner that holds it, or why it was refused.
   """
-  @spec page_call(String.t(), String.t(), map()) :: {:ok, pid()} | {:error, term()}
-  def page_call(thread_id, athanor_id, %{request: _} = call)
+  @spec page_call(Prima.Instance.t(), String.t(), String.t(), map()) ::
+          {:ok, pid()} | {:error, term()}
+  def page_call(%Prima.Instance{} = instance, thread_id, athanor_id, %{request: _} = call)
       when is_binary(thread_id) and is_binary(athanor_id) do
-    with :ok <- open?(athanor_id),
-         {:ok, pid} <- ensure(thread_id, athanor_id) do
+    with :ok <- open?(instance, athanor_id),
+         {:ok, pid} <- ensure(instance, thread_id, athanor_id) do
       case safe_call(pid, {:page_call, call}) do
         :ok -> {:ok, pid}
         {:error, _} = error -> error
@@ -416,10 +427,10 @@ defmodule Aqua.Runner do
   end
 
   @doc "A page's call whose request ended unanswered: what of it waits runs nothing."
-  @spec page_call_ended(String.t(), String.t(), String.t()) :: :ok
-  def page_call_ended(thread_id, _athanor_id, request)
+  @spec page_call_ended(Prima.Instance.t(), String.t(), String.t(), String.t()) :: :ok
+  def page_call_ended(%Prima.Instance{} = instance, thread_id, _athanor_id, request)
       when is_binary(thread_id) and is_binary(request) do
-    with pid when is_pid(pid) <- whereis(thread_id),
+    with pid when is_pid(pid) <- whereis(instance, thread_id),
          do: safe_call(pid, {:page_call_ended, request})
 
     :ok
@@ -431,14 +442,14 @@ defmodule Aqua.Runner do
   stops all of the thread's work, its crew members' included, in one
   transaction (`Aqua.Tape.stop_work/2`): the thread's runner stops what
   it holds of it and refuses a page's calls queued there, and the crew
-  threads' runners stop theirs after (`stop_cancelled/1`). In a crew
+  threads' runners stop theirs after (`stop_cancelled/2`). In a crew
   member's thread it ends the jobs it stops there as that stop does:
   the requests they answer end with them, so their replies wake nobody.
   """
   @spec stop_turn(Context.t(), String.t()) :: :ok | {:error, term()}
   def stop_turn(%Context{} = ctx, thread_id) do
     case call(ctx, thread_id, {:stop, ctx}) do
-      {:ok, elsewhere} -> stop_cancelled(elsewhere)
+      {:ok, elsewhere} -> stop_cancelled(ctx.instance, elsewhere)
       {:error, _} = refused -> refused
     end
   end
@@ -459,7 +470,7 @@ defmodule Aqua.Runner do
   turn has ended, so what it does then writes nothing a person or a later
   turn reads.
   """
-  @spec stop_cancelled([
+  @spec stop_cancelled(Prima.Instance.t(), [
           %{
             :turn_id => String.t(),
             :thread_id => String.t(),
@@ -469,23 +480,25 @@ defmodule Aqua.Runner do
           }
         ]) ::
           :ok | {:error, term()}
-  def stop_cancelled(cancelled) when is_list(cancelled) do
+  def stop_cancelled(%Prima.Instance{} = instance, cancelled) when is_list(cancelled) do
     stopped =
       cancelled
       |> Enum.group_by(& &1.thread_id)
       |> Enum.reduce(:ok, fn {thread_id, entries}, result ->
         stopped =
-          if pid = whereis(thread_id), do: safe_call(pid, {:stop_cancelled, entries}), else: :ok
+          if pid = whereis(instance, thread_id),
+            do: safe_call(pid, {:stop_cancelled, entries}),
+            else: :ok
 
         if result == :ok, do: stopped, else: result
       end)
 
-    descendants_settled(cancelled)
+    descendants_settled(instance, cancelled)
     stopped
   end
 
-  defp descendants_settled(cancelled),
-    do: Opus.descendants_settled(Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
+  defp descendants_settled(instance, cancelled),
+    do: Opus.descendants_settled(instance, Enum.flat_map(cancelled, &Map.get(&1, :settled, [])))
 
   @doc "A consent granted mid-turn applies to future roots: the turn is cut and the sender asked to re-send."
   @spec restart_for_consent(Context.t(), String.t(), map()) :: :ok | {:error, term()}
@@ -493,8 +506,8 @@ defmodule Aqua.Runner do
     do: call(ctx, thread_id, {:restart_for_consent, ctx, result})
 
   @doc """
-  Start a runner for every thread holding an open turn, for the opening of
-  `activation`, while it is the one that acts (`Arca.ControlPlane.owner?/1`).
+  Start a runner for every thread holding an open turn, for `instance`'s
+  opening, while it is the one that acts (`Arca.ControlPlane.owner?/2`).
   `:not_owner`, with nothing scanned, when it is not: an opening that has
   not yet won its lease or passed its checks, or one that has ended.
 
@@ -505,33 +518,35 @@ defmodule Aqua.Runner do
   process linked to `Aqua.RunnerRecovery`, and a crash would take that
   process, and the openings it waits to hear, with it.
   """
-  @spec recover_all(Prima.Instance.activation()) :: :ok | :not_owner
-  def recover_all(activation), do: recover_all(activation, &Process.sleep/1)
+  @spec recover_all(Prima.Instance.t()) :: :ok | :not_owner
+  def recover_all(instance), do: recover_all(instance, &Process.sleep/1)
 
   @doc false
   # `wait` spends each wait of `@recovery_backoff_ms`, so a test can
   # observe the waits without sleeping through them.
-  @spec recover_all(Prima.Instance.activation(), (non_neg_integer() -> term())) ::
+  @spec recover_all(Prima.Instance.t(), (non_neg_integer() -> term())) ::
           :ok | :not_owner
-  def recover_all(activation, wait) when is_binary(activation) and is_function(wait, 1) do
-    if Arca.ControlPlane.owner?(activation) do
-      recover_open(@recovery_backoff_ms, wait, 1)
+  def recover_all(%Prima.Instance{} = instance, wait) when is_function(wait, 1) do
+    if acting(instance) == :ok do
+      recover_open(instance, @recovery_backoff_ms, wait, 1)
       :ok
     else
       :not_owner
     end
   end
 
-  defp recover_open(backoff_ms, wait, attempt) do
-    case Tape.with_open_turns() do
+  defp recover_open(instance, backoff_ms, wait, attempt) do
+    case Tape.with_open_turns(instance) do
       {:ok, threads} ->
-        Enum.each(threads, fn {athanor_id, thread_id} -> ensure(thread_id, athanor_id) end)
+        Enum.each(threads, fn {athanor_id, thread_id} ->
+          ensure(instance, thread_id, athanor_id)
+        end)
 
       {:error, :unavailable} ->
         case backoff_ms do
           [ms | rest] ->
             wait.(ms)
-            recover_open(rest, wait, attempt + 1)
+            recover_open(instance, rest, wait, attempt + 1)
 
           [] ->
             abandon_recovery(attempt)
@@ -550,8 +565,8 @@ defmodule Aqua.Runner do
 
   defp call(%Context{} = ctx, thread_id, request) do
     with {:ok, thread} <- Tape.thread(ctx, thread_id),
-         :ok <- open?(thread.athanor_id),
-         {:ok, pid} <- ensure(thread.id, thread.athanor_id) do
+         :ok <- open?(ctx.instance, thread.athanor_id),
+         {:ok, pid} <- ensure(ctx.instance, thread.id, thread.athanor_id) do
       safe_call(pid, request)
     end
   end
@@ -562,7 +577,8 @@ defmodule Aqua.Runner do
     :exit, _ -> {:error, :unavailable}
   end
 
-  defp open?(athanor_id), do: if(Athanors.active?(athanor_id), do: :ok, else: {:error, :archived})
+  defp open?(instance, athanor_id),
+    do: if(Athanors.active?(instance, athanor_id), do: :ok, else: {:error, :archived})
 
   # ---------------------------------------------------------------------------
   # GenServer
@@ -572,24 +588,24 @@ defmodule Aqua.Runner do
   # after a crash included: it recovers nothing, and the supervisor drops
   # the child rather than retrying it.
   @impl true
-  def init({thread_id, athanor_id, activation}) do
+  def init({instance, thread_id, athanor_id}) do
     Process.flag(:trap_exit, true)
 
-    ctx = internal_context(athanor_id)
+    ctx = internal_context(instance, athanor_id)
 
-    with :ok <- acting(%{activation: activation}),
+    with :ok <- acting(instance),
          {:ok, thread} <- Tape.thread(ctx, thread_id),
-         {:ok, %{status: "active"}} <- Athanors.get(athanor_id) do
-      actor = Prima.Actor.in_athanor(athanor_id)
+         {:ok, %{status: "active"}} <- Athanors.get(instance, athanor_id) do
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
-      :ok = subscribe(thread.id, athanor_id)
+      :ok = subscribe(instance, thread.id, athanor_id)
 
       state =
         touch(%{
           id: thread.id,
           athanor_id: athanor_id,
           # The opening this runner acts for, and only while it acts.
-          activation: activation,
+          instance: instance,
           ctx: ctx,
           # What admission reads of the thread: its kind, room and member.
           thread: Map.take(thread, [:id, :kind, :parent_id, :agent]),
@@ -632,7 +648,7 @@ defmodule Aqua.Runner do
   def handle_call(:state, _from, state), do: {:reply, public_state(state), state}
 
   def handle_call(request, from, state) do
-    if Arca.ControlPlane.owner?(state.activation),
+    if acting(state) == :ok,
       do: handle_owned_call(request, from, state),
       else: {:stop, :normal, {:error, :control_plane_lost}, retire_runtime(state)}
   end
@@ -1169,7 +1185,12 @@ defmodule Aqua.Runner do
   # cancelled with that reason: it is never resumed under an origin guessed
   # from the sender.
   defp continue(state, %{turn_id: turn_id} = entry, mode) do
-    case Sanctum.Tenancy.continuation(entry.user_id, state.athanor_id, entry.origin) do
+    case Sanctum.Tenancy.continuation(
+           state.instance,
+           entry.user_id,
+           state.athanor_id,
+           entry.origin
+         ) do
       {:ok, actor} ->
         run(state, %{entry | ctx: actor}, fn ->
           Aqua.Loop.run_nested(ctx: actor, turn_id: turn_id, mode: mode)
@@ -1228,7 +1249,7 @@ defmodule Aqua.Runner do
     broadcast(state, :queued, length(rest))
 
     cond do
-      not Users.own_athanor?(entry.user_id, state.athanor_id) ->
+      not Users.own_athanor?(state.instance, entry.user_id, state.athanor_id) ->
         state
         |> end_turn(
           entry,
@@ -1253,7 +1274,7 @@ defmodule Aqua.Runner do
 
   @impl true
   def handle_info(message, state) do
-    if Arca.ControlPlane.owner?(state.activation) do
+    if acting(state) == :ok do
       handle_owned_info(message, state)
     else
       # Stop local work without aborting or settling its durable turn. The
@@ -1365,7 +1386,7 @@ defmodule Aqua.Runner do
 
   # The athanor changed: an archive ends the runner, its turns cut.
   defp handle_owned_info(%Notify{kind: :athanor_changed}, state) do
-    case Athanors.get(state.athanor_id) do
+    case Athanors.get(state.instance, state.athanor_id) do
       {:ok, %{status: "archived"}} ->
         case cancel_work(state, "the athanor was archived", :person) do
           {:ok, state} -> {:stop, :normal, state}
@@ -1538,11 +1559,11 @@ defmodule Aqua.Runner do
   # stop refuses. Answers the turns of the crew threads under it, whose
   # runners the caller stops.
   # The turns this runner holds are stopped here, and then the descendants
-  # their ends settled; the caller stops the rest (`stop_cancelled/1`).
+  # their ends settled; the caller stops the rest (`stop_cancelled/2`).
   defp stop_work(state, ctx) do
     with {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
          {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id)),
-         {:ok, stopped} <- stop_entries(state, own) |> settled_after(own) do
+         {:ok, stopped} <- stop_entries(state, own) |> settled_after(state.instance, own) do
       {:reply, {:ok, elsewhere}, drop_pages(stopped, Tape.stopped())}
     else
       # A runtime that could not stop what it held retires, as does one
@@ -1559,8 +1580,8 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp settled_after(stopped, entries) do
-    descendants_settled(entries)
+  defp settled_after(stopped, instance, entries) do
+    descendants_settled(instance, entries)
     stopped
   end
 
@@ -1574,7 +1595,7 @@ defmodule Aqua.Runner do
   end
 
   # The turns this runner holds that another writer ended, stopped here
-  # as `stop_cancelled/1` stops them: each the store reads ended, or
+  # as `stop_cancelled/2` stops them: each the store reads ended, or
   # gone with its thread, whose end this runner did not write. The
   # running turn's own loop ends it under the fence it announced, and its
   # result retires it, so the running turn is another's only when the
@@ -1697,7 +1718,7 @@ defmodule Aqua.Runner do
                turn,
                reason,
                fn -> Aqua.Loop.Worker.stop(local_holder(state, id)) end,
-               state.activation
+               state.instance.activation
              ),
            :ok <- acting(state),
            {:ok, _} <- Tape.finish(state.ctx, aborted, status, ended(reason, by)) do
@@ -1901,7 +1922,8 @@ defmodule Aqua.Runner do
   # with and ended under the fence the abort raised. A fence that moved in
   # between belongs to whoever moved it, and the turn is left to them.
   defp give_up(state, turn, why) do
-    with {:ok, aborted} <- Aqua.Loop.abort(state.ctx, turn, why, fn -> :ok end, state.activation),
+    with {:ok, aborted} <-
+           Aqua.Loop.abort(state.ctx, turn, why, fn -> :ok end, state.instance.activation),
          {:ok, _ended} <- Tape.finish(state.ctx, aborted, "uncertain", %{error: why}) do
       touch(state)
     else
@@ -1952,7 +1974,12 @@ defmodule Aqua.Runner do
     if busy?(state) do
       %{state | queue: state.queue ++ [entry]}
     else
-      case Sanctum.Tenancy.continuation(entry.user_id, state.athanor_id, entry.origin) do
+      case Sanctum.Tenancy.continuation(
+             state.instance,
+             entry.user_id,
+             state.athanor_id,
+             entry.origin
+           ) do
         {:ok, actor} ->
           start(state, %{entry | ctx: actor})
 
@@ -2051,7 +2078,12 @@ defmodule Aqua.Runner do
     with true <- Opus.available?() || {:error, :execution_unavailable},
          {:ok, put} <- Tape.turn(state.ctx, call.put_turn_id),
          {:ok, actor} <-
-           Sanctum.Tenancy.continuation(put.requested_by, state.athanor_id, put.origin),
+           Sanctum.Tenancy.continuation(
+             state.instance,
+             put.requested_by,
+             state.athanor_id,
+             put.origin
+           ),
          {:ok, %{turn: turn}} <-
            Tape.accept(actor, state.id, %{
              message: %{

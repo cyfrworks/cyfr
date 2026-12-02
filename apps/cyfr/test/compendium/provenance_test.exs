@@ -89,8 +89,10 @@ defmodule Compendium.ProvenanceTest do
   end
 
   test "shipped_versions/2 reads the release catalog from the seed", %{ctx: _ctx} do
-    assert Provenance.shipped_versions("r", "bundled-tool") == {:ok, ["1.0.0"]}
-    assert Provenance.shipped_versions("r", "nope") == {:ok, []}
+    assert Provenance.shipped_versions(Arca.Test.SuiteBoot.instance(), "r", "bundled-tool") ==
+             {:ok, ["1.0.0"]}
+
+    assert Provenance.shipped_versions(Arca.Test.SuiteBoot.instance(), "r", "nope") == {:ok, []}
   end
 
   test "shipped_versions/2 reads one kind: a tincture of a reagent's name is its own catalog" do
@@ -99,11 +101,19 @@ defmodule Compendium.ProvenanceTest do
       files: [{"index.html", "<html></html>"}]
     )
 
-    assert Provenance.shipped_versions("r", "bundled-tool") == {:ok, ["1.0.0"]}
-    assert Provenance.shipped_versions("t", "bundled-tool") == {:ok, ["2.0.0"]}
+    assert Provenance.shipped_versions(Arca.Test.SuiteBoot.instance(), "r", "bundled-tool") ==
+             {:ok, ["1.0.0"]}
+
+    assert Provenance.shipped_versions(Arca.Test.SuiteBoot.instance(), "t", "bundled-tool") ==
+             {:ok, ["2.0.0"]}
 
     # A word in place of the letter names no seed directory.
-    assert {:error, {:invalid_kind, _}} = Provenance.shipped_versions("reagent", "bundled-tool")
+    assert {:error, {:invalid_kind, _}} =
+             Provenance.shipped_versions(
+               Arca.Test.SuiteBoot.instance(),
+               "reagent",
+               "bundled-tool"
+             )
   end
 
   test "overview/1 answers the whole athanor with catalog and superseded flags", %{ctx: ctx} do
@@ -395,14 +405,16 @@ defmodule Compendium.ProvenanceTest do
   test "shipped_release_digest/1 matches the registered digest of an unedited seed unit", %{
     bundled: bundled
   } do
-    assert {:ok, bundled.release_digest} == Provenance.shipped_release_digest(bundled)
+    assert {:ok, bundled.release_digest} ==
+             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), bundled)
   end
 
   test "shipped_release_digest/1 stays the seed's digest after a tenant edit", %{
     ctx: ctx,
     bundled: bundled
   } do
-    {:ok, seed_digest} = Provenance.shipped_release_digest(bundled)
+    {:ok, seed_digest} =
+      Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), bundled)
 
     {:ok, manifest} =
       Arca.get_json(Sanctum.Context.actor(ctx), @bundled_dir ++ ["cyfr-manifest.json"])
@@ -417,7 +429,9 @@ defmodule Compendium.ProvenanceTest do
     {:ok, _} = Registry.register_from_arca(ctx, @bundled_dir)
     {:ok, edited} = Registry.get(ctx, "bundled-tool", "1.0.0", "local", "r")
     refute edited.release_digest == seed_digest
-    assert {:ok, ^seed_digest} = Provenance.shipped_release_digest(edited)
+
+    assert {:ok, ^seed_digest} =
+             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), edited)
   end
 
   test "shipped_release_digest/1 is :not_shipped for a tenant-only unit", %{ctx: ctx} do
@@ -429,13 +443,18 @@ defmodule Compendium.ProvenanceTest do
     )
 
     {:ok, own} = Registry.register_from_arca(ctx, own_dir)
-    assert {:error, :not_shipped} = Provenance.shipped_release_digest(own)
+
+    assert {:error, :not_shipped} =
+             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), own)
   end
 
   test "shipped_release_digest/1 is :not_wasm_unit for a tincture's row, even at a shipped reagent's name and version",
        %{bundled: bundled} do
     assert {:error, :not_wasm_unit} =
-             Provenance.shipped_release_digest(Map.put(bundled, :kind, "t"))
+             Provenance.shipped_release_digest(
+               Arca.Test.SuiteBoot.instance(),
+               Map.put(bundled, :kind, "t")
+             )
   end
 
   test "shipped_release_digest/1 refuses a seed manifest that is not an object" do
@@ -445,7 +464,7 @@ defmodule Compendium.ProvenanceTest do
     )
 
     assert {:error, :malformed_manifest} =
-             Provenance.shipped_release_digest(%{
+             Provenance.shipped_release_digest(Arca.Test.SuiteBoot.instance(), %{
                kind: "r",
                publisher: "local",
                name: "listed-manifest",

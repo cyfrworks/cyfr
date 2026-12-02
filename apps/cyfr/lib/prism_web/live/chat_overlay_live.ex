@@ -64,7 +64,8 @@ defmodule PrismWeb.ChatOverlayLive do
       |> assign(:error, nil)
 
     if connected?(socket) do
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.shared_threads(socket.assigns.context.user_id))
+      ctx = socket.assigns.context
+      Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
       # The desktop opens the chat for a canvas's `settings` of `chat`.
       if pid = socket.parent_pid, do: send(pid, {:chat_overlay, self()})
       {:ok, load(socket), layout: false}
@@ -102,12 +103,12 @@ defmodule PrismWeb.ChatOverlayLive do
       end
 
     socket =
-      case Sanctum.SharedThreads.listed(ctx.user_id) do
+      case Sanctum.SharedThreads.listed(ctx.instance, ctx.user_id) do
         {:ok, listings} -> assign(socket, :unread, Map.new(listings, &{&1.id, &1.unread || 0}))
         {:error, _unread} -> socket
       end
 
-    case Sanctum.SharedThreads.people_in_threads_with(ctx.user_id) do
+    case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
       {:ok, people} ->
         assign(
           socket,
@@ -159,7 +160,11 @@ defmodule PrismWeb.ChatOverlayLive do
   # read. A mark that cannot move is left for the next showing; the count
   # stays as the store last said.
   defp mark_read(%{assigns: %{open: true, shared: %{id: id}}} = socket) do
-    case Sanctum.SharedThreads.mark_read(socket.assigns.context.user_id, id) do
+    case Sanctum.SharedThreads.mark_read(
+           socket.assigns.context.instance,
+           socket.assigns.context.user_id,
+           id
+         ) do
       :ok -> update(socket, :unread, &Map.put(&1, id, 0))
       {:error, _not_marked} -> socket
     end

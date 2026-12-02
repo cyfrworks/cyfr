@@ -91,9 +91,9 @@ defmodule Sanctum.Questions do
   ## What is announced
 
   After the commit, and only for the write that won:
-  `Sanctum.Telemetry.question/4`'s `opened` when a question opens,
+  `Sanctum.Telemetry.question/5`'s `opened` when a question opens,
   `answered` when its person answers, and `expired` or `withdrawn` when
-  the write that ended its run closed it (`ended/3`). An ask a permission
+  the write that ended its run closed it (`ended/4`). An ask a permission
   answered, and one nobody could be asked, announce nothing.
   """
 
@@ -256,12 +256,12 @@ defmodule Sanctum.Questions do
   the athanor's id, since a lapse and a parent's end hold a row and no
   context.
   """
-  @spec ended(String.t(), [Store.closed()], :expired | :withdrawn) :: :ok
-  def ended(athanor_id, closed, stage)
+  @spec ended(Prima.Instance.t(), String.t(), [Store.closed()], :expired | :withdrawn) :: :ok
+  def ended(instance, athanor_id, closed, stage)
       when is_binary(athanor_id) and athanor_id != "" and is_list(closed) and
              stage in [:expired, :withdrawn] do
     for %{ref: ref, user_id: user_id, deadline: deadline} <- closed do
-      Telemetry.question(stage, athanor_id, user_id, %{ref: ref, expires_at: deadline})
+      Telemetry.question(instance, stage, athanor_id, user_id, %{ref: ref, expires_at: deadline})
     end
 
     :ok
@@ -324,7 +324,7 @@ defmodule Sanctum.Questions do
       end)
       |> case do
         {:ok, answered} ->
-          Telemetry.question(:answered, ctx.athanor_id, ctx.user_id, %{
+          Telemetry.question(ctx.instance, :answered, ctx.athanor_id, ctx.user_id, %{
             ref: answered.ref,
             expires_at: answered.deadline
           })
@@ -586,7 +586,7 @@ defmodule Sanctum.Questions do
 
       case Store.admit(actor, question) do
         {:ok, %{state: "open"} = row} ->
-          Telemetry.question(:opened, ctx.athanor_id, ctx.user_id, %{
+          Telemetry.question(ctx.instance, :opened, ctx.athanor_id, ctx.user_id, %{
             ref: row.ref,
             expires_at: row.deadline,
             opened_at: row.opened_at,

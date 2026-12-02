@@ -10,7 +10,7 @@ defmodule Opus.Programs.Words do
   terminal, the box's open and every message between them, so
   a status, a debug log or a crash report that prints one prints how many
   words there are and none of them. They are unwrapped in one place, where
-  the open is encoded for the wire (`Opus.Programs.Session.open/2`).
+  the open is encoded for the wire (`Opus.Programs.Session.open/3`).
   Each is readable text (`readable?/1`).
   """
 

@@ -84,7 +84,12 @@ defmodule PrismWeb.SetupLiveTest do
     render_hook(login, "account_answer", %{"answer" => answer})
     assert {"/auth/passkey/complete/" <> _ticket, _flash} = assert_redirect(login, 5_000)
 
-    assert {:ok, %{namespace: nil}} = Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+    assert {:ok, %{namespace: nil}} =
+             Sanctum.Tenancy.Users.get_by_identifier(
+               Arca.Test.SuiteBoot.instance(),
+               account.identifier
+             )
+
     assert_received {:registry_request, %{path: "/v1/identities/" <> rest}}
     assert rest == account.identifier <> "/handle"
     refute_received {:registry_request, %{path: "/v1/handles/" <> _}}

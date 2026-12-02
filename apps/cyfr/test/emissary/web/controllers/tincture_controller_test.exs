@@ -653,7 +653,10 @@ defmodule Emissary.Web.TinctureControllerTest do
       own = Sanctum.Test.People.athanor!(user)
       reader = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
       {:ok, session} = Sanctum.TestContext.create_session(reader)
-      {:ok, ctx} = Sanctum.Caller.establish(session.token, entry: :loopback)
+
+      {:ok, ctx} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
       versions!(ctx)
 
       {:ok, reader: reader, session: session, ctx: ctx}
@@ -760,7 +763,9 @@ defmodule Emissary.Web.TinctureControllerTest do
       credential = credential(ctx)
 
       {:ok, %{remaining_s: left}} =
-        Sanctum.TinctureAuth.verify_asset_credential(credential, entry: :loopback)
+        Sanctum.TinctureAuth.verify_asset_credential(Arca.Test.SuiteBoot.instance(), credential,
+          entry: :loopback
+        )
 
       asset = get(conn, served(credential, ["app.js"]))
       assert asset.status == 200
@@ -914,7 +919,11 @@ defmodule Emissary.Web.TinctureControllerTest do
           ip_allowlist: ["127.0.0.1"]
         })
 
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, key}, client_ip: "127.0.0.1")
+      {:ok, key_ctx} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, key},
+          client_ip: "127.0.0.1"
+        )
+
       key_ctx = %{key_ctx | client_ip: "127.0.0.1"}
       path = served(credential(key_ctx), ["app.js"])
 

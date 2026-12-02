@@ -17,16 +17,26 @@ defmodule PrismWeb.SharedAttachmentControllerTest do
     base = Path.join(System.tmp_dir!(), "shared_download_#{System.unique_integer([:positive])}")
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     on_exit(fn -> File.rm_rf(base) end)
 
     alice = test_user()
     bob = test_user()
-    {:ok, thread} = SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
-    {:ok, :added} = SharedThreads.add(alice.user_id, thread.id, user_id: bob.user_id)
+
+    {:ok, thread} =
+      SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
+    {:ok, :added} =
+      SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        user_id: bob.user_id
+      )
 
     {:ok, message} =
-      SharedThreads.post(alice.user_id, thread.id, "the plan", [
+      SharedThreads.post(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id, "the plan", [
         %{filename: "plan.txt", media_type: "text/plain", bytes: "step one"},
         %{filename: "page.html", media_type: "text/html", bytes: "<script></script>"}
       ])
@@ -89,7 +99,11 @@ defmodule PrismWeb.SharedAttachmentControllerTest do
     assert get(member, missing).status == 404
     assert get(member, "/shared/sth_nowhere/attachments/#{message.id}/0-plan.txt").status == 404
 
-    :ok = SharedThreads.remove(alice.user_id, thread.id, user_id: bob.user_id)
+    :ok =
+      SharedThreads.remove(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        user_id: bob.user_id
+      )
+
     former = log_in_user(build_conn(), bob)
     assert get(former, text).status == 404
   end

@@ -340,10 +340,10 @@ defmodule Aqua.Tape do
              status,
              attrs
              |> Map.put_new(:fence, turn.fence)
-             |> standing(if(status == "completed", do: :current, else: :retiring))
+             |> standing(if(status == "completed", do: {:current, ctx.instance}, else: :retiring))
            ) do
-      Opus.descendants_settled(finished.settled)
-      Opus.end_turn_programs(finished.athanor_id, finished.id)
+      Opus.descendants_settled(ctx.instance, finished.settled)
+      Opus.end_turn_programs(ctx.instance, finished.athanor_id, finished.id)
       announce_lists(ctx, turn.thread_id, {:ended, finished})
       broadcast(ctx, turn.thread_id, :turn_finished, nil)
       if finished.asking_thread_id || workspace?(ctx, turn.thread_id), do: wake_crew(ctx)
@@ -419,14 +419,19 @@ defmodule Aqua.Tape do
       TurnStorage.takeover(
         Sanctum.Context.actor(ctx),
         turn.id,
-        standing(%{fence: turn.fence}, :current)
+        standing(%{fence: turn.fence}, {:current, ctx.instance})
       )
 
   # The grant a write on the turn's root attempt runs under: the stamp that
   # attempt stores (`TurnStorage`'s "The root's grant"), which must still
-  # stand, or — for a turn that retires its work — need only be carried.
-  defp standing(attrs, :current),
-    do: Map.merge(attrs, %{grant: :stored, verify: &Sanctum.ExecutionStanding.verify/1})
+  # stand in the turn's CYFR, or — for a turn that retires its work —
+  # need only be carried.
+  defp standing(attrs, {:current, instance}),
+    do:
+      Map.merge(attrs, %{
+        grant: :stored,
+        verify: &Sanctum.ExecutionStanding.verify(instance, &1)
+      })
 
   defp standing(attrs, :retiring),
     do: Map.merge(attrs, %{grant: :stored, verify: &Sanctum.ExecutionStanding.stamp_only/1})
@@ -716,7 +721,7 @@ defmodule Aqua.Tape do
       TurnStorage.pause_recovered(
         Sanctum.Context.actor(ctx),
         turn.id,
-        standing(%{content: content, fence: turn.fence}, :current)
+        standing(%{content: content, fence: turn.fence}, {:current, ctx.instance})
       )
 
   @doc "Whether the turn holds an uncertainty its sender has not acknowledged."
@@ -826,7 +831,7 @@ defmodule Aqua.Tape do
   turns end and the crew's delivery consumer is woken after the commit.
   The runtime still holding the cancelled turns, and then the descendants
   each turn's end settled, are the caller's to stop
-  (`Aqua.Runner.stop_cancelled/1`).
+  (`Aqua.Runner.stop_cancelled/2`).
   """
   @spec retire(Context.t(), String.t()) ::
           {:ok, %{thread: map(), cancelled: [map()]}} | {:error, term()}
@@ -857,7 +862,7 @@ defmodule Aqua.Tape do
   open turns cancelled in the same transaction (`Arca.ThreadStorage.delete/3`)
   under the stamp each root's attempt stores; the runtime still holding
   them, and then the descendants each turn's end settled, are the
-  caller's to stop (`Aqua.Runner.stop_cancelled/1`), and a
+  caller's to stop (`Aqua.Runner.stop_cancelled/2`), and a
   runner on another member stops on hearing each cancelled turn's thread
   told its turn finished. The holders of the program sessions the
   deletion owed their removal, its threads' and its readers', are closed
@@ -902,7 +907,7 @@ defmodule Aqua.Tape do
   then `stopped`, a crew member's thread's with the requests its jobs
   answer; each under the stamp its root's attempt stores. The runtime
   still holding the cancelled turns, and then the descendants each turn's
-  end settled, are the caller's to stop (`Aqua.Runner.stop_cancelled/1`,
+  end settled, are the caller's to stop (`Aqua.Runner.stop_cancelled/2`,
   and the thread's own runner for the turns it holds). The thread's place
   in the person's list is announced after the commit.
   """
@@ -927,7 +932,7 @@ defmodule Aqua.Tape do
       # the stop ended, and the deliveries it left nothing to land woken
       # to say so.
       Enum.each(aborted, &broadcast(ctx, &1.thread_id, :message, &1))
-      Enum.each(cancelled, &Opus.end_turn_programs(ctx.athanor_id, &1.turn_id))
+      Enum.each(cancelled, &Opus.end_turn_programs(ctx.instance, ctx.athanor_id, &1.turn_id))
       announce_lists(ctx, thread_id, nil)
       Activity.cancelled(ctx, open, cancelled)
       announce_ended(ctx, cancelled)
@@ -1205,8 +1210,9 @@ defmodule Aqua.Tape do
   Every thread with an open root turn, across tenants — the boot's
   recovery scan; `{:error, :unavailable}` when the database cannot answer.
   """
-  @spec with_open_turns() :: {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
-  def with_open_turns, do: TurnStorage.with_open_turns()
+  @spec with_open_turns(Prima.Instance.t()) ::
+          {:ok, [{String.t(), String.t()}]} | {:error, :unavailable}
+  def with_open_turns(%Prima.Instance{} = instance), do: TurnStorage.with_open_turns(instance)
 
   @doc "The agent bytes a turn pinned, by their digest."
   @spec agent_revision(Context.t(), turn()) :: {:ok, binary()} | {:error, term()}
@@ -1353,6 +1359,7 @@ defmodule Aqua.Tape do
   defp wake_crew(ctx) do
     _ =
       Cyfr.Bus.broadcast_global(
+        ctx.instance,
         Cyfr.Bus.crew_deliveries(),
         Cyfr.Bus.CrewPending.new(Sanctum.Context.actor(ctx))
       )

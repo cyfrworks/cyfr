@@ -19,8 +19,7 @@ defmodule Opus.ProviderTest do
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests
     test_path = Path.join(System.tmp_dir!(), "execution_mcp_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     # Every execution roots under a profile's consent: bootstrap mints one
     # through the production DB source, and the loader reads it back.
@@ -32,6 +31,7 @@ defmodule Opus.ProviderTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "mcp_test_user_#{rand_id}",
         # Unique athanor per test: executions/logs are athanor-scoped (shared
         # within a tenant), so isolation between tests is by athanor.
@@ -65,10 +65,6 @@ defmodule Opus.ProviderTest do
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     # A call may ask for an athanor's fill, which runs in the background
@@ -690,7 +686,7 @@ defmodule Opus.ProviderTest do
       user = "local|idp|graph-outage-#{n}"
 
       {:ok, athanor} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           name: "Graph outage #{n}",
           slug: "graph-outage-#{n}",
           owner_user_id: user,
@@ -1846,6 +1842,7 @@ defmodule Opus.ProviderTest do
   describe "permission gates" do
     setup do
       restricted_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "restricted_user",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: MapSet.new([:execute]),
@@ -1855,6 +1852,7 @@ defmodule Opus.ProviderTest do
       }
 
       no_execute_ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "no_exec_user",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: MapSet.new([:entry_read]),
@@ -2118,7 +2116,7 @@ defmodule Opus.ProviderTest do
                "args" => %{}
              }) == {:error, {:not_found, {:entry, ref}}}
 
-      assert Arca.Execution.list(Prima.Actor.in_athanor(ctx.athanor_id),
+      assert Arca.Execution.list(Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id),
                user_id: ctx.user_id,
                limit: 10
              ) == []

@@ -48,11 +48,11 @@ defmodule Aqua.RoomExcerpt do
   person holds no seat in the thread, or nobody has said anything there yet.
   """
   @spec read(Context.t(), room()) :: {:ok, String.t()} | {:error, term()}
-  def read(%Context{user_id: user_id}, %{shared_thread_id: thread_id} = room)
+  def read(%Context{instance: instance, user_id: user_id}, %{shared_thread_id: thread_id} = room)
       when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, thread} <- SharedThreads.get(user_id, thread_id),
-         {:ok, %{messages: messages}} <- SharedThreads.tail(user_id, thread_id, @rows) do
-      case lines(messages, user_id, nil) do
+    with {:ok, thread} <- SharedThreads.get(instance, user_id, thread_id),
+         {:ok, %{messages: messages}} <- SharedThreads.tail(instance, user_id, thread_id, @rows) do
+      case lines(instance, messages, user_id, nil) do
         [] -> {:error, :nothing_said}
         lines -> {:ok, header(room, thread, 0) <> "\n" <> fit(lines)}
       end
@@ -70,12 +70,15 @@ defmodule Aqua.RoomExcerpt do
   """
   @spec read_marked(Context.t(), room()) ::
           {:ok, %{text: String.t(), unread: non_neg_integer()}} | {:error, term()}
-  def read_marked(%Context{user_id: user_id}, %{shared_thread_id: thread_id} = room)
+  def read_marked(
+        %Context{instance: instance, user_id: user_id},
+        %{shared_thread_id: thread_id} = room
+      )
       when is_binary(user_id) and is_binary(thread_id) do
-    with {:ok, thread} <- SharedThreads.get(user_id, thread_id),
+    with {:ok, thread} <- SharedThreads.get(instance, user_id, thread_id),
          {:ok, %{read_seq: mark, unread: unread, messages: messages}} <-
-           SharedThreads.tail(user_id, thread_id, @rows) do
-      case lines(messages, user_id, mark) do
+           SharedThreads.tail(instance, user_id, thread_id, @rows) do
+      case lines(instance, messages, user_id, mark) do
         [] ->
           {:ok, %{text: "", unread: unread}}
 
@@ -111,7 +114,7 @@ defmodule Aqua.RoomExcerpt do
   # an integer) each message past it that someone else wrote is marked
   # unread, and a message of files alone is named as one; without, a
   # message with no words says nothing to read.
-  defp lines(messages, user_id, mark) do
+  defp lines(instance, messages, user_id, mark) do
     {lines, _names} =
       Enum.flat_map_reduce(messages, %{}, fn
         %{author: author} = message, names when is_binary(author) ->
@@ -120,7 +123,7 @@ defmodule Aqua.RoomExcerpt do
               {[], names}
 
             said ->
-              {name, names} = name_of(names, author)
+              {name, names} = name_of(instance, names, author)
               {[mark(message, user_id, mark) <> name <> ": " <> said], names}
           end
 
@@ -139,13 +142,13 @@ defmodule Aqua.RoomExcerpt do
   defp mark(message, user_id, mark),
     do: if(unread?(message, user_id, mark), do: "(unread) ", else: "")
 
-  defp name_of(names, user_id) do
+  defp name_of(instance, names, user_id) do
     case names do
       %{^user_id => name} ->
         {name, names}
 
       _ ->
-        name = Sanctum.Tenancy.Users.display_name(user_id)
+        name = Sanctum.Tenancy.Users.display_name(instance, user_id)
         {name, Map.put(names, user_id, name)}
     end
   end

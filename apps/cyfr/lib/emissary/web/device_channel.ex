@@ -20,12 +20,12 @@ defmodule Emissary.Web.DeviceChannel do
   what holds the key, the name it shows and, when it brings one, the
   setup token: only a connection that has sent
   nothing may. The channel reserves a paired-client id for it and asks
-  `Sanctum.DeviceUnlock.hello/4`, which answers a `sign_in` request bound
+  `Sanctum.DeviceUnlock.hello/5`, which answers a `sign_in` request bound
   to this channel by that id, held for the key the hello named; the
   channel answers `sign_in_request`. While the request is out the channel
   takes `sign_in_answer` and nothing else, and waits until the request
   expires (a person may be typing a PIN), not the challenge's lifetime.
-  The answer goes to `Sanctum.DeviceUnlock.admit/3`, which verifies it
+  The answer goes to `Sanctum.DeviceUnlock.admit/5`, which verifies it
   against the account's log, admits the person and pairs the device with
   its first certificate, and the channel answers `admitted`: the client
   id, the certificate and the client's standing. From then on the
@@ -42,9 +42,9 @@ defmodule Emissary.Web.DeviceChannel do
   `challenge` for purpose `connect` (`Prima.DeviceCert.Challenge`) bound
   to the certificate's home and athanor, the client id and the device key
   that client's row stores for the kid the certificate names
-  (`Sanctum.DeviceCerts.challenge_key/2`; a client this home does not hold
+  (`Sanctum.DeviceCerts.challenge_key/3`; a client this home does not hold
   is `unchallengeable`). The glass answers with a `proof`, which
-  `Sanctum.DeviceCerts.verify_connect/3` decides with the connect and the
+  `Sanctum.DeviceCerts.verify_connect/4` decides with the connect and the
   challenge held for this connection: the challenge's home the address of
   the listener the channel came in by (a certificate issued at the other
   address connects nothing), the proof of possession of that device key,
@@ -118,7 +118,7 @@ defmodule Emissary.Web.DeviceChannel do
   a glass whose certificate expired, or was signed under an installation
   key this home no longer holds — that certificate only locates the client: the proof must be
   made by the device key the paired-client row stores, and the client and
-  its person must stand (`Sanctum.DeviceCerts.verify_connect/3`). The
+  its person must stand (`Sanctum.DeviceCerts.verify_connect/4`). The
   channel then invokes `pairing/renew` through the gate, under the
   client's context, and that one operation alone: no message the glass
   sends is dispatched under it. The replacement certificate is checked
@@ -165,7 +165,7 @@ defmodule Emissary.Web.DeviceChannel do
   no browser traffic. So a device that stops reporting leaves its
   sessions to end within 60 seconds of its last report. When the channel
   ends, closed by either side or refused, they end with it, with any
-  ticket not yet redeemed (`Sanctum.DeviceUnlock.closed/3`).
+  ticket not yet redeemed (`Sanctum.DeviceUnlock.closed/4`).
 
   The report names the device's disks (`Prima.DeviceCert.Storage`): it is
   held for 60 seconds for its person's devices list, and a report naming
@@ -180,7 +180,7 @@ defmodule Emissary.Web.DeviceChannel do
   with what was refused: the message's type and its field names, and an
   intent's argument names, never a value, so a hello's setup token and an
   answer's signature reach no row. A refusal of a
-  hello or of its answer, by `Sanctum.DeviceUnlock.hello/4` or `admit/3`,
+  hello or of its answer, by `Sanctum.DeviceUnlock.hello/5` or `admit/5`,
   is told first: `refused`, carrying the refusal's class and its sentence
   (`Prima.Refusal`'s), as an answer's `error` carries them; nothing else
   sends it. Then the socket closes with a WebSocket close code whose
@@ -361,6 +361,7 @@ defmodule Emissary.Web.DeviceChannel do
   defp joined(connect_info, instance) do
     ctx =
       Context.build(
+        instance: instance,
         request_id: Prima.UUID7.request_id(),
         client_ip: Sanctum.ClientIp.from_connect_info(connect_info),
         entry: Sanctum.ClientIp.ingress_from_connect_info(connect_info),
@@ -484,7 +485,7 @@ defmodule Emissary.Web.DeviceChannel do
   # its unlocks reserved and their unspent tickets.
   @impl true
   def terminate(_reason, %{client: %Context{} = client, sessions: [_ | _] = sessions}) do
-    Sanctum.DeviceUnlock.closed(client.user_id, client.client_id, sessions)
+    Sanctum.DeviceUnlock.closed(client.instance, client.user_id, client.client_id, sessions)
   end
 
   def terminate(_reason, _state), do: :ok
@@ -577,12 +578,18 @@ defmodule Emissary.Web.DeviceChannel do
   defp receive_message({_type, _body}, state), do: refuse(state, :not_accepted)
 
   # A hello: a paired-client id reserved for the device, made as every
-  # client id is, and the request `Sanctum.DeviceUnlock.hello/4` holds for
+  # client id is, and the request `Sanctum.DeviceUnlock.hello/5` holds for
   # it, which the channel waits on until it expires.
   defp hello(hello, state) do
     client_id = Prima.UUID7.generate_id("pcl")
 
-    case Sanctum.DeviceUnlock.hello(client_id, hello, state.ctx.entry, state.ctx.peer) do
+    case Sanctum.DeviceUnlock.hello(
+           state.instance,
+           client_id,
+           hello,
+           state.ctx.entry,
+           state.ctx.peer
+         ) do
       {:ok, request} ->
         state = arm(%{state | hello: {:asked, client_id, request}}, request.expires_at - now())
         {:reply, :ok, {:text, wire({:sign_in_request, %{request: request}})}, state}
@@ -596,7 +603,13 @@ defmodule Emissary.Web.DeviceChannel do
   # the device paired, and the connection fresh again, bounded by the
   # challenge's lifetime, for the `connect` under its new certificate.
   defp admit_device(client_id, answer, state) do
-    case Sanctum.DeviceUnlock.admit(client_id, answer, state.ctx.entry, state.ctx.peer) do
+    case Sanctum.DeviceUnlock.admit(
+           state.instance,
+           client_id,
+           answer,
+           state.ctx.entry,
+           state.ctx.peer
+         ) do
       {:ok, admitted} ->
         state = arm(%{state | hello: :admitted}, Challenge.lifetime_ms())
         {:reply, :ok, {:text, wire({:admitted, admitted})}, state}
@@ -609,14 +622,15 @@ defmodule Emissary.Web.DeviceChannel do
   # The challenge for this connection's `connect` or `renew`: the home the
   # certificate names, which the verifier holds to this one, its athanor,
   # the device key the client the glass named stores for the kid the
-  # certificate names (`Sanctum.DeviceCerts.challenge_key/2`), that client
+  # certificate names (`Sanctum.DeviceCerts.challenge_key/3`), that client
   # id, and a nonce drawn here. A renewal's certificate only locates the
   # client: the verifier holds the proof to the device key the client's
   # row stores.
   defp challenge(purpose, %{client_id: client_id, certificate: certificate} = body, state) do
     connection = Map.merge(body, %{source: state.ctx.client_ip, entry: state.ctx.entry})
 
-    with {:ok, device_key} <- Sanctum.DeviceCerts.challenge_key(purpose, connection),
+    with {:ok, device_key} <-
+           Sanctum.DeviceCerts.challenge_key(state.instance, purpose, connection),
          {:ok, challenge} <-
            Challenge.new(
              purpose: purpose,
@@ -640,7 +654,7 @@ defmodule Emissary.Web.DeviceChannel do
   defp prove(proof, %{challenge: %Challenge{purpose: purpose} = challenge} = state) do
     connection = Map.merge(state.connect, %{source: state.ctx.client_ip, entry: state.ctx.entry})
 
-    case Sanctum.DeviceCerts.verify_connect(connection, proof, challenge) do
+    case Sanctum.DeviceCerts.verify_connect(state.instance, connection, proof, challenge) do
       {:ok, client} when purpose == :connect ->
         verified(state, client, state.connect.certificate, [])
 
@@ -946,7 +960,7 @@ defmodule Emissary.Web.DeviceChannel do
   defp hear_standing(%{standing: true} = state), do: state
 
   defp hear_standing(state) do
-    :ok = Cyfr.Bus.subscribe_standing()
+    :ok = Cyfr.Bus.subscribe_standing(state.instance)
     %{state | standing: true}
   end
 

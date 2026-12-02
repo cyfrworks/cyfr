@@ -188,7 +188,10 @@ defmodule Emissary.Web.TinctureDataController do
     case {bearer(conn), Map.get(request, :public)} do
       {{:ok, bearer}, nil} ->
         with {:ok, caller} <-
-               FrameAdmission.frame(bearer, Sanctum.ClientIp.resolve(conn),
+               FrameAdmission.frame(
+                 CyfrWeb.Ingress.instance!(conn),
+                 bearer,
+                 Sanctum.ClientIp.resolve(conn),
                  entry: Sanctum.ClientIp.ingress(conn)
                ) do
           {:ok, %{caller | ctx: CallIdentity.stamp(conn, caller.ctx)}}
@@ -234,7 +237,8 @@ defmodule Emissary.Web.TinctureDataController do
   defp public_caller(conn, %{athanor: athanor, publisher: publisher, name: name}) do
     client_ip = Sanctum.ClientIp.resolve(conn)
 
-    with {:ok, public_ctx} <- Sanctum.TinctureAccess.public_context(athanor),
+    with {:ok, public_ctx} <-
+           Sanctum.TinctureAccess.public_context(CyfrWeb.Ingress.instance!(conn), athanor),
          {:ok, tincture} <- Sanctum.TinctureAccess.get_public(public_ctx, publisher, name),
          {:ok, declaration} <- FrameAdmission.declaration(tincture.manifest) do
       ctx = FrameAdmission.interactive(CallIdentity.stamp(conn, public_ctx))

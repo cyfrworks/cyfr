@@ -37,7 +37,7 @@ defmodule Opus.TinctureTest do
     Cyfr.Test.Sandbox.setup!()
 
     base = Path.join(System.tmp_dir!(), "tincture_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :locus_runtime_workers, arca: :base_path]
+    keys = [cyfr: :locus_runtime_workers, arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
     on_exit(fn ->
@@ -50,7 +50,7 @@ defmodule Opus.TinctureTest do
       end
     end)
 
-    Application.put_env(:arca, :base_path, base)
+    Application.put_env(:arca, :test_storage, {:local, base})
     ctx = Sanctum.TestContext.local(:prism)
     _athanor = Sanctum.TestContext.athanor!()
     on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
@@ -253,7 +253,11 @@ defmodule Opus.TinctureTest do
       # A person at the public page, and a call over the API: each runs on
       # the public profile, whatever path admitted it.
       anonymous =
-        Sanctum.Context.build(authenticated: false, client_ip: "198.51.100.7")
+        Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          client_ip: "198.51.100.7"
+        )
         |> Sanctum.TestContext.via(:prism)
 
       assert anonymous.athanor_id == nil
@@ -303,7 +307,7 @@ defmodule Opus.TinctureTest do
 
     test "runs as that address's public identity, never as themself", %{ctx: ctx, ref: ref} do
       {:ok, other} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(ctx.instance, %{
           id: "ath_tinc_other",
           name: "Other",
           slug: "tinc-other",
@@ -559,7 +563,9 @@ defmodule Opus.TinctureTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(issuer, %{name: name, tools: tools})
 
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key_ctx} =
+        Sanctum.Caller.establish(issuer.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+
       Sanctum.TestContext.via(key_ctx, :mcp)
     end
 

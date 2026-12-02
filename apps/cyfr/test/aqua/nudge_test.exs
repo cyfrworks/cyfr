@@ -15,6 +15,8 @@ defmodule Aqua.NudgeTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
@@ -47,7 +49,9 @@ defmodule Aqua.NudgeTest do
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
@@ -105,7 +109,7 @@ defmodule Aqua.NudgeTest do
         "ask" => "write the moon report"
       })
 
-    assert {:ok, %{"applied" => 1}} = Crew.drain(ctx.athanor_id)
+    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
     %{turn_id: turn_id} = Enum.find(rows(ctx, id), &(&1.kind == "opening"))
     {elem(Threads.get(actor(ctx), id), 1), turn_id}
   end
@@ -131,7 +135,7 @@ defmodule Aqua.NudgeTest do
     :ok
   end
 
-  defp tick(ctx), do: Map.get(Nudge.tick(), ctx.athanor_id, %{})
+  defp tick(ctx), do: Map.get(Nudge.tick(Instances.a()), ctx.athanor_id, %{})
 
   # A further opening of the workspace thread from the daily thread's
   # person's post, under the schedule's narrower origin.
@@ -234,7 +238,7 @@ defmodule Aqua.NudgeTest do
     {workspace, active} = open!(ctx, daily)
     assert_receive {:scripted_probe, player, _}, 60_000
     assert {:ok, _} = further!(ctx, daily, workspace)
-    assert {:ok, %{"applied" => 1}} = Crew.drain(ctx.athanor_id)
+    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
     :ok = aged!(ctx)
 
     got = tick(ctx)
@@ -256,7 +260,7 @@ defmodule Aqua.NudgeTest do
 
     # The tick has read the work and waits at the thread's runner while
     # the opening lands, written by a member whose clock is behind.
-    {:ok, holder} = Aqua.Runner.ensure(workspace.id, ctx.athanor_id)
+    {:ok, holder} = Aqua.Runner.ensure(Instances.a(), workspace.id, ctx.athanor_id)
     :sys.suspend(holder)
     on_exit(fn -> if Process.alive?(holder), do: :sys.resume(holder) end)
     ticking = Task.async(fn -> tick(ctx) end)
@@ -323,7 +327,7 @@ defmodule Aqua.NudgeTest do
 
     # The report lands on today's daily thread and its turn tells the
     # person; the daily thread is idle after it.
-    assert {:ok, %{"applied" => 1}} = Crew.drain(ctx.athanor_id)
+    assert {:ok, %{"applied" => 1}} = Crew.drain(Instances.a(), ctx.athanor_id)
     {:ok, today} = Aqua.Day.current(ctx)
     [%{turn_id: told}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
     await_status(ctx, told, "completed")
@@ -390,7 +394,7 @@ defmodule Aqua.NudgeTest do
 
     got = tick(ctx)
     landed = posts(ctx, today.id)
-    held = Aqua.Runner.state(today.id, ctx.athanor_id)
+    held = Aqua.Runner.state(Instances.a(), today.id, ctx.athanor_id)
     queued = Enum.map(landed, &elem(Tape.turn(ctx, &1.turn_id), 1).status)
     send(player, :continue)
 
@@ -461,7 +465,7 @@ defmodule Aqua.NudgeTest do
     _first = waiting!(ctx, "First wait")
     second = waiting!(ctx, "Second wait", "error", DateTime.utc_now())
     {:ok, today} = Aqua.Day.current(ctx)
-    :ok = Aqua.Runner.subscribe(today.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), today.id, ctx.athanor_id)
 
     assert tick(ctx) == %{"reminded:opened" => 1}
     assert [%{turn_id: paused} = opened] = posts(ctx, today.id)
@@ -479,7 +483,7 @@ defmodule Aqua.NudgeTest do
     refute own == paused
 
     assert %{paused: true, paused_reason: :uncertain, turn_id: ^paused, queued: 1} =
-             Aqua.Runner.state(today.id, ctx.athanor_id)
+             Aqua.Runner.state(Instances.a(), today.id, ctx.athanor_id)
 
     assert {:ok, %{status: "paused", paused_reason: "uncertain"}} = Tape.turn(ctx, paused)
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, own)
@@ -541,12 +545,14 @@ defmodule Aqua.NudgeTest do
        %{ctx: ctx} do
     script!([reply("The moon report waits on you.")])
     _wait = waiting!(ctx, "Moon report")
-    {:ok, other} = Arca.JobClaims.claim("aqua_nudge", ctx.athanor_id, "boot_other", 60_000)
+
+    {:ok, other} =
+      Arca.JobClaims.claim(Instances.a(), "aqua_nudge", ctx.athanor_id, "boot_other", 60_000)
 
     assert tick(ctx) == :busy
     assert all_posts(ctx) == []
 
-    assert :ok = Arca.JobClaims.release(other)
+    assert :ok = Arca.JobClaims.release(Instances.a(), other)
     assert tick(ctx) == %{"reminded:opened" => 1}
     assert [%{turn_id: turn_id}] = all_posts(ctx)
     await_status(ctx, turn_id, "completed")
@@ -594,7 +600,7 @@ defmodule Aqua.NudgeTest do
     script!([reply("It waits on you."), reply("It still waits on you.")])
     wait = waiting!(ctx, "Moon report", "needs_you")
 
-    :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @west})
+    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
     first = Aqua.Day.today(ctx)
     assert {:error, :not_found} = Threads.day(actor(ctx), first)
 
@@ -604,7 +610,7 @@ defmodule Aqua.NudgeTest do
     assert post.client_id == Nudge.client_id(wait_of(wait))
     await_status(ctx, post.turn_id, "completed")
 
-    :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @east})
+    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @east})
     second = Aqua.Day.today(ctx)
     refute second == first
     assert tick(ctx) == %{"reminded:opened" => 1}
@@ -614,7 +620,7 @@ defmodule Aqua.NudgeTest do
     await_status(ctx, again.turn_id, "completed")
     assert ids(posts(ctx, west.id)) == [post.id]
 
-    :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @west})
+    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
     assert tick(ctx) == %{}
     assert Enum.sort(ids(all_posts(ctx))) == Enum.sort([post.id, again.id])
   end
@@ -624,7 +630,7 @@ defmodule Aqua.NudgeTest do
        %{ctx: ctx} do
     script!([reply("One waits on you."), reply("The other too.")])
     waits = [waiting!(ctx, "First wait"), waiting!(ctx, "Second wait")]
-    :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @west})
+    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
     {:ok, west} = Aqua.Day.current(ctx)
 
     # The tick's first post waits at the earlier date's runner while the
@@ -634,7 +640,7 @@ defmodule Aqua.NudgeTest do
     first_id = await_send!(holder)
     [second] = Enum.reject(waits, &(&1.id == first_id))
 
-    :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @east})
+    :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @east})
     {:ok, east} = Aqua.Day.current(ctx)
     refute west.id == east.id
     :sys.resume(holder)
@@ -815,7 +821,7 @@ defmodule Aqua.NudgeTest do
 
   # The daily thread's runner, suspended until the test resumes it.
   defp suspended!(ctx, daily) do
-    {:ok, holder} = Aqua.Runner.ensure(daily.id, ctx.athanor_id)
+    {:ok, holder} = Aqua.Runner.ensure(Instances.a(), daily.id, ctx.athanor_id)
     :sys.suspend(holder)
     on_exit(fn -> if Process.alive?(holder), do: :sys.resume(holder) end)
     holder

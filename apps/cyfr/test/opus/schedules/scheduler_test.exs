@@ -29,7 +29,7 @@ defmodule Opus.Schedules.SchedulerTest do
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "scheduler_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :base_path]
+    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:cyfr, :cron_scheduler_enabled, true)
 
@@ -39,7 +39,7 @@ defmodule Opus.Schedules.SchedulerTest do
       ScriptedWorker.workers(@reference, prev[{:cyfr, :locus_runtime_workers}])
     )
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     # The schedules' creator: a person this server knows, whose schedules
     # stand (`Sanctum.Tenancy.channel_active?/2`).
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
@@ -183,8 +183,8 @@ defmodule Opus.Schedules.SchedulerTest do
     value =
       if loss == :lost, do: :lost, else: {:held, 0}
 
-    Arca.ControlPlane.record(value)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    Arca.ControlPlane.record(instance(), value)
+    on_exit(fn -> Arca.ControlPlane.record(instance(), :unclaimed) end)
     Cyfr.Test.Sandbox.stop_work_on_exit()
   end
 
@@ -211,7 +211,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     # And the committed completion the bus carries, which must follow the
     # same gates.
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
+    :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
   end
 
   # Every timer the scheduler armed while it worked through `fun` that is
@@ -231,7 +231,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     held = [
       state.standing_ref,
-      state.recovery_ref | Enum.map(state.timers, fn {_, {ref, _}} -> ref end)
+      state.recovery_ref | Enum.map(state.timers, fn {_, {ref, _, _}} -> ref end)
     ]
 
     {live, held}
@@ -257,7 +257,7 @@ defmodule Opus.Schedules.SchedulerTest do
       create_schedule(ctx, %{next_run_at: DateTime.add(DateTime.utc_now(), 500, :millisecond)})
 
     scheduler = scheduler!()
-    {old_timer, _armed_for} = :sys.get_state(scheduler).timers[schedule.id]
+    {old_timer, _armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
     :ok = :sys.suspend(scheduler)
     on_exit(fn -> if Process.alive?(scheduler), do: :sys.resume(scheduler) end)
 
@@ -281,12 +281,12 @@ defmodule Opus.Schedules.SchedulerTest do
     scheduler = scheduler!()
 
     wait_until(
-      fn -> match?({_ref, :retry}, :sys.get_state(scheduler).timers[schedule.id]) end,
+      fn -> match?({_ref, :retry, _cyfr}, :sys.get_state(scheduler).timers[schedule.id]) end,
       2_000
     )
 
-    {retry, :retry} = :sys.get_state(scheduler).timers[schedule.id]
-    Arca.ControlPlane.record(:unclaimed)
+    {retry, :retry, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+    Arca.ControlPlane.record(instance(), :unclaimed)
     actor = Sanctum.Context.actor(ctx)
 
     {:ok, _} =
@@ -295,7 +295,7 @@ defmodule Opus.Schedules.SchedulerTest do
       })
 
     send(scheduler, :standing_pass)
-    assert {^retry, :retry} = :sys.get_state(scheduler).timers[schedule.id]
+    assert {^retry, :retry, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
 
     {:ok, _} = CronSchedule.update(actor, schedule.id, %{status: "paused"})
     send(scheduler, :standing_pass)
@@ -310,12 +310,12 @@ defmodule Opus.Schedules.SchedulerTest do
       create_schedule(ctx, %{next_run_at: DateTime.add(DateTime.utc_now(), 7200, :second)})
 
     scheduler = scheduler!()
-    {old, _armed_for} = :sys.get_state(scheduler).timers[schedule.id]
+    {old, _armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
     next = DateTime.add(DateTime.utc_now(), 10_800, :second)
     {:ok, _} = CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, %{next_run_at: next})
 
     send(scheduler, :standing_pass)
-    assert {new, armed_for} = :sys.get_state(scheduler).timers[schedule.id]
+    assert {new, armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
     assert DateTime.compare(armed_for, next) == :eq
     refute new == old
     assert Process.read_timer(old) == false
@@ -327,7 +327,7 @@ defmodule Opus.Schedules.SchedulerTest do
     script!([{:probe, self()}, %{"ran" => true}])
     schedule = create_schedule(ctx)
     scheduler = scheduler!()
-    assert {old_timer, _armed_for} = :sys.get_state(scheduler).timers[schedule.id]
+    assert {old_timer, _armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
 
     {:ok, _} =
       CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, %{
@@ -401,7 +401,7 @@ defmodule Opus.Schedules.SchedulerTest do
         end)
       end
 
-      before = {CronSchedule.get_for_daemon(schedule.id), occurrences(ctx, schedule)}
+      before = {CronSchedule.get_for_daemon(instance(), schedule.id), occurrences(ctx, schedule)}
       lose_ownership(unquote(loss))
 
       if unquote(event) == :completion,
@@ -412,12 +412,15 @@ defmodule Opus.Schedules.SchedulerTest do
       state = :sys.get_state(scheduler)
       assert is_integer(Process.read_timer(state.recovery_ref))
       assert Map.has_key?(state.timers, schedule.id)
-      assert {CronSchedule.get_for_daemon(schedule.id), occurrences(ctx, schedule)} == before
+
+      assert {CronSchedule.get_for_daemon(instance(), schedule.id), occurrences(ctx, schedule)} ==
+               before
+
       refute_received {:schedule_outcome, _}
       refute_received %ScheduleCompleted{}
 
       if unquote(event) == :completion do
-        Arca.ControlPlane.record(:unclaimed)
+        Arca.ControlPlane.record(instance(), :unclaimed)
         send(scheduler, :recover_occurrences)
         wait_until(fn -> match?([%{state: "uncertain"}], occurrences(ctx, schedule)) end)
         assert [%{execution_id: ^execution_id}] = ScriptedWorker.calls()
@@ -435,7 +438,7 @@ defmodule Opus.Schedules.SchedulerTest do
       on_exit(fn -> :sys.resume(Opus.Schedules.TaskSupervisor) end)
       scheduler = scheduler!()
       wait_until(fn -> match?([%{state: "claimed"}], occurrences(ctx, schedule)) end)
-      before = {CronSchedule.get_for_daemon(schedule.id), occurrences(ctx, schedule)}
+      before = {CronSchedule.get_for_daemon(instance(), schedule.id), occurrences(ctx, schedule)}
       watch_outcomes()
       lose_ownership(unquote(loss))
       :ok = :sys.resume(Opus.Schedules.TaskSupervisor)
@@ -443,11 +446,14 @@ defmodule Opus.Schedules.SchedulerTest do
       state = :sys.get_state(scheduler)
       assert is_integer(Process.read_timer(state.recovery_ref))
       assert Map.has_key?(state.timers, schedule.id)
-      assert {CronSchedule.get_for_daemon(schedule.id), occurrences(ctx, schedule)} == before
+
+      assert {CronSchedule.get_for_daemon(instance(), schedule.id), occurrences(ctx, schedule)} ==
+               before
+
       assert ScriptedWorker.calls() == []
       refute_received {:schedule_outcome, _}
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance(), :unclaimed)
       send(scheduler, :recover_occurrences)
       wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
       assert [_] = ScriptedWorker.calls()
@@ -456,7 +462,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
   describe "the committed completion" do
     setup do
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
+      :ok = Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.schedule_completions())
     end
 
     test "is published once per completed occurrence, naming its athanor, after both writes",
@@ -466,13 +472,18 @@ defmodule Opus.Schedules.SchedulerTest do
       scheduler!()
 
       assert_receive %ScheduleCompleted{} = completion, 15_000
-      assert completion == %ScheduleCompleted{kind: :completed, athanor_id: ctx.athanor_id}
+
+      assert completion == %ScheduleCompleted{
+               instance: instance(),
+               kind: :completed,
+               athanor_id: ctx.athanor_id
+             }
 
       # Both writes were committed before it was said.
       assert [%{state: "completed", execution_id: execution_id}] = occurrences(ctx, schedule)
 
       assert {:ok, %{run_count: 1, last_execution_id: ^execution_id}} =
-               CronSchedule.get_for_daemon(schedule.id)
+               CronSchedule.get_for_daemon(instance(), schedule.id)
 
       refute_receive %ScheduleCompleted{}, 300
     end
@@ -522,13 +533,15 @@ defmodule Opus.Schedules.SchedulerTest do
       :telemetry.attach(
         handler,
         [:cyfr, :schedules, :completed],
-        fn _event, _measurements, _metadata, _config -> Arca.ControlPlane.record(:lost) end,
+        fn _event, _measurements, _metadata, _config ->
+          Arca.ControlPlane.record(instance(), :lost)
+        end,
         nil
       )
 
       on_exit(fn ->
         :telemetry.detach(handler)
-        Arca.ControlPlane.record(:unclaimed)
+        Arca.ControlPlane.record(instance(), :unclaimed)
       end)
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -537,7 +550,7 @@ defmodule Opus.Schedules.SchedulerTest do
       wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
 
       wait_until(fn ->
-        match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       refute_receive %ScheduleCompleted{}, 300
@@ -555,7 +568,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     # The slot is held for the attempt by its slot holder, a process linked
     # to it.
-    {:links, linked} = Process.info(Opus.Attempt.whereis(running_id), :links)
+    {:links, linked} = Process.info(Opus.Attempt.whereis(instance(), running_id), :links)
     held_for = Enum.map(linked, &inspect/1)
 
     assert Enum.any?(
@@ -584,8 +597,11 @@ defmodule Opus.Schedules.SchedulerTest do
              Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), execution_id)
 
     # The cursor moved past the occurrence, and the row counts the run.
-    wait_until(fn -> match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(schedule.id)) end)
-    {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+    wait_until(fn ->
+      match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
+    end)
+
+    {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
     assert DateTime.compare(row.next_run_at, DateTime.utc_now()) == :gt
     assert row.last_execution_id == execution_id
   end
@@ -639,12 +655,12 @@ defmodule Opus.Schedules.SchedulerTest do
 
       wait_until(fn ->
         Enum.all?(schedules, fn schedule ->
-          match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+          match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
         end)
       end)
 
       for schedule <- schedules do
-        assert {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+        assert {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
 
         assert {row.run_count, row.last_error, row.last_execution_id} ==
                  {0, "Last run did not start: The schedule's input does not read", nil}
@@ -834,7 +850,7 @@ defmodule Opus.Schedules.SchedulerTest do
       scheduler!()
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       wait_until(fn -> match?([%{completion: "failed"}], fire_decisions()) end)
@@ -852,7 +868,7 @@ defmodule Opus.Schedules.SchedulerTest do
       pid = scheduler!()
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       assert [%{state: "failed", execution_id: run}] = occurrences(ctx, schedule)
@@ -866,7 +882,7 @@ defmodule Opus.Schedules.SchedulerTest do
       said = "Last run failed: " <> Sanctum.Refusals.render(message)
 
       assert {:ok, %{last_error: ^said, last_execution_id: ^run}} =
-               CronSchedule.get_for_daemon(schedule.id)
+               CronSchedule.get_for_daemon(instance(), schedule.id)
 
       assert {:ok, %{last_error: ^said, last_execution_id: ^run, error_count: 1}} =
                Opus.Schedules.Provider.handle("schedule", ctx, %{
@@ -876,17 +892,17 @@ defmodule Opus.Schedules.SchedulerTest do
 
       # The next fire runs well: the reason goes, and its run is the last.
       due!(schedule)
-      send(pid, {:fire, schedule.id})
+      send(pid, {:fire, instance(), schedule.id})
 
       wait_until(fn ->
-        match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       assert [_failed, %{state: "completed", execution_id: good}] =
                Enum.sort_by(occurrences(ctx, schedule), & &1.scheduled_for, DateTime)
 
       assert {:ok, %{last_error: nil, last_execution_id: ^good, error_count: 1}} =
-               CronSchedule.get_for_daemon(schedule.id)
+               CronSchedule.get_for_daemon(instance(), schedule.id)
     end
 
     test "that started no run keeps its reason and names no run, never an earlier one",
@@ -904,7 +920,7 @@ defmodule Opus.Schedules.SchedulerTest do
       scheduler!()
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       assert [%{state: "failed", execution_id: nil}] = occurrences(ctx, schedule)
@@ -912,7 +928,7 @@ defmodule Opus.Schedules.SchedulerTest do
       said = "Last run did not start: " <> Sanctum.Refusals.render(reason)
 
       assert {:ok, %{last_error: ^said, last_execution_id: nil}} =
-               CronSchedule.get_for_daemon(schedule.id)
+               CronSchedule.get_for_daemon(instance(), schedule.id)
     end
   end
 
@@ -938,19 +954,19 @@ defmodule Opus.Schedules.SchedulerTest do
     # control plane before its scheduler starts.
     script!([%{"ran" => true}])
     schedule = due!(create_schedule(ctx, %{cron_expression: hourly_away()}))
-    Arca.ControlPlane.record(:lost)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    Arca.ControlPlane.record(instance(), :lost)
+    on_exit(fn -> Arca.ControlPlane.record(instance(), :unclaimed) end)
     pid = scheduler!()
 
     # The due timer fired on load and was deferred to the recheck.
     _ = :sys.get_state(pid)
-    send(pid, {:fire, schedule.id})
+    send(pid, {:fire, instance(), schedule.id})
     _ = :sys.get_state(pid)
     assert occurrences(ctx, schedule) == []
     assert ScriptedWorker.calls() == []
 
-    Arca.ControlPlane.record(:unclaimed)
-    send(pid, {:fire, schedule.id})
+    Arca.ControlPlane.record(instance(), :unclaimed)
+    send(pid, {:fire, instance(), schedule.id})
     wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
   end
 
@@ -974,7 +990,7 @@ defmodule Opus.Schedules.SchedulerTest do
     scheduler!()
 
     wait_until(fn ->
-      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
     end)
 
     assert [%{state: "failed", execution_id: nil, attempts: 0} = occurrence] =
@@ -1024,6 +1040,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: "exec_lapsed",
           reference: "r:local.test:1.0.0",
@@ -1068,12 +1085,12 @@ defmodule Opus.Schedules.SchedulerTest do
     # Both endings are on the schedule: the lapsed run's failure counted,
     # and the re-run, ending last, its last run with no failure left.
     wait_until(fn ->
-      match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+      match?({:ok, %{run_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
     end)
 
     assert {:ok,
             %{run_count: 1, error_count: 1, last_error: nil, last_execution_id: ^execution_id}} =
-             CronSchedule.get_for_daemon(schedule.id)
+             CronSchedule.get_for_daemon(instance(), schedule.id)
   end
 
   # A declared restore ends every open run failed with its attempt lapsed,
@@ -1096,6 +1113,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     {:ok, _admitted} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: "exec_restored",
           reference: "r:local.test:1.0.0",
@@ -1108,8 +1126,10 @@ defmodule Opus.Schedules.SchedulerTest do
         [occurrence_id: "occ_restored"] ++ Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
       )
 
-    {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-    assert {:ok, %{}} = Arca.SecurityTransitions.restore(slot: :none)
+    {:ok, _restore_id} =
+      Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance()), :none)
+
+    assert {:ok, %{}} = Arca.SecurityTransitions.restore(instance(), slot: :none)
 
     assert %{status: "failed", error_message: "Ended by a declared restore"} =
              Arca.Execution.get_tenant(actor, "exec_restored")
@@ -1126,7 +1146,7 @@ defmodule Opus.Schedules.SchedulerTest do
     end)
 
     wait_until(fn ->
-      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
     end)
 
     assert {:ok,
@@ -1136,7 +1156,7 @@ defmodule Opus.Schedules.SchedulerTest do
               last_error:
                 "Last run did not report its end, so whether it had its effect is not known.",
               last_execution_id: "exec_restored"
-            }} = CronSchedule.get_for_daemon(schedule.id)
+            }} = CronSchedule.get_for_daemon(instance(), schedule.id)
   end
 
   describe "a recovered run on the schedule" do
@@ -1154,7 +1174,7 @@ defmodule Opus.Schedules.SchedulerTest do
       end)
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       assert {:ok,
@@ -1163,7 +1183,7 @@ defmodule Opus.Schedules.SchedulerTest do
                 error_count: 1,
                 last_error: "Last run failed: The upstream closed the connection.",
                 last_execution_id: "exec_recovered"
-              }} = CronSchedule.get_for_daemon(schedule.id)
+              }} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end
 
     test "one whose row is gone did not report its end, which is never called a failure",
@@ -1187,7 +1207,7 @@ defmodule Opus.Schedules.SchedulerTest do
       scheduler!()
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       assert {:ok, %{state: "uncertain"}} = ScheduleOccurrences.get(actor, "occ_gone")
@@ -1199,7 +1219,7 @@ defmodule Opus.Schedules.SchedulerTest do
                 last_error:
                   "Last run did not report its end, so whether it had its effect is not known.",
                 last_execution_id: "exec_gone"
-              }} = CronSchedule.get_for_daemon(schedule.id)
+              }} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end
   end
 
@@ -1223,7 +1243,7 @@ defmodule Opus.Schedules.SchedulerTest do
       assert {:ok, %{state: "started", claimed_by: "gone"}} =
                ScheduleOccurrences.get(actor, "occ_recovered")
 
-      assert {:ok, still} = CronSchedule.get_for_daemon(schedule.id)
+      assert {:ok, still} = CronSchedule.get_for_daemon(instance(), schedule.id)
 
       assert Map.take(still, [:run_count, :error_count, :last_error, :last_execution_id]) ==
                Map.take(before, [:run_count, :error_count, :last_error, :last_execution_id])
@@ -1241,7 +1261,7 @@ defmodule Opus.Schedules.SchedulerTest do
                 error_count: 1,
                 last_error: "Last run failed: The upstream closed the connection.",
                 last_execution_id: "exec_recovered"
-              }} = CronSchedule.get_for_daemon(schedule.id)
+              }} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end
 
     test "a runner's death says the outcome its run's row already stores", %{ctx: ctx} do
@@ -1271,7 +1291,7 @@ defmodule Opus.Schedules.SchedulerTest do
       Process.exit(running_task(), :kill)
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       assert [%{state: "uncertain", execution_id: ^run}] = occurrences(ctx, schedule)
@@ -1282,7 +1302,7 @@ defmodule Opus.Schedules.SchedulerTest do
                 error_count: 1,
                 last_error: "Last run failed: The upstream closed the connection.",
                 last_execution_id: ^run
-              }} = CronSchedule.get_for_daemon(schedule.id)
+              }} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end
 
     test "a recovered claim that cannot read its input says its run did not start",
@@ -1315,7 +1335,7 @@ defmodule Opus.Schedules.SchedulerTest do
                 error_count: 1,
                 last_error: "Last run did not start: The schedule's input does not read",
                 last_execution_id: nil
-              }} = CronSchedule.get_for_daemon(schedule.id)
+              }} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end
   end
 
@@ -1372,6 +1392,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: execution_id,
           reference: "r:local.test:1.0.0",
@@ -1440,7 +1461,7 @@ defmodule Opus.Schedules.SchedulerTest do
     assert log =~ "no longer active"
     assert ScriptedWorker.calls() == []
     assert [] = Arca.Repo.all(Arca.Schemas.Execution)
-    assert {:ok, %{error_count: 1}} = CronSchedule.get_for_daemon(schedule.id)
+    assert {:ok, %{error_count: 1}} = CronSchedule.get_for_daemon(instance(), schedule.id)
   end
 
   test "a due schedule whose creator names nobody, or was denied, is skipped and never run",
@@ -1454,7 +1475,7 @@ defmodule Opus.Schedules.SchedulerTest do
     # athanor, never this one, so the denial alone stops the schedule.
     {_ctx, denied} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
     denied_one = due!(create_schedule(%{ctx | user_id: denied.id}))
-    {:ok, _} = Sanctum.Tenancy.Users.deny(denied)
+    {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), denied)
 
     log =
       capture_log(fn ->
@@ -1462,7 +1483,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
         wait_until(fn ->
           Enum.all?([nobody, minted_nobody, denied_one], fn schedule ->
-            match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+            match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
           end)
         end)
       end)
@@ -1485,12 +1506,12 @@ defmodule Opus.Schedules.SchedulerTest do
       scheduler = scheduler!()
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
-      assert {timer, :retry} = :sys.get_state(scheduler).timers[schedule.id]
+      assert {timer, :retry, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
       assert Process.read_timer(timer) > 15_000
-      assert {:ok, %{error_count: 1}} = CronSchedule.get_for_daemon(schedule.id)
+      assert {:ok, %{error_count: 1}} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end)
   end
 
@@ -1503,13 +1524,10 @@ defmodule Opus.Schedules.SchedulerTest do
     # in the suite writes the row it measures.
     peer_node = "peer-#{System.unique_integer([:positive])}@cell"
     peer_boot = peer_node <> "#boot_a"
-    assert {:ok, _} = Arca.ControlPlane.take(peer_node, peer_boot, 60_000)
-    # `take/3` recorded the peer's generation in this member's term; a
-    # later boot test in the same VM reads "no slot, known generation" as
-    # `:slot_not_held`, so the generation is forgotten with the slot.
-    Arca.ControlPlane.record(:unclaimed)
-    Arca.ControlPlane.forget()
-    Arca.ControlPlane.forget_generation()
+    # The peer is another activation, not this BEAM's opening: its row is
+    # taken as a holder outside the opening takes it, which records nothing
+    # in the opening's cached standing, generation or slot.
+    assert {:ok, _} = Arca.ControlPlane.take_row(peer_node, peer_boot, 60_000)
 
     Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
       id: "occ_peers",
@@ -1552,12 +1570,14 @@ defmodule Opus.Schedules.SchedulerTest do
       })
     end
 
-    assert :overlapping = ScheduleOccurrences.claim(forbid, "node-a", cadence(forbid))
+    assert :overlapping = ScheduleOccurrences.claim(instance(), forbid, "node-a", cadence(forbid))
     assert [%{state: "started"}] = occurrences(ctx, forbid)
-    {:ok, row} = CronSchedule.get_for_daemon(forbid.id)
+    {:ok, row} = CronSchedule.get_for_daemon(instance(), forbid.id)
     assert DateTime.compare(row.next_run_at, forbid.next_run_at) == :eq
 
-    assert {:ok, %{state: "claimed"}} = ScheduleOccurrences.claim(allow, "node-a", cadence(allow))
+    assert {:ok, %{state: "claimed"}} =
+             ScheduleOccurrences.claim(instance(), allow, "node-a", cadence(allow))
+
     assert [_, _] = occurrences(ctx, allow)
   end
 
@@ -1594,14 +1614,14 @@ defmodule Opus.Schedules.SchedulerTest do
 
     wait_until(
       fn ->
-        {:ok, row} = CronSchedule.get_for_daemon(skipped.id)
+        {:ok, row} = CronSchedule.get_for_daemon(instance(), skipped.id)
         DateTime.compare(row.next_run_at, skipped.next_run_at) == :gt
       end,
       30_000,
       "the skipped schedule's cursor to move past its missed times"
     )
 
-    for schedule <- [once, skipped], do: send(scheduler, {:fire, schedule.id})
+    for schedule <- [once, skipped], do: send(scheduler, {:fire, instance(), schedule.id})
     _ = :sys.get_state(scheduler)
     assert [%{scheduled_for: fired}] = occurrences(ctx, once)
     assert DateTime.compare(fired, once.next_run_at) == :eq
@@ -1632,7 +1652,7 @@ defmodule Opus.Schedules.SchedulerTest do
     end
 
     defp row!(schedule) do
-      {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+      {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
       row
     end
 
@@ -1656,7 +1676,7 @@ defmodule Opus.Schedules.SchedulerTest do
       end)
 
       for _tick <- 1..3 do
-        send(scheduler, {:fire, schedule.id})
+        send(scheduler, {:fire, instance(), schedule.id})
         _ = :sys.get_state(scheduler)
       end
 
@@ -1681,7 +1701,7 @@ defmodule Opus.Schedules.SchedulerTest do
       # row's cursor and episode, and its two ended occurrences.
       for _ <- 1..2 do
         {:ok, occurrence} =
-          ScheduleOccurrences.claim(row!(schedule), "boot-gone", cadence(schedule))
+          ScheduleOccurrences.claim(instance(), row!(schedule), "boot-gone", cadence(schedule))
 
         {:ok, 1} = ScheduleOccurrences.finish(actor, occurrence.id, "boot-gone", nil, "completed")
       end
@@ -1695,7 +1715,7 @@ defmodule Opus.Schedules.SchedulerTest do
         length(occurrences(ctx, schedule)) == 3 and row!(schedule).catch_up_left == 0
       end)
 
-      send(scheduler, {:fire, schedule.id})
+      send(scheduler, {:fire, instance(), schedule.id})
       _ = :sys.get_state(scheduler)
 
       assert fired_times(ctx, schedule) ==
@@ -1724,7 +1744,7 @@ defmodule Opus.Schedules.SchedulerTest do
         Enum.all?(late, &match?([%{state: "completed"}], occurrences(ctx, &1)))
       end)
 
-      for schedule <- [missed | late], do: send(scheduler, {:fire, schedule.id})
+      for schedule <- [missed | late], do: send(scheduler, {:fire, instance(), schedule.id})
       _ = :sys.get_state(scheduler)
 
       for schedule <- late do
@@ -1787,13 +1807,21 @@ defmodule Opus.Schedules.SchedulerTest do
         )
 
       for _ <- 1..Scheduler.max_catch_up() do
-        assert {:ok, _} = ScheduleOccurrences.claim(row!(schedule), "node-a", cadence(schedule))
+        assert {:ok, _} =
+                 ScheduleOccurrences.claim(
+                   instance(),
+                   row!(schedule),
+                   "node-a",
+                   cadence(schedule)
+                 )
       end
 
       fired = fired_times(ctx, schedule)
       assert fired == for(n <- 0..23, do: DateTime.add(first, n * 86_400, :second))
       assert row!(schedule).catch_up_left == 0
-      assert :held = ScheduleOccurrences.claim(row!(schedule), "node-a", cadence(schedule))
+
+      assert :held =
+               ScheduleOccurrences.claim(instance(), row!(schedule), "node-a", cadence(schedule))
 
       # A clock set back can leave a cursor naming a time that fired; it
       # is moved past, and fires nothing.
@@ -1802,7 +1830,9 @@ defmodule Opus.Schedules.SchedulerTest do
           set: [next_run_at: List.last(fired)]
         )
 
-      assert :held = ScheduleOccurrences.claim(row!(schedule), "node-b", cadence(schedule))
+      assert :held =
+               ScheduleOccurrences.claim(instance(), row!(schedule), "node-b", cadence(schedule))
+
       assert fired_times(ctx, schedule) == fired
       assert DateTime.compare(row!(schedule).next_run_at, List.last(fired)) == :gt
     end
@@ -1830,7 +1860,7 @@ defmodule Opus.Schedules.SchedulerTest do
           # Due within the bound, the time waits behind the run under
           # either policy.
           due = due!(schedule)
-          assert :overlapping = ScheduleOccurrences.claim(due, "node-a", cadence(due))
+          assert :overlapping = ScheduleOccurrences.claim(instance(), due, "node-a", cadence(due))
           due
         end
 
@@ -1849,12 +1879,13 @@ defmodule Opus.Schedules.SchedulerTest do
         end
 
       # Under skip it is dropped, though the run is still going.
-      assert :skipped = ScheduleOccurrences.claim(skip, "node-a", cadence(skip))
+      assert :skipped = ScheduleOccurrences.claim(instance(), skip, "node-a", cadence(skip))
       refute Enum.any?(fired_times(ctx, skip), &(DateTime.compare(&1, skip.next_run_at) == :eq))
       assert DateTime.compare(row!(skip).next_run_at, skip.next_run_at) == :gt
 
       # Under catch_up it still waits for the run, then fires once it ends.
-      assert :overlapping = ScheduleOccurrences.claim(catch_up, "node-a", cadence(catch_up))
+      assert :overlapping =
+               ScheduleOccurrences.claim(instance(), catch_up, "node-a", cadence(catch_up))
 
       {:ok, 1} =
         ScheduleOccurrences.finish(
@@ -1866,7 +1897,7 @@ defmodule Opus.Schedules.SchedulerTest do
         )
 
       assert {:ok, %{scheduled_for: fired}} =
-               ScheduleOccurrences.claim(row!(catch_up), "node-a", cadence(catch_up))
+               ScheduleOccurrences.claim(instance(), row!(catch_up), "node-a", cadence(catch_up))
 
       assert DateTime.compare(fired, catch_up.next_run_at) == :eq
 
@@ -1924,7 +1955,7 @@ defmodule Opus.Schedules.SchedulerTest do
     # Its outcome is not known: the schedule says so and names the run,
     # and never says it failed.
     wait_until(fn ->
-      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
     end)
 
     assert {:ok,
@@ -1934,7 +1965,7 @@ defmodule Opus.Schedules.SchedulerTest do
               last_error:
                 "Last run did not report its end, so whether it had its effect is not known.",
               last_execution_id: ^run
-            }} = CronSchedule.get_for_daemon(schedule.id)
+            }} = CronSchedule.get_for_daemon(instance(), schedule.id)
   end
 
   # The run's attempt hears its waiter die too, and lapses the row (status
@@ -1971,7 +2002,7 @@ defmodule Opus.Schedules.SchedulerTest do
     wait_until(fn -> match?([%{state: "uncertain"}], occurrences(ctx, schedule)) end)
 
     wait_until(fn ->
-      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
     end)
 
     assert {:ok,
@@ -1981,7 +2012,7 @@ defmodule Opus.Schedules.SchedulerTest do
               last_error:
                 "Last run did not report its end, so whether it had its effect is not known.",
               last_execution_id: ^run
-            }} = CronSchedule.get_for_daemon(schedule.id)
+            }} = CronSchedule.get_for_daemon(instance(), schedule.id)
   end
 
   # A worker service's report that memory ended a runner lapses its run and
@@ -2020,7 +2051,7 @@ defmodule Opus.Schedules.SchedulerTest do
       if @held, do: :ok = :sys.resume(pid)
 
       wait_until(fn ->
-        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+        match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
       assert {:ok,
@@ -2031,7 +2062,7 @@ defmodule Opus.Schedules.SchedulerTest do
                   "Last run stopped: CYFR ran out of memory for what it runs. " <>
                     "Whether it had its effect is not known.",
                 last_execution_id: ^run
-              }} = CronSchedule.get_for_daemon(schedule.id)
+              }} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end
   end
 
@@ -2044,7 +2075,7 @@ defmodule Opus.Schedules.SchedulerTest do
     scheduler!()
 
     wait_until(fn ->
-      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(schedule.id))
+      match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
     end)
 
     assert [%{state: "failed", execution_id: run}] = occurrences(ctx, schedule)
@@ -2055,7 +2086,7 @@ defmodule Opus.Schedules.SchedulerTest do
     said = "Last run failed: " <> Sanctum.Refusals.render(words)
 
     assert {:ok, %{last_error: ^said, last_execution_id: ^run}} =
-             CronSchedule.get_for_daemon(schedule.id)
+             CronSchedule.get_for_daemon(instance(), schedule.id)
   end
 
   # A run that crashes exits with its stacktrace, whose failing frame holds
@@ -2297,7 +2328,7 @@ defmodule Opus.Schedules.SchedulerTest do
       # any upstream request. The refusal is what the reagent's fetch
       # answered, so it is the reagent's result, and the run completes.
       _ = due!(schedule)
-      send(pid, {:fire, schedule.id})
+      send(pid, {:fire, instance(), schedule.id})
 
       wait_until(fn -> length(occurrences(ctx, schedule)) == 2 end, 30_000)
 
@@ -2322,7 +2353,10 @@ defmodule Opus.Schedules.SchedulerTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(instance())
     activation
   end
+
+  # The suite's CYFR: the one every fixture's actor and context acts in.
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

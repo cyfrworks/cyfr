@@ -12,7 +12,7 @@ defmodule PrismWeb.AquaLive.ScrollsComponentTest do
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "scrolls_page_#{:rand.uniform(1_000_000)}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf(test_path) end)
 
     user = test_user()

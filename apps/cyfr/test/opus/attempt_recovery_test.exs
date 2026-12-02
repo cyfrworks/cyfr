@@ -28,6 +28,8 @@ defmodule Opus.AttemptRecoveryTest do
     {:ok, ctx: Sanctum.TestContext.local(:api)}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   test "a lapsed attempt under a foreign runner is swept, refused, and succeeded", %{ctx: ctx} do
     record = Record.new(ctx, @ref, @call, function: "api#run")
     :ok = Record.write_started(ctx, record)
@@ -61,13 +63,13 @@ defmodule Opus.AttemptRecoveryTest do
         boot_id: Arca.Test.SuiteBoot.activation(),
         lease_until: Record.lease_until(),
         grant: :stored,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
       )
 
     assert successor.fence == 2
     assert Arca.Repo.get!(Arca.Schemas.Execution, record.id).current_attempt == successor.attempt
-    assert :lost = Record.renew_lease(record.id, record.attempt)
-    assert {:ok, _} = Record.renew_lease(record.id, successor.attempt)
+    assert :lost = Record.renew_lease(instance(), record.id, record.attempt)
+    assert {:ok, _} = Record.renew_lease(instance(), record.id, successor.attempt)
   end
 
   test "an attempt's lease is written and read on the cell's clock, never the member's", %{
@@ -88,10 +90,10 @@ defmodule Opus.AttemptRecoveryTest do
                     2_000
 
     # A lease that stands on the cell's clock is not takeable...
-    assert ExecutionAttempts.list_stale(Arca.ServerMetaStorage.now!())
+    assert ExecutionAttempts.list_stale(instance(), Arca.ServerMetaStorage.now!())
            |> Enum.find(&(&1.attempt == record.attempt)) == nil
 
-    assert Arca.Execution.list_stale_running(Arca.ServerMetaStorage.now!())
+    assert Arca.Execution.list_stale_running(instance(), Arca.ServerMetaStorage.now!())
            |> Enum.find(&(&1.id == record.id)) == nil
 
     assert :ok = Opus.Sweeper.sweep()
@@ -103,7 +105,10 @@ defmodule Opus.AttemptRecoveryTest do
     skewed = DateTime.add(now, ExecutionAttempts.lease_seconds() + 60, :second)
 
     assert %{attempt: _} =
-             Enum.find(ExecutionAttempts.list_stale(skewed), &(&1.attempt == record.attempt))
+             Enum.find(
+               ExecutionAttempts.list_stale(instance(), skewed),
+               &(&1.attempt == record.attempt)
+             )
 
     # A lease that has run out on the cell's clock is takeable.
     {1, _} =
@@ -114,7 +119,7 @@ defmodule Opus.AttemptRecoveryTest do
 
     assert %{attempt: _} =
              Enum.find(
-               ExecutionAttempts.list_stale(Arca.ServerMetaStorage.now!()),
+               ExecutionAttempts.list_stale(instance(), Arca.ServerMetaStorage.now!()),
                &(&1.attempt == record.attempt)
              )
 
@@ -135,13 +140,13 @@ defmodule Opus.AttemptRecoveryTest do
         ]
       )
 
-    Arca.ControlPlane.record(:lost)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    :ok = Cyfr.Test.Lease.keep!()
+    Arca.ControlPlane.record(instance(), :lost)
 
     assert {:noreply, %{}} = Opus.Sweeper.handle_info(:sweep, %{})
     assert %{status: "running"} = Arca.Repo.get!(Arca.Schemas.Execution, record.id)
 
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(instance(), :unclaimed)
     assert {:noreply, %{}} = Opus.Sweeper.handle_info(:sweep, %{})
     assert %{status: "failed"} = Arca.Repo.get!(Arca.Schemas.Execution, record.id)
   end
@@ -162,15 +167,15 @@ defmodule Opus.AttemptRecoveryTest do
 
     [stale] =
       Enum.filter(
-        Arca.Execution.list_stale_running(Arca.ServerMetaStorage.now!()),
+        Arca.Execution.list_stale_running(instance(), Arca.ServerMetaStorage.now!()),
         &(&1.attempt == record.attempt)
       )
 
     _open = Cyfr.Test.Lease.held_undeclared!()
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(instance())
 
     assert {:noreply, %{}} = Opus.Sweeper.handle_info(:sweep, %{})
-    refute Opus.Lapse.lapse(stale)
+    refute Opus.Lapse.lapse(instance(), stale)
     assert %{status: "running"} = Arca.Repo.get!(Arca.Schemas.Execution, record.id)
   end
 

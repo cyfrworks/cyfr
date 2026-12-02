@@ -32,7 +32,7 @@ defmodule Opus.CredentialedIngressGateTest do
     id = Prima.UUID7.generate_id("vlt")
     aad = CipherAAD.vault_entry(ctx.athanor_id, id, "")
     {:ok, json} = Payload.encode_material(%{"api_key" => "sk-operator-only"}, nil)
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
     {:ok, entry} =
       Arca.VaultStorage.put(Sanctum.Context.actor(ctx), %{

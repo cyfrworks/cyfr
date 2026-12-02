@@ -16,7 +16,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
   no end under it lands, and the successor's end stands.
   """
 
-  # Writes the process-wide standing record and the claimant switch; each
+  # Writes the suite's CYFR's cached standing and the claimant switch; each
   # case restores them.
   use ExUnit.Case, async: false
 
@@ -28,13 +28,6 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
   alias Arca.{ControlPlane, CronSchedule, ScheduleOccurrences}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
   alias Opus.Schedules.Scheduler
-
-  @keys [
-    {ControlPlane, :standing},
-    {ControlPlane, :generation},
-    {ControlPlane, :slot},
-    {ControlPlane, :declared}
-  ]
 
   setup do
     Arca.Cache.init()
@@ -48,17 +41,17 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
     setup %{ctx: ctx, actor: actor} do
       slot = claimant!()
       schedule = ctx |> create_schedule() |> due!()
-      {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+      {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
       boot = activation()
 
       # Claimed while the slot is this member's, as the scheduler claims.
-      assert {:ok, occurrence} = ScheduleOccurrences.claim(row, boot, cadence())
+      assert {:ok, occurrence} = ScheduleOccurrences.claim(instance(), row, boot, cadence())
       assert [%{state: "claimed", claimed_by: ^boot}] = occurrences(actor, schedule.id)
 
       # A successor takes the slot over; this member's cached standing
       # still says it holds it.
       :ok = take_over!(slot)
-      assert ControlPlane.held?()
+      assert ControlPlane.held?(instance())
 
       # Control: the schedule row's writer is refused by the slot fence.
       assert {:error, :not_owner} = CronSchedule.record_run(actor, schedule.id, "exec_control")
@@ -108,7 +101,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
       boot: boot
     } do
       assert {:error, :not_owner} =
-               Scheduler.complete(schedule, occurrence, "exec_done", %{"ran" => true})
+               Scheduler.complete(instance(), schedule, occurrence, "exec_done", %{"ran" => true})
 
       assert [%{state: "claimed", claimed_by: ^boot, ended_at: nil}] =
                occurrences(actor, schedule.id)
@@ -148,8 +141,8 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
           set: [owner: successor.owner, generation: successor.generation]
         )
 
-      ControlPlane.record_slot(successor)
-      ControlPlane.record_generation(successor.generation)
+      ControlPlane.record_slot(instance(), successor)
+      ControlPlane.record_generation(instance(), successor.generation)
 
       assert {:error, :not_owner} =
                ScheduleOccurrences.recover(actor, occurrence.id, boot, "stale-recoverer")
@@ -160,8 +153,8 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
                ScheduleOccurrences.finish(actor, occurrence.id, successor.owner, nil, "completed")
 
       # ... and a later recovery by the stale member takes nothing.
-      ControlPlane.record_slot(slot)
-      ControlPlane.record_generation(slot.generation)
+      ControlPlane.record_slot(instance(), slot)
+      ControlPlane.record_generation(instance(), slot.generation)
 
       assert {:error, :not_owner} =
                ScheduleOccurrences.recover(actor, occurrence.id, successor.owner, boot)
@@ -227,16 +220,10 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
   # slot: the umbrella's test configuration runs none. Restored when the
   # case ends, registered before anything changes.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    :ok = Cyfr.Test.Lease.keep!(instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -244,8 +231,8 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-end-fence-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = ControlPlane.declare_open(slot.owner)
+    {:ok, slot} = ControlPlane.take(instance(), node, 60_000)
+    :ok = ControlPlane.declare_open(instance())
     slot
   end
 
@@ -262,4 +249,7 @@ defmodule Opus.Schedules.StaleMemberOccurrenceEndTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation, do: Arca.Test.SuiteBoot.activation()
+
+  # The suite's CYFR, whose lease and file these cases act on.
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

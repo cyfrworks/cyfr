@@ -88,9 +88,10 @@ defmodule Prism.Appearance do
   The person's display name as a desktop is told it, or nil: never their
   email, handle or id, and nil for a name outside the wire's bound.
   """
-  @spec person_name(String.t() | nil) :: String.t() | nil
-  def person_name(user_id) when is_binary(user_id) do
-    with {:ok, %{display_name: name}} when is_binary(name) <- Sanctum.Tenancy.Users.get(user_id),
+  @spec person_name(Prima.Instance.t(), String.t() | nil) :: String.t() | nil
+  def person_name(%Prima.Instance{} = instance, user_id) when is_binary(user_id) do
+    with {:ok, %{display_name: name}} when is_binary(name) <-
+           Sanctum.Tenancy.Users.get(instance, user_id),
          name = String.trim(name),
          true <- name != "" and length(String.codepoints(name)) <= TinctureWire.max_person_name(),
          true <- String.valid?(name) and not String.match?(name, ~r/[\x{0}-\x{1F}\x{7F}-\x{9F}]/u) do
@@ -100,7 +101,7 @@ defmodule Prism.Appearance do
     end
   end
 
-  def person_name(_user_id), do: nil
+  def person_name(_instance, _user_id), do: nil
 
   @doc """
   The chrome `tokens` (`Prima.Manifest.Chrome.tokens/0`, as the version's

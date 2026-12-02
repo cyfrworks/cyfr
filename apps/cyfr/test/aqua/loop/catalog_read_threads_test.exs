@@ -18,6 +18,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
 
   alias Aqua.Tape
   alias Cyfr.Test.HTTPStub
+  alias Cyfr.Test.Instances
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.Bootstrap
 
@@ -237,6 +238,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: id,
           reference: "r:local.reader",
@@ -246,7 +248,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
           origin: :interactive
         },
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
       )
 
     :ok = Arca.Execution.join_threads(Sanctum.Context.actor(ctx), id, threads)
@@ -259,7 +261,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
         %{completed_at: DateTime.utc_now(), duration_ms: 1},
         attempt.attempt,
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
       )
 
     id

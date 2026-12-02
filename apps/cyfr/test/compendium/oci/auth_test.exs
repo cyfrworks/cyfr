@@ -18,6 +18,7 @@ defmodule Compendium.OCI.AuthTest do
 
   defp ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: @user,
       athanor_id: "ath_test",
       permissions: [:*],
@@ -32,7 +33,7 @@ defmodule Compendium.OCI.AuthTest do
   # it is stored at.
   defp plant!(slug, plaintext) do
     aad = Sanctum.CipherAAD.registry_token(@user, @registry, slug)
-    {:ok, ciphertext} = Sanctum.Cipher.encrypt(plaintext, aad)
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), plaintext, aad)
 
     :ok =
       Arca.RegistryTokenStorage.put(%{

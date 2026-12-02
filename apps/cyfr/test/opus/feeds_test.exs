@@ -21,7 +21,7 @@ defmodule Opus.FeedsTest do
   """
 
   # Starts the scheduler, takes a slot through `Arca.ControlPlane` (the
-  # process-wide standing record) and switches the claimant on for the
+  # suite's CYFR's cached standing) and switches the claimant on for the
   # ownership cases; each restores what it changed.
   use ExUnit.Case, async: false
 
@@ -31,6 +31,7 @@ defmodule Opus.FeedsTest do
 
   alias Arca.{CronSchedule, ScheduleOccurrences}
   alias Arca.Schemas.CronSchedule, as: ScheduleRow
+  alias Arca.Test.SuiteBoot
   alias Opus.Feeds
   alias Opus.Schedules.{Provider, Scheduler}
   alias Cyfr.Bus.{FeedPublished, ScheduleCompleted}
@@ -50,19 +51,12 @@ defmodule Opus.FeedsTest do
   @vectors_path Path.expand("../../../../tests/fixtures/feed.json", __DIR__)
   @external_resource @vectors_path
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   setup do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "feeds_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :base_path]
+    keys = [cyfr: :cron_scheduler_enabled, cyfr: :locus_runtime_workers, arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
     Application.put_env(:cyfr, :cron_scheduler_enabled, true)
 
@@ -72,7 +66,7 @@ defmodule Opus.FeedsTest do
       ScriptedWorker.workers(@reference, prev[{:cyfr, :locus_runtime_workers}])
     )
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
@@ -101,12 +95,12 @@ defmodule Opus.FeedsTest do
 
       binding = feed_binding("btc")
       {:ok, feed} = bind(actor, binding)
-      Scheduler.add(feed.id)
+      Scheduler.add(SuiteBoot.instance(), feed.id)
 
       # A schedule beside it fires as every schedule does: its completion
       # and its schedule updates are announced.
       schedule = create_schedule(ctx, "btc")
-      Scheduler.add(schedule.id)
+      Scheduler.add(SuiteBoot.instance(), schedule.id)
 
       wait_until(fn -> match?([%{state: "completed"}], occurrences(actor, feed.id)) end)
       wait_until(fn -> match?([%{state: "completed"}], occurrences(actor, schedule.id)) end)
@@ -237,7 +231,7 @@ defmodule Opus.FeedsTest do
                CronSchedule.get_feed(actor, feed.id)
 
       # A refresh starts after it, claims the next seq and finishes first.
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       assert {:ok, 2} = CronSchedule.claim_feed_seq(actor, feed.id)
       assert {:ok, %{"revision" => 2}} = Feeds.accept(ctx, feed.id, 2, answer(2.0), slot)
 
@@ -266,7 +260,7 @@ defmodule Opus.FeedsTest do
       assert_receive {:scripted_probe, worker, _execution_id}, 10_000
 
       # A refresh claims the next seq and is accepted while the fire runs.
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       assert {:ok, 2} = CronSchedule.claim_feed_seq(actor, feed.id)
       assert {:ok, %{"revision" => 2}} = Feeds.accept(ctx, feed.id, 2, answer(2.0), slot)
 
@@ -336,7 +330,7 @@ defmodule Opus.FeedsTest do
       # member's cached standing still says it holds it, so the scheduler
       # fires, and only the claim's own check stands between it and the row.
       take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(SuiteBoot.instance())
 
       scheduler = scheduler!()
 
@@ -347,7 +341,7 @@ defmodule Opus.FeedsTest do
       # the one the scheduler's start asked for two ticks away.
       wait_until(fn ->
         case :sys.get_state(scheduler).timers[feed.id] do
-          {timer, _armed_for} -> (Process.read_timer(timer) || 0) > 15_000
+          {timer, _armed_for, _cyfr} -> (Process.read_timer(timer) || 0) > 15_000
           nil -> false
         end
       end)
@@ -356,7 +350,7 @@ defmodule Opus.FeedsTest do
       assert Process.read_timer(state.recovery_ref) <= 30_000
 
       assert occurrences(actor, feed.id) == []
-      assert {:ok, row} = CronSchedule.get_for_daemon(feed.id)
+      assert {:ok, row} = CronSchedule.get_for_daemon(SuiteBoot.instance(), feed.id)
       assert DateTime.compare(row.next_run_at, feed.next_run_at) == :eq
       assert %{feed_fire_seq: 0, run_count: 0, error_count: 0} = row
       assert ScriptedWorker.calls() == []
@@ -370,10 +364,10 @@ defmodule Opus.FeedsTest do
       assert {:ok, _} = CronSchedule.remove_feed(actor, feed.id)
 
       scheduler = scheduler!()
-      Scheduler.remove(feed.id)
-      Scheduler.add(feed.id)
+      Scheduler.remove(SuiteBoot.instance(), feed.id)
+      Scheduler.add(SuiteBoot.instance(), feed.id)
       # A timer armed before the removal fires into a removed row.
-      send(scheduler, {:fire, feed.id})
+      send(scheduler, {:fire, SuiteBoot.instance(), feed.id})
       _ = :sys.get_state(scheduler)
 
       assert occurrences(actor, feed.id) == []
@@ -385,7 +379,9 @@ defmodule Opus.FeedsTest do
 
       assert ScriptedWorker.calls() == []
       assert [] = Arca.Repo.all(Arca.Schemas.Execution)
-      assert {:ok, %{feed_fire_seq: 0}} = CronSchedule.get_for_daemon(feed.id)
+
+      assert {:ok, %{feed_fire_seq: 0}} =
+               CronSchedule.get_for_daemon(SuiteBoot.instance(), feed.id)
     end
   end
 
@@ -449,7 +445,7 @@ defmodule Opus.FeedsTest do
 
       # A later claim's result is accepted while the fire runs; accepting
       # alone publishes nothing, the press or fire that accepted does.
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       {:ok, 2} = CronSchedule.claim_feed_seq(actor, feed.id)
       {:ok, _envelope} = Feeds.accept(ctx, feed.id, 2, answer(2.0), slot)
 
@@ -511,7 +507,7 @@ defmodule Opus.FeedsTest do
       assert [%{state: "completed"}] = occurrences(actor, feed.id)
 
       assert {:ok, %{status: "deleted", feed_result_seq: 0, feed_result: nil, error_count: 0}} =
-               CronSchedule.get_for_daemon(feed.id)
+               CronSchedule.get_for_daemon(SuiteBoot.instance(), feed.id)
 
       assert_received {:schedule_outcome, [:cyfr, :schedules, :completed], %{schedule_id: id}}
       assert id == feed.id
@@ -585,7 +581,7 @@ defmodule Opus.FeedsTest do
           set: [next_run_at: due]
         )
 
-      send(scheduler, {:fire, feed.id})
+      send(scheduler, {:fire, SuiteBoot.instance(), feed.id})
       wait_until(fn -> match?([%{state: "claimed"}], occurrences(actor, feed.id)) end)
       assert {:ok, _removed} = CronSchedule.remove_feed(actor, feed.id)
 
@@ -594,14 +590,17 @@ defmodule Opus.FeedsTest do
         wait_until(fn -> match?([%{state: "failed"}], occurrences(actor, feed.id)) end)
 
         wait_until(fn ->
-          match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(feed.id))
+          match?(
+            {:ok, %{error_count: 1}},
+            CronSchedule.get_for_daemon(SuiteBoot.instance(), feed.id)
+          )
         end)
       end)
 
       assert [%{state: "failed", execution_id: nil}] = occurrences(actor, feed.id)
 
       assert {:ok, %{status: "deleted", feed_fire_seq: 0, run_count: 0, error_count: 1}} =
-               CronSchedule.get_for_daemon(feed.id)
+               CronSchedule.get_for_daemon(SuiteBoot.instance(), feed.id)
 
       assert ScriptedWorker.calls() == []
 
@@ -620,7 +619,7 @@ defmodule Opus.FeedsTest do
     } do
       binding = feed_binding("btc")
       {:ok, feed} = bind(actor, binding)
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       {:ok, seq} = CronSchedule.claim_feed_seq(actor, feed.id)
 
       assert {:ok, envelope} = Feeds.accept(ctx, feed.id, seq, answer(5), slot)
@@ -643,7 +642,7 @@ defmodule Opus.FeedsTest do
 
     test "a result outside its shape changes nothing", %{ctx: ctx, actor: actor} do
       {:ok, feed} = bind(actor, feed_binding("btc"))
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       {:ok, seq} = CronSchedule.claim_feed_seq(actor, feed.id)
       # The bound is the result's.
       pad = String.duplicate("x", Prima.Feed.result_max_bytes())
@@ -680,7 +679,7 @@ defmodule Opus.FeedsTest do
     test "a result is kept as answered: one shaped like an envelope is held to the shape",
          %{ctx: ctx, actor: actor} do
       {:ok, feed} = bind(actor, feed_binding("btc"))
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       {:ok, seq} = CronSchedule.claim_feed_seq(actor, feed.id)
 
       # Nothing unwraps a result: an object of `status` and `data` is a
@@ -744,7 +743,7 @@ defmodule Opus.FeedsTest do
       actor: actor
     } do
       {:ok, feed} = bind(actor, feed_binding("btc"))
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, feed.id)
       {:ok, 2} = CronSchedule.claim_feed_seq(actor, feed.id)
       {:ok, _envelope} = Feeds.accept(ctx, feed.id, 2, answer(2), slot)
@@ -787,7 +786,7 @@ defmodule Opus.FeedsTest do
 
     test "create refuses a member that lost its slot after admission", %{actor: actor, slot: slot} do
       take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(SuiteBoot.instance())
 
       assert {:error, :not_owner} = bind(actor, feed_binding("btc"))
       assert {:ok, []} = CronSchedule.list_feeds(actor)
@@ -822,7 +821,7 @@ defmodule Opus.FeedsTest do
       actor: actor
     } do
       {:ok, feed} = bind(actor, feed_binding("btc"))
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, feed.id)
 
       foreign_ctx = %{ctx | athanor_id: "ath_other", user_id: "local|local|stranger"}
@@ -858,7 +857,7 @@ defmodule Opus.FeedsTest do
 
       {:ok, binding} = Prima.Feed.Binding.validate(Enum.at(bindings, index)["binding"])
       {:ok, feed} = bind(actor, binding)
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
 
       for %{"why" => why, "output" => output} = row <- rows do
         {:ok, seq} = CronSchedule.claim_feed_seq(actor, feed.id)
@@ -927,7 +926,7 @@ defmodule Opus.FeedsTest do
       {:ok, first} = bind(actor, feed_binding("btc"))
       {:ok, removed} = bind(actor, feed_binding("gone"))
       {:ok, _} = CronSchedule.remove_feed(actor, removed.id)
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(SuiteBoot.instance())
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, second.id)
       {:ok, _envelope} = Feeds.accept(ctx, second.id, 1, answer(7), slot)
 
@@ -1145,7 +1144,7 @@ defmodule Opus.FeedsTest do
     )
 
     on_exit(fn -> :telemetry.detach(id) end)
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
+    :ok = Cyfr.Bus.subscribe_global(SuiteBoot.instance(), Cyfr.Bus.schedule_completions())
     :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.schedules(actor))
   end
 
@@ -1156,16 +1155,11 @@ defmodule Opus.FeedsTest do
   # slot: the umbrella's test configuration runs none, which would leave a
   # write's live check nothing to check.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = SuiteBoot.instance()
+    :ok = Cyfr.Test.Lease.keep!(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -1173,8 +1167,8 @@ defmodule Opus.FeedsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-feeds-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance)
     slot
   end
 
@@ -1266,5 +1260,11 @@ defmodule Opus.FeedsRaceTest do
     binding
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Bound to the suite's CYFR, so the repo's calls, and the sandbox's own,
+  # reach its pool from any process.
+  defp unboxed(fun),
+    do:
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+        Sandbox.unboxed_run(Arca.Repo, fun)
+      end)
 end

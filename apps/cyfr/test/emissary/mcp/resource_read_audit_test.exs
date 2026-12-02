@@ -31,6 +31,7 @@ defmodule Emissary.MCP.ResourceReadAuditTest do
 
   defp anonymous do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: nil,
       athanor_id: nil,
       permissions: [],
@@ -41,6 +42,7 @@ defmodule Emissary.MCP.ResourceReadAuditTest do
 
   defp permissionless do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "user_audit",
       athanor_id: "ath_audit",
       permissions: [],

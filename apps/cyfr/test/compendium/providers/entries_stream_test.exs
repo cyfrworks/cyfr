@@ -153,7 +153,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
   end
 
   test "a bare change asks the reader to read again, and still fits the shape" do
-    actor = Prima.Actor.in_athanor("ath_entries_stream")
+    actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), "ath_entries_stream")
     data = read_as(Entries.new(actor, :changed))
     assert data["kind"] == "changed"
     assert is_integer(data["revision"]) and is_binary(data["at"])

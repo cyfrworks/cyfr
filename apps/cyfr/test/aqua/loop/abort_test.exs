@@ -12,6 +12,8 @@ defmodule Aqua.Loop.AbortTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Arca.ThreadStorage, as: Threads
   alias Arca.TurnStorage
 
@@ -64,8 +66,8 @@ defmodule Aqua.Loop.AbortTest do
     handler = spawn(fn -> Process.sleep(:infinity) end)
     ref = Process.monitor(handler)
     handle = {turn.id, call.id, call.generation}
-    :ok = Sanctum.RunningTasks.claim(handle)
-    :ok = Sanctum.RunningTasks.register_handle(handle, handler)
+    :ok = Sanctum.RunningTasks.claim(Instances.a(), handle)
+    :ok = Sanctum.RunningTasks.register_handle(Instances.a(), handle, handler)
 
     assert {:ok, aborted} = Aqua.Loop.abort(ctx, turn, "stopped")
     assert aborted.fence != turn.fence
@@ -105,10 +107,10 @@ defmodule Aqua.Loop.AbortTest do
 
     worker =
       spawn(fn ->
-        :ok = Sanctum.RunningTasks.claim(handle)
+        :ok = Sanctum.RunningTasks.claim(Instances.a(), handle)
 
         Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->
-          :ok = Sanctum.RunningTasks.register_handle(handle, self())
+          :ok = Sanctum.RunningTasks.register_handle(Instances.a(), handle, self())
           send(test, {:handler, self()})
           Process.sleep(:infinity)
         end)
@@ -119,13 +121,13 @@ defmodule Aqua.Loop.AbortTest do
     assert_receive {:handler, handler}, 1_000
     ref = monitor!(handler)
 
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    Cyfr.Test.Lease.keep!()
 
     stop = fn ->
       worker_ref = Process.monitor(worker)
       Process.exit(worker, :kill)
       assert_receive {:DOWN, ^worker_ref, :process, ^worker, :killed}, 1_000
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Instances.a(), :lost)
     end
 
     assert {:error, :control_plane_lost} = Aqua.Loop.abort(ctx, turn, "stopped", stop)

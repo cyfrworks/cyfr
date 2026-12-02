@@ -43,6 +43,8 @@ defmodule Emissary.MCP.Subscriptions do
   athanor is refused.
   """
 
+  use Prima.InstanceParticipant
+
   alias Sanctum.Context
 
   # `_meta` key correlating every message on a stream with the request that

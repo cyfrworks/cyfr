@@ -67,8 +67,9 @@ defmodule Aqua.NotesStoreTest do
   since the read is a conflict, never overwritten.
   """
 
-  # Takes a member slot through `Arca.ControlPlane`, which writes the
-  # process-wide standing, and installs a storage cap: both restored.
+  # Takes a member slot through `Arca.ControlPlane`, which writes what the
+  # suite's opening caches (`Cyfr.Test.Lease`), and installs a storage cap:
+  # both restored.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -76,37 +77,25 @@ defmodule Aqua.NotesStoreTest do
   alias Aqua.Notes
   alias Aqua.NotesTest.Interleave
   alias Arca.Schemas.Lease
-
-  @standing [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  alias Cyfr.Test.Instances
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "notes_store_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
-    saved = Map.new(@standing, &{&1, :persistent_term.get(&1, :absent)})
+    original = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
+    Cyfr.Test.Lease.keep!()
     installed = Prima.Caps.impl!()
     Prima.Caps.install!(Interleave)
 
     on_exit(fn ->
       Prima.Caps.install!(installed)
-
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       File.rm_rf!(base)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     n = System.unique_integer([:positive])
@@ -114,6 +103,7 @@ defmodule Aqua.NotesStoreTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Notes #{n}", owner_user_id: user, created_by: user},
         ["notes-#{n}"]
       )
@@ -196,7 +186,7 @@ defmodule Aqua.NotesStoreTest do
     test "a member that holds no slot where a claimant runs stages and publishes nothing", %{
       ctx: ctx
     } do
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Instances.a(), :lost)
       assert {:error, {:unavailable, "Notes"}} = Notes.keep(ctx, "plan", "v1")
       assert {:ok, %{notes: []}} = Notes.list(ctx)
     end
@@ -368,6 +358,7 @@ defmodule Aqua.NotesStoreTest do
 
       {:ok, theirs} =
         Sanctum.Tenancy.Athanors.create_personal(
+          Instances.a(),
           %{name: "Theirs #{n}", owner_user_id: someone, created_by: someone},
           ["theirs-#{n}"]
         )
@@ -433,7 +424,7 @@ defmodule Aqua.NotesStoreTest do
   # This member's slot, taken and recorded as the claimant takes it.
   defp member! do
     node = "node-notes-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Instances.a(), node, 60_000)
     slot
   end
 
@@ -473,28 +464,30 @@ defmodule Aqua.NotesRunReadTest do
 
   alias Aqua.Notes
   alias Arca.{CronSchedule, ScheduleOccurrences}
+  alias Cyfr.Test.Instances
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "notes_run_read_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
+    original = Application.get_env(:arca, :test_storage)
 
     on_exit(fn ->
       File.rm_rf!(base)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
-    Application.put_env(:arca, :base_path, base)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     n = System.unique_integer([:positive])
     user = "local|idp|run-read-#{n}"
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Run read #{n}", owner_user_id: user, created_by: user},
         ["run-read-#{n}"]
       )
@@ -523,7 +516,7 @@ defmodule Aqua.NotesRunReadTest do
       })
 
     cadence = %{next_after: &{:ok, DateTime.add(&1, 3600, :second)}, missed_bound_ms: 600_000}
-    {:ok, occurrence} = ScheduleOccurrences.claim(schedule, "boot_read", cadence)
+    {:ok, occurrence} = ScheduleOccurrences.claim(Instances.a(), schedule, "boot_read", cadence)
     execution_id = Prima.UUID7.execution_id()
 
     {:ok, 1} =
@@ -610,6 +603,7 @@ defmodule Aqua.NotesRunReadTest do
 
     {:ok, other} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Elsewhere #{n}", owner_user_id: owner, created_by: owner},
         ["elsewhere-#{n}"]
       )

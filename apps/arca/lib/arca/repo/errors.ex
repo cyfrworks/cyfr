@@ -4,8 +4,20 @@
 defmodule Arca.Repo.Errors do
   @moduledoc """
   The database's errors, named once for rescue clauses, so a call site
-  names no driver, and the entry of a public function that queries
-  (`on_file/3`): bound to its CYFR's file, those errors rescued.
+  names no driver, and how a public Arca function reaches its CYFR's file.
+
+  Every public function that queries reaches only the file of the CYFR
+  its actor, or the instance it is given, names:
+
+    * an entry binds before its first query (`on_file/3,4`, or
+      `Arca.Instance.bind/2` where nothing is rescued). One whose answer
+      is `{:ok, _} | {:error, _}` answers `{:error, :instance_closed}`
+      when that opening is not open here, with nothing checked out; a
+      read whose answer is a bare value answers the fallback it gives
+      when the store cannot answer (`on_file/4`).
+    * a step of a caller's transaction (by convention named with `!`)
+      opens no binding: it asserts the one it runs in (`bound!/1`), and
+      raises when the process is unbound or bound to another CYFR.
   """
 
   @db_errors [
@@ -93,6 +105,45 @@ defmodule Arca.Repo.Errors do
          end) do
       {:bound, answer} -> answer
       {:error, :instance_closed} -> default
+    end
+  end
+
+  @doc """
+  The assertion a step of a caller's transaction makes before its first
+  query: the calling process is bound (`Arca.Instance.binding/0`), and
+  bound to the CYFR `subject` names, an actor's instance or the instance
+  itself (both fields: another activation of the same CYFR is another
+  opening). Raises `ArgumentError` otherwise, before any query, so an
+  actor of one CYFR inside a binding of another never reaches the bound
+  file through a step. A step opens no binding of its own: its caller's
+  transaction is the binding it runs in.
+  """
+  @spec bound!(Prima.Actor.t() | Prima.Instance.t()) :: :ok
+  def bound!(subject) do
+    instance = instance!(subject)
+
+    case Arca.Instance.binding() do
+      {:ok, %Prima.Instance{} = bound, _role} ->
+        if Prima.Instance.same?(bound, instance),
+          do: :ok,
+          else: raise(ArgumentError, "a step for one CYFR inside a binding of another")
+
+      _unbound_or_private ->
+        raise ArgumentError, "a step of a transaction outside its CYFR's binding"
+    end
+  end
+
+  @doc """
+  `bound!/1` for a step that names no CYFR, an actor's or its own: the
+  calling process is bound, to an opening or to a private binding
+  (`Arca.Instance.bound/3`), whose file is the one its caller chose.
+  Raises `ArgumentError` outside any binding.
+  """
+  @spec bound!() :: :ok
+  def bound! do
+    case Arca.Instance.binding() do
+      {:ok, _instance, _role} -> :ok
+      :none -> raise ArgumentError, "a step of a transaction outside any binding"
     end
   end
 

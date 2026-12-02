@@ -31,6 +31,7 @@ defmodule PrismWeb.BrowserLogoutTest do
     {:ok, %{token: token}} =
       Sanctum.TestContext.create_session(
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: person.id,
           provider: "local",
           athanor_id: Sanctum.TestContext.athanor_id(),
@@ -41,7 +42,10 @@ defmodule PrismWeb.BrowserLogoutTest do
 
     page =
       conn
-      |> Plug.Test.init_test_session(%{CyfrWeb.SignInResponse.session_key() => token})
+      |> Plug.Test.init_test_session(%{
+        CyfrWeb.SignInResponse.session_key() => token,
+        "instance" => Arca.Test.SuiteBoot.instance_id()
+      })
       |> get(~p"/")
 
     html = html_response(page, 200)
@@ -143,6 +147,30 @@ defmodule PrismWeb.BrowserLogoutTest do
     elsewhere = sign_out(Sanctum.ClientIp.put_ingress(build_conn(), :proxy), browser)
 
     assert redirected_to(elsewhere) == "/login?error=signed_out"
+    assert signs_in?(browser.cookie)
+  end
+
+  test "a cookie another CYFR issued signs out nothing here and is dropped",
+       %{conn: conn} do
+    browser = signed_in!(conn)
+
+    # The same token under another CYFR's issuer: this CYFR's file holds
+    # its session, and still the cookie names none here.
+    page =
+      build_conn()
+      |> Plug.Test.init_test_session(%{
+        CyfrWeb.SignInResponse.session_key() => browser.token,
+        "instance" => Prima.Instance.new_id()
+      })
+      |> get(~p"/login")
+
+    [_, csrf] = Regex.run(~r/<meta name="csrf-token" content="([^"]+)"/, html_response(page, 200))
+    foreign = page.resp_cookies[@cookie].value
+
+    signed_out = sign_out(conn, %{cookie: foreign, csrf: csrf})
+
+    assert redirected_to(signed_out) == "/login?error=signed_out"
+    assert carried(signed_out, foreign) == nil
     assert signs_in?(browser.cookie)
   end
 

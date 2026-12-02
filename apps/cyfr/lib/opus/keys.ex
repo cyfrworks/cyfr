@@ -13,17 +13,17 @@ defmodule Opus.Keys do
   at boot); a restart would retire every assignment, worker and attempt
   key the previous boot issued. Every other key is derived from the root.
 
-  `generation/0` is the control-plane generation assignments are issued
+  `generation/1` is the control-plane generation assignments are issued
   under and host calls are checked against: the generation of the claim
-  this boot holds (`Arca.ControlPlane.generation/0`), or `1` for a boot
-  that claims no control plane (claiming switched off).
+  the CYFR's opening holds (`Arca.ControlPlane.generation/1`), or `1` for
+  an opening that claims no control plane (claiming switched off).
   A generation the control plane cannot answer is a refusal, never `1`:
   no assignment is issued and no host call verifies under it.
 
   `member/0` is this boot's identity, `Prima.Boot.id/0`.
   Every assignment carries it and every host call of that assignment's
   attempt presents it, so the calls of an attempt reach the one member
-  holding it: `standing/0` pairs it with the generation, and that pair is
+  holding it: `standing/1` pairs it with the generation, and that pair is
   what a host call is verified against (`Prima.WorkerAuth.verify_host_call/5`).
   The generation alone cannot do this work — it is each member's own, and
   in a freshly formed cell every member holds generation 1 — so a peer
@@ -82,10 +82,11 @@ defmodule Opus.Keys do
   The generation assignments are issued under and host calls must present,
   from the control plane's answer.
   """
-  @spec generation() :: {:ok, pos_integer()} | {:error, :unavailable}
-  def generation, do: generation_of(Arca.ControlPlane.generation())
+  @spec generation(Prima.Instance.t()) :: {:ok, pos_integer()} | {:error, :unavailable}
+  def generation(%Prima.Instance{} = instance),
+    do: generation_of(Arca.ControlPlane.generation(instance))
 
-  # The generation a control-plane answer (`Arca.ControlPlane.generation/0`)
+  # The generation a control-plane answer (`Arca.ControlPlane.generation/1`)
   # issues and checks keys under: the claim's own, `1` for `:none` (a boot
   # that claims no control plane), and `{:error, :unavailable}` for anything
   # else, a refusal to read the claim included.
@@ -103,13 +104,13 @@ defmodule Opus.Keys do
   def member, do: Prima.Boot.id()
 
   @doc """
-  What this member holds, as a host call is verified against
-  (`t:Prima.WorkerAuth.standing/0`): its generation and its own boot.
-  Refused exactly as `generation/0` is.
+  What this member holds in `instance`, as a host call is verified
+  against (`t:Prima.WorkerAuth.standing/0`): that opening's generation and
+  this member's own boot. Refused exactly as `generation/1` is.
   """
-  @spec standing() :: {:ok, WorkerAuth.standing()} | {:error, :unavailable}
-  def standing do
-    with {:ok, generation} <- generation(),
+  @spec standing(Prima.Instance.t()) :: {:ok, WorkerAuth.standing()} | {:error, :unavailable}
+  def standing(%Prima.Instance{} = instance) do
+    with {:ok, generation} <- generation(instance),
          do: {:ok, %{generation: generation, member: member()}}
   end
 end

@@ -7,6 +7,8 @@ defmodule Aqua.ScheduleNotesSandboxTest do
   # started works a test's records on the connection that test lent.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import ExUnit.CaptureLog
 
   alias Aqua.ScheduleNotes
@@ -28,7 +30,7 @@ defmodule Aqua.ScheduleNotesSandboxTest do
   # own: a drain answers it `applied` and writes nothing else.
   defp pending_record! do
     athanor_id = "ath_notes_sandbox_#{System.unique_integer([:positive])}"
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(Instances.a(), athanor_id)
     now = DateTime.utc_now()
 
     record =

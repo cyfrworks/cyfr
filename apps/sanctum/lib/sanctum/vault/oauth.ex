@@ -235,6 +235,7 @@ defmodule Sanctum.Vault.OAuth do
         {:ok, oauth["access_token"]}
       else
         RefreshLock.run(
+          actor.instance,
           lock_key(actor, entry.id),
           fn -> refresh_as_leader(actor, entry.id, provider, fence) end,
           fn -> recheck(actor, entry.id, fence) end
@@ -522,7 +523,7 @@ defmodule Sanctum.Vault.OAuth do
     aad = CipherAAD.vault_entry(athanor_id, entry.id, entry.provider_hint)
 
     with {:ok, json} <- encode_payload(new_payload),
-         {:ok, sealed} <- Sanctum.Cipher.encrypt(json, aad) do
+         {:ok, sealed} <- Sanctum.Cipher.encrypt(actor.instance, json, aad) do
       Arca.VaultStorage.rotate_payload(actor, entry.id, entry.payload_rev, sealed)
     end
   end
@@ -595,11 +596,11 @@ defmodule Sanctum.Vault.OAuth do
     end
   end
 
-  defp unseal_row(%Prima.Actor{athanor_id: athanor_id}, entry) do
+  defp unseal_row(%Prima.Actor{instance: instance, athanor_id: athanor_id}, entry) do
     with {:ok, sealed} <- fetch_sealed(entry) do
       aad = CipherAAD.vault_entry(athanor_id, entry.id, entry.provider_hint)
 
-      with {:ok, plaintext} <- Sanctum.Cipher.decrypt(sealed, aad),
+      with {:ok, plaintext} <- Sanctum.Cipher.decrypt(instance, sealed, aad),
            {:ok, payload} <- Payload.decode(plaintext) do
         {:ok, entry, payload}
       else
@@ -710,8 +711,8 @@ defmodule Sanctum.Vault.OAuth do
   defp fetch_token_url(%{"token_url" => url}) when is_binary(url), do: {:ok, url}
   defp fetch_token_url(_), do: {:error, :no_token_url}
 
-  defp fetch_provider_creds(%Prima.Actor{athanor_id: athanor_id}, provider) do
-    Sanctum.ProviderCredentials.fetch_for_oauth(athanor_id, provider)
+  defp fetch_provider_creds(%Prima.Actor{instance: instance, athanor_id: athanor_id}, provider) do
+    Sanctum.ProviderCredentials.fetch_for_oauth(instance, athanor_id, provider)
   end
 
   @doc false

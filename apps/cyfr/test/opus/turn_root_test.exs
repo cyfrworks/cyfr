@@ -29,9 +29,9 @@ defmodule Opus.TurnRootTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "turn_root_#{System.unique_integer([:positive])}")
-    keys = [:base_path]
+    keys = [:test_storage]
     prev = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
@@ -161,9 +161,10 @@ defmodule Opus.TurnRootTest do
     assert started.status == "running"
 
     # The holder is registered under the execution for a cancel to find
-    # (`Opus.Dispatch.stop/1`), with the slot.
+    # (`Opus.Dispatch.stop/2`), with the slot, in its CYFR.
     me = self()
-    assert [{^me, :running}] = registered(claim.execution_id)
+    instance = ctx.instance
+    assert [{^me, {^instance, :running}}] = registered(claim.execution_id)
 
     # No guest ran: the row has no output and the turn holds the slot
     # itself, so the children it dispatches from workers class as `:child`.
@@ -172,7 +173,7 @@ defmodule Opus.TurnRootTest do
     {:ok, _} =
       TurnStorage.finish(Sanctum.Context.actor(ctx), turn.id, "completed", %{
         grant: :stored,
-        verify: &Sanctum.ExecutionStanding.verify/1,
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1),
         fence: started.fence
       })
 
@@ -266,9 +267,9 @@ defmodule Opus.TurnRootTest do
     before = Arca.BudgetReservations.lookup(actor, claim.budget_id)
     assert before.charged == 1
 
-    _open = Cyfr.Test.Lease.held_undeclared!()
-    assert Arca.ControlPlane.held?()
-    assert Arca.ControlPlane.owner() == :none
+    _open = Cyfr.Test.Lease.held_undeclared!(ctx.instance)
+    assert Arca.ControlPlane.held?(ctx.instance)
+    assert Arca.ControlPlane.owner(ctx.instance) == :none
 
     assert {:noreply, %{}} = Opus.Sweeper.handle_info(:sweep, %{})
 
@@ -332,17 +333,18 @@ defmodule Opus.TurnRootTest do
     # A background task registers before it runs what it registered: the
     # entry is the task's, and the root's release leaves it.
     me = self()
-    {:ok, _} = Registry.register(Opus.Registry, claim.execution_id, :running)
+    instance = ctx.instance
+    {:ok, _} = Registry.register(Opus.Registry, claim.execution_id, {instance, :running})
 
     {:ok, resumed} =
       TurnRoot.resume(ctx, claim.execution_id, turn_id: turn.id, fence: started.fence)
 
-    assert [{^me, :running}] = registered(claim.execution_id)
+    assert [{^me, {^instance, :running}}] = registered(claim.execution_id)
     assert me_holding?()
 
     :ok = TurnRoot.release(ctx, claim.execution_id, claim: resumed)
     refute me_holding?()
-    assert [{^me, :running}] = registered(claim.execution_id)
+    assert [{^me, {^instance, :running}}] = registered(claim.execution_id)
     Registry.unregister(Opus.Registry, claim.execution_id)
   end
 
@@ -376,10 +378,10 @@ defmodule Opus.TurnRootTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -600, :second)]
       )
 
-    assert [] = Arca.Execution.list_stale_running(DateTime.utc_now())
+    assert [] = Arca.Execution.list_stale_running(ctx.instance, DateTime.utc_now())
     :ok = Opus.Sweeper.sweep()
     assert execution(claim.execution_id).status == "paused"
-    assert {:ok, []} = Arca.Execution.stale_ids(0, athanor_id: ctx.athanor_id)
+    assert {:ok, []} = Arca.Execution.stale_ids(ctx.instance, 0, athanor_id: ctx.athanor_id)
 
     # Resume from a fresh process: the slot is taken there, the rows move,
     # the keeper renews a new lease.
@@ -484,7 +486,7 @@ defmodule Opus.TurnRootTest do
       {:ok, _} =
         TurnStorage.finish(Sanctum.Context.actor(ctx), turn.id, "completed", %{
           grant: :stored,
-          verify: &Sanctum.ExecutionStanding.verify/1,
+          verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1),
           fence: started.fence
         })
 
@@ -721,7 +723,7 @@ defmodule Opus.TurnRootTest do
       assert_receive {:claimed, ^claimer, {:error, :not_running}}, 10_000
 
       # The rest of the cancel finds nothing of the root's to stop.
-      assert :ok = Opus.Dispatch.stop(root.id)
+      assert :ok = Opus.Dispatch.stop(ctx.instance, root.id)
       assert Process.alive?(claimer)
       assert_given_back(filler, claimer)
       assert [] = registered(root.id)
@@ -747,7 +749,7 @@ defmodule Opus.TurnRootTest do
     {:ok, taken} =
       TurnStorage.takeover(Sanctum.Context.actor(ctx), turn.id, %{
         grant: :stored,
-        verify: &Sanctum.ExecutionStanding.verify/1,
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1),
         fence: started.fence
       })
 
@@ -787,7 +789,8 @@ defmodule Opus.TurnRootTest do
       end)
 
     assert_receive {:claimed, %{execution_id: id} = claim}, 10_000
-    assert [{^holder, :running}] = registered(id)
+    instance = ctx.instance
+    assert [{^holder, {^instance, :running}}] = registered(id)
 
     assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, id)
     assert_receive {:DOWN, ^ref, :process, ^holder, :killed}, 5_000
@@ -906,7 +909,7 @@ defmodule Opus.TurnRootTest do
     {:ok, taken} =
       TurnStorage.takeover(Sanctum.Context.actor(ctx), turn.id, %{
         grant: :stored,
-        verify: &Sanctum.ExecutionStanding.verify/1,
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1),
         fence: started.fence
       })
 
@@ -940,7 +943,7 @@ defmodule Opus.TurnRootTest do
     {:ok, _} =
       TurnStorage.finish(Sanctum.Context.actor(ctx), turn.id, "uncertain", %{
         grant: :stored,
-        verify: &Sanctum.ExecutionStanding.verify/1,
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1),
         fence: taken.fence
       })
 

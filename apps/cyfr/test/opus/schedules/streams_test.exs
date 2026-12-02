@@ -11,8 +11,8 @@ defmodule Opus.Schedules.StreamsTest do
   projected, passed through JSON and held to the declared shape.
   """
 
-  # Takes a slot through `Arca.ControlPlane`, the process-wide
-  # standing record, for the ownership cases, and restores it.
+  # Takes a slot through `Arca.ControlPlane`, the suite's CYFR's cached
+  # standing, for the ownership cases, and restores it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -33,10 +33,16 @@ defmodule Opus.Schedules.StreamsTest do
       Path.join(System.tmp_dir!(), "cyfr_sched_streams_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    on_exit(fn -> Application.put_env(:arca, :base_path, prev_base) end)
+    prev_storage = Application.get_env(:arca, :test_storage)
+
+    on_exit(fn ->
+      if prev_storage,
+        do: Application.put_env(:arca, :test_storage, prev_storage),
+        else: Application.delete_env(:arca, :test_storage)
+    end)
+
     on_exit(fn -> File.rm_rf!(test_dir) end)
-    Application.put_env(:arca, :base_path, test_dir)
+    Application.put_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
 
@@ -263,6 +269,7 @@ defmodule Opus.Schedules.StreamsTest do
       due = ~U[2026-10-27 09:00:00.000000Z]
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+        instance: actor.instance,
         athanor_id: actor.athanor_id,
         schedule_id: "sch_live",
         kind: "schedule",
@@ -272,6 +279,7 @@ defmodule Opus.Schedules.StreamsTest do
       })
 
       :telemetry.execute([:cyfr, :schedules, :failed], %{}, %{
+        instance: actor.instance,
         athanor_id: actor.athanor_id,
         schedule_id: "sch_live",
         kind: "schedule",
@@ -388,23 +396,11 @@ defmodule Opus.Schedules.StreamsTest do
 
   describe "a member that lost its slot" do
     setup do
-      keys = [
-        {Arca.ControlPlane, :standing},
-        {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot},
-        {Arca.ControlPlane, :declared}
-      ]
-
-      saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
+      instance = Arca.Test.SuiteBoot.instance()
+      :ok = Cyfr.Test.Lease.keep!(instance)
       claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
       on_exit(fn ->
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
-
         if is_nil(claim),
           do: Application.delete_env(:arca, :control_plane_claim_enabled),
           else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -412,8 +408,8 @@ defmodule Opus.Schedules.StreamsTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-streams-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-      :ok = Arca.ControlPlane.declare_open(slot.owner)
+      {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
+      :ok = Arca.ControlPlane.declare_open(instance)
       {:ok, slot: slot}
     end
 
@@ -478,7 +474,7 @@ defmodule Opus.Schedules.StreamsTest do
         )
 
       # The cached standing still says this member holds its slot.
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(actor.instance)
 
       send(holder.pid, :release)
       Task.await(holder, 10_000)

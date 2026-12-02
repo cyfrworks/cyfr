@@ -122,7 +122,7 @@ defmodule Compendium.Providers.RegistryTest do
          %{ctx: ctx} do
       registry = Compendium.RegistryHost.canonical_host()
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "damagedslug")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt("not json", aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
@@ -151,7 +151,7 @@ defmodule Compendium.Providers.RegistryTest do
         )
 
       aad = Sanctum.CipherAAD.registry_token(ctx.user_id, registry, "alice")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt("not json", aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
@@ -266,7 +266,10 @@ defmodule Compendium.Providers.RegistryTest do
       user = RegistryStub.person!()
       device = Sanctum.Test.Devices.paired!(user.id)
       {:ok, ctx} = Sanctum.DeviceCerts.verify_request(device.certificate, device.ctx)
-      {:ok, identifier} = Sanctum.Tenancy.Users.identifier(user.id)
+
+      {:ok, identifier} =
+        Sanctum.Tenancy.Users.identifier(Arca.Test.SuiteBoot.instance(), user.id)
+
       %{user: user, device: device, ctx: ctx, identifier: identifier}
     end
 
@@ -308,7 +311,7 @@ defmodule Compendium.Providers.RegistryTest do
     end
 
     defp namespace(user_id) do
-      {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+      {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
       user.namespace
     end
 
@@ -335,8 +338,12 @@ defmodule Compendium.Providers.RegistryTest do
             {%{"action" => "claim_publisher", "slug" => "acme.com"}, "publisher.claim",
              %{"slug" => "acme.com"}},
             {%{"action" => "verify_publisher", "slug" => "acme.com"}, "publisher.verify",
-             %{"slug" => "acme.com", "label" => CredentialStore.wire_label()}},
-            {%{"action" => "sync"}, "tokens.mint", %{"label" => CredentialStore.wire_label()}}
+             %{
+               "slug" => "acme.com",
+               "label" => CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())
+             }},
+            {%{"action" => "sync"}, "tokens.mint",
+             %{"label" => CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())}}
           ] do
         assert {:ok, %{request: request} = answer} = RegistryProvider.handle(ctx, args)
 
@@ -390,7 +397,9 @@ defmodule Compendium.Providers.RegistryTest do
     test "a sync mints, records the personal namespace and stores every token, naming none",
          %{ctx: ctx, device: device, user: user} do
       registry(device, fn %{path: "/v1/tokens/mint", signed: signed} ->
-        assert signed.body == %{"label" => CredentialStore.wire_label()}
+        assert signed.body == %{
+                 "label" => CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())
+               }
 
         {200,
          RegistryStub.answer(%{
@@ -554,6 +563,7 @@ defmodule Compendium.Providers.RegistryTest do
       {:ok, session} =
         Sanctum.TestContext.create_session(
           Sanctum.Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
             user_id: user.id,
             athanor_id: athanor.id,
             provider: "passkey",
@@ -564,7 +574,7 @@ defmodule Compendium.Providers.RegistryTest do
         )
 
       {:ok, ctx} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
           entry: :loopback

@@ -13,6 +13,7 @@ defmodule Emissary.MCP.ToolPermissionGatesTest do
 
   defp execute_only_ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "exec-only",
       athanor_id: "ath_test",
       scope: :athanor,

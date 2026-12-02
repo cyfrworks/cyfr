@@ -22,6 +22,8 @@ defmodule Aqua.TurnReadThreadsTest do
 
   use PrismWeb.ConnCase, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
@@ -41,17 +43,17 @@ defmodule Aqua.TurnReadThreadsTest do
   setup %{conn: conn} do
     Arca.Cache.init()
     test_path = Path.join(System.tmp_dir!(), "read_threads_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
+    original = Application.get_env(:arca, :test_storage)
 
     on_exit(fn ->
       File.rm_rf(test_path)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     user = test_user()
 
@@ -117,8 +119,10 @@ defmodule Aqua.TurnReadThreadsTest do
     test "the room excerpt is sent once, marked excluded, and adds no read thread",
          %{ctx: ctx, thread: thread} do
       # A shared thread the person sits in, beside their own thread.
-      {:ok, beside} = Sanctum.SharedThreads.create(ctx.user_id, "Beside")
-      {:ok, _} = Sanctum.SharedThreads.post(ctx.user_id, beside.id, "ROOM-ONLY-LINE")
+      {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-ONLY-LINE")
 
       {:ok, %{turn: turn}} =
         Tape.accept(ctx, thread.id, %{
@@ -558,7 +562,7 @@ defmodule Aqua.TurnReadThreadsTest do
       later = accept!(ctx, work, "@aqua now draw a chart of the weather, and report")
       assert :completed = run(ctx, later)
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
       assert [%{turn_id: delivered}] = Enum.filter(rows(ctx, today), &(&1.kind == "report"))
       await_status(ctx, delivered, "completed")
@@ -928,7 +932,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert :completed = run(ctx, writer)
       assert read_threads(ctx, writer) == [gone.id]
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
       assert [%{turn_id: delivered}] = Enum.filter(rows(ctx, today), &(&1.kind == "report"))
       await_status(ctx, delivered, "completed")
@@ -1198,6 +1202,7 @@ defmodule Aqua.TurnReadThreadsTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_src_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
@@ -1209,7 +1214,7 @@ defmodule Aqua.TurnReadThreadsTest do
         },
         reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
         grant: AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
       )
 
     {:ok, turn} =

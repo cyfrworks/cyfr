@@ -29,12 +29,19 @@ defmodule PrismWeb.ProgramsLiveTest do
   end
 
   defp ctx(athanor),
-    do: Sanctum.Context.actor(Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor))
+    do:
+      Sanctum.Context.actor(
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          athanor_id: athanor.id,
+          scope: :athanor
+        )
+      )
 
   # An entry the person enters in the athanor, as the vault creates one.
   defp entry!(user, athanor, name, destination, disclose \\ false) do
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: [:*],
@@ -91,7 +98,7 @@ defmodule PrismWeb.ProgramsLiveTest do
     # ends, registered before it is taken.
     on_exit(fn ->
       :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     end)
 
     fake = Cyfr.Test.ScriptedBackends.start(self(), @root)
@@ -220,7 +227,12 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     on_exit(fn ->
       for name <- ["local", "edited"],
-          do: Emissary.External.ServerSupervisor.stop(name, athanor.id)
+          do:
+            Emissary.External.ServerSupervisor.stop(
+              Arca.Test.SuiteBoot.instance(),
+              name,
+              athanor.id
+            )
     end)
 
     # A row edited underneath to send its entry elsewhere.
@@ -307,7 +319,9 @@ defmodule PrismWeb.ProgramsLiveTest do
         url: "http://127.0.0.1:#{stub.port}/mcp"
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("slow", athanor.id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "slow", athanor.id)
+    end)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     html = pushed(fn -> render_click(view, "test", %{"name" => "slow"}) end)
@@ -349,6 +363,7 @@ defmodule PrismWeb.ProgramsLiveTest do
 
       ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: user.user_id,
           athanor_id: athanor.id,
           permissions: [:*],
@@ -365,7 +380,13 @@ defmodule PrismWeb.ProgramsLiveTest do
           destination: %{"hosts" => ["127.0.0.1"], "scheme" => "http", "port" => stub.port}
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop("echo", athanor.id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          "echo",
+          athanor.id
+        )
+      end)
 
       {view, _html} = mount_athanor(conn, "/programs", athanor)
       view |> element("button", "Add server") |> render_click()
@@ -522,7 +543,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   defp box! do
     on_exit(fn ->
       :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     end)
 
     fake = Scripted.start(self(), @root)
@@ -534,6 +555,7 @@ defmodule PrismWeb.ProgramsLiveTest do
   defp person(user, athanor),
     do:
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: [:*],
@@ -1295,9 +1317,9 @@ defmodule PrismWeb.ProgramsLiveTest do
 
     assert {:ok, row} = Arca.McpServerStorage.get(ctx(athanor), "aqua-browser-apart")
     assert Opus.Programs.Definition.browser?(row)
-    assert {:ok, %{id: id}} = Opus.Browser.row(athanor.id, :apart)
+    assert {:ok, %{id: id}} = Opus.Browser.row(Arca.Test.SuiteBoot.instance(), athanor.id, :apart)
     assert id == row.id
-    assert {:error, :not_added} = Opus.Browser.row(athanor.id)
+    assert {:error, :not_added} = Opus.Browser.row(Arca.Test.SuiteBoot.instance(), athanor.id)
   end
 
   # A program brain the athanor has no row of: the install a card or the
@@ -1701,10 +1723,21 @@ defmodule PrismWeb.ProgramsLiveTest do
         config_json: Jason.encode!(%{"command" => "npx -y github", "env" => %{}})
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("github", athanor.id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "github",
+        athanor.id
+      )
+    end)
 
     # Connected first, so the row opens on a program the service runs.
-    internal = Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor)
+    internal =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        athanor_id: athanor.id,
+        scope: :athanor
+      )
+
     assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
@@ -1737,9 +1770,20 @@ defmodule PrismWeb.ProgramsLiveTest do
         config_json: Jason.encode!(%{"command" => "npx -y github", "env" => %{}})
       })
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("github", athanor.id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "github",
+        athanor.id
+      )
+    end)
 
-    internal = Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor)
+    internal =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        athanor_id: athanor.id,
+        scope: :athanor
+      )
+
     assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
     assert %{status: :ready} = Emissary.External.Server.status("github", athanor.id)
 
@@ -1909,7 +1953,12 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     tool_server!(user, athanor)
     source = "r:local.relay-user"
-    granted = Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor)
+
+    granted =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        athanor_id: athanor.id,
+        scope: :athanor
+      )
 
     :ok =
       Sanctum.Test.ConsentFixtures.seed_head!(
@@ -2078,7 +2127,10 @@ defmodule PrismWeb.ProgramsLiveTest do
       })
 
     {:ok, _} = Arca.McpServerStorage.update(ctx(athanor), "relay", %{enabled: true})
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("relay", athanor.id) end)
+
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "relay", athanor.id)
+    end)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     view |> element("tr[phx-value-name=relay]") |> render_click()
@@ -2129,7 +2181,11 @@ defmodule PrismWeb.ProgramsLiveTest do
         next: nil
       }
 
-      {:ok, rows} = Arca.MemoryRecord.endpoints(Prima.Actor.system(), Prima.LocusPool.fresh_ms())
+      {:ok, rows} =
+        Arca.MemoryRecord.endpoints(
+          Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+          Prima.LocusPool.fresh_ms()
+        )
 
       after_rev =
         case Enum.find(rows, &(&1.endpoint == endpoint)) do
@@ -2426,9 +2482,20 @@ defmodule PrismWeb.ProgramsLiveTest do
           config_json: Jason.encode!(%{"command" => "npx -y github", "env" => %{}})
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop("github", athanor.id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          "github",
+          athanor.id
+        )
+      end)
 
-      internal = Sanctum.Context.internal(athanor_id: athanor.id, scope: :athanor)
+      internal =
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          athanor_id: athanor.id,
+          scope: :athanor
+        )
+
       assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
       row
     end

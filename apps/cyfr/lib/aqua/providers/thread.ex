@@ -965,7 +965,7 @@ defmodule Aqua.Providers.Thread do
           # The rows are gone either way; a runner that cannot stop its
           # work retires with it.
           {:ok, %{cancelled: cancelled}} ->
-            _ = Runner.stop_cancelled(cancelled)
+            _ = Runner.stop_cancelled(ctx.instance, cancelled)
             {:ok, %{deleted: true, thread: id}}
 
           {:error, :not_found} ->
@@ -1115,7 +1115,7 @@ defmodule Aqua.Providers.Thread do
   # queued" rather than turning the accepted send into an error.
   defp waiting(ctx, id) do
     live =
-      case Runner.state(id, ctx.athanor_id) do
+      case Runner.state(ctx.instance, id, ctx.athanor_id) do
         %{} = state -> state
         _ -> %{}
       end
@@ -1154,7 +1154,7 @@ defmodule Aqua.Providers.Thread do
   # A crew member's thread `thread.archive` names is retired.
   defp retire(ctx, id) do
     with {:ok, %{thread: retired, cancelled: cancelled}} <- Tape.retire(ctx, id),
-         :ok <- Runner.stop_cancelled(cancelled) do
+         :ok <- Runner.stop_cancelled(ctx.instance, cancelled) do
       {:ok, Map.put(render_thread(retired), :retired, true)}
     else
       {:error, reason} -> {:error, refusal(reason, id)}
@@ -1587,7 +1587,7 @@ defmodule Aqua.Providers.Thread do
   # schedule, reads none; the turn's person is the caller's.
   defp shared_threads(ctx, args) do
     with {:ok, user_id} <- reader(ctx, args),
-         {:ok, listed} <- Sanctum.SharedThreads.listed(user_id) do
+         {:ok, listed} <- Sanctum.SharedThreads.listed(ctx.instance, user_id) do
       threads =
         for entry <- listed do
           %{

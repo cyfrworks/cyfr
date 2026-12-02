@@ -92,7 +92,7 @@ defmodule PrismWeb.LinkScreensTest do
 
       code = link |> String.split("#") |> List.last()
       assert %{tunnel_key: ^key, thread_id: nil} = invitation_of(code)
-      assert Link.reach(hex(key)) == {:standing, nil}
+      assert Link.reach(Arca.Test.SuiteBoot.instance(), hex(key)) == {:standing, nil}
     end
 
     test "a shared thread's invite form shows the link, and with a request makes one " <>
@@ -100,7 +100,14 @@ defmodule PrismWeb.LinkScreensTest do
          %{conn: conn} do
       link!(@link)
       alice = test_user()
-      {:ok, thread} = Sanctum.SharedThreads.create(alice.user_id, "Link #{alice.namespace}")
+
+      {:ok, thread} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          alice.user_id,
+          "Link #{alice.namespace}"
+        )
+
       key = key()
 
       {:ok, pane, _html} =
@@ -121,7 +128,7 @@ defmodule PrismWeb.LinkScreensTest do
       assert [%{tunnel_key: ^key}] =
                Arca.Repo.all(from(i in Invitation, where: i.thread_id == ^thread.id))
 
-      assert Link.reach(hex(key)) == {:standing, nil}
+      assert Link.reach(Arca.Test.SuiteBoot.instance(), hex(key)) == {:standing, nil}
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -131,9 +138,21 @@ defmodule PrismWeb.LinkScreensTest do
       link!(@link)
       alice = test_user()
       bob = test_user()
-      {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Link #{alice.namespace}")
-      {:ok, :added} = Sanctum.SharedThreads.add(alice.user_id, plans.id, user_id: bob.user_id)
-      {:ok, pair} = Sanctum.SharedThreads.pair(alice.user_id, bob.user_id)
+
+      {:ok, plans} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          alice.user_id,
+          "Link #{alice.namespace}"
+        )
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, plans.id,
+          user_id: bob.user_id
+        )
+
+      {:ok, pair} =
+        Sanctum.SharedThreads.pair(Arca.Test.SuiteBoot.instance(), alice.user_id, bob.user_id)
 
       {:ok, pane, _html} =
         conn
@@ -157,10 +176,13 @@ defmodule PrismWeb.LinkScreensTest do
       key = key()
 
       {:ok, row} =
-        Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_id), %{
-          user_id: user_id,
-          tunnel_key: key
-        })
+        Arca.PairedClients.record_install(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          %{
+            user_id: user_id,
+            tunnel_key: key
+          }
+        )
 
       {row, hex(key)}
     end
@@ -179,7 +201,12 @@ defmodule PrismWeb.LinkScreensTest do
       {relayed, relayed_peer} = install!(user.user_id, athanor.id)
       {unreported, _peer} = install!(user.user_id, athanor.id)
       link!(@link)
-      :ok = Link.reconcile(%{direct_peer => "direct", relayed_peer => "relay"})
+
+      :ok =
+        Link.reconcile(Arca.Test.SuiteBoot.instance(), %{
+          direct_peer => "direct",
+          relayed_peer => "relay"
+        })
 
       {:ok, view, _html} = live_isolated(conn, Host, session: %{"athanor_id" => athanor.id})
 
@@ -212,7 +239,7 @@ defmodule PrismWeb.LinkScreensTest do
       ada_athanor = Sanctum.Test.People.athanor!(ada.user_id)
       {row, peer} = install!(ada.user_id, ada_athanor.id)
       link!(@link)
-      :ok = Link.reconcile(%{peer => "relay"})
+      :ok = Link.reconcile(Arca.Test.SuiteBoot.instance(), %{peer => "relay"})
 
       {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
 
@@ -295,7 +322,12 @@ defmodule PrismWeb.LinkScreensTest do
       answer = Authenticator.answer(authenticator, request, account.identifier)
 
       assert {:ok, %{purpose: :confirm, ref: ^ref}} =
-               Sanctum.SignIn.answer(answer, {:session, ctx.session_token_hash}, entry: :loopback)
+               Sanctum.SignIn.answer(
+                 Arca.Test.SuiteBoot.instance(),
+                 answer,
+                 {:session, ctx.session_token_hash},
+                 entry: :loopback
+               )
     end
 
     defp approvals(user_id) do
@@ -353,7 +385,7 @@ defmodule PrismWeb.LinkScreensTest do
                "through its link"
              )
 
-      assert Link.reach(peer) == {:standing, row.id}
+      assert Link.reach(Arca.Test.SuiteBoot.instance(), peer) == {:standing, row.id}
       Cyfr.Test.Sandbox.end_views()
     end
 
@@ -362,7 +394,7 @@ defmodule PrismWeb.LinkScreensTest do
          %{view: view, user: user, authenticator: authenticator} do
       key = key()
       peer = hex(key)
-      refute Link.admit(peer)
+      refute Link.admit(Arca.Test.SuiteBoot.instance(), peer)
       :sys.get_state(Link)
       %{code: code, check: check} = Link.code(peer)
 

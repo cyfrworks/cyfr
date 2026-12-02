@@ -73,6 +73,7 @@ defmodule PrismWeb.DeviceUnlockController do
     conn = private_headers(conn)
 
     case Sanctum.DeviceUnlock.redeem(
+           CyfrWeb.Ingress.instance!(conn),
            ticket,
            Sanctum.ClientIp.ingress(conn),
            Sanctum.ClientIp.peer(conn)

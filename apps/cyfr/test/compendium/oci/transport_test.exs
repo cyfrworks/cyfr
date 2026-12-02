@@ -137,7 +137,15 @@ defmodule Compendium.OCI.TransportTest do
       Cyfr.Test.Sandbox.setup!(tags)
 
       user_id = "oci_transport_#{System.unique_integer([:positive])}"
-      ctx = Sanctum.Context.build(user_id: user_id, authenticated: true, auth_method: :session)
+
+      ctx =
+        Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          user_id: user_id,
+          authenticated: true,
+          auth_method: :session
+        )
+
       {:ok, ctx: ctx}
     end
 
@@ -145,7 +153,7 @@ defmodule Compendium.OCI.TransportTest do
     # the repository's first segment — sealed around `plaintext`.
     defp plant!(%Sanctum.Context{user_id: user_id}, plaintext) do
       aad = Sanctum.CipherAAD.registry_token(user_id, @registry, "testns")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt(plaintext, aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), plaintext, aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{

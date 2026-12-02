@@ -63,7 +63,7 @@ defmodule PrismWeb.DeviceUnlockControllerTest do
     assert redirected_to(redeemed, 302)
     assert token = get_session(redeemed, "sanctum_session_token")
     assert %{http_only: true} = cookie_session(redeemed)
-    assert {:ok, %{client_id: nil}} = Sanctum.Session.load(token)
+    assert {:ok, %{client_id: nil}} = Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), token)
     assert %{client_id: client_id} = Arca.Repo.get!(Arca.Schemas.Session, answer.session_id)
     assert client_id == ctx.client_id
 
@@ -123,7 +123,12 @@ defmodule PrismWeb.DeviceUnlockControllerTest do
     assert shell["session_provider"] == "unlock"
 
     assert PrismWeb.DeviceUnlockController.shell?(
-             Sanctum.Context.build(user_id: "usr_1", authenticated: true, provider: "unlock")
+             Sanctum.Context.build(
+               instance: Arca.Test.SuiteBoot.instance(),
+               user_id: "usr_1",
+               authenticated: true,
+               provider: "unlock"
+             )
            )
   end
 end

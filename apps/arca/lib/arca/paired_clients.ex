@@ -421,6 +421,8 @@ defmodule Arca.PairedClients do
   # arca:unscoped-ok the install row the caller's tunnel entry named, by its id alone: reach is decided before any athanor.
   # arca:db-raise-ok a transaction step: its callers rescue around the transaction.
   def install_stands(via) when is_binary(via) do
+    Arca.Repo.Errors.bound!()
+
     from(p in PairedClient,
       where: p.id == ^via and p.source_kind == "install" and p.standing == "active",
       select: p.id
@@ -545,6 +547,8 @@ defmodule Arca.PairedClients do
   # arca:unscoped-ok the caller's query carries its own scope: an athanor or a person.
   # arca:db-raise-ok a transaction step: its callers rescue around it, so a raise rolls a transition back.
   def revoke_all(query) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, ids} =

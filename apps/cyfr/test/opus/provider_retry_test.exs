@@ -49,7 +49,7 @@ defmodule Opus.ProviderRetryTest do
       ScriptedWorker.workers(@reference, configured)
     )
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     ctx = Sanctum.TestContext.local(:prism)
 
     on_exit(fn ->
@@ -244,10 +244,13 @@ defmodule Opus.ProviderRetryTest do
           )
         )
 
-      assert {:ok, [_]} = Opus.Lapse.boot(attempt.service_id, attempt.boot_id, [attempt.attempt])
+      assert {:ok, [_]} =
+               Opus.Lapse.boot(ctx.instance, attempt.service_id, attempt.boot_id, [
+                 attempt.attempt
+               ])
 
       assert :ok =
-               Opus.Attempt.stop_unclosed(attempt.attempt, %{
+               Opus.Attempt.stop_unclosed(ctx.instance, attempt.attempt, %{
                  service_id: attempt.service_id,
                  boot_id: attempt.boot_id,
                  runner: nil
@@ -434,7 +437,7 @@ defmodule Opus.ProviderRetryTest do
         cap: 1_000
       })
 
-    {:ok, row} = CronSchedule.get_for_daemon(schedule.id)
+    {:ok, row} = CronSchedule.get_for_daemon(ctx.instance, schedule.id)
     {:ok, parsed} = Cron.parse(row.cron_expression)
 
     cadence = %{
@@ -442,7 +445,7 @@ defmodule Opus.ProviderRetryTest do
       missed_bound_ms: Scheduler.missed_bound_ms()
     }
 
-    {:ok, occurrence} = ScheduleOccurrences.claim(row, activation(), cadence)
+    {:ok, occurrence} = ScheduleOccurrences.claim(ctx.instance, row, activation(), cadence)
 
     result =
       Opus.run_root(%{ctx | origin: :schedule}, {:id, @profile_id}, @pinned, @input,
@@ -534,7 +537,7 @@ defmodule Opus.ProviderRetryTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(Arca.Test.SuiteBoot.instance())
     activation
   end
 end

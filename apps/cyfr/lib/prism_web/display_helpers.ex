@@ -21,30 +21,30 @@ defmodule PrismWeb.DisplayHelpers do
 
   @doc """
   A short human label for a principal id as it appears on executions, logs
-  and messages: a person (`PrismWeb.People.label/2`, with nobody in
-  particular looking) or one of the server's synthetic principals —
+  and messages: a person of `instance` (`PrismWeb.People.label/2`, with
+  nobody in particular looking) or one of the server's synthetic principals —
   `system`, `_seed`, `_health_probe`, `_system_scan`, `webhook:<slug>`,
   `_tincture` — and the assistant's own reserved author, which are never
   people and read as what they are.
   """
-  @spec principal_label(String.t() | nil) :: String.t()
-  def principal_label(nil), do: "-"
-  def principal_label("_seed"), do: "System (seed)"
-  def principal_label("_health_probe"), do: "System (health probe)"
-  def principal_label("_system_scan"), do: "System (scan)"
-  def principal_label("_tincture"), do: "Public tincture"
-  def principal_label("webhook:" <> slug), do: "Webhook " <> slug
+  @spec principal_label(Prima.Instance.t(), String.t() | nil) :: String.t()
+  def principal_label(_instance, nil), do: "-"
+  def principal_label(_instance, "_seed"), do: "System (seed)"
+  def principal_label(_instance, "_health_probe"), do: "System (health probe)"
+  def principal_label(_instance, "_system_scan"), do: "System (scan)"
+  def principal_label(_instance, "_tincture"), do: "Public tincture"
+  def principal_label(_instance, "webhook:" <> slug), do: "Webhook " <> slug
 
-  def principal_label(author) when is_binary(author) do
+  def principal_label(%Prima.Instance{} = instance, author) when is_binary(author) do
     cond do
       author == Prima.Author.system() -> "System"
       author == Prima.Author.agent() -> "Aqua"
-      true -> PrismWeb.People.label(author, nil)
+      true -> PrismWeb.People.label(author, instance)
     end
   end
 
   # Not a principal this console names: a label, never a term's spelling.
-  def principal_label(_other), do: "Unknown"
+  def principal_label(_instance, _other), do: "Unknown"
 
   @doc """
   Truncate a value for a table cell: at most `max` characters plus an

@@ -27,7 +27,7 @@ defmodule Compendium.Registry.CredentialStore do
   Precedence (first non-nil wins):
 
   1. The `device_label` platform setting, read through
-     `Arca.PlatformSettings.effective/1` (`CYFR_DEVICE_LABEL` pins it).
+     `Arca.PlatformSettings.effective/2` (`CYFR_DEVICE_LABEL` pins it).
   2. `:inet.gethostname/0` (the machine's configured hostname).
 
   It rides along on every stored credential and on the token-minting requests
@@ -36,11 +36,11 @@ defmodule Compendium.Registry.CredentialStore do
   duplicate-labeled tokens; distinguish by token id + `last_used_at` via
   `cyfr registry tokens list <ns>`.
   """
-  @spec device_label() :: String.t()
-  def device_label do
+  @spec device_label(Prima.Instance.t()) :: String.t()
+  def device_label(%Prima.Instance{} = instance) do
     # Unset is the hostname; the setting serves a stale value, so a store
     # outage labels with the last value read.
-    case Arca.PlatformSettings.effective("device_label") do
+    case Arca.PlatformSettings.effective(instance, "device_label") do
       {:ok, label} when is_binary(label) ->
         label
 
@@ -52,7 +52,7 @@ defmodule Compendium.Registry.CredentialStore do
 
   @doc """
   The label a token-minting request carries (`tokens.mint`,
-  `publisher.verify`), derived from `device_label/0` to the registry
+  `publisher.verify`), derived from `device_label/1` to the registry
   protocol's grammar (`Prima.RegistryRequest`: 1 to 64 printable ASCII
   characters): every printable ASCII character of the configured label
   kept, in order, and the rest dropped, then cut to 64. A label with none
@@ -60,11 +60,11 @@ defmodule Compendium.Registry.CredentialStore do
   then to `cyfr`. The setting itself keeps what the operator wrote; only
   the wire sees this form.
   """
-  @spec wire_label() :: String.t()
-  def wire_label do
+  @spec wire_label(Prima.Instance.t()) :: String.t()
+  def wire_label(%Prima.Instance{} = instance) do
     {:ok, host} = :inet.gethostname()
 
-    Enum.find_value([device_label(), to_string(host)], "cyfr", fn label ->
+    Enum.find_value([device_label(instance), to_string(host)], "cyfr", fn label ->
       case label |> String.replace(~r/[^\x20-\x7E]/u, "") |> String.slice(0, 64) do
         "" -> nil
         printable -> printable
@@ -86,7 +86,7 @@ defmodule Compendium.Registry.CredentialStore do
           :ok | :skipped | {:error, :unavailable | :forbidden | :not_owner}
   def put_push_token(%Context{} = ctx, registry, slug, token, role) do
     case RegistryCredentials.put_push_token(ctx, registry, slug, token, role,
-           label: device_label()
+           label: device_label(ctx.instance)
          ) do
       {:error, reason} = err ->
         Logger.warning(

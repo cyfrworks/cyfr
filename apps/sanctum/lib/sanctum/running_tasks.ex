@@ -6,7 +6,9 @@ defmodule Sanctum.RunningTasks do
   Tracks the process doing the work for an in-flight request, so the transport
   can stop it when the caller goes away.
 
-  Keyed by the server-minted `Sanctum.Context.request_id`, minted at
+  Keyed by the CYFR the call is for (its id and activation) and the
+  server-minted `Sanctum.Context.request_id`, minted at
+
   ingress (`CyfrWeb.Plugs.CallIdentity` for the HTTP routes). Client
   JSON-RPC ids may repeat across callers and must not identify running
   tasks.
@@ -20,11 +22,11 @@ defmodule Sanctum.RunningTasks do
   whole chain attributable to the ingress that started it.
 
   Each task under a request holds a claim of its own. The caller claims
-  before it starts the task (`claim_request/1`), and the task registers
+  before it starts the task (`claim_request/2`), and the task registers
   its pid against that claim from inside itself, before its handler runs
-  (`register/3`). A cancel that reaches a claim not yet registered marks
+  (`register/4`). A cancel that reaches a claim not yet registered marks
   it, and the registration that follows answers `:cancelled`, so the
-  handler never runs. `unregister/2` drops one claim, and `cancel/1` stops
+  handler never runs. `unregister/3` drops one claim, and `cancel/2` stops
   every task the request still holds. The registered pids are kept in a
   protected ETS bag for reads from any process.
 
@@ -76,6 +78,8 @@ defmodule Sanctum.RunningTasks do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
+
   @table __MODULE__
   @handles Module.concat(__MODULE__, Handles)
 
@@ -89,6 +93,19 @@ defmodule Sanctum.RunningTasks do
   # Public API
   # ============================================================================
 
+  @doc """
+  The requests of `instance`'s activation with a task running and the
+  handles it still holds, for its close to wait on.
+  """
+  @impl Prima.InstanceParticipant
+  def outstanding(%Prima.Instance{id: id, activation: activation}) do
+    requests = :ets.match(@table, {{id, activation, :"$1"}, :_})
+    handles = :ets.match(@handles, {{id, activation, :"$1"}, :_})
+
+    Enum.uniq(for([name] <- requests, do: {:request, name})) ++
+      for([name] <- handles, do: {:handle, name})
+  end
+
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
@@ -99,9 +116,9 @@ defmodule Sanctum.RunningTasks do
   The caller is monitored: if it dies before a task registers under the
   claim, the claim goes with it.
   """
-  @spec claim_request(String.t()) :: claim()
-  def claim_request(request_id) when is_binary(request_id),
-    do: GenServer.call(__MODULE__, {:claim_request, request_id, self()})
+  @spec claim_request(Prima.Instance.t(), String.t()) :: claim()
+  def claim_request(%Prima.Instance{} = instance, request_id) when is_binary(request_id),
+    do: GenServer.call(__MODULE__, {:claim_request, key(instance, request_id), self()})
 
   @doc """
   Register the process doing the work for `claim`, from inside that process
@@ -114,18 +131,19 @@ defmodule Sanctum.RunningTasks do
   nothing is registered and the handler must not run. A registered task
   is monitored and its row is deleted when it exits.
   """
-  @spec register(String.t(), claim(), pid()) :: :ok | :cancelled | :released
-  def register(request_id, claim, pid)
+  @spec register(Prima.Instance.t(), String.t(), claim(), pid()) :: :ok | :cancelled | :released
+  def register(%Prima.Instance{} = instance, request_id, claim, pid)
       when is_binary(request_id) and is_reference(claim) and is_pid(pid),
-      do: GenServer.call(__MODULE__, {:register, request_id, claim, pid})
+      do: GenServer.call(__MODULE__, {:register, key(instance, request_id), claim, pid})
 
   @doc """
   Drop one claim after its task completes, leaving any sibling or parent task
   of the same request registered.
   """
-  @spec unregister(String.t(), claim()) :: :ok
-  def unregister(request_id, claim) when is_binary(request_id) and is_reference(claim) do
-    GenServer.cast(__MODULE__, {:unregister, request_id, claim})
+  @spec unregister(Prima.Instance.t(), String.t(), claim()) :: :ok
+  def unregister(%Prima.Instance{} = instance, request_id, claim)
+      when is_binary(request_id) and is_reference(claim) do
+    GenServer.cast(__MODULE__, {:unregister, key(instance, request_id), claim})
     :ok
   end
 
@@ -137,9 +155,9 @@ defmodule Sanctum.RunningTasks do
   :not_found}` otherwise — which is the ordinary outcome when the work had
   already finished by the time the caller hung up, and a second cancel's.
   """
-  @spec cancel(String.t()) :: :ok | {:error, :not_found}
-  def cancel(request_id) when is_binary(request_id),
-    do: GenServer.call(__MODULE__, {:cancel, request_id})
+  @spec cancel(Prima.Instance.t(), String.t()) :: :ok | {:error, :not_found}
+  def cancel(%Prima.Instance{} = instance, request_id) when is_binary(request_id),
+    do: GenServer.call(__MODULE__, {:cancel, key(instance, request_id)})
 
   @doc """
   Claim `handle` before the task it names starts: `:ok`, or `:cancelled`
@@ -147,8 +165,9 @@ defmodule Sanctum.RunningTasks do
   the handler must not run. The caller is monitored as the handle's
   claimer.
   """
-  @spec claim(handle()) :: :ok | :cancelled
-  def claim(handle), do: GenServer.call(__MODULE__, {:claim, handle, self()})
+  @spec claim(Prima.Instance.t(), handle()) :: :ok | :cancelled
+  def claim(%Prima.Instance{} = instance, handle),
+    do: GenServer.call(__MODULE__, {:claim, key(instance, handle), self()})
 
   @doc """
   Register the task doing the work for `handle`, from inside that task
@@ -158,9 +177,9 @@ defmodule Sanctum.RunningTasks do
   without running the handler and nothing is written. A registered task
   is monitored and the handle's row is deleted when it exits.
   """
-  @spec register_handle(handle(), pid()) :: :ok | :cancelled | :released
-  def register_handle(handle, pid) when is_pid(pid),
-    do: GenServer.call(__MODULE__, {:register_handle, handle, pid})
+  @spec register_handle(Prima.Instance.t(), handle(), pid()) :: :ok | :cancelled | :released
+  def register_handle(%Prima.Instance{} = instance, handle, pid) when is_pid(pid),
+    do: GenServer.call(__MODULE__, {:register_handle, key(instance, handle), pid})
 
   @doc """
   Cancel the work named by `handle` while its row lives: a registered
@@ -169,8 +188,9 @@ defmodule Sanctum.RunningTasks do
   has no work to stop, and nothing is written for it. Nothing else under
   the same request is touched.
   """
-  @spec cancel_handle(handle()) :: :ok
-  def cancel_handle(handle), do: GenServer.call(__MODULE__, {:cancel_handle, handle})
+  @spec cancel_handle(Prima.Instance.t(), handle()) :: :ok
+  def cancel_handle(%Prima.Instance{} = instance, handle),
+    do: GenServer.call(__MODULE__, {:cancel_handle, key(instance, handle)})
 
   @doc """
   Wake the call that waits `claimer` runs through the gate, the process
@@ -209,8 +229,9 @@ defmodule Sanctum.RunningTasks do
   end
 
   @doc "Forget `handle` once its caller is done with it: its row is deleted."
-  @spec release_handle(handle()) :: :ok
-  def release_handle(handle), do: GenServer.call(__MODULE__, {:release_handle, handle})
+  @spec release_handle(Prima.Instance.t(), handle()) :: :ok
+  def release_handle(%Prima.Instance{} = instance, handle),
+    do: GenServer.call(__MODULE__, {:release_handle, key(instance, handle)})
 
   # ============================================================================
   # GenServer Callbacks
@@ -395,6 +416,11 @@ defmodule Sanctum.RunningTasks do
   # ============================================================================
   # Private
   # ============================================================================
+
+  # A request id or a handle is its CYFR's: the key names the CYFR's id
+  # and the activation that claimed it, so one CYFR's cancel never reaches
+  # another's task, nor an ended opening's call a later one's.
+  defp key(%Prima.Instance{id: id, activation: activation}, name), do: {id, activation, name}
 
   defp monitor(state, pid, key) do
     mref = Process.monitor(pid)

@@ -28,10 +28,10 @@ defmodule Aqua.Reader do
   outside source returned each read inside a frame of the engine's: an
   opening line, `⟦<mark> scroll "<name>"⟧` (`scroll/2`) or `⟦<mark>
   outside <name>⟧` (`outside/3`), the text, then `⟦<mark> end⟧`. The mark
-  is the thread's own (`mark/1`), derived from the server's secret, so it
+  is the thread's own (`mark/2`), derived from the server's secret, so it
   needs no stored state. Until a model is handed them, the frames and the
   rule that names them (`Aqua.Prompt`) are written with a stand-in no
-  stored or outside text holds (`token/0`), and `deliver/2`, where what a
+  stored or outside text holds (`token/1`), and `deliver/3`, where what a
   model reads is assembled, is the one removal: every text in it is read
   without the thread's mark, then the stand-in becomes the mark. So only a
   frame or the rule the engine wrote holds the mark, whatever any input
@@ -54,7 +54,7 @@ defmodule Aqua.Reader do
   Who reads (`me`: an agent by name, `:nobody` where nothing shows a
   reader's own, nil for a summary, to which every agent's words are the
   assistant's), the stand-in its frames are written with (`frames`:
-  `token/0` where a model is handed what it reads, nil where nothing is),
+  `token/1` where a model is handed what it reads, nil where nothing is),
   the turns still open (`open`), the posts whose delivery was refused, whether a person's
   name goes before their text, the cited posts handed over, the files
   deleted by row id, and how a person is named.
@@ -85,13 +85,13 @@ defmodule Aqua.Reader do
          {:ok, refused} <- Tape.refused_posts(guest, joined.rows ++ joined.cited) do
       reading = %{
         me: if(read == :history, do: turn.agent, else: :nobody),
-        frames: if(read == :history, do: token()),
+        frames: if(read == :history, do: token(guest.instance)),
         open: [turn.id | joined.open],
         refused: refused,
         named?: true,
         refs: Map.new(joined.cited, &{&1.id, &1}),
         removed: %{},
-        display: &Sanctum.Tenancy.Users.display_name/1
+        display: &Sanctum.Tenancy.Users.display_name(guest.instance, &1)
       }
 
       {:ok, %{rows: joined.rows, reading: reading, read_threads: joined.read_threads}}
@@ -102,13 +102,13 @@ defmodule Aqua.Reader do
   @token_key "cyfr-frame-token|"
 
   @doc """
-  The thread's mark, `cyfr-` and 16 base32 characters: HMAC-SHA256 of the
-  thread's id under a key derived from the server's secret under a label
-  of its own. The same thread has the same mark for as long as the secret
-  stands, with nothing stored.
+  The mark of `instance`'s thread, `cyfr-` and 16 base32 characters:
+  HMAC-SHA256 of the thread's id under a key derived from the server's
+  secret under a label of its own. The same thread has the same mark for
+  as long as the secret stands, with nothing stored.
   """
-  @spec mark(String.t()) :: String.t()
-  def mark(thread_id) when is_binary(thread_id) do
+  @spec mark(Prima.Instance.t(), String.t()) :: String.t()
+  def mark(%Prima.Instance{}, thread_id) when is_binary(thread_id) do
     key = :crypto.hash(:sha256, @mark_key <> key_base())
     tag = :crypto.mac(:hmac, :sha256, key, thread_id) |> binary_part(0, 10)
     "cyfr-" <> Base.encode32(tag, padding: false)
@@ -116,13 +116,13 @@ defmodule Aqua.Reader do
 
   @doc """
   The stand-in the engine writes its frames and the rule with until
-  `deliver/2` makes each the mark: derived from the server's secret and
+  `deliver/3` makes each the mark: derived from the server's secret and
   this node's own start, so it differs at every boot and no stored or
   outside text can hold it. Nothing that holds it is stored or handed on
-  but through `deliver/2`.
+  but through `deliver/3`.
   """
-  @spec token() :: String.t()
-  def token do
+  @spec token(Prima.Instance.t()) :: String.t()
+  def token(%Prima.Instance{}) do
     case :persistent_term.get({__MODULE__, :token}, nil) do
       nil ->
         boot = "#{node()}|#{System.pid()}|#{:erlang.system_info(:start_time)}"
@@ -143,13 +143,13 @@ defmodule Aqua.Reader do
   What a model is handed of `term`, the thread's mark being `mark`: every
   text in it, a map's keys among them, read without the mark, removed
   until none is left, then the stand-in the engine's frames and rule are
-  written with (`token/0`) made the mark. The one removal: where the
+  written with (`token/1`) made the mark. The one removal: where the
   engine assembles what a model reads, a request or a program's line, it
-  hands `deliver/2`'s answer and writes nothing after it.
+  hands `deliver/3`'s answer and writes nothing after it.
   """
-  @spec deliver(term(), String.t()) :: term()
-  def deliver(term, mark) when is_binary(mark) and mark != "",
-    do: delivered(term, mark, token())
+  @spec deliver(Prima.Instance.t(), term(), String.t()) :: term()
+  def deliver(%Prima.Instance{} = instance, term, mark) when is_binary(mark) and mark != "",
+    do: delivered(term, mark, token(instance))
 
   defp delivered(text, mark, token) when is_binary(text),
     do: text |> unmarked(mark) |> String.replace(token, mark)
@@ -180,7 +180,7 @@ defmodule Aqua.Reader do
 
   @doc """
   A scroll as `frames` reads it: in its frame, written with the stand-in
-  (`token/0`), its body as written and then its other files' names; or,
+  (`token/1`), its body as written and then its other files' names; or,
   where nothing is handed to a model (nil), the same words under a plain
   heading and no frame. A scroll a job carries and a scroll a turn reads
   (`aqua.skill_get`) read alike.
