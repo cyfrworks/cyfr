@@ -6,6 +6,9 @@ defmodule Cyfr.Test.ScriptedWorker do
   A worker service (`Prima.WorkerAPI`) whose runners answer from a script
   instead of running a reagent. Configure it with `workers/2` inside the
   test; users are `async: false`, since the script is one named process.
+  It names each run to the test (`calls/0`, `kills/0`, a probe) by the id
+  its CYFR's file holds; what it sends CYFR names the run as it was sent,
+  each id naming its CYFR (`Prima.Instance.Wire`).
 
   Everything but the reagent is real. This worker service has an id of
   its own (`service/0`) and a boot of its own, and its keys are its own: it
@@ -129,6 +132,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   alias Prima.{Assignment, HostAPI, WorkerAuth, WorkerWire}
   alias Opus.{HostListener, Keys}
   alias Cyfr.Test.ScriptedWorkerListener
+  alias Prima.Instance.Wire
 
   @attempt_fields [:athanor_id, :execution_id, :attempt, :fence, :generation]
   @chat Aqua.ModelChat.functions().chat
@@ -385,14 +389,14 @@ defmodule Cyfr.Test.ScriptedWorker do
          true <- assignment.service == @service and assignment.boot == state.boot,
          # A second start of an execution a runner here still holds is
          # refused, as the runtime's worker service refuses it.
-         false <- holds?(state, assignment.execution_id),
+         false <- holds?(state, local(assignment.execution_id)),
          true <- Prima.Digest.sha256(input) == assignment.input_digest,
          {:ok, worker_key} <- Keys.locus_runtime_key(@service),
          {:ok, %{attempt: attempt} = keys} <-
            WorkerAuth.open_attempt_keys(WorkerAuth.dispatch_seal_key(worker_key), sealed_keys),
          true <- attempt == assignment |> Map.take(@attempt_fields) |> Map.put(:service, @service),
          {:ok, decoded} <- Prima.Call.decode(input) do
-      waiter = waiter_of(assignment.execution_id)
+      waiter = waiter_of(local(assignment.execution_id))
 
       runner = %{
         token: token,
@@ -416,7 +420,7 @@ defmodule Cyfr.Test.ScriptedWorker do
 
       runners =
         Map.put(state.runners, pid, %{
-          execution_id: assignment.execution_id,
+          execution_id: local(assignment.execution_id),
           attempt: assignment.attempt,
           boot: state.boot,
           member: assignment.member,
@@ -426,7 +430,7 @@ defmodule Cyfr.Test.ScriptedWorker do
 
       answer =
         if state.lose_start_answer,
-          do: {:lose_once_attached, assignment.execution_id},
+          do: {:lose_once_attached, local(assignment.execution_id)},
           else: :answered
 
       {:reply, {:ok, answer}, %{state | runners: runners}}
@@ -436,6 +440,7 @@ defmodule Cyfr.Test.ScriptedWorker do
   end
 
   def handle_call({:kill, execution_id}, _from, state) do
+    execution_id = local(execution_id)
     state = %{state | kills: [execution_id | state.kills]}
 
     case Enum.find(state.runners, fn {_pid, runner} -> runner.execution_id == execution_id end) do
@@ -607,6 +612,15 @@ defmodule Cyfr.Test.ScriptedWorker do
     :exit, _gone -> :ok
   end
 
+  # A run as the test names it: by the id its CYFR's file holds. What the
+  # worker sends CYFR names it as it was sent (`Prima.Instance.Wire`).
+  defp local(execution_id) do
+    case Wire.decode(execution_id) do
+      {:ok, {_cyfr, local}} -> local
+      :error -> execution_id
+    end
+  end
+
   defp holds?(state, execution_id),
     do: Enum.any?(state.runners, fn {_pid, runner} -> runner.execution_id == execution_id end)
 
@@ -687,7 +701,7 @@ defmodule Cyfr.Test.ScriptedWorker do
         case Prima.Authority.from_wire(runner.assignment.authority) do
           {:ok, authority} ->
             call = %{
-              execution_id: runner.assignment.execution_id,
+              execution_id: local(runner.assignment.execution_id),
               input: runner.input,
               authority: authority
             }
@@ -739,7 +753,7 @@ defmodule Cyfr.Test.ScriptedWorker do
         :ok
 
       pid ->
-        send(pid, {:scripted_probe, self(), runner.assignment.execution_id})
+        send(pid, {:scripted_probe, self(), local(runner.assignment.execution_id)})
 
         receive do
           :continue -> :ok
@@ -774,7 +788,7 @@ defmodule Cyfr.Test.ScriptedWorker do
         next(runner, crash_after?)
 
       {:probe, pid} ->
-        send(pid, {:scripted_probe, self(), runner.assignment.execution_id})
+        send(pid, {:scripted_probe, self(), local(runner.assignment.execution_id)})
 
         receive do
           :continue -> :ok
@@ -785,7 +799,7 @@ defmodule Cyfr.Test.ScriptedWorker do
         next(runner, crash_after?)
 
       {:hold, pid} ->
-        send(pid, {:scripted_probe, self(), runner.assignment.execution_id})
+        send(pid, {:scripted_probe, self(), local(runner.assignment.execution_id)})
 
         receive do
           :continue -> :ok

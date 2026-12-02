@@ -26,15 +26,18 @@ defmodule Opus.Assignments do
   from issue. Its attempt's keys are bound to that worker
   service as well as to the attempt, its fence and its generation.
 
-  It also carries **this member**: `Opus.Keys.member/0`, and the
-  address a worker reaches this member's host API at
-  (`Cyfr.RuntimeConfig.host_api_url/0`), or no address where the
-  deployment has not been told one. The attempt has one process, on this
-  member, so its host calls belong here: the address is where they are
-  posted and the member is what every other member refuses them by.
+  It also carries **its opening**: the `member`, the CYFR's opening's
+  activation (`Opus.Keys.member/1`), and the address a worker reaches
+  this BEAM's host API at (`Cyfr.RuntimeConfig.host_api_url/0`), or no
+  address where the deployment has not been told one. The attempt has
+  one process, in this opening, so its host calls belong here: the
+  address is where they are posted and the `member` is what any other
+  opening refuses them by. Its athanor, execution, parent, root and
+  attempt ids are sent naming their CYFR (`Prima.Instance.Wire`).
   """
 
   alias Prima.{Actor, Assignment, Authority}
+  alias Prima.Instance.Wire
   alias Opus.{Keys, Record}
   alias Sanctum.Context
 
@@ -61,12 +64,14 @@ defmodule Opus.Assignments do
 
   @typedoc """
   An issued assignment: its token, its attempt's keys, naming the
-  attempt as a host call header carries it, and the bytes of its call
+  attempt as a host call header carries it (each id naming its CYFR), the
+  attempt by the ids its CYFR's file holds, and the bytes of its call
   document, whose digest it signs.
   """
   @type issued :: %{
           assignment: Assignment.token(),
           attempt_keys: Prima.WorkerAuth.attempt_keys(),
+          attempt: Prima.WorkerAuth.attempt(),
           input: binary()
         }
 
@@ -87,6 +92,7 @@ defmodule Opus.Assignments do
 
   defp sign(admitted, record, generation, input) do
     now = System.system_time(:millisecond)
+    instance = record.instance
 
     attempt = %{
       athanor_id: record.athanor_id,
@@ -101,17 +107,19 @@ defmodule Opus.Assignments do
       generation: attempt.generation,
       service: admitted.service,
       boot: admitted.boot,
-      member: Keys.member(),
+      member: Keys.member(instance),
       host_url: Cyfr.RuntimeConfig.host_api_url(),
       issued_at: now,
       claim_by: now + Assignment.claim_window_ms(),
-      execution_id: record.id,
-      attempt: record.attempt,
+      # Every id the worker keys its work by names this CYFR.
+      execution_id: Wire.encode(instance, record.id),
+      attempt: Wire.encode(instance, record.attempt),
       fence: attempt.fence,
-      parent_execution_id: record.parent_execution_id,
-      root_execution_id: record.root_execution_id,
+      parent_execution_id:
+        record.parent_execution_id && Wire.encode(instance, record.parent_execution_id),
+      root_execution_id: Wire.encode(instance, record.root_execution_id),
       step: admitted.step,
-      athanor_id: record.athanor_id,
+      athanor_id: Wire.encode(instance, record.athanor_id),
       actor: actor(admitted.ctx),
       authority: Authority.to_wire(admitted.authority),
       reagent: admitted.reagent,
@@ -124,8 +132,8 @@ defmodule Opus.Assignments do
     }
 
     with {:ok, token} <- Assignment.sign(assignment, Keys.assign_key()),
-         {:ok, keys} <- Keys.attempt_keys(attempt) do
-      {:ok, %{assignment: token, attempt_keys: keys, input: input}}
+         {:ok, keys} <- Keys.attempt_keys(instance, attempt) do
+      {:ok, %{assignment: token, attempt_keys: keys, attempt: attempt, input: input}}
     end
   end
 

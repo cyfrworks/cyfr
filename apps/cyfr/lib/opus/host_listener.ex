@@ -22,18 +22,22 @@ defmodule Opus.HostListener do
        `Opus.Host` would refuse it;
     3. the `x-cyfr-auth` header is present exactly once, else `401`;
     4. the header verifies over its fields and the body hash it names — a
-       host call under the call key of the attempt it names, at this
-       member's standing in the CYFR the call acts in
-       (`Opus.Host.opening/2`, the open CYFR whose file holds that
-       attempt's row: `Opus.Keys.standing/1`, its generation and this
-       member's own boot, so a call addressed to a peer is refused here,
+       host call under the call key of the attempt it names, at the
+       standing of the opening of the CYFR the call acts in
+       (`Opus.Host.opening/2`, the open CYFR the header's athanor names,
+       under that opening's keys: `Opus.Keys.standing/1`, its generation
+       and its activation, so a call of another opening is refused here,
        `Prima.WorkerAuth.verify_host_call_header/4`), a report
        (`runner_exited`, `report_events`) under the dispatch key of the
        worker service it names
        (`Prima.WorkerAuth.verify_report_header/3`) — refused `401`, in
        the verifier's order: a version token other than `v1`, then a
        header that does not parse, a timestamp outside the window, a MAC
-       that is not the key's, another generation and another member;
+       that is not the key's, another generation and another `member`;
+       a header naming no CYFR open here is refused as one whose MAC
+       fails, after the same parse, window and derivations, and nothing
+       the header names is read for its CYFR's lease or logged before its
+       MAC verifies;
     5. for a callback that is not idempotent (`Prima.HostAPI.retry/1`), the
        header's nonce has not been presented within the window before, for
        its attempt or, for a `report_events`, whose header names none, for
@@ -121,7 +125,7 @@ defmodule Opus.HostListener do
   Every listener refusal is written by `Prima.WorkerWire.error/2`, so it
   carries the wire's version, and is `{"v": 4, "error": "lost"}` but the
   unknown route's `not_found`, an unowned report's `unavailable`, a
-  header or body at another version's `unknown_version` (a peer at
+  header or body at another version's `unknown_version` (a worker at
   another version of the wire is told so) and a body that is not the
   route's call's `malformed`; the reason is logged, the header and body
   never. An answer, sealed or plain, is sent as `200` whatever it says: a
@@ -202,7 +206,7 @@ defmodule Opus.HostListener do
          :ok <- claimed(callback, instance, fields),
          {:ok, body, read} <- bounded_body(conn),
          :ok <- verify_body(read, body_hash, body),
-         {:ok, call} <- open(read, callback, fields, header, body),
+         {:ok, call} <- open(read, callback, instance, fields, header, body),
          :ok <- names_route(read, callback, call.json) do
       respond(read, callback, fields, call)
     else
@@ -210,7 +214,7 @@ defmodule Opus.HostListener do
       # one before it closes the connection, so nothing more of the body is
       # read to reuse it. A body over the bound is refused on a closing
       # connection too, and what remains of it is dropped before it closes.
-      {:answered, fields, name} -> answer_unread(close(conn), fields, name)
+      {:answered, instance, fields, name} -> answer_unread(close(conn), instance, fields, name)
       {:refused, read, status, name} -> refuse(read, status, name)
       {:refused, status, name} -> refuse(close(conn), status, name)
       {:over_bound, read, rest} -> read |> close() |> refuse(413, :lost) |> drop_rest(rest)
@@ -252,7 +256,7 @@ defmodule Opus.HostListener do
     end
   end
 
-  # A peer at another version of the wire is told so; every other header
+  # A worker at another version of the wire is told so; every other header
   # refusal is `lost`, its reason logged.
   defp header_refused(callback, :unknown_version) do
     Logger.warning("[Opus.HostListener] #{callback} refused: unknown_version")
@@ -265,13 +269,14 @@ defmodule Opus.HostListener do
   end
 
   # A report verifies under the dispatch key of the service it names; a
-  # host call under the call key of the attempt it names, at this
-  # member's standing. A generation the control plane cannot answer
-  # verifies nothing, and a call naming another member is refused before
-  # its body is read.
+  # host call under the call key of the attempt it names, at its
+  # opening's standing. A generation the control plane cannot answer
+  # verifies nothing, and a call of another opening is refused before its
+  # body is read.
   # A report names no CYFR (nil): it is the worker service's own, and
-  # `Opus.Host` settles it in each open CYFR. A host call acts in the CYFR
-  # `Opus.Host.opening/2` names.
+  # `Opus.Host` settles each attempt it names in that attempt's CYFR. A
+  # host call acts in the CYFR `Opus.Host.opening/2` names; its fields
+  # stay as the worker sent them, each id naming that CYFR.
   defp verify_header(callback, header, now) when callback in @reports do
     case WorkerAuth.verify_report_header(Keys.root(), header, now) do
       {:ok, fields, body_hash} -> {:ok, nil, fields, body_hash}
@@ -335,31 +340,33 @@ defmodule Opus.HostListener do
     do: :ok
 
   defp claimed(callback, instance, fields) do
+    {:ok, local} = Opus.Host.local(instance, fields)
+
     case Arca.ExecutionAttempts.held?(
-           Prima.Actor.in_athanor(instance, fields.athanor_id),
-           fields.attempt,
-           fields.fence,
-           fields.runner
+           Prima.Actor.in_athanor(instance, local.athanor_id),
+           local.attempt,
+           local.fence,
+           local.runner
          ) do
       true ->
         :ok
 
       false ->
-        answer = gone(callback, instance, fields)
+        answer = gone(callback, instance, local)
 
         Logger.warning(
           "[Opus.HostListener] #{callback} refused #{answer}: the attempt is not held by " <>
             "the runner the header names"
         )
 
-        {:answered, fields, answer}
+        {:answered, instance, fields, answer}
 
       {:error, _reason} ->
         Logger.warning(
           "[Opus.HostListener] #{callback} refused: the attempt's claim could not be read"
         )
 
-        {:answered, fields, :unavailable}
+        {:answered, instance, fields, :unavailable}
     end
   end
 
@@ -382,8 +389,8 @@ defmodule Opus.HostListener do
   # before the body is read: sealed for the header's call under the
   # attempt's seal key, so the runner reads it as the answer it is and
   # never as a lost one.
-  defp answer_unread(conn, fields, name) do
-    {:ok, seal_key} = WorkerAuth.attempt_seal_key(Keys.root(), fields)
+  defp answer_unread(conn, instance, fields, name) do
+    {:ok, seal_key} = WorkerAuth.attempt_seal_key(Keys.opening_root(instance), fields)
     json = Jason.encode!(WorkerWire.error(name))
     {:ok, sealed} = WorkerAuth.seal_call(seal_key, :answer, fields, json)
 
@@ -534,16 +541,18 @@ defmodule Opus.HostListener do
   # seal key as the `:body` of the header's call, and the opened JSON is
   # handed to `Host` under the same verified fields, signed over it with
   # the attempt's call key, since `Host` verifies the header over the body
-  # it reads. Both keys derive from the root and the verified fields.
-  defp open(_read, callback, _fields, header, body) when callback in @reports,
+  # it reads. Both keys derive from the opening's root and the verified
+  # fields, as the worker sent them.
+  defp open(_read, callback, _instance, _fields, header, body) when callback in @reports,
     do: {:ok, %{header: header, json: body}}
 
-  defp open(read, callback, fields, _header, body) do
-    {:ok, seal_key} = WorkerAuth.attempt_seal_key(Keys.root(), fields)
+  defp open(read, callback, instance, fields, _header, body) do
+    root = Keys.opening_root(instance)
+    {:ok, seal_key} = WorkerAuth.attempt_seal_key(root, fields)
 
     case WorkerAuth.open_call(seal_key, :body, fields, body) do
       {:ok, json} ->
-        {:ok, call_key} = WorkerAuth.attempt_call_key(Keys.root(), fields)
+        {:ok, call_key} = WorkerAuth.attempt_call_key(root, fields)
         {:ok, header} = WorkerAuth.host_call_header(call_key, fields, json)
         {:ok, %{header: header, json: json, seal_key: seal_key}}
 

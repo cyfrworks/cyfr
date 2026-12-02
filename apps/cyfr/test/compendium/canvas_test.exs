@@ -394,7 +394,7 @@ defmodule Compendium.CanvasTest do
       assert [request] = ScriptedBuilder.requests()
       assert request.sources == Map.merge(sources, template)
       assert {request.language, request.target_type} == {:javascript, :tincture}
-      assert request.athanor_id == ctx.athanor_id
+      assert request.athanor_id == Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id)
 
       # One commit: the files, the template's files, the build under dist/
       # and the manifest.

@@ -17,18 +17,26 @@ defmodule Opus.Programs.Box do
   whose sessions the box records and closes should the holder die). The service
   runs an owner's programs at a version `(g, e)`: `g` is the generation the
   box speaks, the highest control-plane generation of the open CYFRs this
-  member owns (`Arca.ControlPlane.generation/1`; a CYFR whose member holds
+  BEAM owns (`Arca.ControlPlane.generation/1`; a CYFR whose BEAM holds
   no claim speaks generation 1), never lower than one it spoke before, and
   `e` is the row's epoch. An owner is one CYFR's (`instance` on the owner
   its holder names) and lives while one of its holders does; the last
   one's stop or exit releases it.
+
+  Every athanor and kept home the service is sent names its CYFR
+  (`Prima.Instance.Wire`), so two CYFRs' owners and homes differ on the
+  box and on the service whatever their local ids. The box keys its
+  owners, claims, releases and homes by those encoded ids, encoding each
+  at the call that names it, so every message built from a key and every
+  answer that names one match without more; it reads its CYFR's store,
+  vault and claim rows, and tells its holders, by the local id.
 
   ## One claimed controller per owner
 
   Exactly one opening of the CYFR runs an owner: the `job_claims` row of kind
   `mcp_backend` under the key `"<athanor_id>:<mcp_servers.id>"`
   (`Arca.JobClaims`, renewed every tick). A sync takes the row before it
-  reads the store, resolves an env template or sends anything, so a member
+  reads the store, resolves an env template or sends anything, so a BEAM
   that does not hold it runs nothing, asks the vault for nothing, and
   refuses its holder `:claimed_elsewhere` — distinct from
   `:claim_unavailable`, the row failing to answer at all.
@@ -40,15 +48,15 @@ defmodule Opus.Programs.Box do
   **epoch**
   (a config change, a disable and a vault reconcile raise it, and an owner
   that fails that fence is released and its holders told to stand down),
-  and this member's **generation** (it rises only when this member's slot
-  is taken over, so a member that won its slot back greets the service
+  and this BEAM's **generation** (it rises only when this BEAM's slot
+  is taken over, so a BEAM that won its slot back greets the service
   again and re-syncs).
 
   A renewal round is put ahead of everything else queued. A controller that
   finds its claim taken **stands down**: it tells the owner's holders
   `{Opus.Programs, :stand_down, {athanor_id, server_id}}`, forgets the
   claim and drops any release still pending for it, because the owner on
-  the service is the peer's now. Opus names no holder's module: each holder
+  the service is another BEAM's now. Opus names no holder's module: each holder
   stops itself on that message.
 
   ## Messages
@@ -149,8 +157,9 @@ defmodule Opus.Programs.Box do
   ## Grants
 
   A holder receives a **grant** for its owner — the service's URL,
-  the owner, its generation and epoch, the service boot id, the idle period
-  the service ends a session after, and the owner key
+  the owner as the service is sent it and its athanor's local id, its
+  generation and epoch, the service boot id, the idle period the service
+  ends a session after, and the owner key
   (`Prima.LocusBackends.owner_key/2`) it signs its session messages with —
   as the answer to `Opus.Programs.hold/1` once the service admitted the
   sync. A re-sync the controller starts itself sends every holder
@@ -168,7 +177,7 @@ defmodule Opus.Programs.Box do
   `stale_boot`, by the box or by the service, and never sent again: the
   caller holds the owner again, for a grant of the boot that runs, and
   mints another. The box makes
-  the open itself, in a process it monitors, and only while this member
+  the open itself, in a process it monitors, and only while this BEAM
   holds its slot at that lifetime's generation, read as the open is sent
   and again as its answer is handed over. An owner whose last sync defined
   a program that loads the person's packs has them held for the lifetime
@@ -192,12 +201,12 @@ defmodule Opus.Programs.Box do
   Every try of a close is signed as the generation and epoch in its
   lifetime's name, at the service's current boot, so it needs no owner.
   One that fails is sent again on every tick, and once the service is
-  greeted, while this member holds its slot. Without the slot, or before a
+  greeted, while this BEAM holds its slot. Without the slot, or before a
   greeting, nothing is sent: the close is kept and whoever waits on it is
   answered `{:error, :unanswered}` at once. The box sends no release of an
   owner while a close for it is out. A box that starts knows no lifetime:
   its reconcile keeps no owner, so the service drains what an earlier one
-  left, as it drains a lease no member renews, and starts a key's next
+  left, as it drains a lease no BEAM renews, and starts a key's next
   process only once the last one's place is back.
 
   ## A terminal's id
@@ -206,9 +215,10 @@ defmodule Opus.Programs.Box do
   row, opening generation and epoch, home, who of the person started it
   and the lifetime, proved under a key derived from the box's root
   together with the athanor and person. So the box reads back the lifetime
-  a caller may close from the id and the caller alone, after a restart
-  too, and reads nothing from an id that is forged or another person's
-  (`named_terminal/3`). It carries no key and grants no session.
+  a caller may close from the id, the caller and the caller's CYFR alone,
+  after a restart too, and reads nothing from an id that is forged or
+  another person's (`named_terminal/4`). It carries no key and grants no
+  session.
   """
 
   use Prima.InstanceParticipant
@@ -218,6 +228,7 @@ defmodule Opus.Programs.Box do
 
   alias Arca.JobClaims
   alias Opus.Programs.{Definition, Session, StatusRedaction}
+  alias Prima.Instance.Wire
   alias Prima.LocusBackends
   alias Prima.VaultRef
 
@@ -259,10 +270,16 @@ defmodule Opus.Programs.Box do
           required(:epoch) => pos_integer()
         }
 
-  @typedoc "What a holder signs its session messages to the service with."
+  @typedoc """
+  What a holder signs its session messages to the service with: its owner
+  as the service is sent it (`athanor`, encoded under its CYFR, which the
+  owner key derives from) and the athanor's local id (`athanor_id`), which
+  its CYFR's reads take.
+  """
   @type grant :: %{
           url: String.t(),
           athanor: String.t(),
+          athanor_id: String.t(),
           server: String.t(),
           generation: pos_integer(),
           epoch: pos_integer(),
@@ -271,7 +288,10 @@ defmodule Opus.Programs.Box do
           owner_key: binary()
         }
 
-  @typedoc "One process of one key, as the version that opens it names it."
+  @typedoc """
+  One process of one key, as the version that opens it names it, its
+  athanor and kept home as the service is sent them (`Prima.Instance.Wire`).
+  """
   @type lifetime :: %{
           athanor: String.t(),
           server: String.t(),
@@ -312,8 +332,8 @@ defmodule Opus.Programs.Box do
       releasing: %{},
       releases: %{},
       release_waiters: %{},
-      # Kept homes to reset or retire:
-      # {athanor, home_id} => %{instance, op, waiters}.
+      # Kept homes to reset or retire, by the athanor and home the service
+      # is sent: {athanor, home_id} => %{instance, op, waiters}.
       homes: %{},
       # What the box routes, none of it evidence of a release ("Sessions"):
       # each lifetime a holder was given, lifetime => %{instance, holder, ended};
@@ -436,7 +456,10 @@ defmodule Opus.Programs.Box do
 
   defp close_window_ms, do: LocusBackends.close_wait_ms() + @close_transport_ms
 
-  @doc "A new lifetime of the key `named`, under `grant` and of its boot."
+  @doc """
+  A new lifetime of the key `named`, under `grant` and of its boot, its
+  kept home (`home_id`, a row's id) named under the grant's CYFR.
+  """
   @spec lifetime(
           grant() | map(),
           %{
@@ -453,11 +476,18 @@ defmodule Opus.Programs.Box do
       generation: grant.generation,
       epoch: grant.epoch,
       program: named.program,
-      home_id: Map.get(named, :home_id),
+      home_id: kept_home(grant.athanor, Map.get(named, :home_id)),
       key: named.key,
       mode: Map.get(named, :mode, :run),
       id: new_lifetime(grant.boot)
     }
+  end
+
+  defp kept_home(_athanor, nil), do: nil
+
+  defp kept_home(athanor, home_id) do
+    {:ok, {cyfr, _local}} = Wire.decode(athanor)
+    Wire.encode_home(cyfr, home_id)
   end
 
   defp new_lifetime(boot), do: LocusBackends.new_lifetime(boot, :crypto.strong_rand_bytes(16))
@@ -510,7 +540,7 @@ defmodule Opus.Programs.Box do
 
   @impl true
   def handle_call({:hold, owner, pid}, from, state) do
-    key = {owner.athanor_id, owner.server_id}
+    key = key_of(owner)
     epoch = owner.epoch
 
     cond do
@@ -605,14 +635,14 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  def handle_call({:terminal_named, id, closer}, _from, state),
-    do: {:reply, named_terminal(state, id, closer), state}
+  def handle_call({:terminal_named, instance, id, closer}, _from, state),
+    do: {:reply, named_terminal(state, instance, id, closer), state}
 
   # A holder is stopping: it holds the owner no more, and once no holder
-  # does, this member stops running it — the owner is released and the
-  # claim given up with it, so the next member may take it.
+  # does, this BEAM stops running it — the owner is released and the
+  # claim given up with it, so the next BEAM may take it.
   def handle_call({:release, owner}, {pid, _tag} = from, state) do
-    key = {owner.athanor_id, owner.server_id}
+    key = key_of(owner)
     epoch = owner.epoch
 
     {state, last?} =
@@ -651,7 +681,9 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  def handle_call({:status, instance, key}, from, state) do
+  def handle_call({:status, instance, {athanor_id, server_id}}, from, state) do
+    key = {Wire.encode(instance, athanor_id), server_id}
+
     if plane_generation(state, instance) == :not_owner,
       do: {:reply, {:error, :control_plane_lost}, state},
       else: {:noreply, state |> enqueue({:status, key, from}) |> dispatch()}
@@ -665,7 +697,7 @@ defmodule Opus.Programs.Box do
     if plane_generation(state, instance) == :not_owner do
       {:reply, {:error, :control_plane_lost}, state}
     else
-      hkey = {athanor, home_id}
+      hkey = {Wire.encode(instance, athanor), Wire.encode_home(instance, home_id)}
 
       case {op, state.homes[hkey]} do
         # The home is being changed: the person asks again once that has
@@ -697,8 +729,10 @@ defmodule Opus.Programs.Box do
   end
 
   def handle_call({:release_referencing, instance, athanor_id, names}, _from, state) do
+    athanor = Wire.encode(instance, athanor_id)
+
     keys =
-      for {{^athanor_id, _server} = key, %{instance: owner, names: [_ | _] = referenced}} <-
+      for {{^athanor, _server} = key, %{instance: owner, names: [_ | _] = referenced}} <-
             state.owners,
           Prima.Instance.same?(owner, instance),
           names == :any or Enum.any?(referenced, &(&1 in names)),
@@ -818,7 +852,7 @@ defmodule Opus.Programs.Box do
   # A holder that exits, however it exits, holds its owner no more: the
   # session it recorded is closed here, since a holder killed never closed
   # it, and the last one's exit releases the owner and gives up this
-  # member's claim.
+  # BEAM's claim.
   defp holder_down(state, ref, pid) do
     case Enum.find(state.owners, fn {_key, entry} -> entry.holders[pid] == ref end) do
       {key, _entry} ->
@@ -902,13 +936,28 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  # Every holder but `except` is told the owner is not its to use.
+  # Every holder but `except` is told the owner is not its to use, by the
+  # local ids it names the owner with.
   defp notify_holders(entry, key, except \\ nil) do
+    named = local_pair(key)
+
     for {pid, _ref} <- entry.holders,
         pid != except,
-        do: send(pid, {Opus.Programs, :stand_down, key})
+        do: send(pid, {Opus.Programs, :stand_down, named})
 
     :ok
+  end
+
+  # The key the box holds an owner under: its athanor as the service is
+  # sent it, and its row.
+  defp key_of(owner), do: {Wire.encode(owner.instance, owner.athanor_id), owner.server_id}
+
+  # The local ids of an owner key, every one of which this box encoded.
+  defp local_pair({athanor, server_id}), do: {local_athanor(athanor), server_id}
+
+  defp local_athanor(athanor) do
+    {:ok, {_cyfr, athanor_id}} = Wire.decode(athanor)
+    athanor_id
   end
 
   defp put_owner(state, key, entry), do: %{state | owners: Map.put(state.owners, key, entry)}
@@ -928,7 +977,7 @@ defmodule Opus.Programs.Box do
   end
 
   # A release names a version this controller ran, and it is this
-  # controller's to send only while it holds the owner's claim. A member
+  # controller's to send only while it holds the owner's claim. A BEAM
   # that stood down writes nothing more for the owner.
   defp pend_release(state, key, epoch) do
     if Map.has_key?(state.claims, key),
@@ -946,7 +995,11 @@ defmodule Opus.Programs.Box do
   # The owner claims
   # ============================================================================
 
-  defp claim_key({athanor_id, server_id}), do: athanor_id <> ":" <> server_id
+  # The claim row lives in the owner's CYFR, so it is keyed by local ids.
+  defp claim_key(key) do
+    {athanor_id, server_id} = local_pair(key)
+    athanor_id <> ":" <> server_id
+  end
 
   defp hold_claim(state, key, instance, claim),
     do: %{state | claims: Map.put(state.claims, key, {instance, claim})}
@@ -975,7 +1028,7 @@ defmodule Opus.Programs.Box do
   defp renew_claims(%State{claims: claims} = state) when claims == %{}, do: state
   defp renew_claims(state), do: enqueue_front(state, {:claims})
 
-  # The row is a peer's now: the holders stand down, the claim is forgotten
+  # The row is another BEAM's now: the holders stand down, the claim is forgotten
   # and no release goes out for an owner this controller no longer runs.
   defp stand_down(state, {_athanor, server} = key) do
     Logger.warning(
@@ -1044,7 +1097,7 @@ defmodule Opus.Programs.Box do
   # Lifetimes and generations
   # ============================================================================
 
-  # The generation the box speaks: the highest of the open CYFRs this member
+  # The generation the box speaks: the highest of the open CYFRs this BEAM
   # owns, never below the one it spoke last, so a CYFR that closes lowers
   # nothing the service fences on. `:not_owner` while it owns none.
   defp plane_generation(state) do
@@ -1056,7 +1109,7 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  # The same, for work of one CYFR: `:not_owner` unless this member owns it.
+  # The same, for work of one CYFR: `:not_owner` unless this BEAM owns it.
   defp plane_generation(state, instance) do
     if cyfr_generation(state, instance) == [],
       do: :not_owner,
@@ -1200,7 +1253,7 @@ defmodule Opus.Programs.Box do
   defp dispatch(state), do: state
 
   # A job of one CYFR's owner, home, disk or terminal goes out only while
-  # this member owns that CYFR; the box's own jobs speak for every owner.
+  # this BEAM owns that CYFR; the box's own jobs speak for every owner.
   defp job_owned?(state, job) do
     case job_instance(state, job) do
       nil -> true
@@ -1329,14 +1382,15 @@ defmodule Opus.Programs.Box do
         :skip
 
       entry ->
-        {athanor_id, server_id} = key
+        {athanor, server_id} = key
 
         spec =
           state
           |> base_spec(:sync)
           |> Map.merge(%{
             instance: entry.instance,
-            athanor_id: athanor_id,
+            athanor: athanor,
+            athanor_id: local_athanor(athanor),
             server_id: server_id,
             epoch: entry.epoch,
             idle_ms: state.idle_ms,
@@ -1408,6 +1462,8 @@ defmodule Opus.Programs.Box do
     end
   end
 
+  # `athanor` is the local id the archive is read by; the service is sent
+  # its encoding, which its answer names.
   defp prepare({:disk, instance, athanor, _pointers, _from}, state) do
     spec =
       Map.merge(base_spec(state, :remove_disk), %{
@@ -1416,7 +1472,8 @@ defmodule Opus.Programs.Box do
         wait_ms: state.disk_wait_ms
       })
 
-    {:send, Map.put(spec, :body, %{type: :remove_disk, athanor: athanor})}
+    body = %{type: :remove_disk, athanor: Wire.encode(instance, athanor)}
+    {:send, Map.put(spec, :body, body)}
   end
 
   defp prepare({:homes}, state) do
@@ -1529,7 +1586,7 @@ defmodule Opus.Programs.Box do
 
       body = %{
         type: :sync,
-        owner: %{athanor: spec.athanor_id, server: spec.server_id},
+        owner: %{athanor: spec.athanor, server: spec.server_id},
         athanor_memory_bytes: spec.athanor_memory_bytes,
         e: spec.epoch,
         lease_ms: spec.lease_ms,
@@ -1554,7 +1611,7 @@ defmodule Opus.Programs.Box do
     case JobClaims.claim(
            spec.instance,
            @claim_kind,
-           claim_key({spec.athanor_id, spec.server_id}),
+           claim_key({spec.athanor, spec.server_id}),
            acting,
            spec.claim_lease_ms
          ) do
@@ -1629,7 +1686,10 @@ defmodule Opus.Programs.Box do
       for %{athanor: athanor, server: server, e: epoch} <- unknown,
           Map.has_key?(spec.instances, {athanor, server}) do
         instance = spec.instances[{athanor, server}]
-        ctx = Sanctum.Context.internal(instance, athanor_id: athanor, scope: :athanor)
+
+        ctx =
+          Sanctum.Context.internal(instance, athanor_id: local_athanor(athanor), scope: :athanor)
+
         Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server, epoch)
       end
     end
@@ -1649,13 +1709,14 @@ defmodule Opus.Programs.Box do
   # The fences of owners of several CYFRs, each read from its own: the
   # fence of every pair whose CYFR answered, a pair it does not hold
   # included (as nil), and the pairs whose CYFR's read failed. One CYFR's
-  # failing store holds back its own owners alone.
+  # failing store holds back its own owners alone. Each CYFR's store is
+  # read by its local ids; the fences are answered by the box's keys.
   defp fenced(instances, pairs) do
     pairs
     |> Enum.group_by(&instances[&1])
     |> Enum.reduce({%{}, []}, fn {instance, owned}, {rows, unread} ->
-      case Arca.McpServerStorage.fenced(instance, owned) do
-        {:ok, read} -> {Map.merge(rows, Map.new(owned, &{&1, read[&1]})), unread}
+      case Arca.McpServerStorage.fenced(instance, Enum.map(owned, &local_pair/1)) do
+        {:ok, read} -> {Map.merge(rows, Map.new(owned, &{&1, read[local_pair(&1)]})), unread}
         {:error, _} -> {rows, owned ++ unread}
       end
     end)
@@ -1675,7 +1736,7 @@ defmodule Opus.Programs.Box do
   # The sealed env is keyed by the program's wire name, as a sync names it.
   defp seal_env(spec, seal_key, program) do
     owner = %{
-      athanor: spec.athanor_id,
+      athanor: spec.athanor,
       server: spec.server_id,
       generation: spec.generation,
       epoch: spec.epoch
@@ -2102,8 +2163,8 @@ defmodule Opus.Programs.Box do
   defp settle_job(
          state,
          {:disk, instance, athanor, pointers, from},
-         _spec,
-         {:http, 200, _boot, %{athanor: athanor, state: disk}}
+         %{body: %{athanor: asked}},
+         {:http, 200, _boot, %{athanor: asked, state: disk}}
        ) do
     tell_threads(instance, athanor, pointers, from, {:ok, disk})
     revoke_athanor(state, instance, athanor)
@@ -2159,7 +2220,9 @@ defmodule Opus.Programs.Box do
   # A disk removed, or that may be: every owner of the athanor is revoked
   # as a release revokes one, so a holder granted before the removal opens
   # nothing after it, and a later hold is a sync, which reads the archive.
-  defp revoke_athanor(state, instance, athanor) do
+  defp revoke_athanor(state, instance, athanor_id) do
+    athanor = Wire.encode(instance, athanor_id)
+
     keys =
       for {{^athanor, _server} = key, entry} <- state.owners,
           Prima.Instance.same?(entry.instance, instance),
@@ -2264,7 +2327,7 @@ defmodule Opus.Programs.Box do
   # Sessions
   # ============================================================================
 
-  # The one place an open is sent from: only while this member holds its
+  # The one place an open is sent from: only while this BEAM holds its
   # slot at the lifetime's generation and the service runs the lifetime's
   # boot, and in a process of its own, monitored here, whose wait reaches
   # just past the deadline, or to the connect timeout where that is later:
@@ -2351,7 +2414,7 @@ defmodule Opus.Programs.Box do
   end
 
   # How an open went: handed over only inside its deadline, to a holder
-  # that holds the owner, by a member that still holds its slot.
+  # that holds the owner, by a BEAM that still holds its slot.
   defp session_opened(state, ref, result) do
     {open, opens} = Map.pop(state.opens, ref)
     state = %{state | opens: opens}
@@ -2458,7 +2521,7 @@ defmodule Opus.Programs.Box do
   defp announce_ended(_instance, _athanor, nil), do: :ok
 
   defp announce_ended(instance, athanor, %{user_id: user_id} = fields) do
-    actor = Prima.Actor.in_athanor(instance, athanor)
+    actor = Prima.Actor.in_athanor(instance, local_athanor(athanor))
     fields = fields |> Map.delete(:user_id) |> Map.put(:reason, :exited)
     payload = Cyfr.Bus.Program.new(actor, :ended, fields)
     _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.programs(actor, user_id), payload)
@@ -2557,13 +2620,15 @@ defmodule Opus.Programs.Box do
     fields = [named.server, generation, owner.epoch, home, who, text]
     id = "trm_" <> Base.url_encode64(Enum.join(fields, "|"), padding: false) <> proof
 
-    {id, terminal_lifetime(athanor, named, text)}
+    {id, terminal_lifetime(owner.instance, athanor, named, text)}
   end
 
-  # Whose the terminal `id` names is and its lifetime, for `closer` of the
-  # athanor and person the id is proved for; `:none` for any other id, so
-  # a forged one and another person's read alike.
-  defp named_terminal(state, "trm_" <> rest, closer)
+  # Whose the terminal `id` names is and its lifetime in `instance`, the
+  # closer's CYFR, for `closer` of the athanor and person the id is proved
+  # for; `:none` for any other id, so a forged one and another person's
+  # read alike. The proof is over local ids, as the id never reaches the
+  # service; the lifetime it names does, under the closer's CYFR.
+  defp named_terminal(state, instance, "trm_" <> rest, closer)
        when is_tuple(closer) and byte_size(rest) > @terminal_proof_bytes and
               byte_size(rest) <= @terminal_id_bytes do
     size = byte_size(rest) - @terminal_proof_bytes
@@ -2582,13 +2647,13 @@ defmodule Opus.Programs.Box do
          expected when is_binary(expected) <-
            terminal_proof(state, {athanor, user, who}, Map.put(named, :lifetime, lifetime)),
          true <- byte_size(expected) == byte_size(proof) and :crypto.hash_equals(expected, proof) do
-      {:ok, principal, terminal_lifetime(athanor, named, lifetime)}
+      {:ok, principal, terminal_lifetime(instance, athanor, named, lifetime)}
     else
       _not_one_of_theirs -> :none
     end
   end
 
-  defp named_terminal(_state, _id, _closer), do: :none
+  defp named_terminal(_state, _instance, _id, _closer), do: :none
 
   defp terminal_proof(state, {athanor, user, who}, named) do
     starter = Prima.Digest.sha256_hex(Jason.encode!([user, who]))
@@ -2600,14 +2665,14 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  defp terminal_lifetime(athanor, named, text) do
+  defp terminal_lifetime(instance, athanor, named, text) do
     %{
-      athanor: athanor,
+      athanor: Wire.encode(instance, athanor),
       server: named.server,
       generation: named.generation,
       epoch: named.epoch,
       program: Definition.program_name(),
-      home_id: if(named.home == "kept", do: named.server),
+      home_id: if(named.home == "kept", do: Wire.encode_home(instance, named.server)),
       key: text,
       mode: :terminal,
       id: text
@@ -2628,9 +2693,9 @@ defmodule Opus.Programs.Box do
 
   defp now_ms, do: System.system_time(:millisecond)
 
-  defp grant(state, {athanor_id, server_id}, entry) do
+  defp grant(state, {athanor, server_id}, entry) do
     owner = %{
-      athanor: athanor_id,
+      athanor: athanor,
       server: server_id,
       generation: entry.generation,
       epoch: entry.epoch
@@ -2640,7 +2705,8 @@ defmodule Opus.Programs.Box do
 
     %{
       url: state.url,
-      athanor: athanor_id,
+      athanor: athanor,
+      athanor_id: local_athanor(athanor),
       server: server_id,
       generation: entry.generation,
       epoch: entry.epoch,

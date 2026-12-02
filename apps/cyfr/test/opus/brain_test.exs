@@ -351,7 +351,7 @@ defmodule Opus.BrainTest do
       {:ok, brain} = Brain.open(binding)
       assert_receive {:session, "open", open, _fields}, 5_000
       assert %{"mode" => "run", "home_id" => home, "key" => "brain-" <> _, "argv" => []} = open
-      assert home == row.id
+      assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
 
       # Nothing is written before the driver's hello.
       assert Brain.write(brain, binding, %{"t" => "start", "gen" => 0, "config" => %{}}) ==
@@ -1366,7 +1366,7 @@ defmodule Opus.BrainTest do
       assert [{"close", %{"session" => ^first}}, {"open", %{"home_id" => home}}] =
                opens_and_closes(2)
 
-      assert home == row.id
+      assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
       assert [{second, %{running: true}}] = running_sessions(fake, row)
       assert Brain.whereis(ctx.instance, ctx.athanor_id, thread.id) == holder
 
@@ -1419,7 +1419,7 @@ defmodule Opus.BrainTest do
     # the one command it is sent read back.
     defp once_driver!(fake, row) do
       assert_receive {:session, "open", %{"mode" => "run", "home_id" => home}, _fields}, 5_000
-      assert home == row.id
+      assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
       first_read!()
       say(fake, row, hello())
       sent()
@@ -1994,7 +1994,7 @@ defmodule Opus.BrainTest do
       # scripted service writes into every session of the row.
       assert_receive {:session, "open", %{"mode" => "run", "home_id" => home}, _fields}, 5_000
       at_the_open = {Scripted.sessions(fake, row.id)[first].running, Process.alive?(pid)}
-      assert home == row.id
+      assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
       first_read!()
       say(fake, row, hello())
       %{"t" => "forget", "id" => id, "session" => session} = sent()

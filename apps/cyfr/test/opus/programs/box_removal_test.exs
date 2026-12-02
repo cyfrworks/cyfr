@@ -16,6 +16,7 @@ defmodule Opus.Programs.BoxRemovalTest do
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Emissary.External.Provider
   alias Opus.Programs
+  alias Prima.Instance.Wire
 
   @root :crypto.strong_rand_bytes(32)
   @busy "The program is starting or its folder is being changed. " <>
@@ -158,16 +159,17 @@ defmodule Opus.Programs.BoxRemovalTest do
 
     for pid <- held, is_pid(pid), do: send(pid, :go)
     removed = Task.await_many(removals, 15_000)
+    athanor = Wire.encode(ctx.instance, ctx.athanor_id)
 
     assert %{
              held: Enum.count(held, &is_pid/1),
              renewed: renewed,
-             live: state.owners[{ctx.athanor_id, row.id}].live?,
+             live: state.owners[{athanor, row.id}].live?,
              stood_down: stood_down,
              removed: removed
            } == %{
              held: 3,
-             renewed: [%{"athanor" => ctx.athanor_id, "server" => row.id, "e" => row.epoch}],
+             renewed: [%{"athanor" => athanor, "server" => row.id, "e" => row.epoch}],
              live: true,
              stood_down: false,
              removed: [:ok, :ok, :ok]
@@ -180,9 +182,10 @@ defmodule Opus.Programs.BoxRemovalTest do
        %{ctx: ctx, fake: fake, controller: controller} do
     Scripted.refuse_once(fake, "home", "stale_control")
     answer = Programs.home(ctx.instance, ctx.athanor_id, "vlt_overtaken", :retire)
+    home = Wire.encode_home(ctx.instance, "vlt_overtaken")
 
-    assert_receive {:control, "home", %{"home_id" => "vlt_overtaken"}, %{seq: first}}, 2_000
-    assert_receive {:control, "home", %{"home_id" => "vlt_overtaken"}, %{seq: again}}, 2_000
+    assert_receive {:control, "home", %{"home_id" => ^home}, %{seq: first}}, 2_000
+    assert_receive {:control, "home", %{"home_id" => ^home}, %{seq: again}}, 2_000
     refute_receive {:control, "home", _message, _fields}, 300
 
     assert %{answer: answer, again_later: again > first, homes: await_idle(controller).homes} ==
@@ -234,7 +237,7 @@ defmodule Opus.Programs.BoxRemovalTest do
       assert %{
                answer: answer,
                boot: state.boot,
-               live: state.owners[{ctx.athanor_id, row.id}].live?,
+               live: state.owners[{Wire.encode(ctx.instance, ctx.athanor_id), row.id}].live?,
                greeted_again: greeted_again
              } == %{
                answer: if(what == :list, do: {:ok, []}, else: :ok),
@@ -262,9 +265,11 @@ defmodule Opus.Programs.BoxRemovalTest do
     await_lane(controller)
 
     second = Task.async(retire)
+    home = Wire.encode_home(ctx.instance, "vlt_twice")
 
     waiters = fn ->
-      length(:sys.get_state(controller).homes[{ctx.athanor_id, "vlt_twice"}].waiters)
+      athanor = Wire.encode(ctx.instance, ctx.athanor_id)
+      length(:sys.get_state(controller).homes[{athanor, home}].waiters)
     end
 
     Prima.Test.Wait.wait_until(fn -> waiters.() == 2 end, 3_000)
@@ -272,7 +277,7 @@ defmodule Opus.Programs.BoxRemovalTest do
 
     sent_to_second =
       receive do
-        {:control, "home", %{"op" => "retire", "home_id" => "vlt_twice"}, %{boot: "bb_second"}} ->
+        {:control, "home", %{"op" => "retire", "home_id" => ^home}, %{boot: "bb_second"}} ->
           true
       after
         2_000 -> false
@@ -364,7 +369,7 @@ defmodule Opus.Programs.BoxRemovalTest do
   test "a second reset beside a first reads the busy sentence at the provider, and the first " <>
          "succeeds",
        %{ctx: ctx, fake: fake, controller: controller} do
-    {:ok, %{id: home}} =
+    {:ok, %{id: row_id}} =
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
         name: "claude",
@@ -374,6 +379,8 @@ defmodule Opus.Programs.BoxRemovalTest do
         home: "kept",
         config_json: Jason.encode!(%{"command" => "npx -y @anthropic-ai/claude", "env" => %{}})
       })
+
+    home = Wire.encode_home(ctx.instance, row_id)
 
     reset = fn ->
       with {:error, reason} <-

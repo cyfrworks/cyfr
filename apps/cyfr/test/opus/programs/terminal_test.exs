@@ -20,6 +20,7 @@ defmodule Opus.Programs.TerminalTest do
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Emissary.External.Provider
   alias Opus.Programs
+  alias Prima.Instance.Wire
 
   @root :crypto.strong_rand_bytes(32)
   @size %{rows: 24, cols: 80}
@@ -173,7 +174,8 @@ defmodule Opus.Programs.TerminalTest do
                  args: ["auth", "login"]
                })
 
-      home = row.id
+      home = Wire.encode_home(ctx.instance, row.id)
+      row_id = row.id
 
       key = key_of(id)
 
@@ -193,7 +195,7 @@ defmodule Opus.Programs.TerminalTest do
               [
                 %{
                   session: ^id,
-                  row_id: ^home,
+                  row_id: ^row_id,
                   name: "claude",
                   kept: false,
                   attached: false,
@@ -849,7 +851,7 @@ defmodule Opus.Programs.TerminalTest do
                  "cols" => 120
                })
 
-      home = row.id
+      home = Wire.encode_home(ctx.instance, row.id)
 
       key = key_of(id)
 
@@ -1276,7 +1278,8 @@ defmodule Opus.Programs.TerminalTest do
       assert_receive {:session, "open", %{"key" => ^second_key, "home_id" => second_home}, _},
                      2_000
 
-      assert {first_home, second_home} == {browser.id, apart.id}
+      kept = &Wire.encode_home(ctx.instance, &1)
+      assert {first_home, second_home} == {kept.(browser.id), kept.(apart.id)}
 
       assert {:error, :already_running} = browser_start(ctx, browser.id)
       assert {:error, :already_running} = browser_start(ctx, apart.id)

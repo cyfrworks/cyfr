@@ -506,8 +506,12 @@ defmodule Cyfr.Test.ScriptedBackends do
     idle(controller, System.monotonic_time(:millisecond) + 3_000)
     drop_syncs()
 
-    for {{athanor_id, server_id}, entry} <- :sys.get_state(controller).owners,
+    for {{athanor, server_id}, entry} <- :sys.get_state(controller).owners,
         {holder, _ref} <- Enum.take(entry.holders, 1) do
+      # The box keys an owner by the athanor it sends the service; a holder
+      # names it by its local id.
+      {:ok, {_cyfr, athanor_id}} = Prima.Instance.Wire.decode(athanor)
+
       owner = %{
         instance: entry.instance,
         athanor_id: athanor_id,

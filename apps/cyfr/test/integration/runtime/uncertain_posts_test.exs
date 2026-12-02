@@ -232,8 +232,8 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
            } == %{
              close: %{
                "outcome" => %{
-                 "attempt" => row.current_attempt,
-                 "execution_id" => id,
+                 "attempt" => wire(row.current_attempt),
+                 "execution_id" => wire(id),
                  "fence" => complete.fields.fence,
                  "output" => output,
                  "status" => "completed",
@@ -317,8 +317,8 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
                guest_errors: [],
                close: %{
                  "outcome" => %{
-                   "attempt" => row.current_attempt,
-                   "execution_id" => id,
+                   "attempt" => wire(row.current_attempt),
+                   "execution_id" => wire(id),
                    "fence" => complete.fields.fence,
                    "output" => output,
                    "status" => "completed",
@@ -413,8 +413,8 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
              guest_errors: [],
              close: %{
                "outcome" => %{
-                 "attempt" => row.current_attempt,
-                 "execution_id" => id,
+                 "attempt" => wire(row.current_attempt),
+                 "execution_id" => wire(id),
                  "fence" => complete.fields.fence,
                  "output" => output,
                  "status" => "completed",
@@ -563,4 +563,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     for path <- Path.wildcard(Path.join(@probe_wit, "**/*.wit")),
         do: {["wit" | Path.split(Path.relative_to(path, @probe_wit))], File.read!(path)}
   end
+
+  # An execution or attempt id of the suite's CYFR as the runner names it.
+  defp wire(id), do: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), id)
 end

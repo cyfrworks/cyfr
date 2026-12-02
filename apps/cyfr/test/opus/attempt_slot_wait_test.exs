@@ -81,7 +81,8 @@ defmodule Opus.AttemptSlotWaitTest do
 
     @impl true
     def start(token, input, sealed_keys) do
-      {:ok, %{execution_id: id}} = Prima.Assignment.read(token)
+      {:ok, %{execution_id: sent}} = Prima.Assignment.read(token)
+      {:ok, {_cyfr, id}} = Prima.Instance.Wire.decode(sent)
       %{test: test, closed: closed?} = Agent.get(__MODULE__, & &1)
       send(test, {:start, id, self()})
 
@@ -93,11 +94,12 @@ defmodule Opus.AttemptSlotWaitTest do
     @impl true
     def kill(execution_id) do
       %{test: test, held_kills: held} = Agent.get(__MODULE__, & &1)
-      send(test, {:kill, execution_id})
+      {:ok, {_cyfr, id}} = Prima.Instance.Wire.decode(execution_id)
+      send(test, {:kill, id})
       answer = ScriptedWorker.kill(execution_id)
 
-      if MapSet.member?(held, execution_id) do
-        send(test, {:killed, execution_id, self()})
+      if MapSet.member?(held, id) do
+        send(test, {:killed, id, self()})
         hold(test, :proceed)
       end
 

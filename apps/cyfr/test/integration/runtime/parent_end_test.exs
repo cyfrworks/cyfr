@@ -681,7 +681,8 @@ defmodule Cyfr.ParentEndTest do
   defp admitted(parent_id) do
     for %{fields: %{execution_id: ^parent_id}, answer: %{"ok" => %{"assignment" => token}}} <-
           TwoServices.calls(),
-        {:ok, %{execution_id: id}} <- [Prima.Assignment.read(token)],
+        {:ok, %{execution_id: wire}} <- [Prima.Assignment.read(token)],
+        {:ok, {_cyfr, id}} <- [Prima.Instance.Wire.decode(wire)],
         do: id
   end
 
@@ -800,13 +801,17 @@ defmodule Cyfr.ParentEndTest do
   end
 
   # A runner exit report to the host listener, signed as `service` signs
-  # it for its `boot`, naming this member, `runner` and `attempts`.
+  # it for its `boot`, naming this CYFR's opening, `runner` and `attempts`.
   defp exit_report(service, boot, runner, attempts) do
     body =
       Jason.encode!(%{
         "v" => 4,
         "op" => "runner_exited",
-        "args" => %{"member" => Keys.member(), "runner" => runner, "attempts" => attempts}
+        "args" => %{
+          "member" => Keys.member(Arca.Test.SuiteBoot.instance()),
+          "runner" => runner,
+          "attempts" => Enum.map(attempts, &wire/1)
+        }
       })
 
     fields = %{
@@ -829,4 +834,7 @@ defmodule Cyfr.ParentEndTest do
 
     {status, Jason.decode!(answer)}
   end
+
+  # An attempt of the suite's CYFR as the worker names it.
+  defp wire(attempt), do: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), attempt)
 end

@@ -12,13 +12,18 @@ defmodule Cyfr.Test.AttemptFixtures do
   `athanor_id`, `execution_id`, `attempt`, `fence`, `generation` and
   `service`, the `boot` and `runner` presenting its calls, the `member`
   its assignment was issued by and every call is addressed to, the
-  attempt's `keys` as `Prima.WorkerAuth.attempt_keys/2` answers them and
+  attempt's `keys` as `Opus.Keys.attempt_keys/2` answers them and
   its `call_key`)
   together with the row's `record`, its `close` state, the attempt `pid`,
   the `ctx`, `authority` and `entry_ref` it runs under, its `input`,
   the signed `assignment`, the `secrets` attach answered and the `grant`
   the row was admitted under (`Sanctum.ExecutionStanding.capture/1` of
   `ctx`, as a root's admission reads it).
+
+  Its athanor, execution and attempt are the CYFR's own ids, as its file
+  holds them, and `instance` the CYFR's opening; `header/3`, `delta/2`,
+  `outcome/3` and `wire/2` put them as the worker is sent them
+  (`Prima.Instance.Wire`), each naming its CYFR.
   """
 
   import ExUnit.Assertions
@@ -26,6 +31,7 @@ defmodule Cyfr.Test.AttemptFixtures do
   alias Prima.Authority
   alias Prima.Authority.Blob.Edge
   alias Opus.{Assignments, Attempt, Close, Keys, Record}
+  alias Prima.Instance.Wire
 
   @doc """
   Admit, open, sign and attach. Options:
@@ -149,8 +155,12 @@ defmodule Cyfr.Test.AttemptFixtures do
 
     fixture =
       Map.merge(issued.attempt_keys.attempt, %{
+        athanor_id: record.athanor_id,
+        execution_id: record.id,
+        attempt: record.attempt,
+        instance: ctx.instance,
         boot: boot_id,
-        member: Keys.member(),
+        member: Keys.member(ctx.instance),
         deadline: deadline,
         runner: Keyword.get_lazy(opts, :runner, fn -> Prima.UUID7.generate_id("runner") end),
         keys: issued.attempt_keys,
@@ -285,10 +295,21 @@ defmodule Cyfr.Test.AttemptFixtures do
   @doc "A signed header for `body` on `fixture`'s attempt; options as `call/4`'s."
   @spec header(map(), String.t(), keyword()) :: String.t()
   def header(fixture, body, opts \\ []) do
-    fields = %{
-      athanor_id: fixture.athanor_id,
-      execution_id: fixture.execution_id,
-      attempt: fixture.attempt,
+    key = Keyword.get(opts, :call_key, fixture.call_key)
+    {:ok, header} = Prima.WorkerAuth.host_call_header(key, sent(fixture, opts), body)
+    header
+  end
+
+  @doc """
+  The fields a host call's header carries for `fixture`'s attempt, as its
+  runner sends them, each id naming its CYFR; options as `call/4`'s.
+  """
+  @spec sent(map(), keyword()) :: Prima.WorkerAuth.host_call()
+  def sent(fixture, opts \\ []) do
+    %{
+      athanor_id: wire(fixture, fixture.athanor_id),
+      execution_id: wire(fixture, fixture.execution_id),
+      attempt: wire(fixture, fixture.attempt),
       fence: Keyword.get(opts, :fence, fixture.fence),
       generation: Keyword.get(opts, :generation, fixture.generation),
       service: Keyword.get(opts, :service, fixture.service),
@@ -298,10 +319,6 @@ defmodule Cyfr.Test.AttemptFixtures do
       ts: Keyword.get_lazy(opts, :ts, fn -> System.system_time(:millisecond) end),
       nonce: Keyword.get_lazy(opts, :nonce, &nonce/0)
     }
-
-    key = Keyword.get(opts, :call_key, fixture.call_key)
-    {:ok, header} = Prima.WorkerAuth.host_call_header(key, fields, body)
-    header
   end
 
   @doc "The verified header fields a host call of `fixture`'s runner carries."
@@ -323,9 +340,31 @@ defmodule Cyfr.Test.AttemptFixtures do
       ts: System.system_time(:millisecond),
       nonce: nonce(),
       # The CYFR the host listener admits a call into, as it puts it on the
-      # caller it hands a handler (`Opus.Host`): the suite's.
-      instance: Arca.Test.SuiteBoot.instance()
+      # caller it hands a handler (`Opus.Host`): the fixture's.
+      instance: fixture.instance
     })
+  end
+
+  @doc "`id`, an athanor, execution or attempt id of `fixture`'s CYFR, as the worker is sent it."
+  @spec wire(map(), String.t()) :: String.t()
+  def wire(fixture, id), do: Wire.encode(fixture.instance, id)
+
+  @doc """
+  The keys of `fixture`'s attempt with `changes` to its fence, generation,
+  service or ids (local ids, as the fixture's), as `Opus.Keys` derives
+  them for its opening.
+  """
+  @spec attempt_keys(map(), map()) :: Prima.WorkerAuth.attempt_keys()
+  def attempt_keys(fixture, changes \\ %{}) do
+    {:ok, keys} =
+      Keys.attempt_keys(
+        fixture.instance,
+        fixture
+        |> Map.take([:athanor_id, :execution_id, :attempt, :fence, :generation, :service])
+        |> Map.merge(changes)
+      )
+
+    keys
   end
 
   @doc """
@@ -345,10 +384,11 @@ defmodule Cyfr.Test.AttemptFixtures do
         execution_id
       )
 
-    {:ok, generation} = Keys.generation(Arca.Test.SuiteBoot.instance())
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, generation} = Keys.generation(instance)
 
     {:ok, keys} =
-      Keys.attempt_keys(%{
+      Keys.attempt_keys(instance, %{
         athanor_id: athanor_id,
         execution_id: execution_id,
         attempt: row.attempt,
@@ -358,8 +398,12 @@ defmodule Cyfr.Test.AttemptFixtures do
       })
 
     Map.merge(keys.attempt, %{
+      athanor_id: athanor_id,
+      execution_id: execution_id,
+      attempt: row.attempt,
+      instance: instance,
       boot: row.boot_id,
-      member: Keys.member(),
+      member: Keys.member(instance),
       runner: row.claimed_by,
       keys: keys,
       call_key: keys.call
@@ -370,8 +414,8 @@ defmodule Cyfr.Test.AttemptFixtures do
   @spec delta(map(), String.t()) :: map()
   def delta(fixture, event) do
     %{
-      "execution_id" => fixture.execution_id,
-      "attempt" => fixture.attempt,
+      "execution_id" => wire(fixture, fixture.execution_id),
+      "attempt" => wire(fixture, fixture.attempt),
       "fence" => fixture.fence,
       "event" => event
     }
@@ -386,8 +430,8 @@ defmodule Cyfr.Test.AttemptFixtures do
     %{"uncertain" => []}
     |> Map.merge(fields)
     |> Map.merge(%{
-      "execution_id" => fixture.execution_id,
-      "attempt" => fixture.attempt,
+      "execution_id" => wire(fixture, fixture.execution_id),
+      "attempt" => wire(fixture, fixture.attempt),
       "fence" => fixture.fence,
       "status" => status
     })

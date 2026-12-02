@@ -199,7 +199,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     given = runner_given(id)
     assert given.id in stopped
     held = row(id).current_attempt
-    wait_until(fn -> held in RuntimeService.status().attempts end, 10_000)
+    wait_until(fn -> wire(held) in RuntimeService.status().attempts end, 10_000)
     assert %{claimed_by: nil, state: "running"} = attempt_row(ctx, id)
 
     kill_runner_process!(given.id)
@@ -255,7 +255,10 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     # The service has heard of every child its runner started.
     held_attempts = for id <- [root_id | ids], do: row(id).current_attempt
-    wait_until(fn -> Enum.all?(held_attempts, &(&1 in RuntimeService.status().attempts)) end)
+
+    wait_until(fn ->
+      Enum.all?(held_attempts, &(wire(&1) in RuntimeService.status().attempts))
+    end)
 
     kill_runner_process!(runner)
 
@@ -271,7 +274,7 @@ defmodule Cyfr.WorkerServiceWireTest do
           attempt <- held,
           do: attempt
 
-    assert Enum.sort(Enum.uniq(reported)) == Enum.sort(held_attempts)
+    assert Enum.sort(Enum.uniq(reported)) == Enum.sort(Enum.map(held_attempts, &wire/1))
 
     for id <- ids do
       wait_until(fn -> row(id).status == "failed" end, 10_000)
@@ -492,7 +495,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
   # The runner the pool handed the run to, whether or not it took it.
   defp runner_given(id),
-    do: Enum.find(RuntimeService.runners(), &(&1.state == :busy and &1.execution_id == id))
+    do: Enum.find(RuntimeService.runners(), &(&1.state == :busy and &1.execution_id == wire(id)))
 
   # Every runner waiting for a subtree, stopped as it stands and let go on
   # when the test ends: their ids. Every idle runner is
@@ -581,4 +584,7 @@ defmodule Cyfr.WorkerServiceWireTest do
 
     charges
   end
+
+  # An execution or attempt id of the suite's CYFR as the worker names it.
+  defp wire(id), do: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), id)
 end

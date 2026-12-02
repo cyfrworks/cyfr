@@ -33,7 +33,10 @@ defmodule Opus.Memory do
   nothing, and the poll stops there. A page of another boot asked with an
   old cursor stores nothing and starts the endpoint's boot again from 0.
   A counter of a day outside the `memory_retention_days` setting's window
-  (before its first day, or after tomorrow) is dropped. Each poll first
+  (before its first day, or after tomorrow) is dropped, and so is one
+  whose athanor names another CYFR (`Prima.Instance.Wire`): each CYFR's
+  file keeps its own counters, by their local athanor, at its own cursor.
+  Each poll first
   forgets the endpoints it no longer asks (`Arca.MemoryRecord.forget/4`),
   so one taken out of the configuration is no machine of the read.
 
@@ -84,6 +87,7 @@ defmodule Opus.Memory do
   require Prima.TestSeam
 
   alias Arca.{JobClaims, MemoryRecord}
+  alias Prima.Instance.Wire
 
   @kind "memory"
   @lease_ms Prima.LocusPool.fresh_ms()
@@ -350,7 +354,7 @@ defmodule Opus.Memory do
 
   @doc """
   One poll of `instance`, as the poller makes it, under `claim` and the
-  member's `slot`: the endpoints it no longer asks forgotten, then every endpoint
+  BEAM's `slot`: the endpoints it no longer asks forgotten, then every endpoint
   asked and its pages stored until its last, or until the claim or slot
   is lost. Answers each endpoint's outcome by name: the `after` it
   reached, or why it stopped.
@@ -537,6 +541,8 @@ defmodule Opus.Memory do
     %{instance: instance, endpoint: endpoint, claim: claim, slot: slot, keep_days: keep_days} =
       poll
 
+    report = own(report, instance)
+
     case MemoryRecord.store(
            instance,
            claim,
@@ -552,6 +558,22 @@ defmodule Opus.Memory do
       {:error, :not_owner} -> {:lost, :not_owner}
       {:error, reason} -> {:unstored, reason}
     end
+  end
+
+  # A report names each counter's athanor as the worker was sent it
+  # (`Prima.Instance.Wire`). This CYFR's file keeps its own counters, by
+  # their local athanor; another CYFR's is left with none, which the store
+  # drops while its rev still moves this file's cursor past it.
+  defp own(report, %Prima.Instance{id: id}) do
+    counters =
+      Enum.map(report.counters, fn counter ->
+        case Wire.decode(counter.athanor) do
+          {:ok, {^id, athanor}} -> %{counter | athanor: athanor}
+          _another -> %{counter | athanor: nil}
+        end
+      end)
+
+    %{report | counters: counters}
   end
 
   defp stored_after(instance, name) do

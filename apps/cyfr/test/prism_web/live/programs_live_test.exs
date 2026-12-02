@@ -668,7 +668,7 @@ defmodule PrismWeb.ProgramsLiveTest do
        %{conn: conn, athanor: athanor, user: user} do
     fake = controller!()
     row = driven_row!(athanor)
-    home = row.id
+    home = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     session = open!(view, "claude", "login --device-auth")
@@ -1172,7 +1172,9 @@ defmodule PrismWeb.ProgramsLiveTest do
 
   test "Reset folder empties the program's own folder", %{conn: conn, athanor: athanor} do
     controller!()
-    home = driven_row!(athanor).id
+
+    home =
+      Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), driven_row!(athanor).id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     view |> element("tr[phx-value-name=claude]") |> render_click()
@@ -1361,7 +1363,9 @@ defmodule PrismWeb.ProgramsLiveTest do
     assert {:ok, %{id: home, mark: "driven", home: "kept", epoch: epoch} = row} =
              Arca.McpServerStorage.get(ctx(athanor), brain.name)
 
-    assert_receive {:session, "open", %{"mode" => "terminal", "home_id" => ^home}, _fields},
+    kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), home)
+
+    assert_receive {:session, "open", %{"mode" => "terminal", "home_id" => ^kept}, _fields},
                    2_000
 
     opened_session(view)

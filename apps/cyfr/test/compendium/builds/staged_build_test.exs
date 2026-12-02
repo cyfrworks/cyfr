@@ -85,7 +85,7 @@ defmodule Compendium.Builds.StagedBuildTest do
     assert [request] = ScriptedBuilder.requests()
     assert request.sources == @sources
     assert {request.language, request.target_type} == {:javascript, :tincture}
-    assert request.athanor_id == ctx.athanor_id
+    assert request.athanor_id == Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id)
 
     # Nothing of it is stored: no unit committed, no build row.
     assert stored(ctx) == before

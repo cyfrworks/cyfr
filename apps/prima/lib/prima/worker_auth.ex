@@ -40,15 +40,14 @@ defmodule Prima.WorkerAuth do
     * the **runner** id — the runner presenting a host call, which claimed
       the attempt; a reagent's children present their parent's.
 
-  One identity names the control-plane side: the **member** id, the boot
-  of the member that issued the attempt's assignment (`Prima.Boot.id/0`,
-  `"<node>#boot_<uuid7>"`). A host call names it, so the one member that
-  holds the attempt's process is the one member that answers its calls;
-  every other member refuses it, whether the call needs that process or
-  could have been answered from the rows. It is compared, never derived
-  over: a member that has restarted holds a new boot id and a higher
-  generation, and either refuses the calls of the attempts its
-  predecessor issued.
+  One identity names the control-plane side: the **member** id, the
+  activation of the CYFR's opening that issued the attempt's assignment
+  (`Prima.Instance`). A host call names it, so the one opening that holds
+  the attempt's process is the one that answers its calls; every other
+  opening refuses it, whether the call needs that process or could have
+  been answered from the rows. It is compared, never derived over: a CYFR
+  opened again holds a new activation, and refuses the calls of the
+  attempts an earlier opening issued.
 
   A worker service's keys are its own: holding them signs nothing another
   worker service would accept, reports no other worker service's runners
@@ -293,9 +292,9 @@ defmodule Prima.WorkerAuth do
         }
 
   @typedoc """
-  What the member verifying a host call holds: the generation it issues
-  and checks under, and its own boot id (`Prima.Boot.id/0`). A call is
-  answered only by the member it names, at that member's current
+  What the opening verifying a host call holds: the generation it issues
+  and checks under, and its activation, the member its attempts name. A
+  call is answered only by the opening it names, at that opening's current
   generation.
   """
   @type standing :: %{generation: pos_integer(), member: String.t()}
@@ -833,6 +832,21 @@ defmodule Prima.WorkerAuth do
          :ok <- addressed_here(call, standing) do
       {:ok, fields(call), call.body_hash}
     end
+  end
+
+  @doc """
+  The athanor a host call's header names, read before its MAC is checked,
+  so its verifier can choose the key the header must verify under: that
+  alone, and the parse's own refusals (`:unknown_version`, `:malformed`).
+  Nothing it answers is authenticated: its caller acts on none of it, logs
+  none of it and puts none of it in an error until
+  `verify_host_call_header/4` has verified the header under the key it
+  chose.
+  """
+  @spec host_call_athanor(String.t()) ::
+          {:ok, String.t()} | {:error, :unknown_version | :malformed}
+  def host_call_athanor(header) when is_binary(header) do
+    with {:ok, call, _mac} <- MacEnvelope.parse(@call, header), do: {:ok, call.athanor_id}
   end
 
   @doc """

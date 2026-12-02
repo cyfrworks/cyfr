@@ -33,8 +33,8 @@ defmodule Opus.Programs.Session do
   abandoned, for at most 60 s or to the open's own deadline
   (`within_ms`), whichever comes first, then ends `:packs_unready`; the
   archive it built is put again, the set not read again. The packs are
-  read under the grant's athanor, the one the requests are signed for, in
-  the CYFR the open is made for. The open
+  read under the grant's athanor, the one the requests are signed for, by
+  its local id (`athanor_id`) in the CYFR the open is made for. The open
   then names as its `packs` the digest the `held` answer named: the one
   read, but for an open of a lifetime whose session lives, which the
   service holds at the generation that session's open named, packs changed
@@ -137,13 +137,13 @@ defmodule Opus.Programs.Session do
 
   # The digest the open names, the one the service holds for the
   # lifetime; nil for a program that loads no packs. Read under the grant's
-  # athanor of `instance`, which the requests are signed for. `until` is
-  # the open's own deadline (monotonic milliseconds), which ends a wait for
-  # another put.
+  # athanor of `instance`, which the requests are signed for, by its local
+  # id. `until` is the open's own deadline (monotonic milliseconds), which
+  # ends a wait for another put.
   defp packs(_instance, _grant, _lifetime, false, _timeout_ms, _until), do: {:ok, nil}
 
   defp packs(instance, grant, lifetime, true, timeout_ms, until) do
-    ctx = Sanctum.Context.internal(instance, athanor_id: grant.athanor, scope: :athanor)
+    ctx = Sanctum.Context.internal(instance, athanor_id: grant.athanor_id, scope: :athanor)
 
     start = %{
       grant: grant,
@@ -155,7 +155,7 @@ defmodule Opus.Programs.Session do
       built: nil
     }
 
-    case Compendium.pack_digest(ctx, grant.athanor) do
+    case Compendium.pack_digest(ctx, grant.athanor_id) do
       {:ok, digest} -> held(start, digest, 0)
       {:error, _unread} -> {:error, :packs_unready}
     end
@@ -203,7 +203,7 @@ defmodule Opus.Programs.Session do
   defp built(%{built: {digest, archive}}, digest), do: {:ok, archive}
 
   defp built(start, digest) do
-    case Compendium.pack_view(start.ctx, start.grant.athanor, digest) do
+    case Compendium.pack_view(start.ctx, start.grant.athanor_id, digest) do
       {:ok, %{archive: archive}} -> {:ok, archive}
       moved_or_unread -> moved_or_unread
     end

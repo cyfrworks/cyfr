@@ -113,10 +113,11 @@ defmodule Cyfr.Test.TwoServices do
         back, each hook runs on the call before the answer goes on.
 
     A call (`t:call/0`) is a request as the host reads it: its route and
-    callback, and for a host call the header's verified fields and the
-    body and answer opened under the attempt's seal key (the worker root
-    derives it); a runner's exit report is read plain; anything else has
-    no fields.
+    callback, and for a host call the header's verified fields, their ids
+    the ones the CYFR's file holds (`Opus.Host.local/2`), and the body and
+    answer opened under the attempt's seal key (the opening's root derives
+    it, over the fields as sent, `sent`); a runner's exit report is read
+    plain; anything else has no fields.
 
     An answer of `Prima.WorkerWire.attached_frames_content_type/0` (an
     attached request's sealed frames) is streamed through as it arrives,
@@ -150,6 +151,7 @@ defmodule Cyfr.Test.TwoServices do
             route: String.t(),
             callback: atom() | nil,
             fields: map() | nil,
+            sent: map() | nil,
             args: map() | nil,
             answer: map() | nil,
             action: atom()
@@ -507,13 +509,21 @@ defmodule Cyfr.Test.TwoServices do
     # ---------------------------------------------------------------------------
 
     defp read(route, headers, body) do
-      base = %{route: route, callback: nil, fields: nil, args: nil, answer: nil, action: nil}
+      base = %{
+        route: route,
+        callback: nil,
+        fields: nil,
+        sent: nil,
+        args: nil,
+        answer: nil,
+        action: nil
+      }
 
       with "/host/v1/" <> _ <- route,
            {:ok, callback} <- WorkerWire.host_callback(route),
            [header] <- headers,
-           {:ok, fields, args} <- open(callback, header, body) do
-        %{base | callback: callback, fields: fields, args: args}
+           {:ok, fields, sent, args} <- open(callback, header, body) do
+        %{base | callback: callback, fields: fields, sent: sent, args: args}
       else
         _ ->
           case WorkerWire.host_callback(route) do
@@ -527,18 +537,26 @@ defmodule Cyfr.Test.TwoServices do
       with {:ok, fields, _hash} <-
              WorkerAuth.verify_report_header(Keys.root(), header, now()),
            {:ok, %{"args" => args}} <- Jason.decode(body) do
-        {:ok, fields, args}
+        {:ok, fields, fields, args}
       end
     end
 
     defp open(_callback, header, body) do
-      with {:ok, standing} <- Keys.standing(Arca.Test.SuiteBoot.instance()),
+      instance = Arca.Test.SuiteBoot.instance()
+
+      with {:ok, standing} <- Keys.standing(instance),
            {:ok, fields, _hash} <-
-             WorkerAuth.verify_host_call_header(Keys.root(), header, now(), standing),
-           {:ok, seal_key} <- WorkerAuth.attempt_seal_key(Keys.root(), fields),
+             WorkerAuth.verify_host_call_header(
+               Keys.opening_root(instance),
+               header,
+               now(),
+               standing
+             ),
+           {:ok, seal_key} <- WorkerAuth.attempt_seal_key(Keys.opening_root(instance), fields),
            {:ok, json} <- WorkerAuth.open_call(seal_key, :body, fields, body),
-           {:ok, %{"args" => args}} <- Jason.decode(json) do
-        {:ok, fields, args}
+           {:ok, %{"args" => args}} <- Jason.decode(json),
+           {:ok, local} <- Opus.Host.local(instance, fields) do
+        {:ok, local, fields, args}
       end
     end
 
@@ -549,8 +567,10 @@ defmodule Cyfr.Test.TwoServices do
     defp answered(%{callback: :runner_exited}, %Req.Response{status: 200, body: body}),
       do: decoded(body)
 
-    defp answered(%{fields: fields}, %Req.Response{status: 200, body: sealed}) do
-      with {:ok, seal_key} <- WorkerAuth.attempt_seal_key(Keys.root(), fields),
+    defp answered(%{sent: fields}, %Req.Response{status: 200, body: sealed}) do
+      root = Keys.opening_root(Arca.Test.SuiteBoot.instance())
+
+      with {:ok, seal_key} <- WorkerAuth.attempt_seal_key(root, fields),
            {:ok, json} <- WorkerAuth.open_call(seal_key, :answer, fields, sealed) do
         decoded(json)
       else
@@ -724,7 +744,8 @@ defmodule Cyfr.Test.TwoServices do
         dispense(ctx, ref, id, token, provider)
 
       %{callback: :admit_child, answer: %{"ok" => %{"assignment" => assignment}}} ->
-        {:ok, %{execution_id: id}} = Prima.Assignment.read(assignment)
+        {:ok, %{execution_id: wire}} = Prima.Assignment.read(assignment)
+        {:ok, {_cyfr, id}} = Prima.Instance.Wire.decode(wire)
         dispense(ctx, ref, id, token, provider)
 
       _call ->
@@ -1017,9 +1038,11 @@ defmodule Cyfr.Test.TwoServices do
         authority_of(token)
 
       %{callback: :admit_child, answer: %{"ok" => %{"assignment" => token}}} ->
-        case Prima.Assignment.read(token) do
-          {:ok, %{execution_id: ^execution_id}} -> authority_of(token)
-          _ -> nil
+        with {:ok, %{execution_id: wire}} <- Prima.Assignment.read(token),
+             {:ok, {_cyfr, ^execution_id}} <- Prima.Instance.Wire.decode(wire) do
+          authority_of(token)
+        else
+          _other -> nil
         end
 
       _call ->

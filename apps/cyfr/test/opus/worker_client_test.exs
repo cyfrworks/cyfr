@@ -128,9 +128,10 @@ defmodule Opus.WorkerClientTest do
     assert boot == Prima.Boot.id()
 
     assert {:error, :not_found} = WorkerClient.kill(instance(), endpoint, "exec_1")
+    sent = Prima.Instance.Wire.encode(instance(), "exec_1")
 
     assert_receive {:request, "/worker/v1/kill", {:ok, %{nonce: n2}},
-                    %{"op" => "kill", "args" => %{"execution_id" => "exec_1"}}}
+                    %{"op" => "kill", "args" => %{"execution_id" => ^sent}}}
 
     refute n1 == n2
 
@@ -352,7 +353,7 @@ defmodule Opus.WorkerClientTest do
 
           # The body the client wrote is the vector's, byte for byte.
           assert_receive {:body, ^route, body}
-          assert body == vector["body"], vector["callback"]
+          assert body == written(vector), vector["callback"]
 
           assert read == expected(callback, status, answer, vector),
                  "#{vector["callback"]} at #{status}: #{answer}"
@@ -469,6 +470,21 @@ defmodule Opus.WorkerClientTest do
   defp request(endpoint, :status, %{}), do: WorkerClient.status(endpoint)
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # The body the client writes for `vector`: the vector's own, but a kill
+  # names its execution under the CYFR it is of (`Prima.Instance.Wire`),
+  # which the vector's bare id stands for.
+  defp written(%{"callback" => "kill", "body" => body}) do
+    %{"args" => %{"execution_id" => id}} = Jason.decode!(body)
+
+    String.replace(
+      body,
+      Jason.encode!(id),
+      Jason.encode!(Prima.Instance.Wire.encode(instance(), id))
+    )
+  end
+
+  defp written(%{"body" => body}), do: body
 
   # What the client answers for `answer` at `status`, as its contract reads
   # it: a `200` is the callback's answer or its refusal by name (a worker

@@ -157,7 +157,7 @@ defmodule Compendium.BuildsTest do
 
       # The builder was sent the unit's build input and nothing else of it.
       assert [request] = ScriptedBuilder.requests()
-      assert request.athanor_id == ctx.athanor_id
+      assert request.athanor_id == Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id)
       assert request.language == :rust and request.target_type == :reagent
       refute request.resolve
 

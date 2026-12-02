@@ -24,10 +24,10 @@ defmodule Opus.Programs do
   (`Opus.Programs.Session`). An owner lives while one of its holders
   does; `release/1`, or the holder's exit, lets it go. A holder hears
   `{Opus.Programs, :owner, grant}` when the box synced the owner again
-  (the service restarted, or this member's generation moved), and
+  (the service restarted, or this BEAM's generation moved), and
   `{Opus.Programs, :stand_down, {athanor_id, server_id}}` when the owner is
-  not its to use any more (the claim moved to a peer, the row changed, the
-  service forgot it): it stops using the grant and stops itself.
+  not its to use any more (the claim moved to another BEAM, the row changed,
+  the service forgot it): it stops using the grant and stops itself.
 
   ## Kept homes
 
@@ -1030,7 +1030,7 @@ defmodule Opus.Programs do
   # the caller's own; otherwise not found, as a stranger's id reads.
   defp lost(caller, session_id) do
     with {:ok, principal} <- who(caller) do
-      case call(@local, {:terminal_named, session_id, principal}, Box.control_timeout_ms()) do
+      case terminal_named(caller_instance(caller), session_id, principal) do
         {:ok, whose, _lifetime} ->
           if reaches?(principal, whose, :owner),
             do: {:error, :ended},
@@ -1062,30 +1062,32 @@ defmodule Opus.Programs do
           {:ok, :closed | :already_gone} | {:error, :unanswered | term()}
   def close(caller, session_id) do
     with {:ok, principal} <- who(caller) do
-      case terminal_pid(session_id, caller_instance(caller), principal, :closing) do
+      instance = caller_instance(caller)
+
+      case terminal_pid(session_id, instance, principal, :closing) do
         nil ->
-          close_gone(session_id, principal)
+          close_gone(instance, session_id, principal)
 
         pid ->
-          close_terminal(pid, principal, session_id)
+          close_terminal(pid, instance, principal, session_id)
       end
     end
   catch
     :exit, _ -> {:error, :unanswered}
   end
 
-  defp close_terminal(pid, principal, session_id) do
+  defp close_terminal(pid, instance, principal, session_id) do
     GenServer.call(pid, {:close, principal}, Box.close_timeout_ms() + @answer_margin_ms)
   catch
     :exit, {:timeout, _} -> {:error, :unanswered}
-    :exit, _ -> close_gone(session_id, principal)
+    :exit, _ -> close_gone(instance, session_id, principal)
   end
 
   # A session with no process is gone once its lifetime's place is back.
   # Who may ask that is who could have closed it, read from its id; to
   # anyone else, as for an id CYFR made no lifetime of, it is gone.
-  defp close_gone(session_id, principal) do
-    case call(@local, {:terminal_named, session_id, principal}, Box.control_timeout_ms()) do
+  defp close_gone(instance, session_id, principal) do
+    case terminal_named(instance, session_id, principal) do
       {:ok, whose, lifetime} ->
         if reaches?(principal, whose, :closing) do
           with :ok <- box_close(lifetime), do: {:ok, :already_gone}
@@ -1101,6 +1103,11 @@ defmodule Opus.Programs do
         {:error, :unanswered}
     end
   end
+
+  # Whose the terminal `session_id` is and the lifetime it names in
+  # `instance`, for `principal` (`Opus.Programs.Box`, "A terminal's id").
+  defp terminal_named(instance, session_id, principal),
+    do: call(@local, {:terminal_named, instance, session_id, principal}, Box.control_timeout_ms())
 
   @doc """
   The caller's running sessions in the caller's athanor, oldest first: a
@@ -1452,7 +1459,7 @@ defmodule Opus.Programs do
   there is (a tool server's, a brain's and a terminal's), with `params`
   (`argv`, and a terminal's `rows` and `cols`), answered by `deadline`
   (Unix milliseconds). Answers the lifetime's session, `{:error,
-  :deadline}` past it, `{:error, :control_plane_lost}` for a member
+  :deadline}` past it, `{:error, :control_plane_lost}` for a BEAM
   without its slot, `:packs_unready` or `:packs_moved` for a program that
   loads the person's packs whose copy could not be made ready before it
   (`Opus.Programs.Session`), or the refusal: `lifetime_over` for one closed or

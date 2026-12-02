@@ -123,6 +123,9 @@ defmodule Opus.Programs.SessionTest do
 
   defp digest(ctx), do: elem(Compendium.pack_digest(ctx, ctx.athanor_id), 1)
 
+  # The athanor the service keeps the copies under: the one the box sends it.
+  defp athanor(ctx), do: Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id)
+
   @skill "---\nname: a\ndescription: d\n---\n\nb\n"
   @script "#!/bin/sh\necho ok\n"
 
@@ -169,7 +172,7 @@ defmodule Opus.Programs.SessionTest do
              second_opened: [d]
            }
 
-    assert Scripted.generations(fake, ctx.athanor_id) == %{
+    assert Scripted.generations(fake, athanor(ctx)) == %{
              d => %{
                manifest: [
                  %{
@@ -235,7 +238,7 @@ defmodule Opus.Programs.SessionTest do
              next_holds: holds(next_told),
              next_puts: puts(next_told),
              next_opened: opened(next_told),
-             copies: fake |> Scripted.generations(ctx.athanor_id) |> Map.keys() |> Enum.sort()
+             copies: fake |> Scripted.generations(athanor(ctx)) |> Map.keys() |> Enum.sort()
            } == %{
              moved: true,
              unchanged: {:ok, %{session: session, resumed: true}},
@@ -291,7 +294,7 @@ defmodule Opus.Programs.SessionTest do
              again_holds: holds(again_told),
              again_puts: puts(again_told),
              again_opened: opened(again_told),
-             again_copy: manifest_paths(fake, ctx.athanor_id, d1),
+             again_copy: manifest_paths(fake, athanor(ctx), d1),
              ended: ended,
              ended_holds: holds(ended_told),
              ended_puts: puts(ended_told),
@@ -311,7 +314,7 @@ defmodule Opus.Programs.SessionTest do
            }
 
     assert ended_told |> List.last() |> elem(0) == "close"
-    assert Map.keys(Scripted.generations(fake, ctx.athanor_id)) == [d1]
+    assert Map.keys(Scripted.generations(fake, athanor(ctx))) == [d1]
   end
 
   test "a pack switched off is out of the next start's copy", %{
@@ -332,9 +335,9 @@ defmodule Opus.Programs.SessionTest do
     off_told = told()
 
     assert %{
-             on: manifest_paths(fake, ctx.athanor_id, on),
+             on: manifest_paths(fake, athanor(ctx), on),
              off_puts: puts(off_told),
-             off: manifest_paths(fake, ctx.athanor_id, off),
+             off: manifest_paths(fake, athanor(ctx), off),
              opened: opened(off_told)
            } == %{
              on: ["garden/skills/roses/SKILL.md", "mine/skills/a/SKILL.md"],
@@ -361,8 +364,8 @@ defmodule Opus.Programs.SessionTest do
     put = told()
 
     assert %{
-             copy: Scripted.generations(fake, ctx.athanor_id)[d][:files],
-             theirs: Scripted.generations(fake, other.athanor_id),
+             copy: Scripted.generations(fake, athanor(ctx))[d][:files],
+             theirs: Scripted.generations(fake, athanor(other)),
              secret_put: String.contains?(put_bytes(put), secret)
            } == %{
              copy: %{"mine/skills/a/SKILL.md" => @skill},
@@ -392,7 +395,7 @@ defmodule Opus.Programs.SessionTest do
              holds: holds(again),
              puts: puts(again),
              opened: opened(again),
-             copy: Scripted.generations(fake, ctx.athanor_id)[written][:files]
+             copy: Scripted.generations(fake, athanor(ctx))[written][:files]
            } == %{
              moved: true,
              holds: [written],
@@ -584,7 +587,7 @@ defmodule Opus.Programs.SessionTest do
     {first, second, first_last, second_again, _l1, l2} = two_starts(fake, grant)
     # The set moves on while the second waits; the first's put fails.
     {:ok, _} = Files.write(actor, "aqua/scrolls/mine/skills/a/later.md", "later")
-    Scripted.drop_puts(fake, ctx.athanor_id)
+    Scripted.drop_puts(fake, athanor(ctx))
     send(first_last, :go)
     _first = Task.await(first, 30_000)
     send(second_again, :go)
@@ -653,7 +656,7 @@ defmodule Opus.Programs.SessionTest do
     assert %{
              first: first,
              second: second |> Task.await(30_000) |> resumed(),
-             copies: fake |> Scripted.generations(ctx.athanor_id) |> Map.keys()
+             copies: fake |> Scripted.generations(athanor(ctx)) |> Map.keys()
            } == %{first: {:ok, false}, second: {:ok, false}, copies: [d]}
 
     assert_received {:session, "open", %{"lifetime" => ^l1, "packs" => ^d}, _}
@@ -678,7 +681,7 @@ defmodule Opus.Programs.SessionTest do
     {first, second, first_last, second_again, _l1, l2} = two_starts(fake, grant)
     # The first's put fails: its last part finds it dropped. The second then
     # holds again.
-    Scripted.drop_puts(fake, ctx.athanor_id)
+    Scripted.drop_puts(fake, athanor(ctx))
     send(first_last, :go)
     first = first |> Task.await(30_000) |> resumed()
     send(second_again, :go)
@@ -686,7 +689,7 @@ defmodule Opus.Programs.SessionTest do
     assert %{
              first: first,
              second: second |> Task.await(30_000) |> resumed(),
-             copies: fake |> Scripted.generations(ctx.athanor_id) |> Map.keys()
+             copies: fake |> Scripted.generations(athanor(ctx)) |> Map.keys()
            } == %{first: {:error, :packs_unready}, second: {:ok, false}, copies: [d]}
 
     assert_received {:session, "packs_put", %{"lifetime" => ^l2, "seq" => 1, "last" => true}, _}
@@ -726,7 +729,7 @@ defmodule Opus.Programs.SessionTest do
                answer: answer,
                opened: opened(told),
                ended_by: told |> List.last() |> elem(0),
-               copies: Scripted.generations(fake, ctx.athanor_id),
+               copies: Scripted.generations(fake, athanor(ctx)),
                sentence: Prima.Refusal.classify(:packs_unready)
              } == %{
                answer: {:error, :packs_unready},

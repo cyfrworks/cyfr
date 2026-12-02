@@ -95,7 +95,11 @@ defmodule Compendium.Builds.BuildRefusalsTest do
         assert {:error, "Build capacity is full (1 concurrent) — retry shortly"} = compile(ctx)
       end
 
-      assert ["ath_a", "ath_b"] == Enum.map(ScriptedBuilder.requests(), & &1.athanor_id)
+      assert Enum.map(
+               ["ath_a", "ath_b"],
+               &Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), &1)
+             ) ==
+               Enum.map(ScriptedBuilder.requests(), & &1.athanor_id)
     end
 
     test "is refused before the builder is asked when the reference has no source" do

@@ -290,7 +290,7 @@ defmodule Cyfr.TwoWorkersTest do
       # a renewal is renewed again; a denial posted once is one record; a
       # child asked for again under the same key is one child.
       fixture = attached!(ctx)
-      attempt = fixture.attempt
+      attempt = wire(fixture.attempt)
       renew = %{"attempts" => [attempt]}
 
       Wire.plan(wire, WorkerWire.host_route(:renew), [:forward_then_drop])
@@ -573,17 +573,17 @@ defmodule Cyfr.TwoWorkersTest do
   end
 
   # A runner exit report to the host listener, signed with the dispatch key
-  # of `worker_key` for `service` and `boot`, naming this member, `runner`
-  # and `attempts`.
+  # of `worker_key` for `service` and `boot`, naming this CYFR's opening,
+  # `runner` and `attempts`.
   defp report(worker_key, service, boot, runner, attempts) do
     body =
       Jason.encode!(%{
         "v" => 4,
         "op" => "runner_exited",
         "args" => %{
-          "member" => Opus.Keys.member(),
+          "member" => Opus.Keys.member(Arca.Test.SuiteBoot.instance()),
           "runner" => runner,
-          "attempts" => attempts
+          "attempts" => Enum.map(attempts, &wire/1)
         }
       })
 
@@ -639,7 +639,7 @@ defmodule Cyfr.TwoWorkersTest do
   defp reported_exit?(runner, attempt \\ nil) do
     Enum.any?(TwoServices.calls(), fn
       %{callback: :runner_exited, args: %{"runner" => ^runner, "attempts" => attempts}} ->
-        is_nil(attempt) or attempt in attempts
+        is_nil(attempt) or wire(attempt) in attempts
 
       _other ->
         false
@@ -676,4 +676,7 @@ defmodule Cyfr.TwoWorkersTest do
       refute text =~ secret, "#{inspect(secret)} left the run unmasked in: #{text}"
     end
   end
+
+  # An attempt of the suite's CYFR as the worker names it.
+  defp wire(attempt), do: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), attempt)
 end

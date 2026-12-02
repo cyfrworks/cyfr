@@ -698,9 +698,15 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
       assert %{state: "running", lease_until: lease} = attempt_row(fixture)
 
       # The same call at this version is answered.
-      body = Jason.encode!(WorkerWire.request_body(:renew, %{"attempts" => [fixture.attempt]}))
+      body =
+        Jason.encode!(
+          WorkerWire.request_body(:renew, %{
+            "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
+          })
+        )
+
       assert {200, %{"v" => 4, "ok" => %{} = renewals}} = host_call(url, fixture, :renew, body)
-      assert %{"lease_until" => _} = renewals[fixture.attempt]
+      assert %{"lease_until" => _} = renewals[AttemptFixtures.wire(fixture, fixture.attempt)]
       assert DateTime.compare(attempt_row(fixture).lease_until, lease) in [:gt, :eq]
     end
 
@@ -708,7 +714,13 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
       fixture: fixture,
       url: url
     } do
-      body = Jason.encode!(WorkerWire.request_body(:renew, %{"attempts" => [fixture.attempt]}))
+      body =
+        Jason.encode!(
+          WorkerWire.request_body(:renew, %{
+            "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
+          })
+        )
+
       other = "cyfr@elsewhere#boot_" <> Prima.UUID7.generate_id("peer")
 
       log =
@@ -791,7 +803,7 @@ defmodule Cyfr.Test.ScriptedWorkerTest do
       |> WorkerWire.request_body(%{
         "member" => member,
         "runner" => fixture.runner,
-        "attempts" => [fixture.attempt]
+        "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
       })
       |> Jason.encode!()
 

@@ -719,8 +719,9 @@ defmodule Emissary.External.ProviderTest do
 
       # Locus answers `conflict` for a home an open is still preparing.
       Cyfr.Test.ScriptedBackends.refuse_once(fake, "home", "conflict")
+      kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), home)
       beside_start = reset.()
-      assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home}, _fields}, 2_000
+      assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^kept}, _fields}, 2_000
       after_start = reset.()
       Cyfr.Test.ScriptedBackends.down(fake)
       service_down = reset.()

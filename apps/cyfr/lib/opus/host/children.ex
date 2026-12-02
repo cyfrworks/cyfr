@@ -383,7 +383,7 @@ defmodule Opus.Host.Children do
   # bytes its assignment's digest binds: its call document's
   # (`Prima.Call.encode/1`).
   defp answer_child(caller, claimed) do
-    with {:ok, keys} <- Keys.attempt_keys(Map.take(caller, @attempt_fields)),
+    with {:ok, keys} <- Keys.attempt_keys(caller.instance, Map.take(caller, @attempt_fields)),
          {:ok, sealed} <- WorkerAuth.seal_attempt_keys(keys.seal, claimed.attempt_keys),
          {:ok, input} <- Prima.Call.encode(claimed.input) do
       {:ok,
@@ -402,7 +402,7 @@ defmodule Opus.Host.Children do
 
         # The child never reaches its runner: close it now rather than
         # leaving its slot, invoke slot and charge to the lease.
-        _ = refuse_child(caller.instance, claimed.attempt_keys.attempt.execution_id, @not_sealed)
+        _ = refuse_child(caller.instance, claimed.attempt.execution_id, @not_sealed)
         {:error, :lost}
     end
   end

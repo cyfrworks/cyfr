@@ -20,14 +20,27 @@ defmodule Opus.Keys do
   A generation the control plane cannot answer is a refusal, never `1`:
   no assignment is issued and no host call verifies under it.
 
-  `member/0` is this boot's identity, `Prima.Boot.id/0`.
-  Every assignment carries it and every host call of that assignment's
-  attempt presents it, so the calls of an attempt reach the one member
-  holding it: `standing/1` pairs it with the generation, and that pair is
+  `member/1` is the opening's activation (`Prima.Instance`). Every
+  assignment carries it and every host call of that assignment's attempt
+  presents it, so the calls of an attempt reach the one opening that
+  issued it: `standing/1` pairs it with the generation, and that pair is
   what a host call is verified against (`Prima.WorkerAuth.verify_host_call/5`).
-  The generation alone cannot do this work — every boot that claims no
-  control plane holds generation 1, as a file's first holder does — so
-  another boot would answer from the rows a call it holds no process for.
+  The generation alone cannot do this work: a restore of an older file
+  can repeat its lease generation, and every opening that claims no
+  control plane holds generation 1.
+
+  **A callback is bound to its opening twice.** Besides its `member`, an
+  attempt's call and seal keys derive from the opening's own root
+  (`opening_root/1`, the worker root under the CYFR's id and the
+  activation), not from the worker root itself. With the athanor,
+  execution, attempt, fence, generation and service of two openings
+  equal, their keys differ, so a callback captured before a CYFR closed
+  verifies under none of its later openings. The ids those keys derive
+  over are the ones the worker is sent, each naming its CYFR
+  (`Prima.Instance.Wire`): `attempt_keys/2` and `attempt_seal_key/2` take
+  an attempt's local ids and encode them. The worker receives its keys
+  sealed and derives none. The assignment, dispatch and report keys stay
+  the worker root's: they are the machine's, not an opening's.
   """
 
   alias Prima.WorkerAuth
@@ -70,13 +83,52 @@ defmodule Opus.Keys do
     do: WorkerAuth.worker_key(root(), service)
 
   @doc """
-  The keys of one attempt at one fence and generation on one worker
-  service: the key its runner signs host calls with and the key it seals
-  them with.
+  The root `instance`'s opening derives its attempts' keys from: the
+  worker root under the CYFR's id and the opening's activation.
   """
-  @spec attempt_keys(WorkerAuth.attempt()) ::
+  @spec opening_root(Prima.Instance.t()) :: binary()
+  def opening_root(%Prima.Instance{id: id, activation: activation}) do
+    {:ok, key} =
+      Prima.MacEnvelope.derive(
+        root(),
+        "cyfr/v1/opening",
+        [instance: :string, activation: :string],
+        %{instance: id, activation: activation}
+      )
+
+    key
+  end
+
+  @doc """
+  The keys of one attempt of `instance`'s opening at one fence and
+  generation on one worker service: the key its runner signs host calls
+  with and the key it seals them with, derived from the opening's root
+  over the attempt's ids as the worker is sent them. `attempt` names its
+  athanor, execution and attempt by their local ids.
+  """
+  @spec attempt_keys(Prima.Instance.t(), WorkerAuth.attempt()) ::
           {:ok, WorkerAuth.attempt_keys()} | {:error, Prima.MacEnvelope.invalid_field()}
-  def attempt_keys(attempt) when is_map(attempt), do: WorkerAuth.attempt_keys(root(), attempt)
+  def attempt_keys(%Prima.Instance{} = instance, attempt) when is_map(attempt),
+    do: WorkerAuth.attempt_keys(opening_root(instance), wire_attempt(instance, attempt))
+
+  @doc "The seal key alone of `attempt_keys/2`."
+  @spec attempt_seal_key(Prima.Instance.t(), WorkerAuth.attempt()) ::
+          {:ok, binary()} | {:error, Prima.MacEnvelope.invalid_field()}
+  def attempt_seal_key(%Prima.Instance{} = instance, attempt) when is_map(attempt),
+    do: WorkerAuth.attempt_seal_key(opening_root(instance), wire_attempt(instance, attempt))
+
+  @doc """
+  `attempt`, whose athanor, execution and attempt are local ids of
+  `instance`, as the worker is sent it (`Prima.Instance.Wire.encode/2`).
+  """
+  @spec wire_attempt(Prima.Instance.t(), map()) :: map()
+  def wire_attempt(%Prima.Instance{} = instance, attempt) when is_map(attempt) do
+    Map.merge(attempt, %{
+      athanor_id: Prima.Instance.Wire.encode(instance, attempt.athanor_id),
+      execution_id: Prima.Instance.Wire.encode(instance, attempt.execution_id),
+      attempt: Prima.Instance.Wire.encode(instance, attempt.attempt)
+    })
+  end
 
   @doc """
   The generation assignments are issued under and host calls must present,
@@ -97,20 +149,21 @@ defmodule Opus.Keys do
   defp generation_of(_unknown), do: {:error, :unavailable}
 
   @doc """
-  This member's identity: the boot every assignment it issues names, and
-  the one a host call of that attempt must present.
+  The `member` an attempt of `instance`'s opening names: the opening's
+  activation, which every assignment it issues carries and a host call of
+  that attempt must present.
   """
-  @spec member() :: String.t()
-  def member, do: Prima.Boot.id()
+  @spec member(Prima.Instance.t()) :: Prima.Instance.activation()
+  def member(%Prima.Instance{activation: activation}), do: activation
 
   @doc """
-  What this member holds in `instance`, as a host call is verified
-  against (`t:Prima.WorkerAuth.standing/0`): that opening's generation and
-  this member's own boot. Refused exactly as `generation/1` is.
+  What `instance`'s opening holds, as a host call is verified against
+  (`t:Prima.WorkerAuth.standing/0`): its generation and its activation.
+  Refused exactly as `generation/1` is.
   """
   @spec standing(Prima.Instance.t()) :: {:ok, WorkerAuth.standing()} | {:error, :unavailable}
   def standing(%Prima.Instance{} = instance) do
     with {:ok, generation} <- generation(instance),
-         do: {:ok, %{generation: generation, member: member()}}
+         do: {:ok, %{generation: generation, member: member(instance)}}
   end
 end

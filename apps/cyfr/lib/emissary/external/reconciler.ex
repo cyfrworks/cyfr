@@ -24,13 +24,13 @@ defmodule Emissary.External.Reconciler do
        fresh, or fails closed if the credential is gone.
 
   Raising an epoch is a host-owned write: `Arca.McpServerStorage.bump_epoch/2`
-  reads the row and publishes the raise under this member's live
+  reads the row and publishes the raise under this BEAM's live
   ownership of its slot and the revision it read
   (`Arca.FencedPublication`). A raise racing another write to the row —
   a second rotation's reconcile, an edit — is refused `:stale` and the
-  reconcile is retried whole, reading the rows again; a member that lost
+  reconcile is retried whole, reading the rows again; a BEAM that lost
   its slot writes nothing and leaves the reconcile pending for whichever
-  member holds one.
+  BEAM holds one.
 
   A rename belongs in that set even though it touches no material: header
   templates reference an entry by NAME and resolve at request time, so moving
@@ -68,9 +68,9 @@ defmodule Emissary.External.Reconciler do
   retried (fast retries, then a periodic sweep), because dropping one would
   leave a revoked credential flowing until the server process restarts.
 
-  A signal can also be lost — delivered to a member that was restarting,
+  A signal can also be lost — delivered to a BEAM that was restarting,
   or dropped by the PubSub itself. The periodic sweep therefore also walks
-  every live server process on this member
+  every live server process on this BEAM
   (`Emissary.External.ServerSupervisor.live/1`), rereads the revision
   tokens of the entries it resolved against
   (`Emissary.External.Server.vault_revisions/1`,
@@ -346,7 +346,7 @@ defmodule Emissary.External.Reconciler do
     if affected != [], do: Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
 
     # A slot lost mid-reconcile is not a failure to report: the reconcile
-    # stays pending, and a member that holds its slot does it.
+    # stays pending, and a BEAM that holds its slot does it.
     cond do
       {:error, :not_owner} in results ->
         :not_owner
@@ -379,12 +379,24 @@ defmodule Emissary.External.Reconciler do
 
   defp sweep_homes(instance) do
     with {:ok, [_ | _] = homes} <- Opus.Programs.homes(),
-         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, homes) do
+         [_ | _] = own <- own_homes(instance, homes),
+         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, own) do
       orphans
       |> Enum.group_by(fn {_home, athanor} -> athanor || "-" end, &elem(&1, 0))
       |> Enum.each(fn {athanor, ids} -> retire_homes(instance, athanor, ids) end)
     end
   end
+
+  # The box lists every kept home on the machine as Locus holds it, each
+  # naming its CYFR (`Prima.Instance.Wire`): `instance` judges its own,
+  # by their local ids, and none of another's.
+  defp own_homes(%Prima.Instance{id: id}, homes),
+    do:
+      for(
+        home <- homes,
+        {:ok, {^id, local}} <- [Prima.Instance.Wire.decode_home(home)],
+        do: local
+      )
 
   # The revision pass over `instance`'s servers, one athanor at a time. A
   # server that is not connected resolved nothing and is skipped; an

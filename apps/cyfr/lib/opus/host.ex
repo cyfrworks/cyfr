@@ -35,23 +35,24 @@ defmodule Opus.Host do
        (`Arca.ControlPlane.held?/1`). A BEAM whose openings hold none has
        no attempt to answer for: its open attempts stop without closing
        their runs (`Opus.Attempt`), and the rows are the holder's to write.
-    1. The call's CYFR is the open one in which the attempt the header
-       names is live (`opening/2`, the one place it is decided), and that
-       opening holds its lease. The header verifies
-       (`Prima.WorkerAuth.verify_host_call/5`) under the call key of the
-       attempt it names, derived from the worker root, and names this
-       member's standing in that CYFR (`Opus.Keys.standing/1`: its
-       current generation, which the control plane must be able to answer,
-       and its own boot), and the body is at this wire's version and is a
+    1. The call's CYFR is the open one the header's athanor names
+       (`Prima.Instance.Wire`; `opening/2`, the one place it is decided).
+       The header verifies (`Prima.WorkerAuth.verify_host_call/5`) under
+       the call key of the attempt it names, derived from that opening's
+       own root (`Opus.Keys.opening_root/1`), and names that opening's
+       standing (`Opus.Keys.standing/1`: its current generation, which
+       the control plane must be able to answer, and its activation as
+       the `member`); every id it names names that CYFR; the opening
+       holds its lease; and the body is at this wire's version and is a
        known operation with well-formed arguments. Every operation acts in
-       that CYFR (`caller.instance`). A call addressed to
-       another member is `lost` here, whether or not this member could
-       have answered it from the rows: the attempt's process is the
-       member's that issued it.
+       that CYFR (`caller.instance`), on the local ids its file holds. A
+       call of another opening, an ended one of the same CYFR included,
+       is `lost` here: the attempt's process is the opening's that issued
+       it.
     2. `attach`: the assignment verifies (`Prima.Assignment.verify/3`), it
        names the header's athanor, execution, attempt, fence, generation
-       and member, it is addressed to the header's worker service and
-       boot, its attempt is open on this member, and the attempt row is
+       and `member`, it is addressed to the header's worker service and
+       boot, its attempt is open in this BEAM, and the attempt row is
        claimed for the header's runner (`Arca.ExecutionAttempts.claim/5`)
        under the grant the row stores.
        The attempt then unseals the run's vault edge and audits each field
@@ -85,7 +86,7 @@ defmodule Opus.Host do
   success, and a refusal is `{"v": 4, "error": name}`:
 
     * `lost` — this boot does not hold the control plane, the header does
-      not verify, the header names another member, the body is not an
+      not verify, the header names another opening, the body is not an
       operation, the nonce was presented before, or the attempt is not
       open, current, running, at the header's fence and claimed by its
       runner;
@@ -153,18 +154,21 @@ defmodule Opus.Host do
 
   `runner_exited/2` takes a report's header (`Prima.WorkerAuth.report_header/3`)
   and its JSON body, `{"v": 4, "op": "runner_exited", "args": {"member":
-  boot, "runner": id, "attempts": [ids], "refusal"?: code, "memory"?:
+  activation, "runner": id, "attempts": [ids], "refusal"?: code, "memory"?:
   limit}}`, and answers JSON; `refusal`, when present, is a code
   (`Prima.WorkerAPI.refusal_code?/1`), and `memory`, when present, one of
   `"cap"`, `"machine"` and `"either"` (`Prima.HostAPI.read_memory_end/1`),
   or the report is lost. The header must
   verify under the dispatch key of the worker service it names
   (`Prima.WorkerAuth.verify_report/4`), which only that worker service
-  holds, and its `member` must be this member's boot, since every attempt
-  one runner holds was issued here; a report is idempotent, so its nonce
-  is not checked. A report naming another member lapses nothing: the
-  attempts are that member's to lapse and the processes open for them are
-  its to stop. Each named attempt dispatched to the reporting service on the
+  holds; a report is idempotent, so its nonce is not checked. Every
+  attempt one runner holds was issued by one opening, whose activation is
+  the report's `member`: each attempt it names is settled in the CYFR its
+  id names (`Prima.Instance.Wire`), when that CYFR is open here and its
+  opening's activation is the `member`, and nowhere else. A report none of
+  whose attempts names such an opening lapses nothing: they are another
+  opening's to lapse and the processes open for them are its to stop.
+  Each named attempt dispatched to the reporting service on the
   reporting boot, claimed by the named runner, that still owns its running
   execution is lapsed (`Opus.Lapse`), and the attempt process
   open for each is stopped without closing its run
@@ -179,15 +183,15 @@ defmodule Opus.Host do
   nothing.
   It answers `{"v": 4, "ok": true}`, `{"v": 4, "error": "lost"}` for a
   report that does not verify, is not a report at this version or names
-  another member, and `{"v": 4, "error": "unavailable"}` when this boot
+  no opening here, and `{"v": 4, "error": "unavailable"}` when this boot
   does not hold the control plane (nothing is lapsed) or the store cannot
   list the attempts.
 
   `events_report/2` takes a worker service's batch of its runners'
   operator events, `{"v": 4, "op": "report_events", "args": {"events":
   [record, ...]}}` (`Prima.HostAPI.report_events_args/1`), under a report
-  header verified as `runner_exited/2`'s is. It names no member, so
-  whichever member answers emits it. The batch is read whole
+  header verified as `runner_exited/2`'s is. It names no `member`, so
+  whichever BEAM answers emits it. The batch is read whole
   (`Prima.HostAPI.read_events/1`): one record off the runner's roster
   refuses it whole, `lost`, and nothing of it is emitted; otherwise each
   event is emitted in order (`Opus.Host.RunnerEvents`), and it answers
@@ -211,6 +215,7 @@ defmodule Opus.Host do
   }
 
   alias Opus.{Attempt, Keys, Lapse}
+  alias Prima.Instance.Wire
   alias Prima.Outcome
   alias Opus.Host.{AttachedFetch, Children, Egress, Question}
 
@@ -257,7 +262,7 @@ defmodule Opus.Host do
       with :ok <- owner(:lost),
            {:ok, caller} <- verify(header, body, now),
            {:ok, op} <- decode(body) do
-        dispatch(caller, op, emit)
+        dispatch(caller, local_op(caller, op), emit)
       end
 
     case answer do
@@ -283,7 +288,7 @@ defmodule Opus.Host do
       with :ok <- owner(:unavailable),
            {:ok, report} <- verify_report(header, body, now),
            {:ok, reporter, attempts} <- reported_attempts(body),
-           :ok <- reported_here(reporter) do
+           {:ok, attempts} <- reported_here(reporter, attempts) do
         runner_exited(report, reporter.runner, attempts, reporter.refusal, reporter.memory)
       end
 
@@ -349,86 +354,115 @@ defmodule Opus.Host do
   end
 
   @doc """
-  The CYFR a host call acts in, decided here and nowhere else: the open
-  instance under whose standing (`Opus.Keys.standing/1`) the header
-  verifies (`Prima.WorkerAuth.verify_host_call_header/4`), whose file
-  holds the row of the attempt it names, and whose opening holds its
-  lease. Answers that instance with the header's verified fields and body
-  hash; everything after runs for that instance as for the one CYFR there
-  was before, so a call after its attempt exited is answered from its row.
+  The CYFR a host call acts in, decided here and nowhere else: the one its
+  header's athanor names (`Prima.Instance.Wire`), when that CYFR is open
+  here, its header verifies under its opening's standing and root
+  (`Opus.Keys.standing/1`, `Opus.Keys.opening_root/1`), every id the
+  header names names that CYFR, and its opening holds its lease. Answers
+  that instance with the header's verified fields as the worker sent them
+  (each id naming its CYFR) and the body hash; `local/2` gives the fields
+  the CYFR's own file names.
 
-  The header verifying under one open instance alone names that one, row
-  or no row, so with one CYFR open every answer and refusal is the one a
-  call had before there were several. Under several, an attempt live there
-  (`Opus.Attempt.whereis/2`) or its row read there
-  (`Arca.ExecutionAttempts.get/2`) names the instance; none is
-  `{:error, :not_open}`, answered `lost`, or `{:error, :unavailable}` when
-  a read could not be answered. A header that verifies nowhere is refused
-  with its own reason: `:unknown_version` when a verification said so,
-  `:unavailable` when a CYFR's generation could not be read, else the
-  first refusal met.
-
-  Until the wire names its CYFR (S3) the header carries none, so each
-  open CYFR's standing is tried; S3 replaces this body with the decoding
-  of the header's athanor, and no caller changes.
+  The athanor is read before the MAC only to choose the key: nothing read
+  then is acted on or logged. A header whose athanor names no CYFR open
+  here is verified under a root no opening holds, so it is refused as a
+  header whose MAC fails is, at the same cost: a caller learns nothing of
+  which CYFRs are open. A generation that cannot be read is
+  `{:error, :unavailable}`; an opening that does not hold its lease
+  `{:error, :not_held}`.
   """
   @spec opening(String.t(), integer()) ::
           {:ok, Prima.Instance.t(), map(), binary()}
-          | {:error, :not_open | :unavailable | :not_held | atom()}
+          | {:error, :unavailable | :not_held | atom()}
   def opening(header, now) when is_binary(header) and is_integer(now) do
-    outcomes =
-      Enum.map(Cyfr.Instances.open_instances(), fn instance ->
-        with {:ok, standing} <- Keys.standing(instance),
-             {:ok, fields, body_hash} <-
-               WorkerAuth.verify_host_call_header(Keys.root(), header, now, standing) do
-          {:ok, instance, fields, body_hash}
-        end
-      end)
-
-    case for({:ok, _instance, _fields, _hash} = verified <- outcomes, do: verified) do
-      [] -> refusal(outcomes)
-      [verified] -> held(verified)
-      verified -> verified |> holding_row() |> held()
-    end
-  end
-
-  defp refusal(outcomes) do
-    reasons = Enum.map(outcomes, fn {:error, reason} -> reason end)
-
-    cond do
-      :unknown_version in reasons -> {:error, :unknown_version}
-      :unavailable in reasons -> {:error, :unavailable}
-      reasons == [] -> {:error, :not_held}
-      true -> {:error, hd(reasons)}
-    end
-  end
-
-  # The first of the instances the header verified under whose file holds
-  # the named attempt: one with the attempt live there holds its row, and
-  # failing that each is asked by one read.
-  defp holding_row(verified) do
-    Enum.find(verified, fn {:ok, instance, fields, _hash} ->
-      Attempt.whereis(instance, fields.execution_id)
-    end) || read_row(verified)
-  end
-
-  defp read_row(verified) do
-    Enum.reduce_while(verified, {:error, :not_open}, fn {:ok, instance, fields, _hash} = found,
-                                                        refused ->
-      actor = Prima.Actor.in_athanor(instance, fields.athanor_id)
-
-      case Arca.ExecutionAttempts.get(actor, fields.attempt) do
-        %{} -> {:halt, found}
-        {:error, _reason} -> {:cont, {:error, :unavailable}}
-        nil -> {:cont, refused}
+    with {:ok, athanor} <- WorkerAuth.host_call_athanor(header) do
+      case open_instance(athanor) do
+        {:ok, instance} -> verify_opening(instance, header, now)
+        :none -> unopened(header, now)
       end
-    end)
+    end
   end
 
-  defp held({:ok, instance, _fields, _hash} = found),
-    do: if(Arca.ControlPlane.held?(instance), do: found, else: {:error, :not_held})
+  @doc """
+  The fields `opening/2` answered for `instance`, their athanor, execution
+  and attempt the CYFR's own ids; `:error` when one of them names another
+  CYFR or none.
+  """
+  @spec local(Prima.Instance.t(), map()) :: {:ok, map()} | :error
+  def local(%Prima.Instance{id: id}, %{athanor_id: a, execution_id: e, attempt: t} = fields) do
+    case Wire.decode_all([a, e, t]) do
+      {:ok, {^id, [athanor_id, execution_id, attempt]}} ->
+        {:ok, %{fields | athanor_id: athanor_id, execution_id: execution_id, attempt: attempt}}
 
-  defp held({:error, _reason} = refused), do: refused
+      _other ->
+        :error
+    end
+  end
+
+  defp open_instance(athanor) do
+    with {:ok, {id, _local}} <- Wire.decode(athanor),
+         {:ok, instance} <- Cyfr.Instances.fetch(id) do
+      {:ok, instance}
+    else
+      _none -> :none
+    end
+  end
+
+  # The header verifies under this opening's keys before anything its
+  # athanor named is acted on: a generation that cannot be read is
+  # answered only for a header those keys verify, and the lease is
+  # checked only then.
+  defp verify_opening(instance, header, now) do
+    root = Keys.opening_root(instance)
+
+    case Keys.standing(instance) do
+      {:ok, standing} ->
+        with {:ok, fields, body_hash} <-
+               WorkerAuth.verify_host_call_header(root, header, now, standing),
+             {:ok, _local} <- local_or_lost(instance, fields) do
+          if Arca.ControlPlane.held?(instance),
+            do: {:ok, instance, fields, body_hash},
+            else: {:error, :not_held}
+        end
+
+      {:error, :unavailable} ->
+        mac_checked(root, header, now, :unavailable)
+    end
+  end
+
+  # Its MAC verified under this opening's keys, which derive over ids that
+  # all name this CYFR: one naming another was not issued here.
+  defp local_or_lost(instance, fields) do
+    case local(instance, fields) do
+      {:ok, local} -> {:ok, local}
+      :error -> {:error, :lost}
+    end
+  end
+
+  # No opening here holds the key this header would verify under: it is
+  # verified under the root of an activation none holds, derived as an
+  # opening's is, for the refusal a bad MAC gets after the same parse,
+  # window and derivations.
+  defp unopened(header, now) do
+    nobody = %Prima.Instance{
+      id: Prima.Instance.new_id(),
+      activation: Prima.Instance.new_activation()
+    }
+
+    mac_checked(Keys.opening_root(nobody), header, now, :bad_mac)
+  end
+
+  # `header` verified under `root` up to its MAC, standing aside: the
+  # verifier's refusal before the standing is checked, else `answer`.
+  defp mac_checked(root, header, now, answer) do
+    case WorkerAuth.verify_host_call_header(root, header, now, %{generation: 0, member: ""}) do
+      {:error, reason} when reason not in [:generation_mismatch, :member_mismatch] ->
+        {:error, reason}
+
+      _mac_verified ->
+        {:error, answer}
+    end
+  end
 
   defp verify_report(header, body, now) do
     case WorkerAuth.verify_report(Keys.root(), header, body, now) do
@@ -458,26 +492,41 @@ defmodule Opus.Host do
     end
   end
 
-  # Every attempt one runner holds was issued by one member, so the report
-  # of its exit belongs to that member: the rows are its to lapse and the
-  # attempt processes open for them are its to stop.
-  defp reported_here(%{member: member}) do
-    if member == Keys.member() do
-      :ok
+  # Every attempt one runner holds was issued by one opening, whose
+  # activation is the report's `member`, so the report of its exit belongs
+  # to that opening: the rows are its to lapse and the attempt processes
+  # open for them are its to stop. The attempts naming an open CYFR whose
+  # opening's activation is that `member` are the report's; none is a
+  # report of an ended opening, or of none here.
+  defp reported_here(%{member: member}, attempts) do
+    case Enum.filter(attempts, &member_of?(&1, member)) do
+      [] ->
+        Logger.warning("[Opus.Host] runner exit report refused: it names no opening here")
+        {:error, :lost}
+
+      held ->
+        {:ok, held}
+    end
+  end
+
+  defp member_of?(attempt, member) do
+    with {:ok, {id, _local}} <- Wire.decode(attempt),
+         {:ok, %Prima.Instance{activation: ^member}} <- Cyfr.Instances.fetch(id) do
+      true
     else
-      Logger.warning("[Opus.Host] runner exit report refused: it names another member")
-      {:error, :lost}
+      _other -> false
     end
   end
 
   # A generation the control plane cannot answer verifies nothing, and a
-  # call addressed to another member is refused here rather than answered
-  # from rows whose work this member does not hold. The caller carries the
-  # CYFR `opening/2` named.
+  # call of another opening is refused here rather than answered from rows
+  # whose work this opening does not hold. The caller carries the CYFR
+  # `opening/2` named and the ids its file holds.
   defp verify(header, body, now) do
     with {:ok, instance, fields, body_hash} <- opening(header, now),
-         :ok <- WorkerAuth.verify_body(body_hash, body) do
-      {:ok, Map.put(fields, :instance, instance)}
+         :ok <- WorkerAuth.verify_body(body_hash, body),
+         {:ok, local} <- local_or_lost(instance, fields) do
+      {:ok, Map.put(local, :instance, instance)}
     else
       {:error, reason} ->
         Logger.warning("[Opus.Host] host call refused: #{reason}")
@@ -554,7 +603,7 @@ defmodule Opus.Host do
   @impl HostAPI
   def renew(caller, attempts) do
     Enum.reduce_while(attempts, {:ok, %{}}, fn attempt, {:ok, renewals} ->
-      case renew_held(caller, attempt) do
+      case renew_named(caller, attempt) do
         {:ok, renewal} -> {:cont, {:ok, Map.put(renewals, attempt, renewal_wire(renewal))}}
         :unavailable -> {:halt, {:error, :unavailable}}
       end
@@ -668,15 +717,17 @@ defmodule Opus.Host do
     end
   end
 
-  # Reached from `runner_exited/2` once the report has verified and names
-  # this member: `report` is the verified report header.
+  # Reached from `runner_exited/2` once the report has verified and its
+  # attempts named the openings whose activation is its member: `report`
+  # is the verified report header and `attempts` are named as the worker
+  # was sent them.
   @impl HostAPI
   #
-  # A report names no CYFR until the wire does (S3): each open CYFR whose
-  # opening acts settles the attempts its file holds, and stops the
-  # attempt processes open in it. Every CYFR is walked whatever one of
-  # them answers; one whose store failed answers the report unavailable,
-  # and the worker sends it again.
+  # Each attempt is settled in the CYFR it names, open here and acting,
+  # and its attempt process there stopped; one naming a CYFR not open
+  # here, or none, is settled nowhere. Every CYFR named is settled
+  # whatever another answers; one whose store failed answers the report
+  # unavailable, and the worker sends it again.
   def runner_exited(report, runner, attempts, refusal, memory) do
     holder = %{
       service_id: report.service,
@@ -687,12 +738,15 @@ defmodule Opus.Host do
       memory: memory
     }
 
-    Cyfr.Instances.open_instances()
-    |> Enum.filter(&match?({:ok, _activation}, Arca.ControlPlane.owner(&1)))
-    |> Enum.map(fn instance ->
-      case Lapse.dispatched(instance, report.service, report.boot, runner, attempts, memory) do
+    attempts
+    |> by_opening()
+    |> Enum.filter(fn {instance, _locals} ->
+      match?({:ok, _}, Arca.ControlPlane.owner(instance))
+    end)
+    |> Enum.map(fn {instance, locals} ->
+      case Lapse.dispatched(instance, report.service, report.boot, runner, locals, memory) do
         :ok ->
-          Enum.each(attempts, &Attempt.stop_unclosed(instance, &1, holder))
+          Enum.each(locals, &Attempt.stop_unclosed(instance, &1, holder))
           :ok
 
         {:error, _reason} = refused ->
@@ -702,14 +756,34 @@ defmodule Opus.Host do
     |> Enum.find(:ok, &match?({:error, _reason}, &1))
   end
 
+  # The open CYFRs `attempts` (as the worker names them) name, each with
+  # the local ids of its attempts, in the order of their ids.
+  defp by_opening(attempts) do
+    attempts
+    |> Enum.flat_map(fn attempt ->
+      with {:ok, {id, local}} <- Wire.decode(attempt),
+           {:ok, instance} <- Cyfr.Instances.fetch(id) do
+        [{instance, local}]
+      else
+        _none -> []
+      end
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort_by(fn {instance, _locals} -> instance.id end)
+  end
+
   # Reached from `events_report/2` once the report has verified and its
   # batch has read whole: `report` is the verified report header.
   @impl HostAPI
   def report_events(_report, events), do: Opus.Host.RunnerEvents.emit(events)
 
+  # The assignment names the caller's ids as the worker was sent them,
+  # each under its CYFR, and its opening's activation.
   defp names_caller(%Assignment{} = assignment, caller) do
+    sent = Keys.wire_attempt(caller.instance, Map.take(caller, @assignment_fields))
+
     cond do
-      not Enum.all?(@assignment_fields, &(Map.fetch!(assignment, &1) == Map.fetch!(caller, &1))) ->
+      not Enum.all?(@assignment_fields, &(Map.fetch!(assignment, &1) == Map.fetch!(sent, &1))) ->
         {:error, :lost}
 
       assignment.service != caller.service or assignment.boot != caller.boot ->
@@ -725,7 +799,7 @@ defmodule Opus.Host do
     end
   end
 
-  # An attempt with no process open on this member has nothing to attach
+  # An attempt with no process open in this BEAM has nothing to attach
   # to: its row is not claimed for a runner that could never be answered.
   defp open_here(caller) do
     if Attempt.whereis(caller.instance, caller.execution_id), do: :ok, else: {:error, :lost}
@@ -752,6 +826,15 @@ defmodule Opus.Host do
   # on that hold and on the grant that attempt stores, so a stale runner,
   # boot or service renews nothing, and neither does one whose athanor was
   # archived.
+  # Each attempt as the runner names it, under its CYFR; one naming
+  # another CYFR, or none, is not the caller's to renew and is lost.
+  defp renew_named(caller, attempt) do
+    case Wire.decode(attempt) do
+      {:ok, {id, local}} when id == caller.instance.id -> renew_held(caller, local)
+      _other -> {:ok, :lost}
+    end
+  end
+
   defp renew_held(caller, attempt) do
     holder = %{service_id: caller.service, boot_id: caller.boot, runner: caller.runner}
 
@@ -911,6 +994,28 @@ defmodule Opus.Host do
        do: {:ok, %Delta{execution_id: id, attempt: attempt, fence: fence, event: event}}
 
   defp delta(_wire), do: :error
+
+  # An outcome or a delta names its attempt as the worker was sent it; the
+  # attempt process holds its ids local. One naming another CYFR, or
+  # none, names no attempt here (nil), and is refused as one naming
+  # another attempt is.
+  defp local_op(caller, {kind, %Outcome{} = outcome}) when kind in [:complete, :fail],
+    do: {kind, local_ids(caller.instance, outcome)}
+
+  defp local_op(caller, {:push_deltas, deltas}),
+    do: {:push_deltas, Enum.map(deltas, &local_ids(caller.instance, &1))}
+
+  defp local_op(_caller, op), do: op
+
+  defp local_ids(%Prima.Instance{id: id}, %{execution_id: execution, attempt: attempt} = named) do
+    case Wire.decode_all([execution, attempt]) do
+      {:ok, {^id, [execution_id, attempt]}} ->
+        %{named | execution_id: execution_id, attempt: attempt}
+
+      _other ->
+        %{named | execution_id: nil, attempt: nil}
+    end
+  end
 
   defp renewal_wire({:ok, until}), do: %{"lease_until" => until}
   defp renewal_wire(:lost), do: "lost"

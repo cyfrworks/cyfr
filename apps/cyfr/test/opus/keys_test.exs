@@ -61,14 +61,14 @@ defmodule Opus.KeysTest do
     :ok = Arca.ControlPlane.record_generation(instance, :none)
     assert {:ok, 1} = Keys.generation(instance)
 
-    # A member that claims the control plane and has recorded no
+    # A BEAM that claims the control plane and has recorded no
     # generation cannot say which it holds.
     :ok = Arca.ControlPlane.forget_generation(instance)
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     assert {:error, :unavailable} = Keys.generation(instance)
   end
 
-  test "the generation is read from the cell's cached standing, at no query" do
+  test "the generation is read from the opening's cached standing, at no query" do
     # Every assignment issued and every host call verified reads this, so
     # it must stay a cached read. `Arca.ControlPlane` answers it from the
     # opening's cached row; nothing on this path may put a query behind it.
@@ -82,6 +82,70 @@ defmodule Opus.KeysTest do
 
     assert {:ok, 9} =
              Arca.Test.QueryCounter.assert_queries(0, fn -> Keys.generation(instance) end)
+  end
+
+  # Two openings of one CYFR, an attempt's six fields equal: the ids the
+  # worker is sent are equal too, its keys are not, and a header made
+  # under the ended opening's keys verifies under its root alone.
+  test "an opening's attempt keys are its own, and name its CYFR's ids as the worker is sent them" do
+    instance = Arca.Test.SuiteBoot.instance()
+    ended = %{instance | activation: Prima.Instance.new_activation()}
+
+    attempt = %{
+      athanor_id: "ath_keys",
+      execution_id: "exec_keys",
+      attempt: "att_keys",
+      fence: 1,
+      generation: 1,
+      service: "wrk_keys"
+    }
+
+    {:ok, current} = Keys.attempt_keys(instance, attempt)
+    {:ok, before} = Keys.attempt_keys(ended, attempt)
+
+    assert current.attempt == before.attempt
+
+    assert Map.take(current.attempt, [:athanor_id, :execution_id, :attempt]) == %{
+             athanor_id: Prima.Instance.Wire.encode(instance, "ath_keys"),
+             execution_id: Prima.Instance.Wire.encode(instance, "exec_keys"),
+             attempt: Prima.Instance.Wire.encode(instance, "att_keys")
+           }
+
+    refute current.call == before.call
+    refute current.seal == before.seal
+    assert {:ok, current.seal} == Keys.attempt_seal_key(instance, attempt)
+
+    now = System.system_time(:millisecond)
+    standing = %{generation: 1, member: ended.activation}
+
+    fields =
+      Map.merge(before.attempt, %{
+        boot: "boot_keys",
+        runner: "runner_keys",
+        member: ended.activation,
+        ts: now,
+        nonce: "nonce_keys"
+      })
+
+    {:ok, header} = WorkerAuth.host_call_header(before.call, fields, "{}")
+
+    assert {:ok, _fields, _hash} =
+             WorkerAuth.verify_host_call_header(Keys.opening_root(ended), header, now, standing)
+
+    assert {:error, :bad_mac} =
+             WorkerAuth.verify_host_call_header(
+               Keys.opening_root(instance),
+               header,
+               now,
+               standing
+             )
+  end
+
+  test "an opening's member is its activation" do
+    instance = Arca.Test.SuiteBoot.instance()
+    assert Keys.member(instance) == instance.activation
+    assert {:ok, %{member: member}} = Keys.standing(instance)
+    assert member == instance.activation
   end
 
   test "without one, each boot mints a root of its own" do

@@ -2118,7 +2118,7 @@ defmodule Opus.Host.AttachedFetchTest do
   end
 
   defp sealed_call(fixture, request) do
-    fields = AttemptFixtures.caller(fixture)
+    fields = AttemptFixtures.sent(fixture)
     json = AttemptFixtures.body("attached_fetch", AttachedRequest.to_args(request))
     {:ok, sealed} = WorkerAuth.seal_call(fixture.keys.seal, :body, fields, json)
     {:ok, header} = WorkerAuth.host_call_header(fixture.call_key, fields, sealed)

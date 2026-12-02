@@ -288,7 +288,10 @@ defmodule Cyfr.OrphanChildrenTest do
                unreaped: 1
              }
 
-      attempts = for id <- [root_id, child_id], do: current_attempt(id)
+      attempts =
+        for id <- [root_id, child_id],
+            do: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), current_attempt(id))
+
       wait_until(fn -> Enum.all?(attempts, &(&1 not in RuntimeService.status().attempts)) end)
     end
 

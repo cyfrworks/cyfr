@@ -134,7 +134,10 @@ defmodule Opus.ArchiveFenceTest do
   defp storage(fixture, args), do: AttemptFixtures.call(fixture, "storage", args)
 
   defp renew(fixture),
-    do: AttemptFixtures.call(fixture, "renew", %{"attempts" => [fixture.attempt]})
+    do:
+      AttemptFixtures.call(fixture, "renew", %{
+        "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
+      })
 
   defp complete(fixture, output) do
     AttemptFixtures.call(fixture, "complete", %{
@@ -167,7 +170,7 @@ defmodule Opus.ArchiveFenceTest do
       archive!(athanor)
 
       assert %{"ok" => %{} = renewals} = renew(fixture)
-      assert renewals[fixture.attempt] == "lost"
+      assert renewals[AttemptFixtures.wire(fixture, fixture.attempt)] == "lost"
 
       assert %{"error" => "lost"} = storage(fixture, write("data/after.txt", "late"))
       refute stored?(fixture, ["data", "after.txt"])
@@ -304,14 +307,14 @@ defmodule Opus.ArchiveFenceTest do
       Sanctum.TestContext.reopen!(athanor.id)
 
       assert %{"ok" => %{} = renewals} = renew(old)
-      assert renewals[old.attempt] == "lost"
+      assert renewals[AttemptFixtures.wire(old, old.attempt)] == "lost"
       assert %{"error" => "lost"} = storage(old, write("data/old.txt", "late"))
       refute stored?(old, ["data", "old.txt"])
 
       fresh = attached(ctx)
       assert fresh.grant.generation > old.grant.generation
       assert %{"ok" => %{} = fresh_renewals} = renew(fresh)
-      assert %{"lease_until" => _} = fresh_renewals[fresh.attempt]
+      assert %{"lease_until" => _} = fresh_renewals[AttemptFixtures.wire(fresh, fresh.attempt)]
       assert %{"ok" => %{"written" => true}} = storage(fresh, write("data/new.txt", "fresh"))
 
       # A child never refreshes its parent's standing: one admitted under

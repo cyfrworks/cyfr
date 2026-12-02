@@ -322,7 +322,8 @@ defmodule Cyfr.ChildCancelPointsTest do
         fields: %{execution_id: ^parent_id},
         answer: %{"ok" => %{"assignment" => token}}
       } ->
-        {:ok, %{execution_id: child_id}} = Prima.Assignment.read(token)
+        {:ok, %{execution_id: wire}} = Prima.Assignment.read(token)
+        {:ok, {_cyfr, child_id}} = Prima.Instance.Wire.decode(wire)
         send(test_pid, {:answered, child_id, self()})
 
         receive do
@@ -343,7 +344,8 @@ defmodule Cyfr.ChildCancelPointsTest do
   defp admitted(parent_id) do
     for %{fields: %{execution_id: ^parent_id}, answer: %{"ok" => %{"assignment" => token}}} <-
           TwoServices.calls(),
-        {:ok, %{execution_id: id}} <- [Prima.Assignment.read(token)],
+        {:ok, %{execution_id: wire}} <- [Prima.Assignment.read(token)],
+        {:ok, {_cyfr, id}} <- [Prima.Instance.Wire.decode(wire)],
         do: id
   end
 
@@ -415,7 +417,14 @@ defmodule Cyfr.ChildCancelPointsTest do
 
     assert live.() == []
 
-    attempts = for id <- ids, do: Arca.Repo.get!(Arca.Schemas.Execution, id).current_attempt
+    # As the worker names them.
+    attempts =
+      for id <- ids,
+          do:
+            Prima.Instance.Wire.encode(
+              Arca.Test.SuiteBoot.instance(),
+              Arca.Repo.get!(Arca.Schemas.Execution, id).current_attempt
+            )
 
     wait_until(
       fn -> Enum.all?(attempts, &(&1 not in RuntimeService.status().attempts)) end,

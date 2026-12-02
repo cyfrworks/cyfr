@@ -94,7 +94,8 @@ defmodule Opus.Dispatch do
 
   @typedoc """
   A run claimed for a runner that already runs: its signed assignment, its
-  attempt's keys and what its vault edge discloses (`secrets`): a disclosed
+  attempt's keys, its attempt by the ids its CYFR's file holds, and what
+  its vault edge discloses (`secrets`): a disclosed
   entry's projected fields or a publisher's provided values, and never an
   attach-only entry's or a share's, which CYFR attaches to the run's
   requests instead.
@@ -102,6 +103,7 @@ defmodule Opus.Dispatch do
   @type claimed :: %{
           assignment: Prima.Assignment.token(),
           attempt_keys: WorkerAuth.attempt_keys(),
+          attempt: WorkerAuth.attempt(),
           secrets: %{optional(String.t()) => String.t()}
         }
 
@@ -534,12 +536,18 @@ defmodule Opus.Dispatch do
 
     with :ok <- Attempt.take_slot(admitted.attempt, :child, slot_wait),
          {:ok, issued} <- sign(admitted),
-         claimant = Map.merge(issued.attempt_keys.attempt, %{runner: runner, boot: boot}),
+         claimant = Map.merge(issued.attempt, %{runner: runner, boot: boot}),
          :ok <- claim_row(admitted, claimant),
          {:ok, secrets} <-
            Attempt.attach(admitted.close.ctx.instance, admitted.execution_id, claimant),
          :ok <- Attempt.hand_over(admitted.attempt) do
-      {:ok, %{assignment: issued.assignment, attempt_keys: issued.attempt_keys, secrets: secrets}}
+      {:ok,
+       %{
+         assignment: issued.assignment,
+         attempt_keys: issued.attempt_keys,
+         attempt: issued.attempt,
+         secrets: secrets
+       }}
     else
       _refused ->
         Attempt.refuse(admitted.attempt, "the execution could not be handed to its runner")

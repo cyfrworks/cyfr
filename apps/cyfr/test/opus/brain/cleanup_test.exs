@@ -97,7 +97,7 @@ defmodule Opus.Brain.CleanupTest do
   # The driver's process opened, its hello written, its one command read.
   defp driver!(fake, row) do
     assert_receive {:session, "open", %{"mode" => "run", "home_id" => home}, _fields}, 5_000
-    assert home == row.id
+    assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
     assert_receive {:session, "recv", %{"after" => 0}, _fields}, 5_000
 
     Scripted.write(

@@ -44,9 +44,11 @@ defmodule Opus.HostTest do
   alias Prima.{Assignment, PinnedTarget, WorkerWire}
   alias Prima.Authority.Blob
   alias Opus.{Close, Keys}
+  alias Prima.Instance.Wire
   alias Cyfr.Test.{AttemptFixtures, AttemptWaiter}
 
   @service "wrk_host_test"
+  @two_cyfrs_report %{service: "wrk_two_cyfrs", boot: "boot_two_cyfrs"}
   @untaken "the execution worker's runner ended before it took the run, so nothing ran"
 
   @vectors_path Path.expand("../../../../tests/fixtures/host_api.json", __DIR__)
@@ -97,7 +99,7 @@ defmodule Opus.HostTest do
     AttemptFixtures.call(
       fixture,
       "renew",
-      %{"attempts" => attempts || [fixture.attempt]},
+      %{"attempts" => attempts || [AttemptFixtures.wire(fixture, fixture.attempt)]},
       opts
     )
   end
@@ -182,7 +184,7 @@ defmodule Opus.HostTest do
 
       # The attempt as the other worker service would present it, with the
       # keys CYFR would derive for it there.
-      {:ok, keys} = Keys.attempt_keys(%{fixture.keys.attempt | service: "wrk_other"})
+      keys = AttemptFixtures.attempt_keys(fixture, %{service: "wrk_other"})
 
       assert %{"error" => "lost"} =
                attach(fixture, service: "wrk_other", call_key: keys.call)
@@ -207,7 +209,7 @@ defmodule Opus.HostTest do
 
       assert %{"ok" => _} = attach(fixture)
       assert %{"ok" => %{} = renewals} = renew(fixture, nil, boot: "boot_other")
-      assert renewals[fixture.attempt] == "lost"
+      assert renewals[AttemptFixtures.wire(fixture, fixture.attempt)] == "lost"
       assert %{"error" => "lost"} = push(fixture, %{"type" => "note"}, boot: "boot_other")
       assert %{"ok" => _} = renew(fixture)
     end
@@ -221,7 +223,7 @@ defmodule Opus.HostTest do
           service_id: @service
         )
 
-      {:ok, other} = Keys.attempt_keys(%{fixture.keys.attempt | service: "wrk_other"})
+      other = AttemptFixtures.attempt_keys(fixture, %{service: "wrk_other"})
 
       assert capture_log(fn ->
                assert %{"error" => "lost"} = attach(fixture, call_key: fixture.keys.seal)
@@ -274,7 +276,7 @@ defmodule Opus.HostTest do
     test "a header from another generation is refused, though signed with that generation's key" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       generation = fixture.generation + 1
-      {:ok, keys} = Keys.attempt_keys(%{fixture.keys.attempt | generation: generation})
+      keys = AttemptFixtures.attempt_keys(fixture, %{generation: generation})
       opts = [generation: generation, call_key: keys.call]
 
       log =
@@ -285,7 +287,7 @@ defmodule Opus.HostTest do
                    AttemptFixtures.call(
                      fixture,
                      "renew",
-                     %{"attempts" => [fixture.attempt]},
+                     %{"attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]},
                      opts
                    )
         end)
@@ -321,7 +323,7 @@ defmodule Opus.HostTest do
 
       assert %{"error" => "lost"} = push(fixture, %{"type" => "note"}, runner: "runner_other")
       assert %{"ok" => %{} = renewals} = renew(%{fixture | runner: "runner_other"})
-      assert renewals[fixture.attempt] == "lost"
+      assert renewals[AttemptFixtures.wire(fixture, fixture.attempt)] == "lost"
       assert Process.alive?(fixture.pid)
     end
 
@@ -362,8 +364,10 @@ defmodule Opus.HostTest do
     test "renews the caller's own attempt, carries a cancel, and names any other attempt lost" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
 
-      assert %{"ok" => %{} = renewals} = renew(fixture, [fixture.attempt, "att_other"])
-      assert %{"lease_until" => until} = renewals[fixture.attempt]
+      assert %{"ok" => %{} = renewals} =
+               renew(fixture, [AttemptFixtures.wire(fixture, fixture.attempt), "att_other"])
+
+      assert %{"lease_until" => until} = renewals[AttemptFixtures.wire(fixture, fixture.attempt)]
       assert until > now()
       assert renewals["att_other"] == "lost"
     end
@@ -579,7 +583,7 @@ defmodule Opus.HostTest do
       assert successor.fence == fixture.fence + 1
 
       assert %{"ok" => %{} = renewals} = renew(fixture)
-      assert renewals[fixture.attempt] == "lost"
+      assert renewals[AttemptFixtures.wire(fixture, fixture.attempt)] == "lost"
 
       # The takeover lapsed the attempt's row at its fence under its
       # runner: the push stops the attempt, and the complete after it is
@@ -641,7 +645,7 @@ defmodule Opus.HostTest do
         })
 
       assert %{"ok" => %{} = renewals} = renew(fixture)
-      assert renewals[attempt.attempt] == "lost"
+      assert renewals[AttemptFixtures.wire(fixture, attempt.attempt)] == "lost"
       assert %{"error" => "lost"} = push(fixture, %{"type" => "note"})
       assert %{"error" => "lost"} = complete(fixture, %{})
 
@@ -905,7 +909,8 @@ defmodule Opus.HostTest do
             %{
               "member" => Keyword.get(opts, :member, fixture.member),
               "runner" => runner,
-              "attempts" => Keyword.get(opts, :attempts, [fixture.attempt])
+              "attempts" =>
+                Keyword.get(opts, :attempts, [AttemptFixtures.wire(fixture, fixture.attempt)])
             },
             Keyword.get(opts, :args, %{})
           )
@@ -1147,10 +1152,11 @@ defmodule Opus.HostTest do
           attach: false
         )
 
-      other = Prima.UUID7.generate_id("att")
+      other = AttemptFixtures.wire(fixture, Prima.UUID7.generate_id("att"))
+      attempt = AttemptFixtures.wire(fixture, fixture.attempt)
 
-      assert %{"ok" => true} = report(fixture, attempts: [other, fixture.attempt])
-      assert %{"ok" => true} = report(fixture, attempts: [fixture.attempt, other])
+      assert %{"ok" => true} = report(fixture, attempts: [other, attempt])
+      assert %{"ok" => true} = report(fixture, attempts: [attempt, other])
       assert %{"ok" => true} = report(fixture, service: "wrk_other")
       assert %{"ok" => true} = report(fixture, boot: "boot_other")
       assert %{"error" => "lost"} = report(fixture, member: "#{fixture.member}_stale")
@@ -1186,7 +1192,11 @@ defmodule Opus.HostTest do
       assert %{"ok" => true} = report(fixture, runner: "run_other")
       assert %{"error" => "lost"} = report(fixture, key: Keys.assign_key())
 
-      forged_body = AttemptFixtures.body("renew", %{"attempts" => [fixture.attempt]})
+      forged_body =
+        AttemptFixtures.body("renew", %{
+          "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
+        })
+
       fields = %{service: @service, boot: fixture.boot, ts: now(), nonce: "n_forged"}
       {:ok, header} = Prima.WorkerAuth.report_header(dispatch_key(@service), fields, forged_body)
 
@@ -1249,7 +1259,7 @@ defmodule Opus.HostTest do
 
       held = attempt.()
 
-      # Reports that do not speak for this attempt's runner on this member
+      # Reports that do not speak for this attempt's runner in this opening
       # stop nothing.
       assert %{"error" => "lost"} = report(fixture, member: "#{fixture.member}_stale")
       assert %{"ok" => true} = report(fixture, boot: "boot_stale")
@@ -1278,6 +1288,93 @@ defmodule Opus.HostTest do
         assert %{"ok" => true} = report(fixture)
       end
     end
+  end
+
+  describe "a runner exit report with two CYFRs open" do
+    # B, beside the suite's CYFR, for these tests alone, so every other
+    # test sees the suite's CYFR alone acting (`Cyfr.Test.Instances`).
+    setup do
+      b = Cyfr.Test.Instances.open_b!()
+      _owner = Arca.Test.Sandbox.owner!(b, %{})
+      {:ok, a: instance(), b: b}
+    end
+
+    # The CYFR sorted first fails its read (its attempts table renamed in
+    # the test's transaction): the attempts the report names in the one
+    # after it still settle there.
+    test "settles each attempt in the CYFR it names, whatever another answers",
+         %{a: a, b: b} do
+      [failing, after_it] = Enum.sort_by([a, b], & &1.id)
+      attempt = "att_two_cyfrs_exit_#{System.unique_integer([:positive])}"
+      stopper = stopper!(after_it, attempt)
+
+      Arca.Instance.bind(failing, fn ->
+        Arca.Repo.query!("ALTER TABLE execution_attempts RENAME TO execution_attempts_unread")
+      end)
+
+      named = [Wire.encode(failing, attempt), Wire.encode(after_it, attempt)]
+
+      assert {:error, :unavailable} =
+               Opus.Host.runner_exited(@two_cyfrs_report, "run_two_cyfrs", named, nil, nil)
+
+      assert_received {:stopped, ^stopper}
+    end
+
+    test "settles nothing in a CYFR it does not name", %{a: a, b: b} do
+      attempt = "att_two_cyfrs_exit_#{System.unique_integer([:positive])}"
+      in_a = stopper!(a, attempt)
+      in_b = stopper!(b, attempt)
+
+      assert :ok =
+               Opus.Host.runner_exited(
+                 @two_cyfrs_report,
+                 "run_two_cyfrs",
+                 [Wire.encode(b, attempt)],
+                 nil,
+                 nil
+               )
+
+      assert_received {:stopped, ^in_b}
+      refute_received {:stopped, ^in_a}
+    end
+
+    @tag :capture_log
+    test "a report naming another opening's attempts under this one's member is lost",
+         %{b: b} do
+      fixture =
+        AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
+
+      assert %{"error" => "lost"} =
+               report(fixture, attempts: [Wire.encode(b, fixture.attempt)])
+
+      assert Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, fixture.attempt).claimed_by ==
+               fixture.runner
+    end
+  end
+
+  # A process registered as `instance`'s attempt `attempt` is, until the
+  # test ends, that tells the test when it is stopped.
+  defp stopper!(instance, attempt) do
+    test = self()
+    execution = "exe_two_cyfrs_#{System.unique_integer([:positive])}"
+
+    stopper =
+      spawn(fn ->
+        {:ok, _owner} = Registry.register(Opus.Attempt.Registry, execution, {instance, attempt})
+        send(test, {:registered, self()})
+
+        receive do
+          {:"$gen_call", from, {:stop_unclosed, ^attempt, _holder}} ->
+            # Told before the reply: the report returns on the reply, and
+            # the test reads its mailbox at once.
+            send(test, {:stopped, self()})
+            GenServer.reply(from, :ok)
+        end
+      end)
+
+    assert_receive {:registered, ^stopper}, 5_000
+    on_exit(fn -> Process.exit(stopper, :kill) end)
+    stopper
   end
 
   describe "an attached request" do
@@ -1362,7 +1459,7 @@ defmodule Opus.HostTest do
         assert id == args["call_id"]
       end
 
-      # A control plane that is not the member the call is addressed to
+      # A control plane that is not the opening the call is addressed to
       # answers it as every host call: lost, with nothing decided.
       body = :attached_fetch |> WorkerWire.request_body(args) |> Jason.encode!()
 
@@ -1483,13 +1580,18 @@ defmodule Opus.HostTest do
         AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), service_id: @service)
 
       assert %{"v" => 4, "op" => "runner_exited", "args" => args} = Jason.decode!(report["body"])
-      args = %{args | "runner" => fixture.runner, "attempts" => [fixture.attempt]}
+
+      args = %{
+        args
+        | "runner" => fixture.runner,
+          "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
+      }
 
       cross = report["cross_member"]
       %{"args" => %{"member" => other}} = Jason.decode!(cross["body"])
       refute other == fixture.member
 
-      # The report the vector's peer sends: another member than this one.
+      # The report the vector's other opening sends: another member than this one.
       assert Jason.decode!(~s({"v":4,"error":"#{cross["error"]}"})) ==
                report_of(fixture, %{args | "member" => other})
 
@@ -1517,7 +1619,7 @@ defmodule Opus.HostTest do
           args
           | "member" => fixture.member,
             "runner" => fixture.runner,
-            "attempts" => [fixture.attempt]
+            "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
         }
       end
 
@@ -1801,6 +1903,7 @@ defmodule Opus.HostTest do
         select: e.id
       )
     )
+    |> Enum.map(&AttemptFixtures.wire(fixture, &1))
   end
 
   # A root authority at `r:local.connection-root`, pinned to a live
@@ -1942,7 +2045,9 @@ defmodule Opus.HostTest do
   # The vector's args, with the attempt and the execution they name bound to
   # the live attempt's.
   defp rebound("attach", _args, fixture), do: %{"assignment" => fixture.assignment}
-  defp rebound("renew", _args, fixture), do: %{"attempts" => [fixture.attempt, "att_other"]}
+
+  defp rebound("renew", _args, fixture),
+    do: %{"attempts" => [AttemptFixtures.wire(fixture, fixture.attempt), "att_other"]}
 
   defp rebound(op, %{"outcome" => outcome}, fixture) when op in ["complete", "fail"],
     do: %{"outcome" => Map.merge(outcome, names_of(fixture))}
@@ -1964,8 +2069,8 @@ defmodule Opus.HostTest do
 
   defp names_of(fixture) do
     %{
-      "execution_id" => fixture.execution_id,
-      "attempt" => fixture.attempt,
+      "execution_id" => AttemptFixtures.wire(fixture, fixture.execution_id),
+      "attempt" => AttemptFixtures.wire(fixture, fixture.attempt),
       "fence" => fixture.fence
     }
   end
@@ -1993,7 +2098,7 @@ defmodule Opus.HostTest do
 
   defp answered("renew", %{"ok" => renewals}, %{"ok" => wire}, fixture, _before) do
     assert [%{"lease_until" => _}, "lost"] = wire |> Map.values() |> Enum.sort_by(&is_binary/1)
-    assert %{"lease_until" => until} = renewals[fixture.attempt]
+    assert %{"lease_until" => until} = renewals[AttemptFixtures.wire(fixture, fixture.attempt)]
     assert is_integer(until) and renewals["att_other"] == "lost"
   end
 

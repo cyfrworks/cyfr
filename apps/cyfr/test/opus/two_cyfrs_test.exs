@@ -67,45 +67,6 @@ defmodule Opus.TwoCyfrsTest do
              Opus.Events.since(b, id, {0, 0}, by_b.athanor_id)
   end
 
-  # The CYFR sorted first fails its read (its attempts table renamed in
-  # the test's transaction): the report still reaches the one after it.
-  test "a runner's exit reaches every acting CYFR when one of them cannot read its attempts",
-       %{a: a, b: b} do
-    [failing, after_it] = Enum.sort_by([a, b], & &1.id)
-    attempt = "att_two_cyfrs_exit_#{System.unique_integer([:positive])}"
-    test = self()
-
-    stopper =
-      spawn(fn ->
-        {:ok, _owner} =
-          Registry.register(Opus.Attempt.Registry, execution_id(), {after_it, attempt})
-
-        send(test, {:registered, self()})
-
-        receive do
-          {:"$gen_call", from, {:stop_unclosed, ^attempt, _holder}} ->
-            # Told before the reply: the report returns on the reply, and the
-            # test reads its mailbox at once.
-            send(test, {:stopped, attempt})
-            GenServer.reply(from, :ok)
-        end
-      end)
-
-    assert_receive {:registered, ^stopper}, 5_000
-    on_exit(fn -> Process.exit(stopper, :kill) end)
-
-    Arca.Instance.bind(failing, fn ->
-      Arca.Repo.query!("ALTER TABLE execution_attempts RENAME TO execution_attempts_unread")
-    end)
-
-    report = %{service: "wrk_two_cyfrs", boot: "boot_two_cyfrs"}
-
-    assert {:error, :unavailable} =
-             Opus.Host.runner_exited(report, "run_two_cyfrs", [attempt], nil, nil)
-
-    assert_received {:stopped, ^attempt}
-  end
-
   test "an attempt is found in the CYFR it runs in and in no other", %{a: a, b: b} do
     id = execution_id()
     pid = registered!(Opus.Attempt.Registry, id, {a, "att_two_cyfrs"})

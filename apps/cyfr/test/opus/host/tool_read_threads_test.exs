@@ -241,18 +241,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
                "child_key" => "ck_#{System.unique_integer([:positive])}"
              })
 
-    assert %{"assignment" => token, "attempt_keys" => sealed} = answer
-    {:ok, keys} = Prima.WorkerAuth.open_attempt_keys(fixture.keys.seal, sealed)
-    {:ok, assignment} = Prima.Assignment.read(token)
-
-    keys.attempt
-    |> Map.merge(%{
-      boot: fixture.boot,
-      runner: fixture.runner,
-      member: assignment.member,
-      keys: keys,
-      call_key: keys.call
-    })
+    Cyfr.Test.HostCaller.child(fixture, answer)
   end
 
   defp read_threads(fixture) do

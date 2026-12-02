@@ -633,16 +633,16 @@ defmodule Cyfr.SharedLimitsTest do
   # ---------------------------------------------------------------------------
 
   # A runner exit report to the host listener, signed as `service` signs
-  # it for its `boot`, naming this member, `runner` and `attempts`.
+  # it for its `boot`, naming this CYFR's opening, `runner` and `attempts`.
   defp exit_report(service, boot, runner, attempts) do
     body =
       Jason.encode!(%{
         "v" => 4,
         "op" => "runner_exited",
         "args" => %{
-          "member" => Keys.member(),
+          "member" => Keys.member(Arca.Test.SuiteBoot.instance()),
           "runner" => runner,
-          "attempts" => attempts
+          "attempts" => Enum.map(attempts, &wire/1)
         }
       })
 
@@ -666,4 +666,7 @@ defmodule Cyfr.SharedLimitsTest do
 
     {status, Jason.decode!(answer)}
   end
+
+  # An attempt of the suite's CYFR as the worker names it.
+  defp wire(attempt), do: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), attempt)
 end

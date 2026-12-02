@@ -55,11 +55,13 @@ defmodule Opus.MemoryTest do
     row
   end
 
+  # A counter as the keeper reports it: its athanor (one of the suite's
+  # CYFR's) named as the worker was sent it.
   defp counter(rev, athanor, opts) do
     %{
       rev: rev,
       day: Keyword.get(opts, :day, Date.utc_today()),
-      athanor: athanor,
+      athanor: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), athanor),
       kind: Keyword.get(opts, :kind, "program"),
       subject: Keyword.get(opts, :subject),
       bytes: Keyword.get(opts, :bytes, 0),

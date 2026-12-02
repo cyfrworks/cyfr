@@ -112,6 +112,7 @@ defmodule Opus.WorkerWatch do
 
   alias Arca.JobClaims
   alias Opus.{Attempt, Lapse, WorkerClient}
+  alias Prima.Instance.Wire
   alias Prima.WorkerAPI
 
   @kind "worker_watch"
@@ -213,7 +214,7 @@ defmodule Opus.WorkerWatch do
     {:noreply, state}
   end
 
-  # A clean stop gives up every watch this member holds, so a successor
+  # A clean stop gives up every watch this BEAM holds, so a successor
   # takes it at once instead of waiting a lease out. `detail` is left
   # exactly as it stands, which is what the successor inherits.
   @impl true
@@ -276,13 +277,24 @@ defmodule Opus.WorkerWatch do
       cyfr = state |> view(instance) |> named_for(owner)
 
       cyfr =
-        if heard?(answer, id), do: heard(cyfr, id, elem(answer, 1)), else: missed(cyfr, id)
+        if heard?(answer, id),
+          do: heard(cyfr, id, own(elem(answer, 1), instance)),
+          else: missed(cyfr, id)
 
       keep(state, cyfr)
     else
       _none_acts -> state
     end
   end
+
+  # A status names its attempts as the worker was sent them, each naming
+  # its CYFR (`Prima.Instance.Wire`): a CYFR hears its own, by their local
+  # ids, and none of another's.
+  defp own(%{attempts: attempts} = status, %Prima.Instance{id: id}),
+    do: %{
+      status
+      | attempts: for(wire <- attempts, {:ok, {^id, local}} <- [Wire.decode(wire)], do: local)
+    }
 
   # The watch's state as one CYFR's landing reads it: the settings and
   # what it knows of that CYFR, fresh for an opening it has not seen.
@@ -327,7 +339,7 @@ defmodule Opus.WorkerWatch do
   defp heard?(_answer, _id), do: false
 
   # ---------------------------------------------------------------------------
-  # A status this member heard
+  # A status this BEAM heard
   # ---------------------------------------------------------------------------
 
   defp heard(state, id, %{boot: boot, attempts: attempts}) do
@@ -346,9 +358,9 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # The claim to write this status under: the one this member already
+  # The claim to write this status under: the one this BEAM already
   # holds, or a row that is free — no row, or one whose lease ran out.
-  # A live claim of a peer is not taken.
+  # A live claim of another BEAM is not taken.
   defp take(state, nil, id, _now),
     do: JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms)
 
@@ -384,7 +396,7 @@ defmodule Opus.WorkerWatch do
           _unavailable -> state
         end
 
-      # A peer holds the row. Nothing issued under the old claim may land,
+      # Another BEAM holds the row. Nothing issued under the old claim may land,
       # and asking again would take it from a live holder.
       _taken_or_unavailable ->
         state |> drop(id) |> put_attempts(id, attempts)
@@ -425,7 +437,7 @@ defmodule Opus.WorkerWatch do
   end
 
   # ---------------------------------------------------------------------------
-  # An answer this member did not hear
+  # An answer this BEAM did not hear
   # ---------------------------------------------------------------------------
 
   defp missed(state, id) do
@@ -441,8 +453,8 @@ defmodule Opus.WorkerWatch do
   end
 
   # A miss never takes a live watch, nor one inside its grace: taking one
-  # is what a member that CAN hear the worker does, and a member that took
-  # the watch on a miss could count against a peer that is hearing the
+  # is what a BEAM that CAN hear the worker does, and a BEAM that took
+  # the watch on a miss could count against another BEAM that is hearing the
   # worker perfectly well. Nor does it open a watch no status ever opened.
   defp count(state, id, nil, _now), do: drop(state, id)
 
@@ -452,13 +464,13 @@ defmodule Opus.WorkerWatch do
         bump(state, id, row)
 
       live?(row, now) ->
-        # The watch is a peer's, live. Its count is the store's; this
-        # member's own unheard answers are its own business.
+        # The watch is another BEAM's, live. Its count is the store's; this
+        # BEAM's own unheard answers are its own business.
         adopt(state, id, row)
 
-      # Past the lease, and past a whole further lease of grace. No peer
+      # Past the lease, and past a whole further lease of grace. No other BEAM
       # that can hear this worker has taken the row in two poll intervals,
-      # so there is none: this member takes the row back, its own or the
+      # so there is none: this BEAM takes the row back, its own or the
       # one an earlier opening of this CYFR left, inherits the count from
       # `detail` and goes on raising it. Without this a worker nobody can
       # reach would never be lapsed.
@@ -470,8 +482,8 @@ defmodule Opus.WorkerWatch do
         end
 
       # Past the lease, inside the grace: the count stands still. This is
-      # what a peer that can hear the worker uses to take the row over and
-      # reset it, and it is why a partitioned member cannot reach the
+      # what another BEAM that can hear the worker uses to take the row over and
+      # reset it, and it is why a partitioned BEAM cannot reach the
       # threshold.
       true ->
         adopt(state, id, row)
@@ -479,9 +491,9 @@ defmodule Opus.WorkerWatch do
   end
 
   # One more consecutive miss against the recorded boot, written without
-  # renewing: `record/3` lands while the row still names this member at
+  # renewing: `record/3` lands while the row still names this BEAM at
   # this fence, so the count survives a takeover, and the lease stays
-  # where it was, so the watch moves away from a member that misses.
+  # where it was, so the watch moves away from a BEAM that misses.
   defp bump(state, id, claim) do
     recorded = detail(claim)
     misses = recorded.misses + 1
@@ -545,7 +557,7 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # The attempts of `instance` open on this member: `Opus.Attempt`
+  # The attempts of `instance` open on this BEAM: `Opus.Attempt`
   # registers each under its execution's id, with its CYFR and the
   # attempt's id as the value.
   defp open_attempts(instance) do
@@ -622,7 +634,7 @@ defmodule Opus.WorkerWatch do
   end
 
   # ---------------------------------------------------------------------------
-  # This member's view
+  # This BEAM's view
   # ---------------------------------------------------------------------------
 
   defp seen(state, id), do: Map.fetch!(state.seen, id)
@@ -645,7 +657,7 @@ defmodule Opus.WorkerWatch do
     })
   end
 
-  # This member holds no claim, and knows nothing of the store's record.
+  # This BEAM holds no claim, and knows nothing of the store's record.
   defp drop(state, id), do: put_seen(state, id, %{seen(state, id) | claimed: false})
 
   defp unheard,
@@ -692,8 +704,8 @@ defmodule Opus.WorkerWatch do
 
   # The bounds the watch runs on, read once as it starts: each one the
   # caller fixed, else the operator's, which the boot read. The lease is
-  # twice the poll interval unless fixed, so a member that hears the worker
-  # renews with a whole poll of headroom and a member that stops hearing
+  # twice the poll interval unless fixed, so a BEAM that hears the worker
+  # renews with a whole poll of headroom and a BEAM that stops hearing
   # loses the watch after two polls at the most. See the module doc.
   defp bounded(fixed, state) do
     poll_ms = Keyword.get_lazy(fixed, :poll_ms, &Cyfr.RuntimeConfig.worker_watch_poll_ms/0)

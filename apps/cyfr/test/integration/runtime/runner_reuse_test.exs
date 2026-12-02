@@ -160,6 +160,9 @@ defmodule Cyfr.RunnerReuseTest do
   defp runner_of(ctx, id),
     do: Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id).claimed_by
 
-  defp attempt_of(ctx, id),
-    do: Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id).attempt
+  # The attempt of `id`, as the runtime names it.
+  defp attempt_of(ctx, id) do
+    attempt = Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id).attempt
+    Prima.Instance.Wire.encode(ctx.instance, attempt)
+  end
 end
