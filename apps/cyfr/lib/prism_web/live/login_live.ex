@@ -11,7 +11,8 @@ defmodule PrismWeb.LoginLive do
   token (`Sanctum.SignIn.request/4`), and the page sends the browser to the
   account pages with it (`account:hop`, the system layer's hop), at the
   sign page or the new-account page. Minting
-  is bounded per address, per node, before anything else is read; an
+  is bounded per address, one bound for the whole server whichever CYFR
+  the page is at, before anything else is read; an
   opening that does not hold the lease mints nothing.
 
   **The return.** The account pages send the browser back to `/login`
@@ -91,8 +92,9 @@ defmodule PrismWeb.LoginLive do
   alias PrismWeb.Ops
 
   # Requests per address: the page is reached over the LiveView socket,
-  # which passes no rate-limit plug, so this is its per-address bound, per
-  # node, before any directory is read.
+  # which passes no rate-limit plug, so this is its per-address bound, one
+  # for the whole server whichever CYFR the page is at, before any
+  # directory is read.
   @starts 30
   @window_ms 60_000
   @ticket_ttl_ms 60_000
@@ -225,7 +227,14 @@ defmodule PrismWeb.LoginLive do
   end
 
   defp answered(socket, {:ok, %{purpose: :sign_in, session_token: token}}) do
-    ticket = mint_ticket(token, socket.assigns.browser_binding, socket.assigns.entry)
+    ticket =
+      mint_ticket(
+        socket.assigns.instance,
+        token,
+        socket.assigns.browser_binding,
+        socket.assigns.entry
+      )
+
     redirect(socket, to: ~p"/auth/passkey/complete/#{ticket}")
   end
 
@@ -260,7 +269,7 @@ defmodule PrismWeb.LoginLive do
   def handle_async(:answer, {:ok, outcome}, socket),
     do: {:noreply, socket |> assign(:checking, false) |> answered(outcome)}
 
-  # Only the node's shutdown stops it (`run_to_end/1`).
+  # Only the server stopping ends it (`run_to_end/1`).
   def handle_async(:answer, {:exit, reason}, socket) do
     Logger.warning("[LoginLive] an answer's check exited: " <> Prima.LoggerContext.shape(reason))
     {:noreply, socket |> assign(:checking, false) |> assign(:error, @unavailable)}
@@ -480,12 +489,13 @@ defmodule PrismWeb.LoginLive do
   # A one-time ticket bound to this browser and to the entry the page came
   # in by, which sets the session's cookie (`PrismWeb.PasskeyController`).
   # Without the binding the ticket would be a bearer credential for a
-  # whole session.
-  defp mint_ticket(token, browser_binding, entry) do
+  # whole session. Its key names this CYFR, so the ticket is found at no
+  # other's address.
+  defp mint_ticket(instance, token, browser_binding, entry) do
     ticket = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
     Arca.Cache.put(
-      {:login_passkey_ticket, ticket},
+      PrismWeb.PasskeyController.ticket_key(instance, ticket),
       %{session_token: token, browser_binding: browser_binding, entry: entry},
       @ticket_ttl_ms
     )

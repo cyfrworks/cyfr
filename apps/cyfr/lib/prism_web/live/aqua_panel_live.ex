@@ -1039,15 +1039,19 @@ defmodule PrismWeb.AquaPanelLive do
         {live_render(@socket, PrismWeb.ThreadPaneLive,
           id: "aqua-panel-pane",
           container: {:div, class: "flex min-h-0 flex-1 flex-col"},
-          session: %{
-            "athanor_id" => @athanor.id,
-            "thread_id" => @thread && @thread.id,
-            "ui_mode" => @ui_mode,
-            "room_feed" => @room_feed,
-            "room" => @room,
-            "entry" => @request_entry,
-            "peer" => @request_peer
-          }
+          session:
+            Map.merge(
+              %{
+                "athanor_id" => @athanor.id,
+                "thread_id" => @thread && @thread.id,
+                "ui_mode" => @ui_mode,
+                "room_feed" => @room_feed,
+                "room" => @room,
+                "entry" => @request_entry,
+                "peer" => @request_peer
+              },
+              CyfrWeb.ContextGuard.view_session(@instance)
+            )
         )}
       </aside>
 

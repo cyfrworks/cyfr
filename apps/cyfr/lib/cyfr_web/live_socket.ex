@@ -12,6 +12,11 @@ defmodule CyfrWeb.LiveSocket do
   read its cookie. And once that CYFR drains (`drain/1`), every connect to
   it is refused, on a new connection or on one already open.
 
+  A socket's process registers in `CyfrWeb.LiveInstances` under the
+  opening it was admitted for, so `disconnect/1` ends one opening's
+  sockets and no other's, and an upload joins only on the CYFR whose page
+  signed its token (`CyfrWeb.UploadChannel`).
+
   The socket hands the instance it was admitted for to every LiveView it
   mounts, as `:instance` in the `connect_info` LiveView builds each one's
   socket from (`CyfrWeb.Ingress.instance!/1` reads it): a transport
@@ -25,8 +30,8 @@ defmodule CyfrWeb.LiveSocket do
   accepting (`Cyfr.Application.prep_stop/1`). Closing the listening port refuses a
   new connection, but the connections already open stay open through the
   drain, idle keep-alive ones included. With every
-  connect refused here too, a tab that rejoins reaches another member or
-  the restarted server, never the node that is stopping.
+  connect refused here too, a tab that rejoins reaches the restarted
+  server, never the one that is stopping.
   """
 
   use Phoenix.Socket
@@ -34,13 +39,15 @@ defmodule CyfrWeb.LiveSocket do
 
   alias Cyfr.Instances.Registry, as: Openings
 
-  channel "lvu:*", Phoenix.LiveView.UploadChannel
+  channel "lvu:*", CyfrWeb.UploadChannel
   channel "lv:*", Phoenix.LiveView.Channel
 
   @impl Phoenix.Socket
   def connect(params, socket, connect_info) do
     with {:ok, instance} <- CyfrWeb.Ingress.admit_connect(connect_info),
          false <- draining?(instance) do
+      :ok = CyfrWeb.LiveInstances.register(:socket, instance)
+
       Phoenix.LiveView.Socket.connect(
         params,
         Phoenix.Socket.assign(socket, :instance, instance),
@@ -68,4 +75,18 @@ defmodule CyfrWeb.LiveSocket do
   @spec draining?(Prima.Instance.t()) :: boolean()
   def draining?(%Prima.Instance{id: id, activation: activation}),
     do: Openings.meta({:draining, id}) == {:ok, activation}
+
+  @doc """
+  End every socket `instance`'s opening holds, and no other's: each socket
+  of that CYFR and activation (`CyfrWeb.LiveInstances`) is told
+  `"disconnect"`, which Phoenix's socket stops on, ending its LiveViews and
+  returning its gate ticket. A tab reconnects as any other does, and is
+  admitted or refused by its CYFR's gate then. The sockets carry no id, so
+  no broadcast by id could reach them.
+  """
+  @spec disconnect(Prima.Instance.t()) :: :ok
+  def disconnect(%Prima.Instance{} = instance) do
+    message = %Phoenix.Socket.Broadcast{topic: nil, event: "disconnect", payload: %{}}
+    Enum.each(CyfrWeb.LiveInstances.pids(:socket, instance), &send(&1, message))
+  end
 end

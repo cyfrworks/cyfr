@@ -356,7 +356,7 @@ defmodule Cyfr.ConsentPreviewRenderTest do
 
     {:ok, view, _html} =
       live_isolated(conn, Cyfr.ConsentPreviewRenderTest.Host,
-        session: %{"athanor_id" => athanor.id}
+        session: PrismWeb.ConnCase.view_session(%{"athanor_id" => athanor.id})
       )
 
     preview = preview()

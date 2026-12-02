@@ -142,7 +142,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   defp screen!(%{conn: conn, athanor: athanor}, session \\ %{}) do
     {:ok, view, _html} =
       live_isolated(conn, Host,
-        session: Map.merge(%{"athanor_id" => athanor.id, "test" => self()}, session)
+        session: view_session(Map.merge(%{"athanor_id" => athanor.id, "test" => self()}, session))
       )
 
     view
@@ -1195,7 +1195,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       refute Sanctum.Pairing.can_confirm?(guest)
 
       {:ok, guest_view, _html} =
-        live_isolated(setup.conn, GuestHost, session: %{"context" => guest})
+        live_isolated(setup.conn, GuestHost, session: view_session(%{"context" => guest}))
 
       {_run, unconfirmable} =
         Q.open!(setup.ctx, setup.reagent, request: %{action: "delete_rows"})
