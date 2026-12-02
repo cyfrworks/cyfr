@@ -21,8 +21,8 @@ defmodule Arca.DecisionLogTest do
     n = System.unique_integer([:positive])
 
     {:ok,
-     actor: %{Prima.Actor.in_athanor("ath_decisions_#{n}") | user_id: "usr_#{n}"},
-     other: %{Prima.Actor.in_athanor("ath_decisions_other_#{n}") | user_id: "usr_other_#{n}"},
+     actor: %{Arca.Test.Actor.in_athanor("ath_decisions_#{n}") | user_id: "usr_#{n}"},
+     other: %{Arca.Test.Actor.in_athanor("ath_decisions_other_#{n}") | user_id: "usr_other_#{n}"},
      n: n}
   end
 
@@ -49,7 +49,7 @@ defmodule Arca.DecisionLogTest do
     )
   end
 
-  defp admin, do: %{Prima.Actor.system() | platform_admin: true}
+  defp admin, do: %{Arca.Test.Actor.platform() | platform_admin: true}
 
   # The rows each read of decision_logs for `call_id` returned while `fun`
   # ran, in whichever process ran it (the writers are processes of their
@@ -216,7 +216,7 @@ defmodule Arca.DecisionLogTest do
       assert :ok = DecisionLog.append(actor, decision, mcp_log: projection)
 
       assert {:ok, [log]} =
-               Arca.McpLog.list(Prima.Actor.in_athanor(actor.athanor_id),
+               Arca.McpLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
                  request_id: decision.request_id
                )
 
@@ -232,7 +232,7 @@ defmodule Arca.DecisionLogTest do
                )
 
       assert {:ok, [%{status: "success", duration_ms: 3}]} =
-               Arca.McpLog.list(Prima.Actor.in_athanor(actor.athanor_id),
+               Arca.McpLog.list(Arca.Test.Actor.in_athanor(actor.athanor_id),
                  request_id: decision.request_id
                )
     end
@@ -403,7 +403,7 @@ defmodule Arca.DecisionLogTest do
     end
 
     test "refuse an actor with no tenant before any query" do
-      actor = %Prima.Actor{athanor_id: nil}
+      actor = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
       assert {:error, :no_athanor} = DecisionLog.get(actor, "call_x")
       assert {:error, :no_athanor} = DecisionLog.list(actor)
       assert {:error, :no_athanor} = DecisionLog.correlate(actor, "req_x")
@@ -419,7 +419,7 @@ defmodule Arca.DecisionLogTest do
       assert {:error, :forbidden} = DecisionLog.get_global(actor, decision.call_id)
       assert {:error, :forbidden} = DecisionLog.list_global(actor)
       # The server's own actor reads across tenants, and still is no admin.
-      assert {:error, :forbidden} = DecisionLog.list_global(Prima.Actor.system())
+      assert {:error, :forbidden} = DecisionLog.list_global(Arca.Test.Actor.platform())
 
       assert {:ok, %{call_id: call_id}} = DecisionLog.get_global(admin(), decision.call_id)
       assert call_id == decision.call_id
@@ -484,11 +484,11 @@ defmodule Arca.DecisionLogTest do
 
       assert {:error, :forbidden} =
                DecisionLog.purge_global(
-                 %{Prima.Actor.system() | athanor_id: actor.athanor_id, scope: :athanor},
+                 %{Arca.Test.Actor.platform() | athanor_id: actor.athanor_id, scope: :athanor},
                  cutoff
                )
 
-      assert {:ok, purged} = DecisionLog.purge_global(Prima.Actor.system(), cutoff)
+      assert {:ok, purged} = DecisionLog.purge_global(Arca.Test.Actor.platform(), cutoff)
       assert purged >= 1
       assert {:error, :not_found} = DecisionLog.get_global(admin(), host_old.call_id)
       assert {:ok, _} = DecisionLog.get_global(admin(), host_fresh.call_id)
@@ -562,7 +562,7 @@ defmodule Arca.DecisionLogBudgetTest do
       Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
     end)
 
-    {:ok, call_id: call_id, actor: Prima.Actor.in_athanor("ath_budget")}
+    {:ok, call_id: call_id, actor: Arca.Test.Actor.in_athanor("ath_budget")}
   end
 
   # Linked, so a failing assertion takes the lock down with the test.

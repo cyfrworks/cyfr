@@ -29,25 +29,29 @@ defmodule Arca.Retention.FileOffersTest do
         user_id = "usr_rfo_#{tag}#{n}"
 
         {:ok, athanor} =
-          Arca.Athanors.insert(Prima.Actor.system(), %{
+          Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
             name: "Retention #{tag} #{n}",
             slug: "retention-offers-#{tag}-#{n}",
             owner_user_id: user_id,
             created_by: "system"
           })
 
-        %Prima.Actor{athanor_id: athanor.id, user_id: user_id}
+        %Prima.Actor{
+          instance: Arca.Test.Actor.instance(),
+          athanor_id: athanor.id,
+          user_id: user_id
+        }
       end
 
     {:ok, thread} =
-      Arca.SharedThreads.create(Prima.Actor.system(), %{
+      Arca.SharedThreads.create(Arca.Test.Actor.platform(), %{
         title: "Retention #{n}",
         created_by: sender.user_id
       })
 
     {:ok, _} =
       Arca.SharedThreadMembers.seat(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         thread.id,
         recipient.user_id,
         sender.user_id
@@ -68,7 +72,7 @@ defmodule Arca.Retention.FileOffersTest do
       :telemetry.detach(handler)
 
       for who <- [sender, recipient] do
-        File.rm_rf(Arca.Adapters.Local.build_path(Prima.Actor.in_athanor(who.athanor_id), []))
+        File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), []))
       end
     end)
 
@@ -204,7 +208,8 @@ defmodule Arca.Retention.FileOffersTest do
              Arca.put(sender, ["payloads", "receipts", "ofr_x", "a.txt"], "x")
   end
 
-  defp sweeper(who), do: %{Prima.Actor.system() | athanor_id: who.athanor_id, scope: :athanor}
+  defp sweeper(who),
+    do: %{Arca.Test.Actor.platform() | athanor_id: who.athanor_id, scope: :athanor}
 
   defp offer!(sender, recipient, name) do
     :ok = Arca.put(sender, ["data", "docs", name], "bytes-of-#{name}")

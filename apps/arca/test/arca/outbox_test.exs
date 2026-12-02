@@ -23,7 +23,7 @@ defmodule Arca.OutboxTest do
     {:ok, athanor: "ath_outbox_#{n}", neighbour: "ath_outbox_n_#{n}"}
   end
 
-  defp actor(athanor), do: Prima.Actor.in_athanor(athanor)
+  defp actor(athanor), do: Arca.Test.Actor.in_athanor(athanor)
 
   defp record(athanor, attrs \\ %{}) do
     occurrence =

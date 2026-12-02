@@ -36,7 +36,14 @@ defmodule Arca.StorageProjectionChangesTest do
 
     athanor = "ath_changes_#{System.unique_integer([:positive])}"
     key = "local/r/unit-#{System.unique_integer([:positive])}/1.0.0"
-    {:ok, actor: %Prima.Actor{athanor_id: athanor, user_id: "usr_changes"}, key: key}
+
+    {:ok,
+     actor: %Prima.Actor{
+       instance: Arca.Test.Actor.instance(),
+       athanor_id: athanor,
+       user_id: "usr_changes"
+     },
+     key: key}
   end
 
   defp identity(revision) do
@@ -319,7 +326,12 @@ defmodule Arca.StorageProjectionChangesTest do
     test "pending_athanors/2 names an athanor behind its epoch, to a platform-scope actor alone",
          %{actor: actor, key: key} do
       generation = commit!(actor, key, "rev_1")
-      platform = %Prima.Actor{scope: :platform, system: true}
+
+      platform = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        scope: :platform,
+        system: true
+      }
 
       assert {:ok, behind} = StorageProjectionChanges.pending_athanors(platform, limit: 100_000)
       assert actor.athanor_id in behind
@@ -390,7 +402,9 @@ defmodule Arca.StorageProjectionChangesTest do
       assert standing(actor).epoch == epoch
 
       assert {:error, :no_athanor} =
-               StorageProjectionChanges.prune_acknowledged_tombstones(%Prima.Actor{}, @root,
+               StorageProjectionChanges.prune_acknowledged_tombstones(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance()},
+                 @root,
                  before: later,
                  dry_run: true
                )
@@ -399,7 +413,10 @@ defmodule Arca.StorageProjectionChangesTest do
 
   describe "refusals" do
     test "an actor without an athanor is refused before any query", %{key: key} do
-      for nobody <- [%Prima.Actor{athanor_id: nil}, %Prima.Actor{athanor_id: ""}] do
+      for nobody <- [
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil},
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""}
+          ] do
         assert {:error, :no_athanor} = StorageProjectionChanges.snapshot(nobody, @root)
 
         assert {:error, :no_athanor} =

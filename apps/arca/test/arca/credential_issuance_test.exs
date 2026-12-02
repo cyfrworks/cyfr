@@ -54,7 +54,7 @@ defmodule Arca.CredentialIssuanceTest do
   ]
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp admit, do: fn _rows -> :ok end
 
   setup do
@@ -258,7 +258,7 @@ defmodule Arca.CredentialIssuanceTest do
         Task.async(fn ->
           unboxed(fn ->
             Arca.ApiKeyStorage.rotate_key(
-              Prima.Actor.in_athanor(athanor_id),
+              Arca.Test.Actor.in_athanor(athanor_id),
               attrs.name,
               :crypto.hash(:sha256, "rotated"),
               "cyfr_sk_rot",
@@ -302,7 +302,7 @@ defmodule Arca.CredentialIssuanceTest do
       # What a rotation rotates, written while the slot is still held.
       key = key_attrs(user_id, athanor_id)
       hook = webhook_attrs(user_id, athanor_id)
-      actor = Prima.Actor.in_athanor(athanor_id)
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
 
       {:ok, entry} =
         unboxed(fn ->
@@ -494,7 +494,7 @@ defmodule Arca.CredentialIssuanceTest do
         Task.async(fn ->
           unboxed(fn ->
             Arca.ApiKeyStorage.rotate_key(
-              Prima.Actor.in_athanor(athanor_id),
+              Arca.Test.Actor.in_athanor(athanor_id),
               attrs.name,
               rotated,
               "cyfr_sk_rot",
@@ -605,7 +605,10 @@ defmodule Arca.CredentialIssuanceTest do
       # it takes the write lock.
       assert {:ok, %{standing: "revoked"}} =
                unboxed(fn ->
-                 Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), device.client_id)
+                 Arca.PairedClients.revoke(
+                   Arca.Test.Actor.in_athanor(athanor_id),
+                   device.client_id
+                 )
                end)
 
       send(holder, :release)
@@ -638,7 +641,7 @@ defmodule Arca.CredentialIssuanceTest do
         Task.async(fn ->
           unboxed(fn ->
             send(test, :revoker)
-            Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), device.client_id)
+            Arca.PairedClients.revoke(Arca.Test.Actor.in_athanor(athanor_id), device.client_id)
           end)
         end)
 
@@ -677,7 +680,7 @@ defmodule Arca.CredentialIssuanceTest do
     grace = DateTime.add(DateTime.utc_now(), 3600, :second)
 
     {&Arca.WebhookStorage.rotate_secret(
-       Prima.Actor.in_athanor(athanor_id),
+       Arca.Test.Actor.in_athanor(athanor_id),
        attrs.name,
        "rotated-secret",
        grace,
@@ -694,7 +697,7 @@ defmodule Arca.CredentialIssuanceTest do
   end
 
   defp other_write(:vault_put, _user_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Arca.Test.Actor.in_athanor(athanor_id)
     name = "glass-entry-#{System.unique_integer([:positive])}"
 
     {&Arca.VaultStorage.put(
@@ -705,7 +708,7 @@ defmodule Arca.CredentialIssuanceTest do
   end
 
   defp other_write(:vault_commit, _user_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Arca.Test.Actor.in_athanor(athanor_id)
     name = "glass-entry-#{System.unique_integer([:positive])}"
 
     {:ok, entry} =
@@ -792,7 +795,10 @@ defmodule Arca.CredentialIssuanceTest do
 
         assert {:ok, %{standing: "revoked"}} =
                  unboxed(fn ->
-                   Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), device.client_id)
+                   Arca.PairedClients.revoke(
+                     Arca.Test.Actor.in_athanor(athanor_id),
+                     device.client_id
+                   )
                  end)
 
         send(holder, :release)
@@ -821,7 +827,7 @@ defmodule Arca.CredentialIssuanceTest do
         Task.async(fn ->
           unboxed(fn ->
             send(test, :revoker)
-            Arca.PairedClients.revoke(Prima.Actor.in_athanor(athanor_id), device.client_id)
+            Arca.PairedClients.revoke(Arca.Test.Actor.in_athanor(athanor_id), device.client_id)
           end)
         end)
 
@@ -1241,7 +1247,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
     {:ok, _} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         %{
           id: user_id,
           provider: "github",
@@ -1255,7 +1261,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
       )
 
     {:ok, _} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
         id: athanor_id,
         name: "Order #{n}",
         slug: "order-#{n}",

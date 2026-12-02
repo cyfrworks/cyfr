@@ -848,7 +848,11 @@ defmodule Arca.StorageGCTest do
         :pass
       end)
 
-      nobody = %Prima.Actor{athanor_id: nil, user_id: "usr_nobody"}
+      nobody = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: nil,
+        user_id: "usr_nobody"
+      }
 
       # No connection to query with: a query would raise, not refuse.
       Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
@@ -860,7 +864,9 @@ defmodule Arca.StorageGCTest do
       assert {:error, :no_athanor} =
                StorageGC.candidates(nobody, %{current: MapSet.new(), drafts: %{}})
 
-      assert {:error, :no_athanor} = StorageGC.sweep(%Prima.Actor{athanor_id: ""})
+      assert {:error, :no_athanor} =
+               StorageGC.sweep(%Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""})
+
       refute_received {:storage, _op, _path}
     end
 

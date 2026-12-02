@@ -28,7 +28,7 @@ defmodule Arca.SharedMessagesTest do
     {:ok, by: by, thread: thread}
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   describe "append/3" do
     test "writes each message at the next seq and moves the thread's last message",
@@ -258,7 +258,7 @@ defmodule Arca.SharedMessagesTest do
   end
 
   test "an athanor's actor reaches no function", %{by: by, thread: thread} do
-    actor = Prima.Actor.in_athanor("ath_shm_#{System.unique_integer([:positive])}")
+    actor = Arca.Test.Actor.in_athanor("ath_shm_#{System.unique_integer([:positive])}")
 
     assert {:error, :cross_tenant} =
              SharedMessages.append(actor, thread.id, %{author: by, content: "x"})
@@ -294,7 +294,7 @@ defmodule Arca.SharedMessagesRaceTest do
 
   @appenders 8
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
 
   test "every append lands on a seq of its own" do

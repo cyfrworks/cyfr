@@ -200,14 +200,14 @@ defmodule Arca.FileOffersTest do
     stranger = person("usr_fo_x#{n}", home!("x", n).id)
 
     {:ok, thread} =
-      Arca.SharedThreads.create(Prima.Actor.system(), %{
+      Arca.SharedThreads.create(Arca.Test.Actor.platform(), %{
         title: "Offers #{n}",
         created_by: sender.user_id
       })
 
     {:ok, _} =
       Arca.SharedThreadMembers.seat(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         thread.id,
         recipient.user_id,
         sender.user_id
@@ -238,7 +238,7 @@ defmodule Arca.FileOffersTest do
 
       for who <- [sender, recipient, stranger] do
         Caps.clear(who.athanor_id)
-        File.rm_rf(Arca.Adapters.Local.build_path(Prima.Actor.in_athanor(who.athanor_id), []))
+        File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), []))
       end
     end)
 
@@ -349,7 +349,7 @@ defmodule Arca.FileOffersTest do
     test "an offer to a person the sender shares only an active shared thread with is made; " <>
            "once the thread is archived, or one of them left it, it is refused",
          %{sender: sender, stranger: stranger} do
-      server = Prima.Actor.system()
+      server = Arca.Test.Actor.platform()
       source!(sender, "a.txt", "x")
 
       {:ok, thread} =
@@ -720,7 +720,9 @@ defmodule Arca.FileOffersTest do
       offer_id = offered!(sender, recipient, "file.txt", bytes(9))
       receipt = stalled_accept!(recipient, offer_id, "data/inbox")
 
-      {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(sender.athanor_id))
+      {:ok, _} =
+        Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(sender.athanor_id))
+
       :ok = Arca.delete_tree(sender, [])
 
       assert {:ok, %{status: "completed"}} = FileOffers.complete(recipient, receipt.id)
@@ -1355,12 +1357,17 @@ defmodule Arca.FileOffersTest do
   # ---------------------------------------------------------------------------
 
   defp person(user_id, athanor_id),
-    do: %Prima.Actor{athanor_id: athanor_id, user_id: user_id, authenticated: true}
+    do: %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: athanor_id,
+      user_id: user_id,
+      authenticated: true
+    }
 
   # A person's own athanor, the one their offers are made from.
   defp home!(tag, n) do
     {:ok, athanor} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
         name: "Home #{tag} #{n}",
         slug: "offers-home-#{tag}-#{n}",
         owner_user_id: "usr_fo_#{tag}#{n}",
@@ -1371,7 +1378,8 @@ defmodule Arca.FileOffersTest do
   end
 
   # The retention sweep's actor for the athanor: the server's own, narrowed.
-  defp sweeper(who), do: %{Prima.Actor.system() | athanor_id: who.athanor_id, scope: :athanor}
+  defp sweeper(who),
+    do: %{Arca.Test.Actor.platform() | athanor_id: who.athanor_id, scope: :athanor}
 
   # What `file/offers` answers the person.
   defp listed(who), do: Arca.Providers.Files.handle("file", who, %{"action" => "offers"})
@@ -1540,25 +1548,29 @@ defmodule Arca.FileOffersRaceTest do
             user_id = "usr_for_#{tag}#{n}"
 
             {:ok, athanor} =
-              Arca.Athanors.insert(Prima.Actor.system(), %{
+              Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
                 name: "Race #{tag} #{n}",
                 slug: "offers-race-#{tag}-#{n}",
                 owner_user_id: user_id,
                 created_by: "system"
               })
 
-            %Prima.Actor{athanor_id: athanor.id, user_id: user_id}
+            %Prima.Actor{
+              instance: Arca.Test.Actor.instance(),
+              athanor_id: athanor.id,
+              user_id: user_id
+            }
           end
 
         {:ok, thread} =
-          Arca.SharedThreads.create(Prima.Actor.system(), %{
+          Arca.SharedThreads.create(Arca.Test.Actor.platform(), %{
             title: "Race #{n}",
             created_by: sender.user_id
           })
 
         {:ok, _} =
           Arca.SharedThreadMembers.seat(
-            Prima.Actor.system(),
+            Arca.Test.Actor.platform(),
             thread.id,
             recipient.user_id,
             sender.user_id
@@ -1578,7 +1590,7 @@ defmodule Arca.FileOffersRaceTest do
         ids = [sender.athanor_id, recipient.athanor_id]
 
         for id <- ids do
-          {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(id))
+          {:ok, _} = Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(id))
         end
 
         Arca.Repo.delete_all(Ecto.Query.from(a in Arca.Schemas.Athanor, where: a.id in ^ids))
@@ -1593,7 +1605,7 @@ defmodule Arca.FileOffersRaceTest do
       end)
 
       for who <- [sender, recipient] do
-        File.rm_rf(Arca.Adapters.Local.build_path(Prima.Actor.in_athanor(who.athanor_id), []))
+        File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(who.athanor_id), []))
       end
     end)
 
@@ -1629,7 +1641,7 @@ defmodule Arca.FileOffersRaceTest do
         receipt
       end)
 
-    sweeper = %{Prima.Actor.system() | athanor_id: recipient.athanor_id, scope: :athanor}
+    sweeper = %{Arca.Test.Actor.platform() | athanor_id: recipient.athanor_id, scope: :athanor}
 
     # Whichever claims first is held at its create; the other meets the
     # claim.
@@ -1695,7 +1707,7 @@ defmodule Arca.FileOffersLockOrderTest do
         [home, recipient_home] =
           for {who, tag} <- [{sender, "s"}, {recipient, "r"}] do
             {:ok, athanor} =
-              Arca.Athanors.insert(Prima.Actor.system(), %{
+              Arca.Athanors.insert(Arca.Test.Actor.platform(), %{
                 name: "Lock order #{tag} #{n}",
                 slug: "offers-lock-#{tag}-#{n}",
                 owner_user_id: who.id,
@@ -1706,13 +1718,18 @@ defmodule Arca.FileOffersLockOrderTest do
           end
 
         {:ok, thread} =
-          Arca.SharedThreads.create(Prima.Actor.system(), %{
+          Arca.SharedThreads.create(Arca.Test.Actor.platform(), %{
             title: "Lock order #{n}",
             created_by: sender.id
           })
 
         {:ok, _} =
-          Arca.SharedThreadMembers.seat(Prima.Actor.system(), thread.id, recipient.id, sender.id)
+          Arca.SharedThreadMembers.seat(
+            Arca.Test.Actor.platform(),
+            thread.id,
+            recipient.id,
+            sender.id
+          )
 
         {home, recipient_home, thread, sender, recipient}
       end)
@@ -1732,7 +1749,7 @@ defmodule Arca.FileOffersLockOrderTest do
         ids = [home.id, recipient_home.id]
 
         for id <- ids do
-          {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(id))
+          {:ok, _} = Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(id))
         end
 
         Arca.Repo.delete_all(Ecto.Query.from(a in Arca.Schemas.Athanor, where: a.id in ^ids))
@@ -1755,13 +1772,21 @@ defmodule Arca.FileOffersLockOrderTest do
       end)
 
       for id <- [home.id, recipient_home.id],
-          do: File.rm_rf(Arca.Adapters.Local.build_path(Prima.Actor.in_athanor(id), []))
+          do: File.rm_rf(Arca.Adapters.Local.build_path(Arca.Test.Actor.in_athanor(id), []))
     end)
 
     {:ok,
      home: home,
-     sender: %Prima.Actor{athanor_id: home.id, user_id: sender.id},
-     recipient: %Prima.Actor{athanor_id: recipient_home.id, user_id: recipient.id},
+     sender: %Prima.Actor{
+       instance: Arca.Test.Actor.instance(),
+       athanor_id: home.id,
+       user_id: sender.id
+     },
+     recipient: %Prima.Actor{
+       instance: Arca.Test.Actor.instance(),
+       athanor_id: recipient_home.id,
+       user_id: recipient.id
+     },
      recipient_id: recipient.id}
   end
 
@@ -1784,7 +1809,7 @@ defmodule Arca.FileOffersLockOrderTest do
 
     {accept, deny} =
       race(offer_id, fn -> FileOffers.accept(recipient, offer_id, "data/inbox") end, fn ->
-        Arca.SecurityTransitions.deny_user(Prima.Actor.system(), recipient_id,
+        Arca.SecurityTransitions.deny_user(Arca.Test.Actor.platform(), recipient_id,
           slot: :none,
           verify: fn _rows -> :ok end
         )
@@ -1836,7 +1861,14 @@ defmodule Arca.FileOffersLockOrderTest do
        %{home: home, sender: sender, recipient_id: recipient_id} do
     offer_id = small_offer!(sender, recipient_id, ~w(c b a), "purged")
     assert {:ok, %{ended_offer_ids: [^offer_id]}} = unboxed(fn -> deny!(sender.user_id) end)
-    decline = fn -> FileOffers.decline(%Prima.Actor{user_id: recipient_id}, offer_id) end
+
+    decline = fn ->
+      FileOffers.decline(
+        %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: recipient_id},
+        offer_id
+      )
+    end
+
     purge = fn -> purge!(home.id) end
 
     {declined, purged} = {unboxed(decline), unboxed(purge)}
@@ -2043,14 +2075,14 @@ defmodule Arca.FileOffersLockOrderTest do
   end
 
   defp deny!(user_id) do
-    Arca.SecurityTransitions.deny_user(Prima.Actor.system(), user_id,
+    Arca.SecurityTransitions.deny_user(Arca.Test.Actor.platform(), user_id,
       slot: :none,
       verify: fn _rows -> :ok end
     )
   end
 
   defp purge!(athanor_id),
-    do: Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor_id))
+    do: Arca.Test.TenantTables.delete_all_for(Arca.Test.Actor.in_athanor(athanor_id))
 
   defp offered_to(recipient_id) do
     unboxed(fn ->
@@ -2067,7 +2099,7 @@ defmodule Arca.FileOffersLockOrderTest do
 
     {:ok, user} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Arca.Test.Actor.platform(),
         %{
           id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           provider: "github",

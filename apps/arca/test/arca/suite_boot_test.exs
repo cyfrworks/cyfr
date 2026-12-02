@@ -19,9 +19,9 @@ defmodule Arca.Test.SuiteBootTest do
     assert SuiteBoot.cleanups() == 1
     callbacks = Application.fetch_env!(:ex_unit, :after_suite)
 
-    # The fixtures' athanors were committed by that boot; this one seeds
-    # nothing more.
-    assert :ok = SuiteBoot.boot!(seed: fn -> :ok end)
+    # The fixtures' athanors were committed by that boot; this one keeps
+    # the same seed, which commits nothing more.
+    assert :ok = SuiteBoot.boot!(seed: &Arca.Test.Actor.seed_athanors!/1)
 
     assert SuiteBoot.cleanups() == 1
     assert Application.fetch_env!(:ex_unit, :after_suite) == callbacks

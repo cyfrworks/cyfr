@@ -23,7 +23,12 @@ defmodule Arca.StorageUnitsTest do
     {:ok, actor: actor("ath_a"), other: actor("ath_b"), key: key}
   end
 
-  defp actor(athanor_id), do: %Prima.Actor{athanor_id: athanor_id, user_id: "usr_writer"}
+  defp actor(athanor_id),
+    do: %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: athanor_id,
+      user_id: "usr_writer"
+    }
 
   defp identity(revision, attrs \\ %{}) do
     Map.merge(
@@ -605,7 +610,12 @@ defmodule Arca.StorageUnitsTest do
     end
 
     test "an actor with no athanor is refused, and registers nothing", %{key: key} do
-      nobody = %Prima.Actor{athanor_id: nil, user_id: "usr_x"}
+      nobody = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: nil,
+        user_id: "usr_x"
+      }
+
       unit = %StorageUnit{id: "unit_x", athanor_id: "ath_a", root: @root, unit_key: key}
 
       assert {:error, :no_athanor} = StorageUnits.register_draft(nobody, @root, key, "wrt_1")
@@ -618,7 +628,7 @@ defmodule Arca.StorageUnitsTest do
                commit_unit(nobody, unit, nil, "wrt_1", identity("rev_1"))
 
       # And an empty athanor is no athanor.
-      blank = %Prima.Actor{athanor_id: ""}
+      blank = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""}
       assert {:error, :no_athanor} = StorageUnits.register_draft(blank, @root, key, "wrt_1")
 
       assert {:error, :not_found} = StorageUnits.current(actor("ath_a"), @root, key)

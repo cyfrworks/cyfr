@@ -31,7 +31,13 @@ defmodule Arca.QuestionsTest do
   end
 
   defp actor(athanor \\ @athanor, user \\ @person),
-    do: %Prima.Actor{athanor_id: athanor, user_id: user, authenticated: true, scope: :athanor}
+    do: %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: athanor,
+      user_id: user,
+      authenticated: true,
+      scope: :athanor
+    }
 
   # A running root, or a child of `parent`, with its current attempt.
   defp run!(athanor \\ @athanor, opts \\ []) do
@@ -256,10 +262,13 @@ defmodule Arca.QuestionsTest do
       run = run!()
 
       assert {:error, :no_person} =
-               Questions.admit(Prima.Actor.in_athanor(@athanor), question(run))
+               Questions.admit(Arca.Test.Actor.in_athanor(@athanor), question(run))
 
       assert {:error, :no_athanor} =
-               Questions.admit(%Prima.Actor{user_id: @person}, question(run))
+               Questions.admit(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: @person},
+                 question(run)
+               )
     end
   end
 
@@ -465,7 +474,7 @@ defmodule Arca.QuestionsTest do
       # The removal of the last t:alice.x takes its answers alone.
       assert {:ok, 1} =
                Arca.Repo.transaction(fn ->
-                 Questions.delete_entry!(Prima.Actor.in_athanor(@athanor), "alice", "t", "x")
+                 Questions.delete_entry!(Arca.Test.Actor.in_athanor(@athanor), "alice", "t", "x")
                end)
 
       assert {:ok, []} = Questions.standing(actor(), @person, "alice", "t", "x")
@@ -522,7 +531,7 @@ defmodule Arca.QuestionsTest do
       assert {:ok, 2} =
                Arca.Repo.transaction(fn ->
                  Questions.delete_entry!(
-                   Prima.Actor.in_athanor(@athanor),
+                   Arca.Test.Actor.in_athanor(@athanor),
                    "acme",
                    "r",
                    "tables"
@@ -600,7 +609,7 @@ defmodule Arca.QuestionsTest do
     test "a lapse closes the lapsed run's open questions, and a lapse that misses closes none" do
       run = run!()
       asked = admit!(run)
-      lease = ExecutionAttempts.get(Prima.Actor.in_athanor(@athanor), run.attempt).lease_until
+      lease = ExecutionAttempts.get(Arca.Test.Actor.in_athanor(@athanor), run.attempt).lease_until
       failure = %{completed_at: DateTime.utc_now(), duration_ms: 1, error_message: "lapsed"}
 
       assert {0, nil, [], []} =
@@ -634,7 +643,7 @@ defmodule Arca.QuestionsTest do
           verify: &ok/0
         )
 
-      {:ok, _} = SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+      {:ok, _} = SecurityTransitions.mark_restore(Arca.Test.Actor.platform(), :none)
 
       assert {:ok, change} = SecurityTransitions.restore(slot: :none)
       assert change.dropped_question_answer_ids == [allow.id]

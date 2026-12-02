@@ -45,6 +45,7 @@ defmodule Arca.CronScheduleTest do
     {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
     actor = %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
       athanor_id: @athanor,
       user_id: "test_user",
       authenticated: true,
@@ -209,6 +210,7 @@ defmodule Arca.CronScheduleTest do
         CronSchedule.create(actor, valid_attrs(%{name: "private", user_id: "other_user"}))
 
       actor = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
         athanor_id: @athanor,
         user_id: "test_user",
         authenticated: true,

@@ -266,8 +266,8 @@ defmodule Arca.CanvasVersionsTest do
              CanvasVersions.publish(actor, "markets", %{version: 1}, 0)
 
     assert {:error, :no_athanor} =
-             CanvasVersions.publish(Prima.Actor.system(), "markets", document(), 0)
+             CanvasVersions.publish(Arca.Test.Actor.platform(), "markets", document(), 0)
 
-    assert {:error, :no_athanor} = CanvasVersions.get(Prima.Actor.system(), "markets")
+    assert {:error, :no_athanor} = CanvasVersions.get(Arca.Test.Actor.platform(), "markets")
   end
 end
