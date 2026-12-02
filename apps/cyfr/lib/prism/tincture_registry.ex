@@ -71,7 +71,7 @@ defmodule Prism.TinctureRegistry do
   def list_tinctures(server \\ __MODULE__, %Context{athanor_id: athanor_id} = ctx) do
     case athanor_id do
       id when is_binary(id) and id != "" ->
-        ensure_scanned(server, id, current_epoch(ctx))
+        ensure_scanned(server, ctx.instance, id, current_epoch(ctx))
 
         server
         |> :ets.match_object({{id, :_, :_}, :_})
@@ -86,9 +86,9 @@ defmodule Prism.TinctureRegistry do
   # read that finds the registry's acknowledged epoch moved since the scan.
   # A busy or restarting registry lists what the table already holds rather
   # than crashing the page, and so does an epoch that could not be read.
-  defp ensure_scanned(server, athanor_id, epoch) do
+  defp ensure_scanned(server, instance, athanor_id, epoch) do
     unless current?(:ets.lookup(server, {:scanned, athanor_id}), epoch) do
-      GenServer.call(server, {:ensure_scanned, athanor_id, epoch}, 30_000)
+      GenServer.call(server, {:ensure_scanned, instance, athanor_id, epoch}, 30_000)
     end
 
     :ok
@@ -113,9 +113,9 @@ defmodule Prism.TinctureRegistry do
   # The epoch a scan starts from, read without reconciling: this process
   # derives nothing, and a change made while it scans moves the epoch past
   # what the marker records.
-  defp scan_epoch(athanor_id) do
+  defp scan_epoch(instance, athanor_id) do
     case Compendium.acknowledged_projection_epoch(
-           scan_context(athanor_id),
+           scan_context(instance, athanor_id),
            @entries_root,
            await: false
          ) do
@@ -130,9 +130,10 @@ defmodule Prism.TinctureRegistry do
   Reloads and prunes only the specified athanor's tinctures. Other
   athanors are refreshed by their own reload.
   """
-  @spec reload_athanor(atom(), String.t()) :: :ok
-  def reload_athanor(server \\ __MODULE__, athanor_id) when is_binary(athanor_id) do
-    GenServer.call(server, {:reload_athanor, athanor_id}, 30_000)
+  @spec reload_athanor(atom(), Prima.Instance.t(), String.t()) :: :ok
+  def reload_athanor(server \\ __MODULE__, %Prima.Instance{} = instance, athanor_id)
+      when is_binary(athanor_id) do
+    GenServer.call(server, {:reload_athanor, instance, athanor_id}, 30_000)
   end
 
   # -- GenServer Callbacks --
@@ -148,40 +149,40 @@ defmodule Prism.TinctureRegistry do
   end
 
   @impl true
-  def handle_call({:ensure_scanned, athanor_id, epoch}, _from, state) do
+  def handle_call({:ensure_scanned, instance, athanor_id, epoch}, _from, state) do
     # Re-check under the serializing process: a second caller that queued
     # behind the first scan finds the marker and pays nothing.
     unless current?(:ets.lookup(state.table, {:scanned, athanor_id}), epoch) do
-      scan_athanor_into(state.table, athanor_id, epoch)
+      scan_athanor_into(state.table, instance, athanor_id, epoch)
     end
 
-    {:reply, :ok, watch(state, athanor_id)}
+    {:reply, :ok, watch(state, instance, athanor_id)}
   end
 
   @impl true
-  def handle_call({:reload_athanor, athanor_id}, _from, state) do
-    count = scan_athanor_into(state.table, athanor_id, scan_epoch(athanor_id))
+  def handle_call({:reload_athanor, instance, athanor_id}, _from, state) do
+    count = scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
     Logger.info("[TinctureRegistry] reloaded #{count} tincture(s) for #{athanor_id}")
-    {:reply, :ok, watch(state, athanor_id)}
+    {:reply, :ok, watch(state, instance, athanor_id)}
   end
 
   # Subscribed to each scanned athanor's tinctures topic, exactly once —
   # so a registry change lands here without the domain naming this module.
-  defp watch(state, athanor_id) do
+  defp watch(state, instance, athanor_id) do
     if MapSet.member?(state.watching, athanor_id) do
       state
     else
-      actor = Prima.Actor.in_athanor(athanor_id)
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.tinctures(actor))
       %{state | watching: MapSet.put(state.watching, athanor_id)}
     end
   end
 
-  defp scan_athanor_into(table, athanor_id, epoch) do
+  defp scan_athanor_into(table, instance, athanor_id, epoch) do
     count =
-      case Sanctum.Tenancy.Athanors.get(athanor_id) do
+      case Sanctum.Tenancy.Athanors.get(instance, athanor_id) do
         {:ok, %{status: "active"} = athanor} ->
-          store_athanor_tinctures(table, athanor_id, scan_one(athanor))
+          store_athanor_tinctures(table, athanor_id, scan_one(instance, athanor))
 
         # Archived, gone, or unreadable: it contributes nothing, and its rows
         # go with it.
@@ -198,8 +199,15 @@ defmodule Prism.TinctureRegistry do
   # touched a tincture); this cache follows. The topic's invocation kinds
   # are the console's activity feed, not this cache's business.
   @impl true
-  def handle_info(%Cyfr.Bus.Tinctures{kind: :changed, athanor_id: athanor_id}, state) do
-    scan_athanor_into(state.table, athanor_id, scan_epoch(athanor_id))
+  def handle_info(
+        %Cyfr.Bus.Tinctures{
+          kind: :changed,
+          athanor_id: athanor_id,
+          instance: %Prima.Instance{} = instance
+        },
+        state
+      ) do
+    scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
     {:noreply, state}
   end
 
@@ -242,17 +250,14 @@ defmodule Prism.TinctureRegistry do
   # athanors from one context — and never through a whole-root filesystem
   # walk, so nothing outside a registered athanor is ever read. Its rows
   # are version-picked by `pick_latest_versions/1`.
-  defp scan_one(athanor) do
-    athanor
-    |> scan_athanor()
-    |> pick_latest_versions()
-  end
+  defp scan_one(instance, athanor),
+    do: instance |> scan_athanor(athanor) |> pick_latest_versions()
 
   # One athanor's tinctures, each carrying its route segment. An unreadable
   # tree logs and contributes nothing — one bad athanor must not empty the
   # registry.
-  defp scan_athanor(athanor) do
-    ctx = scan_context(athanor.id)
+  defp scan_athanor(instance, athanor) do
+    ctx = scan_context(instance, athanor.id)
 
     case Arca.list_recursive(
            Sanctum.Context.actor(ctx),
@@ -275,11 +280,12 @@ defmodule Prism.TinctureRegistry do
     end
   end
 
-  defp scan_context(athanor_id) do
+  defp scan_context(instance, athanor_id) do
     # Server-built roster scan (not cron), routed through the single
     # server-internal builder (auth_method: :system) and scoped to the one
     # athanor being scanned — its context is what names its tree.
     Sanctum.Context.internal(
+      instance,
       user_id: "_system_scan",
       athanor_id: athanor_id,
       scope: :athanor,

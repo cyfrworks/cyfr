@@ -331,7 +331,7 @@ defmodule PrismWeb.ThreadPaneLive do
 
     case {connected?(socket), thread} do
       {true, %{} = thread} ->
-        follow_thread(thread.id, thread.athanor_id)
+        follow_thread(socket.assigns.context.instance, thread.id, thread.athanor_id)
         live = Aqua.thread_state(thread.id, thread.athanor_id)
 
         # Newest window only: unbounded, this read loaded every row of a
@@ -635,20 +635,20 @@ defmodule PrismWeb.ThreadPaneLive do
   defp seen(socket, _seq), do: socket
 
   defp unsubscribe_thread(%{assigns: %{thread: %{id: id, athanor_id: athanor_id}}} = socket) do
-    unfollow_thread(id, athanor_id)
+    unfollow_thread(socket.assigns.context.instance, id, athanor_id)
     socket
   end
 
   defp unsubscribe_thread(socket), do: socket
 
   # A thread's broadcasts: the bus topic its athanor's actor names.
-  defp follow_thread(thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp follow_thread(instance, thread_id, athanor_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     Cyfr.Bus.subscribe(actor, Cyfr.Bus.thread(actor, thread_id))
   end
 
-  defp unfollow_thread(thread_id, athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp unfollow_thread(instance, thread_id, athanor_id) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     Cyfr.Bus.unsubscribe(actor, Cyfr.Bus.thread(actor, thread_id))
   end
 

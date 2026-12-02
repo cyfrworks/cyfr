@@ -64,7 +64,8 @@ defmodule PrismWeb.ChatOverlayLive do
       |> assign(:error, nil)
 
     if connected?(socket) do
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.shared_threads(socket.assigns.context.user_id))
+      ctx = socket.assigns.context
+      Cyfr.Bus.subscribe_global(ctx.instance, Cyfr.Bus.shared_threads(ctx.user_id))
       # The desktop opens the chat for a canvas's `settings` of `chat`.
       if pid = socket.parent_pid, do: send(pid, {:chat_overlay, self()})
       {:ok, load(socket), layout: false}

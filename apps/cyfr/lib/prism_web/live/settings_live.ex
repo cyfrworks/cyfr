@@ -132,8 +132,8 @@ defmodule PrismWeb.SettingsLive do
     end
 
     if connected?(socket) and socket.assigns.context.platform_admin do
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.platform_notify())
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.settings_changed())
+      Cyfr.Bus.subscribe_global(socket.assigns.context.instance, Cyfr.Bus.platform_notify())
+      Cyfr.Bus.subscribe_global(socket.assigns.context.instance, Cyfr.Bus.settings_changed())
       send(self(), :memory)
     end
 

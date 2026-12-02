@@ -58,10 +58,10 @@ defmodule PrismWeb.TopbarLive do
 
     if connected?(socket) do
       if ctx.platform_admin,
-        do: Bus.subscribe_global(Bus.platform_notify())
+        do: Bus.subscribe_global(ctx.instance, Bus.platform_notify())
 
       if is_binary(ctx.user_id),
-        do: Bus.subscribe_global(Bus.file_offers(ctx.user_id))
+        do: Bus.subscribe_global(ctx.instance, Bus.file_offers(ctx.user_id))
 
       if ui_mode == "dev", do: subscribe_indicators(ctx)
       send(self(), :load_topbar)

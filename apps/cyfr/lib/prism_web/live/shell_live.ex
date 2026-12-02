@@ -611,7 +611,7 @@ defmodule PrismWeb.ShellLive do
             # (ToolSeamTest) holds every console mutation to the same
             # gates and audit row an agent's would get.
             call_tool(ctx, "entry", %{"action" => "register"})
-            Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+            Prism.TinctureRegistry.reload_athanor(ctx.instance, ctx.athanor_id)
           after
             Arca.Cache.delete_match(scan_key)
           end
@@ -1506,10 +1506,10 @@ defmodule PrismWeb.ShellLive do
     do: Enum.find_value(socket.assigns.requests, fn {_id, r} -> r.prompt == prompt_id && r end)
 
   # The system layer's report on a request's prompt, which the layer
-  # decided at the registry before it acted (`Cyfr.Requests.decide/2`); a
+  # decided at the registry before it acted (`Cyfr.Requests.decide/3`); a
   # prompt never drawn is decided here. The frame is told how it ended.
   defp request_closed(socket, request, outcome) do
-    _decided = Cyfr.Requests.decide(request.id, :resolved)
+    _decided = Cyfr.Requests.decide(socket.assigns.context.instance, request.id, :resolved)
 
     {outcome, reason} =
       case outcome do
@@ -1533,7 +1533,7 @@ defmodule PrismWeb.ShellLive do
   # for its fresh confirmation: it is decided when that confirmation ends.
   defp request_expired(socket, id) do
     with {:ok, request} <- Map.fetch(socket.assigns.requests, id),
-         :ok <- Cyfr.Requests.decide(id, :expired) do
+         :ok <- Cyfr.Requests.decide(socket.assigns.context.instance, id, :expired) do
       withdraw_prompt(request.prompt)
 
       socket
@@ -1556,7 +1556,7 @@ defmodule PrismWeb.ShellLive do
     |> Map.values()
     |> Enum.reject(&MapSet.member?(held, &1.frame))
     |> Enum.reduce(socket, fn request, socket ->
-      if Cyfr.Requests.decide(request.id, :withdrawn) == :ok,
+      if Cyfr.Requests.decide(socket.assigns.context.instance, request.id, :withdrawn) == :ok,
         do: withdraw_prompt(request.prompt)
 
       end_request(socket, request)

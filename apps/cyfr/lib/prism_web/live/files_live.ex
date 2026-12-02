@@ -57,7 +57,7 @@ defmodule PrismWeb.FilesLive do
     ctx = socket.assigns.context
 
     if connected?(socket) and is_binary(ctx.user_id) do
-      Bus.subscribe_global(Bus.file_offers(ctx.user_id))
+      Bus.subscribe_global(ctx.instance, Bus.file_offers(ctx.user_id))
       send(self(), :load_offers)
     end
 
