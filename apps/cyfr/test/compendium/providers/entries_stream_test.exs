@@ -26,7 +26,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
 
     File.mkdir_p!(test_dir)
     on_exit(fn -> File.rm_rf!(test_dir) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
     actor = Context.actor(ctx)
@@ -107,6 +107,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
   test "a registry install and removal reach the stream by the version they name", %{ctx: ctx} do
     for action <- [:install, :remove] do
       :telemetry.execute([:cyfr, :compendium, :entry, action], %{count: 1}, %{
+        instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         user_id: ctx.user_id,
         name: "later",
@@ -127,6 +128,27 @@ defmodule Compendium.Providers.EntriesStreamTest do
                "version" => "2.0.0"
              } = read_as(payload)
     end
+  end
+
+  # The registry's own events, not a stand-in's: the telemetry bridge
+  # routes an event by the CYFR its metadata names and drops one naming
+  # none, so a version the registry installs or deletes reaches the
+  # stream only when the registry names its instance.
+  test "a version the registry registers and deletes reaches the stream", %{ctx: ctx} do
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "fetch", "1.0.0",
+      manifest: %{"version" => "1.0.0", "description" => "fetch"},
+      wasm: Cyfr.Test.Guests.wasm(:reagent)
+    )
+
+    assert {:ok, %{registered: 1}} = Compendium.AutoIndexer.scan(ctx: ctx)
+
+    assert_receive %Entries{} = installed
+    assert %{"kind" => "installed", "ref" => "r:local.fetch"} = read_as(installed)
+
+    assert {:ok, _} = Compendium.Registry.delete(ctx, "fetch", "1.0.0", "local", "r")
+
+    assert_receive %Entries{} = removed
+    assert %{"kind" => "removed", "ref" => "r:local.fetch"} = read_as(removed)
   end
 
   test "grant revocation updates the entry stream" do

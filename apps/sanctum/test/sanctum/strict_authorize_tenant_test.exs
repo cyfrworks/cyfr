@@ -14,6 +14,7 @@ defmodule Sanctum.StrictAuthorizeTenantTest do
   setup do
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "u1",
         namespace: "u1",
         athanor_id: "ath_a",
@@ -57,6 +58,7 @@ defmodule Sanctum.StrictAuthorizeTenantTest do
     test "permission-only (nil) — athanor-less context denied by tenant presence" do
       unresolved =
         Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "u2",
           namespace: "u2",
           athanor_id: nil,

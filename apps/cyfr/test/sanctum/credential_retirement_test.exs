@@ -55,6 +55,7 @@ defmodule Sanctum.CredentialRetirementTest do
   defp admitted!(user) do
     {:ok, ctx} =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -69,8 +70,8 @@ defmodule Sanctum.CredentialRetirementTest do
 
   # A session signed in and established, as a console request holds it.
   defp signed_in!(user) do
-    {:ok, session} = Session.create(admitted!(user), address: Sanctum.private_address())
-    {:ok, ctx} = Caller.establish(session.token, entry: :loopback)
+    {:ok, session} = Session.create(admitted!(user), address: Sanctum.private_address(instance()))
+    {:ok, ctx} = Caller.establish(instance(), session.token, entry: :loopback)
     {session, ctx}
   end
 
@@ -96,7 +97,7 @@ defmodule Sanctum.CredentialRetirementTest do
       assert ctx.athanor_id == own.id
 
       {:ok, %{api_key: key}} = issue(ctx, %{name: "bound-#{uniq()}"})
-      {:ok, key_ctx} = Caller.establish({:api_key, key})
+      {:ok, key_ctx} = Caller.establish(instance(), {:api_key, key})
       assert key_ctx.credential_binding.source_kind == :api_key
       assert key_ctx.credential_binding.source_id == key_ctx.api_key_id
       assert key_ctx.athanor_id == own.id
@@ -107,6 +108,7 @@ defmodule Sanctum.CredentialRetirementTest do
 
       bare =
         Context.build(
+          instance: instance(),
           user_id: user.id,
           provider: "github",
           permissions: [:*],
@@ -116,7 +118,7 @@ defmodule Sanctum.CredentialRetirementTest do
         )
 
       assert {:error, :missing_generation} =
-               Session.create(bare, address: Sanctum.private_address())
+               Session.create(bare, address: Sanctum.private_address(instance()))
 
       assert {:error, :missing_generation} = issue(bare, %{name: "unbound"})
 
@@ -124,7 +126,7 @@ defmodule Sanctum.CredentialRetirementTest do
       # issue there, whatever generations the binding names; unfocused, the
       # same binding issues.
       Sanctum.TestContext.athanor!()
-      {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(user.id, bare.athanor_id)
+      {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(instance(), user.id, bare.athanor_id)
 
       unbacked = %{
         bare
@@ -137,7 +139,7 @@ defmodule Sanctum.CredentialRetirementTest do
       }
 
       assert {:error, :unauthenticated} =
-               Session.create(unbacked, address: Sanctum.private_address())
+               Session.create(unbacked, address: Sanctum.private_address(instance()))
 
       assert {:error, :unauthenticated} = issue(unbacked, %{name: "unbacked"})
 
@@ -148,17 +150,17 @@ defmodule Sanctum.CredentialRetirementTest do
                    | athanor_id: nil,
                      credential_binding: %{unbacked.credential_binding | athanor_generation: nil}
                  },
-                 address: Sanctum.private_address()
+                 address: Sanctum.private_address(instance())
                )
 
       # A snapshot of another person proves nothing about this context.
       other = person!("other")
-      {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(other.id, nil)
+      {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(instance(), other.id, nil)
 
       assert {:error, :missing_generation} =
                Session.create(%{bare | athanor_id: nil},
                  generation_snapshot: snapshot,
-                 address: Sanctum.private_address()
+                 address: Sanctum.private_address(instance())
                )
 
       # A key the server's own principal created stands as a key and can
@@ -167,6 +169,7 @@ defmodule Sanctum.CredentialRetirementTest do
 
       system_key =
         Context.build(
+          instance: instance(),
           user_id: "system",
           athanor_id: own.id,
           permissions: [:*],
@@ -174,7 +177,7 @@ defmodule Sanctum.CredentialRetirementTest do
           authenticated: true
         )
 
-      {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(user.id, own.id)
+      {:ok, snapshot} = Sanctum.Tenancy.generation_snapshot(instance(), user.id, own.id)
 
       {:ok, %{api_key: raw}} =
         issue(%{system_key | user_id: user.id}, %{name: "orphan-#{uniq()}"},
@@ -187,7 +190,7 @@ defmodule Sanctum.CredentialRetirementTest do
           set: [created_by: "system"]
         )
 
-      {:ok, orphan_ctx} = Caller.establish({:api_key, raw})
+      {:ok, orphan_ctx} = Caller.establish(instance(), {:api_key, raw})
       assert orphan_ctx.credential_binding == nil
 
       # No person stands behind it to confirm what it would issue.
@@ -201,22 +204,23 @@ defmodule Sanctum.CredentialRetirementTest do
       {user, _own} = owner!("pre-deny")
       identity = admitted!(user)
 
-      {:ok, denied} = Users.deny(user)
-      {:ok, _} = Users.allow(denied)
+      {:ok, denied} = Users.deny(instance(), user)
+      {:ok, _} = Users.allow(instance(), denied)
 
       assert {:error, :stale_generation} =
-               Session.create(identity, address: Sanctum.private_address())
+               Session.create(identity, address: Sanctum.private_address(instance()))
 
       # A sign-in after the allow reads the new generation and is admitted.
-      assert {:ok, _} = Session.create(admitted!(user), address: Sanctum.private_address())
+      assert {:ok, _} =
+               Session.create(admitted!(user), address: Sanctum.private_address(instance()))
     end
 
     test "a session context established before a denial cannot issue a key after the allow" do
       {user, _own} = owner!("pre-deny-key")
       {session, ctx} = signed_in!(user)
 
-      {:ok, denied} = Users.deny(user)
-      {:ok, _} = Users.allow(denied)
+      {:ok, denied} = Users.deny(instance(), user)
+      {:ok, _} = Users.allow(instance(), denied)
 
       # Refused at the confirmation's standing check, the denial having
       # retired the session, or at the issuance's generation check.
@@ -225,7 +229,7 @@ defmodule Sanctum.CredentialRetirementTest do
 
       # And the session itself stays retired: the allow restores no
       # credential, and signing in again mints a different one.
-      assert {:error, _} = Session.load(session.token)
+      assert {:error, _} = Session.load(instance(), session.token)
       {fresh, _ctx} = signed_in!(user)
       refute fresh.token == session.token
     end
@@ -253,16 +257,16 @@ defmodule Sanctum.CredentialRetirementTest do
     end
   end
 
-  describe "deny/1 and allow/1" do
+  describe "deny/2 and allow/2" do
     test "announce exactly what the denial committed" do
       {user, own} = owner!("announce")
       {session, _ctx} = signed_in!(user)
       hash = Session.token_hash(session.token)
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.sessions())
+      Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.sessions())
 
       attach([[:cyfr, :sanctum, :caller, :invalidated], [:cyfr, :sanctum, :athanor, :archived]])
 
-      assert {:ok, denied} = Users.deny(user)
+      assert {:ok, denied} = Users.deny(instance(), user)
       assert denied.status == "denied"
       assert denied.security_generation == 2
       assert denied.denied_at
@@ -277,40 +281,40 @@ defmodule Sanctum.CredentialRetirementTest do
     test "a failed denial announces nothing and leaves the person's credentials standing" do
       {user, own} = owner!("silent")
       {session, _ctx} = signed_in!(user)
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.sessions())
+      Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.sessions())
 
       attach([[:cyfr, :sanctum, :caller, :invalidated], [:cyfr, :sanctum, :athanor, :archived]])
 
       failure = fail_session_delete!()
 
-      assert {:error, :database_error} = Users.deny(user)
+      assert {:error, :database_error} = Users.deny(instance(), user)
 
       refute_receive %Cyfr.Bus.Session{kind: :revoked}, 100
       refute_receive {:telemetry, _, _}, 100
-      assert {:ok, %{status: "active"}} = Users.get(user.id)
-      assert {:ok, %{status: "active"}} = Athanors.get(own.id)
-      assert {:ok, _} = Session.load(session.token)
+      assert {:ok, %{status: "active"}} = Users.get(instance(), user.id)
+      assert {:ok, %{status: "active"}} = Athanors.get(instance(), own.id)
+      assert {:ok, _} = Session.load(instance(), session.token)
 
       clear!(failure)
     end
 
     test "a repeated denial answers the denied person and moves no generation" do
       {user, _own} = owner!("twice")
-      {:ok, denied} = Users.deny(user)
-      assert {:ok, again} = Users.deny(denied)
+      {:ok, denied} = Users.deny(instance(), user)
+      assert {:ok, again} = Users.deny(instance(), denied)
       assert again.status == "denied"
       assert again.security_generation == 2
     end
 
     test "a restore past the server's cap leaves the person denied" do
       {user, own} = owner!("capped")
-      {:ok, denied} = Users.deny(user)
-      {:ok, count} = Athanors.count()
+      {:ok, denied} = Users.deny(instance(), user)
+      {:ok, count} = Athanors.count(instance())
       Cyfr.Test.Settings.put("max_athanors", count)
 
-      assert {:error, {:limit_reached, :max_athanors, ^count}} = Users.allow(denied)
-      assert {:ok, %{status: "denied", security_generation: 2}} = Users.get(user.id)
-      assert {:ok, %{status: "archived"}} = Athanors.get(own.id)
+      assert {:error, {:limit_reached, :max_athanors, ^count}} = Users.allow(instance(), denied)
+      assert {:ok, %{status: "denied", security_generation: 2}} = Users.get(instance(), user.id)
+      assert {:ok, %{status: "archived"}} = Athanors.get(instance(), own.id)
     end
   end
 
@@ -350,6 +354,8 @@ defmodule Sanctum.CredentialRetirementTest do
     |> ApiKey.create(opts, issuance)
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp rotate(ctx, name) do
     ctx
     |> Sanctum.TestContext.confirmed_change("key.rotate", %{name: name}, name)
@@ -370,7 +376,14 @@ defmodule Sanctum.CredentialRetirementLockTest do
 
   alias Sanctum.{Context, Session}
 
-  defp unboxed(fun), do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+  # Bound to the suite's CYFR, so the repo's calls, and the sandbox's own,
+  # reach its pool from this unentered test process and its tasks.
+  defp unboxed(fun),
+    do:
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+        Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fun)
+      end)
+
   defp uniq, do: System.unique_integer([:positive])
 
   test "a session minted from a context read before the denial is refused after it" do
@@ -394,6 +407,7 @@ defmodule Sanctum.CredentialRetirementLockTest do
 
         {:ok, identity} =
           Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
             user_id: user.id,
             email: user.email,
             provider: "github",
@@ -411,7 +425,9 @@ defmodule Sanctum.CredentialRetirementLockTest do
     denier =
       Task.async(fn ->
         unboxed(fn ->
-          Arca.SecurityTransitions.deny_user(Prima.Actor.system(), user.id,
+          Arca.SecurityTransitions.deny_user(
+            Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+            user.id,
             slot: :none,
             verify: fn _rows ->
               send(test, :denial_holds)
@@ -429,7 +445,9 @@ defmodule Sanctum.CredentialRetirementLockTest do
 
     issuer =
       Task.async(fn ->
-        unboxed(fn -> Session.create(identity, address: Sanctum.private_address()) end)
+        unboxed(fn ->
+          Session.create(identity, address: Sanctum.private_address(identity.instance))
+        end)
       end)
 
     kill_on_exit(issuer.pid)

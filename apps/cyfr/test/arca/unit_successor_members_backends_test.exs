@@ -90,7 +90,7 @@ defmodule Arca.UnitSuccessorMembersBackendsTest do
     base = Path.join(System.tmp_dir!(), "astra_crossmember_#{System.unique_integer([:positive])}")
 
     previous =
-      for key <- [:base_path, :seed_path, :storage_adapter],
+      for key <- [:test_storage, :seed_path, :test_storage_adapter],
           do: {key, Application.fetch_env(:arca, key)}
 
     on_exit(fn ->
@@ -108,22 +108,21 @@ defmodule Arca.UnitSuccessorMembersBackendsTest do
     end)
 
     File.mkdir_p!(Path.join(base, "seed"))
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
 
     if adapter == Arca.Adapters.S3 do
       alias Arca.Test.S3Env
-      previous_s3 = Application.get_env(:arca, :s3)
-      on_exit(fn -> S3Env.restore(previous_s3) end)
       root = System.get_env("CYFR_TEST_RUN_ROOT", base) <> inspect(tags.test)
       prefix = S3Env.run_prefix("astracrossmember", root)
       S3Env.configure!(prefix: prefix)
       :ok = S3Env.create_bucket!()
       S3Env.guard!(prefix)
+    else
+      Application.put_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     end
 
     Arca.PublicationContract.Faults.wrap(adapter)
-    Application.put_env(:arca, :storage_adapter, ParkIO)
+    Application.put_env(:arca, :test_storage_adapter, ParkIO)
     {:ok, actor: Sanctum.Context.actor(Sanctum.TestContext.local())}
   end
 
@@ -276,7 +275,7 @@ defmodule Arca.UnitSuccessorMembersBackendsTest do
     revision = StorageUnits.new_revision()
 
     internal = %{
-      Prima.Actor.system()
+      Arca.Test.Actor.platform()
       | athanor_id: actor.athanor_id,
         scope: :athanor,
         user_id: "_overlay"

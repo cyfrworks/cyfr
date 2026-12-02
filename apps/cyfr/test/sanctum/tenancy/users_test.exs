@@ -12,6 +12,8 @@ defmodule Sanctum.Tenancy.UsersTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp info(n, overrides) do
     Map.merge(
       %{
@@ -36,7 +38,7 @@ defmodule Sanctum.Tenancy.UsersTest do
 
     {:ok, %{id: user_id}} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Prima.Actor.system(instance()),
         %{
           id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           first_seen_at: now,
@@ -46,16 +48,16 @@ defmodule Sanctum.Tenancy.UsersTest do
         }
       )
 
-    {:ok, user} = Users.get(user_id)
+    {:ok, user} = Users.get(instance(), user_id)
     user
   end
 
   # How a person is named to other people: their display name, else their
   # email, else @ and their recorded name, else someone; their id never,
   # not even for a row that cannot be read.
-  describe "display_name/1" do
+  describe "display_name/2" do
     defp named!(user, name) do
-      {:ok, _user} = Users.set_namespace(user, name)
+      {:ok, _user} = Users.set_namespace(instance(), user, name)
       user.id
     end
 
@@ -63,22 +65,22 @@ defmodule Sanctum.Tenancy.UsersTest do
       n = System.unique_integer([:positive])
 
       everything = person(n, %{name: "Mira"})
-      assert Users.display_name(named!(everything, "mira-#{n}")) == "Mira"
+      assert Users.display_name(instance(), named!(everything, "mira-#{n}")) == "Mira"
 
       email = person(n + 1, %{name: nil})
-      assert Users.display_name(named!(email, "only-#{n}")) == "p#{n + 1}@example.com"
+      assert Users.display_name(instance(), named!(email, "only-#{n}")) == "p#{n + 1}@example.com"
 
       name_only = person(n + 2, %{name: nil, email: nil})
-      assert Users.display_name(named!(name_only, "plain-#{n}")) == "@plain-#{n}"
+      assert Users.display_name(instance(), named!(name_only, "plain-#{n}")) == "@plain-#{n}"
 
       nothing = person(n + 3, %{name: nil, email: nil})
-      assert Users.display_name(nothing.id) == "someone"
-      refute Users.display_name(nothing.id) =~ nothing.id
+      assert Users.display_name(instance(), nothing.id) == "someone"
+      refute Users.display_name(instance(), nothing.id) =~ nothing.id
     end
 
     test "no person, or one that cannot be read, is someone and never their id" do
-      assert Users.display_name(nil) == "someone"
-      assert Users.display_name("usr_" <> String.duplicate("0", 26)) == "someone"
+      assert Users.display_name(instance(), nil) == "someone"
+      assert Users.display_name(instance(), "usr_" <> String.duplicate("0", 26)) == "someone"
     end
   end
 
@@ -92,7 +94,7 @@ defmodule Sanctum.Tenancy.UsersTest do
 
   test "a person is found by an account's identifier alone: synthetic principal ids and bare ids name no one" do
     for id <- ["system", "_seed", "_health_probe", "webhook:orders", "aqua", "no-pipes", "usr_x"] do
-      assert {:error, :not_found} = Users.get_by_identifier(id)
+      assert {:error, :not_found} = Users.get_by_identifier(instance(), id)
     end
 
     # A row's id is a person's, never a synthetic principal's.
@@ -101,48 +103,48 @@ defmodule Sanctum.Tenancy.UsersTest do
     assert Prima.PersonId.person?("usr_01")
   end
 
-  test "list/1 pages the people the server knows" do
+  test "list/2 pages the people the server knows" do
     a = person(7)
     b = person(8)
-    all = Users.list() |> Enum.map(& &1.id)
+    all = Users.list(instance()) |> Enum.map(& &1.id)
     assert a.id in all and b.id in all
-    assert length(Users.list(limit: 1)) == 1
-    assert Users.list(limit: 1) != Users.list(limit: 1, offset: 1)
+    assert length(Users.list(instance(), limit: 1)) == 1
+    assert Users.list(instance(), limit: 1) != Users.list(instance(), limit: 1, offset: 1)
   end
 
   test "prefs are a merged JSON document" do
     u = person(3)
     assert Users.prefs(u) == %{}
-    {:ok, u} = Users.put_prefs(u, %{"mode" => "lite"})
-    {:ok, u} = Users.put_prefs(u, %{"theme" => "dark"})
+    {:ok, u} = Users.put_prefs(instance(), u, %{"mode" => "lite"})
+    {:ok, u} = Users.put_prefs(instance(), u, %{"theme" => "dark"})
     assert Users.prefs(u) == %{"mode" => "lite", "theme" => "dark"}
   end
 
-  test "own_athanor?/2 reads the owner" do
+  test "own_athanor?/3 reads the owner" do
     u = unhoused()
 
     # Known, but no furnace minted yet.
-    refute Users.own_athanor?(u.id, "ath_anything")
+    refute Users.own_athanor?(instance(), u.id, "ath_anything")
 
     {:ok, personal} =
-      Athanors.create(%{
+      Athanors.create(instance(), %{
         name: "P7",
         slug: "p7-#{System.unique_integer([:positive])}",
         owner_user_id: u.id,
         created_by: u.id
       })
 
-    assert Users.own_athanor?(u.id, personal.id)
-    refute Users.own_athanor?(u.id, "ath_elsewhere")
+    assert Users.own_athanor?(instance(), u.id, personal.id)
+    refute Users.own_athanor?(instance(), u.id, "ath_elsewhere")
     # A context with no person (the public or an internal one) is never at home.
-    refute Users.own_athanor?(nil, personal.id)
+    refute Users.own_athanor?(instance(), nil, personal.id)
   end
 
   test "an athanor whose owner is the person is theirs to every reader" do
     u = unhoused()
 
     {:ok, own} =
-      Athanors.create(%{
+      Athanors.create(instance(), %{
         name: "P8",
         slug: "p8-#{System.unique_integer([:positive])}",
         owner_user_id: u.id,
@@ -151,6 +153,7 @@ defmodule Sanctum.Tenancy.UsersTest do
 
     ctx =
       Context.build(
+        instance: instance(),
         user_id: u.id,
         auth_method: :session,
         authenticated: true,
@@ -160,16 +163,16 @@ defmodule Sanctum.Tenancy.UsersTest do
 
     assert {:ok, %Context{athanor_id: own_id}} = Context.focus(ctx, own.id)
     assert own_id == own.id
-    assert Users.own_athanor?(u.id, own.id)
+    assert Users.own_athanor?(instance(), u.id, own.id)
 
     assert {:ok, %Context{athanor_id: ^own_id}} =
-             Sanctum.Tenancy.continuation(u.id, own.id, "interactive")
+             Sanctum.Tenancy.continuation(instance(), u.id, own.id, "interactive")
 
     # The denial archives the athanor by its owner, and the allow reopens it.
-    assert {:ok, _} = Users.deny(u)
-    assert {:ok, %{status: "archived"}} = Athanors.get(own.id)
-    assert {:ok, _} = Users.allow(%{u | status: "denied"})
-    assert {:ok, %{status: "active"}} = Athanors.get(own.id)
+    assert {:ok, _} = Users.deny(instance(), u)
+    assert {:ok, %{status: "archived"}} = Athanors.get(instance(), own.id)
+    assert {:ok, _} = Users.allow(instance(), %{u | status: "denied"})
+    assert {:ok, %{status: "active"}} = Athanors.get(instance(), own.id)
   end
 
   test "deny ejects: sessions and keys revoked, own athanor archived" do
@@ -178,6 +181,7 @@ defmodule Sanctum.Tenancy.UsersTest do
 
     ctx =
       Context.build(
+        instance: instance(),
         user_id: u.id,
         athanor_id: personal.id,
         provider: "github",
@@ -190,25 +194,25 @@ defmodule Sanctum.Tenancy.UsersTest do
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
     {:ok, %{api_key: key}} = Sanctum.TestContext.create_key(ctx, %{name: "k4"})
 
-    Cyfr.Bus.subscribe_global(Cyfr.Bus.sessions())
+    Cyfr.Bus.subscribe_global(instance(), Cyfr.Bus.sessions())
 
-    assert {:ok, denied} = Users.deny(u)
+    assert {:ok, denied} = Users.deny(instance(), u)
     assert denied.status == "denied"
     assert denied.denied_at
 
-    assert {:error, _} = Sanctum.Session.load(session.token)
+    assert {:error, _} = Sanctum.Session.load(instance(), session.token)
     assert_receive %Cyfr.Bus.Session{kind: :revoked, user_id: uid}
     assert uid == u.id
-    assert {:error, :revoked} = Sanctum.ApiKey.validate(key, [])
-    assert {:ok, %{status: "archived"}} = Athanors.get(personal.id)
+    assert {:error, :revoked} = Sanctum.ApiKey.validate(instance(), key, [])
+    assert {:ok, %{status: "archived"}} = Athanors.get(instance(), personal.id)
 
     # allow reverses the standing and reopens the athanor, which its person
     # focuses again; the credentials stay revoked
-    assert {:ok, %{status: "active"}} = Users.allow(denied)
-    assert {:ok, %{status: "active"}} = Athanors.get(personal.id)
+    assert {:ok, %{status: "active"}} = Users.allow(instance(), denied)
+    assert {:ok, %{status: "active"}} = Athanors.get(instance(), personal.id)
     assert {:ok, %{athanor_id: focused}} = Context.focus(%{ctx | athanor_id: nil}, personal.id)
     assert focused == personal.id
-    assert {:error, :revoked} = Sanctum.ApiKey.validate(key, [])
+    assert {:error, :revoked} = Sanctum.ApiKey.validate(instance(), key, [])
   end
 
   # A denial revokes every share of the person's own athanor in its
@@ -217,10 +221,10 @@ defmodule Sanctum.Tenancy.UsersTest do
   test "deny announces every share it revoked, once" do
     terry = Arca.Test.Shares.owner!()
     share = Arca.Test.Shares.share!(terry.actor, Arca.Test.Shares.entry!(terry.actor).id)
-    {:ok, u} = Users.get(terry.user.id)
+    {:ok, u} = Users.get(instance(), terry.user.id)
 
     Sanctum.Test.ShareAnnouncements.listen()
-    assert {:ok, %{status: "denied"}} = Users.deny(u)
+    assert {:ok, %{status: "denied"}} = Users.deny(instance(), u)
 
     share_id = share.id
 
@@ -230,7 +234,7 @@ defmodule Sanctum.Tenancy.UsersTest do
     refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 100
 
     # A denial again finds no active share, and announces none.
-    assert {:ok, _} = Users.deny(u)
+    assert {:ok, _} = Users.deny(instance(), u)
     refute_receive {:share_announced, _kind, %{share_id: ^share_id}}, 100
   end
 
@@ -239,6 +243,7 @@ defmodule Sanctum.Tenancy.UsersTest do
 
     ctx =
       Context.build(
+        instance: instance(),
         user_id: u.id,
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: [:*],
@@ -247,7 +252,7 @@ defmodule Sanctum.Tenancy.UsersTest do
         authenticated: true
       )
 
-    {:ok, _} = Users.deny(u)
+    {:ok, _} = Users.deny(instance(), u)
     {:ok, out} = Sanctum.Tenancy.revalidate(ctx)
     refute out.authenticated
     assert out.athanor_id == nil

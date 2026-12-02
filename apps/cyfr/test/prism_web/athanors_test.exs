@@ -30,11 +30,11 @@ defmodule PrismWeb.AthanorsTest do
     mine: mine,
     n: n
   } do
-    me = %{user_id: alice}
+    me = %{instance: Arca.Test.SuiteBoot.instance(), user_id: alice}
     assert PrismWeb.Athanors.label(mine, me) == "You"
     assert PrismWeb.Athanors.own?(mine, me)
 
-    operator = %{user_id: "local|idp|operator-#{n}"}
+    operator = %{instance: Arca.Test.SuiteBoot.instance(), user_id: "local|idp|operator-#{n}"}
     assert PrismWeb.Athanors.label(mine, operator) == "Alice"
     refute PrismWeb.Athanors.own?(mine, operator)
 

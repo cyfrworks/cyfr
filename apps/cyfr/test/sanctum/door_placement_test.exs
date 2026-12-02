@@ -5,8 +5,8 @@ defmodule Sanctum.DoorPlacementTest do
   @moduledoc """
   A session is minted at one place, behind the door or an admission: the
   sign-in (`Sanctum.SignIn`) mints for a person this CYFR holds only once
-  the door admits them (`Sanctum.Door.sign_in/1`), and for a new person
-  only past their admission (`Sanctum.Newcomer.admit/2`), which mints a
+  the door admits them (`Sanctum.Door.sign_in/2`), and for a new person
+  only past their admission (`Sanctum.Newcomer.admit/3`), which mints a
   newcomer only past the door's verdict on their identifier, an
   invitation or the setup token. Reads the sources rather than the
   behaviour: a new
@@ -44,7 +44,7 @@ defmodule Sanctum.DoorPlacementTest do
     # a new one only through the admission.
     sign_in = source(@sign_in)
 
-    assert sign_in =~ "Sanctum.Door.sign_in(user)",
+    assert sign_in =~ "Sanctum.Door.sign_in(instance, user)",
            "#{@sign_in} signs in a person without asking the door"
 
     assert sign_in =~ "Sanctum.Newcomer.admit(",
@@ -53,7 +53,7 @@ defmodule Sanctum.DoorPlacementTest do
     # The admission mints a newcomer only past the door's verdict on the
     # identifier, or the setup token, compared in constant time.
     newcomer = source(@newcomer)
-    assert newcomer =~ "Sanctum.Door.sign_in_identifier(identifier, name)"
+    assert newcomer =~ "Sanctum.Door.sign_in_identifier(instance, identifier, name)"
     assert newcomer =~ "Plug.Crypto.secure_compare(configured, token)"
   end
 end

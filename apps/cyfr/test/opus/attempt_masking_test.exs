@@ -179,11 +179,13 @@ defmodule Opus.AttemptMaskingTest do
 
     {opener, ref} =
       spawn_monitor(fn ->
-        fixture = attached!()
-        :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
-        emit!(fixture, %{"type" => "text.delta", "text" => "held " <> @token})
-        send(test, {:opened, fixture})
-        send(test, {:live, live_events()})
+        Arca.Instance.bind(instance(), fn ->
+          fixture = attached!()
+          :ok = Opus.Events.subscribe(fixture.execution_id, ctx)
+          emit!(fixture, %{"type" => "text.delta", "text" => "held " <> @token})
+          send(test, {:opened, fixture})
+          send(test, {:live, live_events()})
+        end)
       end)
 
     assert_receive {:opened, fixture}, 5_000

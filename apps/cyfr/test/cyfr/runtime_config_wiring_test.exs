@@ -519,7 +519,6 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           refute Keyword.has_key?(config[:cyfr], :mcp_allowed_origins), name
           assert config[:sanctum][:proxy_trust] == trust(access["trust"]), name
           assert config[:cyfr][:hsts] == String.to_existing_atom(access["hsts"]), name
-          assert config[:sanctum][:exposure] == String.to_existing_atom(access["exposure"]), name
           assert config[:sanctum][:browser] == String.to_existing_atom(access["browser"]), name
 
           # The two addresses: the private address always, the browser
@@ -561,7 +560,6 @@ defmodule Cyfr.RuntimeConfigWiringTest do
           assert config[:sanctum][:private_address] == "http://#{@link["name"]}.localhost:4000"
           assert config[:sanctum][:browser_address] == nil
           assert config[:sanctum][:proxy_trust] == :none
-          assert config[:sanctum][:exposure] == :private
           assert config[:sanctum][:browser] == :none
         end)
       end

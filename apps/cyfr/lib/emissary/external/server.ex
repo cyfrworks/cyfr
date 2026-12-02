@@ -50,7 +50,7 @@ defmodule Emissary.External.Server do
 
   A program is one command the backends service runs, and this process is
   its MCP client. Connecting asks the programs controller for the row's
-  owner (`Opus.Programs.hold/1`), which answers a grant, then opens the
+  owner (`Opus.Programs.hold/2`), which answers a grant, then opens the
   program's session through the controller, the only way to open one
   (`Opus.Programs.box_open/4`), under the key `"mcp"`, in the row's own
   home when it keeps one, as one lifetime per process of the command
@@ -350,7 +350,7 @@ defmodule Emissary.External.Server do
       :athanor_id,
       :server_id,
       :epoch,
-      # The grant `Opus.Programs.hold/1` answered (a program only).
+      # The grant `Opus.Programs.hold/2` answered (a program only).
       :grant,
       # This process, which a call's task hands its reply back through.
       :server,
@@ -1032,7 +1032,12 @@ defmodule Emissary.External.Server do
   end
 
   defp owner(state),
-    do: %{athanor_id: state.athanor_id, server_id: state.server_id, epoch: state.epoch}
+    do: %{
+      instance: state.instance,
+      athanor_id: state.athanor_id,
+      server_id: state.server_id,
+      epoch: state.epoch
+    }
 
   # ============================================================================
   # MCP Handshake

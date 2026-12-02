@@ -31,6 +31,7 @@ defmodule Sanctum.Providers.SessionTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: instance(),
         user_id: user.id,
         athanor_id: Sanctum.Test.People.athanor!(user).id,
         provider: "passkey",
@@ -42,10 +43,12 @@ defmodule Sanctum.Providers.SessionTest do
     %{user: user, ctx: ctx, account: account, dir: dir}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp name(ctx, typed), do: Session.handle(ctx, %{"action" => "name", "name" => typed})
 
   defp recorded(user) do
-    {:ok, %{namespace: namespace}} = Users.get(user.id)
+    {:ok, %{namespace: namespace}} = Users.get(instance(), user.id)
     namespace
   end
 
@@ -98,7 +101,7 @@ defmodule Sanctum.Providers.SessionTest do
         provider: "github"
       })
 
-    {:ok, _other} = Users.set_namespace(other, "held")
+    {:ok, _other} = Users.set_namespace(instance(), other, "held")
 
     assert {:error,
             %Prima.Refusal{
@@ -109,8 +112,8 @@ defmodule Sanctum.Providers.SessionTest do
 
     assert recorded(user) == nil
 
-    {:ok, row} = Users.get(user.id)
-    {:ok, _row} = Users.set_namespace(row, "earlier")
+    {:ok, row} = Users.get(instance(), user.id)
+    {:ok, _row} = Users.set_namespace(instance(), row, "earlier")
     assert {:ok, %{name: "earlier"}} = name(ctx, "mine")
     assert recorded(user) == "earlier"
   end

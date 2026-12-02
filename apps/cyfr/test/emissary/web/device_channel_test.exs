@@ -81,7 +81,10 @@ defmodule Emissary.Web.DeviceChannelTest do
   setup context do
     # A connect is admitted first (`CyfrWeb.Ingress.admit_connect/1`), on
     # every route, for the suite's CYFR, whose rows the channel reads.
-    CyfrWeb.ServedInstance.serve(acquire: fn _route, _served -> {:ok, Cyfr.Test.Instances.a()} end)
+    CyfrWeb.ServedInstance.serve(
+      acquire: fn _route, _served -> {:ok, Cyfr.Test.Instances.a()} end
+    )
+
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
     if context[:account], do: :ok, else: {:ok, glass: glass()}

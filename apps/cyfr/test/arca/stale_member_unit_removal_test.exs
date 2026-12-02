@@ -31,12 +31,6 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   @sentinel "cyfr-manifest.json"
   @observer :stale_member_unit_removal_observer
 
-  @slot_keys [
-    {ControlPlane, :standing},
-    {ControlPlane, :generation},
-    {ControlPlane, :slot}
-  ]
-
   # A declared provider whose one operation removes a unit through the
   # facade, as `Compendium.Registry`'s cleanup does: it tells the test it
   # was admitted, then waits to be resumed.
@@ -80,13 +74,11 @@ defmodule Arca.StaleMemberUnitRemovalTest do
     base = Path.join(System.tmp_dir!(), "removal_fence_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
     File.mkdir_p!(seed)
-    prev_base = Application.fetch_env!(:arca, :base_path)
     prev_seed = Application.fetch_env!(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, seed)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
@@ -114,7 +106,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
       physical = UnitLocator.revision_prefix(unit, revision) ++ [@sentinel]
 
       :ok = take_over!(slot)
-      assert ControlPlane.held?()
+      assert ControlPlane.held?(Arca.Test.SuiteBoot.instance())
 
       # Control: the same member's commit is refused by the slot fence.
       assert {:error, :not_owner} = commit(actor, unit, "two")
@@ -156,7 +148,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
         :ok = lapse_slot!(old)
 
         assert {:ok, successor} =
-                 ControlPlane.take(old.node, Arca.Test.SuiteBoot.activation(), 60_000)
+                 ControlPlane.take(Arca.Test.SuiteBoot.instance(), old.node, 60_000)
 
         assert successor.generation > old.generation
 
@@ -168,14 +160,14 @@ defmodule Arca.StaleMemberUnitRemovalTest do
 
         # This member's cached standing reads its own slot as lost, as it
         # does once its countdown has run out.
-        ControlPlane.record_slot(old)
-        ControlPlane.record_generation(old.generation)
-        ControlPlane.record(:lost)
+        ControlPlane.record_slot(Arca.Test.SuiteBoot.instance(), old)
+        ControlPlane.record_generation(Arca.Test.SuiteBoot.instance(), old.generation)
+        ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
         assert {:ok, :lost} =
                  Arca.Repo.locking_transaction(fn -> ControlPlane.verify_held(old) end)
 
-        assert ControlPlane.member_slot() == {:error, :not_owner}
+        assert ControlPlane.member_slot(Arca.Test.SuiteBoot.instance()) == {:error, :not_owner}
 
         # Control: the same member's commit is refused for the slot.
         assert {:error, :not_owner} = commit(actor, unit, "stale")
@@ -285,15 +277,11 @@ defmodule Arca.StaleMemberUnitRemovalTest do
   # slot: the umbrella's test configuration runs none. Restored when the
   # case ends, registered before anything changes.
   defp claimant!(name) do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -302,7 +290,7 @@ defmodule Arca.StaleMemberUnitRemovalTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-removal-#{name}-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 

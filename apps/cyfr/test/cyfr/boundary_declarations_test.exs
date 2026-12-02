@@ -42,7 +42,8 @@ defmodule Cyfr.BoundaryDeclarationsTest do
     Arca => [],
     Sanctum => [Arca],
     Cyfr => [Sanctum, Arca],
-    Cyfr.Application => @composition,
+    # The composition root installs Emissary's web layer's participants.
+    Cyfr.Application => @composition ++ [Emissary.Web],
     # The endpoint plugs the root router and answers `/mcp` parser
     # failures in the MCP adapter's JSON-RPC renderer.
     CyfrWeb.Endpoint => (@composition -- [CyfrWeb.Endpoint]) ++ [CyfrWeb.Router, Emissary.Web],

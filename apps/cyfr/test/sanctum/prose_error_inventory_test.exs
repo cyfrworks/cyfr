@@ -35,8 +35,8 @@ defmodule Sanctum.ProseErrorInventoryTest do
     {"apps/sanctum/lib/sanctum/dispatch.ex", "Sanctum.Dispatch.in_chain_target/3"} => 1,
     {"apps/sanctum/lib/sanctum/provider.ex", "Sanctum.Provider.handle/3"} => 1,
     {"apps/sanctum/lib/sanctum/provider_credentials.ex",
-     "Sanctum.ProviderCredentials.fetch_for_oauth/2"} => 1,
-    {"apps/sanctum/lib/sanctum/provider_credentials.ex", "Sanctum.ProviderCredentials.unseal/1"} =>
+     "Sanctum.ProviderCredentials.fetch_for_oauth/3"} => 1,
+    {"apps/sanctum/lib/sanctum/provider_credentials.ex", "Sanctum.ProviderCredentials.unseal/2"} =>
       1,
     {"apps/sanctum/lib/sanctum/provider_credentials.ex",
      "Sanctum.ProviderCredentials.validate_client_id/1"} => 1,
@@ -68,7 +68,7 @@ defmodule Sanctum.ProseErrorInventoryTest do
     {"apps/sanctum/lib/sanctum/vault/oauth.ex", "Sanctum.Vault.OAuth.require_https/1"} => 1,
     {"apps/sanctum/lib/sanctum/vault/oauth_grant.ex",
      "Sanctum.Vault.OAuthGrant.malformed_response/0"} => 1,
-    {"apps/sanctum/lib/sanctum/vault/oauth_grant.ex", "Sanctum.Vault.OAuthGrant.seal/2"} => 1,
+    {"apps/sanctum/lib/sanctum/vault/oauth_grant.ex", "Sanctum.Vault.OAuthGrant.seal/3"} => 1,
     {"apps/sanctum/lib/sanctum/vault/oauth_grant.ex",
      "Sanctum.Vault.OAuthGrant.validate_redirect_uri/2"} => 1,
     {"apps/sanctum/lib/sanctum/webhook.ex", "Sanctum.Webhook.authorize_profile_binding/3"} => 3,
