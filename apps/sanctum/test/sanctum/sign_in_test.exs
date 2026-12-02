@@ -417,6 +417,20 @@ defmodule Sanctum.SignInTest do
       assert {:error, :answer_refused} = answered(answered, @browser)
     end
 
+    test "at another CYFR beside this one, at the same address, finds and spends nothing; the request then signs in here",
+         %{account: account} do
+      user = first!(account)
+      {request, _url} = minted(:sign_in, @browser)
+      answered = answer(request, account)
+      other = Sanctum.TestContext.beside!()
+
+      assert {:error, :answer_refused} =
+               SignIn.answer(other, answered, @browser, entry: :proxy)
+
+      assert {:ok, %{user: %{id: same}}} = answered(answered, @browser)
+      assert same == user.id
+    end
+
     test "from another browser signs no one in, and spends the request", %{account: account} do
       user = first!(account)
       {request, _url} = minted(:sign_in, @browser)

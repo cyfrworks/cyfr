@@ -24,8 +24,8 @@ defmodule Sanctum.TinctureAuth do
   version (`page_frame/3`).
 
   A frame the shell opens holds a **frame credential**: a bearer naming
-  one row of `Arca.FrameCredentials`, which is its standing on every
-  member, bound to the person, the tincture version (its reference and its
+  one row of `Arca.FrameCredentials`, which is its standing at every
+  use, bound to the person, the tincture version (its reference and its
   digest), the grant revision and the frame id, with a deadline of its own
   (`frame_credential_deadline_s`, capped the same way). The shell
   suspends, resumes, renews and revokes it here; a standing transition
@@ -53,10 +53,14 @@ defmodule Sanctum.TinctureAuth do
   they are now (`Sanctum.Caller.derived_standing/3`): a source logged out,
   deleted, expired, revoked or rotated, a person denied and allowed again,
   an athanor archived and reopened, or an athanor no longer the person's,
-  refuses it for good. Only a person's session or key context mints, on a member that holds
-  the control plane; a key with no person behind it mints nothing. A store
-  that cannot answer is `{:error, :unavailable}`: nothing is minted and
-  nothing served.
+  refuses it for good. Only a person's session or key context mints, at
+  an opening that holds its CYFR's control plane; a key with no person
+  behind it mints nothing. A store that cannot answer is `{:error,
+  :unavailable}`: nothing is minted and nothing served.
+
+  Both credentials name the CYFR that minted them. Presented to another
+  CYFR, one is `:invalid_credential` before any row is read, even where
+  that CYFR's file holds rows of the same ids.
   """
 
   alias Sanctum.Context
@@ -116,14 +120,16 @@ defmodule Sanctum.TinctureAuth do
           | :unavailable
 
   # The two credentials of the frame protocol, each under its own salt, so
-  # neither verifies as the other.
+  # neither verifies as the other. The secret is the BEAM's, shared by
+  # every CYFR it serves, so each payload names the CYFR that minted it,
+  # and a verifier refuses another CYFR's before it reads a row.
   @asset_credential_salt "tincture_asset_credential_v1"
   @frame_credential_salt "tincture_frame_credential_v1"
-  @version 2
+  @version 3
 
   # The frame bearer's format tag; the bearer carries the deadline it was
   # signed with.
-  @frame_version 3
+  @frame_version 4
 
   # A validation credential's life, in seconds: a trial answers within
   # its own deadline, and the credential is spent at activation.
@@ -138,11 +144,11 @@ defmodule Sanctum.TinctureAuth do
 
   # ---- minting ---------------------------------------------------------------
 
-  # A member that does not hold the control plane dispenses nothing. A
+  # An opening that does not hold its CYFR's control plane dispenses nothing. A
   # frame credential is also written under the live slot
   # (`Arca.FrameCredentials`); an asset credential writes no row, so this
   # cached check alone stands for its ownership, a stated limit: what a
-  # stale member mints is bounded by its source session or key, whose
+  # stale opening mints is bounded by its source session or key, whose
   # rows every fetch reads again.
   defp owner(instance),
     do: if(Arca.ControlPlane.held?(instance), do: :ok, else: {:error, :not_owner})
@@ -233,7 +239,7 @@ defmodule Sanctum.TinctureAuth do
   source's own expiry. A setting that cannot be read as a positive number
   of seconds is `:invalid_window`.
 
-  Refused on a member that does not hold the control plane
+  Refused at an opening that does not hold its CYFR's control plane
   (`:not_owner`), for a context that is not a person's session or key
   (`:not_primary`), a context with no source binding
   (`:missing_generation`), a source that no longer stands, when the store
@@ -257,7 +263,7 @@ defmodule Sanctum.TinctureAuth do
       {start, expires} = asset_expiry(DateTime.to_unix(now), window, source)
 
       if expires > DateTime.to_unix(now) do
-        payload = asset_payload(claims, version_digest, expires)
+        payload = asset_payload(ctx.instance, claims, version_digest, expires)
 
         credential =
           Plug.Crypto.sign(signing_secret(), @asset_credential_salt, payload,
@@ -281,7 +287,7 @@ defmodule Sanctum.TinctureAuth do
   under a session at one address opens nothing at the other.
 
   Refused with `:invalid_credential` for anything this server did not
-  sign as an asset credential, `:expired_credential` past its window, and
+  sign as an asset credential of `instance`'s CYFR, `:expired_credential` past its window, and
   as `Sanctum.Caller.derived_standing/3` refuses when its source was
   retired or its person or athanor changed standing since: a retirement
   refuses every later fetch. A remote person's session source pauses it
@@ -299,7 +305,7 @@ defmodule Sanctum.TinctureAuth do
              | :unavailable}
   def verify_asset_credential(%Prima.Instance{} = instance, credential, opts \\ [])
       when is_binary(credential) and is_list(opts) do
-    with {:ok, claims, version_digest, expires} <- asset_claims(credential),
+    with {:ok, claims, version_digest, expires} <- asset_claims(instance, credential),
          {:ok, %{now: now}} <-
            Sanctum.Caller.derived_standing(instance, claims,
              client_ip: Keyword.get(opts, :client_ip),
@@ -362,9 +368,10 @@ defmodule Sanctum.TinctureAuth do
 
   # A list, never a map: its encoding is the same bytes for the same
   # fields, which is what keeps a credential stable within its bucket.
-  defp asset_payload(claims, version_digest, expires) do
+  defp asset_payload(%Prima.Instance{id: instance_id}, claims, version_digest, expires) do
     [
       @version,
+      instance_id,
       claims.user_id,
       claims.athanor_id,
       version_digest,
@@ -376,9 +383,10 @@ defmodule Sanctum.TinctureAuth do
     ]
   end
 
-  defp asset_claims(credential) do
+  defp asset_claims(%Prima.Instance{id: instance_id}, credential) do
     case Plug.Crypto.verify(signing_secret(), @asset_credential_salt, credential) do
-      {:ok, [@version, user_id, athanor_id, digest, kind, source_id, user_gen, ath_gen, expires]} ->
+      {:ok,
+       [@version, ^instance_id, user_id, athanor_id, digest, kind, source_id, user_gen, ath_gen, expires]} ->
         with {:ok, source_kind} <- source_kind(kind),
              true <-
                Enum.all?([user_id, athanor_id, digest, source_id], &(is_binary(&1) and &1 != "")),
@@ -413,7 +421,7 @@ defmodule Sanctum.TinctureAuth do
   Mint the credential of one frame the shell opened, from a person's
   session or key context: a bearer the frame presents on every request
   (`Prima.TinctureWire`), whose row (`Arca.FrameCredentials`) is its
-  standing on every member. It binds the person, the tincture version the
+  standing at every use. It binds the person, the tincture version the
   frame opened — `reference`, its `publisher`, `name` and `version` — and
   that version's release digest, the grant revision and the frame id.
 
@@ -521,7 +529,7 @@ defmodule Sanctum.TinctureAuth do
                deadline: deadline
              })
            ) do
-      {:ok, signed(row, claims, now)}
+      {:ok, signed(ctx.instance, row, claims, now)}
     end
   end
 
@@ -531,13 +539,14 @@ defmodule Sanctum.TinctureAuth do
   # rows no longer carry them is refused whether or not the transition that
   # moved them reached this row first. It carries the deadline it was
   # signed with, which no later move of the row's lengthens.
-  defp signed(row, claims, now) do
+  defp signed(%Prima.Instance{id: instance_id}, row, claims, now) do
     bearer =
       Plug.Crypto.sign(
         signing_secret(),
         @frame_credential_salt,
         [
           @frame_version,
+          instance_id,
           row.id,
           claims.athanor_id,
           claims.user_generation,
@@ -572,7 +581,8 @@ defmodule Sanctum.TinctureAuth do
   the row's id, its mode (`:live` or `:validation`), its deadline (the
   row's, or the bearer's own when that is earlier: a bearer a renewal
   replaced keeps the deadline it was signed with) and the source binding
-  — or `:invalid_credential` for a bearer this server did not sign as one,
+  — or `:invalid_credential` for a bearer this server did not sign as one
+  of `instance`'s CYFR,
   `:suspended`, `:revoked`, `:expired_credential` past either deadline,
   and a source's or a standing's refusal (`:not_standing`, `:not_member`,
   `:ip_not_allowed`, and `:identity_stale` while a remote person's session
@@ -595,7 +605,7 @@ defmodule Sanctum.TinctureAuth do
       when is_binary(bearer) and is_list(opts) do
     held? = Keyword.get(opts, :held, false)
 
-    with {:ok, id, athanor_id, bound} <- frame_bearer(bearer, held?),
+    with {:ok, id, athanor_id, bound} <- frame_bearer(instance, bearer, held?),
          {:ok, row} <- frame_row(instance, athanor_id, id),
          :ok <- frame_state(row),
          claims = frame_claims(row, bound),
@@ -646,8 +656,8 @@ defmodule Sanctum.TinctureAuth do
   end
 
   @doc """
-  Resume the suspended frame credential `id` of the context's person, on
-  a member that owns its slot and while the context's own source still
+  Resume the suspended frame credential `id` of the context's person, at
+  an opening that owns its slot and while the context's own source still
   stands, and rotate its bearer: the standing is derived again as a mint
   derives it, and the answer is a new bearer naming the same row, with a
   new deadline (`frame_credential_deadline_s` from now, capped by the
@@ -660,7 +670,7 @@ defmodule Sanctum.TinctureAuth do
   `:expired` for an active row past its deadline, `:revoked` for one
   revoked, `:validation` for a validation credential, which is never
   resumed, `:not_found` for a row not the person's or not minted under
-  the context's own source, `:not_owner` on a member that lost its slot,
+  the context's own source, `:not_owner` at an opening that lost its slot,
   and the standing's refusals as `mint_frame_credential/5` answers them;
   none of them writes anything.
   """
@@ -682,14 +692,14 @@ defmodule Sanctum.TinctureAuth do
   its frame runs: `resume_frame/2`'s rotation for a row that stays active.
   The standing is derived again as a mint derives it; the row's deadline
   becomes `frame_credential_deadline_s` from now, capped by the source's
-  own expiry, written under the member's ownership; and the answer is a
+  own expiry, written under the opening's ownership; and the answer is a
   new bearer naming the same row, bound to the row's own version digest
   and grant revision. The bearer it replaces keeps its own deadline.
 
   `:suspended` for a suspended row, `:revoked` for one revoked,
   `:validation` for a validation credential, `:expired` for one past its
   deadline, `:not_found` for a row not the person's or not minted under
-  the context's own source, `:not_owner` on a member that lost its slot,
+  the context's own source, `:not_owner` at an opening that lost its slot,
   and the standing's refusals as `mint_frame_credential/5` answers them;
   none of them writes anything.
   """
@@ -709,7 +719,7 @@ defmodule Sanctum.TinctureAuth do
 
   # One rotation: the standing a mint reads, the person's own row minted
   # under this source, the new deadline written by `write` under the row's
-  # lock and the member's slot, and a bearer signed for it.
+  # lock and the opening's slot, and a bearer signed for it.
   defp rotate(ctx, id, write) do
     with :ok <- owner(ctx.instance),
          :ok <- primary(ctx),
@@ -724,7 +734,7 @@ defmodule Sanctum.TinctureAuth do
          :ok <- same_source(row, claims),
          {:ok, deadline} <- frame_deadline(now, lifetime, source),
          {:ok, row} <- stored(write.(Context.actor(ctx), id, deadline)) do
-      {:ok, signed(row, claims, now)}
+      {:ok, signed(ctx.instance, row, claims, now)}
     end
   end
 
@@ -738,8 +748,8 @@ defmodule Sanctum.TinctureAuth do
 
   @doc """
   Revoke the frame credential `id` of the context's person, as the shell
-  discards its frame. Revoking a revoked row answers it as it is; a
-  member that lost its slot may still revoke. A revocation is announced
+  discards its frame. Revoking a revoked row answers it as it is; an
+  opening that lost its slot may still revoke. A revocation is announced
   once it is stored (`Sanctum.Telemetry.frame_credential_changed/4`).
   """
   @spec revoke_frame(Context.t(), String.t()) ::
@@ -752,8 +762,8 @@ defmodule Sanctum.TinctureAuth do
   end
 
   # A suspension or a revocation is a standing change, announced once it
-  # is stored, so a stream held open under the credential on any member
-  # is re-established at once.
+  # is stored, so a stream held open under the credential is
+  # re-established at once.
   defp announced(instance, row, change) do
     Sanctum.Telemetry.frame_credential_changed(instance, row.user_id, row.id, change)
     {:ok, row}
@@ -761,7 +771,7 @@ defmodule Sanctum.TinctureAuth do
 
   @doc """
   Spend the validation credential of the frame `frame_id`, once, for the
-  context's person: on a member that owns its slot, from a person's
+  context's person: at an opening that owns its slot, from a person's
   session or key context, and only while the credential is a validation
   credential of the person's, standing and unexpired, and was minted for
   `expected_digest`, the version the activation names
@@ -770,7 +780,7 @@ defmodule Sanctum.TinctureAuth do
 
   `:ok` once it is spent. `:not_validated` for a frame with no such
   credential, a wrong digest included, which spends nothing, so the right
-  digest then still succeeds. `:not_owner` on a member that lost its slot,
+  digest then still succeeds. `:not_owner` at an opening that lost its slot,
   `:not_primary` for a context that is not a person's session or key,
   `:no_athanor` for one with no athanor, and `:unavailable` when the store
   cannot answer; none spends anything.
@@ -897,11 +907,11 @@ defmodule Sanctum.TinctureAuth do
   # A held stream's bearer is read for the row it names whatever its own
   # age: the stream is held to the row, so the bearer's signed deadline is
   # not what ends it.
-  defp frame_bearer(bearer, held?) do
+  defp frame_bearer(%Prima.Instance{id: instance_id}, bearer, held?) do
     opts = if held?, do: [max_age: :infinity], else: []
 
     case Plug.Crypto.verify(signing_secret(), @frame_credential_salt, bearer, opts) do
-      {:ok, [@frame_version, id, athanor_id, user_gen, ath_gen, deadline]}
+      {:ok, [@frame_version, ^instance_id, id, athanor_id, user_gen, ath_gen, deadline]}
       when is_binary(id) and id != "" and is_binary(athanor_id) and athanor_id != "" and
              is_integer(deadline) ->
         if positive?(user_gen) and positive?(ath_gen),

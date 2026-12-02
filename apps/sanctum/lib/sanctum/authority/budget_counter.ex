@@ -3,19 +3,23 @@
 
 defmodule Sanctum.Authority.BudgetCounter do
   @moduledoc """
-  The node-local slots behind a `Prima.Authority.Budget`, and so its count.
+  The slots behind a `Prima.Authority.Budget`, and so its count, for every
+  CYFR this BEAM serves.
 
   Each held slot is one row of a table that outlives
-  `Sanctum.Authority.BudgetGuard`: `{{budget_id, key}, holder, charge,
-  monitor_ref, instance_id}`, its holder the process whose death gives it
-  back, its charge the waiting call's row given back with it, the
-  reference of the guard's monitor on the holder, and the id of the CYFR
-  whose budget it is. A slot answers only to its own CYFR: a lookup,
-  take or release naming another finds no slot. The key does not name
-  the CYFR yet (S2b keys it), so a budget's count is its id's. A budget's count is the number of its
-  rows, shared by every Authority in the tree that carries the id, so the
-  table holds only budgets with work in flight and a guard that starts
-  again finds every slot still held.
+  `Sanctum.Authority.BudgetGuard`: `{{instance_id, budget_id, key},
+  holder, charge, monitor_ref, activation}`, keyed by the CYFR whose
+  budget it is, its holder the process whose death gives it back, its
+  charge the waiting call's row given back with it, the reference of the
+  guard's monitor on the holder, and the opening that took it. A budget
+  is its CYFR's: two CYFRs whose files name the same budget id each count
+  only their own slots, and a key held in one is free in the other. A
+  slot answers only to the opening that took it: a lookup, take or
+  release made under another activation of its CYFR finds no slot of its
+  own. A budget's count is the number of its CYFR's rows, whichever
+  opening took them, shared by every Authority in the tree that carries
+  the id, so the table holds only budgets with work in flight and a guard
+  that starts again finds every slot still held.
 
   Only the guard writes here, one call at a time, so a count and the
   insert it admits are never interleaved with another take; the one
@@ -24,6 +28,7 @@ defmodule Sanctum.Authority.BudgetCounter do
   """
 
   alias Prima.Authority.Budget
+  alias Prima.Instance
 
   @table __MODULE__
 
@@ -36,9 +41,9 @@ defmodule Sanctum.Authority.BudgetCounter do
   Create the slot table. Called once, by `Sanctum.Supervisor.start/2`,
   from the process that lives as long as the application: an ETS table
   dies with its owner, and the slots must outlive every request that
-  charges them and the guard that watches them. Ordered, so one budget's
-  rows are a key prefix and its count a bounded walk. Public, so the
-  guard and a release after its exit both reach it.
+  charges them and the guard that watches them. Ordered, so one CYFR's
+  budget's rows are a key prefix and its count a bounded walk. Public, so
+  the guard and a release after its exit both reach it.
   """
   @spec ensure_table() :: :ok
   def ensure_table do
@@ -47,54 +52,55 @@ defmodule Sanctum.Authority.BudgetCounter do
   end
 
   @doc """
-  Take one slot of `budget` under `key` for `holder`, with `charge`, for
-  the CYFR `instance_id`, not yet watched. `:held` when the key already
-  holds that CYFR's slot of `budget`, which is that slot: nothing more is
-  taken. `{:error, :invoke_budget_exhausted}` when the budget's rows reach
-  its cap, and when the key holds another CYFR's slot, which is not this
-  one's to take.
+  Take one slot of `instance`'s `budget` under `key` for `holder`, with
+  `charge`, not yet watched. `:held` when the key already holds this
+  opening's slot of `budget`, which is that slot: nothing more is taken.
+  `{:error, :invoke_budget_exhausted}` when the CYFR's rows of the budget
+  reach its cap, and when the key holds a slot an earlier opening of the
+  CYFR took, which is not this one's to take.
   """
-  @spec take(String.t(), Budget.t(), String.t(), pid(), term()) ::
+  @spec take(Instance.t(), Budget.t(), String.t(), pid(), term()) ::
           :ok | :held | {:error, :invoke_budget_exhausted}
-  def take(instance_id, %Budget{id: id, cap: cap}, key, holder, charge) do
-    case :ets.lookup(@table, {id, key}) do
-      [{_slot, _holder, _charge, _ref, ^instance_id}] ->
+  def take(%Instance{id: instance_id, activation: activation}, %Budget{id: id, cap: cap}, key, holder, charge) do
+    case :ets.lookup(@table, {instance_id, id, key}) do
+      [{_slot, _holder, _charge, _ref, ^activation}] ->
         :held
 
-      [_another_cyfrs] ->
+      [_an_earlier_openings] ->
         {:error, :invoke_budget_exhausted}
 
       [] ->
-        if in_flight(id) >= cap do
+        if in_flight(instance_id, id) >= cap do
           {:error, :invoke_budget_exhausted}
         else
-          true = :ets.insert(@table, {{id, key}, holder, charge, nil, instance_id})
+          true = :ets.insert(@table, {{instance_id, id, key}, holder, charge, nil, activation})
           :ok
         end
     end
   end
 
   @doc """
-  The holder, charge and monitor of the CYFR `instance_id`'s slot of
-  `budget_id` under `key`, or `nil`, also when the slot is another CYFR's.
+  The holder, charge and monitor of `instance`'s slot of `budget_id` under
+  `key`, or `nil`, also when another opening of the CYFR took it.
   """
-  @spec lookup(String.t(), String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
-  def lookup(instance_id, budget_id, key) do
-    case :ets.lookup(@table, {budget_id, key}) do
-      [{_slot, holder, charge, ref, ^instance_id}] -> {holder, charge, ref}
-      _none_or_another_cyfrs -> nil
+  @spec lookup(Instance.t(), String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
+  def lookup(%Instance{id: instance_id, activation: activation}, budget_id, key) do
+    case :ets.lookup(@table, {instance_id, budget_id, key}) do
+      [{_slot, holder, charge, ref, ^activation}] -> {holder, charge, ref}
+      _none_or_another_openings -> nil
     end
   end
 
   @doc """
-  The holder, charge and monitor of the slot of `budget_id` under `key`,
-  whichever CYFR's it is, or `nil`: for the guard's own monitor, which
-  watches a slot it took or found and asks no CYFR.
+  The holder, charge and monitor of the CYFR `instance_id`'s slot of
+  `budget_id` under `key`, whichever opening took it, or `nil`: for the
+  guard's own monitor, which watches a slot it took or found and asks no
+  opening.
   """
-  @spec watched(String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
-  def watched(budget_id, key) do
-    case :ets.lookup(@table, {budget_id, key}) do
-      [{_slot, holder, charge, ref, _instance_id}] -> {holder, charge, ref}
+  @spec watched(String.t(), String.t(), String.t()) :: {pid(), term(), reference() | nil} | nil
+  def watched(instance_id, budget_id, key) do
+    case :ets.lookup(@table, {instance_id, budget_id, key}) do
+      [{_slot, holder, charge, ref, _activation}] -> {holder, charge, ref}
       [] -> nil
     end
   end
@@ -103,48 +109,51 @@ defmodule Sanctum.Authority.BudgetCounter do
   Name `holder` and the guard's monitor `ref` on it as the slot's own;
   `:gone` when the slot was taken out first.
   """
-  @spec watch(String.t(), String.t(), pid(), reference()) :: :ok | :gone
-  def watch(budget_id, key, holder, ref) do
-    if :ets.update_element(@table, {budget_id, key}, [{2, holder}, {4, ref}]),
+  @spec watch(String.t(), String.t(), String.t(), pid(), reference()) :: :ok | :gone
+  def watch(instance_id, budget_id, key, holder, ref) do
+    if :ets.update_element(@table, {instance_id, budget_id, key}, [{2, holder}, {4, ref}]),
       do: :ok,
       else: :gone
   end
 
   @doc """
-  Take the CYFR `instance_id`'s slot of `budget_id` under `key` out; a key
-  of no slot, or of another CYFR's, takes out nothing.
+  Take `instance`'s slot of `budget_id` under `key` out; a key of no slot,
+  or of one another opening of the CYFR took, takes out nothing.
   """
-  @spec release(String.t(), String.t(), String.t()) :: :ok
-  def release(instance_id, budget_id, key) do
-    :ets.match_delete(@table, {{budget_id, key}, :_, :_, :_, instance_id})
+  @spec release(Instance.t(), String.t(), String.t()) :: :ok
+  def release(%Instance{id: instance_id, activation: activation}, budget_id, key) do
+    :ets.match_delete(@table, {{instance_id, budget_id, key}, :_, :_, :_, activation})
     :ok
   end
 
   @doc """
-  Take the slot of `budget_id` under `key` out when it is still watched by
-  `ref`, answering its charge: a slot released already, or one handed to
-  another holder, is not this monitor's, and `:none` is taken out.
+  Take the CYFR `instance_id`'s slot of `budget_id` under `key` out when
+  it is still watched by `ref`, answering its charge: a slot released
+  already, or one handed to another holder, is not this monitor's, and
+  `:none` is taken out.
   """
-  @spec release_watched(String.t(), String.t(), reference()) :: {:ok, term()} | :none
-  def release_watched(budget_id, key, ref) do
-    with [{_slot, _holder, charge, ^ref, _instance_id}] <- :ets.lookup(@table, {budget_id, key}),
-         1 <- :ets.select_delete(@table, [{{{budget_id, key}, :_, :_, ref, :_}, [], [true]}]) do
+  @spec release_watched(String.t(), String.t(), String.t(), reference()) :: {:ok, term()} | :none
+  def release_watched(instance_id, budget_id, key, ref) do
+    slot = {instance_id, budget_id, key}
+
+    with [{_slot, _holder, charge, ^ref, _activation}] <- :ets.lookup(@table, slot),
+         1 <- :ets.select_delete(@table, [{{slot, :_, :_, ref, :_}, [], [true]}]) do
       {:ok, charge}
     else
       _ -> :none
     end
   end
 
-  @doc "Every held slot of this node."
+  @doc "Every held slot, of every CYFR."
   @spec held() :: [slot()]
   def held do
-    for {{id, key}, holder, charge, ref, instance_id} <- :ets.tab2list(@table),
+    for {{instance_id, id, key}, holder, charge, ref, _activation} <- :ets.tab2list(@table),
         do: {instance_id, id, key, holder, charge, ref}
   end
 
-  @doc "How many slots of the budget `budget_id` are held."
-  @spec in_flight(String.t()) :: non_neg_integer()
-  def in_flight(budget_id) do
-    :ets.select_count(@table, [{{{budget_id, :_}, :_, :_, :_, :_}, [], [true]}])
+  @doc "How many slots of the CYFR `instance_id`'s budget `budget_id` are held."
+  @spec in_flight(String.t(), String.t()) :: non_neg_integer()
+  def in_flight(instance_id, budget_id) do
+    :ets.select_count(@table, [{{{instance_id, budget_id, :_}, :_, :_, :_, :_}, [], [true]}])
   end
 end

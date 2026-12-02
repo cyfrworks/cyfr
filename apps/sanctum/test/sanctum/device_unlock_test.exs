@@ -237,6 +237,17 @@ defmodule Sanctum.DeviceUnlockTest do
       assert address == Sanctum.private_address(instance())
     end
 
+    test "a ticket is its CYFR's: another CYFR beside it, at the same address, redeems nothing of it, and it then redeems at its own",
+         %{device: device, ctx: ctx} do
+      answer = unlocked!(ctx, device.key)
+      other = Sanctum.TestContext.beside!()
+
+      assert {:error, :invalid_ticket} = DeviceUnlock.redeem(other, answer.ticket, :loopback, nil)
+
+      assert {:ok, %{token: _token}} =
+               DeviceUnlock.redeem(instance(), answer.ticket, :loopback, nil)
+    end
+
     test "a ticket that is not one, or another's, redeems nothing", %{device: device, ctx: ctx} do
       _answer = unlocked!(ctx, device.key)
 

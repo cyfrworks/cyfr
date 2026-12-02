@@ -99,6 +99,22 @@ defmodule Sanctum.TestContext do
     :ok = Sanctum.open(instance, change.(found))
   end
 
+  @doc """
+  Another CYFR opened beside the suite's, to Sanctum alone: the suite's
+  values (`Sanctum.open/2`: its addresses, exposure, keyring and setup
+  token) under a CYFR id and activation of its own, closed when the test
+  ends. It has no file: a case that asks it for something of the suite's
+  CYFR shows what Sanctum hands across CYFRs before any row is read.
+  """
+  @spec beside!() :: Prima.Instance.t()
+  def beside! do
+    {:ok, values} = Sanctum.Values.fetch(SuiteBoot.instance())
+    other = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
+    ExUnit.Callbacks.on_exit(fn -> Sanctum.close(other) end)
+    :ok = Sanctum.open(other, values)
+    other
+  end
+
   @doc "Two contexts working in different athanors."
   @spec two_contexts() :: {Context.t(), Context.t()}
   def two_contexts do
@@ -705,14 +721,17 @@ defmodule Sanctum.TestContext do
   end
 
   @doc """
-  The invoke-budget count of `authority`'s root (or of a bare budget) on
-  this node: its slots held and its cap, read from the slot table
-  (`Sanctum.Authority.BudgetCounter.in_flight/1`).
+  The invoke-budget count of `authority`'s root (or of a bare budget) in
+  the suite's CYFR: its slots held and its cap, read from the slot table
+  (`Sanctum.Authority.BudgetCounter.in_flight/2`).
   """
   def invoke_budget(%Prima.Authority{budget: budget}), do: invoke_budget(budget)
 
   def invoke_budget(%Prima.Authority.Budget{id: id, cap: cap}),
-    do: %{in_flight: Sanctum.Authority.BudgetCounter.in_flight(id), cap: cap}
+    do: %{
+      in_flight: Sanctum.Authority.BudgetCounter.in_flight(SuiteBoot.instance_id(), id),
+      cap: cap
+    }
 
   # The directory the suite's accounts live at: what their passkeys'
   # assertions name as origin and host. No request reaches it: this CYFR
