@@ -155,7 +155,7 @@ defmodule Arca.Instance.OfflineTest do
     test "the lease is released when the callback returns", %{target: target, id: id} do
       :ok = Offline.create(target, id)
 
-      assert {:ok, :done} = Offline.with_file(target, id, fn _instance -> :done end)
+      assert {:ok, :done} = Offline.with_file(target, id, fn _slot -> :done end)
       assert {:ok, []} = Offline.holders(target)
     end
 
@@ -164,7 +164,7 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Offline.create(target, id)
 
       assert_raise RuntimeError, "the callback failed", fn ->
-        Offline.with_file(target, id, fn _instance -> raise "the callback failed" end)
+        Offline.with_file(target, id, fn _slot -> raise "the callback failed" end)
       end
 
       assert {:ok, []} = Offline.holders(target)
@@ -175,7 +175,7 @@ defmodule Arca.Instance.OfflineTest do
       {:ok, slot} = take(target, "a-live-holder")
 
       assert {:error, :held_elsewhere} =
-               Offline.with_file(target, id, fn _instance ->
+               Offline.with_file(target, id, fn _slot ->
                  Arca.ServerMetaStorage.put_new("offline-test", "written")
                end)
 
@@ -188,7 +188,7 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Offline.create(target, id)
 
       assert {:ok, {:error, :held_elsewhere}} =
-               Offline.with_file(target, id, fn _instance ->
+               Offline.with_file(target, id, fn _slot ->
                  Task.await(Task.async(fn -> Offline.with_file(target, id, fn _ -> :ran end) end))
                end)
     end
@@ -237,7 +237,7 @@ defmodule Arca.Instance.OfflineTest do
       :ok = Offline.create(target, id)
 
       assert {:ok, {first, renewed}} =
-               Offline.with_file(target, id, fn _instance ->
+               Offline.with_file(target, id, fn _slot ->
                  {:ok, [%{lease_until: first}]} = Offline.holders(target)
                  {first, renewed(target, first, 8_000)}
                end)
@@ -253,7 +253,7 @@ defmodule Arca.Instance.OfflineTest do
 
       holder =
         spawn_link(fn ->
-          Offline.with_file(target, id, fn _instance ->
+          Offline.with_file(target, id, fn _slot ->
             # The row taken past its lease, as a successor takes it.
             {:ok, _} = lapse(target)
             {:ok, _slot} = take(target, "a-successor")
