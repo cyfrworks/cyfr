@@ -140,66 +140,68 @@ defmodule Arca.ScheduleOccurrences do
       )
       when is_binary(id) and is_binary(claimant) and is_function(next_after, 1) and
              is_integer(bound_ms) and bound_ms >= 0 do
-    athanor_id = Map.fetch!(schedule, :athanor_id)
+    with :ok <- Arca.ControlPlane.claimable() do
+      athanor_id = Map.fetch!(schedule, :athanor_id)
 
-    Errors.with_db_rescue("ScheduleOccurrences.claim", fn ->
-      now = Arca.ServerMetaStorage.now!()
+      Errors.with_db_rescue("ScheduleOccurrences.claim", fn ->
+        now = Arca.ServerMetaStorage.now!()
 
-      Arca.Repo.locking_transaction(fn ->
-        # The slot is checked once the transaction holds the write lock,
-        # so a server whose slot was taken over while it waited for the
-        # lock moves nothing.
-        lock_schedule(athanor_id, id)
+        Arca.Repo.locking_transaction(fn ->
+          # The slot is checked once the transaction holds the write lock,
+          # so a server whose slot was taken over while it waited for the
+          # lock moves nothing.
+          lock_schedule(athanor_id, id)
 
-        # The claimant is the owner of the slot verified here, or the
-        # claim is refused: a scheduler that read an ended opening's
-        # activation before a reopening claims nothing for it.
-        claimant = Arca.ControlPlane.claimant!(claimant)
+          # The claimant is the owner of the slot verified here, or the
+          # claim is refused: a scheduler that read an ended opening's
+          # activation before a reopening claims nothing for it.
+          claimant = Arca.ControlPlane.claimant!(claimant)
 
-        row = due_row(athanor_id, id, due_for, now) || Arca.Repo.rollback(:held)
-        horizon = DateTime.add(now, -bound_ms, :millisecond)
+          row = due_row(athanor_id, id, due_for, now) || Arca.Repo.rollback(:held)
+          horizon = DateTime.add(now, -bound_ms, :millisecond)
 
-        case advance(row, due_for, horizon, next_after) do
-          {:skip, cursor} ->
-            move_cursor(athanor_id, id, cursor)
-            :skipped
+          case advance(row, due_for, horizon, next_after) do
+            {:skip, cursor} ->
+              move_cursor(athanor_id, id, cursor)
+              :skipped
 
-          {:fire, cursor} ->
-            cond do
-              # A cursor naming a time that already fired (a clock set
-              # back behind a write that computed it) moves past it and
-              # fires nothing: each time is fired once.
-              fired?(athanor_id, id, due_for) ->
-                move_cursor(athanor_id, id, cursor)
-                :fired
+            {:fire, cursor} ->
+              cond do
+                # A cursor naming a time that already fired (a clock set
+                # back behind a write that computed it) moves past it and
+                # fires nothing: each time is fired once.
+                fired?(athanor_id, id, due_for) ->
+                  move_cursor(athanor_id, id, cursor)
+                  :fired
 
-              # Due and won, but another occurrence of the schedule is
-              # still open: the cursor and the episode stay where they
-              # were, and the occurrence waits.
-              row.concurrency == "forbid" and open?(athanor_id, id) ->
-                Arca.Repo.rollback(:overlapping)
+                # Due and won, but another occurrence of the schedule is
+                # still open: the cursor and the episode stay where they
+                # were, and the occurrence waits.
+                row.concurrency == "forbid" and open?(athanor_id, id) ->
+                  Arca.Repo.rollback(:overlapping)
 
-              true ->
-                move_cursor(athanor_id, id, cursor)
-                insert_occurrence(athanor_id, id, due_for, row.once, claimant, now)
-            end
+                true ->
+                  move_cursor(athanor_id, id, cursor)
+                  insert_occurrence(athanor_id, id, due_for, row.once, claimant, now)
+              end
 
-          :none ->
-            # The expression names no later time: nothing is claimed
-            # rather than an occurrence nothing can advance past.
-            Arca.Repo.rollback(:held)
+            :none ->
+              # The expression names no later time: nothing is claimed
+              # rather than an occurrence nothing can advance past.
+              Arca.Repo.rollback(:held)
+          end
+        end)
+        |> case do
+          {:ok, :skipped} -> :skipped
+          {:ok, :fired} -> :held
+          {:ok, row} -> {:ok, row}
+          {:error, :held} -> :held
+          {:error, :overlapping} -> :overlapping
+          {:error, other} -> {:error, other}
         end
       end)
-      |> case do
-        {:ok, :skipped} -> :skipped
-        {:ok, :fired} -> :held
-        {:ok, row} -> {:ok, row}
-        {:error, :held} -> :held
-        {:error, :overlapping} -> :overlapping
-        {:error, other} -> {:error, other}
-      end
-    end)
-    |> Arca.Data.project()
+      |> Arca.Data.project()
+    end
   end
 
   # The row, read only while it is active, its cursor is the one the
@@ -998,27 +1000,29 @@ defmodule Arca.ScheduleOccurrences do
   def recover(%Prima.Actor{athanor_id: athanor_id}, occurrence_id, previous, claimant)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(previous) and
              is_binary(claimant) do
-    Errors.with_db_rescue("ScheduleOccurrences.recover", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        claimant = Arca.ControlPlane.claimant!(claimant)
+    with :ok <- Arca.ControlPlane.claimable() do
+      Errors.with_db_rescue("ScheduleOccurrences.recover", fn ->
+        Arca.Repo.locking_transaction(fn ->
+          claimant = Arca.ControlPlane.claimant!(claimant)
 
-        from(o in ScheduleOccurrence,
-          where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
-          where: o.state == "claimed" and o.claimed_by == ^previous
-        )
-        |> Arca.Repo.update_all(
-          set: [claimed_by: claimant, claimed_at: Arca.ServerMetaStorage.now!()]
-        )
+          from(o in ScheduleOccurrence,
+            where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
+            where: o.state == "claimed" and o.claimed_by == ^previous
+          )
+          |> Arca.Repo.update_all(
+            set: [claimed_by: claimant, claimed_at: Arca.ServerMetaStorage.now!()]
+          )
+          |> case do
+            {1, _} -> :ok
+            {0, _} -> :held
+          end
+        end)
         |> case do
-          {1, _} -> :ok
-          {0, _} -> :held
+          {:ok, answer} -> answer
+          {:error, :not_owner} -> {:error, :not_owner}
         end
       end)
-      |> case do
-        {:ok, answer} -> answer
-        {:error, :not_owner} -> {:error, :not_owner}
-      end
-    end)
+    end
   end
 
   def recover(%Prima.Actor{}, _occurrence_id, _previous, _claimant), do: {:error, :no_athanor}

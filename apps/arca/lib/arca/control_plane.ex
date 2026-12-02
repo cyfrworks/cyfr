@@ -238,8 +238,11 @@ defmodule Arca.ControlPlane do
   transaction verified, never one read before it.
 
     * `{:ok, owner}` — the slot this opening holds (`member_slot/0`)
-      stands on the database (`verify_held/1`), and `claimant` is its
-      owner or `nil`, which takes that owner.
+      stands on the database (`verify_held/1`), its owner acts now: the
+      opening was declared open (`owner?/1`), and `claimant` is that owner
+      or `nil`, which takes it. An opening that holds the lease and is not
+      yet declared writes no claim: its own steps write under
+      `member_slot/0`, and recovery runs after the declaration.
     * `{:ok, claimant}` — no claimant runs here (`member_slot/0` is
       `{:ok, :none}`): the caller's claimant stands, and `nil` takes the
       open activation (`owner/0`).
@@ -259,7 +262,9 @@ defmodule Arca.ControlPlane do
 
     case member_slot() do
       {:ok, %{owner: owner} = slot} ->
-        if claimant in [nil, owner] and verify_held(slot) == :ok, do: {:ok, owner}, else: :lost
+        if claimant in [nil, owner] and owner?(owner) and verify_held(slot) == :ok,
+          do: {:ok, owner},
+          else: :lost
 
       {:ok, :none} when is_binary(claimant) ->
         {:ok, claimant}
@@ -271,6 +276,17 @@ defmodule Arca.ControlPlane do
         :lost
     end
   end
+
+  @doc """
+  Whether a claim may be written at all: `:ok` while an opening runs
+  (`Arca.Instance.current/0`), and `{:error, :not_owner}` between
+  openings, when there is no file and no repo to write to. Every claim
+  writer asks it before it asks for a transaction, so between openings it
+  answers this refusal and raises nothing; inside the transaction
+  `verify_claimant/1` judges the claimant.
+  """
+  @spec claimable() :: :ok | {:error, :not_owner}
+  def claimable, do: if(open_activation() == :none, do: {:error, :not_owner}, else: :ok)
 
   @doc """
   `verify_claimant/1` as a step of the caller's transaction: the claimant

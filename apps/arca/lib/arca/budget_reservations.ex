@@ -105,73 +105,75 @@ defmodule Arca.BudgetReservations do
         opts
       )
       when is_binary(athanor_id) and athanor_id != "" and is_integer(n) and n > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.charge", fn ->
-      Arca.Repo.transaction(fn ->
-        now = Arca.ServerMetaStorage.now!()
+    with :ok <- Arca.ControlPlane.claimable() do
+      Arca.Repo.Errors.with_db_rescue("Arca.BudgetReservations.charge", fn ->
+        Arca.Repo.transaction(fn ->
+          now = Arca.ServerMetaStorage.now!()
 
-        cond do
-          not attempt_owns?(athanor_id, attempt) ->
-            Arca.Repo.rollback(:stale_attempt)
+          cond do
+            not attempt_owns?(athanor_id, attempt) ->
+              Arca.Repo.rollback(:stale_attempt)
 
-          released?(athanor_id, reservation_id) ->
-            Arca.Repo.rollback(:released)
+            released?(athanor_id, reservation_id) ->
+              Arca.Repo.rollback(:released)
 
-          true ->
-            row = %{
-              id: id,
-              athanor_id: athanor_id,
-              reservation_id: reservation_id,
-              attempt: attempt,
-              generation: Map.get(charge, :generation, 0),
-              holder_execution_id: Map.get(charge, :holder_execution_id),
-              n: n,
-              runner_id: Arca.ControlPlane.claimant!(nil),
-              admit_by:
-                if(Map.get(charge, :holder_execution_id),
-                  do: DateTime.add(now, @admission_window_seconds, :second)
-                ),
-              holder_deadline: holder_deadline(now, Keyword.get(opts, :holder_window_ms)),
-              inserted_at: now
-            }
+            true ->
+              row = %{
+                id: id,
+                athanor_id: athanor_id,
+                reservation_id: reservation_id,
+                attempt: attempt,
+                generation: Map.get(charge, :generation, 0),
+                holder_execution_id: Map.get(charge, :holder_execution_id),
+                n: n,
+                runner_id: Arca.ControlPlane.claimant!(nil),
+                admit_by:
+                  if(Map.get(charge, :holder_execution_id),
+                    do: DateTime.add(now, @admission_window_seconds, :second)
+                  ),
+                holder_deadline: holder_deadline(now, Keyword.get(opts, :holder_window_ms)),
+                inserted_at: now
+              }
 
-            {inserted, _} =
-              Arca.Repo.insert_all(BudgetCharge, [row],
-                on_conflict: :nothing,
-                conflict_target: [:reservation_id, :id]
-              )
-
-            if inserted == 0 do
-              :ok
-            else
-              {count, _} =
-                from(r in BudgetReservation,
-                  where: r.id == ^reservation_id and r.athanor_id == ^athanor_id,
-                  where: r.charged + ^n <= r.cap and is_nil(r.released_at)
+              {inserted, _} =
+                Arca.Repo.insert_all(BudgetCharge, [row],
+                  on_conflict: :nothing,
+                  conflict_target: [:reservation_id, :id]
                 )
-                |> Arca.Repo.update_all(inc: [charged: n])
 
-              if count == 1 do
+              if inserted == 0 do
                 :ok
               else
-                Arca.Repo.delete_all(
-                  from(c in BudgetCharge,
-                    where: c.reservation_id == ^reservation_id and c.id == ^id,
-                    where: c.athanor_id == ^athanor_id
+                {count, _} =
+                  from(r in BudgetReservation,
+                    where: r.id == ^reservation_id and r.athanor_id == ^athanor_id,
+                    where: r.charged + ^n <= r.cap and is_nil(r.released_at)
                   )
-                )
+                  |> Arca.Repo.update_all(inc: [charged: n])
 
-                Arca.Repo.rollback(:exhausted)
+                if count == 1 do
+                  :ok
+                else
+                  Arca.Repo.delete_all(
+                    from(c in BudgetCharge,
+                      where: c.reservation_id == ^reservation_id and c.id == ^id,
+                      where: c.athanor_id == ^athanor_id
+                    )
+                  )
+
+                  Arca.Repo.rollback(:exhausted)
+                end
               end
-            end
+          end
+        end)
+        |> case do
+          {:ok, :ok} -> :ok
+          {:error, reason} when reason in [:exhausted, :stale_attempt, :released] -> reason
+          other -> other
         end
       end)
-      |> case do
-        {:ok, :ok} -> :ok
-        {:error, reason} when reason in [:exhausted, :stale_attempt, :released] -> reason
-        other -> other
-      end
-    end)
-    |> Arca.Data.project()
+      |> Arca.Data.project()
+    end
   end
 
   def charge(%Prima.Actor{}, _reservation_id, _charge, _n, _opts), do: {:error, :no_athanor}

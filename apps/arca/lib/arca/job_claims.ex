@@ -514,10 +514,14 @@ defmodule Arca.JobClaims do
     answer
   end
 
-  # Whether `owner` may take, renew or release a claim now: the activation
+  # Whether `owner` may take, renew or release a claim now: only while an
+  # opening runs (`Arca.ControlPlane.claimable/0`), and then the activation
   # that acts (`Arca.ControlPlane.owner/0`) where a claimant runs, and any
   # owner the caller names where none does.
-  defp acting?(owner), do: not Arca.ControlPlane.claimed?() or Arca.ControlPlane.owner?(owner)
+  defp acting?(owner) do
+    Arca.ControlPlane.claimable() == :ok and
+      (not Arca.ControlPlane.claimed?() or Arca.ControlPlane.owner?(owner))
+  end
 
   defp known!(kind) do
     if kind not in JobClaim.kinds(),

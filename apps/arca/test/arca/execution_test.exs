@@ -1372,6 +1372,18 @@ defmodule Arca.ExecutionTest do
       nothing_written!(id)
     end
 
+    test "an opening that holds the lease and is not yet declared open admits nothing" do
+      on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      node = "node-undeclared-#{System.unique_integer([:positive])}"
+      {:ok, _slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+
+      {answer, id} = admit_root([])
+
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+    end
+
     test "between openings, with no owner, admission is refused and raises nothing" do
       Arca.Test.Lease.hold!()
       :ok = Arca.ControlPlane.record(:lost)
