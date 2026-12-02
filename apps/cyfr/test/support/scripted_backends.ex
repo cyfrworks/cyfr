@@ -508,7 +508,12 @@ defmodule Cyfr.Test.ScriptedBackends do
 
     for {{athanor_id, server_id}, entry} <- :sys.get_state(controller).owners,
         {holder, _ref} <- Enum.take(entry.holders, 1) do
-      owner = %{athanor_id: athanor_id, server_id: server_id, epoch: entry.epoch}
+      owner = %{
+        instance: entry.instance,
+        athanor_id: athanor_id,
+        server_id: server_id,
+        epoch: entry.epoch
+      }
       {:ok, grant} = GenServer.call(controller, {:hold, owner, holder}, 10_000)
       for {pid, _ref} <- entry.holders, do: send(pid, {Opus.Programs, :owner, grant})
     end
