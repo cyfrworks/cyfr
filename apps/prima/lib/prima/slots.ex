@@ -164,6 +164,7 @@ defmodule Prima.Slots do
             background: non_neg_integer()
           },
           holders: [holder()],
+          waiters: [%{key: key(), class: class()}],
           keys: %{optional(key()) => pos_integer()},
           unreaped: %{optional(key()) => pos_integer()}
         }
@@ -321,7 +322,8 @@ defmodule Prima.Slots do
 
   @doc """
   The instance's counts for diagnostics: totals, per class, per key, the
-  holders with their age, the waiters per class and the live unreaped notes.
+  holders with their age, the waiters per class, each waiter's key and
+  class, and the live unreaped notes.
   A server that is not running answers the same keys with zeros and
   `error: :unavailable`, so a reader that narrows the live shape never
   crashes on the fallback.
@@ -585,6 +587,7 @@ defmodule Prima.Slots do
       queued: map_size(state.waits),
       queued_by_class: Map.new(@classes, &{&1, :queue.len(state.queues[&1])}),
       holders: holders,
+      waiters: for({_ref, wait} <- state.waits, do: %{key: wait.key, class: wait.class}),
       keys: state.key_counts,
       unreaped:
         for {key, entries} <- state.unreaped,
@@ -1091,6 +1094,7 @@ defmodule Prima.Slots do
       queued: 0,
       queued_by_class: Map.new(@classes, &{&1, 0}),
       holders: [],
+      waiters: [],
       keys: %{},
       unreaped: %{}
     }

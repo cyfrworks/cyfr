@@ -121,7 +121,10 @@ defmodule Cyfr.SecretAuditTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
 
       for {{app, key}, value} <- previous do
         case value do

@@ -50,7 +50,7 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     # The penalty box outlives a force-release: what this suite fills for
     # its tenant, it empties.
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
       File.rm_rf!(test_path)
 
       for {key, value} <- previous do
@@ -90,18 +90,18 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
 
     for n <- 1..(threshold - 1) do
       assert noted(cancelled_at_completion!(ctx)) == 1
-      assert Slots.status(@slots).unreaped[ctx.athanor_id] == n
+      assert Slots.status(@slots).unreaped[slot_key(ctx)] == n
     end
 
     # One short of the threshold, the tenant's roots are still admitted.
-    assert {:ok, ref} = Slots.acquire(@slots, ctx.athanor_id, :root, wait_ms: 0)
+    assert {:ok, ref} = Slots.acquire(@slots, slot_key(ctx), :root, wait_ms: 0)
     :ok = Slots.release(@slots, ref)
 
     assert noted(cancelled_at_completion!(ctx)) == 1
-    assert Slots.status(@slots).unreaped[ctx.athanor_id] == threshold
+    assert Slots.status(@slots).unreaped[slot_key(ctx)] == threshold
 
     assert {:error, :key_unreaped} =
-             Slots.acquire(@slots, ctx.athanor_id, :root, wait_ms: 1_000)
+             Slots.acquire(@slots, slot_key(ctx), :root, wait_ms: 1_000)
   end
 
   test "a holder on this node runs nothing native: its cancel kills it and is not counted",
@@ -113,7 +113,8 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     # its entry names the CYFR its run is in (`Opus.TurnRoot`).
     {pid, ref} =
       spawn_monitor(fn ->
-        {:ok, _} = Registry.register(Opus.Registry, id, {ctx.instance, :running})
+        key = Opus.Attempt.registry_key(ctx.instance, id)
+        {:ok, _} = Registry.register(Opus.Registry, key, {ctx.instance, :running})
         Process.sleep(:infinity)
       end)
 
@@ -122,7 +123,7 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     assert {:ok, %{cancelled: true, execution_id: ^id}} = Opus.cancel(ctx, id)
     assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 5_000
     assert noted(id) == 0
-    refute Map.has_key?(Slots.status(@slots).unreaped, ctx.athanor_id)
+    refute Map.has_key?(Slots.status(@slots).unreaped, slot_key(ctx))
   end
 
   # A run of the probe whose completion is held on the suite's wire and
@@ -180,9 +181,14 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     id
   end
 
+  defp slot_key(ctx), do: Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+
   defp wait_until_registered(id) do
     Prima.Test.Wait.wait_until(
-      fn -> match?([{_pid, {_instance, :running}}], Registry.lookup(Opus.Registry, id)) end,
+      fn ->
+        key = Opus.Attempt.registry_key(Arca.Test.SuiteBoot.instance(), id)
+        match?([{_pid, {_instance, :running}}], Registry.lookup(Opus.Registry, key))
+      end,
       5_000,
       "the holder registered"
     )

@@ -77,7 +77,7 @@ defmodule Emissary.External.Servers do
   @spec ensure_started(map(), Context.t()) :: {:ok, [map()]} | {:error, term()}
   def ensure_started(server, %Context{} = ctx) do
     case Emissary.External.ServerSupervisor.ensure_started(server_config(server, ctx)) do
-      {:ok, _pid} -> Emissary.External.Server.get_tools(server.name, ctx.athanor_id)
+      {:ok, _pid} -> Emissary.External.Server.get_tools(ctx.instance, server.name, ctx.athanor_id)
       {:error, reason} -> {:error, reason}
     end
   end

@@ -51,7 +51,14 @@ defmodule Aqua.BrainMisfitTest do
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     ctx = Fixture.athanor!()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
     :ok = Fixture.bind_key!(ctx, "sk-misfit-0b7d2e")
     {:ok, ctx: ctx}
   end

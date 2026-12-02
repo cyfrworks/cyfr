@@ -342,7 +342,7 @@ defmodule Opus.Dispatch do
   # carries the CYFR its run is in (`register_waiter/2`, `Opus.TurnRoot`,
   # `Opus.Attempt`'s hand-over).
   defp own_entry(instance, execution_id) do
-    case Registry.lookup(Opus.Registry, execution_id) do
+    case Registry.lookup(Opus.Registry, Attempt.registry_key(instance, execution_id)) do
       [{pid, {%Prima.Instance{} = registered, value}}] ->
         if Prima.Instance.same?(registered, instance), do: {pid, value}
 
@@ -468,7 +468,12 @@ defmodule Opus.Dispatch do
           result
       end
     after
-      if registered?, do: Registry.unregister(Opus.Registry, admitted.execution_id)
+      if registered?,
+        do:
+          Registry.unregister(
+            Opus.Registry,
+            Attempt.registry_key(instance, admitted.execution_id)
+          )
     end
   end
 
@@ -597,12 +602,14 @@ defmodule Opus.Dispatch do
   # background task, before it runs what it registered) keeps its entry,
   # with the same values.
   defp register_waiter(instance, execution_id) do
-    case Registry.register(Opus.Registry, execution_id, {instance, :admitted}) do
+    key = Attempt.registry_key(instance, execution_id)
+
+    case Registry.register(Opus.Registry, key, {instance, :admitted}) do
       {:ok, _owner} ->
         true
 
       {:error, {:already_registered, owner}} when owner == self() ->
-        Registry.update_value(Opus.Registry, execution_id, fn _ -> {instance, :admitted} end)
+        Registry.update_value(Opus.Registry, key, fn _ -> {instance, :admitted} end)
         false
 
       {:error, {:already_registered, _other}} ->
@@ -612,7 +619,7 @@ defmodule Opus.Dispatch do
 
   # An entry another process holds is not the waiter's to change.
   defp mark_dispatched(instance, execution_id, endpoint) do
-    Registry.update_value(Opus.Registry, execution_id, fn _ ->
+    Registry.update_value(Opus.Registry, Attempt.registry_key(instance, execution_id), fn _ ->
       {instance, {:dispatched, endpoint}}
     end)
 

@@ -467,11 +467,7 @@ defmodule Arca.Providers.FilesTest do
       stranger = person!("x", n)
       Arca.Test.Shares.thread!([sender.id, recipient.id])
 
-      on_exit(fn ->
-        Store.reset()
-
-        Arca.Cache.delete_match({:athanor_usage, :_, :_})
-      end)
+      on_exit(fn -> Store.reset() end)
 
       {:ok, sender: sender, recipient: recipient, stranger: stranger}
     end
@@ -814,10 +810,8 @@ defmodule Arca.Providers.FilesTest do
     test "an acceptance past the recipient's cap is refused: nothing written, the offer open",
          %{sender: sender, recipient: recipient} do
       Cyfr.Test.Settings.put("athanor_storage_bytes", 200)
-      Arca.Cache.delete_match({:athanor_usage, :_, :_})
       source!(sender, "a.txt", :binary.copy("a", 40))
       :ok = Arca.put(recipient.actor, ["data", "full.bin"], :binary.copy("f", 150), cap: :exempt)
-      Arca.Cache.delete_match({:athanor_usage, :_, :_})
 
       assert {:ok, %{offer_id: offer_id}} = offer(sender, ["data/docs/a.txt"], recipient.id)
 
@@ -837,7 +831,6 @@ defmodule Arca.Providers.FilesTest do
     test "a publication the cap refuses waits as a receipt, then lands once space frees",
          %{sender: sender, recipient: recipient} do
       Cyfr.Test.Settings.put("athanor_storage_bytes", 200)
-      Arca.Cache.delete_match({:athanor_usage, :_, :_})
       source!(sender, "a.txt", :binary.copy("a", 40))
       assert {:ok, %{offer_id: offer_id}} = offer(sender, ["data/docs/a.txt"], recipient.id)
 
@@ -852,7 +845,6 @@ defmodule Arca.Providers.FilesTest do
 
       # The recipient fills the space the publication needs.
       :ok = Arca.put(recipient.actor, ["data", "full.bin"], :binary.copy("f", 150), cap: :exempt)
-      Arca.Cache.delete_match({:athanor_usage, :_, :_})
 
       assert {:ok, 0} = Arca.Retention.FileReceipts.prune(sweeper(recipient), 7, false)
 
@@ -870,7 +862,6 @@ defmodule Arca.Providers.FilesTest do
               }} = call(recipient, %{"action" => "offers"})
 
       :ok = Arca.delete(recipient.actor, ["data", "full.bin"])
-      Arca.Cache.delete_match({:athanor_usage, :_, :_})
 
       assert {:ok, 1} = Arca.Retention.FileReceipts.prune(sweeper(recipient), 7, false)
       assert {:ok, %{receipts: []}} = call(recipient, %{"action" => "offers"})

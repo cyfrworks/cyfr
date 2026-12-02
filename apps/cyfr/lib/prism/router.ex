@@ -128,12 +128,20 @@ defmodule Prism.Router do
       # `/invite` is the page an invitation link opens: sessionless, the
       # code in its fragment, whose hash the sign-in request holds
       # (`PrismWeb.InviteLive`).
+      #
+      # Every live session's signed session names the CYFR it was rendered
+      # for, and a mount at another is refused (`CyfrWeb.ContextGuard`'s
+      # `:instance`; the protected pages' `:protected` checks it first).
       scope "/", PrismWeb do
         pipe_through :browser
 
-        live "/login", LoginLive, :login, metadata: %{auth: :browser_public_login}
-        live "/setup", SetupLive, :setup, metadata: %{auth: :browser_public_login}
-        live "/invite", InviteLive, :invite, metadata: %{auth: :browser_public_login}
+        live_session :public,
+          session: {CyfrWeb.ContextGuard, :view_session, []},
+          on_mount: [{CyfrWeb.ContextGuard, :instance}] do
+          live "/login", LoginLive, :login, metadata: %{auth: :browser_public_login}
+          live "/setup", SetupLive, :setup, metadata: %{auth: :browser_public_login}
+          live "/invite", InviteLive, :invite, metadata: %{auth: :browser_public_login}
+        end
       end
 
       scope "/a/:athanor", PrismWeb do
@@ -173,6 +181,7 @@ defmodule Prism.Router do
 
         live_session :athanor,
           root_layout: {PrismWeb.Layouts, :desktop},
+          session: {CyfrWeb.ContextGuard, :view_session, []},
           on_mount: [
             {CyfrWeb.ContextGuard, :protected},
             {PrismWeb.Focus, :assign},

@@ -709,7 +709,14 @@ defmodule Emissary.Web.WebhookControllerTest do
         })
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
-      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+        )
+      end)
+
       :ok = Cyfr.Test.ScriptedWorker.script([:hang])
       body = ~s({"event":"once-even-when-it-timed-out"})
       key = "evt-timeout-#{System.unique_integer([:positive])}"

@@ -100,6 +100,33 @@ defmodule Compendium.ProjectionReconcilerTwoCyfrsTest do
     refute stored?(actor(first), name)
   end
 
+  # A reconciler that recovers nothing and attaches nothing, so the one
+  # message sent is what reconciles: a ready change in the CYFR sorted
+  # last, under an athanor id the other holds too, so a reconciler that
+  # read the first open CYFR rather than the message's would miss it.
+  test "a notification of one CYFR's ready change reconciles it, and the other's file is untouched",
+       %{name: name} do
+    [first, last] = Cyfr.Instances.open_instances()
+    lay!(actor(last), name)
+    first_before = standing(actor(first))
+
+    pid =
+      start_supervised!(
+        Supervisor.child_spec(
+          {ProjectionReconciler, name: :projection_reconciler_notified, enabled: false},
+          restart: :temporary
+        )
+      )
+
+    send(pid, {:projection_changed, last, actor(last).athanor_id, "entries", true})
+    :sys.get_state(pid)
+
+    assert caught_up?(actor(last))
+    assert stored?(actor(last), name)
+    assert standing(actor(first)) == first_before
+    refute stored?(actor(first), name)
+  end
+
   test "a CYFR whose opening does not act is passed over, while the one that acts is recovered",
        %{name: name} do
     a = Instances.a()

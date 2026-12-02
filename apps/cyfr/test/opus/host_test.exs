@@ -1360,7 +1360,13 @@ defmodule Opus.HostTest do
 
     stopper =
       spawn(fn ->
-        {:ok, _owner} = Registry.register(Opus.Attempt.Registry, execution, {instance, attempt})
+        {:ok, _owner} =
+          Registry.register(
+            Opus.Attempt.Registry,
+            Opus.Attempt.registry_key(instance, execution),
+            {instance, attempt}
+          )
+
         send(test, {:registered, self()})
 
         receive do
@@ -1658,7 +1664,11 @@ defmodule Opus.HostTest do
       on_exit(fn ->
         Arca.Cache.delete_match(Arca.Cache.Keys.match_entry_meta(Sanctum.Context.actor(ctx)))
 
-        Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+        )
+
         File.rm_rf!(test_path)
 
         if previous,

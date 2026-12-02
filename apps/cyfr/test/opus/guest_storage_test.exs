@@ -37,7 +37,7 @@ defmodule Opus.GuestStorageTest do
 
     # The public-quota counters are keyed by athanor and scope; each test
     # gets a fresh storage root under the same athanor id.
-    Arca.Cache.delete_match({:scope_usage, :_, :_, :_})
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:scope_usage))
 
     test_dir =
       Path.join(System.tmp_dir!(), "guest_storage_test_#{System.unique_integer([:positive])}")

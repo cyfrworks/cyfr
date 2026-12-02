@@ -281,7 +281,9 @@ defmodule Cyfr.Instances.Owner do
   # and of its local storage root (`Arca.StorageReserve.local_roots/1`);
   # an S3 store is outside it.
   defp reserve(instance) do
-    # 5 s: its stop, which holds no work in flight.
+    # 5 s, though it traps no exit and stops at once, a reserve file's make
+    # in flight included: the next monitor to take the maker's lock clears
+    # the `.part` it leaves (`Cyfr.StorageReserve`).
     Supervisor.child_spec({Cyfr.StorageReserve, instance: instance}, shutdown: 5_000)
   end
 

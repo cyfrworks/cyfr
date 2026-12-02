@@ -81,7 +81,7 @@ defmodule PrismWeb.ThreadPaneRemovedFileTest do
   defp open_pane(conn, athanor, thread) do
     {:ok, pane, _} =
       live_isolated(conn, PrismWeb.ThreadPaneLive,
-        session: %{"athanor_id" => athanor.id, "thread_id" => thread.id}
+        session: view_session(%{"athanor_id" => athanor.id, "thread_id" => thread.id})
       )
 
     pane

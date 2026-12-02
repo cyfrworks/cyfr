@@ -160,5 +160,104 @@ defmodule Arca.CacheTest do
     end
   end
 
+  describe "two CYFRs holding the same local ids" do
+    # A and B: two CYFRs of this server, each with an athanor of the same
+    # id; the keys are pure, so B needs no opening.
+    setup do
+      a = instance()
+
+      b = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      {:ok, a: Prima.Actor.in_athanor(a, "ath_same"), b: Prima.Actor.in_athanor(b, "ath_same")}
+    end
+
+    # Every athanor-keyed shape, built for one actor.
+    defp every_key(actor) do
+      [
+        Keys.activation(actor, "node", "sha256:r"),
+        Keys.live_shape(actor, "r:local.demo"),
+        Keys.registry_epoch(actor),
+        Keys.entry_meta(actor, "r:local.demo:0.1.0"),
+        Keys.exec_events(actor, "exe_same"),
+        Keys.external_tools(actor),
+        Keys.external_tools_epoch(actor),
+        Keys.athanor_usage(actor),
+        Keys.scope_usage_bytes(actor, "public"),
+        Keys.scope_usage_files(actor, "public"),
+        Keys.tincture_scan_running(actor),
+        Keys.brain_known(actor, "row_same", 1, :account)
+      ]
+    end
+
+    defp every_match(actor) do
+      [
+        Keys.match_activation(actor),
+        Keys.match_live_shape(actor),
+        Keys.match_entry_meta(actor),
+        Keys.match_scope_usage(actor)
+      ]
+    end
+
+    test "an entry's cached facts put under A are not read under B", %{a: a, b: b} do
+      on_exit(fn -> for key <- every_key(a) ++ every_key(b), do: Cache.invalidate(key) end)
+
+      for key <- every_key(a), do: :ok = Cache.put(key, {:a, key})
+
+      # B reads none of A's rows, under any shape, nor matches one.
+      assert Enum.map(every_key(b), &Cache.get/1) == List.duplicate(:miss, 12)
+      assert Enum.flat_map(every_match(b), &Cache.match/1) == []
+
+      # B's clearing of its own athanor's rows leaves every row of A's.
+      for pattern <- every_match(b), do: :ok = Cache.delete_match(pattern)
+      assert Enum.map(every_key(a), &Cache.get/1) == Enum.map(every_key(a), &{:ok, {:a, &1}})
+
+      # And A's rows are found by A's patterns.
+      assert length(Enum.flat_map(every_match(a), &Cache.match/1)) == 5
+    end
+
+    test "each shape names its CYFR around the athanor's own key", %{a: a, b: b} do
+      for {key_a, key_b} <- Enum.zip(every_key(a), every_key(b)) do
+        assert {id_a, inner} = key_a
+        assert {id_b, ^inner} = key_b
+        assert {id_a, id_b} == {a.instance.id, b.instance.id}
+      end
+    end
+
+    # Each kind's rows, put under its own key function, are what
+    # match_every/1 of that kind finds: the patterns' arities agree with
+    # the key functions for every kind.
+    test "match_every/1 matches a kind's rows of every athanor and CYFR", %{a: a, b: b} do
+      keys = every_key(a) ++ every_key(b)
+      on_exit(fn -> for key <- keys, do: Cache.invalidate(key) end)
+
+      for key <- keys, do: :ok = Cache.put(key, :row)
+      by_kind = Enum.group_by(keys, fn {_id, inner} -> elem(inner, 0) end)
+
+      # Each kind's pattern finds this test's rows of that kind, and only
+      # rows of that kind (the suite's CYFR holds other tests' rows too).
+      found = fn kind ->
+        matched = for {key, _value} <- Cache.match(Keys.match_every(kind)), do: key
+
+        {Enum.sort(Enum.filter(matched, &(&1 in keys))),
+         Enum.all?(matched, &match?({_id, inner} when elem(inner, 0) == kind, &1))}
+      end
+
+      assert Map.new(by_kind, fn {kind, _keys} -> {kind, found.(kind)} end) ==
+               Map.new(by_kind, fn {kind, keys} -> {kind, {Enum.sort(keys), true}} end)
+
+      assert map_size(by_kind) == 11
+
+      :ok = Cache.delete_match(Keys.match_every(:entry_meta))
+
+      assert {Cache.get(Keys.entry_meta(a, "r:local.demo:0.1.0")),
+              Cache.get(Keys.entry_meta(b, "r:local.demo:0.1.0"))} == {:miss, :miss}
+
+      assert {:ok, :row} = Cache.get(Keys.athanor_usage(b))
+    end
+  end
+
   defp instance, do: Arca.Test.SuiteBoot.instance()
 end

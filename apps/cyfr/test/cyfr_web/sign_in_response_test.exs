@@ -48,7 +48,7 @@ defmodule CyfrWeb.SignInResponseTest do
       ticket = Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
 
       Arca.Cache.put(
-        {:login_passkey_ticket, ticket},
+        PrismWeb.PasskeyController.ticket_key(Cyfr.Test.Instances.a(), ticket),
         %{session_token: "tok-entry", browser_binding: binding, entry: :loopback},
         60_000
       )

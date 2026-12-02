@@ -203,7 +203,7 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       "listen" => Keyword.get(opts, :listen, true)
     }
 
-    {:ok, view, _html} = live_isolated(conn, Host, session: session)
+    {:ok, view, _html} = live_isolated(conn, Host, session: view_session(session))
     view
   end
 

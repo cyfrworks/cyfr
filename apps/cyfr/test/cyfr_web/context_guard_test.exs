@@ -535,11 +535,15 @@ defmodule CyfrWeb.ContextGuardTest do
          %{conn: conn} do
       {_conn, token, _hash} = signed_in(conn, test_user())
 
-      session = %{
-        to_string(session_key()) => token,
-        "instance" => instance().id,
-        "entry" => :loopback
-      }
+      session =
+        Map.merge(
+          %{
+            to_string(session_key()) => token,
+            "instance" => instance().id,
+            "entry" => :loopback
+          },
+          CyfrWeb.ContextGuard.view_session(instance())
+        )
 
       assert {:halt, %Socket{redirected: {:redirect, %{to: to}}}} =
                child(session, "proxy", true)

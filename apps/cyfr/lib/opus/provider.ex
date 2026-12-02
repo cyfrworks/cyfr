@@ -736,7 +736,7 @@ defmodule Opus.Provider do
 
   # Status action - execution slot diagnostics
   def handle("execution", %Context{} = ctx, %{"action" => "status"}) do
-    {:ok, scoped_slot_status(ctx, slot_status())}
+    {:ok, scoped_slot_status(ctx, slot_status(ctx))}
   end
 
   def handle("execution", %Context{} = ctx, %{"action" => "read_resource", "uri" => uri})
@@ -973,17 +973,50 @@ defmodule Opus.Provider do
 
   defp format_root_result(other), do: other
 
-  # The execution slots' status (`Prima.Slots.status/1`), in the slots'
-  # own keys: a key is an athanor, `key_max` its per-athanor cap.
-  defp slot_status, do: Prima.Slots.status(@slots)
+  # The execution slots' status (`Prima.Slots.status/1`) as `ctx`'s CYFR
+  # sees it. The slots are the machine's, one set every CYFR shares, keyed
+  # by each CYFR's athanor (`Opus.Attempt.slot_key/2`). The caps (`max`,
+  # `key_max`, `child_reserve`) are that one set's; every count is this
+  # CYFR's own: its holders and waiters by class, `available` the cap less
+  # its own holders, and its athanors' holdings and unreaped kills, named by
+  # athanor. Another CYFR's activity is not its to see, nor to read as the
+  # difference from a total: that the machine is full is what a refusal
+  # says (`Prima.Slots.refusal/1`). With one CYFR open, every count is the
+  # machine's.
+  defp slot_status(%Context{instance: %Prima.Instance{id: cyfr}}) do
+    status = Prima.Slots.status(@slots)
+    holders = for %{key: {^cyfr, athanor}} = held <- status.holders, do: %{held | key: athanor}
+    waiters = for %{key: {^cyfr, _athanor}} = waiting <- status.waiters, do: waiting
+    held = Enum.frequencies_by(holders, & &1.class)
 
-  # The status is global: every athanor currently executing, with live
-  # counts, holder pids and unreaped kills. The server's own contexts keep
-  # the full diagnostic; a person gets the shared totals plus the counts of
-  # the athanor in focus — other athanors' identifiers and activity levels are
-  # not theirs to enumerate. A platform administrator is answered as any
-  # person is: their capability is over the instance, whose slots the
-  # totals describe, and not over the athanors holding them.
+    status
+    |> Map.delete(:waiters)
+    |> Map.merge(%{
+      active: length(holders),
+      available: max(status.max - length(holders), 0),
+      root_active: Map.get(held, :root, 0),
+      child_active: Map.get(held, :child, 0),
+      background_active: Map.get(held, :background, 0),
+      queued: length(waiters),
+      queued_by_class:
+        Map.new(status.queued_by_class, fn {class, _all} ->
+          {class, Enum.count(waiters, &(&1.class == class))}
+        end),
+      holders: holders,
+      keys: own_keys(status.keys, cyfr),
+      unreaped: own_keys(status.unreaped, cyfr)
+    })
+  end
+
+  defp own_keys(counts, cyfr),
+    do: for({{^cyfr, athanor}, count} <- counts, into: %{}, do: {athanor, count})
+
+  # Within the CYFR, the server's own contexts keep the full diagnostic; a
+  # person gets the CYFR's counts plus those of the athanor in focus:
+  # other athanors' identifiers and activity levels are not theirs to
+  # enumerate. A platform administrator is answered as any person is:
+  # their capability is over the instance, whose counts these are, and
+  # not over the athanors holding them.
   defp scoped_slot_status(%Context{scope: :platform}, status), do: status
 
   defp scoped_slot_status(%Context{} = ctx, status) do

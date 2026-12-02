@@ -7,8 +7,9 @@
 defmodule Cyfr.StorageReserve.Disk do
   @moduledoc """
   The filesystem as the storage reserve (`Cyfr.StorageReserve`) reads and
-  holds it: a filesystem's free space, and the reserve file's allocation.
-  A test stands another module with the same two functions in its place.
+  holds it: a filesystem's free space and identity, and the reserve
+  file's allocation. A test stands another module with the same three
+  functions in its place.
 
   The free space is what an unprivileged writer may still use (statvfs's
   `f_bavail` blocks of `f_frsize` bytes). The runtime has no statvfs of
@@ -16,10 +17,11 @@ defmodule Cyfr.StorageReserve.Disk do
   path itself, and, where that `stat` is not GNU's, POSIX `df -P -k`,
   which finds the path's filesystem in the mount table. A reading that
   does not answer within 2 s is an error, as a hung filesystem is one the
-  home cannot count on.
+  CYFR cannot count on.
   """
 
   @callback free_bytes(Path.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  @callback device(Path.t()) :: {:ok, term()} | {:error, term()}
   @callback allocate(Path.t(), pos_integer()) :: :ok | {:error, term()}
 
   @behaviour __MODULE__
@@ -32,6 +34,20 @@ defmodule Cyfr.StorageReserve.Disk do
   def free_bytes(path) when is_binary(path) do
     with {:error, _not_gnu} <- run("stat", ["-f", "-c", "%a %S", path], &blocks/1),
          do: run("df", ["-P", "-k", path], &available/1)
+  end
+
+  @doc """
+  The identity of `path`'s filesystem: the device it is on, read within
+  the same 2 s.
+  """
+  @impl true
+  def device(path) when is_binary(path) do
+    task = Task.async(fn -> File.stat(path) end)
+
+    case Task.yield(task, @read_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, %File.Stat{major_device: device}}} -> {:ok, device}
+      _unread_or_late -> {:error, :unread}
+    end
   end
 
   defp run(command, args, parse) do

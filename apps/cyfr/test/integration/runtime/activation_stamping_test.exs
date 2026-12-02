@@ -98,7 +98,7 @@ defmodule Cyfr.ActivationStampingTest do
         []
       )
 
-    Arca.Cache.delete_match({:entry_meta, :_, :_})
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:entry_meta))
     before = Arca.Repo.aggregate(Arca.Schemas.Execution, :count)
 
     assert {:error, {:corrupt, {:manifest, _ref}}} =

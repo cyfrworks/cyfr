@@ -960,7 +960,13 @@ defmodule Opus.ProviderTest do
   end
 
   # The execution slots the context's athanor holds.
-  defp slots(ctx), do: Map.get(Prima.Slots.status(Opus.Slots).keys, ctx.athanor_id, 0)
+  defp slots(ctx),
+    do:
+      Map.get(
+        Prima.Slots.status(Opus.Slots).keys,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id),
+        0
+      )
 
   # What an MCP client receives for `tools/call` of `execution.run`, or the
   # action `args` names, with `args`: the JSON-RPC body the transport writes for the router's answer.
@@ -1800,8 +1806,9 @@ defmodule Opus.ProviderTest do
       ctx: ctx
     } do
       foreign = "ath_unreaped_" <> Integer.to_string(System.unique_integer([:positive]))
-      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, foreign) end)
-      {:ok, 1} = Prima.Slots.note_unreaped(Opus.Slots, foreign, "exec_foreign_kill")
+      key = Opus.Attempt.slot_key(ctx.instance, foreign)
+      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, key) end)
+      {:ok, 1} = Prima.Slots.note_unreaped(Opus.Slots, key, "exec_foreign_kill")
 
       {:ok, result} = Provider.handle("execution", ctx, %{"action" => "status"})
 

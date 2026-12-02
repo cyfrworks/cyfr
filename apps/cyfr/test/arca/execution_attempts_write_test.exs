@@ -28,7 +28,7 @@ defmodule Arca.ExecutionAttemptsWriteTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     Arca.Cache.init()
-    Arca.Cache.delete_match({:scope_usage, :_, :_, :_})
+    Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:scope_usage))
 
     test_dir =
       Path.join(System.tmp_dir!(), "attempt_write_test_#{System.unique_integer([:positive])}")

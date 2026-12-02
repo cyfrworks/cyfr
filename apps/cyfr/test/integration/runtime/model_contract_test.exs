@@ -87,7 +87,14 @@ defmodule Cyfr.ModelContractTest do
     case mode do
       :disclosed ->
         ctx = Fixture.athanor!()
-        on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+        on_exit(fn ->
+          Prima.Test.Slots.clear_unreaped(
+            Opus.Slots,
+            Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+          )
+        end)
+
         :ok = Fixture.bind_key!(ctx, @canary)
         {:ok, ctx: ctx}
 
@@ -100,7 +107,14 @@ defmodule Cyfr.ModelContractTest do
         admin = Fixture.administrator!()
         share = Fixture.share_key!(admin, port, @canary, Map.get(tags, :caps, %{}))
         ctx = Fixture.athanor!()
-        on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+        on_exit(fn ->
+          Prima.Test.Slots.clear_unreaped(
+            Opus.Slots,
+            Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+          )
+        end)
+
         {:ok, ctx: ctx, port: port, admin: admin, share: share}
     end
   end
@@ -831,7 +845,11 @@ defmodule Cyfr.ModelContractTest do
 
     # The stopped guest's native work may still run: the run is noted
     # against the athanor's slot.
-    assert Map.get(Prima.Slots.status(Opus.Slots).unreaped, ctx.athanor_id, 0) == 1
+    assert Map.get(
+             Prima.Slots.status(Opus.Slots).unreaped,
+             Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id),
+             0
+           ) == 1
   end
 
   test "an event over the size bound is refused to the guest, and the run goes on", %{ctx: ctx} do

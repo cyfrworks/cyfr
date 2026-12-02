@@ -77,21 +77,21 @@ defmodule Opus.Host.ToolReadThreadsTest do
   end
 
   # The server process the row's calls reach, registered where the
-  # supervisor finds one: under the row's configuration digest. Each call
+  # supervisor finds one: under the row's registration. Each call
   # tells the test it was made, then answers as the test scripted.
   defmodule ServerStub do
     use GenServer
 
     def start(ctx, server, test, answer) do
       config = Emissary.External.Servers.server_config(server, ctx)
-      digest = Emissary.External.ServerSupervisor.config_digest(config)
-      GenServer.start(__MODULE__, {server.name, ctx.athanor_id, digest, test, answer})
+      registration = Emissary.External.ServerSupervisor.registration(config)
+      key = Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id)
+      GenServer.start(__MODULE__, {key, ctx.athanor_id, registration, test, answer})
     end
 
     @impl true
-    def init({name, athanor_id, digest, test, answer}) do
-      {:ok, _} =
-        Registry.register(Emissary.External.ServerRegistry, {name, athanor_id}, digest)
+    def init({key, athanor_id, registration, test, answer}) do
+      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, registration)
 
       {:ok, %{athanor_id: athanor_id, test: test, answer: answer}}
     end
@@ -114,7 +114,11 @@ defmodule Opus.Host.ToolReadThreadsTest do
     ctx = Sanctum.TestContext.local(:api)
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       if previous,

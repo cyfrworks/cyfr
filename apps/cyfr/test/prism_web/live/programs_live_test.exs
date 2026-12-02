@@ -1783,7 +1783,9 @@ defmodule PrismWeb.ProgramsLiveTest do
       )
 
     assert {:ok, [_tool]} = Emissary.External.Servers.ensure_started(row, internal)
-    assert %{status: :ready} = Emissary.External.Server.status("github", athanor.id)
+
+    assert %{status: :ready} =
+             Emissary.External.Server.status(Arca.Test.SuiteBoot.instance(), "github", athanor.id)
 
     {view, _html} = mount_athanor(conn, "/programs", athanor)
     status = view |> element(~s(tr[data-name="github"] [data-test="status"])) |> render()

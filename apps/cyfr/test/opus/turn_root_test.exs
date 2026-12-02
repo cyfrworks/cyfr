@@ -71,7 +71,12 @@ defmodule Opus.TurnRootTest do
   defp holders(pid),
     do: Enum.count(Slots.status(@slots).holders, &(&1.pid == inspect(pid)))
 
-  defp registered(execution_id), do: Registry.lookup(Opus.Registry, execution_id)
+  defp registered(execution_id),
+    do:
+      Registry.lookup(
+        Opus.Registry,
+        Opus.Attempt.registry_key(Arca.Test.SuiteBoot.instance(), execution_id)
+      )
 
   defp execution(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
 
@@ -290,11 +295,14 @@ defmodule Opus.TurnRootTest do
     # `:key_cap` found it full already.
     holders =
       for _ <- 1..key_max,
-          {pid, result} = hold_root(ctx.athanor_id),
+          {pid, result} = hold_root(Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)),
           match?({:ok, _}, result),
           do: pid
 
-    assert {:error, :key_cap} = Slots.acquire(@slots, ctx.athanor_id, :root, wait_ms: 0)
+    assert {:error, :key_cap} =
+             Slots.acquire(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id), :root,
+               wait_ms: 0
+             )
 
     assert {:error, {:slot_refused, sentence}} =
              TurnRoot.claim(ctx, @soul, turn_id: turn.id, envelope: %{"task" => "go"})
@@ -334,7 +342,8 @@ defmodule Opus.TurnRootTest do
     # entry is the task's, and the root's release leaves it.
     me = self()
     instance = ctx.instance
-    {:ok, _} = Registry.register(Opus.Registry, claim.execution_id, {instance, :running})
+    key = Opus.Attempt.registry_key(instance, claim.execution_id)
+    {:ok, _} = Registry.register(Opus.Registry, key, {instance, :running})
 
     {:ok, resumed} =
       TurnRoot.resume(ctx, claim.execution_id, turn_id: turn.id, fence: started.fence)
@@ -345,7 +354,7 @@ defmodule Opus.TurnRootTest do
     :ok = TurnRoot.release(ctx, claim.execution_id, claim: resumed)
     refute me_holding?()
     assert [{^me, {^instance, :running}}] = registered(claim.execution_id)
-    Registry.unregister(Opus.Registry, claim.execution_id)
+    Registry.unregister(Opus.Registry, key)
   end
 
   test "pause lets the slot go with the rows out of running, and resume takes it back first", %{

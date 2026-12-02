@@ -120,11 +120,13 @@ defmodule Cyfr.CancelIsolationTest do
   # idles until killed.
   defp register_fake_execution(execution_id) do
     test_pid = self()
-    entry = {Arca.Test.SuiteBoot.instance(), :running}
+    instance = Arca.Test.SuiteBoot.instance()
+    entry = {instance, :running}
 
     target =
       spawn(fn ->
-        {:ok, _} = Registry.register(Opus.Registry, execution_id, entry)
+        key = Opus.Attempt.registry_key(instance, execution_id)
+        {:ok, _} = Registry.register(Opus.Registry, key, entry)
         send(test_pid, :registered)
         Process.sleep(:infinity)
       end)

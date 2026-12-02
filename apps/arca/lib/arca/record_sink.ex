@@ -57,12 +57,12 @@ defmodule Arca.RecordSink do
   # `handle_cast/2`, so while the database is slow (a SQLite `busy_timeout`)
   # casts keep arriving and queue up behind it, and
   # nothing in a fire-and-forget path ever pushes back. Under sustained
-  # request volume that grows until the node runs out of memory — and it is
-  # bookkeeping that would take the node down, not the work itself.
+  # request volume that grows until the server runs out of memory — and it is
+  # bookkeeping that would take the server down, not the work itself.
   #
   # So the sink sheds instead. A dropped row is a missing audit line, which
   # is a real cost and is why the ceiling is high enough that only a genuine
-  # stall reaches it; losing the node loses every subsequent row anyway.
+  # stall reaches it; losing the server loses every subsequent row anyway.
   @max_queue 10_000
 
   @type item ::
