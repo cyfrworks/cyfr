@@ -155,18 +155,38 @@ defmodule Cyfr.ReleaseTest do
       assert Cyfr.Release.holders() == []
     end
 
-    test "a CYFR whose keyring is not the one the release seals with is refused", %{held: [a, _b]} do
+    # Each CYFR's task seals with that CYFR's own keyring, handed Sanctum
+    # for the offline activation alone and taken back when the task ends.
+    test "a CYFR's task runs under its own keyring, which Sanctum holds only while it runs",
+         %{held: [a, _b]} do
       :ok = Cyfr.Release.migrate(a)
+      opened = :ets.tab2list(Sanctum.Values)
 
-      other = %{
+      own = %{
         a
         | keyring: %{a.keyring | ring: %{primary: "x", keys: %{"x" => :binary.copy(<<1>>, 32)}}}
       }
 
-      message = assert_raise(RuntimeError, fn -> Cyfr.Release.cipher_audit(other) end).message
-      assert message =~ "keyring is not the one this release seals with"
-      assert message =~ "The ordinary release describes its CYFR with that setting"
+      assert {:ok, %{}} = Cyfr.Release.cipher_audit(own)
+      assert {:ok, %{dry_run: true}} = Cyfr.Release.rotate_cipher_keys(own, dry_run: true)
+      assert :ets.tab2list(Sanctum.Values) == opened
+    end
+
+    test "a CYFR whose keyring Sanctum cannot take is refused naming the field, never a key",
+         %{held: [a, _b]} do
+      :ok = Cyfr.Release.migrate(a)
+      opened = :ets.tab2list(Sanctum.Values)
+
+      broken = %{
+        a
+        | keyring: %{a.keyring | ring: %{primary: "x", keys: %{"y" => :binary.copy(<<1>>, 32)}}}
+      }
+
+      message = assert_raise(RuntimeError, fn -> Cyfr.Release.cipher_audit(broken) end).message
+      assert message =~ "CYFR #{a.id}'s keyring"
+      assert message =~ "Nothing was read or changed"
       refute message =~ Base.encode64(:binary.copy(<<1>>, 32))
+      assert :ets.tab2list(Sanctum.Values) == opened
     end
 
     # A task runs in `bin/cyfr eval`, where no application start installs

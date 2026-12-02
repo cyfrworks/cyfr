@@ -221,7 +221,11 @@ defmodule Cyfr.ApplicationTest do
     test "the cache owner lives under the arca tree, the repo and its write-behind under the opening" do
       assert Arca.Supervisor |> started_ids() == [Arca.Cache.Sweeper]
 
-      started = Arca.Instance |> started_ids()
+      started =
+        Arca.Test.SuiteBoot.instance()
+        |> Arca.Instance.whereis(Arca.Instance)
+        |> started_ids()
+
       at = fn id -> Enum.find_index(started, &(&1 == id)) end
 
       assert is_integer(at.(Arca.Repo))

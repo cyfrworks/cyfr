@@ -33,7 +33,7 @@ defmodule CyfrWeb.Plugs.CallIdentity do
   call id, in the log of the CYFR the ingress admitted the request to,
   with the context's actor when the pipeline had established one and
   none otherwise, and with the operation's names when the request said
-  them. A route no CYFR admitted has no log and records nothing. The gate's own refusal is the gate's row: a controller that
+  them. A route no CYFR admitted has no log: its refusal is counted as lost. The gate's own refusal is the gate's row: a controller that
   renders a gate result marks the request decided first (`decided/1`),
   and the renderer appends nothing. A request outside these pipelines
   carries no call id and records nothing: an error before routing, a
@@ -103,28 +103,25 @@ defmodule CyfrWeb.Plugs.CallIdentity do
   @spec refused(Plug.Conn.t(), term()) :: Plug.Conn.t()
   def refused(%Plug.Conn{assigns: %{call_id: call_id} = assigns} = conn, reason)
       when is_binary(call_id) do
-    case Map.get(assigns, :decision_recorded, false) || subject(conn) do
-      true ->
-        conn
+    if Map.get(assigns, :decision_recorded, false) do
+      conn
+    else
+      # A route no CYFR admitted has no file: its subject is nil, and
+      # Sanctum counts the refusal as lost.
+      subject = subject(conn)
+      {tool, action} = names(conn)
 
-      # A route no CYFR admitted has no file to record its refusal in.
-      nil ->
-        conn
+      decision =
+        Sanctum.Decisions.refused(subject, reason,
+          call_id: call_id,
+          request_id: Map.get(assigns, :request_id),
+          plane: :external,
+          tool: tool,
+          action: action
+        )
 
-      subject ->
-        {tool, action} = names(conn)
-
-        decision =
-          Sanctum.Decisions.refused(subject, reason,
-            call_id: call_id,
-            request_id: Map.get(assigns, :request_id),
-            plane: :external,
-            tool: tool,
-            action: action
-          )
-
-        Sanctum.Decisions.open(subject, decision, %{method: method(conn), input: %{}})
-        decided(conn)
+      Sanctum.Decisions.open(subject, decision, %{method: method(conn), input: %{}})
+      decided(conn)
     end
   end
 

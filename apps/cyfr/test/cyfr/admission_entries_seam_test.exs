@@ -33,8 +33,14 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   @entries Boundaries.admission_entries()
 
   setup do
-    # The device channel's connect resolves its CYFR first.
-    CyfrWeb.ServedInstance.serve()
+    # The device channel's connect resolves its CYFR first: the suite's,
+    # whose file every decision here is recorded in.
+    CyfrWeb.ServedInstance.serve(
+      acquire: fn _route, _served -> {:ok, Arca.Test.SuiteBoot.instance()} end
+    )
+
+    # The suite's CYFR's cached lease state, put back when the test ends.
+    :ok = Cyfr.Test.Lease.keep!()
     Prima.Test.RateLimiter.reset!()
 
     keys = [
@@ -51,7 +57,6 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
           else: Application.put_env(app, key, value)
       end
 
-      Arca.ControlPlane.record(:unclaimed)
       Prima.Test.RateLimiter.reset!()
     end)
 
@@ -327,11 +332,11 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {request_id_of(conn), refused("invalid_argument", :established)}
   end
 
-  # The ingress around the product's endpoint, at a gate its lost lease
-  # shut: refused before the endpoint reads anything.
-  def slot_lost(_conn, _ctx) do
-    instance = CyfrWeb.ServedInstance.serve()
-    :ok = Cyfr.Instances.Gate.shut(instance)
+  # The ingress around the product's endpoint, at the gate of an opening
+  # that lost its lease, which admits nothing: refused before the endpoint
+  # reads anything, and recorded in that opening's file.
+  def slot_lost(_conn, ctx) do
+    :ok = Arca.ControlPlane.record(ctx.instance, :lost)
     ingress = CyfrWeb.Ingress.init({:loopback, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
     conn = CyfrWeb.Ingress.call(Plug.Test.conn(:post, "/mcp"), ingress)
 
@@ -588,6 +593,7 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     tool = unique("seam-tool")
 
     caller = %{
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       execution_id: Prima.UUID7.execution_id(),
       attempt: "att_" <> unique("seam"),
@@ -636,10 +642,10 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {{:request, request_id}, refused("unauthenticated", :none)}
   end
 
-  def device_channel_unproven(_conn, _ctx) do
+  def device_channel_unproven(_conn, ctx) do
     {device_key, _device_private} = :crypto.generate_key(:eddsa, :ed25519)
-    {_public, installation} = Sanctum.Cipher.installation_key()
-    {:ok, home} = Sanctum.SignIn.audience(:loopback)
+    {_public, installation} = Sanctum.Cipher.installation_key(ctx.instance)
+    {:ok, home} = Sanctum.SignIn.audience(ctx.instance, :loopback)
     now = System.system_time(:millisecond)
     client_id = Prima.UUID7.generate_id("pcl")
 
