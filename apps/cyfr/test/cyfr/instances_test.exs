@@ -362,6 +362,41 @@ defmodule Cyfr.InstancesOpeningTest do
   defp lease_row!,
     do: Arca.Repo.one!(Arca.Schemas.Lease)
 
+  # Each of `calls` made in a task of its own while the owners' supervisor
+  # is held still, so none can register an owner: the supervisor goes on
+  # once every task waits on the call it made and at least `starts` starts
+  # of an owner wait at the supervisor. Then every answer, in `calls`'
+  # order.
+  defp queued(calls, starts) do
+    owners = Process.whereis(Instances.Supervisor)
+    :ok = :sys.suspend(owners)
+
+    tasks =
+      try do
+        tasks = Enum.map(calls, &Task.async/1)
+
+        Prima.Test.Wait.wait_until(
+          fn ->
+            Enum.all?(tasks, &(Process.info(&1.pid, :status) == {:status, :waiting})) and
+              starts_waiting(owners) >= starts
+          end,
+          5_000,
+          "every call made and #{starts} owner starts waiting"
+        )
+
+        tasks
+      after
+        :sys.resume(owners)
+      end
+
+    Task.await_many(tasks, 20_000)
+  end
+
+  defp starts_waiting(owners) do
+    {:messages, messages} = Process.info(owners, :messages)
+    Enum.count(messages, &match?({:"$gen_call", _from, {:start_child, _child}}, &1))
+  end
+
   describe "the lease, through the opening" do
     test "a renewal that finds the row taken ends the activation; the next opening is another, " <>
            "which takes the row over once it lapsed",
@@ -512,6 +547,47 @@ defmodule Cyfr.InstancesOpeningTest do
       assert Task.await(second, 10_000) == {:error, :held_elsewhere}
       serves_nothing!(description)
       assert [["elsewhere"]] = sql!(description.database, "SELECT owner FROM leases")
+    end
+  end
+
+  describe "callers that ask before an opening registers" do
+    test "for one id make one attempt between them, and each gets its refusal",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: true)
+      description = description(suite, dir)
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      # A declared restore that cannot complete: each attempt runs it and
+      # logs its refusal once.
+      sql!(
+        description.database,
+        "INSERT INTO server_meta (key, value, updated_at) VALUES " <>
+          "('restore_pending', 'rst_declared', '2026-12-01T00:00:00Z')"
+      )
+
+      sql!(description.database, "DROP TABLE users")
+      open = fn -> Instances.open(description) end
+
+      {answers, log} = ExUnit.CaptureLog.with_log(fn -> queued([open, open], 1) end)
+
+      refusal = {:error, {:declared_restore, {:restore_refused, :database_error}}}
+      assert answers == [refusal, refusal]
+      assert length(String.split(log, "declared restore refused")) == 2
+      serves_nothing!(description)
+    end
+
+    test "for two ids sharing a database open one, and the other is refused before it starts",
+         %{dir: dir, suite: suite} do
+      first = description(suite, dir)
+      second = %{first | id: Instance.new_id()}
+
+      answers =
+        queued([fn -> Instances.open(first) end, fn -> Instances.open(second) end], 2)
+
+      assert [{:ok, opened}] = for({:ok, _instance} = opened <- answers, do: opened)
+      assert {:error, {:shared, :database}} in answers
+      assert Instances.open_instances() == [opened]
     end
   end
 

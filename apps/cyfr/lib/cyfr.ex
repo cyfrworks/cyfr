@@ -66,6 +66,7 @@ defmodule Cyfr do
       Instances.Description,
       Instances.Gate,
       Instances.Lease,
+      Instances.Opener,
       Instances.Owner,
       Instances.Registry,
       Instances.Resolver,

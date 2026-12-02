@@ -4,7 +4,7 @@
 defmodule Cyfr.Instances.DescriptionTest do
   use ExUnit.Case, async: true
 
-  alias Cyfr.Instances.Description
+  alias Cyfr.Instances.{Description, Route}
 
   @key :binary.copy(<<7>>, 32)
   @public String.duplicate("ab", 32)
@@ -127,5 +127,39 @@ defmodule Cyfr.Instances.DescriptionTest do
 
     assert Description.browser_host(private_only) == nil
     assert Description.exposure(private_only) == :private
+  end
+
+  test "an IPv6 browser address's host is the key a request to it carries" do
+    for origin <- ["http://[::1]:4000", "https://[::1]"] do
+      {:ok, described} =
+        Description.new(fields(addresses: %{private: nil, browser: {:tailnet, origin}}))
+
+      # The listener's route keys `conn.host`, which keeps the brackets.
+      assert Description.browser_host(described) == Route.new(:proxy, "[::1]:4000").host
+      assert Description.browser_host(described) == "[::1]"
+    end
+  end
+
+  test "an address whose host has an empty label is refused: nothing could reach it" do
+    for origin <- [
+          "https://cyfr..example.com",
+          "https://.cyfr.example.com",
+          "https://cyfr.example.com..",
+          "https://cyfr.example.com..:8443"
+        ],
+        addresses <- [
+          %{private: nil, browser: {:domain, origin}},
+          %{private: origin, browser: nil}
+        ] do
+      assert {:error, {:addresses, sentence}} = Description.new(fields(addresses: addresses)),
+             "#{origin} accepted"
+
+      assert sentence =~ "malformed addresses"
+    end
+
+    assert {:ok, _one_dot} =
+             Description.new(
+               fields(addresses: %{private: nil, browser: {:domain, "https://cyfr.example.com."}})
+             )
   end
 end
