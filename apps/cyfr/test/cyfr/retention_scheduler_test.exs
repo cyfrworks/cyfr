@@ -486,6 +486,39 @@ defmodule Cyfr.RetentionSchedulerTest do
     end
   end
 
+  describe "a CYFR that closes during its flush" do
+    # B's sink is held still, so B's flush waits there while B closes; the
+    # close ends the sink, and the flush answers closed.
+    test "stops that CYFR's cycle, answered closed, and the next CYFR's cycle runs whole",
+         %{key: key, instance: instance} = tags do
+      b = Cyfr.Test.Instances.open_b!()
+      _owner = Arca.Test.Sandbox.owner!(b, tags)
+      sink = Arca.Instance.whereis(b, Arca.RecordSink)
+      :ok = :sys.suspend(sink)
+
+      cycle = Task.async(fn -> RetentionScheduler.cycle(b, key: key, owner: "member-a") end)
+
+      Prima.Test.Wait.wait_until(
+        fn -> flush_waiting?(sink) end,
+        5_000,
+        "B's flush waiting at its sink"
+      )
+
+      {:ok, owner, _footprint} = Cyfr.Instances.Registry.lookup({:owner, b.id})
+      :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
+
+      assert {:stopped, :closed, %{steps: []}} = Task.await(cycle, 30_000)
+
+      assert {:ok, summary} = RetentionScheduler.cycle(instance, key: key, owner: "member-a")
+      assert "flush" in summary.steps
+    end
+  end
+
+  defp flush_waiting?(sink) do
+    {:messages, messages} = Process.info(sink, :messages)
+    Enum.any?(messages, &match?({:"$gen_call", _from, :flush}, &1))
+  end
+
   describe "an opening that has not been declared open" do
     test "a tick of a reopening that holds the lease before its checks pass claims nothing and sweeps nothing",
          %{instance: instance} do

@@ -305,14 +305,20 @@ defmodule Cyfr.RetentionScheduler do
   end
 
   # One of the single-call steps. The cursor advances only once the step
-  # has completed, so an interrupted one is redone rather than skipped.
+  # has completed, so an interrupted one is redone rather than skipped. A
+  # step that finds the CYFR closed under it (its flush's sink stopped)
+  # ends this CYFR's cycle there, with nothing more asked of its file.
   defp step(%{cursor: %{step: id}} = state) do
-    run_step(label(id), step_fun(state.instance, id))
+    case run_step(label(id), step_fun(state.instance, id)) do
+      {:error, :instance_closed} ->
+        {:stopped, :closed, state.summary}
 
-    state
-    |> put_cursor(%{state.cursor | step: next_step(id), athanor: nil})
-    |> tally(:steps, id)
-    |> advance(:force)
+      _done ->
+        state
+        |> put_cursor(%{state.cursor | step: next_step(id), athanor: nil})
+        |> tally(:steps, id)
+        |> advance(:force)
+    end
   end
 
   # The per-athanor walk. Athanors are taken in id order so the cursor —
