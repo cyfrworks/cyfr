@@ -423,7 +423,7 @@ defmodule Compendium.OCI.Client do
 
           {:ok, cached_manifest, cached_digest, [stale: true]}
         else
-          refused(refused, credential, ref)
+          refused(ctx, refused, credential, ref)
         end
     end
   end
@@ -457,19 +457,19 @@ defmodule Compendium.OCI.Client do
           Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
 
         {:error, _} = refused ->
-          refused(refused, credential, ref)
+          refused(ctx, refused, credential, ref)
       end
     end
   end
 
   # A registry that refused the credential takes its memo with it.
-  defp refused({:error, %Errors{reason: reason}} = refused, credential, ref)
+  defp refused(ctx, {:error, %Errors{reason: reason}} = refused, credential, ref)
        when reason in [:unauthorized, :not_found] do
     Cache.forget_entitlement(ctx.instance, credential, ref.registry, ref.repository)
     refused
   end
 
-  defp refused(refused, _credential, _ref), do: refused
+  defp refused(_ctx, refused, _credential, _ref), do: refused
 
   # The registry could not be reached or answered with its own failure:
   # not the credential store (which never reached it) and not a refusal.
@@ -511,7 +511,7 @@ defmodule Compendium.OCI.Client do
         end
 
       {:ok, status, _headers, body} ->
-        refused({:error, Errors.from_response(status, body, ref.registry)}, credential, ref)
+        refused(ctx, {:error, Errors.from_response(status, body, ref.registry)}, credential, ref)
 
       {:error, _} = error ->
         error
@@ -603,7 +603,7 @@ defmodule Compendium.OCI.Client do
 
       # A blob's 404 says nothing of the repository; a refused credential does.
       {:error, %Errors{reason: :unauthorized}} = refused ->
-        refused(refused, credential, ref)
+        refused(ctx, refused, credential, ref)
 
       {:error, _} = error ->
         error

@@ -639,7 +639,7 @@ defmodule Compendium.ProviderTest do
         )
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
           user_id: ctx.user_id,
           registry: registry,
           namespace_slug: "cyfr",
@@ -2508,13 +2508,13 @@ defmodule Compendium.ProviderTest do
 
     test "a restore refused for ownership answers the ownership refusal and keeps the edit",
          %{ctx: ctx} do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, :not_owner} =
                Provider.handle("aqua", ctx, %{"action" => "reset", "name" => "aqua"})
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       {:ok, %{files: files}} = Provider.handle("aqua", ctx, %{"action" => "status"})
 
       assert %{state: "bundled_modified"} = Enum.find(files, &(&1.path == "aqua/aqua.md"))
