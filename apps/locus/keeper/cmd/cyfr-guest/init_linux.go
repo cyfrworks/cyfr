@@ -46,8 +46,8 @@ const guardWait = 10 * time.Second
 // is ready, the keeper, which runs under the keeper's own system-call
 // policy (keeperMain) and so can make no vsock socket of its own; it hands
 // the relay its two listeners on vm.GuestHandoffPath, answers the end's
-// port itself, reaps every orphan, and ends the machine when the keeper
-// ends.
+// port itself, reaps every orphan, gives back the guest's page cache each
+// second (giveBackCache), and ends the machine when the keeper ends.
 // It returns only when it cannot go on, which ends the machine too
 // (panic=-1, vm's boot arguments).
 func initMain() int {
@@ -128,6 +128,7 @@ func initMain() int {
 	}
 	_ = group.Close()
 	keeper := cmd.Process.Pid
+	go giveBackCache()
 	go func() {
 		conn, err := acceptHost(end)
 		if err != nil {

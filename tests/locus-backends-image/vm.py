@@ -107,6 +107,11 @@ which hold nothing of the container's /probe mount.
   give way and is admitted, and with the first VM released `used` and
   `free` are what they were before its boot, beside the second VM's own
   charge.
+- The cache given back: a session writes 256 MiB to its kept folder and reads
+  it back; within seconds the VM's charge, the VMM group's reading and the
+  keeper's `used` alike, is again within the guest's 64 MiB floor of what it
+  was before, give or take a reading's tolerance (cmd/cyfr-guest's
+  giveBackCache), and the file read again from the disk is whole.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -147,10 +152,19 @@ which hold nothing of the container's /probe mount.
   while a session answers and once it is released, every reading a raw line
   and their ranges a table.
 
+One case runs only when a run names it, as no default run does: `replay`,
+the rig's pool of 4,832 MiB where the kernel ended people's VMs, about five
+minutes with five VMs. Three people each start a program that holds
+200 MiB, fetch (50 MiB written, 1,200 MB of the image's files read) and take
+turns, the second and third together; then a fourth and a fifth start. No
+person's VM is ended, the pool never runs out of memory, and each start is
+admitted or refused capacity naming who holds the pool.
+
 Prerequisites: harness.py's, /dev/kvm and /dev/net/tun on the host, and
 the public network for the routes case's reaching steps, which are
 skipped, each with its reason, under CYFR_TEST_OFFLINE=1. Usage:
-tests/locus-backends-image/vm.py IMAGE
+tests/locus-backends-image/vm.py IMAGE [CASE]...: with no CASE every case
+but replay, the guest checks first; with CASEs those alone, in order.
 """
 
 import hashlib
@@ -1155,6 +1169,141 @@ def ledger_pressure(image):
         stack.down()
 
 
+# A person's VM gives back what its guest caches (cmd/cyfr-guest's giveBackCache): each second the guest's first
+# process drops its clean page cache where a drop could take more than its floor, and free-page reporting returns the
+# pages to the host within seconds.
+CACHE_FLOOR = 64 * MIB
+# What a session writes and reads back in cache_given_back: far above the floor, and made within the run tool's bound.
+CACHED = 256 * MIB
+
+
+def cache_given_back(image):
+    """A person's VM gives back what its guest caches: the 256 MiB a session writes and reads back leave the VM's
+    charge, the keeper's and its group's, within the guest's floor of what it was before, give or take a reading's
+    tolerance, and the file is whole."""
+    stack = wall_stack("cache", image)
+    owner = owner_of("vm-cache")
+    try:
+        up_wall(stack)
+        c = synced(stack, [(owner, [vm_probe()])])
+        expect(sh(c, owner, "echo answered", "a")["stdout"] == "answered\n", "the person's first session answers")
+        uid = disk_record(stack, owner)["uid"]
+        _report, _current, before = charged_at_reading(stack, uid, "the VM to be charged its reading")
+        written = sh(c, owner, f'head -c {CACHED} /dev/urandom > "$HOME/fetched" && sha256sum < "$HOME/fetched"',
+                     "a")["stdout"].split()
+        expect(len(written) == 2, "the session writes and reads back its file", written)
+        wrote = time.monotonic()
+        after = eventually(lambda: (lambda r: r if r <= before + CACHE_FLOOR + CHARGE_SLACK else None)(
+            vmm_memory(stack, uid)[1]), f"the VM's charge to come back within {CACHE_FLOOR // MIB} MiB of "
+            f"{before // MIB} MiB once its guest gives back the {CACHED // MIB} MiB it cached", timeout_s=30)
+        given = time.monotonic() - wrote
+        report, _current, reading = charged_at_reading(stack, uid, "the keeper's charge to follow the VM's reading")
+        expect(report["used"] <= before + CACHE_FLOOR + 2 * CHARGE_SLACK,
+               f"the keeper's used is within the guest's floor of {before // MIB} MiB, give or take a reading's "
+               "tolerance", [report["used"], before])
+        print(f"the VM was charged {before / MIB:.0f} MiB before the session wrote and read back {CACHED // MIB} MiB, "
+              f"and {after / MIB:.0f} MiB {given:.1f} s after; the keeper's used {report['used'] / MIB:.0f} MiB",
+              flush=True)
+        again = sh(c, owner, 'sha256sum < "$HOME/fetched"', "a")["stdout"].split()
+        expect(again == written, "the file the guest's cache held is whole when read again from the disk",
+               [written, again])
+    finally:
+        stack.down()
+
+
+# The rig's pool, an 8 GiB machine's work (plan native-locus section 22), where the kernel ended people's VMs
+# (2026-12-02), and what each person's program holds of its own there.
+RIG_WORK = 4832 * MIB
+PROGRAM_HOLDS = 200 * MIB
+# A person's fetch, as a program's install makes one: what it writes to its folder and what it reads of what it
+# fetched, the image's own files standing in for it.
+FETCH = ('mkdir -p "$HOME/fetch" && head -c 50M /dev/urandom > "$HOME/fetch/written" && '
+         'find /usr -xdev -type f -size +64k -print0 2>/dev/null | xargs -0 cat 2>/dev/null | head -c 1200M '
+         '> /dev/null; touch "$HOME/fetch/.done"')
+VM_KILLED_SAID = "a person's VM ended (own exit; its VMM ended by SIGKILL)"
+
+
+def replay(image):
+    """The rig's pool: three people each with a program holding 200 MiB, a fetch and turns, the second and third
+    together, then a fourth and a fifth start; no person's VM is ended, and each start is admitted or refused capacity
+    naming who holds the pool."""
+    stack = wall_stack("replay", image)
+    people = [owner_of(f"vm-replay-{n}") for n in "abcde"]
+    a, b, c3, d, e = people
+    renewed = [time.monotonic()]
+    try:
+        up_wall(stack, RIG_WORK)
+        c = synced(stack, [(o, [vm_probe()]) for o in people])
+
+        def kept():
+            expect(VM_KILLED_SAID not in stack.logs(), "no person's VM is ended for memory", stack.logs()[-3000:])
+            if time.monotonic() - renewed[0] > 15:
+                expect(c.renew(people, lease_ms=60_000)[0] == 200, "the five people's programs are renewed")
+                renewed[0] = time.monotonic()
+
+        def start(o):
+            expect(sh(c, o, "echo up", "a")["stdout"] == "up\n", f"{o['athanor']}'s program starts")
+            status, answer = c.mcp(o, "probe", key="a", home_id=row_of(o)).call("hog", {"bytes": PROGRAM_HOLDS})
+            expect(status == 200 and "result" in answer, f"{o['athanor']}'s program holds its memory", answer)
+
+        def fetched(*owners):
+            deadline = time.monotonic() + 300
+            while True:
+                kept()
+                if all(sh(c, o, 'test -e "$HOME/fetch/.done" && echo yes || echo no', "a")["stdout"] == "yes\n"
+                       for o in owners):
+                    break
+                expect(time.monotonic() < deadline, "the fetches end within five minutes")
+                time.sleep(1)  # sleep-ok: a fetch in a guest, polled
+            for o in owners:
+                for script in ("ls -la", "date", "cat /proc/loadavg", "ls fetch"):
+                    sh(c, o, script, "a")
+
+        def charges(what):
+            print(what + ": " + ", ".join(f"{o['athanor']} {vmm_memory(stack, disk_record(stack, o)['uid'])[1] // MIB}"
+                                          f" MiB" for o in people if o in started) +
+                  f"; used {pool_report(stack)['used'] // MIB} MiB of {RIG_WORK // MIB}", flush=True)
+
+        started = []
+        start(a)
+        started.append(a)
+        sh(c, a, f"nohup sh -c '{FETCH}' >/dev/null 2>&1 &", "a")
+        fetched(a)
+        charges("the first person fetched")
+        for o in (b, c3):
+            start(o)
+            started.append(o)
+        for o in (b, c3):
+            sh(c, o, f"nohup sh -c '{FETCH}' >/dev/null 2>&1 &", "a")
+        fetched(b, c3)
+        charges("the second and third fetched")
+        rest = time.monotonic() + 20
+        while time.monotonic() < rest:
+            kept()
+            time.sleep(1)  # sleep-ok: the three at rest, their guests giving back what they cached
+        charges("the three at rest")
+        for o in (d, e):
+            status, answer = c.open(o, "probe", key="a", home_id=row_of(o), timeout=90)
+            expect(status == 200 or (status == 409 and answer.get("error") == "capacity"
+                                     and answer["held"]["others_bytes"] > 0),
+                   f"{o['athanor']}'s start is admitted, or refused capacity naming who holds the pool",
+                   [status, answer])
+            print(f"{o['athanor']}'s start: {status} {answer.get('error') or 'admitted'}", flush=True)
+            if status == 200:
+                started.append(o)
+        rest = time.monotonic() + 20
+        while time.monotonic() < rest:
+            kept()
+            time.sleep(1)  # sleep-ok: whether the kernel ends anyone after the starts
+        charges("after the fourth and fifth starts")
+        events = imagesuite.read_counters(stack.exec(f"cat {imagesuite.CGROUP}/work/rest/memory.events"),
+                                          ("oom", "oom_kill"), "the pool's memory.events")
+        expect(imagesuite.no_kills(events), "the pool never ran out of memory and the kernel ended nothing of it",
+               events)
+    finally:
+        stack.down()
+
+
 def vmm_killed(image):
     """The VMM killed with two sessions running ends both, each told it ended by a signal and the program's status
     naming SIGKILL, and releases the VM; the next session boots a new one."""
@@ -1431,6 +1580,7 @@ def keeper_stopped(image):
         c = synced(stack, [(owner, [vm_probe()])])
         first = boot_id(c, owner, "a")
         text = secrets.token_hex(2048)
+        # Unsynced while the fresh VM sits under the guest's cache floor: a pass above it would sync the file first.
         wrote = sh(c, owner, f'printf %s {text} > "$HOME/unsynced.txt" && echo written', "a")
         written = time.monotonic()
         expect(wrote["stdout"] == "written\n", "a session writes a file in its home, syncing nothing", wrote)
@@ -1676,13 +1826,26 @@ def measurements(image):
         stack.down()
 
 
+# A person's sessions in their VM, every run's, in order; then the cases a run names alone, no default run's.
+CASES = (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm, ledger_pressure,
+         cache_given_back, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost, keeper_stopped,
+         measurements)
+NAMED = {case.__name__: case for case in (*CASES, replay)}
+
+
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: tests/locus-backends-image/vm.py IMAGE")
-    image = sys.argv[1]
+    if len(sys.argv) < 2 or any(name not in NAMED for name in sys.argv[2:]):
+        sys.exit("usage: tests/locus-backends-image/vm.py IMAGE [CASE]..., a CASE one of " + ", ".join(NAMED))
+    image, named = sys.argv[1], sys.argv[2:]
     require_docker()
     if not os.path.exists(KVM):
         sys.exit(f"FAIL: this host has no {KVM}: a person's machine needs KVM")
+    if named:
+        for name in named:
+            print(f"== {name}: {NAMED[name].__doc__.split(chr(10))[0]}", flush=True)
+            NAMED[name](image)
+        print(f"PASS: {', '.join(named)}")
+        return
     project = f"{PROJECT_PREFIX}vm-{secrets.token_hex(3)}"
     stack = Stack(project, image)
     stack.up()
@@ -1772,9 +1935,7 @@ def main():
             run("docker", "volume", "rm", "--force", volume, check=False)
     print("ok: a person's machine boots from the image's programs, as the keeper makes them", flush=True)
 
-    for case in (disk_and_boot, boot_identity, routes_and_names, packs_in_vm, scratch_in_vm, ledger_one_vm,
-                 ledger_pressure, vmm_killed, folders_in_vm, removal_in_vm, guard_lost_at_start, keeper_lost,
-                 keeper_stopped, measurements):
+    for case in CASES:
         print(f"== {case.__name__}: {case.__doc__.split(chr(10))[0]}", flush=True)
         case(image)
     print("PASS: a person's machine boots from the image's programs, and a person's sessions run in their own VM")
