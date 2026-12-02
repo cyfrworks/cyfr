@@ -199,6 +199,7 @@ defmodule PrismWeb.ActivitiesLiveTest do
       refute has_element?(view, row)
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+        instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: ctx.athanor_id,
         schedule_id: "sch_or_feed_1",
         kind: unquote(kind),

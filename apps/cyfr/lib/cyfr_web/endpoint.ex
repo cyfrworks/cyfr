@@ -162,8 +162,10 @@ defmodule CyfrWeb.Endpoint do
   # resolver answers its route with, as the ingress chooses one: the
   # suite's on the loopback listener, and the one a test's host names on
   # the proxy listener (`Cyfr.Test.Instances`). It takes no gate ticket,
-  # and a route no CYFR answers is left unadmitted. A release never reads
-  # this (`Prima.TestSeam.value/2`).
+  # and a route no CYFR answers is left unadmitted, as is the machine's
+  # health on the loopback listener, for which the ingress chooses none
+  # (`CyfrWeb.Ingress.machine_health?/2`). A release never reads this
+  # (`Prima.TestSeam.value/2`).
   defp untagged(conn) do
     Prima.TestSeam.value(conn, fn ->
       conn =
@@ -183,11 +185,14 @@ defmodule CyfrWeb.Endpoint do
   # The seam's CYFR: the one the request already carries, or the one its
   # route resolves to.
   defp admitted(conn) do
-    case CyfrWeb.Ingress.instance(conn) do
-      %Prima.Instance{} ->
+    cond do
+      CyfrWeb.Ingress.instance(conn) != nil ->
         conn
 
-      nil ->
+      CyfrWeb.Ingress.machine_health?(Sanctum.ClientIp.ingress(conn), conn.path_info) ->
+        conn
+
+      true ->
         route =
           Cyfr.Instances.Route.new(
             Sanctum.ClientIp.ingress(conn),
