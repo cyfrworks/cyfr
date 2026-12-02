@@ -162,17 +162,42 @@ defmodule Cyfr.BusTest do
     end
 
     test "the standing announcements are one subscription, and one undo" do
-      :ok = Bus.subscribe_standing(instance())
+      instance = instance()
+      told = Session.new(:created)
+      :ok = Bus.subscribe_standing(instance)
+      assert length(Registry.keys(Cyfr.PubSub, self())) == 3
 
-      assert Enum.sort(Registry.keys(Cyfr.PubSub, self())) ==
-               Enum.sort([
-                 Bus.sessions(),
-                 Bus.caller_invalidated_global(),
-                 Bus.athanor_archived_global()
-               ])
+      :ok = Bus.broadcast_global(instance, Bus.sessions(), told)
+      assert_receive %Session{kind: :created, instance: ^instance}
 
-      :ok = Bus.unsubscribe_standing(instance())
+      :ok = Bus.unsubscribe_standing(instance)
       assert Registry.keys(Cyfr.PubSub, self()) == []
+
+      :ok = Bus.broadcast_global(instance, Bus.sessions(), told)
+      refute_receive %Session{}, 100
+    end
+
+    # One CYFR's global topic is its own: a fact told for B reaches no
+    # subscriber of A's, and B's unsubscription leaves A's in place.
+    test "a global topic is one CYFR's" do
+      a = instance()
+
+      b = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      :ok = Bus.subscribe_global(a, Bus.sessions())
+
+      :ok = Bus.broadcast_global(b, Bus.sessions(), Session.new(:created))
+      refute_receive %Session{}, 100
+
+      :ok = Bus.subscribe_global(b, Bus.sessions())
+      :ok = Bus.unsubscribe_global(b, Bus.sessions())
+      :ok = Bus.broadcast_global(a, Bus.sessions(), Session.new(:created))
+      assert_receive %Session{instance: ^a}
+
+      :ok = Bus.unsubscribe_global(a, Bus.sessions())
     end
   end
 

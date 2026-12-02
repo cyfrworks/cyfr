@@ -22,7 +22,9 @@ defmodule Cyfr.Bus do
       `{:error, :cross_tenant}` and emits `[:cyfr, :bus, :publish_refused]`.
       `subscribe/2` refuses a topic outside the actor's own prefix.
     * `:global` — deliberately unscoped by athanor, each with the reason
-      its row gives (`topics/0`), and one CYFR's. Only those topics pass
+      its row gives (`topics/0`), and one CYFR's: PubSub carries each
+      under `"i:" <> id <> ":"`, which this module alone puts, while the
+      rows and every caller name the topic without it. Only those topics pass
       `broadcast_global/3`, `subscribe_global/2` and
       `unsubscribe_global/2`.
     * `:page` — one page instance talking to the views nested beside it,
@@ -1070,7 +1072,7 @@ defmodule Cyfr.Bus do
     row = scoped_row!(:global, topic, payload)
 
     case named(payload, instance) do
-      {:ok, payload} -> publish(row, topic, payload)
+      {:ok, payload} -> publish(row, of(instance, topic), payload)
       :error -> refuse(%{athanor_id: Map.get(payload, :athanor_id)}, topic, module)
     end
   end
@@ -1146,21 +1148,19 @@ defmodule Cyfr.Bus do
   @doc """
   Subscribe the calling process to `instance`'s global topic `topic`. Any
   other topic raises. The process is subscribed once however often it
-  asks, so an opening seen twice delivers each message once. Until the
-  global topics name their CYFR, one subscription serves every open
-  CYFR, and an unsubscription for one ends it for all.
+  asks, so an opening seen twice delivers each message once.
   """
   @spec subscribe_global(Prima.Instance.t(), String.t()) :: :ok | {:error, term()}
-  def subscribe_global(%Prima.Instance{}, topic) when is_binary(topic) do
+  def subscribe_global(%Prima.Instance{} = instance, topic) when is_binary(topic) do
     _row = scoped_row!(:global, topic)
-    subscribe_once(topic)
+    subscribe_once(of(instance, topic))
   end
 
   @doc "Unsubscribe the calling process from `instance`'s global topic `topic`."
   @spec unsubscribe_global(Prima.Instance.t(), String.t()) :: :ok
-  def unsubscribe_global(%Prima.Instance{}, topic) when is_binary(topic) do
+  def unsubscribe_global(%Prima.Instance{} = instance, topic) when is_binary(topic) do
     _row = scoped_row!(:global, topic)
-    Phoenix.PubSub.unsubscribe(@pubsub, topic)
+    Phoenix.PubSub.unsubscribe(@pubsub, of(instance, topic))
   end
 
   @doc "Subscribe the calling process to a host topic. Any other topic raises."
@@ -1190,17 +1190,23 @@ defmodule Cyfr.Bus do
   archives. Each holder filters for its own caller.
   """
   @spec subscribe_standing(Prima.Instance.t()) :: :ok
-  def subscribe_standing(%Prima.Instance{}) do
-    Enum.each(standing_topics(), &(:ok = subscribe_once(&1)))
+  def subscribe_standing(%Prima.Instance{} = instance) do
+    Enum.each(standing_topics(), &(:ok = subscribe_once(of(instance, &1))))
   end
 
   @doc "Undo `subscribe_standing/1` for `instance`."
   @spec unsubscribe_standing(Prima.Instance.t()) :: :ok
-  def unsubscribe_standing(%Prima.Instance{}) do
-    Enum.each(standing_topics(), &Phoenix.PubSub.unsubscribe(@pubsub, &1))
+  def unsubscribe_standing(%Prima.Instance{} = instance) do
+    Enum.each(standing_topics(), &Phoenix.PubSub.unsubscribe(@pubsub, of(instance, &1)))
   end
 
   defp standing_topics, do: [sessions(), caller_invalidated_global(), athanor_archived_global()]
+
+  # The PubSub topic of `instance`'s global topic `topic`: one per CYFR,
+  # so one CYFR's subscribers hear only its facts and its close
+  # unsubscribes no other's. The catalog and every caller name the topic
+  # without it; this module alone builds it.
+  defp of(%Prima.Instance{id: id}, topic) when is_binary(id), do: "i:" <> id <> ":" <> topic
 
   # A process's subscription to `topic`, once: PubSub keeps one entry of
   # its registry per subscribe and delivers a message once per entry, so
