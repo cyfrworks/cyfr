@@ -570,6 +570,7 @@ defmodule Compendium.Registry do
           publisher: entry.publisher,
           kind: entry.kind,
           digest: entry.digest,
+          instance: ctx.instance,
           athanor_id: ctx.athanor_id,
           user_id: ctx.user_id
         }
@@ -972,6 +973,7 @@ defmodule Compendium.Registry do
               version: version,
               publisher: publisher,
               kind: kind,
+              instance: ctx.instance,
               athanor_id: ctx.athanor_id,
               user_id: ctx.user_id
             }

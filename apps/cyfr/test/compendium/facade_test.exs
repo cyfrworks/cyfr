@@ -23,15 +23,10 @@ defmodule Compendium.FacadeTest do
     test_path =
       Path.join(System.tmp_dir!(), "compendium_facade_#{System.unique_integer([:positive])}")
 
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     # A filled athanor of its own, so a listing starts no fill behind the test.

@@ -22,7 +22,7 @@ defmodule Compendium.ManifestRefusalsTest do
 
     dir = Path.join(System.tmp_dir!(), "manifest_refusals_#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf!(dir) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
 
     {:ok, ctx: Sanctum.TestContext.local()}
   end

@@ -84,13 +84,11 @@ defmodule Compendium.RegistryTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_registry_test_#{:rand.uniform(100_000)}")
     File.mkdir_p!(test_dir)
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(test_dir)
     end)
 
@@ -1670,14 +1668,11 @@ defmodule Compendium.RegistryTest do
 
   describe "publish_tincture_archive/4 — partial storage failure" do
     test "a failed file write aborts registration and cleans up partial files", %{ctx: ctx} do
-      original = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Compendium.RegistryTest.FailingPutAdapter)
-
-      on_exit(fn ->
-        if original,
-          do: Application.put_env(:arca, :storage_adapter, original),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        Compendium.RegistryTest.FailingPutAdapter
+      )
 
       manifest =
         Jason.encode!(%{
