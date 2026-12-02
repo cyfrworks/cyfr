@@ -245,24 +245,26 @@ defmodule Arca.Instance do
   end
 
   defp judge_tables(database) do
-    case Exqlite.Sqlite3.open(database, mode: :readonly) do
-      {:ok, conn} ->
-        try do
-          with {:ok, rows} <- read(conn, @tables_sql, []) do
-            tables = List.flatten(rows)
+    Arca.Repo.read_unopened(database, fn conn ->
+      with {:ok, rows} <- read(conn, @tables_sql, []) do
+        tables = List.flatten(rows)
 
-            cond do
-              tables == [] -> {:ok, false}
-              "schema_migrations" in tables and baseline_recorded?(conn) -> {:ok, true}
-              true -> {:error, {:wrong_schema, foreign(database)}}
-            end
-          end
-        after
-          Exqlite.Sqlite3.close(conn)
+        cond do
+          tables == [] -> {:ok, false}
+          "schema_migrations" in tables and baseline_recorded?(conn) -> {:ok, true}
+          true -> {:error, {:wrong_schema, foreign(database)}}
         end
+      end
+    end)
+    |> case do
+      {:error, {_refusal, sentence}} = refused when is_binary(sentence) ->
+        refused
 
       {:error, reason} ->
         {:error, {:unopenable, "the database could not be opened: #{inspect_reason(reason)}"}}
+
+      judged ->
+        judged
     end
   end
 
