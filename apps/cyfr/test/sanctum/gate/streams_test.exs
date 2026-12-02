@@ -190,7 +190,7 @@ defmodule Sanctum.Gate.StreamsTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    Cyfr.Test.Lease.keep!()
     {:ok, ctx: %{Sanctum.TestContext.local() | request_id: Prima.UUID7.request_id()}}
   end
 
@@ -619,12 +619,12 @@ defmodule Sanctum.Gate.StreamsTest do
         assert {:error, %Prima.Refusal{class: :invalid_argument}} =
                  Sanctum.Gate.open_stream(frame, "feed.results", "BTC:usd")
 
-        Arca.ControlPlane.record(:lost)
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
         assert {:error, %Prima.Refusal{class: :not_owner}} =
                  Sanctum.Gate.open_stream(frame, "runs.changes")
 
-        Arca.ControlPlane.record(:unclaimed)
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       end)
 
       refute_received {:row_read, _}
@@ -726,12 +726,12 @@ defmodule Sanctum.Gate.StreamsTest do
         )
 
       on_exit(fn -> :telemetry.detach(handler) end)
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
       assert {:error, %Prima.Refusal{class: :not_owner, reason: :control_plane_lost}} =
                Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       assert_receive {:lost, %{count: 1}, %{stage: :append}}, 1_000
       refute_received {:lost, _measurements, _metadata}
       assert decisions(ctx) == []

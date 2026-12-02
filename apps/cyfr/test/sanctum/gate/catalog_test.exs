@@ -226,7 +226,12 @@ defmodule Sanctum.Gate.CatalogTest do
 
   describe "external tool auth gate" do
     test "rejects unauthenticated callers before reaching the external provider" do
-      ctx = Context.build(authenticated: false, permissions: [])
+      ctx =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          permissions: []
+        )
 
       # An auth refusal, never "Unknown tool" — the gate fires first.
       assert {:error,
@@ -244,7 +249,12 @@ defmodule Sanctum.Gate.CatalogTest do
     end
 
     test "unauthenticated caller with a bare unknown name still gets Unknown tool" do
-      ctx = Context.build(authenticated: false, permissions: [])
+      ctx =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          permissions: []
+        )
 
       assert {:error, %Refusal{stage: :admission, message: message}} =
                Sanctum.Gate.call_external("definitely_not_a_tool", ctx, %{})
@@ -704,7 +714,7 @@ defmodule Sanctum.Gate.CatalogTest do
         # The gate runs the handler under its own task supervisor.
         assert handler_pid in Task.Supervisor.children(Sanctum.Gate.TaskSupervisor)
 
-        assert :ok = Sanctum.RunningTasks.cancel("req_tracked")
+        assert :ok = Sanctum.RunningTasks.cancel(Arca.Test.SuiteBoot.instance(), "req_tracked")
 
         # Killing the handler surfaces to the caller as a typed error rather than
         # taking the dispatcher down with it; the handler had run, and its
@@ -715,7 +725,10 @@ defmodule Sanctum.Gate.CatalogTest do
 
         # A second cancel, once the first one's unregister has run, finds nothing.
         :sys.get_state(Sanctum.RunningTasks)
-        assert {:error, :not_found = gone} = Sanctum.RunningTasks.cancel("req_tracked")
+
+        assert {:error, :not_found = gone} =
+                 Sanctum.RunningTasks.cancel(Arca.Test.SuiteBoot.instance(), "req_tracked")
+
         assert %Prima.Refusal{class: :not_found} = Sanctum.Refusals.classify(gone)
       end)
     end
@@ -744,11 +757,11 @@ defmodule Sanctum.Gate.CatalogTest do
         ref = Process.monitor(handler_pid)
         assert [{^handle, ^handler_pid}] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
 
-        assert :ok = Sanctum.RunningTasks.cancel_handle(handle)
+        assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), handle)
         assert_receive {:DOWN, ^ref, :process, _, :cancelled}, 5_000
         assert_receive {:result, {:error, {:uncertain, "Tool " <> _}}}, 5_000
 
-        assert :ok = Sanctum.RunningTasks.cancel_handle(handle)
+        assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), handle)
         assert [] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
       end)
     end
@@ -799,7 +812,9 @@ defmodule Sanctum.Gate.CatalogTest do
         Sanctum.Gate.call_external("system", ctx, %{"action" => "status"}, runner: :supervised)
 
       :sys.get_state(Sanctum.RunningTasks)
-      assert {:error, :not_found} = Sanctum.RunningTasks.cancel("req_finished")
+
+      assert {:error, :not_found} =
+               Sanctum.RunningTasks.cancel(Arca.Test.SuiteBoot.instance(), "req_finished")
     end
 
     # The in-process runner: the console and the assistant hold an
@@ -1257,7 +1272,14 @@ defmodule Sanctum.Gate.CatalogTest do
 
     test "a refused tools.list is one refused decision" do
       request_id = Prima.UUID7.request_id()
-      ctx = Context.build(authenticated: false, permissions: [], request_id: request_id)
+
+      ctx =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          permissions: [],
+          request_id: request_id
+        )
 
       assert {:error, %Refusal{stage: :admission}} =
                Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})

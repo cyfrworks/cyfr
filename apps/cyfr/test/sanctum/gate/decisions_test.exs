@@ -71,7 +71,7 @@ defmodule Sanctum.Gate.DecisionsTest do
   defp await_idle_writers(0), do: flunk("the decision log's writers never went idle")
 
   defp await_idle_writers(tries) do
-    if Arca.DecisionLog.writers() == 0 do
+    if Arca.DecisionLog.writers(Arca.Test.SuiteBoot.instance()) == 0 do
       :ok
     else
       # sleep-ok: poll interval of await_idle_writers's bounded wait (tries) for the writers to go
@@ -362,7 +362,8 @@ defmodule Sanctum.Gate.DecisionsTest do
         )
       )
 
-    :ok = Arca.DecisionLog.append(ctx && Sanctum.Context.actor(ctx), decision)
+    subject = if ctx, do: Sanctum.Context.actor(ctx), else: Arca.Test.SuiteBoot.instance()
+    :ok = Arca.DecisionLog.append(subject, decision)
     decision
   end
 
@@ -402,7 +403,7 @@ defmodule Sanctum.Gate.DecisionsTest do
          %{ctx: ctx, request_id: request_id} do
       for reader <- [
             Sanctum.TestContext.platform(platform_admin: true),
-            Sanctum.system_context(),
+            Sanctum.system_context(Arca.Test.SuiteBoot.instance()),
             %{ctx | athanor_id: nil}
           ] do
         assert {:error, :no_athanor} = Decisions.list(reader, request_id: request_id)

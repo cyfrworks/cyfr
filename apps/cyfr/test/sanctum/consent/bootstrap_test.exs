@@ -16,16 +16,11 @@ defmodule Sanctum.Consent.BootstrapTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "consent_bootstrap_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     Cyfr.Test.SeedBundle.isolate!()
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
@@ -212,7 +207,12 @@ defmodule Sanctum.Consent.BootstrapTest do
 
     # The server's own context a boot's seed sync runs under: no person.
     defp seed(ctx),
-      do: Sanctum.Context.internal(user_id: "_seed", athanor_id: ctx.athanor_id, scope: :athanor)
+      do:
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          user_id: "_seed",
+          athanor_id: ctx.athanor_id,
+          scope: :athanor
+        )
 
     # Run `fun` once, right after the walk's first read of `table`: for
     # the shares at a first mint, the administrator's shares, before the
@@ -628,7 +628,7 @@ defmodule Sanctum.Consent.BootstrapTest do
 
       after_read!("shares", fn ->
         Prima.Test.Wait.wait_until(
-          fn -> not Arca.ProvisioningClaims.live?(stale) end,
+          fn -> not Arca.ProvisioningClaims.live?(Arca.Test.SuiteBoot.instance(), stale) end,
           2_000,
           "the claim to expire before its takeover"
         )

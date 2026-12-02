@@ -157,7 +157,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},
         grant: Cyfr.Test.AttemptFixtures.grant(@athanor),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     ctx =
@@ -189,7 +189,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
     end)
   end
 
-  defp actor, do: Prima.Actor.in_athanor(@athanor)
+  defp actor, do: Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor)
 
   # Every holder's death the guard was sent is taken, and the give-backs
   # it started have ended, so none reaches the store after the test.

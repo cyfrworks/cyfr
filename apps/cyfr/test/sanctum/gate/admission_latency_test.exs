@@ -525,7 +525,9 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
 
   defp scenario_fun(:fresh_session, %{token: token}) do
     hash = Sanctum.Session.token_hash(token)
-    {fn -> Sanctum.Caller.drop_memo(hash) end, fn -> mcp(token) end}
+
+    {fn -> Sanctum.Caller.drop_memo(Arca.Test.SuiteBoot.instance(), hash) end,
+     fn -> mcp(token) end}
   end
 
   defp scenario_fun(:memo_hit, %{token: token}), do: {&noop/0, fn -> mcp(token) end}
@@ -631,9 +633,17 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: athanor.id})
 
-    {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-    {:ok, dead} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
-    Sanctum.Session.destroy(dead.token, :loopback)
+    {:ok, session} =
+      Sanctum.Session.create(ctx,
+        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      )
+
+    {:ok, dead} =
+      Sanctum.Session.create(ctx,
+        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      )
+
+    Sanctum.Session.destroy(Arca.Test.SuiteBoot.instance(), dead.token, :loopback)
 
     guest = Sanctum.Context.enter_guest(ctx)
 
@@ -690,8 +700,13 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
   # The rows are committed, so they are deleted: the athanor's through the
   # tenant roster, then the athanor, the person and their identities.
   defp cleanup!(%{athanor_id: athanor_id, user_id: user_id}) do
-    Arca.RecordSink.flush()
-    {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor_id))
+    Arca.RecordSink.flush(Arca.Test.SuiteBoot.instance())
+
+    {:ok, _} =
+      Arca.Test.TenantTables.delete_all_for(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id)
+      )
+
     Arca.Repo.delete_all(from(a in "athanors", where: a.id == ^athanor_id))
     Arca.Repo.delete_all(from(u in "users", where: u.id == ^user_id))
     :ok
