@@ -10,7 +10,7 @@ defmodule Arca.ControlPlane do
   Every gate in the product asks `held?/1` on the way in: the operation
   catalog before dispatch, the ownership plug on every request, the runner
   before it starts a thread, each background job on every tick. So that
-  question is a term read and an integer comparison, never a query. The
+  question is a table read and an integer comparison, never a query. The
   row is the authority; the cache is what the authority leaves behind, and
   this module writes both so they cannot drift apart. The claimant keeps
   no second copy: what it wrote through `take/4` is what it reads back
@@ -37,11 +37,17 @@ defmodule Arca.ControlPlane do
   `member_slot/1`, which answers a slot only while it is the open
   instance's.
 
-  Nothing an ended opening cached is read as the next one's: an
-  `Arca.Instance` clears the standing, the generation, the slot and the
-  declaration (`reset/1`) before any of its children starts, so a lease
-  process killed outright, which leaves them behind, hands the next
-  opening nothing.
+  ## The cached standing
+
+  What an opening holds lives in one row of a table its `Arca.Instance`
+  owns and makes before any of its children starts: keyed by its CYFR's
+  id, holding its activation, its standing, its generation, its slot and
+  its declaration. Each opening reads and writes its own row alone, so
+  two CYFRs open in one BEAM hold their leases apart, and the table goes
+  with the opening however it ends: a lease process killed outright, or
+  a supervisor that dies, hands the next opening nothing. An opening
+  that is not open here has no row: it holds nothing, has no owner and
+  no slot, and a record for it writes nothing.
 
   ## The row
 
@@ -144,14 +150,15 @@ defmodule Arca.ControlPlane do
 
   alias Arca.Schemas.Lease
 
-  @standing_key {__MODULE__, :standing}
-  @generation_key {__MODULE__, :generation}
-  @slot_key {__MODULE__, :slot}
-  @declared_key {__MODULE__, :declared}
+  # The positions of the opening's row (`{id, activation, standing,
+  # generation, slot, declared}`) in its table (`Arca.Instance`).
+  @standing 3
+  @generation 4
+  @slot 5
+  @declared 6
 
-  # The name the control plane's own pool is registered under, and selected
-  # by (`Arca.Repo.put_dynamic_repo/1`).
-  @pool :arca_control_plane_pool
+  # The child id of the control plane's own pool beside the main one.
+  @pool :control_plane_pool
 
   # How much of a won lease an opening gives up before it believes it holds
   # one, covering the rate difference between its monotonic clock and the
@@ -190,19 +197,20 @@ defmodule Arca.ControlPlane do
         }
 
   @doc """
-  Whether this opening holds the row right now. No query, no process, no
-  wall clock.
+  Whether `instance`'s opening holds the row right now. No query, no
+  process, no wall clock. An opening that is not open here holds nothing.
   """
   @spec held?(Prima.Instance.t()) :: boolean()
-  def held?(%Prima.Instance{}) do
-    case :persistent_term.get(@standing_key, :unclaimed) do
-      {:held, deadline} -> System.monotonic_time(:millisecond) < deadline
-      :lost -> false
+  def held?(%Prima.Instance{} = instance) do
+    case cached(instance, @standing) do
+      {:ok, {:held, deadline}} -> System.monotonic_time(:millisecond) < deadline
+      {:ok, :lost} -> false
       # With a claimant, an opening that has recorded nothing holds
       # nothing: the fail-closed direction, and the state of every opening
-      # between its start and its first take. Without one every opening
-      # holds.
-      :unclaimed -> not claimed?()
+      # between its start and its first take. Without one every open
+      # opening holds.
+      {:ok, :unclaimed} -> not claimed?()
+      :none -> false
     end
   end
 
@@ -213,7 +221,7 @@ defmodule Arca.ControlPlane do
   (`declare_open/1`); `:none` otherwise, before any opening and after it
   has stopped. Where no claimant runs (`claimed?/0` is false) it is the
   open instance's activation while `held?/1` is true, so a standing
-  recorded as lost or run out (`record/2`) leaves no owner there either. A term
+  recorded as lost or run out (`record/2`) leaves no owner there either. A table
   read, like `held?/1`: claimants read it at each claim, never once at
   their start, since they live across openings; a write still verifies
   its slot inside its own transaction.
@@ -223,7 +231,7 @@ defmodule Arca.ControlPlane do
     with {:ok, activation} <- open_activation(instance),
          true <-
            (not claimed?() and held?(instance)) or
-             (holds?(instance, activation) and declared?(activation)) do
+             (holds?(instance, activation) and declared?(instance, activation)) do
       {:ok, activation}
     else
       _no_owner -> :none
@@ -321,7 +329,7 @@ defmodule Arca.ControlPlane do
   def declare_open(%Prima.Instance{activation: activation} = instance) do
     if open_activation(instance) == {:ok, activation} and
          (not claimed?() or holds?(instance, activation)) do
-      :persistent_term.put(@declared_key, activation)
+      cache(instance, [{@declared, activation}])
     else
       :lost
     end
@@ -336,34 +344,39 @@ defmodule Arca.ControlPlane do
   defp holds?(instance, activation),
     do: held?(instance) and match?({:ok, %{owner: ^activation}}, held(instance))
 
-  defp declared?(activation), do: :persistent_term.get(@declared_key, nil) == activation
+  defp declared?(instance, activation), do: cached(instance, @declared) == {:ok, activation}
 
-  @doc "The generation this opening holds. See the module doc."
+  @doc """
+  The generation `instance`'s opening holds. See the module doc. An
+  opening that is not open here holds none: `{:error, :unavailable}`.
+  """
   @spec generation(Prima.Instance.t()) :: {:ok, pos_integer()} | :none | {:error, :unavailable}
-  def generation(%Prima.Instance{}) do
-    case :persistent_term.get(@generation_key, nil) do
-      generation when is_integer(generation) -> {:ok, generation}
-      :none -> :none
-      nil -> if claimed?(), do: {:error, :unavailable}, else: :none
+  def generation(%Prima.Instance{} = instance) do
+    case cached(instance, @generation) do
+      {:ok, generation} when is_integer(generation) -> {:ok, generation}
+      {:ok, :none} -> :none
+      {:ok, nil} -> if claimed?(), do: {:error, :unavailable}, else: :none
+      :none -> {:error, :unavailable}
     end
   end
 
   @doc """
-  The slot this opening last won, as it was written. `:none` before a take
-  and after a release or a loss. A term read, like `held?/1`.
+  The slot `instance`'s opening last won, as it was written. `:none`
+  before a take, after a release or a loss, and for an opening that is
+  not open here. A table read, like `held?/1`.
   """
   @spec held(Prima.Instance.t()) :: {:ok, slot()} | :none
-  def held(%Prima.Instance{}) do
-    case :persistent_term.get(@slot_key, nil) do
-      nil -> :none
-      slot -> {:ok, slot}
+  def held(%Prima.Instance{} = instance) do
+    case cached(instance, @slot) do
+      {:ok, %{} = slot} -> {:ok, slot}
+      _none -> :none
     end
   end
 
   @doc """
   The slot a host-owned write of this opening names
   (`Arca.FencedPublication`, `Arca.ProvisioningClaims.claim/5`), from the
-  cached standing alone — a term read, like `held?/1`. What it answers is
+  cached standing alone — a table read, like `held?/1`. What it answers is
   the writer's claim and never the guarantee: the write's own transaction
   verifies it live (`verify_held/1`). It does not wait for the
   declaration (`declare_open/1`): the opening's own steps write through it
@@ -430,14 +443,19 @@ defmodule Arca.ControlPlane do
       end)
 
   @doc """
-  The child that is the control plane's pool: `Arca.Repo` again, one
-  connection, under its own name, with the repo's configuration and
-  `overrides` over it (a test starting one outside the sandbox names the
-  plain pool).
+  The child that is `instance`'s control plane's pool: `Arca.Repo` again,
+  one connection, under no name, registered as that opening's
+  `:control_plane` pool (`Arca.Instance.pool/2`), with the repo's
+  configuration and `overrides` over it (a test starting one outside the
+  sandbox names the plain pool).
   """
   @spec pool_spec(Prima.Instance.t(), keyword()) :: Supervisor.child_spec()
-  def pool_spec(%Prima.Instance{}, overrides \\ []) do
-    opts = Keyword.merge([name: @pool, pool_size: 1], overrides)
+  def pool_spec(%Prima.Instance{} = instance, overrides \\ []) do
+    opts =
+      [pool_size: 1]
+      |> Keyword.merge(overrides)
+      |> Keyword.merge(name: nil, instance: instance, role: :control_plane)
+
     Supervisor.child_spec({Arca.Repo, opts}, id: @pool)
   end
 
@@ -493,7 +511,7 @@ defmodule Arca.ControlPlane do
 
     take = fn -> admit_and_take({node, owner, release}, lease_ms) end
 
-    case write("Arca.ControlPlane.take", take) do
+    case write("Arca.ControlPlane.take", take, {:own, instance}) do
       {:ok, {:ok, row}} -> {:ok, won(instance, row, lease_ms, started)}
       {:ok, {:busy, _row} = busy} -> busy
       _unwritten -> {:error, :database_error}
@@ -537,7 +555,9 @@ defmodule Arca.ControlPlane do
       {:ok, slot} ->
         started = System.monotonic_time(:millisecond)
 
-        case write("Arca.ControlPlane.renew", fn -> renewal(instance, slot, lease_ms) end) do
+        renewal = fn -> renewal(instance, slot, lease_ms) end
+
+        case write("Arca.ControlPlane.renew", renewal, {:own, instance}) do
           {:ok, {:renewed, renewed}} -> {:ok, won(instance, renewed, lease_ms, started)}
           {:ok, :lost} -> :lost
           _unwritten -> {:error, :database_error}
@@ -605,7 +625,7 @@ defmodule Arca.ControlPlane do
         :unclaimed
 
       {:ok, slot} ->
-        result = write("Arca.ControlPlane.release", fn -> give_up(slot) end)
+        result = write("Arca.ControlPlane.release", fn -> give_up(slot) end, {:own, instance})
         lost(instance)
 
         case result do
@@ -863,11 +883,11 @@ defmodule Arca.ControlPlane do
   monotonic clock — see the module doc for why it is not a deadline.
   """
   @spec record(Prima.Instance.t(), standing()) :: :ok
-  def record(%Prima.Instance{}, {:held, ms}) when is_integer(ms) and ms >= 0,
-    do: :persistent_term.put(@standing_key, {:held, System.monotonic_time(:millisecond) + ms})
+  def record(%Prima.Instance{} = instance, {:held, ms}) when is_integer(ms) and ms >= 0,
+    do: cache(instance, [{@standing, {:held, System.monotonic_time(:millisecond) + ms}}])
 
-  def record(%Prima.Instance{}, standing) when standing in [:lost, :unclaimed],
-    do: :persistent_term.put(@standing_key, standing)
+  def record(%Prima.Instance{} = instance, standing) when standing in [:lost, :unclaimed],
+    do: cache(instance, [{@standing, standing}])
 
   @doc """
   Record the generation this opening won, or `:none` where no claimant
@@ -875,19 +895,16 @@ defmodule Arca.ControlPlane do
   generation is unknown, which is not the same as there being none.
   """
   @spec record_generation(Prima.Instance.t(), pos_integer() | :none) :: :ok
-  def record_generation(%Prima.Instance{}, :none),
-    do: :persistent_term.put(@generation_key, :none)
+  def record_generation(%Prima.Instance{} = instance, :none),
+    do: cache(instance, [{@generation, :none}])
 
-  def record_generation(%Prima.Instance{}, generation)
+  def record_generation(%Prima.Instance{} = instance, generation)
       when is_integer(generation) and generation > 0,
-      do: :persistent_term.put(@generation_key, generation)
+      do: cache(instance, [{@generation, generation}])
 
   @doc "Unrecord the generation: this opening holds none and none is known."
   @spec forget_generation(Prima.Instance.t()) :: :ok
-  def forget_generation(%Prima.Instance{}) do
-    _ = :persistent_term.erase(@generation_key)
-    :ok
-  end
+  def forget_generation(%Prima.Instance{} = instance), do: cache(instance, [{@generation, nil}])
 
   @doc """
   Record the slot this opening holds, so `renew/2` and `release/1` know
@@ -896,33 +913,101 @@ defmodule Arca.ControlPlane do
   """
   @spec record_slot(Prima.Instance.t(), slot()) :: :ok
   def record_slot(
-        %Prima.Instance{},
+        %Prima.Instance{} = instance,
         %{node: node, owner: owner, generation: generation, fence: fence, release: release} =
           slot
       )
       when is_binary(node) and is_binary(owner) and is_integer(generation) and is_integer(fence) and
              is_binary(release),
-      do: :persistent_term.put(@slot_key, slot)
+      do: cache(instance, [{@slot, slot}])
 
   @doc "Unrecord the slot: this opening holds none, so its next act is a take."
   @spec forget(Prima.Instance.t()) :: :ok
-  def forget(%Prima.Instance{}) do
-    _ = :persistent_term.erase(@slot_key)
-    :ok
+  def forget(%Prima.Instance{} = instance), do: cache(instance, [{@slot, nil}])
+
+  @doc """
+  Clear everything cached for `instance`'s opening: the standing, the
+  generation, the slot and the declaration. `Arca.Instance` calls it
+  before any of its children starts, and a test that put the opening in a
+  state calls it to put it back.
+  """
+  @spec reset(Prima.Instance.t()) :: :ok
+  def reset(%Prima.Instance{id: id, activation: activation} = instance) do
+    case Arca.Instance.standing_table(instance) do
+      {:ok, table} ->
+        true = :ets.insert(table, {id, activation, :unclaimed, nil, nil, nil})
+        :ok
+
+      :none ->
+        :ok
+    end
+  end
+
+  @typedoc """
+  Everything `instance`'s opening has cached here, whole (`cached_state/1`):
+  for a test that puts the opening in a state and back.
+  """
+  @opaque cached_state :: tuple() | :none
+
+  @doc """
+  What `instance`'s opening has cached, whole: its standing, generation,
+  slot and declaration, as one term `restore_cached_state/2` puts back.
+  For a test that puts the opening in a state of its own and must leave it
+  as it found it. An opening that is not open here has nothing cached.
+  """
+  @spec cached_state(Prima.Instance.t()) :: cached_state()
+  def cached_state(%Prima.Instance{id: id, activation: activation} = instance) do
+    with {:ok, table} <- Arca.Instance.standing_table(instance),
+         [row] when elem(row, 1) == activation <- :ets.lookup(table, id) do
+      row
+    else
+      _closed -> :none
+    end
+  rescue
+    ArgumentError -> :none
   end
 
   @doc """
-  Clear everything cached here: the standing, the generation, the slot and
-  the declaration. `Arca.Instance` calls it before any of its children
-  starts, so nothing an ended opening left behind (a lease process killed
-  outright runs no cleanup) is read as the new one's.
+  Put back what `cached_state/1` answered for the same opening: its
+  standing, generation, slot and declaration, all at once. Nothing for an
+  opening that is no longer open here, or a state another opening's.
   """
-  @spec reset(Prima.Instance.t()) :: :ok
-  def reset(%Prima.Instance{}) do
-    for key <- [@standing_key, @generation_key, @slot_key, @declared_key],
-        do: :persistent_term.erase(key)
+  @spec restore_cached_state(Prima.Instance.t(), cached_state()) :: :ok
+  def restore_cached_state(%Prima.Instance{id: id, activation: activation} = instance, state) do
+    with {^id, ^activation, _standing, _generation, _slot, _declared} <- state,
+         {:ok, table} <- Arca.Instance.standing_table(instance) do
+      true = :ets.insert(table, state)
+    end
 
     :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # One position of `instance`'s row, while its opening is open here.
+  defp cached(%Prima.Instance{id: id, activation: activation} = instance, position) do
+    with {:ok, table} <- Arca.Instance.standing_table(instance),
+         [row] when elem(row, 1) == activation <- :ets.lookup(table, id) do
+      {:ok, elem(row, position - 1)}
+    else
+      _closed -> :none
+    end
+  rescue
+    # The table went with its opening between the lookup and the read.
+    ArgumentError -> :none
+  end
+
+  # Positions of `instance`'s row written together; nothing for an opening
+  # that is not open here.
+  defp cache(%Prima.Instance{id: id} = instance, updates) do
+    with {:ok, table} <- Arca.Instance.standing_table(instance) do
+      _ = :ets.update_element(table, id, updates)
+    end
+
+    :ok
+  rescue
+    # The table went with its opening between the lookup and the write.
+    ArgumentError -> :ok
   end
 
   # ---- internal --------------------------------------------------------------
@@ -935,11 +1020,11 @@ defmodule Arca.ControlPlane do
   # that is not running or stopped under the call.
   # `:bound` is a holder outside this BEAM's opening, on its caller's repo:
   # one locking transaction, with no turn.
-  defp write(tag, fun, connection \\ :own) do
+  defp write(tag, fun, connection) do
     Arca.Repo.Errors.with_db_rescue(tag, fn ->
       case connection do
-        :own ->
-          on_own_connection(tag, fn ->
+        {:own, instance} ->
+          on_own_connection(tag, instance, fn ->
             Arca.Repo.locking_transaction(fun, write_turn: :control_plane)
           end)
 
@@ -960,33 +1045,29 @@ defmodule Arca.ControlPlane do
     end
   end
 
-  # The pool is selected for this call alone and the caller's selection put
-  # back, whatever the call did. Where the pool should run and does not —
-  # not started, or stopped between its lookup and the call — the write
+  # The opening's pool of the control plane is bound for this call alone
+  # (`Arca.Instance.bind/3`) and the caller's binding put back, whatever
+  # the call did; where the control plane has no pool of its own, that
+  # role is the main pool. Where the pool should run and does not — not
+  # started, or stopped between its lookup and the call — the write
   # fails; it never falls back to the ordinary pool.
-  defp on_own_connection(tag, fun) do
-    if own_pool?() do
-      previous = Arca.Repo.put_dynamic_repo(@pool)
-
-      try do
-        fun.()
-      rescue
-        # What the repo's lookup raises for a name that no longer names a
-        # started repo. Raised with the pool running, it is not the pool's.
-        e in [RuntimeError, ArgumentError] ->
-          if pool_running?(), do: reraise(e, __STACKTRACE__), else: pool_down(tag)
-      catch
-        # The pool went while the checkout waited on it.
-        :exit, {_reason, {DBConnection.Holder, :checkout, _args}} -> pool_down(tag)
-      after
-        Arca.Repo.put_dynamic_repo(previous)
-      end
-    else
-      fun.()
+  defp on_own_connection(tag, instance, fun) do
+    case Arca.Instance.bind(instance, :control_plane, fun) do
+      {:error, :instance_closed} -> pool_down(tag)
+      answer -> answer
     end
+  rescue
+    # What the repo's lookup raises for a pool that is no longer a started
+    # repo. Raised with the pool running, it is not the pool's.
+    e in [RuntimeError, ArgumentError] ->
+      if pool_running?(instance), do: reraise(e, __STACKTRACE__), else: pool_down(tag)
+  catch
+    # The pool went while the checkout waited on it.
+    :exit, {_reason, {DBConnection.Holder, :checkout, _args}} -> pool_down(tag)
   end
 
-  defp pool_running?, do: @pool in Ecto.Repo.all_running()
+  defp pool_running?(instance),
+    do: match?({:ok, _pool}, Arca.Instance.pool(instance, :control_plane))
 
   defp pool_down(tag) do
     Logger.error("[#{tag}] the control plane's own pool is not running")
@@ -1004,7 +1085,7 @@ defmodule Arca.ControlPlane do
     record_slot(instance, slot)
     record_generation(instance, row.generation)
     before_standing()
-    :persistent_term.put(@standing_key, {:held, deadline})
+    :ok = cache(instance, [{@standing, {:held, deadline}}])
     slot
   end
 
@@ -1032,13 +1113,8 @@ defmodule Arca.ControlPlane do
     :ok
   end
 
-  defp lost(instance) do
-    record(instance, :lost)
-    forget_generation(instance)
-    forget(instance)
-    _ = :persistent_term.erase(@declared_key)
-    :ok
-  end
+  defp lost(instance),
+    do: cache(instance, [{@standing, :lost}, {@generation, nil}, {@slot, nil}, {@declared, nil}])
 
   # The take, in one transaction under its write lock: the clock every
   # round below reads is read once that lock is held.
