@@ -169,7 +169,7 @@ defmodule Cyfr.Instances.Lease do
         wait_ms =
           DateTime.diff(
             row.lease_until,
-            Arca.ServerMetaStorage.now!(state.instance),
+            Arca.ServerMetaStorage.now!(),
             :millisecond
           )
 

@@ -222,7 +222,7 @@ defmodule Cyfr.RetentionScheduler do
   end
 
   defp open(instance, claim, activation, opts, lease_ms) do
-    case store_now(instance) do
+    case store_now() do
       {:ok, now} ->
         cursor = resume(claim, now, Keyword.get(opts, :interval, @interval_ms))
 
@@ -761,8 +761,8 @@ defmodule Cyfr.RetentionScheduler do
   # The store's clock, which dates the cycle every member reads. A store
   # that cannot answer it stops the tick rather than dating a walk on a
   # clock it could not read.
-  defp store_now(instance) do
-    {:ok, Arca.ServerMetaStorage.now!(instance)}
+  defp store_now do
+    {:ok, Arca.ServerMetaStorage.now!()}
   rescue
     _exception -> :unavailable
   catch

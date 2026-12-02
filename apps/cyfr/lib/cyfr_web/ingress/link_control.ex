@@ -10,13 +10,13 @@ defmodule CyfrWeb.Ingress.LinkControl do
 
   The upgrade is the one tunnel request that names no peer: one that
   carries an `x-cyfr-link-peer` header, does not carry the link's secret
-  in `x-cyfr-link-secret` (`Sanctum.Link.secret?/2`), or does not offer
+  in `x-cyfr-link-secret` (`Sanctum.Link.secret?/1`), or does not offer
   the protocol is refused 403 before anything else is read.
 
   Each text frame is one JSON object:
 
     * from the service, `link {text}` when the channel opens, kept for
-      whoever shows the link (`Sanctum.Link.channel_open/2`); `admit
+      whoever shows the link (`Sanctum.Link.channel_open/1`); `admit
       {key}`, answered `answer {key, admit}` (`Sanctum.Link.admit/2`);
       `peers {keys, paths}`, each reported peer that does not stand
       dropped and each one's path kept for the device list
@@ -45,7 +45,7 @@ defmodule CyfrWeb.Ingress.LinkControl do
 
     if get_req_header(conn, @peer_header) == [] and
          match?([_secret], get_req_header(conn, @secret_header)) and
-         Sanctum.Link.secret?(instance, hd(get_req_header(conn, @secret_header))) and
+         Sanctum.Link.secret?(hd(get_req_header(conn, @secret_header))) and
          offered?(conn) do
       conn
       |> put_resp_header("sec-websocket-protocol", @protocol)
@@ -71,7 +71,7 @@ defmodule CyfrWeb.Ingress.LinkControl do
   def handle_in({text, opcode: :text}, state) do
     case {decode(text), state.open} do
       {{:ok, %{"type" => "link", "text" => link}}, false} ->
-        :ok = Sanctum.Link.channel_open(state.instance, link)
+        :ok = Sanctum.Link.channel_open(link)
         {:ok, %{state | open: true}}
 
       {{:ok, %{"type" => "admit", "key" => key}}, true} ->

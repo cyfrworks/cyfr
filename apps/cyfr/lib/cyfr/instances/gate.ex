@@ -40,7 +40,7 @@ defmodule Cyfr.Instances.Gate do
 
   @doc """
   Start the gate of `instance`'s opening, `:open`. `:held?` names whether
-  the opening holds the file now (default: `Arca.ControlPlane.owner?/1` of
+  the opening holds the file now (default: `Arca.ControlPlane.owner?/2` of
   its activation).
   """
   @spec start_link({Instance.t(), keyword()}) :: GenServer.on_start()
