@@ -45,7 +45,8 @@ defmodule Arca.AgentStorageTest do
     row = %{
       id: 1,
       node: node,
-      owner: node <> "#boot_a",
+      # The activation every case's claim owner (`boot/<token>`) names.
+      owner: "boot",
       generation: 1,
       fence: 1,
       lease_until: DateTime.add(now, 60_000, :millisecond),
@@ -129,7 +130,7 @@ defmodule Arca.AgentStorageTest do
     athanor_id: athanor_id,
     slot: slot
   } do
-    assert {:ok, claim} = Claims.claim(actor, "boot_a", "first_need", @lease_ms, slot)
+    assert {:ok, claim} = Claims.claim(actor, "boot/a", "first_need", @lease_ms, slot)
 
     assert {:ok, _} =
              AgentStorage.replace_projection(actor, token(actor), [row(athanor_id, "alpha")],
@@ -144,7 +145,7 @@ defmodule Arca.AgentStorageTest do
     athanor_id: athanor_id,
     slot: slot
   } do
-    assert {:ok, first} = Claims.claim(actor, "boot_a", "first_need", @lease_ms, slot)
+    assert {:ok, first} = Claims.claim(actor, "boot/a", "first_need", @lease_ms, slot)
 
     assert {:ok, _} =
              AgentStorage.replace_projection(actor, token(actor), [row(athanor_id, "alpha")],
@@ -154,7 +155,7 @@ defmodule Arca.AgentStorageTest do
     # The successor takes the claim — settling the predecessor's is what
     # makes the row takeable, and the take raises the fence.
     assert :ok = Claims.settle(actor, first.owner, first.fence, "failed", nil, slot)
-    assert {:ok, second} = Claims.claim(actor, "boot_b", "seed_sync", @lease_ms, slot)
+    assert {:ok, second} = Claims.claim(actor, "boot/b", "seed_sync", @lease_ms, slot)
     assert second.fence > first.fence
 
     # The predecessor's rewrite writes nothing at all: the rows it would
@@ -181,7 +182,7 @@ defmodule Arca.AgentStorageTest do
     athanor_id: athanor_id,
     slot: slot
   } do
-    assert {:ok, claim} = Claims.claim(actor, "boot_a", "first_need", @lease_ms, slot)
+    assert {:ok, claim} = Claims.claim(actor, "boot/a", "first_need", @lease_ms, slot)
     assert :ok = Claims.settle(actor, claim.owner, claim.fence, "ready", nil, slot)
 
     assert {:error, :claim_lost} =
@@ -198,7 +199,7 @@ defmodule Arca.AgentStorageTest do
       athanor_id: athanor_id,
       slot: slot
     } do
-      assert {:ok, claim} = Claims.claim(actor, "boot_a", "first_need", @lease_ms, slot)
+      assert {:ok, claim} = Claims.claim(actor, "boot/a", "first_need", @lease_ms, slot)
       assert :ok = Claims.settle(actor, claim.owner, claim.fence, "failed", nil, slot)
       generation = edited!(actor, "alpha")
 

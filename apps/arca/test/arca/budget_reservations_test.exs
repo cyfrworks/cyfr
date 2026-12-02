@@ -100,6 +100,30 @@ defmodule Arca.BudgetReservationsTest do
     assert :ok = charge(actor, budget, a, "c4")
   end
 
+  test "a charge under a slot a successor took is refused, and nothing is charged", %{
+    actor: actor,
+    budget: budget,
+    attempt: attempt
+  } do
+    slot = Arca.Test.Lease.hold!()
+    :ok = Arca.Test.Lease.take_over!(slot)
+
+    assert {:error, :not_owner} = charge(actor, budget, attempt.attempt, "c1")
+    assert charged(actor, budget) == 0
+    assert {:ok, []} = BudgetReservations.charges(actor, budget)
+  end
+
+  test "a charge names the owner of the slot its transaction verified", %{
+    actor: actor,
+    budget: budget,
+    attempt: attempt
+  } do
+    slot = Arca.Test.Lease.hold!()
+    assert :ok = charge(actor, budget, attempt.attempt, "c1")
+    assert {:ok, [%{runner_id: runner}]} = BudgetReservations.charges(actor, budget)
+    assert runner == slot.owner
+  end
+
   test "one slot left, eight concurrent charges: exactly one lands", %{
     actor: actor,
     budget: budget,

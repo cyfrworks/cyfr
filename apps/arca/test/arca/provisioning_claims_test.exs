@@ -44,7 +44,8 @@ defmodule Arca.ProvisioningClaimsTest do
     row = %{
       id: 1,
       node: node,
-      owner: node <> "#boot_a",
+      # The activation every case's claim owner (`boot_1/<token>`) names.
+      owner: "boot_1",
       generation: 1,
       fence: 1,
       lease_until: DateTime.add(now, 60_000, :millisecond),
@@ -70,6 +71,16 @@ defmodule Arca.ProvisioningClaimsTest do
 
       assert {:error, :not_owner} =
                Claims.claim(actor, "boot_1/a", "first_need", @lease_ms, slot)
+
+      assert {:error, :not_found} = Claims.current(actor)
+    end
+
+    test "an owner of an ended opening is refused under this opening's slot, and nothing is taken",
+         %{actor: actor, slot: slot} do
+      # `boot_1` holds the slot; `boot_0` is the opening before it, whose
+      # attempt kept its owner through a reopening.
+      assert {:error, :not_owner} =
+               Claims.claim(actor, "boot_0/a", "first_need", @lease_ms, slot)
 
       assert {:error, :not_found} = Claims.current(actor)
     end
@@ -381,7 +392,7 @@ defmodule Arca.ProvisioningClaimsTest do
   } do
     old = lapsed!(actor, "boot_1/a")
 
-    assert {:ok, new} = claim(actor, "boot_2/b", "first_need", @lease_ms)
+    assert {:ok, new} = claim(actor, "boot_1/b", "first_need", @lease_ms)
     assert new.fence == old.fence + 1
 
     # The old owner renews nothing, settles nothing and releases nothing —
@@ -394,7 +405,7 @@ defmodule Arca.ProvisioningClaimsTest do
     assert :stale = Claims.settle(actor, old.owner, new.fence, "ready", nil, slot())
     assert :stale = Claims.settle(actor, new.owner, old.fence, "ready", nil, slot())
 
-    assert {:ok, %{owner: "boot_2/b", outcome: nil, outcome_detail: nil}} = Claims.current(actor)
+    assert {:ok, %{owner: "boot_1/b", outcome: nil, outcome_detail: nil}} = Claims.current(actor)
   end
 
   test "a stale owner cannot overwrite its successor's failure", %{actor: actor} do

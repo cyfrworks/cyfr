@@ -93,14 +93,12 @@ defmodule Arca.InstanceTest do
 
       assert Arca.Instance.current() == {:ok, instance, target}
       assert Arca.ControlPlane.owner() == {:ok, instance.activation}
-      assert Arca.ControlPlane.owner!() == instance.activation
 
       :ok = stop_supervised!(Arca.Instance)
       refute Process.alive?(pid)
 
       assert Arca.Instance.current() == :none
       assert Arca.ControlPlane.owner() == :none
-      assert_raise ArgumentError, ~r/no opening/, fn -> Arca.ControlPlane.owner!() end
     end
 
     test "where no claimant runs, a standing lost or run out leaves no owner", %{dir: dir} do

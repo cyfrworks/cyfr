@@ -230,16 +230,58 @@ defmodule Arca.ControlPlane do
   def owner?(activation), do: owner() == {:ok, activation}
 
   @doc """
-  `owner/0`'s activation, for a claim written inside a transaction: raises
-  where no opening acts, so the transaction rolls back rather than write a
-  claim no opening holds.
+  Inside a caller's transaction: the claimant a write may name, judged
+  against the slot it verifies there. A write that records who holds its
+  work (an occurrence's `claimed_by`, an attempt held here, a turn's
+  `runner_id`, a budget charge's `runner_id`) asks this in the same
+  transaction, so the claimant it writes is the owner of the slot that
+  transaction verified, never one read before it.
+
+    * `{:ok, owner}` — the slot this opening holds (`member_slot/0`)
+      stands on the database (`verify_held/1`), and `claimant` is its
+      owner or `nil`, which takes that owner.
+    * `{:ok, claimant}` — no claimant runs here (`member_slot/0` is
+      `{:ok, :none}`): the caller's claimant stands, and `nil` takes the
+      open activation (`owner/0`).
+    * `:lost` — no slot, a slot taken or run out, a claimant that is not
+      its owner, or, with nothing to take `nil` from, no owner. The caller
+      answers its own lost-slot refusal and writes nothing.
+
+  Raises outside a transaction, as `verify_held/1` does.
   """
-  @spec owner!() :: Prima.Instance.activation()
-  # arca:db-raise-ok a claim needs an open opening; the raise rolls its transaction back.
-  def owner! do
-    case owner() do
-      {:ok, activation} -> activation
-      :none -> raise ArgumentError, "Arca.ControlPlane.owner!/0: no opening of this CYFR runs"
+  @spec verify_claimant(Prima.Instance.activation() | nil) ::
+          {:ok, Prima.Instance.activation()} | :lost
+  def verify_claimant(claimant)
+      when is_nil(claimant) or (is_binary(claimant) and claimant != "") do
+    unless Arca.Repo.in_transaction?() do
+      raise ArgumentError, "Arca.ControlPlane.verify_claimant/1 runs inside a transaction"
+    end
+
+    case member_slot() do
+      {:ok, %{owner: owner} = slot} ->
+        if claimant in [nil, owner] and verify_held(slot) == :ok, do: {:ok, owner}, else: :lost
+
+      {:ok, :none} when is_binary(claimant) ->
+        {:ok, claimant}
+
+      {:ok, :none} ->
+        with :none <- owner(), do: :lost
+
+      {:error, :not_owner} ->
+        :lost
+    end
+  end
+
+  @doc """
+  `verify_claimant/1` as a step of the caller's transaction: the claimant
+  to write, or the transaction rolled back with `:not_owner`.
+  """
+  @spec claimant!(Prima.Instance.activation() | nil) :: Prima.Instance.activation()
+  # arca:db-raise-ok a step inside the caller's transaction; a refusal rolls it back.
+  def claimant!(claimant) do
+    case verify_claimant(claimant) do
+      {:ok, owner} -> owner
+      :lost -> Arca.Repo.rollback(:not_owner)
     end
   end
 

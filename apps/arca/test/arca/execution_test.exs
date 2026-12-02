@@ -1326,6 +1326,62 @@ defmodule Arca.ExecutionTest do
     end
   end
 
+  describe "the admission's holder" do
+    defp admit_root(opts) do
+      Arca.Test.Actor.athanor!()
+      actor = Arca.Test.Actor.local()
+      id = "exec_holder_#{System.unique_integer([:positive])}"
+
+      answer =
+        Execution.admit(
+          %{
+            id: id,
+            reference: "r:local.demo:1.0.0",
+            user_id: actor.user_id,
+            athanor_id: actor.athanor_id,
+            function: "api#run",
+            origin: :programmatic
+          },
+          [grant: Arca.Test.Actor.grant(actor.athanor_id), verify: &Arca.Test.Actor.admits/1] ++
+            opts
+        )
+
+      {answer, id}
+    end
+
+    defp nothing_written!(id) do
+      assert Arca.Repo.get(Row, id) == nil
+
+      assert [] =
+               Arca.Repo.all(
+                 Ecto.Query.from(a in Arca.Schemas.ExecutionAttempt, where: a.execution_id == ^id)
+               )
+    end
+
+    test "an attempt held here is held by the owner of the slot the admission verified" do
+      slot = Arca.Test.Lease.hold!()
+      assert {{:ok, %{attempt: attempt}}, _id} = admit_root([])
+      assert attempt.boot_id == slot.owner
+    end
+
+    test "an attempt held here for an ended opening is refused, and nothing is written" do
+      Arca.Test.Lease.hold!()
+      {answer, id} = admit_root(boot_id: Prima.Instance.new_activation())
+
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+    end
+
+    test "between openings, with no owner, admission is refused and raises nothing" do
+      Arca.Test.Lease.hold!()
+      :ok = Arca.ControlPlane.record(:lost)
+      {answer, id} = admit_root([])
+
+      assert answer == {:error, :not_owner}
+      nothing_written!(id)
+    end
+  end
+
   describe "an admission for a schedule's occurrence" do
     test "a claimant whose claim a recoverer took over starts nothing: refused, nothing written" do
       actor = Arca.Test.Actor.local()
@@ -1356,7 +1412,7 @@ defmodule Arca.ExecutionTest do
       {:ok, occurrence} =
         Arca.ScheduleOccurrences.claim(
           %{schedule | next_run_at: past},
-          Arca.ControlPlane.owner!(),
+          Arca.Test.SuiteBoot.activation(),
           %{
             next_after: fn _instant -> {:ok, next} end,
             missed_bound_ms: :timer.hours(1)
@@ -1367,7 +1423,7 @@ defmodule Arca.ExecutionTest do
                Arca.ScheduleOccurrences.recover(
                  actor,
                  occurrence.id,
-                 Arca.ControlPlane.owner!(),
+                 Arca.Test.SuiteBoot.activation(),
                  "boot-recoverer"
                )
 
@@ -1577,7 +1633,7 @@ defmodule Arca.ExecutionTakeoverTest do
       assert {:ok, %{state: "claimed", execution_id: nil, attempts: 0, claimed_by: claimant}} =
                ScheduleOccurrences.get(actor, occurrence.id)
 
-      assert claimant == Arca.ControlPlane.owner!()
+      assert claimant == Arca.Test.SuiteBoot.activation()
     end)
   end
 
