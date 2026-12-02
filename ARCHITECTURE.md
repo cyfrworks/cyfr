@@ -226,7 +226,7 @@ Resource limits, platform ceilings, capacity ceilings, depth caps and invocation
 
 ### 6.1 The lease
 
-A file has one lease row, held by one activation of one CYFR; another claimant is refused meanwhile. Losing it ends that activation's authority whatever the BEAM's health, and the next opening, a new activation, takes the row once it lapses. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, verified live in the writing transaction: a take-over, a release and a renewal each wait for a write that verified its slot to commit.
+A file has one lease row, held by one activation of one CYFR; another claimant is refused meanwhile. Losing it ends that activation's authority whatever the BEAM's health; the next opening, a new activation, takes the lapsed row. Host calls bind to the activation that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, verified live in the writing transaction: a take-over, release or renewal waits for each write that verified its slot to commit.
 
 ### 6.2 Boot and standing transitions
 
@@ -234,7 +234,7 @@ Only Sanctum reads security rows, and only Sanctum and Arca name the stores that
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying its own CYFR's slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are three numbers kept apart.
+A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying its CYFR's slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are kept apart.
 
 ### 6.4 Decision audit
 

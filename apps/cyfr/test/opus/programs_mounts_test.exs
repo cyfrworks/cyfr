@@ -376,9 +376,12 @@ defmodule Opus.ProgramsMountsTest do
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "claude")
     end
 
-    # A and B open with identical local ids, C a CYFR no opening here
-    # holds: the box holds a folder of the same local id for each. A's row
-    # stands, B's file has none: B's folder alone is retired, under B's CYFR.
+    # A and B open with identical local ids: the box holds a folder of
+    # that id for each, and one for C, a CYFR no opening here holds, of a
+    # local id no file holds a row of. A's row stands, B's file has none:
+    # B's folder alone is retired, under B's CYFR. C's folder is no open
+    # CYFR's to judge: read by its local id alone, it would be A's and B's
+    # to retire.
     test "with two CYFRs open, each retires only its own homes whose rows are gone",
          %{ctx: ctx, fake: fake} do
       b = Cyfr.Test.Instances.open_b!()
@@ -387,9 +390,9 @@ defmodule Opus.ProgramsMountsTest do
       closed = Prima.Instance.new_id()
 
       id = driven_row(ctx).id
-
-      [a_home, b_home, c_home] =
-        for cyfr <- [ctx.instance, b, closed], do: Wire.encode_home(cyfr, id)
+      [a_home, b_home] = for cyfr <- [ctx.instance, b], do: Wire.encode_home(cyfr, id)
+      unheld = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+      c_home = Wire.encode_home(closed, unheld)
 
       Scripted.set(fake, :homes, MapSet.new([a_home, b_home, c_home]))
 
@@ -399,7 +402,11 @@ defmodule Opus.ProgramsMountsTest do
                      3_000
 
       assert retire["athanor"] == Wire.encode(b, "-")
-      refute_receive {:control, "home", %{"op" => "retire"}, _fields}, 300
+
+      # No other folder is retired, and B's once.
+      later = retired_homes()
+      assert Enum.reject(later, &(&1 == b_home)) == []
+      assert later == []
     end
 
     test "a store that cannot answer retires nothing", %{ctx: ctx, fake: fake} do
@@ -411,6 +418,17 @@ defmodule Opus.ProgramsMountsTest do
       assert :ok = Emissary.External.Reconciler.sweep_homes()
 
       refute_receive {:control, "home", _message, _fields}, 300
+    end
+  end
+
+  # The folders of the retires that reach the test, each within 300 ms of
+  # the one before.
+  defp retired_homes do
+    receive do
+      {:control, "home", %{"op" => "retire", "home_id" => home}, _fields} ->
+        [home | retired_homes()]
+    after
+      300 -> []
     end
   end
 end

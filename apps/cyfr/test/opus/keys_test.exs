@@ -111,9 +111,16 @@ defmodule Opus.KeysTest do
              attempt: Prima.Instance.Wire.encode(instance, "att_keys")
            }
 
-    refute current.call == before.call
-    refute current.seal == before.seal
-    assert {:ok, current.seal} == Keys.attempt_seal_key(instance, attempt)
+    # Keys are compared into a boolean first: a failure prints whether
+    # two matched, never a key.
+    same_call? = current.call == before.call
+    same_seal? = current.seal == before.seal
+    {:ok, seal} = Keys.attempt_seal_key(instance, attempt)
+    seal_rederived? = seal == current.seal
+
+    refute same_call?
+    refute same_seal?
+    assert seal_rederived?
 
     now = System.system_time(:millisecond)
     standing = %{generation: 1, member: ended.activation}
