@@ -7,18 +7,13 @@ defmodule Arca.Test.Lease do
   a synchronous case: the claimant switched on, the row taken under the
   open instance's activation and the opening declared open. Every
   process-wide value it changes has its restore registered before it
-  changes (`ExUnit.Callbacks.on_exit/1`).
+  changes (`ExUnit.Callbacks.on_exit/1`), through `Arca.ControlPlane`'s
+  own functions: the cached standing is cleared when the case ends
+  (`Arca.ControlPlane.reset/0`), as a new opening clears it.
   """
 
   import ExUnit.Callbacks, only: [on_exit: 1]
   import Ecto.Query, only: [from: 2]
-
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
 
   @doc """
   Hold the lease as the open opening, declared open, and answer its slot.
@@ -26,15 +21,8 @@ defmodule Arca.Test.Lease do
   """
   @spec hold!() :: Arca.ControlPlane.slot()
   def hold! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-    end)
+    # What the case leaves behind is cleared as a new opening clears it.
+    on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 

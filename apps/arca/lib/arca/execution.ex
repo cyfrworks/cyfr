@@ -202,21 +202,23 @@ defmodule Arca.Execution do
   @spec admit(map(), keyword()) ::
           {:ok, %{execution: map(), attempt: map()}} | {:error, term()}
   def admit(attrs, opts) when is_map(attrs) and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("Execution.admit", fn ->
-      athanor_id = Map.fetch!(attrs, :athanor_id)
+    with :ok <- Arca.ControlPlane.claimable() do
+      Arca.Repo.Errors.with_db_rescue("Execution.admit", fn ->
+        athanor_id = Map.fetch!(attrs, :athanor_id)
 
-      case Arca.ExecutionStanding.inputs(opts, fn -> nil end) do
-        {:ok, %Prima.ExecutionGrant{athanor_id: ^athanor_id} = grant, verify} ->
-          admit(attrs, opts, grant, verify)
+        case Arca.ExecutionStanding.inputs(opts, fn -> nil end) do
+          {:ok, %Prima.ExecutionGrant{athanor_id: ^athanor_id} = grant, verify} ->
+            admit(attrs, opts, grant, verify)
 
-        {:ok, _other, _verify} ->
-          {:error, :not_standing}
+          {:ok, _other, _verify} ->
+            {:error, :not_standing}
 
-        {:error, :missing_grant} = refused ->
-          refused
-      end
-    end)
-    |> Arca.Data.project()
+          {:error, :missing_grant} = refused ->
+            refused
+        end
+      end)
+      |> Arca.Data.project()
+    end
   end
 
   # The slot's owner, and the attempt's holder: the worker service's boot
