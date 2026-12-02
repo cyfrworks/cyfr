@@ -144,7 +144,7 @@ defmodule Sanctum.IdentityFreshness do
   """
   @spec fresh?(Prima.Instance.t(), String.t(), resolver: module(), cacerts: [binary()]) ::
           {:ok, head()} | refusal() | {:error, :unavailable}
-  def fresh?(instance, identifier, opts \\ []) when is_binary(identifier) do
+  def fresh?(%Prima.Instance{} = instance, identifier, opts \\ []) when is_binary(identifier) do
     client_opts = client_options!(opts)
 
     with {:ok, bound} <- bound(instance) do
@@ -166,7 +166,7 @@ defmodule Sanctum.IdentityFreshness do
   """
   @spec fresh!(Prima.Instance.t(), String.t(), opts()) ::
           {:ok, head()} | refusal() | {:error, :unavailable}
-  def fresh!(instance, identifier, opts \\ []) when is_binary(identifier) do
+  def fresh!(%Prima.Instance{} = instance, identifier, opts \\ []) when is_binary(identifier) do
     {directory, client_opts} = options!(opts)
 
     with {:ok, bound} <- bound(instance) do

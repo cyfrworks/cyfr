@@ -9,7 +9,7 @@ defmodule Emissary.Web.FrameAdmission do
   ## Who is asking
 
   A frame presents its per-open credential as a bearer and nothing else:
-  `Sanctum.Caller.establish({:frame_credential, bearer}, …)` holds it to
+  `Sanctum.Caller.establish(instance, {:frame_credential, bearer}, …)` holds it to
   its row and its source's rows at every request, so a suspended,
   revoked, expired or retired-source credential is refused at the next
   request (`frame/3`). The context it builds is the frame's person in the
