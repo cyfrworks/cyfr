@@ -241,7 +241,7 @@ defmodule Opus.Dispatch do
       after_settled(descendant, "slot", fn ->
         Enum.each(
           descendant.charges,
-          &Sanctum.Authority.release_invoke(&1.reservation_id, &1.id)
+          &Sanctum.Authority.release_invoke(instance, &1.reservation_id, &1.id)
         )
       end)
 
@@ -645,7 +645,7 @@ defmodule Opus.Dispatch do
   defp give_back_invoke(ctx, opts) do
     with slot when is_binary(slot) <- opts[:held_invoke],
          %Prima.Authority{} = authority <- opts[:authority] do
-      Sanctum.Authority.release_invoke(authority.budget.id, slot)
+      Sanctum.Authority.release_invoke(ctx.instance, authority.budget.id, slot)
       Charge.give_back(authority, charge: opts[:charge], ctx: ctx)
     end
 

@@ -542,16 +542,14 @@ defmodule Opus.HostTest do
       assert Process.alive?(fixture.pid)
     end
 
-    test "a delta pushed once the completed attempt has stopped is lost and emits nothing" do
+    test "a delta pushed after the terminal row is answered ended and emits nothing" do
       fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api))
       assert %{"ok" => _} = complete(fixture, %{"done" => true})
       assert {:ok, _} = AttemptWaiter.await(fixture.pid, fixture.close)
-      wait_until(fn -> not Process.alive?(fixture.pid) end)
 
       :ok = Opus.Events.subscribe(fixture.execution_id, fixture.ctx)
 
-      # No open CYFR holds a live attempt of the run: refused before its body.
-      assert %{"v" => 4, "error" => "lost"} ==
+      assert %{"v" => 4, "error" => "ended"} ==
                push(fixture, %{"type" => "note", "text" => "late"})
 
       assert live_events() == []
@@ -576,7 +574,7 @@ defmodule Opus.HostTest do
       {:ok, fixture: fixture, successor: successor}
     end
 
-    test "renew answers lost, push answers ended, the complete after it is lost, and the delta is dropped",
+    test "renew answers lost, push and complete answer ended, and the delta is dropped",
          %{fixture: fixture, successor: successor} do
       assert successor.fence == fixture.fence + 1
 
@@ -584,13 +582,12 @@ defmodule Opus.HostTest do
       assert renewals[fixture.attempt] == "lost"
 
       # The takeover lapsed the attempt's row at its fence under its
-      # runner: the push is answered by that row and stops the attempt,
-      # and the complete after it finds no live attempt in any CYFR.
+      # runner: the push stops the attempt, and the complete after it is
+      # answered by that row.
       assert %{"v" => 4, "error" => "ended"} ==
                push(fixture, %{"type" => "note", "text" => "stale"})
 
-      wait_until(fn -> not Process.alive?(fixture.pid) end)
-      assert %{"v" => 4, "error" => "lost"} == complete(fixture, %{"stale" => true})
+      assert %{"v" => 4, "error" => "ended"} == complete(fixture, %{"stale" => true})
 
       assert live_events() == []
       assert %{status: "running", current_attempt: current} = row(fixture)

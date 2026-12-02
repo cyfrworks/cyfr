@@ -827,7 +827,8 @@ defmodule Opus.Attempt do
       charge: Keyword.get(opts, :charge),
       assignment: Keyword.get(opts, :assignment),
       grant: Keyword.get(opts, :grant),
-      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner),
+      held_invoke:
+        take_over_invoke(ctx.instance, Keyword.get(opts, :held_invoke), authority, owner),
       activation: Keyword.get(opts, :activation)
     }
 
@@ -837,11 +838,11 @@ defmodule Opus.Attempt do
 
   # The waiter holds the slot under the invoke-budget guard until here; a
   # waiter that died first had its slot given back already.
-  defp take_over_invoke(slot, authority, owner) when is_binary(slot) do
-    if Sanctum.Authority.take_over_invoke(authority, slot, owner) == :ok, do: slot
+  defp take_over_invoke(instance, slot, authority, owner) when is_binary(slot) do
+    if Sanctum.Authority.take_over_invoke(instance, authority, slot, owner) == :ok, do: slot
   end
 
-  defp take_over_invoke(nil, _authority, _owner), do: nil
+  defp take_over_invoke(_instance, nil, _authority, _owner), do: nil
 
   # A row can end before its attempt is registered, where no `stop_ended/2`
   # finds it: a parent's end waits on the lock its child's admission
@@ -1165,7 +1166,12 @@ defmodule Opus.Attempt do
 
   defp give_back_budget(state) do
     if state.held_invoke,
-      do: Sanctum.Authority.release_invoke(state.authority.budget.id, state.held_invoke)
+      do:
+        Sanctum.Authority.release_invoke(
+          state.ctx.instance,
+          state.authority.budget.id,
+          state.held_invoke
+        )
 
     if state.charge, do: give_back_charge(state)
     %{state | held_invoke: nil, charge: nil}
