@@ -433,6 +433,34 @@ defmodule Arca.ControlPlaneTest do
     end
   end
 
+  describe "a pause after the write" do
+    test "a take paused between its write and its record publishes no deadline past its lease",
+         %{node: node} do
+      claimed_here(true)
+      test = self()
+
+      Prima.Test.Env.put_app_env(:arca, :control_plane_before_standing, fn ->
+        send(test, {:paused, self()})
+
+        receive do
+          :go -> :ok
+        end
+      end)
+
+      # Counted, the lease leaves 500 ms; the pause outlasts it.
+      lease_ms = ControlPlane.margin_ms() + 500
+      take = Task.async(fn -> ControlPlane.take(node, "boot_a", lease_ms) end)
+      assert_receive {:paused, taker}, 5_000
+
+      # sleep-ok: the pause must outlast the lease on the monotonic clock, which no event marks.
+      Process.sleep(lease_ms)
+      send(taker, :go)
+      assert {:ok, _slot} = Task.await(take)
+
+      refute ControlPlane.held?()
+    end
+  end
+
   describe "the roster" do
     test "the roster is the row while its lease stands, and nothing once it has run out", %{
       node: node

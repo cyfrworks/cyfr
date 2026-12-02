@@ -25,7 +25,10 @@ defmodule Arca.JobClaims do
       every tick. A takeover leaves `detail` exactly as it found it.
     * `renew/3` moves the lease forward, `record/2` writes `detail`
       without moving it, and `release/1` gives the row up by leaving its
-      lease already run out. Each answers the row it wrote.
+      lease already run out. Each answers the row its own statement wrote
+      (the statement's `RETURNING`), never the row read again after it: a
+      read after the write could find a successor's claim and hand it to
+      this holder, which could then release it.
     * `hold/1` is the same check as a step of a caller's locking
       transaction: the row is read at its owner and fence under the
       transaction's write lock, which keeps it so until the caller
@@ -54,6 +57,19 @@ defmodule Arca.JobClaims do
       acting, then ask for it again with `claim/4`, which wins it back if
       no other owner got there first.
 
+  ## Whose claims they are
+
+  A job claim belongs to the opening that took it: its owner is that
+  opening's activation. Where a claimant runs (`Arca.ControlPlane.claimed?/0`),
+  a take, a renewal or a release whose owner is not the activation that
+  acts now (`Arca.ControlPlane.owner/0`) is refused: a take answers
+  `{:error, :not_owner}`, and a renewal or a release answers `:taken`, so
+  an opening still waiting for the file's lease takes nothing, and a
+  claim one opening took is never renewed or released under the next.
+  Where none runs (the suites), the caller's owner stands. Either way a
+  row is written only while it reads the owner and fence the caller
+  names.
+
   ## Authority and evidence
 
   Renewing is an act of authority, so it lands only while the authority
@@ -79,6 +95,8 @@ defmodule Arca.JobClaims do
   """
 
   import Ecto.Query
+
+  require Prima.TestSeam
 
   alias Arca.Schemas.JobClaim
 
@@ -122,16 +140,20 @@ defmodule Arca.JobClaims do
   one would leave its subject silently unclaimed.
   """
   @spec claim(String.t(), String.t(), String.t(), pos_integer()) ::
-          {:ok, map()} | {:busy, map()} | {:error, :database_error}
+          {:ok, map()} | {:busy, map()} | {:error, :not_owner | :database_error}
   def claim(kind, key, owner, lease_ms)
       when is_binary(kind) and is_binary(key) and key != "" and is_binary(owner) and owner != "" and
              is_integer(lease_ms) and lease_ms > 0 do
     known!(kind)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.claim", fn ->
-      take(kind, key, owner, lease_ms, @rounds)
-    end)
-    |> Arca.Data.project()
+    if acting?(owner) do
+      Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.claim", fn ->
+        take(kind, key, owner, lease_ms, @rounds)
+      end)
+      |> Arca.Data.project()
+    else
+      {:error, :not_owner}
+    end
   end
 
   @doc """
@@ -149,10 +171,14 @@ defmodule Arca.JobClaims do
       when is_integer(lease_ms) and lease_ms > 0 and is_list(opts) do
     held = identity!(held)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.renew", fn ->
-      checked_renew(held, lease_ms, Keyword.get(opts, :detail, :keep))
-    end)
-    |> Arca.Data.project()
+    if acting?(held.owner) do
+      Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.renew", fn ->
+        checked_renew(held, lease_ms, Keyword.get(opts, :detail, :keep))
+      end)
+      |> Arca.Data.project()
+    else
+      :taken
+    end
   end
 
   @doc """
@@ -202,10 +228,11 @@ defmodule Arca.JobClaims do
     Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.record", fn ->
       now = Arca.ServerMetaStorage.now!()
 
-      case Arca.Repo.update_all(mine(held),
-             set: [detail: detail, fence: held.fence + 1, updated_at: now]
-           ) do
-        {1, _} -> {:ok, reread(held)}
+      case held
+           |> mine()
+           |> select([c], c)
+           |> Arca.Repo.update_all(set: [detail: detail, fence: held.fence + 1, updated_at: now]) do
+        {1, [claim]} -> {:ok, claim}
         {0, _} -> :taken
       end
     end)
@@ -222,6 +249,10 @@ defmodule Arca.JobClaims do
   def release(%{} = held) do
     held = identity!(held)
 
+    if acting?(held.owner), do: give_up(held), else: :taken
+  end
+
+  defp give_up(held) do
     Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.release", fn ->
       now = Arca.ServerMetaStorage.now!()
 
@@ -282,6 +313,7 @@ defmodule Arca.JobClaims do
     held
     |> mine()
     |> where([c], c.lease_until > ^now)
+    |> select([c], c)
     |> Arca.Repo.update_all(set: sets)
     |> landed(held)
   end
@@ -304,9 +336,10 @@ defmodule Arca.JobClaims do
 
     case row(kind, key) do
       nil ->
-        if insert(kind, key, owner, lease_ms, now),
-          do: {:ok, row(kind, key)},
-          else: take(kind, key, owner, lease_ms, rounds - 1)
+        case insert(kind, key, owner, lease_ms, now) do
+          {:ok, claim} -> after_write({:ok, claim})
+          :lost -> take(kind, key, owner, lease_ms, rounds - 1)
+        end
 
       %JobClaim{} = claim ->
         cond do
@@ -316,17 +349,18 @@ defmodule Arca.JobClaims do
           live?(claim, now) ->
             {:busy, claim}
 
-          take_over(claim, owner, lease_ms, now) ->
-            {:ok, row(kind, key)}
-
           true ->
-            take(kind, key, owner, lease_ms, rounds - 1)
+            case take_over(claim, owner, lease_ms, now) do
+              {:ok, taken} -> after_write({:ok, taken})
+              :lost -> take(kind, key, owner, lease_ms, rounds - 1)
+            end
         end
     end
   end
 
   # The unique index on `(kind, key)` decides a race between two first
-  # claims: the loser inserts nothing and reads the winner's row.
+  # claims: the loser inserts nothing and reads the winner's row. The
+  # winner answers the row its statement inserted.
   defp insert(kind, key, owner, lease_ms, now) do
     row = %{
       id: Prima.UUID7.generate_id("jcl"),
@@ -339,7 +373,10 @@ defmodule Arca.JobClaims do
       updated_at: now
     }
 
-    match?({1, _}, Arca.Repo.insert_all(JobClaim, [row], on_conflict: :nothing))
+    case Arca.Repo.insert_all(JobClaim, [row], on_conflict: :nothing, returning: true) do
+      {1, [claim]} -> {:ok, claim}
+      {0, _} -> :lost
+    end
   end
 
   # The row is taken only as it was read — same fence — and only while it
@@ -352,20 +389,21 @@ defmodule Arca.JobClaims do
     query =
       from(c in JobClaim,
         where: c.kind == ^claim.kind and c.key == ^claim.key and c.fence == ^claim.fence,
-        where: c.lease_until <= ^now
+        where: c.lease_until <= ^now,
+        select: c
       )
 
-    match?(
-      {1, _},
-      Arca.Repo.update_all(query,
-        set: [
-          owner: owner,
-          lease_until: lease_end(now, lease_ms),
-          fence: claim.fence + 1,
-          updated_at: now
-        ]
-      )
-    )
+    case Arca.Repo.update_all(query,
+           set: [
+             owner: owner,
+             lease_until: lease_end(now, lease_ms),
+             fence: claim.fence + 1,
+             updated_at: now
+           ]
+         ) do
+      {1, [taken]} -> {:ok, taken}
+      {0, _} -> :lost
+    end
   end
 
   # Of a claim a caller hands back, only the row's identity and the
@@ -385,7 +423,7 @@ defmodule Arca.JobClaims do
     )
   end
 
-  defp landed({1, _}, held), do: {:ok, reread(held)}
+  defp landed({1, [claim]}, _held), do: after_write({:ok, claim})
 
   # Nothing landed, and which of the two it is decides whether the caller
   # stops or asks again. The row still reading this holder's own owner and
@@ -403,9 +441,23 @@ defmodule Arca.JobClaims do
   defp row(kind, key),
     do: Arca.Repo.one(from(c in JobClaim, where: c.kind == ^kind and c.key == ^key))
 
-  defp reread(%{kind: kind, key: key}), do: row(kind, key)
-
   defp lease_end(now, lease_ms), do: DateTime.add(now, lease_ms, :millisecond)
+
+  # A test's pause after a write has landed and before its answer returns
+  # (`:job_claims_after_write`, a function of no arguments), read only in a
+  # build compiled with the test permission (`Prima.TestSeam`).
+  defp after_write(answer) do
+    pause =
+      Prima.TestSeam.value(nil, fn -> Application.get_env(:arca, :job_claims_after_write) end)
+
+    if is_function(pause, 0), do: pause.()
+    answer
+  end
+
+  # Whether `owner` may take, renew or release a claim now: the activation
+  # that acts (`Arca.ControlPlane.owner/0`) where a claimant runs, and any
+  # owner the caller names where none does.
+  defp acting?(owner), do: not Arca.ControlPlane.claimed?() or Arca.ControlPlane.owner?(owner)
 
   defp known!(kind) do
     if kind not in JobClaim.kinds(),

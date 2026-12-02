@@ -14,9 +14,13 @@ defmodule Arca.Instance do
   no name and stopped before it returns, so no connection of the real
   pools is held while the schema moves, and two openings never share one:
 
-    1. the file's directory is made, and probed for writing;
-    2. the baseline migration runs: a fresh file is built, and one already
-       at the baseline is left as it is;
+    1. the file's directory is made, and probed for writing with a file
+       of the probe's own, created where no file stands and removed after;
+    2. a file that holds no table (one just made, or an empty one) is
+       built by the baseline migration; a file that holds tables is
+       migrated by nothing, and one whose tables carry no record of the
+       baseline is refused as another schema, left byte for byte as it
+       was: an unrelated SQLite file is never adopted as a CYFR's;
     3. the schema fingerprint is compared with this release's
        (`Arca.SchemaFingerprint`), and the tenant tables with their roster
        (`Arca.TenantTables`);
@@ -58,6 +62,21 @@ defmodule Arca.Instance do
   @current_key {__MODULE__, :current}
 
   @instance_key "instance_id"
+
+  # The baseline's version, as its migration's file name carries it and
+  # `schema_migrations` records it once it has run.
+  # arca:bypass-ok=C — compile-time read of the tracked migration names.
+  @baseline Path.expand("../../priv/repo/migrations", __DIR__)
+            |> Path.join("*_baseline.exs")
+            |> Path.wildcard()
+            |> then(fn [path] -> path end)
+            |> Path.basename()
+            |> String.split("_", parts: 2)
+            |> hd()
+            |> String.to_integer()
+
+  # The file's own tables, SQLite's internal ones aside.
+  @tables_sql "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
 
   @doc """
   Open `instance`'s file at `target` and start its supervisor. Answers
@@ -117,8 +136,9 @@ defmodule Arca.Instance do
   # ---- opening the file --------------------------------------------------
 
   defp open_file(instance, target) do
-    with :ok <- prepare_directory(target.database) do
-      on_own_repo(target.database, fn -> check(instance, target.database) end)
+    with :ok <- prepare_directory(target.database),
+         {:ok, built?} <- judge(target.database) do
+      on_own_repo(target.database, fn -> check(instance, target.database, built?) end)
     end
   end
 
@@ -129,14 +149,36 @@ defmodule Arca.Instance do
 
     # arca:bypass-ok=B — the file's directory, before any repo opens it.
     with :ok <- File.mkdir_p(dir),
-         probe = Path.join(dir, ".cyfr_write_test"),
-         # arca:bypass-ok=B — a writability probe, before any repo opens the file.
-         :ok <- File.touch(probe) do
-      # arca:bypass-ok=B — the probe removed.
-      _ = File.rm(probe)
+         :ok <- probe(dir, 3) do
       :ok
     else
       {:error, reason} -> {:error, {:unopenable, unwritable(dir, reason)}}
+    end
+  end
+
+  # A file of the probe's own: a random name, created only where nothing
+  # stands under it (`:exclusive`), so no existing file — the database
+  # among them, whatever its name — is ever opened, written or removed;
+  # only the file the probe created is removed. A name some file already
+  # holds is passed over for another.
+  defp probe(_dir, 0), do: {:error, :eexist}
+
+  defp probe(dir, tries) do
+    path = Path.join(dir, ".cyfr-write-probe-" <> Base.encode16(:crypto.strong_rand_bytes(8)))
+
+    # arca:bypass-ok=B — a writability probe, before any repo opens the file.
+    case File.open(path, [:write, :exclusive]) do
+      {:ok, device} ->
+        :ok = File.close(device)
+        # arca:bypass-ok=B — the probe this opening created, removed.
+        _ = File.rm(path)
+        :ok
+
+      {:error, :eexist} ->
+        probe(dir, tries - 1)
+
+      {:error, _reason} = refused ->
+        refused
     end
   end
 
@@ -181,14 +223,80 @@ defmodule Arca.Instance do
   end
 
   # The steps in order, each refusing with nothing after it run. The
-  # migration is DDL on this repo alone; a file already at the baseline
-  # records it as applied and is left as it is.
-  defp check(instance, database) do
-    with :ok <- migrate(),
+  # migration is DDL on this repo alone, and runs only on a file that
+  # holds no table.
+  defp check(instance, database, built?) do
+    with :ok <- if(built?, do: :ok, else: migrate()),
          :ok <- fingerprint(database),
          :ok <- tenant_tables() do
       record_id(instance)
     end
+  end
+
+  # Whether the file is already built, judged on a read-only connection
+  # of its own before any repo opens it, since a repo's first connection
+  # turns the file's journal to WAL and so rewrites its header: `false` for
+  # a file that does not exist or holds no table, which the baseline
+  # migration builds; `true` for one whose tables record the baseline;
+  # refused, untouched, for one with tables and no such record.
+  defp judge(database) do
+    # arca:bypass-ok=B — whether the file is there, before any repo opens it.
+    if File.exists?(database), do: judge_tables(database), else: {:ok, false}
+  end
+
+  defp judge_tables(database) do
+    Arca.Repo.read_unopened(database, fn conn ->
+      with {:ok, rows} <- read(conn, @tables_sql, []) do
+        tables = List.flatten(rows)
+
+        cond do
+          tables == [] -> {:ok, false}
+          "schema_migrations" in tables and baseline_recorded?(conn) -> {:ok, true}
+          true -> {:error, {:wrong_schema, foreign(database)}}
+        end
+      end
+    end)
+    |> case do
+      {:error, {_refusal, sentence}} = refused when is_binary(sentence) ->
+        refused
+
+      {:error, reason} ->
+        {:error, {:unopenable, "the database could not be opened: #{inspect_reason(reason)}"}}
+
+      judged ->
+        judged
+    end
+  end
+
+  defp baseline_recorded?(conn) do
+    match?(
+      {:ok, [_ | _]},
+      read(conn, "SELECT 1 FROM schema_migrations WHERE version = ?1", [@baseline])
+    )
+  end
+
+  defp read(conn, sql, args) do
+    with {:ok, statement} <- Exqlite.Sqlite3.prepare(conn, sql) do
+      try do
+        with :ok <- Exqlite.Sqlite3.bind(statement, args),
+             {:ok, rows} <- Exqlite.Sqlite3.fetch_all(conn, statement),
+             do: {:ok, rows}
+      after
+        Exqlite.Sqlite3.release(conn, statement)
+      end
+    end
+    |> case do
+      {:ok, rows} ->
+        {:ok, rows}
+
+      {:error, reason} ->
+        {:error, {:unopenable, "the database could not be read: #{inspect_reason(reason)}"}}
+    end
+  end
+
+  defp foreign(database) do
+    "[Arca] FATAL: #{database} is not a CYFR's database: it holds tables and no record of " <>
+      "this schema's baseline. It was left as it was. Name a file of this CYFR's, or a new one."
   end
 
   # A fresh file's migration compiles the baseline's source, and a BEAM
