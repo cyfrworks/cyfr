@@ -33,8 +33,7 @@ defmodule Cyfr.TestSeamsTest do
   # The reads in any application's code whose application is not a literal
   # atom, by file and function, each with its reason. Exact: another such
   # read fails until someone decides it.
-  @unnamed_applications %{
-  }
+  @unnamed_applications %{}
 
   # The seams each application's code reads through the gate, each once. A
   # seam no read goes through any more is a key to drop from
