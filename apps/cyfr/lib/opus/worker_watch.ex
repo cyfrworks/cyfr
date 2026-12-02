@@ -4,93 +4,56 @@
 defmodule Opus.WorkerWatch do
   @moduledoc """
   Hears from each configured worker service, and lapses what a boot the
-  server stopped hearing from, or saw replaced, was running.
+  BEAM stopped hearing from, or saw replaced, was running, in each CYFR
+  open here.
 
-  Every poll interval (the operator's `CYFR_LOCUS_RUNTIME_WATCH_POLL_MS`, 5 s by
-  default) the watch asks each worker service of `config :cyfr, :locus_runtime_workers`
-  for its status (`Opus.WorkerClient.status/1`), every entry at
-  once, each poll bounded by the client. A status of the contract's shape
+  One watch serves the BEAM, started with it whether or not a CYFR is
+  open. Every poll interval (the operator's
+  `CYFR_LOCUS_RUNTIME_WATCH_POLL_MS`, 5 s by default) it asks each worker
+  service of `config :cyfr, :locus_runtime_workers` for its status
+  (`Opus.WorkerClient.status/1`), every entry at once, each poll bounded
+  by the client. A status of the contract's shape
   (`Prima.WorkerAPI.valid_status?/1`) that names the entry's configured id
   is heard. Anything else is a miss for the entry: an answer the transport
   lost, a worker service it could not reach, a refusal, a status of
   another shape or one naming another service.
 
-  ## Writing is claimed
+  ## What the watch keeps
 
-  The watch polls every worker service, and writes only under a claim:
-  the `job_claims` row `(kind: "worker_watch", key: <service id>)`
-  (`Arca.JobClaims`), leased for twice the poll interval — 10 s at the
-  default 5 s poll. One server runs on a database, so the row's other
-  holder is an earlier boot of this server, whose row a restart takes
-  over once its lease has run out, inheriting its count.
-
-  Three rules:
-
-    1. **A heard status takes and renews the claim.** The watch takes the
-       row when it is free — no row, or a row whose lease ran out — and
-       renews it, writing `misses: 0`. Hearing the worker is what resets
-       the count.
-    2. **A miss does not renew.** It writes `misses: n + 1` through
-       `Arca.JobClaims.record/3`, which lands while the row still names
-       this watch at this fence — lease or no lease, because evidence a
-       takeover throws away is evidence never worth writing — and leaves
-       the lease exactly where it was.
-    3. **A miss raises the count only under a live lease.** Past it, the
-       watch stops counting and waits out a whole further lease before
-       taking its own row back.
-
-  A worker that stays unreachable is still lapsed: after the grace the
-  watch takes its own row back, inherits the count and goes on raising
-  it until the threshold.
+  Its view of each worker service, keyed by the service, in its own state
+  alone: the boot it records (nil before any status was heard), the
+  consecutive misses against it, whether they were already lapsed, the
+  attempts the last heard status named and when it last heard one. No
+  CYFR's file holds any of it, and a CYFR that opens or closes changes
+  none of it: a worker's boot is the BEAM's to watch, whichever CYFRs its
+  attempts belong to.
 
   ## What a lapse is, and what it is narrowed to
 
   A boot is gone in one of two ways. Misses in a row up to the configured
   count (`misses`, three by default) mean the service is not answering:
-  the running attempts of the boot the claim records are lapsed
-  (`Opus.Lapse.boot/3`), and the attempt process open for each
-  is stopped without closing its run
-  (`Opus.Attempt.stop_unclosed/3`), so its waiter answers the
-  lapsed row. Further misses lapse nothing more until a status names a
-  boot again. A status naming a boot other than the one the claim records
-  means the service restarted: the old boot's running attempts are lapsed
-  once, and then the new boot is recorded; the same status again lapses
-  nothing.
+  the recorded boot's running attempts are lapsed, and further misses
+  lapse nothing more until a status names a boot again. A status naming a
+  boot other than the recorded one means the service restarted: the old
+  boot's running attempts are lapsed once, and then the new boot is
+  recorded; the same status again lapses nothing.
 
-  The attempts a lapse is asked over are those the watch's own last
-  status reported together with those open on this server
-  (`Opus.Attempt`); the lapse narrows them to the ones
-  dispatched to that service on that boot and still running, whichever
-  runner claimed them, so an attempt started since the last status is
-  covered and an attempt of another boot is never touched. A lapse the store could not perform is tried again on the
-  next miss, or on the next status naming the new boot.
-
-  ## What the claim carries
-
-  `detail` is JSON: the boot the watch records, the consecutive misses
-  against it, whether they were already lapsed, and when a status was
-  last heard. A takeover leaves `detail` as it found it, so a successor
-  inherits the count rather than starting it again and never reaching the
-  threshold.
-
-  ## The two clocks
-
-  Whether a lease stands is decided on the database's clock
-  (`Arca.ServerMetaStorage.now!/0`), the one every lease is decided on.
-  The poll interval is a bounded local timer on `System.monotonic_time/1`,
-  because it only decides how long the watch waits before asking again.
-
-  One watch serves the BEAM. A tick polls while an opening of some CYFR
-  acts (`Arca.ControlPlane.owner/1`), and each answer lands in every open
-  CYFR whose opening acts, each under its own claims in its own file; in
-  a CYFR none acts for it counts for nothing: the rows are the holder's to
-  settle. The watch lives across openings and keeps what it knows of each
-  CYFR keyed by the CYFR's id, beside the opening it was learnt under:
-  each landing names its claims for the opening that acts then, and what
-  it held for an ended one is not its own any more. The row an ended opening of this
-  CYFR left is a predecessor's like any other: its count and its grace
-  stand, so a worker that stays down across a reopening is lapsed when it
-  would have been.
+  A lapse is asked in each open CYFR whose opening acts
+  (`Arca.ControlPlane.owner/1`), over that CYFR's own attempts: those the
+  last heard status named, as the worker names them, each naming its CYFR
+  (`Prima.Instance.Wire`), together with those open on this BEAM for it
+  (`Opus.Attempt`). `Opus.Lapse.boot/4` narrows them in that CYFR's file
+  to the ones dispatched to that service on that boot and still running,
+  whichever runner claimed them, so an attempt started since the last
+  status is covered and an attempt of another boot is never touched; the
+  attempt process open for each is stopped without closing its run
+  (`Opus.Attempt.stop_unclosed/3`), so its waiter answers the lapsed row.
+  An attempt that names no CYFR open here, or no CYFR at all, is left for
+  its CYFR's next opening to recover, and so are the attempts of a CYFR
+  whose opening does not act: they are its holder's to settle. A lapse
+  the store could not perform in some CYFR is tried again on the next
+  miss, or on the next status naming the new boot; where it already
+  landed, the second finds nothing still running.
 
   Started by `Cyfr.Application` with no options, the watch reads its
   worker services from `config :cyfr, :locus_runtime_workers` and its bounds from
@@ -98,10 +61,8 @@ defmodule Opus.WorkerWatch do
   `worker_watch_misses/0`). It starts only when
   `config :cyfr, :worker_watch_enabled` is true (the default). Started with
   `:workers`, as a test starts it, the watch polls those endpoints
-  whatever the gate says; `:poll_ms`, `:misses`, `:lease_ms`, `:owner`
-  (the owner the claim is taken for; by default the activation that acts
-  for the CYFR, `Arca.ControlPlane.owner/1`, read as each poll lands) and `:name`
-  (an atom, the process's) override the rest.
+  whatever the gate says; `:poll_ms`, `:misses` and `:name` (an atom, the
+  process's) override the rest.
   """
 
   use Prima.InstanceParticipant
@@ -110,44 +71,30 @@ defmodule Opus.WorkerWatch do
   require Logger
   require Prima.TestSeam
 
-  alias Arca.JobClaims
   alias Opus.{Attempt, Lapse, WorkerClient}
   alias Prima.Instance.Wire
   alias Prima.WorkerAPI
 
-  @kind "worker_watch"
-
   @typedoc """
-  The watch's view of one worker service.
-
-    * `boot`, `misses` and `lapsed` are the CLAIM'S, read from its
-      `detail`: the boot the watch records (nil before any status was
-      heard), the consecutive misses against it, and whether they were
-      already lapsed. They are what the threshold is measured on.
-    * `attempts` and `unheard` are THIS WATCH'S: the attempts its last
-      heard status reported, and how many answers in a row it did not
-      hear. `unheard` decides nothing — a watch that holds no claim
-      counts its own misses and writes none of them.
-    * `claimed` is whether this watch holds the claim.
+  The watch's view of one worker service: the boot it records (nil before
+  any status was heard), the consecutive misses against it, whether they
+  were already lapsed, the attempts its last heard status named, as the
+  worker names them (`Prima.Instance.Wire`), and when it last heard one.
   """
   @type seen :: %{
           boot: String.t() | nil,
-          attempts: [String.t()],
           misses: non_neg_integer(),
           lapsed: boolean(),
-          unheard: non_neg_integer(),
-          claimed: boolean()
+          attempts: [String.t()],
+          heard_at: DateTime.t() | nil
         }
 
   @doc """
   Start the watch. `opts`: `:workers` (the endpoints to poll; default
   `config :cyfr, :locus_runtime_workers`, and then only when the watch is enabled),
   `:poll_ms` and `:misses` (positive integers that fix the bound, the
-  operator's when absent), `:lease_ms`
-  (default twice the poll interval), `:owner` (default the open activation,
-  read as each poll lands) and `:name` (default
-  this module). `{:error, reason}` names the option that refused the
-  start.
+  operator's when absent) and `:name` (default this module).
+  `{:error, reason}` names the option that refused the start.
   """
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts \\ []) when is_list(opts) do
@@ -172,17 +119,14 @@ defmodule Opus.WorkerWatch do
 
   @impl true
   def init(settings) do
-    # The claims this watch holds are given up at a clean stop, so a
-    # successor takes them at once rather than waiting out a lease.
-    Process.flag(:trap_exit, true)
     send(self(), :poll)
-
-    {:ok, Map.merge(settings, %{cyfrs: %{}, polls: %{}})}
+    seen = Map.new(settings.workers, fn {id, _endpoint} -> {id, unheard()} end)
+    {:ok, Map.merge(settings, %{seen: seen, polls: %{}})}
   end
 
   @impl true
   def handle_info(:poll, state) do
-    state = if acting() != [], do: poll(state), else: state
+    state = poll(state)
     Process.send_after(self(), :poll, state.poll_ms)
     {:noreply, state}
   end
@@ -214,29 +158,6 @@ defmodule Opus.WorkerWatch do
     {:noreply, state}
   end
 
-  # A clean stop gives up every watch this BEAM holds, so a successor
-  # takes it at once instead of waiting a lease out. `detail` is left
-  # exactly as it stands, which is what the successor inherits.
-  @impl true
-  def terminate(_reason, state) do
-    for {_id, cyfr} <- state.cyfrs, {id, seen} <- cyfr.seen, seen.claimed do
-      with {:ok, %{owner: owner} = claim} <- JobClaims.read(cyfr.instance, @kind, id),
-           true <- owner == cyfr.owner do
-        JobClaims.release(cyfr.instance, claim)
-      end
-    end
-
-    :ok
-  end
-
-  # The open CYFRs an opening acts for now.
-  defp acting do
-    Enum.filter(
-      Cyfr.Instances.open_instances(),
-      &match?({:ok, _activation}, Arca.ControlPlane.owner(&1))
-    )
-  end
-
   # ---------------------------------------------------------------------------
   # Polling
   # ---------------------------------------------------------------------------
@@ -260,302 +181,100 @@ defmodule Opus.WorkerWatch do
     end)
   end
 
-  # An answer lands in each CYFR an opening acts for; what the watch knows
-  # of a CYFR that is no longer open goes.
   defp landed(state, id, answer) do
-    open = acting()
-    kept = Map.take(state.cyfrs, Enum.map(open, & &1.id))
-    Enum.reduce(open, %{state | cyfrs: kept}, &landed(&2, &1, id, answer))
+    if heard?(answer, id), do: heard(state, id, elem(answer, 1)), else: missed(state, id)
   end
-
-  # Each landing names the claims it takes and compares for the opening
-  # that acts for the CYFR now: the watch lives across openings, and a new
-  # one never takes an ended one's claim for its own.
-  defp landed(state, instance, id, answer) do
-    with {:ok, _acting} <- Arca.ControlPlane.owner(instance),
-         {:ok, owner} <- owner(state, instance) do
-      cyfr = state |> view(instance) |> named_for(owner)
-
-      cyfr =
-        if heard?(answer, id),
-          do: heard(cyfr, id, own(elem(answer, 1), instance)),
-          else: missed(cyfr, id)
-
-      keep(state, cyfr)
-    else
-      _none_acts -> state
-    end
-  end
-
-  # A status names its attempts as the worker was sent them, each naming
-  # its CYFR (`Prima.Instance.Wire`): a CYFR hears its own, by their local
-  # ids, and none of another's.
-  defp own(%{attempts: attempts} = status, %Prima.Instance{id: id}),
-    do: %{
-      status
-      | attempts: for(wire <- attempts, {:ok, {^id, local}} <- [Wire.decode(wire)], do: local)
-    }
-
-  # The watch's state as one CYFR's landing reads it: the settings and
-  # what it knows of that CYFR, fresh for an opening it has not seen.
-  defp view(state, instance) do
-    cyfr =
-      case Map.fetch(state.cyfrs, instance.id) do
-        {:ok, %{instance: known} = cyfr} ->
-          if Prima.Instance.same?(known, instance), do: cyfr, else: fresh(state, instance)
-
-        :error ->
-          fresh(state, instance)
-      end
-
-    Map.merge(state, cyfr)
-  end
-
-  defp fresh(state, instance) do
-    %{
-      instance: instance,
-      owner: nil,
-      seen: Map.new(state.workers, fn {id, _endpoint} -> {id, unheard()} end)
-    }
-  end
-
-  defp keep(state, cyfr) do
-    known = Map.take(cyfr, [:instance, :owner, :seen])
-    %{state | cyfrs: Map.put(state.cyfrs, cyfr.instance.id, known)}
-  end
-
-  # A new owner holds none of the claims the last one did.
-  defp named_for(%{owner: owner} = state, owner), do: state
-
-  defp named_for(state, owner) do
-    seen = Map.new(state.seen, fn {id, seen} -> {id, %{seen | claimed: false}} end)
-    %{state | owner: owner, seen: seen}
-  end
-
-  defp owner(%{fixed_owner: nil}, instance), do: Arca.ControlPlane.owner(instance)
-  defp owner(%{fixed_owner: owner}, _instance), do: {:ok, owner}
 
   defp heard?({:ok, status}, id), do: WorkerAPI.valid_status?(status) and status.service == id
   defp heard?(_answer, _id), do: false
 
-  # ---------------------------------------------------------------------------
-  # A status this BEAM heard
-  # ---------------------------------------------------------------------------
-
+  # A status naming a boot other than the recorded one means the service
+  # restarted: the recorded boot's running attempts lapse once before the
+  # new boot is recorded. A lapse that did not land everywhere leaves the
+  # old boot recorded, so the next status tries again.
   defp heard(state, id, %{boot: boot, attempts: attempts}) do
-    state = put_seen(state, id, %{seen(state, id) | unheard: 0})
+    seen = seen(state, id)
 
-    with {:ok, now} <- store_now(),
-         {:ok, row} <- row(state.instance, id) do
-      case take(state, row, id, now) do
-        {:ok, claim} -> write_heard(state, id, claim, boot, attempts, now, 1)
-        {:busy, claim} -> state |> adopt(id, claim) |> put_attempts(id, attempts)
-        _unavailable -> state
-      end
-    else
-      # The store could not answer: nothing is written.
-      _unavailable -> state
-    end
+    settled? =
+      seen.boot in [nil, boot] or seen.lapsed or
+        lapse_boot(id, seen.boot, seen.attempts, "was replaced by #{boot}")
+
+    seen = %{seen | misses: 0, attempts: attempts, heard_at: DateTime.utc_now()}
+    put_seen(state, id, if(settled?, do: %{seen | boot: boot, lapsed: false}, else: seen))
   end
 
-  # The claim to write this status under: the one this BEAM already
-  # holds, or a row that is free — no row, or one whose lease ran out.
-  # A live claim of another BEAM is not taken.
-  defp take(state, nil, id, _now),
-    do: JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms)
-
-  defp take(state, %{owner: owner} = row, id, now) do
-    cond do
-      owner == state.owner and live?(row, now) -> {:ok, row}
-      live?(row, now) -> {:busy, row}
-      true -> JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms)
-    end
-  end
-
-  # Under the claim, with `retries` attempts left at a lease that ran out
-  # between the read and the write (`:lapsed` — nobody took the row, so it
-  # is asked for again rather than extended).
-  defp write_heard(state, id, claim, boot, attempts, now, retries) do
-    recorded = %{detail(claim) | heard_at: DateTime.to_iso8601(now)}
-
-    detail =
-      if recorded.boot == nil or recorded.boot == boot,
-        do: %{recorded | boot: boot, misses: 0, lapsed: false},
-        else: %{recorded | misses: 0}
-
-    case JobClaims.renew(state.instance, claim, state.lease_ms, detail: encode(detail)) do
-      {:ok, held} ->
-        state
-        |> adopt(id, held)
-        |> settle_boot(id, held, recorded, boot, attempts)
-
-      :lapsed when retries > 0 ->
-        case JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms) do
-          {:ok, again} -> write_heard(state, id, again, boot, attempts, now, retries - 1)
-          {:busy, peer} -> state |> adopt(id, peer) |> put_attempts(id, attempts)
-          _unavailable -> state
-        end
-
-      # Another BEAM holds the row. Nothing issued under the old claim may land,
-      # and asking again would take it from a live holder.
-      _taken_or_unavailable ->
-        state |> drop(id) |> put_attempts(id, attempts)
-    end
-  end
-
-  # The status is recorded. What is left is the boot change: a status
-  # naming a boot other than the one the claim recorded means the service
-  # restarted, and the old boot's running attempts lapse once before the
-  # new boot is recorded. A lapse the store refused leaves the old boot
-  # recorded, so the next status tries again.
-  defp settle_boot(state, id, held, recorded, boot, attempts) do
-    replaced? =
-      recorded.boot != nil and recorded.boot != boot and
-        (recorded.lapsed or
-           lapse_boot(
-             state,
-             id,
-             recorded.boot,
-             seen(state, id).attempts,
-             "was replaced by #{boot}"
-           ))
-
-    state =
-      with true <- replaced?,
-           {:ok, done} <-
-             JobClaims.record(
-               state.instance,
-               held,
-               encode(%{recorded | boot: boot, misses: 0, lapsed: false})
-             ) do
-        adopt(state, id, done)
-      else
-        _same_unlapsed_or_taken -> state
-      end
-
-    put_attempts(state, id, attempts)
-  end
-
-  # ---------------------------------------------------------------------------
-  # An answer this BEAM did not hear
-  # ---------------------------------------------------------------------------
-
+  # One more consecutive miss against the recorded boot. At the threshold
+  # its running attempts lapse, once; a lapse that did not land everywhere
+  # is tried again on the next miss.
   defp missed(state, id) do
     seen = seen(state, id)
-    state = put_seen(state, id, %{seen | unheard: seen.unheard + 1})
+    misses = seen.misses + 1
 
-    with {:ok, now} <- store_now(),
-         {:ok, row} <- row(state.instance, id) do
-      count(state, id, row, now)
-    else
-      _unavailable -> state
-    end
-  end
+    lapsed? =
+      seen.lapsed or
+        (misses >= state.misses and is_binary(seen.boot) and
+           lapse_boot(id, seen.boot, seen.attempts, "answered no status in #{misses} polls"))
 
-  # A miss never takes a live watch, nor one inside its grace: taking one
-  # is what a BEAM that CAN hear the worker does, and a BEAM that took
-  # the watch on a miss could count against another BEAM that is hearing the
-  # worker perfectly well. Nor does it open a watch no status ever opened.
-  defp count(state, id, nil, _now), do: drop(state, id)
-
-  defp count(state, id, %{owner: owner} = row, now) do
-    cond do
-      owner == state.owner and live?(row, now) ->
-        bump(state, id, row)
-
-      live?(row, now) ->
-        # The watch is another BEAM's, live. Its count is the store's; this
-        # BEAM's own unheard answers are its own business.
-        adopt(state, id, row)
-
-      # Past the lease, and past a whole further lease of grace. No other BEAM
-      # that can hear this worker has taken the row in two poll intervals,
-      # so there is none: this BEAM takes the row back, its own or the
-      # one an earlier opening of this CYFR left, inherits the count from
-      # `detail` and goes on raising it. Without this a worker nobody can
-      # reach would never be lapsed.
-      past_grace?(row, now, state.lease_ms) ->
-        case JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms) do
-          {:ok, again} -> bump(state, id, again)
-          {:busy, peer} -> adopt(state, id, peer)
-          _unavailable -> state
-        end
-
-      # Past the lease, inside the grace: the count stands still. This is
-      # what another BEAM that can hear the worker uses to take the row over and
-      # reset it, and it is why a partitioned BEAM cannot reach the
-      # threshold.
-      true ->
-        adopt(state, id, row)
-    end
-  end
-
-  # One more consecutive miss against the recorded boot, written without
-  # renewing: `record/3` lands while the row still names this BEAM at
-  # this fence, so the count survives a takeover, and the lease stays
-  # where it was, so the watch moves away from a BEAM that misses.
-  defp bump(state, id, claim) do
-    recorded = detail(claim)
-    misses = recorded.misses + 1
-    counted = %{recorded | misses: misses}
-
-    case JobClaims.record(state.instance, claim, encode(counted)) do
-      {:ok, held} ->
-        state = adopt(state, id, held)
-
-        if misses >= state.misses and not recorded.lapsed and is_binary(recorded.boot) do
-          lapse_recorded(state, id, held, counted)
-        else
-          state
-        end
-
-      _taken_or_unavailable ->
-        drop(state, id)
-    end
-  end
-
-  defp lapse_recorded(state, id, held, counted) do
-    why = "answered no status in #{counted.misses} polls"
-
-    if lapse_boot(state, id, counted.boot, seen(state, id).attempts, why) do
-      case JobClaims.record(state.instance, held, encode(%{counted | lapsed: true})) do
-        {:ok, done} -> adopt(state, id, done)
-        _taken_or_unavailable -> state
-      end
-    else
-      state
-    end
+    put_seen(state, id, %{seen | misses: misses, lapsed: lapsed?})
   end
 
   # ---------------------------------------------------------------------------
   # The lapse
   # ---------------------------------------------------------------------------
 
-  # Lapse the CYFR's running attempts of `boot` on the service `id`, and
-  # stop the attempt process open for each. Answers whether they were
-  # lapsed.
-  defp lapse_boot(%{instance: instance}, id, boot, reported, why) do
-    case Lapse.boot(instance, id, boot, Enum.uniq(reported ++ open_attempts(instance))) do
+  # Lapse the running attempts of `boot` on the service `id` in each open
+  # CYFR an opening acts for, and stop the attempt process open for each.
+  # Answers whether the lapse landed in every one of them.
+  defp lapse_boot(id, boot, reported, why) do
+    {lapsed, failed} =
+      Enum.reduce(acting(), {0, 0}, fn instance, {lapsed, failed} ->
+        case lapse_in(instance, id, boot, reported) do
+          {:ok, count} -> {lapsed + count, failed}
+          :error -> {lapsed, failed + 1}
+        end
+      end)
+
+    if failed == 0 do
+      Logger.warning(
+        "[Opus.WorkerWatch] #{id}: boot #{boot} #{why}; " <>
+          "#{lapsed} running attempt(s) lapsed"
+      )
+    else
+      Logger.error(
+        "[Opus.WorkerWatch] #{id}: boot #{boot} #{why}; the running attempts of " <>
+          "#{failed} CYFR(s) could not be lapsed"
+      )
+    end
+
+    failed == 0
+  end
+
+  # The CYFR's own attempts: those the status named that name it, by their
+  # local ids, and those open for it on this BEAM.
+  defp lapse_in(instance, id, boot, reported) do
+    attempts = Enum.uniq(own(reported, instance) ++ open_attempts(instance))
+
+    case Lapse.boot(instance, id, boot, attempts) do
       {:ok, lapsed} ->
         holder = %{service_id: id, boot_id: boot, runner: nil}
         Enum.each(lapsed, &Attempt.stop_unclosed(instance, &1.attempt, holder))
-
-        Logger.warning(
-          "[Opus.WorkerWatch] #{id}: boot #{boot} #{why}; " <>
-            "#{length(lapsed)} running attempt(s) lapsed"
-        )
-
-        true
+        {:ok, length(lapsed)}
 
       {:error, :unavailable} ->
-        Logger.error(
-          "[Opus.WorkerWatch] #{id}: boot #{boot} #{why}; its running attempts " <>
-            "could not be lapsed"
-        )
-
-        false
+        :error
     end
   end
+
+  # The open CYFRs an opening acts for now.
+  defp acting do
+    Enum.filter(
+      Cyfr.Instances.open_instances(),
+      &match?({:ok, _activation}, Arca.ControlPlane.owner(&1))
+    )
+  end
+
+  defp own(attempts, %Prima.Instance{id: id}),
+    do: for(wire <- attempts, {:ok, {^id, local}} <- [Wire.decode(wire)], do: local)
 
   # The attempts of `instance` open on this BEAM: `Opus.Attempt`
   # registers each under its execution's id, with its CYFR and the
@@ -570,98 +289,14 @@ defmodule Opus.WorkerWatch do
   end
 
   # ---------------------------------------------------------------------------
-  # The claim row
-  # ---------------------------------------------------------------------------
-
-  defp row(instance, id) do
-    case JobClaims.read(instance, @kind, id) do
-      {:ok, claim} -> {:ok, claim}
-      {:error, :not_found} -> {:ok, nil}
-      # Closed since its owner was read: nothing is written for it.
-      {:error, :instance_closed} -> :unavailable
-      {:error, :database_error} -> :unavailable
-    end
-  end
-
-  # The store's clock, which decides whose lease stands. A store that
-  # cannot answer it stops this tick: a lease decision taken on a clock
-  # that could not be read is the one thing that must not happen quietly.
-  defp store_now do
-    {:ok, Arca.ServerMetaStorage.now!()}
-  rescue
-    _exception -> :unavailable
-  catch
-    :exit, _reason -> :unavailable
-  end
-
-  defp live?(%{lease_until: until}, now), do: DateTime.compare(until, now) == :gt
-
-  defp past_grace?(%{lease_until: until}, now, lease_ms),
-    do: DateTime.compare(now, DateTime.add(until, lease_ms, :millisecond)) == :gt
-
-  defp detail(%{detail: nil}), do: recorded()
-
-  defp detail(%{detail: json}) do
-    case Jason.decode(json) do
-      {:ok, %{"misses" => misses} = map} when is_integer(misses) and misses >= 0 ->
-        %{
-          boot: boot_of(map),
-          misses: misses,
-          lapsed: Map.get(map, "lapsed") == true,
-          heard_at: Map.get(map, "heard_at")
-        }
-
-      _other ->
-        recorded()
-    end
-  end
-
-  defp boot_of(%{"boot" => boot}) when is_binary(boot), do: boot
-  defp boot_of(_map), do: nil
-
-  defp recorded, do: %{boot: nil, misses: 0, lapsed: false, heard_at: nil}
-
-  # `heard_at` is evidence for whoever reads the row — an operator, or a
-  # successor deciding how old the count it inherited is. Nothing compares
-  # it, so it is not a lease decision and carries no clock rule of its own.
-  defp encode(%{boot: boot, misses: misses, lapsed: lapsed, heard_at: heard_at}) do
-    Jason.encode!(%{
-      "boot" => boot,
-      "misses" => misses,
-      "lapsed" => lapsed,
-      "heard_at" => heard_at
-    })
-  end
-
-  # ---------------------------------------------------------------------------
-  # This BEAM's view
+  # The view
   # ---------------------------------------------------------------------------
 
   defp seen(state, id), do: Map.fetch!(state.seen, id)
 
   defp put_seen(state, id, seen), do: %{state | seen: Map.put(state.seen, id, seen)}
 
-  defp put_attempts(state, id, attempts),
-    do: put_seen(state, id, %{seen(state, id) | attempts: attempts})
-
-  # The store's record of this service, as the row reads now.
-  defp adopt(state, id, claim) do
-    recorded = detail(claim)
-
-    put_seen(state, id, %{
-      seen(state, id)
-      | boot: recorded.boot,
-        misses: recorded.misses,
-        lapsed: recorded.lapsed,
-        claimed: claim.owner == state.owner
-    })
-  end
-
-  # This BEAM holds no claim, and knows nothing of the store's record.
-  defp drop(state, id), do: put_seen(state, id, %{seen(state, id) | claimed: false})
-
-  defp unheard,
-    do: %{boot: nil, attempts: [], misses: 0, lapsed: false, unheard: 0, claimed: false}
+  defp unheard, do: %{boot: nil, misses: 0, lapsed: false, attempts: [], heard_at: nil}
 
   # ---------------------------------------------------------------------------
   # Settings
@@ -672,7 +307,7 @@ defmodule Opus.WorkerWatch do
   end
 
   defp settings(opts) do
-    fixed = Keyword.take(opts, [:poll_ms, :misses, :lease_ms])
+    fixed = Keyword.take(opts, [:poll_ms, :misses])
 
     with {:ok, name} <- name(Keyword.fetch!(opts, :name)),
          :ok <- fixed(fixed),
@@ -682,12 +317,7 @@ defmodule Opus.WorkerWatch do
                Application.get_env(:cyfr, :locus_runtime_workers, [])
              end)
            ) do
-      {:ok,
-       bounded(fixed, %{
-         name: name,
-         fixed_owner: Keyword.get(opts, :owner),
-         workers: workers
-       })}
+      {:ok, bounded(fixed, %{name: name, workers: workers})}
     end
   end
 
@@ -703,15 +333,11 @@ defmodule Opus.WorkerWatch do
   end
 
   # The bounds the watch runs on, read once as it starts: each one the
-  # caller fixed, else the operator's, which the boot read. The lease is
-  # twice the poll interval unless fixed, so a BEAM that hears the worker
-  # renews with a whole poll of headroom and a BEAM that stops hearing
-  # loses the watch after two polls at the most. See the module doc.
+  # caller fixed, else the operator's, which the boot read.
   defp bounded(fixed, state) do
     poll_ms = Keyword.get_lazy(fixed, :poll_ms, &Cyfr.RuntimeConfig.worker_watch_poll_ms/0)
     misses = Keyword.get_lazy(fixed, :misses, &Cyfr.RuntimeConfig.worker_watch_misses/0)
-    lease_ms = Keyword.get(fixed, :lease_ms, poll_ms * 2)
-    Map.merge(state, %{poll_ms: poll_ms, misses: misses, lease_ms: lease_ms})
+    Map.merge(state, %{poll_ms: poll_ms, misses: misses})
   end
 
   # The endpoints by id, each as `Opus.Dispatch` reads it.

@@ -4,20 +4,20 @@
 defmodule Opus.WorkerWatchTest do
   @moduledoc """
   The worker watch hears from each configured worker service every poll
-  interval and lapses what a boot the CYFR stopped hearing from, or saw
-  replaced, was running: three misses in a row lapse the recorded boot's
-  running attempts once, publishing `execution.lapsed`, and lapse nothing
-  more until a status names a boot again; a status naming a new boot
-  lapses the old boot's attempts once; a status heard between misses
-  lapses nothing; a status of another service, of another shape or none
-  at all is a miss; and a BEAM that holds no slot polls
-  nothing.
+  interval, from its start and whether or not a CYFR's opening acts, and
+  lapses what a boot it stopped hearing from, or saw replaced, was
+  running: three misses in a row lapse the recorded boot's running
+  attempts once, publishing `execution.lapsed`, and lapse nothing more
+  until a status names a boot again; a status naming a new boot lapses
+  the old boot's attempts once; a status heard between misses lapses
+  nothing; a status of another service, of another shape or none at all
+  is a miss; and a CYFR whose opening does not act has nothing lapsed.
 
-  Writing is claimed and reading is free. A miss records its count under
-  the claim's fence and renews nothing, so a BEAM that stops hearing a
-  service loses the watch within one lease and what it wrote is inherited
-  at the next fence. A service no BEAM has ever heard opens no claim at
-  all.
+  Its view is the worker service's, not a CYFR's. With two CYFRs open
+  holding the same local ids, one that opened after the boot was heard
+  has its own attempt lapsed in its own file, as the other has, and
+  neither CYFR's row of the other's lapsed id is touched. It writes no
+  job claim in any CYFR's file.
 
   Two terminal writers for one attempt leave one terminal row and give
   its capacity back once. The bounds are validated when the watch starts,
@@ -30,6 +30,7 @@ defmodule Opus.WorkerWatchTest do
   import Prima.Test.Wait
 
   alias Opus.{Attempt, Dispatch, Lapse, WorkerWatch}
+  alias Prima.Instance.Wire
   alias Prima.Slots
   alias Cyfr.Test.{AttemptFixtures, AttemptWaiter, ScriptedWorkerListener}
 
@@ -39,7 +40,6 @@ defmodule Opus.WorkerWatchTest do
   @slots Opus.Slots
   @lapsed "Execution terminated: runner stopped without cleanup"
   @poll_ms 40
-  @lease_ms 10_000
   # How long a poll, its answer and the write that records it may take on
   # a loaded host. Every wait below ends on what the watch recorded; this
   # only bounds one that never ends.
@@ -113,40 +113,13 @@ defmodule Opus.WorkerWatchTest do
     ScriptedWorkerListener.endpoint(listener, @service)
   end
 
-  # Start a watch over `endpoint` with a fast poll; answers its name. The
-  # lease is fixed long unless a case fixes its own: the one the watch
-  # derives, two polls, is shorter than a claim and its renewal take on a
-  # loaded host, and a watch that loses its claim between them records
-  # nothing. A case about a lease running out fixes a short one.
+  # Start a watch over `endpoint` with a fast poll; answers its name.
   defp watch!(endpoint, opts \\ []) do
-    poll_ms = Keyword.get(opts, :poll_ms, @poll_ms)
-
-    opts =
-      Keyword.merge(
-        [
-          workers: [endpoint],
-          poll_ms: poll_ms,
-          lease_ms: max(@lease_ms, 2 * poll_ms),
-          misses: 3,
-          name: @watch
-        ],
-        opts
-      )
-
+    opts = Keyword.merge([workers: [endpoint], poll_ms: @poll_ms, misses: 3, name: @watch], opts)
     name = Keyword.fetch!(opts, :name)
     start_supervised!(Supervisor.child_spec({WorkerWatch, opts}, id: name))
     name
   end
-
-  # The `job_claims` row the watch of `@service` is held by, or nil.
-  defp claim_row do
-    case Arca.JobClaims.read(instance(), "worker_watch", @service) do
-      {:ok, row} -> row
-      {:error, :not_found} -> nil
-    end
-  end
-
-  defp claim_detail(%{detail: detail}), do: Jason.decode!(detail)
 
   # A status as the worker service sends it, its attempts (the suite's
   # CYFR's local ids) named as the worker was sent them.
@@ -211,10 +184,8 @@ defmodule Opus.WorkerWatchTest do
         fixture.attempt
       )
 
-  # What the watch knows of `id` in the suite's CYFR, or nil before an
-  # answer has landed there.
-  defp seen(watch, id \\ @service),
-    do: get_in(:sys.get_state(watch), [:cyfrs, instance().id, :seen, id])
+  # The watch's view of the worker service `id`.
+  defp seen(watch, id \\ @service), do: get_in(:sys.get_state(watch), [:seen, id])
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
@@ -301,6 +272,117 @@ defmodule Opus.WorkerWatchTest do
     wait_until(fn -> seen(watch).misses >= misses + count end, @heard_ms, "#{count} more misses")
   end
 
+  # B, opened beside the suite's CYFR for the calling test alone
+  # (`Cyfr.Test.Instances`), its file holding the same local ids.
+  defp open_b! do
+    b = Cyfr.Test.Instances.open_b!()
+    _owner = Arca.Test.Sandbox.owner!(b, %{})
+    b
+  end
+
+  # A running root in `instance`'s file under `ids`' execution and attempt
+  # ids, dispatched to `@service` on "boot_1", with no attempt process.
+  defp running!(ctx, instance, %{execution_id: execution_id, attempt: attempt}) do
+    ctx = %{ctx | instance: instance}
+    input = %{"function" => "api#run", "args" => %{}}
+
+    record =
+      Opus.Record.new(ctx, "r:local.watch-two:0.1.0", input,
+        execution_id: execution_id,
+        function: "api#run"
+      )
+
+    Opus.Record.write_started(ctx, %{record | attempt: attempt},
+      service_id: @service,
+      boot_id: "boot_1"
+    )
+  end
+
+  # A process registered as `instance`'s attempt `attempt` is, until the
+  # test ends, that tells the test when it is stopped.
+  defp stopper!(instance, attempt) do
+    test = self()
+    execution = "exe_watch_two_#{System.unique_integer([:positive])}"
+
+    stopper =
+      spawn(fn ->
+        {:ok, _owner} = Registry.register(Opus.Attempt.Registry, execution, {instance, attempt})
+        send(test, {:registered, self()})
+
+        receive do
+          {:"$gen_call", from, {:stop_unclosed, ^attempt, _holder}} ->
+            send(test, {:stopped, self()})
+            GenServer.reply(from, :ok)
+        end
+      end)
+
+    assert_receive {:registered, ^stopper}, 5_000
+    on_exit(fn -> Process.exit(stopper, :kill) end)
+    stopper
+  end
+
+  defp row_in(instance, execution_id),
+    do:
+      Arca.Instance.bind(instance, fn -> Arca.Repo.get!(Arca.Schemas.Execution, execution_id) end)
+
+  defp attempt_in(instance, attempt),
+    do:
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.get!(Arca.Schemas.ExecutionAttempt, attempt)
+      end)
+
+  # Every `job_claims` row of `instance`'s file, of any kind.
+  defp job_claims(instance),
+    do:
+      Arca.Instance.bind(instance, fn ->
+        Arca.Schemas.JobClaim |> Arca.Repo.all() |> Enum.sort_by(& &1.id)
+      end)
+
+  # A's attempt `x` runs (open on this BEAM), and A's file holds a row of
+  # a second id `y`. The watch hears the boot while A alone is open, the
+  # status naming A's `x`; the request after is held. Then B opens, its
+  # file holding the same `x` and `y`, B's `y` open on this BEAM and its
+  # `x` a row alone, and the worker answers `next` from the held request
+  # on.
+  defp two_cyfrs!(ctx, next) do
+    a = instance()
+    x = attached!(ctx, "boot_1")
+    y = %{execution_id: Prima.UUID7.execution_id(), attempt: Arca.ExecutionAttempts.generate_id()}
+    :ok = running!(ctx, a, y)
+    heard = status("boot_1", [x.attempt])
+    endpoint = serve!([heard, heard, {:hold, next}, next])
+    _watch = watch!(endpoint)
+
+    # A poll is asked only once the one before it landed: the two heard
+    # statuses have, and the boot is recorded before B opens.
+    assert_receive {:status_held, handler}, @heard_ms
+
+    b = open_b!()
+    :ok = running!(ctx, b, x)
+    :ok = running!(ctx, b, y)
+    stopper = stopper!(b, y.attempt)
+    send(handler, :answer)
+    %{a: a, b: b, x: x, y: y, stopper: stopper}
+  end
+
+  # A's `x` lapses in A's file, by the id the status named for A; B's `y`
+  # lapses in B's file, open for B on this BEAM; and B's `x` and A's `y`,
+  # the same ids in the other file, run on.
+  defp lapsed_apart!(%{a: a, b: b, x: x, y: y, stopper: stopper}) do
+    assert {:error, {:uncertain, @lapsed}} = AttemptWaiter.await(x.pid, x.close)
+    assert %{status: "failed", error_message: @lapsed} = row_in(a, x.execution_id)
+    assert %{state: "lapsed", boot_id: "boot_1"} = attempt_in(a, x.attempt)
+
+    assert_receive {:stopped, ^stopper}, @heard_ms
+    assert %{status: "failed", error_message: @lapsed} = row_in(b, y.execution_id)
+    assert %{state: "lapsed", boot_id: "boot_1"} = attempt_in(b, y.attempt)
+
+    assert %{status: "running"} = row_in(b, x.execution_id)
+    assert %{state: "running"} = attempt_in(b, x.attempt)
+    assert %{status: "running"} = row_in(a, y.execution_id)
+    assert %{state: "running"} = attempt_in(a, y.attempt)
+  end
+
   describe "misses" do
     test "three in a row lapse the last heard boot's running attempts once, publishing execution.lapsed",
          %{ctx: ctx} do
@@ -377,24 +459,19 @@ defmodule Opus.WorkerWatchTest do
       assert %{lapsed: true} = seen(watch)
     end
 
-    test "a worker service that cannot be reached is a miss, and one never heard from takes no watch" do
+    test "a worker service that cannot be reached is a miss, and one never heard from has no boot to lapse" do
       id = "wrk_unreached_#{System.unique_integer([:positive])}"
       endpoint = %{id: id, url: "http://127.0.0.1:19", reagents: nil}
       watch = watch!(endpoint, misses: 2)
 
-      # This BEAM's own unheard answers rise; the store's count does not,
-      # because a miss never takes a watch. There is no boot to lapse and
-      # no BEAM that ever heard one, so no row is opened at all — the
-      # key is this test's own, so what is measured is this test's run.
+      # The misses pass the threshold twice over, and nothing is lapsed:
+      # no status ever named a boot.
       wait_until(
-        fn -> match?(%{unheard: unheard} when unheard >= 4, seen(watch, id)) end,
+        fn -> match?(%{misses: misses} when misses >= 4, seen(watch, id)) end,
         @heard_ms
       )
 
-      assert %{boot: nil, attempts: [], misses: 0, lapsed: false, claimed: false} =
-               seen(watch, id)
-
-      assert Arca.JobClaims.read(instance(), "worker_watch", id) == {:error, :not_found}
+      assert %{boot: nil, attempts: [], lapsed: false} = seen(watch, id)
     end
 
     # The lapse's event retires the stream's delta counters after the row
@@ -468,91 +545,6 @@ defmodule Opus.WorkerWatchTest do
     end
   end
 
-  describe "the claimed watch" do
-    test "a miss records its count without renewing, and a takeover reads the same count", %{
-      ctx: ctx
-    } do
-      fixture = attached!(ctx, "boot_1")
-      endpoint = serve!([status("boot_1", [fixture.attempt])])
-      watch = watch!(endpoint, owner: "member_a")
-
-      wait_until(
-        fn -> match?(%{boot: "boot_1", misses: 0, claimed: true}, seen(watch)) end,
-        @heard_ms
-      )
-
-      # From here this BEAM hears nothing from the service. The first
-      # unheard request is held: the watch polls one request at a time, so
-      # every status it heard is written, renewal and all, and nothing of
-      # the miss is, while the request waits.
-      Worker.script!(self(), [{:hold, @not_a_status}, @not_a_status])
-      assert_receive {:status_held, handler}, 10_000
-      held = claim_row()
-      assert held.owner == "member_a"
-      assert claim_detail(held)["boot"] == "boot_1"
-      assert claim_detail(held)["misses"] == 0
-
-      send(handler, :answer)
-      wait_until(fn -> seen(watch).misses >= 1 end, @heard_ms, "a miss to be counted")
-
-      missed = claim_row()
-      assert missed.owner == "member_a"
-      assert missed.fence > held.fence, "the miss is written under a fence of its own"
-      assert claim_detail(missed)["misses"] >= 1
-      assert claim_detail(missed)["boot"] == "boot_1"
-
-      # The whole mechanism: the write landed and the lease did not move,
-      # so the watch runs out under a BEAM that cannot hear the service.
-      assert DateTime.compare(missed.lease_until, held.lease_until) == :eq
-
-      # A clean stop gives the row up with its evidence intact, and the
-      # next BEAM takes it over at the next fence reading the same
-      # count — the inheritance a partitioned successor depends on.
-      :ok = stop_supervised(watch)
-      released = claim_row()
-      assert released.owner == "member_a"
-      refute Arca.JobClaims.live?(instance(), released)
-
-      assert {:ok, taken} =
-               Arca.JobClaims.claim(instance(), "worker_watch", @service, "member_b", 10_000)
-
-      assert taken.owner == "member_b"
-      assert taken.fence > released.fence
-      assert claim_detail(taken) == claim_detail(released)
-    end
-  end
-
-  describe "a reopening" do
-    # The watch lives across openings and names its claims for the one
-    # that acts at each landing; a reopening is that name changing under
-    # it. The row the ended opening left is a predecessor's: its count and
-    # its grace stand.
-    test "a worker that stays down across it is lapsed when it would have been", %{ctx: ctx} do
-      fixture = attached!(ctx, "boot_1")
-      endpoint = serve!([status("boot_1", [fixture.attempt])])
-      watch = watch!(endpoint, owner: "opening_a", lease_ms: 300)
-
-      wait_until(
-        fn -> match?(%{boot: "boot_1", misses: 0, claimed: true}, seen(watch)) end,
-        @heard_ms
-      )
-
-      :sys.replace_state(watch, &%{&1 | fixed_owner: "opening_b"})
-      Worker.script!(self(), [@not_a_status])
-
-      # Past the ended opening's lease and its grace, the next opening
-      # takes the row over and goes on counting from what it inherits.
-      assert {:error, {:uncertain, @lapsed}} = AttemptWaiter.await(fixture.pid, fixture.close)
-      assert %{state: "lapsed", outcome: "uncertain", boot_id: "boot_1"} = attempt_row(fixture)
-
-      row = claim_row()
-      assert row.owner == "opening_b"
-      assert %{"boot" => "boot_1", "lapsed" => true, "misses" => misses} = claim_detail(row)
-      assert misses >= 3
-      assert %{boot: "boot_1", lapsed: true, claimed: true} = seen(watch)
-    end
-  end
-
   describe "a boot change" do
     test "lapses the old boot's attempts once, and the same status again lapses nothing more",
          %{ctx: ctx} do
@@ -584,23 +576,71 @@ defmodule Opus.WorkerWatchTest do
     end
   end
 
-  describe "ownership" do
-    test "a boot that does not own the control plane polls nothing and lapses nothing", %{
-      ctx: ctx
-    } do
+  describe "no CYFR acting" do
+    test "the watch polls its workers from its start, and lapses nothing in a CYFR none acts for",
+         %{ctx: ctx} do
       fixture = attached!(ctx, "boot_1")
-      endpoint = serve!([@not_a_status])
+      endpoint = serve!([status("boot_1", [fixture.attempt]), @not_a_status])
       :ok = Cyfr.Test.Lease.keep!()
       Arca.ControlPlane.record(instance(), :lost)
+      assert Enum.all?(Cyfr.Instances.open_instances(), &(Arca.ControlPlane.owner(&1) == :none))
       watch = watch!(endpoint)
 
-      refute_receive {:status_asked, _answer}, 6 * @poll_ms
-      refute Map.has_key?(:sys.get_state(watch).cyfrs, instance().id)
-      assert %{status: "running"} = row(fixture)
-
-      # Ownership regained, the next tick polls.
-      Arca.ControlPlane.record(instance(), :unclaimed)
       assert_receive {:status_asked, _answer}, @heard_ms
+
+      # The status is heard and the misses after it pass the threshold:
+      # the boot lapses, and a CYFR none acts for has nothing lapsed, its
+      # rows being its holder's to settle.
+      wait_until(
+        fn -> match?(%{boot: "boot_1", lapsed: true}, seen(watch)) end,
+        @heard_ms,
+        "the boot lapsed"
+      )
+
+      assert %{status: "running"} = row(fixture)
+      assert Process.alive?(fixture.pid)
+    end
+  end
+
+  describe "two CYFRs open" do
+    # A's attempt `x` runs on the boot the watch heard while A alone was
+    # open; then B opens holding the same ids, its `y` open on this BEAM.
+    test "a worker that misses past the threshold lapses each CYFR's own attempt in its own file",
+         %{ctx: ctx} do
+      ctx |> two_cyfrs!(@not_a_status) |> lapsed_apart!()
+    end
+
+    test "a status naming a new boot lapses each CYFR's own attempt in its own file",
+         %{ctx: ctx} do
+      ctx |> two_cyfrs!(status("boot_2")) |> lapsed_apart!()
+    end
+
+    test "the watch writes no job claim in either CYFR's file while it hears, misses and lapses",
+         %{ctx: ctx} do
+      a = instance()
+      b = open_b!()
+      x = attached!(ctx, "boot_1")
+      :ok = running!(ctx, b, x)
+      before = {job_claims(a), job_claims(b)}
+
+      # The status names `x` of each CYFR, as the worker names them.
+      heard =
+        status("boot_1", [], %{
+          attempts: [Wire.encode(a, x.attempt), Wire.encode(b, x.attempt)]
+        })
+
+      endpoint = serve!([heard, @not_a_status])
+      _watch = watch!(endpoint)
+
+      assert {:error, {:uncertain, @lapsed}} = AttemptWaiter.await(x.pid, x.close)
+
+      wait_until(
+        fn -> match?(%{status: "failed"}, row_in(b, x.execution_id)) end,
+        @heard_ms,
+        "B's attempt lapsed"
+      )
+
+      assert {job_claims(a), job_claims(b)} == before
     end
   end
 
@@ -667,17 +707,17 @@ defmodule Opus.WorkerWatchTest do
 
       Cyfr.Test.Settings.machine(:locus_runtime_watch_misses, 2)
       {:ok, pid} = WorkerWatch.start_link(workers: [], name: :configured_watch)
-      assert %{poll_ms: 5_000, misses: 2, lease_ms: 10_000} = :sys.get_state(pid)
+      assert %{poll_ms: 5_000, misses: 2} = :sys.get_state(pid)
       GenServer.stop(pid)
 
       Cyfr.Test.Settings.machine(:locus_runtime_watch_poll_ms, 2_000)
       {:ok, pid} = WorkerWatch.start_link(workers: [], name: :configured_watch)
-      assert %{poll_ms: 2_000, misses: 2, lease_ms: 4_000} = :sys.get_state(pid)
+      assert %{poll_ms: 2_000, misses: 2} = :sys.get_state(pid)
 
       # Read once: a value written after the start is not the watch's.
       Cyfr.Test.Settings.machine(:locus_runtime_watch_poll_ms, 3_000)
       send(pid, :poll)
-      assert %{poll_ms: 2_000, lease_ms: 4_000} = :sys.get_state(pid)
+      assert %{poll_ms: 2_000} = :sys.get_state(pid)
       GenServer.stop(pid)
     end
 

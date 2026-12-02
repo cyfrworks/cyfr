@@ -136,7 +136,7 @@ defmodule Cyfr.TwoWorkersTest do
       watch =
         start_supervised!({Opus.WorkerWatch, workers: [endpoint], poll_ms: 60_000, misses: 3})
 
-      wait_until(fn -> match?(%{boot: ^old_boot}, watch_seen(watch, ctx, endpoint.id)) end)
+      wait_until(fn -> match?(%{boot: ^old_boot}, watch_seen(watch, endpoint.id)) end)
 
       new_boot = RuntimeService.restart!()
       refute new_boot == old_boot
@@ -501,7 +501,7 @@ defmodule Cyfr.TwoWorkersTest do
         fn ->
           match?(
             %{boot: ^old_boot},
-            watch_seen(:two_workers_watch, ctx, RuntimeService.endpoint().id)
+            watch_seen(:two_workers_watch, RuntimeService.endpoint().id)
           )
         end,
         10_000,
@@ -621,10 +621,8 @@ defmodule Cyfr.TwoWorkersTest do
 
   defp row(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
 
-  # What the worker watch `watch` knows of worker `id` in the CYFR of
-  # `ctx`; nil before a poll of it landed there.
-  defp watch_seen(watch, ctx, id),
-    do: get_in(:sys.get_state(watch), [:cyfrs, ctx.instance.id, :seen, id])
+  # The worker watch `watch`'s view of worker `id`.
+  defp watch_seen(watch, id), do: get_in(:sys.get_state(watch), [:seen, id])
 
   # The runner that claimed the run's attempt, as its host calls present it.
   defp runner_of(ctx, id),
