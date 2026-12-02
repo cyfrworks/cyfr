@@ -122,6 +122,7 @@ defmodule Emissary.MCP.ActionCoverageTest do
 
   defp chain_context(_operation) do
     Context.enter_guest(%Context{
+      instance: Arca.Test.SuiteBoot.instance(),
       origin: :programmatic,
       user_id: "action_coverage_user",
       athanor_id: Sanctum.TestContext.athanor_id(),
