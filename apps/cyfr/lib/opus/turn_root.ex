@@ -232,7 +232,7 @@ defmodule Opus.TurnRoot do
       case Arca.TurnStorage.resume(Sanctum.Context.actor(ctx), Keyword.fetch!(opts, :turn_id), %{
              fence: Keyword.get(opts, :fence),
              grant: :stored,
-             verify: &Sanctum.ExecutionStanding.verify/1
+             verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
            }) do
         {:ok, turn} ->
           {:ok, keeper} =

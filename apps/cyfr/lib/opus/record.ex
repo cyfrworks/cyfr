@@ -464,7 +464,7 @@ defmodule Opus.Record do
   `{:error, {:payload_not_retained, reason}}` and nothing is admitted.
 
   The row is admitted under the grant, checked in the admission
-  transaction (`Sanctum.ExecutionStanding.verify/1`): a grant that does
+  transaction (`Sanctum.ExecutionStanding.verify/2`): a grant that does
   not stand admits nothing and is refused `{:error, :not_standing}`, a
   barrier's refusal (`Arca.Execution.barrier_refusal?/1`).
   """
@@ -572,7 +572,7 @@ defmodule Opus.Record do
                reservation: Keyword.get(opts, :reservation),
                payloads: payloads,
                grant: grant,
-               verify: &Sanctum.ExecutionStanding.verify/1
+               verify: &Sanctum.ExecutionStanding.verify(record.instance, &1)
              ],
              Keyword.take(opts, [
                :charge,
@@ -628,7 +628,7 @@ defmodule Opus.Record do
       when is_binary(execution_id) and is_binary(attempt) do
     Arca.ExecutionAttempts.renew(instance, attempt, lease_until(),
       grant: :stored,
-      verify: &Sanctum.ExecutionStanding.verify/1
+      verify: &Sanctum.ExecutionStanding.verify(instance, &1)
     )
   rescue
     e ->
@@ -655,7 +655,7 @@ defmodule Opus.Record do
   (`write_started/3`), required; and `:grant`, the grant the run was
   admitted under (the attempt's stored stamp when absent). A completion
   commits only under a grant that stands
-  (`Sanctum.ExecutionStanding.verify/1`). One whose athanor was archived
+  (`Sanctum.ExecutionStanding.verify/2`). One whose athanor was archived
   while the run was in flight is never recorded as a success: its attempt
   closes `uncertain` and the row failed, since what the run did may
   already have happened, and the answer is `{:error, :not_standing}`.
@@ -686,7 +686,7 @@ defmodule Opus.Record do
                Map.put(close, :payloads, List.wrap(staged)),
                record.attempt,
                grant: grant,
-               verify: &Sanctum.ExecutionStanding.verify/1
+               verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
              ) do
           {:ok, execution} ->
             questions_ended(record.instance, record.athanor_id, execution)

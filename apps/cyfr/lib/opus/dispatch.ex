@@ -568,7 +568,7 @@ defmodule Opus.Dispatch do
            claimant.fence,
            claimant.runner,
            grant: Keyword.fetch!(admitted.close.admission, :grant),
-           verify: &Sanctum.ExecutionStanding.verify/1
+           verify: &Sanctum.ExecutionStanding.verify(admitted.close.ctx.instance, &1)
          ) do
       :ok -> :ok
       {:error, reason} -> refuse(admitted, "the execution could not be claimed", reason)

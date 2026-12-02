@@ -73,7 +73,7 @@ defmodule Opus.Host do
        live as well: no cancel asked of it and its execution running.
 
   A grant stands while its athanor is active at the generation the run was
-  admitted under (`Sanctum.ExecutionStanding.verify/1`). An archive
+  admitted under (`Sanctum.ExecutionStanding.verify/2`). An archive
   retires it for good, whether or not the archive was heard: a call under
   it is `lost`, and one whose standing cannot be read is `unavailable`,
   with no effect.
@@ -540,7 +540,8 @@ defmodule Opus.Host do
     do: Attempt.call(caller.instance, caller.execution_id, caller, {:complete, outcome})
 
   @impl HostAPI
-  def fail(caller, outcome), do: Attempt.call(caller.instance, caller.execution_id, caller, {:fail, outcome})
+  def fail(caller, outcome),
+    do: Attempt.call(caller.instance, caller.execution_id, caller, {:fail, outcome})
 
   @impl HostAPI
   def push_deltas(caller, deltas),
@@ -708,7 +709,7 @@ defmodule Opus.Host do
            caller.fence,
            caller.runner,
            grant: :stored,
-           verify: &Sanctum.ExecutionStanding.verify/1
+           verify: &Sanctum.ExecutionStanding.verify(caller.instance, &1)
          ) do
       :ok -> :ok
       {:error, reason} when reason in [:database_error, :unavailable] -> {:error, :unavailable}
@@ -730,7 +731,7 @@ defmodule Opus.Host do
            attempt,
            holder,
            grant: :stored,
-           verify: &Sanctum.ExecutionStanding.verify/1
+           verify: &Sanctum.ExecutionStanding.verify(caller.instance, &1)
          ) do
       {:ok, until} -> {:ok, {:ok, DateTime.to_unix(until, :millisecond)}}
       :lost -> {:ok, :lost}

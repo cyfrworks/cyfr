@@ -165,7 +165,7 @@ defmodule Opus.Attempt do
   An attempt holds the grant its run was admitted under
   (`Prima.ExecutionGrant`), which its row stores. Every effect a call asks
   for is admitted only while that grant stands
-  (`Sanctum.ExecutionStanding.verify/1`), checked in the same transaction
+  (`Sanctum.ExecutionStanding.verify/2`), checked in the same transaction
   as the row's hold. Five effects write no row, and are checked in a
   read transaction that takes no write lock
   (`Arca.Repo.read_transaction/1`): a storage read, list or exists, an
@@ -1632,7 +1632,10 @@ defmodule Opus.Attempt do
   # The grant contract's inputs for this attempt's effects
   # (`Arca.ExecutionStanding`).
   defp standing(state),
-    do: [grant: state.grant || :missing, verify: &Sanctum.ExecutionStanding.verify/1]
+    do: [
+      grant: state.grant || :missing,
+      verify: &Sanctum.ExecutionStanding.verify(state.ctx.instance, &1)
+    ]
 
   defp run(:chain, state) do
     chain = %{
