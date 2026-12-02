@@ -190,9 +190,18 @@ defmodule Sanctum.TestContext do
     :ok
   end
 
-  @doc "The tasks `Sanctum.RunningTasks` holds registered for `request_id`."
-  def running_pids(request_id) do
-    for {^request_id, pid} <- :ets.lookup(Sanctum.RunningTasks, request_id), do: pid
+  @doc """
+  The tasks `Sanctum.RunningTasks` holds registered for `request_id` in
+  `instance`'s opening (the suite's by default): its rows are keyed by the
+  CYFR's id and activation beside the request id.
+  """
+  def running_pids(
+        %Prima.Instance{id: id, activation: activation} \\ SuiteBoot.instance(),
+        request_id
+      )
+      when is_binary(request_id) do
+    key = {id, activation, request_id}
+    for {^key, pid} <- :ets.lookup(Sanctum.RunningTasks, key), do: pid
   end
 
   @doc """
@@ -730,12 +739,13 @@ defmodule Sanctum.TestContext do
     account = account!(ctx.user_id, instance: ctx.instance)
     ref = if Prima.Confirmation.ref?(id), do: id, else: Prima.Confirmation.ref(id)
     binding = {:channel, "test-context-proof"}
+    entry = if Sanctum.address(ctx.instance, :loopback), do: :loopback, else: :proxy
 
     case Sanctum.SignIn.request(ctx.instance, :confirm, binding,
            ctx: interactive(ctx),
            ref: ref,
            identifier: account.identifier,
-           entry: :loopback
+           entry: entry
          ) do
       {:ok, %{request: request}} ->
         answer =
@@ -746,7 +756,7 @@ defmodule Sanctum.TestContext do
           )
 
         with {:ok, %{purpose: :confirm}} <-
-               Sanctum.SignIn.answer(ctx.instance, answer, binding, entry: :loopback) do
+               Sanctum.SignIn.answer(ctx.instance, answer, binding, entry: entry) do
           Arca.PendingConfirmations.get(Context.actor(ctx), ref)
         end
 

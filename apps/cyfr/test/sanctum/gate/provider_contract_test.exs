@@ -336,7 +336,7 @@ defmodule Sanctum.Gate.ProviderContractTest do
 
   # What a handler may learn from an actor: who and where, never how the
   # caller proved it or what it may do.
-  @actor_fields MapSet.new(Map.keys(Map.from_struct(%Prima.Actor{})))
+  @actor_fields MapSet.new(Map.keys(Map.from_struct(Prima.Actor.__struct__())))
 
   defp actor_only!(input, ctx, plane) do
     assert %Prima.Actor{} = input

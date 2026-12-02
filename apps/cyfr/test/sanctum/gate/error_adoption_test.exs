@@ -112,7 +112,15 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/compendium/builds/provider.ex" => 1,
     "apps/cyfr/lib/opus/record.ex" => 2,
     "apps/prima/lib/prima/arg.ex" => 2,
-    "apps/cyfr/lib/compendium/pull.ex" => 1
+    "apps/cyfr/lib/compendium/pull.ex" => 1,
+    # A file that will not open, said to the operator with the reason it
+    # gives; reached now that the scan follows a tool into the opening of
+    # its CYFR.
+    "apps/arca/lib/arca/instance.ex" => 1,
+    # A store that could not answer a schedule's read, said to the
+    # operator; reached now that the scan follows a tool into the
+    # scheduler.
+    "apps/cyfr/lib/opus/schedules/scheduler.ex" => 1
   }
 
   # module path => `inspect` calls inside a `raise` or an `IO` call whose
@@ -138,6 +146,9 @@ defmodule Sanctum.Gate.ErrorAdoptionTest do
     "apps/cyfr/lib/cyfr/bus.ex" => 2,
     # A payload module and the kinds it declares.
     "apps/cyfr/lib/cyfr/bus/payload.ex" => 3,
+    # A participant module that does not use `Prima.InstanceParticipant`,
+    # from the application's own compile-time list.
+    "apps/cyfr/lib/cyfr/instances.ex" => 1,
     # The resolver module the composition root installs, a literal of
     # `Cyfr.Application`.
     "apps/cyfr/lib/cyfr/instances/resolver.ex" => 1,

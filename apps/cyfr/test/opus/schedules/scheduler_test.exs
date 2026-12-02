@@ -249,6 +249,47 @@ defmodule Opus.Schedules.SchedulerTest do
     end
   end
 
+  # A CYFR still listed open whose file has already shut answers its reads
+  # `{:error, :instance_closed}`: its gate, registered here as closing, is
+  # what the scheduler lists, and Arca holds no pool for it.
+  test "a CYFR that closes as its rows are read is armed nothing, and the scheduler goes on" do
+    gone = closing_cyfr!()
+    assert gone in Cyfr.Instances.open_instances()
+
+    scheduler = scheduler!()
+    _ = :sys.get_state(scheduler)
+
+    send(scheduler, %Cyfr.Bus.InstanceEvent{kind: :opened, instance: gone})
+    send(scheduler, :retry_load)
+    assert %{timers: timers} = :sys.get_state(scheduler)
+    refute Enum.any?(timers, fn {_id, {_ref, _armed_for, cyfr}} -> cyfr == gone.id end)
+    assert Process.alive?(scheduler)
+  end
+
+  test "a timer, a fire, a recovery pass and a cast for a closed CYFR leave another CYFR's schedules armed",
+       %{ctx: ctx} do
+    schedule =
+      create_schedule(ctx, %{next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second)})
+
+    scheduler = scheduler!()
+    wait_until(fn -> Map.has_key?(:sys.get_state(scheduler).timers, schedule.id) end, 2_000)
+    armed = :sys.get_state(scheduler).timers[schedule.id]
+
+    gone = closing_cyfr!()
+    id = "sched_closed"
+
+    for message <- [{:fire, gone, id}, {:recheck, gone, id}, :recover_occurrences],
+        do: send(scheduler, message)
+
+    :ok = Scheduler.add(gone, id)
+    :ok = Scheduler.update(gone, id)
+    :ok = Scheduler.resume(gone, id)
+
+    mine = schedule.id
+    assert %{timers: %{^mine => ^armed}} = :sys.get_state(scheduler)
+    assert Process.alive?(scheduler)
+  end
+
   test "an old timer that fires behind the standing pass that replaced it leaves no timer the state does not hold",
        %{ctx: ctx} do
     script!([])
@@ -2359,4 +2400,29 @@ defmodule Opus.Schedules.SchedulerTest do
 
   # The suite's CYFR: the one every fixture's actor and context acts in.
   defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # A CYFR whose gate is closing and whose file has shut: listed open
+  # (`Cyfr.Instances.open_instances/0`), acting for nothing, and every read
+  # of its file `{:error, :instance_closed}`. Its gate goes with the test.
+  defp closing_cyfr! do
+    gone = %Prima.Instance{id: "closed-#{System.unique_integer([:positive])}", activation: "gone"}
+    test = self()
+
+    gate =
+      spawn_link(fn ->
+        {:ok, _} =
+          Registry.register(
+            Cyfr.Instances.Registry,
+            {:gate, gone.id},
+            {gone.activation, :closing}
+          )
+
+        send(test, :listed)
+        receive do: (:stop -> :ok)
+      end)
+
+    on_exit(fn -> send(gate, :stop) end)
+    assert_receive :listed
+    gone
+  end
 end

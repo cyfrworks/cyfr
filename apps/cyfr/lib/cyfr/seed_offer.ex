@@ -128,9 +128,9 @@ defmodule Cyfr.SeedOffer do
       {:noreply,
        renew_later(%{state | activation: activation, claim: claim, task: task, began: began})}
     else
-      # No opening acts, or the owner named for the claim is not the one
-      # that does.
-      refused when refused in [:none, {:error, :not_owner}] ->
+      # No opening acts, the owner named for the claim is not the one that
+      # does, or the CYFR closed before its claim was read.
+      refused when refused in [:none, {:error, :not_owner}, {:error, :instance_closed}] ->
         Logger.info("[Cyfr.SeedOffer] no opening of #{instance.id} acts; skipping its seed offer")
         next_or_stop(state, {:error, :not_owner})
 
@@ -188,10 +188,16 @@ defmodule Cyfr.SeedOffer do
       lost ->
         # The work may no longer write under this claim: it is stopped
         # first, and only then is the claim given up — unless a peer holds
-        # it, when there is nothing of this server's left to give.
+        # it, or the CYFR has closed, when there is nothing of this server's
+        # left to give.
         Logger.error("[Cyfr.SeedOffer] the seed_release claim was not renewed (#{lost(lost)})")
         state = stop_task(%{state | timer: nil})
-        state = if lost == :taken, do: %{state | claim: nil}, else: state
+
+        state =
+          if lost in [:taken, {:error, :instance_closed}],
+            do: %{state | claim: nil},
+            else: state
+
         stop(state, state.answer || {:error, :claim_lost})
     end
   end
@@ -288,6 +294,7 @@ defmodule Cyfr.SeedOffer do
   defp lost(:taken), do: "taken"
   defp lost(:lapsed), do: "lapsed"
   defp lost({:error, :database_error}), do: "unreadable"
+  defp lost({:error, :instance_closed}), do: "closed"
 
   # A third of the lease, so a renewal held up behind a slow store still
   # lands while the lease stands; one that does not land ends the offer.

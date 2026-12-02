@@ -59,6 +59,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     {:ok, %{execution: root, attempt: root_attempt}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_charge_row_#{System.unique_integer([:positive])}",
           reference: "#{@node}:1.0.0",
@@ -69,11 +70,12 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},
         grant: Cyfr.Test.AttemptFixtures.grant(@athanor),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: @user,
         athanor_id: @athanor,
         scope: :athanor,
@@ -137,7 +139,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     task = Task.async(fn -> call(ctx, auth, charge, lineage, holder_window_ms: 2_000) end)
     assert_receive {:before_handler, holder}, 10_000
-    actor = Prima.Actor.in_athanor(@athanor)
+    actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor)
 
     assert {:ok, [%{holder_deadline: due}]} =
              Arca.BudgetReservations.charges(actor, auth.budget.id)
@@ -185,10 +187,16 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
     assert %{charged: 0} =
-             Arca.BudgetReservations.lookup(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.lookup(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
 
     assert {:ok, []} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
   end
 
   # The authority is conjoined at the gate, inside the control-plane
@@ -200,23 +208,29 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     charge: charge,
     lineage: lineage
   } do
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    Cyfr.Test.Lease.keep!()
     before = Sanctum.TestContext.invoke_budget(auth)
-    Arca.ControlPlane.record(:lost)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
 
     # A stale owner admits no work: the gate's own refusal, before any handler.
     assert {:error,
             %Prima.Refusal{stage: :admission, class: :not_owner, reason: :control_plane_lost}} =
              call(ctx, auth, charge, lineage)
 
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     assert Sanctum.TestContext.invoke_budget(auth) == before
 
     assert %{charged: 0} =
-             Arca.BudgetReservations.lookup(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.lookup(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
 
     assert {:ok, []} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
   end
 
   # This member still believes it holds its slot (its cached standing)
@@ -239,10 +253,16 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
     assert %{charged: 0} =
-             Arca.BudgetReservations.lookup(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.lookup(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
 
     assert {:ok, []} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
   end
 
   # One decision, one row: a chain's call the gate refuses writes the one
@@ -255,7 +275,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   } do
     :ok =
       Arca.BudgetReservations.charge(
-        Prima.Actor.in_athanor(@athanor),
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
         auth.budget.id,
         %{charge | id: "other"},
         1
@@ -264,7 +284,10 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert {:error, %Prima.Refusal{stage: :admission}} = call(ctx, auth, charge, lineage)
 
     {:ok, rows} =
-      Arca.McpLog.list(Prima.Actor.in_athanor(@athanor), request_id: ctx.request_id, limit: 100)
+      Arca.McpLog.list(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+        request_id: ctx.request_id,
+        limit: 100
+      )
 
     assert [%{tool: "tincture_visibility", status: status}] = rows
     refute status == "success"
@@ -278,7 +301,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
   } do
     :ok =
       Arca.BudgetReservations.charge(
-        Prima.Actor.in_athanor(@athanor),
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
         auth.budget.id,
         %{charge | id: "other"},
         1
@@ -296,7 +319,10 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
     assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
 
     assert {:ok, [%{id: "other"}]} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
   end
 
   test "a call under the chain's attempt with no identity of its own holds a row of its own", %{
@@ -321,15 +347,21 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     # Charged for the call, released after it.
     assert %{charged: 0} =
-             Arca.BudgetReservations.lookup(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.lookup(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
 
     assert {:ok, []} =
-             Arca.BudgetReservations.charges(Prima.Actor.in_athanor(@athanor), auth.budget.id)
+             Arca.BudgetReservations.charges(
+               Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
+               auth.budget.id
+             )
 
     # The row is the authority: a full reservation refuses the call.
     :ok =
       Arca.BudgetReservations.charge(
-        Prima.Actor.in_athanor(@athanor),
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), @athanor),
         auth.budget.id,
         %{charge | id: "other"},
         1
