@@ -811,7 +811,7 @@ defmodule Sanctum.Dispatch do
          {:ok, cast} <- validate_chain_arguments(name, args),
          {:ok, target, server} <- in_chain_target(ctx, name, cast),
          {:ok, resource} <-
-           authority_step(authority, target, hold(ctx, authority, opts)) do
+           authority_step(ctx.instance, authority, target, hold(ctx, authority, opts)) do
       warn_on_description_drift(ctx, authority, resource)
 
       # The server row the transition was judged on is the one dispatch
@@ -845,10 +845,10 @@ defmodule Sanctum.Dispatch do
     end
   end
 
-  defp authority_step(authority, target, hold) do
+  defp authority_step(instance, authority, target, hold) do
     # Taken guarded: the slot's holder, this process, is watched from the
     # instant it holds it, so a stop inside the charge leaves no slot.
-    case Sanctum.Authority.step(authority, :call, target, hold) do
+    case Sanctum.Authority.step(instance, authority, :call, target, hold) do
       {:allow_tool, resource} ->
         {:ok, resource}
 
@@ -909,14 +909,24 @@ defmodule Sanctum.Dispatch do
               refused
           end
         after
-          Sanctum.Authority.release_invoke(authority.budget.id, Keyword.fetch!(opts, :slot))
+          Sanctum.Authority.release_invoke(
+            ctx.instance,
+            authority.budget.id,
+            Keyword.fetch!(opts, :slot)
+          )
+
           release_row(ctx, authority, opts)
         end
 
       {:error, reason} ->
         # The slot the transition charged goes back, and its guard with
         # it: the row refused it, or this member lost its slot.
-        Sanctum.Authority.release_invoke(authority.budget.id, Keyword.fetch!(opts, :slot))
+        Sanctum.Authority.release_invoke(
+          ctx.instance,
+          authority.budget.id,
+          Keyword.fetch!(opts, :slot)
+        )
+
         refused(opts, args, Refusals.admission(reason))
     end
   end
