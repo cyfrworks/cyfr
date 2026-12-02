@@ -111,7 +111,7 @@ defmodule Aqua.Notes do
   """
   @spec pinned_page(Context.t()) :: {:ok, String.t()} | {:error, :not_found}
   def pinned_page(%Context{} = ctx) do
-    case Sanctum.Tenancy.Athanors.get(Context.athanor!(ctx)) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, Context.athanor!(ctx)) do
       {:ok, _} -> {:ok, "about-you"}
       {:error, _} -> {:error, :not_found}
     end
@@ -730,14 +730,14 @@ defmodule Aqua.Notes do
   defp published(ctx, name, bytes, revision_read, closures) do
     actor = Sanctum.Context.actor(ctx)
 
-    with {:ok, slot} <- slot(),
+    with {:ok, slot} <- slot(ctx.instance),
          {:ok, staged} <- staged(Arca.Storage.stage(actor, "notes", bytes)) do
       change = %Arca.FencedPublication.Change{
         resource: {:document, actor.athanor_id, key(name)},
         staged: staged
       }
 
-      case Arca.FencedPublication.publish(change, revision_read, slot, closures) do
+      case Arca.FencedPublication.publish(ctx.instance, change, revision_read, slot, closures) do
         {:ok, revision} ->
           {:ok, revision}
 
@@ -752,16 +752,16 @@ defmodule Aqua.Notes do
     actor = Sanctum.Context.actor(ctx)
     change = %Arca.FencedPublication.Change{resource: {:document, actor.athanor_id, key(name)}}
 
-    with {:ok, slot} <- slot() do
-      case Arca.FencedPublication.remove(change, revision_read, slot, closures) do
+    with {:ok, slot} <- slot(ctx.instance) do
+      case Arca.FencedPublication.remove(ctx.instance, change, revision_read, slot, closures) do
         :ok -> :ok
         {:error, reason} -> {:error, publication_refusal(name, reason)}
       end
     end
   end
 
-  defp slot do
-    case Arca.ControlPlane.member_slot() do
+  defp slot(instance) do
+    case Arca.ControlPlane.member_slot(instance) do
       {:ok, slot} -> {:ok, slot}
       {:error, :not_owner} -> {:error, publication_refusal(nil, :not_owner)}
     end

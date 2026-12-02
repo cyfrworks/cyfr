@@ -1792,8 +1792,8 @@ hsts_checks() {
 tsnet_checks() {
   local name origin answer signed unsigned key why
   name="$(env_value CYFR_HOST)"
-  origin="$(cyfr_rpc 'IO.puts("ORIGIN=" <> Sanctum.address(:proxy))' | sed -n 's/^ORIGIN=//p' | tail -1)"
-  [ "$origin" = "https://$name" ] || fail "the proxy listener's address (Sanctum.address(:proxy)) is '$origin', not https://$name"
+  origin="$(cyfr_rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("ORIGIN=" <> Sanctum.address(instance, :proxy))' | sed -n 's/^ORIGIN=//p' | tail -1)"
+  [ "$origin" = "https://$name" ] || fail "the proxy listener's address (Sanctum.address(instance, :proxy)) is '$origin', not https://$name"
   ok "the home's browser address is https://$name"
   answer="$(fetched "$(probe_serve "$(mark)" "origin: https://$name")")"
   [ "$(jget "$answer" status)" = 200 ] || fail "MCP at https://$name refused its own origin: $answer"
@@ -2897,14 +2897,18 @@ print(env.get(sys.argv[1]) or "")' "$2" "$3"
 # value as JSON, or the case fails, an err result included.
 files_run() {
   local answer
-  answer="$(cyfr_rpc "{:ok, console} = Sanctum.Caller.establish({:session, \"$1\"}, entry: :loopback)
-    args = Jason.decode!(~S($3))
+  answer="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
     answer =
-      case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, \"execution/run\",
-             %{\"reference\" => \"r:local.files:1.0.0\", \"function\" => \"api#$2\", \"args\" => args}) do
-        {:ok, ran} -> %{ok: ran}
-        {:error, reason} -> %{error: inspect(reason)}
-      end
+      Arca.Instance.bind(instance, fn ->
+        {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$1\"}, entry: :loopback)
+        args = Jason.decode!(~S($3))
+
+        case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, \"execution/run\",
+               %{\"reference\" => \"r:local.files:1.0.0\", \"function\" => \"api#$2\", \"args\" => args}) do
+          {:ok, ran} -> %{ok: ran}
+          {:error, reason} -> %{error: inspect(reason)}
+        end
+      end)
     IO.puts(\"RAN=\" <> Jason.encode!(answer))" | sed -n 's/^RAN=//p' | tail -1)"
   printf '%s' "$answer" | python3 -I -c '
 import json, sys
@@ -2964,18 +2968,21 @@ runtime_case() {
   step "the person's athanor reads filled, as the sign-in's fill leaves it"
   # Polled through the product's own reading (Sanctum.Provisioning.status/1)
   # under one deadline; nothing but :ready lets the runs start.
-  fill="$(cyfr_rpc "{:ok, ctx} = Sanctum.Caller.establish({:session, \"$token\"}, entry: :loopback)
-    deadline = System.monotonic_time(:millisecond) + 120_000
-    settle = fn settle ->
-      case Sanctum.Provisioning.status(ctx) do
-        :filling ->
-          if System.monotonic_time(:millisecond) < deadline,
-            do: (Process.sleep(250); settle.(settle)),
-            else: :filling
-        other -> other
+  fill="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
+    Arca.Instance.bind(instance, fn ->
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback)
+      deadline = System.monotonic_time(:millisecond) + 120_000
+      settle = fn settle ->
+        case Sanctum.Provisioning.status(ctx) do
+          :filling ->
+            if System.monotonic_time(:millisecond) < deadline,
+              do: (Process.sleep(250); settle.(settle)),
+              else: :filling
+          other -> other
+        end
       end
-    end
-    IO.puts(\"FILL=#{settle.(settle)}\")" | sed -n 's/^FILL=//p')"
+      IO.puts(\"FILL=#{settle.(settle)}\")
+    end)" | sed -n 's/^FILL=//p')"
   [ "$fill" = ready ] || fail "the person's athanor reads '${fill:-nothing}', not ready, within 120 s of the sign-in"
   ok "the athanor reads ready"
 
@@ -2983,15 +2990,18 @@ runtime_case() {
   # The plan, its preview and the commit (Sanctum.Consent), for the
   # person's interactive origin: the grant every run of the reagent is
   # admitted under.
-  granted="$(cyfr_rpc "{:ok, console} = Sanctum.Caller.establish({:session, \"$token\"}, entry: :loopback)
-    ctx = %{console | origin: :interactive}
-    decisions = %{ref: \"r:local.files\", origins: [:interactive]}
-    {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: \"r:local.files\"})
-    {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-    {:ok, %{revision: revision}} = Sanctum.Consent.Commit.commit(ctx, %{decisions: decisions,
-      plan_token: plan.plan_token, proof: preview.proof, commit_digest: preview.commit_digest,
-      expected_consent_revision: plan.expected_consent_revision})
-    IO.puts(\"GRANTED=#{revision}\")" | sed -n 's/^GRANTED=//p')"
+  granted="$(cyfr_rpc "[instance] = Cyfr.Instances.open_instances()
+    Arca.Instance.bind(instance, fn ->
+      {:ok, console} = Sanctum.Caller.establish(instance, {:session, \"$token\"}, entry: :loopback)
+      ctx = %{console | origin: :interactive}
+      decisions = %{ref: \"r:local.files\", origins: [:interactive]}
+      {:ok, plan} = Sanctum.Consent.Plan.plan(ctx, %{ref: \"r:local.files\"})
+      {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
+      {:ok, %{revision: revision}} = Sanctum.Consent.Commit.commit(ctx, %{decisions: decisions,
+        plan_token: plan.plan_token, proof: preview.proof, commit_digest: preview.commit_digest,
+        expected_consent_revision: plan.expected_consent_revision})
+      IO.puts(\"GRANTED=#{revision}\")
+    end)" | sed -n 's/^GRANTED=//p')"
   [ -n "$granted" ] || fail "the consent walk for r:local.files committed nothing"
   ok "r:local.files is granted at consent revision $granted"
 

@@ -89,7 +89,8 @@ defmodule Compendium.ShippedCanvasTest do
     ship!(seed, &next/1)
 
     for {name, version} <- @shipped do
-      assert Compendium.Provenance.shipped_versions("t", name) == {:ok, [next(version), version]}
+      assert Compendium.Provenance.shipped_versions(Arca.Test.SuiteBoot.instance(), "t", name) ==
+               {:ok, [next(version), version]}
     end
 
     assert canvases!(ctx) == for({name, version} <- @shipped, do: {name, version, true})

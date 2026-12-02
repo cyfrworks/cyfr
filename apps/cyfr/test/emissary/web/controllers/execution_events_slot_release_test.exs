@@ -15,6 +15,7 @@ defmodule Emissary.Web.ExecutionEventsSlotReleaseTest do
 
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.sse:0.1.0",
@@ -28,7 +29,7 @@ defmodule Emissary.Web.ExecutionEventsSlotReleaseTest do
 
     {:ok, _event} =
       Arca.ExecutionEvents.append(
-        Prima.Actor.in_athanor(execution.athanor_id),
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), execution.athanor_id),
         execution.id,
         "execution.completed",
         data: %{"status" => "completed"}

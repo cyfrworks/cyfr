@@ -38,6 +38,7 @@ defmodule Cyfr.CancelIsolationTest do
 
       foreign_ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "user_a",
           permissions: [:storage_read, :execute],
           athanor_id: "ath_a",
@@ -86,6 +87,7 @@ defmodule Cyfr.CancelIsolationTest do
 
       owner_ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "user_b",
           permissions: [:storage_read, :execute],
           athanor_id: "ath_b",
@@ -114,13 +116,15 @@ defmodule Cyfr.CancelIsolationTest do
   end
 
   # Spawn a process that registers itself in Opus.Registry under the
-  # given id (mimicking a live execution) and idles until killed.
+  # given id, as a running execution of the suite's CYFR registers, and
+  # idles until killed.
   defp register_fake_execution(execution_id) do
     test_pid = self()
+    entry = {Arca.Test.SuiteBoot.instance(), :running}
 
     target =
       spawn(fn ->
-        {:ok, _} = Registry.register(Opus.Registry, execution_id, %{})
+        {:ok, _} = Registry.register(Opus.Registry, execution_id, entry)
         send(test_pid, :registered)
         Process.sleep(:infinity)
       end)

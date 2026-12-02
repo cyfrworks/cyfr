@@ -133,9 +133,10 @@ defmodule Arca.Instance.OfflineTest do
 
                  send(
                    self(),
-                   {:written, Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), slot),
+                   {:written,
+                    Arca.SecurityTransitions.mark_restore(Arca.Test.Actor.platform(), slot),
                     Arca.CipherRotation.swap(
-                      Prima.Actor.system(),
+                      Arca.Test.Actor.platform(),
                       :webhooks,
                       "wh_offline",
                       "sealed-before",

@@ -60,7 +60,7 @@ defmodule Cyfr.ChildCancelPointsTest do
     test_path =
       Path.join(System.tmp_dir!(), "child_cancel_points_#{System.unique_integer([:positive])}")
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     # An athanor of its own: the kills counted against it are this test's.
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
@@ -283,12 +283,18 @@ defmodule Cyfr.ChildCancelPointsTest do
   # Every call of `callbacks` the tree under `root_id` makes is held on
   # the wire, each told as `{:held_by, callback, id, conn}`.
   defp hold_calls!(root_id, callbacks) do
+    instance = Arca.Test.SuiteBoot.instance()
+
     _ref =
       TwoServices.Wire.hold(
         TwoServices.watch!(),
         fn %{callback: callback, fields: %{execution_id: id}} ->
+          # The matcher runs in the request's process, which no CYFR binds.
           callback in callbacks and
-            match?(%{root_execution_id: ^root_id}, Arca.Repo.get(Arca.Schemas.Execution, id))
+            match?(
+              %{root_execution_id: ^root_id},
+              Arca.Instance.bind(instance, fn -> Arca.Repo.get(Arca.Schemas.Execution, id) end)
+            )
         end,
         holder: self(),
         notify: fn call, conn -> {:held_by, call.callback, call.fields.execution_id, conn} end
@@ -392,8 +398,13 @@ defmodule Cyfr.ChildCancelPointsTest do
   # Nothing of `ids` is left: no attempt or waiter on CYFR's side, and the
   # runner's service holds none of their attempts.
   defp assert_stopped(runner, ids) do
+    instance = Arca.Test.SuiteBoot.instance()
+
     live = fn ->
-      Enum.filter(ids, &(Attempt.whereis(&1) != nil or Registry.lookup(Opus.Registry, &1) != []))
+      Enum.filter(
+        ids,
+        &(Attempt.whereis(instance, &1) != nil or Registry.lookup(Opus.Registry, &1) != [])
+      )
     end
 
     try do

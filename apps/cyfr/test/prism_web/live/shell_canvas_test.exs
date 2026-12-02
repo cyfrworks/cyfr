@@ -45,11 +45,11 @@ defmodule PrismWeb.ShellCanvasTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_canvas_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -107,7 +107,7 @@ defmodule PrismWeb.ShellCanvasTest do
     if Keyword.get(opts, :granted, true),
       do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:#{publisher}.#{name}")
 
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
 
@@ -141,7 +141,7 @@ defmodule PrismWeb.ShellCanvasTest do
       end)
 
     true = cleared in [:ok, {:error, :not_found}]
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   # A canvas version, granted as the person would grant it unless
@@ -193,7 +193,7 @@ defmodule PrismWeb.ShellCanvasTest do
       Arca.Overlay.drop_unit(actor, ["entries", "local", "t", name, version])
 
     :ok = Arca.EntryStorage.delete_entry(actor, name, version, "local", "t")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   # The canvas `name`'s versions document, as a glass's validation leaves it.
@@ -261,6 +261,7 @@ defmodule PrismWeb.ShellCanvasTest do
   # The person's own context, as another of their sessions holds it.
   defp person(user, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.user_id,
       athanor_id: athanor.id,
       permissions: Sanctum.Context.person_permissions(),
@@ -322,7 +323,11 @@ defmodule PrismWeb.ShellCanvasTest do
       )
   end
 
-  defp verify(bearer), do: Sanctum.TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+  defp verify(bearer),
+    do:
+      Sanctum.TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), bearer,
+        entry: :loopback
+      )
 
   defp past?(at), do: DateTime.compare(at, DateTime.utc_now()) == :lt
 
@@ -346,7 +351,7 @@ defmodule PrismWeb.ShellCanvasTest do
     hashes = Arca.Repo.all(from(s in sessions, select: s.token_hash))
     assert hashes != []
     Arca.Repo.update_all(sessions, set: [expires_at: DateTime.add(DateTime.utc_now(), -60)])
-    Enum.each(hashes, &Sanctum.Caller.invalidate_hash/1)
+    Enum.each(hashes, &Sanctum.Caller.invalidate_hash(Arca.Test.SuiteBoot.instance(), &1))
   end
 
   # The frame credential's lifetime, installed beside whatever the run
@@ -556,7 +561,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-shell-canvas-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
@@ -567,7 +572,7 @@ defmodule PrismWeb.ShellCanvasTest do
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
   end
 
   # Two canvases with working versions, `main` on markets and `work` on
@@ -723,7 +728,9 @@ defmodule PrismWeb.ShellCanvasTest do
       assert reply["canvas"]["data_path"] == Prima.TinctureWire.data_path(main.id)
 
       assert {:ok, %{frame_id: frame_id, mode: :live}} =
-               Sanctum.TinctureAuth.verify_frame_credential(reply["credential"], entry: :loopback)
+               Sanctum.TinctureAuth.verify_frame_credential(
+                 Arca.Test.SuiteBoot.instance(),
+                 reply["credential"], entry: :loopback)
 
       assert frame_id == main.id
       refute render(view) =~ reply["credential"]
@@ -2858,7 +2865,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "an app the person's listing does not hold opens nothing: another person's, another publisher's, or none",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       {:ok, other} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           name: "elsewhere",
           slug: "elsewhere-#{System.unique_integer([:positive])}",
           owner_user_id: "user_elsewhere",
@@ -4511,11 +4518,11 @@ defmodule PrismWeb.ShellCanvasTest do
       Process.cancel_timer(assigns(view).write_timer)
 
       # The store refuses every write while its root is a file.
-      original = Application.fetch_env!(:arca, :base_path)
+      {:local, original} = Application.fetch_env!(:arca, :test_storage)
       blocked = Path.join(original, "arrange-blocked-#{System.unique_integer([:positive])}")
       File.write!(blocked, "not a directory")
 
-      Prima.Test.Env.with_app_env(:arca, :base_path, blocked, fn ->
+      Prima.Test.Env.with_app_env(:arca, :test_storage, {:local, blocked}, fn ->
         for attempt <- 1..5 do
           written!(view)
           assert assigns(view).pending != [], "attempt #{attempt}"

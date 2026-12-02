@@ -106,8 +106,8 @@ defmodule Aqua.ThreadList do
 
     with {:ok, threads} <- windows(actor, windows, query),
          {:ok, person} <- Listing.person(actor),
-         {:ok, shared} <- shared(user_id, kind),
-         {:ok, items} <- items(actor, Users.public_name(person), threads) do
+         {:ok, shared} <- shared(ctx.instance, user_id, kind),
+         {:ok, items} <- items(actor, Users.public_name(ctx.instance, person), threads) do
       shared =
         for listing <- shared,
             titled?(listing.title, title),
@@ -128,8 +128,8 @@ defmodule Aqua.ThreadList do
     end)
   end
 
-  defp shared(_user_id, :workspace), do: {:ok, []}
-  defp shared(user_id, _kind), do: Sanctum.SharedThreads.listed(user_id)
+  defp shared(_instance, _user_id, :workspace), do: {:ok, []}
+  defp shared(instance, user_id, _kind), do: Sanctum.SharedThreads.listed(instance, user_id)
 
   defp bounded(nil), do: nil
   defp bounded(title) when is_binary(title), do: String.slice(title, 0, @title_max)

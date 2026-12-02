@@ -19,13 +19,14 @@ defmodule Arca.RetentionTest do
   alias Arca.{StorageProjectionChanges, StorageProjectionRoots, StorageUnits}
 
   setup tags do
-    # Use a test-specific base path for file-based operations (blobs)
+    # Use a test-specific storage root for file-based operations (blobs)
     rand_id = System.unique_integer([:positive])
     test_path = Path.join(System.tmp_dir!(), "retention_test_#{rand_id}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     Cyfr.Test.Sandbox.setup!(tags)
+    instance = Arca.Test.SuiteBoot.instance()
 
     # A unique athanor per test: retention is per athanor, so a unique id
     # isolates each test's rows from every other's.
@@ -33,6 +34,7 @@ defmodule Arca.RetentionTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: instance,
         user_id: "retention_test_user_#{rand_id}",
         namespace: "retention_test_user_#{rand_id}",
         athanor_id: athanor,
@@ -45,19 +47,23 @@ defmodule Arca.RetentionTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
-    {:ok, ctx: ctx, actor: Sanctum.Context.actor(ctx), system: system_actor(athanor)}
+    {:ok,
+     instance: instance,
+     ctx: ctx,
+     actor: Sanctum.Context.actor(ctx),
+     system: system_actor(instance, athanor)}
   end
 
   # The actor the scheduler hands each athanor: the server's own, inside
   # that one athanor.
-  defp system_actor(athanor) do
+  defp system_actor(instance, athanor) do
     Sanctum.Context.actor(
-      Sanctum.Context.internal(
+      Sanctum.Context.internal(instance,
         user_id: "_retention",
         athanor_id: athanor,
         scope: :athanor,
@@ -145,10 +151,17 @@ defmodule Arca.RetentionTest do
   end
 
   describe "default_class/1" do
-    test "a webhook's, the server's own, and everything else" do
-      assert Retention.default_class(%Prima.Actor{user_id: "webhook:wh_1"}) == "webhook"
-      assert Retention.default_class(%Prima.Actor{user_id: "usr_1", system: true}) == "system"
-      assert Retention.default_class(%Prima.Actor{user_id: "usr_1"}) == "api"
+    test "a webhook's, the server's own, and everything else", %{instance: instance} do
+      assert Retention.default_class(%Prima.Actor{instance: instance, user_id: "webhook:wh_1"}) ==
+               "webhook"
+
+      assert Retention.default_class(%Prima.Actor{
+               instance: instance,
+               user_id: "usr_1",
+               system: true
+             }) == "system"
+
+      assert Retention.default_class(%Prima.Actor{instance: instance, user_id: "usr_1"}) == "api"
     end
   end
 
@@ -183,21 +196,33 @@ defmodule Arca.RetentionTest do
       assert settings["builds"] == 3
     end
 
-    test "an athanor with no athanor row sets and reads its own settings" do
+    test "an athanor with no athanor row sets and reads its own settings", %{instance: instance} do
       # The settings are the storage layer's own row, not a column of the
       # athanor's: nothing about the athanor row is asked for.
-      actor = %Prima.Actor{athanor_id: "ath_rowless_#{System.unique_integer([:positive])}"}
+      actor = %Prima.Actor{
+        instance: instance,
+        athanor_id: "ath_rowless_#{System.unique_integer([:positive])}"
+      }
 
       assert {:ok, %{"executions" => 10_000}} = Retention.get_settings(actor)
       assert {:ok, %{"executions" => 5}} = Retention.set_settings(actor, %{"executions" => 5})
       assert {:ok, %{"executions" => 5}} = Retention.get_settings(actor)
     end
 
-    test "settings are isolated across athanors" do
+    test "settings are isolated across athanors", %{instance: instance} do
       # Within an athanor, members share settings (one config); the isolation
       # boundary is the athanor, not the user.
-      a = %Prima.Actor{athanor_id: "ath_a_#{System.unique_integer([:positive])}", user_id: "u1"}
-      b = %Prima.Actor{athanor_id: "ath_b_#{System.unique_integer([:positive])}", user_id: "u2"}
+      a = %Prima.Actor{
+        instance: instance,
+        athanor_id: "ath_a_#{System.unique_integer([:positive])}",
+        user_id: "u1"
+      }
+
+      b = %Prima.Actor{
+        instance: instance,
+        athanor_id: "ath_b_#{System.unique_integer([:positive])}",
+        user_id: "u2"
+      }
 
       {:ok, _} = Retention.set_settings(a, %{"executions" => 5})
       {:ok, _} = Retention.set_settings(b, %{"executions" => 15})
@@ -243,8 +268,12 @@ defmodule Arca.RetentionTest do
       assert {:error, :database_error} = Retention.get_settings(actor)
     end
 
-    test "an actor with no athanor is refused" do
-      for nobody <- [%Prima.Actor{}, %Prima.Actor{athanor_id: ""}, %Prima.Actor{scope: :platform}] do
+    test "an actor with no athanor is refused", %{instance: instance} do
+      for nobody <- [
+            %Prima.Actor{instance: instance},
+            %Prima.Actor{instance: instance, athanor_id: ""},
+            %Prima.Actor{instance: instance, scope: :platform}
+          ] do
         assert {:error, :no_athanor} = Retention.get_settings(nobody)
         assert {:error, :no_athanor} = Retention.set_settings(nobody, %{"executions" => 5})
         assert {:error, :no_athanor} = Retention.cleanup(nobody, "executions")
@@ -449,7 +478,7 @@ defmodule Arca.RetentionTest do
 
   describe "cleanup/3 decisions" do
     test "deletes the athanor's decisions older than the value in days, and no others",
-         %{actor: actor} do
+         %{instance: instance, actor: actor} do
       decision = fn days_ago ->
         Prima.Decision.new(
           call_id: "call_retention_#{System.unique_integer([:positive])}",
@@ -467,7 +496,7 @@ defmodule Arca.RetentionTest do
       host_old = %{decision.(120) | admission: :refused, refusal_class: :unauthenticated}
       :ok = Arca.DecisionLog.append(actor, old)
       :ok = Arca.DecisionLog.append(actor, recent)
-      :ok = Arca.DecisionLog.append(nil, host_old)
+      :ok = Arca.DecisionLog.append(instance, host_old)
 
       assert Retention.Decisions.default() == 90
       assert {:ok, 1} = Retention.cleanup(actor, "decisions_days", dry_run: true)
@@ -476,7 +505,7 @@ defmodule Arca.RetentionTest do
       assert {:error, :not_found} = Arca.DecisionLog.get(actor, old.call_id)
       assert {:ok, _} = Arca.DecisionLog.get(actor, recent.call_id)
 
-      admin = %{Prima.Actor.system() | platform_admin: true}
+      admin = %{Prima.Actor.system(instance) | platform_admin: true}
       assert {:ok, _} = Arca.DecisionLog.get_global(admin, host_old.call_id)
     end
   end
@@ -563,6 +592,7 @@ defmodule Arca.RetentionTest do
 
   describe "cleanup_athanor/2" do
     test "refuses every actor but the server's own inside one athanor", %{
+      instance: instance,
       actor: member,
       system: system
     } do
@@ -571,7 +601,7 @@ defmodule Arca.RetentionTest do
       assert {:error, :forbidden} = Retention.cleanup_athanor(%{system | scope: :platform})
       assert {:error, :no_athanor} = Retention.cleanup_athanor(%{system | athanor_id: nil})
       assert {:error, :no_athanor} = Retention.cleanup_athanor(%{system | athanor_id: ""})
-      assert {:error, :no_athanor} = Retention.cleanup_athanor(Prima.Actor.system())
+      assert {:error, :no_athanor} = Retention.cleanup_athanor(Prima.Actor.system(instance))
     end
 
     test "prunes each kind by the athanor's own settings, per athanor not per member", %{
@@ -600,7 +630,11 @@ defmodule Arca.RetentionTest do
       end
 
       # Another athanor's rows are not this athanor's to prune.
-      other = %Prima.Actor{athanor_id: actor.athanor_id <> "_other", user_id: "u9"}
+      other = %Prima.Actor{
+        instance: actor.instance,
+        athanor_id: actor.athanor_id <> "_other",
+        user_id: "u9"
+      }
 
       for i <- 1..3,
           do: create_execution_with_timestamp(other, "other_#{i}", "2025-01-0#{i}T10:00:00Z")
@@ -623,11 +657,12 @@ defmodule Arca.RetentionTest do
     end
 
     test "a failing kind leaves the others running, and is reported", %{
+      instance: instance,
       actor: actor,
       system: system
     } do
-      Arca.ControlPlane.record(:lost)
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      :ok = Cyfr.Test.Lease.keep!(instance)
+      :ok = Arca.ControlPlane.record(instance, :lost)
 
       for i <- 1..3 do
         create_execution_with_timestamp(actor, "exec_#{i}", "2025-01-0#{i}T10:00:00Z")
@@ -684,7 +719,7 @@ defmodule Arca.RetentionTest do
   defp drop_settings!, do: Arca.Repo.query!("DROP TABLE retention_settings")
 
   defp executions(actor),
-    do: Arca.Execution.list(Prima.Actor.in_athanor(actor.athanor_id), limit: 100)
+    do: Arca.Execution.list(Prima.Actor.in_athanor(actor.instance, actor.athanor_id), limit: 100)
 
   defp create_execution_with_timestamp(actor, id, timestamp, status \\ "completed") do
     {:ok, dt, _} = DateTime.from_iso8601(timestamp)

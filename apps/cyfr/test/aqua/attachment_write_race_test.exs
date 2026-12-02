@@ -10,6 +10,8 @@ defmodule Aqua.AttachmentWriteRaceTest do
   """
 
   use ExUnit.Case, async: false
+
+  alias Cyfr.Test.Instances
   alias Sanctum.Context
 
   defmodule ParkedPut do
@@ -46,7 +48,8 @@ defmodule Aqua.AttachmentWriteRaceTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     previous =
-      for key <- [:storage_adapter, :base_path], do: {key, Application.fetch_env(:arca, key)}
+      for key <- [:test_storage_adapter, :test_storage],
+          do: {key, Application.fetch_env(:arca, key)}
 
     base = Path.join(System.tmp_dir!(), "astra_w4d_attach_#{System.unique_integer([:positive])}")
 
@@ -62,8 +65,8 @@ defmodule Aqua.AttachmentWriteRaceTest do
       File.rm_rf!(base)
     end)
 
-    Application.put_env(:arca, :storage_adapter, ParkedPut)
-    Application.put_env(:arca, :base_path, base)
+    Application.put_env(:arca, :test_storage_adapter, ParkedPut)
+    Application.put_env(:arca, :test_storage, {:local, base})
     :persistent_term.put({ParkedPut, :owner}, self())
     Cyfr.Test.Sandbox.stop_work_on_exit()
     n = System.unique_integer([:positive])
@@ -84,6 +87,7 @@ defmodule Aqua.AttachmentWriteRaceTest do
     [a, b] =
       for session <- ["first", "second"] do
         Context.build(
+          instance: Instances.a(),
           user_id: person.id,
           athanor_id: athanor.id,
           provider: "github",

@@ -35,20 +35,21 @@ defmodule Aqua.Reading do
   when the store holds every value that reads, `{:error, :invalid}` when
   the report holds none that does.
   """
-  @spec put(String.t(), map()) :: :ok | {:error, term()}
-  def put(user_id, report) when is_binary(user_id) and is_map(report) do
+  @spec put(Prima.Instance.t(), String.t(), map()) :: :ok | {:error, term()}
+  def put(%Prima.Instance{} = instance, user_id, report)
+      when is_binary(user_id) and is_map(report) do
     kept = for {key, valid?} <- @keys, valid?.(report[key]), into: %{}, do: {key, report[key]}
 
-    if kept == %{}, do: {:error, :invalid}, else: keep(user_id, kept)
+    if kept == %{}, do: {:error, :invalid}, else: keep(instance, user_id, kept)
   end
 
-  defp keep(user_id, kept) do
-    with {:ok, user} <- Users.get(user_id) do
+  defp keep(instance, user_id, kept) do
+    with {:ok, user} <- Users.get(instance, user_id) do
       stored = Users.prefs(user)
 
       if Enum.all?(kept, fn {key, value} -> stored[key] == value end),
         do: :ok,
-        else: with({:ok, _user} <- Users.put_prefs(user, kept), do: :ok)
+        else: with({:ok, _user} <- Users.put_prefs(instance, user, kept), do: :ok)
     end
   end
 

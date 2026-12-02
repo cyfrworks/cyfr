@@ -13,8 +13,8 @@ defmodule Cyfr.SecurityTest do
   setup tags do
     # Use a test-specific base path to avoid state leaking between tests
     test_path = Path.join(System.tmp_dir!(), "runtime_security_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     # Every execution roots under a profile's consent: bootstrap mints one
     # through the production DB source, and the loader reads it back.
@@ -26,6 +26,7 @@ defmodule Cyfr.SecurityTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "sec_test_user_#{rand_id}",
         # Unique athanor per test: executions are athanor-scoped (shared within
         # a tenant), so isolation between tests — and the cross-tenant checks
@@ -62,9 +63,9 @@ defmodule Cyfr.SecurityTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     {:ok, ctx: ctx, test_path: test_path, ref: @test_ref}
@@ -102,6 +103,7 @@ defmodule Cyfr.SecurityTest do
       # A different tenant cannot see the execution (tenant boundary enforced)
       other_ctx =
         Context.build(
+          instance: ctx.instance,
           user_id: "other-user-#{:rand.uniform(10000)}",
           athanor_id: "ath_other_#{:rand.uniform(10000)}",
           permissions: [:execute, :storage_read],
@@ -137,6 +139,7 @@ defmodule Cyfr.SecurityTest do
       # A different tenant sees none of this athanor's executions.
       other_ctx =
         Context.build(
+          instance: ctx.instance,
           user_id: "other-user-#{:rand.uniform(10000)}",
           athanor_id: "ath_other_#{:rand.uniform(10000)}",
           permissions: [:execute, :storage_read],
@@ -158,6 +161,7 @@ defmodule Cyfr.SecurityTest do
       # A different tenant cannot cancel (tenant boundary enforced)
       other_ctx =
         Context.build(
+          instance: ctx.instance,
           user_id: "other-user-#{:rand.uniform(10000)}",
           athanor_id: "ath_other_#{:rand.uniform(10000)}",
           permissions: [:execute, :storage_read],

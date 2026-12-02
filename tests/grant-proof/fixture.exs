@@ -95,318 +95,324 @@ require Ecto.Query
 # browser address (tests/release-boot/fixture.exs `person`): each is
 # established at the proxy listener.
 fn args ->
-  answer = fn map -> "GRANT=" <> Jason.encode!(map) end
+  # The one CYFR this release has open: every command binds to it.
+  [instance] = Cyfr.Instances.open_instances()
 
-  person_ctx = fn user_id ->
-    {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+  Arca.Instance.bind(instance, fn ->
+    answer = fn map -> "GRANT=" <> Jason.encode!(map) end
 
-    ctx =
-      Sanctum.Context.build(
-        user_id: user.id,
-        email: user.email,
-        provider: "github",
-        athanor_id: nil,
-        permissions: Sanctum.Context.person_permissions()
-      )
+    person_ctx = fn user_id ->
+      {:ok, user} = Sanctum.Tenancy.Users.get(instance, user_id)
 
-    {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
-    # A person at Prism: the path a frame, a page and the console admit on.
-    %{ctx | origin: :interactive}
-  end
+      ctx =
+        Sanctum.Context.build(
+          instance: instance,
+          user_id: user.id,
+          email: user.email,
+          provider: "github",
+          athanor_id: nil,
+          permissions: Sanctum.Context.person_permissions()
+        )
 
-  # The one active owner profile of `ref`.
-  owner = fn ctx, ref ->
-    {:ok, profiles} = Sanctum.Consent.profiles(ctx, ref)
-    Enum.find(profiles, &(&1.kind == :owner and &1.status == :active))
-  end
-
-  admit = fn ctx, ref ->
-    case Opus.authority_for(ctx, :default, ref) do
-      {:ok, authority} -> %{admitted: true, consent_id: authority.consent_id}
-      {:error, {tag, _payload}} when is_atom(tag) -> %{admitted: false, refusal: tag}
-      {:error, reason} -> %{admitted: false, refusal: inspect(reason)}
+      {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
+      # A person at Prism: the path a frame, a page and the console admit on.
+      %{ctx | origin: :interactive}
     end
-  end
 
-  # What a refusal is called on the wire: its tag.
-  tag = fn
-    {tag, _payload} when is_atom(tag) -> Atom.to_string(tag)
-    tag when is_atom(tag) -> Atom.to_string(tag)
-    other -> Prima.LoggerContext.shape(other)
-  end
+    # The one active owner profile of `ref`.
+    owner = fn ctx, ref ->
+      {:ok, profiles} = Sanctum.Consent.profiles(ctx, ref)
+      Enum.find(profiles, &(&1.kind == :owner and &1.status == :active))
+    end
 
-  # Every row of `query`, every column as its schema reads it.
-  rows_of = fn query ->
-    query |> Arca.Repo.all() |> Enum.map(&Map.delete(Map.from_struct(&1), :__meta__))
-  end
-
-  provider = "grant.test"
-  field = "TOKEN"
-
-  # The binding an attach-only entry of the provider holding the one field
-  # and bound to `destination` stores, from the request alone.
-  requested = fn destination ->
-    {:ok, canonical} = Sanctum.Vault.destination_text(Jason.decode!(destination))
-
-    binding = %{
-      provider_hint: provider,
-      field_names: Jason.encode!([field]),
-      oauth_endpoints: nil,
-      oauth_scopes: nil,
-      destination: canonical,
-      attach_only: true
-    }
-
-    {:ok, digest} = Sanctum.VaultReader.binding_digest(binding)
-    {binding, digest}
-  end
-
-  case args do
-    ["publish", user_id, dir, name, version, variant]
-    when variant in ["base", "background", "reworded"] ->
-      ctx = person_ctx.(user_id)
-      actor = Sanctum.Context.actor(ctx)
-      unit = Prima.EntryPath.version_dir("t", "local", name, version)
-      manifest = dir |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
-
-      manifest =
-        case variant do
-          "base" ->
-            manifest
-
-          "background" ->
-            put_in(manifest, ["tincture", "frame"], %{"background" => true})
-
-          "reworded" ->
-            manifest
-            |> put_in(["tincture", "frame"], %{"background" => true})
-            |> put_in(["needs", "feed", "reason"], "so it can show you the feed it reads")
-        end
-        |> Map.put("version", version)
-
-      # One commit of the whole unit, its row and its revision, as a local
-      # build lands one (`Arca.Overlay.commit_unit/4`): a plain write under
-      # `entries/` needs a unit already committed there.
-      files =
-        for file <- Path.wildcard(Path.join(dir, "**/*"), match_dot: false),
-            File.regular?(file),
-            Path.basename(file) != "cyfr-manifest.json",
-            do: {Path.split(Path.relative_to(file, dir)), File.read!(file)}
-
-      files = files ++ [{["cyfr-manifest.json"], Jason.encode!(manifest)}]
-      {:ok, _written} = Arca.Overlay.commit_unit(actor, unit, {:files, files}, cap: :exempt)
-      {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
-      answer.(%{name: name, version: version, entry: Map.get(entry, :id)})
-
-    ["head", user_id, ref] ->
-      ctx = person_ctx.(user_id)
-
-      case owner.(ctx, ref) do
-        nil ->
-          answer.(%{profile_id: nil})
-
-        profile ->
-          {:ok, head} = Sanctum.Consent.head_consent(ctx, profile.id)
-          {:ok, blob} = Prima.Authority.Blob.parse(head.resolved_policy)
-          {:ok, ingress} = Prima.Authority.Blob.ingress(blob, ref)
-
-          answer.(%{
-            profile_id: profile.id,
-            consent_id: head.id,
-            revision: head.revision,
-            commit_digest: head.commit_digest,
-            shape_digest: head.shape_digest,
-            domains: (ingress.egress && ingress.egress.domains) || [],
-            paths: Prima.Authority.Blob.Edge.paths(ingress)
-          })
+    admit = fn ctx, ref ->
+      case Opus.authority_for(ctx, :default, ref) do
+        {:ok, authority} -> %{admitted: true, consent_id: authority.consent_id}
+        {:error, {tag, _payload}} when is_atom(tag) -> %{admitted: false, refusal: tag}
+        {:error, reason} -> %{admitted: false, refusal: inspect(reason)}
       end
+    end
 
-    ["plan", token, ref] ->
-      {:ok, console} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
-      {:ok, plan} = Sanctum.Consent.Plan.plan(%{console | origin: :interactive}, %{ref: ref})
+    # What a refusal is called on the wire: its tag.
+    tag = fn
+      {tag, _payload} when is_atom(tag) -> Atom.to_string(tag)
+      tag when is_atom(tag) -> Atom.to_string(tag)
+      other -> Prima.LoggerContext.shape(other)
+    end
 
-      background =
-        Enum.any?(plan.rows, fn row ->
-          row["kind"] == "frame" and get_in(row, ["values", "background"]) == true
-        end)
+    # Every row of `query`, every column as its schema reads it.
+    rows_of = fn query ->
+      query |> Arca.Repo.all() |> Enum.map(&Map.delete(Map.from_struct(&1), :__meta__))
+    end
 
-      answer.(%{shape_digest: plan.shape_digest, background: background})
+    provider = "grant.test"
+    field = "TOKEN"
 
-    ["file", user_id, path] ->
-      ctx = person_ctx.(user_id)
-      :ok = Arca.put(Sanctum.Context.actor(ctx), String.split(path, "/"), "the probe's notes")
-      answer.(%{path: path})
+    # The binding an attach-only entry of the provider holding the one field
+    # and bound to `destination` stores, from the request alone.
+    requested = fn destination ->
+      {:ok, canonical} = Sanctum.Vault.destination_text(Jason.decode!(destination))
 
-    ["admit", user_id, ref] ->
-      answer.(admit.(person_ctx.(user_id), ref))
+      binding = %{
+        provider_hint: provider,
+        field_names: Jason.encode!([field]),
+        oauth_endpoints: nil,
+        oauth_scopes: nil,
+        destination: canonical,
+        attach_only: true
+      }
 
-    ["revoke", user_id, token, profile_id, ref] ->
-      ctx = person_ctx.(user_id)
-      {:ok, console} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
-      console = %{console | origin: :interactive}
-      before = admit.(ctx, ref)
+      {:ok, digest} = Sanctum.VaultReader.binding_digest(binding)
+      {binding, digest}
+    end
 
-      {:ok, %{status: "revoked"}} =
-        PrismWeb.Ops.call_tool(console, "profile", %{
-          "action" => "revoke",
-          "profile_id" => profile_id
-        })
+    case args do
+      ["publish", user_id, dir, name, version, variant]
+      when variant in ["base", "background", "reworded"] ->
+        ctx = person_ctx.(user_id)
+        actor = Sanctum.Context.actor(ctx)
+        unit = Prima.EntryPath.version_dir("t", "local", name, version)
+        manifest = dir |> Path.join("cyfr-manifest.json") |> File.read!() |> Jason.decode!()
 
-      revoked_at = System.monotonic_time(:microsecond)
+        manifest =
+          case variant do
+            "base" ->
+              manifest
 
-      {attempts, refused} =
-        Enum.reduce_while(1..1_000, {0, nil}, fn n, _acc ->
-          case admit.(ctx, ref) do
-            %{admitted: false} = refused -> {:halt, {n, refused}}
-            _admitted -> {:cont, {n, nil}}
+            "background" ->
+              put_in(manifest, ["tincture", "frame"], %{"background" => true})
+
+            "reworded" ->
+              manifest
+              |> put_in(["tincture", "frame"], %{"background" => true})
+              |> put_in(["needs", "feed", "reason"], "so it can show you the feed it reads")
           end
-        end)
+          |> Map.put("version", version)
 
-      answer.(%{
-        before: before,
-        refused: refused,
-        attempts: attempts,
-        refused_after_us: System.monotonic_time(:microsecond) - revoked_at
-      })
+        # One commit of the whole unit, its row and its revision, as a local
+        # build lands one (`Arca.Overlay.commit_unit/4`): a plain write under
+        # `entries/` needs a unit already committed there.
+        files =
+          for file <- Path.wildcard(Path.join(dir, "**/*"), match_dot: false),
+              File.regular?(file),
+              Path.basename(file) != "cyfr-manifest.json",
+              do: {Path.split(Path.relative_to(file, dir)), File.read!(file)}
 
-    ["door", token] ->
-      {:ok, console} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
+        files = files ++ [{["cyfr-manifest.json"], Jason.encode!(manifest)}]
+        {:ok, _written} = Arca.Overlay.commit_unit(actor, unit, {:files, files}, cap: :exempt)
+        {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
+        answer.(%{name: name, version: version, entry: Map.get(entry, :id)})
 
-      case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, "door", %{
-             "action" => "allow",
-             "value" => "*"
-           }) do
-        {:ok, _entry} -> answer.(%{door: "*"})
-        {:error, reason} -> answer.(%{door: nil, refusal: tag.(reason)})
-      end
+      ["head", user_id, ref] ->
+        ctx = person_ctx.(user_id)
 
-    ["share", owner_token, destination] ->
-      {release, _binding} = Code.eval_file(Path.expand("../release-boot/fixture.exs", __DIR__))
-
-      # Each change's confirmation met first by the two wrong answers, and
-      # their refusals kept.
-      confirmed = fn tool, arguments ->
-        "FIXTURE=" <> line =
-          release.(["confirmed", owner_token, tool, Jason.encode!(arguments), "refused"])
-
-        case Jason.decode!(line) do
-          %{"ok" => result, "refused" => refused} -> {result, refused}
-          unconfirmed -> raise "#{tool} was refused: #{inspect(unconfirmed)}"
-        end
-      end
-
-      key = "gp-" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
-
-      {%{"entry" => %{"id" => entry_id}}, entry_refused} =
-        confirmed.("vault/create", %{
-          "name" => "Probe feed",
-          "kind" => "api_key",
-          "fields" => %{field => key},
-          "provider_hint" => provider,
-          "destination" => Jason.decode!(destination)
-        })
-
-      {%{"share" => %{"id" => share_id}}, share_refused} =
-        confirmed.("share/create", %{"entry_id" => entry_id, "audience" => "everyone"})
-
-      answer.(%{
-        entry_id: entry_id,
-        share_id: share_id,
-        refused: %{entry: entry_refused, share: share_refused}
-      })
-
-    ["requested", destination] ->
-      {binding, digest} = requested.(destination)
-      answer.(%{destination: binding.destination, binding_digest: digest})
-
-    ["clock"] ->
-      answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!())})
-
-    ["shared", user_id, ref, share_id] ->
-      ctx = person_ctx.(user_id)
-
-      bindings =
         case owner.(ctx, ref) do
           nil ->
-            []
+            answer.(%{profile_id: nil})
 
           profile ->
             {:ok, head} = Sanctum.Consent.head_consent(ctx, profile.id)
+            {:ok, blob} = Prima.Authority.Blob.parse(head.resolved_policy)
+            {:ok, ingress} = Prima.Authority.Blob.ingress(blob, ref)
 
-            rows_of.(
-              Ecto.Query.from(r in Arca.Schemas.ConsentVaultRef, where: r.consent_id == ^head.id)
-            )
+            answer.(%{
+              profile_id: profile.id,
+              consent_id: head.id,
+              revision: head.revision,
+              commit_digest: head.commit_digest,
+              shape_digest: head.shape_digest,
+              domains: (ingress.egress && ingress.egress.domains) || [],
+              paths: Prima.Authority.Blob.Edge.paths(ingress)
+            })
         end
 
-      share = rows_of.(Ecto.Query.from(s in Arca.Schemas.Share, where: s.id == ^share_id))
+      ["plan", token, ref] ->
+        {:ok, console} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+        {:ok, plan} = Sanctum.Consent.Plan.plan(%{console | origin: :interactive}, %{ref: ref})
 
-      usage =
-        rows_of.(Ecto.Query.from(u in Arca.Schemas.ShareUsage, where: u.share_id == ^share_id))
+        background =
+          Enum.any?(plan.rows, fn row ->
+            row["kind"] == "frame" and get_in(row, ["values", "background"]) == true
+          end)
 
-      now = Arca.ServerMetaStorage.now!()
+        answer.(%{shape_digest: plan.shape_digest, background: background})
 
-      answer.(%{
-        bindings: bindings,
-        shares: share,
-        usage: usage,
-        now: DateTime.to_iso8601(now),
-        today: Date.to_iso8601(DateTime.to_date(now))
-      })
+      ["file", user_id, path] ->
+        ctx = person_ctx.(user_id)
+        :ok = Arca.put(Sanctum.Context.actor(ctx), String.split(path, "/"), "the probe's notes")
+        answer.(%{path: path})
 
-    ["attach", token, ref, owner_id, entry_id, url, method] ->
-      {:ok, console} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
-      ctx = %{console | origin: :interactive}
+      ["admit", user_id, ref] ->
+        answer.(admit.(person_ctx.(user_id), ref))
 
-      # The owner's key, unsealed as its owner unseals it; compared here
-      # and never answered.
-      owner_key = fn ->
-        athanor_id = person_ctx.(owner_id).athanor_id
-        %{athanor_id: ^athanor_id} = entry = Arca.Repo.get(Arca.Schemas.VaultEntry, entry_id)
-        aad = Sanctum.CipherAAD.vault_entry(entry.athanor_id, entry.id, entry.provider_hint)
-        {:ok, plaintext} = Sanctum.Cipher.decrypt(entry.sealed_payload, aad)
-        {:ok, %{"fields" => %{^field => key}}} = Sanctum.Vault.Payload.decode(plaintext)
-        key
-      end
+      ["revoke", user_id, token, profile_id, ref] ->
+        ctx = person_ctx.(user_id)
+        {:ok, console} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+        console = %{console | origin: :interactive}
+        before = admit.(ctx, ref)
 
-      case Opus.authority_for(ctx, :default, ref) do
-        {:ok, authority} ->
-          {:ok, vault} = Prima.Authority.Blob.vault_for(authority.resources, nil)
+        {:ok, %{status: "revoked"}} =
+          PrismWeb.Ops.call_tool(console, "profile", %{
+            "action" => "revoke",
+            "profile_id" => profile_id
+          })
 
-          facts = %{
-            root_execution_id: Prima.UUID7.execution_id(),
-            profile_id: authority.profile_id,
-            consent_id: authority.consent_id
-          }
+        revoked_at = System.monotonic_time(:microsecond)
 
-          request = %{uri: URI.parse(url), method: method}
+        {attempts, refused} =
+          Enum.reduce_while(1..1_000, {0, nil}, fn n, _acc ->
+            case admit.(ctx, ref) do
+              %{admitted: false} = refused -> {:halt, {n, refused}}
+              _admitted -> {:cont, {n, nil}}
+            end
+          end)
 
-          case Sanctum.Attach.resolve(ctx, vault, "feed", request, facts) do
-            {:ok, %{value: value, attach: rule}} ->
-              key = owner_key.()
+        answer.(%{
+          before: before,
+          refused: refused,
+          attempts: attempts,
+          refused_after_us: System.monotonic_time(:microsecond) - revoked_at
+        })
 
-              answer.(%{
-                admitted: true,
-                consent_id: authority.consent_id,
-                attached: true,
-                in: rule.in,
-                header: rule.name,
-                owner_key:
-                  value == key and
-                    Prima.Manifest.Needs.render_attach(rule, value) ==
-                      Prima.Manifest.Needs.render_attach(rule, key)
-              })
+      ["door", token] ->
+        {:ok, console} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
 
-            {:error, reason} ->
-              answer.(%{
-                admitted: true,
-                consent_id: authority.consent_id,
-                attached: false,
-                refusal: tag.(reason)
-              })
+        case PrismWeb.Ops.call_tool(%{console | origin: :interactive}, "door", %{
+               "action" => "allow",
+               "value" => "*"
+             }) do
+          {:ok, _entry} -> answer.(%{door: "*"})
+          {:error, reason} -> answer.(%{door: nil, refusal: tag.(reason)})
+        end
+
+      ["share", owner_token, destination] ->
+        {release, _binding} = Code.eval_file(Path.expand("../release-boot/fixture.exs", __DIR__))
+
+        # Each change's confirmation met first by the two wrong answers, and
+        # their refusals kept.
+        confirmed = fn tool, arguments ->
+          "FIXTURE=" <> line =
+            release.(["confirmed", owner_token, tool, Jason.encode!(arguments), "refused"])
+
+          case Jason.decode!(line) do
+            %{"ok" => result, "refused" => refused} -> {result, refused}
+            unconfirmed -> raise "#{tool} was refused: #{inspect(unconfirmed)}"
+          end
+        end
+
+        key = "gp-" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
+
+        {%{"entry" => %{"id" => entry_id}}, entry_refused} =
+          confirmed.("vault/create", %{
+            "name" => "Probe feed",
+            "kind" => "api_key",
+            "fields" => %{field => key},
+            "provider_hint" => provider,
+            "destination" => Jason.decode!(destination)
+          })
+
+        {%{"share" => %{"id" => share_id}}, share_refused} =
+          confirmed.("share/create", %{"entry_id" => entry_id, "audience" => "everyone"})
+
+        answer.(%{
+          entry_id: entry_id,
+          share_id: share_id,
+          refused: %{entry: entry_refused, share: share_refused}
+        })
+
+      ["requested", destination] ->
+        {binding, digest} = requested.(destination)
+        answer.(%{destination: binding.destination, binding_digest: digest})
+
+      ["clock"] ->
+        answer.(%{now: DateTime.to_iso8601(Arca.ServerMetaStorage.now!())})
+
+      ["shared", user_id, ref, share_id] ->
+        ctx = person_ctx.(user_id)
+
+        bindings =
+          case owner.(ctx, ref) do
+            nil ->
+              []
+
+            profile ->
+              {:ok, head} = Sanctum.Consent.head_consent(ctx, profile.id)
+
+              rows_of.(
+                Ecto.Query.from(r in Arca.Schemas.ConsentVaultRef, where: r.consent_id == ^head.id)
+              )
           end
 
-        {:error, reason} ->
-          answer.(%{admitted: false, refusal: tag.(reason)})
-      end
-  end
+        share = rows_of.(Ecto.Query.from(s in Arca.Schemas.Share, where: s.id == ^share_id))
+
+        usage =
+          rows_of.(Ecto.Query.from(u in Arca.Schemas.ShareUsage, where: u.share_id == ^share_id))
+
+        now = Arca.ServerMetaStorage.now!()
+
+        answer.(%{
+          bindings: bindings,
+          shares: share,
+          usage: usage,
+          now: DateTime.to_iso8601(now),
+          today: Date.to_iso8601(DateTime.to_date(now))
+        })
+
+      ["attach", token, ref, owner_id, entry_id, url, method] ->
+        {:ok, console} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
+        ctx = %{console | origin: :interactive}
+
+        # The owner's key, unsealed as its owner unseals it; compared here
+        # and never answered.
+        owner_key = fn ->
+          athanor_id = person_ctx.(owner_id).athanor_id
+          %{athanor_id: ^athanor_id} = entry = Arca.Repo.get(Arca.Schemas.VaultEntry, entry_id)
+          aad = Sanctum.CipherAAD.vault_entry(entry.athanor_id, entry.id, entry.provider_hint)
+          {:ok, plaintext} = Sanctum.Cipher.decrypt(instance, entry.sealed_payload, aad)
+          {:ok, %{"fields" => %{^field => key}}} = Sanctum.Vault.Payload.decode(plaintext)
+          key
+        end
+
+        case Opus.authority_for(ctx, :default, ref) do
+          {:ok, authority} ->
+            {:ok, vault} = Prima.Authority.Blob.vault_for(authority.resources, nil)
+
+            facts = %{
+              root_execution_id: Prima.UUID7.execution_id(),
+              profile_id: authority.profile_id,
+              consent_id: authority.consent_id
+            }
+
+            request = %{uri: URI.parse(url), method: method}
+
+            case Sanctum.Attach.resolve(ctx, vault, "feed", request, facts) do
+              {:ok, %{value: value, attach: rule}} ->
+                key = owner_key.()
+
+                answer.(%{
+                  admitted: true,
+                  consent_id: authority.consent_id,
+                  attached: true,
+                  in: rule.in,
+                  header: rule.name,
+                  owner_key:
+                    value == key and
+                      Prima.Manifest.Needs.render_attach(rule, value) ==
+                        Prima.Manifest.Needs.render_attach(rule, key)
+                })
+
+              {:error, reason} ->
+                answer.(%{
+                  admitted: true,
+                  consent_id: authority.consent_id,
+                  attached: false,
+                  refusal: tag.(reason)
+                })
+            end
+
+          {:error, reason} ->
+            answer.(%{admitted: false, refusal: tag.(reason)})
+        end
+    end
+  end)
 end

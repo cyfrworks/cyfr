@@ -5,7 +5,7 @@ defmodule CyfrWeb.Plugs.PrivateName do
   @moduledoc """
   A page request that came in by the loopback listener under any host
   name but the server's private name is sent to the same path and query
-  at the private address (`Sanctum.private_address/0`): a page opened at
+  at the private address (`Sanctum.private_address/1` of the admitted CYFR): a page opened at
   `http://localhost:<port>` or `http://127.0.0.1:<port>` connects no
   socket there (`CyfrWeb.Ingress`), and at the private address it does.
 
@@ -33,7 +33,7 @@ defmodule CyfrWeb.Plugs.PrivateName do
 
   @impl Plug
   def call(%Plug.Conn{method: method} = conn, _opts) when method in ["GET", "HEAD"] do
-    private = Sanctum.private_address()
+    private = Sanctum.private_address(CyfrWeb.Ingress.instance!(conn))
 
     if Sanctum.ClientIp.ingress(conn) == :loopback and
          Route.routing_host(conn.host) != Route.routing_host(URI.parse(private).host) do

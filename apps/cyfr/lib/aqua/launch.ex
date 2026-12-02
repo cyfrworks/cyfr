@@ -346,7 +346,7 @@ defmodule Aqua.Launch do
   defp person(_ctx, _step), do: {:error, {:approver_unavailable, :denied}}
 
   defp continuing(ctx, user_id, turn) do
-    case Sanctum.Tenancy.continuation(user_id, Context.athanor!(ctx), turn.origin) do
+    case Sanctum.Tenancy.continuation(ctx.instance, user_id, Context.athanor!(ctx), turn.origin) do
       {:ok, caller} -> {:ok, caller, turn}
       {:error, reason} -> {:error, {:approver_unavailable, reason}}
     end

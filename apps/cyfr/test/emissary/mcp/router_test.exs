@@ -395,7 +395,12 @@ defmodule Emissary.MCP.RouterTest do
       Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id)
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+
         Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
       end)
     end
@@ -505,7 +510,11 @@ defmodule Emissary.MCP.RouterTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(issuer, %{name: name, scope: ["execute"], tools: tools})
 
-      {:ok, key} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw},
+          client_ip: "127.0.0.1"
+        )
+
       key
     end
 

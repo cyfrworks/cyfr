@@ -142,18 +142,20 @@ defmodule Compendium.AgentSource do
 
   @doc """
   The grant's row the seed vouches for: the seed's Aqua
-  (`Compendium.AquaTemplate.shipped_agent/1`). A prose-only edit of the
+  (`Compendium.AquaTemplate.shipped_agent/2`). A prose-only edit of the
   athanor's copy does not change it; a tools edit of the seed file does.
   A crew member, shipped or not, has none (`{:error, :not_found}`), and
   neither has a disabled seed Aqua.
   """
   @spec shipped_row(Context.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def shipped_row(%Context{}, name) when is_binary(name) do
-    if Prima.AgentRef.soul?(name), do: shipped_soul_row(name), else: {:error, :not_found}
+  def shipped_row(%Context{instance: instance}, name) when is_binary(name) do
+    if Prima.AgentRef.soul?(name),
+      do: shipped_soul_row(instance, name),
+      else: {:error, :not_found}
   end
 
-  defp shipped_soul_row(name) do
-    with {:ok, soul} <- Compendium.AquaTemplate.shipped_agent(name),
+  defp shipped_soul_row(instance, name) do
+    with {:ok, soul} <- Compendium.AquaTemplate.shipped_agent(instance, name),
          :ok <- if(soul.disabled, do: {:error, :disabled}, else: :ok),
          do: {:ok, row(soul)}
   end

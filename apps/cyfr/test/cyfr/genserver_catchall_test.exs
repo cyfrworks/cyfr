@@ -15,7 +15,8 @@ defmodule Cyfr.GenServerCatchallTest do
 
   @unexpected_msg :unexpected_test_message
 
-  # Probed live: named, started by the app under test.
+  # Probed live: named, started by the app under test, or registered
+  # under the suite's opening of its CYFR (`Arca.Instance.via/2`).
   @genservers [
     {Aqua.Loop.Worker, "Loop.Worker"},
     {Aqua.PageCalls, "PageCalls"},
@@ -65,7 +66,7 @@ defmodule Cyfr.GenServerCatchallTest do
     for {mod, label} <- @genservers do
       test "#{label} (#{mod}) survives unexpected message and logs warning" do
         mod = unquote(mod)
-        pid = Process.whereis(mod)
+        pid = Process.whereis(mod) || Arca.Instance.whereis(Arca.Test.SuiteBoot.instance(), mod)
 
         if is_nil(pid) do
           flunk("#{inspect(mod)} is not running — cannot test catch-all handle_info/2")
@@ -103,7 +104,13 @@ defmodule Cyfr.GenServerCatchallTest do
     for message <- [@unexpected_msg, {:random, "payload"}] do
       test "survives #{inspect(message)} and logs it" do
         id = "exec_catchall_#{System.unique_integer([:positive])}"
-        {:ok, pid} = GenServer.start_link(Opus.Events, {id, "ath_catchall"}, [])
+
+        {:ok, pid} =
+          GenServer.start_link(
+            Opus.Events,
+            {Arca.Test.SuiteBoot.instance(), id, "ath_catchall"},
+            []
+          )
 
         assert capture_log(fn ->
                  send(pid, unquote(Macro.escape(message)))

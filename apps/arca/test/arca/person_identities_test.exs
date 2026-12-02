@@ -52,7 +52,7 @@ defmodule Arca.PersonIdentitiesTest do
     slot
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   defp identifier, do: "per_" <> Prima.Digest.sha256_hex("g-#{System.unique_integer()}")
 
@@ -124,7 +124,10 @@ defmodule Arca.PersonIdentitiesTest do
       person = person!()
 
       assert {:error, :cross_tenant} =
-               PersonIdentities.create(%Prima.Actor{user_id: person.id}, account_attrs(person.id))
+               PersonIdentities.create(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: person.id},
+                 account_attrs(person.id)
+               )
 
       for field <- [:identifier, :directory_url] do
         assert {:error, {:invalid, %{^field => _}}} =
@@ -139,22 +142,31 @@ defmodule Arca.PersonIdentitiesTest do
       {:ok, _} = PersonIdentities.create(server(), account_attrs(person.id))
 
       assert {:ok, %{user_id: user_id}} =
-               PersonIdentities.get(%Prima.Actor{user_id: person.id}, person.id)
+               PersonIdentities.get(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: person.id},
+                 person.id
+               )
 
       assert user_id == person.id
 
       assert {:error, :cross_tenant} =
-               PersonIdentities.get(%Prima.Actor{user_id: "usr_someone"}, person.id)
+               PersonIdentities.get(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: "usr_someone"},
+                 person.id
+               )
 
       assert {:error, :cross_tenant} =
-               PersonIdentities.get(Prima.Actor.in_athanor("ath_test"), person.id)
+               PersonIdentities.get(Arca.Test.Actor.in_athanor("ath_test"), person.id)
 
       assert {:error, :not_found} = PersonIdentities.get(server(), "usr_nobody")
     end
 
     test "the identifier lookup is the platform's alone" do
       assert {:error, :cross_tenant} =
-               PersonIdentities.lookup_identifier(%Prima.Actor{user_id: "usr_x"}, identifier())
+               PersonIdentities.lookup_identifier(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: "usr_x"},
+                 identifier()
+               )
 
       assert {:error, :not_found} = PersonIdentities.lookup_identifier(server(), identifier())
     end

@@ -829,6 +829,8 @@ defmodule Arca.ObjectRevisionsTest do
 
     assert {:ok, ^t} = ObjectRevisions.changed_at(actor, ["data", "r", "old"])
     assert {:error, :not_found} = ObjectRevisions.changed_at(actor, ["data", "r", "gone"])
-    assert {:error, :no_athanor} = ObjectRevisions.recent(%Prima.Actor{}, 1)
+
+    assert {:error, :no_athanor} =
+             ObjectRevisions.recent(%Prima.Actor{instance: Arca.Test.Actor.instance()}, 1)
   end
 end

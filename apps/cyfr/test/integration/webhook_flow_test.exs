@@ -147,7 +147,7 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
 
     # Failed async execution releases the claim, so the sender’s retry
     # must be accepted.
-    {:ok, hook_row} = Arca.WebhookStorage.get_by_slug(slug)
+    {:ok, hook_row} = Arca.WebhookStorage.get_by_slug(ctx.instance, slug)
 
     # The claim is settled after the stop event; until it is, the delivery
     # is still in flight and a retry reads as a duplicate, which runs
@@ -179,7 +179,7 @@ defmodule CyfrWeb.WebhookFlowIntegrationTest do
     # flight somewhere", which is exactly when a second delivery must not
     # run the target again.
     live_id = "evt_live_#{System.unique_integer([:positive])}"
-    assert :fresh = Arca.WebhookDeliveryStorage.record(hook_row.id, live_id)
+    assert :fresh = Arca.WebhookDeliveryStorage.record(ctx.instance, hook_row.id, live_id)
 
     second =
       build_conn()

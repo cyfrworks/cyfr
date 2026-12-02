@@ -40,21 +40,29 @@ defmodule PrismWeb.DisplayHelpersTest do
 
   describe "principal_label/1" do
     test "the server's synthetic principals read as what they are" do
-      assert principal_label("system") == "System"
-      assert principal_label("_seed") == "System (seed)"
-      assert principal_label("_health_probe") == "System (health probe)"
-      assert principal_label("_system_scan") == "System (scan)"
-      assert principal_label("_tincture") == "Public tincture"
-      assert principal_label("webhook:orders") == "Webhook orders"
-      assert principal_label("aqua") == "Aqua"
-      assert principal_label(nil) == "-"
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "system") == "System"
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "_seed") == "System (seed)"
+
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "_health_probe") ==
+               "System (health probe)"
+
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "_system_scan") == "System (scan)"
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "_tincture") == "Public tincture"
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "webhook:orders") == "Webhook orders"
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "aqua") == "Aqua"
+      assert principal_label(Arca.Test.SuiteBoot.instance(), nil) == "-"
     end
 
     test "an unknown person id is never shown: nobody in particular is someone", tags do
       Cyfr.Test.Sandbox.setup!(tags)
-      assert principal_label("usr_" <> String.duplicate("9", 26)) == "someone"
 
-      assert principal_label("github|https://github.com|" <> String.duplicate("9", 40)) ==
+      assert principal_label(Arca.Test.SuiteBoot.instance(), "usr_" <> String.duplicate("9", 26)) ==
+               "someone"
+
+      assert principal_label(
+               Arca.Test.SuiteBoot.instance(),
+               "github|https://github.com|" <> String.duplicate("9", 40)
+             ) ==
                "someone"
     end
   end

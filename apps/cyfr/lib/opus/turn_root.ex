@@ -159,7 +159,7 @@ defmodule Opus.TurnRoot do
          attempt: record.attempt,
          authority: authority,
          activation_digest: record.activation_digest,
-         lease_until: Record.lease_until(),
+         lease_until: Record.lease_until(ctx.instance),
          budget_id: authority.budget.id,
          token: token,
          keeper: keeper
@@ -227,7 +227,7 @@ defmodule Opus.TurnRoot do
   @spec resume(Context.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def resume(%Context{} = ctx, execution_id, opts) do
     with {:ok, token} <- take_slot(ctx, execution_id, @slot_wait_ms) do
-      until = Record.lease_until()
+      until = Record.lease_until(ctx.instance)
 
       case Arca.TurnStorage.resume(Sanctum.Context.actor(ctx), Keyword.fetch!(opts, :turn_id), %{
              fence: Keyword.get(opts, :fence),
@@ -280,7 +280,7 @@ defmodule Opus.TurnRoot do
        %{
          execution_id: execution_id,
          attempt: attempt,
-         lease_until: Record.lease_until(),
+         lease_until: Record.lease_until(ctx.instance),
          token: token,
          keeper: keeper
        }}

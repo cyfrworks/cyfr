@@ -24,7 +24,7 @@ defmodule Arca.SharedThreadsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   defp thread!(title \\ "Plans") do
@@ -218,7 +218,7 @@ defmodule Arca.SharedThreadsTest do
 
   test "an athanor's actor reaches no function" do
     {thread, by} = thread!()
-    actor = Prima.Actor.in_athanor("ath_sth_#{System.unique_integer([:positive])}")
+    actor = Arca.Test.Actor.in_athanor("ath_sth_#{System.unique_integer([:positive])}")
 
     for call <- [
           fn -> SharedThreads.create(actor, %{title: "x", created_by: by}) end,
@@ -321,7 +321,7 @@ defmodule Arca.SharedThreadsCapsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   defp made_by(by),
@@ -416,7 +416,7 @@ defmodule Arca.SharedThreadsRaceTest do
   alias Arca.Schemas.{Lease, SharedThread, SharedThreadMember}
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
 

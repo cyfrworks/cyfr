@@ -24,6 +24,7 @@ defmodule PrismWeb.SystemLayerDocumentTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: Context.person_permissions(),
@@ -41,7 +42,7 @@ defmodule PrismWeb.SystemLayerDocumentTest do
     {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
 
     {:ok, other} =
-      Sanctum.Caller.establish(session.token,
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: ctx.athanor_id,
         refresh: false,
         entry: :loopback

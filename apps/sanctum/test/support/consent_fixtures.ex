@@ -63,6 +63,7 @@ defmodule Sanctum.Test.ConsentFixtures do
 
     {:ok, _consent} =
       Arca.ConsentStorage.mint_profile_with_revision(
+        ctx.instance,
         %{
           id: profile_id,
           athanor_id: ctx.athanor_id,
@@ -215,6 +216,7 @@ defmodule Sanctum.Test.ConsentFixtures do
 
     {:ok, _} =
       Arca.ConsentStorage.mint_profile_with_revision(
+        ctx.instance,
         attrs,
         consent_attrs(profile, consent),
         vault_refs
@@ -306,6 +308,7 @@ defmodule Sanctum.Test.ConsentFixtures do
 
     {:ok, consent} =
       Arca.ConsentStorage.insert_revision(
+        ctx.instance,
         %{
           athanor_id: ctx.athanor_id,
           profile_id: profile_id,

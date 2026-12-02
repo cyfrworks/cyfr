@@ -20,29 +20,31 @@ defmodule Cyfr.Test.SettingsTest do
   @key "max_athanors"
 
   test "a reset on a checkout of its own is not read from the cache once the test has ended" do
-    saved = Sandbox.unboxed_run(Arca.Repo, fn -> Store.get(@key) end)
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    saved = Sandbox.unboxed_run(pool, fn -> Store.get(instance, @key) end)
 
     on_exit(fn ->
-      Sandbox.unboxed_run(Arca.Repo, fn ->
-        after_rollback = Store.effective(@key)
-        {:ok, %{revision: revision}} = Store.all()
+      Sandbox.unboxed_run(pool, fn ->
+        after_rollback = Store.effective(instance, @key)
+        {:ok, %{revision: revision}} = Store.all(instance)
 
         case saved do
-          {:ok, row} -> {:ok, _} = Store.put(@key, row.value, revision, row.set_by)
-          {:error, :not_found} -> {:ok, _} = Store.delete(@key, revision)
+          {:ok, row} -> {:ok, _} = Store.put(instance, @key, row.value, revision, row.set_by)
+          {:error, :not_found} -> {:ok, _} = Store.delete(instance, @key, revision)
         end
 
-        Store.invalidate(@key)
+        Store.invalidate(instance, @key)
         assert after_rollback == {:ok, 73}
       end)
     end)
 
-    Sandbox.unboxed_run(Arca.Repo, fn ->
-      {:ok, %{revision: revision}} = Store.all()
-      {:ok, _next} = Store.put(@key, 73, revision, "test")
+    Sandbox.unboxed_run(pool, fn ->
+      {:ok, %{revision: revision}} = Store.all(instance)
+      {:ok, _next} = Store.put(instance, @key, 73, revision, "test")
     end)
 
     :ok = Cyfr.Test.Settings.reset(@key)
-    assert Store.effective(@key) == {:ok, 10_000}
+    assert Store.effective(instance, @key) == {:ok, 10_000}
   end
 end

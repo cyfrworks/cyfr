@@ -207,11 +207,10 @@ defmodule Cyfr.Test.StepBench do
   # Environment
   # ---------------------------------------------------------------------------
 
-  # What each app's test_helper does before a suite: refuse a database
-  # built from another schema, and commit the athanor rows fixtures name.
+  # What each app's test_helper does before a suite, in the suite's CYFR,
+  # whose opening checked its schema: commit the athanor rows fixtures name.
   defp prepare_database! do
-    Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, &Arca.SchemaFingerprint.verify!/0)
-    Sanctum.TestContext.seed_athanors!()
+    Arca.Test.SuiteBoot.seed!(Arca.Test.SuiteBoot.instance())
   end
 
   # The upstream is linked to the caller, so it ends with a caller that
@@ -244,19 +243,25 @@ defmodule Cyfr.Test.StepBench do
     :exit, _gone -> :ok
   end
 
+  # One checkout of the suite's CYFR's pool, shared with every process the
+  # run starts, and this process entered into that CYFR for the run.
   defp with_sandbox(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+
     owned? =
-      case Ecto.Adapters.SQL.Sandbox.checkout(Arca.Repo) do
+      case Ecto.Adapters.SQL.Sandbox.checkout(pool) do
         :ok -> true
         {:already, _} -> false
       end
 
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, {:shared, self()})
+    Ecto.Adapters.SQL.Sandbox.mode(pool, {:shared, self()})
+    :ok = Arca.Instance.enter(instance)
 
     try do
       fun.()
     after
-      if owned?, do: Ecto.Adapters.SQL.Sandbox.checkin(Arca.Repo)
+      if owned?, do: Ecto.Adapters.SQL.Sandbox.checkin(pool)
     end
   end
 
@@ -268,11 +273,13 @@ defmodule Cyfr.Test.StepBench do
     run_dir =
       Path.join(System.tmp_dir!(), "step_bench_#{System.unique_integer([:positive])}_#{suffix}")
 
-    keys = [:base_path, :seed_path]
+    # The storage a test build names in place of the description's
+    # (`Arca.Storage`'s `:test_storage` seam).
+    keys = [:test_storage, :seed_path]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
 
     try do
-      Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
+      Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
       Application.put_env(:arca, :seed_path, lay_seed!(Path.join(run_dir, "seed")))
       Arca.Cache.init()
       fun.()

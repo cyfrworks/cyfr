@@ -8,10 +8,15 @@ defmodule Emissary.Web.HealthController do
   - `/api/health` — liveness probe (always 200)
   - `/api/health/ready` — readiness probe (checks DB + cache)
 
-  Readiness is the live opening's (`Cyfr.Instances.open_instances/0`):
-  between openings it answers 503, `{"status": "not_ready", "opening": "none"}`,
-  and reads nothing an opening owns. A probe's cached result is the
-  activation's it was probed under, so it never outlives its opening.
+  Readiness is a CYFR's. On the proxy or the tunnel the request is
+  admitted for a CYFR (`CyfrWeb.Ingress.instance!/1`) and is that CYFR's
+  readiness. The machine's own probe, on the loopback listener, is
+  admitted for none (`CyfrWeb.Ingress`): it is ready when an
+  opening is live and every live opening is ready
+  (`Cyfr.Instances.open_instances/0`); between openings it answers 503,
+  `{"status": "not_ready", "opening": "none"}`, and reads nothing an
+  opening owns. A probe's cached result is its CYFR's activation's, so it
+  never outlives its opening.
   """
 
   use Emissary.Web, :controller
@@ -32,8 +37,8 @@ defmodule Emissary.Web.HealthController do
 
   # An opening that ends under the probe takes its settings with it: its
   # result is kept for no window.
-  defp ready_cache_ms do
-    {:ok, ms} = Arca.PlatformSettings.effective("health_ready_cache_ms")
+  defp ready_cache_ms(instance) do
+    {:ok, ms} = Arca.PlatformSettings.effective(instance, "health_ready_cache_ms")
     ms
   rescue
     _gone -> 0
@@ -42,11 +47,14 @@ defmodule Emissary.Web.HealthController do
   end
 
   def ready(conn, _params) do
-    case Cyfr.Instances.open_instances() do
-      [%Prima.Instance{activation: activation} | _] -> ready_under(conn, activation)
-      [] -> no_opening(conn)
+    case Sanctum.ClientIp.ingress(conn) do
+      :loopback -> machine_ready(conn, Cyfr.Instances.open_instances())
+      _admitted -> ready_under(conn, [CyfrWeb.Ingress.instance!(conn)])
     end
   end
+
+  defp machine_ready(conn, []), do: no_opening(conn)
+  defp machine_ready(conn, instances), do: ready_under(conn, instances)
 
   defp no_opening(conn) do
     Logger.warning("[HealthController] not_ready: no opening of this CYFR is live")
@@ -56,8 +64,13 @@ defmodule Emissary.Web.HealthController do
     |> json(%{status: "not_ready", opening: "none"})
   end
 
-  defp ready_under(conn, activation) do
-    checks = cached_checks(activation)
+  # Each check passes only when it passes for every CYFR asked: the
+  # worst answer of each is the one reported.
+  defp ready_under(conn, instances) do
+    checks =
+      instances
+      |> Enum.map(&cached_checks/1)
+      |> Enum.reduce(&worse/2)
 
     all_ok = Enum.all?(checks, fn {_k, v} -> v == :ok or match?({:degraded, _}, v) end)
 
@@ -84,27 +97,36 @@ defmodule Emissary.Web.HealthController do
     })
   end
 
-  # Cache readiness results in ETS under the activation they were probed
-  # under: another opening's result is a miss. If the table is
+  defp worse(checks, acc),
+    do: Map.merge(acc, checks, fn _k, a, b -> if rank(b) > rank(a), do: b, else: a end)
+
+  defp rank(:ok), do: 0
+  defp rank({:degraded, _}), do: 1
+  defp rank(_failed), do: 2
+
+  # Cache readiness results in ETS under the CYFR and the activation they
+  # were probed under: another opening's result is a miss. If the table is
   # unavailable, run the checks and report the cache failure.
-  defp cached_checks(activation) do
-    case Arca.Cache.get(@ready_cache_key) do
+  defp cached_checks(%Prima.Instance{id: id, activation: activation} = instance) do
+    key = {@ready_cache_key, id}
+
+    case Arca.Cache.get(key) do
       {:ok, {^activation, checks}} ->
         checks
 
       _miss_or_another_opening ->
-        checks = run_checks()
-        Arca.Cache.put(@ready_cache_key, {activation, checks}, ready_cache_ms())
+        checks = run_checks(instance)
+        Arca.Cache.put(key, {activation, checks}, ready_cache_ms(instance))
         checks
     end
   end
 
-  defp run_checks do
+  defp run_checks(instance) do
     %{
-      database: check_database(),
+      database: check_database(instance),
       cache: check_cache(),
       pubsub: check_pubsub(),
-      storage: check_storage(),
+      storage: check_storage(instance),
       # The operation table and its resource index are written once at
       # boot, before any listener: each check says its term is there.
       tool_registry: check_written(&Sanctum.Catalog.operations/0),
@@ -112,7 +134,10 @@ defmodule Emissary.Web.HealthController do
       # A boot that lost its control-plane lease is not ready: the endpoint
       # answers 503 to everything but this probe until the claim is won back.
       control_plane:
-        if(Arca.ControlPlane.held?(), do: :ok, else: {:error, "control plane ownership lost"}),
+        if(Arca.ControlPlane.held?(instance),
+          do: :ok,
+          else: {:error, "control plane ownership lost"}
+        ),
       # Degrading, never failing: a control-plane node without the engine
       # still serves everything else, and the probe says so instead of
       # flapping the container.
@@ -128,8 +153,8 @@ defmodule Emissary.Web.HealthController do
   # freshly migrated node is ready and an unreachable one is not. The
   # rescue is the belt its siblings here also wear — nothing on this path
   # may turn a probe into a 500.
-  defp check_database do
-    case Arca.Health.check(Prima.Actor.system()) do
+  defp check_database(instance) do
+    case Arca.Health.check(Prima.Actor.system(instance)) do
       :ok -> :ok
       {:error, {:unavailable, why}} -> {:error, why}
       {:error, reason} -> {:error, reason}
@@ -151,9 +176,9 @@ defmodule Emissary.Web.HealthController do
 
   # Round-trips a tiny write through Arca so a full disk, a read-only volume,
   # or broken object-store credentials flip readiness while the node runs.
-  defp check_storage do
+  defp check_storage(instance) do
     ctx =
-      Sanctum.Context.internal(
+      Sanctum.Context.internal(instance,
         user_id: "_health_probe",
         permissions: [:storage_read, :storage_write]
       )
@@ -197,8 +222,8 @@ defmodule Emissary.Web.HealthController do
     nonce = System.unique_integer([:positive])
     topic = Cyfr.Bus.health_check(nonce)
 
-    :ok = Cyfr.Bus.subscribe_global(topic)
-    :ok = Cyfr.Bus.broadcast_global(topic, Cyfr.Bus.Ping.new(nonce))
+    :ok = Cyfr.Bus.subscribe_host(topic)
+    :ok = Cyfr.Bus.broadcast_host(topic, Cyfr.Bus.Ping.new(nonce))
 
     result =
       receive do
@@ -207,7 +232,7 @@ defmodule Emissary.Web.HealthController do
         1_000 -> {:error, :pubsub_timeout}
       end
 
-    Cyfr.Bus.unsubscribe_global(topic)
+    Cyfr.Bus.unsubscribe_host(topic)
     result
   rescue
     e -> {:error, Prima.LogFilter.exception_message(e)}

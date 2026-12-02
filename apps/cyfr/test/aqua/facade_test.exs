@@ -10,6 +10,8 @@ defmodule Aqua.FacadeTest do
 
   use ExUnit.Case, async: true
 
+  alias Cyfr.Test.Instances
+
   @roster [
     action_title: 2,
     again_text: 2,
@@ -67,7 +69,7 @@ defmodule Aqua.FacadeTest do
   end
 
   test "the brains a setup offers are Aqua.Models'" do
-    outside = Sanctum.Context.build(user_id: "usr_outside")
+    outside = Sanctum.Context.build(instance: Instances.a(), user_id: "usr_outside")
 
     assert Aqua.providers(outside) == Aqua.Models.providers(outside)
     assert {:error, :forbidden} = Aqua.providers(outside)

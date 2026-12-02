@@ -19,7 +19,13 @@ defmodule Compendium.Registry.CredentialStoreTest do
   # The store keys by the person a context names, never by an id handed
   # in beside it.
   defp as(user_id),
-    do: Sanctum.Context.build(user_id: user_id, authenticated: true, auth_method: :session)
+    do:
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: user_id,
+        authenticated: true,
+        auth_method: :session
+      )
 
   defp token, do: "cyfr_pt_#{:crypto.strong_rand_bytes(8) |> Base.encode16(case: :lower)}"
 
@@ -37,7 +43,7 @@ defmodule Compendium.Registry.CredentialStoreTest do
       assert retrieved.token == token
       assert retrieved.namespace == "alice"
       assert retrieved.role == "personal"
-      assert retrieved.label == CredentialStore.device_label()
+      assert retrieved.label == CredentialStore.device_label(Arca.Test.SuiteBoot.instance())
     end
 
     test "namespaces under the same user are independent slots" do
@@ -58,10 +64,10 @@ defmodule Compendium.Registry.CredentialStoreTest do
     test "a stored credential of any other type is damaged, not absent" do
       for plaintext <- [~s({"type":1}), ~s({"type":"session"}), ~s({"type":null})] do
         aad = Sanctum.CipherAAD.registry_token(@user, @reg, "alice")
-        {:ok, ciphertext} = Sanctum.Cipher.encrypt(plaintext, aad)
+        {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), plaintext, aad)
 
         :ok =
-          Arca.RegistryTokenStorage.put(%{
+          Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
             user_id: @user,
             registry: @reg,
             namespace_slug: "alice",
@@ -152,10 +158,10 @@ defmodule Compendium.Registry.CredentialStoreTest do
 
     test "a damaged row fails the bearer choice closed, never skipped for another token" do
       aad = Sanctum.CipherAAD.registry_token(@user, @reg, "alice")
-      {:ok, ciphertext} = Sanctum.Cipher.encrypt("not json", aad)
+      {:ok, ciphertext} = Sanctum.Cipher.encrypt(Arca.Test.SuiteBoot.instance(), "not json", aad)
 
       :ok =
-        Arca.RegistryTokenStorage.put(%{
+        Arca.RegistryTokenStorage.put(Arca.Test.SuiteBoot.instance(), %{
           user_id: @user,
           registry: @reg,
           namespace_slug: "alice",
@@ -187,22 +193,22 @@ defmodule Compendium.Registry.CredentialStoreTest do
     end
   end
 
-  describe "device_label/0" do
+  describe "device_label/1" do
     # The `device_label` platform setting, which CYFR_DEVICE_LABEL pins; the
     # module reads it through the accessor, so the OS env is not consulted
     # here.
     test "reads the device_label setting, with no restart" do
       Cyfr.Test.Settings.put("device_label", "stored-label")
-      assert CredentialStore.device_label() == "stored-label"
+      assert CredentialStore.device_label(Arca.Test.SuiteBoot.instance()) == "stored-label"
 
       Cyfr.Test.Settings.put("device_label", "another-label")
-      assert CredentialStore.device_label() == "another-label"
+      assert CredentialStore.device_label(Arca.Test.SuiteBoot.instance()) == "another-label"
     end
 
     test "falls back to machine hostname when unset" do
       Cyfr.Test.Settings.reset("device_label")
 
-      label = CredentialStore.device_label()
+      label = CredentialStore.device_label(Arca.Test.SuiteBoot.instance())
       assert is_binary(label)
       assert label != ""
     end

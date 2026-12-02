@@ -80,9 +80,9 @@ defmodule Cyfr.TwoWorkersTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     run_dir = Path.join(System.tmp_dir!(), "two_workers_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path, arca: :seed_path, cyfr: :locus_runtime_workers]
+    keys = [arca: :test_storage, arca: :seed_path, cyfr: :locus_runtime_workers]
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Application.put_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
 
     ctx = Sanctum.TestContext.local(:prism)
 
@@ -136,7 +136,7 @@ defmodule Cyfr.TwoWorkersTest do
       watch =
         start_supervised!({Opus.WorkerWatch, workers: [endpoint], poll_ms: 60_000, misses: 3})
 
-      wait_until(fn -> match?(%{boot: ^old_boot}, :sys.get_state(watch).seen[endpoint.id]) end)
+      wait_until(fn -> match?(%{boot: ^old_boot}, watch_seen(watch, ctx, endpoint.id)) end)
 
       new_boot = RuntimeService.restart!()
       refute new_boot == old_boot
@@ -217,7 +217,10 @@ defmodule Cyfr.TwoWorkersTest do
 
       # A kill that acted is asked again, and the worker service saw both.
       Wire.plan(wire, WorkerWire.worker_route(:kill), [:forward_then_drop])
-      assert {:error, :not_found} = WorkerClient.kill(endpoint, "exec_absent")
+
+      assert {:error, :not_found} =
+               WorkerClient.kill(Arca.Test.SuiteBoot.instance(), endpoint, "exec_absent")
+
       assert Wire.seen(wire, WorkerWire.worker_route(:kill)) == [:forward_then_drop, :forward]
       assert ScriptedWorker.kills() == ["exec_absent", "exec_absent"]
 
@@ -278,7 +281,7 @@ defmodule Cyfr.TwoWorkersTest do
 
       assert List.last(live).type == "execution.completed"
 
-      replayed = Opus.Events.since(id, {0, 0}, ctx.athanor_id)
+      replayed = Opus.Events.since(ctx.instance, id, {0, 0}, ctx.athanor_id)
       assert delta_texts(replayed) == tl(@stub_deltas)
       assert List.last(replayed).type == "execution.completed"
       assert %{status: "completed"} = row(id)
@@ -464,7 +467,7 @@ defmodule Cyfr.TwoWorkersTest do
       # the children's attempts, and it holds nothing after.
       wait_until(fn -> reported_exit?(runner) end, 10_000, "the runner's exit report")
       assert Enum.all?(held, &reported_exit?(runner, attempt_of(ctx, &1)))
-      for id <- held, do: wait_until(fn -> Attempt.whereis(id) == nil end)
+      for id <- held, do: wait_until(fn -> Attempt.whereis(ctx.instance, id) == nil end)
       wait_until(fn -> RuntimeService.status().attempts == [] end, 10_000)
       wait_until(fn -> Slots.status(@slots).child_active == children_before end)
     end
@@ -498,7 +501,7 @@ defmodule Cyfr.TwoWorkersTest do
         fn ->
           match?(
             %{boot: ^old_boot},
-            :sys.get_state(:two_workers_watch).seen[RuntimeService.endpoint().id]
+            watch_seen(:two_workers_watch, ctx, RuntimeService.endpoint().id)
           )
         end,
         10_000,
@@ -520,7 +523,7 @@ defmodule Cyfr.TwoWorkersTest do
       assert %{state: "lapsed", outcome: "uncertain", boot_id: ^old_boot} =
                Arca.ExecutionAttempts.get(Sanctum.Context.actor(ctx), attempt)
 
-      wait_until(fn -> Attempt.whereis(root_id) == nil end)
+      wait_until(fn -> Attempt.whereis(ctx.instance, root_id) == nil end)
     end
   end
 
@@ -533,7 +536,9 @@ defmodule Cyfr.TwoWorkersTest do
   # The denials CYFR recorded for `fixture`'s attempt's reagent.
   defp denials(fixture) do
     {:ok, rows} =
-      Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 50)
+      Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.ctx.instance, fixture.athanor_id),
+        limit: 50
+      )
 
     Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
@@ -615,6 +620,11 @@ defmodule Cyfr.TwoWorkersTest do
   end
 
   defp row(id), do: Arca.Repo.get!(Arca.Schemas.Execution, id)
+
+  # What the worker watch `watch` knows of worker `id` in the CYFR of
+  # `ctx`; nil before a poll of it landed there.
+  defp watch_seen(watch, ctx, id),
+    do: get_in(:sys.get_state(watch), [:cyfrs, ctx.instance.id, :seen, id])
 
   # The runner that claimed the run's attempt, as its host calls present it.
   defp runner_of(ctx, id),

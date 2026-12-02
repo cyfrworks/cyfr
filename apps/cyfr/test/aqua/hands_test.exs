@@ -215,15 +215,15 @@ defmodule Aqua.HandsLaunchAccountsTest do
     test_path =
       Path.join(System.tmp_dir!(), "hands_accounts_#{System.unique_integer([:positive])}")
 
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original,
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local(:prism)}

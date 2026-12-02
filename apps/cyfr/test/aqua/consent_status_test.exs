@@ -12,6 +12,8 @@ defmodule Aqua.ConsentStatusTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.ConsentStatus
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
@@ -24,15 +26,15 @@ defmodule Aqua.ConsentStatusTest do
     test_path =
       Path.join(System.tmp_dir!(), "consent_status_#{System.unique_integer([:positive])}")
 
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     n = System.unique_integer([:positive])
@@ -40,6 +42,7 @@ defmodule Aqua.ConsentStatusTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Consent #{n}", owner_user_id: user, created_by: user},
         ["consent-#{n}"]
       )

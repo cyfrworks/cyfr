@@ -40,14 +40,14 @@ defmodule Cyfr.RunnerReuseTest do
     TwoServices.watch!()
 
     test_path = Path.join(System.tmp_dir!(), "runner_reuse_#{System.unique_integer([:positive])}")
-    keys = [:base_path]
+    keys = [:test_storage]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     unique = System.unique_integer([:positive])
 
     {:ok, athanor} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
         name: "Reuse #{unique}",
         slug: "reuse-#{unique}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -126,10 +126,14 @@ defmodule Cyfr.RunnerReuseTest do
     # ended: answered, and never reaching the runner now running the
     # second. A kill of an execution no runner held is not found, however
     # busy the runners are.
-    assert :ok = WorkerClient.kill(RuntimeService.endpoint(), first_id)
+    assert :ok = WorkerClient.kill(ctx.instance, RuntimeService.endpoint(), first_id)
 
     assert {:error, :not_found} =
-             WorkerClient.kill(RuntimeService.endpoint(), Prima.UUID7.execution_id())
+             WorkerClient.kill(
+               ctx.instance,
+               RuntimeService.endpoint(),
+               Prima.UUID7.execution_id()
+             )
 
     assert %{attempts: [^second_attempt], runners: %{busy: 1, tainted: 0}} =
              RuntimeService.status()

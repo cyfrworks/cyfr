@@ -112,7 +112,7 @@ defmodule Cyfr.Test.Sandbox do
     Opus.Programs.Relays,
     Opus.Attempt.Supervisor,
     Opus.Events.Supervisor,
-    Arca.DecisionLog.Writers
+    {:opening, Arca.DecisionLog}
   ]
 
   # The supervisor after whose children the runtime role's busy runners are
@@ -145,9 +145,18 @@ defmodule Cyfr.Test.Sandbox do
   # rather than timing the test out with no process named.
   @end_views_deadline_ms 30_000
 
-  @doc "The supervisors a sync test's work is swept from, in the order they are stopped."
-  @spec supervisors() :: [atom()]
+  @doc """
+  The supervisors a sync test's work is swept from, in the order they are
+  stopped: each a registered name, or `{:opening, name}` for one the
+  suite's opening registers under it (`Arca.Instance.via/2`).
+  """
+  @spec supervisors() :: [atom() | {:opening, atom()}]
   def supervisors, do: @supervisors
+
+  @doc "The process a name of `supervisors/0` names now, or nil."
+  @spec whereis(atom() | {:opening, atom()}) :: pid() | nil
+  def whereis({:opening, name}), do: Arca.Instance.whereis(Arca.Test.SuiteBoot.instance(), name)
+  def whereis(name) when is_atom(name), do: Process.whereis(name)
 
   @doc """
   The dynamic supervisors the sweep never stops: they hold each CYFR's
@@ -182,7 +191,7 @@ defmodule Cyfr.Test.Sandbox do
     spared = [owner | before]
     Process.put(@spared, spared)
 
-    for name <- @supervisors, pid = Process.whereis(name), is_pid(pid) do
+    for name <- @supervisors, pid = whereis(name), is_pid(pid) do
       Ecto.Adapters.SQL.Sandbox.allow(Arca.Repo, owner, pid)
     end
 
@@ -384,7 +393,7 @@ defmodule Cyfr.Test.Sandbox do
     stopped =
       Enum.flat_map(@supervisors, fn name ->
         stopped =
-          case Process.whereis(name) do
+          case whereis(name) do
             nil -> []
             supervisor -> stop_children(supervisor)
           end

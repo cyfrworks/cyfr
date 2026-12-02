@@ -36,15 +36,15 @@ defmodule Cyfr.GmailOAuthSmokeTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "gmail_smoke_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     ctx = Sanctum.TestContext.local()
@@ -108,7 +108,7 @@ defmodule Cyfr.GmailOAuthSmokeTest do
     id = Prima.UUID7.generate_id("vlt")
     aad = CipherAAD.vault_entry(ctx.athanor_id, id, @provider)
     {:ok, json} = Sanctum.Vault.Payload.encode_material(%{}, oauth)
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
     binding = %{
       provider_hint: @provider,
@@ -275,7 +275,7 @@ defmodule Cyfr.GmailOAuthSmokeTest do
     refute row.sealed_payload =~ "ya29.super-secret"
 
     aad = CipherAAD.vault_entry(ctx.athanor_id, entry.id, @provider)
-    assert {:ok, plaintext} = Sanctum.Cipher.decrypt(row.sealed_payload, aad)
+    assert {:ok, plaintext} = Sanctum.Cipher.decrypt(ctx.instance, row.sealed_payload, aad)
     assert plaintext =~ "ya29.super-secret"
   end
 end

@@ -48,7 +48,9 @@ defmodule Cyfr.Test.ShareFixtures do
     owner = Arca.Test.Shares.owner!()
 
     {:ok, user} =
-      Arca.Users.update(Prima.Actor.system(), owner.user.id, %{display_name: display_name})
+      Arca.Users.update(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), owner.user.id, %{
+        display_name: display_name
+      })
 
     # The account an admission admits, so the person may open a session
     # and confirm what they do in their own athanor.
@@ -116,7 +118,7 @@ defmodule Cyfr.Test.ShareFixtures do
   """
   @spec thread!([String.t(), ...], String.t()) :: map()
   def thread!([creator | others], title \\ "Traders") do
-    server = Prima.Actor.system()
+    server = Prima.Actor.system(Arca.Test.SuiteBoot.instance())
     {:ok, thread} = Arca.SharedThreads.create(server, %{title: title, created_by: creator})
 
     for other <- others,
@@ -128,7 +130,13 @@ defmodule Cyfr.Test.ShareFixtures do
   @doc "`person` leaves `thread`, as the store writes a leave."
   @spec leave!(map(), map()) :: :ok
   def leave!(thread, %{user: user}) do
-    {:ok, _left} = Arca.SharedThreadMembers.leave(Prima.Actor.system(), thread.id, user.id)
+    {:ok, _left} =
+      Arca.SharedThreadMembers.leave(
+        Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+        thread.id,
+        user.id
+      )
+
     :ok
   end
 end

@@ -31,7 +31,7 @@ defmodule Arca.ClaimWritersBetweenOpeningsTest do
 
     :ok = SuiteBoot.stop_opening!()
     assert Arca.Instance.current() == :none
-    {:ok, actor: Prima.Actor.in_athanor("ath_between"), activation: suite.activation}
+    {:ok, actor: Arca.Test.Actor.in_athanor("ath_between"), activation: suite.activation}
   end
 
   test "an admission answers :not_owner", %{actor: actor} do

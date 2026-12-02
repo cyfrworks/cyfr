@@ -57,7 +57,7 @@ defmodule PrismWeb.FilesLive do
     ctx = socket.assigns.context
 
     if connected?(socket) and is_binary(ctx.user_id) do
-      Bus.subscribe_global(Bus.file_offers(ctx.user_id))
+      Bus.subscribe_global(ctx.instance, Bus.file_offers(ctx.user_id))
       send(self(), :load_offers)
     end
 
@@ -328,7 +328,7 @@ defmodule PrismWeb.FilesLive do
     ctx = socket.assigns.context
 
     picker =
-      case Sanctum.SharedThreads.people_in_threads_with(ctx.user_id) do
+      case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
         {:ok, people} ->
           people
           |> Enum.map(&Map.put(&1, :label, People.label(&1, ctx)))

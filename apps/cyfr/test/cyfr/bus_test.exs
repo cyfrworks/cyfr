@@ -13,7 +13,8 @@ defmodule Cyfr.BusTest do
   alias Cyfr.Bus
   alias Cyfr.Bus.{Execution, Notify, Ping, Progress, RoomInView, Session}
 
-  defp actor(athanor_id), do: Prima.Actor.in_athanor(athanor_id)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+  defp actor(athanor_id), do: Prima.Actor.in_athanor(instance(), athanor_id)
 
   @tenant_1 [
     :executions,
@@ -47,11 +48,13 @@ defmodule Cyfr.BusTest do
 
     test "an actor with a nil or empty athanor raises rather than routing somewhere" do
       for athanor <- [nil, ""] do
-        assert_raise ArgumentError, fn -> Bus.prefix(%Prima.Actor{athanor_id: athanor}) end
+        assert_raise ArgumentError, fn ->
+          Bus.prefix(%Prima.Actor{instance: instance(), athanor_id: athanor})
+        end
 
         for fun <- @tenant_1 do
           assert_raise ArgumentError, fn ->
-            apply(Bus, fun, [%Prima.Actor{athanor_id: athanor}])
+            apply(Bus, fun, [%Prima.Actor{instance: instance(), athanor_id: athanor}])
           end
         end
       end
@@ -120,8 +123,6 @@ defmodule Cyfr.BusTest do
                "sanctum:frame_credentials:<user_id>",
                "sanctum:shared_threads:<user_id>",
                "platform:notify",
-               "instances",
-               "health_check:<nonce>",
                "cyfr:schedule_completions",
                "aqua:schedule_turns",
                "aqua:page_calls",
@@ -132,27 +133,36 @@ defmodule Cyfr.BusTest do
              ]
 
       for {_topic, reason} <- global, do: assert(is_binary(reason) and reason != "")
+
+      # What is about this server and no CYFR is the host's.
+      host = for %{scope: :host} = row <- Bus.topics(), do: {row.template, row.reason}
+      assert Enum.map(host, &elem(&1, 0)) == ["instances", "health_check:<nonce>"]
+      for {_topic, reason} <- host, do: assert(is_binary(reason) and reason != "")
     end
 
     test "only a global topic passes the global doors" do
-      assert :ok = Bus.subscribe_global(Bus.sessions())
-      assert :ok = Bus.unsubscribe_global(Bus.sessions())
-
-      assert_raise ArgumentError, fn -> Bus.subscribe_global(Bus.executions(actor("ath_1"))) end
-      assert_raise ArgumentError, fn -> Bus.subscribe_global("sanctum:other") end
+      instance = instance()
+      assert :ok = Bus.subscribe_global(instance, Bus.sessions())
+      assert :ok = Bus.unsubscribe_global(instance, Bus.sessions())
 
       assert_raise ArgumentError, fn ->
-        Bus.broadcast_global(Bus.executions(actor("ath_1")), Session.new(:created))
+        Bus.subscribe_global(instance, Bus.executions(actor("ath_1")))
+      end
+
+      assert_raise ArgumentError, fn -> Bus.subscribe_global(instance, "sanctum:other") end
+
+      assert_raise ArgumentError, fn ->
+        Bus.broadcast_global(instance, Bus.executions(actor("ath_1")), Session.new(:created))
       end
 
       # A global topic carries its own struct and no other.
       assert_raise ArgumentError, fn ->
-        Bus.broadcast_global(Bus.sessions(), Notify.platform(:allowlist_changed))
+        Bus.broadcast_global(instance, Bus.sessions(), Notify.platform(:allowlist_changed))
       end
     end
 
     test "the standing announcements are one subscription, and one undo" do
-      :ok = Bus.subscribe_standing()
+      :ok = Bus.subscribe_standing(instance())
 
       assert Enum.sort(Registry.keys(Cyfr.PubSub, self())) ==
                Enum.sort([
@@ -161,7 +171,7 @@ defmodule Cyfr.BusTest do
                  Bus.athanor_archived_global()
                ])
 
-      :ok = Bus.unsubscribe_standing()
+      :ok = Bus.unsubscribe_standing(instance())
       assert Registry.keys(Cyfr.PubSub, self()) == []
     end
   end
@@ -241,7 +251,7 @@ defmodule Cyfr.BusTest do
     test "is refused for an actor that names no athanor" do
       assert {:error, :cross_tenant} =
                Bus.broadcast(
-                 %Prima.Actor{athanor_id: nil},
+                 %Prima.Actor{instance: instance(), athanor_id: nil},
                  Bus.executions(actor("ath_a")),
                  Execution.new(actor("ath_a"), :started)
                )
@@ -325,7 +335,8 @@ defmodule Cyfr.BusTest do
     test "of a tenant payload raises, and publishes once after the commit" do
       a = actor("ath_held")
       :ok = Bus.subscribe(a, Bus.executions(a))
-      payload = Execution.new(a, :started)
+      # As delivered: the bus names the CYFR of the actor it publishes for.
+      payload = %{Execution.new(a, :started) | instance: a.instance}
 
       held(fn -> Bus.broadcast(a, Bus.executions(a), payload) end, payload)
     end
@@ -333,17 +344,18 @@ defmodule Cyfr.BusTest do
     test "of progress raises, and publishes once after the commit" do
       a = actor("ath_held_progress")
       :ok = Bus.subscribe(a, Bus.progress(a, {:pull, "held"}))
-      step = Progress.new(a, {:pull, "held"}, phase: :pulling)
+      step = %{Progress.new(a, {:pull, "held"}, phase: :pulling) | instance: a.instance}
 
       held(fn -> Bus.broadcast_progress(a, step) end, step)
     end
 
     test "of a global payload raises, and publishes once after the commit" do
-      topic = Bus.health_check(System.unique_integer([:positive]))
-      :ok = Bus.subscribe_global(topic)
-      ping = Ping.new(topic)
+      instance = instance()
+      topic = Bus.sessions()
+      :ok = Bus.subscribe_global(instance, topic)
+      created = %{Session.new(:created) | instance: instance}
 
-      held(fn -> Bus.broadcast_global(topic, ping) end, ping)
+      held(fn -> Bus.broadcast_global(instance, topic, created) end, created)
     end
 
     test "of a page payload raises, and publishes once after the commit" do

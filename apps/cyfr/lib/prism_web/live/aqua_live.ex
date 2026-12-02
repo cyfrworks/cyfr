@@ -503,9 +503,9 @@ defmodule PrismWeb.AquaLive do
 
   # The administrator's own setup follows Aqua's until they have seen it
   # (`users.prefs`' `admin_setup_seen`, which Settings writes).
-  defp admin_next?(%Sanctum.Context{platform_admin: true, user_id: user_id})
+  defp admin_next?(%Sanctum.Context{platform_admin: true, user_id: user_id} = ctx)
        when is_binary(user_id) do
-    case Sanctum.Tenancy.Users.get(user_id) do
+    case Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
       {:ok, user} -> Sanctum.Tenancy.Users.prefs(user)["admin_setup_seen"] != true
       _unread -> false
     end

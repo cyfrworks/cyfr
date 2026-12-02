@@ -45,9 +45,12 @@ defmodule CyfrWeb.Plugs.VerifyWebhookSignatureTest do
   end
 
   defp hook_conn(slug, body) do
+    instance = Arca.Test.SuiteBoot.instance()
+
     Plug.Test.conn(:post, "/hooks/" <> slug, body)
+    |> CyfrWeb.Ingress.put_instance(instance)
     |> Map.put(:path_params, %{"slug" => slug})
-    |> Plug.Conn.assign(:webhook_lookup, Webhook.resolve_ingress(slug))
+    |> Plug.Conn.assign(:webhook_lookup, Webhook.resolve_ingress(instance, slug))
   end
 
   defp hmac_hex(secret, body) do

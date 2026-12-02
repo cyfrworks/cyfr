@@ -230,7 +230,10 @@ defmodule Emissary.Web.FrameSocketTest do
     own = Sanctum.Test.People.athanor!(user)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, source} = Sanctum.Caller.establish(session.token, entry: :loopback)
+
+    {:ok, source} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
     {:ok, source: source}
   end
 
@@ -940,7 +943,7 @@ defmodule Emissary.Web.FrameSocketTest do
   test "a frame credential minted under a session at the private address subscribes nothing " <>
          "on a stream that came in at the browser address",
        %{source: source} do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+    Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example"})
     frame = canvas_frame!(source)
     socket = Socket.connect({:canvas, frame.frame_id})
     Socket.update(socket, &%{&1 | entry: :proxy})
@@ -1134,7 +1137,9 @@ defmodule Emissary.Web.FrameSocketTest do
 
     wait_until(
       fn ->
-        TinctureAuth.verify_frame_credential(frame.bearer, entry: :loopback) ==
+        TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), frame.bearer,
+          entry: :loopback
+        ) ==
           {:error, :expired_credential}
       end,
       5_000
@@ -1394,7 +1399,7 @@ defmodule Emissary.Web.FrameSocketTest do
         cap: 1_000
       })
 
-    {:ok, slot} = Arca.ControlPlane.member_slot()
+    {:ok, slot} = Arca.ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
     {:ok, seq} = Arca.CronSchedule.claim_feed_seq(actor, row.id)
 
     {:ok, envelope} =
@@ -1680,7 +1685,10 @@ defmodule Emissary.Web.FrameSocketTest do
     own = Sanctum.Test.People.athanor!(user)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, ctx} = Sanctum.Caller.establish(session.token, entry: :loopback)
+
+    {:ok, ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
     ctx
   end
 end

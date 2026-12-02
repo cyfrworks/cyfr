@@ -43,15 +43,15 @@ defmodule Aqua.AttachmentsTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "attachments_#{:rand.uniform(1_000_000)}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    prev = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
 
       if prev,
-        do: Application.put_env(:arca, :base_path, prev),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, prev),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local()}
@@ -132,13 +132,13 @@ defmodule Aqua.AttachmentsTest do
   test "a failed write mid-batch removes the earlier blobs and returns an error", %{ctx: ctx} do
     # The adapter seam is the designed swap point: fail the write whose
     # content says so, after earlier files already landed.
-    original = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Aqua.AttachmentsTest.FailingAdapter)
+    original = Application.get_env(:arca, :test_storage_adapter)
+    Application.put_env(:arca, :test_storage_adapter, Aqua.AttachmentsTest.FailingAdapter)
 
     on_exit(fn ->
       if original,
-        do: Application.put_env(:arca, :storage_adapter, original),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, original),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
 
     files = [
@@ -193,13 +193,18 @@ defmodule Aqua.AttachmentsTest do
     Cyfr.Test.Settings.put("athanor_storage_bytes", 1_000_000)
     Arca.Usage.invalidate(Sanctum.Context.actor(ctx))
 
-    prev = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Aqua.AttachmentsTest.UnverifiableUsageAdapter)
+    prev = Application.get_env(:arca, :test_storage_adapter)
+
+    Application.put_env(
+      :arca,
+      :test_storage_adapter,
+      Aqua.AttachmentsTest.UnverifiableUsageAdapter
+    )
 
     on_exit(fn ->
       if prev,
-        do: Application.put_env(:arca, :storage_adapter, prev),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, prev),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
 
     files = [%{"filename" => "a.txt", "media_type" => "text/plain", "bytes" => "12345"}]

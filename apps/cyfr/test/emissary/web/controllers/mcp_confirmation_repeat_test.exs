@@ -96,6 +96,7 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
 
     built =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -108,7 +109,11 @@ defmodule Emissary.Web.MCPConfirmationRepeatTest do
     {:ok, session} = TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, token: session.token, ctx: ctx}
   end

@@ -60,7 +60,9 @@ defmodule PrismWeb.RegistryLiveTest do
     {:ok, %Prima.SignIn{purpose: :registry, registry_request: registry}} =
       Prima.SignIn.decode(map)
 
-    assert {:ok, registry.identifier} == Sanctum.Tenancy.Users.identifier(user.user_id)
+    assert {:ok, registry.identifier} ==
+             Sanctum.Tenancy.Users.identifier(Arca.Test.SuiteBoot.instance(), user.user_id)
+
     registry
   end
 
@@ -414,7 +416,7 @@ defmodule PrismWeb.RegistryLiveTest do
              body: %{"label" => label}
            } = hopped(view, user)
 
-    assert label == Compendium.Registry.CredentialStore.wire_label()
+    assert label == Compendium.Registry.CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())
     assert html =~ "Sign the sync"
     refute_received {:registry_request, %{method: "POST"}}
   end
@@ -444,7 +446,9 @@ defmodule PrismWeb.RegistryLiveTest do
                body: %{"slug" => "acme.dev", "label" => label}
              } = hopped(view, user)
 
-      assert label == Compendium.Registry.CredentialStore.wire_label()
+      assert label ==
+               Compendium.Registry.CredentialStore.wire_label(Arca.Test.SuiteBoot.instance())
+
       assert html =~ "Sign the verification of acme.dev"
       refute_received {:registry_request, %{method: "POST"}}
     end

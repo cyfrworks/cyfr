@@ -14,6 +14,8 @@ defmodule Aqua.StatusTest do
   # The latch is the node's and the watch is the named one.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import ExUnit.CaptureLog
   import Prima.Test.Wait
 
@@ -49,6 +51,7 @@ defmodule Aqua.StatusTest do
 
     built =
       Context.build(
+        instance: Instances.a(),
         user_id: user.id,
         email: user.email,
         provider: "passkey",

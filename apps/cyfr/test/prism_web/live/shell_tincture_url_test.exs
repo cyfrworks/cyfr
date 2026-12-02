@@ -27,8 +27,8 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_url_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     manifest = %{
       "name" => @tincture,
@@ -46,11 +46,11 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     )
 
     release_digest = register!(ctx, manifest)
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     on_exit(fn ->
-      Arca.ControlPlane.record(:unclaimed)
-      Application.put_env(:arca, :base_path, original_path)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -162,7 +162,9 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     assert path == ["local", @tincture, "1.0.0", "index.html"]
 
     assert {:ok, %{athanor_id: athanor_id, version_digest: ^release_digest}} =
-             Sanctum.TinctureAuth.verify_asset_credential(credential, entry: :loopback)
+             Sanctum.TinctureAuth.verify_asset_credential(
+               Arca.Test.SuiteBoot.instance(),
+               credential, entry: :loopback)
 
     assert athanor_id == athanor.id
 
@@ -195,7 +197,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
 
   test "an open the store or the control plane cannot serve renders unavailable", %{conn: conn} do
     {view, _html} = mount_desktop(conn)
-    Arca.ControlPlane.record(:lost)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
     send(view.pid, :tinctures_refreshed)
     html = render_click(view, "select_tincture", %{"tincture" => @window_id})
 

@@ -50,7 +50,7 @@ defmodule CyfrWeb.ContextGuard do
   shows the sentence where it lands, and the session stands.
 
   A session is good only at the address it was made at
-  (`Sanctum.Caller.establish/2`): every cookie this module reads is read
+  (`Sanctum.Caller.establish/3`): every cookie this module reads is read
   with the entry of its request, so a cookie from the other address
   signs in nobody.
 
@@ -61,7 +61,7 @@ defmodule CyfrWeb.ContextGuard do
   decides it; nothing a request carries names another.
   """
 
-  import Phoenix.Component, only: [assign: 3]
+  import Phoenix.Component, only: [assign: 3, assign_new: 3]
 
   require Prima.TestSeam
 
@@ -128,7 +128,9 @@ defmodule CyfrWeb.ContextGuard do
   assigns is the revalidated one.
   """
   def on_mount(:protected, _params, session, socket) do
-    token = session[to_string(@session_key)]
+    socket = mounted_instance(socket)
+    instance = socket.assigns.instance
+    token = CyfrWeb.SessionCookie.token(session, instance)
 
     # A view acts at its listener's entry (`mounted_entry/2`).
     socket =
@@ -137,8 +139,8 @@ defmodule CyfrWeb.ContextGuard do
       |> assign(:request_peer, mounted_peer(socket, session))
 
     # The mount slides the session when it is due, on Sanctum's own task
-    # pool (`Sanctum.Caller.establish/2`), never on this process.
-    case Caller.establish(token,
+    # pool (`Sanctum.Caller.establish/3`), never on this process.
+    case Caller.establish(instance, token,
            focus: session["athanor_id"],
            entry: socket.assigns.request_entry,
            peer: socket.assigns.request_peer
@@ -432,6 +434,22 @@ defmodule CyfrWeb.ContextGuard do
   # runs on a transport of its own, whose tag is its entry, and a child
   # whose transport is at another entry than its parent's has none, and is
   # refused.
+  # A view's CYFR, assigned as `:instance`: the one its request or its
+  # socket's connect was admitted for (`CyfrWeb.Ingress.instance/1`). A
+  # nested view's dead render carries no connect info, and takes its
+  # parent's, which was rendered in the same request.
+  defp mounted_instance(%Socket{} = socket) do
+    case CyfrWeb.Ingress.instance(socket) do
+      %Prima.Instance{} = instance ->
+        assign(socket, :instance, instance)
+
+      nil ->
+        assign_new(socket, :instance, fn ->
+          raise ArgumentError, "no CYFR was admitted for this view"
+        end)
+    end
+  end
+
   defp mounted_entry(%Socket{parent_pid: nil} = socket, _session), do: entry(socket)
 
   defp mounted_entry(%Socket{} = socket, %{"entry" => signed})
@@ -528,10 +546,11 @@ defmodule CyfrWeb.ContextGuard do
   @spec authenticate(Plug.Conn.t(), String.t() | nil) ::
           {:ok, Context.t()} | {:error, Caller.refusal()}
   def authenticate(%Plug.Conn{} = conn, athanor_id \\ nil) do
-    token = Plug.Conn.get_session(conn, @session_key)
+    instance = CyfrWeb.Ingress.instance!(conn)
+    token = CyfrWeb.SessionCookie.token(conn, instance)
 
     with {:ok, ctx} <-
-           Caller.establish(token,
+           Caller.establish(instance, token,
              focus: athanor_id,
              entry: Sanctum.ClientIp.ingress(conn),
              peer: Sanctum.ClientIp.peer(conn)
@@ -599,7 +618,7 @@ defmodule CyfrWeb.ContextGuard do
   @spec watch(Context.t(), keyword()) :: watch()
   def watch(%Context{} = ctx, opts \\ []) do
     every = Keyword.get(opts, :every, @stream_recheck_ms)
-    :ok = Cyfr.Bus.subscribe_standing()
+    :ok = Cyfr.Bus.subscribe_standing(ctx.instance)
     %{context: ctx, every: every, timer: arm(every)}
   end
 
@@ -642,9 +661,9 @@ defmodule CyfrWeb.ContextGuard do
 
   @doc "End a watch: unsubscribe, disarm, and drop a recheck already queued."
   @spec unwatch(watch()) :: :ok
-  def unwatch(%{timer: timer}) do
+  def unwatch(%{context: ctx, timer: timer}) do
     Process.cancel_timer(timer)
-    :ok = Cyfr.Bus.unsubscribe_standing()
+    :ok = Cyfr.Bus.unsubscribe_standing(ctx.instance)
 
     receive do
       @recheck -> :ok
@@ -667,10 +686,10 @@ defmodule CyfrWeb.ContextGuard do
   # ---------------------------------------------------------------------------
 
   # Every announcement that can end a context's standing
-  # (`Cyfr.Bus.subscribe_standing/0`). The archive and invalidation topics
-  # are server-wide, so a move to another athanor needs no new
+  # (`Cyfr.Bus.subscribe_standing/1`). The archive and invalidation topics
+  # are the CYFR's, so a move to another athanor needs no new
   # subscription; each holder filters for its own caller.
-  defp subscribe(%Context{}), do: Cyfr.Bus.subscribe_standing()
+  defp subscribe(%Context{instance: instance}), do: Cyfr.Bus.subscribe_standing(instance)
 
   defp refusal_path(:not_member), do: "/"
   defp refusal_path(_session_refused), do: "/login"

@@ -872,6 +872,7 @@ defmodule PrismWeb.EntryLiveTest do
 
       person =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: user.user_id,
           athanor_id: seated_athanor().id,
           permissions: Sanctum.Context.person_permissions(),
@@ -1002,6 +1003,7 @@ defmodule PrismWeb.EntryLiveTest do
 
       assert {:ok, %{purpose: :confirm}} =
                Sanctum.SignIn.answer(
+                 Arca.Test.SuiteBoot.instance(),
                  Authenticator.answer(authenticator, request, account.identifier),
                  {:session, ctx.session_token_hash},
                  entry: :loopback

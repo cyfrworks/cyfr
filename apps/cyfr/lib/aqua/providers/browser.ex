@@ -336,7 +336,7 @@ defmodule Aqua.Providers.Browser do
          on: on,
          browser: added(ctx, :person),
          apart: added(ctx, :apart),
-         running: Opus.Browser.running?(ctx.athanor_id, ctx.user_id)
+         running: Opus.Browser.running?(ctx.instance, ctx.athanor_id, ctx.user_id)
        }}
     end
   end
@@ -397,7 +397,7 @@ defmodule Aqua.Providers.Browser do
   # Whether the row of Aqua's browser `chrome` is added, in the words
   # `status` answers.
   defp added(ctx, chrome) do
-    case Opus.Browser.row(ctx.athanor_id, chrome) do
+    case Opus.Browser.row(ctx.instance, ctx.athanor_id, chrome) do
       {:ok, _row} -> "added"
       {:error, :not_added} -> "not_added"
       {:error, :disabled} -> "disabled"
@@ -556,7 +556,7 @@ defmodule Aqua.Providers.Browser do
   # The page's address, a public tincture's of the name: the same names the
   # SDK reads from it there.
   defp root(ctx, name) do
-    case Sanctum.Tenancy.Athanors.get(ctx.athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id) do
       {:ok, athanor} ->
         {:ok, Prima.TinctureUrl.path(Sanctum.Tenancy.Athanors.route_slug(athanor), "local", name)}
 

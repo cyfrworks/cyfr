@@ -39,7 +39,7 @@ defmodule PrismWeb.ThreadPaneRemovedFileTest do
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "pane_removed_#{System.unique_integer([:positive])}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf(test_path) end)
 
     user = test_user()
@@ -166,7 +166,7 @@ defmodule PrismWeb.ThreadPaneRemovedFileTest do
   test "a post's folder that cannot be read right now draws nothing as removed", ctx do
     %{conn: conn, athanor: athanor, thread: thread, post: post} = ctx
 
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, UnreadableThreads)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, UnreadableThreads)
     Prima.Test.Env.put_persistent_term(UnreadableThreads.armed(), true)
 
     pane = open_pane(conn, athanor, thread)

@@ -87,6 +87,8 @@ defmodule Compendium.Builds do
   the build id, reference, athanor and person in the metadata.
   """
 
+  use Prima.InstanceParticipant
+
   require Logger
 
   alias Arca.BuildRecords
@@ -826,7 +828,7 @@ defmodule Compendium.Builds do
       on_progress: &progress(build, &1, &2)
     ]
 
-    case Client.build(request, opts) do
+    case Client.build(ctx.instance, request, opts) do
       {:ok, built} -> {:ok, built}
       {:error, outcome} -> {:error, refusal(outcome)}
     end
