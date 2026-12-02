@@ -75,7 +75,10 @@ defmodule CyfrWeb.Ingress.LinkControl do
         {:ok, %{state | open: true}}
 
       {{:ok, %{"type" => "admit", "key" => key}}, true} ->
-        reply(%{"type" => "answer", "key" => key, "admit" => Sanctum.Link.admit(state.instance, key)}, state)
+        reply(
+          %{"type" => "answer", "key" => key, "admit" => Sanctum.Link.admit(state.instance, key)},
+          state
+        )
 
       {{:ok, %{"type" => "peers", "keys" => keys, "paths" => paths}}, true} ->
         :ok = Sanctum.Link.reconcile(state.instance, Map.new(Enum.zip(keys, paths)))

@@ -349,7 +349,8 @@ defmodule Cyfr.RetentionScheduler do
         |> renew_then(fn held -> sweep_athanors(held, rest) end)
 
       true ->
-        deleted = run_step(label("retention"), fn -> run_retention(state.instance, athanor_id) end)
+        deleted =
+          run_step(label("retention"), fn -> run_retention(state.instance, athanor_id) end)
 
         state
         |> put_cursor(%{state.cursor | athanor: athanor_id})

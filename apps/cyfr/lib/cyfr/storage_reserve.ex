@@ -84,7 +84,10 @@ defmodule Cyfr.StorageReserve do
   @spec start_link(keyword()) :: GenServer.on_start()
   def start_link(opts) do
     %Prima.Instance{} = instance = Keyword.fetch!(opts, :instance)
-    {name, opts} = Keyword.pop_lazy(opts, :name, fn -> Arca.Instance.via(instance, __MODULE__) end)
+
+    {name, opts} =
+      Keyword.pop_lazy(opts, :name, fn -> Arca.Instance.via(instance, __MODULE__) end)
+
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 

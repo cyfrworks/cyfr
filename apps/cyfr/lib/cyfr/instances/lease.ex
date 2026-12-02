@@ -167,7 +167,11 @@ defmodule Cyfr.Instances.Lease do
     case take(state) do
       {:busy, row} = busy ->
         wait_ms =
-          DateTime.diff(row.lease_until, Arca.ServerMetaStorage.now!(state.instance), :millisecond)
+          DateTime.diff(
+            row.lease_until,
+            Arca.ServerMetaStorage.now!(state.instance),
+            :millisecond
+          )
 
         if wait_ms > 0 and wait_ms <= state.lease_ms + @wait_slack_ms do
           Logger.warning(

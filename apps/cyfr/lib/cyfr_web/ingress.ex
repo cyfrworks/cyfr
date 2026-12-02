@@ -58,8 +58,9 @@ defmodule CyfrWeb.Ingress do
   was sent from and the address its listener answers, a few a minute at
   most, since the page that opened it shows nothing.
 
-  On the proxy listener it also sets the request's scheme and port to
-  `https` and the browser address's port: the proxy terminated the TLS
+  On the proxy listener it also sets the request's scheme to `https`
+  and, once the CYFR is chosen, its port to that CYFR's browser
+  address's port: the proxy terminated the TLS
   the client spoke, so a URL the request names itself by
   (`Plug.Conn.request_url/1`, the OAuth grant callback's) is the home's
   own address. And it registers the endpoint's HSTS
@@ -392,6 +393,8 @@ defmodule CyfrWeb.Ingress do
 
       route = route(conn, ingress) ->
         admitted(conn, route, fn conn ->
+          conn = proxied_port(conn, ingress)
+
           case socket_origin(conn, ingress, sockets) do
             :ok ->
               module.call(conn, opts)
@@ -693,13 +696,20 @@ defmodule CyfrWeb.Ingress do
 
   defp listener(conn, :loopback), do: conn
 
-  # The proxy listener's request names itself by the browser address:
-  # https, on that address's port (443 with none, as a test's proxy
-  # listener may have).
+  # The proxy listener's request is https, its every answer carrying the
+  # HSTS; it names itself by its CYFR's browser address once that CYFR is
+  # chosen (`proxied_port/1`).
   defp listener(conn, :proxy) do
-    %URI{port: port} = URI.parse(Sanctum.browser_address() || "https:")
-
-    %{conn | scheme: :https, port: port}
+    %{conn | scheme: :https}
     |> register_before_send(&ApiSecurityHeaders.maybe_hsts/1)
   end
+
+  # On the proxy listener, the admitted CYFR's browser address's port (443
+  # with none, as a test's proxy listener may have).
+  defp proxied_port(%Plug.Conn{scheme: :https} = conn, :proxy) do
+    %URI{port: port} = URI.parse(Sanctum.browser_address(instance!(conn)) || "https:")
+    %{conn | port: port}
+  end
+
+  defp proxied_port(conn, _ingress), do: conn
 end

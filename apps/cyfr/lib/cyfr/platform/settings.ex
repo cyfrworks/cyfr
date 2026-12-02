@@ -208,10 +208,12 @@ defmodule Cyfr.Platform.Settings do
          {:ok, revision} <- snapshot(ctx.instance, opts),
          {:ok, next} <- written(Store.delete(ctx.instance, key, revision)) do
       Logger.info("[Cyfr.Platform.Settings] #{key} reset by #{writer(ctx)} at revision #{next}")
+
       announce(
         ctx.instance,
         SettingsChanged.new(:changed, setting: key, revision: next, op: :delete)
       )
+
       {:ok, %{key: key, value: plain(entry.default), revision: next}}
     end
   end

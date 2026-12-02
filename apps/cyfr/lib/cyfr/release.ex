@@ -167,8 +167,8 @@ defmodule Cyfr.Release do
   def mark_restore(%Description{} = description) do
     load_app()
 
-    case on_file(description, fn slot ->
-           Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), slot)
+    case on_file(description, fn instance, slot ->
+           Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), slot)
          end) do
       {:ok, restore_id} ->
         restore_id
@@ -182,7 +182,7 @@ defmodule Cyfr.Release do
   @doc """
   Report which key label every sealed value of each held CYFR is
   encrypted under, each sealed column of a row counted, without decrypting
-  anything (`Sanctum.Cipher.Rotation.audit/0`), by CYFR id.
+  anything (`Sanctum.Cipher.Rotation.audit/1`), by CYFR id.
 
   Run it before a rotation to see the spread, and after one to confirm the
   old label is gone. A non-zero `unknown`, or an `on_other` label the
@@ -200,12 +200,12 @@ defmodule Cyfr.Release do
   def cipher_audit(%Description{} = description) do
     load_app()
     sealing!(description)
-    on_file(description, fn _slot -> Sanctum.Cipher.Rotation.audit() end)
+    on_file(description, fn instance, _slot -> Sanctum.Cipher.Rotation.audit(instance) end)
   end
 
   @doc """
   Re-encrypt every sealed row of each held CYFR onto its keyring's primary
-  key (`Sanctum.Cipher.Rotation.reencrypt_all/2`), by CYFR id.
+  key (`Sanctum.Cipher.Rotation.reencrypt_all/3`), by CYFR id.
 
   `dry_run: true` reports what would change and writes nothing. The run is
   fail-closed and resumable: a row that cannot be decrypted aborts it rather
@@ -226,7 +226,10 @@ defmodule Cyfr.Release do
   def rotate_cipher_keys(%Description{} = description, opts) when is_list(opts) do
     load_app()
     sealing!(description)
-    on_file(description, fn slot -> Sanctum.Cipher.Rotation.reencrypt_all(slot, opts) end)
+
+    on_file(description, fn instance, slot ->
+      Sanctum.Cipher.Rotation.reencrypt_all(instance, slot, opts)
+    end)
   end
 
   # The file held for `fun` (`Arca.Instance.Offline.with_file/3`), its

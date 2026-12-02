@@ -142,7 +142,10 @@ defmodule Cyfr.Instances.Gate do
      %{
        instance: instance,
        state: :open,
-       held?: Keyword.get(opts, :held?, fn -> Arca.ControlPlane.owner?(instance, instance.activation) end),
+       held?:
+         Keyword.get(opts, :held?, fn ->
+           Arca.ControlPlane.owner?(instance, instance.activation)
+         end),
        # ticket reference => holder's monitor; monitor => ticket reference
        tickets: %{},
        holders: %{}

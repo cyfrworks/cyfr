@@ -48,7 +48,7 @@ defmodule Cyfr.Providers.Threads do
     serialized(thread_id, fn ->
       with {:ok, %{kind: kind} = thread} when kind in @listed <- Threads.get(actor, thread_id),
            {:ok, person} <- person(actor),
-           {:ok, item} <- item(actor, Users.public_name(person), thread) do
+           {:ok, item} <- item(actor, Users.public_name(actor.instance, person), thread) do
         broadcast(actor, person, item)
       else
         {:ok, %{kind: "crew", parent_id: room}} when is_binary(room) -> {:room, room}
@@ -100,8 +100,8 @@ defmodule Cyfr.Providers.Threads do
 
   @doc "Whose list an athanor's thread is on: the athanor's person."
   @spec person(Prima.Actor.t()) :: {:ok, String.t()} | {:error, term()}
-  def person(%Prima.Actor{athanor_id: athanor_id}) do
-    case Athanors.get(athanor_id) do
+  def person(%Prima.Actor{instance: instance, athanor_id: athanor_id}) do
+    case Athanors.get(instance, athanor_id) do
       {:ok, %{owner_user_id: owner}} when is_binary(owner) and owner != "" -> {:ok, owner}
       {:ok, _ownerless} -> {:error, :not_found}
       {:error, reason} -> {:error, reason}

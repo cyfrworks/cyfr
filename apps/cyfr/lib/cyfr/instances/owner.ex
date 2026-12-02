@@ -383,6 +383,7 @@ defmodule Cyfr.Instances.Owner do
       :revoked,
       change.revoked_share_ids
     )
+
     :ok
   end
 
