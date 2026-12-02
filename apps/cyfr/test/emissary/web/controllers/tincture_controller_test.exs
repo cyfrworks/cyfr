@@ -739,15 +739,13 @@ defmodule Emissary.Web.TinctureControllerTest do
            "browser address",
          %{ctx: ctx} do
       Cyfr.Test.SanctumValues.browser!({:domain, Cyfr.Test.Instances.origin(:a)})
+      Cyfr.Test.Instances.route_hosts!()
       path = served(credential(ctx), ["index.html"])
-      assert get(Sanctum.ClientIp.put_ingress(build_conn(), :loopback), path).status == 200
 
       # Refused as a credential whose source no longer stands, on the proxy
-      # listener at the host that routes to this CYFR. The test resolver
-      # routes no loopback request, so it is installed after the loopback
-      # one.
-      Cyfr.Test.Instances.route_hosts!()
+      # listener at the host that routes to this CYFR.
       assert get(CyfrWeb.ConnCase.at(build_conn(), :a), path).status == 403
+      assert get(Sanctum.ClientIp.put_ingress(build_conn(), :loopback), path).status == 200
     end
 
     test "its pages, its files and their refusals refuse the camera, the microphone and screen capture",
