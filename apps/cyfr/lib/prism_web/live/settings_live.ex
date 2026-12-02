@@ -191,7 +191,7 @@ defmodule PrismWeb.SettingsLive do
   defp setup_open?(socket) do
     case setup_standing(socket) do
       {:ok, user} ->
-        if connected?(socket), do: setup_seen(user)
+        if connected?(socket), do: setup_seen(socket.assigns.context.instance, user)
         true
 
       :none ->
@@ -206,7 +206,7 @@ defmodule PrismWeb.SettingsLive do
   defp setup_standing(%{assigns: %{context: %Sanctum.Context{user_id: user_id} = ctx}})
        when is_binary(user_id) do
     with {:ok, %Sanctum.Context{platform_admin: true}} <- Sanctum.Tenancy.revalidate(ctx),
-         {:ok, user} <- Sanctum.Tenancy.Users.get(user_id) do
+         {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
       {:ok, user}
     else
       _not_an_administrator -> :none
@@ -220,8 +220,8 @@ defmodule PrismWeb.SettingsLive do
 
   defp setup_still_open(socket), do: socket
 
-  defp setup_seen(user) do
-    case Sanctum.Tenancy.Users.put_prefs(user, %{"admin_setup_seen" => true}) do
+  defp setup_seen(instance, user) do
+    case Sanctum.Tenancy.Users.put_prefs(instance, user, %{"admin_setup_seen" => true}) do
       {:ok, _user} ->
         :ok
 
@@ -382,10 +382,12 @@ defmodule PrismWeb.SettingsLive do
   end
 
   def handle_event("set_mode", %{"mode" => mode}, socket) when mode in ["lite", "dev"] do
-    case Sanctum.Tenancy.Users.get(socket.assigns.context.user_id) do
+    ctx = socket.assigns.context
+
+    case Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       {:ok, user} ->
         # Show storage errors without closing the settings page.
-        case Sanctum.Tenancy.Users.put_prefs(user, %{"mode" => mode}) do
+        case Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"mode" => mode}) do
           {:ok, _} ->
             {:noreply,
              socket
@@ -897,7 +899,7 @@ defmodule PrismWeb.SettingsLive do
   defp load_prefs(socket) do
     ctx = socket.assigns.context
 
-    case Sanctum.Tenancy.Users.get(ctx.user_id) do
+    case Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       {:ok, user} ->
         assign(socket, :mode, Prism.Mode.mode(Sanctum.Tenancy.Users.prefs(user)["mode"], ctx))
 
@@ -910,7 +912,10 @@ defmodule PrismWeb.SettingsLive do
 
   # The account's identifier, as this CYFR's row for the person names it.
   defp load_identifier(socket) do
-    case Sanctum.Tenancy.Users.identifier(socket.assigns.context.user_id) do
+    case Sanctum.Tenancy.Users.identifier(
+           socket.assigns.context.instance,
+           socket.assigns.context.user_id
+         ) do
       {:ok, identifier} -> assign(socket, :identifier, identifier)
       {:error, _unread} -> assign(socket, :identifier, nil)
     end

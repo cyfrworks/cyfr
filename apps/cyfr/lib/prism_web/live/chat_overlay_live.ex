@@ -103,12 +103,12 @@ defmodule PrismWeb.ChatOverlayLive do
       end
 
     socket =
-      case Sanctum.SharedThreads.listed(ctx.user_id) do
+      case Sanctum.SharedThreads.listed(ctx.instance, ctx.user_id) do
         {:ok, listings} -> assign(socket, :unread, Map.new(listings, &{&1.id, &1.unread || 0}))
         {:error, _unread} -> socket
       end
 
-    case Sanctum.SharedThreads.people_in_threads_with(ctx.user_id) do
+    case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
       {:ok, people} ->
         assign(
           socket,
@@ -160,7 +160,11 @@ defmodule PrismWeb.ChatOverlayLive do
   # read. A mark that cannot move is left for the next showing; the count
   # stays as the store last said.
   defp mark_read(%{assigns: %{open: true, shared: %{id: id}}} = socket) do
-    case Sanctum.SharedThreads.mark_read(socket.assigns.context.user_id, id) do
+    case Sanctum.SharedThreads.mark_read(
+           socket.assigns.context.instance,
+           socket.assigns.context.user_id,
+           id
+         ) do
       :ok -> update(socket, :unread, &Map.put(&1, id, 0))
       {:error, _not_marked} -> socket
     end

@@ -127,7 +127,7 @@ defmodule PrismWeb.AquaPanelLive do
 
   @impl true
   def mount(_params, session, socket) do
-    token = session[to_string(CyfrWeb.SignInResponse.session_key())]
+    token = CyfrWeb.SessionCookie.token(session, socket.assigns.context.instance)
     room_feed = session["room_feed"]
     aqua_ask = session["aqua_ask"]
 
@@ -532,7 +532,7 @@ defmodule PrismWeb.AquaPanelLive do
   end
 
   defp reload_athanor(socket) do
-    case Athanors.get(socket.assigns.athanor.id) do
+    case Athanors.get(socket.assigns.context.instance, socket.assigns.athanor.id) do
       {:ok, athanor} -> assign(socket, :athanor, athanor)
       _unread -> socket
     end

@@ -495,7 +495,7 @@ defmodule PrismWeb.ShellLive do
         socket
         |> assign(:covered, covered_at?(params["_path"]))
         |> assign(:appearance, Prism.Appearance.block(params))
-        |> assign(:person, %{"name" => Prism.Appearance.person_name(ctx.user_id)})
+        |> assign(:person, %{"name" => Prism.Appearance.person_name(ctx.instance, ctx.user_id)})
         |> load_tinctures()
         |> load_programs()
       else
@@ -1651,7 +1651,10 @@ defmodule PrismWeb.ShellLive do
   end
 
   defp settings(socket, "threads", ref) when is_binary(ref) do
-    case Sanctum.SharedThreads.listed(socket.assigns.context.user_id) do
+    case Sanctum.SharedThreads.listed(
+           socket.assigns.context.instance,
+           socket.assigns.context.user_id
+         ) do
       {:ok, shared} ->
         if Enum.any?(shared, &(&1.id == ref)),
           do: settings(socket, "chat", ref),
@@ -2597,7 +2600,7 @@ defmodule PrismWeb.ShellLive do
     ctx = socket.assigns.context
     name = shipped_name()
 
-    with {:ok, [version | _older]} <- Compendium.shipped_versions("t", name),
+    with {:ok, [version | _older]} <- Compendium.shipped_versions(ctx.instance, "t", name),
          {:ok, card} <- shipped_card(socket, name, version) do
       open_live(socket, entry, card, :ask)
     else
@@ -3561,7 +3564,8 @@ defmodule PrismWeb.ShellLive do
   def handle_info(%Cyfr.Bus.Notify{athanor_id: athanor_id, kind: :athanor_changed}, socket) do
     ctx = socket.assigns.context
 
-    if athanor_id == ctx.athanor_id and not Sanctum.Tenancy.Athanors.active?(athanor_id) do
+    if athanor_id == ctx.athanor_id and
+         not Sanctum.Tenancy.Athanors.active?(ctx.instance, athanor_id) do
       {:noreply,
        socket
        |> assign(:frames, Frames.revoke_all(ctx, socket.assigns.frames))

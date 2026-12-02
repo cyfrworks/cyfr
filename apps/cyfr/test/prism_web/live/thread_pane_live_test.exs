@@ -1171,7 +1171,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     assert html =~ "You are asking…"
     refute html =~ "You is asking"
 
-    assert starting.(other) =~ "#{PrismWeb.People.label(other, nil)} is asking…"
+    assert starting.(other) =~
+             "#{PrismWeb.People.label(other, Arca.Test.SuiteBoot.instance())} is asking…"
   end
 
   test "a screenshot Aqua posted is drawn in place, opens large, and its address gives the picture",

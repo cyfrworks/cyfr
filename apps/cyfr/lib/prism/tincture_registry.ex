@@ -45,6 +45,7 @@ defmodule Prism.TinctureRegistry do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   require Logger
 
@@ -196,18 +197,23 @@ defmodule Prism.TinctureRegistry do
 
   # The domain announced a change (`Compendium.ProjectionReconciler`
   # broadcasts on the athanor's tinctures topic after a replacement that
-  # touched a tincture); this cache follows. The topic's invocation kinds
-  # are the console's activity feed, not this cache's business.
+  # touched a tincture); this cache follows, under the opening the message
+  # names, and only while that opening acts: a change of an opening that
+  # has ended is dropped, so a late message never empties the rows from a
+  # file it can no longer read. The topic's invocation kinds are the
+  # console's activity feed, not this cache's business.
   @impl true
   def handle_info(
         %Cyfr.Bus.Tinctures{
           kind: :changed,
           athanor_id: athanor_id,
-          instance: %Prima.Instance{} = instance
+          instance: %Prima.Instance{activation: activation} = instance
         },
         state
       ) do
-    scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
+    if Arca.ControlPlane.owner(instance) == {:ok, activation},
+      do: scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
+
     {:noreply, state}
   end
 

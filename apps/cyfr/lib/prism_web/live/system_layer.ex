@@ -2765,7 +2765,7 @@ defmodule PrismWeb.SystemLayer do
 
     for id <- ids,
         is_binary(id),
-        {:ok, athanor} <- [Sanctum.Tenancy.Athanors.get(id)],
+        {:ok, athanor} <- [Sanctum.Tenancy.Athanors.get(context.instance, id)],
         into: %{} do
       {id,
        %{route: Sanctum.Tenancy.Athanors.route_slug(athanor), name: place_name(athanor, context)}}

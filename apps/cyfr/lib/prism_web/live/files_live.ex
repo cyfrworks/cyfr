@@ -328,7 +328,7 @@ defmodule PrismWeb.FilesLive do
     ctx = socket.assigns.context
 
     picker =
-      case Sanctum.SharedThreads.people_in_threads_with(ctx.user_id) do
+      case Sanctum.SharedThreads.people_in_threads_with(ctx.instance, ctx.user_id) do
         {:ok, people} ->
           people
           |> Enum.map(&Map.put(&1, :label, People.label(&1, ctx)))

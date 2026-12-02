@@ -67,9 +67,10 @@ defmodule PrismWeb.TopbarLive do
       send(self(), :load_topbar)
     end
 
-    # Named as people are named (`Sanctum.Tenancy.Users.display_name/1`),
+    # Named as people are named (`Sanctum.Tenancy.Users.display_name/2`),
     # never by their id.
-    person = if connected?(socket), do: Sanctum.Tenancy.Users.display_name(ctx.user_id)
+    person =
+      if connected?(socket), do: Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id)
 
     # Use cheap defaults for the disconnected render. Defer database reads,
     # cache writes and tool calls to the connected mount.
