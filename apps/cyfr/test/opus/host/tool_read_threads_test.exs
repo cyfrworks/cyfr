@@ -84,7 +84,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
     def start(ctx, server, test, answer) do
       config = Emissary.External.Servers.server_config(server, ctx)
-      digest = Emissary.External.ServerSupervisor.config_digest(config)
+      digest = Emissary.External.ServerSupervisor.registration(config)
       key = Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id)
       GenServer.start(__MODULE__, {key, ctx.athanor_id, digest, test, answer})
     end

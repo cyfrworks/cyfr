@@ -31,7 +31,7 @@ defmodule Emissary.External.InChainProbeTest do
 
     def start(ctx, server, test) do
       config = Emissary.External.Servers.server_config(server, ctx)
-      digest = Emissary.External.ServerSupervisor.config_digest(config)
+      digest = Emissary.External.ServerSupervisor.registration(config)
 
       GenServer.start(
         __MODULE__,

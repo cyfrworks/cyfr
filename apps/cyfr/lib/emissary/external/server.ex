@@ -5,7 +5,9 @@ defmodule Emissary.External.Server do
   @moduledoc """
   GenServer managing a connection to a single external MCP server.
 
-  One process per active connection, keyed by `{name, athanor_id}`.
+  One process per active connection, keyed by its CYFR, name and athanor
+  (`key/3`), its registration naming the opening it serves
+  (`Emissary.External.ServerSupervisor.registration/1`).
   Connects lazily on first access. Discovered tool definitions are cached.
 
   ## HTTP transport
@@ -170,19 +172,21 @@ defmodule Emissary.External.Server do
   def start_link(config) do
     key = key(instance!(config), config[:name], athanor_id!(config))
 
-    # The Registry value is the digest of the config this process serves;
-    # ServerSupervisor.ensure_started/1 compares it against the
-    # stored row's digest to reconcile config changes by restart.
+    # The Registry value is the opening this process serves and the digest
+    # of its config; ServerSupervisor.ensure_started/1 compares it against
+    # the stored row's to replace a process of a changed config or of an
+    # earlier opening.
     GenServer.start_link(__MODULE__, config,
       name:
         {:via, Registry,
-         {@registry, key, Emissary.External.ServerSupervisor.config_digest(config)}}
+         {@registry, key, Emissary.External.ServerSupervisor.registration(config)}}
     )
   end
 
   @doc false
   # The registry key of a server process: its CYFR, its name and its
-  # athanor, so two CYFRs' servers of one name and athanor run apart.
+  # athanor, so two CYFRs' servers of one name and athanor run apart. The
+  # opening a process serves is its registration's, not the key's.
   def key(%Prima.Instance{id: id}, name, athanor_id), do: {id, name, athanor_id}
 
   @doc false
@@ -326,9 +330,10 @@ defmodule Emissary.External.Server do
   end
 
   defp lookup(instance, name, athanor_id) do
+    # A process of an earlier opening of the CYFR is not this opening's.
     case Registry.lookup(@registry, key(instance, name, athanor_id)) do
-      [{pid, _}] -> {:ok, pid}
-      [] -> {:error, :not_running}
+      [{pid, {activation, _digest}}] when activation == instance.activation -> {:ok, pid}
+      _none_or_earlier -> {:error, :not_running}
     end
   end
 
@@ -2037,7 +2042,7 @@ defmodule Emissary.External.Server do
       receive_timeout: state.timeout_ms,
       private_policy: :operator,
       # Enforced while the body streams in — the transfer aborts at the
-      # ceiling, so a hostile peer cannot make this node buffer an
+      # ceiling, so a hostile peer cannot make this server buffer an
       # arbitrarily large body before a post-hoc check.
       max_response_bytes: @max_response_body_bytes
     ]

@@ -17,7 +17,7 @@ defmodule Emissary.TwoCyfrsTest do
 
   alias Cyfr.Test.FrameSocket, as: Socket
   alias Cyfr.Test.Instances
-  alias Emissary.External.{Reconciler, ServerSupervisor}
+  alias Emissary.External.{Reconciler, Server, ServerSupervisor}
   alias Emissary.Web.{DeviceChannel, FrameAdmission}
   alias Prima.TinctureWire
   alias Sanctum.{TinctureAuth, Vault}
@@ -69,8 +69,10 @@ defmodule Emissary.TwoCyfrsTest do
       # Each start finds its own CYFR's process again.
       assert {:ok, ^a_pid} = ServerSupervisor.ensure_started(config.(Instances.a()))
       assert {:ok, ^b_pid} = ServerSupervisor.ensure_started(config.(Instances.b()))
-      assert ServerSupervisor.live(Instances.a()) == [{"twin", "ath_twin", a_pid}]
-      assert ServerSupervisor.live(Instances.b()) == [{"twin", "ath_twin", b_pid}]
+      assert {"twin", "ath_twin", a_pid} in ServerSupervisor.live(Instances.a())
+      refute {"twin", "ath_twin", b_pid} in ServerSupervisor.live(Instances.a())
+      assert {"twin", "ath_twin", b_pid} in ServerSupervisor.live(Instances.b())
+      refute {"twin", "ath_twin", a_pid} in ServerSupervisor.live(Instances.b())
 
       # B's archived athanor and B's stop end B's process alone.
       b_watched = Process.monitor(b_pid)
@@ -82,7 +84,71 @@ defmodule Emissary.TwoCyfrsTest do
 
       refute_received {:DOWN, ^watched, :process, ^a_pid, _reason}
       assert Process.alive?(a_pid)
-      assert ServerSupervisor.live(Instances.a()) == [{"twin", "ath_twin", a_pid}]
+      assert {"twin", "ath_twin", a_pid} in ServerSupervisor.live(Instances.a())
+    end
+
+    test "of an earlier opening of A is replaced at A's live opening's start, and its call reads A's vault" do
+      ctx = Sanctum.TestContext.local()
+      a = ctx.instance
+      earlier = %{a | activation: Prima.Instance.new_activation()}
+      on_exit(fn -> ServerSupervisor.stop(a, "earlier", ctx.athanor_id) end)
+
+      {:ok, _entry} =
+        Arca.Instance.bind(a, fn ->
+          Sanctum.TestContext.create_vault(ctx, %{
+            name: "earlier-token",
+            kind: "api_key",
+            fields: %{"token" => "t1"},
+            destination: %{"hosts" => ["127.0.0.1"]}
+          })
+        end)
+
+      config = fn instance ->
+        [
+          id: "srv_earlier",
+          name: "earlier",
+          url: "http://127.0.0.1:9/mcp",
+          epoch: 1,
+          headers: %{"authorization" => "vault:earlier-token"},
+          instance: instance,
+          athanor_id: ctx.athanor_id
+        ]
+      end
+
+      {:ok, old} = ServerSupervisor.ensure_started(config.(earlier))
+      watched = Process.monitor(old)
+      {:ok, now} = ServerSupervisor.ensure_started(config.(a))
+
+      refute now == old
+      assert_receive {:DOWN, ^watched, :process, ^old, _reason}, 2_000
+      assert :sys.get_state(now).instance == a
+
+      # Its connect resolved A's vault under A's live opening: what refuses
+      # it is the unreachable upstream, not the vault.
+      assert {:error, refusal} = Server.get_tools(a, "earlier", ctx.athanor_id)
+      refute refusal =~ "Vault is unavailable"
+    end
+
+    test "of an earlier opening of A is no process of A's live opening before any start" do
+      a = Instances.a()
+      earlier = %{a | activation: Prima.Instance.new_activation()}
+      on_exit(fn -> ServerSupervisor.stop(a, "earlier-idle", "ath_twin") end)
+
+      {:ok, old} =
+        ServerSupervisor.ensure_started(
+          name: "earlier-idle",
+          id: "srv_earlier_idle",
+          url: "http://127.0.0.1:9/mcp",
+          epoch: 1,
+          instance: earlier,
+          athanor_id: "ath_twin"
+        )
+
+      assert Server.status(a, "earlier-idle", "ath_twin") == :disconnected
+      assert Server.get_tools(a, "earlier-idle", "ath_twin") == {:error, :not_running}
+
+      # An earlier opening's process is still the CYFR's to stop.
+      assert {"earlier-idle", "ath_twin", old} in ServerSupervisor.live(a)
     end
   end
 

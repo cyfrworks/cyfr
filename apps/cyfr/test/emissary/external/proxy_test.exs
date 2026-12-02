@@ -1017,7 +1017,7 @@ defmodule Emissary.External.ProxyTest do
     # test that made it.
     def start(ctx, server, answer) do
       config = Emissary.External.Servers.server_config(server, ctx)
-      digest = Emissary.External.ServerSupervisor.config_digest(config)
+      digest = Emissary.External.ServerSupervisor.registration(config)
 
       with {:ok, pid} <-
              GenServer.start(

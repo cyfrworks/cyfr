@@ -40,7 +40,7 @@ defmodule Emissary.External.ServerSupervisor do
   end
 
   defp ensure_mcp_started(config) do
-    digest = config_digest(config)
+    value = registration(config)
 
     case Registry.lookup(Emissary.External.ServerRegistry, key(config)) do
       # The registry drops a stopped process's entry only when its partition
@@ -49,12 +49,13 @@ defmodule Emissary.External.ServerSupervisor do
       # started again as if absent (registering over a dead entry replaces
       # it). Answering it instead hands the caller a process that answers
       # nothing: a `:noproc` exit, or `:not_running` once the entry is gone.
-      [{pid, ^digest}] ->
+      [{pid, ^value}] ->
         if Process.alive?(pid), do: {:ok, pid}, else: start_child(config)
 
-      [{pid, _stale_digest}] ->
-        # Config changed since this process booted — replace it. In-flight
-        # calls to the old process fail once; the config just changed.
+      [{pid, _another}] ->
+        # Config changed since this process booted, or it serves an
+        # earlier opening of the CYFR: replace it. In-flight calls to the
+        # old process fail once.
         DynamicSupervisor.terminate_child(__MODULE__, pid)
         start_child(config)
 
@@ -77,10 +78,10 @@ defmodule Emissary.External.ServerSupervisor do
   # The process registered under the name when this start tried to: the
   # caller's own only when it serves the caller's configuration.
   defp standing(pid, config) do
-    digest = config_digest(config)
+    value = registration(config)
 
     case Registry.lookup(Emissary.External.ServerRegistry, key(config)) do
-      [{^pid, ^digest}] -> {:ok, pid}
+      [{^pid, ^value}] -> {:ok, pid}
       _another_configuration -> {:error, :configuration_moved}
     end
   end
@@ -95,9 +96,10 @@ defmodule Emissary.External.ServerSupervisor do
   changes the digest. It is a SHA-256 of those fields, so two unequal
   configurations are never taken for one. It is the process's identity,
   not the consent's (`Sanctum.ToolServerDigest`), which leaves out the
-  epoch and the timeout a process is replaced for. The CYFR the row is in
-  is the process's registry key (`Emissary.External.Server.key/3`), so a
-  process serving one CYFR's row is never found by another's.
+  epoch and the timeout a process is replaced for. It names no CYFR and
+  no opening: the CYFR is the process's registry key
+  (`Emissary.External.Server.key/3`) and the opening its registration
+  (`registration/1`).
   """
   def config_digest(config) do
     fields =
@@ -106,6 +108,16 @@ defmodule Emissary.External.ServerSupervisor do
 
     :crypto.hash(:sha256, :erlang.term_to_binary(fields, [:deterministic]))
   end
+
+  @doc """
+  A server process's registry value: the activation of the opening it
+  serves, beside `config_digest/1`. A start or a lookup under another
+  activation of the CYFR, a later opening, never meets an earlier
+  opening's process.
+  """
+  @spec registration(keyword() | map()) :: {String.t(), binary()}
+  def registration(config),
+    do: {Emissary.External.Server.instance!(config).activation, config_digest(config)}
 
   defp key(config) do
     Emissary.External.Server.key(
