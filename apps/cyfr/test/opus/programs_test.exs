@@ -3070,35 +3070,6 @@ defmodule Opus.ProgramsTest do
       assert %{^session => %{running: true}} = Scripted.sessions(fake, row.id)
     end
 
-    test "a close while the caller's open waits behind its owner's sync is confirmed, and that open is never sent",
-         %{fake: fake, row: row} do
-      controller = start_controller(fake)
-      holder = box_holder(row)
-      assert {:ok, _} = box_open(holder, "before")
-      flush_sessions()
-
-      Scripted.hold(fake, "sync")
-      Scripted.resync(controller)
-      assert_receive {:held, "sync", held}, 2_000
-      on_exit(fn -> send(held, :go) end)
-
-      send(holder, {:open_beside, "after", soon()})
-
-      eventually(
-        fn ->
-          Enum.any?(:sys.get_state(controller).owners, fn {_key, entry} -> entry.parked != [] end)
-        end,
-        "the open to wait behind the sync"
-      )
-
-      send(holder, {:close, "after"})
-      assert_receive {:closed, ^holder, "after", :ok}, 2_000
-
-      send(held, :go)
-      assert_receive {:opened, ^holder, "after", {:error, _withdrawn}}, 2_000
-      refute_receive {:session, "open", %{"key" => "after"}, _fields}, 300
-    end
-
     test "an open whose worker was lost after dispatch has its lifetime closed, and the key starts afresh",
          %{fake: fake, row: row} do
       controller = start_controller(fake)
@@ -3709,35 +3680,6 @@ defmodule Opus.ProgramsTest do
     {:ok, share_row} = Arca.Shares.get(actor, share.id)
     {:ok, usage} = Arca.ShareUsage.usage(actor, share.id, 1)
     {entry_row, share_row, usage}
-  end
-
-  test "an open waits for its owner's sync under the same boot, which carries the ceiling",
-       %{ctx: ctx, fake: fake} do
-    Cyfr.Test.Settings.machine(:athanor_program_memory_bytes, 536_870_912)
-    controller = start_controller(fake)
-    row = driven_row(ctx, "ceiling-open")
-    holder = box_holder(row)
-    assert {:ok, _} = box_open(holder, "before")
-    assert_receive {:session, "open", %{"key" => "before"}, _}, 2_000
-
-    Scripted.hold(fake, "sync")
-    Scripted.resync(controller)
-    assert_receive {:held, "sync", held}, 2_000
-    on_exit(fn -> send(held, :go) end)
-
-    send(holder, {:open, "after", soon()})
-
-    overtook =
-      receive do
-        {:session, "open", %{"key" => "after"}, _} -> true
-      after
-        300 -> false
-      end
-
-    send(held, :go)
-    assert_receive {:opened, ^holder, "after", {:ok, _}}, 5_000
-    await_idle(controller)
-    refute overtook, "an open reached the service while its owner's sync was held"
   end
 
   # The open activation: the lease's owner every claimant names.

@@ -493,28 +493,26 @@ defmodule Cyfr.Test.ScriptedBackends do
   end
 
   @doc """
-  Have `controller` (`Opus.Programs.Box`) sync each owner it holds again
-  under the same boot, at its next tick: every owner's confirmed ceiling is
-  set unconfirmed, a state a running controller no longer reaches now that
-  the ceiling is the operator's, fixed at its start. It is the one way a
-  test reaches a same-boot sync of a held owner, and the parking of opens
-  behind it. Run in the test, once the controller has nothing in flight or
-  queued: the syncs it heard before are then dropped from its mailbox, so
-  the next one it hears is this one.
+  Have one holder of each owner `controller` (`Opus.Programs.Box`) holds
+  ask for it again, as a holder does whose grant the service refused: the
+  controller syncs that owner again under the same boot. The grant that
+  sync answers is then handed to each holder as the controller hands the
+  grant of a sync it started itself (`{Opus.Programs, :owner, grant}`).
+  Run in the test, once the controller
+  has nothing in flight or queued: the syncs it heard before are then
+  dropped from its mailbox, so the next one it hears is this one.
   """
-  def resync(controller) do
+  def hold_again(controller) do
     idle(controller, System.monotonic_time(:millisecond) + 3_000)
     drop_syncs()
 
-    :sys.replace_state(controller, fn state ->
-      %{
-        state
-        | owners:
-            Map.new(state.owners, fn {key, entry} -> {key, %{entry | ceiling: :unconfirmed}} end)
-      }
-    end)
+    for {{athanor_id, server_id}, entry} <- :sys.get_state(controller).owners,
+        {holder, _ref} <- Enum.take(entry.holders, 1) do
+      owner = %{athanor_id: athanor_id, server_id: server_id, epoch: entry.epoch}
+      {:ok, grant} = GenServer.call(controller, {:hold, owner, holder}, 10_000)
+      for {pid, _ref} <- entry.holders, do: send(pid, {Opus.Programs, :owner, grant})
+    end
 
-    send(controller, :tick)
     :ok
   end
 

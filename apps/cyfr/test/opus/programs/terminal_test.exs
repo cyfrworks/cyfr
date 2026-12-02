@@ -727,7 +727,7 @@ defmodule Opus.Programs.TerminalTest do
          %{ctx: ctx, row: row, fake: fake, controller: controller} do
       {id, _session} = start!(ctx, row)
       {:ok, _} = Programs.attach(ctx, id)
-      Scripted.resync(controller)
+      Scripted.hold_again(controller)
       assert_receive {:control, "sync", _message, _fields}, 2_000
       eventually(fn -> :sys.get_state(controller).inflight == nil end, "the sync to settle")
       :sys.get_state(terminal(id))
