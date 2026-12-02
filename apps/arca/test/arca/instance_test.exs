@@ -698,27 +698,84 @@ defmodule Arca.InstanceTest do
       b = open_beside!(dir, "b")
       before = Enum.map([a, b], &file_rows/1)
 
-      receipt = %{
-        consumer: hd(Arca.Outbox.all_consumers()),
-        source_kind: "probe",
-        source_id: "probe",
-        source_revision: "1",
-        outcome: "applied"
-      }
-
-      a_actor = Prima.Actor.in_athanor(a, "ath_probe")
-
-      assert_raise ArgumentError, ~r/another/, fn ->
-        Arca.Instance.bind(b, fn -> Arca.ConsumerReceipts.put!(a_actor, receipt) end)
+      for {step, call} <- steps(a) do
+        assert raised(fn -> Arca.Instance.bind(b, call) end) =~ "another", step
+        assert raised(call) =~ "outside", step
+        assert Arca.Instance.binding() == :none, step
       end
 
-      assert_raise ArgumentError, ~r/outside/, fn ->
-        Arca.ConsumerReceipts.put!(a_actor, receipt)
+      # A step that names no CYFR asserts only that it runs bound.
+      assert_raise ArgumentError, ~r/outside any binding/, fn ->
+        Arca.SessionStorage.delete_bound!(["usr_probe"], :all)
       end
 
-      assert Arca.Instance.binding() == :none
       assert Enum.map([a, b], &file_rows/1) == before
     end
+  end
+
+  # Every step of a caller's transaction that names its CYFR, an actor's
+  # or its own, called with `a`'s: each asserts its binding before its
+  # first query (`Arca.Repo.Errors.bound!/1`).
+  defp steps(a) do
+    actor = Prima.Actor.in_athanor(a, "ath_probe")
+    platform = Prima.Actor.system(a)
+    {:ok, grant} = Prima.ExecutionGrant.new("ath_probe", 1)
+    [closed | _] = Prima.ExecutionState.terminal_attempt_states() -- ["lapsed"]
+    [outcome | _] = Prima.ExecutionState.outcomes()
+
+    mark = %Arca.ObjectRevisions.Mark{
+      segments: ["data", "probe"],
+      key: "data/probe",
+      generation: 1,
+      op: :delete
+    }
+
+    receipt = %{
+      consumer: hd(Arca.Outbox.all_consumers()),
+      source_kind: "probe",
+      source_id: "probe",
+      source_revision: "1",
+      outcome: "applied"
+    }
+
+    [
+      {"ConsumerReceipts.put!", fn -> Arca.ConsumerReceipts.put!(actor, receipt) end},
+      {"Execution.settle_descendants!",
+       fn -> Arca.Execution.settle_descendants!(actor, "exec_probe") end},
+      {"Execution.end_descendants!",
+       fn -> Arca.Execution.end_descendants!(actor, "exec_probe") end},
+      {"ExecutionAttempts.pause!", fn -> Arca.ExecutionAttempts.pause!(actor, "att_probe") end},
+      {"ExecutionAttempts.close!",
+       fn -> Arca.ExecutionAttempts.close!(actor, "att_probe", closed, outcome, grant) end},
+      {"ObjectRevisions.mark! :delete",
+       fn -> Arca.ObjectRevisions.mark!(actor, ["data", "probe"], :delete, nil) end},
+      {"ObjectRevisions.settle!", fn -> Arca.ObjectRevisions.settle!(actor, mark, []) end},
+      {"Questions.close_run!", fn -> Arca.Questions.close_run!(actor, "exec_probe") end},
+      {"ThreadStorage.insert_thread!", fn -> Arca.ThreadStorage.insert_thread!(actor, %{}) end},
+      {"ThreadStorage.lock_athanor!", fn -> Arca.ThreadStorage.lock_athanor!(actor) end},
+      {"ThreadStorage.owe_forgets!",
+       fn ->
+         Arca.ThreadStorage.owe_forgets!(actor, [%Arca.Schemas.Thread{athanor_id: "ath_probe"}])
+       end},
+      {"TurnStorage.work_remains?",
+       fn -> Arca.TurnStorage.work_remains?(actor, %Arca.Schemas.Thread{kind: "daily"}) end},
+      {"Athanors.within_caps", fn -> Arca.Athanors.within_caps(platform, []) end},
+      {"ConsentStorage.block_dependents",
+       fn -> Arca.ConsentStorage.block_dependents(actor, "entry_probe", [], "blocked") end},
+      {"Issuance.locked",
+       fn -> Arca.SecurityTransitions.Issuance.locked(a, %{user_id: "usr_probe"}) end},
+      {"ControlPlane.claimant!", fn -> Arca.ControlPlane.claimant!(a, nil) end},
+      {"ControlPlane.verify_member!", fn -> Arca.ControlPlane.verify_member!(a) end},
+      {"CronSchedule.slot_fence", fn -> Arca.CronSchedule.slot_fence(a) end}
+    ]
+  end
+
+  # The message of the ArgumentError `call` raises, or "" when it raises none.
+  defp raised(call) do
+    _ = call.()
+    ""
+  rescue
+    e in ArgumentError -> Exception.message(e)
   end
 
   defp admitted(call_id) do

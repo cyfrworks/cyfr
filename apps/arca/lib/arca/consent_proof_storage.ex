@@ -28,7 +28,9 @@ defmodule Arca.ConsentProofStorage do
   @doc """
   Read-then-delete by token hash. Exactly one concurrent caller sees
   `{:ok, row}` — everyone else gets `:not_found`, including the loser
-  who read the row an instant before the winner's delete landed.
+  who read the row an instant before the winner's delete landed. A closed
+  CYFR answers `:not_found` too rather than `:instance_closed`, as
+  `Arca.Health.check/1` keeps its answer.
   """
   @spec take(Prima.Instance.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
   # arca:unscoped-ok proofs are token-keyed and single-use; the hash is the

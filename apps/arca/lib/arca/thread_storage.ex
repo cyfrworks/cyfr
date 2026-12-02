@@ -389,8 +389,10 @@ defmodule Arca.ThreadStorage do
   @spec insert_thread!(Prima.Actor.t(), map()) :: Thread.t()
   # arca:db-raise-ok inside the caller's transaction
   def insert_thread!(%Prima.Actor{athanor_id: athanor_id} = actor, attrs)
-      when is_binary(athanor_id) and athanor_id != "" and is_map(attrs),
-      do: insert_thread(actor, attrs)
+      when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
+    Repo.Errors.bound!(actor)
+    insert_thread(actor, attrs)
+  end
 
   def insert_thread!(%Prima.Actor{}, _attrs),
     do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.insert_thread!/2")
@@ -429,8 +431,10 @@ defmodule Arca.ThreadStorage do
   @spec lock_athanor!(Prima.Actor.t()) :: String.t() | nil
   # arca:db-raise-ok inside the caller's transaction
   def lock_athanor!(%Prima.Actor{athanor_id: athanor_id} = actor)
-      when is_binary(athanor_id) and athanor_id != "",
-      do: lock_athanor(actor)
+      when is_binary(athanor_id) and athanor_id != "" do
+    Repo.Errors.bound!(actor)
+    lock_athanor(actor)
+  end
 
   def lock_athanor!(%Prima.Actor{}),
     do: Arca.QueryHelpers.no_athanor!("Arca.ThreadStorage.lock_athanor!/1")
@@ -1328,6 +1332,8 @@ defmodule Arca.ThreadStorage do
   # arca:db-raise-ok inside the caller's transaction
   def owe_forgets!(%Prima.Actor{athanor_id: athanor_id} = actor, threads)
       when is_binary(athanor_id) and athanor_id != "" and is_list(threads) do
+    Repo.Errors.bound!(actor)
+
     held =
       for %Thread{athanor_id: ^athanor_id, brain_session: session} = thread <- threads,
           is_binary(session) and session != "",

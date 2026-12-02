@@ -620,6 +620,8 @@ defmodule Arca.Questions do
   @spec close_run!(Prima.Actor.t(), String.t()) :: [closed()]
   # arca:db-raise-ok a transaction step: the run-ending writes rescue around their transaction.
   def close_run!(actor, execution_id) when athanor(actor) and is_binary(execution_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     Question
     |> QueryHelpers.where_tenant(actor)
     |> where([q], q.execution_id == ^execution_id and q.state == "open")

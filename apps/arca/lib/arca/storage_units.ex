@@ -76,10 +76,11 @@ defmodule Arca.StorageUnits do
 
   Every function takes the `Prima.Actor` first, runs bound to its CYFR
   (`{:error, :instance_closed}` when that opening is not open here) and
-  scopes every query to its athanor. An actor with no athanor is refused
-  as `{:error, :no_athanor}` before any query. A store that cannot answer is
-  `{:error, :outcome_unknown}`: the outcome is unknown and nothing may be
-  assumed.
+  scopes every query to its athanor. A write for the server asks its slot
+  first, and a closed opening holds none: `{:error, :not_owner}`. An actor
+  with no athanor is refused as `{:error, :no_athanor}` before any query.
+  A store that cannot answer is `{:error, :outcome_unknown}`: the outcome
+  is unknown and nothing may be assumed.
   """
 
   import Ecto.Query, only: [from: 2]
