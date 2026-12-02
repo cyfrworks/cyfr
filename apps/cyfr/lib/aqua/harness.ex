@@ -13,7 +13,7 @@ defmodule Aqua.Harness do
 
   The engine holds a handle, a process of the harness's that lives while
   the loop holds the turn and stops when that loop returns or dies. The
-  loop puts it in its holder's registration (`Aqua.Loop.holder/1`), so a
+  loop puts it in its holder's registration (`Aqua.Loop.holder/2`), so a
   Stop reaches it before the loop stops.
 
   `open/1` returns once the harness's process exists and never waits for

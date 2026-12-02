@@ -159,7 +159,9 @@ defmodule Aqua.ProgramTest do
   def moved_on do
     receive do
       %Cyfr.Bus.ThreadEvent{kind: :message, data: %{turn_id: turn_id}} when is_binary(turn_id) ->
-        with pid when is_pid(pid) <- Aqua.Loop.holder(turn_id), do: send(pid, {:moved, turn_id})
+        with pid when is_pid(pid) <- Aqua.Loop.holder(Instances.a(), turn_id),
+             do: send(pid, {:moved, turn_id})
+
         moved_on()
 
       _other ->
@@ -6732,7 +6734,7 @@ defmodule Aqua.ProgramTest do
       {:ok, %{idempotency_key: key}} =
         Tape.propose_call(ctx, live, Aqua.PageCalls.proposal(live, payload))
 
-      send(Aqua.Loop.holder(turn.id), {:moved, turn.id})
+      send(Aqua.Loop.holder(Instances.a(), turn.id), {:moved, turn.id})
       assert %{outcome: "ok"} = closed!(ctx, turn, key)
       _steer = steer!(ctx, thread, turn, "keep waiting after reading this")
       assert %{"t" => "post", "id" => id} = accept_next!(fake, row)
@@ -6879,7 +6881,7 @@ defmodule Aqua.ProgramTest do
     {:ok, %{idempotency_key: key}} =
       Tape.propose_call(ctx, live, Aqua.PageCalls.proposal(live, payload))
 
-    send(Aqua.Loop.holder(turn.id), {:moved, turn.id})
+    send(Aqua.Loop.holder(Instances.a(), turn.id), {:moved, turn.id})
     closed!(ctx, turn, key)
   end
 
@@ -7107,7 +7109,7 @@ defmodule Aqua.ProgramTest do
       assert_receive {:scripted_probe, _model, _child}, 30_000
 
       [{_loop, {Aqua.Harness.Api, harness}}] =
-        Registry.lookup(Aqua.RunnerRegistry, {:turn, turn.id})
+        Registry.lookup(Aqua.RunnerRegistry, {:turn, Instances.a().id, turn.id})
 
       Process.exit(harness, :kill)
       assert {:failed, _} = Task.await(loop, 30_000)
@@ -7165,7 +7167,7 @@ defmodule Aqua.ProgramTest do
       assert_receive {:scripted_probe, _model, _child}, 30_000
 
       [{_loop, {Aqua.Harness.Api, harness}}] =
-        Registry.lookup(Aqua.RunnerRegistry, {:turn, turn.id})
+        Registry.lookup(Aqua.RunnerRegistry, {:turn, Instances.a().id, turn.id})
 
       id = {__MODULE__, :after_exit, make_ref()}
       config = %{loop: loop.pid, harness: harness, test: self()}
@@ -10350,7 +10352,7 @@ defmodule Aqua.ProgramTest do
   # The model's harness of a turn, as its loop holds it in its registration.
   defp api_harness!(turn) do
     [{_loop, {Aqua.Harness.Api, harness}}] =
-      Registry.lookup(Aqua.RunnerRegistry, {:turn, turn.id})
+      Registry.lookup(Aqua.RunnerRegistry, {:turn, Instances.a().id, turn.id})
 
     harness
   end
@@ -10370,7 +10372,7 @@ defmodule Aqua.ProgramTest do
   # The turn's harness, as its loop holds it in its registration.
   defp attendant!(_ctx, turn) do
     [{_loop, {Aqua.Harness.Program, attendant}}] =
-      Registry.lookup(Aqua.RunnerRegistry, {:turn, turn.id})
+      Registry.lookup(Aqua.RunnerRegistry, {:turn, Instances.a().id, turn.id})
 
     attendant
   end

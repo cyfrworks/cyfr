@@ -89,18 +89,19 @@ defmodule Aqua.Runner do
   runner started in its place takes its turns over through the thread
   claim, which raises their fence, so nothing the ended one still had in
   flight settles them. Finding no local runner is not finding no runner: the thread
-  row is read, and a thread whose claim belongs to a turn a live peer
-  holds is that peer's, so no runner is started for it, nothing is
+  row is read, and a thread whose claim belongs to a turn another live
+  opening of the CYFR holds is that opening's, so no runner is started
+  for it, nothing is
   recovered and no recovery is counted against it.
 
   A runner that does start finds the thread's open turns and does what
   their rows say (`Aqua.Runner.RecoveryTable`), taking a turn only from
   the fence it read it with and only through the thread claim, which is
   taken in the same transaction as the recovery count. A turn another
-  process on this boot still holds (`Aqua.Loop.holder/1`) — the loop of a
+  process on this boot still holds (`Aqua.Loop.holder/2`) — the loop of a
   runner that just died, until its kill lands — is not taken: the runner
   waits for that process to end, holds the turns behind it, and recovers
-  the turn then, while the member still holds its slot.
+  the turn then, while this opening still holds its slot.
 
   Every loop result, notification and timer asks again whether its
   activation still acts. If it does not, the runner stops its loop and
@@ -120,12 +121,12 @@ defmodule Aqua.Runner do
   the same way until the turn ends. `Cyfr.Bus.ThreadEvent` says what each
   kind's `data` is.
 
-  A `:turn_finished` the runner hears, on whichever member the writer
-  was, has it read again the turns it holds: one another writer ended
+  A `:turn_finished` the runner hears, from whichever process wrote it,
+  has it read again the turns it holds: one another writer ended
   under a raised fence (the person's stop of a workspace thread, a
   deletion or an archive of its room, each committed in storage first
   and announced on the thread after) is stopped here then, as
-  `stop_cancelled/2` stops it on the writer's own member, not at its
+  `stop_cancelled/2` stops it in the writer's own process, not at its
   root's next lease tick (`ended_elsewhere/1`).
   """
 
@@ -148,6 +149,9 @@ defmodule Aqua.Runner do
   @queue_max 8
   # A runner with nothing to do for this long stops; the next send starts it again.
   @idle_ms :timer.minutes(15)
+  # How long a runner asked to stop at a close (`quiesce/1`) may take to
+  # stop its loop: the loop worker's own confirmed stop, and a margin.
+  @quiesce_ms 10_000
   @resume_retry_ms 5_000
   # A write refused for one of these found the turn another's, or over.
   @taken [:superseded, :not_open, :already_finished]
@@ -182,7 +186,7 @@ defmodule Aqua.Runner do
   @doc """
   The runner for a thread of `instance`'s CYFR, started if it is not
   running. With `instance`'s opening not acting none starts (`{:error, :control_plane_lost}`), and neither does
-  one whose thread row says a live peer is running a turn there
+  one whose thread row says another live opening is running a turn there
   (`{:error, :held_elsewhere}`). A runner of an ended opening is stopped,
   never answered: the one started in its place takes the thread's turns
   over.
@@ -239,14 +243,14 @@ defmodule Aqua.Runner do
 
   defp acting(%{instance: %Prima.Instance{} = instance}), do: acting(instance)
 
-  # The rule that makes a join harmless to a running turn. A member that
-  # finds no local runner has found NOTHING: absence from a registry is
-  # never evidence, and "the holder is not on my node" is never evidence
-  # that there is no holder. It reads the thread row instead, and a thread
-  # whose claim is held by a live peer's turn is that peer's: this member
-  # starts no runner for it, so it recovers nothing, counts no recovery
-  # against it and does not fence out a turn that is running perfectly
-  # well. A thread the row says nobody holds is this member's to pick up.
+  # The rule that makes a join harmless to a running turn. An opening that
+  # finds no runner in the registry has found NOTHING: absence from a
+  # registry is never evidence that there is no holder. It reads the
+  # thread row instead, and a thread whose claim is held by another live
+  # opening's turn is that opening's: this one starts no runner for it, so
+  # it recovers nothing, counts no recovery against it and does not fence
+  # out a turn that is running perfectly well. A thread the row says
+  # nobody holds is this opening's to pick up.
   #
   # A store that cannot answer admits nothing: the claim is the authority
   # and an unread authority is not a free one.
@@ -295,7 +299,7 @@ defmodule Aqua.Runner do
   athanor.
 
   No local runner is not "no turn": the thread row is asked, and a claim
-  a live peer's turn holds is a turn that is running, on another member.
+  another live opening's turn holds is a turn that is running, there.
   A caller that acts on this — `thread.delete` refusing under a running
   turn — must be told the truth wherever the turn is.
   """
@@ -313,6 +317,38 @@ defmodule Aqua.Runner do
     :exit, _ -> false
   end
 
+  @doc """
+  At an operator's close of `instance`'s CYFR (`Prima.InstanceParticipant`),
+  stop every runner of it, of whichever opening, and answer once each has
+  ended. A runner stops as one whose opening no longer acts does: its
+  loop is stopped and confirmed gone, and nothing is written, so its
+  turns stay on the tape as they stand, running, paused or queued, and
+  the next opening's recovery takes them up (`Aqua.RunnerRecovery`). A
+  runner that has not ended within ten seconds of the ask is ended by
+  its supervisor, which does not start it again.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{id: id}) do
+    deadline = System.monotonic_time(:millisecond) + @quiesce_ms
+
+    @registry
+    |> Registry.select([{{{id, :_}, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.map(fn pid ->
+      ref = Process.monitor(pid)
+      send(pid, :quiesce)
+      {pid, ref}
+    end)
+    |> Enum.each(fn {pid, ref} ->
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+      after
+        max(deadline - System.monotonic_time(:millisecond), 0) ->
+          _ = DynamicSupervisor.terminate_child(@supervisor, pid)
+          receive do: ({:DOWN, ^ref, :process, ^pid, _reason} -> :ok)
+      end
+    end)
+  end
+
   @doc "Subscribe the calling process to a thread's broadcasts."
   @spec subscribe(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, term()}
   def subscribe(%Prima.Instance{} = instance, thread_id, athanor_id) do
@@ -321,7 +357,7 @@ defmodule Aqua.Runner do
   end
 
   # ---------------------------------------------------------------------------
-  # API — every call carries the acting member's context
+  # API — every call carries the caller's context
   # ---------------------------------------------------------------------------
 
   @doc "The live part of the thread for a viewer joining now."
@@ -331,7 +367,7 @@ defmodule Aqua.Runner do
   end
 
   @doc """
-  Send a message: accepted on the tape and shown to every member; a turn
+  Send a message: accepted on the tape and shown to every viewer; a turn
   is opened when it addresses an agent. `opts`: `:id` (a pre-minted
   message id), `:client_id`, `:attachments` (refs), `:model`, `:room`
   (the room the sender had open, `%{"athanor_id", "thread_id", ...}`)
@@ -392,7 +428,7 @@ defmodule Aqua.Runner do
   turn is Aqua's and asks a model, whose next model round reads it from
   storage, or with no turn open there opens one, which this runner starts.
   It never acknowledges a stopped turn for its person, never queues, and
-  carries no authority of its own. A thread whose turn a live peer holds
+  carries no authority of its own. A thread whose turn another live opening holds
   is joined there in storage alone, since that turn reads it from storage
   wherever it runs.
   """
@@ -462,7 +498,7 @@ defmodule Aqua.Runner do
   the path a cancel takes for an ended turn — its loop and every worker
   under it, then each dispatched step's child execution and catalog
   handler (`Aqua.Loop.abort_ended/4`) — and stops once its thread is gone.
-  A turn a peer member holds was taken from it by the cancellation's
+  A turn another opening holds was taken from it by the cancellation's
   fence and released claim, as a takeover takes one. Then the
   descendants each turn's end settled are stopped
   (`Opus.descendants_settled/1`). A descendant's attempt may have read its
@@ -1272,7 +1308,14 @@ defmodule Aqua.Runner do
   # What the loop answers
   # ---------------------------------------------------------------------------
 
+  # A thread's topic and the tray's are heard by every CYFR's runner of a
+  # thread of that athanor and id: a message about another CYFR's thread
+  # is no news of this one's.
   @impl true
+  def handle_info(%message{instance: %Prima.Instance{id: about}}, state)
+      when message in [ThreadEvent, Notify] and about != state.instance.id,
+      do: {:noreply, state}
+
   def handle_info(message, state) do
     if acting(state) == :ok do
       handle_owned_info(message, state)
@@ -1400,6 +1443,8 @@ defmodule Aqua.Runner do
 
   defp handle_owned_info(%Notify{}, state), do: {:noreply, state}
   defp handle_owned_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  defp handle_owned_info(:quiesce, state), do: {:stop, :normal, retire_runtime(state)}
 
   defp handle_owned_info(:idle, %{live: nil, paused: nil, queue: [], held: held} = state)
        when map_size(held) == 0,
@@ -1936,7 +1981,7 @@ defmodule Aqua.Runner do
   # A loop refused a turn another process on this boot holds: the turn
   # waits for that holder like one found at start.
   defp hold_back(state, turn_id) do
-    case Aqua.Loop.holder(turn_id) do
+    case Aqua.Loop.holder(state.instance, turn_id) do
       nil ->
         recover_held(%{state | held: Map.put(state.held, turn_id, nil)}, turn_id)
 
@@ -2036,7 +2081,7 @@ defmodule Aqua.Runner do
     with {:ok, %{status: "running"} = turn} <- Tape.turn(state.ctx, turn_id) do
       {pages, proposed?, state} = propose_all(state, %{turn | fence: fence}, state.pages, false)
 
-      if proposed?, do: moved(turn.id)
+      if proposed?, do: moved(state, turn.id)
 
       %{state | pages: pages}
     else
@@ -2050,13 +2095,17 @@ defmodule Aqua.Runner do
   # finds held by another process on this boot is told, and says to its
   # harness what it is owed (`Aqua.Loop`).
   defp told(state) do
-    for %{turn_id: turn_id} <- [state.live, state.paused], is_binary(turn_id), do: moved(turn_id)
-    for {turn_id, _holder} <- state.held, do: moved(turn_id)
+    for %{turn_id: turn_id} <- [state.live, state.paused],
+        is_binary(turn_id),
+        do: moved(state, turn_id)
+
+    for {turn_id, _holder} <- state.held, do: moved(state, turn_id)
     :ok
   end
 
-  defp moved(turn_id) do
-    with pid when is_pid(pid) <- Aqua.Loop.holder(turn_id), do: send(pid, {:moved, turn_id})
+  defp moved(state, turn_id) do
+    with pid when is_pid(pid) <- Aqua.Loop.holder(state.instance, turn_id),
+         do: send(pid, {:moved, turn_id})
   end
 
   defp propose_all(state, _turn, [], proposed?), do: {[], proposed?, state}

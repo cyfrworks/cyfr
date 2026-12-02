@@ -61,8 +61,13 @@ defmodule Aqua.HarnessTest do
   describe "the boundary's answers, said straight to it" do
     setup do
       turn_id = "trn_stand_#{System.unique_integer([:positive])}"
-      {:ok, _} = Registry.register(Aqua.RunnerRegistry, {:turn, turn_id}, nil)
-      %{state: %State{turn: %{id: turn_id}}, turn_id: turn_id}
+
+      {:ok, _} =
+        Registry.register(Aqua.RunnerRegistry, {:turn, Cyfr.Test.Instances.a().id, turn_id}, nil)
+
+      # The loop's context names the turn's CYFR, which its hold is kept under.
+      spec = %Aqua.Loop.Turn{ctx: Sanctum.Context.internal(Cyfr.Test.Instances.a())}
+      %{state: %State{turn: %{id: turn_id}, spec: spec}, turn_id: turn_id}
     end
 
     test "a harness that opens at once is held where Stop finds it, with the facts it gives",
@@ -73,7 +78,9 @@ defmodule Aqua.HarnessTest do
       assert {:ok, %State{harness: {Stand, ^handle}, facts: ^facts}} =
                Aqua.Loop.take_open(state, Stand, Stand.open(%{answer: {:ok, handle, facts}}))
 
-      assert [{_loop, {Stand, ^handle}}] = Registry.lookup(Aqua.RunnerRegistry, {:turn, turn_id})
+      assert [{_loop, {Stand, ^handle}}] =
+               Registry.lookup(Aqua.RunnerRegistry, {:turn, Cyfr.Test.Instances.a().id, turn_id})
+
       send(handle, :stop)
     end
 
@@ -157,7 +164,10 @@ defmodule Aqua.HarnessTest do
       answer!(nil, {:ok, handle, Stand.facts(nil)})
 
       assert_receive {:handle, :moved}, 10_000
-      assert [{_loop, {Stand, ^handle}}] = Registry.lookup(Aqua.RunnerRegistry, {:turn, turn.id})
+
+      assert [{_loop, {Stand, ^handle}}] =
+               Registry.lookup(Aqua.RunnerRegistry, {:turn, Cyfr.Test.Instances.a().id, turn.id})
+
       send(loop.pid, {:moved, turn.id})
       assert_receive {:handle, :moved}, 10_000
       refute_receive {:handle, :moved}, 500

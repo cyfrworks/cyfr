@@ -6023,12 +6023,14 @@ defmodule PrismWeb.AquaLiveTest do
   # by the options of each, as the capabilities it was read for keep it
   # (`Aqua.Models.capabilities/5`), forgotten when the test ends.
   defp described!(ctx, resolved, options_by_model) do
-    on_exit(fn -> Arca.Cache.delete_match({:model_caps, ctx.athanor_id, :_, :_, :_}) end)
+    on_exit(fn ->
+      Arca.Cache.delete_match({ctx.instance.id, {:model_caps, ctx.athanor_id, :_, :_, :_}})
+    end)
 
     for {model, options} <- options_by_model,
         do:
           Arca.Cache.put(
-            {:model_caps, ctx.athanor_id, resolved, model, nil},
+            {ctx.instance.id, {:model_caps, ctx.athanor_id, resolved, model, nil}},
             %{options: options},
             600_000
           )
