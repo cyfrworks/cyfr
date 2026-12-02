@@ -484,16 +484,6 @@ defmodule Sanctum.Link do
     end
   end
 
-  @doc """
-  The close of `instance`'s opening: its memoized reaches and its pending
-  requests are forgotten.
-  """
-  @impl Prima.InstanceParticipant
-  def close(%Prima.Instance{id: id}) do
-    :ets.match_delete(@memo, {{id, :reach, :_}, :_})
-    GenServer.cast(__MODULE__, {:close, id})
-  end
-
   defp lookup(key) do
     case :ets.lookup(@memo, key) do
       [{^key, value}] -> value
@@ -528,9 +518,6 @@ defmodule Sanctum.Link do
 
     {:noreply, %{state | pending: Map.put(state.pending, id, pending)}}
   end
-
-  def handle_cast({:close, id}, state),
-    do: {:noreply, %{state | pending: Map.delete(state.pending, id)}}
 
   @impl GenServer
   def handle_call({:resolve, id, typed}, _from, state) do
