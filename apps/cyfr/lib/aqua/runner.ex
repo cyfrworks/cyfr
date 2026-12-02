@@ -318,9 +318,9 @@ defmodule Aqua.Runner do
   end
 
   @doc """
-  At an operator's close of `instance`'s CYFR (`Prima.InstanceParticipant`),
-  stop every runner of it, of whichever opening, and answer once each has
-  ended. A runner stops as one whose opening no longer acts does: its
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop every runner of that opening, and
+  of no other opening of its CYFR, and answer once each has ended. A runner stops as one whose opening no longer acts does: its
   loop is stopped and confirmed gone, and nothing is written, so its
   turns stay on the tape as they stand, running, paused or queued, and
   the next opening's recovery takes them up (`Aqua.RunnerRecovery`). A
@@ -328,11 +328,14 @@ defmodule Aqua.Runner do
   its supervisor, which does not start it again.
   """
   @impl Prima.InstanceParticipant
-  def quiesce(%Prima.Instance{id: id}) do
+  def quiesce(%Prima.Instance{id: id} = instance) do
     deadline = System.monotonic_time(:millisecond) + @quiesce_ms
 
     @registry
-    |> Registry.select([{{{id, :_}, :"$1", :_}, [], [:"$1"]}])
+    |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.flat_map(fn {pid, held} ->
+      if Prima.Instance.same?(held, instance), do: [pid], else: []
+    end)
     |> Enum.map(fn pid ->
       ref = Process.monitor(pid)
       send(pid, :quiesce)
@@ -1605,7 +1608,7 @@ defmodule Aqua.Runner do
       {:reply, {:ok, elsewhere}, drop_pages(stopped, Tape.stopped())}
     else
       # A runtime that could not stop what it held retires, as does one
-      # whose member lost its slot while the stop ran, which wrote none of
+      # whose opening lost its slot while the stop ran, which wrote none of
       # it; any other stop storage refused leaves the runner as it was.
       {:error, reason, held} ->
         {:stop, :normal, {:error, reason}, retire_runtime(held)}

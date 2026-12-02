@@ -149,6 +149,16 @@ defmodule Aqua.TwoCyfrsTest do
       assert Runner.state(Instances.a(), @thread, @athanor).usage == before
     end
 
+    test "of A's live opening are left by the quiesce of an ended opening of A" do
+      {:ok, live} = Runner.ensure(Instances.a(), @thread, @athanor)
+      ended = %{Instances.a() | activation: Prima.Instance.new_activation()}
+
+      assert :ok = Runner.quiesce(ended)
+
+      assert Process.alive?(live)
+      assert Runner.whereis(Instances.a(), @thread) == live
+    end
+
     test "of A are stopped at A's close, B's left running, and nothing of A's thread is written" do
       {:ok, a} = Runner.ensure(Instances.a(), @thread, @athanor)
       {:ok, b} = Runner.ensure(Instances.b(), @thread, @athanor)
@@ -163,6 +173,32 @@ defmodule Aqua.TwoCyfrsTest do
       assert Runner.whereis(Instances.b(), @thread) == b
       assert Process.alive?(b)
       assert thread_row(Instances.a()) == before
+    end
+  end
+
+  describe "a page's calls" do
+    # Each CYFR lets one call through in the window; the person's browser
+    # in each is a stand-in that holds the call and hears its answer
+    # (`Opus.Browser.held/5`, `answer/6`). The athanor is no active one,
+    # so a call let through is refused by its runner (`:archived`), and
+    # nothing starts.
+    test "in A spend A's rate alone: B's first call to its thread of the same id is let through" do
+      for instance <- [Instances.a(), Instances.b()], do: one_call_a_window!(instance)
+      calls = start_supervised!({Aqua.PageCalls, name: :two_cyfrs_page_rate}, id: :page_rate)
+      thread = "thr_page_rate_#{System.unique_integer([:positive])}"
+      browser!(Instances.a(), :person)
+      browser!(Instances.b(), :apart)
+
+      send(calls, page_call(Instances.a(), thread, "a1"))
+      assert_receive {:answered, "a1", first}, 5_000
+      refute first == 429
+
+      send(calls, page_call(Instances.a(), thread, "a2"))
+      assert_receive {:answered, "a2", 429}, 5_000
+
+      send(calls, page_call(Instances.b(), thread, "b1"))
+      assert_receive {:answered, "b1", status}, 5_000
+      assert status == first
     end
   end
 
@@ -286,6 +322,61 @@ defmodule Aqua.TwoCyfrsTest do
       end
     end
   end
+
+  @page_athanor "ath_two_cyfrs_pages"
+  @page_user "usr_two_cyfrs_pages"
+
+  # The rate of a frame's calls in `instance`, one a window, for this test.
+  defp one_call_a_window!(instance) do
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(instance)
+    {:ok, _} = Arca.PlatformSettings.put(instance, "frame_invocation_max", 1, revision, "test")
+    on_exit(fn -> Arca.PlatformSettings.invalidate(instance, :all) end)
+    Arca.PlatformSettings.invalidate(instance, "frame_invocation_max")
+  end
+
+  # The person's browser in `instance`, as the registry of browsers holds
+  # it (one browser of each kind, so A's and B's are the same person's):
+  # it holds every call and tells the test each answer's status.
+  defp browser!(instance, chrome) do
+    test = self()
+
+    spawn_link(fn ->
+      {:ok, _} =
+        Registry.register(Opus.Browser.Registry, {@page_athanor, @page_user, chrome}, instance)
+
+      send(test, {:browser, chrome})
+      holding(test)
+    end)
+
+    assert_receive {:browser, ^chrome}
+  end
+
+  defp holding(test) do
+    receive do
+      {:"$gen_call", from, {:held, _request, _pid}} ->
+        GenServer.reply(from, {:ok, self()})
+
+      {:"$gen_call", from, {:answer, request, status, _output}} ->
+        send(test, {:answered, request, status})
+        GenServer.reply(from, :ok)
+    end
+
+    holding(test)
+  end
+
+  defp page_call(instance, thread, request),
+    do: %Cyfr.Bus.PageCall{
+      instance: instance,
+      kind: :call,
+      athanor_id: @page_athanor,
+      user_id: @page_user,
+      thread_id: thread,
+      request: request,
+      op: "action",
+      put: %{turn_id: "turn_two_cyfrs_pages", tincture: nil},
+      body:
+        Jason.encode!(Prima.TinctureWire.request(:action, %{operation: "entry.list", args: %{}}))
+    }
 
   defp subscribed(pid), do: Registry.keys(Cyfr.PubSub, pid)
 
