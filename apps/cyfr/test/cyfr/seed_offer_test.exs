@@ -52,42 +52,62 @@ defmodule Cyfr.SeedOfferTest do
 
     # `job_claims` is shared, cross-node state; each case claims under a
     # key of its own.
-    {:ok, key: "instance-seed-#{System.unique_integer([:positive])}"}
+    {:ok,
+     key: "instance-seed-#{System.unique_integer([:positive])}",
+     instance: Arca.Test.SuiteBoot.instance()}
   end
 
-  test "the offer runs under its own claim and gives it up for the next boot", %{key: key} do
+  test "the offer runs under its own claim and gives it up for the next boot", %{
+    key: key,
+    instance: instance
+  } do
     test = self()
 
-    pid = offer!(key: key, owner: "member-a", sync: fn -> send(test, :synced) end)
+    pid =
+      offer!(
+        instances: [instance],
+        key: key,
+        owner: "member-a",
+        sync: fn offered -> send(test, {:synced, offered}) end
+      )
 
     assert_receive {:EXIT, ^pid, {:shutdown, :ok}}, 5_000
-    assert_received :synced
+    assert_received {:synced, ^instance}
     assert_received {:event, [:cyfr, :seed_offer, :completed], %{duration: _}, %{key: ^key}}
-    assert {:ok, row} = JobClaims.read("seed_release", key)
+    assert {:ok, row} = JobClaims.read(instance, "seed_release", key)
     assert row.owner == "member-a"
-    refute JobClaims.live?(row), "seed_release was left claimed"
+    refute JobClaims.live?(instance, row), "seed_release was left claimed"
   end
 
-  test "the claim is the open activation's by default", %{key: key} do
-    {:ok, activation} = Arca.ControlPlane.owner()
-    pid = offer!(key: key, sync: fn -> :ok end)
+  test "the claim is the open activation's by default", %{key: key, instance: instance} do
+    {:ok, activation} = Arca.ControlPlane.owner(instance)
+    pid = offer!(instances: [instance], key: key, sync: fn _instance -> :ok end)
 
     assert_receive {:EXIT, ^pid, {:shutdown, :ok}}, 5_000
-    assert {:ok, %{owner: ^activation}} = JobClaims.read("seed_release", key)
+    assert {:ok, %{owner: ^activation}} = JobClaims.read(instance, "seed_release", key)
   end
 
-  test "the seed offer is the CYFR's: a member that loses it does not wait", %{key: key} do
-    {:ok, _peer} = JobClaims.claim("seed_release", key, "member-b", 60_000)
+  test "the seed offer is the CYFR's: a member that loses it does not wait", %{
+    key: key,
+    instance: instance
+  } do
+    {:ok, _peer} = JobClaims.claim(instance, "seed_release", key, "member-b", 60_000)
 
     began = System.monotonic_time(:millisecond)
 
-    pid = offer!(key: key, owner: "member-a", sync: fn -> flunk("synced a peer's offer") end)
+    pid =
+      offer!(
+        instances: [instance],
+        key: key,
+        owner: "member-a",
+        sync: fn _instance -> flunk("synced a peer's offer") end
+      )
 
     assert_receive {:EXIT, ^pid, {:shutdown, :skipped}}, 5_000
     waited = System.monotonic_time(:millisecond) - began
 
     assert waited < 1_000
-    assert {:ok, %{owner: "member-b"}} = JobClaims.read("seed_release", key)
+    assert {:ok, %{owner: "member-b"}} = JobClaims.read(instance, "seed_release", key)
     refute_received {:event, _, _, _}
   end
 
@@ -95,24 +115,31 @@ defmodule Cyfr.SeedOfferTest do
   # offer names another owner: the claim is refused it in the take, and
   # the offer ends as it does with no opening acting.
   test "an owner that is not the acting opening's is refused the claim, and the offer ends",
-       %{key: key} do
+       %{key: key, instance: instance} do
     _slot = Arca.Test.Lease.hold!()
-    pid = offer!(key: key, owner: "member-b", sync: fn -> flunk("synced without a claim") end)
+
+    pid =
+      offer!(
+        instances: [instance],
+        key: key,
+        owner: "member-b",
+        sync: fn _instance -> flunk("synced without a claim") end
+      )
 
     assert_receive {:EXIT, ^pid, {:shutdown, {:error, :not_owner}}}, 5_000
-    assert {:error, :not_found} = JobClaims.read("seed_release", key)
+    assert {:error, :not_found} = JobClaims.read(instance, "seed_release", key)
   end
 
   @tag :capture_log
-  test "a failed offer is logged and never stops the boot", %{key: key} do
+  test "a failed offer is logged and never stops the boot", %{key: key, instance: instance} do
     for failure <- [
-          fn -> raise "registry unreachable" end,
-          fn -> raise DBConnection.ConnectionError, "connection lost" end,
-          fn -> exit(:boom) end
+          fn _instance -> raise "registry unreachable" end,
+          fn _instance -> raise DBConnection.ConnectionError, "connection lost" end,
+          fn _instance -> exit(:boom) end
         ] do
       {:ok, log} =
         with_log(fn ->
-          pid = offer!(key: key, sync: failure)
+          pid = offer!(instances: [instance], key: key, sync: failure)
           assert_receive {:EXIT, ^pid, {:shutdown, {:error, :exception}}}, 5_000
           :ok
         end)
@@ -120,8 +147,8 @@ defmodule Cyfr.SeedOfferTest do
       assert_received {:event, [:cyfr, :seed_offer, :aborted], _, %{reason: :exception}}
 
       # The claim is given back even though the work failed.
-      assert {:ok, row} = JobClaims.read("seed_release", key)
-      refute JobClaims.live?(row)
+      assert {:ok, row} = JobClaims.read(instance, "seed_release", key)
+      refute JobClaims.live?(instance, row)
 
       # Nothing of an exception is printed but its module.
       assert log =~ "seed offer failed"
@@ -130,11 +157,12 @@ defmodule Cyfr.SeedOfferTest do
     end
   end
 
-  test "a failing offer leaves the boot standing", %{key: key} do
+  test "a failing offer leaves the boot standing", %{key: key, instance: instance} do
     {:ok, supervisor} =
       Supervisor.start_link(
         [
-          Supervisor.child_spec({SeedOffer, key: key, sync: fn -> raise "boom" end},
+          Supervisor.child_spec(
+            {SeedOffer, instances: [instance], key: key, sync: fn _instance -> raise "boom" end},
             restart: :temporary
           ),
           {Agent, fn -> :after_the_offer end}
@@ -155,13 +183,17 @@ defmodule Cyfr.SeedOfferTest do
   end
 
   describe "while the sync runs" do
-    test "what starts after the offer answers before the sync has finished", %{key: key} do
+    test "what starts after the offer answers before the sync has finished", %{
+      key: key,
+      instance: instance
+    } do
       test = self()
 
       # The offer and a listener after it, as the infra tier and the web
       # tier with the endpoint start at boot.
       tier = [
-        {SeedOffer, key: key, lease_ms: @lease_ms, sync: blocked_sync(test, key)},
+        {SeedOffer,
+         instances: [instance], key: key, lease_ms: @lease_ms, sync: blocked_sync(test, key)},
         Supervisor.child_spec(
           {Bandit,
            plug: CyfrWeb.Endpoint, scheme: :http, ip: {127, 0, 0, 1}, port: 0, startup_log: false},
@@ -194,12 +226,16 @@ defmodule Cyfr.SeedOfferTest do
       assert_receive {:synced, ^sync}, 5_000
     end
 
-    test "the claim's lease advances, and the renewed claim is the one given back", %{key: key} do
+    test "the claim's lease advances, and the renewed claim is the one given back", %{
+      key: key,
+      instance: instance
+    } do
       test = self()
 
       started =
         start_supervised(
-          {SeedOffer, key: key, lease_ms: @lease_ms, sync: blocked_sync(test, key)}
+          {SeedOffer,
+           instances: [instance], key: key, lease_ms: @lease_ms, sync: blocked_sync(test, key)}
         )
 
       assert_receive {:syncing, sync, {:ok, first}}, 5_000
@@ -207,9 +243,9 @@ defmodule Cyfr.SeedOfferTest do
       # Two renewals at a third of the lease, the claim live after each.
       Wait.wait_until(
         fn ->
-          {:ok, row} = JobClaims.read("seed_release", key)
+          {:ok, row} = JobClaims.read(instance, "seed_release", key)
 
-          row.fence >= first.fence + 2 and JobClaims.live?(row) and
+          row.fence >= first.fence + 2 and JobClaims.live?(instance, row) and
             DateTime.compare(row.lease_until, first.lease_until) == :gt
         end,
         5_000,
@@ -223,13 +259,16 @@ defmodule Cyfr.SeedOfferTest do
 
       # A release under the first fence would answer `:taken` and leave the
       # renewed lease standing.
-      assert {:ok, row} = JobClaims.read("seed_release", key)
-      refute JobClaims.live?(row), "the renewed claim was not given back"
+      assert {:ok, row} = JobClaims.read(instance, "seed_release", key)
+      refute JobClaims.live?(instance, row), "the renewed claim was not given back"
       assert row.fence > first.fence + 2
     end
 
     @tag :capture_log
-    test "a killed sync's claim is given back only after its task is dead", %{key: key} do
+    test "a killed sync's claim is given back only after its task is dead", %{
+      key: key,
+      instance: instance
+    } do
       test = self()
       trace_releases!()
 
@@ -242,12 +281,15 @@ defmodule Cyfr.SeedOfferTest do
       assert_received {:event, [:cyfr, :seed_offer, :aborted], _, %{reason: :died}}
 
       assert died_then_released(pid, sync) == [:task_down, :release]
-      assert {:ok, row} = JobClaims.read("seed_release", key)
-      refute JobClaims.live?(row)
+      assert {:ok, row} = JobClaims.read(instance, "seed_release", key)
+      refute JobClaims.live?(instance, row)
     end
 
     @tag :capture_log
-    test "a stop while the sync runs stops its task before the claim is given back", %{key: key} do
+    test "a stop while the sync runs stops its task before the claim is given back", %{
+      key: key,
+      instance: instance
+    } do
       test = self()
       trace_releases!()
 
@@ -260,13 +302,13 @@ defmodule Cyfr.SeedOfferTest do
       assert_received {:event, [:cyfr, :seed_offer, :aborted], _, %{reason: :shutdown}}
 
       assert died_then_released(pid, sync) == [:task_down, :release]
-      assert {:ok, row} = JobClaims.read("seed_release", key)
-      refute JobClaims.live?(row)
+      assert {:ok, row} = JobClaims.read(instance, "seed_release", key)
+      refute JobClaims.live?(instance, row)
     end
 
     @tag :capture_log
     test "a renewal a peer has taken stops the sync and gives back nothing of the peer's",
-         %{key: key} do
+         %{key: key, instance: instance} do
       test = self()
       trace_releases!()
 
@@ -277,9 +319,9 @@ defmodule Cyfr.SeedOfferTest do
 
       # A peer takes the claim from under the offer: the offer's fence is
       # gone, and the peer holds the row live.
-      {:ok, row} = JobClaims.read("seed_release", key)
-      :ok = JobClaims.release(row)
-      {:ok, peer} = JobClaims.claim("seed_release", key, "member-b", 60_000)
+      {:ok, row} = JobClaims.read(instance, "seed_release", key)
+      :ok = JobClaims.release(instance, row)
+      {:ok, peer} = JobClaims.claim(instance, "seed_release", key, "member-b", 60_000)
 
       assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:error, :claim_lost}}}, 5_000
       assert_receive {:DOWN, ^sync_ref, :process, ^sync, :killed}, 5_000
@@ -287,15 +329,15 @@ defmodule Cyfr.SeedOfferTest do
       refute_received {:synced, ^sync}
 
       assert died_then_released(pid, sync) == [:task_down]
-      assert {:ok, ^peer} = JobClaims.read("seed_release", key)
-      assert JobClaims.live?(peer)
+      assert {:ok, ^peer} = JobClaims.read(instance, "seed_release", key)
+      assert JobClaims.live?(instance, peer)
     end
   end
 
   describe "an offer whose opening ends" do
     @tag :capture_log
     test "stops its sync at the next renewal and leaves the ended opening's claim to its lease",
-         %{key: key} do
+         %{key: key, instance: instance} do
       test = self()
       trace_releases!()
 
@@ -308,8 +350,8 @@ defmodule Cyfr.SeedOfferTest do
       # file: the offer is not that one's work. The offer is held between
       # two messages meanwhile, so the row read is the last it wrote.
       :ok = :sys.suspend(pid)
-      _next = Cyfr.Test.Lease.held_by_another!()
-      {:ok, held} = JobClaims.read("seed_release", key)
+      _next = Cyfr.Test.Lease.held_by_another!(instance)
+      {:ok, held} = JobClaims.read(instance, "seed_release", key)
       :ok = :sys.resume(pid)
 
       assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:error, :claim_lost}}}, 5_000
@@ -320,7 +362,7 @@ defmodule Cyfr.SeedOfferTest do
       # Neither renewed nor given back under the next opening: the row is
       # as the ended opening last wrote it.
       assert died_then_released(pid, sync) == [:task_down]
-      assert {:ok, ^held} = JobClaims.read("seed_release", key)
+      assert {:ok, ^held} = JobClaims.read(instance, "seed_release", key)
     end
   end
 
@@ -329,23 +371,26 @@ defmodule Cyfr.SeedOfferTest do
       dir = Path.join(System.tmp_dir!(), "cyfr_seed_offer_#{System.unique_integer([:positive])}")
       seed = Path.join(dir, "seed")
       File.mkdir_p!(Path.join(seed, Compendium.EntryPath.root()))
-      prev_base = Application.get_env(:arca, :base_path)
+      prev_storage = Application.get_env(:arca, :test_storage)
       prev_seed = Application.get_env(:arca, :seed_path)
 
       on_exit(fn ->
-        Application.put_env(:arca, :base_path, prev_base)
+        Application.put_env(:arca, :test_storage, prev_storage)
         Application.put_env(:arca, :seed_path, prev_seed)
         File.rm_rf!(dir)
       end)
 
       Cyfr.Test.Sandbox.stop_work_on_exit()
-      Application.put_env(:arca, :base_path, dir)
+      Application.put_env(:arca, :test_storage, {:local, dir})
       Application.put_env(:arca, :seed_path, seed)
       :ok
     end
 
     @tag :capture_log
-    test "skips the fill of the athanor the sync holds, without waiting", %{key: key} do
+    test "skips the fill of the athanor the sync holds, without waiting", %{
+      key: key,
+      instance: instance
+    } do
       test = self()
       n = System.unique_integer([:positive])
 
@@ -359,15 +404,17 @@ defmodule Cyfr.SeedOfferTest do
         })
 
       # The person's own athanor, which their admission made unfilled.
-      {:ok, athanor} = Athanors.get_by_owner(user.id)
+      {:ok, athanor} = Athanors.get_by_owner(instance, user.id)
       refute athanor.provisioned_at
 
-      actor = %Prima.Actor{athanor_id: athanor.id}
-      assert Arca.ControlPlane.held?(), "a member without the slot fills nothing at sign-in"
+      actor = %Prima.Actor{instance: instance, athanor_id: athanor.id}
 
-      # The sync walks one athanor under its claim, as `Compendium.sync_seeds/0` does.
-      sync = fn ->
-        Provisioning.await_claim(athanor.id, "seed_sync", 0, 10, fn claim ->
+      assert Arca.ControlPlane.held?(instance),
+             "a member without the slot fills nothing at sign-in"
+
+      # The sync walks one athanor under its claim, as `Compendium.sync_seeds/1` does.
+      sync = fn offered ->
+        Provisioning.await_claim(offered, athanor.id, "seed_sync", 0, 10, fn claim ->
           send(test, {:holding, self(), claim})
 
           receive do
@@ -378,13 +425,17 @@ defmodule Cyfr.SeedOfferTest do
         end)
       end
 
-      started = start_supervised({SeedOffer, key: key, lease_ms: @lease_ms, sync: sync})
+      started =
+        start_supervised(
+          {SeedOffer, instances: [instance], key: key, lease_ms: @lease_ms, sync: sync}
+        )
+
       assert_receive {:holding, holder, claim}, 5_000
       refute_received {:gave_up, ^holder}, "the start waited for the sync"
       assert {:ok, pid} = started
 
       began = System.monotonic_time(:millisecond)
-      assert :ok = Provisioning.after_sign_in(user.id)
+      assert :ok = Provisioning.after_sign_in(instance, user.id)
       assert System.monotonic_time(:millisecond) - began < 2_000
 
       # The fill found the sync's claim and did nothing: the claim is the
@@ -393,7 +444,7 @@ defmodule Cyfr.SeedOfferTest do
                ProvisioningClaims.current(actor)
 
       assert {owner, fence} == {claim.owner, claim.fence}
-      assert {:ok, unfilled} = Athanors.get(athanor.id)
+      assert {:ok, unfilled} = Athanors.get(instance, athanor.id)
       refute unfilled.provisioned_at
       refute Athanors.provisioning_failure(unfilled)
 
@@ -407,11 +458,11 @@ defmodule Cyfr.SeedOfferTest do
       # Once the sync has let go, the next sign-in's fill runs: the skip was
       # the held claim and nothing else. This seed tree ships no bundle, so
       # the fill fails at its first step, which it records.
-      assert :ok = Provisioning.after_sign_in(user.id)
+      assert :ok = Provisioning.after_sign_in(instance, user.id)
 
       assert {:ok, %{entry_kind: "sign_in", fence: later}} = ProvisioningClaims.current(actor)
       assert later > fence
-      assert {:ok, attempted} = Athanors.get(athanor.id)
+      assert {:ok, attempted} = Athanors.get(instance, athanor.id)
       assert %{step: "seed"} = Athanors.provisioning_failure(attempted)
     end
   end
@@ -421,7 +472,7 @@ defmodule Cyfr.SeedOfferTest do
   # is no call, so it is read off the compiled definitions of the offer
   # (`seed_offer/0`) and of the spec it starts (`seed_offer_spec/0`, which
   # the shutdown census reads too), and off the spec itself.
-  test "the composition root offers Compendium.sync_seeds/0" do
+  test "the composition root offers Compendium.sync_seeds/1" do
     {:ok, {_, [debug_info: {:debug_info_v1, backend, data}]}} =
       :beam_lib.chunks(:code.which(Cyfr.Application), [:debug_info])
 
@@ -438,12 +489,12 @@ defmodule Cyfr.SeedOfferTest do
           mfa <- found,
           do: mfa
 
-    assert captured == [{Compendium, :sync_seeds, 0}]
+    assert captured == [{Compendium, :sync_seeds, 1}]
 
     assert %{id: SeedOffer, start: {SeedOffer, :start_link, [[sync: sync]]}} =
              Cyfr.Application.seed_offer_spec()
 
-    assert sync == (&Compendium.sync_seeds/0)
+    assert sync == (&Compendium.sync_seeds/1)
   end
 
   defp capture({:&, _, [{:/, _, [{{:., _, [module, fun]}, _, []}, arity]}]} = node, acc),
@@ -465,7 +516,13 @@ defmodule Cyfr.SeedOfferTest do
   # while the sync still runs.
   defp running!(key, test) do
     started =
-      start_supervised({SeedOffer, key: key, lease_ms: @lease_ms, sync: blocked_sync(test, key)})
+      start_supervised(
+        {SeedOffer,
+         instances: [Arca.Test.SuiteBoot.instance()],
+         key: key,
+         lease_ms: @lease_ms,
+         sync: blocked_sync(test, key)}
+      )
 
     assert_receive {:syncing, sync, {:ok, _held}}, 5_000
     refute_received {:gave_up, ^sync}, "the start waited for the sync"
@@ -476,8 +533,8 @@ defmodule Cyfr.SeedOfferTest do
   # A sync that reports itself and the claim row as it reads, then waits
   # for the test, giving up past `@gives_up_ms`.
   defp blocked_sync(test, key) do
-    fn ->
-      send(test, {:syncing, self(), JobClaims.read("seed_release", key)})
+    fn instance ->
+      send(test, {:syncing, self(), JobClaims.read(instance, "seed_release", key)})
 
       receive do
         :release -> send(test, {:synced, self()})
@@ -487,13 +544,13 @@ defmodule Cyfr.SeedOfferTest do
     end
   end
 
-  # `Arca.JobClaims.release/1` is traced, the trace pattern cleared when
+  # `Arca.JobClaims.release/2` is traced, the trace pattern cleared when
   # the test ends however it ends. A pattern matches only loaded code, and
   # the case may be the first to reach the module.
   defp trace_releases! do
-    on_exit(fn -> :erlang.trace_pattern({JobClaims, :release, 1}, false, []) end)
+    on_exit(fn -> :erlang.trace_pattern({JobClaims, :release, 2}, false, []) end)
     Code.ensure_loaded!(JobClaims)
-    1 = :erlang.trace_pattern({JobClaims, :release, 1}, true, [])
+    1 = :erlang.trace_pattern({JobClaims, :release, 2}, true, [])
     :ok
   end
 
@@ -508,7 +565,7 @@ defmodule Cyfr.SeedOfferTest do
       {:trace, ^pid, :receive, {:DOWN, _ref, :process, ^sync, _reason}} ->
         traced(pid, sync, [:task_down | acc])
 
-      {:trace, ^pid, :call, {JobClaims, :release, [_claim]}} ->
+      {:trace, ^pid, :call, {JobClaims, :release, [_instance, _claim]}} ->
         traced(pid, sync, [:release | acc])
 
       {:trace, ^pid, _kind, _what} ->

@@ -19,7 +19,7 @@ defmodule CyfrWeb.Plugs.PrivateNameTest do
   end
 
   test "a page at localhost or 127.0.0.1 is sent to the same path and query at the private address" do
-    private = Sanctum.private_address()
+    private = Sanctum.private_address(Arca.Test.SuiteBoot.instance())
 
     assert redirected_to(get(at("localhost"), "/"), 302) == private <> "/"
 
@@ -32,7 +32,7 @@ defmodule CyfrWeb.Plugs.PrivateNameTest do
   end
 
   test "a page at the private name is served" do
-    host = URI.parse(Sanctum.private_address()).host
+    host = URI.parse(Sanctum.private_address(Arca.Test.SuiteBoot.instance())).host
 
     assert get(at(host), "/login").status == 200
     assert get(at(String.upcase(host)), "/login").status == 200

@@ -31,9 +31,20 @@ defmodule CyfrWeb.DeviceSessionPageTest do
     device = enrolled!(@token)
     ctx = connected!(device)
     answer = unlocked!(ctx, device.key)
-    {:ok, %{token: token}} = Sanctum.DeviceUnlock.redeem(answer.ticket, :loopback, nil)
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
-    %{ctx: ctx, session_id: answer.session_id, token: token, athanor: athanor}
+    instance = Arca.Test.SuiteBoot.instance()
+
+    {:ok, %{token: token}} =
+      Sanctum.DeviceUnlock.redeem(instance, answer.ticket, :loopback, nil)
+
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance, ctx.athanor_id)
+
+    %{
+      ctx: ctx,
+      session_id: answer.session_id,
+      token: token,
+      athanor: athanor,
+      instance: instance
+    }
   end
 
   defp ends_in!(session_id, ms) do
@@ -48,9 +59,12 @@ defmodule CyfrWeb.DeviceSessionPageTest do
     conn: conn,
     session_id: session_id,
     token: token,
-    athanor: athanor
+    athanor: athanor,
+    instance: instance
   } do
-    conn = Plug.Test.init_test_session(conn, %{session_key() => token})
+    conn =
+      Plug.Test.init_test_session(conn, %{session_key() => token, "instance" => instance.id})
+
     {:ok, view, _html} = live(conn, athanor_path("/settings", athanor))
 
     # The page mounts under the unlock's own deadline, a minute out. The
@@ -74,9 +88,12 @@ defmodule CyfrWeb.DeviceSessionPageTest do
        %{
          conn: conn,
          token: token,
-         athanor: athanor
+         athanor: athanor,
+         instance: instance
        } do
-    conn = Plug.Test.init_test_session(conn, %{session_key() => token})
+    conn =
+      Plug.Test.init_test_session(conn, %{session_key() => token, "instance" => instance.id})
+
     page = get(conn, athanor_path("/settings", athanor))
     [policy] = get_resp_header(page, "referrer-policy")
     refute policy in ["no-referrer", "same-origin"]
@@ -94,13 +111,17 @@ defmodule CyfrWeb.DeviceSessionPageTest do
     ctx: ctx,
     session_id: session_id,
     token: token,
-    athanor: athanor
+    athanor: athanor,
+    instance: instance
   } do
     # Room for the mount and the slide on a loaded host; what is held is
     # that the page outlives the deadline it was mounted under.
     ends_in!(session_id, 3_000)
     deadline = Arca.Repo.get!(Arca.Schemas.Session, session_id).expires_at
-    conn = Plug.Test.init_test_session(conn, %{session_key() => token})
+
+    conn =
+      Plug.Test.init_test_session(conn, %{session_key() => token, "instance" => instance.id})
+
     {:ok, view, _html} = live(conn, athanor_path("/settings", athanor))
     {:ok, [^session_id]} = Sanctum.DeviceUnlock.slide(ctx, [session_id])
 

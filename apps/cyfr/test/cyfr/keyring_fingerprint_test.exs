@@ -8,23 +8,25 @@ defmodule Cyfr.KeyringFingerprintTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
-    :ok
+    {:ok, instance: Arca.Test.SuiteBoot.instance()}
   end
 
   defp keyring(label, seed),
     do: %{primary: label, keys: %{label => :crypto.hash(:sha256, seed)}}
 
-  test "first boot records; the same primary passes; a different one refuses" do
+  test "first boot records; the same primary passes; a different one refuses", %{
+    instance: instance
+  } do
     a = keyring("default", "a")
     b = keyring("default", "b")
     fp_a = KeyringFingerprint.compute(a)
     fp_b = KeyringFingerprint.compute(b)
 
-    assert {:recorded, ^fp_a} = KeyringFingerprint.verify(a, nil)
-    assert :ok = KeyringFingerprint.verify(a, nil)
+    assert {:recorded, ^fp_a} = KeyringFingerprint.verify(instance, a, nil)
+    assert :ok = KeyringFingerprint.verify(instance, a, nil)
 
     # Same label, different material — the fork the fingerprint exists for.
-    assert {:error, message} = KeyringFingerprint.verify(b, nil)
+    assert {:error, message} = KeyringFingerprint.verify(instance, b, nil)
     assert message =~ "FATAL"
     assert message =~ fp_a
     assert message =~ fp_b
@@ -32,27 +34,27 @@ defmodule Cyfr.KeyringFingerprintTest do
     refute message =~ Base.encode64(:crypto.hash(:sha256, "b"))
   end
 
-  test "a decrypt-only secondary is a rotation in progress, not a fork" do
+  test "a decrypt-only secondary is a rotation in progress, not a fork", %{instance: instance} do
     a = keyring("k1", "a")
     with_secondary = %{primary: "k1", keys: Map.put(a.keys, "k0", :crypto.hash(:sha256, "old"))}
 
-    assert {:recorded, _} = KeyringFingerprint.verify(a, nil)
-    assert :ok = KeyringFingerprint.verify(with_secondary, nil)
+    assert {:recorded, _} = KeyringFingerprint.verify(instance, a, nil)
+    assert :ok = KeyringFingerprint.verify(instance, with_secondary, nil)
   end
 
-  test "accepting names exactly the new fingerprint, once" do
+  test "accepting names exactly the new fingerprint, once", %{instance: instance} do
     a = keyring("default", "a")
     b = keyring("default", "b")
     fp_a = KeyringFingerprint.compute(a)
     fp_b = KeyringFingerprint.compute(b)
 
-    assert {:recorded, ^fp_a} = KeyringFingerprint.verify(a, nil)
+    assert {:recorded, ^fp_a} = KeyringFingerprint.verify(instance, a, nil)
 
-    assert {:error, message} = KeyringFingerprint.verify(b, "not-a-fingerprint")
+    assert {:error, message} = KeyringFingerprint.verify(instance, b, "not-a-fingerprint")
     assert message =~ "names neither"
 
-    assert {:accepted, ^fp_b, ^fp_a} = KeyringFingerprint.verify(b, fp_b)
-    assert :ok = KeyringFingerprint.verify(b, nil)
-    assert {:error, _} = KeyringFingerprint.verify(a, nil)
+    assert {:accepted, ^fp_b, ^fp_a} = KeyringFingerprint.verify(instance, b, fp_b)
+    assert :ok = KeyringFingerprint.verify(instance, b, nil)
+    assert {:error, _} = KeyringFingerprint.verify(instance, a, nil)
   end
 end

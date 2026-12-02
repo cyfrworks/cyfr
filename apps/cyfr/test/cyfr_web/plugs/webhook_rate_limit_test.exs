@@ -14,6 +14,7 @@ defmodule CyfrWeb.Plugs.WebhookRateLimitTest do
 
   defp build_conn(slug, remote_ip \\ {127, 0, 0, 1}) do
     Plug.Test.conn(:post, "/hooks/" <> slug, "{}")
+    |> CyfrWeb.Ingress.put_instance(Arca.Test.SuiteBoot.instance())
     |> Map.put(:path_params, %{"slug" => slug})
     |> Map.put(:remote_ip, remote_ip)
   end

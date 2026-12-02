@@ -6,9 +6,9 @@ defmodule Cyfr.KeyringRotationRunbookTest do
   The rotation runbook as one flow, not two halves.
 
   The fingerprint and the re-seal are each tested alone — a mismatch refuses,
-  and `reencrypt_all/2` moves rows onto the primary — but the order between
+  and `reencrypt_all/3` moves rows onto the primary — but the order between
   them is the part an operator gets wrong, so this walks the two as one. It is not
-  "write, rotate, restart": `reencrypt_all/2` seals onto the keyring's
+  "write, rotate, restart": `reencrypt_all/3` seals onto the keyring's
   CURRENT primary, so running it before the primary moves does nothing at all.
 
   The real sequence, and what this walks: add the new key and point `primary`
@@ -30,26 +30,37 @@ defmodule Cyfr.KeyringRotationRunbookTest do
 
   @athanor "ath_runbook"
 
+  # The keyring is the one the suite's opening handed Sanctum
+  # (`Sanctum.open/2`): each step hands it over again with another ring and
+  # the opening's other values unchanged, as a restart under a new
+  # configuration does, and the opening's own values are handed back when
+  # the test ends, registered before the first change. An opening that
+  # ended meanwhile is no one's to restore.
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
-    prev = Application.get_env(:sanctum, :crypto_keyring)
-    on_exit(fn -> restore(prev) end)
-    :ok
+    instance = Arca.Test.SuiteBoot.instance()
+    values = Sanctum.Values.fetch!(instance)
+
+    on_exit(fn ->
+      if match?({:ok, _}, Sanctum.Values.fetch(instance)),
+        do: :ok = Sanctum.open(instance, values)
+    end)
+
+    {:ok, instance: instance, values: values}
   end
 
-  defp restore(nil), do: Application.delete_env(:sanctum, :crypto_keyring)
-  defp restore(kr), do: Application.put_env(:sanctum, :crypto_keyring, kr)
-  defp put(kr), do: Application.put_env(:sanctum, :crypto_keyring, kr)
+  defp put(%{instance: instance, values: values}, kr),
+    do: :ok = Sanctum.open(instance, %{values | keyring: kr})
 
   defp only_old, do: %{primary: "old", keys: %{"old" => @old}}
   defp both, do: %{primary: "new", keys: %{"new" => @new, "old" => @old}}
   defp only_new, do: %{primary: "new", keys: %{"new" => @new}}
 
   # A sealed row whose AAD the rotation rebuilds from the row's own columns.
-  defp seal_webhook!(name, secret) do
+  defp seal_webhook!(instance, name, secret) do
     aad = Sanctum.CipherAAD.webhook_secret(@athanor, name)
-    {:ok, ciphertext} = Cipher.encrypt(secret, aad)
+    {:ok, ciphertext} = Cipher.encrypt(instance, secret, aad)
 
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -75,39 +86,40 @@ defmodule Cyfr.KeyringRotationRunbookTest do
     aad
   end
 
-  test "the documented order works, and the order an operator guesses does not" do
+  test "the documented order works, and the order an operator guesses does not",
+       %{instance: instance} = opening do
     # 1. Running under the old key: rows are sealed, the fingerprint recorded.
-    put(only_old())
-    aad = seal_webhook!("runbook", "s3cret")
-    assert {:recorded, old_fp} = KeyringFingerprint.verify(only_old(), nil)
+    put(opening, only_old())
+    aad = seal_webhook!(instance, "runbook", "s3cret")
+    assert {:recorded, old_fp} = KeyringFingerprint.verify(instance, only_old(), nil)
 
-    # The guess: re-seal before moving the primary. `reencrypt_all/2` targets
+    # The guess: re-seal before moving the primary. `reencrypt_all/3` targets
     # the CURRENT primary, so there is nothing to move and nothing happens.
-    assert {:ok, before} = Rotation.reencrypt_all(:none, [])
+    assert {:ok, before} = Rotation.reencrypt_all(instance, :none, [])
     assert before.webhooks.rotated == 0
 
     # 2. Point `primary` at the new key, KEEPING the old label so the rows
     #    stay decryptable. The next boot refuses: the recorded fingerprint is
     #    the old primary's.
-    put(both())
+    put(opening, both())
     new_fp = KeyringFingerprint.compute(both())
-    assert {:error, message} = KeyringFingerprint.verify(both(), nil)
+    assert {:error, message} = KeyringFingerprint.verify(instance, both(), nil)
     assert message =~ "CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT=#{new_fp}"
     refute new_fp == old_fp
 
     # 3. Accept once, by name. Accepting RECORDS the new keyring; it does not
     #    make anything readable that was not already.
-    assert {:accepted, ^new_fp, ^old_fp} = KeyringFingerprint.verify(both(), new_fp)
-    assert :ok = KeyringFingerprint.verify(both(), nil)
+    assert {:accepted, ^new_fp, ^old_fp} = KeyringFingerprint.verify(instance, both(), new_fp)
+    assert :ok = KeyringFingerprint.verify(instance, both(), nil)
 
     # 4. Now the re-seal has somewhere to move the rows to.
-    assert {:ok, summary} = Rotation.reencrypt_all(:none, [])
+    assert {:ok, summary} = Rotation.reencrypt_all(instance, :none, [])
     assert summary.webhooks.rotated >= 1
 
     # 5. Drop the old label. The rows are still readable, which is the whole
     #    point of having done step 4 before this one.
-    put(only_new())
-    assert :ok = KeyringFingerprint.verify(only_new(), nil)
+    put(opening, only_new())
+    assert :ok = KeyringFingerprint.verify(instance, only_new(), nil)
 
     [ciphertext] =
       Arca.Repo.all(
@@ -117,20 +129,23 @@ defmodule Cyfr.KeyringRotationRunbookTest do
         )
       )
 
-    assert {:ok, "s3cret"} = Cipher.decrypt(ciphertext, aad)
+    assert {:ok, "s3cret"} = Cipher.decrypt(instance, ciphertext, aad)
   end
 
-  test "dropping the old label without re-sealing first loses the rows" do
-    put(only_old())
-    aad = seal_webhook!("skipped", "s3cret")
-    assert {:recorded, _} = KeyringFingerprint.verify(only_old(), nil)
+  test "dropping the old label without re-sealing first loses the rows",
+       %{instance: instance} = opening do
+    put(opening, only_old())
+    aad = seal_webhook!(instance, "skipped", "s3cret")
+    assert {:recorded, _} = KeyringFingerprint.verify(instance, only_old(), nil)
 
     # Straight to the new keyring with no re-seal and no old label: the
     # fingerprint accepts, and the rows do not come back. Accepting a keyring
     # records it; it never restores decryptability.
-    put(only_new())
+    put(opening, only_new())
     only_new_fp = KeyringFingerprint.compute(only_new())
-    assert {:accepted, ^only_new_fp, _old} = KeyringFingerprint.verify(only_new(), only_new_fp)
+
+    assert {:accepted, ^only_new_fp, _old} =
+             KeyringFingerprint.verify(instance, only_new(), only_new_fp)
 
     [ciphertext] =
       Arca.Repo.all(
@@ -140,6 +155,6 @@ defmodule Cyfr.KeyringRotationRunbookTest do
         )
       )
 
-    assert {:error, _} = Cipher.decrypt(ciphertext, aad)
+    assert {:error, _} = Cipher.decrypt(instance, ciphertext, aad)
   end
 end

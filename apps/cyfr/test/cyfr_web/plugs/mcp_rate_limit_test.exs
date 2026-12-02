@@ -83,7 +83,7 @@ defmodule CyfrWeb.Plugs.MCPRateLimitTest do
     ip = {127, 0, 0, 20}
 
     # A row an earlier release stored under the old setting's name.
-    {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(Arca.Test.SuiteBoot.instance())
 
     {1, _} =
       Arca.Repo.insert_all(Arca.PlatformSettings.Row, [
