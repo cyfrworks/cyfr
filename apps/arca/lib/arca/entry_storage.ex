@@ -135,6 +135,8 @@ defmodule Arca.EntryStorage do
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(publisher) and
              is_binary(kind) and is_binary(name) and is_binary(action) and is_binary(digest) do
+    Arca.Repo.Errors.bound!(actor)
+
     query =
       from(c in Entry,
         where: c.name == ^name and c.publisher == ^publisher and c.kind == ^kind,

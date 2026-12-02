@@ -62,6 +62,8 @@ defmodule Arca.StorageProjectionRoots do
   # the change it stamps back with it.
   def advance!(%Prima.Actor{} = actor, root, %{unit_key: unit_key} = change)
       when is_binary(root) and is_binary(unit_key) do
+    Arca.Repo.Errors.bound!(actor)
+
     athanor = athanor!(actor, "advance!/3")
 
     unless Arca.Repo.in_transaction?() do
@@ -107,6 +109,8 @@ defmodule Arca.StorageProjectionRoots do
   @spec standing(String.t(), String.t()) :: standing()
   # arca:db-raise-ok a read inside the caller's transaction, which rescues.
   def standing(athanor, root) do
+    Arca.Repo.Errors.bound!()
+
     from(r in where_athanor(StorageProjectionRoot, athanor),
       where: r.root == ^root,
       select: %{epoch: r.epoch, acknowledged_epoch: r.acknowledged_epoch}

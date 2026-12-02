@@ -85,8 +85,10 @@ defmodule Arca.ExecutionStanding do
   """
   @spec locked(Prima.Actor.t(), String.t()) ::
           {:ok, map() | nil} | {:error, :database_error | :cross_tenant}
-  def locked(%Prima.Actor{athanor_id: athanor_id}, athanor_id)
+  def locked(%Prima.Actor{athanor_id: athanor_id} = actor, athanor_id)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     unless Arca.Repo.in_transaction?() do
       raise ArgumentError, "Arca.ExecutionStanding.locked/2 runs inside a transaction"
     end
@@ -191,8 +193,10 @@ defmodule Arca.ExecutionStanding do
   # come from trusted runtime state; the stamp names its own athanor
   # either way.
   # arca:db-raise-ok called inside its caller's rescue.
-  def stored(%Prima.Actor{athanor_id: athanor_id}, attempt)
+  def stored(%Prima.Actor{athanor_id: athanor_id} = actor, attempt)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(attempt) do
+    Arca.Repo.Errors.bound!(actor)
+
     from(a in ExecutionAttempt,
       join: e in Arca.Schemas.Execution,
       on: e.id == a.execution_id and e.athanor_id == a.athanor_id,
@@ -207,6 +211,8 @@ defmodule Arca.ExecutionStanding do
   # attempt, whose ids come from trusted runtime state, never a request.
   # arca:db-raise-ok called inside its caller's rescue.
   def stored(:any, attempt) when is_binary(attempt) do
+    Arca.Repo.Errors.bound!()
+
     from(a in ExecutionAttempt,
       join: e in Arca.Schemas.Execution,
       on: e.id == a.execution_id and e.athanor_id == a.athanor_id,
@@ -222,8 +228,10 @@ defmodule Arca.ExecutionStanding do
   # The stamp the current attempt of `execution_id` carries, read without
   # a lock: the grant a child of it, or a successor of it, inherits.
   # arca:db-raise-ok called inside its caller's rescue.
-  def stored_of_execution(%Prima.Actor{athanor_id: athanor_id}, execution_id)
+  def stored_of_execution(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     from(a in ExecutionAttempt,
       join: e in Arca.Schemas.Execution,
       on: e.id == a.execution_id and e.current_attempt == a.attempt,

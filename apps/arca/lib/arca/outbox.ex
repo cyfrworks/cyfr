@@ -63,10 +63,12 @@ defmodule Arca.Outbox do
   @spec put!(Prima.Actor.t(), Prima.OutboxRecord.t()) :: :ok | {:error, :exists}
   # arca:db-raise-ok a step inside the source's transaction; a raise rolls it back.
   def put!(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         %Prima.OutboxRecord{athanor_id: athanor_id} = record
       )
       when is_binary(athanor_id) and athanor_id != "" do
+    Errors.bound!(actor)
+
     {:ok, snapshot} = Prima.OutboxRecord.encode_snapshot(record)
 
     row = %{

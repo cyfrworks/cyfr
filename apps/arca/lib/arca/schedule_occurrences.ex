@@ -334,8 +334,15 @@ defmodule Arca.ScheduleOccurrences do
   """
   @spec start!(Prima.Actor.t(), String.t(), String.t(), String.t()) :: non_neg_integer()
   # arca:db-raise-ok inside the admission transaction
-  def start!(%Prima.Actor{athanor_id: athanor_id}, occurrence_id, claimed_by, execution_id)
+  def start!(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        occurrence_id,
+        claimed_by,
+        execution_id
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(claimed_by) do
+    Errors.bound!(actor)
+
     {count, _} =
       from(o in ScheduleOccurrence,
         where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id and o.state == "claimed",
@@ -364,8 +371,10 @@ defmodule Arca.ScheduleOccurrences do
   """
   @spec end_unstarted!(Prima.Actor.t(), String.t()) :: [DateTime.t()]
   # arca:db-raise-ok inside the caller's transaction
-  def end_unstarted!(%Prima.Actor{athanor_id: athanor_id}, schedule_id)
+  def end_unstarted!(%Prima.Actor{athanor_id: athanor_id} = actor, schedule_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) do
+    Errors.bound!(actor)
+
     {_ended, due} =
       from(o in ScheduleOccurrence,
         where: o.athanor_id == ^athanor_id and o.schedule_id == ^schedule_id,
@@ -626,13 +635,15 @@ defmodule Arca.ScheduleOccurrences do
           consent_revision: non_neg_integer() | nil
         }) :: :ok | {:error, :authority_gone}
   # arca:db-raise-ok a step inside the caller's locking transaction; a raise rolls it back.
-  def authority(%Prima.Actor{athanor_id: athanor_id}, %{
+  def authority(%Prima.Actor{athanor_id: athanor_id} = actor, %{
         schedule_id: schedule_id,
         profile_id: profile_id,
         consent_revision: revision
       })
       when is_binary(athanor_id) and athanor_id != "" and is_binary(schedule_id) and
              is_binary(profile_id) do
+    Errors.bound!(actor)
+
     unless Arca.Repo.in_transaction?() do
       raise ArgumentError, "Arca.ScheduleOccurrences.authority/2 runs inside a transaction"
     end

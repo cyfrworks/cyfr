@@ -30,12 +30,13 @@ defmodule Arca.ServerMetaStorage do
   def get(%Prima.Instance{} = instance, key) when is_binary(key),
     do: Arca.Instance.bind(instance, fn -> get(key) end)
 
-  @doc """
-  `get/2` as a step in the caller's binding: `Arca.Instance` reads a file
-  it is checking inside its own binding of that file.
-  """
+  # `get/2` as a step of a binding already open (the opening's schema and
+  # keyring checks, an owned write): not an export; it asserts the binding.
+  @doc false
   @spec get(String.t()) :: {:ok, String.t()} | {:error, :not_found | :database_error}
   def get(key) when is_binary(key) do
+    Arca.Repo.Errors.bound!()
+
     Arca.Repo.Errors.with_db_rescue("Arca.ServerMetaStorage.get", fn ->
       case Arca.Repo.get(ServerMeta, key) do
         nil -> {:error, :not_found}
@@ -51,12 +52,13 @@ defmodule Arca.ServerMetaStorage do
   def put_new(%Prima.Instance{} = instance, key, value) when is_binary(key) and is_binary(value),
     do: Arca.Instance.bind(instance, fn -> put_new(key, value) end)
 
-  @doc """
-  `put_new/3` as a step in the caller's binding: `Arca.Instance` records a
-  fact of a file it is checking inside its own binding of that file.
-  """
+  # `put_new/3` as a step of a binding already open (the opening's schema and
+  # keyring checks, an owned write): not an export; it asserts the binding.
+  @doc false
   @spec put_new(String.t(), String.t()) :: {:ok, :recorded} | {:error, :exists | :database_error}
   def put_new(key, value) when is_binary(key) and is_binary(value) do
+    Arca.Repo.Errors.bound!()
+
     Arca.Repo.Errors.with_db_rescue("Arca.ServerMetaStorage.put_new", fn ->
       row = %{key: key, value: value, updated_at: DateTime.utc_now()}
 
@@ -75,15 +77,15 @@ defmodule Arca.ServerMetaStorage do
       when is_binary(key) and is_binary(expected) and is_binary(value),
       do: Arca.Instance.bind(instance, fn -> compare_and_put(key, expected, value) end)
 
-  @doc """
-  `compare_and_put/4` as a step in the caller's binding: `Arca.Instance`
-  replaces a fact of a file it is checking inside its own binding of that
-  file.
-  """
+  # `compare_and_put/4` as a step of a binding already open (the opening's schema and
+  # keyring checks, an owned write): not an export; it asserts the binding.
+  @doc false
   @spec compare_and_put(String.t(), String.t(), String.t()) ::
           :ok | {:error, :stale | :database_error}
   def compare_and_put(key, expected, value)
       when is_binary(key) and is_binary(expected) and is_binary(value) do
+    Arca.Repo.Errors.bound!()
+
     Arca.Repo.Errors.with_db_rescue("Arca.ServerMetaStorage.compare_and_put", fn ->
       now = DateTime.utc_now()
 

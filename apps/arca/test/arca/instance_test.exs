@@ -424,4 +424,64 @@ defmodule Arca.InstanceTest do
       refute Process.whereis(Arca.Instance)
     end
   end
+
+  describe "a step of a caller's transaction" do
+    test "given one CYFR's actor under another's binding, raises before any query, " <>
+           "and neither file changes",
+         %{dir: dir} do
+      a = open_beside!(dir, "a")
+      b = open_beside!(dir, "b")
+      before = Enum.map([a, b], &file_rows/1)
+
+      receipt = %{
+        consumer: hd(Arca.Outbox.all_consumers()),
+        source_kind: "probe",
+        source_id: "probe",
+        source_revision: "1",
+        outcome: "applied"
+      }
+
+      a_actor = Prima.Actor.in_athanor(a, "ath_probe")
+
+      assert_raise ArgumentError, ~r/another/, fn ->
+        Arca.Instance.bind(b, fn -> Arca.ConsumerReceipts.put!(a_actor, receipt) end)
+      end
+
+      assert_raise ArgumentError, ~r/outside/, fn ->
+        Arca.ConsumerReceipts.put!(a_actor, receipt)
+      end
+
+      assert Arca.Instance.binding() == :none
+      assert Enum.map([a, b], &file_rows/1) == before
+    end
+  end
+
+  # An opening of its own beside the suite's, on a file under `dir`.
+  defp open_beside!(dir, name) do
+    instance = %Prima.Instance{
+      id: Prima.Instance.new_id(),
+      activation: Prima.Instance.new_activation()
+    }
+
+    target = %Target{
+      database: Path.join([dir, name, "cyfr.db"]),
+      storage: {:local, Path.join([dir, name, "data"])}
+    }
+
+    start_supervised!(
+      Supervisor.child_spec({Arca.Instance, {instance, target}},
+        id: {Arca.Instance, instance.activation}
+      )
+    )
+
+    instance
+  end
+
+  # What a step could have written: the file's meta and its receipts.
+  defp file_rows(instance) do
+    Arca.Instance.bind(instance, fn ->
+      for table <- ["server_meta", "consumer_receipts"],
+          do: Arca.Repo.query!("SELECT * FROM #{table} ORDER BY 1, 2").rows
+    end)
+  end
 end

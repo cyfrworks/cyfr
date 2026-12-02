@@ -555,6 +555,8 @@ defmodule Arca.SessionStorage do
   # arca:unscoped-ok sessions addressed by the clients the caller revokes.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def delete_clients!(client_ids) when is_list(client_ids) do
+    Arca.Repo.Errors.bound!()
+
     {_count, hashes} =
       Arca.Repo.delete_all(
         from(s in Session, where: s.client_id in ^client_ids, select: s.token_hash)
@@ -571,6 +573,8 @@ defmodule Arca.SessionStorage do
   # arca:unscoped-ok sessions addressed by the install row the caller removes.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def delete_via!(via) when is_binary(via) do
+    Arca.Repo.Errors.bound!()
+
     {_count, hashes} =
       Arca.Repo.delete_all(from(s in Session, where: s.via == ^via, select: s.token_hash))
 

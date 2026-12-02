@@ -178,6 +178,8 @@ defmodule Arca.TenantTables do
   # table go unnamed; answering
   # `{:error, :database_error}` would turn that into a shrug.
   def athanor_scoped_tables do
+    Arca.Repo.Errors.bound!()
+
     %{rows: rows} = Arca.Repo.query!(@athanor_column_sql, [])
 
     rows |> List.flatten() |> Enum.sort()

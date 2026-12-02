@@ -260,8 +260,10 @@ defmodule Arca.ProvisioningClaims do
   @spec hold?(Prima.Actor.t(), String.t(), pos_integer(), Arca.ControlPlane.slot() | :none) ::
           boolean()
   # arca:db-raise-ok inside the caller's locking transaction
-  def hold?(%Prima.Actor{athanor_id: athanor_id}, owner, fence, slot)
+  def hold?(%Prima.Actor{athanor_id: athanor_id} = actor, owner, fence, slot)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(owner) and is_integer(fence) do
+    Arca.Repo.Errors.bound!(actor)
+
     Arca.ControlPlane.verify_held(slot) == :ok and
       athanor_id
       |> held(owner, fence)
@@ -275,32 +277,34 @@ defmodule Arca.ProvisioningClaims do
 
   @doc """
   Whether `claim`, as `claim/5` or `current/1` answered it, still stands on
-  the lease clock: unsettled, its lease not run out.
+  the lease clock of `instance`'s database: unsettled, its lease not run
+  out.
   """
-  @spec live?(map()) :: boolean()
-  def live?(%{outcome: _, lease_until: %DateTime{}} = claim) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.live?", false, fn ->
-      live?(claim, now())
+  @spec live?(Prima.Instance.t(), map()) :: boolean()
+  def live?(%Prima.Instance{} = instance, %{outcome: _, lease_until: %DateTime{}} = claim) do
+    Arca.Repo.Errors.on_file(instance, "Arca.ProvisioningClaims.live?", false, fn ->
+      live_at?(claim, now())
     end)
   end
 
   @doc """
-  How long ago, in milliseconds on the lease clock, `claim` was last
-  written — what a backoff after a settled failure is measured on.
+  How long ago, in milliseconds on the lease clock of `instance`'s
+  database, `claim` was last written — what a backoff after a settled
+  failure is measured on.
   """
-  @spec age_ms(map()) :: integer()
-  def age_ms(%{updated_at: %DateTime{} = at}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.age_ms", 0, fn ->
+  @spec age_ms(Prima.Instance.t(), map()) :: integer()
+  def age_ms(%Prima.Instance{} = instance, %{updated_at: %DateTime{} = at}) do
+    Arca.Repo.Errors.on_file(instance, "Arca.ProvisioningClaims.age_ms", 0, fn ->
       DateTime.diff(now(), at, :millisecond)
     end)
   end
 
   # ---- internal --------------------------------------------------------------
 
-  defp live?(%{outcome: nil, lease_until: until}, now),
+  defp live_at?(%{outcome: nil, lease_until: until}, now),
     do: DateTime.compare(until, now) == :gt
 
-  defp live?(%{}, _now), do: false
+  defp live_at?(%{}, _now), do: false
 
   defp take(athanor_id, _owner, _entry_kind, _lease_ms, 0) do
     case read(athanor_id) do
@@ -320,10 +324,10 @@ defmodule Arca.ProvisioningClaims do
 
       %ProvisioningClaim{} = claim ->
         cond do
-          live?(claim, now) and claim.owner == owner ->
+          live_at?(claim, now) and claim.owner == owner ->
             {:ok, claim}
 
-          live?(claim, now) ->
+          live_at?(claim, now) ->
             {:busy, claim}
 
           take_over(claim, owner, entry_kind, lease_ms, now) ->

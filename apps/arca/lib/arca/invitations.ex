@@ -223,8 +223,10 @@ defmodule Arca.Invitations do
   # athanor yet, by the hash of the bearer code they present.
   # arca:db-raise-ok a step inside the admission's transaction, whose mint
   # rescues around it.
-  def redeem(%Prima.Actor{scope: :platform}, code_hash, user_id)
+  def redeem(%Prima.Actor{scope: :platform} = actor, code_hash, user_id)
       when is_binary(code_hash) and is_binary(user_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = Arca.ServerMetaStorage.now!()
 
     marked =
@@ -279,6 +281,8 @@ defmodule Arca.Invitations do
   # arca:unscoped-ok a declared restore revokes every open invitation of the server.
   # arca:db-raise-ok a transaction step: its caller rescues around the transaction.
   def revoke_all! do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, ids} =

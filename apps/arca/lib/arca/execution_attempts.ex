@@ -192,8 +192,10 @@ defmodule Arca.ExecutionAttempts do
   """
   @spec open!(Prima.Actor.t(), String.t(), keyword()) :: ExecutionAttempt.t()
   # arca:db-raise-ok inside the caller's transaction
-  def open!(%Prima.Actor{athanor_id: athanor_id}, execution_id, opts)
+  def open!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, opts)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     now = Keyword.get(opts, :started_at, DateTime.utc_now())
 
     %Prima.ExecutionGrant{athanor_id: ^athanor_id, generation: generation} =
@@ -837,13 +839,15 @@ defmodule Arca.ExecutionAttempts do
           non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
   def hold_for_child!(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         execution_id,
         attempt,
         %Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) and
              is_binary(attempt) do
+    Arca.Repo.Errors.bound!(actor)
+
     running_execution =
       from(e in Arca.Schemas.Execution,
         where: e.id == ^execution_id and e.athanor_id == ^athanor_id and e.status == "running",
@@ -891,12 +895,14 @@ defmodule Arca.ExecutionAttempts do
           non_neg_integer()
   # arca:db-raise-ok inside the caller's transaction
   def resume!(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         attempt,
         %DateTime{} = until,
         %Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}
       )
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     {count, _} =
       from(a in ExecutionAttempt,
         where: a.athanor_id == ^athanor_id and a.attempt == ^attempt and a.state == "paused",
@@ -1019,6 +1025,8 @@ defmodule Arca.ExecutionAttempts do
   # arca:db-raise-ok inside the caller's transaction
   def lapse!(attempt, %DateTime{} = seen, %Prima.ExecutionGrant{} = grant, ended_by \\ nil)
       when ended_by in [nil, :cap, :machine, :either] do
+    Arca.Repo.Errors.bound!()
+
     lapsing =
       from(a in ExecutionAttempt,
         where: a.attempt == ^attempt and a.state == "running" and a.lease_until == ^seen,
@@ -1066,8 +1074,10 @@ defmodule Arca.ExecutionAttempts do
           attempt: ExecutionAttempt.t()
         }
   # arca:db-raise-ok inside the caller's transaction
-  def takeover!(%Prima.Actor{athanor_id: athanor_id}, execution_id, opts)
+  def takeover!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, opts)
       when is_binary(athanor_id) and athanor_id != "" do
+    Arca.Repo.Errors.bound!(actor)
+
     # The database's clock, the one the leases are written on.
     now = Arca.ServerMetaStorage.now!()
 
