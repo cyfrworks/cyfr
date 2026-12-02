@@ -37,11 +37,32 @@ defmodule CyfrWeb.IngressInstanceTest do
     def id(_socket), do: nil
   end
 
+  defmodule AdmittingSocket do
+    @moduledoc false
+    # A socket whose connect is admitted as the product's are.
+    use Phoenix.Socket
+
+    @impl true
+    def connect(_params, socket, connect_info) do
+      case CyfrWeb.Ingress.admit_connect(connect_info) do
+        {:ok, _instance} -> {:ok, socket}
+        {:error, _refusal} -> :error
+      end
+    end
+
+    @impl true
+    def id(_socket), do: nil
+  end
+
   defmodule Endpoint do
     @moduledoc false
     use Phoenix.Endpoint, otp_app: :cyfr
 
     socket "/live", CyfrWeb.IngressInstanceTest.Socket, websocket: true, longpoll: false
+
+    socket "/admitted", CyfrWeb.IngressInstanceTest.AdmittingSocket,
+      websocket: [connect_info: [:x_headers, :uri]],
+      longpoll: false
 
     plug :answer
 
@@ -285,6 +306,51 @@ defmodule CyfrWeb.IngressInstanceTest do
       refute_received {:asked, _route}
       refute_received {:reached, _handler, _path}
       assert Gate.tickets(instance) == 0
+    end
+
+    # In HTTP/1.0 Bandit checks the absolute-form target's authority and
+    # leaves the Host header to the ingress: a Host that is a host, or a
+    # bracketed IPv6 literal, then at most a colon and digits, has a
+    # routing key; anything else has none and reaches no CYFR.
+    test "refuses 404, asking no CYFR, an HTTP/1.0 absolute-form request whose Host is a malformed authority" do
+      {instance, ports} =
+        serve(fn
+          %Route{entry: :proxy, host: "[::1]"}, instance -> {:ok, instance}
+          route, instance -> ordinary(route, instance)
+        end)
+
+      for {target, host} <- [{@browser, "#{@browser}:443"}, {"[::1]", "[::1]:443"}] do
+        assert {"200 OK", _headers, "served"} =
+                 request_answer(
+                   ports.proxy,
+                   "GET http://#{target}/ HTTP/1.0\r\nhost: #{host}\r\n\r\n"
+                 ),
+               host
+
+        assert_received {:asked, %Route{entry: :proxy}}
+        assert_received {:reached, _handler, "/"}
+      end
+
+      for {target, host} <- [
+            # A port that is not digits.
+            {@browser, "#{@browser}:abc"},
+            {@browser, "#{@browser}:443x"},
+            {@browser, "#{@browser}:"},
+            # Text after the IPv6 literal's bracket.
+            {"[::1]", "[::1]junk"},
+            {"[::1]", "[::1]:80x"}
+          ] do
+        assert {"404 Not Found", _headers, "Not found."} =
+                 request_answer(
+                   ports.proxy,
+                   "GET http://#{target}/ HTTP/1.0\r\nhost: #{host}\r\n\r\n"
+                 ),
+               host
+      end
+
+      refute_received {:asked, _route}
+      refute_received {:reached, _handler, _path}
+      await_tickets(instance, 0)
     end
   end
 
@@ -607,6 +673,49 @@ defmodule CyfrWeb.IngressInstanceTest do
       assert Gate.tickets(instance) == 1
       :ok = :gen_tcp.close(socket)
       await_tickets(instance, 0)
+    end
+
+    # The upgrade of a socket whose connect is admitted: the request's
+    # ticket and the connect's.
+    defp admitted_upgrade(socket, headers) do
+      send_request(
+        socket,
+        "/admitted/websocket?vsn=2.0.0",
+        [{"host", "localhost"}, {"connection", "upgrade"}, {"upgrade", "websocket"}] ++ headers
+      )
+    end
+
+    test "an upgraded socket keeps its connect's ticket too, and returns both at its end" do
+      {instance, ports} = serve(fn _route, instance -> {:ok, instance} end)
+      socket = connect(ports.loopback)
+
+      admitted_upgrade(socket, [
+        {"sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="},
+        {"sec-websocket-version", "13"}
+      ])
+
+      assert "HTTP/1.1 101 Switching Protocols" =
+               socket |> recv!() |> String.split("\r\n") |> hd()
+
+      assert Gate.tickets(instance) == 2
+      :ok = :gen_tcp.close(socket)
+      await_tickets(instance, 0)
+    end
+
+    test "an upgrade that fails after its connect returns the connect's ticket, the connection kept alive" do
+      {instance, ports} = serve(fn _route, instance -> {:ok, instance} end)
+      socket = connect(ports.loopback)
+
+      # No key and no version: Phoenix has run the connect, and the
+      # upgrade it then attempts is refused 400.
+      admitted_upgrade(socket, [])
+      assert keep_alive_answer(socket) == "HTTP/1.1 400 Bad Request"
+      await_tickets(instance, 0)
+
+      # The connection is still the client's.
+      send_request(socket, "/", [{"host", "localhost"}])
+      assert keep_alive_answer(socket) == "HTTP/1.1 200 OK"
+      :ok = :gen_tcp.close(socket)
     end
   end
 
