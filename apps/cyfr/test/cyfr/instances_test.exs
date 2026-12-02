@@ -23,6 +23,7 @@ defmodule Cyfr.InstancesTest do
   @standing_key {Arca.ControlPlane, :standing}
   @generation_key {Arca.ControlPlane, :generation}
   @slot_key {Arca.ControlPlane, :slot}
+  @declared_key {Arca.ControlPlane, :declared}
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -34,23 +35,35 @@ defmodule Cyfr.InstancesTest do
     :ok
   end
 
-  defp keys, do: [@standing_key, @generation_key, @slot_key]
+  defp keys, do: [@standing_key, @generation_key, @slot_key, @declared_key]
 
+  # An opening of the file that is open: its lease is taken under the open
+  # file's activation, since a slot of any other is not the opening's
+  # (`Arca.ControlPlane.member_slot/0`), and its gate under an id of its
+  # own, beside the suite's.
+  defp opening,
+    do: %Instance{id: Instance.new_id(), activation: Arca.Test.SuiteBoot.activation()}
+
+  # Another opening's activation, which the open file is not.
   defp activation, do: %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
 
-  # A lease and a gate for `instance`, as an opening starts them, under the
-  # test's supervisor; temporary, so a lease that exits is not restarted.
+  # A lease, declared open, and a gate for `instance`, as an opening starts
+  # them, under the test's supervisor.
   defp open!(instance, opts \\ []) do
-    lease =
-      start_supervised!(
-        Supervisor.child_spec({Lease, {instance, [renew_ms: :timer.hours(1)] ++ opts}},
-          id: {:lease, instance},
-          restart: :temporary
-        )
-      )
-
+    lease = lease!(instance, opts)
+    :ok = ControlPlane.declare_open(instance.activation)
     start_supervised!(Supervisor.child_spec({Gate, {instance, []}}, id: {:gate, instance}))
     lease
+  end
+
+  # Temporary, so a lease that exits is not restarted.
+  defp lease!(instance, opts \\ []) do
+    start_supervised!(
+      Supervisor.child_spec({Lease, {instance, [renew_ms: :timer.hours(1)] ++ opts}},
+        id: {:lease, instance},
+        restart: :temporary
+      )
+    )
   end
 
   # One renew tick, sent and waited on: the lease's own timer is set
@@ -108,7 +121,7 @@ defmodule Cyfr.InstancesTest do
 
   describe "the lease" do
     test "is taken under the opening's activation and released at its stop" do
-      instance = activation()
+      instance = opening()
       lease = open!(instance)
 
       assert %{owner: owner, generation: generation} = row!()
@@ -122,7 +135,7 @@ defmodule Cyfr.InstancesTest do
     end
 
     test "a renewal that finds the row taken ends the activation: its gate admits nothing" do
-      first = activation()
+      first = opening()
       lease = open!(first)
       {:ok, _ticket} = Gate.admit(first)
 
@@ -140,7 +153,7 @@ defmodule Cyfr.InstancesTest do
     end
 
     test "the next opening is another activation, which takes the row over once it lapsed" do
-      first = activation()
+      first = opening()
       lease = open!(first)
       %{generation: generation, fence: fence} = row!()
       {:ok, ended_slot} = ControlPlane.member_slot()
@@ -154,7 +167,7 @@ defmodule Cyfr.InstancesTest do
       :ok = stop_supervised({:gate, first})
       next = %Instance{first | activation: Instance.new_activation()}
       refute Instance.same?(first, next)
-      _lease = open!(next)
+      _lease = lease!(next)
 
       assert %{owner: owner, generation: taken, fence: taken_fence} = row!()
       assert owner == next.activation
@@ -169,7 +182,7 @@ defmodule Cyfr.InstancesTest do
 
     test "with the database out of reach, the opening ends at the lease's known expiry and " <>
            "admits nothing after it" do
-      instance = activation()
+      instance = opening()
       lease = open!(instance)
       assert {:ok, _ticket} = Gate.admit(instance)
 
@@ -191,7 +204,7 @@ defmodule Cyfr.InstancesTest do
     end
 
     test "an independent claimant of a held file is refused, and nothing is written" do
-      holder = activation()
+      holder = opening()
       _lease = open!(holder)
 
       # The holder's row stands beyond a lease of the claimant's own, so
@@ -397,6 +410,28 @@ defmodule Cyfr.InstancesOpeningTest do
     Enum.count(messages, &match?({:"$gen_call", _from, {:start_child, _child}}, &1))
   end
 
+  @doc false
+  # Holds the opening's settings step at its read of the settings, in the
+  # opening's own process (the parent of its file's supervisor), once the
+  # file and the lease are up; it goes on when the case sends `:go`.
+  def hold_settings_read(_event, _measurements, %{source: "platform_settings"}, {test, handler}) do
+    me = self()
+
+    with file when is_pid(file) <- Process.whereis(Arca.Instance),
+         {:parent, ^me} <- Process.info(file, :parent) do
+      :telemetry.detach(handler)
+      send(test, {:holding, me})
+
+      receive do
+        :go -> :ok
+      after
+        30_000 -> :ok
+      end
+    end
+  end
+
+  def hold_settings_read(_event, _measurements, _metadata, _config), do: :ok
+
   describe "the lease, through the opening" do
     test "a renewal that finds the row taken ends the activation; the next opening is another, " <>
            "which takes the row over once it lapsed",
@@ -495,6 +530,100 @@ defmodule Cyfr.InstancesOpeningTest do
       assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^instance}, 10_000
       assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 10_000
       refute next.activation == instance.activation
+    end
+
+    test "a lease killed just after its renewal hands the next opening nothing: while that " <>
+           "opening waits out the row, no activation acts and a claimant claims nothing",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      description = description(suite, dir)
+
+      assert {:ok, first} = Instances.open(description)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^first}
+      ended = first.activation
+
+      # Renewed, then killed: it runs no terminate, so its row stands a
+      # whole lease and its cached standing, generation and slot stay.
+      lease = lease_of(first)
+      send(lease, :renew)
+      _state = :sys.get_state(lease)
+      Process.exit(lease, :kill)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^first}, 10_000
+
+      Prima.Test.Wait.wait_until(
+        fn ->
+          match?(
+            {:ok, %Instance{activation: activation}, _target} when activation != ended,
+            Arca.Instance.current()
+          )
+        end,
+        10_000,
+        "the next opening's file"
+      )
+
+      # Its file's supervisor answers once its pools are up.
+      _children = Supervisor.which_children(Arca.Instance)
+
+      # A claimant that lives across openings polls while the next
+      # opening's lease waits out the row (`Opus.Memory`, whose poll reads
+      # `owner/0` as every claimant does, and claims without a worker).
+      poller = start_supervised!({Opus.Memory, endpoints: [], name: :instances_opening_test})
+      _state = :sys.get_state(poller)
+      assert Arca.JobClaims.read("memory", Arca.JobClaims.instance_key()) == {:error, :not_found}
+      assert ControlPlane.owner() == :none
+      assert ControlPlane.member_slot() == {:error, :not_owner}
+      assert lease_row!().owner == ended
+
+      # The next opening takes the row once it lapsed, and acts from then.
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 25_000
+      refute next.activation == ended
+      assert ControlPlane.owner() == {:ok, next.activation}
+    end
+
+    test "a lease lost while the opening runs its checks refuses that opening before its gate " <>
+           "starts",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: false)
+      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+      description = description(suite, dir)
+      handler = {__MODULE__, :hold_settings_read}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          &__MODULE__.hold_settings_read/4,
+          {self(), handler}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      opening = Task.async(fn -> Instances.open(description) end)
+      assert_receive {:holding, step}, 10_000
+      {:ok, %Instance{} = instance, _target} = Arca.Instance.current()
+
+      # Another owner holds the row, and the standing records the loss, as
+      # the lease's renewal records it on finding the row taken.
+      until = DateTime.add(DateTime.utc_now(), 5_000, :millisecond)
+
+      sql!(
+        description.database,
+        "UPDATE leases SET owner = ?1, lease_until = ?2, generation = generation + 1, " <>
+          "fence = fence + 1",
+        ["another", DateTime.to_iso8601(until)]
+      )
+
+      :ok = ControlPlane.record(:lost)
+      send(step, :go)
+
+      assert Task.await(opening, 10_000) ==
+               {:error, {:declared_open, "its file's lease was lost while it opened"}}
+
+      refute_received %Cyfr.Bus.InstanceEvent{kind: :opened}
+      assert Gate.state(instance) == :closed
+      assert {:error, :closed} = Gate.admit(instance)
+      serves_nothing!(description)
     end
 
     test "a second caller joins the opening under way and gets its refusal: the file is held " <>
