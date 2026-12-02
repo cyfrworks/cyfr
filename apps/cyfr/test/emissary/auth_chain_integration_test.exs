@@ -17,8 +17,7 @@ defmodule Emissary.AuthChainIntegrationTest do
 
     File.mkdir_p!(test_dir)
 
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
 
@@ -50,12 +49,6 @@ defmodule Emissary.AuthChainIntegrationTest do
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
-
-      if original_base_path do
-        Application.put_env(:arca, :base_path, original_base_path)
-      else
-        Application.delete_env(:arca, :base_path)
-      end
     end)
 
     {:ok, limited_key: limited_key.api_key, reader_key: reader_key.api_key}

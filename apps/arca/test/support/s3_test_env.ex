@@ -24,8 +24,9 @@ defmodule Arca.Test.S3Env do
   workflow passes to its own container, mirrored here so the two cannot
   drift.
 
-  `configure!/1` writes the `:s3` application environment the adapter
-  reads and answers the previous value for a caller to restore. `prefix:`
+  `configure!/1` names this run's store as the storage every binding
+  resolves (`:test_storage`, the test seam `Arca.Storage.storage!/0`
+  reads) and answers the previous value for a caller to restore. `prefix:`
   scopes a suite's keys under one name.
 
   ## A run's keys
@@ -113,20 +114,20 @@ defmodule Arca.Test.S3Env do
   end
 
   @doc """
-  Point the adapter at this run's store, answering what `:s3` held before
-  so a caller's `on_exit` can put it back.
+  Point every binding's storage at this run's store, answering what
+  `:test_storage` held before so a caller's `on_exit` can put it back.
   """
-  @spec configure!(keyword()) :: keyword() | nil
+  @spec configure!(keyword()) :: Arca.Instance.Target.storage() | nil
   def configure!(opts \\ []) do
-    previous = Application.get_env(:arca, :s3)
-    Application.put_env(:arca, :s3, config(opts))
+    previous = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:s3, config(opts)})
     previous
   end
 
-  @doc "Put `:s3` back to what `configure!/1` answered."
-  @spec restore(keyword() | nil) :: :ok
-  def restore(nil), do: Application.delete_env(:arca, :s3)
-  def restore(previous), do: Application.put_env(:arca, :s3, previous)
+  @doc "Put `:test_storage` back to what `configure!/1` answered."
+  @spec restore(Arca.Instance.Target.storage() | nil) :: :ok
+  def restore(nil), do: Application.delete_env(:arca, :test_storage)
+  def restore(previous), do: Application.put_env(:arca, :test_storage, previous)
 
   @doc """
   Create the bucket unless `CYFR_TEST_S3_CREATE_BUCKET` says not to — a

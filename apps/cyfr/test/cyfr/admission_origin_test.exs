@@ -103,9 +103,9 @@ defmodule Cyfr.AdmissionOriginTest do
     Sanctum.TestContext.ready!(Sanctum.TestContext.athanor_id())
 
     base = Path.join(System.tmp_dir!(), "admission_origin_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :locus_runtime_workers, cyfr: :cron_scheduler_enabled, arca: :base_path]
+    keys = [cyfr: :locus_runtime_workers, cyfr: :cron_scheduler_enabled, arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, base)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
       Prima.Test.Slots.clear_unreaped(Opus.Slots, Sanctum.TestContext.local().athanor_id)

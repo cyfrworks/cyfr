@@ -97,7 +97,7 @@ unless Code.ensure_loaded?(Cyfr.Test.NestedExecution) do
 
     @doc """
     Plant the probe in a private seed tree and register it. Call from a
-    setup block that has already pointed `:arca, :base_path` at a temp
+    setup block that has already pointed `:arca, :test_storage` at a temp
     dir and checked out the SQL sandbox; run
     `Sanctum.Consent.Bootstrap.run/1` afterwards to mint the consent
     the probe executes under. Options: `:allowed_tools` (its `caps.tools`),

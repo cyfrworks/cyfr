@@ -52,7 +52,7 @@ defmodule Aqua.SeatTest do
     athanor = Sanctum.Test.People.athanor!(user)
     ctx = %{ctx | athanor_id: athanor.id, origin: :interactive}
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
 
     # The seed's Aqua runs on its own crew member on the openai brain
@@ -184,7 +184,7 @@ defmodule Aqua.SeatTest do
   end
 
   defp seat_prompt do
-    {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent("aqua")
+    {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent(Instances.a(), "aqua")
     String.trim_trailing(prompt)
   end
 

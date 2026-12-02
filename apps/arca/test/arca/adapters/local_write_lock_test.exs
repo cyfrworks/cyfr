@@ -26,13 +26,8 @@ defmodule Arca.Adapters.LocalWriteLockTest do
   @base Path.join(System.tmp_dir!(), "arca_write_lock_#{System.unique_integer([:positive])}")
 
   setup do
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, @base)
-
-    on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
-      File.rm_rf!(@base)
-    end)
+    on_exit(fn -> File.rm_rf!(@base) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, @base})
 
     {:ok, actor: Arca.Test.Actor.local()}
   end

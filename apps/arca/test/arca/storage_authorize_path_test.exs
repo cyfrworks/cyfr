@@ -14,7 +14,6 @@ defmodule Arca.StorageAuthorizePathTest do
   use ExUnit.Case, async: false
 
   alias Arca.Storage
-  alias Prima.Actor
 
   setup tags do
     # A write inside a unit stamps the unit's pending generation for the
@@ -24,21 +23,14 @@ defmodule Arca.StorageAuthorizePathTest do
     base = Path.join(System.tmp_dir!(), "arca_authz_#{System.unique_integer([:positive])}")
     File.mkdir_p!(base)
 
-    prev_base = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    on_exit(fn -> File.rm_rf!(base) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     # The bundle test writes through the seed branch of build_path/2;
     # keep those bytes out of the suite-shared seed tree.
     seed = Path.join(base, "seed")
     File.mkdir_p!(Path.join(seed, "entries"))
-    prev_seed = Application.get_env(:arca, :seed_path)
-    Application.put_env(:arca, :seed_path, seed)
-
-    on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
-      Application.put_env(:arca, :seed_path, prev_seed)
-      File.rm_rf!(base)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
 
     a = %{Arca.Test.Actor.in_athanor("ath_a") | user_id: "alice", authenticated: true}
     b = %{Arca.Test.Actor.in_athanor("ath_b") | user_id: "bob", authenticated: true}

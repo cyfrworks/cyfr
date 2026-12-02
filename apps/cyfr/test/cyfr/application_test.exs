@@ -211,15 +211,16 @@ defmodule Cyfr.ApplicationTest do
       refute CyfrWeb.Endpoint in ids
     end
 
-    # The persistence layer's trees: the shared cache table's owner is the
-    # `arca` application's; the pool and the write-behind that drains
+    # The persistence layer's trees: the shared cache table's owner and the
+    # registry each opening names its pieces in are the `arca`
+    # application's, outliving every opening; the pool and the write-behind that drains
     # through it are the opening's (`Arca.Instance`). Shutdown is reverse
     # start order, so "after the repo" is what makes the bookkeeping sink
     # stop BEFORE it: the rows `terminate/2` drains are written through a
     # pool that is still open. Started the other way round, every row
     # buffered at shutdown would be lost silently.
-    test "the cache owner lives under the arca tree, the repo and its write-behind under the opening" do
-      assert Arca.Supervisor |> started_ids() == [Arca.Cache.Sweeper]
+    test "the cache owner and the openings' registry live under the arca tree, the repo and its write-behind under the opening" do
+      assert Arca.Supervisor |> started_ids() == [Arca.Cache.Sweeper, Arca.Instance.Registry]
 
       started =
         Arca.Test.SuiteBoot.instance()

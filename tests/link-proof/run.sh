@@ -430,7 +430,8 @@ step "unlisted: an installation on no list gets no connection"
 U="$(new_key unlisted)"
 ask unlisted name=unlisted
 pending="$(field PENDING "$(rpc "
-case Sanctum.Link.resolve(Sanctum.Link.code(\"$U\").code) do
+[instance] = Cyfr.Instances.open_instances()
+case Sanctum.Link.resolve(instance, Sanctum.Link.code(\"$U\").code) do
   {:ok, \"$U\"} -> IO.puts(\"PENDING=yes\")
   other -> IO.puts(\"PENDING=\" <> inspect(other))
 end")")"

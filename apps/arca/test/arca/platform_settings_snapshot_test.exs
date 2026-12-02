@@ -4,7 +4,7 @@
 defmodule Arca.PlatformSettingsSnapshotTest do
   @moduledoc """
   A read inside a transaction answers what its snapshot shows and caches
-  nothing (`Arca.PlatformSettings.effective/1`): its snapshot can be older
+  nothing (`Arca.PlatformSettings.effective/2`): its snapshot can be older
   than a write the cache's count already names. A snapshot is a
   connection's own, so the case runs on connections outside the sandbox,
   each write put back as it ends, the store revision with it.
@@ -19,11 +19,19 @@ defmodule Arca.PlatformSettingsSnapshotTest do
 
   @key "snapshot_rate"
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  # A connection outside the sandbox, on the suite's pool, with the
+  # calling process bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     before = PlatformSettings.installed()
-    {:ok, %{revision: revision}} = unboxed(&PlatformSettings.all/0)
+    {:ok, %{revision: revision}} = unboxed(fn -> PlatformSettings.all(instance()) end)
 
     on_exit(fn ->
       unboxed(fn ->
@@ -55,19 +63,19 @@ defmodule Arca.PlatformSettingsSnapshotTest do
             written =
               Task.async(fn ->
                 unboxed(fn ->
-                  {:ok, %{revision: revision}} = PlatformSettings.all()
-                  PlatformSettings.put(@key, 77, revision, "administrator")
+                  {:ok, %{revision: revision}} = PlatformSettings.all(instance())
+                  PlatformSettings.put(instance(), @key, 77, revision, "administrator")
                 end)
               end)
 
             assert {:ok, _revision} = Task.await(written)
-            PlatformSettings.effective(@key)
+            PlatformSettings.effective(instance(), @key)
           end)
 
         answer
       end)
 
     assert answer == {:ok, 120}
-    assert unboxed(fn -> PlatformSettings.effective(@key) end) == {:ok, 77}
+    assert unboxed(fn -> PlatformSettings.effective(instance(), @key) end) == {:ok, 77}
   end
 end

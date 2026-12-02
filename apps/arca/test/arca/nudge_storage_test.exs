@@ -26,8 +26,17 @@ defmodule Arca.NudgeStorageTest do
     Arca.Test.Actor.athanor!()
     actor = Arca.Test.Actor.local()
     {:ok, daily} = Arca.Test.Days.thread(actor)
-    {:ok, claim} = Arca.JobClaims.claim("aqua_nudge", actor.athanor_id, "boot_test", 60_000)
-    {:ok, slot} = Arca.ControlPlane.member_slot()
+
+    {:ok, claim} =
+      Arca.JobClaims.claim(
+        Arca.Test.SuiteBoot.instance(),
+        "aqua_nudge",
+        actor.athanor_id,
+        "boot_test",
+        60_000
+      )
+
+    {:ok, slot} = Arca.ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
     {:ok, actor: actor, daily: daily, held: %{claim: claim, slot: slot}}
   end
 
@@ -89,6 +98,7 @@ defmodule Arca.NudgeStorageTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        actor.instance,
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
@@ -662,7 +672,13 @@ defmodule Arca.NudgeStorageTest do
 
       # A peer took it over.
       {:ok, _taken} =
-        Arca.JobClaims.claim("aqua_nudge", actor.athanor_id, "boot_other", 60_000)
+        Arca.JobClaims.claim(
+          Arca.Test.SuiteBoot.instance(),
+          "aqua_nudge",
+          actor.athanor_id,
+          "boot_other",
+          60_000
+        )
 
       assert {:error, :taken} = nudge(actor, workspace, held)
       assert nudges(actor, workspace.id) == []
@@ -935,7 +951,15 @@ defmodule Arca.NudgeStorageTest do
       assert {:error, :lapsed} = post(actor, today, wait, held)
 
       # A peer took it over.
-      {:ok, _taken} = Arca.JobClaims.claim("aqua_nudge", actor.athanor_id, "boot_other", 60_000)
+      {:ok, _taken} =
+        Arca.JobClaims.claim(
+          Arca.Test.SuiteBoot.instance(),
+          "aqua_nudge",
+          actor.athanor_id,
+          "boot_other",
+          60_000
+        )
+
       assert {:error, :taken} = post(actor, today, wait, held)
 
       assert posts(actor, today) == []
@@ -1013,7 +1037,9 @@ defmodule Arca.NudgeStorageTest do
       assert nudges(actor, archived.id) == []
       assert {:ok, false} = TurnStorage.line_stands(actor, turn)
 
-      {:ok, rows} = TurnStorage.nudge_candidates({actor.athanor_id, ""}, 100)
+      {:ok, rows} =
+        TurnStorage.nudge_candidates(Arca.Test.SuiteBoot.instance(), {actor.athanor_id, ""}, 100)
+
       refute Enum.any?(rows, &(&1.id in [archived.id, kept.id]))
 
       assert {:ok, %{archived?: true, due?: false}} =
@@ -1034,9 +1060,14 @@ defmodule Arca.NudgeStorageTest do
     |> Arca.Repo.update_all(set: [workspace_state: "done"])
 
     mine = fn rows -> for %{athanor_id: a, id: id} <- rows, a == actor.athanor_id, do: id end
-    {:ok, first} = TurnStorage.nudge_candidates({actor.athanor_id, ""}, 2)
+
+    {:ok, first} =
+      TurnStorage.nudge_candidates(Arca.Test.SuiteBoot.instance(), {actor.athanor_id, ""}, 2)
+
     last = List.last(first)
-    {:ok, rest} = TurnStorage.nudge_candidates({last.athanor_id, last.id}, 2)
+
+    {:ok, rest} =
+      TurnStorage.nudge_candidates(Arca.Test.SuiteBoot.instance(), {last.athanor_id, last.id}, 2)
 
     assert Enum.sort(mine.(first) ++ mine.(rest)) == Enum.sort(ids)
     refute done.id in mine.(first ++ rest)

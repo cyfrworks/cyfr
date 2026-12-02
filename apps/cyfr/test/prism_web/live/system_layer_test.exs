@@ -4547,7 +4547,7 @@ defmodule PrismWeb.SystemLayerTest do
 
       # A fact delivered again repeats nothing: the change is made once.
       {:ok, row} = Arca.PendingConfirmations.get(Context.actor(ctx), ref)
-      Sanctum.Consent.Authz.announce(:confirmed, row)
+      Sanctum.Consent.Authz.announce(Arca.Test.SuiteBoot.instance(), :confirmed, row)
       refute_push_event(view, "system_layer:resubmit", _again, 200)
 
       log =

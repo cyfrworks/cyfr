@@ -197,26 +197,19 @@ defmodule Arca.PublicationContract do
         Arca.Test.Sandbox.setup!(tags)
 
         base = Path.join(System.tmp_dir!(), "publication_#{System.unique_integer([:positive])}")
-        prev_base = Application.fetch_env!(:arca, :base_path)
-        prev_seed = Application.fetch_env!(:arca, :seed_path)
-        prev_adapter = Application.get_env(:arca, :storage_adapter)
-
         File.mkdir_p!(Path.join(base, "seed/entries"))
-        Application.put_env(:arca, :base_path, Path.join(base, "data"))
-        Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
+        on_exit(fn -> File.rm_rf!(base) end)
+        on_exit(fn -> Faults.unwrap() end)
+
+        # The store under test: a local root of the case's own, or the
+        # object store its suite's `setup_all` named (`:test_storage`),
+        # reached through the fault double either way.
+        if adapter != Arca.Adapters.S3,
+          do: Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
+
+        Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(base, "seed"))
         Faults.wrap(adapter)
-        Application.put_env(:arca, :storage_adapter, Faults)
-
-        on_exit(fn ->
-          if prev_adapter,
-            do: Application.put_env(:arca, :storage_adapter, prev_adapter),
-            else: Application.delete_env(:arca, :storage_adapter)
-
-          Faults.unwrap()
-          Application.put_env(:arca, :base_path, prev_base)
-          Application.put_env(:arca, :seed_path, prev_seed)
-          File.rm_rf!(base)
-        end)
+        Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Faults)
 
         actor = Arca.Test.Actor.local()
         name = "contract-#{System.unique_integer([:positive])}"
