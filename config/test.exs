@@ -254,23 +254,26 @@ config :arca, write_turn: false
 # verifies the schema before it starts and exercises each check directly.
 config :cyfr, database_checks_enabled: false
 
-# Default storage roots for tests (individual tests may override), two
-# throwaway SIBLING roots — the topology dev and prod use ("two trees, two
-# lifetimes", Arca.Storage): `base_path` holds all tenant storage, and the
-# seed tree starts with an empty bundle so no test sees one it did not
-# write. A root outside the run's own directory would make tests read or
-# write the repo's own trees. test_helper.exs copies the shipped Aqua
-# template into the throwaway seed tree — it is only ever read in place
-# through the overlay. test_helper.exs removes both roots after the suite.
-config :arca,
-  base_path: Path.join(test_run_root, "data"),
-  seed_path: Path.join(test_run_root, "seed")
+# The suite's storage roots, two throwaway SIBLING roots — the topology
+# dev and prod use ("two trees, two lifetimes", Arca.Storage): the suite's
+# CYFR's storage holds all tenant storage, and the seed tree starts with
+# an empty bundle so no test sees one it did not write. A root outside the
+# run's own directory would make tests read or write the repo's own
+# trees. test_helper.exs copies the shipped Aqua template into the
+# throwaway seed tree — it is only ever read in place through the overlay.
+# test_helper.exs removes both roots after the suite.
+suite_storage = {:local, Path.join(test_run_root, "data")}
+
+config :arca, seed_path: Path.join(test_run_root, "seed")
 
 # The suite's CYFR (`Cyfr.RuntimeConfig.instance_description/0`): its
-# database and its storage, the ones above.
+# database and its storage, the ones above; Arca's suite opens it on the
+# same two (`Arca.Test.SuiteBoot`, test support's alone).
 config :cyfr,
   database: Path.join(test_run_root, "test.db"),
-  storage: {:local, Path.join(test_run_root, "data")}
+  storage: suite_storage
+
+config :arca, Arca.Test.SuiteBoot, storage: suite_storage
 
 # Sanctum test configuration
 config :sanctum,

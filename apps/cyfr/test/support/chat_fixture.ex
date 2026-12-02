@@ -622,7 +622,7 @@ defmodule Cyfr.Test.ChatFixture do
           do: {:table, table, column}
 
     in_files =
-      for path <- files(Application.fetch_env!(:arca, :base_path)),
+      for path <- files(Arca.Test.SuiteBoot.storage_root()),
           shows?.(File.read!(path)),
           do: {:file, path}
 
