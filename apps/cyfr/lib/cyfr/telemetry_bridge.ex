@@ -24,7 +24,10 @@ defmodule Cyfr.TelemetryBridge do
   domain's vocabulary the bus may not name) and carried as its class and
   public sentence, never an arbitrary term. A tenant
   event that names no athanor has nowhere to go: it is dropped and counted
-  as `[:cyfr, :bus, :bridge_dropped]`.
+  as `[:cyfr, :bus, :bridge_dropped]`, as is an event of an opening that
+  is no longer live (`Cyfr.Instances.live?/1`): it reads nothing and
+  publishes nothing, so an opening's late event never reaches the
+  subscribers of its CYFR's next opening.
 
   What waits for a person (`Cyfr.Bus.Attention`) is told on their own
   attention topic from the events of the records it references: an item
@@ -158,14 +161,16 @@ defmodule Cyfr.TelemetryBridge do
 
   @doc false
   def handle_event(event, measurements, metadata, _config) do
-    # Every message is its CYFR's: an event that names none is dropped.
-    case metadata do
-      %{instance: %Prima.Instance{} = instance} ->
-        for message <- messages(event, measurements, metadata),
-            do: deliver(event, instance, message)
-
-      _no_instance ->
-        deliver(event, nil, :dropped)
+    # Every message is its CYFR's opening's: an event that names none, or
+    # an opening that has ended, is dropped. An ended opening's event
+    # reaching here after its CYFR opened again would otherwise reach the
+    # new opening's subscribers, whose topics carry the CYFR's id alone.
+    with %{instance: %Prima.Instance{} = instance} <- metadata,
+         true <- Cyfr.Instances.live?(instance) do
+      for message <- messages(event, measurements, metadata),
+          do: deliver(event, instance, message)
+    else
+      _no_live_opening -> deliver(event, nil, :dropped)
     end
 
     :ok
@@ -311,9 +316,9 @@ defmodule Cyfr.TelemetryBridge do
     ]
   end
 
-  # The memo is a cached authorization decision held in each member's own
-  # table, so the announcement is global: every member drops what it holds
-  # for that session row key. The member that announced dropped its own
+  # The memo is a cached authorization decision, and a session's standing
+  # ends for every page that holds it, so the announcement is the CYFR's
+  # global one, keyed by that session row. The announcer dropped the memo
   # before the event fired.
   defp messages([:cyfr, :sanctum, :caller, :invalidated], _measurements, %{hash: key})
        when is_binary(key),

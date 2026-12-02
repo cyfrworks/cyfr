@@ -447,7 +447,7 @@ defmodule Opus.Schedules.StreamsTest do
       # then waits on it to announce.
       holder =
         Task.async(fn ->
-          Schedules.serialized(row.id, fn ->
+          Schedules.serialized(actor.instance, row.id, fn ->
             send(parent, :publication_locked)
 
             receive do
