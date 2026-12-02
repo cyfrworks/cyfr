@@ -139,13 +139,18 @@ defmodule Emissary.TwoCyfrsTest do
     end
 
     test "is each CYFR's own: B's frame spends nothing of A's frame of the same row id" do
-      Cyfr.Test.Settings.put("frame_invocation_max", 1)
-      Cyfr.Test.Settings.put("frame_invocation_window_ms", 60_000)
+      # One request a minute in each CYFR, so a bucket the two shared
+      # would be spent by either one's charge.
+      for instance <- [Instances.a(), Instances.b()] do
+        put_setting!(instance, "frame_invocation_max", 1)
+        put_setting!(instance, "frame_invocation_window_ms", 60_000)
+      end
+
       a = Sanctum.TestContext.local()
       b = %{a | instance: Instances.b()}
       caller = fn ctx -> %{rate_key: {:frame, "frc_twin"}, ctx: ctx} end
 
-      # B's frame spends its own budget first, under B's own limit.
+      # B's frame spends its own budget first.
       assert :ok = FrameAdmission.charge(caller.(b))
 
       # A's frame of the same row id still has its one request, and then
@@ -532,6 +537,14 @@ defmodule Emissary.TwoCyfrsTest do
       {:connect, %{client_id: client_id, certificate: Prima.DeviceCert.sign(cert, private)}}
 
     connect |> Prima.Device.encode() |> Jason.encode!()
+  end
+
+  # `key` stored as `value` in `instance`'s file, as
+  # `Cyfr.Test.Settings.put/2` stores it in the suite's.
+  defp put_setting!(instance, key, value) do
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(instance)
+    {:ok, _next} = Arca.PlatformSettings.put(instance, key, value, revision, "test")
+    Arca.PlatformSettings.invalidate(instance, key)
   end
 
   defp bust_ready_caches do
