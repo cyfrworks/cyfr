@@ -307,6 +307,26 @@ defmodule Sanctum.CallerTest do
       refute Arca.Cache.match({:established, :_, :_, :_}) == []
     end
 
+    test "a memo answers only the activation that wrote it: a caller of another activation of the CYFR is not answered its context" do
+      {user, _home} = new_user() |> claim!() |> member!()
+      session = session_for(Map.put(user, :namespace, user.slug))
+      live = instance()
+
+      assert {:ok, %Context{instance: ^live}} =
+               Caller.establish(live, session.token, entry: :loopback)
+
+      # A caller of an ended activation is told to retry, where the open
+      # one answers it, and is never signed out.
+      other = %{live | activation: Prima.Instance.new_activation()}
+      result = Caller.establish(other, session.token, entry: :loopback)
+
+      refute match?({:ok, %Context{instance: ^live}}, result),
+             "a caller holding activation #{other.activation} was answered a context of " <>
+               "#{live.activation}"
+
+      assert result == {:error, :unavailable}
+    end
+
     test "destroy invalidates the memo: a logged-out session refuses on the next call" do
       {user, _home} = new_user() |> claim!() |> member!()
       session = session_for(Map.put(user, :namespace, user.slug))

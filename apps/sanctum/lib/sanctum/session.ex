@@ -437,7 +437,9 @@ defmodule Sanctum.Session do
       {:ok, %{client_id: nil} = row} -> {:ok, Map.put(row, :slides, true)}
       {:ok, row} -> client_stands(instance, row)
       {:error, :not_found} -> {:error, :invalid_session}
-      {:error, :database_error} -> {:error, :database_error}
+      # A store that cannot answer, and a file whose opening is not open
+      # here (an ended activation's caller): neither says the session ended.
+      {:error, _unanswered} -> {:error, :database_error}
     end
   end
 
