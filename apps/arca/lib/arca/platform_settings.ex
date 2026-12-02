@@ -261,6 +261,7 @@ defmodule Arca.PlatformSettings do
 
   defp plain(value), do: value |> Jason.encode!() |> Jason.decode!()
 
+  @spec malformed!() :: no_return()
   defp malformed! do
     raise ArgumentError,
           "[Arca.PlatformSettings] a declaration maps each setting's name, a string " <>
