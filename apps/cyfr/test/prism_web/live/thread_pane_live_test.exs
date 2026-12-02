@@ -41,8 +41,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   setup %{conn: conn} do
     test_path = Path.join(System.tmp_dir!(), "pane_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_base_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       # A turn the test left finishing may still write under the path; the
@@ -50,8 +50,8 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       File.rm_rf(test_path)
 
       if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original_base_path),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     user = test_user()

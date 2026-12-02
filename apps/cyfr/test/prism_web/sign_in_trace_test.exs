@@ -37,7 +37,7 @@ defmodule PrismWeb.SignInTraceTest do
     # The storage roots are the persistence layer's; the directory is the
     # identity domain's. The registry is the suite's, a closed loopback
     # port (`config/test.exs`).
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed_dir)
 
     tls = DirectoryServer.tls()

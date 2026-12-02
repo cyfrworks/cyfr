@@ -28,8 +28,8 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_visibility_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", @tincture, "1.0.0",
       manifest: %{
@@ -44,7 +44,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)

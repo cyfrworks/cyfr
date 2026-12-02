@@ -45,11 +45,11 @@ defmodule PrismWeb.ShellPromptsTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_prompts_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)

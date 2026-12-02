@@ -16,8 +16,8 @@ defmodule Prism.TinctureRegistryTest do
 
     # Create a temp tincture structure under an isolated storage root
     base = Path.join(System.tmp_dir!(), "tincture_reg_test_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     manifest = %{
       "name" => "test-dash",
@@ -34,9 +34,9 @@ defmodule Prism.TinctureRegistryTest do
 
     on_exit(fn ->
       if original_path do
-        Application.put_env(:arca, :base_path, original_path)
+        Application.put_env(:arca, :test_storage, original_path)
       else
-        Application.delete_env(:arca, :base_path)
+        Application.delete_env(:arca, :test_storage)
       end
 
       File.rm_rf!(base)

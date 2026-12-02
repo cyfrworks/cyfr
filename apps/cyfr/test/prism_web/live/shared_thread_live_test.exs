@@ -20,7 +20,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     on_exit(fn -> File.rm_rf(base) end)
 
     alice = test_user()

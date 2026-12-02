@@ -45,11 +45,11 @@ defmodule PrismWeb.ShellCanvasTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_canvas_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -4512,11 +4512,11 @@ defmodule PrismWeb.ShellCanvasTest do
       Process.cancel_timer(assigns(view).write_timer)
 
       # The store refuses every write while its root is a file.
-      original = Application.fetch_env!(:arca, :base_path)
+      {:local, original} = Application.fetch_env!(:arca, :test_storage)
       blocked = Path.join(original, "arrange-blocked-#{System.unique_integer([:positive])}")
       File.write!(blocked, "not a directory")
 
-      Prima.Test.Env.with_app_env(:arca, :base_path, blocked, fn ->
+      Prima.Test.Env.with_app_env(:arca, :test_storage, {:local, blocked}, fn ->
         for attempt <- 1..5 do
           written!(view)
           assert assigns(view).pending != [], "attempt #{attempt}"

@@ -32,7 +32,7 @@ defmodule PrismWeb.ShellDesktopTest do
     base = Path.join(System.tmp_dir!(), "shell_desktop_#{System.unique_integer([:positive])}")
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
       File.rm_rf(base)
