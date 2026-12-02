@@ -17,9 +17,11 @@ defmodule Sanctum.ProvisioningTest do
   alias Sanctum.Provisioning
   alias Sanctum.Tenancy.{Athanors, Users}
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   # Another attempt — another boot's — holding the athanor's claim.
   defp held_elsewhere!(athanor_id, entry_kind \\ "first_need") do
-    actor = %Prima.Actor{athanor_id: athanor_id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor_id}
     {:ok, claim} = Claims.claim(actor, "boot_elsewhere/own_held", entry_kind, 60_000, :none)
     claim
   end
@@ -48,10 +50,8 @@ defmodule Sanctum.ProvisioningTest do
     File.mkdir_p!(bundle_dir)
     # Provisioning also copies the Aqua template out of the seed tree.
     File.cp_r!(Path.expand("../../../../seed/aqua", __DIR__), Path.join(seed_dir, "aqua"))
-    prev_base = Application.get_env(:arca, :base_path)
-    prev_seed = Application.get_env(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, test_dir)
-    Application.put_env(:arca, :seed_path, seed_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
+    Prima.Test.Env.put_app_env(:arca, :seed_path, seed_dir)
 
     # The registry is unreachable in this suite: a bundle that needs a pull
     # cannot be provisioned, which is the failure path under test.
@@ -59,9 +59,6 @@ defmodule Sanctum.ProvisioningTest do
     Application.put_env(:cyfr, :registry_url, "127.0.0.1:19")
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
-      Application.put_env(:arca, :seed_path, prev_seed)
-
       if prev_registry,
         do: Application.put_env(:cyfr, :registry_url, prev_registry),
         else: Application.delete_env(:cyfr, :registry_url)
@@ -137,7 +134,7 @@ defmodule Sanctum.ProvisioningTest do
     assert {:ok, :ready} =
              Fill.settled!(athanor.id, fn -> Provisioning.start_provisioning(in_athanor) end)
 
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(instance(), athanor.id)
     assert athanor.provisioned_at
 
     {:ok, [row]} =
@@ -147,7 +144,7 @@ defmodule Sanctum.ProvisioningTest do
 
     {:ok, [profile]} =
       Arca.ProfileStorage.list_for_source(
-        Prima.Actor.in_athanor(athanor.id),
+        Arca.Test.Actor.in_athanor(athanor.id),
         "r:local.foo"
       )
 
@@ -155,12 +152,12 @@ defmodule Sanctum.ProvisioningTest do
 
     # the mint is attributed to the athanor's person
     {:ok, consent, _refs} =
-      Arca.ConsentStorage.get_head(Prima.Actor.in_athanor(athanor.id), profile.id)
+      Arca.ConsentStorage.get_head(Arca.Test.Actor.in_athanor(athanor.id), profile.id)
 
     assert consent.granted_by == ctx.user_id
 
     # provisioning again is a no-op
-    assert {:ok, %{provisioned_at: at}} = Provisioning.provision(athanor, in_athanor)
+    assert {:ok, %{provisioned_at: at}} = Provisioning.provision(instance(), athanor, in_athanor)
     assert at == athanor.provisioned_at
   end
 
@@ -171,6 +168,7 @@ defmodule Sanctum.ProvisioningTest do
 
     {:ok, athanor} =
       Athanors.create_personal(
+        instance(),
         %{name: name, owner_user_id: user_id, created_by: user_id},
         slugs
       )
@@ -179,13 +177,13 @@ defmodule Sanctum.ProvisioningTest do
   end
 
   # A person with no athanor yet, as an admission holds them before its
-  # mint of their own (`Provisioning.mint_personal/1`).
+  # mint of their own (`Provisioning.mint_personal/2`).
   defp unhoused(n) do
     now = DateTime.utc_now()
 
     {:ok, %{id: user_id}} =
       Arca.Test.People.mint(
-        Prima.Actor.system(),
+        Prima.Actor.system(instance()),
         %{
           id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           email: "prov#{n}@example.com",
@@ -198,7 +196,7 @@ defmodule Sanctum.ProvisioningTest do
         }
       )
 
-    {:ok, user} = Users.get(user_id)
+    {:ok, user} = Users.get(instance(), user_id)
     user
   end
 
@@ -206,27 +204,27 @@ defmodule Sanctum.ProvisioningTest do
        %{bundle_dir: bundle_dir} do
     write_bundle!(bundle_dir)
     n = System.unique_integer([:positive])
-    {:ok, user} = Users.set_namespace(unhoused(n), "prov#{n}")
+    {:ok, user} = Users.set_namespace(instance(), unhoused(n), "prov#{n}")
 
-    assert {:ok, personal} = Provisioning.mint_personal(user)
+    assert {:ok, personal} = Provisioning.mint_personal(instance(), user)
     assert personal.slug == "prov#{n}"
     assert personal.owner_user_id == user.id
     assert personal.name == "Prov #{n}"
-    assert {:ok, %{id: pid}} = Athanors.get_by_owner(user.id)
+    assert {:ok, %{id: pid}} = Athanors.get_by_owner(instance(), user.id)
     assert pid == personal.id
 
     # The mint fills nothing; the sign-in after it asks for the fill.
-    assert {:ok, %{provisioned_at: nil}} = Athanors.get(personal.id)
+    assert {:ok, %{provisioned_at: nil}} = Athanors.get(instance(), personal.id)
 
     assert {:ok, :ready} =
-             Fill.settled!(personal.id, fn -> Provisioning.after_sign_in(user.id) end)
+             Fill.settled!(personal.id, fn -> Provisioning.after_sign_in(instance(), user.id) end)
 
-    assert {:ok, %{provisioned_at: %DateTime{}}} = Athanors.get(personal.id)
+    assert {:ok, %{provisioned_at: %DateTime{}}} = Athanors.get(instance(), personal.id)
 
     # A person holds one: a second mint is refused, and a sign-in mints none.
-    assert {:error, _} = Provisioning.mint_personal(user)
-    assert :ok = Provisioning.after_sign_in(user.id)
-    assert {:ok, %{id: ^pid}} = Athanors.get_by_owner(user.id)
+    assert {:error, _} = Provisioning.mint_personal(instance(), user)
+    assert :ok = Provisioning.after_sign_in(instance(), user.id)
+    assert {:ok, %{id: ^pid}} = Athanors.get_by_owner(instance(), user.id)
   end
 
   test "a person without a namespace is minted one under a slug of their own", %{
@@ -236,16 +234,16 @@ defmodule Sanctum.ProvisioningTest do
     n = System.unique_integer([:positive])
     user = unhoused(n)
 
-    assert {:ok, personal} = Provisioning.mint_personal(user)
+    assert {:ok, personal} = Provisioning.mint_personal(instance(), user)
     assert personal.slug == "prov-#{n}"
     assert personal.owner_user_id == user.id
-    assert {:ok, %{id: pid}} = Athanors.get_by_owner(user.id)
+    assert {:ok, %{id: pid}} = Athanors.get_by_owner(instance(), user.id)
     assert pid == personal.id
 
     # A namespace recorded later is a credential, not a new address.
-    {:ok, user} = Users.set_namespace(user, "late#{n}")
-    assert :ok = Provisioning.after_sign_in(user.id)
-    assert {:ok, %{id: same, slug: slug}} = Athanors.get_by_owner(user.id)
+    {:ok, user} = Users.set_namespace(instance(), user, "late#{n}")
+    assert :ok = Provisioning.after_sign_in(instance(), user.id)
+    assert {:ok, %{id: same, slug: slug}} = Athanors.get_by_owner(instance(), user.id)
     assert same == personal.id
     assert slug == "prov-#{n}"
   end
@@ -254,12 +252,12 @@ defmodule Sanctum.ProvisioningTest do
        %{bundle_dir: bundle_dir} do
     write_bundle!(bundle_dir)
     n = System.unique_integer([:positive])
-    assert {:ok, %{slug: taken}} = Provisioning.mint_personal(unhoused(n))
+    assert {:ok, %{slug: taken}} = Provisioning.mint_personal(instance(), unhoused(n))
     assert taken == "prov-#{n}"
 
     # The second person's namespace is the first person's address here.
-    {:ok, second} = Users.set_namespace(unhoused(n + 1), "prov-#{n}")
-    assert {:ok, other} = Provisioning.mint_personal(second)
+    {:ok, second} = Users.set_namespace(instance(), unhoused(n + 1), "prov-#{n}")
+    assert {:ok, other} = Provisioning.mint_personal(instance(), second)
     assert other.owner_user_id == second.id
     assert other.slug == "prov-#{n + 1}"
   end
@@ -283,7 +281,7 @@ defmodule Sanctum.ProvisioningTest do
              Enum.sort(for root <- Arca.Storage.tenant_roots(), do: {root, :dir})
 
     :ok = Arca.delete_tree(Sanctum.Context.actor(in_athanor), ["notes"])
-    assert :ok = Filler.sync_seeds()
+    assert :ok = Filler.sync_seeds(instance())
     assert {:ok, [_ | _] = healed} = Arca.list_typed(Sanctum.Context.actor(in_athanor), [])
     assert {"notes", :dir} in healed
   end
@@ -296,7 +294,7 @@ defmodule Sanctum.ProvisioningTest do
 
     athanor = unfilled!(ctx.user_id, "Sync #{n}")
     in_athanor = %{ctx | athanor_id: athanor.id}
-    {:ok, _filled} = Provisioning.provision(athanor, in_athanor)
+    {:ok, _filled} = Provisioning.provision(instance(), athanor, in_athanor)
 
     # The athanor's person edited their copy of foo.
     version_dir = ["entries", "local", "r", "foo", "1.0.0"]
@@ -316,7 +314,7 @@ defmodule Sanctum.ProvisioningTest do
       })
     )
 
-    assert :ok = Filler.sync_seeds()
+    assert :ok = Filler.sync_seeds(instance())
 
     # The edit survives the release, and the new reagent is only offered.
     assert Arca.Overlay.unit_status(Sanctum.Context.actor(in_athanor), version_dir) ==
@@ -356,7 +354,7 @@ defmodule Sanctum.ProvisioningTest do
 
     {:ok, [profile]} =
       Arca.ProfileStorage.list_for_source(
-        Prima.Actor.in_athanor(athanor.id),
+        Arca.Test.Actor.in_athanor(athanor.id),
         "r:local.fresh"
       )
 
@@ -370,7 +368,7 @@ defmodule Sanctum.ProvisioningTest do
     ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|twice-#{n}"}
     athanor = unfilled!(ctx.user_id, "Twice #{n}")
     in_athanor = %{ctx | athanor_id: athanor.id}
-    {:ok, _filled} = Provisioning.provision(athanor, in_athanor)
+    {:ok, _filled} = Provisioning.provision(instance(), athanor, in_athanor)
 
     assert {:ok, %{entry_ref: ref}} =
              Filler.install_shipped(in_athanor, "r:local.foo")
@@ -393,7 +391,7 @@ defmodule Sanctum.ProvisioningTest do
       ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|#{tag}-#{n}"}
       athanor = unfilled!(ctx.user_id, "#{tag} #{n}")
       in_athanor = %{ctx | athanor_id: athanor.id}
-      {:ok, _filled} = Provisioning.provision(athanor, in_athanor)
+      {:ok, _filled} = Provisioning.provision(instance(), athanor, in_athanor)
       in_athanor
     end
 
@@ -488,7 +486,7 @@ defmodule Sanctum.ProvisioningTest do
       ctx = provisioned!(bundle_dir, "sync")
       person_revokes!(ctx, @foo)
 
-      assert :ok = Filler.sync_seeds()
+      assert :ok = Filler.sync_seeds(instance())
 
       stays_revoked!(ctx)
     end
@@ -515,11 +513,14 @@ defmodule Sanctum.ProvisioningTest do
       athanor = unfilled!(ctx.user_id, "Refill #{n}")
       ctx = %{ctx | athanor_id: athanor.id}
 
-      assert {:error, {:provisioning_failed, :closure, _}} = Provisioning.provision(athanor, ctx)
-      person_revokes!(ctx, @foo)
-      {:ok, athanor} = Athanors.get(athanor.id)
+      assert {:error, {:provisioning_failed, :closure, _}} =
+               Provisioning.provision(instance(), athanor, ctx)
 
-      assert {:error, {:provisioning_failed, :closure, _}} = Provisioning.provision(athanor, ctx)
+      person_revokes!(ctx, @foo)
+      {:ok, athanor} = Athanors.get(instance(), athanor.id)
+
+      assert {:error, {:provisioning_failed, :closure, _}} =
+               Provisioning.provision(instance(), athanor, ctx)
 
       stays_revoked!(ctx)
     end
@@ -609,7 +610,7 @@ defmodule Sanctum.ProvisioningTest do
     ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|busy-#{n}"}
     athanor = unfilled!(ctx.user_id, "Busy #{n}")
     in_athanor = %{ctx | athanor_id: athanor.id}
-    {:ok, _filled} = Provisioning.provision(athanor, in_athanor)
+    {:ok, _filled} = Provisioning.provision(instance(), athanor, in_athanor)
 
     held = held_elsewhere!(athanor.id, "seed_sync")
 
@@ -622,7 +623,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # The holder's claim is as it was, and once it lets go the install runs
     # — and gives the claim back with no verdict on readiness.
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
     assert {:ok, %{outcome: nil, fence: fence}} = Claims.current(actor)
     assert fence == held.fence
     :ok = Claims.release(actor, held.owner, held.fence)
@@ -648,13 +649,13 @@ defmodule Sanctum.ProvisioningTest do
     assert {:ok, :ready} =
              Fill.settled!(athanor.id, fn -> Provisioning.start_provisioning(in_athanor) end)
 
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(instance(), athanor.id)
     assert athanor.provisioned_at
     refute Athanors.provisioning_failure(athanor)
 
     {:ok, [profile]} =
       Arca.ProfileStorage.list_for_source(
-        Prima.Actor.in_athanor(athanor.id),
+        Arca.Test.Actor.in_athanor(athanor.id),
         "r:local.foo"
       )
 
@@ -688,7 +689,7 @@ defmodule Sanctum.ProvisioningTest do
 
     assert_receive {:failed, %{step: :closure, athanor_id: id}}
     assert id == athanor.id
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(instance(), athanor.id)
     assert athanor.provisioned_at == nil
     assert %{step: "closure"} = Athanors.provisioning_failure(athanor)
 
@@ -697,7 +698,7 @@ defmodule Sanctum.ProvisioningTest do
       Arca.EntryStorage.list_entries(Sanctum.Context.actor(in_athanor), publisher: "local")
 
     assert {:error, {:provisioning_failed, :closure, _}} =
-             Provisioning.provision(athanor, in_athanor)
+             Provisioning.provision(instance(), athanor, in_athanor)
   end
 
   # The shipped canvas, copied from the repository's seed into the
@@ -732,11 +733,11 @@ defmodule Sanctum.ProvisioningTest do
 
     user = person(System.unique_integer([:positive]))
     athanor_id = Sanctum.Test.People.athanor!(user).id
-    actor = %Prima.Actor{athanor_id: athanor_id}
-    ctx = Provisioning.person_ctx(user.id, athanor_id)
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor_id}
+    ctx = Provisioning.person_ctx(instance(), user.id, athanor_id)
     assert {:error, :ungranted} = Sanctum.Consent.TinctureGrant.fetch(ctx, canvas)
 
-    assert :ok = Provisioning.after_sign_in(user.id)
+    assert :ok = Provisioning.after_sign_in(instance(), user.id)
 
     # Answered with the canvas's grant already minted, as the person's.
     assert {:ok, %{revision: 1, profile: %{id: profile_id}}} =
@@ -753,8 +754,8 @@ defmodule Sanctum.ProvisioningTest do
     on_exit(fn -> :gen_tcp.close(waiting) end)
 
     assert {:ok, %{entry_kind: "sign_in", outcome: nil} = claim} = Claims.current(actor)
-    assert Claims.live?(claim)
-    assert {:ok, %{provisioned_at: nil}} = Athanors.get(athanor_id)
+    assert Claims.live?(instance(), claim)
+    assert {:ok, %{provisioned_at: nil}} = Athanors.get(instance(), athanor_id)
   end
 
   test "a sign-in whose local half fails goes on, the failure on the row; the next sign-in " <>
@@ -776,12 +777,12 @@ defmodule Sanctum.ProvisioningTest do
     # No bundle shipped: the local half stops where it copies the bundle in.
     user = person(n)
     athanor_id = Sanctum.Test.People.athanor!(user).id
-    actor = %Prima.Actor{athanor_id: athanor_id}
-    ctx = Provisioning.person_ctx(user.id, athanor_id)
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor_id}
+    ctx = Provisioning.person_ctx(instance(), user.id, athanor_id)
 
-    assert :ok = Provisioning.after_sign_in(user.id)
+    assert :ok = Provisioning.after_sign_in(instance(), user.id)
 
-    {:ok, failed} = Athanors.get(athanor_id)
+    {:ok, failed} = Athanors.get(instance(), athanor_id)
     refute failed.provisioned_at
 
     assert Map.delete(Athanors.provisioning_failure(failed), :at) ==
@@ -800,11 +801,11 @@ defmodule Sanctum.ProvisioningTest do
     assert {:error, :ungranted} = Sanctum.Consent.TinctureGrant.fetch(ctx, canvas)
 
     assert {:ok, :ready} =
-             Fill.settled!(athanor_id, fn -> Provisioning.after_sign_in(user.id) end)
+             Fill.settled!(athanor_id, fn -> Provisioning.after_sign_in(instance(), user.id) end)
 
     assert {:ok, %{revision: 1}} = Sanctum.Consent.TinctureGrant.fetch(ctx, canvas)
 
-    {:ok, filled} = Athanors.get(athanor_id)
+    {:ok, filled} = Athanors.get(instance(), athanor_id)
     assert %DateTime{} = filled.provisioned_at
     refute Athanors.provisioning_failure(filled)
   end
@@ -817,8 +818,8 @@ defmodule Sanctum.ProvisioningTest do
 
     user = person(System.unique_integer([:positive]))
     athanor_id = Sanctum.Test.People.athanor!(user).id
-    actor = %Prima.Actor{athanor_id: athanor_id}
-    ctx = Provisioning.person_ctx(user.id, athanor_id)
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor_id}
+    ctx = Provisioning.person_ctx(instance(), user.id, athanor_id)
     test = self()
 
     # The first sign-in's local half is parked at its first commit, holding
@@ -834,17 +835,18 @@ defmodule Sanctum.ProvisioningTest do
 
     assert {:ok, :ready} =
              Fill.settled!(athanor_id, fn ->
-               first = Task.async(fn -> Provisioning.after_sign_in(user.id) end)
+               first = Task.async(fn -> Provisioning.after_sign_in(instance(), user.id) end)
                assert_receive {:parked, parked}, 30_000
 
                # The second sign-in finds the claim held: it answers, minting
                # nothing and starting nothing, while the first still holds it.
-               assert :ok = Fill.started!(fn -> Provisioning.after_sign_in(user.id) end)
+               assert :ok =
+                        Fill.started!(fn -> Provisioning.after_sign_in(instance(), user.id) end)
 
                assert {:ok, %{entry_kind: "sign_in", fence: 1, outcome: nil} = held} =
                         Claims.current(actor)
 
-               assert Claims.live?(held)
+               assert Claims.live?(instance(), held)
                assert {:error, :ungranted} = Sanctum.Consent.TinctureGrant.fetch(ctx, canvas)
 
                send(parked, :go)
@@ -856,7 +858,7 @@ defmodule Sanctum.ProvisioningTest do
     # claim and the fill's, and none for the second sign-in.
     assert {:ok, %{revision: 1}} = Sanctum.Consent.TinctureGrant.fetch(ctx, canvas)
     assert {:ok, %{entry_kind: "sign_in", fence: 2, outcome: "ready"}} = Claims.current(actor)
-    assert {:ok, %{provisioned_at: %DateTime{}}} = Athanors.get(athanor_id)
+    assert {:ok, %{provisioned_at: %DateTime{}}} = Athanors.get(instance(), athanor_id)
   end
 
   # The whole shipped seed, where the other cases use reduced bundles: a
@@ -872,7 +874,7 @@ defmodule Sanctum.ProvisioningTest do
 
     user = person(System.unique_integer([:positive]))
     athanor_id = Sanctum.Test.People.athanor!(user).id
-    ctx = Provisioning.person_ctx(user.id, athanor_id)
+    ctx = Provisioning.person_ctx(instance(), user.id, athanor_id)
 
     # The fill's supervisor is away for the sign-in, so no background fill
     # starts and what the sign-in answered with is its own local half's.
@@ -883,7 +885,7 @@ defmodule Sanctum.ProvisioningTest do
     {answer, log} =
       with_log(fn ->
         try do
-          Provisioning.after_sign_in(user.id)
+          Provisioning.after_sign_in(instance(), user.id)
         after
           registered!(Compendium.ProvisioningSupervisor, supervisor)
         end
@@ -899,7 +901,7 @@ defmodule Sanctum.ProvisioningTest do
              "shipped entries declaring an optional dependency the seed lacks: " <>
              inspect(optional_missing(ctx))
 
-    assert {:ok, %{provisioned_at: nil}} = Athanors.get(athanor_id)
+    assert {:ok, %{provisioned_at: nil}} = Athanors.get(instance(), athanor_id)
   end
 
   # Every installed entry that declares an optional dependency not
@@ -943,7 +945,7 @@ defmodule Sanctum.ProvisioningTest do
     assert System.monotonic_time(:millisecond) - started < 5_000
 
     # Nothing was provisioned by this caller — the holder never let go.
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(instance(), athanor.id)
     refute athanor.provisioned_at
   end
 
@@ -958,12 +960,12 @@ defmodule Sanctum.ProvisioningTest do
                Provisioning.start_provisioning(%{ctx | athanor_id: athanor.id})
              end)
 
-    {:ok, athanor} = Athanors.get(athanor.id)
+    {:ok, athanor} = Athanors.get(instance(), athanor.id)
     assert athanor.provisioned_at == nil
     assert %{step: "seed"} = Athanors.provisioning_failure(athanor)
 
     assert {:error, {:provisioning_failed, :seed, :bundle_missing}} =
-             Provisioning.provision(athanor, nil)
+             Provisioning.provision(instance(), athanor, nil)
   end
 
   describe "the administrator's share at a person's first sign-in" do
@@ -999,7 +1001,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # The reagent's head consent and its binding rows, as stored.
     defp foo_head(athanor_id) do
-      actor = Prima.Actor.in_athanor(athanor_id)
+      actor = Arca.Test.Actor.in_athanor(athanor_id)
       {:ok, [profile]} = Arca.ProfileStorage.list_for_source(actor, @foo)
       {:ok, head, refs} = Arca.ConsentStorage.get_head(actor, profile.id)
       {head, refs}
@@ -1023,7 +1025,7 @@ defmodule Sanctum.ProvisioningTest do
 
       {first, log} =
         with_log(fn ->
-          Fill.settled!(athanor_id, fn -> Provisioning.after_sign_in(user.id) end)
+          Fill.settled!(athanor_id, fn -> Provisioning.after_sign_in(instance(), user.id) end)
         end)
 
       back!("shares")
@@ -1032,27 +1034,27 @@ defmodule Sanctum.ProvisioningTest do
       # consent mint, with nothing minted for the reagent; the row, the
       # claim and the log name the source and the refusal's own sentence.
       assert {:ok, :failed} = first
-      {:ok, failed} = Athanors.get(athanor_id)
+      {:ok, failed} = Athanors.get(instance(), athanor_id)
       refute failed.provisioned_at
 
       assert Map.delete(Athanors.provisioning_failure(failed), :at) ==
                %{step: "bootstrap", detail: @unanswered}
 
       assert {:ok, %{entry_kind: "sign_in", outcome: "failed", outcome_detail: detail}} =
-               Claims.current(%Prima.Actor{athanor_id: athanor_id})
+               Claims.current(%Prima.Actor{instance: instance(), athanor_id: athanor_id})
 
       assert detail == "bootstrap: " <> @unanswered
       assert log =~ "#{athanor_id} not provisioned at bootstrap: #{@unanswered}"
 
       assert {:ok, []} =
-               Arca.ProfileStorage.list_for_source(Prima.Actor.in_athanor(athanor_id), @foo)
+               Arca.ProfileStorage.list_for_source(Arca.Test.Actor.in_athanor(athanor_id), @foo)
 
       # The next sign-in tries the fill again at once, and with the store
       # answering the reagent is minted bound to the share.
       assert {:ok, :ready} =
-               Fill.settled!(athanor_id, fn -> Provisioning.after_sign_in(user.id) end)
+               Fill.settled!(athanor_id, fn -> Provisioning.after_sign_in(instance(), user.id) end)
 
-      {:ok, filled} = Athanors.get(athanor_id)
+      {:ok, filled} = Athanors.get(instance(), athanor_id)
       assert %DateTime{} = filled.provisioned_at
       refute Athanors.provisioning_failure(filled)
 
@@ -1089,13 +1091,17 @@ defmodule Sanctum.ProvisioningTest do
       athanor_id = athanor.id
 
       {:ok, %{provisioned_at: %DateTime{} = filled_at}} =
-        Provisioning.provision(athanor, Provisioning.person_ctx(user.id, athanor_id))
+        Provisioning.provision(
+          instance(),
+          athanor,
+          Provisioning.person_ctx(instance(), user.id, athanor_id)
+        )
 
       {_head, [%{share_id: bound}]} = held = foo_head(athanor_id)
       assert bound == share.id
 
       away!("shares")
-      {synced, log} = with_log(fn -> Filler.sync_seeds() end)
+      {synced, log} = with_log(fn -> Filler.sync_seeds(instance()) end)
       back!("shares")
 
       assert synced == :ok
@@ -1105,7 +1111,7 @@ defmodule Sanctum.ProvisioningTest do
                  "the next sync tries again"
 
       assert foo_head(athanor_id) == held
-      {:ok, after_sync} = Athanors.get(athanor_id)
+      {:ok, after_sync} = Athanors.get(instance(), athanor_id)
       assert after_sync.provisioned_at == filled_at
       refute Athanors.provisioning_failure(after_sync)
     end
@@ -1120,7 +1126,7 @@ defmodule Sanctum.ProvisioningTest do
   test "a consent mint's skipped sources are recorded each with its refusal's sentence" do
     n = System.unique_integer([:positive])
     athanor = unfilled!("github|https://github.com|recorded-#{n}", "Rec #{n}")
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
 
     skipped = [
       {"r:local.a", {:corrupt, {:manifest, "r:local.a"}}},
@@ -1138,11 +1144,13 @@ defmodule Sanctum.ProvisioningTest do
     claim = claimed!(actor, "boot_elsewhere/own_recorded")
 
     {answer, log} =
-      with_log(fn -> Provisioning.record_failure(claim, athanor, :bootstrap, skipped) end)
+      with_log(fn ->
+        Provisioning.record_failure(instance(), claim, athanor, :bootstrap, skipped)
+      end)
 
     assert answer == {:error, {:provisioning_failed, :bootstrap, skipped}}
 
-    {:ok, failed} = Athanors.get(athanor.id)
+    {:ok, failed} = Athanors.get(instance(), athanor.id)
 
     assert Map.delete(Athanors.provisioning_failure(failed), :at) ==
              %{step: "bootstrap", detail: detail}
@@ -1155,10 +1163,10 @@ defmodule Sanctum.ProvisioningTest do
     again = claimed!(actor, "boot_elsewhere/own_again")
     unreadable = {:entry_facts, :entry_facts_unavailable}
 
-    assert Provisioning.record_failure(again, athanor, :bootstrap, unreadable) ==
+    assert Provisioning.record_failure(instance(), again, athanor, :bootstrap, unreadable) ==
              {:error, {:provisioning_failed, :bootstrap, unreadable}}
 
-    {:ok, refused} = Athanors.get(athanor.id)
+    {:ok, refused} = Athanors.get(instance(), athanor.id)
 
     assert Map.delete(Athanors.provisioning_failure(refused), :at) ==
              %{step: "bootstrap", detail: inspect(unreadable)}
@@ -1175,11 +1183,13 @@ defmodule Sanctum.ProvisioningTest do
       other_claim = claimed!(actor, "boot_elsewhere/own_other_detail")
 
       {other_answer, other_log} =
-        with_log(fn -> Provisioning.record_failure(other_claim, athanor, step, other_detail) end)
+        with_log(fn ->
+          Provisioning.record_failure(instance(), other_claim, athanor, step, other_detail)
+        end)
 
       assert other_answer == {:error, {:provisioning_failed, step, other_detail}}
       said = inspect(other_detail)
-      {:ok, other_row} = Athanors.get(athanor.id)
+      {:ok, other_row} = Athanors.get(instance(), athanor.id)
 
       assert Map.delete(Athanors.provisioning_failure(other_row), :at) ==
                %{step: to_string(step), detail: said}
@@ -1205,17 +1215,19 @@ defmodule Sanctum.ProvisioningTest do
 
       athanor = unfilled!("github|https://github.com|unknown-#{n}", "Unknown #{n}")
 
-      actor = %Prima.Actor{athanor_id: athanor.id}
+      actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
       skipped = [{"r:local.unknown", reason}]
       detail = "r:local.unknown: The outcome could not be confirmed."
 
       claim = claimed!(actor, "boot_elsewhere/own_unknown")
 
       {answer, log} =
-        with_log(fn -> Provisioning.record_failure(claim, athanor, :bootstrap, skipped) end)
+        with_log(fn ->
+          Provisioning.record_failure(instance(), claim, athanor, :bootstrap, skipped)
+        end)
 
       assert answer == {:error, {:provisioning_failed, :bootstrap, skipped}}
-      {:ok, failed} = Athanors.get(athanor.id)
+      {:ok, failed} = Athanors.get(instance(), athanor.id)
 
       assert Map.delete(Athanors.provisioning_failure(failed), :at) ==
                %{step: "bootstrap", detail: detail}
@@ -1273,11 +1285,11 @@ defmodule Sanctum.ProvisioningTest do
       import Ecto.Query, only: [from: 2]
 
       test = self()
-      actor = %Prima.Actor{athanor_id: athanor_id}
+      actor = %Prima.Actor{instance: instance(), athanor_id: athanor_id}
 
       at_first_commit!(athanor_id, fn ->
         {:ok, held} = Claims.current(actor)
-        {:ok, slot} = Arca.ControlPlane.member_slot()
+        {:ok, slot} = Arca.ControlPlane.member_slot(instance())
 
         {1, _} =
           Arca.Repo.update_all(
@@ -1298,15 +1310,17 @@ defmodule Sanctum.ProvisioningTest do
       n = System.unique_integer([:positive])
       ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|#{tag}-#{n}"}
       athanor = unfilled!(ctx.user_id, "#{tag} #{n}")
-      {athanor, %{ctx | athanor_id: athanor.id}, %Prima.Actor{athanor_id: athanor.id}}
+
+      {athanor, %{ctx | athanor_id: athanor.id},
+       %Prima.Actor{instance: instance(), athanor_id: athanor.id}}
     end
 
     # The successor gives the athanor back, and the next attempt fills it
     # from the same bundle.
     defp next_attempt_fills!(athanor, in_athanor, actor, successor) do
       :ok = Claims.release(actor, successor.owner, successor.fence)
-      {:ok, row} = Athanors.get(athanor.id)
-      assert {:ok, %{provisioned_at: %DateTime{}}} = Filler.provision(row, in_athanor)
+      {:ok, row} = Athanors.get(instance(), athanor.id)
+      assert {:ok, %{provisioned_at: %DateTime{}}} = Filler.provision(instance(), row, in_athanor)
     end
 
     # The four writes an attempt makes on the athanor's behalf — readiness,
@@ -1322,14 +1336,15 @@ defmodule Sanctum.ProvisioningTest do
       # The whole fill would succeed — the same bundle fills an athanor in the
       # first test of this module. Overtaken after its first commit, it is
       # told the athanor is another attempt's, in progress.
-      assert {:error, :provisioning_busy} = Filler.provision(athanor, in_athanor)
+      assert {:error, :provisioning_busy} = Filler.provision(instance(), athanor, in_athanor)
       assert_received {:overtaken, stale, successor}
       assert successor.fence == stale.fence + 1
 
       # The verdict that precedes the mark cannot land under the lost fence.
-      assert {:error, :claim_lost} = Provisioning.settle(athanor.id, stale, "ready", nil)
+      assert {:error, :claim_lost} =
+               Provisioning.settle(instance(), athanor.id, stale, "ready", nil)
 
-      {:ok, row} = Athanors.get(athanor.id)
+      {:ok, row} = Athanors.get(instance(), athanor.id)
       refute row.provisioned_at
 
       # The successor's claim is as it took it.
@@ -1349,7 +1364,7 @@ defmodule Sanctum.ProvisioningTest do
       {athanor, in_athanor, actor} = stale_athanor!("stalemint")
       overtaken_mid_fill!(athanor.id)
 
-      assert {:error, :provisioning_busy} = Filler.provision(athanor, in_athanor)
+      assert {:error, :provisioning_busy} = Filler.provision(instance(), athanor, in_athanor)
       assert_received {:overtaken, stale, successor}
 
       # The walk refuses the lost claim on its own, whoever calls it, and
@@ -1359,7 +1374,7 @@ defmodule Sanctum.ProvisioningTest do
 
       assert {:ok, []} =
                Arca.ProfileStorage.list_for_source(
-                 Prima.Actor.in_athanor(athanor.id),
+                 Arca.Test.Actor.in_athanor(athanor.id),
                  "r:local.foo"
                )
 
@@ -1368,7 +1383,7 @@ defmodule Sanctum.ProvisioningTest do
 
       assert {:ok, [_profile]} =
                Arca.ProfileStorage.list_for_source(
-                 Prima.Actor.in_athanor(athanor.id),
+                 Arca.Test.Actor.in_athanor(athanor.id),
                  "r:local.foo"
                )
     end
@@ -1378,18 +1393,18 @@ defmodule Sanctum.ProvisioningTest do
       {athanor, in_athanor, actor} = stale_athanor!("staleidx")
       overtaken_mid_fill!(athanor.id)
 
-      assert {:error, :provisioning_busy} = Filler.provision(athanor, in_athanor)
+      assert {:error, :provisioning_busy} = Filler.provision(instance(), athanor, in_athanor)
       assert_received {:overtaken, stale, successor}
 
       # The index rewrites the athanor's rows wholesale, so it is asked for
       # the fence last thing before it runs.
-      assert {:error, :claim_lost} = Provisioning.holding(athanor.id, stale)
-      assert {:ok, []} = Arca.AgentStorage.list(Prima.Actor.in_athanor(athanor.id))
+      assert {:error, :claim_lost} = Provisioning.holding(instance(), athanor.id, stale)
+      assert {:ok, []} = Arca.AgentStorage.list(Arca.Test.Actor.in_athanor(athanor.id))
 
       # The next attempt's index lands: the tree the seed lays is the same one.
-      assert :ok = Provisioning.holding(athanor.id, successor)
+      assert :ok = Provisioning.holding(instance(), athanor.id, successor)
       next_attempt_fills!(athanor, in_athanor, actor, successor)
-      assert {:ok, [_ | _]} = Arca.AgentStorage.list(Prima.Actor.in_athanor(athanor.id))
+      assert {:ok, [_ | _]} = Arca.AgentStorage.list(Arca.Test.Actor.in_athanor(athanor.id))
     end
 
     test "records no failure over its successor's", %{bundle_dir: bundle_dir} do
@@ -1399,21 +1414,23 @@ defmodule Sanctum.ProvisioningTest do
 
       # The successor fails first, and says where.
       overtaken_mid_fill!(athanor.id, fn successor ->
-        failed = Provisioning.record_failure(successor, athanor, :seed, :bundle_missing)
-        {:ok, row} = Athanors.get(athanor.id)
+        failed =
+          Provisioning.record_failure(instance(), successor, athanor, :seed, :bundle_missing)
+
+        {:ok, row} = Athanors.get(instance(), athanor.id)
         send(test, {:successor_failed, failed, Athanors.provisioning_failure(row)})
       end)
 
       # The late attempt fails at its next step, its Aqua copy refused under
       # the lost claim, and writes nothing over the successor's record.
-      assert {:error, :provisioning_busy} = Filler.provision(athanor, in_athanor)
+      assert {:error, :provisioning_busy} = Filler.provision(instance(), athanor, in_athanor)
       assert_received {:overtaken, _stale, successor}
 
       assert_received {:successor_failed,
                        {:error, {:provisioning_failed, :seed, :bundle_missing}},
                        %{step: "seed"} = recorded}
 
-      {:ok, after_late} = Athanors.get(athanor.id)
+      {:ok, after_late} = Athanors.get(instance(), athanor.id)
       assert Athanors.provisioning_failure(after_late) == recorded
 
       assert {:ok, %{owner: owner, fence: fence, outcome: "failed"}} = Claims.current(actor)
@@ -1428,14 +1445,16 @@ defmodule Sanctum.ProvisioningTest do
     ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|syncwait-#{n}"}
     athanor = unfilled!(ctx.user_id, "Sync wait #{n}")
     in_athanor = %{ctx | athanor_id: athanor.id}
-    assert {:ok, %{provisioned_at: %DateTime{}}} = Provisioning.provision(athanor, in_athanor)
+
+    assert {:ok, %{provisioned_at: %DateTime{}}} =
+             Provisioning.provision(instance(), athanor, in_athanor)
 
     # Something for the sync to heal, and another attempt holding the athanor.
     :ok = Arca.delete_tree(Sanctum.Context.actor(in_athanor), ["notes"])
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
     held = held_elsewhere!(athanor.id, "install_shipped")
 
-    sync = Task.async(fn -> Filler.sync_seeds() end)
+    sync = Task.async(fn -> Filler.sync_seeds(instance()) end)
 
     # It waits rather than refusing or walking the athanor beside the holder.
     assert Task.yield(sync, 750) == nil
@@ -1464,7 +1483,7 @@ defmodule Sanctum.ProvisioningTest do
     ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|init-#{n}"}
     athanor = unfilled!(ctx.user_id, "Init #{n}")
     in_athanor = %{ctx | athanor_id: athanor.id}
-    actor = %Prima.Actor{athanor_id: athanor.id}
+    actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
 
     # A claim that reads `ready` on an athanor the row does not mark filled
     # makes nothing ready.
@@ -1477,18 +1496,18 @@ defmodule Sanctum.ProvisioningTest do
     assert {{:error, :not_provisioned}, :ready} =
              Fill.settled!(athanor.id, fn -> Provisioning.ready(in_athanor) end)
 
-    assert {:ok, %{provisioned_at: %DateTime{} = at}} = Athanors.get(athanor.id)
+    assert {:ok, %{provisioned_at: %DateTime{} = at}} = Athanors.get(instance(), athanor.id)
     assert :ok = Provisioning.ready(in_athanor)
     assert Provisioning.status(in_athanor) == :ready
 
     # What follows on the claim — an install released, a sync released, a
     # claim settled failed — moves neither the mark nor the athanor's standing.
     assert {:ok, _} = Filler.install_shipped(in_athanor, "r:local.foo")
-    assert :ok = Filler.sync_seeds()
+    assert :ok = Filler.sync_seeds(instance())
     {:ok, later} = Claims.claim(actor, "boot_elsewhere/own_later", "provision", 60_000, :none)
     :ok = Claims.settle(actor, later.owner, later.fence, "failed", "seed: :whatever", :none)
 
-    assert {:ok, %{provisioned_at: ^at}} = Athanors.get(athanor.id)
+    assert {:ok, %{provisioned_at: ^at}} = Athanors.get(instance(), athanor.id)
     assert :ok = Provisioning.ready(in_athanor)
     assert Provisioning.status(in_athanor) == :ready
   end
@@ -1531,36 +1550,25 @@ defmodule Sanctum.ProvisioningTest do
 
     # And the other half of the split: the Compendium domain is reached
     # through the port alone, which the host installed.
-    assert {:fill, 3} in Sanctum.Consent.Entries.behaviour_info(:callbacks)
+    assert {:fill, 4} in Sanctum.Consent.Entries.behaviour_info(:callbacks)
     assert Sanctum.Consent.Entries.impl!() == Compendium.ConsentFacts
   end
 
   describe "the member's slot" do
     setup do
-      keys = [
-        {Arca.ControlPlane, :standing},
-        {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot}
-      ]
-
-      saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
-
-      on_exit(fn ->
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
-      end)
-
+      :ok = Cyfr.Test.Lease.keep!()
       node = "node-provisioning-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(instance(), node, 60_000)
       athanor_id = "ath_prov_slot_#{System.unique_integer([:positive])}"
-      {:ok, slot: slot, athanor_id: athanor_id, actor: %Prima.Actor{athanor_id: athanor_id}}
+
+      {:ok,
+       slot: slot,
+       athanor_id: athanor_id,
+       actor: %Prima.Actor{instance: instance(), athanor_id: athanor_id}}
     end
 
     test "a claim is taken under the member's own slot", %{athanor_id: athanor_id, actor: actor} do
-      assert {:ok, claim} = Provisioning.take_claim(athanor_id, "provision")
+      assert {:ok, claim} = Provisioning.take_claim(instance(), athanor_id, "provision")
       assert {:ok, %{owner: owner}} = Claims.current(actor)
       assert owner == claim.owner
     end
@@ -1573,13 +1581,20 @@ defmodule Sanctum.ProvisioningTest do
       # The row names a successor; this member still believes it holds.
       replace_lease!(slot, owner: slot.node <> "#boot_b", generation: slot.generation + 1)
 
-      assert {:error, :not_owner} = Provisioning.take_claim(athanor_id, "provision")
+      assert {:error, :not_owner} = Provisioning.take_claim(instance(), athanor_id, "provision")
 
       assert {:error, :not_owner} =
-               Provisioning.under_claim(athanor_id, "install_shipped", &{:ran, &1})
+               Provisioning.under_claim(instance(), athanor_id, "install_shipped", &{:ran, &1})
 
       assert {:error, :not_owner} =
-               Provisioning.await_claim(athanor_id, "seed_sync", 1_000, 10, &{:ran, &1})
+               Provisioning.await_claim(
+                 instance(),
+                 athanor_id,
+                 "seed_sync",
+                 1_000,
+                 10,
+                 &{:ran, &1}
+               )
 
       assert {:error, :not_found} = Claims.current(actor)
     end
@@ -1593,7 +1608,7 @@ defmodule Sanctum.ProvisioningTest do
         lease_until: DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
       )
 
-      assert {:error, :not_owner} = Provisioning.take_claim(athanor_id, "provision")
+      assert {:error, :not_owner} = Provisioning.take_claim(instance(), athanor_id, "provision")
       assert {:error, :not_found} = Claims.current(actor)
     end
 
@@ -1601,8 +1616,8 @@ defmodule Sanctum.ProvisioningTest do
       athanor_id: athanor_id,
       actor: actor
     } do
-      Arca.ControlPlane.record(:lost)
-      assert {:error, :not_owner} = Provisioning.take_claim(athanor_id, "provision")
+      Arca.ControlPlane.record(instance(), :lost)
+      assert {:error, :not_owner} = Provisioning.take_claim(instance(), athanor_id, "provision")
       assert {:error, :not_found} = Claims.current(actor)
     end
 
@@ -1622,29 +1637,31 @@ defmodule Sanctum.ProvisioningTest do
       # The slot goes to a successor at the fill's first commit, after the
       # claim was taken under it.
       at_first_commit!(athanor.id, fn ->
-        {:ok, claim_slot} = Arca.ControlPlane.member_slot()
+        {:ok, claim_slot} = Arca.ControlPlane.member_slot(instance())
         replace_lease!(slot, owner: slot.node <> "#boot_b", generation: slot.generation + 1)
-        send(test, {:slot_lost, claim_slot, Arca.ControlPlane.held?()})
+        send(test, {:slot_lost, claim_slot, Arca.ControlPlane.held?(instance())})
       end)
 
-      assert {:error, :provisioning_busy} = Filler.provision(athanor, in_athanor)
+      assert {:error, :provisioning_busy} = Filler.provision(instance(), athanor, in_athanor)
       assert_received {:slot_lost, ^slot, true}
 
       # Nothing published after it: no Aqua unit, no agent, no consent, no
       # mark and no failure recorded over the athanor.
-      actor = Prima.Actor.in_athanor(athanor.id)
+      actor = Arca.Test.Actor.in_athanor(athanor.id)
       assert {:ok, %{}} == Arca.Overlay.unit_statuses(actor, "aqua") |> own_units()
       assert {:ok, []} = Arca.AgentStorage.list(actor)
       assert {:ok, []} = Arca.ProfileStorage.list_for_source(actor, "r:local.foo")
-      {:ok, row} = Athanors.get(athanor.id)
+      {:ok, row} = Athanors.get(instance(), athanor.id)
       refute row.provisioned_at
       refute Athanors.provisioning_failure(row)
 
       # The attempt gave the athanor back, and a member holding its slot
       # fills it whole.
-      assert {:ok, %{outcome: "released"}} = Claims.current(%Prima.Actor{athanor_id: athanor.id})
+      assert {:ok, %{outcome: "released"}} =
+               Claims.current(%Prima.Actor{instance: instance(), athanor_id: athanor.id})
+
       _successor = successor_slot!(slot)
-      assert {:ok, %{provisioned_at: %DateTime{}}} = Filler.provision(row, in_athanor)
+      assert {:ok, %{provisioned_at: %DateTime{}}} = Filler.provision(instance(), row, in_athanor)
       assert {:ok, [_ | _]} = Arca.AgentStorage.list(actor)
       assert {:ok, [_profile]} = Arca.ProfileStorage.list_for_source(actor, "r:local.foo")
     end
@@ -1653,22 +1670,30 @@ defmodule Sanctum.ProvisioningTest do
       slot: slot
     } do
       {athanor, in_athanor} = unfilled_for!("slotidx")
-      actor = Prima.Actor.in_athanor(athanor.id)
+      actor = Arca.Test.Actor.in_athanor(athanor.id)
       {:ok, _copied} = Arca.Overlay.materialize_shipped(actor, "aqua")
-      {:ok, claim} = Provisioning.take_claim(athanor.id, "provision")
+      {:ok, claim} = Provisioning.take_claim(instance(), athanor.id, "provision")
 
       replace_lease!(slot, owner: slot.node <> "#boot_b", generation: slot.generation + 1)
       # The claim the index is about to write under still reads as this
       # attempt's: only the member's slot is gone.
-      assert :ok = Provisioning.holding(athanor.id, claim)
+      assert :ok = Provisioning.holding(instance(), athanor.id, claim)
 
       assert {:error, :claim_lost} = Compendium.AgentIndex.sync(in_athanor, claim: claim)
       assert {:ok, []} = Arca.AgentStorage.list(actor)
-      assert {:ok, %{outcome: nil}} = Claims.current(%Prima.Actor{athanor_id: athanor.id})
 
-      :ok = Claims.release(%Prima.Actor{athanor_id: athanor.id}, claim.owner, claim.fence)
+      assert {:ok, %{outcome: nil}} =
+               Claims.current(%Prima.Actor{instance: instance(), athanor_id: athanor.id})
+
+      :ok =
+        Claims.release(
+          %Prima.Actor{instance: instance(), athanor_id: athanor.id},
+          claim.owner,
+          claim.fence
+        )
+
       _successor = successor_slot!(slot)
-      {:ok, next} = Provisioning.take_claim(athanor.id, "provision")
+      {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "provision")
       assert {:ok, _} = Compendium.AgentIndex.sync(in_athanor, claim: next)
       assert {:ok, [_ | _]} = Arca.AgentStorage.list(actor)
     end
@@ -1680,18 +1705,26 @@ defmodule Sanctum.ProvisioningTest do
       write_bundle!(bundle_dir)
       {athanor, in_athanor} = unfilled_for!("slotmint")
       registered!(athanor.id)
-      actor = Prima.Actor.in_athanor(athanor.id)
-      {:ok, claim} = Provisioning.take_claim(athanor.id, "provision")
+      actor = Arca.Test.Actor.in_athanor(athanor.id)
+      {:ok, claim} = Provisioning.take_claim(instance(), athanor.id, "provision")
 
       replace_lease!(slot, owner: slot.node <> "#boot_b", generation: slot.generation + 1)
 
       assert {:error, :claim_lost} = Provisioning.bootstrap_consents(in_athanor, claim)
       assert {:ok, []} = Arca.ProfileStorage.list_for_source(actor, "r:local.foo")
-      assert {:ok, %{outcome: nil}} = Claims.current(%Prima.Actor{athanor_id: athanor.id})
 
-      :ok = Claims.release(%Prima.Actor{athanor_id: athanor.id}, claim.owner, claim.fence)
+      assert {:ok, %{outcome: nil}} =
+               Claims.current(%Prima.Actor{instance: instance(), athanor_id: athanor.id})
+
+      :ok =
+        Claims.release(
+          %Prima.Actor{instance: instance(), athanor_id: athanor.id},
+          claim.owner,
+          claim.fence
+        )
+
       _successor = successor_slot!(slot)
-      {:ok, next} = Provisioning.take_claim(athanor.id, "provision")
+      {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "provision")
 
       assert {:ok, %{minted: ["r:local.foo"]}} =
                Provisioning.bootstrap_consents(in_athanor, next)
@@ -1701,7 +1734,7 @@ defmodule Sanctum.ProvisioningTest do
       slot: slot
     } do
       {athanor, in_athanor} = unfilled_for!("slotrev")
-      actor = Prima.Actor.in_athanor(athanor.id)
+      actor = Arca.Test.Actor.in_athanor(athanor.id)
       ref = "r:local.revised"
       ship_revisable!(in_athanor, "1.0.0", %{})
       assert {:ok, %{minted: [^ref]}} = Sanctum.Consent.Bootstrap.run(in_athanor)
@@ -1710,15 +1743,21 @@ defmodule Sanctum.ProvisioningTest do
       # A release moves the shipped shape: the bootstrap-only head is due a
       # revision.
       ship_revisable!(in_athanor, "1.1.0", %{"limits" => %{"timeout" => "2m"}})
-      {:ok, claim} = Provisioning.take_claim(athanor.id, "seed_sync")
+      {:ok, claim} = Provisioning.take_claim(instance(), athanor.id, "seed_sync")
       replace_lease!(slot, owner: slot.node <> "#boot_b", generation: slot.generation + 1)
 
       assert {:error, :claim_lost} = Sanctum.Consent.Bootstrap.run(in_athanor, claim)
       assert {:ok, %{revision: 1}} = Arca.ConsentStorage.head_consent(actor, profile.id)
 
-      :ok = Claims.release(%Prima.Actor{athanor_id: athanor.id}, claim.owner, claim.fence)
+      :ok =
+        Claims.release(
+          %Prima.Actor{instance: instance(), athanor_id: athanor.id},
+          claim.owner,
+          claim.fence
+        )
+
       _successor = successor_slot!(slot)
-      {:ok, next} = Provisioning.take_claim(athanor.id, "seed_sync")
+      {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "seed_sync")
       assert {:ok, %{revised: [^ref]}} = Sanctum.Consent.Bootstrap.run(in_athanor, next)
       assert {:ok, %{revision: 2}} = Arca.ConsentStorage.head_consent(actor, profile.id)
     end
@@ -1727,21 +1766,23 @@ defmodule Sanctum.ProvisioningTest do
       slot: slot
     } do
       {athanor, _in_athanor} = unfilled_for!("slotready")
-      actor = %Prima.Actor{athanor_id: athanor.id}
-      {:ok, claim} = Provisioning.take_claim(athanor.id, "provision")
+      actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
+      {:ok, claim} = Provisioning.take_claim(instance(), athanor.id, "provision")
 
       replace_lease!(slot, owner: slot.node <> "#boot_b", generation: slot.generation + 1)
 
-      assert {:error, :claim_lost} = Provisioning.settle(athanor.id, claim, "ready", nil)
+      assert {:error, :claim_lost} =
+               Provisioning.settle(instance(), athanor.id, claim, "ready", nil)
+
       assert {:ok, %{outcome: nil}} = Claims.current(actor)
-      {:ok, row} = Athanors.get(athanor.id)
+      {:ok, row} = Athanors.get(instance(), athanor.id)
       refute row.provisioned_at
 
       # Nor is a failure recorded by it.
       assert {:error, :provisioning_busy} =
-               Provisioning.record_failure(claim, athanor, :seed, :bundle_missing)
+               Provisioning.record_failure(instance(), claim, athanor, :seed, :bundle_missing)
 
-      {:ok, row} = Athanors.get(athanor.id)
+      {:ok, row} = Athanors.get(instance(), athanor.id)
       refute Athanors.provisioning_failure(row)
       assert {:ok, %{outcome: nil}} = Claims.current(actor)
 
@@ -1749,17 +1790,17 @@ defmodule Sanctum.ProvisioningTest do
       # marked by that same write — before anything is announced.
       :ok = Claims.release(actor, claim.owner, claim.fence)
       _successor = successor_slot!(slot)
-      {:ok, next} = Provisioning.take_claim(athanor.id, "provision")
-      assert :ok = Provisioning.settle(athanor.id, next, "ready", nil)
+      {:ok, next} = Provisioning.take_claim(instance(), athanor.id, "provision")
+      assert :ok = Provisioning.settle(instance(), athanor.id, next, "ready", nil)
       assert {:ok, %{outcome: "ready"}} = Claims.current(actor)
-      assert {:ok, %{provisioned_at: %DateTime{} = at}} = Athanors.get(athanor.id)
-      assert {:ok, %{provisioned_at: ^at}} = Provisioning.mark_filled(athanor)
+      assert {:ok, %{provisioned_at: %DateTime{} = at}} = Athanors.get(instance(), athanor.id)
+      assert {:ok, %{provisioned_at: ^at}} = Provisioning.mark_filled(instance(), athanor)
     end
 
     test "a renewal by a member that lost its slot keeps no lease", %{slot: slot} do
       {athanor, _in_athanor} = unfilled_for!("slotrenew")
-      {:ok, claim} = Provisioning.take_claim(athanor.id, "provision")
-      actor = %Prima.Actor{athanor_id: athanor.id}
+      {:ok, claim} = Provisioning.take_claim(instance(), athanor.id, "provision")
+      actor = %Prima.Actor{instance: instance(), athanor_id: athanor.id}
 
       replace_lease!(slot, owner: slot.node <> "#boot_b", generation: slot.generation + 1)
 
@@ -1779,7 +1820,7 @@ defmodule Sanctum.ProvisioningTest do
 
     # The bundle copied in and registered, as a fill's first steps leave it.
     defp registered!(athanor_id) do
-      seed = Provisioning.seed_ctx(athanor_id)
+      seed = Provisioning.seed_ctx(instance(), athanor_id)
       {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(seed), "entries")
       {:ok, %{registered: registered}} = Compendium.AutoIndexer.scan(ctx: seed)
       assert registered > 0
@@ -1813,7 +1854,7 @@ defmodule Sanctum.ProvisioningTest do
       replace_lease!(slot, lease_until: DateTime.add(DateTime.utc_now(), -60, :second))
 
       {:ok, successor} =
-        Arca.ControlPlane.take(slot.node, Arca.Test.SuiteBoot.activation(), 60_000)
+        Arca.ControlPlane.take(instance(), slot.node, 60_000)
 
       successor
     end
@@ -1839,7 +1880,7 @@ defmodule Sanctum.ProvisioningTest do
       Sanctum.TestContext.uninstall_port(Sanctum.Consent.Entries)
 
       assert_raise Sanctum.Consent.Entries.NotInstalledError, fn ->
-        Provisioning.provision(athanor, nil)
+        Provisioning.provision(instance(), athanor, nil)
       end
 
       assert_raise Sanctum.Consent.Entries.NotInstalledError, fn ->
@@ -1873,8 +1914,8 @@ defmodule Sanctum.ProvisioningTest do
       n = System.unique_integer([:positive])
       ctx = %{Sanctum.TestContext.local() | user_id: "github|https://github.com|creator-#{n}"}
       athanor = unfilled!(ctx.user_id, "Unowned #{n}")
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      :ok = Cyfr.Test.Lease.keep!()
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert {:error, :not_owner} =
                Sanctum.Providers.Athanor.handle(ctx, %{
@@ -1882,7 +1923,7 @@ defmodule Sanctum.ProvisioningTest do
                  "athanor" => athanor.id
                })
 
-      assert {:ok, %{provisioned_at: nil}} = Athanors.get(athanor.id)
+      assert {:ok, %{provisioned_at: nil}} = Athanors.get(instance(), athanor.id)
     end
 
     # A step that raises stands in for any defect in a fill: the context
@@ -1895,12 +1936,12 @@ defmodule Sanctum.ProvisioningTest do
 
       asked = unfilled!(ctx.user_id, "Raised #{n}")
 
-      {result, _log} = with_log(fn -> Filler.provision(asked, :no_context) end)
+      {result, _log} = with_log(fn -> Filler.provision(instance(), asked, :no_context) end)
 
       assert {:error, {:provisioning_failed, :interrupted, {:raised, FunctionClauseError}}} =
                result
 
-      {:ok, asked} = Athanors.get(asked.id)
+      {:ok, asked} = Athanors.get(instance(), asked.id)
       refute asked.provisioned_at
       assert %{step: "interrupted"} = Athanors.provisioning_failure(asked)
       assert Provisioning.status(%{ctx | athanor_id: asked.id}) == :failed
@@ -1910,12 +1951,14 @@ defmodule Sanctum.ProvisioningTest do
 
       {answer, _log} =
         with_log(fn ->
-          Fill.settled!(hooked.id, fn -> Filler.request(hooked, :no_context, "first_need") end)
+          Fill.settled!(hooked.id, fn ->
+            Filler.request(instance(), hooked, :no_context, "first_need")
+          end)
         end)
 
       assert answer == {:ok, :failed}
 
-      {:ok, hooked} = Athanors.get(hooked.id)
+      {:ok, hooked} = Athanors.get(instance(), hooked.id)
       refute hooked.provisioned_at
       assert %{step: "interrupted"} = Athanors.provisioning_failure(hooked)
     end
@@ -1931,13 +1974,11 @@ defmodule Sanctum.ProvisioningTest do
       synced = person(System.unique_integer([:positive]))
 
       {:ok, %{provisioned_at: %DateTime{}} = synced_athanor} =
-        synced
-        |> Sanctum.Test.People.athanor!()
-        |> Provisioning.provision(nil)
+        Provisioning.provision(instance(), Sanctum.Test.People.athanor!(synced), nil)
 
       user = person(System.unique_integer([:positive]))
       athanor = Sanctum.Test.People.athanor!(user)
-      ctx = Provisioning.person_ctx(user.id, athanor.id)
+      ctx = Provisioning.person_ctx(instance(), user.id, athanor.id)
 
       supervisor = Process.whereis(Sanctum.ProvisioningSupervisor)
       on_exit(fn -> registered!(Sanctum.ProvisioningSupervisor, supervisor) end)
@@ -1947,12 +1988,12 @@ defmodule Sanctum.ProvisioningTest do
         with_log(fn ->
           try do
             %{
-              sign_in: Provisioning.after_sign_in(user.id),
-              verb: Provisioning.provision(athanor, ctx),
+              sign_in: Provisioning.after_sign_in(instance(), user.id),
+              verb: Provisioning.provision(instance(), athanor, ctx),
               # The hook's task runs while the keeper's supervisor is away.
               hook: Fill.started!(fn -> Provisioning.start_provisioning(ctx) end),
               install: Filler.install_shipped(ctx, "r:local.foo"),
-              sync: Filler.sync_seeds()
+              sync: Filler.sync_seeds(instance())
             }
           after
             registered!(Sanctum.ProvisioningSupervisor, supervisor)
@@ -1969,21 +2010,21 @@ defmodule Sanctum.ProvisioningTest do
       # one: no row registered, no failure recorded, nothing filled.
       for id <- [athanor.id, synced_athanor.id] do
         assert {:ok, %{outcome: "released"} = claim} =
-                 Claims.current(%Prima.Actor{athanor_id: id})
+                 Claims.current(%Prima.Actor{instance: instance(), athanor_id: id})
 
-        refute Claims.live?(claim)
+        refute Claims.live?(instance(), claim)
       end
 
       assert {:ok, []} = Arca.EntryStorage.list_entries(Sanctum.Context.actor(ctx))
-      {:ok, unfilled} = Athanors.get(athanor.id)
+      {:ok, unfilled} = Athanors.get(instance(), athanor.id)
       refute unfilled.provisioned_at
       refute Athanors.provisioning_failure(unfilled)
 
       # The supervisor back, the next sign-in fills the athanor.
       assert {:ok, :ready} =
-               Fill.settled!(athanor.id, fn -> Provisioning.after_sign_in(user.id) end)
+               Fill.settled!(athanor.id, fn -> Provisioning.after_sign_in(instance(), user.id) end)
 
-      assert {:ok, %{provisioned_at: %DateTime{}}} = Athanors.get(athanor.id)
+      assert {:ok, %{provisioned_at: %DateTime{}}} = Athanors.get(instance(), athanor.id)
     end
   end
 

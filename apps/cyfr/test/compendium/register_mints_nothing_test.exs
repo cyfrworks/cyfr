@@ -24,15 +24,10 @@ defmodule Compendium.RegisterMintsNothingTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "register_no_mint_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local()}

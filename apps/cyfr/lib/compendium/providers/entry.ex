@@ -1331,6 +1331,7 @@ defmodule Compendium.Providers.Entry do
     )
 
     :telemetry.execute([:cyfr, :compendium, :entry, :push], %{count: 1}, %{
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       user_id: ctx.user_id,
       namespace: namespace,

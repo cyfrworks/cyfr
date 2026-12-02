@@ -29,16 +29,14 @@ defmodule Arca.RevisionStoreReservedTest do
     base = Path.join(System.tmp_dir!(), "revision_store_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
 
-    prev_base = Application.fetch_env!(:arca, :base_path)
     prev_seed = Application.fetch_env!(:arca, :seed_path)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
 
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, seed)
 
     crew = Path.join([seed, "aqua", "crew"])

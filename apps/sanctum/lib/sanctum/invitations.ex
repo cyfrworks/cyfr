@@ -216,7 +216,7 @@ defmodule Sanctum.Invitations do
   """
   @spec lookup(Prima.Instance.t(), term(), Sanctum.ClientIp.peer() | nil) ::
           {:ok, shown()} | {:error, :invitation_invalid | :unavailable}
-  def lookup(instance, code, peer \\ nil) do
+  def lookup(%Prima.Instance{} = instance, code, peer \\ nil) do
     with {:ok, code_hash} <- code_hash(code),
          {:ok, %{row: row, issuer: issuer, title: title}} <- standing(instance, code_hash, peer) do
       shown = %{inviter: inviter(issuer), expires_at: row.expires_at}
@@ -235,7 +235,7 @@ defmodule Sanctum.Invitations do
   """
   @spec redeemable_hash(Prima.Instance.t(), term(), Sanctum.ClientIp.peer() | nil) ::
           :ok | {:error, :invitation_invalid | :unavailable}
-  def redeemable_hash(instance, code_hash, peer \\ nil) do
+  def redeemable_hash(%Prima.Instance{} = instance, code_hash, peer \\ nil) do
     with :ok <- hash(code_hash), {:ok, _standing} <- standing(instance, code_hash, peer), do: :ok
   end
 
@@ -329,7 +329,8 @@ defmodule Sanctum.Invitations do
         ) ::
           {:ok, map() | :unspent}
           | {:error, :invitation_invalid | {:door, :denied} | :unavailable | term()}
-  def redeem_for(instance, code_hash, user_id, peer \\ nil, opts \\ []) when is_binary(user_id) do
+  def redeem_for(%Prima.Instance{} = instance, code_hash, user_id, peer \\ nil, opts \\ [])
+      when is_binary(user_id) do
     also = Keyword.get(opts, :also) || fn -> :ok end
 
     with :ok <- redeemable_hash(instance, code_hash, peer),

@@ -1160,7 +1160,7 @@ defmodule Cyfr.Test.SandboxTest do
   end
 
   defp last_query do
-    on_suite(fn -> Ecto.Adapters.SQL.query(Arca.Repo, "SELECT 1", []) end)
+    on_suite(fn -> Arca.Repo.query("SELECT 1", []) end)
   rescue
     error -> {:error, error}
   end

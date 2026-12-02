@@ -147,7 +147,7 @@ defmodule Compendium.TinctureTest do
 
       base = Path.join(System.tmp_dir!(), "tincture_files_#{System.unique_integer([:positive])}")
       on_exit(fn -> File.rm_rf!(base) end)
-      Prima.Test.Env.put_app_env(:arca, :base_path, base)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
       {:ok, ctx: Sanctum.TestContext.local()}
     end
@@ -326,11 +326,9 @@ defmodule Compendium.TinctureTest do
       base =
         Path.join(System.tmp_dir!(), "tincture_publish_#{System.unique_integer([:positive])}")
 
-      prev_base = Application.fetch_env!(:arca, :base_path)
-      Application.put_env(:arca, :base_path, base)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
       on_exit(fn ->
-        Application.put_env(:arca, :base_path, prev_base)
         File.rm_rf!(base)
       end)
 

@@ -26,13 +26,14 @@ defmodule Sanctum.ApiKeyRecognitionTest do
 
   test "validate/2 returns :invalid_key_format for a string without the key prefix" do
     for key <- ["definitely-not-a-key", "cyfr_ak_" <> String.duplicate("a", 32)] do
-      assert ApiKey.validate(key) == {:error, :invalid_key_format}
+      assert ApiKey.validate(Arca.Test.SuiteBoot.instance(), key) == {:error, :invalid_key_format}
     end
   end
 
   test "validate/2 returns :invalid_key for a well-formed but unknown key", tags do
     Arca.Test.Sandbox.setup!(tags)
 
-    assert ApiKey.validate("cyfr_sk_" <> String.duplicate("a", 32)) == {:error, :invalid_key}
+    key = "cyfr_sk_" <> String.duplicate("a", 32)
+    assert ApiKey.validate(Arca.Test.SuiteBoot.instance(), key) == {:error, :invalid_key}
   end
 end

@@ -3,6 +3,7 @@
 defmodule Sanctum.Consent.LoaderTest do
   use ExUnit.Case, async: false
 
+  alias Arca.Test.SuiteBoot
   alias Prima.Authority
   alias Sanctum.Consent.Loader
   alias Sanctum.Context
@@ -15,6 +16,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
     # A person at Prism: the admission path every case here models.
     ctx = %Context{
+      instance: SuiteBoot.instance(),
       user_id: "loader_test_user",
       athanor_id: "ath_test",
       scope: :athanor,
@@ -428,7 +430,7 @@ defmodule Sanctum.Consent.LoaderTest do
     test "a share row is read live as the person is offered it, its source held to its digest" do
       terry = Arca.Test.Shares.owner!()
       alice = Arca.Test.Shares.owner!()
-      server = Prima.Actor.system()
+      server = Prima.Actor.system(SuiteBoot.instance())
 
       {:ok, traders} =
         Arca.SharedThreads.create(server, %{title: "Traders", created_by: terry.user.id})
@@ -447,6 +449,7 @@ defmodule Sanctum.Consent.LoaderTest do
 
       person =
         Context.build(
+          instance: SuiteBoot.instance(),
           user_id: alice.user.id,
           athanor_id: alice.athanor.id,
           permissions: Context.person_permissions(),

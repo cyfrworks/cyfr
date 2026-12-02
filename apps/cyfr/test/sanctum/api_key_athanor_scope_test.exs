@@ -11,6 +11,8 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
 
   alias Sanctum.{Caller, Context, Gate, TestContext}
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     Prima.Test.RateLimiter.reset!()
@@ -36,6 +38,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
 
     built =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -48,7 +51,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
     {:ok, session} = TestContext.create_session(built)
 
     {:ok, session_ctx} =
-      Caller.establish(session.token, focus: a.id, refresh: false, entry: :loopback)
+      Caller.establish(instance(), session.token, focus: a.id, refresh: false, entry: :loopback)
 
     name = "scope-key-#{n}"
     opts = %{name: name}
@@ -61,7 +64,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
       })
 
     {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
-    {:ok, key_ctx} = Caller.establish({:api_key, raw})
+    {:ok, key_ctx} = Caller.establish(instance(), {:api_key, raw})
 
     {:ok, user: user, a: a, b: b, raw: raw, key_ctx: key_ctx, session_ctx: session_ctx}
   end
@@ -84,7 +87,9 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
     assert Context.refocus(key_ctx, b.id) == {:error, :not_found}
     assert Context.focus(key_ctx, Prima.UUID7.generate_id("ath")) == {:error, :not_found}
     # A key's context is its row's athanor whatever focus is asked for.
-    assert {:ok, %{athanor_id: athanor_id}} = Caller.establish({:api_key, raw}, focus: b.id)
+    assert {:ok, %{athanor_id: athanor_id}} =
+             Caller.establish(instance(), {:api_key, raw}, focus: b.id)
+
     assert athanor_id == a.id
   end
 
@@ -133,7 +138,7 @@ defmodule Sanctum.ApiKeyAthanorScopeTest do
   end
 
   test "revalidation keeps the key in its athanor", %{a: a, raw: raw} do
-    {:ok, key_ctx} = Caller.establish({:api_key, raw})
+    {:ok, key_ctx} = Caller.establish(instance(), {:api_key, raw})
     assert {:ok, revalidated} = Sanctum.Tenancy.revalidate(key_ctx)
     assert revalidated.athanor_id == a.id
     assert Context.key_bound?(revalidated)

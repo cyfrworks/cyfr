@@ -63,6 +63,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
   defp session_ctx(user, athanor) do
     built =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         email: user.email,
         provider: "passkey",
@@ -75,10 +76,16 @@ defmodule Sanctum.Providers.ConfirmationTest do
     {:ok, session} = TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     ctx
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp call(ctx, tool \\ "confirmation", action, args),
     do: Sanctum.Gate.call_external(tool, ctx, Map.put(args, "action", action))
@@ -450,7 +457,7 @@ defmodule Sanctum.Providers.ConfirmationTest do
         })
 
       {:ok, %{api_key: raw}} = Sanctum.ApiKey.create(issuing, opts)
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw})
+      {:ok, key_ctx} = Sanctum.Caller.establish(instance(), {:api_key, raw})
 
       message = %Prima.MCP.Message{
         type: :request,

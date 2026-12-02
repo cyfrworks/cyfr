@@ -411,11 +411,9 @@ defmodule Compendium.Registry.ClientSyncTest do
         Path.join(System.tmp_dir!(), "cyfr_registry_stale_#{System.unique_integer([:positive])}")
 
       File.mkdir_p!(root)
-      original_base = Application.get_env(:arca, :base_path)
-      Application.put_env(:arca, :base_path, root)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, root})
 
       on_exit(fn ->
-        restore_env(:arca, :base_path, original_base)
         File.rm_rf!(root)
       end)
 

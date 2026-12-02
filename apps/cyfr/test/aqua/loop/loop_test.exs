@@ -2793,10 +2793,14 @@ defmodule Aqua.LoopTest do
         [:cyfr, :sanctum, :decision, :admitted],
         fn _event, _measurements, %{tool: tool, action: action}, _config ->
           if {tool, action} == {"crew", "list"} and not Agent.get_and_update(once, &{&1, true}) do
+            # The decision is told in a process bound to no CYFR: the edit
+            # binds to the test's.
             :ok =
-              Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, profile_id,
-                blob_digest: "sha256:" <> String.duplicate("0", 64)
-              )
+              Arca.Instance.bind(ctx.instance, fn ->
+                Sanctum.Test.ConsentFixtures.hand_edit_head!(ctx, profile_id,
+                  blob_digest: "sha256:" <> String.duplicate("0", 64)
+                )
+              end)
           end
         end,
         nil

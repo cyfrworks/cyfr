@@ -402,6 +402,7 @@ defmodule PrismWeb.TopbarLiveTest do
       assert render(bar) =~ "In-flight requests (0)"
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+        instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id,
         schedule_id: "sch_or_feed_1",
         kind: unquote(kind),

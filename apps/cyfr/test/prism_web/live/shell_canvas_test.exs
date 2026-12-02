@@ -535,7 +535,6 @@ defmodule PrismWeb.ShellCanvasTest do
   defp layout_notes(view),
     do: length(Regex.scan(~r/data-canvas-layout="unavailable"/, render(view)))
 
-
   # A claimant runs, as a deployment's does, and this member holds its
   # slot: the umbrella's test configuration runs none.
   defp claimant! do
@@ -714,7 +713,9 @@ defmodule PrismWeb.ShellCanvasTest do
       assert {:ok, %{frame_id: frame_id, mode: :live}} =
                Sanctum.TinctureAuth.verify_frame_credential(
                  Arca.Test.SuiteBoot.instance(),
-                 reply["credential"], entry: :loopback)
+                 reply["credential"],
+                 entry: :loopback
+               )
 
       assert frame_id == main.id
       refute render(view) =~ reply["credential"]

@@ -20,6 +20,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Arca.Test.SuiteBoot
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Prima.Authority.Transition
@@ -48,6 +49,7 @@ defmodule Sanctum.Consent.LoaderSelectionTest do
     Arca.Test.Sandbox.setup!(tags)
 
     ctx = %Context{
+      instance: SuiteBoot.instance(),
       user_id: "loader_selection_user",
       athanor_id: "ath_test",
       scope: :athanor,

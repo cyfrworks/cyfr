@@ -91,12 +91,9 @@ defmodule Cyfr.AdmissionOriginTest do
   }
 
   setup do
-    # The device channel's connect resolves its CYFR first: the suite's,
-    # which every fixture here writes into.
-    CyfrWeb.ServedInstance.serve(
-      acquire: fn _route, _served -> {:ok, Arca.Test.SuiteBoot.instance()} end
-    )
-
+    # The device channel's connect resolves its CYFR first: the configured
+    # resolver answers the loopback listener with the suite's, which every
+    # fixture here writes into.
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     _athanor = Sanctum.TestContext.athanor!()

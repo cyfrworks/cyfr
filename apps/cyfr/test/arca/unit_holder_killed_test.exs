@@ -61,7 +61,7 @@ defmodule Arca.UnitHolderKilledTest do
       Path.join(System.tmp_dir!(), "unit_holder_killed_#{System.unique_integer([:positive])}")
 
     previous =
-      for key <- [:base_path, :seed_path, :storage_adapter],
+      for key <- [:test_storage, :seed_path, :test_storage_adapter],
           do: {key, Application.fetch_env(:arca, key)}
 
     on_exit(fn ->
@@ -78,9 +78,9 @@ defmodule Arca.UnitHolderKilledTest do
     end)
 
     File.mkdir_p!(Path.join(base, "seed"))
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Application.put_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
-    Application.put_env(:arca, :storage_adapter, Park)
+    Application.put_env(:arca, :test_storage_adapter, Park)
     {:ok, actor: Sanctum.Context.actor(Sanctum.TestContext.local())}
   end
 

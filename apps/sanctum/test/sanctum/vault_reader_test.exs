@@ -34,7 +34,7 @@ defmodule Sanctum.VaultReaderTest do
     aad = CipherAAD.vault_entry(ctx.athanor_id, id, hint)
 
     {:ok, json} = Payload.encode_material(fields, Map.get(over, :oauth))
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
     attrs = %{
       id: id,
@@ -187,26 +187,43 @@ defmodule Sanctum.VaultReaderTest do
                VaultReader.fetch(foreign, %{resource | entry_id: "vlt_nonexistent"}, @dispense)
 
       assert {:error, :not_found} =
-               VaultReader.unseal_for("ath_other", "a-only", "https://api.example.com/mcp")
-
-      assert {:error, :not_found} = VaultReader.unseal_disclosed("ath_other", "a-only")
+               VaultReader.unseal_for(
+                 ctx.instance,
+                 "ath_other",
+                 "a-only",
+                 "https://api.example.com/mcp"
+               )
 
       assert {:error, :not_found} =
-               VaultReader.usable("ath_other", resource.entry_id, resource.binding_digest)
+               VaultReader.unseal_disclosed(ctx.instance, "ath_other", "a-only")
+
+      assert {:error, :not_found} =
+               VaultReader.usable(
+                 ctx.instance,
+                 "ath_other",
+                 resource.entry_id,
+                 resource.binding_digest
+               )
 
       # The same reads inside the owning athanor still answer.
       assert {:ok, %{"k" => "v"}} = VaultReader.fetch(ctx, resource, @dispense)
 
       assert {:ok, %{"k" => "v"}} =
-               VaultReader.unseal_for(ctx.athanor_id, "a-only", "https://api.example.com/mcp")
+               VaultReader.unseal_for(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 "a-only",
+                 "https://api.example.com/mcp"
+               )
 
-      assert {:ok, %{"k" => "v"}} = VaultReader.unseal_disclosed(ctx.athanor_id, "a-only")
+      assert {:ok, %{"k" => "v"}} =
+               VaultReader.unseal_disclosed(ctx.instance, ctx.athanor_id, "a-only")
     end
 
     test "a payload with unknown keys is refused at decode", %{ctx: ctx} do
       id = Prima.UUID7.generate_id("vlt")
       aad = CipherAAD.vault_entry(ctx.athanor_id, id, "")
-      {:ok, sealed} = Sanctum.Cipher.encrypt(~s({"v":3,"fields":{},"extra":1}), aad)
+      {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, ~s({"v":3,"fields":{},"extra":1}), aad)
 
       {:ok, entry} =
         Arca.VaultStorage.put(actor(ctx), %{
@@ -501,7 +518,7 @@ defmodule Sanctum.VaultReaderTest do
     end
   end
 
-  describe "unseal_for/3 — an http server's header entry" do
+  describe "unseal_for/4 — an http server's header entry" do
     # Its sealed bytes replaced by ones that would not open: a refusal that
     # came after an unseal would say so instead.
     defp unopenable!(entry) do
@@ -517,7 +534,12 @@ defmodule Sanctum.VaultReaderTest do
       {entry, _resource} = mint_material_entry(ctx, %{"k" => "v"}, %{name: "hdr"})
 
       assert {:ok, %{"k" => "v"}} =
-               VaultReader.unseal_for(ctx.athanor_id, "hdr", "https://api.example.com/mcp")
+               VaultReader.unseal_for(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 "hdr",
+                 "https://api.example.com/mcp"
+               )
 
       assert %DateTime{} = last_used_at(ctx, entry)
     end
@@ -548,7 +570,7 @@ defmodule Sanctum.VaultReaderTest do
             "not a url"
           ] do
         assert {:error, :destination_mismatch} =
-                 VaultReader.unseal_for(ctx.athanor_id, "openai-key", url),
+                 VaultReader.unseal_for(ctx.instance, ctx.athanor_id, "openai-key", url),
                url
       end
 
@@ -557,6 +579,7 @@ defmodule Sanctum.VaultReaderTest do
       # Inside the destination, the same row is read, and its bytes do not open.
       assert {:error, :unseal_failed} =
                VaultReader.unseal_for(
+                 ctx.instance,
                  ctx.athanor_id,
                  "openai-key",
                  "https://api.openai.com/v1/mcp"
@@ -570,10 +593,20 @@ defmodule Sanctum.VaultReaderTest do
       })
 
       assert {:ok, %{"k" => "v"}} =
-               VaultReader.unseal_for(ctx.athanor_id, "wild", "https://mcp.example.com/mcp")
+               VaultReader.unseal_for(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 "wild",
+                 "https://mcp.example.com/mcp"
+               )
 
       assert {:error, :destination_mismatch} =
-               VaultReader.unseal_for(ctx.athanor_id, "wild", "https://example.com/mcp")
+               VaultReader.unseal_for(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 "wild",
+                 "https://example.com/mcp"
+               )
     end
 
     test "an attach-only entry is attached to its destination: a header is no disclosure",
@@ -581,25 +614,33 @@ defmodule Sanctum.VaultReaderTest do
       mint_material_entry(ctx, %{"k" => "v"}, %{name: "attached", attach_only: true})
 
       assert {:ok, %{"k" => "v"}} =
-               VaultReader.unseal_for(ctx.athanor_id, "attached", "https://api.example.com/mcp")
+               VaultReader.unseal_for(
+                 ctx.instance,
+                 ctx.athanor_id,
+                 "attached",
+                 "https://api.example.com/mcp"
+               )
     end
 
     test "a missing or inactive entry is refused", %{ctx: ctx} do
       mint_material_entry(ctx, %{"k" => "v"}, %{name: "revoked", status: "revoked"})
       url = "https://api.example.com/mcp"
 
-      assert {:error, :not_found} = VaultReader.unseal_for(ctx.athanor_id, "absent", url)
+      assert {:error, :not_found} =
+               VaultReader.unseal_for(ctx.instance, ctx.athanor_id, "absent", url)
 
       assert {:error, {:entry_unavailable, "revoked"}} =
-               VaultReader.unseal_for(ctx.athanor_id, "revoked", url)
+               VaultReader.unseal_for(ctx.instance, ctx.athanor_id, "revoked", url)
     end
   end
 
-  describe "unseal_disclosed/2 — a stdio backend's env entry" do
+  describe "unseal_disclosed/3 — a stdio backend's env entry" do
     test "answers a disclosed entry's fields", %{ctx: ctx} do
       {entry, _resource} = mint_material_entry(ctx, %{"k" => "v"}, %{name: "env"})
 
-      assert {:ok, %{"k" => "v"}} = VaultReader.unseal_disclosed(ctx.athanor_id, "env")
+      assert {:ok, %{"k" => "v"}} =
+               VaultReader.unseal_disclosed(ctx.instance, ctx.athanor_id, "env")
+
       assert %DateTime{} = last_used_at(ctx, entry)
     end
 
@@ -611,7 +652,7 @@ defmodule Sanctum.VaultReaderTest do
       before = last_used_at(ctx, entry)
 
       assert {:error, :disclosure_refused} =
-               VaultReader.unseal_disclosed(ctx.athanor_id, "attach-only")
+               VaultReader.unseal_disclosed(ctx.instance, ctx.athanor_id, "attach-only")
 
       assert last_used_at(ctx, entry) == before
     end
@@ -619,10 +660,11 @@ defmodule Sanctum.VaultReaderTest do
     test "a missing or inactive entry is refused", %{ctx: ctx} do
       mint_material_entry(ctx, %{"k" => "v"}, %{name: "revoked-env", status: "revoked"})
 
-      assert {:error, :not_found} = VaultReader.unseal_disclosed(ctx.athanor_id, "absent")
+      assert {:error, :not_found} =
+               VaultReader.unseal_disclosed(ctx.instance, ctx.athanor_id, "absent")
 
       assert {:error, {:entry_unavailable, "revoked"}} =
-               VaultReader.unseal_disclosed(ctx.athanor_id, "revoked-env")
+               VaultReader.unseal_disclosed(ctx.instance, ctx.athanor_id, "revoked-env")
     end
   end
 
@@ -651,14 +693,17 @@ defmodule Sanctum.VaultReaderTest do
     end
   end
 
-  describe "usable/3" do
+  describe "usable/4" do
     # A store that cannot answer is not an entry that does not exist: a
     # consent read through it would tell the person the entry is gone.
     @tag :capture_log
     test "a store that cannot answer is unavailable; a row it does not hold is not found",
          %{ctx: ctx} do
       {entry, resource} = mint_material_entry(ctx, %{"k" => "v"})
-      usable = fn id -> VaultReader.usable(ctx.athanor_id, id, resource.binding_digest) end
+
+      usable = fn id ->
+        VaultReader.usable(ctx.instance, ctx.athanor_id, id, resource.binding_digest)
+      end
 
       assert {:ok, %{id: id}} = usable.(entry.id)
       assert id == entry.id
