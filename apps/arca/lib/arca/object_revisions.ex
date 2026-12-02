@@ -1569,7 +1569,7 @@ defmodule Arca.ObjectRevisions do
     case Arca.Storage.configured_adapter() do
       Arca.Overlay ->
         raise ArgumentError,
-              ":storage_adapter must name a real adapter (Local or S3) — " <>
+              "the storage adapter must be a real one (Local or S3) — " <>
                 "Arca.Overlay is the decorator the facade already wraps around it"
 
       adapter ->

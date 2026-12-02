@@ -228,9 +228,9 @@ reaches them on the **running server** through the release: the value is
 written, announced, and reaches the server as a change on the Settings
 page does.
 
-    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list())'
-    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(), "session_ttl_hours", "24"))'
-    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(), "session_ttl_hours"))'
+    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.list(hd(Cyfr.Instances.open_instances())))'
+    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.set(Sanctum.system_context(hd(Cyfr.Instances.open_instances())), "session_ttl_hours", "24"))'
+    bin/cyfr rpc 'IO.inspect(Cyfr.Platform.Settings.reset(Sanctum.system_context(hd(Cyfr.Instances.open_instances())), "session_ttl_hours"))'
 
 A write names the revision it was made against or reads the current
 one, and a key the environment pins is refused (`{:error, :pinned}`).
