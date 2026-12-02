@@ -674,7 +674,9 @@ defmodule Opus.Host do
   #
   # A report names no CYFR until the wire does (S3): each open CYFR whose
   # opening acts settles the attempts its file holds, and stops the
-  # attempt processes open in it.
+  # attempt processes open in it. Every CYFR is walked whatever one of
+  # them answers; one whose store failed answers the report unavailable,
+  # and the worker sends it again.
   def runner_exited(report, runner, attempts, refusal, memory) do
     holder = %{
       service_id: report.service,
@@ -687,16 +689,17 @@ defmodule Opus.Host do
 
     Cyfr.Instances.open_instances()
     |> Enum.filter(&match?({:ok, _activation}, Arca.ControlPlane.owner(&1)))
-    |> Enum.reduce_while(:ok, fn instance, :ok ->
+    |> Enum.map(fn instance ->
       case Lapse.dispatched(instance, report.service, report.boot, runner, attempts, memory) do
         :ok ->
           Enum.each(attempts, &Attempt.stop_unclosed(instance, &1, holder))
-          {:cont, :ok}
+          :ok
 
         {:error, _reason} = refused ->
-          {:halt, refused}
+          refused
       end
     end)
+    |> Enum.find(:ok, &match?({:error, _reason}, &1))
   end
 
   # Reached from `events_report/2` once the report has verified and its

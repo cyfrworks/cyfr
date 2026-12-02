@@ -313,12 +313,15 @@ defmodule Opus.Events do
 
   def start_link({instance, execution_id, athanor_id}) do
     GenServer.start_link(__MODULE__, {instance, execution_id, athanor_id},
-      name: via(execution_id)
+      name: via(instance, execution_id)
     )
   end
 
-  defp via(execution_id) do
-    {:via, Registry, {Opus.Events.Registry, execution_id}}
+  # A buffer serves the one opening that started it: a run of the same id
+  # in another CYFR, or in a later opening of this one while an ended
+  # opening's buffer idles, starts a buffer of its own.
+  defp via(%Prima.Instance{} = instance, execution_id) do
+    {:via, Registry, {Opus.Events.Registry, {instance, execution_id}}}
   end
 
   @impl true
@@ -453,7 +456,7 @@ defmodule Opus.Events do
   end
 
   defp ensure_buffer(instance, execution_id, athanor_id) do
-    case GenServer.whereis(via(execution_id)) do
+    case GenServer.whereis(via(instance, execution_id)) do
       pid when is_pid(pid) ->
         {:ok, pid}
 

@@ -187,7 +187,7 @@ defmodule Opus.AttemptAbandonedTest do
   # it stops the children: its terminal event is held in the parent's
   # event buffer until the canceller is gone.
   defp cancel_dying_after_row!(parent) do
-    [{buffer, _}] = Registry.lookup(Opus.Events.Registry, parent.execution_id)
+    [{buffer, _}] = Registry.lookup(Opus.Events.Registry, {instance(), parent.execution_id})
     on_exit(fn -> if Process.alive?(buffer), do: :sys.resume(buffer) end)
     :ok = :sys.suspend(buffer)
 
