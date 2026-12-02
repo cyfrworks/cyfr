@@ -165,12 +165,12 @@ type Machine struct {
 	// clear ends what is left of the machine's uid and removes its folder
 	// (runRetire), at its end.
 	clear func() error
-	// mu guards how the machine ended: asked is that End or Kill began
-	// it, exited that the VMM's stage was reaped, and how what End, Kill
-	// or the waiter recorded first.
+	// mu guards how the machine ended: exited is that the VMM's stage was
+	// reaped, acked that an End read EndAck, and how is what Kill or the
+	// waiter recorded first.
 	mu     sync.Mutex
-	asked  bool
 	exited bool
+	acked  bool
 	how    Ended
 	// What the end found, once done has closed: what it could not clear,
 	// the processes left in the group, and the group's processor time.
@@ -471,28 +471,25 @@ func (m *Machine) route(conn *os.File, fn func(uid int, netns, udp, tcp, nl *os.
 	return nil
 }
 
-// wait is the VMM's waiter: once its stage is reaped it clears what the
-// machine held, whoever ended it, and records an end that neither End nor
-// Kill began as the VMM's own exit, before Done closes.
+// wait is the VMM's waiter: once its stage is reaped it records how the
+// machine ended, waiting for nothing, and clears what it held, whoever
+// ended it, before Done closes, so HowEnded is never empty once Done has:
+// killed where Kill came first, acknowledged where an End had read EndAck,
+// its own exit otherwise. An acknowledgement End reads only after the VMM
+// was reaped reads as its own exit.
 func (m *Machine) wait() {
 	<-m.stage.Done()
 	m.mu.Lock()
 	m.exited = true
-	if !m.asked {
+	if m.how == "" {
 		m.how = EndOwnExit
+		if m.acked {
+			m.how = EndAcknowledged
+		}
 	}
 	m.mu.Unlock()
 	m.remove()
 	close(m.done)
-}
-
-// settle records how the machine ended unless an end is recorded already.
-func (m *Machine) settle(how Ended) {
-	m.mu.Lock()
-	if m.how == "" {
-		m.how = how
-	}
-	m.mu.Unlock()
 }
 
 // ID is the machine's own, which names its folder.
@@ -551,7 +548,6 @@ func (m *Machine) Kill() {
 	if !m.exited && m.how == "" {
 		m.how = EndKilled
 	}
-	m.asked = true
 	m.mu.Unlock()
 	m.stage.Kill(false)
 	<-m.done
@@ -838,14 +834,13 @@ const (
 // End asks the guest's first process to end the machine: its keeper stops,
 // ending every role and space, and the guest resets. Within d the end is
 // acknowledged and the VMM exits, or the VMM has exited of its own, or it
-// is killed; End says which.
+// is killed; End says which, from what it read itself: an end whose
+// acknowledgement it read and whose VMM exited by itself is acknowledged,
+// though the waiter, reaping the VMM before End's read, recorded its own
+// exit (HowEnded).
 func (m *Machine) End(d time.Duration) Ended {
-	m.mu.Lock()
-	m.asked = true
-	m.mu.Unlock()
 	select {
 	case <-m.done:
-		m.settle(EndOwnExit)
 		return m.HowEnded()
 	default:
 	}
@@ -855,21 +850,25 @@ func (m *Machine) End(d time.Duration) Ended {
 		_ = conn.SetReadDeadline(deadline)
 		answer := make([]byte, len(EndAck))
 		_, err := io.ReadFull(conn, answer)
-		acked = err == nil && string(answer) == EndAck
+		if err == nil && string(answer) == EndAck {
+			acked = true
+			m.mu.Lock()
+			m.acked = true
+			m.mu.Unlock()
+		}
 		_ = conn.Close()
 	}
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
 	case <-m.done:
-		if acked {
-			m.settle(EndAcknowledged)
-		}
 	case <-timer.C:
 		m.Kill()
 	}
-	m.settle(EndOwnExit)
-	return m.HowEnded()
+	if how := m.HowEnded(); how != EndOwnExit || !acked {
+		return how
+	}
+	return EndAcknowledged
 }
 
 // Control is the host's control connection to the guest: the relay's
