@@ -1486,7 +1486,8 @@ defmodule Arca.ExecutionTakeoverTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   setup do
@@ -1526,7 +1527,12 @@ defmodule Arca.ExecutionTakeoverTest do
     # A claimant runs, as a deployment's does, and this member holds its
     # slot under a lease long enough for the case's own setup.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot_a", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+
+    # The opening's checks have passed: it is the owner claims are made for.
+    :ok = ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end
@@ -1610,7 +1616,7 @@ defmodule Arca.ExecutionTakeoverTest do
     # Claimed as this boot, the boot admission starts an occurrence for.
     # A bound under which the cursor put a minute back is an ordinary due time.
     cadence = %{next_after: fn _instant -> {:ok, next} end, missed_bound_ms: :timer.hours(1)}
-    {:ok, occurrence} = ScheduleOccurrences.claim(feed, Arca.ControlPlane.owner!(), cadence)
+    {:ok, occurrence} = ScheduleOccurrences.claim(feed, Arca.Test.SuiteBoot.activation(), cadence)
     {feed, occurrence}
   end
 

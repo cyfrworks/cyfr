@@ -51,7 +51,7 @@ defmodule Arca.PairedClientsTest do
     # A claimant runs, and this member holds its slot.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-pcl-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
     athanor = "ath_pcl_#{System.unique_integer([:positive])}"
     {:ok, actor: Prima.Actor.in_athanor(athanor), slot: slot}
@@ -713,7 +713,9 @@ defmodule Arca.PairedClientsRaceTest do
     end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, _slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot", 60_000) end)
+
+    {:ok, _slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
   end
 
   defp attrs(user_id, key) do

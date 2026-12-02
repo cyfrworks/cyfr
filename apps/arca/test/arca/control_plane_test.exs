@@ -516,8 +516,14 @@ defmodule Arca.ControlPlaneTest do
       node: node
     } do
       claimed_here(true)
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       assert {:ok, ^slot} = assert_queries(0, fn -> ControlPlane.member_slot() end)
+
+      # A slot of an activation that is not the open instance's is not this
+      # opening's, though it stands.
+      :ok = ControlPlane.record_slot(%{slot | owner: "boot_other"})
+      assert {:error, :not_owner} = ControlPlane.member_slot()
+      :ok = ControlPlane.record_slot(slot)
 
       # Its own countdown ran out: no slot to name, whatever the row says.
       :ok = ControlPlane.record(:lost)
@@ -899,7 +905,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     test = self()
 
     holders =

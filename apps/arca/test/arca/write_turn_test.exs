@@ -519,7 +519,7 @@ defmodule Arca.WriteTurnLockTest do
   test "a holder killed inside the driver: its native call is cancelled and a renewal " <>
          "behind it succeeds within the lease",
        %{node: node} do
-    {:ok, _} = ControlPlane.take(node, "boot_a", 5_000)
+    {:ok, _} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 5_000)
     {:held, standing} = :persistent_term.get({Arca.ControlPlane, :standing})
     marker = -System.unique_integer([:positive])
     on_exit(fn -> delete_marker(marker) end)

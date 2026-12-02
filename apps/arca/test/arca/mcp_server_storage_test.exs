@@ -32,7 +32,7 @@ defmodule Arca.McpServerStorageTest do
 
     # The epoch's raise is published under this member's slot.
     node = "node-mcp-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     {:ok, actor: Arca.Test.Actor.local(), slot: slot}
   end
 

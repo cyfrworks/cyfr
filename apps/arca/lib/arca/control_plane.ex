@@ -18,13 +18,30 @@ defmodule Arca.ControlPlane do
 
   ## The owner
 
-  The lease's owner is an opening's activation (`Prima.Instance`), the
-  one `owner/0` answers while that opening's `Arca.Instance` runs, minted
+  The lease's owner is an opening's activation (`Prima.Instance`), minted
   at each opening and never reused. Every claimant of work that is alive
   while the lease is (an occurrence's `claimed_by`, a turn's
   `runner_id`, an attempt the control plane holds, a job claim, a budget
-  charge) names that same activation, read at each claim, so work is
-  live exactly while its activation holds the row (`live_member?/1`).
+  charge) names that same activation, so work is live exactly while its
+  activation holds the row (`live_member?/1`).
+
+  `owner/0` is the one answer to "which activation acts now". It names an
+  activation only while three things hold at once: the open
+  `Arca.Instance` is that activation's; the slot cached here is that
+  activation's and `held?/0` is true; and its owner has declared the
+  opening open (`declare_open/1`), once every check of the opening has
+  passed. So an opening that waits for the row, or holds it and has not
+  passed its own checks, has no owner, and a claimant that lives across
+  openings claims nothing for it. The opening's own steps before the
+  declaration act through the slot their take returned and
+  `member_slot/0`, which answers a slot only while it is the open
+  instance's.
+
+  Nothing an ended opening cached is read as the next one's: an
+  `Arca.Instance` clears the standing, the generation, the slot and the
+  declaration (`reset/0`) before any of its children starts, so a lease
+  process killed outright, which leaves them behind, hands the next
+  opening nothing.
 
   ## The row
 
@@ -125,6 +142,7 @@ defmodule Arca.ControlPlane do
   @standing_key {__MODULE__, :standing}
   @generation_key {__MODULE__, :generation}
   @slot_key {__MODULE__, :slot}
+  @declared_key {__MODULE__, :declared}
 
   # The name the control plane's own pool is registered under, and selected
   # by (`Arca.Repo.put_dynamic_repo/1`).
@@ -184,25 +202,34 @@ defmodule Arca.ControlPlane do
   end
 
   @doc """
-  The activation every claimant names as its owner: that of the open
-  `Arca.Instance` (`Arca.Instance.current/0`), and `:none` before any
-  opening and after it has stopped. Where a claimant runs, the lease is
-  taken under this same activation, so the slot's owner and this answer
-  are one value; a write still verifies its slot inside its own
-  transaction. A term read, like `held?/0`: claimants read it at each
-  claim, never once at their start, since they live across openings.
+  The activation that acts now: that of the open `Arca.Instance`
+  (`Arca.Instance.current/0`) while it holds the row (the cached slot is
+  its own and `held?/0` is true) and its owner has declared it open
+  (`declare_open/1`); `:none` otherwise, before any opening and after it
+  has stopped. Where no claimant runs (`claimed?/0` is false) it is the
+  open instance's activation while `held?/0` is true, so a standing
+  recorded as lost or run out (`record/1`) leaves no owner there either. A term
+  read, like `held?/0`: claimants read it at each claim, never once at
+  their start, since they live across openings; a write still verifies
+  its slot inside its own transaction.
   """
   @spec owner() :: {:ok, Prima.Instance.activation()} | :none
   def owner do
-    case Arca.Instance.current() do
-      {:ok, %Prima.Instance{activation: activation}, _target} -> {:ok, activation}
-      :none -> :none
+    with {:ok, activation} <- open_activation(),
+         true <- (not claimed?() and held?()) or (holds?(activation) and declared?(activation)) do
+      {:ok, activation}
+    else
+      _no_owner -> :none
     end
   end
 
+  @doc "Whether `activation` is the one `owner/0` answers now."
+  @spec owner?(Prima.Instance.activation()) :: boolean()
+  def owner?(activation), do: owner() == {:ok, activation}
+
   @doc """
   `owner/0`'s activation, for a claim written inside a transaction: raises
-  where no opening runs, so the transaction rolls back rather than write a
+  where no opening acts, so the transaction rolls back rather than write a
   claim no opening holds.
   """
   @spec owner!() :: Prima.Instance.activation()
@@ -213,6 +240,35 @@ defmodule Arca.ControlPlane do
       :none -> raise ArgumentError, "Arca.ControlPlane.owner!/0: no opening of this CYFR runs"
     end
   end
+
+  @doc """
+  Declare the opening of `activation` open: its owner calls it once, when
+  every check of the opening has passed, just before it opens its gate.
+  From then `owner/0` answers `activation` for as long as it holds the
+  row. `:lost` when `activation` is not the open instance's or, where a
+  claimant runs, no longer holds the row; nothing is recorded then. The
+  declaration is cleared with the rest of the cached standing: on a loss,
+  a release, and when the next `Arca.Instance` starts.
+  """
+  @spec declare_open(Prima.Instance.activation()) :: :ok | :lost
+  def declare_open(activation) when is_binary(activation) and activation != "" do
+    if open_activation() == {:ok, activation} and (not claimed?() or holds?(activation)) do
+      :persistent_term.put(@declared_key, activation)
+    else
+      :lost
+    end
+  end
+
+  defp open_activation do
+    case Arca.Instance.current() do
+      {:ok, %Prima.Instance{activation: activation}, _target} -> {:ok, activation}
+      :none -> :none
+    end
+  end
+
+  defp holds?(activation), do: held?() and match?({:ok, %{owner: ^activation}}, held())
+
+  defp declared?(activation), do: :persistent_term.get(@declared_key, nil) == activation
 
   @doc "The generation this opening holds. See the module doc."
   @spec generation() :: {:ok, pos_integer()} | :none | {:error, :unavailable}
@@ -241,24 +297,29 @@ defmodule Arca.ControlPlane do
   (`Arca.FencedPublication`, `Arca.ProvisioningClaims.claim/5`), from the
   cached standing alone — a term read, like `held?/0`. What it answers is
   the writer's claim and never the guarantee: the write's own transaction
-  verifies it live (`verify_held/1`).
+  verifies it live (`verify_held/1`). It does not wait for the
+  declaration (`declare_open/1`): the opening's own steps write through it
+  before their checks have all passed.
 
     * `{:ok, slot}` — the slot this opening won and still believes it
-      holds.
+      holds, while its owner is the open instance's activation.
     * `{:ok, :none}` — no claimant runs in this deployment (`claimed?/0`
       is false) and no slot was recorded, so there is nothing to fence.
     * `{:error, :not_owner}` — a claimant runs here and this opening
       holds no slot: before its first take, after a loss or a release, or past
-      its own countdown.
+      its own countdown; or the slot cached is not the open instance's.
   """
   @spec member_slot() :: {:ok, slot()} | {:ok, :none} | {:error, :not_owner}
   def member_slot do
-    with true <- held?(),
-         {:ok, slot} <- held() do
-      {:ok, slot}
-    else
-      :none -> if generation() == :none and not claimed?(), do: {:ok, :none}, else: not_owner()
-      false -> not_owner()
+    case {held?(), held()} do
+      {true, {:ok, %{owner: owner} = slot}} ->
+        if open_activation() == {:ok, owner}, do: {:ok, slot}, else: not_owner()
+
+      {true, :none} ->
+        if generation() == :none and not claimed?(), do: {:ok, :none}, else: not_owner()
+
+      {false, _held} ->
+        not_owner()
     end
   end
 
@@ -682,6 +743,20 @@ defmodule Arca.ControlPlane do
     :ok
   end
 
+  @doc """
+  Clear everything cached here: the standing, the generation, the slot and
+  the declaration. `Arca.Instance` calls it before any of its children
+  starts, so nothing an ended opening left behind (a lease process killed
+  outright runs no cleanup) is read as the new one's.
+  """
+  @spec reset() :: :ok
+  def reset do
+    for key <- [@standing_key, @generation_key, @slot_key, @declared_key],
+        do: :persistent_term.erase(key)
+
+    :ok
+  end
+
   # ---- internal --------------------------------------------------------------
 
   # One of the three writes: a locking transaction on the control plane's
@@ -767,6 +842,8 @@ defmodule Arca.ControlPlane do
     record(:lost)
     forget_generation()
     forget()
+    _ = :persistent_term.erase(@declared_key)
+    :ok
   end
 
   # The take, in one transaction under its write lock: the clock every

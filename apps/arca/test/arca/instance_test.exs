@@ -103,6 +103,22 @@ defmodule Arca.InstanceTest do
       assert_raise ArgumentError, ~r/no opening/, fn -> Arca.ControlPlane.owner!() end
     end
 
+    test "where no claimant runs, a standing lost or run out leaves no owner", %{dir: dir} do
+      {instance, target} = opening(dir)
+      start_supervised!({Arca.Instance, {instance, target}})
+      assert Arca.ControlPlane.owner() == {:ok, instance.activation}
+
+      :ok = Arca.ControlPlane.record(:lost)
+      assert Arca.ControlPlane.owner() == :none
+      refute Arca.ControlPlane.owner?(instance.activation)
+
+      :ok = Arca.ControlPlane.record({:held, 0})
+      assert Arca.ControlPlane.owner() == :none
+
+      :ok = Arca.ControlPlane.record({:held, 60_000})
+      assert Arca.ControlPlane.owner?(instance.activation)
+    end
+
     test "a supervisor killed outright leaves no owner behind", %{dir: dir} do
       {:ok, pid} = Arca.Instance.start_link(opening(dir))
       Process.unlink(pid)
@@ -133,6 +149,154 @@ defmodule Arca.InstanceTest do
 
       assert Arca.ControlPlane.owner() == {:ok, second.activation}
       refute second.activation == first.activation
+    end
+  end
+
+  describe "the owner where a claimant runs" do
+    setup do
+      previous = Application.fetch_env(:arca, :control_plane_claim_enabled)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:arca, :control_plane_claim_enabled, value)
+          :error -> Application.delete_env(:arca, :control_plane_claim_enabled)
+        end
+      end)
+
+      Application.put_env(:arca, :control_plane_claim_enabled, true)
+      :ok
+    end
+
+    test "a lease process killed after its renewal hands the next opening nothing it cached",
+         %{dir: dir} do
+      node = Atom.to_string(node())
+      lease_ms = 3_000
+      {first, target} = opening(dir)
+      start_supervised!({Arca.Instance, {first, target}})
+
+      # The first opening's lease process: it takes the row, renews it, and
+      # is killed outright, so nothing of it runs a cleanup.
+      test = self()
+
+      lease =
+        spawn(fn ->
+          {:ok, _slot} = Arca.ControlPlane.take(node, first.activation, lease_ms)
+          {:ok, renewed} = Arca.ControlPlane.renew(lease_ms)
+          send(test, {:renewed, renewed})
+
+          receive do
+            :never -> :ok
+          end
+        end)
+
+      assert_receive {:renewed, renewed}, 5_000
+      :ok = Arca.ControlPlane.declare_open(first.activation)
+      assert Arca.ControlPlane.owner() == {:ok, first.activation}
+
+      ref = Process.monitor(lease)
+      Process.exit(lease, :kill)
+      assert_receive {:DOWN, ^ref, :process, ^lease, :killed}
+      :ok = stop_supervised!(Arca.Instance)
+
+      second = %Prima.Instance{first | activation: Prima.Instance.new_activation()}
+      start_supervised!({Arca.Instance, {second, target}})
+
+      # Nothing the killed process cached is the second opening's.
+      assert Arca.ControlPlane.held() == :none
+      refute Arca.ControlPlane.held?()
+
+      # The first opening's row still stands: the second waits for it, and
+      # meanwhile nothing names an owner or a slot.
+      assert {:busy, %{owner: owner}} = Arca.ControlPlane.take(node, second.activation, lease_ms)
+      assert owner == first.activation
+      assert Arca.ControlPlane.owner() == :none
+      assert Arca.ControlPlane.member_slot() == {:error, :not_owner}
+      refute Arca.ControlPlane.owner?(first.activation)
+      assert Arca.ControlPlane.declare_open(second.activation) == :lost
+
+      # A write of the first opening's lease process that landed after the
+      # clearing leaves its slot cached: still not the second opening's.
+      :ok = Arca.ControlPlane.record_slot(renewed)
+      :ok = Arca.ControlPlane.record({:held, lease_ms})
+      assert Arca.ControlPlane.owner() == :none
+      assert Arca.ControlPlane.member_slot() == {:error, :not_owner}
+      assert Arca.ControlPlane.declare_open(second.activation) == :lost
+
+      slot = take_once_free(node, second.activation, lease_ms, 100)
+      assert slot.owner == second.activation
+
+      # Won, and not yet declared open: the slot is the opening's own, and
+      # no claimant has an owner to claim for.
+      assert Arca.ControlPlane.member_slot() == {:ok, slot}
+      assert Arca.ControlPlane.owner() == :none
+
+      assert Arca.ControlPlane.declare_open(first.activation) == :lost
+      assert Arca.ControlPlane.declare_open(second.activation) == :ok
+      assert Arca.ControlPlane.owner() == {:ok, second.activation}
+      assert Arca.ControlPlane.owner?(second.activation)
+      refute Arca.ControlPlane.owner?(first.activation)
+    end
+  end
+
+  describe "a refused second opening" do
+    setup do
+      previous = Application.fetch_env(:arca, :control_plane_claim_enabled)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:arca, :control_plane_claim_enabled, value)
+          :error -> Application.delete_env(:arca, :control_plane_claim_enabled)
+        end
+      end)
+
+      Application.put_env(:arca, :control_plane_claim_enabled, true)
+      :ok
+    end
+
+    test "leaves the live opening's owner, standing and slot as they were", %{dir: dir} do
+      {live, target} = opening(dir)
+      start_supervised!({Arca.Instance, {live, target}})
+      {:ok, slot} = Arca.ControlPlane.take(Atom.to_string(node()), live.activation, 60_000)
+      :ok = Arca.ControlPlane.declare_open(live.activation)
+
+      answers = fn ->
+        {Arca.ControlPlane.owner(), Arca.ControlPlane.held?(), Arca.ControlPlane.member_slot()}
+      end
+
+      before = answers.()
+      assert before == {{:ok, live.activation}, true, {:ok, slot}}
+
+      # Another CYFR's opening of the live file.
+      {other, _} = opening(dir)
+      assert Arca.Instance.start_link({other, target}) == {:error, :wrong_instance}
+      assert answers.() == before
+
+      # A file of its own, which passes every check, while one opening runs.
+      {another, elsewhere} = opening(dir, "elsewhere.db")
+      assert {:error, {:already_started, _pid}} = Arca.Instance.start_link({another, elsewhere})
+      assert answers.() == before
+
+      # The same file again, now of another schema.
+      write_meta(elsewhere.database, "schema_fingerprint", "another")
+
+      assert {:error, {:wrong_schema, _sentence}} =
+               Arca.Instance.start_link({another, elsewhere})
+
+      assert answers.() == before
+    end
+  end
+
+  # The take, once the row it waits behind has run out on the database's
+  # clock.
+  defp take_once_free(node, activation, lease_ms, rounds) when rounds > 0 do
+    case Arca.ControlPlane.take(node, activation, lease_ms) do
+      {:ok, slot} ->
+        slot
+
+      {:busy, _row} ->
+        # sleep-ok: the predecessor's lease runs out on the database's clock, which no event marks.
+        Process.sleep(100)
+        take_once_free(node, activation, lease_ms, rounds - 1)
     end
   end
 
