@@ -241,8 +241,10 @@ defmodule Prism.TinctureRegistry do
   # Only an opening that still acts writes: an ended one's reads cannot
   # reach the file, and the rows and marker under its CYFR's id are a
   # later opening's. A read that could not answer, its file closing under
-  # it or its store failing, leaves the rows and writes no marker, so the
-  # next read scans again; only an athanor archived or gone loses its rows.
+  # it or its store failing, leaves the rows and writes no marker: with no
+  # marker yet the next read scans again, and with an earlier one the last
+  # good scan is listed until the epoch moves. Only an athanor archived or
+  # gone loses its rows.
   defp scan_athanor_into(
          table,
          %Prima.Instance{activation: activation} = instance,
