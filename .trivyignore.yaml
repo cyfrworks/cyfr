@@ -14,26 +14,21 @@
 # .github/workflows/release.yml, which runs before an image is published.
 # Every other fixable HIGH or CRITICAL still fails those jobs.
 #
-# Seven live in npm's bundled dependencies, pinned by npm's lockfile. The
-# image's npm is the one Node 24.22.1 bundles: 11.19.1, measured
-# (2026-12-02) carrying brace-expansion 5.0.9, undici 6.28.0 and tar
-# 7.5.22. Node 24.23.0, the newest Node 24 LTS, bundles npm 11.21.3, and
-# npm 12.2.3 is the newest release: both measured the same day carrying
-# brace-expansion 5.0.12, undici 6.29.1 and tar 7.5.22, and every npm
-# release names tar ^7.5.22 or older. npm's own dependencies name
-# make-fetch-happen and npm-registry-fetch for its fetches and not undici,
-# which a bundled dependency carries.
+# One lives in npm's bundled dependencies, pinned by npm's lockfile. The
+# image's npm is the one Node 24.23.0, the newest Node 24 LTS, bundles:
+# 11.21.3, measured (2026-12-02) carrying tar 7.5.22. npm 12.2.3, the
+# newest release, was measured the same day carrying tar 7.5.22, and no
+# npm release bundles tar 8.
 # Patching a dependency inside npm's own tree is not something an image
 # should do to itself, and npm cannot be removed —
 # the backends service launches its backends through `npx` and the builds
 # service installs a tincture's dependencies with `npm install`, so npm is
 # runtime code in both rather than build tooling.
 #
-# What reaches them is a package a stdio server's backend command names, or
+# What reaches it is a package a stdio server's backend command names, or
 # a tincture's own package.json, and running that package's code is
 # arbitrary execution by design, under a pooled uid of its own. A denial of
-# service, or a parser disagreeing about an address, sits below what that
-# caller already commands.
+# service sits below what that caller already commands.
 #
 # One lives in the cosign binary the server image carries to verify a
 # component's signature (scripts/cosign.sh installs the release binary by
@@ -52,75 +47,16 @@
 # CRITICAL finding.
 
 vulnerabilities:
-  # brace-expansion 5.0.9: denial of service on crafted brace patterns,
-  # through stack exhaustion (fixed at 5.0.10) and through nested patterns
-  # (fixed at 5.0.11); npm 12.2.1 bundles 5.0.12. Lift once the npm the
-  # image's Node bundles carries 5.0.11 or later.
-  - id: CVE-2026-102276
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/lib/node_modules/npm/node_modules/brace-expansion/package.json"
-    statement: npm's bundled brace-expansion; the npm Node 24 LTS bundles does not ship the fix.
-  - id: CVE-2026-102278
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/lib/node_modules/npm/node_modules/brace-expansion/package.json"
-    statement: npm's bundled brace-expansion; the npm Node 24 LTS bundles does not ship the fix.
-
-  # undici 6.28.0: denial of service on an unrequested WebSocket
-  # subprotocol, fixed at 6.28.1; npm 12.2.1 bundles 6.29.0. Lift once the
-  # npm the image's Node bundles carries 6.28.1 or later.
-  - id: CVE-2026-19534
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/lib/node_modules/npm/node_modules/undici/package.json"
-    statement: npm's bundled undici; the npm Node 24 LTS bundles does not ship the fix.
-
-  # undici 6.28.0: denial of service through an unhandled error on a
-  # response with excessive content-encodings. Fixed at 6.29.1, which no
-  # npm release bundles (12.2.1 carries 6.29.0). Lift once the npm the
-  # image's Node bundles carries 6.29.1 or later.
-  - id: CVE-2026-109869
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/lib/node_modules/npm/node_modules/undici/package.json"
-    statement: npm's bundled undici; no npm release ships the fix.
-
-  # undici 6.28.0: TLS options dropped from an Agent's connections, so a
-  # certificate check can be bypassed (CVE-2026-109383), and a denial of
-  # service through TLS renegotiation with a mismatched certificate
-  # (CVE-2026-87018). Both fixed at 6.29.1, which no npm release bundles
-  # (12.2.1 carries 6.29.0). Only a package that names npm's bundled undici
-  # runs it, and a tincture's install is held to its lockfile's integrity
-  # hashes. Lift once the npm the image's Node bundles carries 6.29.1 or
-  # later.
-  - id: CVE-2026-109383
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/lib/node_modules/npm/node_modules/undici/package.json"
-    statement: npm's bundled undici; no npm release ships the fix.
-  - id: CVE-2026-87018
-    # owner: @moonmoon69
-    expired_at: 2027-01-15
-    paths:
-      - "usr/local/lib/node_modules/npm/node_modules/undici/package.json"
-    statement: npm's bundled undici; no npm release ships the fix.
-
   # tar 7.5.22: denial of service, node-tar's UnpackSync never completing
   # a sync-stream extraction, fixed at 8.0.0, which no npm release bundles
-  # (12.2.3 and 11.21.3 carry 7.5.22). Lift once the npm the image's Node
+  # (11.21.3 and 12.2.3 carry 7.5.22). Lift once the npm the image's Node
   # bundles carries 8.0.0 or later.
   - id: CVE-2026-140252
     # owner: @moonmoon69
     expired_at: 2027-01-15
     paths:
       - "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
-    statement: npm's bundled tar; no npm release ships the fix.
+    statement: npm's bundled tar; no npm release bundles tar 8.
 
   # golang.org/x/net v0.61.0 inside cosign v3.1.4: denial of service in the
   # HTML parser on crafted input, fixed at v0.62.0. Lift by moving
