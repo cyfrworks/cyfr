@@ -7,7 +7,7 @@ defmodule Opus.Rates do
 
   This module reads a cap and a window out of the caller's consent and
   answers the plane's refusal vocabulary. The allowance itself is claimed
-  in the row every member of the cell shares
+  in a row of the CYFR's database, which every opening shares
   (`Arca.RateWindows`): there is no table here, no owner process and no
   count in this boot's memory, which is the whole of what this module is.
   Two members admit an athanor's consented rate once between them, and a
@@ -40,7 +40,7 @@ defmodule Opus.Rates do
   Two adjacent fixed windows on database time, weighted at the boundary —
   the arithmetic, its guarantee and what a boundary refuses are
   `Arca.RateWindows`'. What matters here: at most the consented `requests`
-  are admitted in a window of `window`, across the whole cell, and a claim
+  are admitted in a window of `window`, across every opening, and a claim
   at a boundary is refused rather than admitted when the window before it
   was full.
 

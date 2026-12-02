@@ -14,11 +14,11 @@ defmodule Prima.RateLimiter do
   **Advisory, and node-local by design.** Its buckets are ingress
   defence in depth: a per-address budget on sign-in, MCP, tincture and
   webhook traffic, a per-user budget on build validation, and the
-  device flow's per-address and deployment-wide breakers. Each is one
-  member's own count, so a cell of N members admits N times what one
-  bucket names. That is stated rather than hidden, for two reasons: the
-  ceiling that actually bounds a cell's ingress is the reverse proxy's,
-  which sees every member's traffic where no member does; and nothing
+  device flow's per-address and deployment-wide breakers. Each is this
+  server's own count, so each restart admits what one bucket names
+  afresh. That is stated rather than hidden, for two reasons: the
+  ceiling that actually bounds a CYFR's ingress is the reverse proxy's,
+  which sees its traffic before this server does; and nothing
   here is anyone's consent. A caller cannot buy authority by getting
   past a bucket, and a bucket that forgets everything on restart gives
   none away.
@@ -26,7 +26,7 @@ defmodule Prima.RateLimiter do
   One bucket is node-local for a stronger reason than the rest: a root
   execution's emit budget (`Opus.Emit`) counts the events one
   guest run produces, and a root runs on exactly one member, so there is
-  no second count in the cell for its own to disagree with. It is
+  no second count anywhere for its own to disagree with. It is
   counted here because this is where it happens, and because it sits on
   the delta path — up to fifty events a second per root — where a
   round trip to a shared row would buy nothing the topology does not
@@ -38,15 +38,15 @@ defmodule Prima.RateLimiter do
   members cannot admit it twice and a restart forgets nothing. A limit
   someone agreed to belongs there; a flood control on a transport, or on
   work one member is already doing, belongs here. A later reader wanting
-  a cell-wide ceiling on one of these buckets is asking for the first of
+  a CYFR-wide ceiling on one of these buckets is asking for the first of
   those, not for this table to be shared.
 
   The deployment-wide arms of the device flow (`{:device_init, :all}`,
   `{:device_poll, :all}`) are the closest thing here to a real ceiling —
   they guard the identity provider's opinion of one client id, which is
-  a whole deployment's to spend — and they too are counted once per
-  member, so a cell admits N times their maximum before the breaker
-  trips everywhere.
+  a whole deployment's to spend — and they too are counted in this
+  server's memory, so each restart admits their maximum again before
+  the breaker trips.
 
   Kept separate from `Arca.Cache` on purpose: rate-limit keys are
   client-IP-derived, so their cardinality is **attacker-controlled**. Sharing a

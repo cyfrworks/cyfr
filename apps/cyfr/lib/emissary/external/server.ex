@@ -82,7 +82,7 @@ defmodule Emissary.External.Server do
   and names no program, size or sum: a reagent calling the tool is told
   as much as anyone. The tools listed stay listed meanwhile.
 
-  One member of the cell runs an owner; a member that does not hold its
+  One opening of the CYFR runs an owner; one that does not hold its
   claim refuses the connection (`:claimed_elsewhere`). A call the service
   refuses before running it with `stale_boot`, `epoch_ahead`,
   `unknown_owner` or `lapsed` holds the owner again and is sent once more;
@@ -292,8 +292,8 @@ defmodule Emissary.External.Server do
   # exit of the caller. A server is stopped from outside it — a vault
   # revocation and an archived athanor stop it through
   # `Emissary.External.Reconciler`, a changed row through
-  # `Emissary.External.ServerSupervisor.ensure_started/1`, and in a cell
-  # a program whose claim moved through `Opus.Programs` — so a call
+  # `Emissary.External.ServerSupervisor.ensure_started/1`, and a program
+  # whose claim moved to another opening through `Opus.Programs` — so a call
   # in flight when one of those lands sees its process go. The contract of
   # `get_tools/2`, `call_tool/3` and `reinitialize/2`, and of
   # `Emissary.External.Servers.ensure_started/2` above them, is a typed

@@ -171,12 +171,12 @@ defmodule Opus.Programs do
   @doc """
   Ask the box to run `owner` for the calling process, its holder, and answer
   its grant once the service admitted the sync. Refused with a reason when
-  another member of the cell holds the owner's claim (`:claimed_elsewhere`)
-  or the claim row cannot be read (`:claim_unavailable`), when the row no
-  longer passes the fence, an env template does not resolve or names an
-  attach-only entry (`:disclosure_refused`), this member does not hold its
-  slot in the cell (`:control_plane_lost`), or the service cannot be
-  reached.
+  another opening holds the owner's claim (`:claimed_elsewhere`) or the
+  claim row cannot be read (`:claim_unavailable`), when the row no longer
+  passes the fence, an env template does not resolve or names an
+  attach-only entry (`:disclosure_refused`), no opening acts
+  (`Arca.ControlPlane.owner/0`, `:control_plane_lost`), or the service
+  cannot be reached.
   """
   @spec hold(owner(), pos_integer()) :: {:ok, grant()} | {:error, term()}
   def hold(owner, timeout_ms \\ Box.hold_timeout_ms()),

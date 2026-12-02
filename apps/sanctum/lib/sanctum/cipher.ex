@@ -122,7 +122,7 @@ defmodule Sanctum.Cipher do
   (`Sanctum.DeviceCerts`), and nothing else. It is held in the keyring:
   its 32-byte seed is derived from the primary key under the frame
   `installation`, as every purpose's key is (`derive_key/3`), so every
-  member of a cell holds the same key, and nothing is stored. A keyring
+  opening of the CYFR holds the same key, and nothing is stored. A keyring
   whose primary changes signs and verifies under a new key from then on:
   a certificate signed before no longer verifies, and its device renews
   through its channel by the key its paired client stores.

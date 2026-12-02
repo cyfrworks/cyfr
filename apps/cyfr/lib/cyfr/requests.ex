@@ -9,8 +9,8 @@ defmodule Cyfr.Requests do
   by the shell that presents it: the shell's own process registers it
   here, under its id, and it leaves with that process whatever ends it,
   so no request outlives the prompt that asks it. Nothing is stored: a
-  request lives on the member whose shell holds it and expires with it,
-  so a member of a cell lists only its own shells'.
+  request lives in this server's memory with the shell that holds it and
+  expires with it, so a restart leaves none to list.
 
   This registry is the one authority on whether a request still waits.
   Whatever decides it first acts, and nothing after it: the person's

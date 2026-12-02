@@ -11,7 +11,7 @@ defmodule Opus.Schedules.Provider do
   run while another of the same schedule is still open. Its `missed_runs`
   — `skip` (the default) or `catch_up` with a `catch_up_limit` of 1 to
   `Opus.Schedules.Scheduler.max_catch_up/0` — says what becomes of the due
-  times the cell missed (`Opus.Schedules.Scheduler`).
+  times the CYFR missed (`Opus.Schedules.Scheduler`).
 
   Every action reads rows of kind `schedule` only: a feed shares the
   table (`Opus.Feeds`), but its id or name is `not_found` here, `list`
