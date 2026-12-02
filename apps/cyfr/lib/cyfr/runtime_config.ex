@@ -559,8 +559,8 @@ defmodule Cyfr.RuntimeConfig do
   @doc """
   Resolve the storage backend from `CYFR_STORAGE` (`local` default | `s3`).
 
-  Returns `{:ok, :local}`, `{:ok, {:s3, opts}}` (a keyword list shaped for
-  `config :arca, :s3`), or `{:error, _}`.
+  Returns `{:ok, :local}`, `{:ok, {:s3, opts}}` (the options of the CYFR's
+  `{:s3, options}` storage, `Cyfr.Instances.Description`), or `{:error, _}`.
   """
   @spec resolve_storage(getenv) ::
           {:ok, :local} | {:ok, {:s3, keyword()}} | {:error, String.t()}
@@ -578,7 +578,7 @@ defmodule Cyfr.RuntimeConfig do
 
   Required: bucket, region, access key id, secret access key. Optional:
   endpoint, key prefix, path-style addressing. Keys match what
-  `Arca.Adapters.S3` reads from `config :arca, :s3`.
+  `Arca.Adapters.S3` reads from a CYFR's `{:s3, options}` storage.
 
   > #### Secret handling {: .warning}
   >

@@ -183,11 +183,6 @@ config :arca, ecto_repos: [Arca.Repo]
 # provider; no setting chooses a mode.
 config :cyfr, :instance_resolver, Cyfr.Instances.Configured
 
-# Tenant storage on the local filesystem. Its roots, `:base_path` and
-# `:seed_path`, are `config/runtime.exs`'s
-# (`Cyfr.RuntimeConfig.resolve_paths/1`) and `config/test.exs`'s.
-config :arca, storage_adapter: Arca.Adapters.Local
-
 # Recursive file and byte ceilings for public-profile guest writes.
 # Authenticated tenant storage uses CYFR_ATHANOR_STORAGE_BYTES.
 config :cyfr, :public_storage_quota, %{max_bytes: 26_214_400, max_files: 200}

@@ -59,7 +59,7 @@ defmodule Cyfr.Test.Instances do
   @spec open_b!(keyword()) :: Prima.Instance.t()
   def open_b!(opts \\ []) when is_list(opts) do
     id = Prima.Instance.new_id()
-    folder = Path.join(Path.dirname(Application.fetch_env!(:arca, :base_path)), "cyfr-b-" <> id)
+    folder = Path.join(Path.dirname(Arca.Test.SuiteBoot.storage_root()), "cyfr-b-" <> id)
     addresses = Keyword.get(opts, :addresses, %{private: nil, browser: {:proxy, origin(:b)}})
 
     {:ok, description} =
