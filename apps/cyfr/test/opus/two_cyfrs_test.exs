@@ -84,8 +84,10 @@ defmodule Opus.TwoCyfrsTest do
 
         receive do
           {:"$gen_call", from, {:stop_unclosed, ^attempt, _holder}} ->
-            GenServer.reply(from, :ok)
+            # Told before the reply: the report returns on the reply, and the
+            # test reads its mailbox at once.
             send(test, {:stopped, attempt})
+            GenServer.reply(from, :ok)
         end
       end)
 
