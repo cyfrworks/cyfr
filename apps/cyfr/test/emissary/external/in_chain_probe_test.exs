@@ -139,7 +139,9 @@ defmodule Emissary.External.InChainProbeTest do
   defp in_chain(token, name, arguments) do
     args = %{"token" => token, "name" => name, "arguments" => arguments, "plane" => "in_chain"}
     # The probe's chain is a run over the API.
-    {:ok, ctx} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), args["token"], entry: :loopback)
+    {:ok, ctx} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), args["token"], entry: :loopback)
+
     ctx = Sanctum.TestContext.via(ctx, :api)
 
     {:ok, grant} = Sanctum.ExecutionStanding.capture(ctx)

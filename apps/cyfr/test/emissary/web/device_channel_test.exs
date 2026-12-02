@@ -754,7 +754,10 @@ defmodule Emissary.Web.DeviceChannelTest do
       )
 
       assert {:ok, clients} =
-               Arca.PairedClients.list(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), user_id: user.id, standing: :all)
+               Arca.PairedClients.list(Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+                 user_id: user.id,
+                 standing: :all
+               )
 
       assert [%{standing: "active"}] = Enum.filter(clients, &(&1.id == device.client_id))
     end
@@ -1995,7 +1998,10 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       {:ok, install} =
         Arca.PairedClients.record_install(
-          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), Sanctum.Test.People.athanor!(first.id).id),
+          Prima.Actor.in_athanor(
+            Arca.Test.SuiteBoot.instance(),
+            Sanctum.Test.People.athanor!(first.id).id
+          ),
           %{user_id: first.id, tunnel_key: install_key}
         )
 
@@ -2146,7 +2152,10 @@ defmodule Emissary.Web.DeviceChannelTest do
         Enum.filter(device_clients(), &(&1.user_id == user.id))
 
       {:ok, %{standing: "removed"}} =
-        Arca.PairedClients.remove(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id), client_id)
+        Arca.PairedClients.remove(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          client_id
+        )
 
       before = invitations()
       devices = device_clients()
@@ -2679,7 +2688,11 @@ defmodule Emissary.Web.DeviceChannelTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, focus: athanor_id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor_id,
+        refresh: false,
+        entry: :loopback
+      )
 
     ctx
   end
@@ -2887,7 +2900,12 @@ defmodule Emissary.Web.DeviceChannelTest do
 
   defp refused_install!(reason, %{first: first, tunnel_key: tunnel_key} = context) do
     _user = held!(context)
-    actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), Sanctum.Test.People.athanor!(first.id).id)
+
+    actor =
+      Prima.Actor.in_athanor(
+        Arca.Test.SuiteBoot.instance(),
+        Sanctum.Test.People.athanor!(first.id).id
+      )
 
     {:ok, row} =
       Arca.PairedClients.record_install(actor, %{user_id: first.id, tunnel_key: tunnel_key})
@@ -2954,7 +2972,11 @@ defmodule Emissary.Web.DeviceChannelTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}
   end

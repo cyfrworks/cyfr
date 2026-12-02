@@ -43,9 +43,10 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
 
   defp durable!(exec, type, data) do
     {:ok, row} =
-      Arca.ExecutionEvents.append(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), exec.athanor_id), exec.id, type,
-        data: data
-      )
+      Arca.ExecutionEvents.append(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), exec.athanor_id),
+        exec.id,
+        type, data: data)
 
     row.seq
   end

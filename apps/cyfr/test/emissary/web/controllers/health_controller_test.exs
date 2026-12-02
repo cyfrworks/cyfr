@@ -92,7 +92,9 @@ defmodule Emissary.Web.HealthControllerTest do
       # accessor's cache; read it now, while the pool still answers, since
       # a pool that hands out nothing raises rather than answering as an
       # unreachable database does.
-      {:ok, _window} = Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "health_ready_cache_ms")
+      {:ok, _window} =
+        Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "health_ready_cache_ms")
+
       {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
       Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
 
@@ -190,7 +192,11 @@ defmodule Emissary.Web.HealthControllerTest do
       # request runs a real probe.
       bust_ready_cache()
 
-      ctx = Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(), user_id: "_test", permissions: [:storage_write])
+      ctx =
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          user_id: "_test",
+          permissions: [:storage_write]
+        )
 
       :ok =
         Arca.put(

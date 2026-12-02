@@ -169,21 +169,7 @@ defmodule Emissary.External.ReconcilerTest do
 
   describe "the member's slot" do
     setup %{ctx: ctx} do
-      keys = [
-        {Arca.ControlPlane, :standing},
-        {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot}
-      ]
-
-      saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
-
-      on_exit(fn ->
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
-      end)
+      Cyfr.Test.Lease.keep!(ctx.instance)
 
       test_pid = self()
       handler_id = "reconciler-failed-#{System.unique_integer([:positive])}"
@@ -260,8 +246,7 @@ defmodule Emissary.External.ReconcilerTest do
       ctx: ctx,
       entry: entry
     } do
-      Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, :declared})
-      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      Cyfr.Test.Lease.held_undeclared!(ctx.instance)
       assert Arca.ControlPlane.held?(ctx.instance)
       assert Arca.ControlPlane.owner(ctx.instance) == :none
 
@@ -382,7 +367,14 @@ defmodule Emissary.External.ReconcilerTest do
 
   test "creating a server with a vault-referencing credential header is accepted", %{ctx: ctx} do
     admin_ctx = %{ctx | permissions: MapSet.new([:*])}
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "vaultref", ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "vaultref",
+        ctx.athanor_id
+      )
+    end)
 
     {:ok, _} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -436,7 +428,14 @@ defmodule Emissary.External.ReconcilerTest do
   test "an entry rebound elsewhere stops the server that names it, and its next connect is refused",
        %{ctx: ctx} do
     admin_ctx = %{ctx | permissions: MapSet.new([:*])}
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "movedsrv", ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "movedsrv",
+        ctx.athanor_id
+      )
+    end)
 
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{

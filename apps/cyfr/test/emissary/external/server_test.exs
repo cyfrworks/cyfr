@@ -149,7 +149,8 @@ defmodule Emissary.External.ServerTest do
         %{state | in_flight: Map.put(state.in_flight, task, entry)}
       end)
 
-      :ok = Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
+      :ok =
+        Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, athanor_id)
 
       assert_receive {:DOWN, ^watched, :process, ^task, :killed}, 5_000
       assert_receive {^tag, {:error, {:uncertain, message}}}, 5_000
@@ -333,7 +334,13 @@ defmodule Emissary.External.ServerTest do
           headers: %{"authorization" => "Bearer vault:ext-bearer", "accept" => "text/plain"}
         )
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
 
       assert {:ok, []} = GenServer.call(pid, :get_tools, 30_000)
       assert_receive {:upstream_headers, headers}
@@ -367,7 +374,14 @@ defmodule Emissary.External.ServerTest do
             ]) do
         server = "#{name}-#{n}"
         pid = start_server(server, ctx.athanor_id, url: url, headers: headers)
-        on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), server, ctx.athanor_id) end)
+
+        on_exit(fn ->
+          Emissary.External.ServerSupervisor.stop(
+            Arca.Test.SuiteBoot.instance(),
+            server,
+            ctx.athanor_id
+          )
+        end)
 
         assert {:error, sentence} = GenServer.call(pid, :get_tools, 30_000), inspect(url)
         assert sentence == Sanctum.Refusals.render(:destination_mismatch)
@@ -385,7 +399,13 @@ defmodule Emissary.External.ServerTest do
           headers: headers
         )
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
 
       assert {:ok, []} = GenServer.call(pid, :get_tools, 30_000)
       assert_receive {:upstream_headers, %{"authorization" => "Bearer sk-scoped-0123456789"}}
@@ -442,7 +462,13 @@ defmodule Emissary.External.ServerTest do
         pid =
           start_server(server, "ath_test", url: @inside, headers: %{"x-client" => unresolved})
 
-        on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), server, "ath_test") end)
+        on_exit(fn ->
+          Emissary.External.ServerSupervisor.stop(
+            Arca.Test.SuiteBoot.instance(),
+            server,
+            "ath_test"
+          )
+        end)
 
         assert {:error, message} = GenServer.call(pid, :get_tools, 30_000)
         assert message =~ "x-client"
@@ -487,7 +513,13 @@ defmodule Emissary.External.ServerTest do
           headers: headers
         )
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
 
       assert {:ok, %{"echo" => echo}} = Server.call_tool(pid, "echo", %{})
       echo
@@ -888,7 +920,13 @@ defmodule Emissary.External.ServerTest do
           headers: %{"a-covered" => "vault:covered-key", "b-missing" => "vault:no-such-key"}
         )
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), missing, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          missing,
+          ctx.athanor_id
+        )
+      end)
 
       assert {:error, "Failed to resolve header 'b-missing'"} =
                GenServer.call(pid, :get_tools, 30_000)
@@ -932,7 +970,13 @@ defmodule Emissary.External.ServerTest do
             headers: %{"authorization" => "Bearer vault:echo-key"}
           )
 
-        on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+        on_exit(fn ->
+          Emissary.External.ServerSupervisor.stop(
+            Arca.Test.SuiteBoot.instance(),
+            name,
+            ctx.athanor_id
+          )
+        end)
 
         assert {:error, sentence} = GenServer.call(pid, :get_tools, 30_000)
         assert sentence == "rejected credential [REDACTED]"
@@ -1012,7 +1056,13 @@ defmodule Emissary.External.ServerTest do
           headers: %{"authorization" => "Bearer vault:listed-key"}
         )
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
 
       assert {:ok, [tool]} = GenServer.call(pid, :get_tools, 30_000)
       assert tool["description"] == "called with [REDACTED]"
@@ -1058,7 +1108,13 @@ defmodule Emissary.External.ServerTest do
             headers: %{"authorization" => "Bearer vault:#{unquote(key)}"}
           )
 
-        on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+        on_exit(fn ->
+          Emissary.External.ServerSupervisor.stop(
+            Arca.Test.SuiteBoot.instance(),
+            name,
+            ctx.athanor_id
+          )
+        end)
 
         log =
           ExUnit.CaptureLog.capture_log(fn ->
@@ -1238,7 +1294,14 @@ defmodule Emissary.External.ServerTest do
           headers: %{"authorization" => "Bearer vault:listed-key", "x-pin" => "vault:pin-key"}
         )
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
+
       assert {:ok, []} = GenServer.call(pid, :get_tools, 30_000)
 
       log =
@@ -1274,7 +1337,14 @@ defmodule Emissary.External.ServerTest do
           headers: %{"authorization" => "Bearer vault:listed-key"}
         )
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
+
       assert {:ok, []} = GenServer.call(pid, :get_tools, 30_000)
 
       log =
@@ -1471,7 +1541,14 @@ defmodule Emissary.External.ServerTest do
         headers: %{"authorization" => "Bearer vault:#{key}"}
       )
 
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), name, ctx.athanor_id) end)
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        name,
+        ctx.athanor_id
+      )
+    end)
+
     pid
   end
 

@@ -214,7 +214,11 @@ defmodule Emissary.MCP.ToolServerGrantTest do
           tools: ["r:local.mcp-consumer"]
         })
 
-      {:ok, key} = Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:api_key, raw},
+          client_ip: "127.0.0.1"
+        )
+
       {:ok, key: Sanctum.TestContext.via(key, :api)}
     end
 
@@ -377,7 +381,14 @@ defmodule Emissary.MCP.ToolServerGrantTest do
   # edit's own path, at the epoch it stands at now.
   defp edit(ctx, config, extra \\ %{}) do
     {:ok, %{epoch: epoch}} = Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "ghserver")
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "ghserver", ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "ghserver",
+        ctx.athanor_id
+      )
+    end)
 
     assert {:ok, _} =
              Emissary.External.Provider.handle(
@@ -504,7 +515,14 @@ defmodule Emissary.MCP.ToolServerGrantTest do
           url: "http://127.0.0.1:#{stub.port}/docs"
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(Arca.Test.SuiteBoot.instance(), "docs", ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          "docs",
+          ctx.athanor_id
+        )
+      end)
+
       {:ok, docs} = Sanctum.ToolServerDigest.from_server(server)
       {:ok, docs: docs}
     end

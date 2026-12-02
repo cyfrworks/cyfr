@@ -129,7 +129,9 @@ defmodule Emissary.Web.OAuthCallbackControllerTest do
        %{conn: conn, ctx: ctx} do
     Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
     %URI{port: port} = URI.parse(Sanctum.private_address())
-    assert OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance()) == "http://localhost:#{port}/auth/oauth/callback"
+
+    assert OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance()) ==
+             "http://localhost:#{port}/auth/oauth/callback"
 
     name = "Mail #{System.unique_integer([:positive])}"
     state = pending!(ctx, name)
