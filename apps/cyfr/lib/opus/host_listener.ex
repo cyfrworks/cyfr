@@ -24,10 +24,9 @@ defmodule Opus.HostListener do
     4. the header verifies over its fields and the body hash it names — a
        host call under the call key of the attempt it names, at this
        member's standing in the CYFR the call acts in
-       (`Opus.Host.opening/2`, the open CYFR in which that attempt is
-       live: `Opus.Keys.standing/1`, its generation and this member's
-       own boot, so a call addressed to a peer, or naming an attempt live
-       in no open CYFR, is refused here,
+       (`Opus.Host.opening/2`, the open CYFR whose file holds that
+       attempt's row: `Opus.Keys.standing/1`, its generation and this
+       member's own boot, so a call addressed to a peer is refused here,
        `Prima.WorkerAuth.verify_host_call_header/4`), a report
        (`runner_exited`, `report_events`) under the dispatch key of the
        worker service it names
@@ -290,16 +289,16 @@ defmodule Opus.HostListener do
 
       {:error, :not_open} ->
         Logger.warning(
-          "[Opus.HostListener] #{callback} refused: the attempt it names is open in no " <>
-            "CYFR of this BEAM"
+          "[Opus.HostListener] #{callback} refused: no open CYFR of this BEAM holds " <>
+            "the attempt it names"
         )
 
         {:refused, 401, :lost}
 
       {:error, :unavailable} ->
         Logger.warning(
-          "[Opus.HostListener] #{callback} refused: the control-plane generation " <>
-            "is not known"
+          "[Opus.HostListener] #{callback} refused: the control-plane generation, or " <>
+            "the row of the attempt it names, could not be read"
         )
 
         {:refused, 503, :lost}

@@ -350,15 +350,21 @@ defmodule Opus.Host do
 
   @doc """
   The CYFR a host call acts in, decided here and nowhere else: the open
-  instance in which the attempt the header names is live
-  (`Opus.Attempt.whereis/2`), whose opening holds its lease, and under
-  whose standing (`Opus.Keys.standing/1`) the header verifies
-  (`Prima.WorkerAuth.verify_host_call_header/4`). Answers that instance
-  with the header's verified fields and body hash.
+  instance under whose standing (`Opus.Keys.standing/1`) the header
+  verifies (`Prima.WorkerAuth.verify_host_call_header/4`), whose file
+  holds the row of the attempt it names, and whose opening holds its
+  lease. Answers that instance with the header's verified fields and body
+  hash; everything after runs for that instance as for the one CYFR there
+  was before, so a call after its attempt exited is answered from its row.
 
-  No live attempt in any open CYFR is `{:error, :not_open}`, answered
-  `lost` as a call naming another member is. Otherwise the refusal is the
-  header's own: `:unknown_version` when a verification said so,
+  The header verifying under one open instance alone names that one, row
+  or no row, so with one CYFR open every answer and refusal is the one a
+  call had before there were several. Under several, an attempt live there
+  (`Opus.Attempt.whereis/2`) or its row read there
+  (`Arca.ExecutionAttempts.get/2`) names the instance; none is
+  `{:error, :not_open}`, answered `lost`, or `{:error, :unavailable}` when
+  a read could not be answered. A header that verifies nowhere is refused
+  with its own reason: `:unknown_version` when a verification said so,
   `:unavailable` when a CYFR's generation could not be read, else the
   first refusal met.
 
@@ -374,21 +380,15 @@ defmodule Opus.Host do
       Enum.map(Cyfr.Instances.open_instances(), fn instance ->
         with {:ok, standing} <- Keys.standing(instance),
              {:ok, fields, body_hash} <-
-               WorkerAuth.verify_host_call_header(Keys.root(), header, now, standing),
-             pid when is_pid(pid) <- Attempt.whereis(instance, fields.execution_id) do
+               WorkerAuth.verify_host_call_header(Keys.root(), header, now, standing) do
           {:ok, instance, fields, body_hash}
-        else
-          nil -> {:error, :not_open}
-          {:error, reason} -> {:error, reason}
         end
       end)
 
-    case Enum.find(outcomes, &match?({:ok, _instance, _fields, _hash}, &1)) do
-      {:ok, instance, _fields, _hash} = found ->
-        if Arca.ControlPlane.held?(instance), do: found, else: {:error, :not_held}
-
-      nil ->
-        refusal(outcomes)
+    case for({:ok, _instance, _fields, _hash} = verified <- outcomes, do: verified) do
+      [] -> refusal(outcomes)
+      [verified] -> held(verified)
+      verified -> verified |> holding_row() |> held()
     end
   end
 
@@ -398,11 +398,37 @@ defmodule Opus.Host do
     cond do
       :unknown_version in reasons -> {:error, :unknown_version}
       :unavailable in reasons -> {:error, :unavailable}
-      :not_open in reasons -> {:error, :not_open}
       reasons == [] -> {:error, :not_held}
       true -> {:error, hd(reasons)}
     end
   end
+
+  # The first of the instances the header verified under whose file holds
+  # the named attempt: one with the attempt live there holds its row, and
+  # failing that each is asked by one read.
+  defp holding_row(verified) do
+    Enum.find(verified, fn {:ok, instance, fields, _hash} ->
+      Attempt.whereis(instance, fields.execution_id)
+    end) || read_row(verified)
+  end
+
+  defp read_row(verified) do
+    Enum.reduce_while(verified, {:error, :not_open}, fn {:ok, instance, fields, _hash} = found,
+                                                        refused ->
+      actor = Prima.Actor.in_athanor(instance, fields.athanor_id)
+
+      case Arca.ExecutionAttempts.get(actor, fields.attempt) do
+        %{} -> {:halt, found}
+        {:error, _reason} -> {:cont, {:error, :unavailable}}
+        nil -> {:cont, refused}
+      end
+    end)
+  end
+
+  defp held({:ok, instance, _fields, _hash} = found),
+    do: if(Arca.ControlPlane.held?(instance), do: found, else: {:error, :not_held})
+
+  defp held({:error, _reason} = refused), do: refused
 
   defp verify_report(header, body, now) do
     case WorkerAuth.verify_report(Keys.root(), header, body, now) do
@@ -445,9 +471,9 @@ defmodule Opus.Host do
   end
 
   # A generation the control plane cannot answer verifies nothing, and a
-  # call addressed to another member, or naming an attempt live in no open
-  # CYFR, is refused here rather than answered from rows whose work this
-  # member does not hold. The caller carries the CYFR `opening/2` named.
+  # call addressed to another member is refused here rather than answered
+  # from rows whose work this member does not hold. The caller carries the
+  # CYFR `opening/2` named.
   defp verify(header, body, now) do
     with {:ok, instance, fields, body_hash} <- opening(header, now),
          :ok <- WorkerAuth.verify_body(body_hash, body) do
