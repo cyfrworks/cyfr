@@ -207,14 +207,16 @@ defmodule Emissary.Web.FrameAdmission do
 
   @doc """
   Charge `caller` one request of its invocation rate: per frame
-  credential, per address and tincture for a public page.
+  credential, per address and tincture for a public page, each in its
+  CYFR's own bucket, so a frame of one CYFR spends nothing of another's
+  frame of the same ids.
   """
   @spec charge(caller()) :: :ok | {:error, Prima.Refusal.t()}
   def charge(%{rate_key: key, ctx: %Context{instance: instance}}) do
     {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
     {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
 
-    case Prima.RateLimiter.check({:frame_invocation, key}, max, window) do
+    case Prima.RateLimiter.check({:frame_invocation, instance.id, key}, max, window) do
       :ok -> :ok
       {:deny, retry_after} -> {:error, Prima.Refusal.classify({:rate_limited, retry_after})}
     end

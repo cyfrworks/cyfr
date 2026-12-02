@@ -127,7 +127,7 @@ defmodule Emissary.External.ServerEraTest do
       assert %{status: :ready} = GenServer.call(pid, :status, 5_000)
 
       assert {:ok, %{tools: [], declared: [:prompts, :resources]}} =
-               Server.offerings("toolless-peer", "ath_test")
+               Server.offerings(Arca.Test.SuiteBoot.instance(), "toolless-peer", "ath_test")
 
       assert_received {:method, "server/discover"}
       refute_received {:method, _other}
@@ -415,7 +415,11 @@ defmodule Emissary.External.ServerEraTest do
       assert %{status: :ready} = GenServer.call(pid, :status, 5_000)
 
       assert {:ok, %{tools: [], declared: [:resources]}} =
-               Server.offerings("toolless-legacy-peer", "ath_test")
+               Server.offerings(
+                 Arca.Test.SuiteBoot.instance(),
+                 "toolless-legacy-peer",
+                 "ath_test"
+               )
 
       for method <- ~w(server/discover initialize notifications/initialized),
           do: assert_received({:method, ^method, []})

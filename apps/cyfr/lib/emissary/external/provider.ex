@@ -860,7 +860,7 @@ defmodule Emissary.External.Provider do
 
     case Emissary.External.ServerSupervisor.ensure_started(Servers.server_config(server, ctx)) do
       {:ok, _pid} ->
-        case Emissary.External.Server.get_tools(server.name, ctx.athanor_id) do
+        case Emissary.External.Server.get_tools(ctx.instance, server.name, ctx.athanor_id) do
           {:ok, tools} ->
             summary(server, %{
               status: "ready",
@@ -1404,7 +1404,8 @@ defmodule Emissary.External.Provider do
 
           tools =
             with %{status: :ready} <- status,
-                 {:ok, tools} <- Emissary.External.Server.get_tools(name, ctx.athanor_id) do
+                 {:ok, tools} <-
+                   Emissary.External.Server.get_tools(ctx.instance, name, ctx.athanor_id) do
               tools
             else
               _ -> []
@@ -1467,9 +1468,9 @@ defmodule Emissary.External.Provider do
 
           case Emissary.External.ServerSupervisor.ensure_started(server_config) do
             {:ok, _pid} ->
-              case Emissary.External.Server.reinitialize(name, ctx.athanor_id) do
+              case Emissary.External.Server.reinitialize(ctx.instance, name, ctx.athanor_id) do
                 {:ok, _status} ->
-                  status = Emissary.External.Server.status(name, ctx.athanor_id)
+                  status = Emissary.External.Server.status(ctx.instance, name, ctx.athanor_id)
 
                   {:ok,
                    %{
@@ -1515,7 +1516,7 @@ defmodule Emissary.External.Provider do
 
         case Emissary.External.ServerSupervisor.ensure_started(server_config) do
           {:ok, _pid} ->
-            case Emissary.External.Server.reinitialize(name, ctx.athanor_id) do
+            case Emissary.External.Server.reinitialize(ctx.instance, name, ctx.athanor_id) do
               {:ok, _} ->
                 Proxy.invalidate_external_tools_cache(ctx)
                 {:ok, %{refreshed: [name]}}
@@ -1551,7 +1552,11 @@ defmodule Emissary.External.Provider do
               result =
                 case Emissary.External.ServerSupervisor.ensure_started(server_config) do
                   {:ok, _pid} ->
-                    Emissary.External.Server.reinitialize(server.name, ctx.athanor_id)
+                    Emissary.External.Server.reinitialize(
+                      ctx.instance,
+                      server.name,
+                      ctx.athanor_id
+                    )
 
                   {:error, reason} ->
                     {:error, reason}
@@ -1690,7 +1695,9 @@ defmodule Emissary.External.Provider do
   # A disabled row is stopped whatever a process stopping for it last
   # said: nothing starts it again until it is enabled.
   defp live_status(%{enabled: false}, _ctx), do: :stopped
-  defp live_status(server, ctx), do: Emissary.External.Server.status(server.name, ctx.athanor_id)
+
+  defp live_status(server, ctx),
+    do: Emissary.External.Server.status(ctx.instance, server.name, ctx.athanor_id)
 
   defp format_status(:stopped), do: "stopped"
   defp format_status(%{status: status}), do: to_string(status)

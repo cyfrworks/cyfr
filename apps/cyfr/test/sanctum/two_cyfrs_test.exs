@@ -10,9 +10,26 @@ defmodule Sanctum.TwoCyfrsTest do
 
   use ExUnit.Case, async: false
 
-  alias Cyfr.Test.Instances
+  import Ecto.Query, only: [from: 2]
+
+  alias Arca.Schemas.{
+    Athanor,
+    DeviceCertificate,
+    DirectoryHead,
+    FrameCredential,
+    PairedClient,
+    PersonIdentity,
+    ServerAllowlistEntry,
+    Session,
+    User
+  }
+
+  alias Cyfr.Test.{Instances, ProtectedDevice}
+  alias Sanctum.{DeviceUnlock, SignIn}
+  alias Sanctum.Test.DirectoryServer
   alias Sanctum.Cipher
   alias Sanctum.Link
+  alias Sanctum.TinctureAuth
   alias Sanctum.Vault.OAuthGrant
 
   setup_all do
@@ -100,6 +117,302 @@ defmodule Sanctum.TwoCyfrsTest do
     assert Link.path(a, peer) == "relay"
     assert Link.link(b) == nil
     assert Link.path(b, peer) == nil
+  end
+
+  describe "a frame's and an asset's credential" do
+    @digest "sha256:" <> String.duplicate("c", 64)
+    @tincture %{publisher: "acme", name: "dash", version: "1.0.0"}
+    @at [client_ip: "127.0.0.1", entry: :loopback]
+
+    # A person of A with a session, and B holding every row their
+    # standing reads under the same ids and the same session hash, at the
+    # same address: what tells A's credential from B's is the CYFR alone.
+    setup do
+      a = Instances.a()
+      b = Instances.b()
+      :ok = Cyfr.Test.SanctumValues.private!(b, Sanctum.private_address(a))
+
+      {user, athanor_id, session} =
+        Arca.Instance.bind(a, fn ->
+          user = Sanctum.Test.People.linked(%{id: "frame-twin", provider: "github"}) |> elem(1)
+          athanor_id = Sanctum.Test.People.athanor!(user).id
+
+          {:ok, session} =
+            Sanctum.Context.build(
+              instance: a,
+              user_id: user.id,
+              provider: "github",
+              athanor_id: athanor_id,
+              permissions: [:*],
+              scope: :athanor,
+              auth_method: :session,
+              authenticated: true
+            )
+            |> Sanctum.TestContext.create_session()
+
+          {user, athanor_id, session}
+        end)
+
+      mirror!(from(u in User, where: u.id == ^user.id))
+      mirror!(from(t in Athanor, where: t.id == ^athanor_id))
+      mirror!(from(i in PersonIdentity, where: i.user_id == ^user.id))
+
+      identifiers =
+        Arca.Instance.bind(a, fn ->
+          Arca.Repo.all(
+            from(i in PersonIdentity, where: i.user_id == ^user.id, select: i.identifier)
+          )
+        end)
+
+      mirror!(from(h in DirectoryHead, where: h.identifier in ^identifiers))
+      mirror!(from(s in Session, where: s.user_id == ^user.id))
+
+      {:ok, ctx_a} = established(a, session.token, athanor_id)
+      {:ok, ctx_b} = established(b, session.token, athanor_id)
+      %{a: a, b: b, ctx_a: ctx_a, ctx_b: ctx_b}
+    end
+
+    test "A's asset credential is refused at B before any row is read, though B mints its own for the same rows",
+         %{a: a, b: b, ctx_a: ctx_a, ctx_b: ctx_b} do
+      {:ok, %{credential: at_a}} = TinctureAuth.mint_asset_credential(ctx_a, @digest)
+      {:ok, %{credential: at_b}} = TinctureAuth.mint_asset_credential(ctx_b, @digest)
+
+      user_id = ctx_a.user_id
+      assert opened(:user_id, TinctureAuth.verify_asset_credential(b, at_b, @at)) == user_id
+
+      assert shape(TinctureAuth.verify_asset_credential(b, at_a, @at)) ==
+               {:error, :invalid_credential}
+
+      assert shape(TinctureAuth.verify_asset_credential(a, at_b, @at)) ==
+               {:error, :invalid_credential}
+
+      assert opened(:user_id, TinctureAuth.verify_asset_credential(a, at_a, @at)) == user_id
+    end
+
+    test "A's frame credential is refused at B before any row is read, though B holds its row",
+         %{a: a, b: b, ctx_a: ctx_a} do
+      {:ok, %{credential: bearer, id: id}} =
+        TinctureAuth.mint_frame_credential(ctx_a, @tincture, @digest, 1, "frm_twin")
+
+      mirror!(from(f in FrameCredential, where: f.id == ^id))
+      at_b = Prima.Actor.in_athanor(b, ctx_a.athanor_id)
+      assert {:ok, %{state: "active"}} = Arca.FrameCredentials.get(at_b, id)
+
+      assert shape(TinctureAuth.verify_frame_credential(b, bearer, @at)) ==
+               {:error, :invalid_credential}
+
+      assert shape(TinctureAuth.verify_frame_credential(b, bearer, [held: true] ++ @at)) ==
+               {:error, :invalid_credential}
+
+      assert opened(:id, TinctureAuth.verify_frame_credential(a, bearer, @at)) == id
+    end
+  end
+
+  describe "an expired credential" do
+    # A credential of A minted at A, signed again by the machine's secret
+    # with its own signed limit a minute past: what A minted and let
+    # expire, and what B is then handed.
+    @asset_salt "tincture_asset_credential_v1"
+    @frame_salt "tincture_frame_credential_v1"
+    @garbage "SFMyNTY.e30.AAAA"
+
+    setup do
+      a = Instances.a()
+      :ok = Cyfr.Test.SanctumValues.private!(Instances.b(), Sanctum.private_address(a))
+      %{ctx_a: person_at_a!()}
+    end
+
+    test "of A's asset is answered at B as garbage is, and at A as expired", %{ctx_a: ctx_a} do
+      {:ok, %{credential: live}} = TinctureAuth.mint_asset_credential(ctx_a, @digest)
+      expired = expired!(@asset_salt, live, System.os_time(:second) - 60)
+
+      at_b = TinctureAuth.verify_asset_credential(Instances.b(), expired, @at)
+
+      assert shape(at_b) ==
+               shape(TinctureAuth.verify_asset_credential(Instances.b(), @garbage, @at))
+
+      assert shape(at_b) == {:error, :invalid_credential}
+
+      assert shape(TinctureAuth.verify_asset_credential(Instances.a(), expired, @at)) ==
+               {:error, :expired_credential}
+    end
+
+    test "of A's frame is answered at B as garbage is, and at A as expired", %{ctx_a: ctx_a} do
+      {:ok, %{credential: live}} =
+        TinctureAuth.mint_frame_credential(ctx_a, @tincture, @digest, 1, "frm_twin_expired")
+
+      expired = expired!(@frame_salt, live, System.os_time(:microsecond) - 60_000_000)
+
+      at_b = TinctureAuth.verify_frame_credential(Instances.b(), expired, @at)
+
+      assert shape(at_b) ==
+               shape(TinctureAuth.verify_frame_credential(Instances.b(), @garbage, @at))
+
+      assert shape(at_b) == {:error, :invalid_credential}
+
+      assert shape(TinctureAuth.verify_frame_credential(Instances.a(), expired, @at)) ==
+               {:error, :expired_credential}
+    end
+  end
+
+  describe "a device's ticket and a sign-in request" do
+    @token String.duplicate("62", 32)
+    @browser {:browser, "csrf-of-this-browser"}
+
+    # A's first person, an account at a scripted directory with a passkey
+    # and a protected device; B at A's address holding every row of theirs
+    # under the same ids: the person, their athanor, identity and head, the
+    # device's client and certificate, and their sessions.
+    setup do
+      a = Instances.a()
+      b = Instances.b()
+      :ok = Cyfr.Test.SanctumValues.private!(b, Sanctum.private_address(a))
+      :ok = Cyfr.Test.SanctumValues.setup_token!(a, @token)
+      Prima.Test.RateLimiter.reset!()
+      on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
+
+      device =
+        Arca.Instance.bind(a, fn ->
+          Arca.Repo.delete_all(User)
+          ProtectedDevice.enrolled!(@token)
+        end)
+
+      account = DirectoryServer.add_passkey!(device.dir.dir, device.account)
+      %{a: a, b: b, device: device, account: account}
+    end
+
+    test "A's ticket redeems nothing at B, and then redeems at A", %{a: a, b: b, device: device} do
+      ctx = Arca.Instance.bind(a, fn -> ProtectedDevice.connected!(device) end)
+      answer = ProtectedDevice.unlocked!(ctx, device.key)
+      mirror_person!(device.user.id)
+
+      assert shape(DeviceUnlock.redeem(b, answer.ticket, :loopback, nil)) ==
+               {:error, :invalid_ticket}
+
+      assert shape(DeviceUnlock.redeem(a, answer.ticket, :loopback, nil)) == :ok
+    end
+
+    test "A's sign-in request is found and taken by nothing at B, and then signs in at A", %{
+      a: a,
+      b: b,
+      device: device,
+      account: account
+    } do
+      {:ok, %{request: request}} = SignIn.request(a, :sign_in, @browser, entry: :loopback)
+      signed = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
+      mirror_person!(device.user.id)
+
+      assert shape(SignIn.answer(b, signed, @browser, entry: :loopback)) ==
+               {:error, :answer_refused}
+
+      signed_in = SignIn.answer(a, signed, @browser, entry: :loopback)
+      assert shape(signed_in) == :ok
+      assert signed_in_user(signed_in) == device.user.id
+    end
+  end
+
+  # A person of A with a session focused on their own athanor, established.
+  defp person_at_a! do
+    a = Instances.a()
+
+    session =
+      Arca.Instance.bind(a, fn ->
+        {:ok, user} = Sanctum.Test.People.linked(%{id: "expired-twin", provider: "github"})
+
+        {:ok, session} =
+          Sanctum.Context.build(
+            instance: a,
+            user_id: user.id,
+            provider: "github",
+            athanor_id: Sanctum.Test.People.athanor!(user).id,
+            permissions: [:*],
+            scope: :athanor,
+            auth_method: :session,
+            authenticated: true
+          )
+          |> Sanctum.TestContext.create_session()
+
+        session
+      end)
+
+    {:ok, ctx} =
+      established(a, session.token, Arca.Instance.bind(a, fn -> athanor_of(session) end))
+
+    ctx
+  end
+
+  defp athanor_of(%{user_id: user_id}), do: Sanctum.Test.People.athanor!(user_id).id
+
+  # `credential`'s own payload, signed again with its last element, its
+  # signed limit, at `limit` and an age a minute past.
+  defp expired!(salt, credential, limit) do
+    secret = Application.fetch_env!(:sanctum, :secret_key_base)
+    {:ok, payload} = Plug.Crypto.verify(secret, salt, credential, max_age: :infinity)
+    now = System.os_time(:second)
+
+    Plug.Crypto.sign(secret, salt, List.replace_at(payload, -1, limit),
+      signed_at: now - 120,
+      max_age: 60
+    )
+  end
+
+  # Every row of the person `user_id` a sign-in or a device's redemption
+  # reads, copied from A's file into B's: the door's allow of their
+  # account among them.
+  defp mirror_person!(user_id) do
+    identifiers =
+      Arca.Instance.bind(Instances.a(), fn ->
+        Arca.Repo.all(
+          from(i in PersonIdentity, where: i.user_id == ^user_id, select: i.identifier)
+        )
+      end)
+
+    mirror!(from(u in User, where: u.id == ^user_id))
+    mirror!(from(t in Athanor, where: t.owner_user_id == ^user_id))
+    mirror!(from(i in PersonIdentity, where: i.user_id == ^user_id))
+    mirror!(from(h in DirectoryHead, where: h.identifier in ^identifiers))
+
+    mirror!(
+      from(d in ServerAllowlistEntry, where: d.kind == "identifier" and d.value in ^identifiers)
+    )
+
+    mirror!(from(c in PairedClient, where: c.user_id == ^user_id))
+    mirror!(from(c in DeviceCertificate, where: c.user_id == ^user_id))
+    mirror!(from(s in Session, where: s.user_id == ^user_id))
+  end
+
+  # What a failed assertion may print of an answer: its tag, never a
+  # session token, a ticket or a source's hash it carries. Each case
+  # compares a projection with `==`: ExUnit prints a call's arguments
+  # and a match's whole right side.
+  defp shape({:ok, _answer}), do: :ok
+  defp shape(other), do: other
+
+  # The one field of an answer a case compares: the opened authority's
+  # `field`, or the signed-in person's id; anything else as `shape/1`.
+  defp opened(field, {:ok, %{} = authority}), do: Map.get(authority, field)
+  defp opened(_field, other), do: shape(other)
+
+  defp signed_in_user({:ok, %{user: %{id: id}}}), do: id
+  defp signed_in_user(other), do: shape(other)
+
+  # The rows `query` reads in A's file, written as they are into B's.
+  defp mirror!(%Ecto.Query{from: %{source: {_table, schema}}} = query) do
+    fields = schema.__schema__(:fields)
+    rows = Arca.Instance.bind(Instances.a(), fn -> Arca.Repo.all(query) end)
+    entries = Enum.map(rows, &Map.take(&1, fields))
+
+    {count, _} =
+      Arca.Instance.bind(Instances.b(), fn -> Arca.Repo.insert_all(schema, entries) end)
+
+    ^count = length(rows)
+    :ok
+  end
+
+  defp established(instance, token, athanor_id) do
+    with {:ok, ctx} <-
+           Sanctum.Caller.establish(instance, token, focus: athanor_id, entry: :loopback),
+         do: {:ok, %{ctx | client_ip: "127.0.0.1"}}
   end
 
   defp linked!(label) do
