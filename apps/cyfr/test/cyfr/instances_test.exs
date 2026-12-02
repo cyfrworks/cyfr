@@ -211,6 +211,7 @@ defmodule Cyfr.InstancesTest do
                Lease.start_link({activation(), [nodes: fn -> [:other@host] end]})
 
       assert message =~ "never distributed"
+      refute message =~ "node"
       assert Arca.Repo.aggregate(from(l in Arca.Schemas.Lease), :count) == 0
     end
   end
