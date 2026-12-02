@@ -35,7 +35,7 @@ defmodule Sanctum.NewcomerTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token})
 
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
@@ -87,7 +87,7 @@ defmodule Sanctum.NewcomerTest do
                Newcomer.admit({:setup, String.duplicate("00", 32)}, account!(dir))
 
       assert {:error, :setup_closed} = Newcomer.setup_open("short")
-      Prima.Test.Env.put_app_env(:sanctum, :setup_token, nil)
+      Sanctum.TestContext.change_values!(&%{&1 | setup_token: nil})
       assert {:error, :setup_closed} = Newcomer.admit({:setup, @token}, account!(dir))
       refute Newcomer.setup_token?(@token)
       assert people() == 0

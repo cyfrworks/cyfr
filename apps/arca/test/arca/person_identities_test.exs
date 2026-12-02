@@ -21,25 +21,15 @@ defmodule Arca.PersonIdentitiesTest do
     :ok
   end
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   # The writes under test are fenced by the member's slot: a claimant runs
   # and this member holds its slot. The process-wide standing and the claim
   # switch are restored after each case.
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -48,7 +38,7 @@ defmodule Arca.PersonIdentitiesTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 

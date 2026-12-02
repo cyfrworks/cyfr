@@ -181,7 +181,13 @@ defmodule Arca.TurnFenceRaceTest do
     assert Enum.count(results, &match?({:error, _}, &1)) == 1
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a real connection of the suite's opening's
+  # pool, bound to its CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   defp step_ids(athanor_id, turn_id) do
     Arca.Repo.all(

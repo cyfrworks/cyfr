@@ -21,7 +21,10 @@ defmodule Sanctum.OAuth.RefreshLock do
       leader's task, so a crashed refresh never leaves a stuck lock. It is
       also what makes the claim below meaningful: `Arca.JobClaims` admits
       one *owner*, and every caller in one opening shares its activation
-      (`Arca.ControlPlane.owner/0`).
+      (`Arca.ControlPlane.owner/0`). The entry's value is the activation
+      that registered it: a caller finding an ended opening's leader
+      neither follows it nor reads its end as a refresh, and contends for
+      the key again once that leader is gone.
 
     * **The `oauth_refresh` claim row** (`Arca.JobClaims`, key
       `"<athanor_id>:<credential_id>"`, a 30 s one-shot lease released as
@@ -116,19 +119,7 @@ defmodule Sanctum.OAuth.RefreshLock do
       Task.Supervisor.async_nolink(@task_supervisor, fn ->
         Prima.LoggerContext.restore(logger_metadata)
 
-        case Registry.register(@registry, {instance.id, key}, :leader) do
-          {:ok, _} ->
-            {:leader, claimed(instance, key, refresh_fun, recheck_fun, timeout_ms)}
-
-          {:error, {:already_registered, leader_pid}} ->
-            ref = Process.monitor(leader_pid)
-
-            receive do
-              {:DOWN, ^ref, :process, _pid, _reason} -> :follower_retry
-            after
-              timeout_ms -> :follower_timeout
-            end
-        end
+        contend(instance, key, refresh_fun, recheck_fun, timeout_ms)
       end)
 
     # Allow time for the provider response, CAS write and conflict merge before
@@ -152,6 +143,11 @@ defmodule Sanctum.OAuth.RefreshLock do
           :stale -> do_run(instance, key, refresh_fun, recheck_fun, timeout_ms, attempts - 1)
         end
 
+      # An ended opening's leader is gone; what it did is not this
+      # opening's refresh. Contend again, bounded as a `:stale` retry is.
+      {:ok, :foreign_ended} ->
+        do_run(instance, key, refresh_fun, recheck_fun, timeout_ms, attempts - 1)
+
       {:ok, :follower_timeout} ->
         {:error, {:authorization_required, "timed out waiting for a concurrent token refresh"}}
 
@@ -170,6 +166,33 @@ defmodule Sanctum.OAuth.RefreshLock do
 
       nil ->
         {:error, {:authorization_required, "the token refresh timed out"}}
+    end
+  end
+
+  # Lead, or follow this opening's leader until it ends. Another
+  # activation's leader is waited out, and the caller contends again.
+  defp contend(instance, key, refresh_fun, recheck_fun, timeout_ms) do
+    case Registry.register(@registry, {instance.id, key}, instance.activation) do
+      {:ok, _} ->
+        {:leader, claimed(instance, key, refresh_fun, recheck_fun, timeout_ms)}
+
+      {:error, {:already_registered, leader_pid}} ->
+        ref = Process.monitor(leader_pid)
+
+        # A leader already gone from the registry is followed: what a
+        # follower does next is re-read the store, which is this opening's.
+        foreign? =
+          case Registry.lookup(@registry, {instance.id, key}) do
+            [{^leader_pid, activation}] -> activation != instance.activation
+            _gone -> false
+          end
+
+        receive do
+          {:DOWN, ^ref, :process, _pid, _reason} when foreign? -> :foreign_ended
+          {:DOWN, ^ref, :process, _pid, _reason} -> :follower_retry
+        after
+          timeout_ms -> :follower_timeout
+        end
     end
   end
 

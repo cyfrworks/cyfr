@@ -21,11 +21,11 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
   @root :crypto.strong_rand_bytes(32)
 
   setup do
+    Cyfr.Test.Lease.keep!()
     fake = Scripted.start(self(), @root)
     Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
     assert_receive {:control, "hello", _hello, _fields}, 2_000
     assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
-    on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)

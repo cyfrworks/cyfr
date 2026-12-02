@@ -18,20 +18,14 @@ defmodule Sanctum.CipherIntegrationTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
-    orig_kr = Application.get_env(:sanctum, :crypto_keyring)
-    Application.put_env(:sanctum, :crypto_keyring, %{primary: "k1", keys: %{"k1" => @key}})
-
-    on_exit(fn ->
-      if orig_kr == nil,
-        do: Application.delete_env(:sanctum, :crypto_keyring),
-        else: Application.put_env(:sanctum, :crypto_keyring, orig_kr)
-    end)
+    Cyfr.Test.SanctumValues.change!(&%{&1 | keyring: %{primary: "k1", keys: %{"k1" => @key}}})
 
     %{ctx: ctx("ath_a")}
   end
 
   defp ctx(athanor_id) do
     Context.build(
+      instance: instance(),
       user_id: "u1",
       namespace: "u1",
       athanor_id: athanor_id,
@@ -41,6 +35,8 @@ defmodule Sanctum.CipherIntegrationTest do
       authenticated: true
     )
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp sign(secret, body),
     do: "sha256=" <> Base.encode16(:crypto.mac(:hmac, :sha256, secret, body), case: :lower)
@@ -62,29 +58,29 @@ defmodule Sanctum.CipherIntegrationTest do
           profile_id: profile
         })
 
-      {:ok, row} = Webhook.resolve_ingress(slug)
+      {:ok, row} = Webhook.resolve_ingress(instance(), slug)
       body = "event-body"
 
-      assert :ok = Webhook.verify_with_grace(row, body, sign(secret, body))
+      assert :ok = Webhook.verify_with_grace(instance(), row, body, sign(secret, body))
 
       assert {:error, :signature_mismatch} =
-               Webhook.verify_with_grace(row, body, sign("wrong", body))
+               Webhook.verify_with_grace(instance(), row, body, sign("wrong", body))
 
       {:ok, %{secret: new_secret}} = Sanctum.TestContext.rotate_webhook(ctx, "h")
-      {:ok, rotated} = Webhook.resolve_ingress(slug)
+      {:ok, rotated} = Webhook.resolve_ingress(instance(), slug)
 
-      assert :ok = Webhook.verify_with_grace(rotated, body, sign(new_secret, body))
+      assert :ok = Webhook.verify_with_grace(instance(), rotated, body, sign(new_secret, body))
       # Old secret still valid inside the grace window (previous ciphertext
       # shares the row identity → same AAD).
-      assert :ok = Webhook.verify_with_grace(rotated, body, sign(secret, body))
+      assert :ok = Webhook.verify_with_grace(instance(), rotated, body, sign(secret, body))
 
       # After the grace window the previous secret is ignored.
       expired = %{rotated | previous_secret_expires_at: DateTime.add(DateTime.utc_now(), -10)}
 
       assert {:error, :signature_mismatch} =
-               Webhook.verify_with_grace(expired, body, sign(secret, body))
+               Webhook.verify_with_grace(instance(), expired, body, sign(secret, body))
 
-      assert :ok = Webhook.verify_with_grace(expired, body, sign(new_secret, body))
+      assert :ok = Webhook.verify_with_grace(instance(), expired, body, sign(new_secret, body))
     end
 
     # The same ciphertext under another athanor's AAD fails the cipher's
@@ -109,10 +105,15 @@ defmodule Sanctum.CipherIntegrationTest do
           set: [athanor_id: "ath_b"]
         )
 
-      {:ok, copied} = Webhook.resolve_ingress(slug)
+      {:ok, copied} = Webhook.resolve_ingress(instance(), slug)
 
       assert {:error, :secret_unreadable} =
-               Webhook.verify_with_grace(copied, "event-body", sign(secret, "event-body"))
+               Webhook.verify_with_grace(
+                 instance(),
+                 copied,
+                 "event-body",
+                 sign(secret, "event-body")
+               )
     end
   end
 
@@ -127,12 +128,12 @@ defmodule Sanctum.CipherIntegrationTest do
       aad_b =
         Sanctum.CipherAAD.registry_token("github|https://github.com|222", "reg.test", "alice")
 
-      {:ok, ct} = Cipher.encrypt(~s({"token":"cyfr_pt_alice"}), aad_a)
+      {:ok, ct} = Cipher.encrypt(instance(), ~s({"token":"cyfr_pt_alice"}), aad_a)
 
       # Same principal → decrypts.
-      assert {:ok, ~s({"token":"cyfr_pt_alice"})} = Cipher.decrypt(ct, aad_a)
+      assert {:ok, ~s({"token":"cyfr_pt_alice"})} = Cipher.decrypt(instance(), ct, aad_a)
       # Another user's row (only `user` differs) → GCM tag mismatch, fail closed.
-      assert {:error, {:decrypt, :aad_or_key_mismatch}} = Cipher.decrypt(ct, aad_b)
+      assert {:error, {:decrypt, :aad_or_key_mismatch}} = Cipher.decrypt(instance(), ct, aad_b)
     end
 
     test "CredentialStore keeps users isolated end-to-end under the cipher" do
@@ -158,5 +159,11 @@ defmodule Sanctum.CipherIntegrationTest do
   end
 
   defp person_context(user_id),
-    do: Sanctum.Context.build(user_id: user_id, authenticated: true, auth_method: :session)
+    do:
+      Sanctum.Context.build(
+        instance: instance(),
+        user_id: user_id,
+        authenticated: true,
+        auth_method: :session
+      )
 end

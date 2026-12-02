@@ -47,13 +47,14 @@ defmodule Arca.CredentialIssuanceTest do
   # Where a vault entry written here may go, as the canonical text a row holds.
   @destination ~s({"hosts":["api.example.com"],"scheme":"https"})
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  # Unboxed on the suite's pool, the calling process (the test's or a
+  # task's) bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
   defp server, do: Arca.Test.Actor.platform()
   defp admit, do: fn _rows -> :ok end
 
@@ -188,7 +189,10 @@ defmodule Arca.CredentialIssuanceTest do
       issuer =
         Task.async(fn ->
           unboxed(fn ->
-            Arca.SessionStorage.create_session(hash, session_attrs(user_id, athanor_id),
+            Arca.SessionStorage.create_session(
+              Arca.Test.SuiteBoot.instance(),
+              hash,
+              session_attrs(user_id, athanor_id),
               lock: targets(user_id, athanor_id),
               verify: at_birth(test)
             )
@@ -221,7 +225,7 @@ defmodule Arca.CredentialIssuanceTest do
       issuer =
         Task.async(fn ->
           unboxed(fn ->
-            Arca.ApiKeyStorage.create_key(attrs,
+            Arca.ApiKeyStorage.create_key(Arca.Test.SuiteBoot.instance(), attrs,
               lock: targets(user_id, athanor_id),
               verify: at_birth(test)
             )
@@ -245,7 +249,7 @@ defmodule Arca.CredentialIssuanceTest do
 
       :ok =
         unboxed(fn ->
-          Arca.ApiKeyStorage.create_key(attrs,
+          Arca.ApiKeyStorage.create_key(Arca.Test.SuiteBoot.instance(), attrs,
             lock: targets(user_id, athanor_id),
             verify: admit()
           )
@@ -307,12 +311,12 @@ defmodule Arca.CredentialIssuanceTest do
       {:ok, entry} =
         unboxed(fn ->
           :ok =
-            Arca.ApiKeyStorage.create_key(key,
+            Arca.ApiKeyStorage.create_key(Arca.Test.SuiteBoot.instance(), key,
               lock: targets(user_id, athanor_id),
               verify: admit()
             )
 
-          :ok = Arca.WebhookStorage.create_webhook(hook)
+          :ok = Arca.WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), hook)
 
           Arca.VaultStorage.put(actor, %{
             name: "fenced-#{System.unique_integer([:positive])}",
@@ -329,7 +333,7 @@ defmodule Arca.CredentialIssuanceTest do
           )
         end)
 
-      assert {:ok, ^slot} = Arca.ControlPlane.member_slot()
+      assert {:ok, ^slot} = Arca.ControlPlane.member_slot(Arca.Test.SuiteBoot.instance())
       {:ok, key: key, hook: hook, entry: entry, actor: actor}
     end
 
@@ -339,7 +343,10 @@ defmodule Arca.CredentialIssuanceTest do
 
       assert {:error, :not_owner} =
                unboxed(fn ->
-                 Arca.SessionStorage.create_session(hash, session_attrs(user_id, athanor_id),
+                 Arca.SessionStorage.create_session(
+                   Arca.Test.SuiteBoot.instance(),
+                   hash,
+                   session_attrs(user_id, athanor_id),
                    lock: targets(user_id, athanor_id),
                    verify: admit()
                  )
@@ -347,7 +354,7 @@ defmodule Arca.CredentialIssuanceTest do
 
       assert {:error, :not_owner} =
                unboxed(fn ->
-                 Arca.ApiKeyStorage.create_key(attrs,
+                 Arca.ApiKeyStorage.create_key(Arca.Test.SuiteBoot.instance(), attrs,
                    lock: targets(user_id, athanor_id),
                    verify: admit()
                  )
@@ -405,7 +412,7 @@ defmodule Arca.CredentialIssuanceTest do
       plan = %{expected_rev: entry.payload_rev, sealed_payload: "v2", status: nil, rebind: nil}
 
       for write <- [
-            fn -> Arca.WebhookStorage.create_webhook(hook) end,
+            fn -> Arca.WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), hook) end,
             fn ->
               Arca.VaultStorage.put(actor, %{
                 name: name,
@@ -416,7 +423,7 @@ defmodule Arca.CredentialIssuanceTest do
             end,
             fn -> Arca.VaultStorage.commit_payload(actor, entry.id, plan) end,
             fn ->
-              Arca.ProviderCredentialStorage.put(%{
+              Arca.ProviderCredentialStorage.put(Arca.Test.SuiteBoot.instance(), %{
                 athanor_id: athanor_id,
                 provider: "google",
                 payload_ciphertext: "sealed-client"
@@ -448,7 +455,10 @@ defmodule Arca.CredentialIssuanceTest do
       issuer =
         Task.async(fn ->
           unboxed(fn ->
-            Arca.SessionStorage.create_session(hash, session_attrs(user_id, athanor_id),
+            Arca.SessionStorage.create_session(
+              Arca.Test.SuiteBoot.instance(),
+              hash,
+              session_attrs(user_id, athanor_id),
               lock: targets(user_id, athanor_id),
               verify: paused(test, at_birth(test))
             )
@@ -482,7 +492,7 @@ defmodule Arca.CredentialIssuanceTest do
 
       :ok =
         unboxed(fn ->
-          Arca.ApiKeyStorage.create_key(attrs,
+          Arca.ApiKeyStorage.create_key(Arca.Test.SuiteBoot.instance(), attrs,
             lock: targets(user_id, athanor_id),
             verify: admit()
           )
@@ -520,7 +530,9 @@ defmodule Arca.CredentialIssuanceTest do
       assert length(change.revoked_api_key_ids) == 1
 
       assert {:ok, %{revoked: true}} =
-               unboxed(fn -> Arca.ApiKeyStorage.get_key_by_hash(rotated) end)
+               unboxed(fn ->
+                 Arca.ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), rotated)
+               end)
     end
   end
 
@@ -592,7 +604,7 @@ defmodule Arca.CredentialIssuanceTest do
           Process.put(:issuance_hold, {test, &before_the_client/1})
 
           unboxed(fn ->
-            Arca.ApiKeyStorage.create_key(attrs,
+            Arca.ApiKeyStorage.create_key(Arca.Test.SuiteBoot.instance(), attrs,
               lock: device_targets(user_id, athanor_id, device),
               verify: device_stands(test)
             )
@@ -628,7 +640,7 @@ defmodule Arca.CredentialIssuanceTest do
       issuer =
         Task.async(fn ->
           unboxed(fn ->
-            Arca.ApiKeyStorage.create_key(attrs,
+            Arca.ApiKeyStorage.create_key(Arca.Test.SuiteBoot.instance(), attrs,
               lock: device_targets(user_id, athanor_id, device),
               verify: paused(test, device_stands(test))
             )
@@ -655,7 +667,12 @@ defmodule Arca.CredentialIssuanceTest do
       # The issuance was admitted before the revocation, and its credential
       # stands: retiring the client takes back nothing it issued.
       assert {:ok, %{revoked: false}} =
-               unboxed(fn -> Arca.ApiKeyStorage.get_key_by_hash(attrs.key_hash) end)
+               unboxed(fn ->
+                 Arca.ApiKeyStorage.get_key_by_hash(
+                   Arca.Test.SuiteBoot.instance(),
+                   attrs.key_hash
+                 )
+               end)
     end
   end
 
@@ -664,19 +681,19 @@ defmodule Arca.CredentialIssuanceTest do
   # ---------------------------------------------------------------------------
 
   # Each write a device makes that is not a key or a session, run under the
-  # device's issuance (`Arca.SecurityTransitions.Issuance.held/2`): its
+  # device's issuance (`Arca.SecurityTransitions.Issuance.held/3`): its
   # fixture laid first, the write as a function of the issuance options,
   # and whether it wrote.
   defp other_write(:webhook_create, user_id, athanor_id) do
     attrs = webhook_attrs(user_id, athanor_id)
 
-    {&Arca.WebhookStorage.create_webhook(attrs, &1),
+    {&Arca.WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs, &1),
      fn -> Arca.Repo.exists?(where(Webhook, athanor_id: ^athanor_id, name: ^attrs.name)) end}
   end
 
   defp other_write(:webhook_rotate, user_id, athanor_id) do
     attrs = webhook_attrs(user_id, athanor_id)
-    :ok = Arca.WebhookStorage.create_webhook(attrs)
+    :ok = Arca.WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
     grace = DateTime.add(DateTime.utc_now(), 3600, :second)
 
     {&Arca.WebhookStorage.rotate_secret(
@@ -726,18 +743,15 @@ defmodule Arca.CredentialIssuanceTest do
   end
 
   defp hold_slot! do
-    saved = Map.new(@slot_keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = Arca.ControlPlane.cached_state(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     node = "node-#{System.unique_integer([:positive])}"
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node)) end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(instance, cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -747,7 +761,7 @@ defmodule Arca.CredentialIssuanceTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, slot} =
-      unboxed(fn -> Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> Arca.ControlPlane.take(instance, node, 60_000) end)
 
     slot
   end
@@ -945,6 +959,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
     assert {:error, :not_standing} =
              Arca.SessionStorage.create_session(
+               Arca.Test.SuiteBoot.instance(),
                hash,
                %{
                  user_id: "usr_nobody",
@@ -966,7 +981,9 @@ defmodule Arca.CredentialIssuanceSandboxTest do
     assert rows |> Map.keys() |> Enum.sort() == [:athanor, :now, :source, :user]
     assert source == %{kind: :api_key, row: nil}
     assert %DateTime{} = now
-    assert {:error, :not_found} = Arca.SessionStorage.get_session(hash)
+
+    assert {:error, :not_found} =
+             Arca.SessionStorage.get_session(Arca.Test.SuiteBoot.instance(), hash)
   end
 
   # An athanor is its owner's alone; the identity domain's policy
@@ -992,6 +1009,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
     assert {:error, :unauthenticated} =
              Issuance.run(
+               Arca.Test.SuiteBoot.instance(),
                %{user_id: user_id, athanor_id: foreign_id, source: nil},
                owners_only,
                write
@@ -1003,6 +1021,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
     assert {:ok, :written} =
              Issuance.run(
+               Arca.Test.SuiteBoot.instance(),
                %{user_id: user_id, athanor_id: own_id, source: nil},
                owners_only,
                write
@@ -1014,6 +1033,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
   test "a refused write rolls the transaction back" do
     assert {:error, :not_this_time} =
              Issuance.run(
+               Arca.Test.SuiteBoot.instance(),
                %{user_id: "usr_nobody", athanor_id: nil, source: nil},
                fn _rows -> :ok end,
                fn _rows -> {:error, :not_this_time} end
@@ -1046,6 +1066,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
       assert {:ok, :written} =
                Issuance.run(
+                 Arca.Test.SuiteBoot.instance(),
                  targets(user_id, athanor_id, device),
                  fn _rows -> :ok end,
                  fn _rows -> {:ok, :written} end
@@ -1090,6 +1111,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
       assert {:ok, :written} =
                Issuance.run(
+                 Arca.Test.SuiteBoot.instance(),
                  targets(user_id, athanor_id, device),
                  fn rows ->
                    send(test, {:rows, rows})
@@ -1131,6 +1153,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
       assert {:error, :not_standing} =
                Issuance.run(
+                 Arca.Test.SuiteBoot.instance(),
                  targets(user_id, athanor_id, missing),
                  fn rows ->
                    send(test, {:rows, rows})
@@ -1172,6 +1195,7 @@ defmodule Arca.CredentialIssuanceSandboxTest do
 
       assert {:ok, :written} =
                Issuance.run(
+                 Arca.Test.SuiteBoot.instance(),
                  targets(user_id, athanor_id, device),
                  fn rows ->
                    send(test, {:rows, rows})

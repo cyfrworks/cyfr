@@ -249,13 +249,15 @@ defmodule Arca.StandaloneWriteLockTest do
   # The renewal that stops once its lock step has taken the lock.
   @hold {__MODULE__, :hold}
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a real connection of the suite's opening's
+  # pool, bound to its CYFR.
+  defp unboxed(fun) do
+    instance = instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     node = "node-standalone-lock-#{System.unique_integer([:positive])}"
@@ -571,19 +573,15 @@ defmodule Arca.StandaloneWriteLockTest do
 
   describe "beside the control plane's renewal" do
     setup %{config: config} do
-      saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+      instance = instance()
+      saved = ControlPlane.cached_state(instance)
       pool = Application.get_env(:arca, :control_plane_pool)
       turn = Application.get_env(:arca, :write_turn)
 
       on_exit(fn ->
         Application.put_env(:arca, :control_plane_pool, pool)
         Application.put_env(:arca, :write_turn, turn)
-
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
+        ControlPlane.restore_cached_state(instance, saved)
       end)
 
       # A deployment's lock-wait deadline, its control plane on a pool of
@@ -594,7 +592,10 @@ defmodule Arca.StandaloneWriteLockTest do
       Application.put_env(:arca, :write_turn, true)
 
       start_supervised!(
-        ControlPlane.pool_spec(pool: DBConnection.ConnectionPool, busy_timeout: @busy_timeout_ms)
+        ControlPlane.pool_spec(instance,
+          pool: DBConnection.ConnectionPool,
+          busy_timeout: @busy_timeout_ms
+        )
       )
 
       start_supervised!(
@@ -615,7 +616,7 @@ defmodule Arca.StandaloneWriteLockTest do
     test "a renewal holding the lock lands within its deadline while 16 standalone writers " <>
            "keep writing",
          %{node: node} do
-      {:ok, _slot} = ControlPlane.take(node, "boot_a", 60_000)
+      {:ok, _slot} = ControlPlane.take(instance(), node, 60_000)
       waiting = :ets.new(:standalone_waiting, [:public, :set])
       handler = {__MODULE__, :lock_steps}
 
@@ -631,7 +632,7 @@ defmodule Arca.StandaloneWriteLockTest do
         Task.async(fn ->
           Process.put(@hold, true)
           started = System.monotonic_time(:millisecond)
-          answer = ControlPlane.renew(60_000)
+          answer = ControlPlane.renew(instance(), 60_000)
           {answer, System.monotonic_time(:millisecond) - started}
         end)
 
@@ -660,7 +661,7 @@ defmodule Arca.StandaloneWriteLockTest do
 
       assert {:ok, _slot} = answer
       assert took < @busy_timeout_ms, "the renewal took #{took} ms"
-      assert ControlPlane.held?()
+      assert ControlPlane.held?(instance())
     end
   end
 

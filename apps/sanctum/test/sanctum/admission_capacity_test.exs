@@ -28,17 +28,7 @@ defmodule Sanctum.AdmissionCapacityTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-
-    previous = Application.fetch_env(:sanctum, :setup_token)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:sanctum, :setup_token, value)
-        :error -> Application.delete_env(:sanctum, :setup_token)
-      end
-    end)
-
-    Application.put_env(:sanctum, :setup_token, @token)
+    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token})
     Sanctum.Test.Newcomers.directory!()
     Arca.Repo.delete_all(User)
     :ok
@@ -56,14 +46,16 @@ defmodule Sanctum.AdmissionCapacityTest do
     }
   end
 
-  defp open, do: Newcomer.admit(:open, account())
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
+  defp open, do: Newcomer.admit(instance(), :open, account())
   defp people, do: Arca.Repo.aggregate(User, :count)
 
   # The administrator, and the door open to anyone.
   defp set_up! do
-    {:ok, %{person: admin}} = Newcomer.admit({:setup, @token}, account())
+    {:ok, %{person: admin}} = Newcomer.admit(instance(), {:setup, @token}, account())
 
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", "ops")
+    {:ok, _} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", "ops")
     admin
   end
 
@@ -107,21 +99,23 @@ defmodule Sanctum.AdmissionCapacityTest do
     mint_rate!(0)
 
     capture_log(fn ->
-      assert {:ok, %{person: admin}} = Newcomer.admit({:setup, @token}, account())
+      assert {:ok, %{person: admin}} = Newcomer.admit(instance(), {:setup, @token}, account())
 
-      assert {:ok, %{status: "active"}} = Athanors.get_by_owner(admin.id)
+      assert {:ok, %{status: "active"}} = Athanors.get_by_owner(instance(), admin.id)
     end)
   end
 
   describe "the mint rate" do
     test "unset is no bound; a bound refuses the admission past it" do
       _admin = set_up!()
-      assert {:ok, nil} = Arca.PlatformSettings.effective("mint_per_hour")
+      assert {:ok, nil} = Arca.PlatformSettings.effective(instance(), "mint_per_hour")
       assert {:ok, %{person: _first}} = open()
 
       # The bound at what this hour minted already, the administrator's
       # and the first newcomer's among them.
-      {:ok, minted} = Athanors.count_created_since(DateTime.add(DateTime.utc_now(), -3600))
+      {:ok, minted} =
+        Athanors.count_created_since(instance(), DateTime.add(DateTime.utc_now(), -3600))
+
       mint_rate!(minted)
       assert {:error, {:limit_reached, :mint_per_hour, ^minted}} = open()
       assert people() == 2
@@ -184,7 +178,7 @@ defmodule Sanctum.AdmissionCapacityTest do
       _admin = set_up!()
       mint_rate!(5)
       # Read once, so the mint's own read is answered from the cache.
-      assert {:ok, 5} = Arca.PlatformSettings.effective("mint_per_hour")
+      assert {:ok, 5} = Arca.PlatformSettings.effective(instance(), "mint_per_hour")
       break_count_after_door!()
 
       log =

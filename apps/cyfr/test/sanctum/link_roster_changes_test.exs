@@ -47,7 +47,7 @@ defmodule Sanctum.LinkRosterChangesTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
 
     # A reach is memoized for as long as a running server keeps it, so
@@ -295,7 +295,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       assert {:ok, %{invitation: invitation, code: code, invitation_url: url}} =
                create(ctx, %{})
 
-      assert url == Sanctum.shared_address() <> "/invite#" <> code
+      assert url == Sanctum.shared_address(Arca.Test.SuiteBoot.instance()) <> "/invite#" <> code
       assert %{tunnel_key: nil} = Arca.Repo.get!(Invitation, invitation.id)
     end
 

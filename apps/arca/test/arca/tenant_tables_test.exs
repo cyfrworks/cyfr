@@ -72,7 +72,7 @@ defmodule Arca.TenantTablesTest do
       assert {:ok, 1} = publish(actor, "kept.md", 0, slot)
       assert {:ok, 1} = publish(actor, "gone.md", 0, slot)
       assert {:ok, 2} = publish(actor, "gone.md", 1, slot)
-      assert :ok = FencedPublication.remove(removal(actor, "gone.md"), 2, slot)
+      assert :ok = FencedPublication.remove(actor.instance, removal(actor, "gone.md"), 2, slot)
       assert %{documents: 1, floor: [2]} = rows(actor)
     end
 
@@ -200,6 +200,7 @@ defmodule Arca.TenantTablesTest do
     {:ok, staged} = Arca.Storage.stage(actor, "attempt-#{System.unique_integer()}", key)
 
     FencedPublication.publish(
+      actor.instance,
       %Change{resource: {:document, actor.athanor_id, key}, staged: staged},
       revision_read,
       slot
