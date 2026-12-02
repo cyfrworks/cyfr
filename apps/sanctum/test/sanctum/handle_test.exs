@@ -21,6 +21,8 @@ defmodule Sanctum.HandleTest do
   alias Sanctum.Handle
   alias Sanctum.Test.{DirectoryServer, RegistryStub}
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup_all do
     %{tls: DirectoryServer.tls()}
   end
@@ -51,15 +53,15 @@ defmodule Sanctum.HandleTest do
   } do
     RegistryStub.handles!(%{"alice" => alice.identifier}, dir.url)
 
-    assert {:ok, %HandleAnswer{} = answer} = Handle.resolve("alice")
+    assert {:ok, %HandleAnswer{} = answer} = Handle.resolve(instance(), "alice")
     assert answer.handle == "alice"
     assert answer.registry == RegistryStub.host()
     assert answer.directory == dir.url
     assert answer.identifier == alice.identifier
-    assert {:ok, alice.identifier} == Handle.identifier("alice")
+    assert {:ok, alice.identifier} == Handle.identifier(instance(), "alice")
 
     assert_received {:registry_request, %{method: "GET", path: "/v1/handles/alice", body: ""}}
-    assert {:ok, head} = Arca.DirectoryHeads.get(Prima.Actor.system(), alice.identifier)
+    assert {:ok, head} = Arca.DirectoryHeads.get(Prima.Actor.system(instance()), alice.identifier)
     assert head.head_hash == DirectoryServer.head(alice)
   end
 
@@ -71,8 +73,8 @@ defmodule Sanctum.HandleTest do
     DirectoryServer.tombstone(dir.dir, alice.identifier)
 
     capture_log(fn ->
-      assert {:error, :not_found} = Handle.resolve("alice")
-      assert {:error, :handle_not_found} = Handle.identifier("alice")
+      assert {:error, :not_found} = Handle.resolve(instance(), "alice")
+      assert {:error, :handle_not_found} = Handle.identifier(instance(), "alice")
     end)
   end
 
@@ -81,8 +83,8 @@ defmodule Sanctum.HandleTest do
     DirectoryServer.Server.stop(dir.server)
 
     capture_log(fn ->
-      assert {:error, :registry_unavailable} = Handle.resolve("alice")
-      assert {:error, :registry_unavailable} = Handle.identifier("alice")
+      assert {:error, :registry_unavailable} = Handle.resolve(instance(), "alice")
+      assert {:error, :registry_unavailable} = Handle.identifier(instance(), "alice")
     end)
   end
 
@@ -96,7 +98,7 @@ defmodule Sanctum.HandleTest do
         ] do
       bytes = rehosted(name)
       RegistryStub.start!(fn _ -> {200, bytes} end)
-      assert {:error, :malformed_answer} = Handle.resolve("alice"), name
+      assert {:error, :malformed_answer} = Handle.resolve(instance(), "alice"), name
     end
 
     # The vector's own host is not the one asked here.
@@ -104,7 +106,7 @@ defmodule Sanctum.HandleTest do
       Enum.find(@vectors["answers"], &(&1["name"] == "an answer"))
 
     RegistryStub.start!(fn _ -> {200, foreign} end)
-    assert {:error, :malformed_answer} = Handle.resolve("alice")
+    assert {:error, :malformed_answer} = Handle.resolve(instance(), "alice")
   end
 
   test "name_of/1 answers the name an identifier holds, as the name's own answer", %{
@@ -142,25 +144,25 @@ defmodule Sanctum.HandleTest do
 
   test "a handle no one holds is not found, its envelope or a bare 404" do
     RegistryStub.start!(fn _ -> RegistryStub.refusal(:handle_not_found) end)
-    assert {:error, :not_found} = Handle.resolve("alice")
+    assert {:error, :not_found} = Handle.resolve(instance(), "alice")
 
     RegistryStub.start!(fn _ -> {404, ""} end)
-    assert {:error, :not_found} = Handle.resolve("alice")
+    assert {:error, :not_found} = Handle.resolve(instance(), "alice")
   end
 
   test "a registry that refuses, fails or cannot be reached is unavailable" do
     capture_log(fn ->
       RegistryStub.start!(fn _ -> RegistryStub.refusal(:rate_limited) end)
-      assert {:error, :registry_unavailable} = Handle.resolve("alice")
+      assert {:error, :registry_unavailable} = Handle.resolve(instance(), "alice")
 
       RegistryStub.start!(fn _ -> {503, "Bad Gateway"} end)
-      assert {:error, :registry_unavailable} = Handle.resolve("alice")
+      assert {:error, :registry_unavailable} = Handle.resolve(instance(), "alice")
 
       RegistryStub.start!(fn _ -> :close end)
-      assert {:error, :registry_unavailable} = Handle.resolve("alice")
+      assert {:error, :registry_unavailable} = Handle.resolve(instance(), "alice")
 
       RegistryStub.start!(fn _ -> {302, ""} end)
-      assert {:error, :registry_unavailable} = Handle.resolve("alice")
+      assert {:error, :registry_unavailable} = Handle.resolve(instance(), "alice")
     end)
   end
 
@@ -168,10 +170,10 @@ defmodule Sanctum.HandleTest do
     RegistryStub.start!(fn _ -> flunk("no request is sent") end)
 
     for handle <- ["Alice", "a/b", "", "-alice", String.duplicate("a", 40)] do
-      assert {:error, :invalid_handle} = Handle.resolve(handle)
+      assert {:error, :invalid_handle} = Handle.resolve(instance(), handle)
     end
 
-    assert {:error, :invalid_handle} = Handle.resolve(nil)
+    assert {:error, :invalid_handle} = Handle.resolve(instance(), nil)
 
     refute_received {:registry_request, _}
   end

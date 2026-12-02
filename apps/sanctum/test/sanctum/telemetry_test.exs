@@ -4,6 +4,7 @@
 defmodule Sanctum.TelemetryTest do
   use ExUnit.Case, async: false
 
+  alias Arca.Test.SuiteBoot
   alias Sanctum.Telemetry
 
   setup do
@@ -148,13 +149,14 @@ defmodule Sanctum.TelemetryTest do
 
     test "a tray entry names its athanor, kind and payload, and the platform's names none" do
       capture([[:cyfr, :sanctum, :notify]])
+      instance = SuiteBoot.instance()
 
-      :ok = Sanctum.Notify.broadcast("ath_1", :athanor_changed, %{name: "x"})
+      :ok = Sanctum.Notify.broadcast(instance, "ath_1", :athanor_changed, %{name: "x"})
 
       assert_receive {:announced, [:cyfr, :sanctum, :notify], %{count: 1},
                       %{athanor_id: "ath_1", kind: :athanor_changed, payload: %{name: "x"}}}
 
-      :ok = Sanctum.Notify.allowlist_changed()
+      :ok = Sanctum.Notify.allowlist_changed(instance)
 
       assert_receive {:announced, [:cyfr, :sanctum, :notify], _,
                       %{athanor_id: nil, kind: :allowlist_changed, payload: %{}}}
@@ -173,14 +175,15 @@ defmodule Sanctum.TelemetryTest do
              ]
     end
 
-    test "a session minted carries nothing, and a revocation names only the person" do
+    test "a session minted carries only its CYFR, and a revocation names only the person" do
       capture([[:cyfr, :sanctum, :session, :created], [:cyfr, :sanctum, :sessions, :revoked]])
+      instance = SuiteBoot.instance()
 
-      :ok = Telemetry.session_created()
+      :ok = Telemetry.session_created(instance)
       assert_receive {:announced, [:cyfr, :sanctum, :session, :created], %{count: 1}, meta}
-      assert meta == %{}
+      assert meta == %{instance: instance}
 
-      :ok = Telemetry.sessions_revoked("user_1", :device_removed, ["key_1"])
+      :ok = Telemetry.sessions_revoked(instance, "user_1", :device_removed, ["key_1"])
 
       assert_receive {:announced, [:cyfr, :sanctum, :sessions, :revoked], %{count: 1},
                       %{user_id: "user_1", reason: :device_removed, session_keys: ["key_1"]}}
@@ -189,13 +192,13 @@ defmodule Sanctum.TelemetryTest do
     test "a dropped caller memo names the session row key, never a token" do
       capture([[:cyfr, :sanctum, :caller, :invalidated]])
       key = :crypto.hash(:sha256, "a-session-token")
+      instance = SuiteBoot.instance()
 
-      :ok = Telemetry.caller_invalidated(key)
+      :ok = Telemetry.caller_invalidated(instance, key)
 
-      assert_receive {:announced, [:cyfr, :sanctum, :caller, :invalidated], %{count: 1},
-                      %{hash: ^key} = meta}
+      assert_receive {:announced, [:cyfr, :sanctum, :caller, :invalidated], %{count: 1}, meta}
 
-      assert Map.keys(meta) == [:hash]
+      assert meta == %{hash: key, instance: instance}
     end
 
     test "nothing in the identity domain names a PubSub server" do

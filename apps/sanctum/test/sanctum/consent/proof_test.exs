@@ -4,6 +4,7 @@ defmodule Sanctum.Consent.ProofTest do
   # Reject a proof for a different commit digest, a replayed proof or an expired proof.
   use ExUnit.Case, async: false
 
+  alias Arca.Test.SuiteBoot
   alias Sanctum.Consent.Proof
 
   setup tags do
@@ -22,28 +23,28 @@ defmodule Sanctum.Consent.ProofTest do
 
   describe "mint and consume" do
     test "a proof authorizes exactly its bindings" do
-      {:ok, token} = Proof.mint(@bindings)
-      assert Proof.consume(token, @bindings) == :ok
+      {:ok, token} = Proof.mint(SuiteBoot.instance(), @bindings)
+      assert Proof.consume(SuiteBoot.instance(), token, @bindings) == :ok
     end
 
     test "a proof is single-use" do
-      {:ok, token} = Proof.mint(@bindings)
+      {:ok, token} = Proof.mint(SuiteBoot.instance(), @bindings)
 
-      assert Proof.consume(token, @bindings) == :ok
-      assert Proof.consume(token, @bindings) == {:error, :not_found}
+      assert Proof.consume(SuiteBoot.instance(), token, @bindings) == :ok
+      assert Proof.consume(SuiteBoot.instance(), token, @bindings) == {:error, :not_found}
     end
 
     test "an unknown token is refused" do
-      assert Proof.consume("not-a-token", @bindings) == {:error, :not_found}
+      assert Proof.consume(SuiteBoot.instance(), "not-a-token", @bindings) == {:error, :not_found}
     end
 
     test "each mint is independent" do
-      {:ok, first} = Proof.mint(@bindings)
-      {:ok, second} = Proof.mint(@bindings)
+      {:ok, first} = Proof.mint(SuiteBoot.instance(), @bindings)
+      {:ok, second} = Proof.mint(SuiteBoot.instance(), @bindings)
 
       refute first == second
-      assert Proof.consume(first, @bindings) == :ok
-      assert Proof.consume(second, @bindings) == :ok
+      assert Proof.consume(SuiteBoot.instance(), first, @bindings) == :ok
+      assert Proof.consume(SuiteBoot.instance(), second, @bindings) == :ok
     end
   end
 
@@ -53,9 +54,10 @@ defmodule Sanctum.Consent.ProofTest do
 
   describe "binding" do
     test "a proof minted for one commit digest is rejected for another" do
-      {:ok, token} = Proof.mint(@bindings)
+      instance = SuiteBoot.instance()
+      {:ok, token} = Proof.mint(instance, @bindings)
 
-      assert Proof.consume(token, %{@bindings | commit_digest: "sha256:commit-two"}) ==
+      assert Proof.consume(instance, token, %{@bindings | commit_digest: "sha256:commit-two"}) ==
                {:error, {:binding_mismatch, :commit_digest}}
     end
 
@@ -67,9 +69,9 @@ defmodule Sanctum.Consent.ProofTest do
             expected_revision: 3,
             kind: :something_else
           ] do
-        {:ok, token} = Proof.mint(@bindings)
+        {:ok, token} = Proof.mint(SuiteBoot.instance(), @bindings)
 
-        assert Proof.consume(token, Map.put(@bindings, field, changed)) ==
+        assert Proof.consume(SuiteBoot.instance(), token, Map.put(@bindings, field, changed)) ==
                  {:error, {:binding_mismatch, field}},
                "#{field} was not bound"
       end
@@ -78,24 +80,25 @@ defmodule Sanctum.Consent.ProofTest do
     test "a mismatched attempt consumes the token" do
       # A proof must not become an oracle for probing which decision
       # changed — one attempt, whatever the outcome.
-      {:ok, token} = Proof.mint(@bindings)
+      instance = SuiteBoot.instance()
+      {:ok, token} = Proof.mint(instance, @bindings)
 
       assert {:error, {:binding_mismatch, _}} =
-               Proof.consume(token, %{@bindings | commit_digest: "sha256:wrong"})
+               Proof.consume(instance, token, %{@bindings | commit_digest: "sha256:wrong"})
 
-      assert Proof.consume(token, @bindings) == {:error, :not_found}
+      assert Proof.consume(instance, token, @bindings) == {:error, :not_found}
     end
 
     test "an added or dropped binding is a mismatch, not a pass" do
-      {:ok, token} = Proof.mint(@bindings)
+      {:ok, token} = Proof.mint(SuiteBoot.instance(), @bindings)
 
       assert {:error, {:binding_mismatch, :extra}} =
-               Proof.consume(token, Map.put(@bindings, :extra, "smuggled"))
+               Proof.consume(SuiteBoot.instance(), token, Map.put(@bindings, :extra, "smuggled"))
 
-      {:ok, token} = Proof.mint(@bindings)
+      {:ok, token} = Proof.mint(SuiteBoot.instance(), @bindings)
 
       assert {:error, {:binding_mismatch, :profile_id}} =
-               Proof.consume(token, Map.delete(@bindings, :profile_id))
+               Proof.consume(SuiteBoot.instance(), token, Map.delete(@bindings, :profile_id))
     end
   end
 
@@ -105,13 +108,13 @@ defmodule Sanctum.Consent.ProofTest do
 
   describe "expiry" do
     test "an expired proof is refused" do
-      {:ok, token} = Proof.mint(@bindings, ttl_ms: 1)
+      {:ok, token} = Proof.mint(SuiteBoot.instance(), @bindings, ttl_ms: 1)
       # sleep-ok: the proof's 1 ms lifespan runs out before the consume
       Process.sleep(15)
 
-      assert Proof.consume(token, @bindings) == {:error, :expired}
+      assert Proof.consume(SuiteBoot.instance(), token, @bindings) == {:error, :expired}
       # And it is gone, not merely refused.
-      assert Proof.consume(token, @bindings) == {:error, :not_found}
+      assert Proof.consume(SuiteBoot.instance(), token, @bindings) == {:error, :not_found}
     end
   end
 
@@ -122,26 +125,28 @@ defmodule Sanctum.Consent.ProofTest do
   describe "validation" do
     test "bindings must carry a kind, a commit digest and an athanor" do
       assert {:error, {:invalid_bindings, :commit_digest}} =
-               Proof.mint(Map.delete(@bindings, :commit_digest))
+               Proof.mint(SuiteBoot.instance(), Map.delete(@bindings, :commit_digest))
 
-      assert {:error, {:invalid_bindings, :kind}} = Proof.mint(Map.delete(@bindings, :kind))
+      assert {:error, {:invalid_bindings, :kind}} =
+               Proof.mint(SuiteBoot.instance(), Map.delete(@bindings, :kind))
 
       assert {:error, {:invalid_bindings, :commit_digest}} =
-               Proof.mint(%{@bindings | commit_digest: ""})
+               Proof.mint(SuiteBoot.instance(), %{@bindings | commit_digest: ""})
 
       # A proof is minted inside one athanor; a binding that names none
       # could be consumed from anywhere.
       assert {:error, {:invalid_bindings, :athanor_id}} =
-               Proof.mint(Map.delete(@bindings, :athanor_id))
+               Proof.mint(SuiteBoot.instance(), Map.delete(@bindings, :athanor_id))
 
       assert {:error, {:invalid_bindings, :athanor_id}} =
-               Proof.mint(%{@bindings | athanor_id: ""})
+               Proof.mint(SuiteBoot.instance(), %{@bindings | athanor_id: ""})
 
-      assert {:error, {:invalid_bindings, :bindings}} = Proof.mint("nope")
+      assert {:error, {:invalid_bindings, :bindings}} = Proof.mint(SuiteBoot.instance(), "nope")
     end
 
     test "a non-string token is refused without touching the store" do
-      assert Proof.consume(nil, @bindings) == {:error, {:invalid_bindings, :token}}
+      assert Proof.consume(SuiteBoot.instance(), nil, @bindings) ==
+               {:error, {:invalid_bindings, :token}}
     end
   end
 end

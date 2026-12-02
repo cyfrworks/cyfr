@@ -61,6 +61,8 @@ defmodule Sanctum.DeviceHelloTest do
     %{dir: dir, account: DirectoryServer.account!(dir.dir, dir.url)}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp device(account), do: List.last(account.devices)
 
   defp clients(user_id),
@@ -100,7 +102,7 @@ defmodule Sanctum.DeviceHelloTest do
       assert certificate.client_id == admitted.client_id
       assert certificate.identifier == account.identifier
       assert certificate.head == DirectoryServer.head(account)
-      assert certificate.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      assert certificate.audience == Sanctum.private_address(instance())
 
       assert admitted.standing == %{
                client_id: admitted.client_id,
@@ -109,11 +111,11 @@ defmodule Sanctum.DeviceHelloTest do
              }
 
       # Signed by this CYFR's installation key, and by nothing else.
-      {installation, _private} = Sanctum.Cipher.installation_key()
+      {installation, _private} = Sanctum.Cipher.installation_key(instance())
 
       assert {:ok, _} =
                DeviceCert.verify(certificate, installation,
-                 home: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
+                 home: Sanctum.private_address(instance()),
                  head: certificate.head,
                  now: System.system_time(:millisecond),
                  skew: 0
@@ -145,7 +147,12 @@ defmodule Sanctum.DeviceHelloTest do
             display_name: String.duplicate("é", 33)
           ] do
         assert {:error, {:invalid_argument, _sentence}} =
-                 DeviceUnlock.hello(client_id, Map.put(hello, field, value), :loopback),
+                 DeviceUnlock.hello(
+                   instance(),
+                   client_id,
+                   Map.put(hello, field, value),
+                   :loopback
+                 ),
                inspect({field, value})
       end
 
@@ -169,6 +176,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:error, :setup_closed} =
                DeviceUnlock.hello(
+                 instance(),
                  client_id,
                  Map.put(hello, :admission, {:setup, "not-it"}),
                  :loopback
@@ -180,6 +188,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:error, :invitation_invalid} =
                DeviceUnlock.hello(
+                 instance(),
                  client_id,
                  Map.put(hello, :admission, {:invitation, code}),
                  :loopback
@@ -191,6 +200,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:error, {:door, :not_allowed}} =
                DeviceUnlock.admit(
+                 instance(),
                  client_id,
                  Devices.answer(request, device(account)),
                  :loopback,
@@ -219,10 +229,22 @@ defmodule Sanctum.DeviceHelloTest do
 
       # Another key of the account signs it: refused, and the request spent.
       assert {:error, :answer_refused} =
-               DeviceUnlock.admit(client_id, Devices.answer(request, other), :loopback, nil)
+               DeviceUnlock.admit(
+                 instance(),
+                 client_id,
+                 Devices.answer(request, other),
+                 :loopback,
+                 nil
+               )
 
       assert {:error, :answer_refused} =
-               DeviceUnlock.admit(client_id, Devices.answer(request, named), :loopback, nil)
+               DeviceUnlock.admit(
+                 instance(),
+                 client_id,
+                 Devices.answer(request, named),
+                 :loopback,
+                 nil
+               )
 
       assert Arca.Repo.all(PairedClient) == []
 
@@ -231,6 +253,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:error, :answer_refused} =
                DeviceUnlock.admit(
+                 instance(),
                  Prima.UUID7.generate_id("pcl"),
                  Devices.answer(request, named),
                  :loopback,
@@ -253,6 +276,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:error, :proof_refused} =
                DeviceCerts.verify_connect(
+                 instance(),
                  Map.put(connection, :entry, :loopback),
                  Proof.sign(challenge, priv),
                  challenge
@@ -277,10 +301,10 @@ defmodule Sanctum.DeviceHelloTest do
       private = Devices.admitted!(account, List.last(account.devices))
 
       assert private.certificate.audience ==
-               Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+               Sanctum.private_address(instance())
 
       Sanctum.TestContext.change_values!(&put_in(&1.addresses.browser, nil))
-      assert {:ok, %{certificates: 1}} = Sanctum.Session.retire_elsewhere()
+      assert {:ok, %{certificates: 1}} = Sanctum.Session.retire_elsewhere(instance())
 
       state = fn admitted ->
         Arca.Repo.one(
@@ -315,7 +339,7 @@ defmodule Sanctum.DeviceHelloTest do
     test "one this CYFR never recorded is refused, whoever signed it", %{admitted: admitted} do
       ctx = Devices.connected!(admitted)
       forged = %{admitted.certificate | not_before: admitted.certificate.not_before - 1_000}
-      {_public, private} = Sanctum.Cipher.installation_key()
+      {_public, private} = Sanctum.Cipher.installation_key(instance())
 
       assert {:error, :bad_signature} =
                DeviceCerts.verify_request(DeviceCert.sign(forged, private), ctx)
@@ -327,6 +351,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:error, :proof_refused} =
                DeviceCerts.verify_connect(
+                 instance(),
                  %{
                    client_id: admitted.client_id,
                    certificate: admitted.certificate,
@@ -341,7 +366,7 @@ defmodule Sanctum.DeviceHelloTest do
       admitted: admitted
     } do
       assert admitted.certificate.audience ==
-               Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+               Sanctum.private_address(instance())
 
       {_pub, priv} = admitted.key
       challenge = Devices.challenge(admitted)
@@ -349,6 +374,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       assert {:error, :proof_refused} =
                DeviceCerts.verify_connect(
+                 instance(),
                  Map.put(connection, :entry, :proxy),
                  Proof.sign(challenge, priv),
                  challenge
@@ -370,7 +396,7 @@ defmodule Sanctum.DeviceHelloTest do
     } do
       account = DirectoryServer.add_device!(dir.dir, account)
       aged!(account.identifier)
-      assert {:ok, _head} = Sanctum.IdentityFreshness.fresh?(account.identifier)
+      assert {:ok, _head} = Sanctum.IdentityFreshness.fresh?(instance(), account.identifier)
 
       {pub, priv} = admitted.key
       challenge = Devices.challenge(admitted, :renew)
@@ -378,6 +404,7 @@ defmodule Sanctum.DeviceHelloTest do
 
       {:ok, renewal} =
         DeviceCerts.verify_connect(
+          instance(),
           %{client_id: admitted.client_id, certificate: admitted.certificate, entry: :loopback},
           proof,
           challenge
@@ -472,7 +499,13 @@ defmodule Sanctum.DeviceHelloTest do
       {client_id, request} = Devices.hello!(account, first.key)
 
       assert {:error, :answer_refused} =
-               DeviceUnlock.admit(client_id, Devices.answer(request, first.key), :loopback, nil)
+               DeviceUnlock.admit(
+                 instance(),
+                 client_id,
+                 Devices.answer(request, first.key),
+                 :loopback,
+                 nil
+               )
 
       assert standings(first.user.id) == [{first.client_id, "revoked", paired_at}]
     end
