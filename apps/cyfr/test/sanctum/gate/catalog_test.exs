@@ -607,6 +607,7 @@ defmodule Sanctum.Gate.CatalogTest do
     test "call returns error tuple on missing context fields" do
       # Create a minimal context with nil user_id
       ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new([:*]),
@@ -908,6 +909,7 @@ defmodule Sanctum.Gate.CatalogTest do
     test "provider crash with nil context field is handled" do
       # Context with potentially problematic nil fields
       ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new(),
@@ -1285,7 +1287,8 @@ defmodule Sanctum.Gate.CatalogTest do
                Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
 
       assert {:ok, [refused]} =
-               Arca.DecisionLog.list_global(%Prima.Actor{platform_admin: true},
+               Arca.DecisionLog.list_global(
+                 %Prima.Actor{instance: Arca.Test.SuiteBoot.instance(), platform_admin: true},
                  request_id: request_id
                )
 

@@ -27,7 +27,7 @@ defmodule Sanctum.Consent.CommitTest do
 
     # Filling is not what this stand-in is for: the Compendium domain fills.
     @impl true
-    defdelegate fill(athanor, ctx, entry_kind), to: Compendium.ConsentFacts
+    defdelegate fill(instance, athanor, ctx, entry_kind), to: Compendium.ConsentFacts
 
     @impl true
     defdelegate resolve(ctx, row), to: Compendium.ConsentFacts

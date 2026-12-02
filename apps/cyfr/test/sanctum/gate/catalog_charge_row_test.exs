@@ -59,6 +59,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     {:ok, %{execution: root, attempt: root_attempt}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_charge_row_#{System.unique_integer([:positive])}",
           reference: "#{@node}:1.0.0",
@@ -74,6 +75,7 @@ defmodule Sanctum.Gate.CatalogChargeRowTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: @user,
         athanor_id: @athanor,
         scope: :athanor,

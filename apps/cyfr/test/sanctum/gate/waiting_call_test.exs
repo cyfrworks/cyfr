@@ -147,6 +147,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
 
     {:ok, %{execution: root, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_waiting_#{System.unique_integer([:positive])}",
           reference: "#{@node}:1.0.0",
@@ -162,6 +163,7 @@ defmodule Sanctum.Gate.WaitingCallTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: @user,
         athanor_id: @athanor,
         scope: :athanor,

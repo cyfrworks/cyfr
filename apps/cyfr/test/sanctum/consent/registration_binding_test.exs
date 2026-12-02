@@ -17,6 +17,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     ctx = %Context{
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "bind_user",
       athanor_id: "ath_test",
       scope: :athanor,
@@ -286,7 +287,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                })
 
       {:ok, row} =
-        Arca.WebhookStorage.get_by_slug(created.slug)
+        Arca.WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), created.slug)
 
       assert row.profile_id == "prof-bind"
     end
