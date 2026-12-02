@@ -926,8 +926,7 @@ defmodule PrismWeb.SettingsLiveTest do
     test "How this CYFR is reached shows the browser address's kind and both addresses, " <>
            "and changes nothing" do
       admin = person!(true)
-      Prima.Test.Env.put_app_env(:sanctum, :browser, :tailnet)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.tail1234.ts.net")
+      Cyfr.Test.SanctumValues.browser!({:tailnet, "https://cyfr.tail1234.ts.net"})
       {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-now"] dt)) ==
@@ -944,8 +943,7 @@ defmodule PrismWeb.SettingsLiveTest do
       refute has_element?(view, ~s([data-test="setup-reach"] form))
 
       # With no browser address the kind is none and the address says so.
-      Prima.Test.Env.put_app_env(:sanctum, :browser, :none)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
+      Cyfr.Test.SanctumValues.browser!(nil)
       {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==

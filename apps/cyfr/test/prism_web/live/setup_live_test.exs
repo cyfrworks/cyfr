@@ -21,7 +21,7 @@ defmodule PrismWeb.SetupLiveTest do
   setup do
     Prima.Test.RateLimiter.reset!()
     on_exit(&Prima.Test.RateLimiter.reset!/0)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, "https://dir.example")
     Arca.Repo.delete_all(Arca.Schemas.User)
     :ok

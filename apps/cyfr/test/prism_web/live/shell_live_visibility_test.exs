@@ -244,21 +244,12 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
   end
 
   # The address a person copies to share a public tincture is the home's
-  # own (`Sanctum.origin/0`), its public URL with a browser address,
+  # own (`Cyfr.RuntimeConfig.shared_address/1`), its public URL with a browser address,
   # never the endpoint's own listener address; a private one copies nothing.
   test "a public tincture's copied URL is at the home's own address, a private one's is none",
        %{conn: conn, ctx: ctx} do
-    original = Application.fetch_env(:sanctum, :browser_address)
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:sanctum, :browser_address, value)
-        :error -> Application.delete_env(:sanctum, :browser_address)
-      end
-    end)
-
     home = "https://cyfr.tail1a2b3c.ts.net"
-    Application.put_env(:sanctum, :browser_address, home)
+    Cyfr.Test.SanctumValues.browser!({:tailnet, home})
 
     {view, _html} = mount_desktop(conn)
     render_click(view, "copy_url", %{"publisher" => "local", "name" => @tincture})

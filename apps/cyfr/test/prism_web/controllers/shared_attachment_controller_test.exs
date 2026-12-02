@@ -61,12 +61,13 @@ defmodule PrismWeb.SharedAttachmentControllerTest do
     bob: bob,
     text: text
   } do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+    Cyfr.Test.Instances.route_hosts!()
+    Cyfr.Test.SanctumValues.browser!({:proxy, Cyfr.Test.Instances.origin(:a)})
     conn = log_in_user(conn, bob)
 
     assert get(conn, text).status == 200
 
-    at_browser = conn |> Sanctum.ClientIp.put_ingress(:proxy) |> get(text)
+    at_browser = conn |> CyfrWeb.ConnCase.at(:a) |> get(text)
     assert redirected_to(at_browser) == PrismWeb.AuthHelpers.sign_in_path()
   end
 
