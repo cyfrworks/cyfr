@@ -1078,6 +1078,136 @@ func TestRestoreStatesTheS3Limit(t *testing.T) {
 	}
 }
 
+// On local storage the storage root holds the host's state: the snapshot
+// carries it under storage/host, has no host part, and cyfr restore puts
+// it back with the storage root.
+func TestLocalStorageCarriesTheHostsState(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+		for rel, content := range hostState {
+			if content != "" {
+				s.edit(filepath.Join("data", "host", rel), content)
+			}
+		}
+	})
+	if got := folderOf(t, filepath.Join(r.dir, "storage", "host")); !maps.Equal(got, hostState) {
+		t.Errorf("the snapshot's storage/host holds %q, want %q", got, hostState)
+	}
+	if snap, err := readSnapshot(r.dir); err != nil || snap.parts[hostPart] {
+		t.Errorf("the snapshot of local storage reads as %v (%v), want one with no host part", snap, err)
+	}
+	r.edit("data/host/controller.generation", "9\n")
+	r.edit("data/host/controller/athanors/a2", "written since")
+	if out, err := r.restore(true); err != nil {
+		t.Fatalf("restore: %v\n%s", err, out)
+	}
+	if got := folderOf(t, filepath.Join(r.project, "data", "host")); !maps.Equal(got, hostState) {
+		t.Errorf("data/host holds %q after the restore, want %q", got, hostState)
+	}
+}
+
+// On S3 storage cyfr restore puts the host's state back, through the bind
+// the service keeps it on and that one alone writable, before the folders
+// programs keep, which it puts back beside it: in place of the folder as it
+// stands, so what was written since is gone and what was removed is back,
+// also where this machine has no folder yet, and a snapshot of no folder
+// leaves an empty one.
+func TestRestoreOnS3PutsTheHostsStateBack(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		state map[string]string
+		since func(r *restoreScenario)
+	}{
+		{"over the folder as it stands", hostState, func(r *restoreScenario) {
+			r.edit("data/host/controller.generation", "9\n")
+			r.edit("data/host/controller/athanors/a2", "written since")
+			if err := os.Remove(filepath.Join(r.project, "data", "host", "controller", "athanors", "a1")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"onto no folder", hostState, func(r *restoreScenario) {
+			if err := os.RemoveAll(filepath.Join(r.project, "data", "host")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"of no folder", map[string]string{}, func(r *restoreScenario) {
+			r.edit("data/host/controller.generation", "1\n")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var volume string
+			r := newRestoreScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"}, func(s *updateScenario) {
+				volume = s.addLocus()
+				keptFile(t, volume, signIn, "token-of-the-program")
+				for rel, content := range c.state {
+					if content != "" {
+						s.edit(filepath.Join("data", "host", rel), content)
+					}
+				}
+			})
+			c.since(r)
+			keptFile(t, volume, "since/written", "after the snapshot")
+			out, err := r.restore(true)
+			if err != nil {
+				t.Fatalf("restore: %v\n%s", err, out)
+			}
+			if info, err := os.Lstat(filepath.Join(r.project, "data", "host")); err != nil || !info.IsDir() {
+				t.Errorf("data/host is %v (%v) after the restore, want a folder", info, err)
+			}
+			if got := folderOf(t, filepath.Join(r.project, "data", "host")); !maps.Equal(got, c.state) {
+				t.Errorf("data/host holds %q after the restore, want %q", got, c.state)
+			}
+			if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "token-of-the-program" {
+				t.Errorf("the program's sign-in reads %q after the restore", got)
+			}
+			if _, err := os.Lstat(filepath.Join(volume, "since")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("what was written in the folders programs keep since the snapshot is still there (%v)", err)
+			}
+			var writes []string
+			for _, line := range r.shortLog() {
+				if strings.HasPrefix(line, "STACK write ") && (strings.Contains(line, "/app/data/host") || strings.Contains(line, keptRoot)) {
+					writes = append(writes, line)
+				}
+			}
+			want := []string{
+				"STACK write rm -rf -- /app/data/host",
+				"STACK write mkdir -m 0700 -- /app/data/host",
+				"STACK write tar -x -f - -C /app/data/host --no-same-owner --no-overwrite-dir",
+				"STACK write find " + keptRoot + " -mindepth 1 -delete",
+				"STACK write tar -x -f - -C " + keptRoot + " --numeric-owner --same-owner --same-permissions",
+			}
+			if !slices.Equal(writes, want) {
+				t.Errorf("the restore wrote\n%s\nwant\n%s", strings.Join(writes, "\n"), strings.Join(want, "\n"))
+			}
+			for _, line := range r.stackWrites() {
+				if got := writableIn(line); strings.Contains(line, "/app/data/host") && !slices.Equal(got, []string{"/app/data"}) {
+					t.Errorf("a write of the host's state mounts %v writable", got)
+				}
+			}
+		})
+	}
+}
+
+// A restore on S3 storage of a configuration whose host's state is on no
+// bind mount refuses once the stack is stopped, before any part is put
+// back, and puts docker-compose.yml and .env back as they were, as it
+// refuses a storage root on none.
+func TestRestoreOnS3RefusesAHostsStateOnNoBind(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"}, nil)
+	r.setService("environment", map[string]any{"CYFR_SECRET_KEY_BASE": keyBase, "CYFR_CRYPTO_KEYRING": keyring, "CYFR_STORAGE": "s3", "CYFR_DATA_PATH": "/srv/cyfr", "CYFR_DATABASE_PATH": "/app/data/cyfr.db"})
+	r.edit(".env", editedEnv)
+	r.edit("data/host/controller.generation", "9\n")
+	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
+	out, err := r.restore(true)
+	if err == nil || !strings.Contains(err.Error(), "the host's state /srv/cyfr/host is on no bind mount of the cyfr service") || !strings.Contains(err.Error(), "left stopped") || !strings.Contains(err.Error(), "as they were") {
+		t.Fatalf("restore answered %v\n%s", err, out)
+	}
+	r.stoppedUndeclared()
+	r.configAsBefore(before, editedEnv)
+	if got := read(t, filepath.Join(r.project, "data", "host", "controller.generation")); got != "9\n" {
+		t.Errorf("a part was put back before the refusal: data/host/controller.generation reads %q", got)
+	}
+}
+
 // A snapshot that is incomplete or whose layout cyfr restore cannot invert
 // refuses before any docker call, the project unchanged.
 func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
@@ -1125,6 +1255,27 @@ func TestRestoreRefusesASnapshotItCannotInvert(t *testing.T) {
 			m["parts"] = []any{"database", "database-wal", "storage", "scaffold", ".env", "compose"}
 		}), "does not list the part keyring"},
 		{"storage against s3", manifest(func(m map[string]any) { m["storage_adapter"] = "s3" }), "lists storage true"},
+		{"host on local storage", func(r *restoreScenario) {
+			manifest(func(m map[string]any) { m["parts"] = append(m["parts"].([]any), hostPart) })(r)
+			if err := os.Mkdir(filepath.Join(r.dir, hostPart), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}, "lists host true"},
+		{"no host part on s3", func(r *restoreScenario) {
+			remove("storage")(r)
+			manifest(func(m map[string]any) {
+				m["storage_adapter"] = "s3"
+				m["parts"] = []any{"database", "database-wal", "scaffold", "keyring", ".env", "compose"}
+			})(r)
+		}, "its storage adapter is s3, but snapshot.json lists host false"},
+		{"host not a directory", func(r *restoreScenario) {
+			remove("storage")(r)
+			file(hostPart, "a file")(r)
+			manifest(func(m map[string]any) {
+				m["storage_adapter"] = "s3"
+				m["parts"] = []any{"database", "database-wal", hostPart, "scaffold", "keyring", ".env", "compose"}
+			})(r)
+		}, "host is not a directory"},
 		{"part missing", remove("database-wal"), "lists database-wal, which is not there"},
 		{"entry unlisted", file("notes", "mine"), "holds notes"},
 		{"database not a SQLite file", file("database", "not a database"), "the database is not a SQLite file"},

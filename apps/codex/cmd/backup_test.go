@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -607,4 +608,99 @@ func TestBackupLeavesOutARegionThatDoesNotRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// folderOf is every entry under dir by its path there: a file's bytes, a
+// link as "-> " and its target, a directory empty; nil where dir is not
+// there.
+func folderOf(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	got := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		switch {
+		case d.IsDir():
+			got[filepath.ToSlash(rel)] = ""
+		case d.Type()&fs.ModeSymlink != 0:
+			link, _ := os.Readlink(p)
+			got[filepath.ToSlash(rel)] = "-> " + link
+		default:
+			data, _ := os.ReadFile(p)
+			got[filepath.ToSlash(rel)] = string(data)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// hostState is a host's state as the server keeps it under data/host:
+// the controller's generation and an athanor's ledger entry.
+var hostState = map[string]string{
+	"controller.generation":  "7\n",
+	"controller":             "",
+	"controller/athanors":    "",
+	"controller/athanors/a1": "ledger entry",
+}
+
+// On S3 storage, where the snapshot holds no storage root, the host's
+// state is a part of its own, host, beside the folders programs keep: the
+// folder as it stands, read through the stack, or an empty part where the
+// folder is not there; cyfr restore reads the snapshot.
+func TestBackupOnS3HoldsTheHostsState(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		state map[string]string
+	}{
+		{"as it stands", hostState},
+		{"not there", map[string]string{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"})
+			s.backupScaffold()
+			keptFile(t, s.addLocus(), signIn, "token-of-the-program")
+			for rel, content := range c.state {
+				if content != "" {
+					s.edit(filepath.Join("data", "host", rel), content)
+				}
+			}
+			out, err := s.backup()
+			if err != nil {
+				t.Fatalf("cyfr backup answered %v\n%s", err, out)
+			}
+			dir := s.snapshotDir()
+			if got := folderOf(t, filepath.Join(dir, hostPart)); !maps.Equal(got, c.state) {
+				t.Errorf("the snapshot's host part holds %q, want %q", got, c.state)
+			}
+			snap, err := readSnapshot(dir)
+			if err != nil {
+				t.Fatalf("cyfr restore refuses the backup: %v", err)
+			}
+			if want := []string{"database", "database-wal", hostPart, "homes", "scaffold", "keyring", ".env", "compose"}; !slices.Equal(snap.manifest.Parts, want) {
+				t.Errorf("snapshot.json lists %v, want %v", snap.manifest.Parts, want)
+			}
+		})
+	}
+}
+
+// The host's state on S3 storage is read through the stack from the bind
+// the service keeps it on, so one on no bind is refused before anything
+// stops, as a storage root on none is.
+func TestBackupOnS3RefusesAHostsStateOnNoBind(t *testing.T) {
+	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3", "CYFR_DATA_PATH": "/srv/cyfr", "CYFR_DATABASE_PATH": "/app/data/cyfr.db"})
+	s.backupScaffold()
+	out, err := s.backup()
+	if err == nil || !strings.Contains(err.Error(), "The host's state /srv/cyfr/host is on no bind mount of the cyfr service, so cyfr backup cannot snapshot it; nothing was changed") {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out)
+	}
+	s.nothingStopped()
+	s.noBackups()
 }

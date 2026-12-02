@@ -362,7 +362,7 @@ func TestTheSnapshotNeverLosesAWriteAheadLog(t *testing.T) {
 		if out, err := s.backup(); err != nil {
 			t.Fatalf("cyfr backup answered %v\n%s", err, out)
 		}
-		snapshotIs(t, s, map[string]string{"database": sqliteDatabase, "database-wal": "sqlite-wal"})
+		snapshotIs(t, s, map[string]string{"database": sqliteDatabase, "database-wal": "sqlite-wal", hostPart: ""})
 	})
 	t.Run("through a link", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -401,7 +401,7 @@ func TestTheSnapshotNeverLosesAWriteAheadLog(t *testing.T) {
 		if out, err := s.backup(); err != nil {
 			t.Fatalf("cyfr backup answered %v\n%s", err, out)
 		}
-		snapshotIs(t, s, map[string]string{"database": sqliteDatabase})
+		snapshotIs(t, s, map[string]string{"database": sqliteDatabase, hostPart: ""})
 	})
 	t.Run("empty", func(t *testing.T) {
 		s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -424,7 +424,7 @@ func TestTheSnapshotReadsADatabaseWhoseNameBeginsWithADash(t *testing.T) {
 	if out, err := s.backup(); err != nil {
 		t.Fatalf("cyfr backup answered %v\n%s", err, out)
 	}
-	snapshotIs(t, s, map[string]string{"database": sqliteDatabase})
+	snapshotIs(t, s, map[string]string{"database": sqliteDatabase, hostPart: ""})
 	reads := s.stackReads()
 	if !slices.ContainsFunc(reads, func(l string) bool { return strings.HasSuffix(l, " -e -- /db/-2026.db") }) ||
 		!slices.ContainsFunc(reads, func(l string) bool { return strings.HasSuffix(l, " -cf - -- db/-2026.db") }) {

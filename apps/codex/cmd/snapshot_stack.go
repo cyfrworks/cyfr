@@ -625,7 +625,7 @@ func (u *updater) readThroughStack(dir string) ([]string, error) {
 			return nil, err
 		}
 		defer root.Close()
-		w := &stackWriter{c: c, dir: dir, out: u.out, storage: root, made: map[string]bool{".": true}}
+		w := &stackWriter{c: c, dir: dir, out: u.out, root: c.dataPath, storage: root, made: map[string]bool{".": true}}
 		args := []string{"--hard-dereference", "--no-recursion", "--null", "--verbatim-files-from", "-C", "/", "-cf", "-", "-T", "-"}
 		if err := u.runThroughStack(free, list.Bytes(), func(r io.Reader) error { return w.writeStorage(tar.NewReader(r)) }, "tar", args...); err != nil {
 			return nil, err
@@ -636,6 +636,45 @@ func (u *updater) readThroughStack(dir string) ([]string, error) {
 		parts = append(parts, "storage")
 	}
 	return parts, nil
+}
+
+// hostPart is the snapshot's copy of the host's state on S3 storage
+// (stackConfig.hostState), which on local storage the storage root holds.
+const hostPart = "host"
+
+// readHostState writes the host's state into the new snapshot directory
+// dir as hostPart, read through the stack as the storage root is: empty
+// where the folder is not there, as the folders programs keep are where
+// their mount is not (readHomes), and refused where it is no directory.
+func (u *updater) readHostState(dir string) error {
+	c := u.config
+	free := context.WithoutCancel(u.ctx)
+	if err := os.Mkdir(filepath.Join(dir, hostPart), 0700); err != nil {
+		return err
+	}
+	near, err := u.listThroughStack(free, path.Dir(c.hostState), true)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(near, func(e stackEntry) bool { return e.path == c.hostState })
+	switch {
+	case i < 0:
+		return nil
+	case near[i].kind != 'd':
+		return fmt.Errorf("the host's state %s is not a directory", c.hostState)
+	}
+	root, err := os.OpenRoot(filepath.Join(dir, hostPart))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	w := &stackWriter{c: c, dir: dir, out: u.out, root: c.hostState, storage: root, made: map[string]bool{".": true}}
+	err = u.runThroughStack(free, nil, func(r io.Reader) error { return w.writeStorage(tar.NewReader(r)) },
+		"tar", "--hard-dereference", "-C", "/", "-cf", "-", "--", rootRel(c.hostState))
+	if err == nil && !w.rootSeen {
+		err = fmt.Errorf("the stack's read of the host's state holds no folder at %s", c.hostState)
+	}
+	return err
 }
 
 // rootRel is the container path p relative to the container's root, as
@@ -650,15 +689,17 @@ func underPath(p, root string) bool {
 // stackWriter writes an archive the stack streamed into the snapshot. The
 // archive comes from storage the server and its reagents write, so it
 // is untrusted: every entry is placed by its container path, an absolute
-// name or one that climbs is refused, the storage root's entries land
-// under the snapshot's storage directory through an os.Root, each under a
-// directory this archive made (so never through a link it holds, which
-// stays a link), and only files, directories and links are written, files
-// 0600 and directories 0700, as the copy before it wrote them.
+// name or one that climbs is refused, the entries of the folder root (the
+// storage root, or the host's state) land under the snapshot's part
+// through an os.Root (storage), each under a directory this archive made
+// (so never through a link it holds, which stays a link), and only files,
+// directories and links are written, files 0600 and directories 0700, as
+// the copy before it wrote them.
 type stackWriter struct {
 	c       *stackConfig
 	dir     string
 	out     io.Writer
+	root    string
 	storage *os.Root
 	// made are the storage directories this archive made, by their path
 	// under the root ("." the root itself).
@@ -713,8 +754,8 @@ func (w *stackWriter) writeDatabase(tr *tar.Reader) error {
 	}
 }
 
-// writeStorage writes the storage root's archive under the snapshot's
-// storage directory.
+// writeStorage writes the archive of the folder w.root under the
+// snapshot's part.
 func (w *stackWriter) writeStorage(tr *tar.Reader) error {
 	for {
 		h, p, err := nextEntry(tr)
@@ -724,10 +765,10 @@ func (w *stackWriter) writeStorage(tr *tar.Reader) error {
 		if err != nil {
 			return err
 		}
-		if !underPath(p, w.c.dataPath) {
+		if !underPath(p, w.root) {
 			return fmt.Errorf("the stack's read of its storage holds %s, which is no part of a snapshot", p)
 		}
-		rel := strings.TrimPrefix(strings.TrimPrefix(p, w.c.dataPath), "/")
+		rel := strings.TrimPrefix(strings.TrimPrefix(p, w.root), "/")
 		if err := w.storageEntry(h, tr, cmpString(rel, "."), p); err != nil {
 			return err
 		}
