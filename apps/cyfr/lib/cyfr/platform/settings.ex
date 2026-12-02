@@ -29,7 +29,7 @@ defmodule Cyfr.Platform.Settings do
   ## Writes
 
   `set/4` and `reset/3` are compare-and-set on the store revision
-  (`Arca.PlatformSettings.put/4`, `delete/2`): two operators serialize
+  (`Arca.PlatformSettings.put/4`, `delete/2`): two administrators serialize
   through that row, the second refused `:stale`, and a write carrying a
   revision read before another write is refused the same way. A key the
   environment pins is refused `:pinned`. A committed write is read by
@@ -225,7 +225,7 @@ defmodule Cyfr.Platform.Settings do
     end
   end
 
-  # The environment's value, which no operator write may replace.
+  # The environment's value, which no administrator's write may replace.
   defp unpinned(key) do
     if List.keymember?(pinned(), key, 0), do: {:error, :pinned}, else: :ok
   end

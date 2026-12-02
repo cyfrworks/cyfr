@@ -259,7 +259,7 @@ defmodule PrismWeb.SettingsLive do
 
   # The entry rides in `door`, never `value`: for a click LiveView sends
   # the element's own `value` under that key, a button's being empty, so
-  # an entry carried there would reach the home as nothing.
+  # an entry carried there would reach CYFR as nothing.
   def handle_event("door_allow", %{"door" => value} = params, socket) do
     door_call(socket, "door/allow", %{"value" => value, "note" => params["note"]}, "Allowed.")
   end
