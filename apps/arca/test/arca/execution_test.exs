@@ -1447,6 +1447,9 @@ defmodule Arca.ExecutionTest do
       instance = Arca.Test.SuiteBoot.instance()
       on_exit(fn -> :ok = Arca.ControlPlane.reset(instance) end)
       Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      # Not yet declared: in an umbrella's VM the host's boot opened the
+      # suite's CYFR and declared it open, so the case clears that first.
+      :ok = Arca.ControlPlane.reset(instance)
       node = "node-undeclared-#{System.unique_integer([:positive])}"
       {:ok, _slot} = Arca.ControlPlane.take(instance, node, 60_000)
 
