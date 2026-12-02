@@ -9,7 +9,7 @@ defmodule Cyfr.ControlPlaneWorkersTest do
   the work goes on.
   """
 
-  # Flips the process-wide standing record.
+  # Flips the suite's CYFR's standing record, which every test reads.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -18,19 +18,22 @@ defmodule Cyfr.ControlPlaneWorkersTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
-    on_exit(fn -> ControlPlane.record(:unclaimed) end)
-    :ok
+    instance = Arca.Test.SuiteBoot.instance()
+    :ok = Cyfr.Test.Lease.keep!(instance)
+    {:ok, instance: instance}
   end
 
-  test "the retention tick deletes nothing without the slot, and sweeps once it is regained" do
+  test "the retention tick deletes nothing without the slot, and sweeps once it is regained",
+       %{instance: instance} do
     hash = :crypto.hash(:sha256, "expired-#{System.unique_integer([:positive])}")
 
     :ok =
       Arca.SessionStorage.create_session(
+        instance,
         hash,
         %{
           user_id: "user_1",
-          address: Sanctum.private_address(),
+          address: Sanctum.private_address(instance),
           email: "user@example.com",
           provider: "github",
           permissions: "[]",
@@ -42,33 +45,34 @@ defmodule Cyfr.ControlPlaneWorkersTest do
 
     Prima.Test.Env.put_app_env(:cyfr, :retention_scheduler_enabled, true)
 
-    ControlPlane.record(:lost)
+    ControlPlane.record(instance, :lost)
     tick!()
     # Without the slot the tick does nothing at all: it does not even ask
     # for the cycle's claim.
-    assert {:error, :not_found} = Arca.JobClaims.read("retention", Arca.JobClaims.instance_key())
+    assert {:error, :not_found} =
+             Arca.JobClaims.read(instance, "retention", Arca.JobClaims.instance_key())
+
     assert sessions(hash) == 1
 
-    ControlPlane.record(:unclaimed)
+    ControlPlane.record(instance, :unclaimed)
     tick!()
     assert sessions(hash) == 0
   end
 
   for loss <- [:lost, :expired] do
-    test "no runner starts when the slot is #{loss}" do
+    test "no runner starts when the slot is #{loss}", %{instance: instance} do
       standing =
         case unquote(loss) do
           :lost -> :lost
           :expired -> {:held, 0}
         end
 
-      ControlPlane.record(standing)
+      ControlPlane.record(instance, standing)
       thread_id = "thr_#{System.unique_integer([:positive])}"
 
-      assert {:error, :control_plane_lost} = Aqua.Runner.ensure(thread_id, "ath_test")
-      {:ok, %Prima.Instance{activation: open}, _target} = Arca.Instance.current()
-      assert :ignore = Aqua.Runner.start_link({thread_id, "ath_test", open})
-      assert Aqua.Runner.whereis(thread_id) == nil
+      assert {:error, :control_plane_lost} = Aqua.Runner.ensure(instance, thread_id, "ath_test")
+      assert :ignore = Aqua.Runner.start_link({instance, thread_id, "ath_test"})
+      assert Aqua.Runner.whereis(instance, thread_id) == nil
     end
   end
 

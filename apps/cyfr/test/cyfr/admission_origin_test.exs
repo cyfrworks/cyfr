@@ -91,8 +91,12 @@ defmodule Cyfr.AdmissionOriginTest do
   }
 
   setup do
-    # The device channel's connect resolves its CYFR first.
-    CyfrWeb.ServedInstance.serve()
+    # The device channel's connect resolves its CYFR first: the suite's,
+    # which every fixture here writes into.
+    CyfrWeb.ServedInstance.serve(
+      acquire: fn _route, _served -> {:ok, Arca.Test.SuiteBoot.instance()} end
+    )
+
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     _athanor = Sanctum.TestContext.athanor!()
@@ -237,7 +241,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
     # The key's context names its person's namespace and their own
     # athanor, as a signed-in person's does.
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, ctx.namespace)
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(ctx.instance, user, ctx.namespace)
     ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
 
     {:ok, key} =
@@ -259,6 +263,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
       conn =
         conn
+        |> CyfrWeb.ConnCase.admitted()
         |> CyfrWeb.Plugs.CallIdentity.call(CyfrWeb.Plugs.CallIdentity.init([]))
         |> Sanctum.ClientIp.put_ingress(:loopback)
         |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init([]))
@@ -380,6 +385,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
       assert {:ok, %Sanctum.Context{origin: :interactive}} =
                conn
+               |> CyfrWeb.ConnCase.admitted()
                |> Sanctum.ClientIp.put_ingress(:loopback)
                |> CyfrWeb.ContextGuard.authenticate(seated_athanor().id)
 
@@ -410,7 +416,9 @@ defmodule Cyfr.AdmissionOriginTest do
           root_execution_id: root.id
         )
 
-      {:ok, grant} = Opus.Record.inherited_grant(interactive.athanor_id, root.id)
+      {:ok, grant} =
+        Opus.Record.inherited_grant(interactive.instance, interactive.athanor_id, root.id)
+
       :ok = Opus.Record.write_started(interactive, child, grant: grant)
 
       assert row_origin(root.id) == :schedule
@@ -502,9 +510,15 @@ defmodule Cyfr.AdmissionOriginTest do
 
       runnable!(source, for(_ <- 1..4, do: %{"ran" => true}))
 
+      # The cookie names the CYFR that issued it, as sign-in writes it
+      # (`CyfrWeb.SessionCookie.put/3`).
       {:ok, page} =
         Plug.Test.conn(:get, "/")
-        |> Plug.Test.init_test_session(%{CyfrWeb.ContextGuard.session_key() => session.token})
+        |> Plug.Test.init_test_session(%{
+          CyfrWeb.ContextGuard.session_key() => session.token,
+          "instance" => source.instance.id
+        })
+        |> CyfrWeb.ConnCase.admitted(source.instance)
         |> Sanctum.ClientIp.put_ingress(:loopback)
         |> CyfrWeb.ContextGuard.authenticate(source.athanor_id)
 
@@ -744,7 +758,7 @@ defmodule Cyfr.AdmissionOriginTest do
   # A context the scheduler's fire builds, in the fixture athanor.
   defp scheduled do
     local = Sanctum.TestContext.local()
-    Sanctum.Context.for_scheduled(local.user_id, athanor_id: local.athanor_id)
+    Sanctum.Context.for_scheduled(local.instance, local.user_id, athanor_id: local.athanor_id)
   end
 
   defp origin(nil), do: nil
@@ -1001,12 +1015,12 @@ defmodule Cyfr.AdmissionOriginTest do
   # the context it establishes there, whose namespace a key of theirs names.
   defp seated! do
     {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
-    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, person.namespace)
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(person.instance, user, person.namespace)
     own = Sanctum.Test.People.athanor!(user)
     Sanctum.TestContext.ready!(own.id)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, source} = Sanctum.Caller.establish(session.token, entry: :loopback)
+    {:ok, source} = Sanctum.Caller.establish(issuer.instance, session.token, entry: :loopback)
     %{source: source, user: user, session: session}
   end
 
@@ -1015,6 +1029,7 @@ defmodule Cyfr.AdmissionOriginTest do
     conn =
       build_conn(:post, "/api/v1/whoami")
       |> put_req_header("authorization", "Bearer " <> bearer)
+      |> CyfrWeb.ConnCase.admitted()
       |> CyfrWeb.Plugs.CallIdentity.call(CyfrWeb.Plugs.CallIdentity.init([]))
       |> Sanctum.ClientIp.put_ingress(:loopback)
       |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init([]))
@@ -1093,7 +1108,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
   # A public tincture's address: its athanor's route segment.
   defp address(ctx) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
     Sanctum.Tenancy.Athanors.route_slug(athanor)
   end
 

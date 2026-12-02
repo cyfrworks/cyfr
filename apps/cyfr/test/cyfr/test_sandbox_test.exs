@@ -153,7 +153,10 @@ defmodule Cyfr.Test.SandboxTest do
          %{collector: collector} do
       for name <- swept_by_stopping() do
         assert {:ok, _child} =
-                 DynamicSupervisor.start_child(name, last_query_child(name, collector))
+                 DynamicSupervisor.start_child(
+                   Sandbox.whereis(name),
+                   last_query_child(name, collector)
+                 )
       end
     end
   end
@@ -283,6 +286,7 @@ defmodule Cyfr.Test.SandboxTest do
 
       {:ok, athanor} =
         Sanctum.Tenancy.Athanors.create_personal(
+          Arca.Test.SuiteBoot.instance(),
           %{name: "Sandbox fill #{n}", owner_user_id: user_id, created_by: user_id},
           slugs
         )
@@ -323,12 +327,14 @@ defmodule Cyfr.Test.SandboxTest do
 
       holder =
         spawn(fn ->
-          Arca.Repo.checkout(fn ->
-            send(test, :holding)
+          on_suite(fn ->
+            Arca.Repo.checkout(fn ->
+              send(test, :holding)
 
-            receive do
-              :never -> :ok
-            end
+              receive do
+                :never -> :ok
+              end
+            end)
           end)
         end)
 
@@ -406,9 +412,11 @@ defmodule Cyfr.Test.SandboxTest do
 
       holder =
         spawn(fn ->
-          Arca.Repo.checkout(fn ->
-            send(test, :holding)
-            receive do: (:never -> :ok)
+          on_suite(fn ->
+            Arca.Repo.checkout(fn ->
+              send(test, :holding)
+              receive do: (:never -> :ok)
+            end)
           end)
         end)
 
@@ -440,7 +448,7 @@ defmodule Cyfr.Test.SandboxTest do
 
         refute Process.alive?(runner), "the runner outlived the sweep"
         assert started == [runner], "the sweep's kill had the runner started again"
-        assert Aqua.Runner.whereis(thread_id) == nil
+        assert Aqua.Runner.whereis(Arca.Test.SuiteBoot.instance(), thread_id) == nil
         assert_runners_given_back(supervisor)
       end)
 
@@ -457,9 +465,10 @@ defmodule Cyfr.Test.SandboxTest do
         Arca.Test.Days.thread(Sanctum.Context.actor(%{ctx | athanor_id: athanor_id}))
 
       1 = :erlang.trace(supervisor, true, [:procs, {:tracer, starts}])
-      assert {:ok, runner} = Aqua.Runner.ensure(thread.id, athanor_id)
-      assert {Aqua.Runner, :start_link, _} = Aqua.Runner.child_spec({thread.id, athanor_id}).start
-      assert Aqua.Runner.child_spec({thread.id, athanor_id}).restart == :transient
+      assert {:ok, runner} = Aqua.Runner.ensure(ctx.instance, thread.id, athanor_id)
+      spec = Aqua.Runner.child_spec({ctx.instance, thread.id, athanor_id})
+      assert {Aqua.Runner, :start_link, _} = spec.start
+      assert spec.restart == :transient
       Agent.update(seen, fn _ -> {thread.id, runner} end)
     end
   end
@@ -1129,7 +1138,7 @@ defmodule Cyfr.Test.SandboxTest do
         Process.flag(:priority, :high)
 
         if hold?,
-          do: Arca.Repo.checkout(fn -> watch(test, collector, name) end),
+          do: on_suite(fn -> Arca.Repo.checkout(fn -> watch(test, collector, name) end) end),
           else: watch(test, collector, name)
       end)
 
@@ -1151,10 +1160,14 @@ defmodule Cyfr.Test.SandboxTest do
   end
 
   defp last_query do
-    Ecto.Adapters.SQL.query(Arca.Repo, "SELECT 1", [])
+    on_suite(fn -> Ecto.Adapters.SQL.query(Arca.Repo, "SELECT 1", []) end)
   rescue
     error -> {:error, error}
   end
+
+  # `fun` bound to the suite's CYFR, as the work of an actor of it is: a
+  # process the test spawns outside its own reaches no file otherwise.
+  defp on_suite(fun), do: Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fun)
 
   defp callers(pid) do
     {:dictionary, dictionary} = Process.info(pid, :dictionary)
