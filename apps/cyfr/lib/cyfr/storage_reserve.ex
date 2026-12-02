@@ -73,7 +73,7 @@ defmodule Cyfr.StorageReserve do
 
   @doc """
   Start the monitor of the opening `:instance` (required), whose latch it
-  settles (`Arca.StorageReserve.put/2`). Every other option defaults to
+  settles (`Arca.StorageReserve.put/1`, one latch for the server). Every other option defaults to
   this server's configuration: `:bytes` (`storage_reserve_bytes`),
   `:directory` (`storage_reserve_path`, nil for none), `:roots` (the
   opening's, `Arca.StorageReserve.local_roots/1`), `:disk` (the
@@ -284,7 +284,7 @@ defmodule Cyfr.StorageReserve do
   # The latch published first, the file freed after: nothing reads the
   # freed space as headroom while the latch still says `ok`.
   defp settle(state, latch) do
-    :ok = Arca.StorageReserve.put(state.instance, latch)
+    :ok = Arca.StorageReserve.put(latch)
     if latch == :depleted and state.directory, do: remove(file(state.directory))
     announce(state.latch, latch, state)
     %{state | latch: latch}
