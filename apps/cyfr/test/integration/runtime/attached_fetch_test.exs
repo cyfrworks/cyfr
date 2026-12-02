@@ -123,7 +123,10 @@ defmodule Cyfr.AttachedFetchTest do
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
 
       case previous do
         {:ok, value} -> Application.put_env(:arca, :test_storage, value)
@@ -570,7 +573,14 @@ defmodule Cyfr.AttachedFetchTest do
     terry = person!("Terry")
     alice = person!("Alice")
     traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id, alice.user.id])
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, alice.athanor.id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(Arca.Test.SuiteBoot.instance(), alice.athanor.id)
+      )
+    end)
+
     Sanctum.TestContext.ready!(alice.athanor.id)
 
     share = shared!(terry, port, traders)
@@ -781,7 +791,14 @@ defmodule Cyfr.AttachedFetchTest do
     {:ok, _admin} = Sanctum.TestContext.ensure_platform(terry.user.id)
     alice = person!("Alice")
     traders = Cyfr.Test.ShareFixtures.thread!([terry.user.id, alice.user.id])
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, alice.athanor.id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(Arca.Test.SuiteBoot.instance(), alice.athanor.id)
+      )
+    end)
+
     Sanctum.TestContext.ready!(alice.athanor.id)
 
     share = shared!(terry, port, traders)

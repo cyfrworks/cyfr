@@ -69,7 +69,7 @@ defmodule Cyfr.WorkerServiceWireTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
       File.rm_rf!(test_path)
 
       for {key, value} <- previous do

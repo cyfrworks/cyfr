@@ -291,7 +291,14 @@ defmodule Aqua.LaunchTest do
       )
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(upstream)
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
+
     port
   end
 
@@ -684,7 +691,13 @@ defmodule Aqua.LaunchTest do
   # its decision.
   defp decided_work_launch!(ctx, thread, pins) do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     %{args: args, work: work} = fixture = work_app!(ctx)
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
@@ -824,7 +837,13 @@ defmodule Aqua.LaunchTest do
          "`approved_entry` argument is refused, and the run it starts is rooted with none",
        %{ctx: ctx} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     %{app: app, other: other, args: args} = work_app!(ctx)
     run = Map.put(args, "action", "run")
@@ -903,7 +922,13 @@ defmodule Aqua.LaunchTest do
          "the decision runs on that grant, seeded with the turn's read threads",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     app = publish_app!(ctx)
     args = %{"reference" => app <> ":1.0.0", "function" => @function, "args" => %{}}
@@ -933,7 +958,13 @@ defmodule Aqua.LaunchTest do
          "recorded call's arguments, under the step's id, seeded with the turn's read threads",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     %{app: app, args: args} = quiet_app!(ctx)
     turn = started!(%{ctx | origin: :programmatic}, thread, pins)
@@ -974,7 +1005,13 @@ defmodule Aqua.LaunchTest do
          "read thread the turn holds when it is dispatched",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     %{app: app, args: args} = quiet_app!(ctx)
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
@@ -1059,7 +1096,13 @@ defmodule Aqua.LaunchTest do
          "person's own or one Aqua wrote in a thread",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     %{args: args} = quiet_app!(ctx)
     actor = Sanctum.Context.actor(ctx)
@@ -1146,7 +1189,13 @@ defmodule Aqua.LaunchTest do
          "reagent is not granted, and nothing of it runs",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     app = publish_app!(ctx)
     args = %{"reference" => app <> ":1.0.0", "function" => @function, "args" => %{}}
@@ -1202,7 +1251,13 @@ defmodule Aqua.LaunchTest do
          "nothing and asks the gate nothing",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     %{app: app, args: args} = quiet_app!(ctx)
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
@@ -1323,7 +1378,13 @@ defmodule Aqua.LaunchTest do
          "it as the damaged head, never as a reagent to grant",
        %{ctx: ctx, thread: thread, pins: pins} do
     Cyfr.Test.Sandbox.stop_work_on_exit()
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     %{app: app, args: args} = granted_app!(ctx)
     turn = started!(%{ctx | origin: :interactive}, thread, pins)

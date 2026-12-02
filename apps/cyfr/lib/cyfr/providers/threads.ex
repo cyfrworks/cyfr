@@ -45,7 +45,7 @@ defmodule Cyfr.Providers.Threads do
   @doc "The listed thread `thread_id` as it reads now, announced to its person's list."
   @spec changed(Prima.Actor.t(), String.t()) :: :ok
   def changed(%Prima.Actor{} = actor, thread_id) when is_binary(thread_id) do
-    serialized(thread_id, fn ->
+    serialized(actor, thread_id, fn ->
       with {:ok, %{kind: kind} = thread} when kind in @listed <- Threads.get(actor, thread_id),
            {:ok, person} <- person(actor),
            {:ok, item} <- item(actor, Users.public_name(actor.instance, person), thread) do
@@ -65,7 +65,7 @@ defmodule Cyfr.Providers.Threads do
   @doc "The thread `thread_id`, which a committed delete removed, leaving its person's list."
   @spec removed(Prima.Actor.t(), String.t()) :: :ok
   def removed(%Prima.Actor{} = actor, thread_id) when is_binary(thread_id) do
-    serialized(thread_id, fn ->
+    serialized(actor, thread_id, fn ->
       case person(actor) do
         {:ok, person} ->
           broadcast(actor, person, ThreadListed.new(actor, :removed, id: thread_id))
@@ -124,6 +124,8 @@ defmodule Cyfr.Providers.Threads do
     )
   end
 
-  defp serialized(thread_id, fun),
-    do: :global.trans({{__MODULE__, thread_id}, self()}, fun, [node()])
+  # One announcement of a thread at a time, within its CYFR: another CYFR's
+  # thread of the same id never waits on it.
+  defp serialized(%Prima.Actor{instance: %Prima.Instance{id: cyfr}}, thread_id, fun),
+    do: :global.trans({{__MODULE__, cyfr, thread_id}, self()}, fun, [node()])
 end

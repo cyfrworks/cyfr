@@ -47,7 +47,12 @@ defmodule Cyfr.Integration.Locus.EmbedTest do
     :ok = Arca.ensure_roots(Sanctum.Context.actor(ctx))
     Cyfr.Test.SeedBundle.isolate!()
 
-    on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id) end)
+    on_exit(fn ->
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+    end)
 
     # Registered after the restore, so it runs before it: the builds'
     # registrations stop while the tree they write is still theirs.

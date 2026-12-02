@@ -306,7 +306,7 @@ defmodule Aqua.WorkspaceStopTest do
 
     stop =
       :global.trans(
-        {{Cyfr.Providers.Threads, early.id}, self()},
+        {{Cyfr.Providers.Threads, ctx.instance.id, early.id}, self()},
         fn ->
           stop = Task.async(fn -> Runner.stop_turn(ctx, early.id) end)
           await_status(ctx, second, "cancelled")

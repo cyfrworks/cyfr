@@ -174,7 +174,9 @@ defmodule Opus.BrowserTest do
       Provider.handle("browser", guest(ctx), Map.merge(args, Map.put(lineage, "action", action)))
 
   defp holder(ctx, chrome \\ :person) do
-    case Registry.lookup(Opus.Browser.Registry, {ctx.athanor_id, ctx.user_id, chrome}) do
+    key = Opus.Attempt.registry_key(ctx.instance, {ctx.athanor_id, ctx.user_id, chrome})
+
+    case Registry.lookup(Opus.Browser.Registry, key) do
       [{pid, _}] -> pid
       [] -> nil
     end

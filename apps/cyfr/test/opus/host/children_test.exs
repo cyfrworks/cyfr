@@ -87,7 +87,11 @@ defmodule Opus.Host.ChildrenTest do
     ctx = Sanctum.TestContext.local(:api)
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       if previous,
@@ -266,7 +270,7 @@ defmodule Opus.Host.ChildrenTest do
       instance = instance()
 
       assert [{^pid, {^instance, {:dispatched, ^endpoint}}}] =
-               Registry.lookup(Opus.Registry, child.execution_id)
+               Registry.lookup(Opus.Registry, Attempt.registry_key(instance, child.execution_id))
 
       assert Sanctum.TestContext.invoke_budget(authority).in_flight == 1
       assert [%{holder_execution_id: holder, admitted_at: %DateTime{}}] = charges(ctx, authority)
