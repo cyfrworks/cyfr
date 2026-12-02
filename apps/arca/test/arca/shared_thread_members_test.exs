@@ -31,7 +31,7 @@ defmodule Arca.SharedThreadMembersTest do
     {:ok, by: by, thread: thread}
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 
@@ -486,7 +486,7 @@ defmodule Arca.SharedThreadMembersTest do
   end
 
   test "an athanor's actor reaches no function", %{by: by, thread: thread} do
-    actor = Prima.Actor.in_athanor("ath_stm_#{System.unique_integer([:positive])}")
+    actor = Arca.Test.Actor.in_athanor("ath_stm_#{System.unique_integer([:positive])}")
     id = identifier()
 
     for call <- [
@@ -557,7 +557,7 @@ defmodule Arca.SharedThreadMembersCapsTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
   defp identifier, do: "per_#{System.unique_integer([:positive])}"
 

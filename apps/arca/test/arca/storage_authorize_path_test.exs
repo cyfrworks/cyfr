@@ -40,13 +40,13 @@ defmodule Arca.StorageAuthorizePathTest do
       File.rm_rf!(base)
     end)
 
-    a = %{Actor.in_athanor("ath_a") | user_id: "alice", authenticated: true}
-    b = %{Actor.in_athanor("ath_b") | user_id: "bob", authenticated: true}
+    a = %{Arca.Test.Actor.in_athanor("ath_a") | user_id: "alice", authenticated: true}
+    b = %{Arca.Test.Actor.in_athanor("ath_b") | user_id: "bob", authenticated: true}
 
     # The server's own actor narrowed to one athanor: `system: true` is
     # what opens the seed and global roots, `scope: :athanor` is what
     # keeps its tenant reads inside this athanor.
-    seed = %{Actor.system() | user_id: "_seed", athanor_id: "ath_a", scope: :athanor}
+    seed = %{Arca.Test.Actor.platform() | user_id: "_seed", athanor_id: "ath_a", scope: :athanor}
 
     {:ok, a: a, b: b, seed: seed}
   end
@@ -170,7 +170,7 @@ defmodule Arca.StorageAuthorizePathTest do
   end
 
   test "an actor without an athanor cannot touch tenant storage at all" do
-    platform = Actor.system()
+    platform = Arca.Test.Actor.platform()
 
     # Platform opens an athanor the way it does for rows — with an actor
     # narrowed to it. Unnarrowed, tenant paths are nowhere: the facade
@@ -190,7 +190,7 @@ defmodule Arca.StorageAuthorizePathTest do
   end
 
   test "the global roots are the system's, and an ordinary actor may not touch them", %{a: a} do
-    system = Actor.system()
+    system = Arca.Test.Actor.platform()
     blob = ["cache", "oci", "sha256_g9"]
 
     # `system: true` is the authority `authorize_path/2` reads for a
@@ -204,7 +204,7 @@ defmodule Arca.StorageAuthorizePathTest do
     assert {:error, :forbidden} = Arca.get(a, blob)
     assert {:error, :forbidden} = Arca.put(a, blob, "mine")
 
-    platform_only = %{Actor.in_athanor("ath_a") | scope: :platform}
+    platform_only = %{Arca.Test.Actor.in_athanor("ath_a") | scope: :platform}
     assert {:error, :forbidden} = Arca.get(platform_only, blob)
     assert {:error, :forbidden} = Arca.put(platform_only, blob, "mine")
 
@@ -215,7 +215,7 @@ defmodule Arca.StorageAuthorizePathTest do
 
   test "a shared thread's blobs are a global root's: the system actor's, and no tenant's or guest's",
        %{a: a, seed: seed} do
-    system = Actor.system()
+    system = Arca.Test.Actor.platform()
     blob = ["shared", "sth_authz", "msg_1", "0-notes.txt"]
 
     assert :ok = Arca.put(system, blob, "bytes")
@@ -230,7 +230,7 @@ defmodule Arca.StorageAuthorizePathTest do
     refute "shared" in Map.keys(Storage.guest_scopes())
     refute "shared" in Map.values(Storage.guest_scopes())
 
-    platform_only = %{Actor.in_athanor("ath_a") | scope: :platform}
+    platform_only = %{Arca.Test.Actor.in_athanor("ath_a") | scope: :platform}
     assert {:error, :forbidden} = Arca.get(platform_only, blob)
 
     # The system's authority narrowed to an athanor still opens it, as it

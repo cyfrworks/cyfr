@@ -468,7 +468,7 @@ defmodule Arca.TurnTransitionContractTest do
                Arca.Repo.transaction(fn ->
                  ExecutionAttempts.takeover!(actor, root.execution.id,
                    boot_id: Arca.Test.SuiteBoot.activation(),
-                   lease_until: ExecutionAttempts.lease_until(),
+                   lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
                    grant: Arca.ExecutionStanding.stored(actor, root.attempt.attempt)
                  )
                end)

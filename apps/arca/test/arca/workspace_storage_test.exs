@@ -145,7 +145,7 @@ defmodule Arca.WorkspaceStorageTest do
     assert {:error, :not_a_daily_thread} =
              TurnStorage.open_workspace(actor, opening(actor, daily, %{daily_id: workspace.id}))
 
-    other = Prima.Actor.in_athanor("ath_other_#{System.unique_integer([:positive])}")
+    other = Arca.Test.Actor.in_athanor("ath_other_#{System.unique_integer([:positive])}")
 
     assert {:error, :not_found} = TurnStorage.open_workspace(other, opening(other, daily, %{}))
   end

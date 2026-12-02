@@ -25,7 +25,12 @@ defmodule Arca.BuildRecordsTest do
   end
 
   defp actor(athanor_id, user_id \\ "build_user"),
-    do: %Prima.Actor{athanor_id: athanor_id, user_id: user_id, authenticated: true}
+    do: %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: athanor_id,
+      user_id: user_id,
+      authenticated: true
+    }
 
   test "a build's lifecycle round-trips as the status tool's map", %{actor: actor} do
     :ok = BuildRecords.record_started(actor, "build_x", "r:local.demo:0.1.0")
@@ -184,7 +189,11 @@ defmodule Arca.BuildRecordsTest do
         Arca.Repo.aggregate(Arca.Schemas.BuildRecord, :count)
       end
 
-      nobody = %Prima.Actor{athanor_id: nil, user_id: "usr_nobody"}
+      nobody = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: nil,
+        user_id: "usr_nobody"
+      }
 
       assert {:error, :no_athanor} = BuildRecords.get(nobody, "build_x")
 
@@ -204,7 +213,11 @@ defmodule Arca.BuildRecordsTest do
     # matched `is_binary/1` would filter on `athanor_id == ""`, find nothing
     # and answer like an empty tenant -- turning a refusal into silence.
     test "an empty athanor is refused rather than read as a tenant with no rows" do
-      empty = %Prima.Actor{athanor_id: "", user_id: "usr_nobody"}
+      empty = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: "",
+        user_id: "usr_nobody"
+      }
 
       assert {:error, :no_athanor} = BuildRecords.get(empty, "build_x")
 

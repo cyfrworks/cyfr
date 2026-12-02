@@ -124,7 +124,7 @@ defmodule Arca.Test.Writers do
   defp duplicate_child_key(other), do: other
 
   defp complete(actor, id, attrs, opts) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Test.Writers.record_complete", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Test.Writers.record_complete", fn ->
       case Arca.ExecutionStanding.inputs(opts, fn -> stored_of(actor, id) end) do
         {:ok, %Prima.ExecutionGrant{} = grant, verify} ->
           complete_standing(actor, id, attrs, opts, grant, verify)
@@ -157,7 +157,7 @@ defmodule Arca.Test.Writers do
           Arca.Repo.rollback(reason)
 
         execution ->
-          if execution.athanor_id != grant.athanor_id or not stamped?(execution, grant),
+          if execution.athanor_id != grant.athanor_id or not stamped?(actor, execution, grant),
             do: Arca.Repo.rollback(:not_standing)
 
           # The cast runs on the row with its status cleared, so the status
@@ -183,19 +183,24 @@ defmodule Arca.Test.Writers do
   # A row with an attempt carries that attempt's stamp; one with none (a
   # `record_start/1` row) has only its athanor to match.
   # arca:db-raise-ok inside the caller's transaction
-  defp stamped?(%Row{current_attempt: nil}, _grant), do: true
+  defp stamped?(_actor, %Row{current_attempt: nil}, _grant), do: true
 
-  defp stamped?(%Row{athanor_id: athanor_id, id: id}, grant),
+  defp stamped?(actor, %Row{athanor_id: athanor_id, id: id}, grant),
     do:
-      Arca.ExecutionStanding.stored_of_execution(Prima.Actor.in_athanor(athanor_id), id) ==
-        grant
+      Arca.ExecutionStanding.stored_of_execution(
+        Prima.Actor.in_athanor(actor.instance, athanor_id),
+        id
+      ) == grant
 
   # The stamp of the current attempt of an execution the actor may read.
   # arca:db-raise-ok inside the caller's rescue.
   defp stored_of(actor, id) do
     case row_of(actor, id) do
       %Row{athanor_id: athanor_id} ->
-        Arca.ExecutionStanding.stored_of_execution(Prima.Actor.in_athanor(athanor_id), id)
+        Arca.ExecutionStanding.stored_of_execution(
+          Prima.Actor.in_athanor(actor.instance, athanor_id),
+          id
+        )
 
       _none ->
         nil

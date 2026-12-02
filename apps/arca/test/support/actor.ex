@@ -137,7 +137,7 @@ defmodule Arca.Test.Actor do
   # repository. Seeded once per run, outside any sandbox, so every caller
   # that names one works against a real (active) row. The roster lives
   # here because an `athanors` row is this layer's; the identity domain's
-  # own fixture seeds it through `seed_athanors!/0` below.
+  # own fixture seeds it through `seed_athanors!/1` below.
   @well_known [
     {"ath_test", "test"},
     {"ath_a", "ath-a"},
@@ -159,17 +159,20 @@ defmodule Arca.Test.Actor do
   ]
 
   @doc """
-  Insert the well-known test athanor rows (idempotent). Called from each
-  app's `test_helper.exs` after the migrations ran, before ExUnit starts.
+  Insert the well-known test athanor rows into `instance`'s file
+  (idempotent): the suite's seed (`Arca.Test.SuiteBoot.boot!/1`'s
+  `:seed`), called bound to `instance`, the suite's own CYFR or a second
+  one opened beside it.
   """
-  @spec seed_athanors!() :: :ok
-  def seed_athanors! do
+  @spec seed_athanors!(Prima.Instance.t()) :: :ok
+  def seed_athanors!(%Prima.Instance{} = instance) do
     # Outside the sandbox: the rows must be committed and visible to every
     # test's connection, and the pool may already be in manual mode when a
-    # second app's helper runs in the same BEAM.
+    # second app's helper runs in the same BEAM. Inside the binding,
+    # `Arca.Repo` is `instance`'s pool.
     Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fn ->
       for {id, slug} <- @well_known do
-        ensure_athanor_row(id, name: "Test #{slug}", slug: slug)
+        ensure_athanor_row(id, name: "Test #{slug}", slug: slug, instance: instance)
       end
     end)
 
@@ -195,12 +198,13 @@ defmodule Arca.Test.Actor do
   defp owner_of(_athanor_id), do: Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
   @doc """
-  Insert an `athanors` row so settings-bearing paths can resolve it.
+  Insert an `athanors` row so settings-bearing paths can resolve it, in
+  the file of `opts[:instance]` (the suite's CYFR by default).
   Idempotent.
   """
   @spec ensure_athanor_row(String.t(), keyword()) :: Arca.Schemas.Athanor.t()
   def ensure_athanor_row(athanor_id, opts \\ []) do
-    system = Prima.Actor.system(instance())
+    system = Prima.Actor.system(Keyword.get_lazy(opts, :instance, &instance/0))
 
     case Arca.Athanors.get(system, athanor_id) do
       {:ok, athanor} ->

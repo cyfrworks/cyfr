@@ -141,7 +141,7 @@ defmodule Arca.CopyTreeTest do
     Process.register(self(), :copy_tree_recorder)
 
     internal = %{
-      Prima.Actor.system()
+      Arca.Test.Actor.platform()
       | user_id: "_overlay",
         athanor_id: "ath_seeded",
         scope: :athanor

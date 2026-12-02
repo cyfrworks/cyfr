@@ -33,7 +33,11 @@ defmodule Arca.AgentStorageTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     athanor_id = "ath_agents_#{System.unique_integer([:positive])}"
-    {:ok, actor: %Prima.Actor{athanor_id: athanor_id}, athanor_id: athanor_id, slot: slot!()}
+
+    {:ok,
+     actor: %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: athanor_id},
+     athanor_id: athanor_id,
+     slot: slot!()}
   end
 
   # The member slot a claim is taken under (`Arca.ProvisioningClaims.claim/5`),
@@ -256,7 +260,12 @@ defmodule Arca.AgentStorageTest do
 
   test "an actor without an athanor, and another athanor's token, are refused before any write",
        %{actor: actor, athanor_id: athanor_id} do
-    nobody = %Prima.Actor{athanor_id: nil, user_id: "someone"}
+    nobody = %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: nil,
+      user_id: "someone"
+    }
+
     assert AgentStorage.replace_projection(nobody, token(actor), []) == {:error, :no_athanor}
 
     assert AgentStorage.replace_projection(%{nobody | athanor_id: ""}, token(actor), []) ==
@@ -264,7 +273,7 @@ defmodule Arca.AgentStorageTest do
 
     assert AgentStorage.list(nobody) == {:error, :no_athanor}
 
-    other = %Prima.Actor{athanor_id: "#{athanor_id}_other"}
+    other = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: "#{athanor_id}_other"}
 
     assert {:ok, _} =
              AgentStorage.replace_projection(actor, token(actor), [row(athanor_id, "alpha")])

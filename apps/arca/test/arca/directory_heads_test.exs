@@ -71,7 +71,7 @@ defmodule Arca.DirectoryHeadsTest do
     slot
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp digest(seed), do: Prima.Digest.sha256("#{seed}-#{System.unique_integer()}")
   defp identifier, do: "per_" <> Prima.Digest.sha256_hex("g-#{System.unique_integer()}")
 
@@ -126,7 +126,7 @@ defmodule Arca.DirectoryHeadsTest do
     %{person: remote_person!(id, head), identifier: id}
   end
 
-  defp athanor, do: Prima.Actor.in_athanor("ath_dh_#{System.unique_integer([:positive])}")
+  defp athanor, do: Arca.Test.Actor.in_athanor("ath_dh_#{System.unique_integer([:positive])}")
 
   defp try_session(user_id, kid, head, hash \\ :crypto.strong_rand_bytes(32)) do
     SessionStorage.create_session(
@@ -610,7 +610,7 @@ defmodule Arca.DirectoryHeadsTest do
   end
 
   test "only the platform's own actor reads or writes the cache" do
-    member = Prima.Actor.in_athanor("ath_test")
+    member = Arca.Test.Actor.in_athanor("ath_test")
     assert {:error, :cross_tenant} = DirectoryHeads.get(member, identifier())
     assert {:error, :cross_tenant} = DirectoryHeads.put(member, %{})
     assert {:error, :cross_tenant} = DirectoryHeads.gone(member, identifier())
@@ -695,9 +695,14 @@ defmodule Arca.DirectoryHeadsTest do
       orphan = orphan!(2 * @bound)
 
       for actor <- [
-            Prima.Actor.in_athanor("ath_test"),
+            Arca.Test.Actor.in_athanor("ath_test"),
             %{server() | athanor_id: "ath_test", scope: :athanor},
-            %Prima.Actor{user_id: "usr_admin", scope: :platform, platform_admin: true}
+            %Prima.Actor{
+              instance: Arca.Test.Actor.instance(),
+              user_id: "usr_admin",
+              scope: :platform,
+              platform_admin: true
+            }
           ] do
         assert {:error, :cross_tenant} = DirectoryHeads.sweep(actor, @bound, 100)
       end
@@ -745,7 +750,7 @@ defmodule Arca.DirectoryHeadsRaceTest do
   ]
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp digest(seed), do: Prima.Digest.sha256("#{seed}-#{System.unique_integer()}")
 
   setup do

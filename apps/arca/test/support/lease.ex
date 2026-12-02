@@ -9,7 +9,7 @@ defmodule Arca.Test.Lease do
   process-wide value it changes has its restore registered before it
   changes (`ExUnit.Callbacks.on_exit/1`), through `Arca.ControlPlane`'s
   own functions: the cached standing is cleared when the case ends
-  (`Arca.ControlPlane.reset/0`), as a new opening clears it.
+  (`Arca.ControlPlane.reset/1`), as a new opening clears it.
   """
 
   import ExUnit.Callbacks, only: [on_exit: 1]
@@ -22,14 +22,14 @@ defmodule Arca.Test.Lease do
   @spec hold!() :: Arca.ControlPlane.slot()
   def hold! do
     # What the case leaves behind is cleared as a new opening clears it.
-    on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
+    instance = Arca.Test.SuiteBoot.instance()
+    on_exit(fn -> :ok = Arca.ControlPlane.reset(instance) end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
-    activation = Arca.Test.SuiteBoot.activation()
     node = "node-lease-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, activation, 60_000)
-    :ok = Arca.ControlPlane.declare_open(activation)
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
+    :ok = Arca.ControlPlane.declare_open(instance)
     slot
   end
 

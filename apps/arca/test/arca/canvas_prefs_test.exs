@@ -325,9 +325,9 @@ defmodule Arca.CanvasPrefsTest do
                CanvasPrefs.write(actor, user, bad, incoming, schema(), 0)
     end
 
-    assert {:error, :no_athanor} = CanvasPrefs.get(Prima.Actor.system(), user, @canvas)
+    assert {:error, :no_athanor} = CanvasPrefs.get(Arca.Test.Actor.platform(), user, @canvas)
 
     assert {:error, :no_athanor} =
-             CanvasPrefs.write(Prima.Actor.system(), user, @canvas, incoming, schema(), 0)
+             CanvasPrefs.write(Arca.Test.Actor.platform(), user, @canvas, incoming, schema(), 0)
   end
 end
