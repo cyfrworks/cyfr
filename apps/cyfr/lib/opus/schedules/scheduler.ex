@@ -305,6 +305,7 @@ defmodule Opus.Schedules.Scheduler do
        tasks: %{},
        orphans: MapSet.new(),
        load_retry_count: 0,
+       load_failed: [],
        recovery_ref: nil,
        recovery_due: nil,
        recovery_for: MapSet.new(),
@@ -329,6 +330,8 @@ defmodule Opus.Schedules.Scheduler do
      |> recover_all()}
   end
 
+  # A writer's cast names the opening it wrote under. One naming an ended
+  # opening changes no timer of the CYFR (`arm/5`, `cancel_timer/3`).
   @impl true
   def handle_cast({:add, instance, schedule_id}, state),
     do: {:noreply, schedule_timer(instance, schedule_id, state)}
@@ -354,7 +357,7 @@ defmodule Opus.Schedules.Scheduler do
   # and cancels only a timer its own opening armed: the CYFR's next
   # opening keeps the one it armed for the same schedule.
   def handle_info({:fire, instance, schedule_id}, state) do
-    state = cancel_fired(instance, schedule_id, state)
+    state = cancel_timer(instance, schedule_id, state)
 
     cond do
       not Cyfr.Instances.live?(instance) -> {:noreply, state}
@@ -390,7 +393,7 @@ defmodule Opus.Schedules.Scheduler do
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info({:recheck, instance, schedule_id}, state) do
-    state = cancel_fired(instance, schedule_id, state)
+    state = cancel_timer(instance, schedule_id, state)
 
     cond do
       not Cyfr.Instances.live?(instance) -> {:noreply, state}
@@ -423,7 +426,8 @@ defmodule Opus.Schedules.Scheduler do
       Process.send_after(self(), :retry_load, 300_000)
       {:noreply, state}
     else
-      {:noreply, load_all_schedules(state)}
+      {:noreply,
+       load_schedules_of(Enum.filter(state.load_failed, &Cyfr.Instances.live?/1), state)}
     end
   end
 
@@ -458,7 +462,8 @@ defmodule Opus.Schedules.Scheduler do
   # is settled as its reason says; one a predecessor of this process left
   # in flight (`adopt_runs/1`) is not known here, so whatever it left is
   # reached by the two-tick pass, and so is any other run not known here
-  # that ends left to recovery.
+  # that ends left to recovery. Neither names its CYFR (the ref was never a
+  # task of this process), so the pass they ask for is every CYFR's.
   defp run_ended(ref, reason, state) do
     case Map.pop(state.tasks, ref) do
       {%{schedule_id: schedule_id, ctx: %{instance: instance}} = task, tasks} ->
@@ -545,20 +550,23 @@ defmodule Opus.Schedules.Scheduler do
   # Loading and recovery
   # ---------------------------------------------------------------------------
 
-  # Every open CYFR's schedules are armed; one retry is asked for when any
-  # CYFR's could not be read, and the retry walks them all again.
-  defp load_all_schedules(state) do
-    {state, failed} =
-      Enum.reduce(Cyfr.Instances.open_instances(), {state, nil}, fn instance, {acc, failed} ->
+  # Every open CYFR's schedules are armed. The CYFRs whose rows could not
+  # be read are kept for one retry, which reads only those still live: one
+  # CYFR's trouble costs no reads in another's file.
+  defp load_all_schedules(state), do: load_schedules_of(Cyfr.Instances.open_instances(), state)
+
+  defp load_schedules_of(instances, state) do
+    {state, failed, why} =
+      Enum.reduce(instances, {state, [], nil}, fn instance, {acc, failed, why} ->
         case load_schedules(instance, acc) do
-          {:ok, acc} -> {acc, failed}
-          {:error, why, level} -> {acc, failed || {why, level}}
+          {:ok, acc} -> {acc, failed, why}
+          {:error, reason, level} -> {acc, [instance | failed], why || {reason, level}}
         end
       end)
 
-    case failed do
-      nil -> %{state | load_retry_count: 0}
-      {why, level} -> load_retry(state, why, level)
+    case why do
+      nil -> %{state | load_retry_count: 0, load_failed: []}
+      {reason, level} -> load_retry(%{state | load_failed: failed}, reason, level)
     end
   end
 
@@ -1432,8 +1440,8 @@ defmodule Opus.Schedules.Scheduler do
         # This opening no longer holds the lease: it writes nothing more, and
         # the claimed occurrence is recovered as one never invoked.
         Logger.warning(
-          "[Opus.Schedules.Scheduler] feed #{schedule.id} seq not claimed: this member " <>
-            "no longer owns its slot — left to recovery"
+          "[Opus.Schedules.Scheduler] feed #{schedule.id} seq not claimed: this opening " <>
+            "no longer holds the lease — left to recovery"
         )
 
         left_to_recovery()
@@ -1624,8 +1632,8 @@ defmodule Opus.Schedules.Scheduler do
           })
 
           Logger.warning(
-            "[Opus.Schedules.Scheduler] schedule #{schedule.id}: this member no longer " <>
-              "owns its slot — run not admitted, occurrence left to recovery"
+            "[Opus.Schedules.Scheduler] schedule #{schedule.id}: this opening no longer " <>
+              "holds the lease — run not admitted, occurrence left to recovery"
           )
 
           left_to_recovery()
@@ -1697,8 +1705,8 @@ defmodule Opus.Schedules.Scheduler do
 
       {:error, :not_owner} ->
         Logger.warning(
-          "[Opus.Schedules.Scheduler] feed #{schedule.id} seq #{feed.seq}: this member no " <>
-            "longer owns its slot — result not accepted, occurrence left to recovery"
+          "[Opus.Schedules.Scheduler] feed #{schedule.id} seq #{feed.seq}: this opening no " <>
+            "longer holds the lease — result not accepted, occurrence left to recovery"
         )
 
         left_to_recovery()
@@ -1979,7 +1987,7 @@ defmodule Opus.Schedules.Scheduler do
   defp logged_stale({:error, :not_owner} = lost, occurrence) do
     Logger.warning(
       "[Opus.Schedules.Scheduler] occurrence #{occurrence.id} of #{occurrence.schedule_id} " <>
-        "not ended: this member no longer owns its slot — nothing more written"
+        "not ended: this opening no longer holds the lease — nothing more written"
     )
 
     lost
@@ -1988,7 +1996,7 @@ defmodule Opus.Schedules.Scheduler do
   defp logged_stale({:error, :stale} = stale, occurrence) do
     Logger.warning(
       "[Opus.Schedules.Scheduler] occurrence #{occurrence.id} of #{occurrence.schedule_id} " <>
-        "is stale: another member holds it now, or it was already ended — nothing more written"
+        "is stale: another opening holds it now, or it was already ended — nothing more written"
     )
 
     stale
@@ -2316,12 +2324,18 @@ defmodule Opus.Schedules.Scheduler do
   # One timer per schedule of each CYFR, keyed by both, beside what it was
   # armed for: the row's cursor (nil for a row with none), or `:retry` for
   # a timer that reads the row again when it fires; and the opening its
-  # message names.
+  # message names. Only the CYFR's live opening arms: an ended opening's
+  # work (a run that ends after the reopen, a writer's late cast) arms
+  # nothing, and its timer would fire nothing.
   defp arm(schedule_id, {_kind, instance, schedule_id} = message, delay_ms, armed_for, state) do
-    state = cancel_timer(instance, schedule_id, state)
-    timer_ref = Process.send_after(self(), message, delay_ms)
-    timers = Map.put(state.timers, {instance.id, schedule_id}, {timer_ref, armed_for, instance})
-    %{state | timers: timers}
+    if Cyfr.Instances.live?(instance) do
+      state = cancel_timer(instance, schedule_id, state)
+      timer_ref = Process.send_after(self(), message, delay_ms)
+      timers = Map.put(state.timers, {instance.id, schedule_id}, {timer_ref, armed_for, instance})
+      %{state | timers: timers}
+    else
+      state
+    end
   end
 
   # Up to a tenth of the delay, capped at 30 s: schedules that share a
@@ -2420,26 +2434,18 @@ defmodule Opus.Schedules.Scheduler do
     })
   end
 
-  # The CYFR's timer of the schedule, whichever of its openings armed it.
-  defp cancel_timer(%Prima.Instance{id: cyfr}, schedule_id, state) do
-    case Map.pop(state.timers, {cyfr, schedule_id}) do
-      {nil, _timers} ->
-        state
-
-      {{timer_ref, _armed_for, _armed_by}, timers} ->
-        Process.cancel_timer(timer_ref)
-        %{state | timers: timers}
-    end
-  end
-
-  # A fired timer's message cancels the timer its own opening holds for the
-  # schedule, never one a later opening of the CYFR armed.
-  defp cancel_fired(instance, schedule_id, state) do
-    case Map.get(state.timers, {instance.id, schedule_id}) do
-      {_ref, _armed_for, armed_by} ->
-        if Prima.Instance.same?(armed_by, instance),
-          do: cancel_timer(instance, schedule_id, state),
-          else: state
+  # The CYFR's timer of the schedule, cancelled by the opening that armed
+  # it or by the CYFR's live opening: an ended opening never cancels the
+  # timer a later one armed.
+  defp cancel_timer(%Prima.Instance{id: cyfr} = instance, schedule_id, state) do
+    case Map.get(state.timers, {cyfr, schedule_id}) do
+      {timer_ref, _armed_for, armed_by} ->
+        if Prima.Instance.same?(armed_by, instance) or Cyfr.Instances.live?(instance) do
+          Process.cancel_timer(timer_ref)
+          %{state | timers: Map.delete(state.timers, {cyfr, schedule_id})}
+        else
+          state
+        end
 
       nil ->
         state

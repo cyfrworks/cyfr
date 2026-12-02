@@ -314,7 +314,7 @@ defmodule Opus.FeedsTest do
 
       # The output would be refused for its shape, but the slot is checked
       # first: nothing is written, and the occurrence is left to recovery.
-      assert log =~ "no longer owns its slot"
+      assert log =~ "no longer holds the lease"
       assert [%{state: "started"}] = occurrences(actor, feed.id)
 
       assert {:ok, %{feed_result_seq: 0, feed_result: nil, run_count: 0, error_count: 0}} =

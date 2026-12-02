@@ -187,7 +187,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
              CronSchedule.get_for_daemon(instance(), schedule.id)
 
     refute_received {:schedule_outcome, _}
-    assert log =~ "no longer owns its slot"
+    assert log =~ "no longer holds the lease"
   end
 
   test "a finish answered :stale writes nothing further: the successor's occurrence is left running",
@@ -329,7 +329,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     # completion, written only under this opening's verified slot, is not
     # written once the slot is taken over.
     assert [%{completion: nil}] = fire_decisions()
-    assert log =~ "no longer owns its slot"
+    assert log =~ "no longer holds the lease"
 
     state = :sys.get_state(scheduler)
     assert is_reference(state.recovery_ref)
@@ -1641,8 +1641,6 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     {occurrence.id, execution.id}
   end
 
-  # What the scheduler has seen lapsed, by occurrence id: its CYFR's id and
-  # the instant first seen.
   # The scheduler's sightings, keyed by the CYFR and the occurrence, read
   # as each occurrence's CYFR and first sighting.
   defp seen(scheduler) do

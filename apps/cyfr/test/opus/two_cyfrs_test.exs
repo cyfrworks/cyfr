@@ -7,9 +7,10 @@ defmodule Opus.TwoCyfrsTest do
   same local ids, what Opus holds for one is reached through that one
   alone: an attempt, a run, a brain and a browser of the same ids are each
   CYFR's own, a lapse or a stop in one leaves the other's running, an ask
-  in one never waits on the other's, the slot diagnostic shows a CYFR its
-  own holders, and the scheduler keeps each CYFR's timers and recovery
-  apart.
+  or a thread's announcement in one never waits on the other's, the slot
+  diagnostic shows a CYFR its own holders and counts, and the scheduler
+  keeps each CYFR's timers, runs in flight, sightings and recovery apart,
+  and lets no ended opening change a timer.
   """
 
   use ExUnit.Case, async: false
@@ -194,10 +195,18 @@ defmodule Opus.TwoCyfrsTest do
              Registry.lookup(Opus.Browser.Registry, Opus.Attempt.registry_key(b, browser))
   end
 
-  test "the slot diagnostic shows a CYFR its own holders and athanors, never the other's",
+  test "the slot diagnostic shows a CYFR its own holders, athanors and counts, never the other's",
        %{a: a, b: b} do
     athanor = "ath_two_cyfrs_slots_#{System.unique_integer([:positive])}"
     test = self()
+
+    status = fn instance ->
+      ctx = Sanctum.TestContext.platform(instance: instance)
+      {:ok, status} = Opus.Provider.handle("execution", ctx, %{"action" => "status"})
+      status
+    end
+
+    before = %{a: status.(a), b: status.(b)}
 
     for {instance, count} <- [{a, 2}, {b, 1}], _ <- 1..count do
       key = Opus.Attempt.slot_key(instance, athanor)
@@ -216,16 +225,55 @@ defmodule Opus.TwoCyfrsTest do
       on_exit(fn -> Process.exit(pid, :kill) end)
     end
 
-    for {instance, count} <- [{a, 2}, {b, 1}] do
-      ctx = Sanctum.TestContext.platform(instance: instance)
-      {:ok, status} = Opus.Provider.handle("execution", ctx, %{"action" => "status"})
+    for {instance, side, count} <- [{a, :a, 2}, {b, :b, 1}] do
+      was = before[side]
+      now = status.(instance)
 
-      assert status.keys[athanor] == count
-      assert Enum.count(status.holders, &(&1.key == athanor)) == count
+      assert now.keys[athanor] == count
+      assert Enum.count(now.holders, &(&1.key == athanor)) == count
       # Nothing it shows is keyed by another CYFR: every key is an athanor.
-      assert Enum.all?(Map.keys(status.keys), &is_binary/1)
-      assert Enum.all?(status.holders, &(is_binary(&1.key) or is_nil(&1.key)))
+      assert Enum.all?(Map.keys(now.keys), &is_binary/1)
+      assert Enum.all?(now.holders, &is_binary(&1.key))
+
+      # Its counts grew by its own holders alone, and the cap is the machine's.
+      assert now.active - was.active == count
+      assert now.root_active - was.root_active == count
+      assert was.available - now.available == count
+      assert now.max == was.max and now.key_max == was.key_max
+      assert now.active == length(now.holders)
     end
+  end
+
+  # One CYFR's announcement of a thread takes a lock its own: the other's
+  # thread of the same id never waits on it.
+  test "a thread's announcement in one CYFR takes a lock the other's thread of the same id does not",
+       %{a: a, b: b} do
+    thread = "thr_two_cyfrs_#{System.unique_integer([:positive])}"
+    :erlang.trace_pattern({:global, :trans, 3}, true, [])
+    on_exit(fn -> :erlang.trace_pattern({:global, :trans, 3}, false, []) end)
+
+    [in_a, in_b] =
+      for instance <- [a, b] do
+        actor = Sanctum.Context.actor(%{Sanctum.TestContext.local() | instance: instance})
+
+        caller =
+          spawn(fn ->
+            receive do
+              :go -> Cyfr.Providers.Threads.changed(actor, thread)
+            end
+          end)
+
+        :erlang.trace(caller, true, [:call, {:tracer, self()}])
+        send(caller, :go)
+
+        assert_receive {:trace, ^caller, :call,
+                        {:global, :trans, [{lock, ^caller}, _fun, _nodes]}},
+                       5_000
+
+        lock
+      end
+
+    assert in_a != in_b
   end
 
   # A's attempt holds its ask mid-admission; B's attempt of the same ids
@@ -392,6 +440,141 @@ defmodule Opus.TwoCyfrsTest do
 
       assert MapSet.member?(asked, a.id), "A's pass read A's file"
       refute MapSet.member?(asked, b.id), "A's pass read B's file"
+    end
+
+    # A's previous opening started a run of the schedule; A opened again
+    # (its live opening armed the timer), and the run's task ends now.
+    test "a run of an ended opening that ends after the reopen leaves the live opening's timer armed",
+         %{a: a, schedule: schedule, scheduler: scheduler} do
+      assert {current, armed_for, ^a} = timer(scheduler, a, schedule)
+
+      ended = %{a | activation: Prima.Instance.new_activation()}
+      refute Cyfr.Instances.live?(ended)
+
+      ref = make_ref()
+
+      task = %{
+        schedule_id: schedule,
+        occurrence_id: "occ_two_cyfrs_ended",
+        feed?: false,
+        ctx: %{Sanctum.TestContext.local() | instance: ended},
+        generation: {ended, {:ok, 1}}
+      }
+
+      :sys.replace_state(scheduler, &%{&1 | tasks: Map.put(&1.tasks, ref, task)})
+      send(scheduler, {:DOWN, ref, :process, self(), :normal})
+
+      assert {^current, ^armed_for, ^a} = timer(scheduler, a, schedule)
+      assert is_integer(Process.read_timer(current))
+    end
+
+    # A writer's cast naming A's previous opening, answered after the reopen.
+    test "a cast naming an ended opening leaves the live opening's timer armed",
+         %{a: a, schedule: schedule, scheduler: scheduler} do
+      assert {current, armed_for, ^a} = timer(scheduler, a, schedule)
+      ended = %{a | activation: Prima.Instance.new_activation()}
+
+      for cast <- [&Scheduler.update/2, &Scheduler.remove/2, &Scheduler.pause/2] do
+        :ok = cast.(ended, schedule)
+        assert {^current, ^armed_for, ^a} = timer(scheduler, a, schedule)
+      end
+
+      assert is_integer(Process.read_timer(current))
+    end
+
+    # B's scheduler holds a run in flight of occurrence X; A's own X was
+    # claimed by an opening long gone and never invoked.
+    @tag capture_log: true
+    test "a run in flight of the other CYFR's occurrence leaves this CYFR's of the same id to its pass",
+         %{a: a, b: b, schedule: schedule, scheduler: scheduler} do
+      occurrence = "occ_two_cyfrs_#{System.unique_integer([:positive])}"
+
+      Arca.Instance.bind(a, fn ->
+        {:ok, row} = CronSchedule.get_for_daemon(a, schedule)
+
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: occurrence,
+          athanor_id: row.athanor_id,
+          schedule_id: schedule,
+          scheduled_for: DateTime.add(DateTime.utc_now(), -120, :second),
+          state: "claimed",
+          claimed_by: "gone",
+          claimed_at: Arca.ServerMetaStorage.now!()
+        })
+      end)
+
+      in_b = %{
+        schedule_id: schedule,
+        occurrence_id: occurrence,
+        feed?: false,
+        ctx: %{Sanctum.TestContext.local() | instance: b},
+        generation: {b, {:ok, 1}}
+      }
+
+      :sys.replace_state(scheduler, fn state ->
+        %{state | tasks: Map.put(state.tasks, make_ref(), in_b), recovery_for: MapSet.new([a.id])}
+      end)
+
+      send(scheduler, :recover_occurrences)
+      _ = :sys.get_state(scheduler)
+
+      {:ok, activation} = Arca.ControlPlane.owner(a)
+
+      assert %{claimed_by: ^activation} =
+               Arca.Instance.bind(a, fn ->
+                 Arca.Repo.get!(Arca.Schemas.ScheduleOccurrence, occurrence)
+               end)
+    end
+
+    # B's started occurrence X was first seen lapsed long ago; A's X of the
+    # same id lapses now, its claimant A's live opening, whose lease row it
+    # holds.
+    @tag capture_log: true
+    test "the other CYFR's sighting of an occurrence leaves this CYFR's of the same id its own grace",
+         %{a: a, b: b, schedule: schedule, scheduler: scheduler} do
+      occurrence = "occ_two_cyfrs_#{System.unique_integer([:positive])}"
+      :ok = Cyfr.Test.Lease.keep!(a)
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      {:ok, _slot} = Arca.ControlPlane.take(a, "node-two-cyfrs", 60_000)
+      :ok = Arca.ControlPlane.declare_open(a)
+      {:ok, activation} = Arca.ControlPlane.owner(a)
+
+      Arca.Instance.bind(a, fn ->
+        {:ok, row} = CronSchedule.get_for_daemon(a, schedule)
+
+        Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
+          id: occurrence,
+          athanor_id: row.athanor_id,
+          schedule_id: schedule,
+          scheduled_for: DateTime.add(DateTime.utc_now(), -3_600, :second),
+          state: "started",
+          execution_id: "exec_two_cyfrs_gone_#{System.unique_integer([:positive])}",
+          attempts: 1,
+          claimed_by: activation,
+          claimed_at: DateTime.add(Arca.ServerMetaStorage.now!(), -61_000, :millisecond)
+        })
+      end)
+
+      long_ago = System.monotonic_time(:millisecond) - 61_000
+
+      :sys.replace_state(scheduler, fn state ->
+        %{
+          state
+          | lapsed_seen: Map.put(state.lapsed_seen, {b.id, occurrence}, long_ago),
+            recovery_for: MapSet.new([a.id])
+        }
+      end)
+
+      send(scheduler, :recover_occurrences)
+      %{lapsed_seen: seen} = :sys.get_state(scheduler)
+
+      assert seen[{b.id, occurrence}] == long_ago
+      assert seen[{a.id, occurrence}] > long_ago
+
+      assert %{state: "started"} =
+               Arca.Instance.bind(a, fn ->
+                 Arca.Repo.get!(Arca.Schemas.ScheduleOccurrence, occurrence)
+               end)
     end
   end
 end
