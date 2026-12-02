@@ -29,14 +29,10 @@ defmodule Cyfr.PlatformSettingsTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
-    pinned = Application.get_env(:cyfr, :deployment_pinned)
-
-    on_exit(fn ->
-      restore(:cyfr, :deployment_pinned, pinned)
-      Cyfr.Test.Settings.install!()
-    end)
-
-    Application.put_env(:cyfr, :deployment_pinned, [])
+    # Registered first, so it runs last: after the pins are put back, the
+    # declaration is installed with them again.
+    on_exit(fn -> Cyfr.Test.Settings.install!() end)
+    Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [])
     Store.invalidate(:all)
 
     ctx =
@@ -51,9 +47,6 @@ defmodule Cyfr.PlatformSettingsTest do
 
     {:ok, ctx: ctx}
   end
-
-  defp restore(app, key, nil), do: Application.delete_env(app, key)
-  defp restore(app, key, value), do: Application.put_env(app, key, value)
 
   defp revision do
     {:ok, %{revision: revision}} = Store.all()
@@ -127,7 +120,7 @@ defmodule Cyfr.PlatformSettingsTest do
     end
 
     test "a key the environment pins is refused for set and reset", %{ctx: ctx} do
-      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
+      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
 
       assert Settings.set(ctx, "max_athanors", "9") == {:error, :pinned}
       assert Settings.reset(ctx, "max_athanors") == {:error, :pinned}
@@ -202,7 +195,7 @@ defmodule Cyfr.PlatformSettingsTest do
 
   describe "list" do
     test "each setting's value and source, and the store revision", %{ctx: ctx} do
-      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
+      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
       assert {:ok, _} = Settings.set(ctx, "health_ready_cache_ms", "240")
 
       assert {:ok, listing} = Settings.list()
@@ -251,7 +244,7 @@ defmodule Cyfr.PlatformSettingsTest do
       assert {:ok, _} = Settings.set(ctx, "max_schedules_per_athanor", "7")
       assert Store.effective("max_schedules_per_athanor") == {:ok, 7}
 
-      Application.put_env(:cyfr, :deployment_pinned, [{"max_schedules_per_athanor", 3}])
+      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [{"max_schedules_per_athanor", 3}])
       Settings.install!()
 
       assert Store.effective("max_schedules_per_athanor") == {:ok, 3}

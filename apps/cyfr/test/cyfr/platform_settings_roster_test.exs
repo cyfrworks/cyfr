@@ -490,29 +490,18 @@ defmodule Cyfr.PlatformSettingsRosterTest do
       keys = ~w(mcp_rate_limit_max mcp_rate_limit_window_ms api_rate_limit_max
                 api_rate_limit_window_ms)a
 
-      before = for key <- keys, do: {key, Application.fetch_env(:cyfr, key)}
-
-      on_exit(fn ->
-        for {key, found} <- before do
-          case found do
-            {:ok, value} -> Application.put_env(:cyfr, key, value)
-            :error -> Application.delete_env(:cyfr, key)
-          end
-        end
-      end)
-
-      for key <- keys, do: Application.delete_env(:cyfr, key)
+      for key <- keys, do: Prima.Test.Env.delete_app_env(:cyfr, key)
 
       assert %Machine{default: nil} = Roster.machine(:cyfr, :api_rate_limit_max)
       assert %Machine{default: nil} = Roster.machine(:cyfr, :api_rate_limit_window_ms)
       assert Cyfr.RuntimeConfig.rate_limit(:mcp) == {120, 60_000}
       assert Cyfr.RuntimeConfig.rate_limit(:api) == {120, 60_000}
 
-      Application.put_env(:cyfr, :mcp_rate_limit_max, 240)
+      Prima.Test.Env.put_app_env(:cyfr, :mcp_rate_limit_max, 240)
       assert Cyfr.RuntimeConfig.rate_limit(:api) == {240, 60_000}
 
-      Application.put_env(:cyfr, :api_rate_limit_max, 30)
-      Application.put_env(:cyfr, :api_rate_limit_window_ms, 1_000)
+      Prima.Test.Env.put_app_env(:cyfr, :api_rate_limit_max, 30)
+      Prima.Test.Env.put_app_env(:cyfr, :api_rate_limit_window_ms, 1_000)
       assert Cyfr.RuntimeConfig.rate_limit(:api) == {30, 1_000}
       assert Cyfr.RuntimeConfig.rate_limit(:mcp) == {240, 60_000}
     end
@@ -670,15 +659,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
     end
 
     test "the installed data is each key's default and stale policy, and the environment's pin" do
-      pinned = Application.get_env(:cyfr, :deployment_pinned)
-
-      on_exit(fn ->
-        if pinned,
-          do: Application.put_env(:cyfr, :deployment_pinned, pinned),
-          else: Application.delete_env(:cyfr, :deployment_pinned)
-      end)
-
-      Application.put_env(:cyfr, :deployment_pinned, [])
+      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [])
       defaults = Roster.defaults()
 
       assert map_size(defaults) == length(Roster.entries())
@@ -690,7 +671,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
         refute is_function(declared.default)
       end
 
-      Application.put_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
+      Prima.Test.Env.put_app_env(:cyfr, :deployment_pinned, [{"max_athanors", 5}])
 
       assert Roster.defaults()["max_athanors"] == %{default: 10_000, stale: :refuse, pinned: 5}
       assert Roster.defaults()["max_feeds_per_athanor"] == %{default: 1_000, stale: :refuse}

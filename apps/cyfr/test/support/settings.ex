@@ -82,8 +82,9 @@ defmodule Cyfr.Test.Settings do
   (`Cyfr.Platform.Settings.Roster.machine/0`) to `value` for the rest of
   the calling test, where the boot writes the operator's value and its
   accessor (`Cyfr.RuntimeConfig`) reads it. A value the roster's validator
-  refuses fails the test. Its restore is registered before the change.
-  Only a synchronous test, which runs alone, may call it.
+  refuses fails the test. Its restore is registered before the change
+  (`Prima.Test.Env.put_app_env/3`). Only a synchronous test, which runs
+  alone, may call it.
   """
   @spec machine(atom(), term()) :: :ok
   def machine(key, value) when is_atom(key) do
@@ -95,18 +96,7 @@ defmodule Cyfr.Test.Settings do
         {:error, form} -> flunk("#{key}=#{inspect(value)} #{form}")
       end
 
-    previous = Application.fetch_env(:cyfr, key)
-
-    # Unnamed, so a second set in one test restores the first's value and
-    # the first's restore, run after it, the value before the test.
-    ExUnit.Callbacks.on_exit(fn ->
-      case previous do
-        {:ok, kept} -> Application.put_env(:cyfr, key, kept)
-        :error -> Application.delete_env(:cyfr, key)
-      end
-    end)
-
-    Application.put_env(:cyfr, key, validated)
+    Prima.Test.Env.put_app_env(:cyfr, key, validated)
   end
 
   @doc "Age `key`'s cached value past its lifetime (`Sanctum.Test.Settings.expire/1`)."

@@ -781,7 +781,7 @@ defmodule Cyfr.Platform.Settings.Roster do
   def machine(app, key) when is_atom(app) and is_atom(key),
     do:
       Enum.find(machine(), &(&1.app == app and &1.key == key)) ||
-        raise(ArgumentError, "no machine setting #{inspect(app)}, #{inspect(key)}")
+        raise(ArgumentError, "no machine setting is written under that application and key")
 
   defp requests, do: whole(1..1_000_000_000, "requests")
   defp window, do: whole(1..86_400_000, "milliseconds")
