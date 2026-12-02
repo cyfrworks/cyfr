@@ -159,10 +159,10 @@ defmodule Emissary.External.Reconciler do
 
     # Then catch what no signal said: a live server whose vault revisions
     # moved under it.
-    _ = while_held(&sweep_revisions/0)
+    _ = while_acting(&sweep_revisions/0)
 
     # And the kept homes the box holds that no program row keeps any more.
-    _ = while_held(&sweep_homes/0)
+    _ = while_acting(&sweep_homes/0)
 
     schedule_sweep()
     {:noreply, state}
@@ -188,11 +188,13 @@ defmodule Emissary.External.Reconciler do
   end
 
   # A reconcile stops server processes and raises epochs, which is work a
-  # member admits, so it runs only while this member holds its cell slot
-  # (`Arca.ControlPlane.held?/0`) and is asked on every attempt rather than
-  # once: a member that loses the slot mid-retry stops here.
+  # member admits, so it runs only while an opening acts
+  # (`Arca.ControlPlane.owner/0`: it holds the lease and has passed its
+  # checks) and is asked on every attempt rather than once: an opening
+  # that loses the lease mid-retry, or one still before its checks, stops
+  # here.
   defp attempt(state, {athanor_id, entry_id} = key, meta, attempt_no) do
-    case while_held(fn -> reconcile(athanor_id, entry_id, meta) end) do
+    case while_acting(fn -> reconcile(athanor_id, entry_id, meta) end) do
       # Kept pending: the next sweep asks again.
       :not_owner ->
         %{state | pending: Map.put(state.pending, key, %{attempts: attempt_no, meta: meta})}
@@ -222,7 +224,8 @@ defmodule Emissary.External.Reconciler do
     end
   end
 
-  defp while_held(fun), do: if(Arca.ControlPlane.held?(), do: fun.(), else: :not_owner)
+  defp while_acting(fun),
+    do: if(match?({:ok, _activation}, Arca.ControlPlane.owner()), do: fun.(), else: :not_owner)
 
   @spec reconcile(String.t(), String.t(), map()) :: :ok | :not_owner | {:error, term()}
   defp reconcile(athanor_id, entry_id, meta) do

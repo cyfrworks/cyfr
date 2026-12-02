@@ -244,6 +244,55 @@ defmodule Arca.DecisionLogTest do
     end
   end
 
+  describe "the file's holder" do
+    # A claimant runs, with nothing held yet: an opening waiting for the
+    # lease. Its standing is cleared again when the case ends.
+    defp claimant_runs! do
+      on_exit(fn -> :ok = Arca.ControlPlane.reset() end)
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      :ok = Arca.ControlPlane.reset()
+    end
+
+    defp taken! do
+      node = "node-decisions-#{System.unique_integer([:positive])}"
+      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      slot
+    end
+
+    test "an opening that waits for the lease writes no decision and no completion", %{
+      actor: actor
+    } do
+      claimant_runs!()
+      decision = refused()
+
+      assert {:error, %AuditFailure{kind: :not_owner, stage: :append}} =
+               DecisionLog.append(actor, decision)
+
+      assert {:error, :not_found} = DecisionLog.get(actor, decision.call_id)
+
+      assert {:error, %AuditFailure{kind: :not_owner, stage: :finish}} =
+               DecisionLog.finish(actor, decision.call_id, %{
+                 completion: :failed,
+                 completion_class: :timeout,
+                 duration_ms: 12
+               })
+    end
+
+    test "an opening that holds the lease writes, declared open or not yet", %{actor: actor} do
+      claimant_runs!()
+      taken!()
+
+      before = admitted()
+      assert :ok = DecisionLog.append(actor, before)
+      assert {:ok, _row} = DecisionLog.get(actor, before.call_id)
+
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
+      open = admitted()
+      assert :ok = DecisionLog.append(actor, open)
+      assert {:ok, _row} = DecisionLog.get(actor, open.call_id)
+    end
+  end
+
   describe "finish" do
     test "records the completion once; an identical repeat is idempotent", %{actor: actor} do
       decision = admitted()

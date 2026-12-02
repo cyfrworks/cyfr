@@ -153,6 +153,12 @@ defmodule CyfrWeb.Ingress do
   # flood of refused requests cannot fill the log.
   @refusals_logged 5
 
+  # The ticket a socket's connect took inside the request that carries
+  # its upgrade, in that request's process: kept for the socket's life
+  # when the request ends upgraded, returned with the request's own
+  # ticket when it does not (`holding/3`).
+  @connect_ticket {__MODULE__, :connect_ticket}
+
   @doc false
   # Phoenix's adapter callback: the endpoint's listeners as children of
   # its supervisor, the loopback listener always and the proxy listener
@@ -391,9 +397,10 @@ defmodule CyfrWeb.Ingress do
   end
 
   # The route a request names. On the proxy listener its host is the one
-  # the trusted proxy forwards: the one `Host` header, which an
-  # absolute-form request target's authority (the host Bandit chose) must
-  # agree with, and a name with an empty label is no browser address's.
+  # the trusted proxy forwards: the one `Host` header, whose routing key
+  # an absolute-form request target's authority (the host Bandit chose)
+  # must share. A host with no key (`Cyfr.Instances.Route.routing_host/1`:
+  # an empty label, a malformed authority) is no browser address's.
   # Either refusal is `nil`: no CYFR is asked.
   defp route(conn, :loopback), do: Route.new(:loopback, conn.host)
 
@@ -401,11 +408,11 @@ defmodule CyfrWeb.Ingress do
     route = Route.new(:proxy, conn.host)
 
     with [forwarded] <- get_req_header(conn, "host"),
-         true <- Route.routing_host(forwarded) == route.host,
-         false <- "" in String.split(route.host, ".") do
+         key when is_binary(key) and key != "" <- route.host,
+         ^key <- Route.routing_host(forwarded) do
       route
     else
-      _disagrees_or_empty_label -> nil
+      _disagrees_or_no_key -> nil
     end
   end
 
@@ -421,7 +428,10 @@ defmodule CyfrWeb.Ingress do
   `connect_info` reaches (the listener's tag in `:x_headers`, the
   request's `:uri` and, on the tunnel, the peer), and a ticket of that
   opening's gate for the calling process, the socket's, which holds it
-  for the socket's life (its death returns it). Answers the instance the
+  for the socket's life (its death returns it). Inside a listener's
+  request the ticket is the upgrade's: a request that does not end
+  upgraded, its upgrade failing after the connect, returns it when the
+  endpoint's call returns. Answers the instance the
   connect was admitted for, or why none: a `connect_info` that names no
   listener or no host reaches no CYFR, and a gate that admits nothing
   (shut, or its lease past its countdown) refuses the connect though the
@@ -435,7 +445,8 @@ defmodule CyfrWeb.Ingress do
          %URI{host: host} when is_binary(host) <- Map.get(connect_info, :uri),
          route = Route.new(entry, host, Sanctum.ClientIp.peer_from_connect_info(connect_info)),
          {:ok, instance} <- Resolver.acquire(route),
-         {:ok, _ticket} <- Gate.admit(instance) do
+         {:ok, ticket} <- Gate.admit(instance) do
+      Process.put(@connect_ticket, ticket)
       {:ok, instance}
     else
       {:error, refusal} -> {:error, refusal}
@@ -483,21 +494,25 @@ defmodule CyfrWeb.Ingress do
   end
 
   # The ticket is returned when the endpoint's call returns, a raise
-  # among the ways it returns. An upgraded connection keeps it: its
-  # process lives as long as its socket, and its death returns it.
+  # among the ways it returns, with the one a socket's connect took in
+  # the request. An upgraded connection keeps both: its process lives as
+  # long as its socket, and its death returns them.
   defp holding(conn, ticket, serve) do
     conn =
       try do
         serve.(conn)
       catch
         kind, reason ->
-          Gate.release(ticket)
+          release([ticket | List.wrap(Process.delete(@connect_ticket))])
           :erlang.raise(kind, reason, __STACKTRACE__)
       end
 
-    if conn.state != :upgraded, do: Gate.release(ticket)
+    tickets = [ticket | List.wrap(Process.delete(@connect_ticket))]
+    if conn.state != :upgraded, do: release(tickets)
     conn
   end
+
+  defp release(tickets), do: Enum.each(tickets, &Gate.release/1)
 
   # The three answers a route can be refused with, as a person reads
   # them. The 404 names nothing, so a host that is no CYFR's learns

@@ -76,28 +76,30 @@ defmodule Arca.ProvisioningClaims do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(owner) and
              is_binary(entry_kind) and
              is_integer(lease_ms) and lease_ms > 0 do
-    if entry_kind not in ProvisioningClaim.entry_kinds(),
-      do:
-        raise(
-          ArgumentError,
-          "unknown provisioning entry kind #{Prima.LoggerContext.shape(entry_kind)}"
-        )
+    with :ok <- Arca.ControlPlane.claimable() do
+      if entry_kind not in ProvisioningClaim.entry_kinds(),
+        do:
+          raise(
+            ArgumentError,
+            "unknown provisioning entry kind #{Prima.LoggerContext.shape(entry_kind)}"
+          )
 
-    Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.claim", fn ->
-      Arca.Repo.locking_transaction(fn ->
-        with :ok <- Arca.ControlPlane.verify_held(slot),
-             true <- slot_owns?(slot, owner) do
-          take(athanor_id, owner, entry_kind, lease_ms, @rounds)
-        else
-          _lost -> Arca.Repo.rollback(:not_owner)
+      Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.claim", fn ->
+        Arca.Repo.locking_transaction(fn ->
+          with :ok <- Arca.ControlPlane.verify_held(slot),
+               true <- slot_owns?(slot, owner) do
+            take(athanor_id, owner, entry_kind, lease_ms, @rounds)
+          else
+            _lost -> Arca.Repo.rollback(:not_owner)
+          end
+        end)
+        |> case do
+          {:ok, answer} -> answer
+          {:error, :not_owner} -> {:error, :not_owner}
         end
       end)
-      |> case do
-        {:ok, answer} -> answer
-        {:error, :not_owner} -> {:error, :not_owner}
-      end
-    end)
-    |> Arca.Data.project()
+      |> Arca.Data.project()
+    end
   end
 
   def claim(%Prima.Actor{}, _owner, _entry_kind, _lease_ms, _slot), do: {:error, :no_athanor}

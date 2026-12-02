@@ -59,6 +59,12 @@ defmodule Arca.OneFenceTest do
       "a recovered turn set down: the turn, its work lock and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/1`)",
     {"arca/cron_schedule.ex", "guarded/4"} =>
       "a generic schedule writer: the row locked tenant-scoped first, then the slot checked (`slot_fence/0`)",
+    {"arca/decision_log.ex", "write_admission/2"} =>
+      "a decision's write: the slot checked first in a transaction under the audit write turn and the writer's pool deadline, which `owned/2` does not carry, and a refusal answered as an audit failure",
+    {"arca/decision_log.ex", "write_completion/4"} =>
+      "a completion's write: the slot checked first in a transaction under the audit write turn and the writer's pool deadline, which `owned/2` does not carry, and a refusal answered as an audit failure",
+    {"arca/job_claims.ex", "under_slot/2"} =>
+      "a job claim's take, renewal or release under the slot checked with the claim's owner, which may name the slot's activation as its prefix, answering the claim's own `{:busy, row}`, `:lapsed` and `:taken` as well as its row",
     {"arca/execution.ex", "admit/4"} =>
       "an admission: the athanor's standing first, then the slot checked with the attempt's holder (`Arca.ControlPlane.claimant!/1`), the execution-then-attempt locks after, and the slot checked again before its event (`Arca.ControlPlane.verify_member!/0`)",
     {"arca/fenced_publication.ex", "publish/4"} =>

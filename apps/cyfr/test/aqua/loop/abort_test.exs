@@ -29,6 +29,21 @@ defmodule Aqua.Loop.AbortTest do
     {:ok, ctx: ctx, turn: turn}
   end
 
+  # An abort acts for the opening its runner acts for. One of an ended
+  # opening, though the slot is held by the opening that acts now, writes
+  # nothing: the fence stays where it was.
+  test "an abort for an opening that no longer acts writes nothing", %{ctx: ctx, turn: turn} do
+    turn = started!(ctx, turn)
+    ended = Prima.Instance.new_activation()
+
+    assert {:error, :control_plane_lost} =
+             Aqua.Loop.abort(ctx, turn, "stopped", fn -> :ok end, ended)
+
+    assert {:ok, still} = TurnStorage.get(Sanctum.Context.actor(ctx), turn.id)
+    assert still.fence == turn.fence
+    assert still.status == turn.status
+  end
+
   test "an in-process handler still running is stopped, and its call is uncertain", %{
     ctx: ctx,
     turn: turn

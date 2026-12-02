@@ -998,11 +998,38 @@ defmodule Opus.Admission do
     :ok
   end
 
+  # The opening the run is admitted for is read once, here: the admission
+  # verifies it in its own transaction (`Arca.Execution.admit/2`: the
+  # holder of an attempt held here, the claimant of a dispatched one), and
+  # the attempt acts for that same activation, never for one read again
+  # after the commit. With no opening acting the run is refused as a lost
+  # slot, with nothing written.
   defp admit_row(run) do
-    with :ok <- Record.write_started(run.ctx, run.close.record, run.close.admission) do
+    with {:ok, activation} <- acting(),
+         :ok <-
+           Record.write_started(
+             run.ctx,
+             run.close.record,
+             held_by(run.close.admission, activation)
+           ) do
       Telemetry.execute_start(run.close.record)
-      {:ok, put_in(run, [:close, Access.key!(:started)], true)}
+
+      {:ok,
+       run |> put_in([:close, Access.key!(:started)], true) |> Map.put(:activation, activation)}
     end
+  end
+
+  defp acting do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> {:ok, activation}
+      :none -> {:error, :not_owner}
+    end
+  end
+
+  defp held_by(admission, activation) do
+    if Keyword.get(admission, :service_id),
+      do: Keyword.put(admission, :claimant, activation),
+      else: Keyword.put_new(admission, :boot_id, activation)
   end
 
   # The attempt opens last, once nothing after it can refuse the run.
@@ -1030,7 +1057,8 @@ defmodule Opus.Admission do
         step_spans: run.opts[:step_spans],
         worker: run.opts[:worker],
         service_id: run.opts[:service_id],
-        boot_id: run.opts[:boot_id] || Record.boot_id(),
+        boot_id: run.opts[:boot_id] || run.activation,
+        activation: run.activation,
         deadline: run.deadline,
         digest: run.entry["digest"],
         # The release admitted, as the row the executable was selected from
@@ -1087,7 +1115,7 @@ defmodule Opus.Admission do
       deadline: run.deadline,
       step: run.opts[:step],
       service: run.opts[:service_id],
-      boot: run.opts[:boot_id] || Record.boot_id()
+      boot: run.opts[:boot_id] || run.activation
     }
   end
 

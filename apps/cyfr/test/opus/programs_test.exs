@@ -523,7 +523,7 @@ defmodule Opus.ProgramsTest do
       assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
       before = claim_row(ctx, row)
 
-      Prima.Test.Env.put_persistent_term(@generation_key, 2)
+      :ok = next_generation!()
       tick(controller)
 
       assert_receive {:control, "hello", %{"g" => 2}, %{generation: 2}}, 2_000
@@ -855,7 +855,7 @@ defmodule Opus.ProgramsTest do
     pid = connect(ctx, row)
     assert_receive {:control, "sync", _sync, %{generation: 1}}, 2_000
 
-    Prima.Test.Env.put_persistent_term(@generation_key, 2)
+    :ok = next_generation!()
     tick(controller)
 
     assert_receive {:control, "hello", %{"g" => 2}, %{generation: 2}}, 2_000
@@ -3748,5 +3748,30 @@ defmodule Opus.ProgramsTest do
   defp activation do
     {:ok, activation} = Arca.ControlPlane.owner()
     activation
+  end
+
+  # The open opening takes its lease row twice, the second time once the
+  # first ran out, so it holds a slot at generation 2: a member that won its
+  # slot back. The generation is the slot's, and only the open opening's
+  # slot is a member's, so a generation with no slot behind it names none.
+  # Each cached term's restore is registered before it changes.
+  defp next_generation! do
+    for term <- [:standing, :generation, :slot, :declared],
+        do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, term})
+
+    node = "node-regen-#{System.unique_integer([:positive])}"
+
+    {:ok, %{generation: 1}} =
+      Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+
+    {1, _} =
+      Arca.Repo.update_all(Arca.Schemas.Lease,
+        set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
+      )
+
+    {:ok, %{generation: 2}} =
+      Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+
+    :ok
   end
 end
