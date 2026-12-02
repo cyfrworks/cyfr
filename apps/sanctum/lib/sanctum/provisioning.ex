@@ -438,16 +438,19 @@ defmodule Sanctum.Provisioning do
   def await_claim(athanor_id, entry_kind, wait_ms, poll_ms, fun) when is_function(fun, 1) do
     actor = actor(athanor_id)
 
-    with {:ok, owner} <- owner(),
-         {:ok, claim} <- wait_for_claim(actor, owner, entry_kind, now_ms() + wait_ms, poll_ms) do
+    with {:ok, claim} <- wait_for_claim(actor, entry_kind, now_ms() + wait_ms, poll_ms) do
       held(actor, claim, fun)
     end
   end
 
-  # The slot is asked again on every round: a member that loses it while
-  # waiting stops waiting. The round that wins keeps the slot it won under.
-  defp wait_for_claim(actor, owner, entry_kind, deadline, poll_ms) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot() do
+  # The slot and the owner are asked again on every round: a member that
+  # loses its slot while waiting, or whose opening ended, stops waiting
+  # (`{:error, :not_owner}`, the claim's refusal of an owner its slot is
+  # not), and a round never names an earlier opening's owner. The round
+  # that wins keeps the slot and the owner it won under.
+  defp wait_for_claim(actor, entry_kind, deadline, poll_ms) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+         {:ok, owner} <- owner() do
       case Claims.claim(actor, owner, entry_kind, @lease_ms, slot) do
         {:ok, claim} ->
           {:ok, Map.put(claim, :slot, slot)}
@@ -455,7 +458,7 @@ defmodule Sanctum.Provisioning do
         {:busy, _claim} ->
           if now_ms() < deadline do
             Process.sleep(poll_ms)
-            wait_for_claim(actor, owner, entry_kind, deadline, poll_ms)
+            wait_for_claim(actor, entry_kind, deadline, poll_ms)
           else
             {:error, :provisioning_busy}
           end

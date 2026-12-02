@@ -80,10 +80,15 @@ defmodule Aqua.Runner do
 
   ## Recovery
 
-  A runner starts only on a member that holds its slot
-  (`Arca.ControlPlane.held?/0`) — started on demand or restarted after a
-  crash alike — and only for a thread the row says nobody else is
-  running. Finding no local runner is not finding no runner: the thread
+  A runner starts only for the opening that acts now
+  (`Arca.ControlPlane.owner/0`) — started on demand or restarted after a
+  crash alike — records that activation, and acts only while it is still
+  the one that acts (`Arca.ControlPlane.owner?/1`); and only for a thread
+  the row says nobody else is running. A runner of an ended opening is
+  never handed out as the next one's: `ensure/2` stops it, and the
+  runner started in its place takes its turns over through the thread
+  claim, which raises their fence, so nothing the ended one still had in
+  flight settles them. Finding no local runner is not finding no runner: the thread
   row is read, and a thread whose claim belongs to a turn a live peer
   holds is that peer's, so no runner is started for it, nothing is
   recovered and no recovery is counted against it.
@@ -97,9 +102,9 @@ defmodule Aqua.Runner do
   waits for that process to end, holds the turns behind it, and recovers
   the turn then, while the member still holds its slot.
 
-  Every loop result, notification and timer checks the slot again. If it
-  is lost or has expired, the runner stops its loop and exits without
-  changing the tape or advancing queued turns. A holding runner recovers
+  Every loop result, notification and timer asks again whether its
+  activation still acts. If it does not, the runner stops its loop and
+  exits without changing the tape or advancing queued turns. A holding runner recovers
   the open work from its durable rows.
 
   ## Broadcasts — `Cyfr.Bus.ThreadEvent` on `Cyfr.Bus.thread/2`
@@ -164,36 +169,70 @@ defmodule Aqua.Runner do
   # ---------------------------------------------------------------------------
 
   @doc false
-  def start_link({thread_id, athanor_id}) do
-    GenServer.start_link(__MODULE__, {thread_id, athanor_id}, name: via(thread_id))
+  # Registered under its thread with the activation it acts for as the
+  # value, so `ensure/2` tells a runner of an ended opening from this one's.
+  def start_link({thread_id, athanor_id, activation}) do
+    GenServer.start_link(__MODULE__, {thread_id, athanor_id, activation},
+      name: {:via, Registry, {@registry, thread_id, activation}}
+    )
   end
 
-  defp via(thread_id), do: {:via, Registry, {@registry, thread_id}}
-
   @doc """
-  The runner for a thread, started if it is not running. A member that
-  holds no slot starts none (`{:error, :control_plane_lost}`), and
-  neither does one whose thread row says a live peer is running a turn
-  there (`{:error, :held_elsewhere}`).
+  The runner for a thread, started if it is not running. With no opening
+  acting none starts (`{:error, :control_plane_lost}`), and neither does
+  one whose thread row says a live peer is running a turn there
+  (`{:error, :held_elsewhere}`). A runner of an ended opening is stopped,
+  never answered: the one started in its place takes the thread's turns
+  over.
   """
   @spec ensure(String.t(), String.t()) :: {:ok, pid()} | {:error, term()}
   def ensure(thread_id, athanor_id)
       when is_binary(thread_id) and is_binary(athanor_id) do
     case Registry.lookup(@registry, thread_id) do
-      [{pid, _}] ->
-        {:ok, pid}
+      [{pid, activation}] ->
+        if Arca.ControlPlane.owner?(activation),
+          do: {:ok, pid},
+          else: replace(pid, thread_id, athanor_id)
 
       [] ->
-        with :ok <- held(),
-             :ok <- not_a_peers(thread_id, athanor_id),
-             do: start_runner(thread_id, athanor_id)
+        start_new(thread_id, athanor_id)
     end
   end
 
-  # Does this member hold its slot? A term read and an integer
-  # comparison (`Arca.ControlPlane.held?/0`), asked again on every entry,
-  # every loop result and every timer.
-  defp held, do: if(Arca.ControlPlane.held?(), do: :ok, else: {:error, :control_plane_lost})
+  # The runner of an ended opening is killed, not asked to stop: it acts
+  # for nothing now, and whatever it was doing (a suspended handler, a
+  # loop result on its way) must not reach the tape. Its registration
+  # goes with it.
+  defp replace(pid, thread_id, athanor_id) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+    end
+
+    start_new(thread_id, athanor_id)
+  end
+
+  defp start_new(thread_id, athanor_id) do
+    with {:ok, activation} <- acting(),
+         :ok <- not_a_peers(thread_id, athanor_id),
+         do: start_runner(thread_id, athanor_id, activation)
+  end
+
+  # The opening that acts now (`Arca.ControlPlane.owner/0`), a term read,
+  # asked on every entry.
+  defp acting do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> {:ok, activation}
+      :none -> {:error, :control_plane_lost}
+    end
+  end
+
+  # Does the activation this runner was started for still act? Asked
+  # again on every loop result, notification, timer and write.
+  defp acting(%{activation: activation}),
+    do: if(Arca.ControlPlane.owner?(activation), do: :ok, else: {:error, :control_plane_lost})
 
   # The rule that makes a join harmless to a running turn. A member that
   # finds no local runner has found NOTHING: absence from a registry is
@@ -218,16 +257,16 @@ defmodule Aqua.Runner do
   defp internal_context(athanor_id),
     do: Sanctum.Context.internal(user_id: "_threads", athanor_id: athanor_id, scope: :athanor)
 
-  # A runner that declines to start answers why: the plane was lost in
+  # A runner that declines to start answers why: its opening ended in
   # between, or the thread is not an active athanor's.
-  defp start_runner(thread_id, athanor_id) do
+  defp start_runner(thread_id, athanor_id, activation) do
     case DynamicSupervisor.start_child(
            @supervisor,
-           {__MODULE__, {thread_id, athanor_id}}
+           {__MODULE__, {thread_id, athanor_id, activation}}
          ) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, pid}} -> {:ok, pid}
-      :ignore -> with :ok <- held(), do: {:error, :not_found}
+      :ignore -> with :ok <- acting(%{activation: activation}), do: {:error, :not_found}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -331,7 +370,7 @@ defmodule Aqua.Runner do
   @spec send_message(Context.t(), String.t(), String.t(), keyword()) ::
           {:ok, send_result()} | {:error, term()}
   def send_message(%Context{} = ctx, thread_id, text, opts \\ []) do
-    with :ok <- held(), do: call(ctx, thread_id, {:send, ctx, text, opts})
+    with {:ok, _activation} <- acting(), do: call(ctx, thread_id, {:send, ctx, text, opts})
   end
 
   @doc """
@@ -349,7 +388,7 @@ defmodule Aqua.Runner do
   """
   @spec nudge(Context.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
   def nudge(%Context{} = ctx, thread_id, attrs) when is_map(attrs) do
-    with :ok <- held() do
+    with {:ok, _activation} <- acting() do
       case call(ctx, thread_id, {:nudge, ctx, attrs}) do
         {:error, :held_elsewhere} -> Tape.nudge(ctx, thread_id, Map.put(attrs, :join_only, true))
         answer -> answer
@@ -454,26 +493,33 @@ defmodule Aqua.Runner do
     do: call(ctx, thread_id, {:restart_for_consent, ctx, result})
 
   @doc """
-  Start a runner for every thread holding an open turn, while this opening
-  holds the lease.
+  Start a runner for every thread holding an open turn, for the opening of
+  `activation`, while it is the one that acts (`Arca.ControlPlane.owner?/1`).
+  `:not_owner`, with nothing scanned, when it is not: an opening that has
+  not yet won its lease or passed its checks, or one that has ended.
 
   A scan the database cannot answer is tried again after each wait of
   `@recovery_backoff_ms`; once the last retry fails too, the recovery is
   abandoned with a log line and `[:cyfr, :aqua, :recovery, :abandoned]`.
-  It answers `:ok` either way and never exits abnormally: it runs as a
-  transient child of `Aqua.RunnerTree`, and a crash loop would spend that
-  tree's restart intensity and take every runner with it.
+  It answers `:ok` either way and never exits abnormally: it runs in a
+  process linked to `Aqua.RunnerRecovery`, and a crash would take that
+  process, and the openings it waits to hear, with it.
   """
-  @spec recover_all() :: :ok
-  def recover_all, do: recover_all(&Process.sleep/1)
+  @spec recover_all(Prima.Instance.activation()) :: :ok | :not_owner
+  def recover_all(activation), do: recover_all(activation, &Process.sleep/1)
 
   @doc false
   # `wait` spends each wait of `@recovery_backoff_ms`, so a test can
   # observe the waits without sleeping through them.
-  @spec recover_all((non_neg_integer() -> term())) :: :ok
-  def recover_all(wait) when is_function(wait, 1) do
-    if Arca.ControlPlane.held?(), do: recover_open(@recovery_backoff_ms, wait, 1)
-    :ok
+  @spec recover_all(Prima.Instance.activation(), (non_neg_integer() -> term())) ::
+          :ok | :not_owner
+  def recover_all(activation, wait) when is_binary(activation) and is_function(wait, 1) do
+    if Arca.ControlPlane.owner?(activation) do
+      recover_open(@recovery_backoff_ms, wait, 1)
+      :ok
+    else
+      :not_owner
+    end
   end
 
   defp recover_open(backoff_ms, wait, attempt) do
@@ -522,16 +568,16 @@ defmodule Aqua.Runner do
   # GenServer
   # ---------------------------------------------------------------------------
 
-  # An opening that does not hold the lease starts no runner, a restart
+  # A runner of an opening that no longer acts does not start, a restart
   # after a crash included: it recovers nothing, and the supervisor drops
   # the child rather than retrying it.
   @impl true
-  def init({thread_id, athanor_id}) do
+  def init({thread_id, athanor_id, activation}) do
     Process.flag(:trap_exit, true)
 
     ctx = internal_context(athanor_id)
 
-    with :ok <- held(),
+    with :ok <- acting(%{activation: activation}),
          {:ok, thread} <- Tape.thread(ctx, thread_id),
          {:ok, %{status: "active"}} <- Athanors.get(athanor_id) do
       actor = Prima.Actor.in_athanor(athanor_id)
@@ -542,6 +588,8 @@ defmodule Aqua.Runner do
         touch(%{
           id: thread.id,
           athanor_id: athanor_id,
+          # The opening this runner acts for, and only while it acts.
+          activation: activation,
           ctx: ctx,
           # What admission reads of the thread: its kind, room and member.
           thread: Map.take(thread, [:id, :kind, :parent_id, :agent]),
@@ -584,7 +632,7 @@ defmodule Aqua.Runner do
   def handle_call(:state, _from, state), do: {:reply, public_state(state), state}
 
   def handle_call(request, from, state) do
-    if Arca.ControlPlane.held?(),
+    if Arca.ControlPlane.owner?(state.activation),
       do: handle_owned_call(request, from, state),
       else: {:stop, :normal, {:error, :control_plane_lost}, retire_runtime(state)}
   end
@@ -896,10 +944,19 @@ defmodule Aqua.Runner do
       {:error, :turn_over} ->
         accept_turn(state, ctx, name, text, opts)
 
+      {:error, :not_owner} ->
+        lost(state)
+
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
   end
+
+  # The acceptance's own transaction found this opening's slot lost: the
+  # runner writes nothing more and retires, as at any act once its
+  # opening no longer acts.
+  defp lost(state),
+    do: {:stop, :normal, {:error, :control_plane_lost}, retire_runtime(state)}
 
   # A turn stopped on a call whose outcome is unknown continues on its
   # sender's next line — the one past the boundary the stop moved, sent
@@ -952,6 +1009,9 @@ defmodule Aqua.Runner do
       {:ok, %{message: row, turn: turn}} ->
         state = admitted(%{state | agent: name}, ctx, turn)
         {:reply, {:ok, result(row, turn.id, false, :turn)}, touch(state)}
+
+      {:error, :not_owner} ->
+        lost(state)
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -1193,7 +1253,7 @@ defmodule Aqua.Runner do
 
   @impl true
   def handle_info(message, state) do
-    if Arca.ControlPlane.held?() do
+    if Arca.ControlPlane.owner?(state.activation) do
       handle_owned_info(message, state)
     else
       # Stop local work without aborting or settling its durable turn. The
@@ -1492,7 +1552,7 @@ defmodule Aqua.Runner do
         {:stop, :normal, {:error, reason}, retire_runtime(held)}
 
       {:error, :not_owner} ->
-        {:stop, :normal, {:error, :control_plane_lost}, retire_runtime(state)}
+        lost(state)
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -1611,7 +1671,7 @@ defmodule Aqua.Runner do
 
     Enum.reduce_while(targets, {:ok, state}, fn id, {:ok, state} ->
       cancelled =
-        with :ok <- held(),
+        with :ok <- acting(state),
              {:ok, turn} <- Tape.turn(state.ctx, id),
              do: cancel_turn(state, turn, reason, "cancelled", by)
 
@@ -1635,7 +1695,7 @@ defmodule Aqua.Runner do
              Aqua.Loop.abort(state.ctx, turn, reason, fn ->
                Aqua.Loop.Worker.stop(local_holder(state, id))
              end),
-           :ok <- held(),
+           :ok <- acting(state),
            {:ok, _} <- Tape.finish(state.ctx, aborted, status, ended(reason, by)) do
         :ok
       else

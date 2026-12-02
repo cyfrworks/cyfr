@@ -169,17 +169,16 @@ defmodule Aqua.ScheduleTurns do
   @doc """
   Start or end every claim the opening that holds the lease holds of an
   Aqua line (its activation, `Arca.ControlPlane.owner/0`, read at each
-  drain), oldest due first, while it holds its slot. Answers each
+  drain), oldest due first, while it acts. Answers each
   occurrence's outcome by id. Never raises.
   """
   @spec drain() :: %{String.t() => outcome()}
   def drain do
-    with true <- Arca.ControlPlane.held?(),
-         {:ok, activation} <- Arca.ControlPlane.owner(),
+    with {:ok, activation} <- Arca.ControlPlane.owner(),
          {:ok, claims} <- Arca.CronSchedule.aqua_claims(activation) do
       Map.new(claims, &{&1.id, guarded(&1)})
     else
-      not_held when not_held in [false, :none] ->
+      :none ->
         %{}
 
       {:error, reason} ->

@@ -84,6 +84,13 @@ defmodule Aqua.RunnerRecoveryTest do
       "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
     }
 
+  # The activation that acts now, the suite's opening: what a recovery is
+  # asked for.
+  defp acting do
+    {:ok, activation} = Arca.ControlPlane.owner()
+    activation
+  end
+
   # An open turn no runner holds: accepted by a runner that is gone.
   defp open_turn!(ctx, thread) do
     {:ok, %{turn: turn}} =
@@ -128,7 +135,7 @@ defmodule Aqua.RunnerRecoveryTest do
   # The recovery starts the thread's runner, whose start does what the
   # thread's rows say before it answers a call.
   defp recovered!(ctx, ws) do
-    assert Runner.recover_all(wait_reported()) == :ok
+    assert Runner.recover_all(acting(), wait_reported()) == :ok
     wait_until(fn -> is_pid(Runner.whereis(ws.id)) end, 30_000, "the recovered runner starts")
     assert %{running: false, queued: 0} = Runner.state(ws.id, ctx.athanor_id)
   end
@@ -200,6 +207,24 @@ defmodule Aqua.RunnerRecoveryTest do
     end
   end
 
+  test "a recovery for an activation that does not act scans nothing and says so", %{
+    ctx: ctx,
+    thread: thread
+  } do
+    turn_id = open_turn!(ctx, thread).id
+    outage!()
+
+    # An opening still waiting for its lease or its checks, or one that
+    # has ended: not the one that acts. The scan would meet the outage
+    # and wait; it does not run at all.
+    assert Runner.recover_all(Prima.Instance.new_activation(), wait_reported()) == :not_owner
+    assert waits() == []
+    restore!()
+
+    assert Runner.whereis(thread.id) == nil
+    assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, turn_id)
+  end
+
   test "a first scan the database cannot answer is tried again, and the runner starts once it answers",
        %{ctx: ctx, thread: thread} do
     start_supervised!({ScriptedWorker, ref: @model, script: [reply("recovered")]})
@@ -209,7 +234,10 @@ defmodule Aqua.RunnerRecoveryTest do
     outage!()
 
     # The store answers again during the first wait.
-    log = capture_log(fn -> assert Runner.recover_all(wait_reported(&restore!/0)) == :ok end)
+    log =
+      capture_log(fn ->
+        assert Runner.recover_all(acting(), wait_reported(&restore!/0)) == :ok
+      end)
 
     assert waits() == [1_000]
     assert log =~ "[Arca.TurnStorage.with_open_turns] database error"
@@ -243,7 +271,7 @@ defmodule Aqua.RunnerRecoveryTest do
     watch_abandoned!()
     outage!()
 
-    log = capture_log(fn -> assert Runner.recover_all(wait_reported()) == :ok end)
+    log = capture_log(fn -> assert Runner.recover_all(acting(), wait_reported()) == :ok end)
 
     assert waits() == [1_000, 4_000, 16_000]
     assert_received {:abandoned, %{attempts: 4}}
@@ -261,7 +289,7 @@ defmodule Aqua.RunnerRecoveryTest do
     wait = wait_reported()
 
     capture_log(fn ->
-      {:ok, pid} = Task.start(fn -> Runner.recover_all(wait) end)
+      {:ok, pid} = Task.start(fn -> Runner.recover_all(acting(), wait) end)
       ref = Process.monitor(pid)
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 30_000
     end)
@@ -275,10 +303,11 @@ defmodule Aqua.RunnerRecoveryTest do
     turn = open_turn!(ctx, thread)
     watch_abandoned!()
 
+    open = acting()
     on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
     Arca.ControlPlane.record(:lost)
 
-    assert Runner.recover_all(wait_reported()) == :ok
+    assert Runner.recover_all(open, wait_reported()) == :not_owner
     Arca.ControlPlane.record(:unclaimed)
 
     assert waits() == []
@@ -343,7 +372,7 @@ defmodule Aqua.RunnerRecoveryTest do
       # The turn that put the page, run by a runner the recovery starts,
       # which then goes.
       put = open_turn!(ctx, ws).id
-      assert Runner.recover_all(wait_reported()) == :ok
+      assert Runner.recover_all(acting(), wait_reported()) == :ok
       wait_until(fn -> ended?(ctx, put) end, 60_000, "the put ends")
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, put)
       wait_until(fn -> match?(%{running: false}, Runner.state(ws.id, ctx.athanor_id)) end)
@@ -395,7 +424,7 @@ defmodule Aqua.RunnerRecoveryTest do
       :ok = Opus.release_turn_root(ctx, claim.execution_id, claim: claim)
       assert Runner.whereis(ws.id) == nil
 
-      assert Runner.recover_all(wait_reported()) == :ok
+      assert Runner.recover_all(acting(), wait_reported()) == :ok
       wait_until(fn -> ended?(ctx, opened.id) end, 60_000, "the work ends")
 
       assert {:ok, %{status: "completed", error: nil}} = Tape.turn(ctx, opened.id)
@@ -447,7 +476,7 @@ defmodule Aqua.RunnerRecoveryTest do
 
       behind = open_turn!(ctx, ws)
 
-      assert Runner.recover_all(wait_reported()) == :ok
+      assert Runner.recover_all(acting(), wait_reported()) == :ok
       assert waits() == []
       wait_until(fn -> ended?(ctx, behind.id) end, 60_000, "the turn behind it ends")
 

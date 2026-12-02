@@ -536,7 +536,7 @@ defmodule Aqua.ScheduleNotesTest do
 
       with_between(context)
       node = "node-sched-#{System.unique_integer([:positive])}"
-      {:ok, slot} = ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       {:ok, slot: slot}
     end
 
