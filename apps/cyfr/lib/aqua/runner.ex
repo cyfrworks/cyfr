@@ -2136,7 +2136,7 @@ defmodule Aqua.Runner do
     {status, body} =
       Aqua.PageCalls.answered(%{content: describe(reason), payload: %{"skipped" => true}})
 
-    Opus.Browser.answer(state.athanor_id, call.user_id, call.request, status, body)
+    Opus.Browser.answer(state.instance, state.athanor_id, call.user_id, call.request, status, body)
     unanswering(state, call.request)
   end
 
@@ -2147,7 +2147,7 @@ defmodule Aqua.Runner do
     case Map.fetch(state.answering, request) do
       {:ok, %{user_id: user_id}} ->
         {status, body} = Aqua.PageCalls.answered(%{content: row.content, payload: payload})
-        Opus.Browser.answer(state.athanor_id, user_id, request, status, body)
+        Opus.Browser.answer(state.instance, state.athanor_id, user_id, request, status, body)
         unanswering(state, request)
 
       :error ->

@@ -336,7 +336,7 @@ defmodule Aqua.Providers.Browser do
          on: on,
          browser: added(ctx, :person),
          apart: added(ctx, :apart),
-         running: Opus.Browser.running?(ctx.athanor_id, ctx.user_id)
+         running: Opus.Browser.running?(ctx.instance, ctx.athanor_id, ctx.user_id)
        }}
     end
   end

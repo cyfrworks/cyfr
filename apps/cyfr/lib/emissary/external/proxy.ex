@@ -614,7 +614,7 @@ defmodule Emissary.External.Proxy do
          {:ok, staged} <- stage(ctx, id, "input", input, class),
          {:ok, attempt} <-
            admit(ctx.instance, attrs, [{:payloads, [staged]} | admission], staged) do
-      {:ok, watch} = Opus.start_lease_watch(id, attempt)
+      {:ok, watch} = Opus.start_lease_watch(ctx.instance, id, attempt)
 
       try do
         answer = call.()

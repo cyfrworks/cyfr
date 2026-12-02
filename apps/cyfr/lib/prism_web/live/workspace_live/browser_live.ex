@@ -60,7 +60,7 @@ defmodule PrismWeb.WorkspaceLive.BrowserLive do
 
   # Whether the person's browser holds a window for this thread now.
   defp read_window(%{assigns: %{context: ctx, thread_id: id}} = socket) when is_binary(id),
-    do: assign(socket, :window?, id in Opus.Browser.windows(ctx.athanor_id, ctx.user_id))
+    do: assign(socket, :window?, id in Opus.Browser.windows(ctx.instance, ctx.athanor_id, ctx.user_id))
 
   defp read_window(socket), do: socket
 

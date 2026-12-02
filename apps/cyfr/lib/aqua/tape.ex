@@ -883,7 +883,7 @@ defmodule Aqua.Tape do
 
     with {:ok, %{cancelled: cancelled, forgotten: forgotten}} = deleted <-
            Threads.delete(actor, thread_id, standing(%{}, :retiring)) do
-      :ok = Opus.Brain.forgotten(ctx.athanor_id, forgotten)
+      :ok = Opus.Brain.forgotten(ctx.instance, ctx.athanor_id, forgotten)
       ThreadList.removed(ctx, thread_id)
       Activity.cancelled(ctx, open, cancelled)
       announce_ended(ctx, cancelled)

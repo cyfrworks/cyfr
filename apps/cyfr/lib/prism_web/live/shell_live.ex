@@ -490,7 +490,7 @@ defmodule PrismWeb.ShellLive do
         # each kept when it reads and differs from the stored one
         # (`Aqua.Reading`). A refused one leaves the stored one standing.
         if Prima.PersonId.person?(ctx.user_id),
-          do: Aqua.put_reading(ctx.user_id, Map.take(params, ["time_zone", "locale"]))
+          do: Aqua.put_reading(ctx.instance, ctx.user_id, Map.take(params, ["time_zone", "locale"]))
 
         socket
         |> assign(:covered, covered_at?(params["_path"]))
@@ -631,7 +631,7 @@ defmodule PrismWeb.ShellLive do
     case Enum.find(socket.assigns.tinctures, &(&1.publisher == publisher and &1.name == name)) do
       %{public: true} = tincture ->
         url =
-          Cyfr.RuntimeConfig.shared_address() <>
+          Cyfr.RuntimeConfig.shared_address(socket.assigns.instance) <>
             Prima.TinctureUrl.path(tincture.athanor_segment, tincture.publisher, tincture.name)
 
         {:noreply,
