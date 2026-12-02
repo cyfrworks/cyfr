@@ -151,6 +151,8 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     # Every sample comes from one client address; what is measured is
     # admission, so the machine's per-address limit is out of its way.
     Prima.Test.Env.put_app_env(:cyfr, :mcp_rate_limit_max, 1_000_000)
+    # The audit's budget a release uses (the test build raises it to 5 s).
+    Prima.Test.Env.put_app_env(:arca, :decision_log_budget_ms, 500)
 
     # Fixture work runs in a process of its own too: under `:auto`
     # ownership a process keeps its connection until it exits, and one
