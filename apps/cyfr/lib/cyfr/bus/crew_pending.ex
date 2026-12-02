@@ -12,6 +12,9 @@ defmodule Cyfr.Bus.CrewPending do
   (`Aqua.Crew`), which works the outbox records under its job claim, so
   a peer's delivery writes nothing twice and a lost one is delivered by
   the consumer's tick.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -19,10 +22,10 @@ defmodule Cyfr.Bus.CrewPending do
   @kinds [:pending]
 
   @enforce_keys [:kind, :athanor_id]
-  defstruct [:kind, :athanor_id]
+  defstruct [:instance, :kind, :athanor_id]
 
   @type kind :: :pending
-  @type t :: %__MODULE__{kind: kind(), athanor_id: String.t()}
+  @type t :: %__MODULE__{instance: Prima.Instance.t() | nil, kind: kind(), athanor_id: String.t()}
 
   @doc "The closed union: a crew record waits."
   @spec kinds() :: [kind()]

@@ -10,6 +10,9 @@ defmodule Cyfr.Bus.ScheduleRun do
   occurrence's due time, nil with `occurrence_id` for a failure before any
   occurrence was claimed. `reason` is a refusal: its class and the cause
   it reads as (`causes/0`), never its sentence.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -18,11 +21,12 @@ defmodule Cyfr.Bus.ScheduleRun do
   @fields [:schedule_id, :occurrence_id, :execution_id, :scheduled_for, :reason]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :fired | :failed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

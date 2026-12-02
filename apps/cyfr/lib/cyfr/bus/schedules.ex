@@ -15,6 +15,9 @@ defmodule Cyfr.Bus.Schedules do
   so the announcements of one schedule made on a node leave in the order
   of their reads and none carries an older row after a newer one. The
   lock orders nothing between two members.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -33,11 +36,12 @@ defmodule Cyfr.Bus.Schedules do
   ]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :changed | :removed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

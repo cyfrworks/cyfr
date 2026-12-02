@@ -7,6 +7,9 @@ defmodule Cyfr.Bus.Build do
   a phase reached, stopped. One build's own progress is a
   `Cyfr.Bus.Progress` on `Cyfr.Bus.progress/2`. `error` is a refusal:
   its class and sentence.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -15,11 +18,12 @@ defmodule Cyfr.Bus.Build do
   @fields [:build_id, :reference, :phase, :message, :status, :error]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind | @fields]
+  defstruct [:instance, :athanor_id, :kind | @fields]
 
   @type kind :: :started | :progress | :stopped
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           build_id: String.t() | nil,

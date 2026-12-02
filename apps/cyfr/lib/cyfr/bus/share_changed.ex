@@ -11,6 +11,9 @@ defmodule Cyfr.Bus.ShareChanged do
   provider, destination, audience, cap, count, digest or value. A page
   reads the shares again through the operations, under its own context,
   and learns only what that context may.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -18,11 +21,11 @@ defmodule Cyfr.Bus.ShareChanged do
   @kinds Prima.ShareKinds.all()
 
   @enforce_keys [:kind, :share_id]
-  defstruct [:kind, :share_id]
+  defstruct [:instance, :kind, :share_id]
 
   @type kind :: Prima.ShareKinds.t()
 
-  @type t :: %__MODULE__{kind: kind(), share_id: String.t()}
+  @type t :: %__MODULE__{instance: Prima.Instance.t() | nil, kind: kind(), share_id: String.t()}
 
   @doc "The closed union of what this payload says happened."
   @spec kinds() :: [kind()]

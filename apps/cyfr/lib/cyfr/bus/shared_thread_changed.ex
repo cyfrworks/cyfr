@@ -9,6 +9,9 @@ defmodule Cyfr.Bus.SharedThreadChanged do
   person's own read mark moved. It carries the thread's id and nothing of
   what changed; a page that shows the thread reads it again under the
   person's seat (`Sanctum.SharedThreads`).
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -16,11 +19,16 @@ defmodule Cyfr.Bus.SharedThreadChanged do
   @kinds [:changed, :posted, :read]
 
   @enforce_keys [:kind, :user_id, :thread_id]
-  defstruct [:kind, :user_id, :thread_id]
+  defstruct [:instance, :kind, :user_id, :thread_id]
 
   @type kind :: :changed | :posted | :read
 
-  @type t :: %__MODULE__{kind: kind(), user_id: String.t(), thread_id: String.t()}
+  @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
+          kind: kind(),
+          user_id: String.t(),
+          thread_id: String.t()
+        }
 
   @doc "The closed union of what happened to a thread."
   @spec kinds() :: [kind()]

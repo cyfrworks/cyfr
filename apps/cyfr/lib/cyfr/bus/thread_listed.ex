@@ -12,6 +12,9 @@ defmodule Cyfr.Bus.ThreadListed do
   the athanor, whether it is `archived` (behind the list's Archived
   filter), or `removed` with its `id` once it leaves the list. Never a
   message, a person's id or an address.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -20,11 +23,12 @@ defmodule Cyfr.Bus.ThreadListed do
   @fields [:id, :title, :people, :last_activity, :waits_on_you, :unread, :archived]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :daily | :workspace | :shared | :removed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

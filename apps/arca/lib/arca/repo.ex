@@ -19,13 +19,28 @@ defmodule Arca.Repo do
   A write Ecto answers without a statement (an invalid changeset, an
   update with no change and no `force: true`, an `insert_all` of no
   entries) answers as Ecto answers it, taking no lock.
+
+  ## No file without its CYFR
+
+  Nothing is started under this module's name, and a process's default
+  repository is `:arca_unbound`, which names nothing: a call made outside
+  a binding (`Arca.Instance.bind/3`) raises before any checkout, so no
+  query reaches a file without naming the CYFR it belongs to. Every pool
+  is started under no name and reached by its pid, which its opening
+  registers (`Arca.Instance`), and `Arca.Instance` is the one module that
+  selects one for a process.
   """
 
-  use Ecto.Repo, otp_app: :arca, adapter: Ecto.Adapters.SQLite3
+  use Ecto.Repo,
+    otp_app: :arca,
+    adapter: Ecto.Adapters.SQLite3,
+    default_dynamic_repo: :arca_unbound
 
   # The writes a caller can run outside a transaction, each redefined below
-  # to take SQLite's write lock through the lock step (`standalone/4`).
-  defoverridable insert: 2,
+  # to take SQLite's write lock through the lock step (`standalone/4`), and
+  # the transaction test, which answers for an unbound process too.
+  defoverridable in_transaction?: 0,
+                 insert: 2,
                  insert!: 2,
                  update: 2,
                  update!: 2,
@@ -164,43 +179,73 @@ defmodule Arca.Repo do
   end
 
   @doc """
-  Run `write` as a write only the control plane's holder makes: one
-  locking transaction whose first step checks this member's slot on the
-  database's clock, so a takeover that committed first refuses it with
-  `{:error, :not_owner}` and one that starts later waits for it.
-
-  `write` answers `{:ok, value}` or `{:error, reason}`, and an error
-  rolls the transaction back (`committed/1`). A member that holds no slot
-  is refused `{:error, :not_owner}` before the transaction opens. A store
-  that cannot answer is `{:error, :database_error}`, logged under `tag`;
-  the answer is projected through `Arca.Data.project/1`.
-
-  This is the one fence of a holder-only write: every Arca module whose
-  write must not outlive its member's slot runs it here.
+  Whether the calling process is inside a transaction of the repository
+  it is bound to. A process bound to no CYFR (`Arca.Instance.binding/0`)
+  is inside none, and neither is one whose binding's pool has stopped
+  since: no transaction of it can still be open.
   """
-  @spec owned(String.t(), (-> {:ok, term()} | {:error, term()})) ::
-          {:ok, term()} | {:error, term()}
-  def owned(tag, write) when is_binary(tag) and is_function(write, 0) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(), do: owned(tag, slot, write)
+  @impl true
+  @spec in_transaction?() :: boolean()
+  def in_transaction? do
+    case get_dynamic_repo() do
+      :arca_unbound -> false
+      _bound -> super()
+    end
+  rescue
+    # The bound pool is gone: what the registry's lookup raises for it.
+    _gone in [ArgumentError, RuntimeError] -> false
   end
 
   @doc """
-  `owned/2` under `slot`, the slot the caller read earlier, such as the
-  one a claimant read when it claimed the sequence number the write is
-  for: the write is refused when that slot no longer stands.
+  Run `write` on `instance`'s file as a write only its control plane's
+  holder makes: one locking transaction whose first step checks that
+  opening's slot on the database's clock, so a takeover that committed
+  first refuses it with `{:error, :not_owner}` and one that starts later
+  waits for it.
+
+  `write` answers `{:ok, value}` or `{:error, reason}`, and an error
+  rolls the transaction back (`committed/1`). An opening that holds no
+  slot is refused `{:error, :not_owner}` before the transaction opens,
+  and one that is not open `{:error, :instance_closed}`. A store that
+  cannot answer is `{:error, :database_error}`, logged under `tag`; the
+  answer is projected through `Arca.Data.project/1`.
+
+  This is the one fence of a holder-only write: every Arca module whose
+  write must not outlive its opening's slot runs it here.
   """
-  @spec owned(String.t(), Arca.ControlPlane.slot() | :none, (-> {:ok, term()} | {:error, term()})) ::
+  @spec owned(Prima.Instance.t(), String.t(), (-> {:ok, term()} | {:error, term()})) ::
           {:ok, term()} | {:error, term()}
-  def owned(tag, slot, write) when is_binary(tag) and is_function(write, 0) do
-    Arca.Repo.Errors.with_db_rescue(tag, fn ->
-      locking_transaction(fn ->
-        case Arca.ControlPlane.verify_held(slot) do
-          :ok -> write.() |> committed()
-          :lost -> rollback(:not_owner)
-        end
+  def owned(%Prima.Instance{} = instance, tag, write)
+      when is_binary(tag) and is_function(write, 0) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
+         do: owned(instance, tag, slot, write)
+  end
+
+  @doc """
+  `owned/3` under `slot`, the slot the caller read earlier, such as the
+  one a claimant read when it claimed the sequence number the write is
+  for: the write is refused when that slot no longer stands. A slot of
+  another opening than `instance` never stands on its file.
+  """
+  @spec owned(
+          Prima.Instance.t(),
+          String.t(),
+          Arca.ControlPlane.slot() | :none,
+          (-> {:ok, term()} | {:error, term()})
+        ) :: {:ok, term()} | {:error, term()}
+  def owned(%Prima.Instance{} = instance, tag, slot, write)
+      when is_binary(tag) and is_function(write, 0) do
+    Arca.Instance.bind(instance, fn ->
+      Arca.Repo.Errors.with_db_rescue(tag, fn ->
+        locking_transaction(fn ->
+          case Arca.ControlPlane.verify_held(slot) do
+            :ok -> write.() |> committed()
+            :lost -> rollback(:not_owner)
+          end
+        end)
       end)
+      |> Arca.Data.project()
     end)
-    |> Arca.Data.project()
   end
 
   @doc """

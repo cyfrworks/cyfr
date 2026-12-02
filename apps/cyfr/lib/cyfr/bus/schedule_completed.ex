@@ -13,6 +13,9 @@ defmodule Cyfr.Bus.ScheduleCompleted do
   (`Aqua.ScheduleNotes`), which works the outbox record the finish
   committed under its job claim, so delivery to peers creates no second
   write.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -20,11 +23,11 @@ defmodule Cyfr.Bus.ScheduleCompleted do
   @kinds [:completed]
 
   @enforce_keys [:kind, :athanor_id]
-  defstruct [:kind, :athanor_id]
+  defstruct [:instance, :kind, :athanor_id]
 
   @type kind :: :completed
 
-  @type t :: %__MODULE__{kind: kind(), athanor_id: String.t()}
+  @type t :: %__MODULE__{instance: Prima.Instance.t() | nil, kind: kind(), athanor_id: String.t()}
 
   @doc "The closed union: the occurrence completed."
   @spec kinds() :: [kind()]

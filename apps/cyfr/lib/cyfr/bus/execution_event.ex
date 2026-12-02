@@ -16,6 +16,9 @@ defmodule Cyfr.Bus.ExecutionEvent do
   The stream's own fields are the ones a replay yields (`event/1`), so a
   live event and a replayed one read alike; `athanor_id` is the bus's,
   and `node` names the emitting reagent on a guest-attributed delta.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -25,11 +28,12 @@ defmodule Cyfr.Bus.ExecutionEvent do
   @stream [:type, :execution_id, :sequence, :durable, :delta, :timestamp, :data, :origin]
 
   @enforce_keys [:athanor_id, :type, :execution_id, :sequence, :durable]
-  defstruct [:athanor_id | @fields]
+  defstruct [:instance, :athanor_id | @fields]
 
   @type kind :: :durable | :delta
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           type: String.t(),
           execution_id: String.t(),

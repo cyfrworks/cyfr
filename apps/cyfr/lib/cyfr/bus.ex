@@ -21,11 +21,27 @@ defmodule Cyfr.Bus do
       the struct declared for the topic; otherwise it answers
       `{:error, :cross_tenant}` and emits `[:cyfr, :bus, :publish_refused]`.
       `subscribe/2` refuses a topic outside the actor's own prefix.
-    * `:global` — deliberately unscoped, each with the reason its row
-      gives (`topics/0`). Only those topics pass `broadcast_global/2`,
-      `subscribe_global/1` and `unsubscribe_global/1`.
+    * `:global` — deliberately unscoped by athanor, each with the reason
+      its row gives (`topics/0`), and one CYFR's. Only those topics pass
+      `broadcast_global/3`, `subscribe_global/2` and
+      `unsubscribe_global/2`.
     * `:page` — one page instance talking to the views nested beside it,
       broadcast on this node alone (`broadcast_page/2`).
+    * `:host` — the host's own topics, which carry no CYFR (`instances`,
+      `health_check:<nonce>`): `broadcast_host/2`, `subscribe_host/1` and
+      `unsubscribe_host/1`.
+
+  ## The CYFR a message is about
+
+  Every message of a tenant or global topic names the opening of the CYFR
+  it is about: its payload's `instance`, which `broadcast/3` sets from the
+  actor's and `broadcast_global/3` from the instance it is given; a
+  payload that already names another is refused. The global functions
+  take the instance whose topic they reach (`broadcast_global/3`,
+  `subscribe_global/2`, `unsubscribe_global/2`, `subscribe_standing/1`,
+  `unsubscribe_standing/1`). A subscriber receives the payload struct
+  alone. A page's topics stay keyed by its socket's id, a live identity,
+  and the host's carry no CYFR.
 
   ## Who publishes
 
@@ -506,7 +522,7 @@ defmodule Cyfr.Bus do
     },
     %{
       key: :instances,
-      scope: :global,
+      scope: :host,
       struct: InstanceEvent,
       match: {:exact, "instances"},
       template: "instances",
@@ -525,7 +541,7 @@ defmodule Cyfr.Bus do
     },
     %{
       key: :health_check,
-      scope: :global,
+      scope: :host,
       struct: Ping,
       match: {:prefix, "health_check:"},
       template: "health_check:<nonce>",
@@ -646,7 +662,7 @@ defmodule Cyfr.Bus do
   ]
 
   @typedoc "A topic's scope."
-  @type scope :: :tenant | :global | :page
+  @type scope :: :tenant | :global | :page | :host
 
   @typedoc "A row of the roster."
   @type row :: %{
@@ -1002,7 +1018,8 @@ defmodule Cyfr.Bus do
     with {:ok, athanor_id} <- tenant_of(actor),
          {:ok, row} <- tenant_row(topic, athanor_id),
          true <- row.struct == module,
-         true <- Map.get(payload, :athanor_id) == athanor_id do
+         true <- Map.get(payload, :athanor_id) == athanor_id,
+         {:ok, payload} <- named(payload, actor.instance) do
       publish(row, topic, payload)
     else
       _ -> refuse(actor, topic, module)
@@ -1037,13 +1054,32 @@ defmodule Cyfr.Bus do
   end
 
   @doc """
-  Publish `payload` on the global topic `topic`. Any other topic or
-  struct raises, and so does a publish inside a transaction.
+  Publish `payload` on `instance`'s global topic `topic`, naming
+  `instance` as the CYFR it is about. Any other topic or struct raises,
+  and so does a publish inside a transaction; a payload that already
+  names another instance is refused `{:error, :cross_tenant}`.
   """
-  @spec broadcast_global(String.t(), struct()) :: :ok | {:error, term()}
-  def broadcast_global(topic, %_{} = payload) when is_binary(topic) do
-    committed!("broadcast_global/2")
+  @spec broadcast_global(Prima.Instance.t(), String.t(), struct()) :: :ok | {:error, term()}
+  def broadcast_global(%Prima.Instance{} = instance, topic, %module{} = payload)
+      when is_binary(topic) do
+    committed!("broadcast_global/3")
     row = scoped_row!(:global, topic, payload)
+
+    case named(payload, instance) do
+      {:ok, payload} -> publish(row, topic, payload)
+      :error -> refuse(%{athanor_id: Map.get(payload, :athanor_id)}, topic, module)
+    end
+  end
+
+  @doc """
+  Publish `payload` on the host's topic `topic`, which carries no CYFR.
+  Any other topic or struct raises, and so does a publish inside a
+  transaction.
+  """
+  @spec broadcast_host(String.t(), struct()) :: :ok | {:error, term()}
+  def broadcast_host(topic, %_{} = payload) when is_binary(topic) do
+    committed!("broadcast_host/2")
+    row = scoped_row!(:host, topic, payload)
     publish(row, topic, payload)
   end
 
@@ -1072,14 +1108,21 @@ defmodule Cyfr.Bus do
     :ok
   end
 
-  # Between two openings of a CYFR no pool runs, and the repo's lookup
-  # raises: no transaction can be open in this process then. An opening's
-  # end is announced in that gap.
-  defp in_transaction? do
-    Arca.in_transaction?()
-  rescue
-    RuntimeError -> false
+  # A process bound to no CYFR, or to an opening that has ended, is inside
+  # no transaction (`Arca.in_transaction?/0`): an opening's end is
+  # announced after its pools have stopped.
+  defp in_transaction?, do: Arca.in_transaction?()
+
+  # The payload naming `instance`: set where it names none, kept where it
+  # already names that same opening, and refused where it names another.
+  defp named(%{instance: nil} = payload, %Prima.Instance{} = instance),
+    do: {:ok, %{payload | instance: instance}}
+
+  defp named(%{instance: %Prima.Instance{} = named} = payload, %Prima.Instance{} = instance) do
+    if Prima.Instance.same?(named, instance), do: {:ok, payload}, else: :error
   end
+
+  defp named(_payload, _instance), do: :error
 
   @doc """
   Subscribe the calling process to the tenant topic `topic`, which must
@@ -1096,17 +1139,34 @@ defmodule Cyfr.Bus do
     with {:ok, _row} <- own_topic(actor, topic), do: Phoenix.PubSub.unsubscribe(@pubsub, topic)
   end
 
-  @doc "Subscribe the calling process to a global topic. Any other topic raises."
-  @spec subscribe_global(String.t()) :: :ok | {:error, term()}
-  def subscribe_global(topic) when is_binary(topic) do
+  @doc """
+  Subscribe the calling process to `instance`'s global topic `topic`. Any
+  other topic raises.
+  """
+  @spec subscribe_global(Prima.Instance.t(), String.t()) :: :ok | {:error, term()}
+  def subscribe_global(%Prima.Instance{}, topic) when is_binary(topic) do
     _row = scoped_row!(:global, topic)
     Phoenix.PubSub.subscribe(@pubsub, topic)
   end
 
-  @doc "Unsubscribe the calling process from a global topic."
-  @spec unsubscribe_global(String.t()) :: :ok
-  def unsubscribe_global(topic) when is_binary(topic) do
+  @doc "Unsubscribe the calling process from `instance`'s global topic `topic`."
+  @spec unsubscribe_global(Prima.Instance.t(), String.t()) :: :ok
+  def unsubscribe_global(%Prima.Instance{}, topic) when is_binary(topic) do
     _row = scoped_row!(:global, topic)
+    Phoenix.PubSub.unsubscribe(@pubsub, topic)
+  end
+
+  @doc "Subscribe the calling process to a host topic. Any other topic raises."
+  @spec subscribe_host(String.t()) :: :ok | {:error, term()}
+  def subscribe_host(topic) when is_binary(topic) do
+    _row = scoped_row!(:host, topic)
+    Phoenix.PubSub.subscribe(@pubsub, topic)
+  end
+
+  @doc "Unsubscribe the calling process from a host topic."
+  @spec unsubscribe_host(String.t()) :: :ok
+  def unsubscribe_host(topic) when is_binary(topic) do
+    _row = scoped_row!(:host, topic)
     Phoenix.PubSub.unsubscribe(@pubsub, topic)
   end
 
@@ -1118,18 +1178,18 @@ defmodule Cyfr.Bus do
   end
 
   @doc """
-  Subscribe the calling process to every announcement that can end a
-  held context's standing: sessions, caller invalidation and archives.
-  Each holder filters for its own caller.
+  Subscribe the calling process to every announcement of `instance` that
+  can end a held context's standing: sessions, caller invalidation and
+  archives. Each holder filters for its own caller.
   """
-  @spec subscribe_standing() :: :ok
-  def subscribe_standing do
+  @spec subscribe_standing(Prima.Instance.t()) :: :ok
+  def subscribe_standing(%Prima.Instance{}) do
     Enum.each(standing_topics(), &Phoenix.PubSub.subscribe(@pubsub, &1))
   end
 
-  @doc "Undo `subscribe_standing/0`."
-  @spec unsubscribe_standing() :: :ok
-  def unsubscribe_standing do
+  @doc "Undo `subscribe_standing/1` for `instance`."
+  @spec unsubscribe_standing(Prima.Instance.t()) :: :ok
+  def unsubscribe_standing(%Prima.Instance{}) do
     Enum.each(standing_topics(), &Phoenix.PubSub.unsubscribe(@pubsub, &1))
   end
 
@@ -1232,7 +1292,7 @@ defmodule Cyfr.Bus do
   end
 
   defp topic_key(topic) do
-    Enum.find_value([:global, :page], fn scope ->
+    Enum.find_value([:global, :page, :host], fn scope ->
       case find_row(scope, topic) do
         {:ok, row} -> row.key
         :error -> nil

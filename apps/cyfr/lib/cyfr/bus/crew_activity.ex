@@ -13,6 +13,9 @@ defmodule Cyfr.Bus.CrewActivity do
   member took it, and its `status` (named so because the sanitizer
   reads a bare `state` as an OAuth secret). `ended` is a job that left the
   member's open work. Never the task's text or a person's id.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -21,11 +24,12 @@ defmodule Cyfr.Bus.CrewActivity do
   @fields [:id, :member, :asked_by, :title, :since, :status]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, :revision, :at | @fields]
+  defstruct [:instance, :athanor_id, :kind, :revision, :at | @fields]
 
   @type kind :: :started | :ended
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           revision: non_neg_integer(),

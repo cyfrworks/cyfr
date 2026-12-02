@@ -7,6 +7,9 @@ defmodule Cyfr.Bus.AthanorArchived do
   `Cyfr.Bus.athanor_archived_global/0`: whatever serves it from outside
   any tenant topic must stop. Announced after the archive's own
   synchronous work, so nothing reads it as permission to keep going.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -14,10 +17,10 @@ defmodule Cyfr.Bus.AthanorArchived do
   @kinds [:archived]
 
   @enforce_keys [:kind, :athanor_id]
-  defstruct [:kind, :athanor_id]
+  defstruct [:instance, :kind, :athanor_id]
 
   @type kind :: :archived
-  @type t :: %__MODULE__{kind: kind(), athanor_id: String.t()}
+  @type t :: %__MODULE__{instance: Prima.Instance.t() | nil, kind: kind(), athanor_id: String.t()}
 
   @doc "The closed union: the athanor was archived."
   @spec kinds() :: [kind()]

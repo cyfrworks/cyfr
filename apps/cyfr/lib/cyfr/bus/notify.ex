@@ -11,6 +11,9 @@ defmodule Cyfr.Bus.Notify do
   by test. The payload keeps only the keys below, and a `reason` is a
   refusal's class and sentence (`%{class, message}`): a tray entry names
   what happened and where, never an arbitrary term.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -36,7 +39,7 @@ defmodule Cyfr.Bus.Notify do
   ]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind, payload: %{}]
+  defstruct [:instance, :athanor_id, :kind, payload: %{}]
 
   @type kind ::
           :athanor_changed
@@ -49,6 +52,7 @@ defmodule Cyfr.Bus.Notify do
           | :passkey_recovered
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t() | :platform,
           kind: kind(),
           payload: %{optional(atom()) => term()}

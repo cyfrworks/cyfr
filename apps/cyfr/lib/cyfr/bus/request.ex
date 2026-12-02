@@ -5,6 +5,9 @@ defmodule Cyfr.Bus.Request do
   @moduledoc """
   One MCP request logged, on `Cyfr.Bus.requests/1`. The host's bridge
   builds it from the transport's request telemetry.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -13,11 +16,12 @@ defmodule Cyfr.Bus.Request do
   @fields [:request_id, :method, :tool, :action, :status, :duration_ms]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind | @fields]
+  defstruct [:instance, :athanor_id, :kind | @fields]
 
   @type kind :: :logged
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           request_id: String.t() | nil,

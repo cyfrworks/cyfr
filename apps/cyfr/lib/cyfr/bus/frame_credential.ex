@@ -7,6 +7,9 @@ defmodule Cyfr.Bus.FrameCredential do
   `Cyfr.Bus.frame_credentials/1` topic keyed by the person: a stream held
   open under that credential ends at once. `id` is the
   credential's row id, never its bearer.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -14,10 +17,15 @@ defmodule Cyfr.Bus.FrameCredential do
   @kinds [:suspended, :revoked]
 
   @enforce_keys [:kind, :user_id, :id]
-  defstruct [:kind, :user_id, :id]
+  defstruct [:instance, :kind, :user_id, :id]
 
   @type kind :: :suspended | :revoked
-  @type t :: %__MODULE__{kind: kind(), user_id: String.t(), id: String.t()}
+  @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
+          kind: kind(),
+          user_id: String.t(),
+          id: String.t()
+        }
 
   @doc "The closed union of what happened to the credential."
   @spec kinds() :: [kind()]

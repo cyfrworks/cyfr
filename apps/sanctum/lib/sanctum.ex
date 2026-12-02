@@ -437,14 +437,16 @@ defmodule Sanctum do
   execution-record write-back.
 
   Returns a `scope: :platform`, `auth_method: :system` context with
-  `user_id: "system"`. Platform scope bypasses
-  tenant boundary checks (`Sanctum.TenantPolicy.verify/2`), correctly modeling
-  system tasks that cross tenant boundaries. Distinct from cron, which uses
-  `Sanctum.Context.for_scheduled/2` (`auth_method: :scheduled`).
+  `user_id: "system"`, acting in `instance`. Platform scope bypasses
+  tenant boundary checks (`Sanctum.TenantPolicy.verify/2`) within that
+  CYFR alone, correctly modeling system tasks that cross tenant
+  boundaries. Distinct from cron, which uses
+  `Sanctum.Context.for_scheduled/3` (`auth_method: :scheduled`).
 
-  Thin facade over the single builder `Sanctum.Context.internal/1`.
+  Thin facade over the single builder `Sanctum.Context.internal/2`.
   """
-  def system_context, do: Context.internal([])
+  @spec system_context(Prima.Instance.t()) :: Context.t()
+  def system_context(%Prima.Instance{} = instance), do: Context.internal(instance, [])
 
   # Namespace for public (unauthenticated) tincture execution. A leading
   # underscore cannot be a real claimed namespace (claimed slugs match
@@ -462,6 +464,8 @@ defmodule Sanctum do
   use `Sanctum.TinctureAccess.public_context/1` instead.
 
   Uses `:tincture` authentication through the shared authorization path.
+  The invocation acts in the caller's CYFR: its instance is the caller
+  context's, the one source of it.
 
   For an authenticated request, the caller's real `user_id` and `namespace`
   are carried through for the audit trail (namespace is identity-only and may
@@ -508,6 +512,7 @@ defmodule Sanctum do
         else: {nil, nil}
 
     Context.build(
+      instance: caller_ctx.instance,
       user_id: user_id,
       namespace: namespace,
       permissions: permissions,

@@ -78,16 +78,26 @@ defmodule Arca.Test.SuiteBoot do
   end
 
   @doc """
+  The opening of the suite's CYFR that runs now: the instance every
+  fixture's actor and context acts in, and the one a test's process is
+  bound to (`Arca.Test.Sandbox.start_owner!/1`). Raises when none is open.
+  """
+  @spec instance() :: Prima.Instance.t()
+  def instance do
+    case Arca.Instance.lookup(@instance_id) do
+      {:ok, instance} -> instance
+      :none -> raise "the suite's CYFR #{@instance_id} has no opening running"
+    end
+  end
+
+  @doc """
   The activation of the opening that runs now: the owner a case takes the
   lease under, as the opening's own lease process does, since a slot of
   any other activation is not the opening's
-  (`Arca.ControlPlane.member_slot/0`).
+  (`Arca.ControlPlane.member_slot/1`).
   """
   @spec activation() :: Prima.Instance.activation()
-  def activation do
-    {:ok, %Prima.Instance{activation: activation}, _target} = Arca.Instance.current()
-    activation
-  end
+  def activation, do: instance().activation
 
   @doc "The id of the suite's CYFR, which its file records."
   @spec instance_id() :: Prima.Instance.id()

@@ -39,7 +39,7 @@ defmodule Arca.Instance do
 
   Then, in this order, so they stop in reverse and every writer drains
   while the pools are still open: the main pool (`Arca.Repo`), the control
-  plane's reserved pool of one connection (`Arca.ControlPlane.children/0`),
+  plane's reserved pool of one connection (`Arca.ControlPlane.children/2`),
   the file's write order (`Arca.WriteTurn`), the decision log's writers
   (`Arca.DecisionLog`) and the bookkeeping write-behind
   (`Arca.RecordSink`). The pools keep the names they have always had: one
@@ -55,13 +55,42 @@ defmodule Arca.Instance do
   starts, beside this supervisor's pid, so a supervisor that is gone,
   however it went, leaves no instance behind: `current/0` answers one only
   while the pid it was recorded with is alive. The lease's cached standing
-  is cleared there first (`Arca.ControlPlane.reset/0`), so nothing an
+  is cleared there first (`Arca.ControlPlane.reset/1`), so nothing an
   ended opening cached is read as this one's.
+
+  ## Binding
+
+  Nothing reaches a file but through its opening: `bind/3` selects the
+  pool of an open instance for the length of a function, and `enter/2`
+  for the rest of the calling process's life. A process bound to no
+  instance reaches no file (`Arca.Repo`'s default names nothing), a
+  public Arca function binds from its actor's instance before its first
+  query, and an instance whose opening is not open here is answered
+  `{:error, :instance_closed}` before any checkout. This module is the
+  one place a process's repository is selected
+  (`Arca.Repo.put_dynamic_repo/1`).
+
+  Arca's notion of a live opening is its own: an activation whose pools
+  are not registered here (`open?/1`) is closed to Arca, whatever its
+  owner believes.
   """
 
   use Supervisor
 
   @current_key {__MODULE__, :current}
+
+  # The calling process's binding: the instance, the role and the repo it
+  # selected, or nothing.
+  @binding_key {__MODULE__, :binding}
+
+  @roles [:main, :control_plane]
+
+  @typedoc """
+  Which pool of an opening a binding selects: `:main`, the pool every
+  facade uses, or `:control_plane`, the reserved connection of the
+  lease's writes (`Arca.ControlPlane`).
+  """
+  @type role :: :main | :control_plane
 
   @instance_key "instance_id"
 
@@ -103,11 +132,212 @@ defmodule Arca.Instance do
     %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}, type: :supervisor}
   end
 
+  # ---- binding -------------------------------------------------------------
+
   @doc """
-  The opening whose supervisor runs now, and where its data lives; `:none`
-  before any opening and after it has stopped. A term read and a
-  liveness check of a local pid, never a call.
+  Run `fun` with the calling process bound to `instance`'s pool of `role`
+  (`t:role/0`), and the binding it had before put back afterwards,
+  whatever `fun` did. Answers what `fun` answers, or
+  `{:error, :instance_closed}` before any checkout when that opening is
+  not open here (`open?/1`): another activation of the same CYFR is
+  another opening, and is not this one.
+
+  Inside a binding of the same instance and role it runs `fun` in that
+  binding, a transaction open there included. Inside one of the same
+  instance and another role it selects that role's pool for `fun`'s
+  length. Inside a binding of another instance, or a private one
+  (`bound/3`) of none, it raises `ArgumentError`: one CYFR's work never
+  reaches another's file from inside its own.
   """
+  @spec bind(Prima.Instance.t(), role(), (-> result)) :: result | {:error, :instance_closed}
+        when result: term()
+  def bind(instance, role \\ :main, fun)
+
+  def bind(%Prima.Instance{} = instance, role, fun) when role in @roles and is_function(fun, 0) do
+    case Process.get(@binding_key) do
+      nil ->
+        bind_pool(instance, role, fun)
+
+      %{instance: bound, role: bound_role} ->
+        cond do
+          not same_instance?(bound, instance) -> cross!(bound, instance)
+          bound_role == role -> fun.()
+          true -> bind_pool(instance, role, fun)
+        end
+    end
+  end
+
+  @doc """
+  Bind the calling process to `instance`'s pool of `role` for the rest of
+  its life: for a process that serves one opening alone, and a test's
+  process. `:ok`, also when the process is already bound so;
+  `{:error, :instance_closed}` when that opening is not open here, with
+  nothing selected. A process bound otherwise raises `ArgumentError`.
+  Once that opening's pool has stopped, every query of the process
+  raises: it never reaches another opening's pool.
+  """
+  @spec enter(Prima.Instance.t(), role()) :: :ok | {:error, :instance_closed}
+  def enter(%Prima.Instance{} = instance, role \\ :main) when role in @roles do
+    case Process.get(@binding_key) do
+      nil ->
+        with {:ok, repo} <- pool(instance, role) do
+          _previous = put_binding(%{instance: instance, role: role, repo: repo})
+          :ok
+        end
+
+      %{instance: bound, role: bound_role} ->
+        if same_instance?(bound, instance) and bound_role == role,
+          do: :ok,
+          else: cross!(bound, instance)
+    end
+  end
+
+  @doc """
+  The calling process's binding: the instance and the role it selected,
+  or `:none` for a process bound to nothing. A private binding
+  (`bound/3`) of no instance answers `nil` as its instance.
+  """
+  @spec binding() :: {:ok, Prima.Instance.t() | nil, role()} | :none
+  def binding do
+    case Process.get(@binding_key) do
+      %{instance: instance, role: role} -> {:ok, instance, role}
+      nil -> :none
+    end
+  end
+
+  @doc """
+  The pool of `role` of `instance`'s opening, as the SQL sandbox and Ecto
+  address it, or `{:error, :instance_closed}` when that opening is not
+  open here. A registry read, never a call.
+  """
+  @spec pool(Prima.Instance.t(), role()) :: {:ok, pid() | atom()} | {:error, :instance_closed}
+  def pool(%Prima.Instance{} = instance, role \\ :main) when role in @roles do
+    if open?(instance), do: {:ok, interim_pool(role)}, else: {:error, :instance_closed}
+  end
+
+  @doc """
+  Whether `instance`'s opening, that activation of that CYFR, is open
+  here: its pools run and are registered under it. A registry read.
+  """
+  @spec open?(Prima.Instance.t()) :: boolean()
+  def open?(%Prima.Instance{} = instance) do
+    case current() do
+      {:ok, open, _target} -> same_instance?(open, instance)
+      :none -> false
+    end
+  end
+
+  @doc """
+  The opening of the CYFR `id` that is open here, or `:none`. For a
+  caller that names a CYFR and holds no opening of it: a test, and the
+  suite's boot. Work never takes the opening it acts for from here: it
+  carries the one it started or claimed under.
+  """
+  @spec lookup(Prima.Instance.id()) :: {:ok, Prima.Instance.t()} | :none
+  def lookup(id) when is_binary(id) do
+    case current() do
+      {:ok, %Prima.Instance{id: ^id} = instance, _target} -> {:ok, instance}
+      _other -> :none
+    end
+  end
+
+  @doc """
+  Where `instance`'s data lives (`Arca.Instance.Target`), while its
+  opening is open here; `{:error, :instance_closed}` otherwise.
+  """
+  @spec target(Prima.Instance.t()) ::
+          {:ok, Arca.Instance.Target.t()} | {:error, :instance_closed}
+  def target(%Prima.Instance{} = instance) do
+    case current() do
+      {:ok, open, target} ->
+        if same_instance?(open, instance), do: {:ok, target}, else: {:error, :instance_closed}
+
+      :none ->
+        {:error, :instance_closed}
+    end
+  end
+
+  @doc """
+  The name a process of `instance`'s opening registers under, one of
+  `name` an opening (its write order, its decision log, its record sink):
+  unique for the CYFR, so a second opening of it starts none while the
+  first one's runs, and holding the activation. For `start_link/1`'s
+  `:name`.
+  """
+  @spec via(Prima.Instance.t(), term()) :: GenServer.name()
+  def via(%Prima.Instance{id: id, activation: activation}, name),
+    do: {:via, Registry, {Arca.Instance.Registry, {id, name}, activation}}
+
+  @doc """
+  The process `name` of `instance`'s opening (`via/2`), or nil when that
+  opening runs none: a process of another activation of the same CYFR is
+  not this opening's. A registry read.
+  """
+  @spec whereis(Prima.Instance.t(), term()) :: pid() | nil
+  def whereis(%Prima.Instance{id: id, activation: activation}, name) do
+    case Registry.lookup(Arca.Instance.Registry, {id, name}) do
+      [{pid, ^activation}] -> pid
+      _none -> nil
+    end
+  end
+
+  defp bind_pool(instance, role, fun) do
+    case pool(instance, role) do
+      {:ok, repo} -> with_binding(%{instance: instance, role: role, repo: repo}, fun)
+      {:error, :instance_closed} = closed -> closed
+    end
+  end
+
+  defp with_binding(binding, fun) do
+    previous = Process.get(@binding_key)
+    previous_repo = put_binding(binding)
+
+    try do
+      fun.()
+    after
+      restore(previous, previous_repo)
+    end
+  end
+
+  defp put_binding(%{repo: repo} = binding) do
+    Process.put(@binding_key, binding)
+    Arca.Repo.put_dynamic_repo(repo)
+  end
+
+  defp restore(nil, repo) do
+    Process.delete(@binding_key)
+    Arca.Repo.put_dynamic_repo(repo)
+  end
+
+  defp restore(binding, repo) do
+    Process.put(@binding_key, binding)
+    Arca.Repo.put_dynamic_repo(repo)
+  end
+
+  defp same_instance?(%Prima.Instance{} = a, %Prima.Instance{} = b),
+    do: Prima.Instance.same?(a, b)
+
+  defp same_instance?(_a, _b), do: false
+
+  defp cross!(bound, instance) do
+    raise ArgumentError,
+          "Arca.Instance: a binding of #{describe(instance)} was asked for inside one of " <>
+            "#{describe(bound)}; one CYFR's work never reaches another's file from inside its own"
+  end
+
+  defp describe(%Prima.Instance{id: id}), do: "the CYFR " <> id
+  defp describe(nil), do: "a file of no CYFR"
+
+  # Until the pools are registered by their opening: the names they run
+  # under in a BEAM of one opening.
+  defp interim_pool(:main), do: Arca.Repo
+
+  defp interim_pool(:control_plane),
+    do: if(Arca.ControlPlane.own_pool?(), do: :arca_control_plane_pool, else: Arca.Repo)
+
+  @doc false
+  # The opening whose supervisor runs now. Goes with the registry: work
+  # names the opening it acts for, and `lookup/1` answers a test.
   @spec current() :: {:ok, Prima.Instance.t(), Arca.Instance.Target.t()} | :none
   def current do
     case :persistent_term.get(@current_key, nil) do
@@ -122,14 +352,14 @@ defmodule Arca.Instance do
 
   @impl true
   def init({instance, target}) do
-    :ok = Arca.ControlPlane.reset()
+    :ok = Arca.ControlPlane.reset(instance)
     :persistent_term.put(@current_key, {self(), instance, target})
 
     pool = [database: target.database]
 
     children =
       [{Arca.Repo, pool}] ++
-        Arca.ControlPlane.children(pool) ++
+        Arca.ControlPlane.children(instance, pool) ++
         [Arca.WriteTurn, Arca.DecisionLog, Arca.RecordSink]
 
     Supervisor.init(children, strategy: :one_for_one, max_restarts: 10, max_seconds: 60)
@@ -273,19 +503,21 @@ defmodule Arca.Instance do
 
   @doc """
   Run `fun` in the calling process with `repo`, one `on_own_repo/2` started,
-  selected, and the previous selection put back whatever `fun` did: how a
-  process the repo's caller started, such as a lease's renewer, writes on
-  the same file.
+  selected as a private binding of `instance`, and the previous selection
+  put back whatever `fun` did: how a process the repo's caller started,
+  such as a lease's renewer, writes on the same file, and how a
+  maintenance command's callback (`Arca.Instance.Offline.with_file/3`)
+  reaches its file through the facades: inside it, `bind/3` of
+  `instance`'s `:main` role is this binding. `instance` is nil for a check
+  of a file that acts for no opening, inside which every `bind/3` raises.
   """
-  @spec bound(pid(), (-> result)) :: result when result: term()
-  def bound(repo, fun) when is_pid(repo) and is_function(fun, 0) do
-    previous = Arca.Repo.put_dynamic_repo(repo)
+  @spec bound(pid(), Prima.Instance.t() | nil, (-> result)) :: result when result: term()
+  def bound(repo, instance \\ nil, fun)
 
-    try do
-      fun.()
-    after
-      Arca.Repo.put_dynamic_repo(previous)
-    end
+  def bound(repo, instance, fun)
+      when is_pid(repo) and (is_nil(instance) or is_struct(instance, Prima.Instance)) and
+             is_function(fun, 0) do
+    with_binding(%{instance: instance, role: :main, repo: repo}, fun)
   end
 
   defp start_repo(config) do

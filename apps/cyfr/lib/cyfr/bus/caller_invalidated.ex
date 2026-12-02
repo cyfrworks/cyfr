@@ -7,6 +7,9 @@ defmodule Cyfr.Bus.CallerInvalidated do
   the global `Cyfr.Bus.caller_invalidated_global/0`. `session_key` is the
   session row's key — the SHA-256 the sessions table is addressed by —
   never the token itself.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -14,10 +17,10 @@ defmodule Cyfr.Bus.CallerInvalidated do
   @kinds [:invalidated]
 
   @enforce_keys [:kind, :session_key]
-  defstruct [:kind, :session_key]
+  defstruct [:instance, :kind, :session_key]
 
   @type kind :: :invalidated
-  @type t :: %__MODULE__{kind: kind(), session_key: binary()}
+  @type t :: %__MODULE__{instance: Prima.Instance.t() | nil, kind: kind(), session_key: binary()}
 
   @doc "The closed union: the memo was invalidated."
   @spec kinds() :: [kind()]

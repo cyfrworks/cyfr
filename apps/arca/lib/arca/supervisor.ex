@@ -22,7 +22,10 @@ defmodule Arca.Supervisor do
     children = [
       # The shared cache table's one owner. A crash here flushes the
       # table, harmlessly for a read-through cache.
-      Arca.Cache.Sweeper
+      Arca.Cache.Sweeper,
+      # Every opening's pools and processes, by its CYFR's id: Arca's own
+      # notion of which openings are open (`Arca.Instance`).
+      {Registry, keys: :unique, name: Arca.Instance.Registry}
     ]
 
     Supervisor.start_link(children,

@@ -5,6 +5,9 @@ defmodule Cyfr.Bus.PolicyDecision do
   @moduledoc """
   The athanor's enforcement log changed: a policy decision was recorded,
   on `Cyfr.Bus.enforcement/1`. Readers re-read the log.
+
+  `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
+  sets it as it publishes, from the actor or the instance it is given.
   """
 
   alias Cyfr.Bus.Payload
@@ -13,11 +16,12 @@ defmodule Cyfr.Bus.PolicyDecision do
   @fields [:event_type, :decision, :entry_ref]
 
   @enforce_keys [:athanor_id, :kind]
-  defstruct [:athanor_id, :kind | @fields]
+  defstruct [:instance, :athanor_id, :kind | @fields]
 
   @type kind :: :changed
 
   @type t :: %__MODULE__{
+          instance: Prima.Instance.t() | nil,
           athanor_id: String.t(),
           kind: kind(),
           event_type: String.t() | nil,
