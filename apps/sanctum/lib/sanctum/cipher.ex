@@ -7,9 +7,11 @@ defmodule Sanctum.Cipher do
   bundles, webhook HMAC secrets, registry push tokens): versioned, AAD-bound,
   keyring-rotatable AES-256-GCM.
 
-  The keyring (`:sanctum, :crypto_keyring`) is the CYFR's own
-  `CYFR_CRYPTO_KEYRING`, parsed by `config/runtime.exs`; nothing derives
-  one, and a production boot without it is refused.
+  The keyring is the CYFR's own, handed to Sanctum by its owner at its
+  opening (`Sanctum.open/2`); nothing derives one. Every seal and open
+  names the CYFR it is for, by its instance or an actor of it, and uses
+  that CYFR's keyring and no other: a row of one CYFR copied into
+  another's file opens under neither key.
 
   ## Envelope (big-endian)
 
@@ -38,12 +40,16 @@ defmodule Sanctum.Cipher do
   @key_len 32
   @default_iterations 100_000
 
-  @spec encrypt(binary(), aad_ctx()) :: {:ok, binary()}
-  def encrypt(plaintext, %{purpose: purpose} = ctx) when is_binary(plaintext) do
-    keyring = keyring()
+  @typedoc "The CYFR a seal or an open is for: its instance, or an actor of it."
+  @type subject :: Prima.Instance.t() | Prima.Actor.t()
+
+  @spec encrypt(subject(), binary(), aad_ctx()) :: {:ok, binary()}
+  def encrypt(subject, plaintext, %{purpose: purpose} = ctx) when is_binary(plaintext) do
+    instance = instance(subject)
+    keyring = keyring!(instance)
     label = keyring.primary
     master = Map.fetch!(keyring.keys, label)
-    key = derive_key(label, purpose, master)
+    key = derive_key(instance, label, purpose, master)
     iv = :crypto.strong_rand_bytes(@iv_size)
     aad = build_aad(@version, label, ctx)
 
@@ -54,19 +60,21 @@ defmodule Sanctum.Cipher do
      <<@version::8, byte_size(label)::8, label::binary, iv::binary, tag::binary, ct::binary>>}
   end
 
-  @spec decrypt(binary(), aad_ctx()) :: {:ok, binary()} | {:error, term()}
-  def decrypt(<<version::8, llen::8, rest::binary>>, %{purpose: purpose} = ctx)
+  @spec decrypt(subject(), binary(), aad_ctx()) :: {:ok, binary()} | {:error, term()}
+  def decrypt(subject, <<version::8, llen::8, rest::binary>>, %{purpose: purpose} = ctx)
       when version == @version and
              byte_size(rest) >= llen + @iv_size + @tag_size do
     <<label::binary-size(^llen), iv::binary-size(@iv_size), tag::binary-size(@tag_size),
       ct::binary>> = rest
 
-    case Map.fetch(keyring().keys, label) do
+    instance = instance(subject)
+
+    case Map.fetch(keyring!(instance).keys, label) do
       :error ->
         {:error, {:decrypt, {:unknown_key_label, label}}}
 
       {:ok, master} ->
-        key = derive_key(label, purpose, master)
+        key = derive_key(instance, label, purpose, master)
         aad = build_aad(version, label, ctx)
 
         case :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, ct, aad, tag, false) do
@@ -76,11 +84,11 @@ defmodule Sanctum.Cipher do
     end
   end
 
-  def decrypt(<<version::8, _::binary>>, _ctx) when version == @version,
+  def decrypt(_subject, <<version::8, _::binary>>, _ctx) when version == @version,
     do: {:error, {:decrypt, :truncated}}
 
-  def decrypt(bin, _ctx) when is_binary(bin), do: {:error, {:decrypt, :unknown_version}}
-  def decrypt(_, _ctx), do: {:error, {:decrypt, :invalid_input}}
+  def decrypt(_subject, bin, _ctx) when is_binary(bin), do: {:error, {:decrypt, :unknown_version}}
+  def decrypt(_subject, _, _ctx), do: {:error, {:decrypt, :invalid_input}}
 
   @doc """
   Extract the key label from an envelope without decrypting.
@@ -113,8 +121,8 @@ defmodule Sanctum.Cipher do
   def envelope(_), do: :error
 
   @doc "The current primary key label (the label new writes use)."
-  @spec primary_label() :: binary()
-  def primary_label, do: keyring().primary
+  @spec primary_label(Prima.Instance.t()) :: binary()
+  def primary_label(%Prima.Instance{} = instance), do: keyring!(instance).primary
 
   @doc """
   This CYFR's installation key, `{public, private}`: the Ed25519 key it
@@ -122,33 +130,34 @@ defmodule Sanctum.Cipher do
   (`Sanctum.DeviceCerts`), and nothing else. It is held in the keyring:
   its 32-byte seed is derived from the primary key under the frame
   `installation`, as every purpose's key is (`derive_key/3`), so every
-  member of a cell holds the same key, and nothing is stored. A keyring
+  opening of the CYFR holds the same key, and nothing is stored. A keyring
   whose primary changes signs and verifies under a new key from then on:
   a certificate signed before no longer verifies, and its device renews
   through its channel by the key its paired client stores.
   """
-  @spec installation_key() :: {binary(), binary()}
-  def installation_key do
-    keyring = keyring()
+  @spec installation_key(Prima.Instance.t()) :: {binary(), binary()}
+  def installation_key(%Prima.Instance{} = instance) do
+    keyring = keyring!(instance)
     label = keyring.primary
-    seed = derive_key(label, :installation, Map.fetch!(keyring.keys, label))
+    seed = derive_key(instance, label, :installation, Map.fetch!(keyring.keys, label))
     :crypto.generate_key(:eddsa, :ed25519, seed)
   end
 
   @doc """
-  The resolved keyring (`:sanctum, :crypto_keyring`), pinned at boot.
-  Raises when read before that resolution — a sealed row must never be
-  touched with a guessed key, so an absent keyring is a crash and never a
-  default.
+  The keyring of `instance`, as its opening handed it over
+  (`Sanctum.open/2`). Raises, naming the CYFR's id alone, when it handed
+  none over or its opening ended: a sealed row must never be touched with
+  a guessed key, so an absent keyring is a crash and never a default.
   """
-  @spec keyring!() :: map()
-  def keyring!, do: Application.fetch_env!(:sanctum, :crypto_keyring)
+  @spec keyring!(Prima.Instance.t()) :: map()
+  def keyring!(%Prima.Instance{} = instance), do: Sanctum.Values.fetch!(instance).keyring
 
   # ============================================================================
   # Internal
   # ============================================================================
 
-  defp keyring, do: keyring!()
+  defp instance(%Prima.Instance{} = instance), do: instance
+  defp instance(%Prima.Actor{instance: %Prima.Instance{} = instance}), do: instance
 
   # Length-prefixed framing of the full identifying tuple. Absent fields frame
   # as "" so the AAD is well-defined and identical across encrypt/decrypt for
@@ -177,30 +186,22 @@ defmodule Sanctum.Cipher do
     end
   end
 
-  # Per-(label, purpose) key, memoized. The keyring is fixed for the VM
-  # lifetime (set at boot; a rotation is an explicit redeploy), so a process-
-  # global cache is safe and avoids re-running PBKDF2 on every operation.
-  defp derive_key(label, purpose, master) do
-    pt_key = {__MODULE__, :dk, label, purpose}
+  # Per-(label, purpose) key of one CYFR's activation, memoized
+  # (`Sanctum.Values.derived/4`): an activation's keyring is fixed for its
+  # life (a rotation is a new opening), so the memo is safe and avoids
+  # re-running PBKDF2 on every operation, and it goes with the activation.
+  defp derive_key(instance, label, purpose, master) do
+    Sanctum.Values.derived(instance, label, purpose, fn ->
+      # The derivation info string is part of every encrypted blob's key contract.
+      # Changing it requires re-encryption of all affected blobs.
+      #
+      # Key labels are bound through AAD, not key derivation. Duplicate master
+      # material under different labels is rejected at boot.
+      info = "cyfr-cipher-v1|" <> Atom.to_string(purpose)
 
-    case :persistent_term.get(pt_key, :miss) do
-      {^master, dk} ->
-        dk
-
-      _ ->
-        # Memoize by master material so a changed key cannot reuse a stale result.
-        # The derivation info string is part of every encrypted blob's key contract.
-        # Changing it requires re-encryption of all affected blobs.
-        #
-        # Key labels are bound through AAD, not key derivation. Duplicate master
-        # material under different labels is rejected at boot.
-        info = "cyfr-cipher-v1|" <> Atom.to_string(purpose)
-
-        # The fixed iteration count is part of key derivation. Changing it requires
-        # re-encrypting existing blobs.
-        dk = :crypto.pbkdf2_hmac(:sha256, master, info, @default_iterations, @key_len)
-        :persistent_term.put(pt_key, {master, dk})
-        dk
-    end
+      # The fixed iteration count is part of key derivation. Changing it requires
+      # re-encrypting existing blobs.
+      :crypto.pbkdf2_hmac(:sha256, master, info, @default_iterations, @key_len)
+    end)
   end
 end

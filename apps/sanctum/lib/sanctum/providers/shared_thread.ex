@@ -187,67 +187,68 @@ defmodule Sanctum.Providers.SharedThread do
   def handle(_ctx, _args), do: {:error, :action_missing}
 
   defp act(ctx, %{"action" => "create", "title" => title}),
-    do: SharedThreads.create(ctx.user_id, title)
+    do: SharedThreads.create(ctx.instance, ctx.user_id, title)
 
   defp act(ctx, %{"action" => "pair", "user" => other}) when is_binary(other),
-    do: SharedThreads.pair(ctx.user_id, other)
+    do: SharedThreads.pair(ctx.instance, ctx.user_id, other)
 
-  defp act(ctx, %{"action" => "get", "thread" => id}), do: SharedThreads.get(ctx.user_id, id)
+  defp act(ctx, %{"action" => "get", "thread" => id}),
+    do: SharedThreads.get(ctx.instance, ctx.user_id, id)
 
   defp act(ctx, %{"action" => "list"}) do
-    with {:ok, threads} <- SharedThreads.list(ctx.user_id),
+    with {:ok, threads} <- SharedThreads.list(ctx.instance, ctx.user_id),
          do: {:ok, %{threads: threads, count: length(threads)}}
   end
 
   defp act(ctx, %{"action" => "rename", "thread" => id, "title" => title}),
-    do: SharedThreads.rename(ctx.user_id, id, title)
+    do: SharedThreads.rename(ctx.instance, ctx.user_id, id, title)
 
   defp act(ctx, %{"action" => "archive", "thread" => id}),
-    do: SharedThreads.archive(ctx.user_id, id)
+    do: SharedThreads.archive(ctx.instance, ctx.user_id, id)
 
   defp act(ctx, %{"action" => "unarchive", "thread" => id}),
-    do: SharedThreads.unarchive(ctx.user_id, id)
+    do: SharedThreads.unarchive(ctx.instance, ctx.user_id, id)
 
   defp act(ctx, %{"action" => "leave", "thread" => id}) do
-    with {:ok, %{ended: ended}} <- SharedThreads.leave(ctx.user_id, id),
+    with {:ok, %{ended: ended}} <- SharedThreads.leave(ctx.instance, ctx.user_id, id),
          do: {:ok, %{thread: id, state: "left", ended: ended}}
   end
 
   defp act(ctx, %{"action" => "people", "thread" => id}) do
-    with {:ok, people} <- SharedThreads.people(ctx.user_id, id),
+    with {:ok, people} <- SharedThreads.people(ctx.instance, ctx.user_id, id),
          do: {:ok, %{thread: id, people: people, count: length(people)}}
   end
 
   defp act(ctx, %{"action" => "add", "thread" => id} = args) do
     with {:ok, target} <- add_target(args),
-         {:ok, :added} <- SharedThreads.add(ctx.user_id, id, target),
+         {:ok, :added} <- SharedThreads.add(ctx.instance, ctx.user_id, id, target),
          do: {:ok, %{thread: id, person: Map.new(target), state: "added"}}
   end
 
   defp act(ctx, %{"action" => "remove", "thread" => id} = args) do
     with {:ok, target} <- target(args, "user_id or identifier"),
-         :ok <- SharedThreads.remove(ctx.user_id, id, target),
+         :ok <- SharedThreads.remove(ctx.instance, ctx.user_id, id, target),
          do: {:ok, %{thread: id, person: Map.new(target), state: "removed"}}
   end
 
   defp act(ctx, %{"action" => "withdraw", "thread" => id, "identifier" => identifier}) do
-    with :ok <- SharedThreads.withdraw(ctx.user_id, id, String.trim(identifier)),
+    with :ok <- SharedThreads.withdraw(ctx.instance, ctx.user_id, id, String.trim(identifier)),
          do: {:ok, %{thread: id, identifier: identifier, state: "withdrawn"}}
   end
 
   defp act(ctx, %{"action" => "post", "thread" => id, "content" => content}),
-    do: SharedThreads.post(ctx.user_id, id, content)
+    do: SharedThreads.post(ctx.instance, ctx.user_id, id, content)
 
   defp act(ctx, %{"action" => "messages", "thread" => id} = args) do
     opts = [after_seq: Map.get(args, "after_seq", 0), limit: Map.get(args, "limit", 500)]
 
-    with {:ok, messages} <- SharedThreads.messages(ctx.user_id, id, opts),
+    with {:ok, messages} <- SharedThreads.messages(ctx.instance, ctx.user_id, id, opts),
          do: {:ok, %{thread: id, messages: messages, count: length(messages)}}
   end
 
   defp act(ctx, %{"action" => "attach", "thread" => id, "files" => files} = args) do
     with {:ok, files} <- decode_files(files),
-         do: SharedThreads.post(ctx.user_id, id, Map.get(args, "content"), files)
+         do: SharedThreads.post(ctx.instance, ctx.user_id, id, Map.get(args, "content"), files)
   end
 
   defp act(_ctx, %{"action" => action})

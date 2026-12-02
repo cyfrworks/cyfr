@@ -21,7 +21,12 @@ defmodule Arca.Retention.Executions do
     opts = [athanor_id: athanor]
 
     if dry_run,
-      do: Arca.Execution.count_stale(keep, opts),
-      else: ExecutionRows.delete(actor, fn -> Arca.Execution.stale_ids(keep, opts) end, opts)
+      do: Arca.Execution.count_stale(actor.instance, keep, opts),
+      else:
+        ExecutionRows.delete(
+          actor,
+          fn -> Arca.Execution.stale_ids(actor.instance, keep, opts) end,
+          opts
+        )
   end
 end

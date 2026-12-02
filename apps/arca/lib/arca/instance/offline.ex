@@ -190,8 +190,13 @@ defmodule Arca.Instance.Offline do
   `:held_elsewhere` while another holder's lease stands, `:wrong_instance`
   for a file of another CYFR.
 
-  `fun` is handed the slot this call holds (`Arca.ControlPlane.slot()`,
-  its `owner` this call's activation), and every write it makes names
+  `fun` is handed the instance this call holds the file as, the CYFR
+  `instance_id` under an activation of this call's own, and the slot it
+  holds (`Arca.ControlPlane.slot/1`'s shape, its `owner` that
+  activation). `fun` runs bound to the file under that instance
+  (`Arca.Instance.bound/3`), so an Arca function given an actor of it, or
+  it, reaches this file and no other; it is open nowhere else, so nothing
+  outside `fun` reaches it as that instance. Every write `fun` makes names
   that slot to its transaction, which verifies it
   (`Arca.ControlPlane.verify_held/1`) and writes nothing once the row is
   another's or its lease has run out. The slot is the take's: a renewal
@@ -205,26 +210,29 @@ defmodule Arca.Instance.Offline do
   release's, and `fun`'s answer is not returned: the row stands until its
   lease runs out (15 s), and a start before then is refused once.
   """
-  @spec with_file(Target.t(), Prima.Instance.id(), (Arca.ControlPlane.slot() -> result)) ::
+  @spec with_file(
+          Target.t(),
+          Prima.Instance.id(),
+          (Prima.Instance.t(), Arca.ControlPlane.slot() -> result)
+        ) ::
           {:ok, result} | {:error, refusal()}
         when result: term()
   def with_file(%Target{database: database}, instance_id, fun)
-      when is_binary(instance_id) and is_function(fun, 1) do
+      when is_binary(instance_id) and is_function(fun, 2) do
     with :ok <- Arca.Instance.check_file(instance_id, database, :held) do
-      Arca.Instance.on_own_repo(database, fn repo ->
-        held(repo, Prima.Instance.new_activation(), fun)
-      end)
+      instance = %Prima.Instance{id: instance_id, activation: Prima.Instance.new_activation()}
+      Arca.Instance.on_own_repo(database, fn repo -> held(repo, instance, fun) end)
     end
   end
 
-  defp held(repo, activation, fun) do
+  defp held(repo, %Prima.Instance{activation: activation} = instance, fun) do
     case Arca.ControlPlane.take_row(Atom.to_string(node()), activation, @lease_ms) do
       {:ok, slot} ->
         renewer = renew(repo, slot)
 
         answer =
           try do
-            fun.(slot)
+            Arca.Instance.bound(repo, instance, fn -> fun.(instance, slot) end)
           catch
             kind, reason ->
               _ = give_up(renewer)

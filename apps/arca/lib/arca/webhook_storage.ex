@@ -67,15 +67,17 @@ defmodule Arca.WebhookStorage do
   `args_template`, `description`, `rate_limit`, `created_by`.
 
   `opts` may name the issuance the secret is written under (`lock:` and
-  `verify:`, `Arca.SecurityTransitions.Issuance.held/2`): the row is then
+  `verify:`, `Arca.SecurityTransitions.Issuance.held/3`): the row is then
   inserted in that transaction, once the caller's standing rows are
   locked and its policy agrees, and a refusal writes nothing. Either way
   it is written only by a server that still owns its slot, and a stale
   server writes nothing (`{:error, :not_owner}`).
   """
-  @spec create_webhook(map(), keyword()) :: :ok | {:error, term()}
-  def create_webhook(attrs, opts \\ []) when is_list(opts) do
-    case Arca.SecurityTransitions.Issuance.held(opts, fn -> insert_webhook(attrs) end) do
+  @spec create_webhook(Prima.Instance.t(), map(), keyword()) :: :ok | {:error, term()}
+  def create_webhook(%Prima.Instance{} = instance, attrs, opts \\ []) when is_list(opts) do
+    insert = fn -> insert_webhook(attrs) end
+
+    case Arca.SecurityTransitions.Issuance.held(instance, opts, insert) do
       {:ok, :inserted} -> :ok
       {:error, _reason} = refusal -> refusal
     end
@@ -132,11 +134,12 @@ defmodule Arca.WebhookStorage do
   > (`secret_encrypted`). Callers MUST NOT log or serialize the whole row;
   > decrypt only what is needed for signature verification.
   """
-  @spec get_by_slug(String.t()) :: {:ok, map()} | {:error, :not_found | :database_error}
+  @spec get_by_slug(Prima.Instance.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :database_error | :instance_closed}
   # arca:unscoped-ok the slug IS the public address a sender posts to; the
   # athanor is read off the row and every later step is scoped by it.
-  def get_by_slug(slug) when is_binary(slug) do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.get_by_slug", fn ->
+  def get_by_slug(%Prima.Instance{} = instance, slug) when is_binary(slug) do
+    Arca.Repo.Errors.on_file(instance, "WebhookStorage.get_by_slug", fn ->
       query = from(w in Webhook, where: w.slug == ^slug and w.suspended == false, limit: 1)
 
       case Arca.Repo.one(query) do
@@ -151,10 +154,10 @@ defmodule Arca.WebhookStorage do
   Look up a webhook by name within an athanor. Excludes disabled rows.
   """
   @spec get_by_name(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
-  def get_by_name(%Prima.Actor{athanor_id: athanor_id}, name)
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get_by_name(%Prima.Actor{athanor_id: athanor_id} = actor, name)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.get_by_name", fn ->
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.get_by_name", fn ->
       query =
         from(w in Webhook, where: w.name == ^name and w.enabled == ^true, limit: 1)
         |> where_athanor(athanor_id)
@@ -178,9 +181,9 @@ defmodule Arca.WebhookStorage do
   path uses `get_by_slug`/`get_by_name`, which do load the secret).
   """
   @spec list_webhooks(Prima.Actor.t()) :: {:ok, [map()]} | {:error, term()}
-  def list_webhooks(%Prima.Actor{athanor_id: athanor_id})
+  def list_webhooks(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.list_webhooks", fn ->
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.list_webhooks", fn ->
       query =
         from(w in Webhook,
           where: w.enabled == ^true,
@@ -220,10 +223,11 @@ defmodule Arca.WebhookStorage do
   Refuses `{:error, :no_fields}` when `fields` names none of them.
   """
   @spec update_webhook(Prima.Actor.t(), String.t(), map()) ::
-          :ok | {:error, :no_athanor | :no_fields | :not_found | :database_error}
-  def update_webhook(%Prima.Actor{athanor_id: athanor_id}, name, fields)
+          :ok
+          | {:error, :no_athanor | :no_fields | :not_found | :database_error | :instance_closed}
+  def update_webhook(%Prima.Actor{athanor_id: athanor_id} = actor, name, fields)
       when is_binary(athanor_id) and athanor_id != "" and is_map(fields) do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.update_webhook", fn ->
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.update_webhook", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       allowed =
@@ -263,10 +267,10 @@ defmodule Arca.WebhookStorage do
   Soft-disable a webhook. Returns `{:error, :not_found}` if no enabled row matches.
   """
   @spec set_disabled(Prima.Actor.t(), String.t()) ::
-          :ok | {:error, :no_athanor | :not_found | :database_error}
-  def set_disabled(%Prima.Actor{athanor_id: athanor_id}, name)
+          :ok | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def set_disabled(%Prima.Actor{athanor_id: athanor_id} = actor, name)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.set_disabled", fn ->
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.set_disabled", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       query =
@@ -290,10 +294,10 @@ defmodule Arca.WebhookStorage do
   not the athanor's, is skipped.
   """
   @spec disable_all(Prima.Actor.t(), [String.t()]) ::
-          {:ok, [String.t()]} | {:error, :no_athanor | :database_error}
-  def disable_all(%Prima.Actor{athanor_id: athanor_id}, ids)
+          {:ok, [String.t()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def disable_all(%Prima.Actor{athanor_id: athanor_id} = actor, ids)
       when is_binary(athanor_id) and athanor_id != "" and is_list(ids) do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.disable_all", fn ->
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.disable_all", fn ->
       Arca.Repo.transaction(fn ->
         now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
@@ -327,26 +331,26 @@ defmodule Arca.WebhookStorage do
   the other one just installed.
 
   `opts` may name the issuance the new secret is written under, as at
-  `create_webhook/2`.
+  `create_webhook/3`.
   """
   @spec rotate_secret(Prima.Actor.t(), String.t(), binary(), DateTime.t(), keyword()) ::
           :ok | {:error, term()}
   def rotate_secret(actor, name, new_secret_encrypted, previous_expires_at, opts \\ [])
 
   def rotate_secret(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         name,
         new_secret_encrypted,
         previous_expires_at,
         opts
       )
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.rotate_secret", fn ->
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.rotate_secret", fn ->
       rotate = fn ->
         rotate_row(athanor_id, name, new_secret_encrypted, previous_expires_at)
       end
 
-      case Arca.SecurityTransitions.Issuance.held(opts, rotate) do
+      case Arca.SecurityTransitions.Issuance.held(actor.instance, opts, rotate) do
         {:ok, :rotated} -> :ok
         {:error, _reason} = refusal -> refusal
       end
@@ -399,10 +403,10 @@ defmodule Arca.WebhookStorage do
   before it is asked.
   """
   @spec get_created_webhook(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
-  def get_created_webhook(%Prima.Actor{athanor_id: athanor_id}, user_id, id)
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get_created_webhook(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("WebhookStorage.get_created_webhook", fn ->
+    Arca.Repo.Errors.on_file(actor, "WebhookStorage.get_created_webhook", fn ->
       query =
         from(w in Webhook,
           where: w.id == ^id and w.created_by == ^user_id,
@@ -437,16 +441,16 @@ defmodule Arca.WebhookStorage do
           {:ok, map()}
           | {:error,
              :no_athanor | :not_found | :revoked | :not_suspended | :database_error | term()}
-  def reenable(%Prima.Actor{athanor_id: athanor_id}, user_id, webhook_id, opts)
+  def reenable(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, webhook_id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and
              is_binary(webhook_id) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
     # Under the live ownership fence, as every write of this server is
-    # (`Arca.Repo.owned/2`): a server whose slot was taken over writes
+    # (`Arca.Repo.owned/3`): a server whose slot was taken over writes
     # nothing and answers `:not_owner`. The person first, then the row,
     # the order every re-enabling write takes.
-    Arca.Repo.owned("Arca.WebhookStorage.reenable", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.WebhookStorage.reenable", fn ->
       _locked = Arca.DirectoryHeads.lock_person!(user_id)
       reenable_row(athanor_id, user_id, webhook_id, verify)
     end)

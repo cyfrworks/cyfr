@@ -9,8 +9,8 @@ defmodule Sanctum.Tenancy.Users do
   A row is written only by an admission (`Sanctum.Newcomer`), together
   with the person's identity row; the door, invited shared-thread seats
   and per-person preferences key off it. The person's identifier is on
-  that identity row, never on the `users` row (`identifier/1`).
-  `deny/1` and `allow/1` are the operator's eject and re-admit: a denied
+  that identity row, never on the `users` row (`identifier/2`).
+  `deny/2` and `allow/2` are the operator's eject and re-admit: a denied
   person loses their sessions and API keys, their own athanor is archived
   (nothing deleted), their seats in shared threads are removed and the
   invitations their identifier was still holding there are withdrawn;
@@ -36,10 +36,11 @@ defmodule Sanctum.Tenancy.Users do
   The person a person identifier names here, by their identity row
   (`Arca.PersonIdentities.lookup_identifier/2`).
   """
-  @spec get_by_identifier(String.t()) :: {:ok, user()} | {:error, :not_found | :database_error}
-  def get_by_identifier(identifier) when is_binary(identifier) do
-    case Arca.PersonIdentities.lookup_identifier(server(), identifier) do
-      {:ok, %{user_id: user_id}} -> get(user_id)
+  @spec get_by_identifier(Prima.Instance.t(), String.t()) ::
+          {:ok, user()} | {:error, :not_found | :database_error}
+  def get_by_identifier(instance, identifier) when is_binary(identifier) do
+    case Arca.PersonIdentities.lookup_identifier(server(instance), identifier) do
+      {:ok, %{user_id: user_id}} -> get(instance, user_id)
       {:error, :not_found} -> {:error, :not_found}
       {:error, _unanswered} -> {:error, :database_error}
     end
@@ -51,15 +52,16 @@ defmodule Sanctum.Tenancy.Users do
   carry: `{:ok, identifier}`, or `{:error, :not_found}` for a person with
   no identity row.
   """
-  @spec identifier(String.t()) ::
+  @spec identifier(Prima.Instance.t(), String.t()) ::
           {:ok, String.t() | nil} | {:error, :not_found | :cross_tenant | :database_error}
-  def identifier(user_id) when is_binary(user_id) do
-    with {:ok, row} <- Arca.PersonIdentities.get(server(), user_id),
+  def identifier(instance, user_id) when is_binary(user_id) do
+    with {:ok, row} <- Arca.PersonIdentities.get(server(instance), user_id),
          do: {:ok, row.identifier}
   end
 
-  @spec get(String.t()) :: {:ok, user()} | {:error, :not_found | :database_error}
-  def get(id), do: Arca.Users.get(server(), id)
+  @spec get(Prima.Instance.t(), String.t()) ::
+          {:ok, user()} | {:error, :not_found | :database_error}
+  def get(instance, id), do: Arca.Users.get(server(instance), id)
 
   @doc """
   How a person is named to other people: their display name, else their
@@ -72,11 +74,11 @@ defmodule Sanctum.Tenancy.Users do
   harness prefixing a turn's lines by who said them, a pair named after
   the other person, and the console naming people.
   """
-  @spec display_name(String.t() | nil) :: String.t()
-  def display_name(nil), do: "someone"
+  @spec display_name(Prima.Instance.t(), String.t() | nil) :: String.t()
+  def display_name(_instance, nil), do: "someone"
 
-  def display_name(user_id) when is_binary(user_id) do
-    case get(user_id) do
+  def display_name(instance, user_id) when is_binary(user_id) do
+    case get(instance, user_id) do
       {:ok, user} -> named(user)
       {:error, _unread} -> "someone"
     end
@@ -84,15 +86,15 @@ defmodule Sanctum.Tenancy.Users do
 
   @doc """
   How a person is named where their address must not travel, to a reader
-  CYFR does not run (a canvas's stream): `display_name/1`'s reading
+  CYFR does not run (a canvas's stream): `display_name/2`'s reading
   without the email, so their display name, else `@` and their recorded
   name, else "someone".
   """
-  @spec public_name(String.t() | nil) :: String.t()
-  def public_name(nil), do: "someone"
+  @spec public_name(Prima.Instance.t(), String.t() | nil) :: String.t()
+  def public_name(_instance, nil), do: "someone"
 
-  def public_name(user_id) when is_binary(user_id) do
-    case get(user_id) do
+  def public_name(instance, user_id) when is_binary(user_id) do
+    case get(instance, user_id) do
       {:ok, user} -> user |> Map.put(:email, nil) |> named()
       {:error, _unread} -> "someone"
     end
@@ -114,42 +116,45 @@ defmodule Sanctum.Tenancy.Users do
   domains that ask it cannot drift from the row that answers. A store that
   cannot answer is false.
   """
-  @spec own_athanor?(String.t() | nil, String.t() | nil) :: boolean()
-  def own_athanor?(user_id, athanor_id) when is_binary(user_id) and is_binary(athanor_id) do
-    match?({:ok, %{owner_user_id: ^user_id}}, Athanors.get(athanor_id))
+  @spec own_athanor?(Prima.Instance.t(), String.t() | nil, String.t() | nil) :: boolean()
+  def own_athanor?(instance, user_id, athanor_id)
+      when is_binary(user_id) and is_binary(athanor_id) do
+    match?({:ok, %{owner_user_id: ^user_id}}, Athanors.get(instance, athanor_id))
   end
 
-  def own_athanor?(_user_id, _athanor_id), do: false
+  def own_athanor?(_instance, _user_id, _athanor_id), do: false
 
   @doc "The identity whose cyfr.run namespace this is, if any."
-  @spec get_by_namespace(String.t()) :: {:ok, user()} | {:error, :not_found | :database_error}
-  def get_by_namespace(namespace) when is_binary(namespace) and namespace != "",
-    do: Arca.Users.get_by_namespace(server(), namespace)
+  @spec get_by_namespace(Prima.Instance.t(), String.t()) ::
+          {:ok, user()} | {:error, :not_found | :database_error}
+  def get_by_namespace(instance, namespace) when is_binary(namespace) and namespace != "",
+    do: Arca.Users.get_by_namespace(server(instance), namespace)
 
   @doc """
   The people carrying the platform administrator's mark, oldest mark
   first. A display read: an outage reads as none.
   """
-  @spec platform_admins() :: [user()]
-  def platform_admins, do: rows_or_empty(Arca.Users.platform_admins(server()))
+  @spec platform_admins(Prima.Instance.t()) :: [user()]
+  def platform_admins(instance), do: rows_or_empty(Arca.Users.platform_admins(server(instance)))
 
   @doc """
   Mark the person `user` as a platform administrator, by the administrator
   `by` (`Arca.Users.set_platform_admin/4`), writing their identifier's
   allow in the same transaction, since a person admitted through `*` has
-  none and every administrator's allow stays (`Sanctum.Door.Store.remove/1`).
+  none and every administrator's allow stays (`Sanctum.Door.Store.remove/2`).
   A deny of the person or of their identifier refuses it
   (`{:door, :denied}`), as one of a person with no account does
   (`:no_account`); `by` no longer able to act as an administrator is
   refused `:not_admin`.
   """
-  @spec mark_platform_admin(user(), String.t()) :: {:ok, user()} | {:error, term()}
-  def mark_platform_admin(%{id: user_id}, by) when is_binary(by) do
-    with {:ok, identifier} <- account_identifier(user_id),
+  @spec mark_platform_admin(Prima.Instance.t(), user(), String.t()) ::
+          {:ok, user()} | {:error, term()}
+  def mark_platform_admin(instance, %{id: user_id}, by) when is_binary(by) do
+    with {:ok, identifier} <- account_identifier(instance, user_id),
          do:
-           Arca.Users.set_platform_admin(server(), user_id, true,
+           Arca.Users.set_platform_admin(server(instance), user_id, true,
              by: by,
-             also: &admin_allowed(&1, identifier, by)
+             also: &admin_allowed(instance, &1, identifier, by)
            )
   end
 
@@ -161,23 +166,25 @@ defmodule Sanctum.Tenancy.Users do
   capability once the context is next established (`Sanctum.Caller`'s
   memo).
   """
-  @spec clear_platform_admin(user(), String.t()) :: {:ok, user()} | {:error, term()}
-  def clear_platform_admin(%{id: user_id}, by) when is_binary(by),
-    do: relinked(Arca.Users.set_platform_admin(server(), user_id, false, by: by))
+  @spec clear_platform_admin(Prima.Instance.t(), user(), String.t()) ::
+          {:ok, user()} | {:error, term()}
+  def clear_platform_admin(instance, %{id: user_id}, by) when is_binary(by),
+    do:
+      relinked(instance, Arca.Users.set_platform_admin(server(instance), user_id, false, by: by))
 
   # A person's standing changed once it committed: the link reads every
-  # connected peer again (`Sanctum.Link.changed_all/0`), since their
+  # connected peer again (`Sanctum.Link.changed_all/1`), since their
   # installations stand on it and the private invitations they issued on
   # their standing and mark. A mark given ends no one's standing.
-  defp relinked({:ok, _changed} = committed) do
-    :ok = Sanctum.Link.changed_all()
+  defp relinked(instance, {:ok, _changed} = committed) do
+    :ok = Sanctum.Link.changed_all(instance)
     committed
   end
 
-  defp relinked(refused), do: refused
+  defp relinked(_instance, refused), do: refused
 
-  defp account_identifier(user_id) do
-    case identifier(user_id) do
+  defp account_identifier(instance, user_id) do
+    case identifier(instance, user_id) do
       {:ok, identifier} -> {:ok, identifier}
       {:error, :not_found} -> {:error, :no_account}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -186,12 +193,12 @@ defmodule Sanctum.Tenancy.Users do
 
   # Inside the marking, under the administrators' lock it took first: a
   # deny of the person by their id, written under that same lock
-  # (`Sanctum.Door.Store.deny/4`), is read once it committed, and a deny
+  # (`Sanctum.Door.Store.deny/5`), is read once it committed, and a deny
   # of their identifier is the row the allow will not overwrite.
-  defp admin_allowed(%{id: user_id} = user, identifier, by) do
-    with {:ok, false} <- Sanctum.Door.Store.denied(user_id, nil),
+  defp admin_allowed(instance, %{id: user_id} = user, identifier, by) do
+    with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, nil),
          {:ok, _entry} <-
-           Sanctum.Door.Store.allow_unless_denied("identifier", identifier, by,
+           Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, by,
              note: "administrator",
              label: user[:namespace]
            ) do
@@ -207,11 +214,11 @@ defmodule Sanctum.Tenancy.Users do
   Everyone the server knows, newest first. A platform view, paged with
   `limit:` (default and ceiling `Arca.Users.max_page/0`) and `offset:`.
   """
-  @spec list(keyword()) :: [user()]
-  def list(opts \\ []) do
+  @spec list(Prima.Instance.t(), keyword()) :: [user()]
+  def list(instance, opts \\ []) do
     # Deliberate default: the operator's people page — a display read that
     # decides nothing; an outage renders an empty page, not a refusal.
-    rows_or_empty(Arca.Users.list(server(), opts))
+    rows_or_empty(Arca.Users.list(server(instance), opts))
   end
 
   @doc """
@@ -224,9 +231,9 @@ defmodule Sanctum.Tenancy.Users do
   walk. Answers `{:ok, rows}` or the store's refusal: a read that decides
   who may be named is never answered with nobody.
   """
-  @spec list_by_id(keyword()) :: {:ok, [user()]} | {:error, term()}
-  def list_by_id(opts \\ []) when is_list(opts),
-    do: Arca.Users.list(server(), Keyword.put(opts, :order, :id))
+  @spec list_by_id(Prima.Instance.t(), keyword()) :: {:ok, [user()]} | {:error, term()}
+  def list_by_id(instance, opts \\ []) when is_list(opts),
+    do: Arca.Users.list(server(instance), Keyword.put(opts, :order, :id))
 
   @doc """
   Record the person's cyfr.run namespace once it is known. This row is what
@@ -235,12 +242,12 @@ defmodule Sanctum.Tenancy.Users do
   alone (`Arca.Users.set_namespace/3`): a member whose slot was taken
   meanwhile is refused `:not_owner` and records nothing.
   """
-  @spec set_namespace(user(), String.t()) :: {:ok, user()} | {:error, term()}
-  def set_namespace(%{namespace: ns} = user, ns), do: {:ok, user}
+  @spec set_namespace(Prima.Instance.t(), user(), String.t()) :: {:ok, user()} | {:error, term()}
+  def set_namespace(_instance, %{namespace: ns} = user, ns), do: {:ok, user}
 
-  def set_namespace(%{id: user_id}, namespace) when is_binary(namespace) do
-    with {:ok, updated} <- Arca.Users.set_namespace(server(), user_id, namespace) do
-      Sanctum.Namespace.invalidate(updated.id)
+  def set_namespace(instance, %{id: user_id}, namespace) when is_binary(namespace) do
+    with {:ok, updated} <- Arca.Users.set_namespace(server(instance), user_id, namespace) do
+      Sanctum.Namespace.invalidate(instance, updated.id)
       {:ok, updated}
     end
   end
@@ -266,9 +273,9 @@ defmodule Sanctum.Tenancy.Users do
   read and write (`Arca.Users.merge_prefs/3`), so a concurrent write of
   another key is kept.
   """
-  @spec put_prefs(user(), map()) :: {:ok, user()} | {:error, term()}
-  def put_prefs(%{id: user_id}, patch) when is_map(patch),
-    do: Arca.Users.merge_prefs(server(), user_id, patch)
+  @spec put_prefs(Prima.Instance.t(), user(), map()) :: {:ok, user()} | {:error, term()}
+  def put_prefs(instance, %{id: user_id}, patch) when is_map(patch),
+    do: Arca.Users.merge_prefs(server(instance), user_id, patch)
 
   @doc """
   Eject a person from this server, as one transaction
@@ -281,7 +288,7 @@ defmodule Sanctum.Tenancy.Users do
   commits or none of it does, and a failure is answered, never reported
   as an eject: a member that does not hold its slot is answered
   `:not_owner` and changes nothing. The door entry that keeps them out is written by the
-  caller (`Sanctum.Door.Store.deny/4`).
+  caller (`Sanctum.Door.Store.deny/5`).
 
   After the commit, and only from what it returned: the removed sessions'
   established contexts are dropped and their revocation announced, the
@@ -292,21 +299,22 @@ defmodule Sanctum.Tenancy.Users do
   Denying a person already
   denied re-runs the retirement and checks it.
   """
-  @spec deny(user()) :: {:ok, user()} | {:error, term()}
-  def deny(%{id: user_id} = user) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+  @spec deny(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
+  def deny(instance, %{id: user_id} = user) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
          {:ok, change} <-
-           Arca.SecurityTransitions.deny_user(server(), user_id,
+           Arca.SecurityTransitions.deny_user(server(instance), user_id,
              slot: slot,
              verify: fn _rows -> :ok end
            ) do
-      Sanctum.Session.announce_revoked(user_id, change.revoked_session_hashes, :denied)
-      {:ok, _change} = relinked({:ok, change})
-      Athanors.announce_archived(change.archived_athanor_ids, change)
-      Sanctum.Shares.announce_each(nil, :revoked, change.revoked_share_ids)
-      Sanctum.SharedThreads.announce_denied(user_id, change)
+      Sanctum.Session.announce_revoked(instance, user_id, change.revoked_session_hashes, :denied)
+      {:ok, _change} = relinked(instance, {:ok, change})
+      Athanors.announce_archived(instance, change.archived_athanor_ids, change)
+      Sanctum.Shares.announce_each(instance, nil, :revoked, change.revoked_share_ids)
+      Sanctum.SharedThreads.announce_denied(instance, user_id, change)
 
       :telemetry.execute([:cyfr, :sanctum, :door, :denied], %{count: 1}, %{
+        instance: instance,
         user_id: user_id,
         email: user.email
       })
@@ -316,7 +324,7 @@ defmodule Sanctum.Tenancy.Users do
   end
 
   @doc """
-  Reverse `deny/1` at the door, as one transaction
+  Reverse `deny/2` at the door, as one transaction
   (`Arca.SecurityTransitions.allow_user/3`): the person may sign in again,
   their own athanor is reopened — subject to the server's athanor cap,
   whose refusal leaves them denied, as a member that does not hold its
@@ -328,15 +336,15 @@ defmodule Sanctum.Tenancy.Users do
   cannot issue a credential after this: the person's generation moved
   twice.
   """
-  @spec allow(user()) :: {:ok, user()} | {:error, term()}
-  def allow(%{id: user_id} = user) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+  @spec allow(Prima.Instance.t(), user()) :: {:ok, user()} | {:error, term()}
+  def allow(instance, %{id: user_id} = user) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
          {:ok, change} <-
-           Arca.SecurityTransitions.allow_user(server(), user_id,
+           Arca.SecurityTransitions.allow_user(server(instance), user_id,
              slot: slot,
-             verify: &restorable/1
+             verify: &restorable(instance, &1)
            ) do
-      {:ok, _change} = relinked({:ok, change})
+      {:ok, _change} = relinked(instance, {:ok, change})
       {:ok, standing(user, change.user)}
     end
   end
@@ -346,10 +354,13 @@ defmodule Sanctum.Tenancy.Users do
   # count runs inside the transition, under the database's write lock
   # (`Arca.AthanorCensus`), so a reopen and a mint at the last place cannot
   # both land.
-  defp restorable(%{athanor: %{status: "archived"}}),
-    do: Sanctum.Tenancy.Caps.check_counted(:max_athanors, &Athanors.count/0)
+  defp restorable(instance, %{athanor: %{status: "archived"}}),
+    do:
+      Sanctum.Tenancy.Caps.check_counted(instance, :max_athanors, fn ->
+        Athanors.count(instance)
+      end)
 
-  defp restorable(_rows), do: :ok
+  defp restorable(_instance, _rows), do: :ok
 
   # The caller's person, carrying the standing the transition committed.
   defp standing(%{} = user, %{} = committed) do
@@ -365,7 +376,7 @@ defmodule Sanctum.Tenancy.Users do
   # stands: nothing else the caller's map carries reaches the write.
   # A person is not a row inside an athanor: the row is written before any
   # athanor exists and read from every one the person sits in.
-  defp server, do: Prima.Actor.system()
+  defp server(instance), do: Prima.Actor.system(instance)
 
   defp rows_or_empty({:ok, rows}), do: rows
   defp rows_or_empty({:error, _}), do: []

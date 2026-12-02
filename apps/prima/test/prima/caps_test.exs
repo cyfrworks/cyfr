@@ -52,7 +52,17 @@ defmodule Prima.CapsTest do
   alias Prima.CapsTest.Partial
   alias Prima.CapsTest.Stub
 
-  @actor %Actor{athanor_id: "ath_01a09fee", user_id: "usr_01a09fee", authenticated: true}
+  @instance %Prima.Instance{
+    id: Prima.Instance.new_id(),
+    activation: Prima.Instance.new_activation()
+  }
+
+  @actor %Actor{
+    instance: @instance,
+    athanor_id: "ath_01a09fee",
+    user_id: "usr_01a09fee",
+    authenticated: true
+  }
 
   setup do
     installed =
@@ -171,7 +181,7 @@ defmodule Prima.CapsTest do
     end
 
     test "the server's own actor is asked like any other caller" do
-      assert :ok = Caps.check_storage(Actor.system(), 1)
+      assert :ok = Caps.check_storage(Actor.system(@instance), 1)
       assert_received {:check_storage, system, 1}
       assert system.system
       assert system.scope == :platform
