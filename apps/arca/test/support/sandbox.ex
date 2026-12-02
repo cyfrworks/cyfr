@@ -24,10 +24,12 @@ defmodule Arca.Test.Sandbox do
   cannot answer.
 
   The owner's connection is the suite's opening's pool, addressed by what
-  `Arca.Instance.pool/2` answers, and the test's process is bound to the
+  `Arca.Instance.pool/2` answers, and the test's process is entered to the
   suite's CYFR for the rest of its life (`Arca.Instance.enter/2`), so a
-  test's own `Arca.Repo` calls reach the suite's file and no other. A test
-  of two CYFRs binds each call itself (`Cyfr.Test.Instances`).
+  test's own `Arca.Repo` calls reach the suite's file and no other; a call
+  with an actor of another CYFR binds that CYFR for its length. `owner!/2`
+  is an owner on any opening's pool, entering nothing: a test of two
+  CYFRs takes one on each (`Cyfr.Test.Instances`).
 
   This is the owner protocol and nothing else. `Cyfr.Test.Sandbox` builds
   on it: the umbrella's suite also has to lend the connection to the
@@ -46,10 +48,20 @@ defmodule Arca.Test.Sandbox do
   def start_owner!(tags \\ %{}) do
     instance = Arca.Test.SuiteBoot.instance()
     :ok = Arca.Instance.enter(instance)
+    owner!(instance, tags)
+  end
+
+  @doc """
+  A sandbox owner on `instance`'s main pool for the calling test, as
+  `start_owner!/1` takes one, `tags` alike, with the calling process
+  bound to nothing: its release is registered with the test's exit.
+  """
+  @spec owner!(Prima.Instance.t(), map()) :: pid()
+  def owner!(%Prima.Instance{} = instance, tags \\ %{}) do
     {:ok, pool} = Arca.Instance.pool(instance)
 
     shared? = not Map.get(tags, :async, false)
-    if shared?, do: await_writers(pool)
+    if shared?, do: await_writers(instance, pool)
 
     opts =
       tags |> Map.take([:ownership_timeout]) |> Map.to_list() |> Keyword.put(:shared, shared?)
@@ -73,9 +85,11 @@ defmodule Arca.Test.Sandbox do
   # write answers busy at once. So a sync test starts once no other
   # connection holds the write lock, taken and given back on a connection
   # outside the sandbox, which waits for it as any writer does.
-  defp await_writers(pool) do
-    Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fn ->
-      {:ok, :ok} = Arca.Repo.locking_transaction(fn -> :ok end)
+  defp await_writers(instance, pool) do
+    Arca.Instance.bind(instance, fn ->
+      Ecto.Adapters.SQL.Sandbox.unboxed_run(pool, fn ->
+        {:ok, :ok} = Arca.Repo.locking_transaction(fn -> :ok end)
+      end)
     end)
 
     :ok
