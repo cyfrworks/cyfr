@@ -127,7 +127,11 @@ defmodule Arca.Execution do
     service's boot; held here, the owner of the slot the admitting
     transaction verifies, `Arca.ControlPlane.claimant!/1`, which a
     `:boot_id` named must be, or admission is refused
-    `{:error, :not_owner}`), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
+    `{:error, :not_owner}`), `:claimant` (for an attempt dispatched to a
+    worker service, the activation the caller acts for, which must be the
+    owner of the slot the admitting transaction verifies, or admission is
+    refused `{:error, :not_owner}` with nothing written; absent, that owner
+    is taken), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
   - `:reservation` — `%{budget_id, cap}` to mint the root's reservation.
   - `:charge` — `%{reservation_id, id}` of the hold this child was
     charged under; the hold barrier stamps it admitted while it stands,
@@ -223,7 +227,8 @@ defmodule Arca.Execution do
 
   # The slot's owner, and the attempt's holder: the worker service's boot
   # where one is named, else that owner. Rolls back `:not_owner` where
-  # this opening holds no slot, or a `:boot_id` held here is not its owner.
+  # this opening holds no slot, or a `:boot_id` held here, or the
+  # `:claimant` a dispatched admission acts for, is not its owner.
   # arca:db-raise-ok inside admit's transaction
   defp holder!(opts) do
     case Keyword.get(opts, :service_id) do
@@ -232,7 +237,7 @@ defmodule Arca.Execution do
         {owner, owner}
 
       _service ->
-        owner = Arca.ControlPlane.claimant!(nil)
+        owner = Arca.ControlPlane.claimant!(Keyword.get(opts, :claimant))
         {owner, Keyword.get(opts, :boot_id) || owner}
     end
   end
