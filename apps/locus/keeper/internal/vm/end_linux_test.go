@@ -122,6 +122,29 @@ func TestAnUnacknowledgedEndIsTheVMMsOwnExit(t *testing.T) {
 	}
 }
 
+// How an asked end ended is recorded by the time Done closes, before End
+// returns: a watcher of Done reads acknowledged where the guest's first
+// process acknowledged, its own exit where it did not, and never nothing.
+// Each case is run several times, as the watcher and End both wake at Done.
+func TestHowAnAskedEndEndedIsSaidOnceDoneCloses(t *testing.T) {
+	for range 10 {
+		for answer, want := range map[string]Ended{EndAck: EndAcknowledged, "": EndOwnExit} {
+			stage, stdin := standIn(t, "read x")
+			m, l := fakeMachine(t, stage)
+			answerEnd(t, l, answer, func() { _ = stdin.Close() })
+			ended := make(chan Ended, 1)
+			go func() { ended <- m.End(5 * time.Second) }()
+			<-m.Done()
+			if got := m.HowEnded(); got != want {
+				t.Fatalf("answered %q, the end read at Done is %q, want %q", answer, got, want)
+			}
+			if got := <-ended; got != want {
+				t.Fatalf("answered %q, End said %q, want %q", answer, got, want)
+			}
+		}
+	}
+}
+
 // A VMM still running past the end's bound is killed, and said so.
 func TestAVMMPastItsBoundIsKilled(t *testing.T) {
 	stage, _ := standIn(t, "read x")

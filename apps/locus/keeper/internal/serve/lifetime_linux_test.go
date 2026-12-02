@@ -6,11 +6,13 @@ package serve
 import (
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/admission"
+	"github.com/cyfr/locus/keeper/internal/cgroup"
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/logx"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -439,5 +441,40 @@ func TestAFollowerGoneAfterItsEndingVMsReleaseLeavesNoEntry(t *testing.T) {
 	vmEventually(t, "the next VM to go unbooted", func() bool { return released(next) })
 	if e := k.machineOfAthanor("ath_a"); e != nil {
 		t.Fatalf("the person's entry is %p once their next VM went after the VM it followed (%p) was released: want none", e, m)
+	}
+}
+
+// An idle VM's end, which the keeper asked for and its guest acknowledged,
+// is said as its ordinary end, naming why it was asked; a VMM that ends by
+// itself with a session in it is still a warning, said as it was.
+func TestAnAskedIdleEndIsSaidWithItsReasonAndAnUnaskedOneIsAWarning(t *testing.T) {
+	idleFor(t, 0)
+	k := newVMKeeper(t)
+	log := &lockedLog{}
+	k.s.log = logx.NewWriter(log, "cyfr-locus", false)
+	k.disk(t, "ath_a", "vlt_a1")
+	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	ms := int64(0)
+	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+	k.expect(t, "released")
+	m := k.machineOfAthanor("ath_a")
+	k.s.endIdleMachines()
+	select {
+	case <-m.done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the idle VM was not released")
+	}
+	want := []string{"[cyfr-locus] info: a person's VM ended: it held no session for 0s (acknowledged; its VMM ended with 0)"}
+	if got := log.lines("VM ended"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("the idle VM's end was said %q, want %q", got, want)
+	}
+
+	k.session(t, "s2", "ath_a", "vlt_a1", nil)
+	k.guest.booted()[1].end(vm.EndOwnExit, cgroup.NotKilled)
+	k.expect(t, "exited")
+	k.expect(t, "released")
+	want = append(want, "[cyfr-locus] warning: a person's VM ended (own exit; its VMM ended with 0): its 1 sessions end with it")
+	if got := log.lines("VM ended"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("the VMs' ends were said %q, want %q", got, want)
 	}
 }

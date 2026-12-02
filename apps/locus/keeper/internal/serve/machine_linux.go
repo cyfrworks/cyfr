@@ -234,9 +234,11 @@ type machine struct {
 	// reading says a read of its VMM's group is out.
 	reading atomic.Bool
 	// ending says its end has begun: no session joins it; done closes at
-	// its release. left is what its VMM's end could not clear, which holds
-	// its release.
+	// its release. asked is why the keeper asked its guest to end it
+	// (endMachine, endMachines), empty for any other end. left is what its
+	// VMM's end could not clear, which holds its release.
 	ending bool
+	asked  string
 	left   error
 	done   chan struct{}
 }
@@ -541,9 +543,18 @@ func (s *server) machineEnded(m *machine) {
 	for _, sp := range m.sessions {
 		sessions = append(sessions, sp)
 	}
+	asked := m.asked
 	s.mu.Unlock()
 	memory := memoryOf(m.vm.KilledFor())
-	s.log.Warn("a person's VM ended (%s; its VMM %s): its %d sessions end with it", m.vm.HowEnded(), vmmEnd(m.vm), len(sessions))
+	// An end the keeper asked for, which its guest acknowledged and which
+	// took no session, is the VM's ordinary end; any other is said as a
+	// warning (an asked end not acknowledged is warned of by its asker too).
+	how := m.vm.HowEnded()
+	if asked != "" && how == vm.EndAcknowledged && len(sessions) == 0 {
+		s.log.Info("a person's VM ended: %s (%s; its VMM %s)", asked, how, vmmEnd(m.vm))
+	} else {
+		s.log.Warn("a person's VM ended (%s; its VMM %s): its %d sessions end with it", how, vmmEnd(m.vm), len(sessions))
+	}
 	if left := m.vm.Left(); left != nil {
 		s.mu.Lock()
 		m.left = left

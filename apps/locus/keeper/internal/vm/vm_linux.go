@@ -165,13 +165,15 @@ type Machine struct {
 	// clear ends what is left of the machine's uid and removes its folder
 	// (runRetire), at its end.
 	clear func() error
-	// mu guards how the machine ended: asked is that End or Kill began
-	// it, exited that the VMM's stage was reaped, and how what End, Kill
-	// or the waiter recorded first.
-	mu     sync.Mutex
-	asked  bool
-	exited bool
-	how    Ended
+	// mu guards how the machine ended: exited is that the VMM's stage was
+	// reaped, answered closes once an End has read the guest's answer,
+	// acked that the answer was EndAck, and how is what Kill or the waiter
+	// recorded first.
+	mu       sync.Mutex
+	exited   bool
+	answered chan struct{}
+	acked    bool
+	how      Ended
 	// What the end found, once done has closed: what it could not clear,
 	// the processes left in the group, and the group's processor time.
 	leftOver  error
@@ -472,27 +474,30 @@ func (m *Machine) route(conn *os.File, fn func(uid int, netns, udp, tcp, nl *os.
 }
 
 // wait is the VMM's waiter: once its stage is reaped it clears what the
-// machine held, whoever ended it, and records an end that neither End nor
-// Kill began as the VMM's own exit, before Done closes.
+// machine held, whoever ended it, and records how it ended before Done
+// closes, so HowEnded is never empty once Done has: killed where Kill came
+// first, acknowledged where an End read EndAck, its own exit otherwise. An
+// End under way is waited for until it has read the guest's answer, which
+// its own bound holds.
 func (m *Machine) wait() {
 	<-m.stage.Done()
 	m.mu.Lock()
 	m.exited = true
-	if !m.asked {
+	answered := m.answered
+	m.mu.Unlock()
+	if answered != nil {
+		<-answered
+	}
+	m.mu.Lock()
+	if m.how == "" {
 		m.how = EndOwnExit
+		if m.acked {
+			m.how = EndAcknowledged
+		}
 	}
 	m.mu.Unlock()
 	m.remove()
 	close(m.done)
-}
-
-// settle records how the machine ended unless an end is recorded already.
-func (m *Machine) settle(how Ended) {
-	m.mu.Lock()
-	if m.how == "" {
-		m.how = how
-	}
-	m.mu.Unlock()
 }
 
 // ID is the machine's own, which names its folder.
@@ -551,7 +556,6 @@ func (m *Machine) Kill() {
 	if !m.exited && m.how == "" {
 		m.how = EndKilled
 	}
-	m.asked = true
 	m.mu.Unlock()
 	m.stage.Kill(false)
 	<-m.done
@@ -840,35 +844,34 @@ const (
 // acknowledged and the VMM exits, or the VMM has exited of its own, or it
 // is killed; End says which.
 func (m *Machine) End(d time.Duration) Ended {
+	answered := make(chan struct{})
 	m.mu.Lock()
-	m.asked = true
+	m.answered = answered
 	m.mu.Unlock()
-	select {
-	case <-m.done:
-		m.settle(EndOwnExit)
-		return m.HowEnded()
-	default:
-	}
 	deadline := time.Now().Add(d)
 	acked := false
-	if conn, err := m.Dial(EndPort, d); err == nil {
-		_ = conn.SetReadDeadline(deadline)
-		answer := make([]byte, len(EndAck))
-		_, err := io.ReadFull(conn, answer)
-		acked = err == nil && string(answer) == EndAck
-		_ = conn.Close()
+	select {
+	case <-m.done:
+	default:
+		if conn, err := m.Dial(EndPort, d); err == nil {
+			_ = conn.SetReadDeadline(deadline)
+			answer := make([]byte, len(EndAck))
+			_, err := io.ReadFull(conn, answer)
+			acked = err == nil && string(answer) == EndAck
+			_ = conn.Close()
+		}
 	}
+	m.mu.Lock()
+	m.acked = m.acked || acked
+	m.mu.Unlock()
+	close(answered)
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
 	case <-m.done:
-		if acked {
-			m.settle(EndAcknowledged)
-		}
 	case <-timer.C:
 		m.Kill()
 	}
-	m.settle(EndOwnExit)
 	return m.HowEnded()
 }
 

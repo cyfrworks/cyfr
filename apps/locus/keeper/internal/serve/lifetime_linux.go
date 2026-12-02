@@ -46,7 +46,7 @@ func (s *server) endMachine(m *machine, why string) {
 	s.mu.Lock()
 	idle := m.vm != nil && !m.ending && s.ledger.Rests(m.entry)
 	if idle {
-		m.ending = true
+		m.ending, m.asked = true, why
 	}
 	g := m.vm
 	s.mu.Unlock()
@@ -91,6 +91,9 @@ func (s *server) endMachines() {
 			default:
 			}
 			all = append(all, ending{g: m.vm, asked: !m.ending})
+			if !m.ending {
+				m.asked = "the keeper ends"
+			}
 			m.ending = true
 		}
 	}
