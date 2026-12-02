@@ -51,22 +51,32 @@ func giveBackCache() {
 	}
 }
 
-// cachePass drops the guest's clean page cache where a drop could take more
-// than cacheFloor, after writing its dirty pages out.
+// cachePass is one pass on the guest's own /proc/meminfo, sync and
+// drop_caches.
 func cachePass() error {
 	raw, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return err
 	}
-	n, err := droppable(raw)
+	return giveBack(raw, unix.Sync, func(mode []byte) error {
+		return os.WriteFile("/proc/sys/vm/drop_caches", mode, 0o200)
+	})
+}
+
+// giveBack drops the clean page cache where meminfo says a drop could take
+// more than cacheFloor: it writes the dirty pages out (sync), then asks the
+// kernel to drop the page cache alone, mode 1 (drop), never its dentries
+// and inodes beside it.
+func giveBack(meminfo []byte, sync func(), drop func(mode []byte) error) error {
+	n, err := droppable(meminfo)
 	if err != nil {
 		return err
 	}
 	if n <= cacheFloor {
 		return nil
 	}
-	unix.Sync()
-	return os.WriteFile("/proc/sys/vm/drop_caches", []byte("1"), 0o200)
+	sync()
+	return drop([]byte("1"))
 }
 
 // droppable is what a drop of the page cache could take, from a
@@ -93,6 +103,9 @@ func droppable(meminfo []byte) (uint64, error) {
 			return 0, errors.New("/proc/meminfo has no " + name)
 		}
 	}
+	// A mapped tmpfs page (a session's /dev/shm, a browser's) is in Shmem and
+	// in Mapped both, so up to that much clean cache more stays: it never
+	// drops for nothing.
 	cache, held := kb["Cached"]+kb["Buffers"], kb["Shmem"]+kb["Mapped"]
 	if cache <= held {
 		return 0, nil

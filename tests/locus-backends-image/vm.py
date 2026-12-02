@@ -111,8 +111,8 @@ which hold nothing of the container's /probe mount.
 - The cache given back: a session writes 256 MiB to its kept folder and reads
   it back; within seconds the VM's charge, the VMM group's reading and the
   keeper's `used` alike, is again within the guest's 64 MiB floor of what it
-  was before (cmd/cyfr-guest's giveBackCache), and the file read again from
-  the disk is whole.
+  was before, give or take a reading's tolerance (cmd/cyfr-guest's
+  giveBackCache), and the file read again from the disk is whole.
 - A removal: an administrator's removal of a person's disk kills their
   VM, which stood, before anything else, its group gone, then their image
   and record go; another person's session is the same session after it,
@@ -1186,7 +1186,8 @@ CACHED = 256 * MIB
 
 def cache_given_back(image):
     """A person's VM gives back what its guest caches: the 256 MiB a session writes and reads back leave the VM's
-    charge, the keeper's and its group's, within the guest's floor of what it was before, and the file is whole."""
+    charge, the keeper's and its group's, within the guest's floor of what it was before, give or take a reading's
+    tolerance, and the file is whole."""
     stack = wall_stack("cache", image)
     owner = owner_of("vm-cache")
     try:
@@ -1204,6 +1205,9 @@ def cache_given_back(image):
             f"{before // MIB} MiB once its guest gives back the {CACHED // MIB} MiB it cached", timeout_s=30)
         given = time.monotonic() - wrote
         report, _current, reading = charged_at_reading(stack, uid, "the keeper's charge to follow the VM's reading")
+        expect(report["used"] <= before + CACHE_FLOOR + 2 * CHARGE_SLACK,
+               f"the keeper's used is within the guest's floor of {before // MIB} MiB, give or take a reading's "
+               "tolerance", [report["used"], before])
         print(f"the VM was charged {before / MIB:.0f} MiB before the session wrote and read back {CACHED // MIB} MiB, "
               f"and {after / MIB:.0f} MiB {given:.1f} s after; the keeper's used {report['used'] / MIB:.0f} MiB",
               flush=True)
@@ -1268,10 +1272,9 @@ def replay(image):
                   f"; used {pool_report(stack)['used'] // MIB} MiB of {RIG_WORK // MIB}", flush=True)
 
         started = []
-        for o in (a,):
-            start(o)
-            started.append(o)
-            sh(c, o, f"nohup sh -c '{FETCH}' >/dev/null 2>&1 &", "a")
+        start(a)
+        started.append(a)
+        sh(c, a, f"nohup sh -c '{FETCH}' >/dev/null 2>&1 &", "a")
         fetched(a)
         charges("the first person fetched")
         for o in (b, c3):
@@ -1584,6 +1587,7 @@ def keeper_stopped(image):
         c = synced(stack, [(owner, [vm_probe()])])
         first = boot_id(c, owner, "a")
         text = secrets.token_hex(2048)
+        # Unsynced while the fresh VM sits under the guest's cache floor: a pass above it would sync the file first.
         wrote = sh(c, owner, f'printf %s {text} > "$HOME/unsynced.txt" && echo written', "a")
         written = time.monotonic()
         expect(wrote["stdout"] == "written\n", "a session writes a file in its home, syncing nothing", wrote)
