@@ -96,11 +96,13 @@ defmodule Cyfr.MixProject do
   end
 
   # The database by its target (`mix arca.instance.create`), for the
-  # suite's CYFR: the id its configuration names (`config :cyfr,
-  # :instance_id`), which the suite's opening checks.
+  # suite's CYFR: the id the suite's opening checks
+  # (`Arca.Test.SuiteBoot.instance_id/0`), read once the build is
+  # configured.
   defp create_database(args) do
     switches = Enum.filter(args, &(&1 in ["--no-compile", "--no-deps-check"]))
-    instance = Application.fetch_env!(:cyfr, :instance_id)
+    Mix.Task.run("app.config", switches)
+    instance = apply(Arca.Test.SuiteBoot, :instance_id, [])
     Mix.Task.run("arca.instance.create", ["--quiet", "--instance", instance | switches])
   end
 
