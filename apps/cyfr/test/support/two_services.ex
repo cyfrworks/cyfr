@@ -342,8 +342,9 @@ defmodule Cyfr.Test.TwoServices do
       end)
     end
 
-    # A hold's matcher runs here, in the request's own process, which may
-    # read the database under the holding test's shared sandbox.
+    # A hold's matcher runs here, in the request's own process, which no
+    # CYFR binds: a matcher that reads the database binds its CYFR itself
+    # and reads under the holding test's shared sandbox.
     defp holding(agent, call) do
       claimed =
         agent
@@ -732,7 +733,8 @@ defmodule Cyfr.Test.TwoServices do
   end
 
   defp dispense(ctx, ref, id, token, provider) do
-    case Arca.Repo.get(Arca.Schemas.Execution, id) do
+    # An answer's hook runs in the request's process, which no CYFR binds.
+    case Arca.Instance.bind(ctx.instance, fn -> Arca.Repo.get(Arca.Schemas.Execution, id) end) do
       %{reference: reference} ->
         if String.starts_with?(reference, ref <> ":") do
           attempt = AttemptFixtures.current!(ctx.athanor_id, id)
@@ -983,7 +985,12 @@ defmodule Cyfr.Test.TwoServices do
         true
 
       fun when is_function(fun, 2) ->
-        fun.(Arca.Repo.get(Arca.Schemas.Execution, id), call)
+        execution =
+          Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+            Arca.Repo.get(Arca.Schemas.Execution, id)
+          end)
+
+        fun.(execution, call)
 
       _other ->
         false
