@@ -47,7 +47,7 @@ defmodule Cyfr.Instances.Opener do
         # The answer is the decision's exit reason, read from its monitor
         # as `:erpc` reads a call's: a decision that crashes answers its
         # crash, and none outlives its answer.
-        {decision, _monitor} = spawn_monitor(fn -> exit({:decided, decide(description)}) end)
+        {decision, _monitor} = spawn_monitor(__MODULE__, :decided, [description])
         {:noreply, Map.put(deciding, id, {decision, [from]})}
     end
   end
@@ -73,6 +73,11 @@ defmodule Cyfr.Instances.Opener do
 
   defp answer({:decided, answer}), do: answer
   defp answer(crash), do: {:error, crash}
+
+  # A decision's process: it ends with its answer as its exit reason.
+  @doc false
+  @spec decided(Description.t()) :: no_return()
+  def decided(description), do: exit({:decided, decide(description)})
 
   defp decide(description) do
     case DynamicSupervisor.start_child(Cyfr.Instances.Supervisor, {Owner, description}) do
