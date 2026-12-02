@@ -48,6 +48,43 @@ defmodule Cyfr.Instances.RouteTest do
     end
   end
 
+  test "only a well-formed authority has a routing key: a port of digits, nothing after the bracket" do
+    keyed =
+      Map.new(
+        [
+          "cyfr.example.com:abc",
+          "cyfr.example.com:",
+          "cyfr.example.com:443x",
+          "cyfr.example.com:-1",
+          "cyfr.example.com:443:1",
+          "[::1]junk",
+          "[::1]:",
+          "[::1]:x",
+          "[::1]cyfr.example.com",
+          "[cyfr.example.com]",
+          "[::1",
+          "cyfr example.com",
+          "cyfr.example.com/path",
+          "cyfr@example.com",
+          "1:2:3"
+        ],
+        &{&1, Route.routing_host(&1)}
+      )
+
+    assert keyed == Map.new(keyed, fn {given, _key} -> {given, ""} end)
+
+    for {given, key} <- [
+          {"cyfr.example.com:443", "cyfr.example.com"},
+          {"[::1]:4000", "[::1]"},
+          {"[::1]", "[::1]"},
+          {"::1", "[::1]"},
+          {"cyfr_box-1.example.com", "cyfr_box-1.example.com"},
+          {"127.0.0.1:4000", "127.0.0.1"}
+        ] do
+      assert Route.routing_host(given) == key, "#{given} keyed as #{Route.routing_host(given)}"
+    end
+  end
+
   test "two origins that differ only by port share one key" do
     assert Route.routing_host("a.example:1") == Route.routing_host("a.example:2")
   end
