@@ -132,6 +132,10 @@ defmodule Sanctum do
          {:ok, exposure} <- opened_exposure(Map.get(values, :exposure)),
          {:ok, keyring} <- opened_keyring(Map.get(values, :keyring)),
          {:ok, token} <- opened_setup_token(Map.get(values, :setup_token)) do
+      # An offline command opens a CYFR with no application started
+      # (`Cyfr.Release`): the tables are then its own process's.
+      Sanctum.Values.ensure_tables()
+
       Sanctum.Values.put(instance, %{
         addresses: addresses,
         exposure: exposure,

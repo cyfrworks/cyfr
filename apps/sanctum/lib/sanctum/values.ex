@@ -11,7 +11,9 @@ defmodule Sanctum.Values do
   it over; a read names the instance and answers only for that activation,
   so an ended opening's values are no one's. Both tables are created by
   `Sanctum.Supervisor`'s start and owned by the application master, so they
-  outlive every process that reads them, as the invoke-budget slots do.
+  outlive every process that reads them, as the invoke-budget slots do. An
+  offline command, which starts no application, gets them from its own
+  `Sanctum.open/2`, owned by the command's process and gone with it.
 
   Neither table is ever printed: a row holds key material, and nothing here
   logs, raises or inspects one.
