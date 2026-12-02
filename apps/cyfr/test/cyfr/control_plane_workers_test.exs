@@ -66,7 +66,8 @@ defmodule Cyfr.ControlPlaneWorkersTest do
       thread_id = "thr_#{System.unique_integer([:positive])}"
 
       assert {:error, :control_plane_lost} = Aqua.Runner.ensure(thread_id, "ath_test")
-      assert :ignore = Aqua.Runner.start_link({thread_id, "ath_test"})
+      {:ok, %Prima.Instance{activation: open}, _target} = Arca.Instance.current()
+      assert :ignore = Aqua.Runner.start_link({thread_id, "ath_test", open})
       assert Aqua.Runner.whereis(thread_id) == nil
     end
   end

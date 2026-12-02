@@ -125,9 +125,12 @@ defmodule Opus.Programs.Box do
   session open of it waits for that sync's answer, so the service never
   admits a session by a ceiling the platform no longer names.
 
-  Nothing is sent, and no claim renewed, while this member does not hold its
-  slot (`Arca.ControlPlane.held?/0`) or its generation cannot be
-  read.
+  Nothing is sent, and no claim renewed, while no opening acts
+  (`Arca.ControlPlane.owner/0`) or its generation cannot be read. A claim
+  held for an opening that no longer acts is never renewed: the box lives
+  across openings, and the claims it cached for an ended one are lost to
+  it, so the owners under them stand down and the next sync takes the
+  claim for the opening that acts.
 
   A refusal is its code (`Prima.LocusBackends.classes/0`) as an atom, except
   that a bad signature is `:backends_refused_signature`, an unavailable
@@ -1049,7 +1052,7 @@ defmodule Opus.Programs.Box do
   # ============================================================================
 
   defp plane_generation(state) do
-    if Arca.ControlPlane.held?() do
+    if match?({:ok, _activation}, Arca.ControlPlane.owner()) do
       case state.generation_source.() do
         {:ok, generation} when is_integer(generation) and generation > 0 -> {:ok, generation}
         :none -> {:ok, 1}
@@ -1512,6 +1515,11 @@ defmodule Opus.Programs.Box do
       {:error, :database_error} -> {:error, :claim_unavailable}
     end
   end
+
+  # A claim taken for an opening that no longer acts is that opening's,
+  # never this one's: it is not renewed, whatever its lease says.
+  defp keep_claim({_key, %{owner: owner}}, %{claim_owner: acting}) when owner != acting,
+    do: :lost
 
   defp keep_claim({key, claim}, spec) do
     case JobClaims.renew(claim, spec.claim_lease_ms) do

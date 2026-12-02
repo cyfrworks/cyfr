@@ -280,6 +280,38 @@ defmodule Cyfr.SeedOfferTest do
     end
   end
 
+  describe "an offer whose opening ends" do
+    @tag :capture_log
+    test "stops its sync at the next renewal and leaves the ended opening's claim to its lease",
+         %{key: key} do
+      test = self()
+      trace_releases!()
+
+      {pid, sync} = running!(key, test)
+      ref = Process.monitor(pid)
+      1 = :erlang.trace(pid, true, [:receive, :call])
+      sync_ref = Process.monitor(sync)
+
+      # The opening the offer began under ends, and the next one holds the
+      # file: the offer is not that one's work. The offer is held between
+      # two messages meanwhile, so the row read is the last it wrote.
+      :ok = :sys.suspend(pid)
+      _next = Cyfr.Test.Lease.held_by_another!()
+      {:ok, held} = JobClaims.read("seed_release", key)
+      :ok = :sys.resume(pid)
+
+      assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, {:error, :claim_lost}}}, 5_000
+      assert_receive {:DOWN, ^sync_ref, :process, ^sync, :killed}, 5_000
+      assert_received {:event, [:cyfr, :seed_offer, :aborted], _, %{reason: :claim_lost}}
+      refute_received {:synced, ^sync}
+
+      # Neither renewed nor given back under the next opening: the row is
+      # as the ended opening last wrote it.
+      assert died_then_released(pid, sync) == [:task_down]
+      assert {:ok, ^held} = JobClaims.read("seed_release", key)
+    end
+  end
+
   describe "a sign-in during the sync" do
     setup do
       dir = Path.join(System.tmp_dir!(), "cyfr_seed_offer_#{System.unique_integer([:positive])}")

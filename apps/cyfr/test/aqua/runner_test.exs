@@ -1357,6 +1357,57 @@ defmodule Aqua.RunnerTest do
     assert Enum.any?(rows, &(&1.content == "taken over"))
   end
 
+  # A runner lives under the opening it was started for. Its opening
+  # ended, the next one's recovery finds it registered, suspended mid
+  # turn: it is not adopted, and nothing it had in flight lands.
+  test "a runner of an ended opening is stopped, not adopted, and the next opening takes its turn over",
+       %{ctx: ctx, thread: thread} do
+    script!([{:hold, self()}, reply("taken over")])
+
+    {:ok, %{turn_id: turn_id}} = Runner.send_message(ctx, thread.id, "@aqua go")
+    pids = running!(thread)
+    {:ok, before} = Tape.turn(ctx, turn_id)
+
+    # The runner has told the loop all it will, and the loop waits on its
+    # call. Then its opening ends: the activation it acts for is not the
+    # one that acts now.
+    _ = :sys.get_state(pids.runner)
+    idle!(pids.loop)
+    ended = Prima.Instance.new_activation()
+
+    :sys.replace_state(pids.runner, fn state ->
+      {_new, _old} = Registry.update_value(Aqua.RunnerRegistry, thread.id, fn _ -> ended end)
+      Map.put(state, :activation, ended)
+    end)
+
+    runner_ref = Process.monitor(pids.runner)
+    :ok = :sys.suspend(pids.runner)
+
+    {:ok, acting} = Arca.ControlPlane.owner()
+    assert Runner.recover_all(acting) == :ok
+    assert_receive {:DOWN, ^runner_ref, :process, _, :killed}, 5_000
+    refute Runner.whereis(thread.id) in [nil, pids.runner]
+
+    assert_receive %ThreadEvent{kind: :turn_finished}, 60_000
+
+    # Released now, the ended opening's call would have answered with the
+    # reply the successor already took.
+    send(pids.call, :continue)
+
+    assert {:ok, %{status: "completed", recovery_attempts: 1} = turn} = Tape.turn(ctx, turn_id)
+    assert turn.fence > before.fence
+    agent = Arca.Schemas.Message.agent_author()
+
+    assert ["taken over"] =
+             for(
+               %{author: ^agent, turn_id: ^turn_id} = row <-
+                 Threads.messages(Sanctum.Context.actor(ctx), thread.id),
+               do: row.content
+             )
+
+    assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 2
+  end
+
   test "a pause on an unknown outcome keeps the thread's claim", %{ctx: ctx, thread: thread} do
     script_http!([fetch("c1"), {:crash, :before_response}])
 
