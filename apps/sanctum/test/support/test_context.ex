@@ -739,12 +739,13 @@ defmodule Sanctum.TestContext do
     account = account!(ctx.user_id, instance: ctx.instance)
     ref = if Prima.Confirmation.ref?(id), do: id, else: Prima.Confirmation.ref(id)
     binding = {:channel, "test-context-proof"}
+    entry = if Sanctum.address(ctx.instance, :loopback), do: :loopback, else: :proxy
 
     case Sanctum.SignIn.request(ctx.instance, :confirm, binding,
            ctx: interactive(ctx),
            ref: ref,
            identifier: account.identifier,
-           entry: :loopback
+           entry: entry
          ) do
       {:ok, %{request: request}} ->
         answer =
@@ -755,7 +756,7 @@ defmodule Sanctum.TestContext do
           )
 
         with {:ok, %{purpose: :confirm}} <-
-               Sanctum.SignIn.answer(ctx.instance, answer, binding, entry: :loopback) do
+               Sanctum.SignIn.answer(ctx.instance, answer, binding, entry: entry) do
           Arca.PendingConfirmations.get(Context.actor(ctx), ref)
         end
 
