@@ -310,7 +310,7 @@ defmodule Opus.Dispatch do
   whole subtree: its worker service is therefore asked to kill it here
   too, before the caller is answered, and the attempt's own kill is the
   one counted. Any other holder under the id in `Opus.Registry` is a
-  process of this node (a turn root's, a task that has not dispatched
+  process of this BEAM (a turn root's, a task that has not dispatched
   yet), and is killed; that kill reaches nothing native, and is counted
   as nothing. An entry of another CYFR, or of another opening of this
   one, is not `instance`'s and is left alone.

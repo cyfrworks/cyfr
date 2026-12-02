@@ -52,9 +52,8 @@ defmodule Emissary.External.Reconciler do
   (`Sanctum.Mount.orphaned_homes/2`), so a deletion whose word was lost
   delays a home's retirement by a sweep and never loses it, and a store
   that cannot answer retires nothing. The box's homes are the machine's,
-  not yet keyed by their CYFR (S3 keys them), so this sweep does not run
-  while more than one CYFR is open: one CYFR's sweep never retires a home
-  another CYFR's row keeps.
+  each naming its CYFR (`Prima.Instance.Wire`): each open CYFR judges its
+  own, so one CYFR's sweep never retires a home another CYFR's row keeps.
 
   Each CYFR is reconciled apart. A signal acts under the CYFR its message
   names (`Cyfr.Bus` sets it), a pending reconcile is its CYFR's activation's
