@@ -1558,7 +1558,7 @@ defmodule Aqua.Runner do
   defp stop_work(state, ctx) do
     with {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
          {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id)),
-         {:ok, stopped} <- stop_entries(state, own) |> settled_after(own) do
+         {:ok, stopped} <- stop_entries(state, own) |> settled_after(state.instance, own) do
       {:reply, {:ok, elsewhere}, drop_pages(stopped, Tape.stopped())}
     else
       # A runtime that could not stop what it held retires, as does one
@@ -1575,8 +1575,8 @@ defmodule Aqua.Runner do
     end
   end
 
-  defp settled_after(stopped, entries) do
-    descendants_settled(state.instance, entries)
+  defp settled_after(stopped, instance, entries) do
+    descendants_settled(instance, entries)
     stopped
   end
 

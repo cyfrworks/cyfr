@@ -92,7 +92,7 @@ defmodule Aqua.Day do
     end
   end
 
-  defp zone_of(_no_person), do: @utc
+  defp zone_of(_instance, _no_person), do: @utc
 
   defp now_in(zone), do: DateTime.now(zone, Tz.TimeZoneDatabase)
 end
