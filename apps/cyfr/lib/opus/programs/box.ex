@@ -1559,6 +1559,8 @@ defmodule Opus.Programs.Box do
       {:busy, _peers} -> {:error, :claimed_elsewhere}
       # The owner read for this job no longer acts: as with no owner.
       {:error, :not_owner} -> {:error, :claim_unavailable}
+      # Closed since its owner was read: as with no owner.
+      {:error, :instance_closed} -> {:error, :claim_unavailable}
       {:error, :database_error} -> {:error, :claim_unavailable}
     end
   end
@@ -1576,6 +1578,9 @@ defmodule Opus.Programs.Box do
       {:ok, renewed} -> {:ok, {instance, renewed}}
       :taken -> :lost
       :lapsed -> retake_claim(key, instance, acting, spec)
+      # Closed since its owner was read: the claim is that opening's, and
+      # the pass's other claims still answer.
+      {:error, :instance_closed} -> :lost
       {:error, :database_error} -> :unverified
     end
   end
@@ -1588,6 +1593,7 @@ defmodule Opus.Programs.Box do
       {:busy, _peers} -> :lost
       # The opening the claim was kept for no longer acts: not this one's.
       {:error, :not_owner} -> :lost
+      {:error, :instance_closed} -> :lost
       {:error, :database_error} -> :unverified
     end
   end

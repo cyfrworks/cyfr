@@ -21,18 +21,9 @@ defmodule Sanctum.Consent.ShapeActivationCacheRaceTest do
     base =
       Path.join(System.tmp_dir!(), "activation_shape_#{System.unique_integer([:positive])}")
 
-    previous = Application.fetch_env(:arca, :base_path)
+    on_exit(fn -> File.rm_rf!(base) end)
 
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:arca, :base_path, value)
-        :error -> Application.delete_env(:arca, :base_path)
-      end
-
-      File.rm_rf!(base)
-    end)
-
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     Cyfr.Test.SeedBundle.isolate!()
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, ctx: Sanctum.TestContext.local(:prism)}

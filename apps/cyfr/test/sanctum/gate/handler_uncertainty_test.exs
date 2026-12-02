@@ -136,7 +136,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
 
         assert_receive {:acted, "effect", handler}, 5_000
         ref = Process.monitor(handler)
-        assert :ok = Sanctum.RunningTasks.cancel_handle(handle)
+        assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), handle)
         assert_receive {:DOWN, ^ref, :process, ^handler, :cancelled}, 5_000
 
         assert_receive {:result,
@@ -153,8 +153,8 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
       # Cancelled before the gate claims it: the handler never runs, so the
       # call is cancelled whatever its action may do.
       cancelled = {__MODULE__, System.unique_integer([:positive])}
-      assert :ok = Sanctum.RunningTasks.claim(cancelled)
-      assert :ok = Sanctum.RunningTasks.cancel_handle(cancelled)
+      assert :ok = Sanctum.RunningTasks.claim(Arca.Test.SuiteBoot.instance(), cancelled)
+      assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), cancelled)
 
       assert {:error, {:cancelled, "Tool uncertainty_probe was cancelled"}} =
                Catalog.with_providers([Probe], fn ->
@@ -168,7 +168,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
                end)
 
       refute_received {:acted, _action, _handler}
-      Sanctum.RunningTasks.release_handle(cancelled)
+      Sanctum.RunningTasks.release_handle(Arca.Test.SuiteBoot.instance(), cancelled)
     end
   end
 
@@ -274,6 +274,7 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
 
     {:ok, %{execution: root, attempt: root_attempt}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_uncertainty_#{System.unique_integer([:positive])}",
           reference: "#{@node}:1.0.0",
@@ -284,11 +285,12 @@ defmodule Sanctum.Gate.HandlerUncertaintyTest do
         },
         reservation: %{budget_id: authority.budget.id, cap: 1},
         grant: Cyfr.Test.AttemptFixtures.grant(@athanor),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: @user,
         athanor_id: @athanor,
         scope: :athanor,

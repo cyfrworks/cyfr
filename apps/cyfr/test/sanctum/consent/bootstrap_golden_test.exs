@@ -49,13 +49,11 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
     copy_bundle!(bundle_dir)
     File.cp_r!(Path.join(@repo_root, "seed/aqua"), Path.join(seed_dir, "aqua"))
 
-    prev_base = Application.get_env(:arca, :base_path)
     prev_seed = Application.get_env(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
     Application.put_env(:arca, :seed_path, seed_dir)
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(test_dir)
     end)
@@ -67,7 +65,7 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
   # own context there.
   defp filled!(name) do
     {:ok, athanor} =
-      Sanctum.Tenancy.Athanors.create(%{
+      Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
         name: name,
         slug: "golden-#{System.unique_integer([:positive])}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -88,7 +86,13 @@ defmodule Sanctum.Consent.BootstrapGoldenTest do
   # The athanor filled as a fill fills it: the bundle copied in and the
   # scan minting its rows, the Aqua tree copied in and indexed.
   defp fill!(athanor_id) do
-    ctx = Sanctum.Context.internal(user_id: "_seed", athanor_id: athanor_id, scope: :athanor)
+    ctx =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        user_id: "_seed",
+        athanor_id: athanor_id,
+        scope: :athanor
+      )
+
     {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "entries")
     {:ok, %{errors: 0}} = Compendium.AutoIndexer.scan(ctx: ctx)
     {:ok, _copied} = Arca.Overlay.materialize_shipped(Sanctum.Context.actor(ctx), "aqua")

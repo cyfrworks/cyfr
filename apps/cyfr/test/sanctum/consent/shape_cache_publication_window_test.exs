@@ -48,21 +48,14 @@ defmodule Sanctum.Consent.ShapeCachePublicationWindowTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     base = Path.join(System.tmp_dir!(), "shape_window_#{System.unique_integer([:positive])}")
-    previous = Application.fetch_env(:arca, :base_path)
     implementation = Entries.impl!()
 
     on_exit(fn ->
       Entries.install!(implementation)
-
-      case previous do
-        {:ok, value} -> Application.put_env(:arca, :base_path, value)
-        :error -> Application.delete_env(:arca, :base_path)
-      end
-
       File.rm_rf!(base)
     end)
 
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     Cyfr.Test.SeedBundle.isolate!()
     Cyfr.Test.Sandbox.stop_work_on_exit()
     {:ok, ctx: Sanctum.TestContext.local(:prism)}

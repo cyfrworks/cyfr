@@ -46,6 +46,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
   defp ctx_with(permissions, auth_method \\ :api_key) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "test_user",
       permissions: permissions,
       auth_method: auth_method,
@@ -61,6 +62,7 @@ defmodule Sanctum.Gate.VisibilityTest do
 
   defp anonymous_ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: nil,
       athanor_id: nil,
       permissions: [],
@@ -73,6 +75,7 @@ defmodule Sanctum.Gate.VisibilityTest do
   # authentication.
   defp unclaimed_ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "test_user",
       permissions: [],
       auth_method: :session,
@@ -450,6 +453,7 @@ defmodule Sanctum.Gate.VisibilityTest do
         platform_admin <- [false, true],
         permissions <- [[], [:execute], [:admin], [:*]] do
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user_id,
         permissions: permissions,
         auth_method: auth_method,
