@@ -15,7 +15,7 @@ defmodule Arca.Test.Shares do
   @spec destination() :: String.t()
   def destination, do: @destination
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp uniq, do: System.unique_integer([:positive])
 
   @doc "A person row."
@@ -65,7 +65,12 @@ defmodule Arca.Test.Shares do
     %{
       user: user,
       athanor: athanor,
-      actor: %Prima.Actor{athanor_id: athanor.id, user_id: user.id, scope: :athanor}
+      actor: %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: athanor.id,
+        user_id: user.id,
+        scope: :athanor
+      }
     }
   end
 
@@ -140,6 +145,7 @@ defmodule Arca.Test.Shares do
 
     {:ok, _consent} =
       Arca.ConsentStorage.insert_revision(
+        Arca.Test.Actor.instance(),
         revision_attrs(athanor_id, profile.id, 1),
         [share_ref(share_id, digest)],
         nil
@@ -190,7 +196,7 @@ defmodule Arca.Test.Shares do
   @doc "The status of the profile `profile_id` of the athanor `athanor_id`."
   @spec profile_status(String.t(), String.t()) :: String.t()
   def profile_status(athanor_id, profile_id) do
-    {:ok, profile} = Arca.ProfileStorage.get(Prima.Actor.in_athanor(athanor_id), profile_id)
+    {:ok, profile} = Arca.ProfileStorage.get(Arca.Test.Actor.in_athanor(athanor_id), profile_id)
     profile.status
   end
 
