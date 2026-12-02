@@ -58,7 +58,7 @@ defmodule Opus.AttemptRecoveryTest do
 
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(Sanctum.Context.actor(ctx), record.id,
-        boot_id: Record.boot_id(),
+        boot_id: Arca.Test.SuiteBoot.activation(),
         lease_until: Record.lease_until(),
         grant: :stored,
         verify: &Sanctum.ExecutionStanding.verify/1

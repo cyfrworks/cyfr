@@ -326,7 +326,7 @@ defmodule Opus.Host.QuestionTest do
           function: "api#run",
           origin: :interactive
         },
-        boot_id: Opus.Record.boot_id(),
+        boot_id: Arca.Test.SuiteBoot.activation(),
         lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
         grant: grant,
         verify: &Sanctum.ExecutionStanding.verify/1
