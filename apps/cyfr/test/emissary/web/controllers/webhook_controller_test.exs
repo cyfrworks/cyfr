@@ -654,7 +654,7 @@ defmodule Emissary.Web.WebhookControllerTest do
 
       assert [decision] = decisions_for(first["request_id"])
       assert decision.completion == "uncertain"
-      actor = Prima.Actor.in_athanor(ctx.athanor_id)
+      actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
       assert %{outcome: "uncertain"} = Arca.ExecutionAttempts.current(actor, first_execution)
       {:ok, hook} = Arca.WebhookStorage.get_by_slug(slug)
 

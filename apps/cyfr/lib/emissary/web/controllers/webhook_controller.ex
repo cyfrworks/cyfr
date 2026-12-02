@@ -85,7 +85,7 @@ defmodule Emissary.Web.WebhookController do
     # delivery's decision and its execution row carry.
     request_id = conn.assigns.request_id
 
-    case Sanctum.Caller.establish({:webhook, webhook},
+    case Sanctum.Caller.establish(CyfrWeb.Ingress.instance!(conn), {:webhook, webhook},
            request_id: request_id,
            entry: Sanctum.ClientIp.ingress(conn)
          ) do
@@ -309,7 +309,7 @@ defmodule Emissary.Web.WebhookController do
   # but the decision would stay without a completion.
   defp run_in_task(ctx, webhook, request, telemetry_meta, start_time, claim) do
     outcome = run_and_audit(ctx, webhook, request, telemetry_meta, start_time)
-    settle_claim(claim, outcome)
+    settle_claim(ctx.instance, claim, outcome)
   end
 
   # The claim the idempotency plug staked, settled by the only code that
@@ -320,10 +320,10 @@ defmodule Emissary.Web.WebhookController do
   # makes it re-deliverable, which is the case the plug's
   # `register_before_send` could never reach: the response went out as
   # `200 accepted` when this task SPAWNED.
-  defp settle_claim(nil, _outcome), do: :ok
+  defp settle_claim(_instance, nil, _outcome), do: :ok
 
-  defp settle_claim({webhook_id, key}, outcome) do
-    case Arca.WebhookDeliveryStorage.settle(webhook_id, key, outcome) do
+  defp settle_claim(instance, {webhook_id, key}, outcome) do
+    case Arca.WebhookDeliveryStorage.settle(instance, webhook_id, key, outcome) do
       :ok ->
         :ok
 

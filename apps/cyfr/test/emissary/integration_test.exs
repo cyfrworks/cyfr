@@ -478,7 +478,7 @@ defmodule Emissary.IntegrationTest do
 
       assert {:ok, [decision]} =
                Arca.DecisionLog.correlate(
-                 Prima.Actor.in_athanor(log.athanor_id),
+                 Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), log.athanor_id),
                  request_id
                )
 

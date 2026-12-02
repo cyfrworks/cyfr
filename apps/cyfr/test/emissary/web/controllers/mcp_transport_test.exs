@@ -280,6 +280,7 @@ defmodule Emissary.Web.MCPTransportTest do
       {:ok, session} =
         Sanctum.TestContext.create_session(
           Sanctum.Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
             user_id: user.id,
             athanor_id: athanor.id,
             provider: "passkey",
@@ -409,7 +410,7 @@ defmodule Emissary.Web.MCPTransportTest do
     test "a listener is addressed by request id, not by session", %{conn: _conn} do
       :ok = Progress.listen("req_scoped", "tok")
       on_exit(fn -> Progress.forget("req_scoped") end)
-      actor = Prima.Actor.in_athanor("ath_scoped")
+      actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), "ath_scoped")
 
       mine = Cyfr.Bus.Progress.new(actor, {:pull, "p"}, request_id: "req_scoped", phase: :x)
       theirs = Cyfr.Bus.Progress.new(actor, {:pull, "p"}, request_id: "req_other", phase: :x)
@@ -453,7 +454,7 @@ defmodule Emissary.Web.MCPTransportTest do
     cond do
       is_binary(topic) ->
         ["tenant", athanor_id, "progress", "request", request_id] = String.split(topic, ":")
-        actor = Prima.Actor.in_athanor(athanor_id)
+        actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id)
 
         for phase <- phases do
           step =

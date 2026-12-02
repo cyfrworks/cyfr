@@ -754,7 +754,10 @@ defmodule Emissary.Web.DeviceChannelTest do
       )
 
       assert {:ok, clients} =
-               Arca.PairedClients.list(Prima.Actor.system(), user_id: user.id, standing: :all)
+               Arca.PairedClients.list(Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+                 user_id: user.id,
+                 standing: :all
+               )
 
       assert [%{standing: "active"}] = Enum.filter(clients, &(&1.id == device.client_id))
     end
@@ -952,7 +955,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       for _ <- 1..20 do
         :ok =
           Arca.RequestRateWindows.claim(
-            Prima.Actor.system(),
+            Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
             :device_connect_client,
             device.client_id,
             20,
@@ -1734,7 +1737,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       # This suite claims no slot, so the member's standing is unclaimed
       # before the case and again after it.
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
       # The slot is lost as the pairing reads the person's athanor, right
       # before its enrollment: the answer's earlier steps ran owning it.
@@ -1759,7 +1762,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       :telemetry.detach(handler)
       assert_received :slot_lost
       # The slot is this member's again for what the test reads back.
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
 
       # Made without the slot, the refusal writes nothing to the file this
       # member no longer holds: it is counted lost, and no row is written.
@@ -1995,7 +1998,10 @@ defmodule Emissary.Web.DeviceChannelTest do
 
       {:ok, install} =
         Arca.PairedClients.record_install(
-          Prima.Actor.in_athanor(Sanctum.Test.People.athanor!(first.id).id),
+          Prima.Actor.in_athanor(
+            Arca.Test.SuiteBoot.instance(),
+            Sanctum.Test.People.athanor!(first.id).id
+          ),
           %{user_id: first.id, tunnel_key: install_key}
         )
 
@@ -2146,7 +2152,10 @@ defmodule Emissary.Web.DeviceChannelTest do
         Enum.filter(device_clients(), &(&1.user_id == user.id))
 
       {:ok, %{standing: "removed"}} =
-        Arca.PairedClients.remove(Prima.Actor.in_athanor(athanor_id), client_id)
+        Arca.PairedClients.remove(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          client_id
+        )
 
       before = invitations()
       devices = device_clients()
@@ -2666,6 +2675,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   defp session_of!(user, athanor_id) do
     built =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         email: user[:email],
         provider: "passkey",
@@ -2678,7 +2688,11 @@ defmodule Emissary.Web.DeviceChannelTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor_id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor_id,
+        refresh: false,
+        entry: :loopback
+      )
 
     ctx
   end
@@ -2800,6 +2814,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   defp admin_of(user_id),
     do:
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user_id,
         athanor_id: Sanctum.Test.People.athanor!(user_id).id,
         provider: "github",
@@ -2885,7 +2900,12 @@ defmodule Emissary.Web.DeviceChannelTest do
 
   defp refused_install!(reason, %{first: first, tunnel_key: tunnel_key} = context) do
     _user = held!(context)
-    actor = Prima.Actor.in_athanor(Sanctum.Test.People.athanor!(first.id).id)
+
+    actor =
+      Prima.Actor.in_athanor(
+        Arca.Test.SuiteBoot.instance(),
+        Sanctum.Test.People.athanor!(first.id).id
+      )
 
     {:ok, row} =
       Arca.PairedClients.record_install(actor, %{user_id: first.id, tunnel_key: tunnel_key})
@@ -2939,6 +2959,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
     built =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -2951,7 +2972,11 @@ defmodule Emissary.Web.DeviceChannelTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, athanor: athanor, session_ctx: session_ctx}
   end
@@ -3199,7 +3224,7 @@ defmodule Emissary.Web.DeviceChannelTest do
       Process.put({__MODULE__, :owner_reads}, seen)
 
       if seen == 2 do
-        Arca.ControlPlane.record(:lost)
+        Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
         send(me, :slot_lost)
       end
     end

@@ -37,4 +37,18 @@ defmodule Emissary do
       Supervisor
     ],
     check: [aliases: true]
+
+  @doc """
+  Every module of Emissary that holds work for a CYFR between requests
+  (`Prima.InstanceParticipant`): the external server processes, their
+  reconciler, the frames' stream connections and the MCP subscriptions.
+  """
+  @spec participants() :: [module()]
+  def participants,
+    do: [
+      Emissary.External.ServerSupervisor,
+      Emissary.External.Reconciler,
+      Emissary.Web.FrameSocket,
+      Emissary.MCP.Subscriptions
+    ]
 end
