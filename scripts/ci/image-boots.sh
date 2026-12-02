@@ -11,7 +11,8 @@
 #
 #   cyfr        the app image with only what a boot needs (CYFR_BROWSER, a
 #               fresh tunnel key's public half, CYFR_LINK_PUBLIC, which names
-#               its private address, and a fresh CYFR_SECRET_KEY_BASE),
+#               its private address, and a fresh CYFR_SECRET_KEY_BASE,
+#               CYFR_CRYPTO_KEYRING and CYFR_INSTANCE_ID),
 #               healthy by the image's own
 #               HEALTHCHECK (readiness: database, cache and registries up);
 #               then the cosign on its PATH, the one `Compendium.Cosign`
@@ -55,6 +56,7 @@ case "$kind" in
       -e CYFR_BROWSER=none -e "CYFR_LINK_PUBLIC=$(openssl rand -hex 32)" \
       -e "CYFR_SECRET_KEY_BASE=$(openssl rand -hex 48)" \
       -e "CYFR_CRYPTO_KEYRING={\"primary\":\"k1\",\"keys\":{\"k1\":\"$(openssl rand -base64 32)\"}}" \
+      -e "CYFR_INSTANCE_ID=$(openssl rand 10 | base32 | tr A-Z a-z)" \
       "$image" >/dev/null
     ;;
   cyfr-locus)
