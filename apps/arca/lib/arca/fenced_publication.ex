@@ -26,9 +26,9 @@ defmodule Arca.FencedPublication do
       never a publication's identity and is never read here, so an owner
       that renewed during a long write still publishes.
 
-  `Arca.ControlPlane.held?/0` and a clock read before the write are fast
+  `Arca.ControlPlane.held?/1` and a clock read before the write are fast
   refusals a caller may make first; they are never the guarantee. A
-  writer takes its slot from `Arca.ControlPlane.member_slot/0`. Where no
+  writer takes its slot from `Arca.ControlPlane.member_slot/1`. Where no
   claimant runs (`Arca.ControlPlane.claimed?/0` false, the test
   configuration alone) there is no slot and the writer names `:none`:
   the live ownership check is skipped and the revision compare-and-set is
@@ -52,7 +52,7 @@ defmodule Arca.FencedPublication do
       renamed on any adapter. The staging row of the bytes a publication
       replaces goes `deleting` in that transaction too, and the sweep
       (`Arca.Retention.FencedStaging`) removes them. `document/2` reads
-      it, `list/2` reads a prefix of keys, and `remove/3` deletes it under
+      it, `list/2` reads a prefix of keys, and `remove/5` deletes it under
       the same fence, handing its bytes to the sweep.
 
   ## The revision floor
@@ -107,7 +107,7 @@ defmodule Arca.FencedPublication do
   defmodule Change do
     @moduledoc """
     One fenced publication: the resource it writes and what it writes
-    there (`Arca.FencedPublication.publish/3`).
+    there (`Arca.FencedPublication.publish/5`).
 
       * `resource` — `{:row, schema, id}` or `{:document, athanor_id, key}`.
       * `attrs` — the fields a row publication sets, atom-keyed; empty for
@@ -148,7 +148,7 @@ defmodule Arca.FencedPublication do
   """
   @type writer :: slot() | :none
 
-  @type refusal :: :not_owner | :stale | :expired | :budget | :database_error
+  @type refusal :: :not_owner | :stale | :expired | :budget | :database_error | :instance_closed
 
   @refusals [:not_owner, :stale, :expired, :budget]
 
@@ -158,7 +158,7 @@ defmodule Arca.FencedPublication do
 
   @doc """
   Publish `change` over the revision the writer read, under the writer's
-  `slot`, in one transaction.
+  `slot`, in one transaction on `instance`'s file.
 
   Answers `{:ok, revision}`, the revision the resource now holds, or:
 
@@ -173,6 +173,8 @@ defmodule Arca.FencedPublication do
     * `{:error, :budget}` — the transaction outran `budget_ms/0` before
       its publishing statement and rolled back.
     * `{:error, :database_error}` — the store could not answer.
+    * `{:error, :instance_closed}` — `instance`'s opening is not open
+      here; nothing was read.
 
   `opts` carry the higher owner's two closures (`ARCHITECTURE.md` §4.4),
   each run inside the publication's transaction:
@@ -195,16 +197,16 @@ defmodule Arca.FencedPublication do
   no staged id or with `attrs`, a row with a staged id, or `attrs` that
   name the revision.
   """
-  @spec publish(Change.t(), non_neg_integer(), writer(), keyword()) ::
+  @spec publish(Prima.Instance.t(), Change.t(), non_neg_integer(), writer(), keyword()) ::
           {:ok, non_neg_integer()} | {:error, refusal() | term()}
-  def publish(%Change{} = change, revision_read, slot, opts \\ [])
+  def publish(%Prima.Instance{} = instance, %Change{} = change, revision_read, slot, opts \\ [])
       when is_integer(revision_read) and revision_read >= 0 and is_list(opts) do
     target = target!(change)
     slot = writer!(slot)
     verify = closure!(opts, :verify, 0)
     also = closure!(opts, :also, 1)
 
-    fenced("Arca.FencedPublication.publish", fn ->
+    fenced(instance, "Arca.FencedPublication.publish", fn ->
       started = System.monotonic_time(:millisecond)
       publication(target, revision_read, slot, started, verify, also)
     end)
@@ -227,34 +229,36 @@ defmodule Arca.FencedPublication do
   @doc """
   Remove the document `change` names (`{:document, athanor_id, key}`,
   nothing staged) while it still holds `revision_read`, under the
-  writer's `slot`, in one transaction: the reference row is deleted, and
+  writer's `slot`, in one transaction on `instance`'s file: the reference
+  row is deleted, and
   the staging row of the bytes it named goes `deleting` with it, for the
   sweep to remove.
 
-  Answers `:ok`, or the refusals of `publish/3`: `:not_owner`, `:stale`
+  Answers `:ok`, or the refusals of `publish/5`: `:not_owner`, `:stale`
   (the document moved on, or holds no revision to remove — a removal of
-  what is absent included), `:budget` and `:database_error`.
+  what is absent included), `:budget`, `:database_error` and
+  `:instance_closed`.
 
   A removed document reads as absent, revision 0, as one never published
   does, and raises its athanor's floor to the revision removed: its next
   publication creates it again above every revision it held.
 
   `opts` may carry the higher owner's `verify:` closure, run as
-  `publish/4` runs it: first in the transaction, before the slot is
+  `publish/5` runs it: first in the transaction, before the slot is
   verified, its refusal removing nothing and answered as it gave it.
 
   Raises `ArgumentError` for a change naming anything else, or one that
   carries staged bytes or `attrs`.
   """
-  @spec remove(Change.t(), non_neg_integer(), writer(), keyword()) ::
+  @spec remove(Prima.Instance.t(), Change.t(), non_neg_integer(), writer(), keyword()) ::
           :ok | {:error, refusal() | term()}
-  def remove(%Change{} = change, revision_read, slot, opts \\ [])
+  def remove(%Prima.Instance{} = instance, %Change{} = change, revision_read, slot, opts \\ [])
       when is_integer(revision_read) and revision_read >= 0 and is_list(opts) do
     {athanor_id, key} = removal!(change)
     slot = writer!(slot)
     verify = closure!(opts, :verify, 0)
 
-    fenced("Arca.FencedPublication.remove", fn ->
+    fenced(instance, "Arca.FencedPublication.remove", fn ->
       started = System.monotonic_time(:millisecond)
 
       with :ok <- ran(verify, []),
@@ -273,8 +277,8 @@ defmodule Arca.FencedPublication do
   # One transaction for a publication or a removal: a refusal rolls it
   # back whole, and only the declared refusals and the owner's closures'
   # own leave it.
-  defp fenced(label, step) do
-    Arca.Repo.Errors.with_db_rescue(label, fn ->
+  defp fenced(instance, label, step) do
+    Arca.Repo.Errors.on_file(instance, label, fn ->
       Arca.Repo.locking_transaction(fn -> step.() |> Arca.Repo.committed() end)
       |> case do
         {:ok, revision} when is_integer(revision) and revision >= 0 -> {:ok, revision}
@@ -320,10 +324,10 @@ defmodule Arca.FencedPublication do
   with `/`.
   """
   @spec document(Prima.Actor.t(), String.t()) ::
-          map() | :not_found | {:error, :no_athanor | :database_error}
+          map() | :not_found | {:error, :no_athanor | :database_error | :instance_closed}
   def document(%Prima.Actor{athanor_id: athanor_id} = actor, key)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(key) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FencedPublication.document", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FencedPublication.document", fn ->
       FencedDocument
       |> Arca.QueryHelpers.where_tenant(actor)
       |> where([d], d.key == ^key)
@@ -343,10 +347,10 @@ defmodule Arca.FencedPublication do
   empty prefix lists them all.
   """
   @spec list(Prima.Actor.t(), String.t()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :database_error}
+          {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor, prefix)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(prefix) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FencedPublication.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FencedPublication.list", fn ->
       # `substr` rather than `LIKE`: SQLite's `LIKE` folds ASCII case and
       # treats `%` and `_` as patterns, where a key prefix is bytes.
       length = String.length(prefix)
@@ -562,7 +566,7 @@ defmodule Arca.FencedPublication do
   # handed to the sweep in the same transaction. A document at revision 0
   # is absent, so there is nothing at it to remove.
   #
-  # `remove/3` has raised the floor to the revision read before this, the
+  # `remove/5` has raised the floor to the revision read before this, the
   # order a create takes them in (see the module doc). The raise matters
   # only when the delete lands, the one case its revision is the one
   # removed; a stale removal rolls it back.

@@ -58,7 +58,8 @@ defmodule Arca.Layouts do
   longer hold the digest their reference records;
   `:no_person` for an id that names nobody; `:no_athanor` for an actor
   naming none; `:database_error` or `{:storage, reason}` when the store
-  cannot answer.
+  cannot answer; `:instance_closed` when the actor's CYFR is not open
+  here.
   """
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, stored()}
@@ -69,6 +70,7 @@ defmodule Arca.Layouts do
              | :no_person
              | :no_athanor
              | :database_error
+             | :instance_closed
              | {:storage, term()}}
   def get(%Prima.Actor{} = actor, user_id) do
     with :ok <- person(user_id) do
@@ -90,9 +92,9 @@ defmodule Arca.Layouts do
   revision the writer read (0 for none), under this server's slot.
 
   Answers `{:ok, revision}`, the revision the layout now holds; or the
-  refusals of `Arca.FencedPublication.publish/3` (`:stale` for a
+  refusals of `Arca.FencedPublication.publish/5` (`:stale` for a
   publication over a newer revision, `:not_owner`, `:expired`, `:budget`,
-  `:database_error`), `{:storage, reason}` when the bytes could not be
+  `:database_error`, `:instance_closed`), `{:storage, reason}` when the bytes could not be
   staged, `:no_person` or `:no_athanor`. A refused publication's staged
   bytes have their reservation ended, for the sweep to remove.
   """
@@ -102,7 +104,7 @@ defmodule Arca.Layouts do
       when is_integer(revision_read) and revision_read >= 0 do
     with :ok <- person(user_id),
          :ok <- athanor(actor),
-         {:ok, slot} <- slot(),
+         {:ok, slot} <- slot(actor.instance),
          {:ok, staged} <- stage(actor, Prima.Layout.encode(layout)) do
       change = %FencedPublication.Change{
         resource: {:document, actor.athanor_id, key(user_id)},
@@ -110,7 +112,7 @@ defmodule Arca.Layouts do
         digest: Prima.Layout.digest(layout)
       }
 
-      case FencedPublication.publish(change, revision_read, slot) do
+      case FencedPublication.publish(actor.instance, change, revision_read, slot) do
         {:ok, revision} ->
           {:ok, revision}
 
@@ -148,12 +150,13 @@ defmodule Arca.Layouts do
       {:ok, staged} -> {:ok, staged}
       {:error, :no_athanor} -> {:error, :no_athanor}
       {:error, :database_error} -> {:error, :database_error}
+      {:error, :instance_closed} -> {:error, :instance_closed}
       {:error, reason} -> {:error, {:storage, reason}}
     end
   end
 
-  defp slot do
-    case Arca.ControlPlane.member_slot() do
+  defp slot(instance) do
+    case Arca.ControlPlane.member_slot(instance) do
       {:ok, slot} -> {:ok, slot}
       {:error, :not_owner} -> {:error, :not_owner}
     end

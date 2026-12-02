@@ -64,10 +64,10 @@ defmodule Arca.ExecutionStanding do
   actor must be in that athanor.
   """
   @spec current(Prima.Actor.t(), String.t()) ::
-          {:ok, map() | nil} | {:error, :database_error | :cross_tenant}
-  def current(%Prima.Actor{athanor_id: athanor_id}, athanor_id)
+          {:ok, map() | nil} | {:error, :database_error | :cross_tenant | :instance_closed}
+  def current(%Prima.Actor{athanor_id: athanor_id} = actor, athanor_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ExecutionStanding.current", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionStanding.current", fn ->
       {:ok, Projection.athanor(Arca.Repo.one(athanor(athanor_id)))}
     end)
   end
@@ -109,12 +109,12 @@ defmodule Arca.ExecutionStanding do
   attempt-id order. The server's own actor only.
   """
   @spec retired_attempts(Prima.Actor.t(), String.t() | nil, pos_integer()) ::
-          {:ok, [retired()]} | {:error, :database_error | :cross_tenant}
+          {:ok, [retired()]} | {:error, :database_error | :cross_tenant | :instance_closed}
   # arca:unscoped-ok the retired scan is a system responsibility across every
   # athanor: its caller is the sweep, and it answers identifiers and stamps only.
-  def retired_attempts(%Prima.Actor{scope: :platform, system: true}, cursor, limit)
+  def retired_attempts(%Prima.Actor{scope: :platform, system: true} = actor, cursor, limit)
       when (is_nil(cursor) or is_binary(cursor)) and is_integer(limit) and limit > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.ExecutionStanding.retired_attempts", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionStanding.retired_attempts", fn ->
       {:ok, Arca.Repo.all(retired_page(cursor, limit))}
     end)
   end

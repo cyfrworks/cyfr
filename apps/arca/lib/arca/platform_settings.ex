@@ -3,7 +3,7 @@
 
 defmodule Arca.PlatformSettings do
   @moduledoc """
-  The platform settings: their rows and `effective/1`, the one accessor
+  The platform settings: their rows and `effective/2`, the one accessor
   every reader in every layer uses.
 
   The host declares the settings (their keys, defaults, stale policies and
@@ -11,7 +11,7 @@ defmodule Arca.PlatformSettings do
   setting. The host hands it the declaration's plain data once at boot,
   `install_defaults!/1`, as it installs a port: each key's default, its
   stale policy and, where the server's environment sets the key, the
-  value that pins it. Until then `effective/1`
+  value that pins it. Until then `effective/2`
   answers `{:error, :uninstalled}`, so no Arca or Sanctum child can read a
   setting at its own start.
 
@@ -19,7 +19,7 @@ defmodule Arca.PlatformSettings do
 
   `platform_settings` holds one row per setting a person has set, and one
   reserved row, `"$revision"`, whose `revision` is the store revision: a
-  counter every `put/4` and `delete/2` raises by one and nothing lowers.
+  counter every `put/5` and `delete/3` raises by one and nothing lowers.
   Both are compare-and-set on it, so two writers serialize through that
   row, and a key deleted and set again cannot make an old revision
   current. Each row records the revision that last wrote it. A key with
@@ -34,7 +34,7 @@ defmodule Arca.PlatformSettings do
 
   ## The accessor
 
-  `effective/1` answers a pinned key's pin, never asking the store. Every
+  `effective/2` answers a pinned key's pin, never asking the store. Every
   other key it answers from a `:persistent_term` cache that lives thirty
   seconds, then asks the store again. A write's invalidation, made once it
   committed, raises one generation for the table; a cached value read under
@@ -45,6 +45,8 @@ defmodule Arca.PlatformSettings do
   default when it never read one) and emits
   `[:cyfr, :platform_settings, :stale_served]`.
   """
+
+  use Prima.InstanceParticipant
 
   import Ecto.Query
 
@@ -119,24 +121,25 @@ defmodule Arca.PlatformSettings do
   `{:error, :unavailable}` for a `:refuse` key whose cached value has
   expired while the store cannot answer.
   """
-  @spec effective(key()) :: {:ok, value()} | {:error, :uninstalled | :unavailable | :unknown_key}
-  def effective(key) when is_binary(key) do
+  @spec effective(Prima.Instance.t(), key()) ::
+          {:ok, value()} | {:error, :uninstalled | :unavailable | :unknown_key}
+  def effective(%Prima.Instance{} = instance, key) when is_binary(key) do
     with {:ok, installed} <- installed_map(),
          {:ok, declared} <- declared(installed, key) do
       case declared do
         %{pinned: pinned} -> {:ok, pinned}
-        %{default: default, stale: stale} -> cached(key, default, stale)
+        %{default: default, stale: stale} -> cached(instance, key, default, stale)
       end
     end
   end
 
-  defp cached(key, default, stale) do
+  defp cached(instance, key, default, stale) do
     now = System.monotonic_time(:millisecond)
     generation = generation()
 
     case :persistent_term.get(cache_key(key), nil) do
       {value, read_at, ^generation} when now - read_at < @ttl_ms -> {:ok, value}
-      cached -> refresh(key, default, stale, cached, now, generation)
+      cached -> refresh(instance, key, default, stale, cached, now, generation)
     end
   end
 
@@ -157,8 +160,8 @@ defmodule Arca.PlatformSettings do
   # `generation` is the table's as this read began, before it asked the
   # store: what it read is cached under it, and answered again only while
   # no write has invalidated since.
-  defp refresh(key, default, stale, cached, now, generation) do
-    case get(key) do
+  defp refresh(instance, key, default, stale, cached, now, generation) do
+    case get(instance, key) do
       {:ok, %{value: value}} ->
         remember(key, value, now, generation)
 
@@ -275,7 +278,7 @@ defmodule Arca.PlatformSettings do
 
   @doc """
   Forget the installed declaration and every cached value, so
-  `effective/1` answers `{:error, :uninstalled}` again: the suite's way
+  `effective/2` answers `{:error, :uninstalled}` again: the suite's way
   back to the state before a boot installed it.
   """
   @spec uninstall() :: :ok
@@ -292,8 +295,8 @@ defmodule Arca.PlatformSettings do
   stay: a `:serve` key whose store cannot answer that read still answers
   its last one.
   """
-  @spec invalidate(key() | :all) :: :ok
-  def invalidate(key) when key == :all or is_binary(key) do
+  @spec invalidate(Prima.Instance.t(), key() | :all) :: :ok
+  def invalidate(%Prima.Instance{}, key) when key == :all or is_binary(key) do
     :atomics.add(counter(), 1, 1)
     :ok
   end
@@ -309,11 +312,12 @@ defmodule Arca.PlatformSettings do
   # ---------------------------------------------------------------------------
 
   @doc "The row of `key`: `{:error, :not_found}` when none is stored, which is its default."
-  @spec get(key()) :: {:ok, row()} | {:error, :not_found | :reserved | :database_error}
-  def get(@revision_key), do: {:error, :reserved}
+  @spec get(Prima.Instance.t(), key()) ::
+          {:ok, row()} | {:error, :not_found | :reserved | :database_error | :instance_closed}
+  def get(%Prima.Instance{}, @revision_key), do: {:error, :reserved}
 
-  def get(key) when is_binary(key) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PlatformSettings.get", fn ->
+  def get(%Prima.Instance{} = instance, key) when is_binary(key) do
+    Arca.Repo.Errors.on_file(instance, "Arca.PlatformSettings.get", fn ->
       case Arca.Repo.get(Row, key) do
         nil -> {:error, :not_found}
         %Row{} = row -> project(row)
@@ -327,10 +331,11 @@ defmodule Arca.PlatformSettings do
   declaration does not name (one a release no longer declares) is never
   read, so what it holds decides nothing. Before an installation, every row.
   """
-  @spec all() ::
-          {:ok, %{revision: non_neg_integer(), settings: [row()]}} | {:error, :database_error}
-  def all do
-    Arca.Repo.Errors.with_db_rescue("Arca.PlatformSettings.all", fn ->
+  @spec all(Prima.Instance.t()) ::
+          {:ok, %{revision: non_neg_integer(), settings: [row()]}}
+          | {:error, :database_error | :instance_closed}
+  def all(%Prima.Instance{} = instance) do
+    Arca.Repo.Errors.on_file(instance, "Arca.PlatformSettings.all", fn ->
       rows = Arca.Repo.all(from(r in Row, where: ^declared_rows(), order_by: r.key))
       {[reserved], settings} = Enum.split_with(rows, &(&1.key == @revision_key))
 
@@ -356,17 +361,18 @@ defmodule Arca.PlatformSettings do
   raising it by one; answers the new store revision, which the row
   records. `{:error, :stale}` when another write raised it first.
   """
-  @spec put(key(), term(), non_neg_integer(), String.t() | nil) ::
-          {:ok, pos_integer()} | {:error, :stale | :reserved | :unencodable | :database_error}
-  def put(@revision_key, _value, _revision, _set_by), do: {:error, :reserved}
+  @spec put(Prima.Instance.t(), key(), term(), non_neg_integer(), String.t() | nil) ::
+          {:ok, pos_integer()}
+          | {:error, :stale | :reserved | :unencodable | :database_error | :instance_closed}
+  def put(%Prima.Instance{}, @revision_key, _value, _revision, _set_by), do: {:error, :reserved}
 
-  # arca:db-raise-ok the insert runs inside `write/4`, which rescues.
-  def put(key, value, revision, set_by)
+  # arca:db-raise-ok the insert runs inside `write/5`, which rescues.
+  def put(%Prima.Instance{} = instance, key, value, revision, set_by)
       when is_binary(key) and is_integer(revision) and revision >= 0 and
              (is_binary(set_by) or is_nil(set_by)) do
     case Jason.encode(value) do
       {:ok, encoded} ->
-        write(key, revision, "Arca.PlatformSettings.put", fn next, now ->
+        write(instance, key, revision, "Arca.PlatformSettings.put", fn next, now ->
           Arca.Repo.insert_all(
             Row,
             [%{key: key, value: encoded, revision: next, set_by: set_by, set_at: now}],
@@ -384,13 +390,14 @@ defmodule Arca.PlatformSettings do
   Remove `key`'s row, so it reads its default again, if the store revision
   still reads `revision`, raising it by one whether or not a row was there.
   """
-  @spec delete(key(), non_neg_integer()) ::
-          {:ok, pos_integer()} | {:error, :stale | :reserved | :database_error}
-  def delete(@revision_key, _revision), do: {:error, :reserved}
+  @spec delete(Prima.Instance.t(), key(), non_neg_integer()) ::
+          {:ok, pos_integer()} | {:error, :stale | :reserved | :database_error | :instance_closed}
+  def delete(%Prima.Instance{}, @revision_key, _revision), do: {:error, :reserved}
 
-  # arca:db-raise-ok the delete runs inside `write/4`, which rescues.
-  def delete(key, revision) when is_binary(key) and is_integer(revision) and revision >= 0 do
-    write(key, revision, "Arca.PlatformSettings.delete", fn _next, _now ->
+  # arca:db-raise-ok the delete runs inside `write/5`, which rescues.
+  def delete(%Prima.Instance{} = instance, key, revision)
+      when is_binary(key) and is_integer(revision) and revision >= 0 do
+    write(instance, key, revision, "Arca.PlatformSettings.delete", fn _next, _now ->
       Arca.Repo.delete_all(from(r in Row, where: r.key == ^key))
     end)
   end
@@ -399,9 +406,9 @@ defmodule Arca.PlatformSettings do
   # writer that read an older revision changes nothing: the transaction
   # holds the one write lock, so the update finds the revision as the last
   # writer left it.
-  defp write(key, revision, tag, change) do
+  defp write(instance, key, revision, tag, change) do
     result =
-      Arca.Repo.Errors.with_db_rescue(tag, fn ->
+      Arca.Repo.Errors.on_file(instance, tag, fn ->
         Arca.Repo.locking_transaction(fn ->
           next = revision + 1
           now = DateTime.utc_now()
@@ -418,7 +425,7 @@ defmodule Arca.PlatformSettings do
       end)
 
     # This server reads its own write at once.
-    if match?({:ok, _}, result), do: invalidate(key)
+    if match?({:ok, _}, result), do: invalidate(instance, key)
     result
   end
 

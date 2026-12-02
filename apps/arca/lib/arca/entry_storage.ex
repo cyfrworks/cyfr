@@ -84,7 +84,7 @@ defmodule Arca.EntryStorage do
     query = if publisher, do: from(c in query, where: c.publisher == ^publisher), else: query
     query = from(c in query, where: c.kind == ^kind)
 
-    rescuing_db("get_entry", fn ->
+    rescuing_db(actor, "get_entry", fn ->
       case Arca.Repo.one(query) do
         nil -> {:error, :not_found}
         row -> {:ok, row}
@@ -173,7 +173,7 @@ defmodule Arca.EntryStorage do
       from(c in Entry, where: c.digest == ^digest, limit: 1)
       |> where_tenant(actor)
 
-    rescuing_db("get_by_digest", fn ->
+    rescuing_db(actor, "get_by_digest", fn ->
       case Arca.Repo.one(query) do
         nil -> {:error, :not_found}
         row -> {:ok, row}
@@ -198,7 +198,7 @@ defmodule Arca.EntryStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) and is_list(opts) do
     attrs = attrs |> validate_source!() |> then(&ensure_tenant_fields(actor, &1))
 
-    rescuing_db("put_entry", fn ->
+    rescuing_db(actor, "put_entry", fn ->
       under_claim(actor, Keyword.get(opts, :claim), fn -> do_put_entry(attrs) end)
     end)
   end
@@ -289,7 +289,8 @@ defmodule Arca.EntryStorage do
              | :cross_tenant
              | :invalid_token
              | :generation_conflict
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def replace_projection(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         token,
@@ -303,7 +304,7 @@ defmodule Arca.EntryStorage do
         &(&1 |> validate_source!() |> then(fn row -> ensure_tenant_fields(actor, row) end))
       )
 
-    rescuing_db("replace_projection", fn ->
+    rescuing_db(actor, "replace_projection", fn ->
       StorageProjectionChanges.replace(actor, @entries_root, token, fn ->
         Arca.Questions.lock_entries!(actor, Enum.map(removals, &{&1.publisher, &1.name}))
         deleted = Enum.flat_map(removals, &remove_matching!(actor, &1))
@@ -361,7 +362,7 @@ defmodule Arca.EntryStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) and is_list(opts) do
     attrs = attrs |> validate_source!() |> then(&ensure_tenant_fields(actor, &1))
 
-    rescuing_db("insert_entry", fn ->
+    rescuing_db(actor, "insert_entry", fn ->
       under_claim(actor, Keyword.get(opts, :claim), fn ->
         case Arca.Repo.insert_all(Entry, [attrs], on_conflict: :nothing) do
           {1, _} -> {:ok, attrs}
@@ -412,7 +413,7 @@ defmodule Arca.EntryStorage do
     query = if publisher, do: from(c in query, where: c.publisher == ^publisher), else: query
     query = from(c in query, where: c.kind == ^kind)
 
-    rescuing_db("delete_entry", fn ->
+    rescuing_db(actor, "delete_entry", fn ->
       {:ok, :ok} =
         Arca.Repo.locking_transaction(fn ->
           locked = lock_removing!(actor, name, publisher, query)
@@ -447,9 +448,10 @@ defmodule Arca.EntryStorage do
       )
       |> where_tenant(actor)
 
-    # Fail safe: on a store outage assume versions remain, so name-level
-    # grants/policies are never deleted on an unanswerable read.
-    Arca.Repo.Errors.with_db_rescue("EntryStorage.has_remaining_versions?", true, fn ->
+    # Fail safe: on a store outage or a closed opening assume versions
+    # remain, so name-level grants/policies are never deleted on an
+    # unanswerable read.
+    Arca.Repo.Errors.on_file(actor, "EntryStorage.has_remaining_versions?", true, fn ->
       Arca.Repo.one(query) != nil
     end)
   end
@@ -599,7 +601,7 @@ defmodule Arca.EntryStorage do
         query
       end
 
-    rescuing_db("list_entries", fn -> {:ok, Arca.Repo.all(query)} end)
+    rescuing_db(actor, "list_entries", fn -> {:ok, Arca.Repo.all(query)} end)
   end
 
   def list_entries(%Prima.Actor{}, _opts), do: {:error, :no_athanor}
@@ -630,15 +632,16 @@ defmodule Arca.EntryStorage do
   defp ensure_tenant_fields(%Prima.Actor{} = actor, attrs),
     do: Arca.QueryHelpers.stamp_tenant!(actor, attrs)
 
-  # One rescue for the module's typed-refusal contract: DB errors log with
-  # the operation's name and answer `{:error, :database_error}`
+  # One rescue for the module's typed-refusal contract, bound to the
+  # actor's CYFR: DB errors log with the operation's name and answer
+  # `{:error, :database_error}`, a closed opening `{:error, :instance_closed}`
   # (`has_remaining_versions?/3` uses the default-returning variant — its
   # fallback is `true`, not an error tuple).
   # Every entry point answers through here, so a row leaves as the plain
   # map `Arca.Data` projects.
-  defp rescuing_db(op, fun) do
-    "EntryStorage.#{op}"
-    |> Arca.Repo.Errors.with_db_rescue(fun)
+  defp rescuing_db(actor, op, fun) do
+    actor
+    |> Arca.Repo.Errors.on_file("EntryStorage.#{op}", fun)
     |> Arca.Data.project()
   end
 end

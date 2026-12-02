@@ -50,6 +50,7 @@ defmodule Arca.CanvasPrefs do
           | :invalid_canvas
           | :no_athanor
           | :database_error
+          | :instance_closed
           | {:storage, term()}
 
   @typedoc "Why a write published nothing."
@@ -65,6 +66,7 @@ defmodule Arca.CanvasPrefs do
           | :expired
           | :budget
           | :database_error
+          | :instance_closed
           | {:storage, term()}
 
   @doc "The fenced document key of `user_id`'s preferences for the canvas `canvas_id`."
@@ -82,7 +84,8 @@ defmodule Arca.CanvasPrefs do
   document `Prima.CanvasPrefs.decode/1` reads; `:no_person` for an id
   that names nobody; `:invalid_canvas` for a canvas id outside its
   grammar; `:no_athanor` for an actor naming none; `:database_error` or
-  `{:storage, reason}` when the store cannot answer.
+  `{:storage, reason}` when the store cannot answer; `:instance_closed`
+  when the actor's CYFR is not open here.
   """
   @spec get(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, stored()} | {:error, read_refusal()}
@@ -119,8 +122,9 @@ defmodule Arca.CanvasPrefs do
     * `:too_large` — the merged document's bytes exceed
       `Prima.CanvasPrefs.max_bytes/0`;
     * `:corrupt`, `:no_person`, `:invalid_canvas`, `:no_athanor`,
-      `:database_error` and `{:storage, reason}` as `get/3` answers them;
-    * the other refusals of `Arca.FencedPublication.publish/3`:
+      `:database_error`, `:instance_closed` and `{:storage, reason}` as
+      `get/3` answers them;
+    * the other refusals of `Arca.FencedPublication.publish/5`:
       `:not_owner`, `:expired`, `:budget`.
 
   A refused publication's staged bytes have their reservation ended, for
@@ -198,7 +202,7 @@ defmodule Arca.CanvasPrefs do
   end
 
   defp publish(actor, key, bytes, revision_read) do
-    with {:ok, slot} <- slot(),
+    with {:ok, slot} <- slot(actor.instance),
          {:ok, staged} <- stage(actor, bytes) do
       change = %FencedPublication.Change{
         resource: {:document, actor.athanor_id, key},
@@ -206,7 +210,7 @@ defmodule Arca.CanvasPrefs do
         digest: Prima.Digest.sha256(bytes)
       }
 
-      case FencedPublication.publish(change, revision_read, slot) do
+      case FencedPublication.publish(actor.instance, change, revision_read, slot) do
         {:ok, revision} ->
           {:ok, revision}
 
@@ -240,12 +244,13 @@ defmodule Arca.CanvasPrefs do
       {:ok, staged} -> {:ok, staged}
       {:error, :no_athanor} -> {:error, :no_athanor}
       {:error, :database_error} -> {:error, :database_error}
+      {:error, :instance_closed} -> {:error, :instance_closed}
       {:error, reason} -> {:error, {:storage, reason}}
     end
   end
 
-  defp slot do
-    case Arca.ControlPlane.member_slot() do
+  defp slot(instance) do
+    case Arca.ControlPlane.member_slot(instance) do
       {:ok, slot} -> {:ok, slot}
       {:error, :not_owner} -> {:error, :not_owner}
     end

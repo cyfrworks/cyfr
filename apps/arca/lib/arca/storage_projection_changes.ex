@@ -56,8 +56,10 @@ defmodule Arca.StorageProjectionChanges do
 
   ## Tenancy
 
-  Every function takes the `Prima.Actor` first and refuses one with no
-  athanor as `{:error, :no_athanor}` before any query, except
+  Every function takes the `Prima.Actor` first, runs bound to its CYFR
+  (`{:error, :instance_closed}` when that opening is not open here), and
+  refuses one with no athanor as `{:error, :no_athanor}` before any
+  query, except
   `pending_athanors/2`, the recovery walk across athanors, which a
   platform-scope actor alone may make. A token names its athanor, and a
   replacement under another athanor's actor is `{:error, :cross_tenant}`.
@@ -75,7 +77,7 @@ defmodule Arca.StorageProjectionChanges do
 
   @event [:cyfr, :storage_projection, :changed]
 
-  @type refusal :: {:error, :no_athanor | :unavailable}
+  @type refusal :: {:error, :no_athanor | :unavailable | :instance_closed}
 
   @typedoc """
   One unit as a snapshot names it. `pending` is `generation >
@@ -128,7 +130,7 @@ defmodule Arca.StorageProjectionChanges do
     requested = opts |> Keyword.get(:units, []) |> MapSet.new()
 
     with {:ok, athanor} <- tenant(actor) do
-      rescuing_db("snapshot", fn ->
+      rescuing_db(actor, "snapshot", fn ->
         Arca.Repo.read_transaction(fn ->
           standing = StorageProjectionRoots.standing(athanor, root)
           rows = snapshot_rows(athanor, root, requested)
@@ -211,19 +213,21 @@ defmodule Arca.StorageProjectionChanges do
   # arca:db-raise-ok each projection's storage facade runs it inside its own rescue
   def replace(%Prima.Actor{} = actor, root, token, write)
       when is_binary(root) and is_function(write, 0) do
-    with {:ok, athanor} <- tenant(actor),
-         :ok <- token_for(athanor, root, token) do
-      Arca.Repo.locking_transaction(fn ->
-        hold!(athanor, token)
-        result = write.()
-        acknowledge!(athanor, token)
-        result
-      end)
-      |> case do
-        {:ok, result} -> {:ok, result}
-        {:error, reason} -> {:error, reason}
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, athanor} <- tenant(actor),
+           :ok <- token_for(athanor, root, token) do
+        Arca.Repo.locking_transaction(fn ->
+          hold!(athanor, token)
+          result = write.()
+          acknowledge!(athanor, token)
+          result
+        end)
+        |> case do
+          {:ok, result} -> {:ok, result}
+          {:error, reason} -> {:error, reason}
+        end
       end
-    end
+    end)
   end
 
   defp token_for(athanor, root, %{athanor_id: athanor, root: root, epoch: epoch, units: units})
@@ -312,8 +316,8 @@ defmodule Arca.StorageProjectionChanges do
       when is_binary(root) and is_binary(unit_key) and is_integer(generation) and
              (is_nil(source_revision) or is_binary(source_revision)) do
     with {:ok, athanor} <- tenant(actor) do
-      "mark_ready"
-      |> rescuing_db(fn ->
+      actor
+      |> rescuing_db("mark_ready", fn ->
         Arca.Repo.locking_transaction(fn ->
           epoch = lock_root(athanor, root)
 
@@ -354,8 +358,8 @@ defmodule Arca.StorageProjectionChanges do
   def begin_edit(%Prima.Actor{} = actor, root, unit_key)
       when is_binary(root) and is_binary(unit_key) do
     with {:ok, athanor} <- tenant(actor) do
-      "begin_edit"
-      |> rescuing_db(fn ->
+      actor
+      |> rescuing_db("begin_edit", fn ->
         Arca.Repo.locking_transaction(fn ->
           StorageProjectionRoots.advance!(actor, root, %{
             unit_key: unit_key,
@@ -381,7 +385,7 @@ defmodule Arca.StorageProjectionChanges do
       when is_binary(root) and is_binary(unit_key) and is_integer(pending_generation) do
     with {:ok, athanor} <- tenant(actor) do
       answer =
-        rescuing_db("finish_edit", fn ->
+        rescuing_db(actor, "finish_edit", fn ->
           Arca.Repo.locking_transaction(fn ->
             _epoch = lock_root(athanor, root)
 
@@ -418,8 +422,8 @@ defmodule Arca.StorageProjectionChanges do
   def begin_repair(%Prima.Actor{} = actor, root, unit_key, revision)
       when is_binary(root) and is_binary(unit_key) and is_binary(revision) do
     with {:ok, athanor} <- tenant(actor) do
-      "begin_repair"
-      |> rescuing_db(fn ->
+      actor
+      |> rescuing_db("begin_repair", fn ->
         Arca.Repo.locking_transaction(fn ->
           StorageProjectionRoots.advance!(actor, root, %{
             unit_key: unit_key,
@@ -460,7 +464,7 @@ defmodule Arca.StorageProjectionChanges do
 
     with {:ok, athanor} <- tenant(actor),
          {:ok, stale} <-
-           rescuing_db("settle_stale", fn -> {:ok, stale(athanor, root, cutoff)} end) do
+           rescuing_db(actor, "settle_stale", fn -> {:ok, stale(athanor, root, cutoff)} end) do
       {:ok, Enum.count(stale, &settle(actor, athanor, root, &1))}
     end
   end
@@ -479,13 +483,13 @@ defmodule Arca.StorageProjectionChanges do
         true
 
       {:ok, :nothing_pending} ->
-        settle_row(athanor, root, row)
+        settle_row(actor, athanor, root, row)
 
       {:error, finished} when finished in [:staged_incomplete, :not_found] ->
-        settle_row(athanor, root, row)
+        settle_row(actor, athanor, root, row)
 
       {:error, unlocatable} when unlocatable in [:not_overlaid, :not_a_unit] ->
-        settle_row(athanor, root, row)
+        settle_row(actor, athanor, root, row)
 
       {:error, reason} ->
         Logger.warning(
@@ -497,9 +501,9 @@ defmodule Arca.StorageProjectionChanges do
     end
   end
 
-  defp settle_row(athanor, root, row) do
-    "settle_stale"
-    |> rescuing_db(fn ->
+  defp settle_row(actor, athanor, root, row) do
+    actor
+    |> rescuing_db("settle_stale", fn ->
       Arca.Repo.locking_transaction(fn ->
         epoch = lock_root(athanor, root)
 
@@ -528,12 +532,12 @@ defmodule Arca.StorageProjectionChanges do
   1000).
   """
   @spec pending_athanors(Prima.Actor.t(), keyword()) ::
-          {:ok, [String.t()]} | {:error, :forbidden | :unavailable}
+          {:ok, [String.t()]} | {:error, :forbidden | :unavailable | :instance_closed}
   def pending_athanors(actor, opts \\ [])
 
-  def pending_athanors(%Prima.Actor{scope: :platform}, opts) when is_list(opts) do
+  def pending_athanors(%Prima.Actor{scope: :platform} = actor, opts) when is_list(opts) do
     limit = Keyword.get(opts, :limit, 1000)
-    rescuing_db("pending_athanors", fn -> {:ok, behind(limit)} end)
+    rescuing_db(actor, "pending_athanors", fn -> {:ok, behind(limit)} end)
   end
 
   def pending_athanors(%Prima.Actor{}, _opts), do: {:error, :forbidden}
@@ -566,11 +570,11 @@ defmodule Arca.StorageProjectionChanges do
 
     with {:ok, athanor} <- tenant(actor) do
       if Keyword.get(opts, :dry_run, false) do
-        rescuing_db("prune_acknowledged_tombstones", fn ->
+        rescuing_db(actor, "prune_acknowledged_tombstones", fn ->
           {:ok, Arca.Repo.aggregate(consumed_tombstones(athanor, root, before), :count)}
         end)
       else
-        rescuing_db("prune_acknowledged_tombstones", fn ->
+        rescuing_db(actor, "prune_acknowledged_tombstones", fn ->
           Arca.Repo.locking_transaction(fn ->
             _epoch = lock_root(athanor, root)
             {count, _} = Arca.Repo.delete_all(consumed_tombstones(athanor, root, before))
@@ -650,8 +654,9 @@ defmodule Arca.StorageProjectionChanges do
   defp tenant(%Prima.Actor{athanor_id: id}) when is_binary(id) and id != "", do: {:ok, id}
   defp tenant(%Prima.Actor{}), do: {:error, :no_athanor}
 
-  defp rescuing_db(entry, fun) do
-    case Arca.Repo.Errors.with_db_rescue("Arca.StorageProjectionChanges.#{entry}", fun) do
+  # Bound to the actor's CYFR, whose file holds the rows.
+  defp rescuing_db(actor, entry, fun) do
+    case Arca.Repo.Errors.on_file(actor, "Arca.StorageProjectionChanges.#{entry}", fun) do
       {:error, :database_error} -> {:error, :unavailable}
       answer -> answer
     end

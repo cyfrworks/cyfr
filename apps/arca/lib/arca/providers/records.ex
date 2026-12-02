@@ -191,8 +191,13 @@ defmodule Arca.Providers.Records do
   # Handlers
   # ============================================================================
 
+  # Every tool runs bound to the caller's CYFR, whose rows and storage it
+  # reads.
   @impl true
-  def handle("record", %Prima.Actor{} = actor, %{"action" => "get", "id" => id}) do
+  def handle(tool, %Prima.Actor{} = actor, args),
+    do: Arca.Instance.bind(actor.instance, fn -> handled(tool, actor, args) end)
+
+  defp handled("record", %Prima.Actor{} = actor, %{"action" => "get", "id" => id}) do
     with :ok <- tenant_ok(actor) do
       case Arca.Execution.get_tenant(actor, id) do
         nil ->
@@ -213,7 +218,7 @@ defmodule Arca.Providers.Records do
     end
   end
 
-  def handle("record", %Prima.Actor{}, %{"action" => "get"}) do
+  defp handled("record", %Prima.Actor{}, %{"action" => "get"}) do
     {:error, {:invalid_argument, "Missing required argument: id"}}
   end
 
@@ -221,7 +226,7 @@ defmodule Arca.Providers.Records do
   # for the person of the athanor that ran it — or, in-chain, for the
   # execution itself: the host-stamped lineage must name it as the
   # caller and the stamped attempt must be its current one.
-  def handle("record", %Prima.Actor{} = actor, %{"action" => "payload", "id" => id} = args) do
+  defp handled("record", %Prima.Actor{} = actor, %{"action" => "payload", "id" => id} = args) do
     kind = Map.get(args, "kind", "result")
 
     with :ok <- tenant_ok(actor),
@@ -258,11 +263,11 @@ defmodule Arca.Providers.Records do
     end
   end
 
-  def handle("record", %Prima.Actor{}, %{"action" => "payload"}) do
+  defp handled("record", %Prima.Actor{}, %{"action" => "payload"}) do
     {:error, {:invalid_argument, "Missing required argument: id"}}
   end
 
-  def handle("record", %Prima.Actor{} = actor, %{"action" => "list"} = args) do
+  defp handled("record", %Prima.Actor{} = actor, %{"action" => "list"} = args) do
     with :ok <- tenant_ok(actor) do
       opts =
         [limit: min(args["limit"] || 20, 1000)]
@@ -281,7 +286,7 @@ defmodule Arca.Providers.Records do
     end
   end
 
-  def handle("record", %Prima.Actor{}, _args) do
+  defp handled("record", %Prima.Actor{}, _args) do
     {:error, Prima.Provider.invalid_action("record", action_enum("record"))}
   end
 
@@ -289,7 +294,7 @@ defmodule Arca.Providers.Records do
   # Retention Tool
   # ============================================================================
 
-  def handle("retention", %Prima.Actor{} = actor, %{"action" => "get"}) do
+  defp handled("retention", %Prima.Actor{} = actor, %{"action" => "get"}) do
     with :ok <- athanor_ok(actor) do
       case Arca.Retention.get_settings(actor) do
         {:ok, settings} -> {:ok, %{action: "get", settings: settings}}
@@ -298,8 +303,8 @@ defmodule Arca.Providers.Records do
     end
   end
 
-  def handle("retention", %Prima.Actor{} = actor, %{"action" => "set", "settings" => settings})
-      when is_map(settings) do
+  defp handled("retention", %Prima.Actor{} = actor, %{"action" => "set", "settings" => settings})
+       when is_map(settings) do
     with :ok <- athanor_ok(actor) do
       case Arca.Retention.set_settings(actor, settings) do
         {:ok, merged} ->
@@ -318,11 +323,11 @@ defmodule Arca.Providers.Records do
     end
   end
 
-  def handle("retention", %Prima.Actor{}, %{"action" => "set"}) do
+  defp handled("retention", %Prima.Actor{}, %{"action" => "set"}) do
     {:error, {:invalid_argument, "Missing required parameter: settings (must be a JSON object)"}}
   end
 
-  def handle("retention", %Prima.Actor{} = actor, %{"action" => "cleanup"} = args) do
+  defp handled("retention", %Prima.Actor{} = actor, %{"action" => "cleanup"} = args) do
     with :ok <- athanor_ok(actor) do
       cleanup_type = Map.get(args, "cleanup_type", "executions")
       dry_run = Map.get(args, "dry_run", false)
@@ -350,11 +355,11 @@ defmodule Arca.Providers.Records do
     end
   end
 
-  def handle("retention", %Prima.Actor{}, _args) do
+  defp handled("retention", %Prima.Actor{}, _args) do
     {:error, Prima.Provider.invalid_action("retention", action_enum("retention"))}
   end
 
-  def handle(tool, %Prima.Actor{}, _args), do: {:error, {:not_found, "tool", tool}}
+  defp handled(tool, %Prima.Actor{}, _args), do: {:error, {:not_found, "tool", tool}}
 
   # What a cleanup of a kind did, and on a dry run would do, and what a
   # setting of it takes: a kind of unit `:archive_days` archives, and its

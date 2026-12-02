@@ -30,12 +30,13 @@ defmodule Arca.Retention.WriteIntents do
   def unit, do: :days
 
   @impl true
-  def prune(%Prima.Actor{athanor_id: athanor}, days, dry_run) when is_binary(athanor) do
+  def prune(%Prima.Actor{athanor_id: athanor, instance: instance}, days, dry_run)
+      when is_binary(athanor) do
     cutoff = Kind.days_cutoff(days)
     opts = [athanor_id: athanor]
 
     if dry_run,
-      do: Arca.ExecutionAttempts.count_intents_before(cutoff, opts),
-      else: Arca.ExecutionAttempts.delete_intents_before(cutoff, opts)
+      do: Arca.ExecutionAttempts.count_intents_before(instance, cutoff, opts),
+      else: Arca.ExecutionAttempts.delete_intents_before(instance, cutoff, opts)
   end
 end

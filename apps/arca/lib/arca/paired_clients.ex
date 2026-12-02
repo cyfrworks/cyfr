@@ -124,15 +124,15 @@ defmodule Arca.PairedClients do
   clients in every athanor, and must name the person (`user_id`).
   """
   @spec list(Prima.Actor.t(), filters()) ::
-          {:ok, [row()]} | {:error, :no_athanor | :database_error}
+          {:ok, [row()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor, filters)
       when is_binary(athanor_id) and athanor_id != "" and is_list(filters) do
-    listed(QueryHelpers.where_tenant(PairedClient, actor), filters)
+    listed(actor, QueryHelpers.where_tenant(PairedClient, actor), filters)
   end
 
-  def list(%Prima.Actor{scope: :platform, system: true}, filters) when is_list(filters) do
+  def list(%Prima.Actor{scope: :platform, system: true} = actor, filters) when is_list(filters) do
     case Keyword.get(filters, :user_id) do
-      user_id when is_binary(user_id) and user_id != "" -> person_listed(filters)
+      user_id when is_binary(user_id) and user_id != "" -> person_listed(actor, filters)
       _no_person -> {:error, :no_athanor}
     end
   end
@@ -159,8 +159,14 @@ defmodule Arca.PairedClients do
   """
   @spec record(Prima.Actor.t(), map()) ::
           {:ok, row()}
-          | {:error, :no_athanor | :conflict | :not_owner | :database_error | {:invalid, map()}}
-  # arca:db-raise-ok the insert runs inside `owned/2`, which rescues around its transaction.
+          | {:error,
+             :no_athanor
+             | :conflict
+             | :not_owner
+             | :database_error
+             | :instance_closed
+             | {:invalid, map()}}
+  # arca:db-raise-ok the insert runs inside `owned/3`, which rescues around its transaction.
   def record(%Prima.Actor{athanor_id: athanor_id} = actor, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     changeset =
@@ -170,7 +176,7 @@ defmodule Arca.PairedClients do
       )
 
     if changeset.valid? do
-      Arca.Repo.owned("Arca.PairedClients.record", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.PairedClients.record", fn ->
         with :ok <- fenced(changeset), do: inserted(changeset)
       end)
     else
@@ -201,9 +207,10 @@ defmodule Arca.PairedClients do
              | :conflict
              | :not_owner
              | :database_error
+             | :instance_closed
              | {:invalid, map()}
              | term()}
-  # arca:db-raise-ok the insert runs inside `owned/2`, which rescues around its transaction.
+  # arca:db-raise-ok the insert runs inside `owned/3`, which rescues around its transaction.
   def enroll(%Prima.Actor{athanor_id: athanor_id} = actor, %{user_id: user_id} = attrs, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_list(opts) do
     also = Keyword.fetch!(opts, :also)
@@ -215,7 +222,7 @@ defmodule Arca.PairedClients do
       )
 
     if changeset.valid? do
-      Arca.Repo.owned("Arca.PairedClients.enroll", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.PairedClients.enroll", fn ->
         _locked = Arca.DirectoryHeads.lock_person!(user_id)
 
         with :ok <- fenced(changeset),
@@ -245,8 +252,14 @@ defmodule Arca.PairedClients do
   """
   @spec record_passkey(Prima.Actor.t(), map()) ::
           {:ok, row()}
-          | {:error, :no_athanor | :stale_head | :not_owner | :database_error | {:invalid, map()}}
-  # arca:db-raise-ok the read and the insert run inside `owned/2`, which rescues around its transaction.
+          | {:error,
+             :no_athanor
+             | :stale_head
+             | :not_owner
+             | :database_error
+             | :instance_closed
+             | {:invalid, map()}}
+  # arca:db-raise-ok the read and the insert run inside `owned/3`, which rescues around its transaction.
   def record_passkey(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         %{user_id: user_id, kid: kid, head: head}
@@ -267,7 +280,7 @@ defmodule Arca.PairedClients do
       )
 
     if changeset.valid? do
-      Arca.Repo.owned("Arca.PairedClients.record_passkey", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.PairedClients.record_passkey", fn ->
         with :ok <- fenced(changeset) do
           case standing_passkey(actor, user_id, kid) do
             nil -> inserted(changeset)
@@ -286,7 +299,7 @@ defmodule Arca.PairedClients do
   The install row of the person `attrs.user_id` in the actor's athanor
   for the tunnel key `attrs.tunnel_key` (32 bytes): active, standing on no
   credential, its `source_id` the key's hex. It widens who reaches this
-  server, so it runs under the live ownership fence (`Arca.Repo.owned/2`),
+  server, so it runs under the live ownership fence (`Arca.Repo.owned/3`),
   the person's lock first; `also:` (optional) runs after, handed the row,
   and answers `{:ok, _}` or `{:error, reason}`, which writes nothing: the
   caller consumes the confirmation that approved it there. Refused
@@ -303,9 +316,10 @@ defmodule Arca.PairedClients do
              | :conflict
              | :not_owner
              | :database_error
+             | :instance_closed
              | {:invalid, map()}
              | term()}
-  # arca:db-raise-ok the read and the insert run inside `owned/2`, which rescues around its transaction.
+  # arca:db-raise-ok the read and the insert run inside `owned/3`, which rescues around its transaction.
   def record_install(actor, attrs, opts \\ [])
 
   def record_install(
@@ -328,7 +342,7 @@ defmodule Arca.PairedClients do
       )
 
     if changeset.valid? do
-      Arca.Repo.owned("Arca.PairedClients.record_install", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.PairedClients.record_install", fn ->
         _locked = Arca.DirectoryHeads.lock_person!(user_id)
 
         with :ok <- install_free(key),
@@ -356,10 +370,10 @@ defmodule Arca.PairedClients do
   (`Sanctum.Link`).
   """
   @spec standing_install(Prima.Actor.t(), binary()) ::
-          {:ok, row() | nil} | {:error, :not_platform | :database_error}
+          {:ok, row() | nil} | {:error, :not_platform | :database_error | :instance_closed}
   # arca:unscoped-ok the device list's roster is server-wide: a tunnel peer's reach is decided before any person or athanor is known.
-  def standing_install(%Prima.Actor{scope: :platform, system: true}, <<_::256>> = key) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PairedClients.standing_install", fn ->
+  def standing_install(%Prima.Actor{scope: :platform, system: true} = actor, <<_::256>> = key) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.standing_install", fn ->
       PairedClient
       |> where(
         [p],
@@ -380,10 +394,11 @@ defmodule Arca.PairedClients do
   administrator reads them (`Sanctum.Pairing.installs/1`). Only the
   platform system actor reads them; any other is `:not_platform`.
   """
-  @spec installs(Prima.Actor.t()) :: {:ok, [row()]} | {:error, :not_platform | :database_error}
+  @spec installs(Prima.Actor.t()) ::
+          {:ok, [row()]} | {:error, :not_platform | :database_error | :instance_closed}
   # arca:unscoped-ok the device list's roster is server-wide: the platform administrator reads every installation on it.
-  def installs(%Prima.Actor{scope: :platform, system: true}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PairedClients.installs", fn ->
+  def installs(%Prima.Actor{scope: :platform, system: true} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.installs", fn ->
       PairedClient
       |> where([p], p.source_kind == "install" and p.standing == "active")
       |> order_by([p], asc: p.inserted_at, asc: p.id)
@@ -428,7 +443,7 @@ defmodule Arca.PairedClients do
   """
   @spec revoke(Prima.Actor.t(), String.t()) ::
           {:ok, revoked()}
-          | {:error, :not_found | :no_athanor | :database_error}
+          | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
     locked(actor, id, "Arca.PairedClients.revoke", fn
@@ -457,13 +472,18 @@ defmodule Arca.PairedClients do
   """
   @spec remove(Prima.Actor.t(), String.t()) ::
           {:ok, revoked()}
-          | {:error, :not_found | :no_athanor | :database_error}
+          | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def remove(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
     locked(actor, id, "Arca.PairedClients.remove", fn
-      %PairedClient{source_kind: "device_cert", standing: "active"} = row -> removed(actor, row)
-      %PairedClient{source_kind: "install", standing: "active"} = row -> removed_install(row)
-      _not_an_active_device -> {:error, :not_found}
+      %PairedClient{source_kind: "device_cert", standing: "active"} = row ->
+        removed(actor, row)
+
+      %PairedClient{source_kind: "install", standing: "active"} = row ->
+        removed_install(actor, row)
+
+      _not_an_active_device ->
+        {:error, :not_found}
     end)
   end
 
@@ -474,7 +494,7 @@ defmodule Arca.PairedClients do
   athanor again: it becomes `revoked`, so its device's next hello pairs it
   anew. Its retirement took everything that stood on it, and this
   restores none of it. It widens what may be admitted, so it runs under
-  the live ownership fence (`Arca.Repo.owned/2`), the person's lock first,
+  the live ownership fence (`Arca.Repo.owned/3`), the person's lock first,
   then the row's; `verify:` runs there, handed the row, and answers `:ok`
   or `{:error, reason}`, which writes nothing: the caller consumes its
   confirmation there, so the two commit or roll back together. A row
@@ -483,13 +503,14 @@ defmodule Arca.PairedClients do
   """
   @spec allow_again(Prima.Actor.t(), String.t(), String.t(), keyword()) ::
           {:ok, row()}
-          | {:error, :not_found | :no_athanor | :not_owner | :database_error | term()}
+          | {:error,
+             :not_found | :no_athanor | :not_owner | :database_error | :instance_closed | term()}
   def allow_again(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_binary(id) and
              is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
-    Arca.Repo.owned("Arca.PairedClients.allow_again", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.PairedClients.allow_again", fn ->
       _locked = Arca.DirectoryHeads.lock_person!(user_id)
 
       PairedClient
@@ -596,8 +617,8 @@ defmodule Arca.PairedClients do
   # ---- internals -------------------------------------------------------------
 
   # arca:unscoped-ok the caller's query carries its scope: the actor's athanor, or one person (`list/2`).
-  defp listed(query, filters) do
-    Arca.Repo.Errors.with_db_rescue("Arca.PairedClients.list", fn ->
+  defp listed(actor, query, filters) do
+    Arca.Repo.Errors.on_file(actor, "Arca.PairedClients.list", fn ->
       rows =
         query
         |> by_user(Keyword.get(filters, :user_id))
@@ -612,7 +633,7 @@ defmodule Arca.PairedClients do
 
   # One person's clients in every athanor, for the platform's own actor:
   # `by_user/2` narrows the query to the person `list/2` required.
-  defp person_listed(filters), do: listed(PairedClient, filters)
+  defp person_listed(actor, filters), do: listed(actor, PairedClient, filters)
 
   # The person's active client in the actor's athanor that is the passkey
   # `kid`, read under the person's lock its caller holds.
@@ -790,7 +811,7 @@ defmodule Arca.PairedClients do
   # transaction, handed to `change`, which answers `{:ok, row}` or
   # `{:error, reason}`; a row the athanor does not hold is `:not_found`.
   defp locked(actor, id, label, change) do
-    Arca.Repo.Errors.with_db_rescue(label, fn ->
+    Arca.Repo.Errors.on_file(actor, label, fn ->
       Arca.Repo.locking_transaction(fn ->
         PairedClient
         |> QueryHelpers.where_tenant(actor)
@@ -869,7 +890,7 @@ defmodule Arca.PairedClients do
   # through it, the certificates issued through it, and each of its
   # person's devices that no other installation or entry still certifies.
   # arca:unscoped-ok the sessions and certificates are addressed by the install row the caller locked; a device row by the athanor its certificate names.
-  defp removed_install(%PairedClient{} = row) do
+  defp removed_install(actor, %PairedClient{} = row) do
     with {:ok, retired} <- retire(row, "removed") do
       sessions = Arca.SessionStorage.delete_via!(row.id)
       certificates = DeviceCertificates.revoke_via!(row.id)
@@ -880,7 +901,8 @@ defmodule Arca.PairedClients do
         |> Enum.map(&{&1.athanor_id, &1.paired_client_id})
         |> Enum.uniq()
         |> Enum.filter(fn {athanor_id, client_id} ->
-          DeviceCertificates.standing_count!(Prima.Actor.in_athanor(athanor_id), client_id) == 0
+          there = Prima.Actor.in_athanor(actor.instance, athanor_id)
+          DeviceCertificates.standing_count!(there, client_id) == 0
         end)
         |> Enum.flat_map(fn {athanor_id, client_id} ->
           PairedClient
