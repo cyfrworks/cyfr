@@ -191,7 +191,7 @@ defmodule Sanctum.Cipher do
   # life (a rotation is a new opening), so the memo is safe and avoids
   # re-running PBKDF2 on every operation, and it goes with the activation.
   defp derive_key(instance, label, purpose, master) do
-    Sanctum.Values.derived(instance, label, purpose, fn ->
+    Sanctum.Values.derived(instance, label, purpose, master, fn ->
       # The derivation info string is part of every encrypted blob's key contract.
       # Changing it requires re-encryption of all affected blobs.
       #
