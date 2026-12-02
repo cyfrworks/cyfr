@@ -302,9 +302,11 @@ defmodule Aqua.ScheduleTurns do
   defp sent(instance, {:ok, %{replayed: true}}, _ctx, _thread_id, claim),
     do: ended(instance, claim, "its message was taken by another")
 
-  defp sent(instance, {:error, reason}, _ctx, _thread_id, claim), do: refused(instance, claim, reason)
+  defp sent(instance, {:error, reason}, _ctx, _thread_id, claim),
+    do: refused(instance, claim, reason)
 
-  defp refused(instance, claim, :no_line), do: ended(instance, claim, "the schedule holds no line for Aqua")
+  defp refused(instance, claim, :no_line),
+    do: ended(instance, claim, "the schedule holds no line for Aqua")
 
   # The workspace thread the schedule names was archived since it was set:
   # the fire lands nothing there and leaves it archived.
@@ -313,7 +315,8 @@ defmodule Aqua.ScheduleTurns do
 
   # Another message of the thread holds the occurrence's id: the fire's own
   # line can never land under it.
-  defp refused(instance, claim, :client_id_reused), do: ended(instance, claim, "its message was taken by another")
+  defp refused(instance, claim, :client_id_reused),
+    do: ended(instance, claim, "its message was taken by another")
 
   defp refused(instance, claim, reason) do
     if for_good?(reason),

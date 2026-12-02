@@ -20,6 +20,8 @@ defmodule Aqua.Loop.StreamOrderTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Tape
   alias Cyfr.Bus.ThreadEvent
   alias Cyfr.Test.ScriptedWorker
@@ -64,7 +66,7 @@ defmodule Aqua.Loop.StreamOrderTest do
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread}
   end
 

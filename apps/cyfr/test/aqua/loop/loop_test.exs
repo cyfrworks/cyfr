@@ -60,6 +60,8 @@ defmodule Aqua.LoopTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait, only: [wait_until: 3]
 
@@ -125,7 +127,7 @@ defmodule Aqua.LoopTest do
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread}
   end
 
@@ -186,8 +188,8 @@ defmodule Aqua.LoopTest do
     # The message is accepted, and then this server loses its slot: the
     # root's admission is refused. A server that lost it accepts nothing.
     turn = accept!(ctx, thread, "hello")
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-    Arca.ControlPlane.record(:lost)
+    on_exit(fn -> Arca.ControlPlane.record(Instances.a(), :unclaimed) end)
+    Arca.ControlPlane.record(Instances.a(), :lost)
 
     assert {:failed, :not_owner} = Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
     {:ok, ended} = Tape.turn(ctx, turn.id)
@@ -196,7 +198,7 @@ defmodule Aqua.LoopTest do
     assert error =~ "retry shortly"
 
     # The slot is back: the same message, sent again, runs.
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(Instances.a(), :unclaimed)
     script!([reply("hi")])
     again = accept!(ctx, thread, "hello")
     assert :completed = Task.await(run(ctx, again), 30_000)
@@ -1028,7 +1030,7 @@ defmodule Aqua.LoopTest do
         }
       })
 
-    assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(ctx.athanor_id)
+    assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
     [child] = Threads.children(Sanctum.Context.actor(ctx), daily.id)
 
     [%{turn_id: turn_id}] =
@@ -1114,7 +1116,7 @@ defmodule Aqua.LoopTest do
             launch_step_id: turn.launch_step_id,
             steps: steps,
             loop: holder,
-            runner: live_pid(Aqua.Runner.whereis(turn.thread_id)),
+            runner: live_pid(Aqua.Runner.whereis(Instances.a(), turn.thread_id)),
             steer_pending: Tape.steer_pending?(ctx, turn)
           }
 
@@ -1540,7 +1542,7 @@ defmodule Aqua.LoopTest do
                      "c1",
                      "files",
                      Aqua.Reader.outside(
-                       Aqua.Reader.mark(thread.id),
+                       Aqua.Reader.mark(Instances.a(), thread.id),
                        "files",
                        Jason.encode!(@written, pretty: true)
                      ),
@@ -1591,7 +1593,7 @@ defmodule Aqua.LoopTest do
       })
 
     assert {:ok, false} = Aqua.BrowserSetting.put(ctx, false)
-    Process.exit(Aqua.Runner.whereis(thread.id), :kill)
+    Process.exit(Aqua.Runner.whereis(Instances.a(), thread.id), :kill)
     turn = ended!(ctx, turn_id)
 
     assert %{status: "completed", error: nil, recovery_attempts: 1} = turn
@@ -1824,7 +1826,7 @@ defmodule Aqua.LoopTest do
             "name" => "files",
             "content" =>
               Aqua.Reader.outside(
-                Aqua.Reader.mark(thread.id),
+                Aqua.Reader.mark(Instances.a(), thread.id),
                 "files",
                 Jason.encode!(@written, pretty: true)
               ),
@@ -1870,7 +1872,7 @@ defmodule Aqua.LoopTest do
                          "name" => "files",
                          "content" =>
                            Aqua.Reader.outside(
-                             Aqua.Reader.mark(thread.id),
+                             Aqua.Reader.mark(Instances.a(), thread.id),
                              "files",
                              Jason.encode!([], pretty: true)
                            ),
@@ -1983,7 +1985,7 @@ defmodule Aqua.LoopTest do
       # loop that saw its harness die first would write the harness's lost
       # end as the runner's stop killed it, and one killed in a read or a
       # write takes the test's one shared connection with it.
-      runner = Aqua.Runner.whereis(thread.id)
+      runner = Aqua.Runner.whereis(Instances.a(), thread.id)
       loop = Aqua.Loop.holder(turn_id)
       idle!(loop)
       serving!(runner)
@@ -2098,8 +2100,8 @@ defmodule Aqua.LoopTest do
     thread: thread
   } do
     # The shared thread is read under the person's own seat in it.
-    {:ok, beside} = Sanctum.SharedThreads.create(ctx.user_id, "Beside")
-    {:ok, _} = Sanctum.SharedThreads.post(ctx.user_id, beside.id, "ROOM-ONLY-LINE")
+    {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-ONLY-LINE")
 
     {:ok, %{turn: turn}} =
       Tape.accept(ctx, thread.id, %{
@@ -3223,7 +3225,7 @@ defmodule Aqua.LoopTest do
 
     claimer =
       spawn(fn ->
-        send(test, {:claimed, Sanctum.RunningTasks.claim(handle)})
+        send(test, {:claimed, Sanctum.RunningTasks.claim(Instances.a(), handle)})
         Process.sleep(:infinity)
       end)
 
@@ -3231,7 +3233,7 @@ defmodule Aqua.LoopTest do
     assert_receive {:claimed, :ok}, 5_000
     handler = spawn(fn -> Process.sleep(:infinity) end)
     handler_ref = Process.monitor(handler)
-    assert :ok = Sanctum.RunningTasks.register_handle(handle, handler)
+    assert :ok = Sanctum.RunningTasks.register_handle(Instances.a(), handle, handler)
 
     # The loop's worker waits on the call's child: it dies.
     %{waiter: worker} = :sys.get_state(Opus.Attempt.whereis(child))

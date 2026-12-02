@@ -105,7 +105,8 @@ defmodule Aqua.PageCalls do
         {:ok, runner} ->
           Opus.Browser.held(call.instance, call.athanor_id, call.user_id, call.request, runner)
 
-        {:error, reason} -> refuse(call, Sanctum.Refusals.classify(reason))
+        {:error, reason} ->
+          refuse(call, Sanctum.Refusals.classify(reason))
       end
     else
       :gone -> :gone

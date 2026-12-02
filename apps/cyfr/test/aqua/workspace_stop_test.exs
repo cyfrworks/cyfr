@@ -16,6 +16,8 @@ defmodule Aqua.WorkspaceStopTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
@@ -66,7 +68,9 @@ defmodule Aqua.WorkspaceStopTest do
   end
 
   defp forget!(athanor_id, user_id) do
-    {:ok, _} = Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(athanor_id))
+    {:ok, _} =
+      Arca.Test.TenantTables.delete_all_for(Prima.Actor.in_athanor(Instances.a(), athanor_id))
+
     Arca.Repo.delete_all(from(a in "athanors", where: a.id == ^athanor_id))
     Arca.Repo.delete_all(from(u in "users", where: u.id == ^user_id))
   end
@@ -109,7 +113,7 @@ defmodule Aqua.WorkspaceStopTest do
   defp rows(ctx, thread_id), do: Threads.messages(actor(ctx), thread_id)
   defp row(ctx, id), do: elem(Tape.message(ctx, id), 1)
   defp state(ctx, id), do: elem(Threads.get(actor(ctx), id), 1).workspace_state
-  defp drain(ctx), do: Crew.drain(ctx.athanor_id)
+  defp drain(ctx), do: Crew.drain(Instances.a(), ctx.athanor_id)
 
   defp pending(ctx, kind) do
     {:ok, records} = Arca.Outbox.pending(actor(ctx), "crew_delivery", kind)
@@ -211,8 +215,12 @@ defmodule Aqua.WorkspaceStopTest do
     for id <- [workspace.id | Enum.map(Threads.children(actor(ctx), workspace.id), & &1.id)] do
       assert {:ok, []} = Tape.open_turns(ctx, id)
 
-      if Runner.whereis(id),
-        do: assert(%{running: false, paused: false, queued: 0} = Runner.state(id, ctx.athanor_id))
+      if Runner.whereis(Instances.a(), id),
+        do:
+          assert(
+            %{running: false, paused: false, queued: 0} =
+              Runner.state(Instances.a(), id, ctx.athanor_id)
+          )
     end
   end
 
@@ -477,7 +485,10 @@ defmodule Aqua.WorkspaceStopTest do
 
     assert {:ok, %{status: "cancelled", error: "the person stopped it"}} = Tape.turn(ctx, aqua)
     assert {:ok, %{status: "running"}} = Tape.turn(ctx, planner)
-    assert %{running: true, turn_id: ^planner} = Runner.state(child.id, ctx.athanor_id)
+
+    assert %{running: true, turn_id: ^planner} =
+             Runner.state(Instances.a(), child.id, ctx.athanor_id)
+
     assert %{status: "pending"} = row(ctx, request.id)
     assert %{workspace_state: nil} = elem(Threads.get(actor(ctx), daily.id), 1)
     assert reports(ctx) == []
@@ -493,7 +504,7 @@ defmodule Aqua.WorkspaceStopTest do
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     {child, planner} = member_turn!(ctx, workspace, request)
     playing!()
-    runner = Runner.whereis(child.id)
+    runner = Runner.whereis(Instances.a(), child.id)
     holder = :sys.get_state(runner).live.task.pid
     holding = Process.monitor(holder)
     running = Process.monitor(runner)
@@ -506,13 +517,13 @@ defmodule Aqua.WorkspaceStopTest do
     # As a peer's runner reads to the deleting member: no entry in its
     # registry, its processes and subscription alive.
     :sys.replace_state(runner, fn state ->
-      Registry.unregister(Aqua.RunnerRegistry, child.id)
+      Registry.unregister(Aqua.RunnerRegistry, {Instances.a().id, child.id})
       state
     end)
 
     assert {:ok, %{cancelled: cancelled}} = Tape.delete_thread(ctx, workspace.id)
     assert Enum.any?(cancelled, &(&1.turn_id == planner))
-    assert :ok = Runner.stop_cancelled(cancelled)
+    assert :ok = Runner.stop_cancelled(Instances.a(), cancelled)
     assert {:error, :not_found} = Tape.turn(ctx, planner)
 
     assert_receive {:DOWN, ^holding, :process, ^holder, _}, 5_000
@@ -531,7 +542,7 @@ defmodule Aqua.WorkspaceStopTest do
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     {child, planner} = member_turn!(ctx, workspace, request)
     playing!()
-    runner = Runner.whereis(child.id)
+    runner = Runner.whereis(Instances.a(), child.id)
     holder = :sys.get_state(runner).live.task.pid
     monitor = Process.monitor(holder)
     # Model the one condition stop_cancelled sees for a peer's runner:
@@ -542,11 +553,11 @@ defmodule Aqua.WorkspaceStopTest do
     end)
 
     :sys.replace_state(runner, fn state ->
-      Registry.unregister(Aqua.RunnerRegistry, child.id)
+      Registry.unregister(Aqua.RunnerRegistry, {Instances.a().id, child.id})
       state
     end)
 
-    assert Runner.whereis(child.id) == nil
+    assert Runner.whereis(Instances.a(), child.id) == nil
     assert :ok = Runner.stop_turn(ctx, workspace.id)
     assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, planner)
     assert state(ctx, workspace.id) == "stopped"

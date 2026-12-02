@@ -15,6 +15,8 @@ defmodule Aqua.ModelsTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   require Ecto.Query
 
   alias Sanctum.Context
@@ -126,6 +128,7 @@ defmodule Aqua.ModelsTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Models #{n}", owner_user_id: user, created_by: user},
         ["models-#{n}"]
       )
@@ -154,6 +157,7 @@ defmodule Aqua.ModelsTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Models unread #{n}", owner_user_id: user, created_by: user},
         ["models-unread-#{n}"]
       )

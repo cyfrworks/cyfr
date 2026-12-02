@@ -14,6 +14,8 @@ defmodule Aqua.Loop.FlushTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Runner.RecoveryTable
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
@@ -77,7 +79,7 @@ defmodule Aqua.Loop.FlushTest do
        %{ctx: ctx, thread: thread} do
     turn = accept_large!(ctx, thread)
 
-    :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
 
     script!([
       round_one(),
@@ -127,8 +129,8 @@ defmodule Aqua.Loop.FlushTest do
     ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
     thread = ready!(ctx)
 
-    {:ok, beside} = Sanctum.SharedThreads.create(ctx.user_id, "Beside")
-    {:ok, _} = Sanctum.SharedThreads.post(ctx.user_id, beside.id, "ROOM-ONLY-LINE")
+    {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+    {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-ONLY-LINE")
 
     {:ok, _} =
       Threads.append(Sanctum.Context.actor(ctx), thread.id, %{
@@ -423,7 +425,7 @@ defmodule Aqua.Loop.FlushTest do
     ctx: ctx,
     thread: thread
   } do
-    mark = Aqua.Reader.mark(thread.id)
+    mark = Aqua.Reader.mark(Instances.a(), thread.id)
 
     {:ok, _summary} =
       Arca.ThreadStorage.append(Sanctum.Context.actor(ctx), thread.id, %{

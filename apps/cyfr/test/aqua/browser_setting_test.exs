@@ -11,6 +11,8 @@ defmodule Aqua.BrowserSettingTest do
   """
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.BrowserSetting
   alias Sanctum.Tenancy.Users
 
@@ -34,7 +36,7 @@ defmodule Aqua.BrowserSettingTest do
   end
 
   defp prefs(user_id) do
-    {:ok, user} = Users.get(user_id)
+    {:ok, user} = Users.get(Instances.a(), user_id)
     Users.prefs(user)
   end
 
@@ -53,7 +55,7 @@ defmodule Aqua.BrowserSettingTest do
   end
 
   test "a value that is not a boolean reads as off", %{ctx: ctx, user: user} do
-    {:ok, _} = Users.put_prefs(user, %{"aqua_browser" => "yes"})
+    {:ok, _} = Users.put_prefs(Instances.a(), user, %{"aqua_browser" => "yes"})
     assert {:ok, false} = BrowserSetting.allowed?(ctx)
   end
 
@@ -62,17 +64,22 @@ defmodule Aqua.BrowserSettingTest do
     # A person who has never opened a screen: Chrome's own.
     assert {:ok, %{}} == BrowserSetting.start(ctx)
 
-    assert :ok = Aqua.put_reading(ctx.user_id, %{"locale" => "de-DE"})
+    assert :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"locale" => "de-DE"})
     assert {:ok, %{"locale" => "de-DE"}} == BrowserSetting.start(ctx)
 
-    assert :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => "Asia/Kolkata"})
+    assert :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => "Asia/Kolkata"})
 
     assert {:ok, %{"locale" => "de-DE", "time_zone" => "Asia/Kolkata"}} ==
              BrowserSetting.start(ctx)
 
     # Stored values out of their grammar, or a zone no database knows, are
     # none.
-    {:ok, _} = Users.put_prefs(user, %{"locale" => "de_DE", "time_zone" => "Mars/Olympus_Mons"})
+    {:ok, _} =
+      Users.put_prefs(Instances.a(), user, %{
+        "locale" => "de_DE",
+        "time_zone" => "Mars/Olympus_Mons"
+      })
+
     assert {:ok, %{}} == BrowserSetting.start(ctx)
 
     assert {:ok, false} = BrowserSetting.put(ctx, false)
@@ -89,14 +96,15 @@ defmodule Aqua.BrowserSettingTest do
 
   test "a write keeps every other preference, and a stale write of another key brings nothing back",
        %{ctx: ctx, user: user} do
-    {:ok, _} = Users.put_prefs(user, %{"time_zone" => "Europe/Lisbon", "mode" => "dark"})
+    {:ok, _} =
+      Users.put_prefs(Instances.a(), user, %{"time_zone" => "Europe/Lisbon", "mode" => "dark"})
 
     # Read before the person turned the browser off.
-    {:ok, stale} = Users.get(ctx.user_id)
+    {:ok, stale} = Users.get(Instances.a(), ctx.user_id)
     assert {:ok, false} = BrowserSetting.put(ctx, false)
 
     # Another writer's change made from what it read before.
-    {:ok, _} = Users.put_prefs(stale, %{"time_zone" => "Asia/Tokyo"})
+    {:ok, _} = Users.put_prefs(Instances.a(), stale, %{"time_zone" => "Asia/Tokyo"})
 
     assert prefs(ctx.user_id) == %{
              "time_zone" => "Asia/Tokyo",
@@ -117,7 +125,9 @@ defmodule Aqua.BrowserSettingTest do
 
       writers = [
         Task.async(fn ->
-          receive(do: (:go -> Aqua.put_reading(ctx.user_id, %{"time_zone" => zone})))
+          receive(
+            do: (:go -> Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => zone}))
+          )
         end),
         Task.async(fn -> receive(do: (:go -> BrowserSetting.put(ctx, on))) end)
       ]

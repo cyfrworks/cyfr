@@ -6,6 +6,8 @@ defmodule Aqua.PromptTest do
   # told it can do can be checked against what the turn may actually do.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Prompt
 
   # The thread's mark a composed prompt names once delivered
@@ -396,7 +398,12 @@ defmodule Aqua.PromptTest do
 
     defp opening(ctx, opts) do
       # As a model is handed it: the rule's stand-in made the thread's mark.
-      text = ctx |> Prompt.compose(opts) |> Map.fetch!(:text) |> Aqua.Reader.deliver(@mark)
+      text =
+        ctx
+        |> Prompt.compose(opts)
+        |> Map.fetch!(:text)
+        |> then(&Aqua.Reader.deliver(Instances.a(), &1, @mark))
+
       [opening, _context] = String.split(text, @context, parts: 2)
 
       opening
@@ -535,6 +542,7 @@ defmodule Aqua.PromptTest do
       [opening, context] =
         String.split(
           Aqua.Reader.deliver(
+            Instances.a(),
             Prompt.compose(ctx, agent: member("planner"), authority: nil).text,
             @mark
           ),

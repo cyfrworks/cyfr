@@ -15,6 +15,8 @@ defmodule Aqua.BrainMisfitTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.{Runner, Tape}
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ThreadEvent
@@ -58,7 +60,7 @@ defmodule Aqua.BrainMisfitTest do
        %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
     {:ok, thread} = Arca.Test.Days.thread(actor)
-    :ok = Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
 
     assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
              Runner.send_message(%{ctx | origin: :interactive}, thread.id, "@aqua hello")

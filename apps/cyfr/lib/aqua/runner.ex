@@ -1185,7 +1185,12 @@ defmodule Aqua.Runner do
   # cancelled with that reason: it is never resumed under an origin guessed
   # from the sender.
   defp continue(state, %{turn_id: turn_id} = entry, mode) do
-    case Sanctum.Tenancy.continuation(state.instance, entry.user_id, state.athanor_id, entry.origin) do
+    case Sanctum.Tenancy.continuation(
+           state.instance,
+           entry.user_id,
+           state.athanor_id,
+           entry.origin
+         ) do
       {:ok, actor} ->
         run(state, %{entry | ctx: actor}, fn ->
           Aqua.Loop.run_nested(ctx: actor, turn_id: turn_id, mode: mode)
@@ -1917,7 +1922,8 @@ defmodule Aqua.Runner do
   # with and ended under the fence the abort raised. A fence that moved in
   # between belongs to whoever moved it, and the turn is left to them.
   defp give_up(state, turn, why) do
-    with {:ok, aborted} <- Aqua.Loop.abort(state.ctx, turn, why, fn -> :ok end, state.instance.activation),
+    with {:ok, aborted} <-
+           Aqua.Loop.abort(state.ctx, turn, why, fn -> :ok end, state.instance.activation),
          {:ok, _ended} <- Tape.finish(state.ctx, aborted, "uncertain", %{error: why}) do
       touch(state)
     else
@@ -1968,7 +1974,12 @@ defmodule Aqua.Runner do
     if busy?(state) do
       %{state | queue: state.queue ++ [entry]}
     else
-      case Sanctum.Tenancy.continuation(state.instance, entry.user_id, state.athanor_id, entry.origin) do
+      case Sanctum.Tenancy.continuation(
+             state.instance,
+             entry.user_id,
+             state.athanor_id,
+             entry.origin
+           ) do
         {:ok, actor} ->
           start(state, %{entry | ctx: actor})
 
@@ -2067,7 +2078,12 @@ defmodule Aqua.Runner do
     with true <- Opus.available?() || {:error, :execution_unavailable},
          {:ok, put} <- Tape.turn(state.ctx, call.put_turn_id),
          {:ok, actor} <-
-           Sanctum.Tenancy.continuation(state.instance, put.requested_by, state.athanor_id, put.origin),
+           Sanctum.Tenancy.continuation(
+             state.instance,
+             put.requested_by,
+             state.athanor_id,
+             put.origin
+           ),
          {:ok, %{turn: turn}} <-
            Tape.accept(actor, state.id, %{
              message: %{

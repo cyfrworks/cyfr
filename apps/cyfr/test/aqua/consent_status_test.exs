@@ -12,6 +12,8 @@ defmodule Aqua.ConsentStatusTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.ConsentStatus
   alias Sanctum.Context
   alias Sanctum.Test.ConsentFixtures
@@ -40,6 +42,7 @@ defmodule Aqua.ConsentStatusTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Consent #{n}", owner_user_id: user, created_by: user},
         ["consent-#{n}"]
       )

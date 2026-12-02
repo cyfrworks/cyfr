@@ -22,6 +22,8 @@ defmodule Aqua.RunnerRecoveryTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
   import Prima.Test.Wait
@@ -73,7 +75,7 @@ defmodule Aqua.RunnerRecoveryTest do
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread}
   end
 
@@ -84,11 +86,11 @@ defmodule Aqua.RunnerRecoveryTest do
       "usage" => %{"input_tokens" => 4, "output_tokens" => 2}
     }
 
-  # The activation that acts now, the suite's opening: what a recovery is
-  # asked for.
+  # The opening that acts now, the suite's: what a recovery is asked for.
   defp acting do
-    {:ok, activation} = Arca.ControlPlane.owner()
-    activation
+    open = Instances.a()
+    true = Arca.ControlPlane.owner?(open, open.activation)
+    open
   end
 
   # An open turn no runner holds: accepted by a runner that is gone.
@@ -99,7 +101,7 @@ defmodule Aqua.RunnerRecoveryTest do
         turn: %{agent: "aqua", requested_by: ctx.user_id}
       })
 
-    assert Runner.whereis(thread.id) == nil
+    assert Runner.whereis(Instances.a(), thread.id) == nil
     turn
   end
 
@@ -136,8 +138,14 @@ defmodule Aqua.RunnerRecoveryTest do
   # thread's rows say before it answers a call.
   defp recovered!(ctx, ws) do
     assert Runner.recover_all(acting(), wait_reported()) == :ok
-    wait_until(fn -> is_pid(Runner.whereis(ws.id)) end, 30_000, "the recovered runner starts")
-    assert %{running: false, queued: 0} = Runner.state(ws.id, ctx.athanor_id)
+
+    wait_until(
+      fn -> is_pid(Runner.whereis(Instances.a(), ws.id)) end,
+      30_000,
+      "the recovered runner starts"
+    )
+
+    assert %{running: false, queued: 0} = Runner.state(Instances.a(), ws.id, ctx.athanor_id)
   end
 
   # The turn's row as a hand edit or a restored row leaves it.
@@ -217,11 +225,15 @@ defmodule Aqua.RunnerRecoveryTest do
     # An opening still waiting for its lease or its checks, or one that
     # has ended: not the one that acts. The scan would meet the outage
     # and wait; it does not run at all.
-    assert Runner.recover_all(Prima.Instance.new_activation(), wait_reported()) == :not_owner
+    assert Runner.recover_all(
+             %{Instances.a() | activation: Prima.Instance.new_activation()},
+             wait_reported()
+           ) == :not_owner
+
     assert waits() == []
     restore!()
 
-    assert Runner.whereis(thread.id) == nil
+    assert Runner.whereis(Instances.a(), thread.id) == nil
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, turn_id)
   end
 
@@ -245,7 +257,7 @@ defmodule Aqua.RunnerRecoveryTest do
     refute_received {:abandoned, _}
 
     wait_until(
-      fn -> is_pid(Runner.whereis(thread.id)) end,
+      fn -> is_pid(Runner.whereis(Instances.a(), thread.id)) end,
       30_000,
       "the recovered thread's runner starts"
     )
@@ -259,7 +271,7 @@ defmodule Aqua.RunnerRecoveryTest do
     )
 
     assert {:ok, %{status: "completed"}} = Tape.turn(ctx, turn_id)
-    assert is_pid(Runner.whereis(thread.id))
+    assert is_pid(Runner.whereis(Instances.a(), thread.id))
     assert %{active: 1} = DynamicSupervisor.count_children(Aqua.RunnerSupervisor)
     assert Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @chat)) == 1
   end
@@ -279,7 +291,7 @@ defmodule Aqua.RunnerRecoveryTest do
     assert log =~ "in 4 attempts"
 
     restore!()
-    assert Runner.whereis(thread.id) == nil
+    assert Runner.whereis(Instances.a(), thread.id) == nil
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, turn.id)
   end
 
@@ -296,7 +308,7 @@ defmodule Aqua.RunnerRecoveryTest do
 
     assert_received {:abandoned, %{attempts: 4}}
     restore!()
-    assert Runner.whereis(thread.id) == nil
+    assert Runner.whereis(Instances.a(), thread.id) == nil
   end
 
   test "a boot that does not hold the control plane scans nothing", %{ctx: ctx, thread: thread} do
@@ -304,15 +316,15 @@ defmodule Aqua.RunnerRecoveryTest do
     watch_abandoned!()
 
     open = acting()
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-    Arca.ControlPlane.record(:lost)
+    on_exit(fn -> Arca.ControlPlane.record(Instances.a(), :unclaimed) end)
+    Arca.ControlPlane.record(Instances.a(), :lost)
 
     assert Runner.recover_all(open, wait_reported()) == :not_owner
-    Arca.ControlPlane.record(:unclaimed)
+    Arca.ControlPlane.record(Instances.a(), :unclaimed)
 
     assert waits() == []
     refute_received {:abandoned, _}
-    assert Runner.whereis(thread.id) == nil
+    assert Runner.whereis(Instances.a(), thread.id) == nil
     assert {:ok, %{status: "accepted"}} = Tape.turn(ctx, turn.id)
   end
 
@@ -368,15 +380,19 @@ defmodule Aqua.RunnerRecoveryTest do
          %{ctx: ctx} do
       start_supervised!({ScriptedWorker, ref: @model, script: [reply("put")]})
       ws = workspace!(ctx)
-      :ok = Runner.subscribe(ws.id, ctx.athanor_id)
+      :ok = Runner.subscribe(Instances.a(), ws.id, ctx.athanor_id)
       # The turn that put the page, run by a runner the recovery starts,
       # which then goes.
       put = open_turn!(ctx, ws).id
       assert Runner.recover_all(acting(), wait_reported()) == :ok
       wait_until(fn -> ended?(ctx, put) end, 60_000, "the put ends")
       assert {:ok, %{status: "completed"}} = Tape.turn(ctx, put)
-      wait_until(fn -> match?(%{running: false}, Runner.state(ws.id, ctx.athanor_id)) end)
-      runner = Runner.whereis(ws.id)
+
+      wait_until(fn ->
+        match?(%{running: false}, Runner.state(Instances.a(), ws.id, ctx.athanor_id))
+      end)
+
+      runner = Runner.whereis(Instances.a(), ws.id)
       _ = :sys.get_state(runner)
       :ok = DynamicSupervisor.terminate_child(Aqua.RunnerSupervisor, runner)
 
@@ -422,7 +438,7 @@ defmodule Aqua.RunnerRecoveryTest do
         Tape.propose_call(ctx, running, proposal)
 
       :ok = Opus.release_turn_root(ctx, claim.execution_id, claim: claim)
-      assert Runner.whereis(ws.id) == nil
+      assert Runner.whereis(Instances.a(), ws.id) == nil
 
       assert Runner.recover_all(acting(), wait_reported()) == :ok
       wait_until(fn -> ended?(ctx, opened.id) end, 60_000, "the work ends")
@@ -455,7 +471,7 @@ defmodule Aqua.RunnerRecoveryTest do
          %{ctx: ctx} do
       start_supervised!({ScriptedWorker, ref: @model, script: [reply("recovered")]})
       ws = workspace!(ctx)
-      :ok = Runner.subscribe(ws.id, ctx.athanor_id)
+      :ok = Runner.subscribe(Instances.a(), ws.id, ctx.athanor_id)
 
       # A runner that is gone opened a turn on a page's call, and a person's
       # turn waits behind it.

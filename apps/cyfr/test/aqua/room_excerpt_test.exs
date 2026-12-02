@@ -7,6 +7,8 @@ defmodule Aqua.RoomExcerptTest do
   # write.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.RoomExcerpt
   alias Sanctum.SharedThreads
 
@@ -25,14 +27,16 @@ defmodule Aqua.RoomExcerptTest do
     reader = Cyfr.Test.ShareFixtures.person!("Rae")
     other = Cyfr.Test.ShareFixtures.person!("Otto")
 
-    {:ok, thread} = SharedThreads.create(reader.user.id, "Plans")
-    {:ok, :added} = SharedThreads.add(reader.user.id, thread.id, user_id: other.user.id)
+    {:ok, thread} = SharedThreads.create(Instances.a(), reader.user.id, "Plans")
+
+    {:ok, :added} =
+      SharedThreads.add(Instances.a(), reader.user.id, thread.id, user_id: other.user.id)
 
     {:ok, me: reader.ctx, reader: reader.user.id, other: other.user.id, thread: thread}
   end
 
   defp say(user_id, thread, text) do
-    {:ok, _message} = SharedThreads.post(user_id, thread.id, text)
+    {:ok, _message} = SharedThreads.post(Instances.a(), user_id, thread.id, text)
     :ok
   end
 
@@ -45,7 +49,7 @@ defmodule Aqua.RoomExcerptTest do
 
     # Files alone say nothing to read.
     {:ok, _} =
-      SharedThreads.post(other, thread.id, nil, [
+      SharedThreads.post(Instances.a(), other, thread.id, nil, [
         %{filename: "plan.txt", media_type: "text/plain", bytes: "FILE-BYTES"}
       ])
 
@@ -65,7 +69,7 @@ defmodule Aqua.RoomExcerptTest do
     assert {:ok, text} = RoomExcerpt.read(me, room(thread))
     assert String.starts_with?(text, ~s(Read from the shared thread "Plans"))
 
-    {:ok, pair} = SharedThreads.pair(reader, other)
+    {:ok, pair} = SharedThreads.pair(Instances.a(), reader, other)
     say(other, pair, "just us")
     assert {:ok, text} = RoomExcerpt.read(me, room(pair))
     assert String.starts_with?(text, ~s(Read from the shared thread "Otto"))
@@ -74,13 +78,13 @@ defmodule Aqua.RoomExcerptTest do
 
   test "a thread the person holds no seat in is refused as missing; an empty one is nothing to read",
        %{me: me, reader: reader, other: other} do
-    {:ok, foreign} = SharedThreads.create(other, "Not mine")
+    {:ok, foreign} = SharedThreads.create(Instances.a(), other, "Not mine")
     say(other, foreign, "secret")
     foreign_id = foreign.id
 
     assert {:error, {:not_found, "Thread", ^foreign_id}} = RoomExcerpt.read(me, room(foreign))
 
-    {:ok, empty} = SharedThreads.create(reader, "Empty")
+    {:ok, empty} = SharedThreads.create(Instances.a(), reader, "Empty")
     assert {:error, :nothing_said} = RoomExcerpt.read(me, room(empty))
   end
 
@@ -93,7 +97,7 @@ defmodule Aqua.RoomExcerptTest do
     say(other, thread, "before")
     assert {:ok, _text} = RoomExcerpt.read(me, room(thread))
 
-    :ok = SharedThreads.remove(other, thread.id, user_id: reader)
+    :ok = SharedThreads.remove(Instances.a(), other, thread.id, user_id: reader)
     thread_id = thread.id
     assert {:error, {:not_found, "Thread", ^thread_id}} = RoomExcerpt.read(me, room(thread))
   end
@@ -145,6 +149,8 @@ defmodule Aqua.RoomExcerptTest do
   test "reading writes nothing", %{me: me, reader: reader, thread: thread} do
     say(reader, thread, "only this")
     assert {:ok, _text} = RoomExcerpt.read(me, room(thread))
-    assert {:ok, [%{content: "only this"}]} = SharedThreads.messages(reader, thread.id)
+
+    assert {:ok, [%{content: "only this"}]} =
+             SharedThreads.messages(Instances.a(), reader, thread.id)
   end
 end

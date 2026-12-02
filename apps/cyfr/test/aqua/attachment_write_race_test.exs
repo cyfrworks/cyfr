@@ -10,6 +10,8 @@ defmodule Aqua.AttachmentWriteRaceTest do
   """
 
   use ExUnit.Case, async: false
+
+  alias Cyfr.Test.Instances
   alias Sanctum.Context
 
   defmodule ParkedPut do
@@ -84,6 +86,7 @@ defmodule Aqua.AttachmentWriteRaceTest do
     [a, b] =
       for session <- ["first", "second"] do
         Context.build(
+          instance: Instances.a(),
           user_id: person.id,
           athanor_id: athanor.id,
           provider: "github",

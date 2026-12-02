@@ -22,6 +22,8 @@ defmodule Aqua.TurnReadThreadsTest do
 
   use PrismWeb.ConnCase, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
@@ -117,8 +119,10 @@ defmodule Aqua.TurnReadThreadsTest do
     test "the room excerpt is sent once, marked excluded, and adds no read thread",
          %{ctx: ctx, thread: thread} do
       # A shared thread the person sits in, beside their own thread.
-      {:ok, beside} = Sanctum.SharedThreads.create(ctx.user_id, "Beside")
-      {:ok, _} = Sanctum.SharedThreads.post(ctx.user_id, beside.id, "ROOM-ONLY-LINE")
+      {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+
+      {:ok, _} =
+        Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "ROOM-ONLY-LINE")
 
       {:ok, %{turn: turn}} =
         Tape.accept(ctx, thread.id, %{
@@ -558,7 +562,7 @@ defmodule Aqua.TurnReadThreadsTest do
       later = accept!(ctx, work, "@aqua now draw a chart of the weather, and report")
       assert :completed = run(ctx, later)
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
       assert [%{turn_id: delivered}] = Enum.filter(rows(ctx, today), &(&1.kind == "report"))
       await_status(ctx, delivered, "completed")
@@ -928,7 +932,7 @@ defmodule Aqua.TurnReadThreadsTest do
       assert :completed = run(ctx, writer)
       assert read_threads(ctx, writer) == [gone.id]
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
       assert [%{turn_id: delivered}] = Enum.filter(rows(ctx, today), &(&1.kind == "report"))
       await_status(ctx, delivered, "completed")

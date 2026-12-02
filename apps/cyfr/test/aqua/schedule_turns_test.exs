@@ -13,6 +13,8 @@ defmodule Aqua.ScheduleTurnsTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
   import Cyfr.Test.Cron, only: [hourly_away: 0]
@@ -181,7 +183,8 @@ defmodule Aqua.ScheduleTurnsTest do
     thread
   end
 
-  defp zone!(ctx, zone), do: :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => zone})
+  defp zone!(ctx, zone),
+    do: :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => zone})
 
   # Every thread of the athanor, by id.
   defp threads(ctx), do: ctx |> actor() |> Threads.list() |> Enum.map(& &1.id) |> Enum.sort()
@@ -253,7 +256,7 @@ defmodule Aqua.ScheduleTurnsTest do
     script!([call("t1", "threads", %{"action" => "list"}), keep("k1", "plan"), reply("Done.")])
     id = schedule!(ctx, "Keeper", "look, then keep the plan")
     occurrence = fire!(ctx, id)
-    assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+    assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
     {id, occurrence, await_status(ctx, turn_of(ctx, occurrence).id, "completed")}
   end
 
@@ -490,7 +493,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
     test "the scheduler claims a line for Aqua, wakes Aqua, and runs nothing itself", %{ctx: ctx} do
       id = schedule!(ctx, "Morning", "summarise what is unread")
-      :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_turns())
+      :ok = Cyfr.Bus.subscribe_global(Instances.a(), Cyfr.Bus.schedule_turns())
 
       {1, _} =
         Arca.Repo.update_all(from(s in Arca.Schemas.CronSchedule, where: s.id == ^id),
@@ -522,7 +525,7 @@ defmodule Aqua.ScheduleTurnsTest do
       %{id: thread_id} = today!(ctx)
       occurrence = fire!(ctx, id)
 
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
 
       turn = turn_of(ctx, occurrence)
       turn = await_status(ctx, turn.id, "completed")
@@ -602,7 +605,7 @@ defmodule Aqua.ScheduleTurnsTest do
              }
 
       # Drained again, the occurrence is done and opens nothing.
-      assert ScheduleTurns.drain() == %{}
+      assert ScheduleTurns.drain(Instances.a()) == %{}
       assert turns_in(thread_id) == [turn.id]
     end
 
@@ -618,9 +621,9 @@ defmodule Aqua.ScheduleTurnsTest do
       # Behind the person's turn, each fire is a turn of its own, waiting:
       # neither steers the turn there.
       a = fire!(ctx, first)
-      assert ScheduleTurns.drain() == %{a.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{a.id => :sent}
       b = fire!(ctx, second)
-      assert ScheduleTurns.drain() == %{a.id => :waiting, b.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{a.id => :waiting, b.id => :sent}
 
       %{id: a_turn} = turn_of(ctx, a)
       %{id: b_turn} = turn_of(ctx, b)
@@ -665,7 +668,7 @@ defmodule Aqua.ScheduleTurnsTest do
         Enum.reduce(1..8, [], fn n, queued ->
           occurrence = fire!(ctx, schedule!(ctx, "Queued #{n}", "wait"))
 
-          assert ScheduleTurns.drain() ==
+          assert ScheduleTurns.drain(Instances.a()) ==
                    queued |> Map.new(&{&1.id, :waiting}) |> Map.put(occurrence.id, :sent)
 
           [occurrence | queued]
@@ -675,7 +678,7 @@ defmodule Aqua.ScheduleTurnsTest do
       waiting = Map.new(queued, &{&1.id, :waiting})
 
       for _drain <- 1..2 do
-        assert ScheduleTurns.drain() == Map.put(waiting, late.id, {:wait, :busy})
+        assert ScheduleTurns.drain(Instances.a()) == Map.put(waiting, late.id, {:wait, :busy})
       end
 
       assert %{state: "claimed", execution_id: nil} = occurrence(ctx, late.id)
@@ -685,7 +688,7 @@ defmodule Aqua.ScheduleTurnsTest do
       # occurrences end with them; the one that waited is sent.
       :ok = Runner.stop_turn(ctx, thread_id)
       for occurrence <- queued, do: ended!(ctx, occurrence, "failed")
-      assert ScheduleTurns.drain() == %{late.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{late.id => :sent}
 
       turn = await_status(ctx, turn_of(ctx, late).id, "completed")
       assert turn.thread_id == thread_id
@@ -751,7 +754,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       id = schedule!(ctx, "Planner", "plan the day")
       claimed = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{claimed.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{claimed.id => :sent}
 
       turn = await_status(ctx, turn_of(ctx, claimed).id, "failed")
       error = "The model could not be reached: the model could not be reached"
@@ -870,7 +873,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       id = schedule!(ctx, "Runner", "run the reagent")
       occurrence = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
 
       turn = await_status(ctx, turn_of(ctx, occurrence).id, "completed")
 
@@ -922,7 +925,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       id = schedule!(ctx, "Ungranted", "run the new reagent")
       occurrence = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
 
       turn = await_status(ctx, turn_of(ctx, occurrence).id, "completed")
       assert [launch] = launches(ctx, turn)
@@ -952,7 +955,8 @@ defmodule Aqua.ScheduleTurnsTest do
           set: [claimed_by: "boot-elsewhere"]
         )
 
-      {:ok, person} = Sanctum.Tenancy.continuation(ctx.user_id, ctx.athanor_id, "schedule")
+      {:ok, person} =
+        Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
 
       {:ok, %{turn_id: refused}} =
         Runner.send_message(person, thread_id, "summarise",
@@ -977,7 +981,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       id = schedule!(ctx, "Morning", "say something")
       first = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{first.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{first.id => :sent}
       %{thread_id: made} = await_status(ctx, turn_of(ctx, first).id, "completed")
       ended!(ctx, first, "completed")
 
@@ -992,14 +996,14 @@ defmodule Aqua.ScheduleTurnsTest do
       assert threads(ctx) == [made]
 
       second = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{second.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{second.id => :sent}
       assert %{thread_id: ^made} = await_status(ctx, turn_of(ctx, second).id, "completed")
       ended!(ctx, second, "completed")
       assert threads(ctx) == [made]
 
       assert {:ok, _} = Tape.delete_thread(ctx, made)
       third = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{third.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{third.id => :sent}
       %{thread_id: again} = await_status(ctx, turn_of(ctx, third).id, "completed")
       refute again == made
       assert {:ok, %{kind: "daily", day: ^day}} = Threads.get(actor(ctx), again)
@@ -1018,7 +1022,7 @@ defmodule Aqua.ScheduleTurnsTest do
       reagent_schedule = reagent_schedule!(ctx)
       occurrence = fire!(ctx, reagent_schedule.id)
 
-      assert ScheduleTurns.drain() == %{}
+      assert ScheduleTurns.drain(Instances.a()) == %{}
       assert %{state: "claimed", execution_id: nil} = occurrence(ctx, occurrence.id)
       assert threads(ctx) == []
       assert {:error, :not_found} = Threads.daily_message(actor(ctx), client_id(occurrence))
@@ -1034,13 +1038,13 @@ defmodule Aqua.ScheduleTurnsTest do
 
       zone!(ctx, @west)
       first = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{first.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{first.id => :sent}
       %{thread_id: day_before} = await_status(ctx, turn_of(ctx, first).id, "completed")
       ended!(ctx, first, "completed")
 
       zone!(ctx, @east)
       second = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{second.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{second.id => :sent}
       %{thread_id: day_after} = await_status(ctx, turn_of(ctx, second).id, "completed")
       ended!(ctx, second, "completed")
 
@@ -1072,14 +1076,14 @@ defmodule Aqua.ScheduleTurnsTest do
       {mine, player} = busy!(ctx, day_before)
 
       occurrence = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
       queued = turn_of(ctx, occurrence)
       assert %{thread_id: ^day_before, status: "accepted"} = queued
 
       # Midnight passes while the fire waits: drained again, it is sent to
       # the thread that accepted it, which answers the turn it opened.
       zone!(ctx, @east)
-      assert ScheduleTurns.drain() == %{occurrence.id => :waiting}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :waiting}
       assert turn_of(ctx, occurrence).id == queued.id
       assert [_line] = under_client_id(ctx, day_before, client_id(occurrence))
       assert turns_in(day_before) == [mine, queued.id]
@@ -1089,7 +1093,7 @@ defmodule Aqua.ScheduleTurnsTest do
       await_status(ctx, mine, "completed")
       assert %{thread_id: ^day_before} = await_status(ctx, queued.id, "completed")
       assert %{state: "completed"} = ended!(ctx, occurrence, "completed")
-      assert ScheduleTurns.drain() == %{}
+      assert ScheduleTurns.drain(Instances.a()) == %{}
 
       assert List.last(Threads.messages(actor(ctx), day_before)).content == "Fired."
       assert [_line] = under_client_id(ctx, day_before, client_id(occurrence))
@@ -1106,7 +1110,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       # The pause ended it, so no drain finds it.
       assert %{state: "failed", execution_id: nil} = occurrence(ctx, occurrence.id)
-      assert ScheduleTurns.drain() == %{}
+      assert ScheduleTurns.drain(Instances.a()) == %{}
       assert row!(ctx, id).last_error == "Last run did not start: the schedule is paused"
     end
 
@@ -1124,7 +1128,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       await_status(ctx, theirs, "completed")
 
-      assert ScheduleTurns.drain() ==
+      assert ScheduleTurns.drain(Instances.a()) ==
                %{occurrence.id => {:ended, "its message was taken by another"}}
 
       assert %{state: "failed"} = occurrence(ctx, occurrence.id)
@@ -1134,7 +1138,7 @@ defmodule Aqua.ScheduleTurnsTest do
       id = schedule!(ctx, "Morning", "summarise")
       occurrence = fire!(ctx, id, "boot-elsewhere")
 
-      assert ScheduleTurns.drain() == %{}
+      assert ScheduleTurns.drain(Instances.a()) == %{}
       assert %{state: "claimed", claimed_by: "boot-elsewhere"} = occurrence(ctx, occurrence.id)
     end
   end
@@ -1275,7 +1279,7 @@ defmodule Aqua.ScheduleTurnsTest do
       ])
 
       asked!(ctx, room, "planner", "watch the build")
-      assert {:ok, _} = Crew.drain(ctx.athanor_id)
+      assert {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
       {child, [first]} = member_turns(ctx, room, "planner")
       await_status(ctx, first, "completed")
 
@@ -1289,7 +1293,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert user_id == ctx.user_id
 
       occurrence = fire!(ctx, row.id)
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
       soul = await_status(ctx, turn_in(ctx, room.id, occurrence).id, "completed")
       assert soul.agent == Prima.AgentRef.soul_name()
 
@@ -1298,7 +1302,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
       # The soul's crew.ask lands in the member's one thread under the room,
       # as a turn after its first.
-      assert {:ok, _} = Crew.drain(ctx.athanor_id)
+      assert {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
       child_id = child.id
       assert [%{id: ^child_id}] = children(ctx, room, "planner")
       {%{id: ^child_id}, [^first, second]} = member_turns(ctx, room, "planner")
@@ -1328,7 +1332,7 @@ defmodule Aqua.ScheduleTurnsTest do
       ])
 
       asked!(ctx, yesterday, "planner", "watch the release")
-      assert {:ok, _} = Crew.drain(ctx.athanor_id)
+      assert {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
       {_child, [first]} = member_turns(ctx, yesterday, "planner")
       await_status(ctx, first, "completed")
       row = named!(ctx, "Tomorrow's check")
@@ -1339,7 +1343,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert today.id != yesterday.id
 
       occurrence = fire!(ctx, row.id)
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
       await_status(ctx, turn_in(ctx, today.id, occurrence).id, "completed")
 
       assert [
@@ -1349,7 +1353,7 @@ defmodule Aqua.ScheduleTurnsTest do
              ] =
                under_client_id(ctx, today.id, client_id(occurrence))
 
-      assert {:ok, _} = Crew.drain(ctx.athanor_id)
+      assert {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
       {_today_child, [job]} = member_turns(ctx, today, "planner")
       await_status(ctx, job, "completed")
       {_child, [^first]} = member_turns(ctx, yesterday, "planner")
@@ -1373,7 +1377,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert workspace_id == workspace.id
 
       occurrence = fire!(ctx, row.id)
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
       fired = await_status(ctx, turn_in(ctx, workspace.id, occurrence).id, "completed")
       assert fired.thread_id == workspace.id
 
@@ -1397,7 +1401,7 @@ defmodule Aqua.ScheduleTurnsTest do
       zone!(ctx, @east)
       today = today!(ctx)
       occurrence = fire!(ctx, row.id)
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
       await_status(ctx, turn_in(ctx, today.id, occurrence).id, "completed")
     end
 
@@ -1606,7 +1610,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert occurrence.scheduled_for == late
       assert %{next_run_at: nil, status: "active", once: true} = row!(ctx, id)
 
-      assert ScheduleTurns.drain() == %{occurrence.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{occurrence.id => :sent}
       ended!(ctx, occurrence, "completed")
       assert %{status: "deleted", run_count: 1} = row!(ctx, id)
     end
@@ -1628,7 +1632,7 @@ defmodule Aqua.ScheduleTurnsTest do
       # The delete ended it, saying why, so no drain finds it.
       assert %{state: "failed", execution_id: nil} = occurrence(ctx, occurrence.id)
       assert row!(ctx, id).last_error == "Last run did not start: the schedule is deleted"
-      assert ScheduleTurns.drain() == %{}
+      assert ScheduleTurns.drain(Instances.a()) == %{}
       assert threads(ctx) == []
     end
   end
@@ -1649,7 +1653,7 @@ defmodule Aqua.ScheduleTurnsTest do
         })
 
       fired = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{fired.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{fired.id => :sent}
       assert occurrence(ctx, fired.id).execution_id == nil
 
       assert {:ok, _} =
@@ -1672,7 +1676,7 @@ defmodule Aqua.ScheduleTurnsTest do
       script!(held() ++ [reply("Finished.")])
       id = schedule!(ctx, "retime", "first occurrence")
       fired = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{fired.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{fired.id => :sent}
       assert_receive {:scripted_probe, player, _}, 30_000
 
       assert {:ok, %{once: true}} =
@@ -1702,7 +1706,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.archive(actor(ctx), room.id)
       fired = fire!(ctx, named!(ctx, "Later").id)
       said = "its workspace thread was archived since the schedule was set"
-      assert ScheduleTurns.drain() == %{fired.id => {:ended, said}}
+      assert ScheduleTurns.drain(Instances.a()) == %{fired.id => {:ended, said}}
       assert {:ok, %{archived_at: %DateTime{}}} = Threads.get(actor(ctx), room.id)
       assert under_client_id(ctx, room.id, client_id(fired)) == []
       assert %{state: "failed", execution_id: nil} = occurrence(ctx, fired.id)
@@ -1767,7 +1771,7 @@ defmodule Aqua.ScheduleTurnsTest do
                })
 
       fired = fire!(ctx, row.id)
-      assert ScheduleTurns.drain() == %{fired.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{fired.id => :sent}
       await_status(ctx, turn_of(ctx, fired).id, "completed")
       assert [%{content: said}] = under_client_id(ctx, room.id, client_id(fired))
       assert byte_size(said) == 32 * 1024
@@ -1959,7 +1963,7 @@ defmodule Aqua.ScheduleTurnsTest do
           "at" => in_an_hour()
         })
 
-      assert {:ok, _runner} = Runner.page_call(ws.id, ctx.athanor_id, call)
+      assert {:ok, _runner} = Runner.page_call(Instances.a(), ws.id, ctx.athanor_id, call)
 
       # The page's step of the running turn closes refused, in words of its
       # own, while the model's step is still open.
@@ -1994,7 +1998,7 @@ defmodule Aqua.ScheduleTurnsTest do
         ])
 
         asked_as!(ctx, room, "planner", "watch the build", unquote(origin))
-        assert {:ok, _} = Crew.drain(ctx.athanor_id)
+        assert {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
         {_child, [job]} = member_turns(ctx, room, "planner")
         await_status(ctx, job, "completed")
 
@@ -2002,7 +2006,7 @@ defmodule Aqua.ScheduleTurnsTest do
         # work the request belongs to.
         wait_until(
           fn ->
-            {:ok, _} = Crew.drain(ctx.athanor_id)
+            {:ok, _} = Crew.drain(Instances.a(), ctx.athanor_id)
             turns_in(room.id) != []
           end,
           30_000,
@@ -2069,7 +2073,7 @@ defmodule Aqua.ScheduleTurnsTest do
         })
 
       fired = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{fired.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{fired.id => :sent}
       assert %{next_run_at: nil} = row!(ctx, id)
 
       {:ok, _} = Provider.handle("schedule", ctx, %{"action" => "pause", "schedule_id" => id})
@@ -2091,7 +2095,7 @@ defmodule Aqua.ScheduleTurnsTest do
       assert DateTime.compare(due, DateTime.utc_now()) != :gt
       again = claim_due!(ctx, id)
       assert again.scheduled_for == due
-      assert ScheduleTurns.drain() == %{again.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{again.id => :sent}
       ended!(ctx, again, "completed")
       assert %{status: "deleted"} = row!(ctx, id)
     end
@@ -2111,7 +2115,7 @@ defmodule Aqua.ScheduleTurnsTest do
         })
 
       first = fire!(ctx, id)
-      assert ScheduleTurns.drain() == %{first.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{first.id => :sent}
       assert_receive {:scripted_probe, player, _}, 30_000
 
       {:ok, %{once: true}} =
@@ -2125,7 +2129,7 @@ defmodule Aqua.ScheduleTurnsTest do
       # the cursor clears again.
       second = fire!(ctx, id)
       assert %{next_run_at: nil} = row!(ctx, id)
-      assert ScheduleTurns.drain() == %{second.id => :sent}
+      assert ScheduleTurns.drain(Instances.a()) == %{second.id => :sent}
 
       release!(player)
       ended!(ctx, first, "completed")
@@ -2211,7 +2215,7 @@ defmodule Aqua.ScheduleTurnsTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(Instances.a())
     activation
   end
 end

@@ -158,7 +158,12 @@ defmodule Aqua.Loop.Turn do
         request_cap: request_cap(brain_authority, brain_ref),
         tools:
           ctx
-          |> tools(offered, authority, Keyword.get(opts, :reading), Aqua.Reader.mark(ctx.instance, thread.id))
+          |> tools(
+            offered,
+            authority,
+            Keyword.get(opts, :reading),
+            Aqua.Reader.mark(ctx.instance, thread.id)
+          )
           |> elem(0),
         options: options,
         brain_options: brain_options,

@@ -5,6 +5,8 @@ defmodule Aqua.NotesTest do
   # The notes domain owns the text rendered for each write outcome.
   use ExUnit.Case, async: true
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Notes
 
   test "describe/1 has one sentence per outcome the writes can answer with" do
@@ -114,6 +116,7 @@ defmodule Aqua.NotesStoreTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Notes #{n}", owner_user_id: user, created_by: user},
         ["notes-#{n}"]
       )
@@ -196,7 +199,7 @@ defmodule Aqua.NotesStoreTest do
     test "a member that holds no slot where a claimant runs stages and publishes nothing", %{
       ctx: ctx
     } do
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Instances.a(), :lost)
       assert {:error, {:unavailable, "Notes"}} = Notes.keep(ctx, "plan", "v1")
       assert {:ok, %{notes: []}} = Notes.list(ctx)
     end
@@ -368,6 +371,7 @@ defmodule Aqua.NotesStoreTest do
 
       {:ok, theirs} =
         Sanctum.Tenancy.Athanors.create_personal(
+          Instances.a(),
           %{name: "Theirs #{n}", owner_user_id: someone, created_by: someone},
           ["theirs-#{n}"]
         )
@@ -433,7 +437,7 @@ defmodule Aqua.NotesStoreTest do
   # This member's slot, taken and recorded as the claimant takes it.
   defp member! do
     node = "node-notes-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Instances.a(), node, 60_000)
     slot
   end
 
@@ -495,6 +499,7 @@ defmodule Aqua.NotesRunReadTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Run read #{n}", owner_user_id: user, created_by: user},
         ["run-read-#{n}"]
       )
@@ -610,6 +615,7 @@ defmodule Aqua.NotesRunReadTest do
 
     {:ok, other} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Elsewhere #{n}", owner_user_id: owner, created_by: owner},
         ["elsewhere-#{n}"]
       )

@@ -23,6 +23,8 @@ defmodule Aqua.ChildReadThreadsTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
 
   alias Aqua.Tape
@@ -67,7 +69,7 @@ defmodule Aqua.ChildReadThreadsTest do
     ScriptedWorker.fresh_limits!(ctx, [@model, @http, @files])
 
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread, actor: Sanctum.Context.actor(ctx)}
   end
 

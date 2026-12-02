@@ -30,6 +30,8 @@ defmodule Aqua.ScheduleNotesTest do
   # a later outcome, and writing nothing once the authority is gone.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
@@ -58,7 +60,7 @@ defmodule Aqua.ScheduleNotesTest do
     end)
 
     Application.put_env(:arca, :base_path, test_path)
-    on_exit(fn -> ControlPlane.record(:unclaimed) end)
+    on_exit(fn -> ControlPlane.record(Instances.a(), :unclaimed) end)
 
     # The suite starts no keeper (`:schedule_notes_enabled`): a case drains
     # by hand, and a case about the process starts its own.
@@ -80,6 +82,7 @@ defmodule Aqua.ScheduleNotesTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Ops #{n}", owner_user_id: user, created_by: user},
         ["ops-#{n}"]
       )
@@ -175,7 +178,7 @@ defmodule Aqua.ScheduleNotesTest do
       ScheduleOccurrences.claim(%{schedule | next_run_at: due}, activation(), cadence)
 
     execution_id = Prima.UUID7.execution_id()
-    actor = Prima.Actor.in_athanor(schedule.athanor_id)
+    actor = Prima.Actor.in_athanor(Instances.a(), schedule.athanor_id)
 
     {:ok, 1} =
       Arca.Repo.transaction(fn ->
@@ -216,9 +219,14 @@ defmodule Aqua.ScheduleNotesTest do
   end
 
   defp outcome(athanor, source),
-    do: ConsumerReceipts.outcome(Prima.Actor.in_athanor(athanor.id), "schedule_notes", source)
+    do:
+      ConsumerReceipts.outcome(
+        Prima.Actor.in_athanor(Instances.a(), athanor.id),
+        "schedule_notes",
+        source
+      )
 
-  defp drain(athanor), do: ScheduleNotes.drain(athanor.id)
+  defp drain(athanor), do: ScheduleNotes.drain(Instances.a(), athanor.id)
 
   defp note(ctx, name), do: Aqua.Notes.current(ctx, name)
 
@@ -276,8 +284,8 @@ defmodule Aqua.ScheduleNotesTest do
       # Two drains at once under two owners: one holds the claim.
       answers =
         [
-          Task.async(fn -> ScheduleNotes.drain(athanor.id, owner: "owner_a") end),
-          Task.async(fn -> ScheduleNotes.drain(athanor.id, owner: "owner_b") end)
+          Task.async(fn -> ScheduleNotes.drain(Instances.a(), athanor.id, owner: "owner_a") end),
+          Task.async(fn -> ScheduleNotes.drain(Instances.a(), athanor.id, owner: "owner_b") end)
         ]
         |> Task.await_many(15_000)
 
@@ -432,7 +440,7 @@ defmodule Aqua.ScheduleNotesTest do
 
         assert {:ok, [_pending]} =
                  Arca.Outbox.pending(
-                   Prima.Actor.in_athanor(athanor.id),
+                   Prima.Actor.in_athanor(Instances.a(), athanor.id),
                    "schedule_notes",
                    "schedule_outcome"
                  )
@@ -536,7 +544,7 @@ defmodule Aqua.ScheduleNotesTest do
 
       with_between(context)
       node = "node-sched-#{System.unique_integer([:positive])}"
-      {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      {:ok, slot} = ControlPlane.take(Instances.a(), node, 60_000)
       {:ok, slot: slot}
     end
 
@@ -580,9 +588,9 @@ defmodule Aqua.ScheduleNotesTest do
       :ok = :sys.resume(keeper)
 
       completion =
-        ScheduleCompleted.new(Prima.Actor.in_athanor(athanor.id))
+        ScheduleCompleted.new(Prima.Actor.in_athanor(Instances.a(), athanor.id))
 
-      :ok = Cyfr.Bus.broadcast_global(Cyfr.Bus.schedule_completions(), completion)
+      :ok = Cyfr.Bus.broadcast_global(Instances.a(), Cyfr.Bus.schedule_completions(), completion)
       # One round trip: the completion ahead of it has been handled.
       :sys.get_state(keeper)
 
@@ -628,9 +636,9 @@ defmodule Aqua.ScheduleNotesTest do
       keeper = keeper!()
 
       completion =
-        ScheduleCompleted.new(Prima.Actor.in_athanor("ath_nowhere"))
+        ScheduleCompleted.new(Prima.Actor.in_athanor(Instances.a(), "ath_nowhere"))
 
-      :ok = Cyfr.Bus.broadcast_global(Cyfr.Bus.schedule_completions(), completion)
+      :ok = Cyfr.Bus.broadcast_global(Instances.a(), Cyfr.Bus.schedule_completions(), completion)
       :sys.get_state(keeper)
       assert Process.whereis(ScheduleNotes) == keeper
     end
@@ -639,7 +647,7 @@ defmodule Aqua.ScheduleNotesTest do
   # An outcome record of a run nobody asked to keep, in `athanor_id`'s
   # outbox, as a finish writes it.
   defp unkept_record!(athanor_id) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(Instances.a(), athanor_id)
     now = DateTime.utc_now()
 
     record =
@@ -715,7 +723,7 @@ defmodule Aqua.ScheduleNotesTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(Instances.a())
     activation
   end
 end

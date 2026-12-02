@@ -23,6 +23,8 @@ defmodule Aqua.LaunchTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
 
   alias Aqua.{Launch, Tape}
@@ -999,8 +1001,8 @@ defmodule Aqua.LaunchTest do
     turn = started!(%{ctx | origin: :interactive}, thread, pins)
     step = launch_step!(ctx, turn, args)
     decided = decided!(ctx, turn, args)
-    {:ok, person} = Sanctum.Tenancy.Users.get(turn.requested_by)
-    {:ok, _} = Sanctum.Tenancy.Users.deny(person)
+    {:ok, person} = Sanctum.Tenancy.Users.get(Instances.a(), turn.requested_by)
+    {:ok, _} = Sanctum.Tenancy.Users.deny(Instances.a(), person)
     attempts = attempts_of(ctx)
     decisions = gate_runs(ctx)
 

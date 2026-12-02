@@ -8,6 +8,8 @@ defmodule Aqua.AloudTest do
   # of an athanor or into a thread the person is not in.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Arca.ThreadStorage, as: Threads
   alias Aqua.Aloud
   alias Sanctum.SharedThreads
@@ -31,9 +33,9 @@ defmodule Aqua.AloudTest do
     bob = Cyfr.Test.ShareFixtures.person!("Bob")
 
     {:ok, private} = Arca.Test.Days.thread(Sanctum.Context.actor(alice.ctx))
-    {:ok, trip} = SharedThreads.create(alice.user.id, "Trip")
-    {:ok, :added} = SharedThreads.add(alice.user.id, trip.id, user_id: bob.user.id)
-    {:ok, theirs} = SharedThreads.create(bob.user.id, "Theirs")
+    {:ok, trip} = SharedThreads.create(Instances.a(), alice.user.id, "Trip")
+    {:ok, :added} = SharedThreads.add(Instances.a(), alice.user.id, trip.id, user_id: bob.user.id)
+    {:ok, theirs} = SharedThreads.create(Instances.a(), bob.user.id, "Theirs")
 
     {:ok, ctx: alice.ctx, alice: alice, bob: bob, private: private, trip: trip, theirs: theirs}
   end
@@ -52,13 +54,13 @@ defmodule Aqua.AloudTest do
 
   # What the thread holds, as its people read it.
   defp contents(user_id, thread) do
-    {:ok, messages} = SharedThreads.messages(user_id, thread.id)
+    {:ok, messages} = SharedThreads.messages(Instances.a(), user_id, thread.id)
     Enum.map(messages, & &1.content)
   end
 
   # The stored payload of a message the thread holds.
   defp payload(thread, message_id) do
-    {:ok, row} = Arca.SharedMessages.get(Prima.Actor.system(), thread.id, message_id)
+    {:ok, row} = Arca.SharedMessages.get(Prima.Actor.system(Instances.a()), thread.id, message_id)
     row.payload
   end
 
@@ -258,7 +260,7 @@ defmodule Aqua.AloudTest do
     trip: trip
   } do
     m = said(ctx, private, "too late")
-    {:ok, _} = SharedThreads.archive(ctx.user_id, trip.id)
+    {:ok, _} = SharedThreads.archive(Instances.a(), ctx.user_id, trip.id)
 
     assert {:error, {:shared_thread, :archived}} = Aloud.post(ctx, private.id, [m.id], trip.id)
     assert contents(ctx.user_id, trip) == []
@@ -294,7 +296,7 @@ defmodule Aqua.AloudTest do
 
     # The thread's other person reads the bytes from the thread itself.
     assert {:ok, %{filename: "flight.txt", media_type: "text/plain", bytes: "BA117"}} =
-             SharedThreads.attachment(bob.user.id, trip.id, posted.id, stored)
+             SharedThreads.attachment(Instances.a(), bob.user.id, trip.id, posted.id, stored)
 
     # And they are the thread's own copy: the person deleting the private
     # thread's files from Files leaves them where they were said.
@@ -303,7 +305,7 @@ defmodule Aqua.AloudTest do
     refute Arca.exists?(Sanctum.Context.actor(ctx), blob)
 
     assert {:ok, %{bytes: "BA117"}} =
-             SharedThreads.attachment(bob.user.id, trip.id, posted.id, stored)
+             SharedThreads.attachment(Instances.a(), bob.user.id, trip.id, posted.id, stored)
   end
 
   test "a missing blob refuses the copy rather than saying less than was chosen", %{
