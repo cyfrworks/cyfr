@@ -68,14 +68,14 @@ defmodule Arca.Overlay do
   `retired` only once the delete has returned. A repair takes the lease
   too, and only when it is free.
 
-  The lease is taken and held under one node-local lock on the unit as
-  well: a writer holds it from its registration to its release, a
-  removal from its retirement to its retired row, a repair from its
-  registration to its release, and a lease take finding the lock held
-  answers `{:error, :stale_writer}` at once rather than wait. So nothing
-  on the node takes a draft, however old its holder's token, while the
-  holder is inside its publication or removal; a stalled holder's token
-  can be taken only once the holder is gone. Where the lock does not
+  The lease is taken and held under one in-server lock on the unit of
+  its CYFR as well: a writer holds it from its registration to its
+  release, a removal from its retirement to its retired row, a repair
+  from its registration to its release, and a lease take finding the
+  lock held answers `{:error, :stale_writer}` at once rather than wait.
+  So nothing in the server takes a draft, however old its holder's
+  token, while the holder is inside its publication or removal; a
+  stalled holder's token can be taken only once the holder is gone. Where the lock does not
   reach, the lease alone is the fence, and a writer stalled past the
   draft's lifetime between its row read and its store request changes
   nothing a reader keeps: a writer makes no store request
@@ -452,7 +452,7 @@ defmodule Arca.Overlay do
   end
 
   # A delete AT a unit is the unit's removal, so its row goes first: under
-  # the unit's node-local lock it takes the unit's draft — making the row
+  # the unit's in-server lock it takes the unit's draft — making the row
   # when the unit never had one, so the removal holds the lease a first
   # publication must take, with no revision of its own to delete — and
   # moves to `retiring`, and a reader never finds a committed pointer over a
@@ -662,16 +662,19 @@ defmodule Arca.Overlay do
     )
   end
 
-  # The node-local half of the fence: one publication, repair or removal
-  # of a unit at a time on this node, from its lease take to its release.
+  # The in-server half of the fence: one publication, repair or removal
+  # of a unit at a time in this server, from its lease take to its release.
+  # The lock names the unit's CYFR as well as its athanor: two CYFRs may
+  # hold the same athanor id, and one's writer never holds the other's.
   # The lock is never waited for: a unit whose lock is held is another
   # writer's, `{:error, :stale_writer}`, the answer the row gives for a
   # live draft, so a holder stalled inside its section — a token even the
-  # lease would let go of — keeps the unit against every taker on this
-  # node until it is done or dead. The lock of a process that dies is
+  # lease would let go of — keeps the unit against every taker in this
+  # server until it is done or dead. The lock of a process that dies is
   # released with it; no transaction waits on it.
-  defp fenced(%Prima.Actor{athanor_id: athanor}, unit, fun) when is_function(fun, 0) do
-    id = {{__MODULE__, athanor, unit}, self()}
+  defp fenced(%Prima.Actor{instance: %Prima.Instance{id: cyfr}, athanor_id: athanor}, unit, fun)
+       when is_function(fun, 0) do
+    id = {{__MODULE__, cyfr, athanor, unit}, self()}
 
     if :global.set_lock(id, [node()], 0) do
       try do
@@ -1808,7 +1811,7 @@ defmodule Arca.Overlay do
   facade write, so the storage cap applies as for any write — or
   `{:error, reason}` to write nothing and answer that.
 
-  Serialized against EVERY writer of the object, on every node: the read
+  Serialized against EVERY writer of the object: the read
   answers the object's precondition
   (`c:Arca.Storage.get_for_update/2`) and the write carries it
   (`c:Arca.Storage.put_if_match/4`), so the bytes `fun` was given are
@@ -2150,7 +2153,7 @@ defmodule Arca.Overlay do
   # while this writer holds it — so no other commit can land between its
   # answer and this commit; it answers what to write, or the refusal — and
   # the revision staged, committed and released, all under the unit's
-  # node-local lock. The generation is marked outside it. `commit_opts`
+  # in-server lock. The generation is marked outside it. `commit_opts`
   # name the writer the row commit verifies
   # (`Arca.StorageUnits.stamped_commit/6`).
   defp write(actor, internal, loc, gate, commit_opts \\ []) do

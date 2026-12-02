@@ -5,8 +5,12 @@
 # are the host's own, outside every athanor's tree and every adapter.
 defmodule Cyfr.StorageReserve do
   @moduledoc """
-  The home's storage reserve (`ARCHITECTURE.md` §6.9): headroom kept so a
-  home that runs out of space can still take authority away.
+  A CYFR's storage reserve (`ARCHITECTURE.md` §6.9): headroom kept so a
+  CYFR that runs out of space can still take authority away. One monitor
+  runs for each opening, a child of that opening's owner
+  (`Cyfr.Instances.Owner`): it starts as its CYFR opens and stops at its
+  close, reads that CYFR's own filesystems and settles that CYFR's latch
+  alone, so a full filesystem of one CYFR latches no other.
 
   At boot, before the gate opens, it checks the reserve's directory
   (`storage_reserve_path`), keeps the reserve file there,
@@ -17,25 +21,47 @@ defmodule Cyfr.StorageReserve do
   decision log writes nothing, and the gate admits only reads, the
   operations declared `reduces_authority` and their confirmations.
 
-  ## The latch
+  ## The latch and the file
 
-    * **`ok`** while every filesystem it reads has at least
-      `storage_reserve_bytes` free. When one falls below that mark, or a
-      reading fails, the latch turns `depleted` first and the file is
-      deleted after, so the space it held is there for a revocation and
-      the log or WAL growth its commit causes.
-    * **`depleted`** until the file is allocated again and synced, which
-      is tried only once every filesystem has more than the mark plus the
-      reserve free: the space the freed file gave back never reads as
-      headroom, so the polls after the free stay `depleted`. A failed
-      allocation stays `depleted`.
+  The latch is each opening's own; the reserve file is the host's, one
+  for the filesystem that holds `storage_reserve_path`, kept by every
+  opening's monitor together.
 
-  Nothing stores the latch; each boot derives it. A file of the reserve's
-  size present at boot means the home held its reserve: it is allocated
-  again in place, a no-op for one already allocated, and the latch is
-  `ok` when every reading is at the mark. Without the file — the latch
-  freed it, or it was never made — the boot takes the `depleted` rule:
-  the file is made, and the latch is `ok`, only above the mark plus the
+    * **`ok`** while every filesystem the monitor reads has at least
+      `storage_reserve_bytes` free and the file is there. When one falls
+      below that mark, a reading fails or the file is gone, the latch
+      turns `depleted` first. The file is deleted after, and only when
+      the reserve directory's own filesystem is below the mark or unread:
+      whichever opening's poll sees that first deletes it, and the others
+      find it gone. A CYFR's root filling on another filesystem latches
+      that CYFR and leaves the file. The space the file held is there for
+      a revocation and the log or WAL growth its commit causes.
+    * **`depleted`** until every filesystem the monitor reads has more
+      than the mark plus the reserve free and the file is there: the space
+      the freed file gave back never reads as headroom, so the polls after
+      the free stay `depleted`. A monitor that finds the file absent makes
+      it, one maker at a time: it takes the in-server lock on the file's
+      path without waiting, allocates and syncs the reserve beside the
+      path and renames it into place, so the path holds a whole reserve
+      or none. A monitor that finds the lock taken stays `depleted` for
+      that poll and finds the file there on its next. A failed allocation
+      stays `depleted`. A whole file already there, made by this monitor
+      or another, has taken the reserve's bytes on the reserve directory's
+      filesystem: a `depleted` monitor that finds it comes back at the
+      mark there, so two CYFRs on one filesystem come back together, and
+      at more than the mark plus the reserve on any other filesystem it
+      reads, told by the filesystem's identity, so a root hovering at the
+      mark elsewhere does not flap. Before it makes the file, a monitor
+      that takes the lock clears a stray one: the `.part` of a maker
+      stopped at its opening's close or lost with its server, or a file of
+      an earlier reserve size.
+
+  The last opening's close leaves the file: it is the host's. Nothing
+  stores the latch; each boot derives it, by the `depleted` rule, and
+  writes the file only as a maker: a whole file present at boot means the
+  reserve is held, and the latch is `ok` when every reading is at the
+  mark. Without the file — a monitor freed it, or it was never made — the
+  file is made, and the latch is `ok`, only above the mark plus the
   reserve. So a restart while `depleted` stays `depleted` until space is
   freed, and a crash that lost the file's directory entry (no directory
   is synced) reads as no file, never as a reserve held. A boot below the
@@ -74,7 +100,7 @@ defmodule Cyfr.StorageReserve do
 
   @doc """
   Start the monitor of the opening `:instance` (required), whose latch it
-  settles (`Arca.StorageReserve.put/1`, one latch for the server). Every other option defaults to
+  settles (`Arca.StorageReserve.put/2`, the opening's own latch). Every other option defaults to
   this server's configuration: `:bytes` (`storage_reserve_bytes`),
   `:directory` (`storage_reserve_path`, nil for none), `:roots` (the
   opening's, `Arca.StorageReserve.local_roots/1`), `:disk` (the
@@ -196,46 +222,88 @@ defmodule Cyfr.StorageReserve do
   # The latch
   # ---------------------------------------------------------------------------
 
-  defp boot(state) do
-    latch = if held?(state), do: steady(state), else: recover(state)
-    settle(state, latch)
-  end
+  # A boot takes the `depleted` rule: it writes the file only through
+  # `make/1`, as every opening's boot may run at once.
+  defp boot(state), do: settle(state, recover(state))
 
   defp polled(%{latch: :ok} = state), do: settle(state, steady(state))
   defp polled(%{latch: :depleted} = state), do: settle(state, recover(state))
 
-  # A reserve file of the reserve's size, allocated again in place. One of
-  # another size, or one that cannot be, is removed, and the boot takes the
-  # `depleted` rule.
-  defp held?(%{directory: nil}), do: false
-
-  defp held?(%{directory: directory, bytes: bytes, disk: disk}) do
-    file = file(directory)
-
-    case File.stat(file) do
-      {:ok, %File.Stat{type: :regular, size: ^bytes}} ->
-        disk.allocate(file, bytes) == :ok or remove(file)
-
-      {:ok, _other} ->
-        remove(file)
-
-      {:error, _absent} ->
-        false
-    end
-  end
-
-  # `ok`: every reading at the mark.
+  # `ok`: every reading at the mark, and the file there. Another opening's
+  # monitor may have freed it: its freed bytes are not this one's headroom.
   defp steady(state) do
     case lowest(state) do
       :unguarded -> :ok
-      {:ok, free} when free >= state.bytes -> :ok
+      {:ok, free} when free >= state.bytes -> if(present?(state), do: :ok, else: :depleted)
       _below_or_unread -> :depleted
     end
   end
 
-  # `depleted`: every reading above the mark plus the reserve, and the
-  # file allocated and synced where there is a directory.
-  defp recover(state) do
+  # `depleted`, with a whole file there: its maker, this monitor or another,
+  # has taken the reserve's bytes on the reserve directory's own
+  # filesystem, which comes back at the mark; a root on any other comes
+  # back above the mark plus the reserve, the width that keeps it from
+  # flapping. Without one: a stray file cleared, then every reading above
+  # the mark plus the reserve, and the file made where there is a directory.
+  defp recover(%{directory: directory} = state) when is_binary(directory) do
+    if present?(state), do: returned(state), else: replenish(clear(state))
+  end
+
+  defp recover(state), do: replenish(state)
+
+  defp returned(state) do
+    if steady(state) == :ok and Enum.all?(elsewhere(state), &above?(state, &1)),
+      do: :ok,
+      else: :depleted
+  end
+
+  # The roots on a filesystem other than the reserve directory's, told by
+  # the filesystem's identity; a root whose identity is unread is other.
+  defp elsewhere(%{directory: directory, roots: roots, disk: disk}) do
+    case identify(disk, directory) do
+      {:ok, _device} = home -> Enum.reject(roots, &(identify(disk, &1) == home))
+      _unread -> roots
+    end
+  end
+
+  defp identify(disk, path) do
+    disk.device(path)
+  rescue
+    _ -> {:error, :unread}
+  catch
+    _kind, _reason -> {:error, :unread}
+  end
+
+  defp above?(state, path),
+    do:
+      match?({:ok, free} when is_integer(free) and free > 2 * state.bytes, read(state.disk, path))
+
+  # A stray file at the reserve's paths while no whole file is there: the
+  # `.part` of a maker stopped at its opening's close or lost with its
+  # server, or a file of an earlier reserve size. Removed only under the
+  # maker's lock, taken without waiting: a live maker holds it from its
+  # check to its rename, so its `.part` is never taken, and a maker that
+  # died holds it no more.
+  defp clear(state) do
+    if :global.set_lock(lock(state), [node()], 0) do
+      try do
+        unless present?(state) do
+          remove(file(state.directory) <> ".part")
+          remove(file(state.directory))
+        end
+      after
+        :global.del_lock(lock(state), [node()])
+      end
+    end
+
+    state
+  end
+
+  # One lock for every opening's monitor in this server: the reserve file's
+  # path, the host's one `storage_reserve_path`, names it.
+  defp lock(state), do: {{__MODULE__, file(state.directory)}, self()}
+
+  defp replenish(state) do
     case lowest(state) do
       :unguarded -> :ok
       {:ok, free} when free > 2 * state.bytes -> allocate(state)
@@ -245,18 +313,38 @@ defmodule Cyfr.StorageReserve do
 
   defp allocate(%{directory: nil}), do: :ok
 
-  defp allocate(%{directory: directory, bytes: bytes, disk: disk}) do
-    file = file(directory)
+  # Found whole, or made by this monitor alone: the lock on the file's path
+  # is taken without waiting, and a monitor that loses it is `depleted`
+  # until a poll finds the file. The maker writes beside the path and
+  # renames, so the path never holds a half-made reserve.
+  defp allocate(state) do
+    cond do
+      present?(state) -> :ok
+      not :global.set_lock(lock(state), [node()], 0) -> :depleted
+      true -> try(do: make(state), after: :global.del_lock(lock(state), [node()]))
+    end
+  end
 
-    case disk.allocate(file, bytes) do
-      :ok ->
+  defp make(%{directory: directory, bytes: bytes, disk: disk} = state) do
+    {file, part} = {file(directory), file(directory) <> ".part"}
+
+    cond do
+      present?(state) ->
         :ok
 
-      {:error, _reason} ->
-        remove(file)
+      disk.allocate(part, bytes) == :ok and File.rename(part, file) == :ok ->
+        :ok
+
+      true ->
+        remove(part)
         :depleted
     end
   end
+
+  defp present?(%{directory: nil}), do: true
+
+  defp present?(%{directory: directory, bytes: bytes}),
+    do: match?({:ok, %File.Stat{type: :regular, size: ^bytes}}, File.stat(file(directory)))
 
   # The least free space among the filesystems read, or `:error` when a
   # reading fails; `:unguarded` with nothing to read.
@@ -282,11 +370,18 @@ defmodule Cyfr.StorageReserve do
 
   defp lower(_unread, _acc), do: {:halt, :error}
 
-  # The latch published first, the file freed after: nothing reads the
-  # freed space as headroom while the latch still says `ok`.
+  # The reserve directory's own filesystem below the mark, or unread.
+  defp short?(%{directory: nil}), do: false
+
+  defp short?(%{directory: directory, bytes: bytes, disk: disk}),
+    do: not match?({:ok, free} when is_integer(free) and free >= bytes, read(disk, directory))
+
+  # The latch published first, the file freed after, and only for its own
+  # filesystem's shortage: nothing reads the freed space as headroom while
+  # the latch still says `ok`, and another filesystem's leaves the file.
   defp settle(state, latch) do
-    :ok = Arca.StorageReserve.put(latch)
-    if latch == :depleted and state.directory, do: remove(file(state.directory))
+    :ok = Arca.StorageReserve.put(state.instance, latch)
+    if latch == :depleted and short?(state), do: remove(file(state.directory))
     announce(state.latch, latch, state)
     %{state | latch: latch}
   end
@@ -301,16 +396,19 @@ defmodule Cyfr.StorageReserve do
   defp announce(_was, :depleted, state) do
     Logger.error(
       "[Cyfr.StorageReserve] free space is below the storage reserve's mark of " <>
-        "#{state.bytes} bytes, or could not be read: the home admits only reads and " <>
-        "changes that take authority away until more than twice that is free"
+        "#{state.bytes} bytes, or could not be read: the CYFR #{state.instance.id} " <>
+        "admits only reads and changes that take authority away until more than " <>
+        "twice that is free, or, once the reserve file is there again, that much " <>
+        "on the reserve's own filesystem"
     )
   end
 
   defp announce(nil, :ok, _state), do: :ok
 
-  defp announce(:depleted, :ok, _state) do
+  defp announce(:depleted, :ok, state) do
     Logger.warning(
-      "[Cyfr.StorageReserve] the storage reserve is held again: the home admits all work"
+      "[Cyfr.StorageReserve] the storage reserve is held again: the CYFR " <>
+        "#{state.instance.id} admits all work"
     )
   end
 end

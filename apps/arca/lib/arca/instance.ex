@@ -430,10 +430,13 @@ defmodule Arca.Instance do
 
   @impl true
   def init({%Prima.Instance{id: id, activation: activation} = instance, target}) do
-    # The table of the lease's cached standing, owned by this supervisor
-    # and gone with it, registered with where the data lives before any
-    # child starts. A second opening of the CYFR while this one's
-    # supervisor runs is refused here.
+    # The opening's own table, owned by this supervisor and gone with it,
+    # so each row is this activation's: the lease's cached standing
+    # (`Arca.ControlPlane`), the platform settings' cached values
+    # (`Arca.PlatformSettings`) and the storage reserve's latch
+    # (`Arca.StorageReserve`). It is registered with where the data lives
+    # before any child starts. A second opening of the CYFR while this
+    # one's supervisor runs is refused here.
     table = :ets.new(Arca.ControlPlane, [:set, :public, read_concurrency: true])
 
     with {:ok, _owner} <-

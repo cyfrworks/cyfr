@@ -6,9 +6,9 @@ defmodule Arca.StorageReserve do
   The storage-reserve latch, `ok` or `depleted`, as the layers that
   admit and write read it for a CYFR (`ARCHITECTURE.md` §6.9).
 
-  The host's monitor (`Cyfr.StorageReserve`) is the one writer: it reads
-  the free space of the filesystems this server writes to, keeps the
-  reserve file, and sets the latch here. While it reads `depleted`,
+  The host's monitor (`Cyfr.StorageReserve`, one an opening) is the one
+  writer: it reads the free space of the filesystems its CYFR writes to,
+  keeps the reserve file, and sets that CYFR's latch here. While it reads `depleted`,
   Arca's write gate refuses every new byte of an athanor's tree
   (`refusal/0`), the decision log refuses its appends rather than spend
   the freed reserve, and Sanctum's gate admits only reads, the operations
@@ -16,41 +16,60 @@ defmodule Arca.StorageReserve do
   still reclaim space, and the server's own lease, claim and shutdown
   writes are never refused.
 
-  The latch is this server's, held in its `:persistent_term`: every write
-  reads it, and it changes only when the monitor's reading crosses the
-  mark. Before the monitor first derives it at boot it reads `ok`, so the
-  steps before the gate, which admit no work, are never refused; the
-  monitor derives it before the gate opens.
+  The latch is each opening's own: a row of the opening's table
+  (`Arca.Instance.standing_table/1`), set by that opening's monitor from
+  the filesystems its CYFR writes to, and gone with the opening. So one
+  CYFR's full filesystem latches that CYFR and no other, and a later
+  opening of it derives its latch afresh. Every write reads it, and it
+  changes only when the monitor's reading crosses the mark. Before the
+  monitor first derives it at an opening it reads `ok`, so the steps
+  before the gate, which admit no work, are never refused; the monitor
+  derives it before the gate opens. An opening that is not open here
+  reads `ok`: its writes are refused by its binding, not by the reserve.
   """
 
   use Prima.InstanceParticipant
 
-  @key {__MODULE__, :latch}
+  @key __MODULE__
 
   @typedoc "The latch's two states."
   @type state :: :ok | :depleted
 
-  @doc "The latch as this server last set it, `ok` before any setting."
-  @spec state() :: state()
-  def state, do: :persistent_term.get(@key, :ok)
+  @doc "The latch as `instance`'s monitor last set it, `ok` before any setting."
+  @spec state(Prima.Instance.t()) :: state()
+  def state(%Prima.Instance{} = instance) do
+    with {:ok, table} <- Arca.Instance.standing_table(instance),
+         [{@key, state}] <- :ets.lookup(table, @key) do
+      state
+    else
+      _unset_or_closed -> :ok
+    end
+  rescue
+    # The table went with its opening between the lookup and the read.
+    ArgumentError -> :ok
+  end
 
-  @doc """
-  Whether the latch reads `depleted` for `instance`'s writes. One latch
-  serves every CYFR of this server for now; the reader names its CYFR so
-  that a latch of its own changes no caller.
-  """
+  @doc "Whether the latch reads `depleted` for `instance`'s writes."
   @spec depleted?(Prima.Instance.t()) :: boolean()
-  def depleted?(%Prima.Instance{}), do: state() == :depleted
+  def depleted?(%Prima.Instance{} = instance), do: state(instance) == :depleted
 
   @doc """
-  Set the latch: the monitor's alone (`Cyfr.StorageReserve`). An unchanged
-  state writes nothing, so a steady reading costs no global collection of
-  the term.
+  Set `instance`'s latch: its opening's monitor's alone
+  (`Cyfr.StorageReserve`). `{:error, :instance_closed}` once that opening
+  has ended.
   """
-  @spec put(state()) :: :ok
-  def put(state) when state in [:ok, :depleted] do
-    if :persistent_term.get(@key, nil) != state, do: :persistent_term.put(@key, state)
-    :ok
+  @spec put(Prima.Instance.t(), state()) :: :ok | {:error, :instance_closed}
+  def put(%Prima.Instance{} = instance, state) when state in [:ok, :depleted] do
+    case Arca.Instance.standing_table(instance) do
+      {:ok, table} ->
+        true = :ets.insert(table, {@key, state})
+        :ok
+
+      :none ->
+        {:error, :instance_closed}
+    end
+  rescue
+    ArgumentError -> {:error, :instance_closed}
   end
 
   @doc "The refusal of a write the depleted latch stops."

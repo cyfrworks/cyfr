@@ -302,11 +302,11 @@ defmodule Arca.OverlayTest do
       Cyfr.Test.Settings.put("athanor_storage_bytes", 5)
 
       on_exit(fn ->
-        Arca.Cache.delete_match({:athanor_usage, :_, :_})
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:athanor_usage))
       end)
 
       Arca.Cache.init()
-      Arca.Cache.delete_match({:athanor_usage, :_, :_})
+      Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:athanor_usage))
 
       # Shipped media lands whatever the cap says.
       assert :ok = Arca.Overlay.pull_shipped(actor, @version_dir)
@@ -1866,7 +1866,7 @@ defmodule Arca.OverlayTest do
       Cyfr.Test.Settings.put("athanor_storage_bytes", 1)
 
       on_exit(fn ->
-        Arca.Cache.delete_match({:athanor_usage, :_, :_})
+        Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:athanor_usage))
       end)
 
       files = [{[@sentinel], ~s({})}, {["a.txt"], "AAAA"}]

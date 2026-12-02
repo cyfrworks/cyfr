@@ -463,7 +463,6 @@ defmodule Compendium.Providers.AquaConsentTest do
       })
 
     Cyfr.Test.Settings.put("athanor_storage_bytes", 1)
-    Arca.Cache.delete_match({:athanor_usage, :_, :_})
 
     saves = [
       %{"action" => "skill_file", "proposal" => row.id, "sha256" => Prima.Digest.sha256(bytes)},

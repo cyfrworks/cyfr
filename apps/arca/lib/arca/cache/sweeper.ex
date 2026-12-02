@@ -97,12 +97,20 @@ defmodule Arca.Cache.Sweeper do
       0
   end
 
-  # Protect authentication state and scan locks from capacity eviction.
-  # Removing these entries can interrupt login flows or admit duplicate
-  # scans.
-  @protected_key_heads [
+  # Protect sign-in state and scan locks from capacity eviction, by the
+  # kind of their key: removing them can interrupt a sign-in or admit a
+  # duplicate scan. The sign-in state spared is what a signed-in person or
+  # a paired device holds between two requests: an OAuth return's pending
+  # grant, a device's session ticket, the login page's passkey ticket, and
+  # the established-caller memo. A sign-in request and its new-passkey wait
+  # are not spared: anyone with no account makes them, bounded per address
+  # alone, and the cap is the table's bound; evicted, the person is asked
+  # again. Nor is a registry signature's nonce: its answer needs the
+  # request it names, which is evictable beside it.
+  @protected_kinds [
     :vault_oauth_pending,
-    :login_device_ticket,
+    :device_ticket,
+    :login_passkey_ticket,
     :established,
     :tincture_scan_running
   ]
@@ -124,12 +132,15 @@ defmodule Arca.Cache.Sweeper do
     end
   end
 
-  defp protected?(key) when is_tuple(key) and tuple_size(key) > 0,
-    do: elem(key, 0) in @protected_key_heads
+  # A key of one CYFR's thing is its id around the key's own shape
+  # (`Arca.Cache.Keys`, `Sanctum.CyfrCache`): its kind is the inner key's
+  # head. Any other key's kind is its own head.
+  defp protected?({id, inner}) when is_binary(id), do: kind(inner) in @protected_kinds
+  defp protected?(key), do: kind(key) in @protected_kinds
 
-  defp protected?(key) when is_atom(key), do: key in @protected_key_heads
-
-  defp protected?(_key), do: false
+  defp kind(key) when is_tuple(key) and tuple_size(key) > 0, do: elem(key, 0)
+  defp kind(key) when is_atom(key), do: key
+  defp kind(_key), do: nil
 
   # The entry cap counts rows, not bytes — 10k multi-MB WASM blobs is a very
   # different table than 10k session rows. Binary values get their own byte
