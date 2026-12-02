@@ -45,9 +45,15 @@ defmodule Arca.ClaimWritersBetweenOpeningsTest do
                  function: "api#run",
                  origin: :programmatic
                },
-               grant: :none,
-               verify: fn _grant -> :ok end
+               grant: grant!(actor.athanor_id),
+               verify: &Arca.Test.Actor.admits/1
              )
+  end
+
+  # A standing grant, built without the database there is none of.
+  defp grant!(athanor_id) do
+    {:ok, grant} = Prima.ExecutionGrant.new(athanor_id, 1)
+    grant
   end
 
   test "an occurrence's claim and its recovery answer :not_owner", %{
