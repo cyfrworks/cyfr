@@ -14,23 +14,14 @@ defmodule Arca.CronScheduleTest do
 
   @athanor Arca.Test.Actor.athanor_id()
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = ControlPlane.restore_cached_state(instance, cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -42,7 +33,7 @@ defmodule Arca.CronScheduleTest do
     # checks the slot live, and a case that loses it does so on purpose.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-feeds-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(instance, node, 60_000)
 
     actor = %Prima.Actor{
       instance: Arca.Test.Actor.instance(),
@@ -55,6 +46,8 @@ defmodule Arca.CronScheduleTest do
 
     {:ok, actor: actor, slot: slot}
   end
+
+  defp inst, do: Arca.Test.SuiteBoot.instance()
 
   defp valid_attrs(overrides \\ %{}) do
     Map.merge(
@@ -326,7 +319,7 @@ defmodule Arca.CronScheduleTest do
       {:ok, paused} = CronSchedule.create(actor, valid_attrs(%{name: "paused1"}))
       CronSchedule.update(actor, paused.id, %{status: "paused"})
 
-      {:ok, active} = CronSchedule.active_schedules()
+      {:ok, active} = CronSchedule.active_schedules(inst())
       names = Enum.map(active, & &1.name)
       assert "active1" in names
       refute "paused1" in names
@@ -464,7 +457,7 @@ defmodule Arca.CronScheduleTest do
       assert Enum.sort(Enum.map(both, & &1.id)) == Enum.sort([schedule.id, feed.id])
 
       # The scheduler fires both kinds.
-      {:ok, active} = CronSchedule.active_schedules()
+      {:ok, active} = CronSchedule.active_schedules(inst())
       assert feed.id in Enum.map(active, & &1.id)
       assert schedule.id in Enum.map(active, & &1.id)
     end
@@ -641,7 +634,7 @@ defmodule Arca.CronScheduleTest do
       {:ok, schedule} = CronSchedule.create(actor, valid_attrs(%{name: "gone"}))
       # The delete answers the row as it found it, live.
       assert {:ok, %{status: "active"}} = CronSchedule.soft_delete(actor, schedule.id)
-      before = CronSchedule.get_for_daemon(schedule.id)
+      before = CronSchedule.get_for_daemon(inst(), schedule.id)
       assert {:ok, %{status: "deleted"}} = before
 
       assert {:error, :not_found} = CronSchedule.soft_delete(actor, schedule.id)
@@ -650,7 +643,7 @@ defmodule Arca.CronScheduleTest do
         assert {:error, :not_found} = CronSchedule.update(actor, schedule.id, attrs)
       end
 
-      assert CronSchedule.get_for_daemon(schedule.id) == before
+      assert CronSchedule.get_for_daemon(inst(), schedule.id) == before
     end
   end
 
@@ -682,7 +675,7 @@ defmodule Arca.CronScheduleTest do
       # A successor takes the slot over after this member read it; only
       # each write's own live check stands between the member and the row.
       take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(inst())
 
       assert {:error, :not_owner} = feed!(actor, "eth")
       assert {:error, :not_owner} = CronSchedule.claim_feed_seq(actor, feed.id)
@@ -702,7 +695,7 @@ defmodule Arca.CronScheduleTest do
       assert id == schedule.id
 
       take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(inst())
       assert {:error, :not_owner} = CronSchedule.get_held(actor, schedule.id)
     end
 
@@ -723,9 +716,9 @@ defmodule Arca.CronScheduleTest do
         take_over!(slot)
 
         for id <- [feed.id, schedule.id] do
-          before = CronSchedule.get_for_daemon(id)
+          before = CronSchedule.get_for_daemon(inst(), id)
           assert {:error, :not_owner} = write(unquote(writer), actor, id)
-          assert CronSchedule.get_for_daemon(id) == before
+          assert CronSchedule.get_for_daemon(inst(), id) == before
         end
       end
     end
@@ -741,7 +734,7 @@ defmodule Arca.CronScheduleTest do
         assert {:ok, %{error_count: 1}} = CronSchedule.record_error(actor, id, "boom", nil)
         assert {:ok, %{status: "paused"}} = CronSchedule.update(actor, id, %{status: "paused"})
         assert {:ok, %{status: "paused"}} = CronSchedule.soft_delete(actor, id)
-        assert {:ok, %{status: "deleted"}} = CronSchedule.get_for_daemon(id)
+        assert {:ok, %{status: "deleted"}} = CronSchedule.get_for_daemon(inst(), id)
       end
     end
   end
@@ -756,7 +749,7 @@ defmodule Arca.CronScheduleTest do
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, feed.id)
       {:ok, 2} = CronSchedule.claim_feed_seq(actor, feed.id)
       {:ok, _} = accept(actor, feed.id, 2, ~s({"price":2}), slot)
-      before = CronSchedule.get_for_daemon(feed.id)
+      before = CronSchedule.get_for_daemon(inst(), feed.id)
 
       assert {:error, :stale} = CronSchedule.check_feed_acceptance(actor, feed.id, 1, slot)
       assert {:error, :stale} = CronSchedule.check_feed_acceptance(actor, feed.id, 2, slot)
@@ -785,7 +778,7 @@ defmodule Arca.CronScheduleTest do
       end
 
       # Nothing was written by any check.
-      {:ok, unchanged} = CronSchedule.get_for_daemon(feed.id)
+      {:ok, unchanged} = CronSchedule.get_for_daemon(inst(), feed.id)
       assert {:ok, %{unchanged | feed_fire_seq: 2}} == before
     end
   end
@@ -855,7 +848,7 @@ defmodule Arca.CronScheduleTakeoverTest do
   sequence that makes one stale with no clock drift and no edit to the
   lease row: the member's cached standing passes, its lease runs out on
   the database's clock, a successor takes the slot through
-  `Arca.ControlPlane.take/3`, and only then does the write go on.
+  `Arca.ControlPlane.take_row/3`, and only then does the write go on.
   `record_run/3` and `record_error/4` check the member's slot in their own
   transaction, under the write lock, so the row's counters, `last_run_at`
   and `last_execution_id` do not move.
@@ -881,14 +874,8 @@ defmodule Arca.CronScheduleTakeoverTest do
   # a long lease, which the member then renews to this.
   @lease_ms 300
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = ControlPlane.cached_state(inst())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
     athanor = "ath_cron_fence_#{System.unique_integer([:positive])}"
     node = "node-cron-fence-#{System.unique_integer([:positive])}"
@@ -901,11 +888,7 @@ defmodule Arca.CronScheduleTakeoverTest do
         Arca.Repo.delete_all(from(l in Lease, where: l.node == ^node))
       end)
 
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = ControlPlane.restore_cached_state(inst(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -917,7 +900,7 @@ defmodule Arca.CronScheduleTakeoverTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
 
     {:ok, slot} =
-      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+      unboxed(fn -> ControlPlane.take(inst(), node, 60_000) end)
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end
@@ -926,7 +909,7 @@ defmodule Arca.CronScheduleTakeoverTest do
     test "#{writer} on an ordinary schedule's row after ownership loss is refused :not_owner, the row unmoved",
          %{actor: actor, slot: slot} do
       schedule = unboxed(fn -> schedule!(actor) end)
-      before = unboxed(fn -> CronSchedule.get_for_daemon(schedule.id) end)
+      before = unboxed(fn -> CronSchedule.get_for_daemon(inst(), schedule.id) end)
 
       answer =
         stale_write(slot, fn ->
@@ -943,7 +926,9 @@ defmodule Arca.CronScheduleTakeoverTest do
                 last_execution_id: nil
               } = row} = before
 
-      assert {:ok, after_write} = unboxed(fn -> CronSchedule.get_for_daemon(schedule.id) end)
+      assert {:ok, after_write} =
+               unboxed(fn -> CronSchedule.get_for_daemon(inst(), schedule.id) end)
+
       assert after_write == row
     end
   end
@@ -982,7 +967,7 @@ defmodule Arca.CronScheduleTakeoverTest do
   # answered.
   defp stale_write(slot, write) do
     slot = expiring!(slot)
-    assert ControlPlane.held?()
+    assert ControlPlane.held?(inst())
     taken_over!(slot)
     unboxed(write)
   end
@@ -990,27 +975,27 @@ defmodule Arca.CronScheduleTakeoverTest do
   # The member renews to a short lease, a write of its own, and its
   # cached standing is held whatever the lease then does.
   defp expiring!(slot) do
-    {:ok, renewed} = unboxed(fn -> ControlPlane.renew(@lease_ms) end)
+    {:ok, renewed} = unboxed(fn -> ControlPlane.renew(inst(), @lease_ms) end)
     assert renewed.generation == slot.generation
     hold_cached(renewed)
     renewed
   end
 
   defp hold_cached(slot) do
-    ControlPlane.record_slot(slot)
-    ControlPlane.record_generation(slot.generation)
-    ControlPlane.record({:held, 60_000})
+    ControlPlane.record_slot(inst(), slot)
+    ControlPlane.record_generation(inst(), slot.generation)
+    ControlPlane.record(inst(), {:held, 60_000})
   end
 
   # The lease runs out on the database's clock with no edit to its row, and a
-  # successor takes the slot over through `take/3`. `take/3` records what
-  # it won in this VM's standing; the successor is another member, so this
-  # member's own standing is put back.
+  # successor, another activation, takes the slot over through the row's
+  # own take (`take_row/3`, the transition `take/4` makes, recording nothing
+  # in this opening's standing); this member's own standing is put back.
   defp taken_over!(slot) do
     await_expiry(slot.node)
 
     assert {:ok, %{generation: generation}} =
-             unboxed(fn -> ControlPlane.take(slot.node, slot.node <> "#boot_b", 60_000) end)
+             unboxed(fn -> ControlPlane.take_row(slot.node, slot.node <> "#boot_b", 60_000) end)
 
     assert generation == slot.generation + 1
     hold_cached(slot)
@@ -1022,7 +1007,7 @@ defmodule Arca.CronScheduleTakeoverTest do
   defp await_expiry(node, tries) do
     expired? =
       unboxed(fn ->
-        {:ok, %{lease_until: lease_until}} = ControlPlane.slot()
+        {:ok, %{lease_until: lease_until}} = ControlPlane.slot(inst())
         DateTime.compare(lease_until, Arca.ServerMetaStorage.now!()) != :gt
       end)
 
@@ -1034,7 +1019,14 @@ defmodule Arca.CronScheduleTakeoverTest do
     end
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp inst, do: Arca.Test.SuiteBoot.instance()
+
+  # Outside the sandbox's owner: the run is on the suite's pool, bound to
+  # the suite's CYFR in whichever process runs it.
+  defp unboxed(fun) do
+    {:ok, pool} = Arca.Instance.pool(inst())
+    Sandbox.unboxed_run(pool, fn -> Arca.Instance.bind(inst(), fun) end)
+  end
 end
 
 defmodule Arca.CronScheduleRaceTest do
@@ -1104,5 +1096,12 @@ defmodule Arca.CronScheduleRaceTest do
     })
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  defp inst, do: Arca.Test.SuiteBoot.instance()
+
+  # Outside the sandbox's owner: the run is on the suite's pool, bound to
+  # the suite's CYFR in whichever process runs it.
+  defp unboxed(fun) do
+    {:ok, pool} = Arca.Instance.pool(inst())
+    Sandbox.unboxed_run(pool, fn -> Arca.Instance.bind(inst(), fun) end)
+  end
 end

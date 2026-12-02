@@ -12,7 +12,7 @@ defmodule Arca.LayoutsTest do
   their revision, so the next publication replaces them.
   """
 
-  # Takes a slot through `Arca.ControlPlane`, which writes the process-wide
+  # Takes a slot through `Arca.ControlPlane`, which writes the suite CYFR's cached
   # standing record; each case saves and restores it.
   use ExUnit.Case, async: false
 
@@ -22,28 +22,12 @@ defmodule Arca.LayoutsTest do
   alias Arca.Layouts
   alias Arca.Schemas.{Lease, FencedDocument, StorageStaging}
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
-    claim = Application.get_env(:arca, :control_plane_claim_enabled)
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
-      if is_nil(claim),
-        do: Application.delete_env(:arca, :control_plane_claim_enabled),
-        else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
-    end)
+    instance = Arca.Test.SuiteBoot.instance()
+    cached = ControlPlane.cached_state(instance)
+    on_exit(fn -> ControlPlane.restore_cached_state(instance, cached) end)
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
 
     athanor = "ath_lay_#{System.unique_integer([:positive])}"
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), user: "usr_lay", slot: hold_slot!()}
@@ -80,7 +64,7 @@ defmodule Arca.LayoutsTest do
   # CYFR, whose documents this one does not read, published its own.
   defp publish_bytes!(actor, user, bytes, revision_read) do
     {:ok, staged} = Arca.Storage.stage(actor, "layouts", bytes)
-    {:ok, slot} = ControlPlane.member_slot()
+    {:ok, slot} = ControlPlane.member_slot(actor.instance)
 
     change = %Arca.FencedPublication.Change{
       resource: {:document, actor.athanor_id, Layouts.key(user)},
@@ -88,15 +72,14 @@ defmodule Arca.LayoutsTest do
       digest: Prima.Digest.sha256(bytes)
     }
 
-    {:ok, revision} = Arca.FencedPublication.publish(change, revision_read, slot)
+    {:ok, revision} = Arca.FencedPublication.publish(actor.instance, change, revision_read, slot)
     revision
   end
 
   # A claimant runs, and this member holds its slot.
   defp hold_slot! do
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-lay-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 

@@ -70,6 +70,7 @@ defmodule Arca.VaultStorageTest do
 
     {:ok, _consent} =
       Arca.ConsentStorage.insert_revision(
+        Arca.Test.SuiteBoot.instance(),
         %{
           athanor_id: athanor,
           profile_id: profile.id,
