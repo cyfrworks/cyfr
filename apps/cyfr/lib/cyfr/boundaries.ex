@@ -1820,14 +1820,22 @@ defmodule Cyfr.Boundaries do
       browser: 1,
       browser_address: 1,
       build_tincture_context: 2,
+      # A CYFR's opening hands Sanctum its description's values and its
+      # end takes them back (`Cyfr.Instances.Owner`); a maintenance command
+      # does the same around its own file (`Cyfr.Release`).
+      close: 1,
       # The sign-in page names the directory (`PrismWeb.LoginLive`).
       directory_url: 0,
+      open: 2,
       # A page asked for under another host is sent to the private address
       # (`CyfrWeb.Plugs.PrivateName`).
       private_address: 1,
       registry_base_url: 1,
       # The one address a copied URL and the setup notice name.
       shared_address: 1,
+      # The not-set-up notice asks whether the opening holds a setup token
+      # (`Cyfr.Application`).
+      setup_token: 1,
       system_context: 1
     ],
     "Sanctum.Annotations" => [
