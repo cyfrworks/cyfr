@@ -40,15 +40,6 @@ defmodule Arca.PublicationContractS3Test do
 
   # The object store this run's prefix names, as the bound storage every
   # S3 call reads (`:test_storage`), put back when the suite ends.
-  defp put_s3_storage!(prefix) do
-    previous = Application.fetch_env(:arca, :test_storage)
-    Application.put_env(:arca, :test_storage, {:s3, S3Env.config(prefix: prefix)})
-
-    on_exit(fn ->
-      case previous do
-        {:ok, storage} -> Application.put_env(:arca, :test_storage, storage)
-        :error -> Application.delete_env(:arca, :test_storage)
-      end
-    end)
-  end
+  defp put_s3_storage!(prefix),
+    do: Prima.Test.Env.put_app_env(:arca, :test_storage, {:s3, S3Env.config(prefix: prefix)})
 end

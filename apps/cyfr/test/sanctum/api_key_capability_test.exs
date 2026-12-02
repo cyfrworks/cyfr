@@ -16,16 +16,8 @@ defmodule Sanctum.ApiKeyCapabilityTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "key_capability_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
-
-    on_exit(fn ->
-      File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
+    on_exit(fn -> File.rm_rf!(test_path) end)
 
     # The person issues in their own athanor, the only one a key of theirs
     # is minted into.
@@ -161,7 +153,7 @@ defmodule Sanctum.ApiKeyCapabilityTest do
 
       # The commit rereads the key that authenticated it, so it runs under
       # the context the key itself establishes.
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw})
+      {:ok, key_ctx} = Sanctum.Caller.establish(ctx.instance, {:api_key, raw})
       {:ok, capability} = ApiKey.consent_capability(key_ctx, key_ctx.api_key_id)
 
       assert {:ok, committed} =

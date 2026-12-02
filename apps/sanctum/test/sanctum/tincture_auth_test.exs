@@ -59,6 +59,7 @@ defmodule Sanctum.TinctureAuthTest do
 
     ctx =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         provider: "github",
         athanor_id: athanor_id,
@@ -71,7 +72,7 @@ defmodule Sanctum.TinctureAuthTest do
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
     {:ok, established} =
-      Sanctum.Caller.establish(session.token, focus: athanor_id, entry: :loopback)
+      Sanctum.Caller.establish(instance(), session.token, focus: athanor_id, entry: :loopback)
 
     {session, %{established | client_ip: "127.0.0.1"}}
   end
@@ -86,14 +87,14 @@ defmodule Sanctum.TinctureAuthTest do
         set: [expires_at: at]
       )
 
-    Sanctum.Caller.invalidate_hash(hash)
+    Sanctum.Caller.invalidate_hash(instance(), hash)
     at
   end
 
   defp end_session!(session) do
     hash = Sanctum.Session.token_hash(session.token)
     Arca.Repo.delete_all(Ecto.Query.from(s in Arca.Schemas.Session, where: s.token_hash == ^hash))
-    Sanctum.Caller.invalidate_hash(hash)
+    Sanctum.Caller.invalidate_hash(instance(), hash)
   end
 
   describe "the asset credential" do
@@ -116,7 +117,7 @@ defmodule Sanctum.TinctureAuthTest do
       refute credential =~ ctx.user_id
 
       assert {:ok, opened} =
-               TinctureAuth.verify_asset_credential(credential,
+               TinctureAuth.verify_asset_credential(instance(), credential,
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
@@ -160,7 +161,10 @@ defmodule Sanctum.TinctureAuthTest do
       assert DateTime.to_unix(expiry) <= after_mint + 60
 
       before_verify = System.system_time(:second)
-      {:ok, %{remaining_s: left}} = TinctureAuth.verify_asset_credential(short, entry: :loopback)
+
+      {:ok, %{remaining_s: left}} =
+        TinctureAuth.verify_asset_credential(instance(), short, entry: :loopback)
+
       after_verify = System.system_time(:second)
       assert left >= DateTime.to_unix(expiry) - after_verify
       assert left <= DateTime.to_unix(expiry) - before_verify
@@ -175,7 +179,7 @@ defmodule Sanctum.TinctureAuthTest do
       refute DateTime.compare(expires_at, ends) == :gt
 
       {:ok, %{remaining_s: left}} =
-        TinctureAuth.verify_asset_credential(credential, entry: :loopback)
+        TinctureAuth.verify_asset_credential(instance(), credential, entry: :loopback)
 
       assert left <= 100
     end
@@ -186,30 +190,36 @@ defmodule Sanctum.TinctureAuthTest do
       user: user
     } do
       {:ok, %{credential: credential}} = TinctureAuth.mint_asset_credential(ctx, @digest)
-      assert {:ok, _} = TinctureAuth.verify_asset_credential(credential, entry: :loopback)
+
+      assert {:ok, _} =
+               TinctureAuth.verify_asset_credential(instance(), credential, entry: :loopback)
 
       end_session!(session)
 
       assert {:error, :not_standing} =
-               TinctureAuth.verify_asset_credential(credential, entry: :loopback)
+               TinctureAuth.verify_asset_credential(instance(), credential, entry: :loopback)
 
       {_session, fresh} = session_ctx!(user)
       {:ok, %{credential: second}} = TinctureAuth.mint_asset_credential(fresh, @digest)
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
-      assert {:error, _retired} = TinctureAuth.verify_asset_credential(second, entry: :loopback)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), user)
+
+      assert {:error, _retired} =
+               TinctureAuth.verify_asset_credential(instance(), second, entry: :loopback)
     end
 
     test "anything else is not an asset credential", %{source: ctx} do
       {:ok, %{credential: credential}} = TinctureAuth.mint_asset_credential(ctx, @digest)
 
       assert {:error, :invalid_credential} =
-               TinctureAuth.verify_asset_credential(credential <> "x", entry: :loopback)
+               TinctureAuth.verify_asset_credential(instance(), credential <> "x",
+                 entry: :loopback
+               )
 
       {:ok, %{credential: bearer}} =
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, "frm_asset_not")
 
       assert {:error, :invalid_credential} =
-               TinctureAuth.verify_asset_credential(bearer, entry: :loopback)
+               TinctureAuth.verify_asset_credential(instance(), bearer, entry: :loopback)
 
       assert {:error, :invalid_version} = TinctureAuth.mint_asset_credential(ctx, "sha256:nope")
     end
@@ -238,17 +248,20 @@ defmodule Sanctum.TinctureAuthTest do
 
       for entry <- [:proxy, nil] do
         assert {:error, :not_standing} =
-                 TinctureAuth.verify_asset_credential(asset, client_ip: "127.0.0.1", entry: entry)
+                 TinctureAuth.verify_asset_credential(instance(), asset,
+                   client_ip: "127.0.0.1",
+                   entry: entry
+                 )
 
         assert {:error, :not_standing} =
-                 TinctureAuth.verify_frame_credential(bearer,
+                 TinctureAuth.verify_frame_credential(instance(), bearer,
                    client_ip: "127.0.0.1",
                    entry: entry
                  )
       end
 
       assert {:ok, _} =
-               TinctureAuth.verify_asset_credential(asset,
+               TinctureAuth.verify_asset_credential(instance(), asset,
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
@@ -256,13 +269,13 @@ defmodule Sanctum.TinctureAuthTest do
       # The frame's context carries the entry it was established at, which
       # a confirmation it asks records.
       assert {:ok, %Context{entry: :loopback}} =
-               Sanctum.Caller.establish({:frame_credential, bearer},
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
 
       assert {:error, _refused} =
-               Sanctum.Caller.establish({:frame_credential, bearer},
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
                  entry: :proxy
                )
@@ -292,7 +305,7 @@ defmodule Sanctum.TinctureAuthTest do
       assert DateTime.diff(deadline, DateTime.utc_now()) in 890..900
 
       assert {:ok, authority} =
-               TinctureAuth.verify_frame_credential(bearer,
+               TinctureAuth.verify_frame_credential(instance(), bearer,
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
@@ -340,13 +353,24 @@ defmodule Sanctum.TinctureAuthTest do
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
 
       assert {:ok, %{state: "suspended"}} = TinctureAuth.suspend_frame(ctx, id)
-      assert {:error, :suspended} = TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+
+      assert {:error, :suspended} =
+               TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
+
       assert {:ok, %{credential: resumed, id: ^id}} = TinctureAuth.resume_frame(ctx, id)
       assert %{state: "active"} = Arca.Repo.get(Arca.Schemas.FrameCredential, id)
-      assert {:ok, _} = TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
-      assert {:ok, _} = TinctureAuth.verify_frame_credential(resumed, entry: :loopback)
+
+      assert {:ok, _} =
+               TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
+
+      assert {:ok, _} =
+               TinctureAuth.verify_frame_credential(instance(), resumed, entry: :loopback)
+
       assert {:ok, %{state: "revoked"}} = TinctureAuth.revoke_frame(ctx, id)
-      assert {:error, :revoked} = TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+
+      assert {:error, :revoked} =
+               TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
+
       assert {:error, :revoked} = TinctureAuth.resume_frame(ctx, id)
     end
 
@@ -377,7 +401,14 @@ defmodule Sanctum.TinctureAuthTest do
         assert stored == Atom.to_string(change)
 
         assert_receive {:frame_credential_changed, %{count: 1}, metadata}
-        assert metadata == %{user_id: ctx.user_id, credential_id: id, change: change}
+
+        assert metadata == %{
+                 instance: ctx.instance,
+                 user_id: ctx.user_id,
+                 credential_id: id,
+                 change: change
+               }
+
         refute inspect(metadata) =~ bearer
       end
     end
@@ -418,7 +449,7 @@ defmodule Sanctum.TinctureAuthTest do
         )
 
       assert {:error, :expired_credential} =
-               TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+               TinctureAuth.verify_frame_credential(instance(), bearer, entry: :loopback)
     end
 
     test "a retired source and a standing transition each refuse it", %{
@@ -432,15 +463,17 @@ defmodule Sanctum.TinctureAuthTest do
       end_session!(session)
 
       assert {:error, :not_standing} =
-               TinctureAuth.verify_frame_credential(first, entry: :loopback)
+               TinctureAuth.verify_frame_credential(instance(), first, entry: :loopback)
 
       {_session, fresh} = session_ctx!(user)
 
       {:ok, %{credential: second, id: id}} =
         TinctureAuth.mint_frame_credential(fresh, @tincture, @digest, 1, frame_id())
 
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
-      assert {:error, :revoked} = TinctureAuth.verify_frame_credential(second, entry: :loopback)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(instance(), user)
+
+      assert {:error, :revoked} =
+               TinctureAuth.verify_frame_credential(instance(), second, entry: :loopback)
 
       assert %{state: "revoked"} = Arca.Repo.get(Arca.Schemas.FrameCredential, id)
     end
@@ -454,7 +487,7 @@ defmodule Sanctum.TinctureAuthTest do
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 2, frame)
 
       assert {:ok, framed} =
-               Sanctum.Caller.establish({:frame_credential, bearer},
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
@@ -479,17 +512,22 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, _} = TinctureAuth.suspend_frame(ctx, id)
 
       assert {:error, :suspended} =
-               Sanctum.Caller.establish({:frame_credential, bearer}, entry: :loopback)
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
 
       {:ok, _} = TinctureAuth.resume_frame(ctx, id)
-      assert {:ok, _} = Sanctum.Caller.establish({:frame_credential, bearer}, entry: :loopback)
+
+      assert {:ok, _} =
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
+
       {:ok, _} = TinctureAuth.revoke_frame(ctx, id)
 
       assert {:error, :revoked} =
-               Sanctum.Caller.establish({:frame_credential, bearer}, entry: :loopback)
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer}, entry: :loopback)
 
       assert {:error, :invalid_credential} =
-               Sanctum.Caller.establish({:frame_credential, bearer <> "x"}, entry: :loopback)
+               Sanctum.Caller.establish(instance(), {:frame_credential, bearer <> "x"},
+                 entry: :loopback
+               )
     end
 
     test "a renew rotates the bearer, and the one it replaced ends at its own deadline", %{
@@ -512,13 +550,13 @@ defmodule Sanctum.TinctureAuthTest do
 
       # A stream opened with the old bearer is held to the old deadline.
       assert {:ok, %{credential_deadline: ^old_deadline}} =
-               Sanctum.Caller.establish({:frame_credential, old},
+               Sanctum.Caller.establish(instance(), {:frame_credential, old},
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
 
       assert {:ok, %{credential_deadline: ^deadline}} =
-               Sanctum.Caller.establish({:frame_credential, new},
+               Sanctum.Caller.establish(instance(), {:frame_credential, new},
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
@@ -527,9 +565,12 @@ defmodule Sanctum.TinctureAuthTest do
       # the new bearer stand.
       Prima.Test.Wait.wait_until(
         fn ->
-          TinctureAuth.verify_frame_credential(old, entry: :loopback) ==
+          TinctureAuth.verify_frame_credential(instance(), old, entry: :loopback) ==
             {:error, :expired_credential} and
-            match?({:ok, %{id: ^id}}, TinctureAuth.verify_frame_credential(new, entry: :loopback)) and
+            match?(
+              {:ok, %{id: ^id}},
+              TinctureAuth.verify_frame_credential(instance(), new, entry: :loopback)
+            ) and
             DateTime.compare(frame_row(id).deadline, DateTime.utc_now()) == :gt
         end,
         5_000,
@@ -553,7 +594,7 @@ defmodule Sanctum.TinctureAuthTest do
                 version_digest: @digest,
                 grant_revision: 4,
                 mode: :live
-              }} = TinctureAuth.verify_frame_credential(renewed, entry: :loopback)
+              }} = TinctureAuth.verify_frame_credential(instance(), renewed, entry: :loopback)
 
       assert %{version_digest: @digest, grant_revision: 4} = frame_row(id)
     end
@@ -609,7 +650,7 @@ defmodule Sanctum.TinctureAuthTest do
       assert DateTime.diff(ends, deadline, :millisecond) < 1_000
 
       assert {:ok, %{deadline: bound}} =
-               TinctureAuth.verify_frame_credential(renewed, entry: :loopback)
+               TinctureAuth.verify_frame_credential(instance(), renewed, entry: :loopback)
 
       refute DateTime.compare(bound, ends) == :gt
     end
@@ -655,10 +696,10 @@ defmodule Sanctum.TinctureAuthTest do
       assert %{state: "active", deadline: ^deadline} = frame_row(id)
 
       assert {:ok, %{id: ^id, deadline: ^deadline}} =
-               TinctureAuth.verify_frame_credential(new, entry: :loopback)
+               TinctureAuth.verify_frame_credential(instance(), new, entry: :loopback)
 
       assert {:error, :expired_credential} =
-               TinctureAuth.verify_frame_credential(old, entry: :loopback)
+               TinctureAuth.verify_frame_credential(instance(), old, entry: :loopback)
     end
 
     test "a resume after the deadline passed is refused once its session ended, and writes nothing",
@@ -682,7 +723,9 @@ defmodule Sanctum.TinctureAuthTest do
 
       assert {:error, :not_standing} = TinctureAuth.resume_frame(ctx, id)
       assert frame_row(id) == suspended
-      assert {:error, _refused} = TinctureAuth.verify_frame_credential(old, entry: :loopback)
+
+      assert {:error, _refused} =
+               TinctureAuth.verify_frame_credential(instance(), old, entry: :loopback)
     end
 
     test "a resume of a revoked row, or of one retention removed, fails", %{source: ctx} do
@@ -693,7 +736,9 @@ defmodule Sanctum.TinctureAuthTest do
       assert {:error, :revoked} = TinctureAuth.resume_frame(ctx, id)
 
       {:ok, swept} =
-        Arca.FrameCredentials.delete_revoked_before(DateTime.add(DateTime.utc_now(), 60),
+        Arca.FrameCredentials.delete_revoked_before(
+          ctx.instance,
+          DateTime.add(DateTime.utc_now(), 60),
           athanor_id: ctx.athanor_id
         )
 
@@ -708,12 +753,12 @@ defmodule Sanctum.TinctureAuthTest do
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 1, frame_id())
 
       assert {:error, :invalid_credential} =
-               TinctureAuth.verify_frame_credential(bearer <> "x", entry: :loopback)
+               TinctureAuth.verify_frame_credential(instance(), bearer <> "x", entry: :loopback)
 
       {:ok, %{credential: asset}} = TinctureAuth.mint_asset_credential(ctx, @digest)
 
       assert {:error, :invalid_credential} =
-               TinctureAuth.verify_frame_credential(asset, entry: :loopback)
+               TinctureAuth.verify_frame_credential(instance(), asset, entry: :loopback)
     end
 
     test "a context's frame names its mode, and a frame without a known one is refused" do
@@ -744,7 +789,10 @@ defmodule Sanctum.TinctureAuthTest do
       {:ok, %{credential: credential}} = TinctureAuth.mint_asset_credential(ctx, @digest)
 
       {:ok, authority} =
-        TinctureAuth.verify_asset_credential(credential, client_ip: "127.0.0.1", entry: :loopback)
+        TinctureAuth.verify_asset_credential(instance(), credential,
+          client_ip: "127.0.0.1",
+          entry: :loopback
+        )
 
       {:ok, user: user, source: ctx, authority: authority}
     end
@@ -762,15 +810,15 @@ defmodule Sanctum.TinctureAuthTest do
       opened = {:ok, %{reference: @tincture, version_digest: @digest}}
 
       {live, live_id} = opened!(ctx)
-      assert TinctureAuth.page_frame(authority, live) == opened
+      assert TinctureAuth.page_frame(instance(), authority, live) == opened
 
       # Suspended is still the open's: its page is shown again when it is.
       {:ok, _} = TinctureAuth.suspend_frame(ctx, live_id)
-      assert TinctureAuth.page_frame(authority, live) == opened
+      assert TinctureAuth.page_frame(instance(), authority, live) == opened
 
       # A validation trial's frame is a page's too.
       {trial, _id} = opened!(ctx, :mint_validation_credential)
-      assert TinctureAuth.page_frame(authority, trial) == opened
+      assert TinctureAuth.page_frame(instance(), authority, trial) == opened
     end
 
     test "a revoked, expired, absent or other version's frame is not found",
@@ -789,7 +837,7 @@ defmodule Sanctum.TinctureAuthTest do
       {another_version, _id} = opened!(ctx, :mint_frame_credential, @other_digest)
 
       for frame <- [revoked, expired, another_version, page_frame_id()] do
-        assert {:error, :not_found} = TinctureAuth.page_frame(authority, frame), frame
+        assert {:error, :not_found} = TinctureAuth.page_frame(instance(), authority, frame), frame
       end
     end
 
@@ -812,7 +860,7 @@ defmodule Sanctum.TinctureAuthTest do
       elsewhere = page_frame_id()
 
       {:ok, _row} =
-        Arca.FrameCredentials.mint(Prima.Actor.in_athanor("ath_page_other"), %{
+        Arca.FrameCredentials.mint(Prima.Actor.in_athanor(instance(), "ath_page_other"), %{
           user_id: ctx.user_id,
           publisher: @tincture.publisher,
           name: @tincture.name,
@@ -826,26 +874,22 @@ defmodule Sanctum.TinctureAuthTest do
         })
 
       for frame <- [their_frame, elsewhere] do
-        assert {:error, :not_found} = TinctureAuth.page_frame(authority, frame), frame
+        assert {:error, :not_found} = TinctureAuth.page_frame(instance(), authority, frame), frame
       end
     end
   end
 
   defp frame_row(id), do: Arca.Repo.get(Arca.Schemas.FrameCredential, id)
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   # This member loses its slot for the rest of the test, and has it back
   # after.
   defp lose_slot! do
-    key = {Arca.ControlPlane, :standing}
-    previous = :persistent_term.get(key, :absent)
-
-    on_exit(fn ->
-      if previous == :absent,
-        do: :persistent_term.erase(key),
-        else: :persistent_term.put(key, previous)
-    end)
-
-    Arca.ControlPlane.record(:lost)
+    instance = instance()
+    saved = Arca.ControlPlane.cached_state(instance)
+    on_exit(fn -> Arca.ControlPlane.restore_cached_state(instance, saved) end)
+    Arca.ControlPlane.record(instance, :lost)
   end
 
   # `Prima.CredentialShape` pins `Plug.Crypto`'s signed form, whose header
@@ -884,6 +928,7 @@ defmodule Sanctum.TinctureAuthTest do
 
   defp framed_context(frame) do
     Context.build(
+      instance: instance(),
       user_id: "usr_framed",
       athanor_id: "ath_acme",
       scope: :athanor,

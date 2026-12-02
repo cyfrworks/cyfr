@@ -6,22 +6,23 @@ defmodule Sanctum.TenantPolicyTest do
 
   import ExUnit.CaptureLog
 
+  alias Arca.Test.SuiteBoot
   alias Sanctum.TenantPolicy
   alias Sanctum.Context
 
   describe "require_athanor/1" do
     test "rejects nil athanor_id" do
-      ctx = %Context{user_id: "u1", athanor_id: nil}
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: nil}
       assert {:error, :missing_tenant} = TenantPolicy.require_athanor(ctx)
     end
 
     test "rejects empty-string athanor_id" do
-      ctx = %Context{user_id: "u1", athanor_id: ""}
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: ""}
       assert {:error, :missing_tenant} = TenantPolicy.require_athanor(ctx)
     end
 
     test "accepts any non-empty athanor_id — every athanor is gated by membership alone" do
-      ctx = %Context{user_id: "u1", athanor_id: "ath_home"}
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: "ath_home"}
       assert :ok = TenantPolicy.require_athanor(ctx)
     end
   end
@@ -33,13 +34,13 @@ defmodule Sanctum.TenantPolicyTest do
     end
 
     test "rejects nil athanor_id even outside :platform scope" do
-      ctx = %Context{user_id: "u1", athanor_id: nil}
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: nil}
 
       assert {:error, :missing_tenant} = TenantPolicy.verify(ctx, %{athanor_id: "ath_acme"})
     end
 
     test "enforces tenant equality when athanor_id is set" do
-      ctx = Context.build(user_id: "u1", athanor_id: "ath_acme")
+      ctx = Context.build(instance: SuiteBoot.instance(), user_id: "u1", athanor_id: "ath_acme")
 
       # Match → :ok
       assert :ok = TenantPolicy.verify(ctx, %{athanor_id: "ath_acme"})
@@ -49,7 +50,7 @@ defmodule Sanctum.TenantPolicyTest do
     end
 
     test "a record without an athanor is malformed and refused, never treated as a match" do
-      ctx = Context.build(user_id: "u1", athanor_id: "ath_acme")
+      ctx = Context.build(instance: SuiteBoot.instance(), user_id: "u1", athanor_id: "ath_acme")
 
       log =
         capture_log(fn ->

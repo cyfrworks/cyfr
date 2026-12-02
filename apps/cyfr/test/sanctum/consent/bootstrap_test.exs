@@ -16,16 +16,11 @@ defmodule Sanctum.Consent.BootstrapTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "consent_bootstrap_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     Cyfr.Test.SeedBundle.isolate!()
 
     on_exit(fn ->
       File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
     end)
 
     {:ok, ctx: Sanctum.TestContext.local(:prism)}
@@ -212,7 +207,12 @@ defmodule Sanctum.Consent.BootstrapTest do
 
     # The server's own context a boot's seed sync runs under: no person.
     defp seed(ctx),
-      do: Sanctum.Context.internal(user_id: "_seed", athanor_id: ctx.athanor_id, scope: :athanor)
+      do:
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          user_id: "_seed",
+          athanor_id: ctx.athanor_id,
+          scope: :athanor
+        )
 
     # Run `fun` once, right after the walk's first read of `table`: for
     # the shares at a first mint, the administrator's shares, before the
@@ -229,7 +229,10 @@ defmodule Sanctum.Consent.BootstrapTest do
           fn _event, _measurements, meta, _config ->
             if self() == test and meta[:source] == table do
               :telemetry.detach(handler)
-              Task.async(fun) |> Task.await(30_000)
+              # The task is a process of its own: it reaches the suite's CYFR
+              # through a binding, as the test's entered process does.
+              instance = Arca.Test.SuiteBoot.instance()
+              Task.async(fn -> Arca.Instance.bind(instance, fun) end) |> Task.await(30_000)
             end
           end,
           nil
@@ -323,7 +326,9 @@ defmodule Sanctum.Consent.BootstrapTest do
     # share: run from the walk's first read of a share, once.
     def revoke_share_after_facts(_event, _measurements, meta, %{test: test, revoke: revoke}) do
       if self() == test and meta[:source] == "shares" and Process.get(:share_revoked) == nil do
-        Process.put(:share_revoked, Task.async(revoke) |> Task.await(30_000))
+        instance = Arca.Test.SuiteBoot.instance()
+        task = Task.async(fn -> Arca.Instance.bind(instance, revoke) end)
+        Process.put(:share_revoked, Task.await(task, 30_000))
       end
     end
 
@@ -628,7 +633,7 @@ defmodule Sanctum.Consent.BootstrapTest do
 
       after_read!("shares", fn ->
         Prima.Test.Wait.wait_until(
-          fn -> not Arca.ProvisioningClaims.live?(stale) end,
+          fn -> not Arca.ProvisioningClaims.live?(Arca.Test.SuiteBoot.instance(), stale) end,
           2_000,
           "the claim to expire before its takeover"
         )

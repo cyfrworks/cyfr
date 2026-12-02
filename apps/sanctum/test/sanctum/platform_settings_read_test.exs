@@ -4,7 +4,7 @@
 defmodule Sanctum.PlatformSettingsReadTest do
   @moduledoc """
   Sanctum reads a platform setting from Arca, below it: through
-  `Arca.PlatformSettings.effective/1`, with no host module named. The host
+  `Arca.PlatformSettings.effective/2`, with no host module named. The host
   declares the settings and installs their defaults at its boot; this
   suite boots Arca and Sanctum with no host, so it proves both halves of
   that: nothing is installed by the boot (and so no child of either read a
@@ -16,6 +16,7 @@ defmodule Sanctum.PlatformSettingsReadTest do
   use ExUnit.Case, async: false
 
   alias Arca.PlatformSettings
+  alias Arca.Test.SuiteBoot
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -44,17 +45,22 @@ defmodule Sanctum.PlatformSettingsReadTest do
     end
 
     PlatformSettings.uninstall()
-    assert PlatformSettings.effective("session_ttl_hours") == {:error, :uninstalled}
+
+    assert PlatformSettings.effective(SuiteBoot.instance(), "session_ttl_hours") ==
+             {:error, :uninstalled}
   end
 
   test "with a declaration installed, Sanctum's setting reads its default, then its row" do
+    instance = SuiteBoot.instance()
     PlatformSettings.install_defaults!(%{"session_ttl_hours" => %{default: 720, stale: :refuse}})
 
-    assert PlatformSettings.effective("session_ttl_hours") == {:ok, 720}
+    assert PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 720}
 
-    {:ok, %{revision: revision}} = PlatformSettings.all()
-    {:ok, _next} = PlatformSettings.put("session_ttl_hours", 24, revision, "operator@example.com")
+    {:ok, %{revision: revision}} = PlatformSettings.all(instance)
 
-    assert PlatformSettings.effective("session_ttl_hours") == {:ok, 24}
+    {:ok, _next} =
+      PlatformSettings.put(instance, "session_ttl_hours", 24, revision, "operator@example.com")
+
+    assert PlatformSettings.effective(instance, "session_ttl_hours") == {:ok, 24}
   end
 end

@@ -1,20 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 apps/cyfr/test/arca/audit_handler_test.exs	1	pending
-apps/cyfr/test/arca/execution_attempts_write_test.exs	1	pending
-apps/cyfr/test/arca/execution_payloads_test.exs	1	pending
 apps/cyfr/test/arca/expired_remover_test.exs	5	pending
-apps/cyfr/test/arca/integration_test.exs	1	pending
 apps/cyfr/test/arca/overlay_publication_fence_test.exs	5	pending
-apps/cyfr/test/arca/overlay_test.exs	15	pending
-apps/cyfr/test/arca/providers/files_test.exs	6	pending
-apps/cyfr/test/arca/providers/records_test.exs	1	pending
-apps/cyfr/test/arca/published_unit_consumers_test.exs	1	pending
+apps/cyfr/test/arca/overlay_test.exs	7	pending
+apps/cyfr/test/arca/providers/files_test.exs	3	pending
 apps/cyfr/test/arca/record_sink_test.exs	2	pending
-apps/cyfr/test/arca/revision_store_reserved_test.exs	2	pending
-apps/cyfr/test/arca/stale_member_unit_removal_test.exs	3	pending
+apps/cyfr/test/arca/revision_store_reserved_test.exs	1	pending
+apps/cyfr/test/arca/stale_member_unit_removal_test.exs	2	pending
 apps/cyfr/test/arca/subtree_read_revision_test.exs	6	pending
-apps/cyfr/test/arca/tenant_isolation_test.exs	1	pending
 apps/cyfr/test/arca/unit_holder_killed_test.exs	5	pending
 apps/cyfr/test/arca/unit_successor_members_backends_test.exs	5	pending
 apps/cyfr/test/arca/unit_successor_members_test.exs	5	pending

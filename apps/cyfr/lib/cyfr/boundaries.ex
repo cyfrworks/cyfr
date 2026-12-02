@@ -1040,17 +1040,20 @@ defmodule Cyfr.Boundaries do
       into: "CyfrWeb",
       depth: 3,
       allow: ~w(
-        CyfrWeb CyfrWeb.ContextGuard CyfrWeb.Endpoint CyfrWeb.MinimalPage
+        CyfrWeb CyfrWeb.ContextGuard CyfrWeb.Endpoint CyfrWeb.Ingress CyfrWeb.MinimalPage
         CyfrWeb.Pipelines CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
         CyfrWeb.Plugs.CallIdentity CyfrWeb.Plugs.FrameRequest
-        CyfrWeb.Router CyfrWeb.SignInResponse
+        CyfrWeb.Router CyfrWeb.SessionCookie CyfrWeb.SignInResponse
       ),
       reason:
         "the console reads the host's shared web tier and the composition triple its " <>
           "verified routes need, and never another adapter. Browser sign-in answers its " <>
           "refusals on the no-session page (`CyfrWeb.MinimalPage`), records each as the " <>
           "request's refused decision under the identity its pipeline mints, as every " <>
-          "admission entry does (`CyfrWeb.Plugs.CallIdentity`). " <>
+          "admission entry does (`CyfrWeb.Plugs.CallIdentity`). A route before " <>
+          "authentication names the CYFR the ingress admitted it to " <>
+          "(`CyfrWeb.Ingress.instance!/1`), and a reader of the session cookie takes its " <>
+          "token only for that CYFR (`CyfrWeb.SessionCookie`). " <>
           "`PrismWeb.verified_routes/0` " <>
           "names the endpoint and the router beside `CyfrWeb.static_paths/0`, because " <>
           "that is the triple `use Phoenix.VerifiedRoutes` takes, and `Prism.Router` " <>
@@ -1419,6 +1422,15 @@ defmodule Cyfr.Boundaries do
       reason:
         "a stream's lifetime bounds are platform settings, read when the stream " <>
           "opens; no athanor's row."
+    },
+    %{
+      from: "Prism.TinctureRegistry",
+      into: "Arca.ControlPlane",
+      functions: [:owner],
+      reason:
+        "work no request carries asks whether its opening owns the CYFR before it " <>
+          "scans: a changed tincture's scan is dropped once the activation that " <>
+          "announced it no longer holds the file."
     },
     %{
       from: "Prism.TinctureRegistry",
@@ -1827,18 +1839,18 @@ defmodule Cyfr.Boundaries do
       # The sign-in page names the directory (`PrismWeb.LoginLive`).
       directory_url: 0,
       open: 2,
+      # The modules the composition root names as holding work for a CYFR
+      # (`Cyfr.Instances.install_participants!/1`).
+      participants: 0,
       # A page asked for under another host is sent to the private address
       # (`CyfrWeb.Plugs.PrivateName`).
       private_address: 1,
       registry_base_url: 1,
-      # The one address a copied URL and the setup notice name.
-      shared_address: 1,
-      # The modules the composition root names as holding work for a CYFR
-      # (`Cyfr.Instances.install_participants!/1`).
-      participants: 0,
       # The not-set-up notice asks whether the opening holds a setup token
       # (`Cyfr.Application`).
       setup_token: 1,
+      # The one address a copied URL and the setup notice name.
+      shared_address: 1,
       system_context: 1
     ],
     "Sanctum.Annotations" => [
@@ -2096,7 +2108,7 @@ defmodule Cyfr.Boundaries do
       listings: 3,
       mark_read: 3,
       people_in_threads_with: 2,
-      post: 5,
+      post: 6,
       tail: 4
     ],
     "Sanctum.SignIn" => [
@@ -2262,7 +2274,8 @@ defmodule Cyfr.Boundaries do
       admits: :credential,
       why:
         "the tincture data routes: a frame's per-open credential as a bearer, established " <>
-          "at every request (`Sanctum.Caller.establish({:frame_credential, bearer}, …)`) " <>
+          "at every request in the request's CYFR " <>
+          "(`Sanctum.Caller.establish(instance, {:frame_credential, bearer}, …)`) " <>
           "and held to the tincture version and grant it names, or a public tincture's " <>
           "page naming a tincture whose public profile admits it. A canvas reads on its " <>
           "own open's path alone (`/_f/v1/o/<frame>/socket`), whose frame id the bearer " <>

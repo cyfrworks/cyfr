@@ -66,6 +66,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
     {:ok, session} =
       Sanctum.TestContext.create_session(
         Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: user.id,
           email: user.email,
           provider: "github",
@@ -77,7 +78,11 @@ defmodule Sanctum.DeviceWriteWindowTest do
       )
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     {:ok, _entry} =
       Sanctum.Test.EntryHelpers.register_test_entry(
@@ -226,13 +231,13 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
     pending = %{
       target: target,
-      redirect_uri: OAuthGrant.redirect_uri(),
+      redirect_uri: OAuthGrant.redirect_uri(ctx.instance),
       code_verifier: "verifier-1",
       context: ctx,
       actor: Context.actor(ctx)
     }
 
-    Arca.Cache.put({:vault_oauth_pending, state}, pending, 120_000)
+    Sanctum.CyfrCache.put(ctx.instance, {:vault_oauth_pending, state}, pending, 120_000)
     {state, pending}
   end
 
@@ -255,7 +260,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
     id = Prima.UUID7.generate_id("vlt")
     aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, id, GrantIdp.hint())
     {:ok, json} = Sanctum.Vault.Payload.encode_material(%{}, %{"access_token" => "at-0"})
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
     {:ok, entry} =
       Arca.VaultStorage.put(Context.actor(ctx), %{
@@ -400,7 +405,12 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
       assert {:error, :unauthenticated} =
                revoked_in_window(session_ctx, client_id, &regranted_point/2, fn ->
-                 OAuthGrant.complete(state, "code-1", pending.redirect_uri)
+                 OAuthGrant.complete(
+                   Arca.Test.SuiteBoot.instance(),
+                   state,
+                   "code-1",
+                   pending.redirect_uri
+                 )
                end)
 
       assert {:error, :not_found} =
@@ -415,7 +425,12 @@ defmodule Sanctum.DeviceWriteWindowTest do
 
       assert {:error, :unauthenticated} =
                revoked_in_window(session_ctx, client_id, &regranted_point/2, fn ->
-                 OAuthGrant.complete(state, "code-2", pending.redirect_uri)
+                 OAuthGrant.complete(
+                   Arca.Test.SuiteBoot.instance(),
+                   state,
+                   "code-2",
+                   pending.redirect_uri
+                 )
                end)
 
       assert {:ok, unchanged} = Arca.VaultStorage.get(Context.actor(ctx), entry.id)
@@ -429,7 +444,12 @@ defmodule Sanctum.DeviceWriteWindowTest do
       {state, pending} = pending_grant!(ctx, new_target("Glass mail standing"))
 
       assert {:ok, %{name: "Glass mail standing", rebound: false}} =
-               OAuthGrant.complete(state, "code-3", pending.redirect_uri)
+               OAuthGrant.complete(
+                 Arca.Test.SuiteBoot.instance(),
+                 state,
+                 "code-3",
+                 pending.redirect_uri
+               )
     end
   end
 
@@ -459,7 +479,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
                Authz.authorize(ctx, %Authz.Request{commit_digest: "sha256:commit-one"})
 
       assert {:ok, %{"client_id" => "client-id-1", "client_secret" => "client-secret-1"}} =
-               ProviderCredentials.fetch_for_oauth(ctx.athanor_id, @provider)
+               ProviderCredentials.fetch_for_oauth(ctx.instance, ctx.athanor_id, @provider)
     end
 
     test "are stored while the device stands", %{session_ctx: session_ctx} do
@@ -469,7 +489,7 @@ defmodule Sanctum.DeviceWriteWindowTest do
                Sanctum.TestContext.put_provider_credentials(ctx, @provider, "glass-id", "glass")
 
       assert {:ok, %{"client_id" => "glass-id", "client_secret" => "glass"}} =
-               ProviderCredentials.fetch_for_oauth(ctx.athanor_id, @provider)
+               ProviderCredentials.fetch_for_oauth(ctx.instance, ctx.athanor_id, @provider)
     end
   end
 end

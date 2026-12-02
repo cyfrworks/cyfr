@@ -27,6 +27,7 @@ defmodule Arca.ThreadStorageTest do
   defp user_actor(user_id, athanor_id) do
     Sanctum.Context.actor(
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user_id,
         provider: "passkey",
         athanor_id: athanor_id,
@@ -497,7 +498,7 @@ defmodule Arca.ThreadStorageTest do
     assert {:ok, %{cancelled: []}} =
              Prima.Test.Env.with_app_env(
                :arca,
-               :storage_adapter,
+               :test_storage_adapter,
                Arca.ThreadStorageTest.FailingDeleteAdapter,
                fn -> Threads.delete(ctx, thread.id) end
              )
@@ -663,5 +664,11 @@ defmodule Arca.ThreadStorageRaceTest do
     end)
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Bound to the suite's CYFR, so it also serves an on_exit callback,
+  # which runs in a process of its own.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 end

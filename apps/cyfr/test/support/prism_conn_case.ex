@@ -185,6 +185,13 @@ defmodule PrismWeb.ConnCase do
   shared, so two signed-in test users are strangers to each other. The
   athanor is remembered for this test process so `athanor_path/2` and
   `mount_athanor/3` name the same one.
+
+  A conn on the loopback listener, the case's own, is admitted for the
+  CYFR the person signs in at (`CyfrWeb.ConnCase.admitted/2`), so a view
+  the test mounts itself (`live_isolated/3`, past the endpoint and its
+  seam) has it as a routed request's view does. One a test put on the
+  proxy listener (`CyfrWeb.ConnCase.at/2`) is left to the seam, which
+  admits it for the CYFR its host routes to.
   """
   def log_in_user(conn, user, opts \\ []) do
     instance = Keyword.get_lazy(opts, :instance, &Arca.Test.SuiteBoot.instance/0)
@@ -220,6 +227,11 @@ defmodule PrismWeb.ConnCase do
       if Sanctum.ClientIp.ingress(conn),
         do: conn,
         else: Sanctum.ClientIp.put_ingress(conn, :loopback)
+
+    conn =
+      if Sanctum.ClientIp.ingress(conn) == :loopback,
+        do: CyfrWeb.ConnCase.admitted(conn, instance),
+        else: conn
 
     # The cookie names the CYFR that issued it, as sign-in writes it
     # (`CyfrWeb.SessionCookie.put/3`).

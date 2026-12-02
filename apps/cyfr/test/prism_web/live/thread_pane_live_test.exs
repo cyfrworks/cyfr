@@ -154,8 +154,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   test "a session that no longer establishes is sent to sign in", %{athanor: athanor} do
+    # Admitted for the suite's CYFR, as a request reaching it is.
     stale =
-      Plug.Test.init_test_session(build_conn(), %{
+      build_conn()
+      |> CyfrWeb.ConnCase.admitted()
+      |> Plug.Test.init_test_session(%{
         to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session",
         "instance" => Arca.Test.SuiteBoot.instance_id()
       })
@@ -2617,13 +2620,17 @@ defmodule PrismWeb.ThreadPaneLiveTest do
       test = self()
       athanor_id = ctx.athanor_id
 
+      # Bound to the suite's CYFR: it runs in the view's process too, which
+      # is bound to none outside its calls.
       named = fn name, to ->
-        Arca.Repo.update_all(
-          from(c in Arca.Schemas.Entry,
-            where: c.athanor_id == ^athanor_id and c.kind == "r" and c.name == ^name
-          ),
-          set: [name: to]
-        )
+        Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
+          Arca.Repo.update_all(
+            from(c in Arca.Schemas.Entry,
+              where: c.athanor_id == ^athanor_id and c.kind == "r" and c.name == ^name
+            ),
+            set: [name: to]
+          )
+        end)
       end
 
       on_setup_plan!(fn -> send(test, {:gone, named.("openai", "openai-gone")}) end)

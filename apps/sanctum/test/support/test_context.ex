@@ -38,9 +38,8 @@ defmodule Sanctum.TestContext do
   Hand Sanctum `instance`'s values (`Sanctum.open/2`) from the suite's
   configuration, as an owner hands them at opening: the private address,
   the browser address (`{kind, origin}` from `:browser` and
-  `:browser_address`, `nil` when either names none), the exposure
-  (private where the build configures none), the keyring and the setup
-  token.
+  `:browser_address`, `nil` when either names none), the private
+  exposure, the keyring and the setup token.
   """
   @spec open_values!(Prima.Instance.t()) :: :ok
   def open_values!(%Prima.Instance{} = instance) do
@@ -58,10 +57,24 @@ defmodule Sanctum.TestContext do
           private: Application.fetch_env!(:sanctum, :private_address),
           browser: browser
         },
-        exposure: Application.get_env(:sanctum, :exposure, :private),
+        exposure: :private,
         keyring: Application.fetch_env!(:sanctum, :crypto_keyring),
         setup_token: Application.get_env(:sanctum, :setup_token)
       })
+  end
+
+  @doc """
+  The CYFR the calling process is bound to (`Arca.Instance.binding/0`), or
+  the suite's when it is bound to none: the one the people helpers
+  (`Sanctum.Test.People`) and `account!/2` act in, so a person made inside
+  another CYFR's binding is that CYFR's.
+  """
+  @spec bound_instance() :: Prima.Instance.t()
+  def bound_instance do
+    case Arca.Instance.binding() do
+      {:ok, %Prima.Instance{} = instance, _role} -> instance
+      _none -> SuiteBoot.instance()
+    end
   end
 
   @doc """
@@ -177,9 +190,18 @@ defmodule Sanctum.TestContext do
     :ok
   end
 
-  @doc "The tasks `Sanctum.RunningTasks` holds registered for `request_id`."
-  def running_pids(request_id) do
-    for {^request_id, pid} <- :ets.lookup(Sanctum.RunningTasks, request_id), do: pid
+  @doc """
+  The tasks `Sanctum.RunningTasks` holds registered for `request_id` in
+  `instance`'s opening (the suite's by default): its rows are keyed by the
+  CYFR's id and activation beside the request id.
+  """
+  def running_pids(
+        %Prima.Instance{id: id, activation: activation} \\ SuiteBoot.instance(),
+        request_id
+      )
+      when is_binary(request_id) do
+    key = {id, activation, request_id}
+    for {^key, pid} <- :ets.lookup(Sanctum.RunningTasks, key), do: pid
   end
 
   @doc """
@@ -717,12 +739,13 @@ defmodule Sanctum.TestContext do
     account = account!(ctx.user_id, instance: ctx.instance)
     ref = if Prima.Confirmation.ref?(id), do: id, else: Prima.Confirmation.ref(id)
     binding = {:channel, "test-context-proof"}
+    entry = if Sanctum.address(ctx.instance, :loopback), do: :loopback, else: :proxy
 
     case Sanctum.SignIn.request(ctx.instance, :confirm, binding,
            ctx: interactive(ctx),
            ref: ref,
            identifier: account.identifier,
-           entry: :loopback
+           entry: entry
          ) do
       {:ok, %{request: request}} ->
         answer =
@@ -733,7 +756,7 @@ defmodule Sanctum.TestContext do
           )
 
         with {:ok, %{purpose: :confirm}} <-
-               Sanctum.SignIn.answer(ctx.instance, answer, binding, entry: :loopback) do
+               Sanctum.SignIn.answer(ctx.instance, answer, binding, entry: entry) do
           Arca.PendingConfirmations.get(Context.actor(ctx), ref)
         end
 
@@ -762,7 +785,7 @@ defmodule Sanctum.TestContext do
   authenticator, head}`.
 
   `instance:` names the CYFR the head and the identity row are held in
-  (the suite's by default).
+  (by default the one the process is bound to, `bound_instance/0`).
 
   With `device: pub`, an Ed25519 device key the recovery key added after
   the passkey, so a device paired here under that key gives the person's
@@ -819,7 +842,7 @@ defmodule Sanctum.TestContext do
     entries = with_device([genesis, added], Keyword.get(opts, :device), signer, recovery_priv)
     {:ok, state} = Identity.verify_chain(entries)
     if Keyword.has_key?(opts, :device), do: forget_held!(user_id, state.identifier)
-    held!(Keyword.get_lazy(opts, :instance, &SuiteBoot.instance/0), user_id, state, entries)
+    held!(Keyword.get_lazy(opts, :instance, &bound_instance/0), user_id, state, entries)
     %{identifier: state.identifier, authenticator: authenticator, head: state.head}
   end
 

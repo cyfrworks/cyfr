@@ -23,8 +23,16 @@ defmodule Sanctum.DoorAdminsRaceTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias Sanctum.Door.Store
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  # Outside the sandbox, on a connection of the suite's opening's pool,
+  # bound to its CYFR: neither the test's process nor its tasks are entered.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+  defp server, do: Prima.Actor.system(instance())
 
   setup do
     hold_slot!()
@@ -32,21 +40,21 @@ defmodule Sanctum.DoorAdminsRaceTest do
   end
 
   # This member's slot, taken on a real connection so every connection
-  # reads the lease; the process-wide standing and the claim switch are
+  # reads the lease; the opening's cached standing and the claim switch are
   # restored after the case, and the lease row it took is removed.
   defp hold_slot! do
-    for key <- [:standing, :generation, :slot],
-        do: Prima.Test.Env.erase_persistent_term({ControlPlane, key})
+    cached = ControlPlane.cached_state(instance())
+    on_exit(fn -> :ok = ControlPlane.restore_cached_state(instance(), cached) end)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    owner = Arca.Test.SuiteBoot.activation()
+    owner = instance().activation
 
     on_exit(fn ->
       unboxed(fn -> Arca.Repo.delete_all(where(Lease, owner: ^owner)) end)
     end)
 
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, owner, 60_000) end)
+    {:ok, slot} = unboxed(fn -> ControlPlane.take(instance(), node, 60_000) end)
     slot
   end
 
@@ -143,7 +151,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
   test "a removal that started on a deny, while the entry became a marked person's allow, is refused",
        %{admin: admin, person: person} do
     {:ok, deny} =
-      unboxed(fn -> Store.deny("identifier", person.identifier, admin.user_id) end)
+      unboxed(fn -> Store.deny(instance(), "identifier", person.identifier, admin.user_id) end)
 
     test = self()
 
@@ -162,7 +170,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
         )
       end)
 
-    removal = waiting(fn -> Store.remove(deny.id) end)
+    removal = waiting(fn -> Store.remove(instance(), deny.id) end)
 
     send(holder, :commit)
     assert {:ok, {:ok, %{platform_admin_at: %DateTime{}}}} = Task.await(marking, 25_000)
@@ -174,7 +182,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
   test "a rejection that started on a request, while the request was approved, removes nothing",
        %{admin: admin, person: person} do
     {:ok, :created, request} =
-      unboxed(fn -> Store.request("identifier", person.identifier, admin.user_id) end)
+      unboxed(fn -> Store.request(instance(), "identifier", person.identifier, admin.user_id) end)
 
     test = self()
 
@@ -183,7 +191,7 @@ defmodule Sanctum.DoorAdminsRaceTest do
         Doors.update(server(), request.id, %{status: "allowed", added_by: admin.user_id})
       end)
 
-    rejection = waiting(fn -> Store.resolve(request.id, :reject, admin.user_id) end)
+    rejection = waiting(fn -> Store.resolve(instance(), request.id, :reject, admin.user_id) end)
 
     send(holder, :commit)
     assert {:ok, {:ok, %{status: "allowed"}}} = Task.await(approval, 25_000)

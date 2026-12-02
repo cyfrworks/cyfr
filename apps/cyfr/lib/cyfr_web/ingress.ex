@@ -360,22 +360,23 @@ defmodule CyfrWeb.Ingress do
   @impl Plug
   def call(conn, {:tunnel, module, opts, sockets}) do
     conn = Sanctum.ClientIp.put_ingress(conn, :tunnel)
-    peered = Sanctum.ClientIp.put_peer(conn)
 
-    peer =
-      case peered do
-        {:ok, peered} -> Sanctum.ClientIp.peer(peered)
-        _none_or_invalid -> nil
+    # The peer is put on the request the CYFR is admitted for, so the
+    # admitted request, the one served, carries both.
+    {conn, peered} =
+      case Sanctum.ClientIp.put_peer(conn) do
+        {:ok, peered} -> {peered, :ok}
+        none_or_invalid -> {conn, none_or_invalid}
       end
 
     # The CYFR is chosen first; the link's own checks run after the
     # choice, as they ran before it.
-    admitted(conn, Route.new(:tunnel, conn.host, peer), fn conn ->
+    admitted(conn, Route.new(:tunnel, conn.host, Sanctum.ClientIp.peer(conn)), fn conn ->
       case {conn.path_info, peered} do
         {["link", "control"], _peered} ->
           CyfrWeb.Ingress.LinkControl.call(conn)
 
-        {path, {:ok, conn}} ->
+        {path, :ok} ->
           tunnel(conn, path, module, opts, sockets)
 
         {_path, _none_or_invalid} ->
@@ -429,12 +430,15 @@ defmodule CyfrWeb.Ingress do
     end
   end
 
+  @doc false
   # The machine's health, asked on its own listener: answered whatever
   # CYFR is open, with no ticket, so a probe reads why it is not ready (the
   # lease lost, no opening live) and not a refusal. Elsewhere health is a
-  # CYFR's request like any other.
-  defp machine_health?(:loopback, ["api", "health" | _rest]), do: true
-  defp machine_health?(_ingress, _path), do: false
+  # CYFR's request like any other. The endpoint's test seam asks it too,
+  # so it chooses no CYFR where the ingress chooses none.
+  @spec machine_health?(Sanctum.ClientIp.ingress() | nil, [String.t()]) :: boolean()
+  def machine_health?(:loopback, ["api", "health" | _rest]), do: true
+  def machine_health?(_ingress, _path), do: false
 
   @doc """
   The CYFR the ingress admitted `conn` or a LiveView's `socket` for: put

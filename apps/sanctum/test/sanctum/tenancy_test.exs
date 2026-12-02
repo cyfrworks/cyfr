@@ -8,6 +8,7 @@ defmodule Sanctum.TenancyTest do
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog
 
+  alias Arca.Test.SuiteBoot
   alias Sanctum.Context
   alias Sanctum.Tenancy
   alias Sanctum.Tenancy.Athanors
@@ -15,7 +16,7 @@ defmodule Sanctum.TenancyTest do
   # An athanor row owned by `owner` (by default an id no person holds).
   defp athanor!(name, owner \\ Prima.UUID7.generate_id(Prima.PersonId.prefix())) do
     {:ok, athanor} =
-      Athanors.create(%{
+      Athanors.create(SuiteBoot.instance(), %{
         name: name,
         slug: "#{name}-#{System.unique_integer([:positive])}",
         owner_user_id: owner,
@@ -53,14 +54,14 @@ defmodule Sanctum.TenancyTest do
     end
 
     test "is a no-op when ctx already carries an athanor_id" do
-      ctx = %Context{user_id: "u1", athanor_id: "ath_acme"}
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: "ath_acme"}
       assert Tenancy.resolve_status(ctx) == {:ok, ctx}
     end
 
     test "merges resolver result when ctx has no athanor_id" do
       Application.put_env(:sanctum, :tenancy_resolver_override, Sanctum.Test.OtherAthanorResolver)
 
-      ctx = %Context{user_id: "u1", athanor_id: nil}
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: nil}
       {:ok, result} = Tenancy.resolve_status(ctx)
       assert result.athanor_id == "ath_other"
       assert result.scope == :athanor
@@ -69,7 +70,7 @@ defmodule Sanctum.TenancyTest do
     test "logs and refuses as unavailable when the override resolver errors" do
       Application.put_env(:sanctum, :tenancy_resolver_override, Sanctum.Test.FailingResolver)
 
-      ctx = %Context{user_id: "u1", athanor_id: nil}
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: "u1", athanor_id: nil}
 
       log =
         capture_log(fn ->
@@ -98,7 +99,7 @@ defmodule Sanctum.TenancyTest do
 
     test "an id that names no person is refused" do
       for uid <- ["nobody-#{System.unique_integer([:positive])}", "usr_never-seen"] do
-        ctx = %Context{user_id: uid, athanor_id: nil}
+        ctx = %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: nil}
         assert {:error, :not_standing} = Tenancy.resolve_status(ctx, force: true)
       end
     end
@@ -107,7 +108,8 @@ defmodule Sanctum.TenancyTest do
       %{id: uid} = user = person!("home-a")
       athanor = Sanctum.Test.People.athanor!(user)
 
-      {:ok, result} = Tenancy.resolve_status(%Context{user_id: uid, athanor_id: nil}, force: true)
+      ctx = %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: nil}
+      {:ok, result} = Tenancy.resolve_status(ctx, force: true)
       assert result.scope == :athanor
       assert result.athanor_id == athanor.id
     end
@@ -118,7 +120,10 @@ defmodule Sanctum.TenancyTest do
       {:ok, _} = Sanctum.TestContext.ensure_platform(user.id)
 
       {:ok, result} =
-        Tenancy.resolve_status(%Context{user_id: user.id, athanor_id: nil}, force: true)
+        Tenancy.resolve_status(
+          %Context{instance: SuiteBoot.instance(), user_id: user.id, athanor_id: nil},
+          force: true
+        )
 
       assert result.scope == :athanor
       assert result.platform_admin
@@ -134,7 +139,10 @@ defmodule Sanctum.TenancyTest do
       Sanctum.TestContext.archive!(Sanctum.Test.People.athanor!(user).id)
 
       {:ok, result} =
-        Tenancy.resolve_status(%Context{user_id: user.id, athanor_id: nil}, force: true)
+        Tenancy.resolve_status(
+          %Context{instance: SuiteBoot.instance(), user_id: user.id, athanor_id: nil},
+          force: true
+        )
 
       assert result.platform_admin
       assert result.athanor_id == nil
@@ -143,9 +151,15 @@ defmodule Sanctum.TenancyTest do
     test "resolution never mints anything — the platform administrator's mark is the first person's mint alone" do
       uid = "u-admin-#{System.unique_integer([:positive])}"
 
-      ctx = %Context{user_id: uid, athanor_id: nil, email: "admin@example.com"}
+      ctx = %Context{
+        instance: SuiteBoot.instance(),
+        user_id: uid,
+        athanor_id: nil,
+        email: "admin@example.com"
+      }
+
       assert {:error, :not_standing} = Tenancy.resolve_status(ctx, force: true)
-      assert {:error, :not_found} = Sanctum.Tenancy.Users.get(uid)
+      assert {:error, :not_found} = Sanctum.Tenancy.Users.get(SuiteBoot.instance(), uid)
     end
 
     test "an archived own athanor leaves none" do
@@ -154,7 +168,10 @@ defmodule Sanctum.TenancyTest do
       Sanctum.TestContext.archive!(a.id)
 
       {:ok, result} =
-        Tenancy.resolve_status(%Context{user_id: uid, athanor_id: a.id}, force: true)
+        Tenancy.resolve_status(
+          %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: a.id},
+          force: true
+        )
 
       assert result.athanor_id == nil
     end
@@ -166,7 +183,10 @@ defmodule Sanctum.TenancyTest do
 
       for named <- [nil, theirs.id] do
         {:ok, result} =
-          Tenancy.resolve_status(%Context{user_id: uid, athanor_id: named}, force: true)
+          Tenancy.resolve_status(
+            %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: named},
+            force: true
+          )
 
         assert result.athanor_id == own.id
       end
@@ -175,7 +195,10 @@ defmodule Sanctum.TenancyTest do
       Sanctum.TestContext.archive!(own.id)
 
       {:ok, result} =
-        Tenancy.resolve_status(%Context{user_id: uid, athanor_id: theirs.id}, force: true)
+        Tenancy.resolve_status(
+          %Context{instance: SuiteBoot.instance(), user_id: uid, athanor_id: theirs.id},
+          force: true
+        )
 
       assert result.athanor_id == nil
     end
@@ -188,20 +211,22 @@ defmodule Sanctum.TenancyTest do
     end
 
     test "is the mark on an active person's row, read as the row" do
+      instance = SuiteBoot.instance()
       now = DateTime.utc_now()
 
-      assert Tenancy.platform_admin?(%{status: "active", platform_admin_at: now})
-      refute Tenancy.platform_admin?(%{status: "active", platform_admin_at: nil})
-      refute Tenancy.platform_admin?(%{status: "denied", platform_admin_at: now})
-      refute Tenancy.platform_admin?(nil)
+      assert Tenancy.platform_admin?(instance, %{status: "active", platform_admin_at: now})
+      refute Tenancy.platform_admin?(instance, %{status: "active", platform_admin_at: nil})
+      refute Tenancy.platform_admin?(instance, %{status: "denied", platform_admin_at: now})
+      refute Tenancy.platform_admin?(instance, nil)
     end
 
     test "is the mark on an active person's row, read by their id" do
+      instance = SuiteBoot.instance()
       user = person!("mark")
-      refute Tenancy.platform_admin?(user.id)
+      refute Tenancy.platform_admin?(instance, user.id)
 
       {:ok, %{platform_admin_at: %DateTime{}}} = Sanctum.TestContext.ensure_platform(user.id)
-      assert Tenancy.platform_admin?(user.id)
+      assert Tenancy.platform_admin?(instance, user.id)
 
       # Denied with the mark still on the row: no capability.
       Arca.Repo.update_all(
@@ -209,8 +234,8 @@ defmodule Sanctum.TenancyTest do
         set: [status: "denied"]
       )
 
-      refute Tenancy.platform_admin?(user.id)
-      refute Tenancy.platform_admin?(Prima.UUID7.generate_id(Prima.PersonId.prefix()))
+      refute Tenancy.platform_admin?(instance, user.id)
+      refute Tenancy.platform_admin?(instance, Prima.UUID7.generate_id(Prima.PersonId.prefix()))
     end
   end
 
@@ -228,6 +253,7 @@ defmodule Sanctum.TenancyTest do
       # The session names another person's athanor: the capability is over
       # the instance, not that athanor, so it keeps them in their own.
       ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: user.id,
         athanor_id: athanor!("reval-keep").id,
         scope: :athanor,
@@ -254,6 +280,7 @@ defmodule Sanctum.TenancyTest do
       {:ok, _} = Sanctum.TestContext.ensure_platform(user.id)
 
       ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: user.id,
         athanor_id: own.id,
         scope: :athanor,
@@ -280,6 +307,7 @@ defmodule Sanctum.TenancyTest do
       athanor = Sanctum.Test.People.athanor!(user)
 
       ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: uid,
         athanor_id: athanor.id,
         scope: :athanor,
@@ -297,7 +325,13 @@ defmodule Sanctum.TenancyTest do
       athanor = Sanctum.Test.People.athanor!(user)
 
       # Session points at an athanor that is not the user's.
-      ctx = %Context{user_id: uid, athanor_id: "ath_other", scope: :athanor, authenticated: true}
+      ctx = %Context{
+        instance: SuiteBoot.instance(),
+        user_id: uid,
+        athanor_id: "ath_other",
+        scope: :athanor,
+        authenticated: true
+      }
 
       {:ok, revalidated} = Tenancy.revalidate(ctx)
       assert revalidated.scope == :athanor
@@ -307,6 +341,7 @@ defmodule Sanctum.TenancyTest do
     test "an id that names no person is dropped to unauthenticated, as a denied person is" do
       for uid <- ["u-reval-nobody-#{System.unique_integer([:positive])}", "usr_never-seen"] do
         ctx = %Context{
+          instance: SuiteBoot.instance(),
           user_id: uid,
           athanor_id: "ath_other",
           scope: :athanor,
@@ -319,6 +354,7 @@ defmodule Sanctum.TenancyTest do
       # One of the server's own principals has no row, and stays
       # authenticated.
       ctx = %Context{
+        instance: SuiteBoot.instance(),
         user_id: "_seed",
         athanor_id: "ath_other",
         scope: :athanor,
@@ -336,35 +372,37 @@ defmodule Sanctum.TenancyTest do
     end
 
     test "true while the athanor is active and the creator is not denied" do
+      instance = SuiteBoot.instance()
       athanor = athanor!("chan-a")
       user = person!("chan")
       bystander = person!("bystander")
 
-      assert Tenancy.channel_active?(athanor.id, user.id)
+      assert Tenancy.channel_active?(instance, athanor.id, user.id)
       # a creator who is not the athanor's person leaves the channel running
-      assert Tenancy.channel_active?(athanor.id, bystander.id)
+      assert Tenancy.channel_active?(instance, athanor.id, bystander.id)
       # the server's own principals are never denied
-      assert Tenancy.channel_active?(athanor.id, "webhook:abc")
-      assert Tenancy.channel_active?(athanor.id, "system")
-      assert Tenancy.channel_active?(athanor.id, "_seed")
+      assert Tenancy.channel_active?(instance, athanor.id, "webhook:abc")
+      assert Tenancy.channel_active?(instance, athanor.id, "system")
+      assert Tenancy.channel_active?(instance, athanor.id, "_seed")
 
       # rows are never deleted: an id with no row, of any shape, or no id
       # at all, names nobody
-      refute Tenancy.channel_active?(athanor.id, "usr_never-seen")
-      refute Tenancy.channel_active?(athanor.id, "someone-else")
-      refute Tenancy.channel_active?(athanor.id, nil)
+      refute Tenancy.channel_active?(instance, athanor.id, "usr_never-seen")
+      refute Tenancy.channel_active?(instance, athanor.id, "someone-else")
+      refute Tenancy.channel_active?(instance, athanor.id, nil)
 
-      {:ok, _} = Sanctum.Tenancy.Users.deny(user)
-      refute Tenancy.channel_active?(athanor.id, user.id)
+      {:ok, _} = Sanctum.Tenancy.Users.deny(instance, user)
+      refute Tenancy.channel_active?(instance, athanor.id, user.id)
 
       Sanctum.TestContext.archive!(athanor.id)
-      refute Tenancy.channel_active?(athanor.id, bystander.id)
+      refute Tenancy.channel_active?(instance, athanor.id, bystander.id)
     end
 
     test "false for a missing or unknown athanor" do
-      refute Tenancy.channel_active?(nil, "u")
-      refute Tenancy.channel_active?("", "u")
-      refute Tenancy.channel_active?("ath_ghost", "u")
+      instance = SuiteBoot.instance()
+      refute Tenancy.channel_active?(instance, nil, "u")
+      refute Tenancy.channel_active?(instance, "", "u")
+      refute Tenancy.channel_active?(instance, "ath_ghost", "u")
     end
   end
 

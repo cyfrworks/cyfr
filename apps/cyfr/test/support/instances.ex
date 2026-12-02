@@ -82,7 +82,8 @@ defmodule Cyfr.Test.Instances do
     {:ok, b} = Cyfr.Instances.open(description)
     :ok = Arca.Test.SuiteBoot.seed!(b)
     :ok = Arca.Test.SuiteBoot.manual!(b)
-    :persistent_term.put(@b_key, b)
+    # Its restore runs before B's close, registered above.
+    :ok = Prima.Test.Env.put_persistent_term(@b_key, b)
     b
   end
 
@@ -99,8 +100,6 @@ defmodule Cyfr.Test.Instances do
   # and its folder removed. Its owner is found by B's id: one that ended
   # and opened again is still B's CYFR.
   defp close_b!(id, folder) do
-    :persistent_term.erase(@b_key)
-
     case Cyfr.Instances.Registry.lookup({:owner, id}) do
       {:ok, owner, _footprint} ->
         :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)

@@ -22,8 +22,8 @@ defmodule Sanctum.LinkSessionsTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
-    Link.changed_all()
-    on_exit(fn -> Link.changed_all() end)
+    Link.changed_all(instance())
+    on_exit(fn -> Link.changed_all(instance()) end)
 
     {:ok, %{id: user_id}} =
       Sanctum.Test.People.linked(%{
@@ -31,7 +31,7 @@ defmodule Sanctum.LinkSessionsTest do
         provider: "github"
       })
 
-    actor = Prima.Actor.in_athanor(Sanctum.Test.People.athanor!(user_id).id)
+    actor = Arca.Test.Actor.in_athanor(Sanctum.Test.People.athanor!(user_id).id)
 
     # Two installations of the one person, both on the device list.
     [a, b] =
@@ -44,25 +44,28 @@ defmodule Sanctum.LinkSessionsTest do
         %{id: row.id, peer: Base.encode16(key, case: :lower)}
       end
 
-    Link.changed_all()
+    Link.changed_all(instance())
     {:ok, user_id: user_id, actor: actor, a: a, b: b}
   end
 
   # Memoize every establish for a minute: a second call within it is the
   # memo's.
   defp warm! do
-    on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_}) end)
+    on_exit(fn -> Arca.Cache.delete_match({:established, instance().id, :_, :_}) end)
     Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 60_000)
   end
 
-  defp memoized?(token),
-    do: Arca.Cache.match(Arca.Cache.Keys.match_established(Session.token_hash(token))) != []
+  defp memoized?(token) do
+    pattern = Arca.Cache.Keys.match_established(instance(), Session.token_hash(token))
+    Arca.Cache.match(pattern) != []
+  end
 
   # A session of the person made at the private address, through the
   # install row `via` (nil for loopback's).
   defp session(user_id, via) do
     ctx =
       Context.build(
+        instance: instance(),
         user_id: user_id,
         provider: "github",
         permissions: Context.person_permissions(),
@@ -71,12 +74,12 @@ defmodule Sanctum.LinkSessionsTest do
 
     Session.create(ctx,
       generation_snapshot: Sanctum.TestContext.snapshot!(ctx),
-      address: Sanctum.private_address(),
+      address: Sanctum.private_address(instance()),
       via: via
     )
   end
 
-  defp through(token, peer), do: Caller.establish(token, entry: :tunnel, peer: peer)
+  defp through(token, peer), do: Caller.establish(instance(), token, entry: :tunnel, peer: peer)
 
   describe "a session made through an installation" do
     test "authenticates through it, and is refused on loopback and through another, cold",
@@ -93,7 +96,7 @@ defmodule Sanctum.LinkSessionsTest do
                {:error, :unauthenticated}
 
       assert through(token, nil) == {:error, :unauthenticated}
-      assert Caller.establish(token, entry: :loopback) == {:error, :unauthenticated}
+      assert Caller.establish(instance(), token, entry: :loopback) == {:error, :unauthenticated}
       refute memoized?(token)
     end
 
@@ -105,7 +108,7 @@ defmodule Sanctum.LinkSessionsTest do
       assert {:ok, %Context{entry: :tunnel}} = through(token, a.peer)
       assert memoized?(token)
 
-      assert Caller.establish(token, entry: :loopback) == {:error, :unauthenticated}
+      assert Caller.establish(instance(), token, entry: :loopback) == {:error, :unauthenticated}
       assert through(token, b.peer) == {:error, :unauthenticated}
 
       # The memo answered and still holds the context: each refusal is the
@@ -137,13 +140,13 @@ defmodule Sanctum.LinkSessionsTest do
       assert {:ok, _ctx} = through(through_b, b.peer)
 
       assert {:ok, %{standing: "removed"}} = Arca.PairedClients.remove(actor, a.id)
-      :ok = Link.changed([a.peer])
+      :ok = Link.changed(instance(), [a.peer])
 
       # Its context is still memoized: the installation refuses it.
       assert memoized?(through_a)
       assert through(through_a, a.peer) == {:error, :unauthenticated}
 
-      Arca.Cache.delete_match({:established, :_, :_})
+      Arca.Cache.delete_match({:established, instance().id, :_, :_})
       assert through(through_a, a.peer) == {:error, :unauthenticated}
 
       # The other installation's session stands.
@@ -156,10 +159,15 @@ defmodule Sanctum.LinkSessionsTest do
       {:ok, %{token: token}} = session(user_id, nil)
 
       assert through(token, a.peer) == {:error, :unauthenticated}
-      assert {:ok, %Context{entry: :loopback}} = Caller.establish(token, entry: :loopback)
+
+      assert {:ok, %Context{entry: :loopback}} =
+               Caller.establish(instance(), token, entry: :loopback)
 
       warm!()
-      assert {:ok, %Context{entry: :loopback}} = Caller.establish(token, entry: :loopback)
+
+      assert {:ok, %Context{entry: :loopback}} =
+               Caller.establish(instance(), token, entry: :loopback)
+
       assert memoized?(token)
       assert through(token, a.peer) == {:error, :unauthenticated}
     end
@@ -184,9 +192,12 @@ defmodule Sanctum.LinkSessionsTest do
         })
 
       assert {:ok, %Context{entry: :loopback}} =
-               Caller.establish({:api_key, raw}, client_ip: "127.0.0.1", entry: :loopback)
+               Caller.establish(instance(), {:api_key, raw},
+                 client_ip: "127.0.0.1",
+                 entry: :loopback
+               )
 
-      assert Caller.establish({:api_key, raw},
+      assert Caller.establish(instance(), {:api_key, raw},
                client_ip: "link:" <> a.peer,
                entry: :tunnel,
                peer: a.peer
@@ -212,6 +223,7 @@ defmodule Sanctum.LinkSessionsTest do
         |> Plug.Conn.put_req_header("x-cyfr-link-peer", a.peer)
         |> Plug.Conn.put_req_header("authorization", "Bearer " <> raw)
         |> Sanctum.ClientIp.put_ingress(:tunnel)
+        |> CyfrWeb.ConnCase.admitted()
         |> Sanctum.ClientIp.put_peer()
 
       refused = CyfrWeb.Plugs.Authenticate.call(tunnel, CyfrWeb.Plugs.Authenticate.init([]))
@@ -223,10 +235,13 @@ defmodule Sanctum.LinkSessionsTest do
         |> Map.put(:remote_ip, {127, 0, 0, 1})
         |> Plug.Conn.put_req_header("authorization", "Bearer " <> raw)
         |> Sanctum.ClientIp.put_ingress(:loopback)
+        |> CyfrWeb.ConnCase.admitted()
         |> CyfrWeb.Plugs.Authenticate.call(CyfrWeb.Plugs.Authenticate.init([]))
 
       refute admitted.halted
       assert admitted.assigns[:context].auth_method == :api_key
     end
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

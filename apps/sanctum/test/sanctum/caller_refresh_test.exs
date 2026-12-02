@@ -31,7 +31,7 @@ defmodule Sanctum.CallerRefreshTest do
     DirectoryServer.seam!(tls)
     Sanctum.TestContext.change_values!(&%{&1 | exposure: :public})
     Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 0)
-    on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_}) end)
+    on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_, :_}) end)
 
     dir = DirectoryServer.start!(tls)
     account = DirectoryServer.account!(dir.dir, dir.url)
@@ -40,6 +40,8 @@ defmodule Sanctum.CallerRefreshTest do
     token = session!(person, DirectoryServer.kid(device), DirectoryServer.head(account))
     %{dir: dir, account: account, person: person, device: device, token: token}
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp member!(account) do
     now = DateTime.utc_now()
@@ -57,7 +59,7 @@ defmodule Sanctum.CallerRefreshTest do
       |> Arca.Repo.insert!()
 
     :ok = DirectoryServer.account_person!(person.id, account)
-    {:ok, _athanor} = Sanctum.Provisioning.mint_personal(Arca.Data.project(person))
+    {:ok, _athanor} = Sanctum.Provisioning.mint_personal(instance(), Arca.Data.project(person))
     person
   end
 
@@ -67,10 +69,11 @@ defmodule Sanctum.CallerRefreshTest do
 
     :ok =
       Arca.SessionStorage.create_session(
+        instance(),
         Sanctum.Session.token_hash(token),
         %{
           user_id: person.id,
-          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
+          address: Sanctum.private_address(instance()),
           provider: "device",
           kid: kid,
           head: head,
@@ -96,31 +99,31 @@ defmodule Sanctum.CallerRefreshTest do
     do: Arca.Repo.get_by(Session, token_hash: Sanctum.Session.token_hash(token))
 
   test "a request whose own refresh removes its key is refused", ctx do
-    assert {:ok, _ctx} = Caller.establish(ctx.token, refresh: false, entry: :loopback)
+    assert {:ok, _ctx} = Caller.establish(instance(), ctx.token, refresh: false, entry: :loopback)
 
     DirectoryServer.remove_key!(ctx.dir.dir, ctx.account, DirectoryServer.kid(ctx.device))
     aged!(ctx.account.identifier)
 
     assert {:error, :unauthenticated} =
-             Caller.establish(ctx.token, refresh: false, entry: :loopback)
+             Caller.establish(instance(), ctx.token, refresh: false, entry: :loopback)
 
     refute session_row(ctx.token)
   end
 
   test "a request whose own refresh recovers its account is refused", ctx do
-    assert {:ok, _ctx} = Caller.establish(ctx.token, refresh: false, entry: :loopback)
+    assert {:ok, _ctx} = Caller.establish(instance(), ctx.token, refresh: false, entry: :loopback)
 
     DirectoryServer.recover!(ctx.dir.dir, ctx.account)
     aged!(ctx.account.identifier)
 
     assert {:error, :unauthenticated} =
-             Caller.establish(ctx.token, refresh: false, entry: :loopback)
+             Caller.establish(instance(), ctx.token, refresh: false, entry: :loopback)
 
     refute session_row(ctx.token)
   end
 
   test "a retained context whose revalidation's refresh removes its key is refused", ctx do
-    assert {:ok, held} = Caller.establish(ctx.token, refresh: false, entry: :loopback)
+    assert {:ok, held} = Caller.establish(instance(), ctx.token, refresh: false, entry: :loopback)
 
     DirectoryServer.remove_key!(ctx.dir.dir, ctx.account, DirectoryServer.kid(ctx.device))
     aged!(ctx.account.identifier)
@@ -133,7 +136,7 @@ defmodule Sanctum.CallerRefreshTest do
     DirectoryServer.add_device!(ctx.dir.dir, ctx.account)
     aged!(ctx.account.identifier)
 
-    assert {:ok, held} = Caller.establish(ctx.token, refresh: false, entry: :loopback)
+    assert {:ok, held} = Caller.establish(instance(), ctx.token, refresh: false, entry: :loopback)
     assert {:ok, _ctx} = Caller.revalidate_session(held)
     assert session_row(ctx.token)
   end

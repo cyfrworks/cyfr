@@ -8,6 +8,8 @@ defmodule Sanctum.WebhookMCPTest do
 
   alias Sanctum.Provider
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -228,10 +230,11 @@ defmodule Sanctum.WebhookMCPTest do
       assert hook.target_ref == "r:local.updated"
 
       # Same secret still verifies — rotate did NOT happen.
-      {:ok, row} = Sanctum.Webhook.resolve_ingress(hook.slug)
+      {:ok, row} = Sanctum.Webhook.resolve_ingress(instance(), hook.slug)
 
       assert :ok =
                Sanctum.Webhook.verify_with_grace(
+                 instance(),
                  row,
                  "body",
                  "sha256=" <>
@@ -305,10 +308,11 @@ defmodule Sanctum.WebhookMCPTest do
       assert rotated.secret != old_secret
       assert rotated.slug == slug
 
-      {:ok, row} = Sanctum.Webhook.resolve_ingress(slug)
+      {:ok, row} = Sanctum.Webhook.resolve_ingress(instance(), slug)
 
       assert :ok =
                Sanctum.Webhook.verify_with_grace(
+                 instance(),
                  row,
                  "body",
                  "sha256=" <>
@@ -320,6 +324,7 @@ defmodule Sanctum.WebhookMCPTest do
       # dropped on rotate); the expiry-window enforcement lives in webhook_test.exs.
       assert :ok =
                Sanctum.Webhook.verify_with_grace(
+                 instance(),
                  row,
                  "body",
                  "sha256=" <>
@@ -341,7 +346,7 @@ defmodule Sanctum.WebhookMCPTest do
 
   describe "a server that lost its control-plane slot" do
     setup do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      Cyfr.Test.Lease.keep!()
     end
 
     test "a webhook create refused for ownership answers the ownership refusal and writes none",
@@ -402,7 +407,7 @@ defmodule Sanctum.WebhookMCPTest do
       assert {:error, :not_owner} =
                handle_after_losing_slot(ctx, %{"action" => "reenable", "webhook_id" => id})
 
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance(), :unclaimed)
       assert %{suspended: true} = webhook_row("held-unowned")
     end
   end
@@ -416,7 +421,7 @@ defmodule Sanctum.WebhookMCPTest do
         Provider.handle("webhook", asking, args)
 
       confirmed ->
-        Arca.ControlPlane.record(:lost)
+        Arca.ControlPlane.record(instance(), :lost)
         Provider.handle("webhook", confirmed, args)
     end)
   end

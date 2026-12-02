@@ -26,6 +26,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
   defp admit!(actor, attrs \\ %{}) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         Map.merge(
           %{
             id: "exec_claim_#{System.unique_integer([:positive])}",
@@ -111,7 +112,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
 
     assert {:error, :lost} =
              ExecutionAttempts.claim(
-               Prima.Actor.in_athanor("ath_gamma"),
+               Arca.Test.Actor.in_athanor("ath_gamma"),
                attempt.attempt,
                1,
                "runner_a",
@@ -157,7 +158,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(actor, execution.id,
         boot_id: Arca.Test.SuiteBoot.activation(),
-        lease_until: ExecutionAttempts.lease_until(),
+        lease_until: ExecutionAttempts.lease_until(Arca.Test.SuiteBoot.instance()),
         grant: :stored,
         verify: &Arca.Test.Actor.admits/1
       )
@@ -215,7 +216,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
     refute ExecutionAttempts.held?(actor, attempt.attempt, 2, "runner_a")
 
     refute ExecutionAttempts.held?(
-             Prima.Actor.in_athanor("ath_gamma"),
+             Arca.Test.Actor.in_athanor("ath_gamma"),
              attempt.attempt,
              1,
              "runner_a"
@@ -266,7 +267,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
         ] do
       assert {:error, :lost} =
                ExecutionAttempts.while_held(
-                 Prima.Actor.in_athanor(athanor),
+                 Arca.Test.Actor.in_athanor(athanor),
                  attempt.attempt,
                  fence,
                  runner,
@@ -320,7 +321,7 @@ defmodule Arca.ExecutionAttemptsClaimTest do
     refute ExecutionAttempts.live?(actor, attempt.attempt, 2, "runner_a")
 
     refute ExecutionAttempts.live?(
-             Prima.Actor.in_athanor("ath_gamma"),
+             Arca.Test.Actor.in_athanor("ath_gamma"),
              attempt.attempt,
              1,
              "runner_a"

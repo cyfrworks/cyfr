@@ -110,6 +110,7 @@ defmodule Sanctum.Gate.TypedDispatchTest do
     Catalog.with_providers([Probe.Typed], fn ->
       ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "exec-only",
           athanor_id: "ath_test",
           scope: :athanor,

@@ -44,7 +44,7 @@ defmodule Sanctum.QuestionsTest do
       File.rm_rf!(base)
     end)
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     Cyfr.Test.SeedBundle.isolate!()
     Sanctum.Test.Newcomers.directory!()
@@ -98,6 +98,7 @@ defmodule Sanctum.QuestionsTest do
   defp session!(user, athanor) do
     built =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         email: user.email,
         provider: "passkey",
@@ -110,7 +111,11 @@ defmodule Sanctum.QuestionsTest do
     {:ok, session} = TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(built.instance, session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     {ctx, session.token}
   end
@@ -134,11 +139,12 @@ defmodule Sanctum.QuestionsTest do
 
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Context.internal(athanor_id: ctx.athanor_id, scope: :athanor)
+        Context.internal(ctx.instance, athanor_id: ctx.athanor_id, scope: :athanor)
       )
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: id,
           root_execution_id: id,
@@ -151,7 +157,7 @@ defmodule Sanctum.QuestionsTest do
         boot_id: "node@test",
         lease_until: DateTime.add(DateTime.utc_now(), 120, :second),
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
       )
 
     %{
@@ -187,7 +193,7 @@ defmodule Sanctum.QuestionsTest do
 
   defp end!(ctx, run, status \\ "cancelled") do
     Arca.Execution.record_end(
-      Prima.Actor.in_athanor(ctx.athanor_id),
+      Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id),
       run.execution_id,
       status,
       %{completed_at: DateTime.utc_now(), duration_ms: 1},
@@ -709,6 +715,7 @@ defmodule Sanctum.QuestionsTest do
 
       key =
         Context.build(
+          instance: person.ctx.instance,
           user_id: person.ctx.user_id,
           athanor_id: person.ctx.athanor_id,
           scope: :athanor,
@@ -1217,8 +1224,9 @@ defmodule Sanctum.QuestionsTest do
       set(person.ctx, "delete_table", %{"effect" => "allow", "caller" => "person"})
       set(person.ctx, "delete_rows", %{"effect" => "deny", "caller" => "any"})
 
-      {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-      {:ok, _} = Arca.SecurityTransitions.restore(slot: :none)
+      instance = person.ctx.instance
+      {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), :none)
+      {:ok, _} = Arca.SecurityTransitions.restore(instance, slot: :none)
       ctx = session_ctx(person.user, person.athanor)
 
       assert {:ok, %{questions: []}} = call(ctx, "pending", %{})
@@ -1457,11 +1465,11 @@ defmodule Sanctum.QuestionsTest do
       {:ok, %{closed_questions: closed}} = end!(person.ctx, run)
       assert [%{ref: ^ref}] = closed
 
-      :ok = Questions.ended(person.ctx.athanor_id, closed, :withdrawn)
+      :ok = Questions.ended(person.ctx.instance, person.ctx.athanor_id, closed, :withdrawn)
       assert_receive {:question, :withdrawn, %{ref: ^ref, user_id: user_id}, false}
       assert user_id == person.ctx.user_id
 
-      :ok = Questions.ended(person.ctx.athanor_id, closed, :expired)
+      :ok = Questions.ended(person.ctx.instance, person.ctx.athanor_id, closed, :expired)
       assert_receive {:question, :expired, %{ref: ^ref}, false}
       assert {:ok, %{questions: []}} = call(person.ctx, "pending", %{})
     end
@@ -1795,6 +1803,7 @@ defmodule Sanctum.QuestionsTest do
 
       key =
         Context.build(
+          instance: person.ctx.instance,
           user_id: person.ctx.user_id,
           athanor_id: person.ctx.athanor_id,
           scope: :athanor,
@@ -1872,6 +1881,7 @@ defmodule Sanctum.QuestionsTest do
 
       anonymous =
         Context.build(
+          instance: person.ctx.instance,
           athanor_id: person.ctx.athanor_id,
           scope: :athanor,
           permissions: [],
@@ -2055,10 +2065,14 @@ defmodule Sanctum.QuestionsTest do
           peer: nil
         })
 
-      :ok = Sanctum.DeviceUnlock.pair(%{id: user.id}, holder, device_key, account.head)
+      :ok =
+        Sanctum.DeviceUnlock.pair(ctx.instance, %{id: user.id}, holder, device_key, account.head)
 
       {:ok, %{certificate: bytes}} =
-        Arca.DeviceCertificates.current(Prima.Actor.in_athanor(athanor.id), client_id)
+        Arca.DeviceCertificates.current(
+          Prima.Actor.in_athanor(ctx.instance, athanor.id),
+          client_id
+        )
 
       {:ok, certificate} = bytes |> Jason.decode!() |> Prima.DeviceCert.decode()
 

@@ -37,6 +37,7 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
 
   defp ctx(user_id, opts \\ []) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user_id,
       athanor_id: Sanctum.TestContext.athanor_id(),
       provider: "github",
@@ -206,7 +207,13 @@ defmodule Sanctum.Providers.SharedThreadToolsTest do
     assert %{"filename" => "list.txt", "media_type" => "text/plain", "size" => 10} = ref
 
     assert {:ok, %{bytes: "milk, eggs"}} =
-             Sanctum.SharedThreads.attachment(alice, id, message.id, ref["stored_name"])
+             Sanctum.SharedThreads.attachment(
+               Arca.Test.SuiteBoot.instance(),
+               alice,
+               id,
+               message.id,
+               ref["stored_name"]
+             )
 
     assert {:ok, %{thread: ^id, messages: [%{seq: 1}, %{seq: 2}], count: 2}} =
              call(a, %{"action" => "messages", "thread" => id})
