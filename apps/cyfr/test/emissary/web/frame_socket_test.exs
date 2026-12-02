@@ -276,8 +276,8 @@ defmodule Emissary.Web.FrameSocketTest do
       )
 
     :ok =
-      Phoenix.PubSub.broadcast(
-        Cyfr.PubSub,
+      Cyfr.Bus.broadcast_global(
+        Arca.Test.SuiteBoot.instance(),
         Cyfr.Bus.caller_invalidated_global(),
         Cyfr.Bus.CallerInvalidated.new(source.session_token_hash)
       )
@@ -540,11 +540,11 @@ defmodule Emissary.Web.FrameSocketTest do
 
       {{topic, about_another}, {topic, about_them}} = standing_moved!(announcement, source)
 
-      :ok = Phoenix.PubSub.broadcast(Cyfr.PubSub, topic, about_another)
+      :ok = Cyfr.Bus.broadcast_global(Arca.Test.SuiteBoot.instance(), topic, about_another)
       refute_receive {:socket, ^socket, %{"type" => "ended"}}, 300
       assert map_size(Socket.state(socket).subs) == 2
 
-      :ok = Phoenix.PubSub.broadcast(Cyfr.PubSub, topic, about_them)
+      :ok = Cyfr.Bus.broadcast_global(Arca.Test.SuiteBoot.instance(), topic, about_them)
 
       for sub <- [1, 2] do
         assert %{"type" => "ended", "error" => %{"class" => "unauthenticated"}} =
@@ -1431,8 +1431,8 @@ defmodule Emissary.Web.FrameSocketTest do
     # this announcement. The state is read after the connection handled
     # it, so anything the revalidation ended has reached the case by then.
     :ok =
-      Phoenix.PubSub.broadcast(
-        Cyfr.PubSub,
+      Cyfr.Bus.broadcast_global(
+        Arca.Test.SuiteBoot.instance(),
         Cyfr.Bus.caller_invalidated_global(),
         Cyfr.Bus.CallerInvalidated.new(source.session_token_hash)
       )

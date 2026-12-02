@@ -131,7 +131,7 @@ defmodule Cyfr.RetentionScheduler do
         }
 
   @typedoc "Why a cycle stopped part-way."
-  @type stopped :: :taken | :lapsed | :not_held | :unavailable
+  @type stopped :: :taken | :lapsed | :not_held | :unavailable | :closed
 
   def start_link(opts \\ []) do
     if Prima.TestSeam.value(true, fn ->
@@ -188,7 +188,7 @@ defmodule Cyfr.RetentionScheduler do
           {:ok, summary()}
           | {:busy, String.t()}
           | {:stopped, stopped(), summary()}
-          | {:error, :database_error | :not_owner}
+          | {:error, :database_error | :not_owner | :instance_closed}
   def cycle(%Prima.Instance{} = instance, opts \\ []) when is_list(opts) do
     key = Keyword.get(opts, :key, JobClaims.instance_key())
 
@@ -397,6 +397,11 @@ defmodule Cyfr.RetentionScheduler do
 
         {:error, :database_error} ->
           {:stopped, :unavailable}
+
+        # The CYFR closed after the renewal found its opening acting: its
+        # file is gone, and the cycle stops with nothing written.
+        {:error, :instance_closed} ->
+          {:stopped, :closed}
       end
     else
       {:ok, state.claim}
@@ -806,8 +811,10 @@ defmodule Cyfr.RetentionScheduler do
     :ok
   end
 
-  # No opening holds the lease: nothing to clean this tick.
+  # No opening holds the lease, or the CYFR closed before its claim was
+  # read: nothing to clean this tick, and the next CYFR's cycle goes on.
   defp report({:error, :not_owner}), do: :ok
+  defp report({:error, :instance_closed}), do: :ok
 
   defp reclaimed(%{deleted: deleted, athanors: athanors}) do
     cleaned = for {kind, count} <- Enum.sort(deleted), count > 0, do: "#{count} #{kind}"
