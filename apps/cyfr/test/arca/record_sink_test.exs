@@ -365,8 +365,7 @@ defmodule Arca.RecordSinkTwoCyfrsTest do
 
   setup %{b: b} do
     _owners = Instances.checkout!()
-    Application.put_env(:arca, :record_sink_inline, false)
-    on_exit(fn -> Application.put_env(:arca, :record_sink_inline, true) end)
+    Prima.Test.Env.put_app_env(:arca, :record_sink_inline, false)
     {:ok, a: Instances.a(), b: b}
   end
 
