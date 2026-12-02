@@ -2136,7 +2136,7 @@ defmodule PrismWeb.VaultLiveTest do
       market = key!(terry, "market key", @market)
       share = share!(terry, market, %{"audience" => "thread", "thread_id" => traders.id})
 
-      {:ok, _marked} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+      {:ok, _marked} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
       {:ok, %{restore_id: _}} = Arca.SecurityTransitions.restore(slot: :none)
 
       terry = %{terry | conn: log_in_user(build_conn(), terry.user)}

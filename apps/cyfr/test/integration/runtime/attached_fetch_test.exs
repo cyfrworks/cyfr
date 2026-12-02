@@ -815,7 +815,7 @@ defmodule Cyfr.AttachedFetchTest do
     # The restore is declared as `cyfr restore` declares it in a held
     # file (`Cyfr.Release.mark_restore/1`), and the opening's step before
     # its gate opens applies it.
-    assert {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+    assert {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
     assert :ok = Cyfr.Instances.Owner.declare_restore()
 
     # Both shares read revoked to their owner, nothing is offered to Alice,
