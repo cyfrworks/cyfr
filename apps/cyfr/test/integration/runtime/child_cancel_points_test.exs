@@ -464,7 +464,12 @@ defmodule Cyfr.ChildCancelPointsTest do
       charged: reservation.charged,
       charges: charge_holders(ctx, authority),
       child_slots: Prima.Slots.status(@slots).child_active,
-      unreaped: Map.get(Prima.Slots.status(@slots).unreaped, ctx.athanor_id, 0)
+      unreaped:
+        Map.get(
+          Prima.Slots.status(@slots).unreaped,
+          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id),
+          0
+        )
     }
   end
 

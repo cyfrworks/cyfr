@@ -266,7 +266,7 @@ defmodule Opus.Schedules.SchedulerTest do
     send(scheduler, %Cyfr.Bus.InstanceEvent{kind: :opened, instance: gone})
     send(scheduler, :retry_load)
     assert %{timers: timers} = :sys.get_state(scheduler)
-    refute Enum.any?(timers, fn {_id, {_ref, _armed_for, cyfr}} -> cyfr == gone.id end)
+    refute Enum.any?(timers, fn {{cyfr, _id}, _timer} -> cyfr == gone.id end)
     assert Process.alive?(scheduler)
   end
 
@@ -276,7 +276,7 @@ defmodule Opus.Schedules.SchedulerTest do
       create_schedule(ctx, %{next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second)})
 
     scheduler = scheduler!()
-    wait_until(fn -> Map.has_key?(:sys.get_state(scheduler).timers, schedule.id) end, 2_000)
+    wait_until(fn -> timer(scheduler, schedule.id) != nil end, 2_000)
     armed = timer(scheduler, schedule.id)
 
     gone = closing_cyfr!()
@@ -289,8 +289,7 @@ defmodule Opus.Schedules.SchedulerTest do
     :ok = Scheduler.update(gone, id)
     :ok = Scheduler.resume(gone, id)
 
-    mine = schedule.id
-    assert %{timers: %{^mine => ^armed}} = :sys.get_state(scheduler)
+    assert timer(scheduler, schedule.id) == armed
     assert Process.alive?(scheduler)
   end
 
@@ -344,7 +343,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     {:ok, _} = CronSchedule.update(actor, schedule.id, %{status: "paused"})
     send(scheduler, :standing_pass)
-    refute Map.has_key?(:sys.get_state(scheduler).timers, schedule.id)
+    refute timer(scheduler, schedule.id)
     assert Process.read_timer(retry) == false
   end
 
@@ -404,7 +403,7 @@ defmodule Opus.Schedules.SchedulerTest do
     deleted = create_schedule(ctx)
     scheduler = scheduler!()
     timers = :sys.get_state(scheduler).timers
-    assert Map.has_key?(timers, paused.id) and Map.has_key?(timers, deleted.id)
+    assert Map.has_key?(timers, own(paused.id)) and Map.has_key?(timers, own(deleted.id))
 
     actor = Sanctum.Context.actor(ctx)
     {:ok, _} = CronSchedule.update(actor, paused.id, %{status: "paused"})
@@ -412,8 +411,8 @@ defmodule Opus.Schedules.SchedulerTest do
 
     send(scheduler, :standing_pass)
     timers = :sys.get_state(scheduler).timers
-    refute Map.has_key?(timers, paused.id)
-    refute Map.has_key?(timers, deleted.id)
+    refute Map.has_key?(timers, own(paused.id))
+    refute Map.has_key?(timers, own(deleted.id))
   end
 
   for loss <- [:lost, :expired], event <- [:completion, :death] do
@@ -456,7 +455,7 @@ defmodule Opus.Schedules.SchedulerTest do
       assert_receive {:DOWN, ^ref, :process, ^task, _}, 10_000
       state = :sys.get_state(scheduler)
       assert is_integer(Process.read_timer(state.recovery_ref))
-      assert Map.has_key?(state.timers, schedule.id)
+      assert Map.has_key?(state.timers, own(schedule.id))
 
       assert {CronSchedule.get_for_daemon(instance(), schedule.id), occurrences(ctx, schedule)} ==
                before
@@ -490,7 +489,7 @@ defmodule Opus.Schedules.SchedulerTest do
       wait_until(fn -> :sys.get_state(scheduler).tasks == %{} end)
       state = :sys.get_state(scheduler)
       assert is_integer(Process.read_timer(state.recovery_ref))
-      assert Map.has_key?(state.timers, schedule.id)
+      assert Map.has_key?(state.timers, own(schedule.id))
 
       assert {CronSchedule.get_for_daemon(instance(), schedule.id), occurrences(ctx, schedule)} ==
                before
@@ -2429,6 +2428,9 @@ defmodule Opus.Schedules.SchedulerTest do
     assert_receive :listed
     gone
   end
+
+  # The key of the suite's CYFR's schedule `id` in the scheduler's timers.
+  defp own(id), do: {Arca.Test.SuiteBoot.instance().id, id}
 
   # The scheduler's timer of the suite's CYFR's schedule `id`.
   defp timer(scheduler, id),

@@ -441,7 +441,12 @@ defmodule Cyfr.OrphanChildrenTest do
       charged: Arca.BudgetReservations.lookup(actor, authority.budget.id).charged,
       charges: Enum.map(charges, & &1.holder_execution_id),
       child_slots: Prima.Slots.status(Opus.Slots).child_active,
-      unreaped: Map.get(Prima.Slots.status(Opus.Slots).unreaped, ctx.athanor_id, 0)
+      unreaped:
+        Map.get(
+          Prima.Slots.status(Opus.Slots).unreaped,
+          Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id),
+          0
+        )
     }
   end
 

@@ -1187,6 +1187,10 @@ defmodule Opus.FeedsTest do
 
     :ok
   end
+
+  # The scheduler's timer of the suite's CYFR's schedule `id`.
+  defp timer(scheduler, id),
+    do: :sys.get_state(scheduler).timers[{Arca.Test.SuiteBoot.instance().id, id}]
 end
 
 defmodule Opus.FeedsRaceTest do
@@ -1271,8 +1275,4 @@ defmodule Opus.FeedsRaceTest do
       Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
         Sandbox.unboxed_run(Arca.Repo, fun)
       end)
-
-  # The scheduler's timer of the suite's CYFR's schedule `id`.
-  defp timer(scheduler, id),
-    do: :sys.get_state(scheduler).timers[{Arca.Test.SuiteBoot.instance().id, id}]
 end
