@@ -75,6 +75,7 @@ defmodule Arca.CacheEvictionTest do
         {instance.id, {:vault_oauth_pending, "state_same"}},
         {instance.id, {:device_ticket, "digest_same"}},
         {instance.id, {:sign_in_registry_nonce, "nonce_same"}},
+        {instance.id, {:login_passkey_ticket, "ticket_same"}},
         Arca.Cache.Keys.established(instance, "hash_same", "focus_same"),
         Arca.Cache.Keys.tincture_scan_running(actor)
       ]
@@ -82,7 +83,7 @@ defmodule Arca.CacheEvictionTest do
 
     cached = fn actor -> [Arca.Cache.Keys.entry_meta(actor, "r:local.demo:0.1.0")] end
 
-    protected = spared.(a, by_a) ++ spared.(b, by_b) ++ [{:login_passkey_ticket, "ticket_same"}]
+    protected = spared.(a, by_a) ++ spared.(b, by_b)
     evictable = cached.(by_a) ++ cached.(by_b)
     fillers = for i <- 1..Arca.Cache.max_entries(), do: {:eviction_filler, i}
 
@@ -98,7 +99,7 @@ defmodule Arca.CacheEvictionTest do
 
     Arca.Cache.Sweeper.sweep()
 
-    assert Enum.map(protected, &Arca.Cache.get/1) == List.duplicate({:ok, :held}, 11)
+    assert Enum.map(protected, &Arca.Cache.get/1) == List.duplicate({:ok, :held}, 12)
     assert Enum.map(evictable, &Arca.Cache.get/1) == [:miss, :miss]
   end
 
@@ -115,7 +116,7 @@ defmodule Arca.CacheEvictionTest do
       {instance.id, {:vault_oauth_pending, "state_held"}},
       {instance.id, {:device_ticket, "digest_held"}},
       {instance.id, {:sign_in_registry_nonce, "nonce_held"}},
-      {:login_passkey_ticket, "ticket_held"},
+      {instance.id, {:login_passkey_ticket, "ticket_held"}},
       Arca.Cache.Keys.established(instance, "hash_held", "focus_held"),
       Arca.Cache.Keys.tincture_scan_running(Prima.Actor.in_athanor(instance, "ath_held"))
     ]

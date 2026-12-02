@@ -235,17 +235,18 @@ defmodule Arca.CacheTest do
 
       for key <- keys, do: :ok = Cache.put(key, :row)
       by_kind = Enum.group_by(keys, fn {_id, inner} -> elem(inner, 0) end)
-      ours = [a.instance.id, b.instance.id]
 
-      # Of the rows matched, this test's two CYFRs' (other tests cache too).
-      matched = fn kind ->
-        for {{id, _inner} = key, _value} <- Cache.match(Keys.match_every(kind)),
-            id in ours,
-            do: key
+      # Each kind's pattern finds this test's rows of that kind, and only
+      # rows of that kind (the suite's CYFR holds other tests' rows too).
+      found = fn kind ->
+        matched = for {key, _value} <- Cache.match(Keys.match_every(kind)), do: key
+
+        {Enum.sort(Enum.filter(matched, &(&1 in keys))),
+         Enum.all?(matched, &match?({_id, inner} when elem(inner, 0) == kind, &1))}
       end
 
-      assert Map.new(by_kind, fn {kind, _keys} -> {kind, Enum.sort(matched.(kind))} end) ==
-               Map.new(by_kind, fn {kind, keys} -> {kind, Enum.sort(keys)} end)
+      assert Map.new(by_kind, fn {kind, _keys} -> {kind, found.(kind)} end) ==
+               Map.new(by_kind, fn {kind, keys} -> {kind, {Enum.sort(keys), true}} end)
 
       assert map_size(by_kind) == 11
 
