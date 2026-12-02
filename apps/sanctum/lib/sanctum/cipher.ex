@@ -187,7 +187,7 @@ defmodule Sanctum.Cipher do
   end
 
   # Per-(label, purpose) key of one CYFR's activation, memoized
-  # (`Sanctum.Values.derived/4`): an activation's keyring is fixed for its
+  # (`Sanctum.Values.derived/5`): an activation's keyring is fixed for its
   # life (a rotation is a new opening), so the memo is safe and avoids
   # re-running PBKDF2 on every operation, and it goes with the activation.
   defp derive_key(instance, label, purpose, master) do

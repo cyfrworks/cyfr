@@ -21,7 +21,7 @@ defmodule Sanctum.OAuth.RefreshLock do
       leader's task, so a crashed refresh never leaves a stuck lock. It is
       also what makes the claim below meaningful: `Arca.JobClaims` admits
       one *owner*, and every caller in one opening shares its activation
-      (`Arca.ControlPlane.owner/0`). The entry's value is the activation
+      (`Arca.ControlPlane.owner/1`). The entry's value is the activation
       that registered it: a caller finding an ended opening's leader
       neither follows it nor reads its end as a refresh, and contends for
       the key again once that leader is gone.

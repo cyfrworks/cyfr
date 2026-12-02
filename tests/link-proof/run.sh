@@ -346,7 +346,7 @@ cyfr_cli up </dev/null >"$WORK/up.log" 2>&1 ||
   fail "cyfr up failed: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
 grep -q "paste this setup link: cyfr://link/1/$PORT/tc" "$WORK/up.log" ||
   fail "cyfr up printed no setup link: $(grep -v -e 'cyfr://' -e '[█▀▄]' "$WORK/up.log" | tail -n 20)"
-link_held() { [ -n "$(field LINK "$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))' 2>/dev/null)")" ]; }
+link_held() { [ -n "$(field LINK "$(rpc 'IO.puts("LINK=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))' 2>/dev/null)")" ]; }
 await "the endpoint to hold the link the link service sent" 90 link_held
 ok "cyfr up started the project and printed the setup link, the link serves, and its control channel is open"
 
@@ -366,7 +366,7 @@ asked="$(printf '%s\n' "$maps" | grep -cx 'map GET tailcat.dev Tailcat-Mode="ser
 [ "$asked" -ge 1 ] || fail "the stand-in served no map to a GET of https://tailcat.dev/derpmap.json with Tailcat-Mode: server: ${maps:-none}"
 [ "$(printf '%s\n' "$maps" | grep -c . || true)" = "$asked" ] || fail "the stand-in served a map asked otherwise: $maps"
 ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
-out="$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("LINK=" <> (Sanctum.Link.link() || "")); IO.puts("ADDRESS=" <> Sanctum.private_address(instance))')" ||
+out="$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("LINK=" <> (Sanctum.Link.link(instance) || "")); IO.puts("ADDRESS=" <> Sanctum.private_address(instance))')" ||
   fail "the endpoint named no link or private address: $out"
 link="$(field LINK "$out")"
 address="$(field ADDRESS "$out")"
@@ -473,7 +473,7 @@ step "kept: with a second region on offer, the link service started again, then 
 # keeps $REGION serves on it still.
 : >"$WORK/relay/next"
 maps="$(compose logs --no-log-prefix standin | grep -c ' next$' || true)"
-held_link() { field LINK "$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || ""))')"; }
+held_link() { field LINK "$(rpc 'IO.puts("LINK=" <> (case Cyfr.Instances.open_instances() do [instance] -> Sanctum.Link.link(instance); _ -> nil end || ""))')"; }
 # The endpoint holds a link again, the one it held before, and the link
 # serves on the kept region, after `$1`.
 same_link() {
