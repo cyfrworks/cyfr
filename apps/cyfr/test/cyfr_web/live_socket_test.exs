@@ -158,6 +158,34 @@ defmodule CyfrWeb.LiveSocketTest do
     end
   end
 
+  # The check is the routes' own: a live route mounts at a CYFR only
+  # through `CyfrWeb.ContextGuard`'s hook, and its session carries the CYFR
+  # it was rendered for, public pages included. A live route put outside
+  # both live sessions fails here.
+  test "every live route runs the CYFR check and signs its CYFR into its session" do
+    routes =
+      for %{path: path, metadata: %{phoenix_live_view: {view, _action, _opts, session}}} <-
+            Cyfr.Boundaries.routes(),
+          do: {path, view, session[:extra] || %{}}
+
+    # The walk reaches the public and the protected pages.
+    paths = Enum.map(routes, &elem(&1, 0))
+    assert "/login" in paths and "/" in paths
+
+    for {path, view, extra} <- routes do
+      hooks = Enum.map(extra[:on_mount] || [], & &1.id)
+
+      assert Enum.any?(
+               hooks,
+               &(&1 in [{CyfrWeb.ContextGuard, :instance}, {CyfrWeb.ContextGuard, :protected}])
+             ),
+             "#{path} (#{inspect(view)}) mounts without the CYFR check: #{inspect(hooks)}"
+
+      assert extra[:session] == {CyfrWeb.ContextGuard, :view_session, []},
+             "#{path} (#{inspect(view)}) signs no CYFR into its session: #{inspect(extra[:session])}"
+    end
+  end
+
   describe "a LiveView's signed session" do
     test "of a public page rendered at A is refused at B's socket" do
       rendered = build_conn() |> at(:a) |> get("/login")

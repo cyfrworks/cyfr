@@ -27,7 +27,7 @@ defmodule Prism.TinctureRegistry do
 
   A shell-plane UI cache, for signed-in people only: the public `/t/` route is
   served by `Sanctum.TinctureAccess`, not this table, so `list_tinctures/2`
-  takes the member's `Sanctum.Context` like every other storage-derived
+  takes the signed-in person's `Sanctum.Context` like every other storage-derived
   reader. The table exists from `init/1` on (readers never crash) and
   populates LAZILY, one athanor at a time: the first `list_tinctures/2`
   for an athanor scans exactly that athanor (a `{:scanned, instance_id,
@@ -238,20 +238,34 @@ defmodule Prism.TinctureRegistry do
     end
   end
 
-  defp scan_athanor_into(table, instance, athanor_id, epoch) do
-    count =
-      case Sanctum.Tenancy.Athanors.get(instance, athanor_id) do
-        {:ok, %{status: "active"} = athanor} ->
-          store_athanor_tinctures(table, instance, athanor_id, scan_one(instance, athanor))
+  # Only an opening that still acts writes: an ended one's reads cannot
+  # reach the file, and the rows and marker under its CYFR's id are a
+  # later opening's. A read that could not answer, its file closing under
+  # it or its store failing, leaves the rows and writes no marker, so the
+  # next read scans again; only an athanor archived or gone loses its rows.
+  defp scan_athanor_into(
+         table,
+         %Prima.Instance{activation: activation} = instance,
+         athanor_id,
+         epoch
+       ) do
+    with {:ok, ^activation} <- Arca.ControlPlane.owner(instance),
+         {:ok, tinctures} <- athanor_tinctures(instance, athanor_id) do
+      count = store_athanor_tinctures(table, instance, athanor_id, tinctures)
+      :ets.insert(table, {marker(instance, athanor_id), activation, epoch})
+      count
+    else
+      _ended_or_unreadable -> 0
+    end
+  end
 
-        # Archived, gone, or unreadable: it contributes nothing, and its rows
-        # go with it.
-        _ ->
-          store_athanor_tinctures(table, instance, athanor_id, [])
-      end
-
-    :ets.insert(table, {marker(instance, athanor_id), instance.activation, epoch})
-    count
+  defp athanor_tinctures(instance, athanor_id) do
+    case Sanctum.Tenancy.Athanors.get(instance, athanor_id) do
+      {:ok, %{status: "active"} = athanor} -> scan_one(instance, athanor)
+      {:ok, _archived} -> {:ok, []}
+      {:error, :not_found} -> {:ok, []}
+      {:error, _unreadable} -> :unreadable
+    end
   end
 
   # The domain announced a change (`Compendium.ProjectionReconciler`
@@ -266,13 +280,11 @@ defmodule Prism.TinctureRegistry do
         %Cyfr.Bus.Tinctures{
           kind: :changed,
           athanor_id: athanor_id,
-          instance: %Prima.Instance{activation: activation} = instance
+          instance: %Prima.Instance{} = instance
         },
         state
       ) do
-    if Arca.ControlPlane.owner(instance) == {:ok, activation},
-      do: scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
-
+    scan_athanor_into(state.table, instance, athanor_id, scan_epoch(instance, athanor_id))
     {:noreply, state}
   end
 
@@ -318,12 +330,13 @@ defmodule Prism.TinctureRegistry do
   # athanors from one context — and never through a whole-root filesystem
   # walk, so nothing outside a registered athanor is ever read. Its rows
   # are version-picked by `pick_latest_versions/1`.
-  defp scan_one(instance, athanor),
-    do: instance |> scan_athanor(athanor) |> pick_latest_versions()
+  defp scan_one(instance, athanor) do
+    with {:ok, tinctures} <- scan_athanor(instance, athanor),
+         do: {:ok, pick_latest_versions(tinctures)}
+  end
 
   # One athanor's tinctures, each carrying its route segment. An unreadable
-  # tree logs and contributes nothing — one bad athanor must not empty the
-  # registry.
+  # tree logs and is `:unreadable`, which keeps what was listed before.
   defp scan_athanor(instance, athanor) do
     ctx = scan_context(instance, athanor.id)
 
@@ -334,17 +347,18 @@ defmodule Prism.TinctureRegistry do
       {:ok, leaves} ->
         segment = Sanctum.Tenancy.Athanors.route_slug(athanor)
 
-        leaves
-        |> Compendium.manifest_leaves()
-        |> Enum.flat_map(fn manifest_segs -> read_and_parse(ctx, manifest_segs, athanor.id) end)
-        |> Enum.map(&put_segment(&1, segment))
+        {:ok,
+         leaves
+         |> Compendium.manifest_leaves()
+         |> Enum.flat_map(fn manifest_segs -> read_and_parse(ctx, manifest_segs, athanor.id) end)
+         |> Enum.map(&put_segment(&1, segment))}
 
       {:error, reason} ->
         Logger.warning(
           "[TinctureRegistry] cannot list #{athanor.id}/#{@entries_root}: #{inspect(reason)}"
         )
 
-        []
+        :unreadable
     end
   end
 

@@ -128,6 +128,44 @@ defmodule Prism.TinctureRegistryTwoCyfrsTest do
     assert listed(name, b, athanor_id) == ["b-dash"]
   end
 
+  # A page that outlives its opening still holds that opening's instance
+  # (`PrismWeb.ShellLive`'s refresh task reloads under it): its call can
+  # read nothing, and the later opening's rows and marker stay as they are.
+  describe "a call under an ended opening of A" do
+    setup %{a: a, athanor_id: athanor_id, name: name} do
+      assert listed(name, a, athanor_id) == ["a-dash"]
+      before = held(name, a, athanor_id)
+      assert [_marker] = before.marker
+      %{before: before, earlier: %{a | activation: Prima.Instance.new_activation()}}
+    end
+
+    test "a reload leaves the later opening's rows and marker", %{
+      a: a,
+      athanor_id: athanor_id,
+      name: name,
+      before: before,
+      earlier: earlier
+    } do
+      :ok = TinctureRegistry.reload_athanor(name, earlier, athanor_id)
+
+      assert held(name, a, athanor_id) == before
+      assert listed(name, a, athanor_id) == ["a-dash"]
+    end
+
+    test "a list leaves the later opening's rows and marker", %{
+      a: a,
+      athanor_id: athanor_id,
+      name: name,
+      before: before,
+      earlier: earlier
+    } do
+      _ = listed(name, earlier, athanor_id)
+
+      assert held(name, a, athanor_id) == before
+      assert listed(name, a, athanor_id) == ["a-dash"]
+    end
+  end
+
   test "closing A's opening drops what it scanned, and B's stays; an earlier opening's close drops nothing",
        %{a: a, b: b, athanor_id: athanor_id, name: name} do
     assert listed(name, a, athanor_id) == ["a-dash"]

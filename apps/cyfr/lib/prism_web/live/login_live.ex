@@ -11,7 +11,8 @@ defmodule PrismWeb.LoginLive do
   token (`Sanctum.SignIn.request/4`), and the page sends the browser to the
   account pages with it (`account:hop`, the system layer's hop), at the
   sign page or the new-account page. Minting
-  is bounded per address, per node, before anything else is read; an
+  is bounded per address, one bound for the whole server whichever CYFR
+  the page is at, before anything else is read; an
   opening that does not hold the lease mints nothing.
 
   **The return.** The account pages send the browser back to `/login`
@@ -91,8 +92,9 @@ defmodule PrismWeb.LoginLive do
   alias PrismWeb.Ops
 
   # Requests per address: the page is reached over the LiveView socket,
-  # which passes no rate-limit plug, so this is its per-address bound, per
-  # node, before any directory is read.
+  # which passes no rate-limit plug, so this is its per-address bound, one
+  # for the whole server whichever CYFR the page is at, before any
+  # directory is read.
   @starts 30
   @window_ms 60_000
   @ticket_ttl_ms 60_000
@@ -267,7 +269,7 @@ defmodule PrismWeb.LoginLive do
   def handle_async(:answer, {:ok, outcome}, socket),
     do: {:noreply, socket |> assign(:checking, false) |> answered(outcome)}
 
-  # Only the node's shutdown stops it (`run_to_end/1`).
+  # Only the server stopping ends it (`run_to_end/1`).
   def handle_async(:answer, {:exit, reason}, socket) do
     Logger.warning("[LoginLive] an answer's check exited: " <> Prima.LoggerContext.shape(reason))
     {:noreply, socket |> assign(:checking, false) |> assign(:error, @unavailable)}

@@ -65,14 +65,14 @@ defmodule PrismWeb.PasskeyController do
   def complete(conn, _params), do: refused(conn, 404, "That sign-in expired. Please try again.")
 
   @doc """
-  The cache key of a sign-in's ticket at `instance`: it names the CYFR the
-  sign-in was made at, so a ticket minted at one CYFR is found, and taken,
+  The cache key of a sign-in's ticket at `instance`: a CYFR's cache row,
+  its CYFR's id first, so a ticket minted at one CYFR is found, and taken,
   at no other's address.
   """
   @spec ticket_key(Prima.Instance.t(), String.t()) ::
-          {:login_passkey_ticket, String.t(), String.t()}
+          {String.t(), {:login_passkey_ticket, String.t()}}
   def ticket_key(%Prima.Instance{id: id}, ticket) when is_binary(ticket),
-    do: {:login_passkey_ticket, id, ticket}
+    do: {id, {:login_passkey_ticket, ticket}}
 
   defp same_browser?(conn, %{browser_binding: binding}) when is_binary(binding) do
     case get_session(conn, "_csrf_token") do
