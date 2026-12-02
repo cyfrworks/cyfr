@@ -11,7 +11,7 @@ defmodule Cyfr.BusTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Bus
-  alias Cyfr.Bus.{Execution, Notify, Ping, Progress, RoomInView, Session}
+  alias Cyfr.Bus.{Execution, Notify, Ping, Progress, RoomInView, Session, VaultEntry}
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
   defp actor(athanor_id), do: Prima.Actor.in_athanor(instance(), athanor_id)
@@ -42,8 +42,8 @@ defmodule Cyfr.BusTest do
   ]
 
   describe "the tenant prefix" do
-    test "is tenant:<athanor_id>:, taken from the actor" do
-      assert Bus.prefix(actor("ath_1")) == "tenant:ath_1:"
+    test "is i:<instance_id>:tenant:<athanor_id>:, taken from the actor" do
+      assert Bus.prefix(actor("ath_1")) == "i:" <> instance().id <> ":tenant:ath_1:"
     end
 
     test "an actor with a nil or empty athanor raises rather than routing somewhere" do
@@ -60,8 +60,8 @@ defmodule Cyfr.BusTest do
       end
     end
 
-    test "anything but an actor raises" do
-      for other <- [nil, "ath_1", %{athanor_id: "ath_1"}] do
+    test "anything but an actor of a CYFR raises" do
+      for other <- [nil, "ath_1", %{athanor_id: "ath_1"}, %{actor("ath_1") | instance: nil}] do
         assert_raise ArgumentError, fn -> Bus.prefix(other) end
       end
     end
@@ -69,13 +69,18 @@ defmodule Cyfr.BusTest do
     test "every tenant topic carries it, and two athanors never share one" do
       for fun <- @tenant_1 do
         topic = apply(Bus, fun, [actor("ath_1")])
-        assert String.starts_with?(topic, "tenant:ath_1:"), "#{fun}/1 is not tenant-prefixed"
+
+        assert String.starts_with?(topic, Bus.prefix(actor("ath_1"))),
+               "#{fun}/1 is not tenant-prefixed"
+
         refute topic == apply(Bus, fun, [actor("ath_2")])
       end
 
       for {fun, subject} <- @tenant_2 do
         topic = apply(Bus, fun, [actor("ath_1"), subject])
-        assert String.starts_with?(topic, "tenant:ath_1:"), "#{fun}/2 is not tenant-prefixed"
+
+        assert String.starts_with?(topic, Bus.prefix(actor("ath_1"))),
+               "#{fun}/2 is not tenant-prefixed"
       end
     end
 
@@ -108,7 +113,10 @@ defmodule Cyfr.BusTest do
             Bus.shares(),
             Bus.file_offers("user_1")
           ] do
-        refute String.starts_with?(topic, "tenant:"), "#{topic} should be global"
+        # Neither a CYFR's head nor a tenant's: the bus puts the CYFR on
+        # as the topic reaches PubSub (`subscribe_global/2`).
+        refute String.starts_with?(topic, "i:"), "#{topic} should be global"
+        refute String.contains?(topic, "tenant:"), "#{topic} should be global"
       end
     end
 
@@ -392,13 +400,108 @@ defmodule Cyfr.BusTest do
     end
   end
 
+  # A and B hold the same athanor id: each tenant topic is one CYFR's, so
+  # one process subscribed to both hears each message once, on its CYFR's
+  # topic and naming that CYFR, and B's unsubscription leaves A's.
+  describe "a tenant topic" do
+    test "is one CYFR's: a subscriber of A's and B's hears each message once" do
+      a = actor("ath_twin")
+
+      b =
+        Prima.Actor.in_athanor(
+          %Prima.Instance{
+            id: Prima.Instance.new_id(),
+            activation: Prima.Instance.new_activation()
+          },
+          "ath_twin"
+        )
+
+      a_instance = a.instance
+      b_instance = b.instance
+
+      refute Bus.vault_entries(a) == Bus.vault_entries(b)
+      assert {:error, :cross_tenant} = Bus.subscribe(b, Bus.vault_entries(a))
+
+      :ok = Bus.subscribe(a, Bus.vault_entries(a))
+      :ok = Bus.subscribe(b, Bus.vault_entries(b))
+
+      :ok = Bus.broadcast(a, Bus.vault_entries(a), VaultEntry.new(a, :removed, name: "a"))
+      assert_receive %VaultEntry{instance: ^a_instance, name: "a"}
+      refute_received %VaultEntry{}
+
+      :ok = Bus.broadcast(b, Bus.vault_entries(b), VaultEntry.new(b, :removed, name: "b"))
+      assert_receive %VaultEntry{instance: ^b_instance, name: "b"}
+      refute_received %VaultEntry{}
+
+      :ok = Bus.unsubscribe(b, Bus.vault_entries(b))
+      :ok = Bus.broadcast(b, Bus.vault_entries(b), VaultEntry.new(b, :removed, name: "b"))
+      refute_received %VaultEntry{}
+
+      :ok = Bus.broadcast(a, Bus.vault_entries(a), VaultEntry.new(a, :removed, name: "a"))
+      assert_receive %VaultEntry{instance: ^a_instance}
+      refute_received %VaultEntry{}
+
+      :ok = Bus.unsubscribe(a, Bus.vault_entries(a))
+    end
+
+    test "is refused for an actor of no CYFR" do
+      a = actor("ath_twin")
+      nowhere = %Prima.Actor{a | instance: nil}
+
+      assert {:error, :cross_tenant} = Bus.subscribe(nowhere, Bus.vault_entries(a))
+      assert Registry.keys(Cyfr.PubSub, self()) == []
+    end
+  end
+
+  # A and B hold the same schedule id: the section its publishers read and
+  # broadcast under is one CYFR's, so A holding it makes B's wait for
+  # nothing, while A's own next holder still waits.
+  describe "a schedule's publication lock" do
+    test "held at A leaves B's same schedule id free" do
+      a = instance()
+
+      b = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      parent = self()
+
+      holder =
+        Task.async(fn ->
+          Cyfr.Bus.Schedules.serialized(a, "sch_twin", fn ->
+            send(parent, :held)
+
+            receive do
+              :release -> :held_ran
+            end
+          end)
+        end)
+
+      assert_receive :held
+
+      at_b = Task.async(fn -> Cyfr.Bus.Schedules.serialized(b, "sch_twin", fn -> :b_ran end) end)
+      assert {:ok, :b_ran} = Task.yield(at_b, 2_000)
+
+      at_a = Task.async(fn -> Cyfr.Bus.Schedules.serialized(a, "sch_twin", fn -> :a_ran end) end)
+      assert Task.yield(at_a, 200) == nil
+
+      send(holder.pid, :release)
+      assert Task.await(holder) == :held_ran
+      assert Task.await(at_a) == :a_ran
+    end
+  end
+
   describe "a tenant subscribe" do
     test "to another tenant's topic is refused" do
       assert {:error, :cross_tenant} =
                Bus.subscribe(actor("ath_a"), Bus.executions(actor("ath_b")))
 
       assert {:error, :cross_tenant} = Bus.subscribe(actor("ath_a"), Bus.sessions())
-      assert {:error, :cross_tenant} = Bus.subscribe(actor("ath_a"), "tenant:ath_a:not_a_topic")
+
+      assert {:error, :cross_tenant} =
+               Bus.subscribe(actor("ath_a"), Bus.prefix(actor("ath_a")) <> "not_a_topic")
+
       assert Registry.keys(Cyfr.PubSub, self()) == []
     end
   end

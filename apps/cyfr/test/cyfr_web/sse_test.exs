@@ -4,7 +4,8 @@
 defmodule CyfrWeb.SSETest do
   @moduledoc """
   The stream slots every SSE surface shares (`CyfrWeb.SSE.claim_slot/3`):
-  counted per credential under each surface's own tag and setting, a
+  counted per CYFR and credential under each surface's own tag and
+  setting, a
   released slot free at once, a connection process reused for another
   request counted once, and two claims made at once reserved one after the
   other under the key's lock, so only one takes the last slot.
@@ -20,6 +21,11 @@ defmodule CyfrWeb.SSETest do
   # The MCP subscription surface's tag and setting (`Emissary.Web.McpController`).
   @listen_tag :mcp_listen
   @listen_limit :mcp_subscription_max_concurrent
+
+  setup_all do
+    Cyfr.Test.Instances.open_b!()
+    :ok
+  end
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -55,6 +61,27 @@ defmodule CyfrWeb.SSETest do
 
     assert :ok = SSE.release_slot(@listen_tag, ctx)
     assert :ok = SSE.claim_slot(@listen_tag, ctx, @listen_limit)
+  end
+
+  # B holds the same athanor, person and session ids, and the same limit
+  # in its own settings: each CYFR's slots are its own budget.
+  test "a credential at its limit in A leaves B's same credential its own budget",
+       %{ctx: ctx} = tags do
+    b = Cyfr.Test.Instances.b()
+    _owner = Arca.Test.Sandbox.owner!(b, tags)
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(b)
+    {:ok, _next} = Arca.PlatformSettings.put(b, "#{@listen_limit}", 1, revision, "test")
+    Arca.PlatformSettings.invalidate(b, "#{@listen_limit}")
+    at_b = %{ctx | instance: b}
+
+    assert :ok = SSE.claim_slot(@listen_tag, ctx, @listen_limit)
+    assert {:error, :stream_limit} = SSE.claim_slot(@listen_tag, ctx, @listen_limit)
+
+    assert :ok = SSE.claim_slot(@listen_tag, at_b, @listen_limit)
+    assert {:error, :stream_limit} = SSE.claim_slot(@listen_tag, at_b, @listen_limit)
+
+    assert :ok = SSE.release_slot(@listen_tag, at_b)
+    assert {:error, :stream_limit} = SSE.claim_slot(@listen_tag, ctx, @listen_limit)
   end
 
   test "a connection process reused for another request counts once", %{ctx: ctx} do

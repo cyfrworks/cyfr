@@ -11,10 +11,10 @@ defmodule Cyfr.Bus.Schedules do
   which carries firings.
 
   A publisher builds the payload from the stored row (`row_fields/1`) and
-  reads and broadcasts it under the schedule's one lock (`serialized/2`),
-  so the announcements of one schedule made on a node leave in the order
-  of their reads and none carries an older row after a newer one. The
-  lock orders nothing between two members.
+  reads and broadcasts it under the schedule's one lock (`serialized/3`),
+  so the announcements of one schedule leave in the order of their reads
+  and none carries an older row after a newer one. The lock is its CYFR's
+  schedule's: another CYFR's schedule of the same id never waits on it.
 
   `instance` is the opening of the CYFR the message is about; `Cyfr.Bus`
   sets it as it publishes, from the actor or the instance it is given.
@@ -84,10 +84,12 @@ defmodule Cyfr.Bus.Schedules do
   end
 
   @doc """
-  `fun` run under the lock every publisher of `schedule_id`'s payload
-  reads its row and broadcasts under, on this node.
+  `fun` run under the lock every publisher of `instance`'s schedule
+  `schedule_id` reads its row and broadcasts under. The lock is that
+  CYFR's: another CYFR's schedule of the same id never waits on it.
   """
-  @spec serialized(String.t(), (-> term())) :: term()
-  def serialized(schedule_id, fun) when is_binary(schedule_id) and is_function(fun, 0),
-    do: :global.trans({{__MODULE__, schedule_id}, self()}, fun, [node()])
+  @spec serialized(Prima.Instance.t(), String.t(), (-> term())) :: term()
+  def serialized(%Prima.Instance{id: instance_id}, schedule_id, fun)
+      when is_binary(schedule_id) and is_function(fun, 0),
+      do: :global.trans({{__MODULE__, instance_id, schedule_id}, self()}, fun, [node()])
 end
