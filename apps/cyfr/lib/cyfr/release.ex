@@ -282,6 +282,11 @@ defmodule Cyfr.Release do
       :database_error ->
         "CYFR #{id}'s database at #{database} did not answer; nothing was changed. Run this again."
 
+      {:half_made, _sentence} ->
+        "The file at #{database} holds no CYFR: it holds only the record of its migrations, " <>
+          "left when the making of the file stopped before it finished; nothing was changed. " <>
+          "Remove it: the next start of CYFR makes the file afresh."
+
       {:not_released, _answer} ->
         "The task ran on CYFR #{id}'s database at #{database}, but its hold on the file " <>
           "could not be given up: the hold runs out by itself within 15 seconds, and a start " <>

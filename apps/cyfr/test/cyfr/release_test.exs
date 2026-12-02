@@ -134,6 +134,8 @@ defmodule Cyfr.ReleaseTest do
                  "#{b.database} holds no CYFR: it holds only the record of its migrations"
 
         assert message =~ "Remove it"
+        refute message =~ "FATAL"
+        assert length(String.split(message, ~r/nothing was changed/i)) == 2
         refute message =~ "Run this again"
         assert File.read!(b.database) == before
       end

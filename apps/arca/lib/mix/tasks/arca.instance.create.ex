@@ -54,5 +54,11 @@ defmodule Mix.Tasks.Arca.Instance.Create do
   end
 
   defp refused({_kind, sentence}) when is_binary(sentence), do: sentence
+
+  defp refused(:unbuilt),
+    do:
+      "it holds no CYFR yet: it was made and never built. " <>
+        "Start CYFR, whose opening builds an empty file, or remove the file."
+
   defp refused(refusal), do: inspect(refusal)
 end

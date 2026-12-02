@@ -102,16 +102,17 @@ defmodule Arca.Instance.Offline do
 
   @doc """
   Make the CYFR `instance_id`'s file at `target.database`, where none
-  exists: the file is created exclusively, so of two creators one makes it
-  and the other is refused `{:error, :exists}`; then it is migrated, its
-  schema and tenant roster checked and the id recorded
-  (`Arca.Instance.check_file/3`, as an opening of a fresh file does). A
-  file this call made and could not
-  finish is removed again, so the next call starts from nothing.
+  exists: the file is created exclusively, so of two creators one makes it;
+  then it is migrated, its schema and tenant roster checked and the id
+  recorded (`Arca.Instance.check_file/3`, as an opening of a fresh file
+  does). A file this call made and could not finish is removed again, so
+  the next call starts from nothing.
 
-  A file already at the path is left as it is: one that holds no table is
-  refused `:unbuilt`, a half-made one `{:half_made, sentence}`
-  (`Arca.Instance.built/1`), and any other `:exists`.
+  A file already at the path, the other creator's among them, is left as
+  it is and refused as it stands when this call finds it
+  (`Arca.Instance.built/1`): `:unbuilt` for one that holds no table yet,
+  `{:half_made, sentence}` for one holding only the migrations' ledger,
+  and `:exists` for any other.
   """
   @spec create(Target.t(), Prima.Instance.id()) ::
           :ok
