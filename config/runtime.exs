@@ -82,8 +82,7 @@ if config_env() != :test do
   # service can authenticate to this server, so no reagent runs, and the
   # boot says so. A `mix` boot is no exception: it runs CYFR alone, and its
   # runtime is a container holding a key derived from this root
-  # (CONTRIBUTING.md, "Running from source"). This file never evaluates
-  # for the `locus` release, which `config/locus_runtime.exs` configures.
+  # (CONTRIBUTING.md, "Running from source").
   worker_root =
     case env_str.("CYFR_LOCUS_RUNTIME_ROOT", nil) do
       nil ->

@@ -318,6 +318,7 @@ defmodule Emissary.Web.DeviceChannel do
       is recorded or acted on.
   """
   @type state :: %{
+          instance: Prima.Instance.t(),
           ctx: Context.t(),
           client: Context.t() | nil,
           cert: DeviceCert.t() | nil,
@@ -345,18 +346,19 @@ defmodule Emissary.Web.DeviceChannel do
   @impl true
   def child_spec(_opts), do: :ignore
 
-  # The connect is the channel's join: a route that reaches no live CYFR
-  # (`CyfrWeb.Ingress.acquire_connect/1`) is refused here, before any
-  # state is built.
+  # The connect is the channel's join, admitted as a request is
+  # (`CyfrWeb.Ingress.admit_connect/1`): the channel's process holds a
+  # ticket of its CYFR's gate for its life and keeps the instance it was
+  # admitted for; a refusal is refused here, before any state is built.
   @impl true
   def connect(%{connect_info: connect_info}) do
-    case CyfrWeb.Ingress.acquire_connect(connect_info) do
-      {:ok, _instance} -> {:ok, joined(connect_info)}
+    case CyfrWeb.Ingress.admit_connect(connect_info) do
+      {:ok, instance} -> {:ok, joined(connect_info, instance)}
       {:error, _refusal} -> :error
     end
   end
 
-  defp joined(connect_info) do
+  defp joined(connect_info, instance) do
     ctx =
       Context.build(
         request_id: Prima.UUID7.request_id(),
@@ -367,6 +369,7 @@ defmodule Emissary.Web.DeviceChannel do
       )
 
     %{
+      instance: instance,
       ctx: ctx,
       client: nil,
       cert: nil,

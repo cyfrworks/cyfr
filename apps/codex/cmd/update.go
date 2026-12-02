@@ -116,10 +116,12 @@ var (
 
 const (
 	// rosterExpr reads the database's live slots through the running
-	// cyfr's own node, beside that node's boot, so a slot another boot
-	// holds is a server outside this stack, a successor that took this
-	// node's own row over included.
-	rosterExpr = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{boot: Prima.Boot.id(), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
+	// cyfr's own node, beside the activation of the CYFR that node has open
+	// (Cyfr.Instances.open_instances/0), which owns the lease it holds: a
+	// slot another owner holds is a server outside this stack, a successor
+	// that took this node's own row over included. With no CYFR open the
+	// activation is null and the read refuses.
+	rosterExpr = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{activation: Enum.find_value(Cyfr.Instances.open_instances(), & &1.activation), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
 	// liveSlotsExpr reads the live slots offline, in a container of the old
 	// image with nothing of the stack running; Cyfr.Release.live_slots/0
 	// raises on any error, so an answer is a read.
@@ -2628,7 +2630,8 @@ func markedLine(output, marker string) (string, error) {
 }
 
 // readRoster reads the database's live slots through the running cyfr's
-// own node and refuses while one is held by another boot than that node's,
+// own node and refuses while one is held by another owner than the
+// activation of the CYFR that node has open,
 // whatever its release or node name: one server runs on a database, and one this
 // update does not stop could write it during the snapshot.
 func (u *updater) readRoster() error {
@@ -2645,16 +2648,16 @@ func (u *updater) readRoster() error {
 		return fmt.Errorf("cyfr update could not read the roster of live slots through the running cyfr (%v); nothing was changed", err)
 	}
 	var answer struct {
-		Boot    string        `json:"boot"`
-		Release string        `json:"release"`
-		Slots   *[]rosterSlot `json:"slots"`
+		Activation string        `json:"activation"`
+		Release    string        `json:"release"`
+		Slots      *[]rosterSlot `json:"slots"`
 	}
 	payload, err := markedLine(output, "CYFR_ROSTER=")
 	if err == nil {
 		err = json.Unmarshal([]byte(payload), &answer)
 	}
-	if err == nil && (answer.Boot == "" || answer.Slots == nil) {
-		err = errors.New("no boot or no slots")
+	if err == nil && (answer.Activation == "" || answer.Slots == nil) {
+		err = errors.New("no open CYFR's activation or no slots")
 	}
 	if err != nil {
 		return fmt.Errorf("The roster of live slots did not read (%v); cyfr update reads no answer as an empty roster, and nothing was changed", err)
@@ -2666,7 +2669,7 @@ func (u *updater) readRoster() error {
 	}
 	var foreign []rosterSlot
 	for _, slot := range *answer.Slots {
-		if slot.Owner == nil || *slot.Owner != answer.Boot {
+		if slot.Owner == nil || *slot.Owner != answer.Activation {
 			foreign = append(foreign, slot)
 		}
 	}

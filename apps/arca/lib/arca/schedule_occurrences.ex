@@ -112,10 +112,11 @@ defmodule Arca.ScheduleOccurrences do
   `(schedule_id, scheduled_for)` stands behind both.
 
   Every row, a schedule's and a feed's alike, is claimed only under the
-  server's live slot: the slot is checked inside the claim's locking
-  transaction before the cursor moves (`Arca.CronSchedule.slot_fence/0`),
-  so a server that lost its slot, even while it waited for the
-  transaction's write lock, is answered
+  server's live slot, and only for its owner: the slot is checked inside
+  the claim's locking transaction before the cursor moves, and
+  `claimant` must be its owner (`Arca.ControlPlane.claimant!/1`), so a
+  server that lost its slot, even while it waited for the transaction's
+  write lock, and a claimant of another opening are answered
   `{:error, :not_owner}` with the cursor unmoved and no occurrence
   written.
   """
@@ -150,8 +151,10 @@ defmodule Arca.ScheduleOccurrences do
         # lock moves nothing.
         lock_schedule(athanor_id, id)
 
-        with {:error, reason} <- Arca.CronSchedule.slot_fence(),
-             do: Arca.Repo.rollback(reason)
+        # The claimant is the owner of the slot verified here, or the
+        # claim is refused: a scheduler that read an ended opening's
+        # activation before a reopening claims nothing for it.
+        claimant = Arca.ControlPlane.claimant!(claimant)
 
         row = due_row(athanor_id, id, due_for, now) || Arca.Repo.rollback(:held)
         horizon = DateTime.add(now, -bound_ms, :millisecond)
@@ -984,23 +987,36 @@ defmodule Arca.ScheduleOccurrences do
   read under: the loser matches nothing and is answered `:held`. The
   claim's clock moves with it, so the winner's re-run is not itself
   abandoned on the next pass.
+
+  `claimant` must be the owner of the server's slot, verified in the same
+  locking transaction (`Arca.ControlPlane.claimant!/1`): a server that
+  lost its slot, or a claimant of another opening, takes nothing,
+  `{:error, :not_owner}`.
   """
   @spec recover(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
-          :ok | :held | {:error, :no_athanor | :database_error}
+          :ok | :held | {:error, :not_owner | :no_athanor | :database_error}
   def recover(%Prima.Actor{athanor_id: athanor_id}, occurrence_id, previous, claimant)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(previous) and
              is_binary(claimant) do
     Errors.with_db_rescue("ScheduleOccurrences.recover", fn ->
-      from(o in ScheduleOccurrence,
-        where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
-        where: o.state == "claimed" and o.claimed_by == ^previous
-      )
-      |> Arca.Repo.update_all(
-        set: [claimed_by: claimant, claimed_at: Arca.ServerMetaStorage.now!()]
-      )
+      Arca.Repo.locking_transaction(fn ->
+        claimant = Arca.ControlPlane.claimant!(claimant)
+
+        from(o in ScheduleOccurrence,
+          where: o.athanor_id == ^athanor_id and o.id == ^occurrence_id,
+          where: o.state == "claimed" and o.claimed_by == ^previous
+        )
+        |> Arca.Repo.update_all(
+          set: [claimed_by: claimant, claimed_at: Arca.ServerMetaStorage.now!()]
+        )
+        |> case do
+          {1, _} -> :ok
+          {0, _} -> :held
+        end
+      end)
       |> case do
-        {1, _} -> :ok
-        {0, _} -> :held
+        {:ok, answer} -> answer
+        {:error, :not_owner} -> {:error, :not_owner}
       end
     end)
   end

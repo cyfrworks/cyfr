@@ -80,7 +80,11 @@ defmodule Opus.Programs.Box do
       owner and the service's lifetime. A template naming an attach-only
       entry refuses the sync `:disclosure_refused` before any entry is
       unsealed. The service admits the version and answers at once: nothing
-      starts until a holder opens a session, so the grant is answered then;
+      starts until a holder opens a session, so the grant is answered then.
+      A version the service answers `lapsed` (its lease ran out unrenewed)
+      is released, and once that release has landed, after any close of
+      the owner still out, the same version is synced again, its waiters
+      answered by that sync; a second lapse in a row is refused;
     * `renew` every third of the lease for every live owner whose row still
       passes the fence; an owner that fails the fence is released, an owner
       the service no longer knows has its epoch raised, and either way its
@@ -126,9 +130,12 @@ defmodule Opus.Programs.Box do
   a session open of it waits for that sync's answer, so the service never
   admits a session by a ceiling it has not confirmed.
 
-  Nothing is sent, and no claim renewed, while this member does not hold its
-  slot (`Arca.ControlPlane.held?/0`) or its generation cannot be
-  read.
+  Nothing is sent, and no claim renewed, while no opening acts
+  (`Arca.ControlPlane.owner/0`) or its generation cannot be read. A claim
+  held for an opening that no longer acts is never renewed: the box lives
+  across openings, and the claims it cached for an ended one are lost to
+  it, so the owners under them stand down and the next sync takes the
+  claim for the opening that acts.
 
   A refusal is its code (`Prima.LocusBackends.classes/0`) as an atom, except
   that a bad signature is `:backends_refused_signature`, an unavailable
@@ -881,7 +888,10 @@ defmodule Opus.Programs.Box do
           # The athanor ceiling the service last confirmed for this owner,
           # and the session opens waiting for it to be the one read.
           ceiling: :unconfirmed,
-          parked: []
+          parked: [],
+          # Whether its sync was answered lapsed and its version released
+          # to be synced again (settle_job/4), once until a sync lands.
+          relapsed?: false
         })
     end
   end
@@ -1048,7 +1058,7 @@ defmodule Opus.Programs.Box do
   # ============================================================================
 
   defp plane_generation(state) do
-    if Arca.ControlPlane.held?() do
+    if match?({:ok, _activation}, Arca.ControlPlane.owner()) do
       case state.generation_source.() do
         {:ok, generation} when is_integer(generation) and generation > 0 -> {:ok, generation}
         :none -> {:ok, 1}
@@ -1215,8 +1225,11 @@ defmodule Opus.Programs.Box do
     state
   end
 
-  defp refuse(state, {:release}, _reason),
-    do: reply_release_waiters(state, Map.keys(state.release_waiters))
+  defp refuse(state, {:release}, reason) do
+    state
+    |> reply_release_waiters(Map.keys(state.release_waiters))
+    |> lapse_unreleased(Map.keys(state.releases), reason)
+  end
 
   defp refuse(state, {:home, hkey}, reason), do: home_failed(state, hkey, reason)
 
@@ -1284,6 +1297,11 @@ defmodule Opus.Programs.Box do
   defp prepare({:sync, key}, state) do
     case state.owners[key] do
       nil ->
+        :skip
+
+      # A lapsed version is synced again only once its release has landed
+      # (settle_job/4), which a close of the owner still out holds back.
+      %{relapsed?: true} when is_map_key(state.releases, key) ->
         :skip
 
       entry ->
@@ -1508,9 +1526,16 @@ defmodule Opus.Programs.Box do
          ) do
       {:ok, claim} -> {:ok, claim}
       {:busy, _peers} -> {:error, :claimed_elsewhere}
+      # The owner read for this job no longer acts: as with no owner.
+      {:error, :not_owner} -> {:error, :claim_unavailable}
       {:error, :database_error} -> {:error, :claim_unavailable}
     end
   end
+
+  # A claim taken for an opening that no longer acts is that opening's,
+  # never this one's: it is not renewed, whatever its lease says.
+  defp keep_claim({_key, %{owner: owner}}, %{claim_owner: acting}) when owner != acting,
+    do: :lost
 
   defp keep_claim({key, claim}, spec) do
     case JobClaims.renew(claim, spec.claim_lease_ms) do
@@ -1527,6 +1552,8 @@ defmodule Opus.Programs.Box do
     case JobClaims.claim(@claim_kind, claim_key(key), spec.claim_owner, spec.claim_lease_ms) do
       {:ok, claim} -> {:ok, claim}
       {:busy, _peers} -> :lost
+      # The opening the claim was kept for no longer acts: not this one's.
+      {:error, :not_owner} -> :lost
       {:error, :database_error} -> :unverified
     end
   end
@@ -1849,6 +1876,7 @@ defmodule Opus.Programs.Box do
         entry = %{
           entry
           | live?: true,
+            relapsed?: false,
             generation: spec.generation,
             names: names,
             packs: packs,
@@ -1895,6 +1923,18 @@ defmodule Opus.Programs.Box do
       _entry when reason == :stale_boot ->
         enqueue(state, {:sync, key})
 
+      # The service holds this version lapsed: its lease ran out with no
+      # renewal (a machine that slept, a controller held past it). Its
+      # release retires it there, and the same version, synced once that
+      # release has landed, is admitted afresh, its waiters answered by
+      # that sync: no holder, claim or epoch moves. A second lapse in a
+      # row is refused as any other.
+      %{relapsed?: false} = entry when reason == :lapsed ->
+        state
+        |> put_owner(key, %{entry | relapsed?: true, live?: false})
+        |> pend_release(key, spec.epoch)
+        |> enqueue_release()
+
       entry ->
         log_failure("sync", result)
         Enum.each(entry.waiters, &GenServer.reply(&1, {:error, reason}))
@@ -1940,6 +1980,7 @@ defmodule Opus.Programs.Box do
   defp settle_job(state, {:release}, spec, :nothing_to_release),
     do: reply_release_waiters(state, Map.keys(spec.releases))
 
+  # A lapsed owner whose release landed is synced again now.
   defp settle_job(state, {:release}, spec, {:http, 200, _boot, %{released: _released}}) do
     releases =
       Enum.reduce(spec.releases, state.releases, fn {key, epoch}, acc ->
@@ -1949,12 +1990,25 @@ defmodule Opus.Programs.Box do
         end
       end)
 
-    reply_release_waiters(%{state | releases: releases}, Map.keys(spec.releases))
+    state = reply_release_waiters(%{state | releases: releases}, Map.keys(spec.releases))
+
+    for {key, %{relapsed?: true}} <- state.owners,
+        is_map_key(spec.releases, key) and not is_map_key(releases, key),
+        reduce: state do
+      state -> enqueue(state, {:sync, key})
+    end
   end
 
+  # A release refused for a boot the service no longer runs is followed by
+  # the hello and its reconcile, which retires a lapsed owner too.
   defp settle_job(state, {:release}, spec, result) do
-    if refusal(result) != :stale_boot, do: log_failure("release", result)
-    reply_release_waiters(state, Map.keys(spec.releases))
+    reason = refusal(result)
+    if reason != :stale_boot, do: log_failure("release", result)
+    state = reply_release_waiters(state, Map.keys(spec.releases))
+
+    if reason == :stale_boot,
+      do: state,
+      else: lapse_unreleased(state, Map.keys(spec.releases), reason)
   end
 
   # A home message the service answered settles the callers that waited
@@ -2127,6 +2181,16 @@ defmodule Opus.Programs.Box do
        do: state |> pend_release(key, spec.epoch) |> enqueue_release()
 
   defp release_unanswered(state, _key, _spec, _result), do: state
+
+  # A lapsed owner's sync waits for its release (prepare/2): one that fails
+  # or is never sent refuses that sync's waiters, as a refused sync does.
+  defp lapse_unreleased(state, keys, reason) do
+    Enum.reduce(keys, state, fn key, state ->
+      if match?(%{relapsed?: true}, state.owners[key]),
+        do: refuse(state, {:sync, key}, reason),
+        else: state
+    end)
+  end
 
   defp reply_release_waiters(state, keys) do
     {waiting, rest} = Map.split(state.release_waiters, keys)

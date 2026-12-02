@@ -185,9 +185,10 @@ defmodule Sanctum.OAuth.RefreshLock do
         JobClaims.release(claim)
       end
     else
-      # No opening: the store that holds the claim and the bundle is not
-      # open, and nothing is refreshed.
-      :none ->
+      # No opening acts, or the one read here ended before the claim: the
+      # store that holds the claim and the bundle is not this opening's,
+      # and nothing is refreshed.
+      refused when refused in [:none, {:error, :not_owner}] ->
         {:done, {:error, :database_error}}
 
       {:busy, _peer} ->

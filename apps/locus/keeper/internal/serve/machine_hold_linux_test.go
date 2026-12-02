@@ -86,7 +86,7 @@ func (k *vmKeeper) ending(m *machine) bool {
 func TestAVMHeldForAFoldersOperationIsNotAskedToGiveWay(t *testing.T) {
 	k, fa, fb := twoIdleVMs(t)
 	open := gateResets(t, k)
-	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1"})
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 	guestAsked(t, k, protocol.TypeHomeReset)
 	k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-c", Kind: "program", Athanor: "ath_c", Subject: "mcp_c"})
 	vmEventually(t, "b's idle VM's end for c's start", fb.ended)
@@ -189,7 +189,7 @@ func TestAHeldVMEndsNotIdleAndRestsFromItsOperationsEnd(t *testing.T) {
 	m.idleSince = now().Add(-2 * time.Hour)
 	k.s.mu.Unlock()
 	open := gateResets(t, k)
-	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1"})
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 	guestAsked(t, k, protocol.TypeHomeReset)
 	k.s.endIdleMachines()
 	if k.ending(m) {
@@ -227,7 +227,7 @@ func TestAFoldersOperationIsRefusedWhileItsPersonsVMWaitsForRoom(t *testing.T) {
 			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypePlace, ID: "p-s1", Kind: "program", Athanor: "ath_a", Subject: "mcp_s1"})
 		}},
 		"another operation on their folders": {383 << 20, func(k *vmKeeper) {
-			go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r0", Home: "vlt_a2"})
+			go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r0", Home: "vlt_a2", Athanor: "ath_a"})
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -250,7 +250,7 @@ func TestAFoldersOperationIsRefusedWhileItsPersonsVMWaitsForRoom(t *testing.T) {
 				defer k.s.mu.Unlock()
 				return m != nil && m.places == 1
 			})
-			go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1"})
+			go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeReset, ID: "r1", Home: "vlt_a1", Athanor: "ath_a"})
 			if m := k.next(t); m["id"] != "r1" || m["type"] != "error" || m["code"] != protocol.CodeCapacity {
 				t.Fatalf("an operation while its person's VM waits for room answered %v", m)
 			}
@@ -288,7 +288,7 @@ func TestAFoldersRefusalQuotesTheGuestsCode(t *testing.T) {
 		return nil, false
 	}
 	k.guest.mu.Unlock()
-	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "vlt_a1"); m["type"] != "error" {
+	if m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1"); m["type"] != "error" {
 		t.Fatalf("a refused reset answered %v", m)
 	}
 	said := log.lines("FORGED by the guest")
@@ -317,7 +317,7 @@ func TestAResetTheGuestAnswersRetiredIsAReset(t *testing.T) {
 		return nil, false
 	}
 	k.guest.mu.Unlock()
-	m := k.homeOp(t, protocol.TypeHomeReset, "r1", "vlt_a1")
+	m := k.homeOp(t, protocol.TypeHomeReset, "r1", "ath_a", "vlt_a1")
 	if m["type"] != "home_made" || m["id"] != "r1" {
 		t.Fatalf("a reset the guest answered retired answered %v, want home_made", m)
 	}
@@ -335,16 +335,16 @@ func TestEveryLineThatAnswersNoRequestSpendsItsGuestsBudget(t *testing.T) {
 	pad := strings.Repeat("x", protocol.MaxLineBytes-256)
 	for name, lines := range map[string]func(guest string) []string{
 		"a line that does not read": func(string) []string {
-			junk := `{"v":10,"type":"exited","pad":"` + pad
+			junk := `{"v":11,"type":"exited","pad":"` + pad
 			return []string{junk, junk}
 		},
 		"a session's exit": func(guest string) []string {
-			exit := `{"v":10,"type":"exited","spawn_id":"` + guest + `","code":0,"pad":"` + pad + `"}`
+			exit := `{"v":11,"type":"exited","spawn_id":"` + guest + `","code":0,"pad":"` + pad + `"}`
 			return []string{exit, exit}
 		},
 		"a session's release": func(guest string) []string {
-			return []string{`{"v":10,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`,
-				`{"v":10,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`}
+			return []string{`{"v":11,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`,
+				`{"v":11,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -131,8 +131,7 @@ func TestARequestsAuthHeaderIsItsOneHeader(t *testing.T) {
 // A body within its bound is read whole, declared or chunked; one that
 // declares more is refused by its length with none of it read; one that
 // runs past the bound as it is read, whatever its declared length, is over
-// once a byte past it is read; and one whose framing breaks cannot be read
-// (listener_test.exs:1131-1146).
+// once a byte past it is read; and one whose framing breaks cannot be read.
 func TestABodyIsReadWithinItsBoundOrRefusedByItsLengthOrAsItRunsPast(t *testing.T) {
 	const max = 16
 	addr := serve(t, func(w http.ResponseWriter, r *http.Request) {

@@ -1004,9 +1004,10 @@ defmodule Arca.CronSchedule do
   # the kind of the row it writes: the server's slot, read now and
   # verified inside the caller's locking transaction, after the caller's
   # read of its row and before anything is written. The generic writers
-  # here and `Arca.ScheduleOccurrences.claim/3` use it, so a server that
+  # here and `Arca.ScheduleOccurrences`' ends use it, so a server that
   # lost its slot records no run or error on any row, writes no feed's
-  # row and claims no occurrence.
+  # row and ends no occurrence; a claim names its claimant and is fenced
+  # by `Arca.ControlPlane.claimant!/1` instead.
   @spec slot_fence() :: :ok | {:error, :not_owner}
   def slot_fence do
     with {:ok, slot} <- Arca.ControlPlane.member_slot(), do: held(slot)

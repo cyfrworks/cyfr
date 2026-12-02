@@ -39,6 +39,16 @@ defmodule Arca.SchemaFingerprintTest do
     assert message =~ "records no schema fingerprint"
   end
 
+  test "a fingerprint that cannot be read is refused as unread, never as a schema to recreate" do
+    # Inside the case's sandbox, which rolls the rename back.
+    Arca.Repo.query!("ALTER TABLE server_meta RENAME TO server_meta_aside")
+
+    assert {:error, message} = SchemaFingerprint.verify("/data/cyfr.db")
+    assert message =~ "the schema fingerprint of /data/cyfr.db could not be read"
+    refute message =~ "Delete"
+    refute message =~ "upgrade path"
+  end
+
   test "the storage projection tables are the fingerprinted baseline's, with their constraints" do
     [baseline] =
       Path.wildcard(Path.expand("../../priv/repo/migrations/*_baseline.exs", __DIR__))

@@ -198,10 +198,10 @@ defmodule Cyfr.Instances.Lease do
         :ok
 
       others ->
-        raise "[Cyfr] FATAL: this server is connected to other Erlang nodes " <>
+        raise "[Cyfr] FATAL: this server is connected to other Erlang runtimes " <>
                 "(#{length(others)} in total). A CYFR server runs alone and is never " <>
-                "distributed: a connected node would receive every event this server " <>
-                "broadcasts. Start it without connecting it to another node."
+                "distributed: a connected runtime would receive every event this server " <>
+                "broadcasts. Start it without connecting it to another Erlang runtime."
     end
   end
 end

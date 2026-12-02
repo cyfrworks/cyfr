@@ -57,15 +57,13 @@ type Role struct {
 // role that keeps none, and Answering, the one count its answers draw on)
 // and the runtime's uncounted figures, none for another role (one pinned
 // fetch's transport read, the larger read a fetch takes with its count's
-// room, the most of a fetch's head the HTTP client reads, the freed
-// segments its VM keeps).
+// room, the most of a fetch's head the HTTP client reads).
 type Memory struct {
 	Unread              *uint64 `json:"unread"`
 	Answering           uint64  `json:"answering"`
 	FetchReadBytes      *uint64 `json:"fetch_read_bytes"`
 	FetchReadAheadBytes *uint64 `json:"fetch_read_ahead_bytes"`
 	FetchHeadBytes      *uint64 `json:"fetch_head_bytes"`
-	FreedSegmentsBytes  *uint64 `json:"freed_segments_bytes"`
 }
 
 // figure is a figure a row has.
@@ -94,7 +92,6 @@ var Runtime = Role{
 		FetchReadBytes:      figure(65536),
 		FetchReadAheadBytes: figure(262144),
 		FetchHeadBytes:      figure(262144),
-		FreedSegmentsBytes:  figure(69905080),
 	},
 }
 

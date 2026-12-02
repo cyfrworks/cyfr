@@ -22,10 +22,7 @@
 # rules meet routed packets. The containers take the names compose gives
 # them from the project, so a run does not meet a deployed stack on the
 # same host. Its keeper's command is the image's entrypoint but for the
-# ranges the suite chooses and the backends role, which it runs as
-# cyfr-locus's own `role backends`, the Go role, where the image's
-# entrypoint still starts the release for it: every role is then a self
-# role, so the command names no release after `--`.
+# ranges the suite chooses.
 services:
   locus:
     image: ${BACKENDS_IMAGE:?set BACKENDS_IMAGE}

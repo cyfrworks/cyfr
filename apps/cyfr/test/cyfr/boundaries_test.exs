@@ -275,9 +275,9 @@ defmodule Cyfr.BoundariesTest do
       assert found == [],
              """
              An application names a module outside the layers its `mix.exs`
-             declares. `arca` sits at the bottom, `sanctum` above it, the host
-             above both and neither island is declared by anything — so this
-             does not compile in the island builds, whatever the umbrella says.
+             declares. `arca` sits at the bottom, `sanctum` above it and the
+             host above both — so this does not compile in the island builds,
+             whatever the umbrella says.
 
              #{Enum.join(Enum.sort(found), "\n")}
              """
@@ -449,124 +449,6 @@ defmodule Cyfr.BoundariesTest do
         {module, line} <- names,
         module == "Arca.Athanors" or String.starts_with?(module, "Arca.Athanors."),
         do: "#{path}:#{line} names #{module}"
-  end
-
-  describe "the islands" do
-    test "each names only its own modules, the contracts, and its declared dependencies' roots" do
-      contracts = contracts_modules()
-
-      for app <- Boundaries.islands() do
-        row = Boundaries.application!(app)
-        own = row.app |> to_string() |> Macro.camelize()
-
-        outside =
-          for {path, named} <- names(row.lib <> "/**/*.ex"),
-              {name, n} <- named,
-              String.contains?(name, "."),
-              not String.starts_with?(name, own <> "."),
-              not MapSet.member?(contracts, name),
-              not contract_type?(name, contracts),
-              not MapSet.member?(elixir_modules(), name),
-              (name |> String.split(".") |> hd()) not in row.dependency_roots,
-              uniq: true,
-              do: "#{path}:#{n}: #{name}"
-
-        assert outside == [],
-               """
-               #{app} names modules outside its surface. A run's authority, its
-               children, its catalog tools, its rows and its keys are CYFR's: an
-               island asks for them over its wire, and the answer is a host call
-               or a client, never a dependency.
-
-               #{Enum.join(Enum.sort(outside), "\n")}
-               """
-      end
-    end
-
-    test "every rostered root is a module of a dependency the island declares" do
-      for app <- Boundaries.islands() do
-        row = Boundaries.application!(app)
-        known = dependency_modules(app)
-
-        unbacked = for name <- row.dependency_roots, not MapSet.member?(known, name), do: name
-
-        assert unbacked == [],
-               "#{app}'s roster names roots no declared dependency defines: " <>
-                 inspect(unbacked) <> " — remove them, or declare the dependency"
-      end
-    end
-
-    test "every rostered root is still reached" do
-      for app <- Boundaries.islands() do
-        row = Boundaries.application!(app)
-
-        reached =
-          for {_path, named} <- names(row.lib <> "/**/*.ex"),
-              {name, _n} <- named,
-              into: MapSet.new(),
-              do: name |> String.split(".") |> hd()
-
-        stale = Enum.reject(row.dependency_roots, &MapSet.member?(reached, &1))
-
-        assert stale == [],
-               "#{app}'s roster names roots its code no longer reaches: #{inspect(stale)} — " <>
-                 "a standing entry readmits the reach it was written to allow"
-      end
-    end
-  end
-
-  # `Prima.Authority.Blob.Edge` is named for its struct and type: a module
-  # of the contracts, or a type spelled under one (`Prima.HostAPI.renewal`).
-  defp contract_type?(name, contracts) do
-    name
-    |> String.split(".")
-    |> Enum.drop(-1)
-    |> Enum.join(".")
-    |> then(&MapSet.member?(contracts, &1))
-  end
-
-  # Elixir's and OTP's own modules, which no island rosters: naming `Enum`
-  # or `Logger.Formatter` is not a dependency decision, it is the language.
-  defp elixir_modules do
-    Enum.reduce([:elixir, :logger, :kernel, :stdlib], MapSet.new(), fn app, acc ->
-      _ = Application.load(app)
-      MapSet.union(acc, MapSet.new(Application.spec(app, :modules) || [], &inspect/1))
-    end)
-  end
-
-  # Every module name the applications `app` depends on define, its own
-  # excluded: the transitive closure of its `mix.exs`, plus Elixir itself.
-  defp dependency_modules(app) do
-    app
-    |> dependency_closure()
-    |> Enum.reduce(MapSet.new(), fn dep, acc ->
-      _ = Application.load(dep)
-      MapSet.union(acc, MapSet.new(Application.spec(dep, :modules) || [], &inspect/1))
-    end)
-  end
-
-  defp dependency_closure(app) do
-    declared =
-      root()
-      |> Path.join("apps/#{app}/mix.exs")
-      |> SourceTree.read()
-      |> then(&Regex.scan(~r/\{:([a-z_0-9]+),/, &1, capture: :all_but_first))
-      |> List.flatten()
-      |> Enum.map(&String.to_existing_atom/1)
-
-    walk(declared, MapSet.new([:elixir, :stdlib, :kernel]))
-  end
-
-  defp walk([], seen), do: seen
-
-  defp walk([app | rest], seen) do
-    if MapSet.member?(seen, app) do
-      walk(rest, seen)
-    else
-      _ = Application.load(app)
-      deps = Application.spec(app, :applications) || []
-      walk(rest ++ deps, MapSet.put(seen, app))
-    end
   end
 
   # ---------------------------------------------------------------------------
@@ -2545,32 +2427,6 @@ defmodule Cyfr.BoundariesTest do
              order. A module name is one authoritative definition.
              """
     end
-
-    test "the builder's suite names nothing of the control plane" do
-      # Read from here rather than from Locus's own suite: the builder's
-      # suite runs in a checkout with nothing of the control plane in it,
-      # so a roster that names what it may not name cannot live there
-      # without naming it.
-      allowed = Boundaries.reachable_layers(:locus)
-      contracts = contracts_modules()
-
-      reaches =
-        for {path, named} <- names("apps/locus/test/**/*.{ex,exs}"),
-            {name, n} <- named,
-            (name |> String.split(".") |> hd()) in Boundaries.product_roots(),
-            Boundaries.layer(name, contracts) not in allowed,
-            do: "#{path}:#{n}: #{name}"
-
-      assert reaches == [],
-             """
-             The builder's suite names the control plane:
-
-             #{Enum.join(reaches, "\n")}
-
-             The locus release carries the contracts alone, and its suite runs in
-             a checkout that holds nothing else.
-             """
-    end
   end
 
   # ---------------------------------------------------------------------------
@@ -2717,7 +2573,7 @@ defmodule Cyfr.BoundariesTest do
       source = fn group ->
         """
         # arca:bypass-ok=#{group} — entire module: a scratch sandbox.
-        defmodule Locus.Planted do
+        defmodule Compendium.Planted do
           @moduledoc \"\"\"
           Builds in a scratch sandbox.
           \"\"\"
@@ -2730,11 +2586,11 @@ defmodule Cyfr.BoundariesTest do
       end
 
       assert Boundaries.filesystem_violations([
-               planted_file("apps/locus/lib/locus/planted.ex", source.("D"))
+               planted_file("apps/cyfr/lib/compendium/planted.ex", source.("D"))
              ]) == []
 
       assert Boundaries.filesystem_violations([
-               planted_file("apps/locus/lib/locus/planted.ex", source.("F"))
+               planted_file("apps/cyfr/lib/compendium/planted.ex", source.("F"))
              ])
              |> line_numbers() == [9]
     end

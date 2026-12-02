@@ -183,11 +183,12 @@ defmodule Aqua.LoopTest do
 
   test "a turn refused its root for ownership reads the retry sentence and can be sent again",
        %{ctx: ctx, thread: thread} do
-    # This server has lost its slot: the root's admission is refused.
-    Arca.ControlPlane.record(:lost)
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-
+    # The message is accepted, and then this server loses its slot: the
+    # root's admission is refused. A server that lost it accepts nothing.
     turn = accept!(ctx, thread, "hello")
+    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    Arca.ControlPlane.record(:lost)
+
     assert {:failed, :not_owner} = Aqua.Loop.run(ctx: ctx, turn_id: turn.id)
     {:ok, ended} = Tape.turn(ctx, turn.id)
     assert %{status: "failed", error: error} = ended

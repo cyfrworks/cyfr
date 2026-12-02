@@ -588,7 +588,7 @@ func parsed(t *testing.T, line string) *protocol.Request {
 // place has the keeper hold a place of id for kind, and answers its reply.
 func (k *keeper) place(t *testing.T, id, kind string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":10,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":11,"type":"place","id":"`+id+`","kind":"`+kind+`"}`))
 	return k.reply(t)
 }
 
@@ -622,7 +622,7 @@ func (k *keeper) handleSpawn(t *testing.T, req *protocol.Request) {
 // person.
 func (k *keeper) placeOf(t *testing.T, id, kind, athanor string) map[string]any {
 	t.Helper()
-	k.s.handle(k.c, parsed(t, `{"v":10,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
+	k.s.handle(k.c, parsed(t, `{"v":11,"type":"place","id":"`+id+`","kind":"`+kind+`","athanor":"`+athanor+`"}`))
 	return k.reply(t)
 }
 
@@ -706,7 +706,7 @@ func TestServeRefusesAnUndeclaredKeeperVariableNamingIt(t *testing.T) {
 	}
 	stderr := os.Stderr
 	os.Stderr = logFile
-	code := Main(strings.Fields("--role builds:10012:4100:build --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /app/bin/locus start"))
+	code := Main(strings.Fields("--role builds:10012:4100:build --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /usr/local/bin/cyfr-guest relay"))
 	os.Stderr = stderr
 
 	logged, err := os.ReadFile(logFile.Name())
@@ -868,7 +868,7 @@ func mainLogs(t *testing.T, args string) (int, string) {
 // bound it cannot read would hold it to none: each refuses its boot by the
 // variables' names, never their values, before it looks at its privileges.
 func TestServeRefusesNoKeyAndAnUnreadableBoundByName(t *testing.T) {
-	const args = "--role runtime:10011:4200:runner:private --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /app/bin/locus start"
+	const args = "--role runtime:10011:4200:runner:private --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /usr/local/bin/cyfr-guest relay"
 	t.Setenv("LOCUS_RUNTIME_KEY", "")
 	t.Setenv("LOCUS_BUILDS_KEY", "")
 	code, logged := mainLogs(t, args)
@@ -894,7 +894,7 @@ func TestServeRefusesNoKeyAndAnUnreadableBoundByName(t *testing.T) {
 // before it looks at its privileges; the processors of a role that keeps no
 // floor are not its to read.
 func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
-	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /app/bin/locus start"
+	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30108:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /usr/local/bin/cyfr-guest relay"
 	t.Setenv("LOCUS_RUNTIME_KEY", "secret-key")
 	t.Setenv("LOCUS_RUNTIME_CPU_LIMIT", "4")
 	t.Setenv("LOCUS_RUNTIME_RUNNER_PROCESSORS", "4")
@@ -945,7 +945,7 @@ func TestServeRefusesRunnersProcessorsPastTheCeiling(t *testing.T) {
 // its value, before it looks at its privileges; 1 and the whole range are
 // taken, the boot going on to the next check, the missing key.
 func TestServeRefusesRunnersPastThePoolsRange(t *testing.T) {
-	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30164:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /app/bin/locus start"
+	const args = "--role runtime:10011:4200:runner:private:floor --role builds:10012:4100:build --pool runner:30101-30164:relay --pool build:30001-30016:routed --home-root /var/lib/locus/homes --guard /run/g -- /usr/local/bin/cyfr-guest relay"
 	t.Setenv("LOCUS_RUNTIME_KEY", "secret-key")
 	const sentence = "refusing to start: LOCUS_RUNTIME_RUNNERS is not a whole number from 1 to 64, the runners pool runner holds (uids 30101 to 30164)"
 	for _, bad := range []string{"65", "0", "eight"} {
@@ -1018,7 +1018,7 @@ func TestHomeRequestsWithoutKeptHomesAreRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := theirs.Write([]byte(`{"v":10,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
+	if _, err := theirs.Write([]byte(`{"v":11,"type":"pool","id":"after","pool":"backends"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	lr := protocol.NewLineReader(theirs)
@@ -1077,7 +1077,7 @@ func TestAResizeSetsTheTerminalOrIsRefused(t *testing.T) {
 	c := testClient(ours, pool.Spec{Name: "runner"}, Account{})
 	withPty.client, plain.client = c, c
 	resize := func(spawnID string) *protocol.Request {
-		req, rerr := protocol.ParseRequest([]byte(`{"v":10,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+		req, rerr := protocol.ParseRequest([]byte(`{"v":11,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 		if rerr != nil {
 			t.Fatal(rerr.Detail)
 		}

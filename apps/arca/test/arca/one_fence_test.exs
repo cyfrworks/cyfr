@@ -49,10 +49,18 @@ defmodule Arca.OneFenceTest do
       "the server's nudge of a quiet workspace thread is accepted under the nudging job's claim and the member's slot, judged last in its writing transaction as `record/4` judges a receipt's, so a claim or slot lost admits no turn and writes no row",
     {"arca/turn_storage.ex", "accept_message/3"} =>
       "a crew delivery's acceptance carries the consumer's receipt, judged under its job claim and slot as `record/4` judges one (`Arca.ConsumerReceipts.record!/4`), so the receipt lands exactly when the row does; the server's post of a wait carries the nudging job's claim and the member's slot, judged last in the same transaction, so a claim or slot lost lands no post; any other acceptance checks no slot",
+    {"arca/budget_reservations.ex", "charge/5"} =>
+      "a charge: the authorizing attempt and the reservation judged first, each refused as itself, then the slot checked with the charge's runner, the owner of the slot verified (`Arca.ControlPlane.claimant!/1`)",
+    {"arca/turn_storage.ex", "start/3"} =>
+      "a turn's start: the turn's fence, root and thread claim judged first, then the slot checked with the runner it names, the owner of the slot verified (`Arca.ControlPlane.claimant!/1`)",
+    {"arca/turn_storage.ex", "takeover/3"} =>
+      "a turn's recovery: the turn, its recovery spend and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/1`)",
+    {"arca/turn_storage.ex", "pause_recovered/3"} =>
+      "a recovered turn set down: the turn, its work lock and its thread judged first, then the slot checked with the successor attempt's holder and the turn's runner (`Arca.ControlPlane.claimant!/1`)",
     {"arca/cron_schedule.ex", "guarded/4"} =>
       "a generic schedule writer: the row locked tenant-scoped first, then the slot checked (`slot_fence/0`)",
     {"arca/execution.ex", "admit/4"} =>
-      "an admission: the athanor's standing and the execution-then-attempt locks first, the slot checked within (`slot_held!/0`)",
+      "an admission: the athanor's standing first, then the slot checked with the attempt's holder (`Arca.ControlPlane.claimant!/1`), the execution-then-attempt locks after, and the slot checked again before its event (`Arca.ControlPlane.verify_member!/0`)",
     {"arca/fenced_publication.ex", "publish/4"} =>
       "a publication under the writer's slot inside the publication step, with its declared refusals (`:stale`, `:budget`)",
     {"arca/fenced_publication.ex", "remove/4"} =>
@@ -64,7 +72,9 @@ defmodule Arca.OneFenceTest do
     {"arca/provisioning_claims.ex", "under_slot/2"} =>
       "a write whose answer commits whatever it is, under the caller's slot",
     {"arca/schedule_occurrences.ex", "claim/3"} =>
-      "an occurrence claim: the schedule row locked first, then the slot checked (`Arca.CronSchedule.slot_fence/0`)",
+      "an occurrence claim: the schedule row locked first, then the slot checked with its claimant, which must be the slot's owner (`Arca.ControlPlane.claimant!/1`)",
+    {"arca/schedule_occurrences.ex", "recover/4"} =>
+      "a recoverer's take of an abandoned occurrence, under the slot checked with its claimant (`Arca.ControlPlane.claimant!/1`), answering `:held` to the loser as well as `:ok`",
     {"arca/schedule_occurrences.ex", "ending/3"} =>
       "an occurrence's end (`finish/6`, `settle_dead/5`): the occurrence row locked first, then the slot checked (`Arca.CronSchedule.slot_fence/0`), then the compare-and-set on its claimant and execution",
     {"arca/security_transitions.ex", "run/3"} =>

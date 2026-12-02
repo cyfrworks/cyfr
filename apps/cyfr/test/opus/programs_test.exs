@@ -367,6 +367,35 @@ defmodule Opus.ProgramsTest do
       refute_receive {:control, "release", _release, _fields}, 200
     end
 
+    # The box lives across openings. What it cached for one that has ended
+    # is that opening's: the row stands as the ended opening left it, to
+    # run out, and the owner under it stands down here.
+    test "a claim cached for an opening that has ended is not renewed, and its backend stands down",
+         %{ctx: ctx, fake: fake} do
+      controller = start_controller(fake)
+      vault_entry(ctx)
+      row = mcp_row(ctx, "ended-opening")
+      pid = connect(ctx, row)
+      assert_receive {:control, "sync", _sync, _fields}, 2_000
+      watched = Process.monitor(pid)
+      key = {ctx.athanor_id, row.id}
+
+      # The claim as an ended opening's box held it: the row taken under
+      # that activation, live, and cached here for it.
+      assert :ok = JobClaims.release(claim_row(ctx, row))
+      ended = Prima.Instance.new_activation()
+      assert {:ok, cached} = JobClaims.claim("mcp_backend", claim_key(ctx, row), ended, 30_000)
+      :sys.replace_state(controller, &%{&1 | claims: Map.put(&1.claims, key, cached)})
+
+      tick(controller)
+
+      assert_receive {:DOWN, ^watched, :process, ^pid, _reason}, 2_000
+      assert claim_row(ctx, row) == cached
+      state = await_idle(controller)
+      assert state.owners == %{}
+      assert state.claims == %{}
+    end
+
     # Only the claim lapses: its row's lease is run out here, as a member
     # that could not write its renewal leaves it, while the service still
     # holds the owner under the lease its sync set. A wait for the claim's
@@ -3351,6 +3380,72 @@ defmodule Opus.ProgramsTest do
 
       tick(controller)
       assert_receive {:heard, ^holder, {Opus.Programs, :stand_down, _key}}, 3_000
+    end
+
+    # A holder's call finds its owner lapsed at the service while another
+    # holder's close of it is out. The release that retires the lapsed
+    # version waits for that close, and the sync that admits the version
+    # again waits for the release: the call, and a holder that joins
+    # meanwhile, are answered at the same epoch once both have landed, and
+    # the close is confirmed, once.
+    test "a hold that finds its owner lapsed while another holder's close is out is answered once that close and the release have landed",
+         %{fake: fake, row: row} do
+      controller = start_controller(fake)
+      owner = %{athanor_id: row.athanor_id, server_id: row.id, epoch: row.epoch}
+      key = {row.athanor_id, row.id}
+      test = self()
+
+      asker =
+        Task.async(fn ->
+          {:ok, _grant} = Programs.hold(owner)
+          send(test, :holding)
+
+          receive do
+            :again -> Programs.hold(owner)
+          end
+        end)
+
+      assert_receive :holding, 3_000
+      assert_receive {:control, "sync", _message, _fields}, 2_000
+      closing = box_holder(row)
+      assert {:ok, %{session: session}} = box_open(closing, "k")
+      lifetime = lifetime_of(closing, "k")
+      Scripted.hold(fake, "close", 15_000)
+      send(closing, {:close, "k"})
+      assert_receive {:held, "close", service}, 2_000
+
+      Scripted.expire(fake)
+      send(asker.pid, :again)
+      assert_receive {:control, "sync", _message, _fields}, 2_000
+      await_idle(controller)
+      assert Task.yield(asker, 0) == nil
+
+      joiner = Task.async(fn -> Programs.hold(owner) end)
+
+      eventually(
+        fn ->
+          entry = :sys.get_state(controller).owners[key]
+          entry == nil or match?(%{waiters: [_, _]}, entry)
+        end,
+        "the joining holder to wait with the asker, or the owner to be dropped"
+      )
+
+      await_idle(controller)
+      assert Task.yield(asker, 0) == nil
+      assert Task.yield(joiner, 0) == nil
+      refute_received {:control, _type, _message, _fields}
+
+      send(service, :go)
+      assert_receive {:closed, ^closing, "k", :ok}, 3_000
+      assert_receive {:control, "release", %{"owners" => [%{"e" => epoch}]}, _fields}, 3_000
+      assert epoch == row.epoch
+      assert {:ok, %{epoch: ^epoch}} = Task.await(asker)
+      assert {:ok, %{epoch: ^epoch}} = Task.await(joiner)
+      assert_received {:control, "sync", %{"e" => ^epoch}, _fields}
+
+      assert_received {:session, "close", %{"session" => ^session}, _fields}
+      refute_received {:session, "close", _message, _fields}
+      assert Scripted.closed?(fake, lifetime)
     end
   end
 

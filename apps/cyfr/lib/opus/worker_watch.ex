@@ -80,9 +80,14 @@ defmodule Opus.WorkerWatch do
   The poll interval is a bounded local timer on `System.monotonic_time/1`,
   because it only decides how long the watch waits before asking again.
 
-  A tick polls only while this server holds its slot
-  (`Arca.ControlPlane.held?/0`), and an answer landing after that standing
-  lapsed counts for nothing: the rows are the holder's to settle.
+  A tick polls only while an opening acts (`Arca.ControlPlane.owner/0`),
+  and an answer landing when none acts counts for nothing: the rows are
+  the holder's to settle. The watch lives across openings: each landing
+  names its claims for the opening that acts then, and what it held for
+  an ended one is not its own any more. The row an ended opening of this
+  CYFR left is a predecessor's like any other: its count and its grace
+  stand, so a worker that stays down across a reopening is lapsed when it
+  would have been.
 
   Started by `Cyfr.Application` with no options, the watch reads its
   worker services from `config :cyfr, :locus_runtime_workers` and its bounds from
@@ -176,7 +181,7 @@ defmodule Opus.WorkerWatch do
 
   @impl true
   def handle_info(:poll, state) do
-    state = if Arca.ControlPlane.held?(), do: poll(state), else: state
+    state = if match?({:ok, _activation}, Arca.ControlPlane.owner()), do: poll(state), else: state
     Process.send_after(self(), :poll, state.poll_ms)
     {:noreply, state}
   end
@@ -250,13 +255,21 @@ defmodule Opus.WorkerWatch do
   # that holds the lease now: the watch lives across openings, and a new
   # one never takes an ended one's claim for its own.
   defp landed(state, id, answer) do
-    with true <- Arca.ControlPlane.held?(),
+    with {:ok, _acting} <- Arca.ControlPlane.owner(),
          {:ok, owner} <- owner(state) do
-      state = %{state | owner: owner}
+      state = named_for(state, owner)
       if heard?(answer, id), do: heard(state, id, elem(answer, 1)), else: missed(state, id)
     else
-      _not_held -> state
+      _none_acts -> state
     end
+  end
+
+  # A new owner holds none of the claims the last one did.
+  defp named_for(%{owner: owner} = state, owner), do: state
+
+  defp named_for(state, owner) do
+    seen = Map.new(state.seen, fn {id, seen} -> {id, %{seen | claimed: false}} end)
+    %{state | owner: owner, seen: seen}
   end
 
   defp owner(%{fixed_owner: nil}), do: Arca.ControlPlane.owner()
@@ -368,27 +381,28 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # A miss never takes a watch this member does not already hold: taking
-  # one is what a member that CAN hear the worker does, and a member that
-  # took the watch on a miss could count against a peer that is hearing
-  # the worker perfectly well.
+  # A miss never takes a live watch, nor one inside its grace: taking one
+  # is what a member that CAN hear the worker does, and a member that took
+  # the watch on a miss could count against a peer that is hearing the
+  # worker perfectly well. Nor does it open a watch no status ever opened.
   defp count(state, id, nil, _now), do: drop(state, id)
 
   defp count(state, id, %{owner: owner} = row, now) do
     cond do
-      owner != state.owner ->
-        # The watch is a peer's. Its count is the store's; this member's
-        # own unheard answers are its own business.
-        adopt(state, id, row)
+      owner == state.owner and live?(row, now) ->
+        bump(state, id, row)
 
       live?(row, now) ->
-        bump(state, id, row)
+        # The watch is a peer's, live. Its count is the store's; this
+        # member's own unheard answers are its own business.
+        adopt(state, id, row)
 
       # Past the lease, and past a whole further lease of grace. No peer
       # that can hear this worker has taken the row in two poll intervals,
-      # so there is none: this member takes its own row back, inherits the
-      # count from `detail` and goes on raising it. Without this a worker
-      # nobody can reach would never be lapsed.
+      # so there is none: this member takes the row back, its own or the
+      # one an earlier opening of this CYFR left, inherits the count from
+      # `detail` and goes on raising it. Without this a worker nobody can
+      # reach would never be lapsed.
       past_grace?(row, now, state.lease_ms) ->
         case JobClaims.claim(@kind, id, state.owner, state.lease_ms) do
           {:ok, again} -> bump(state, id, again)

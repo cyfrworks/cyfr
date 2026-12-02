@@ -7,10 +7,12 @@ defmodule Cyfr.Instances do
   which openings are live.
 
   `open/1` starts the CYFR's owner (`Cyfr.Instances.Owner`) under
-  `Cyfr.Instances.Supervisor`; a caller in this BEAM asking for the same
-  id while it opens joins that one opening and gets its answer. A claimant
-  anywhere else, another BEAM or an offline command, finds the file's
-  lease live and is refused `:held_elsewhere`.
+  `Cyfr.Instances.Supervisor`, through the one decider of openings
+  (`Cyfr.Instances.Opener`); a caller in this BEAM asking for the same id
+  while its opening is decided, or while it opens, gets that opening's
+  answer, a refusal included. A claimant anywhere else, another BEAM or
+  an offline command, finds the file's lease live and is refused
+  `:held_elsewhere`.
 
   `fetch/1`, `open_instances/0` and `live?/1` read the openings' registry
   (`Cyfr.Instances.Registry`), an ETS table, and never call a process. An
@@ -20,7 +22,7 @@ defmodule Cyfr.Instances do
   `Cyfr.Bus.instances/0` (`Cyfr.Bus.InstanceEvent`).
   """
 
-  alias Cyfr.Instances.{Description, Gate, Owner}
+  alias Cyfr.Instances.{Description, Gate, Opener, Owner}
   alias Cyfr.Instances.Registry, as: Openings
   alias Prima.Instance
 
@@ -28,29 +30,21 @@ defmodule Cyfr.Instances do
   Open `description`'s CYFR, or join its opening already under way, and
   answer its instance or the refusal that ended the opening.
 
-  A description that shares its database, its storage or its browser
-  address's host with an open CYFR's is refused `{:error, {:shared,
-  field}}` before anything starts: a removal of one must never reach
-  another.
+  A description whose database or storage equals, holds or lies inside
+  an open CYFR's database or storage, or whose browser address has an
+  open CYFR's routing host, is refused `{:error, {:shared, field}}`,
+  naming its own field, before anything starts: a removal of one must
+  never reach another.
   """
   @spec open(Description.t()) :: {:ok, Instance.t()} | {:error, term()}
   def open(%Description{id: id} = description) do
     # An owner registers its name before its opening runs, so a caller
-    # that finds one waits for that opening's own answer, refusal included,
-    # rather than queueing behind it at the supervisor to start another.
+    # that finds one waits for that opening's own answer, refusal included.
+    # One that finds none asks the opener, which answers it with the
+    # decision of that id under way, if one is.
     case Openings.lookup({:owner, id}) do
       {:ok, owner, _footprint} -> Owner.instance(owner)
-      :error -> start(description)
-    end
-  end
-
-  defp start(description) do
-    with :ok <- exclusive(description) do
-      case DynamicSupervisor.start_child(Cyfr.Instances.Supervisor, {Owner, description}) do
-        {:ok, owner} -> Owner.instance(owner)
-        {:error, {:already_started, owner}} -> Owner.instance(owner)
-        {:error, reason} -> {:error, reason}
-      end
+      :error -> Opener.open(description)
     end
   end
 
@@ -79,37 +73,4 @@ defmodule Cyfr.Instances do
   @doc "Whether `instance`'s opening is live: its gate `:open` or `:closing`."
   @spec live?(Instance.t()) :: boolean()
   def live?(%Instance{} = instance), do: Gate.state(instance) in [:open, :closing]
-
-  # Exclusive by database, storage and browser host against every CYFR this
-  # BEAM holds a live owner for, read from the registry's table: an owner
-  # that has just ended holds nothing. An owner of the same id is its own
-  # opening, which the caller joins.
-  defp exclusive(%Description{id: id} = description) do
-    mine = Owner.footprint(description)
-
-    Openings.live(:owner)
-    |> Enum.reject(fn {other, _owner, _footprint} -> other == id end)
-    |> Enum.find_value(:ok, fn {_other, _owner, theirs} ->
-      cond do
-        overlaps?(mine.database, theirs.database) -> {:error, {:shared, :database}}
-        storage_overlaps?(mine.storage, theirs.storage) -> {:error, {:shared, :storage}}
-        mine.host != nil and mine.host == theirs.host -> {:error, {:shared, :addresses}}
-        true -> nil
-      end
-    end)
-  end
-
-  defp storage_overlaps?({:local, a}, {:local, b}), do: overlaps?(a, b)
-
-  defp storage_overlaps?({:s3, bucket, a}, {:s3, bucket, b}),
-    do: overlaps?("/" <> (a || ""), "/" <> (b || ""))
-
-  defp storage_overlaps?(_a, _b), do: false
-
-  # Equal, or one inside the other.
-  defp overlaps?(a, b) do
-    a = Path.expand(a)
-    b = Path.expand(b)
-    a == b or String.starts_with?(a, b <> "/") or String.starts_with?(b, a <> "/")
-  end
 end

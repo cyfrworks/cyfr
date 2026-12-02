@@ -58,7 +58,9 @@ defmodule Arca.ProvisioningClaims do
   is read (`Arca.ControlPlane.verify_held/1`; the transaction holds the
   database's write lock from its start), so a takeover of the server's
   slot either lands first — and this answers `{:error, :not_owner}` with
-  nothing taken — or waits until the claim has committed. This is the
+  nothing taken — or waits until the claim has committed. `owner` is
+  `activation/token`, and its activation must be the slot's owner: an
+  owner of another opening is refused `{:error, :not_owner}` the same way. This is the
   server's check, beside the athanor's own fence (the claim row's owner
   and fence), not a second one.
   """
@@ -83,9 +85,11 @@ defmodule Arca.ProvisioningClaims do
 
     Arca.Repo.Errors.with_db_rescue("Arca.ProvisioningClaims.claim", fn ->
       Arca.Repo.locking_transaction(fn ->
-        case Arca.ControlPlane.verify_held(slot) do
-          :ok -> take(athanor_id, owner, entry_kind, lease_ms, @rounds)
-          :lost -> Arca.Repo.rollback(:not_owner)
+        with :ok <- Arca.ControlPlane.verify_held(slot),
+             true <- slot_owns?(slot, owner) do
+          take(athanor_id, owner, entry_kind, lease_ms, @rounds)
+        else
+          _lost -> Arca.Repo.rollback(:not_owner)
         end
       end)
       |> case do
@@ -97,6 +101,12 @@ defmodule Arca.ProvisioningClaims do
   end
 
   def claim(%Prima.Actor{}, _owner, _entry_kind, _lease_ms, _slot), do: {:error, :no_athanor}
+
+  # A claim's owner is `activation/token`: the activation must be the
+  # owner of the slot verified with it. Where no claimant runs (`:none`)
+  # the caller's owner stands.
+  defp slot_owns?(:none, _owner), do: true
+  defp slot_owns?(%{owner: activation}, owner), do: String.starts_with?(owner, activation <> "/")
 
   @doc """
   Move the lease `lease_ms` past now, while `owner` still holds `fence`

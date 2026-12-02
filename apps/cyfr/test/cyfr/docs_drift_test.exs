@@ -42,13 +42,12 @@ defmodule Cyfr.DocsDriftTest do
   # configuration (the `CYFR_*` variables `config/runtime.exs` reads into
   # the operator keys of `Cyfr.Boundaries.config_key_classes/0`, the
   # resolvers it calls, and the platform settings roster whose variables it
-  # reads), the Locus release's one reader, `Locus.Config`, whose roster
-  # holds the backends' names and the log's, the runner program's reader of
-  # its `RUNTIME_*`, and the keeper's own sources (`keeper_sources/0`),
-  # whose role settings read the Go roles' names.
+  # reads), the runner program's reader of its `RUNTIME_*`, and the keeper's
+  # own sources (`keeper_sources/0`), whose role settings read every Locus
+  # role's names and the log's.
   @env_readers ~w(config/runtime.exs apps/cyfr/lib/cyfr/runtime_config.ex
                   apps/cyfr/lib/cyfr/platform/settings/roster.ex
-                  apps/locus/lib/locus/config.ex apps/locus/runner/src/control.rs)
+                  apps/locus/runner/src/control.rs)
 
   # Spelled in the keeper's Go and no variable: the egress guard's iptables
   # chains (apps/locus/keeper/guard/rules.go).
@@ -735,7 +734,7 @@ defmodule Cyfr.DocsDriftTest do
   # id, key and host URL interpolated from the project .env and its fixed
   # bind address and port, the builds and backends keys from .env's
   # CYFR_LOCUS_BUILDS_KEY and CYFR_LOCUS_BACKENDS_KEY, and each role's
-  # bounds. So a variable the locus release reads has one place an operator
+  # bounds. So a variable Locus reads has one place an operator
   # sets it, and the documentation is there alone:
   #
   #   * `.env.example`, for what compose interpolates from the project .env;
@@ -786,16 +785,6 @@ defmodule Cyfr.DocsDriftTest do
       nil ->
         MapSet.new()
     end
-  end
-
-  # The variables the locus release reads from its operator: the
-  # LOCUS_BACKENDS_* and LOCUS_LOG_* rows of Locus.Config's roster (the
-  # runner's RUNTIME_* are its service's and the keeper's, set on a runner,
-  # not an operator's).
-  defp release_variables(locus_config) do
-    Regex.scan(~r/"(LOCUS_(?:BACKENDS|LOG)_[A-Z0-9_]+)"/, locus_config, capture: :all_but_first)
-    |> List.flatten()
-    |> Enum.uniq()
   end
 
   # Each service's env files other than the project .env, and the names its
@@ -896,18 +885,21 @@ defmodule Cyfr.DocsDriftTest do
   defp placement_inputs do
     compose = SourceTree.read(Path.join(@repo_root, "docker-compose.yml"))
 
-    config = SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex"))
     settings = SourceTree.read(Path.join(@repo_root, "tests/fixtures/locus_settings.json"))
 
-    # The release's variables, and the Go roles', which their settings
-    # vector names: the runtime's at its top, the builds role's in its
-    # builds section.
+    # The Locus roles' variables, which their settings vector names: the
+    # runtime's at its top, the builds and backends roles' in their
+    # sections; the runner's RUNTIME_* are its service's and the keeper's,
+    # set on a runner, not an operator's.
     vector = Jason.decode!(settings)
 
-    go =
-      for %{"name" => name} <- vector["variables"] ++ vector["builds"]["variables"], do: name
-
-    variables = Enum.uniq(release_variables(config) ++ go)
+    variables =
+      Enum.uniq(
+        for %{"name" => name} <-
+              vector["variables"] ++
+                vector["builds"]["variables"] ++ vector["backends"]["variables"],
+            do: name
+      )
 
     {compose, compose_services(compose), variables, homes()}
   end
@@ -1069,7 +1061,6 @@ defmodule Cyfr.DocsDriftTest do
     # reads them, and read by no release.
     project = SourceTree.read(Path.join(@repo_root, ".env.example"))
     runtime = SourceTree.read(Path.join(@repo_root, "config/runtime.exs"))
-    locus_runtime = SourceTree.read(Path.join(@repo_root, "apps/locus/lib/locus/config.ex"))
 
     runtime_settings =
       SourceTree.read(Path.join(@repo_root, "apps/locus/keeper/internal/role/settings.go"))
@@ -1077,10 +1068,7 @@ defmodule Cyfr.DocsDriftTest do
     for limit <- Enum.filter(interpolated, &String.ends_with?(&1, "_LIMIT")) do
       assert project =~ ~r/^# #{limit}=/m, "#{limit} is not documented in .env.example"
       refute runtime =~ limit, "config/runtime.exs reads the compose-only #{limit}"
-      refute locus_runtime =~ limit, "Locus.Config reads the compose-only #{limit}"
-
-      refute runtime_settings =~ limit,
-             "the runtime role's settings read the compose-only #{limit}"
+      refute runtime_settings =~ limit, "the roles' settings read the compose-only #{limit}"
     end
   end
 

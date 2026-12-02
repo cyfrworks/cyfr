@@ -577,15 +577,18 @@ defmodule Cyfr.Application do
     ]
   end
 
-  # The CYFRs this release holds: the openings' registry and their owners'
-  # supervisor, then the opening of every CYFR the resolver names for the
-  # boot (`open_at_boot/0`), synchronous and a checked success or no boot.
+  # The CYFRs this release holds: the openings' registry, their owners'
+  # supervisor and the one decider of openings (5 s: its stop, which waits
+  # for no decision), then the opening of every CYFR the resolver names
+  # for the boot (`open_at_boot/0`), synchronous and a checked success or
+  # no boot.
   # Each opening makes the checks the boot made before its gate opens, in
   # the same order (`Cyfr.Instances.Owner`).
   defp instances do
     [
       Cyfr.Instances.Registry,
       Cyfr.Instances.Supervisor,
+      Supervisor.child_spec(Cyfr.Instances.Opener, shutdown: 5_000),
       %{
         id: :open_at_boot,
         start: {__MODULE__, :open_at_boot, []},

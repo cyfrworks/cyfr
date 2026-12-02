@@ -219,7 +219,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     enabled = Application.fetch_env(:arca, :control_plane_claim_enabled)
 
     slot_keys =
-      for key <- [:standing, :generation, :slot], do: {Arca.ControlPlane, key}
+      for key <- [:standing, :generation, :slot, :declared], do: {Arca.ControlPlane, key}
 
     previous = Map.new(slot_keys, &{&1, :persistent_term.get(&1, :absent)})
 
@@ -238,7 +238,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-regain-#{System.unique_integer([:positive])}"
-    {:ok, original} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
+    {:ok, original} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(original.owner)
     Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
     old_fill = Task.async(fn -> Provisioning.provision(athanor, ctx) end)
 
@@ -266,7 +267,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, successor} = Arca.ControlPlane.take(node, node <> "#successor", 60_000)
+    {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(successor.owner)
     assert successor.generation > original.generation
 
     {1, _} =
@@ -299,7 +301,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, regained} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
+    {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(regained.owner)
     assert regained.generation > successor.generation
     Agent.update(stall, fn _ -> nil end)
     result = Task.await(old_fill, 30_000)
@@ -321,7 +324,7 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     enabled = Application.fetch_env(:arca, :control_plane_claim_enabled)
 
     slot_keys =
-      for key <- [:standing, :generation, :slot], do: {Arca.ControlPlane, key}
+      for key <- [:standing, :generation, :slot, :declared], do: {Arca.ControlPlane, key}
 
     previous = Map.new(slot_keys, &{&1, :persistent_term.get(&1, :absent)})
 
@@ -340,7 +343,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-regain-#{System.unique_integer([:positive])}"
-    {:ok, original} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
+    {:ok, original} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(original.owner)
     Agent.update(stall, fn _ -> "someone/r/elsewhere" end)
     actor = Sanctum.Context.actor(ctx)
     unit = ["entries", "someone", "r", "elsewhere", "1.0.0"]
@@ -398,7 +402,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, successor} = Arca.ControlPlane.take(node, node <> "#successor", 60_000)
+    {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(successor.owner)
     assert successor.generation > original.generation
 
     {1, _} =
@@ -440,7 +445,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
         set: [lease_until: DateTime.add(DateTime.utc_now(), -60, :second)]
       )
 
-    {:ok, regained} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
+    {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(regained.owner)
     assert regained.generation > successor.generation
     send(old_pull, :continue_row)
     result = Task.await(old_fill, 30_000)
@@ -457,7 +463,10 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
   test "a stale fill's refused row cleans up nothing its successor published",
        %{ctx: ctx, athanor: athanor} do
     enabled = Application.fetch_env(:arca, :control_plane_claim_enabled)
-    slot_keys = for key <- [:standing, :generation, :slot], do: {Arca.ControlPlane, key}
+
+    slot_keys =
+      for key <- [:standing, :generation, :slot, :declared], do: {Arca.ControlPlane, key}
+
     previous = Map.new(slot_keys, &{&1, :persistent_term.get(&1, :absent)})
 
     on_exit(fn ->
@@ -475,7 +484,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "remote-cleanup-#{System.unique_integer([:positive])}"
-    {:ok, original} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
+    {:ok, original} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(original.owner)
     {:ok, held} = Provisioning.take_claim(athanor.id, "first_need")
     actor = Sanctum.Context.actor(ctx)
     unit = ["entries", "someone", "r", "cleanup", "1.0.0"]
@@ -550,7 +560,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
     # A successor takes the slot and the athanor and publishes the unit and
     # its row.
     lapse_slot.()
-    {:ok, successor} = Arca.ControlPlane.take(node, node <> "#successor", 60_000)
+    {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(successor.owner)
     assert successor.generation > original.generation
 
     {1, _} =
@@ -575,7 +586,8 @@ defmodule Sanctum.ProvisioningRemoteDepsTest do
 
     # The old member wins a newer slot back, and its publish resumes.
     lapse_slot.()
-    {:ok, regained} = Arca.ControlPlane.take(node, node <> "#old", 60_000)
+    {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(regained.owner)
     assert regained.generation > successor.generation
     send(old_pid, :continue_row)
     result = Task.await(old_publish, 30_000)

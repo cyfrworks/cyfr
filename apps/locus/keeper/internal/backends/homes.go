@@ -39,11 +39,11 @@ type removal struct{}
 
 // A kept home's id belongs, this boot, to the athanor that first named it
 // in an open or a home message, until the home is retired, its disk
-// removed, or the keeper refused to make it for that athanor (its entry
-// forgotten while not made). The keeper's measure, reset and retirement
-// name a home by its id alone, so the table asks them only of a home it
-// made or found for the athanor asking; another athanor's message naming
-// it is refused, asking the keeper nothing.
+// removed, or the keeper refused it to that athanor (its entry forgotten
+// while not made). Every ask of the keeper of a home names its athanor,
+// and the keeper refuses one whose home another athanor's disk holds;
+// another athanor's message naming a home this boot holds for one is
+// refused here, asking the keeper nothing.
 
 // homeOfLocked is the home id, its athanor's from its first naming.
 func (t *table) homeOfLocked(id, athanor string) *home {
@@ -108,15 +108,15 @@ func (t *table) homeLocked(m *lb.Home, fx *later) (answer, <-chan answer) {
 	h.change = true
 	h.era++
 	gone := t.endHomeLocked(h, causeHome, fx)
-	find := !h.made
-	return answer{}, t.job(fx, func() answer { return t.changeHome(h, m.Op, gone, find) })
+	return answer{}, t.job(fx, func() answer { return t.changeHome(h, m.Op, gone) })
 }
 
-// changeHome resets or retires h once every session in it is released. A
-// home this boot has not made or found (find) is made for its athanor
-// first, which the keeper refuses for a home another athanor's disk
-// holds: then it is answered conflict, its entry forgotten.
-func (t *table) changeHome(h *home, op string, gone []<-chan struct{}, find bool) answer {
+// changeHome resets or retires h once every session in it is released,
+// asking the keeper for h's athanor. The keeper refuses a home another
+// athanor's disk holds: then it is answered conflict, its entry forgotten
+// where not made. A home no disk holds is made by neither: a retirement
+// answers absent, and a reset empty, the home still not made.
+func (t *table) changeHome(h *home, op string, gone []<-chan struct{}) answer {
 	for _, ch := range gone {
 		select {
 		case <-ch:
@@ -124,44 +124,31 @@ func (t *table) changeHome(h *home, op string, gone []<-chan struct{}, find bool
 			return refuse("unavailable")
 		}
 	}
-	var err error
-	if find {
-		_, err = t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypeHomeMake, Home: h.id, Athanor: h.athanor})
+	req := protocol.Request{Type: protocol.TypeHomeReset, Home: h.id, Athanor: h.athanor}
+	if op == "retire" {
+		req.Type = protocol.TypeHomeRetire
 	}
-	if err == nil {
-		req := protocol.Request{Type: protocol.TypeHomeReset, Home: h.id}
-		if op == "retire" {
-			req.Type = protocol.TypeHomeRetire
-		}
-		_, err = t.keeper.Ask(t.ctx, req)
-	} else if find {
-		defer fatal("table.changeHome")
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		h.change = false
-		h.era++
-		t.forgetUnmadeLocked(h)
-		var r *keeperclient.Refusal
-		if errors.As(err, &r) && r.Code == protocol.CodeBadRequest {
-			return refuse("conflict")
-		}
-		return refuse("unavailable")
-	}
+	reply, err := t.keeper.Ask(t.ctx, req)
 	defer fatal("table.changeHome")
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	h.change = false
 	h.era++
-	if err != nil {
+	var r *keeperclient.Refusal
+	switch {
+	case errors.As(err, &r) && r.Code == protocol.CodeBadRequest:
+		t.forgetUnmadeLocked(h)
+		return refuse("conflict")
+	case err != nil:
 		return refuse("unavailable")
-	}
-	if op == "retire" {
+	case op == "retire":
 		if t.homes[h.id] == h {
 			delete(t.homes, h.id)
 		}
 		return written(lb.WriteHome(lb.HomeAnswer{HomeID: h.id, State: "absent"}))
 	}
-	h.made, h.measure, h.overCap = true, nil, false
+	_, made := reply.(protocol.HomeMade)
+	h.made, h.measure, h.overCap = made, nil, false
 	return written(lb.WriteHome(lb.HomeAnswer{HomeID: h.id, State: "empty"}))
 }
 
@@ -348,7 +335,7 @@ func (t *table) measureBeforeSpawn(s *session) bool {
 	}
 	era := h.era
 	t.mu.Unlock()
-	bytes, measured := t.measureHome(h.id)
+	bytes, measured := t.measureHome(h.id, h.athanor)
 	t.mu.Lock()
 	defer func() { t.mu.Unlock(); fx.run() }()
 	if measured && h.era == era && t.homes[h.id] == h {
@@ -361,8 +348,8 @@ func (t *table) measureBeforeSpawn(s *session) bool {
 	return t.goOnLocked(s, &fx)
 }
 
-func (t *table) measureHome(id string) (uint64, bool) {
-	reply, err := t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id})
+func (t *table) measureHome(id, athanor string) (uint64, bool) {
+	reply, err := t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: athanor})
 	m, ok := reply.(protocol.HomeMeasured)
 	if err != nil || !ok {
 		return 0, false
@@ -415,7 +402,7 @@ func (t *table) sweep() {
 			if !still {
 				continue
 			}
-			if bytes, ok := t.measureHome(r.h.id); ok {
+			if bytes, ok := t.measureHome(r.h.id, r.h.athanor); ok {
 				var fx later
 				t.mu.Lock()
 				if r.h.era == r.era && t.homes[r.h.id] == r.h {

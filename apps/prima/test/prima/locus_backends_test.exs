@@ -4,20 +4,20 @@
 defmodule Prima.LocusBackendsTest do
   @moduledoc """
   The backends wire reproduces every shared vector
-  (`tests/fixtures/locus_backends.json`): the protocol's data and bounds,
-  the keys derived over the service label, each control message's and the
-  each session message's canonical string, MAC and header, every control
-  and session body and answer read to its members and written back to its
-  bytes, the sealed
-  environment, every accepted and malformed header, every valid and invalid
-  field, every invalid message refused with its error and answered with its
-  refusal, every packs answer read as its vector says, held naming its
-  digest, every rejected header refused at its instant, every fence
-  vector's messages signed and its refusal of the roster, the refusal roster
-  and the masking rule. Beyond the vectors: header-first verification
-  refuses exactly what the one-step verifier refuses, the bounds on a
-  control body and a status answer hold, and a body at another version is
-  refused before its type is read.
+  (`tests/fixtures/locus_backends.json`) its client side reads or writes:
+  the protocol's data and bounds, the keys derived over the service label,
+  each control message's and each session message's canonical string, MAC
+  and header, every control and session body read to its members and
+  written back to its bytes, every answer read, the sealed environment,
+  every accepted and malformed header, every valid and invalid field, every
+  invalid message refused with its error and answered with its refusal,
+  every packs answer read as its vector says, held naming its digest, every
+  rejected header refused at its instant, every fence vector's messages
+  signed and its refusal of the roster, and the refusal roster. Beyond the
+  vectors: the bounds on a control body and a status answer hold, and a
+  body at another version is refused before its type is read. The service
+  side, its masking included, is the Go backends role's, held to the same
+  vectors by its own tests.
   """
   use ExUnit.Case, async: true
 
@@ -71,6 +71,10 @@ defmodule Prima.LocusBackendsTest do
     end
   end
 
+  # The answer `body` with its JSON changed by `change`, read by `read`.
+  defp read_changed(body, change, read),
+    do: body |> Jason.decode!() |> change.() |> Jason.encode!() |> read.()
+
   describe "the shared vectors" do
     test "the protocol's data is what the vectors say" do
       v = @vectors
@@ -91,10 +95,7 @@ defmodule Prima.LocusBackendsTest do
 
       for {operation, route} <- LocusBackends.routes() do
         assert LocusBackends.route(operation) == route
-        assert LocusBackends.operation(route) == {:ok, operation}
       end
-
-      assert LocusBackends.operation("/locus/v1/builds/build") == :error
 
       assert Map.new(LocusBackends.classes(), &{Atom.to_string(&1), LocusBackends.status(&1)}) ==
                v["statuses"]
@@ -121,13 +122,8 @@ defmodule Prima.LocusBackendsTest do
       assert LocusBackends.terminal_type() == @vectors["terminal_type"]
     end
 
-    test "the health probe's body is the version alone, and another version is refused" do
+    test "the health probe's body is the version alone" do
       assert LocusBackends.health_body() == ~s({"version":#{@vectors["version"]}})
-      assert :ok = LocusBackends.read_health(LocusBackends.health_body())
-      assert {:error, {:version, 1}} = LocusBackends.read_health(~s({"version":1}))
-      assert {:error, {:version, nil}} = LocusBackends.read_health("{}")
-      assert {:error, {:unknown_field, "x"}} = LocusBackends.read_health(~s({"version":9,"x":1}))
-      assert {:error, :not_json} = LocusBackends.read_health("[]")
     end
 
     test "the keys derive from the service key over the label, and the key text decodes" do
@@ -183,8 +179,7 @@ defmodule Prima.LocusBackendsTest do
         assert message.type == answer_type
         assert {:ok, v["body"]} == LocusBackends.encode_control(message), type
 
-        assert {:ok, answer} = LocusBackends.read_answer(answer_type, v["answer"]), type
-        assert {:ok, v["answer"]} == LocusBackends.encode_answer(answer_type, answer), type
+        assert {:ok, _answer} = LocusBackends.read_answer(answer_type, v["answer"]), type
       end
     end
 
@@ -237,15 +232,12 @@ defmodule Prima.LocusBackendsTest do
       assert Enum.map(hold["invalid_answers"], & &1["name"]) ==
                ~w(held_without_digest missing_with_digest)
 
-      {:ok, held} = LocusBackends.read_session_answer(:packs_hold, hold["answer_held"])
-      assert {:ok, hold["answer_held"]} == LocusBackends.encode_session_answer(:packs_hold, held)
-
-      # The encoder refuses what the reader refuses.
-      assert {:error, {:missing_field, "digest"}} =
-               LocusBackends.encode_session_answer(:packs_hold, %{state: :held})
-
       assert {:error, {:unknown_field, "digest"}} =
-               LocusBackends.encode_session_answer(:packs_put, %{state: :taken, digest: digest})
+               read_changed(
+                 @vectors["packs_put"]["answer"],
+                 &%{&1 | "state" => "taken"},
+                 &LocusBackends.read_session_answer(:packs_put, &1)
+               )
     end
 
     test "a hello names no lifetime yet, and a sync carries the sealed environment" do
@@ -285,9 +277,7 @@ defmodule Prima.LocusBackendsTest do
         assert message.e == owner().epoch
         assert {:ok, v["body"]} == LocusBackends.encode_session(message), type
 
-        assert {:ok, answer} = LocusBackends.read_session_answer(session_type, v["answer"]), type
-
-        assert {:ok, v["answer"]} == LocusBackends.encode_session_answer(session_type, answer),
+        assert {:ok, _answer} = LocusBackends.read_session_answer(session_type, v["answer"]),
                type
       end
 
@@ -320,8 +310,7 @@ defmodule Prima.LocusBackendsTest do
       assert close.e == owner().epoch
       assert {:ok, v["body"]} == LocusBackends.encode_close(close)
 
-      assert {:ok, %{status: :closed} = answer} = LocusBackends.read_close_answer(v["answer"])
-      assert {:ok, v["answer"]} == LocusBackends.encode_close_answer(answer)
+      assert {:ok, %{status: :closed}} = LocusBackends.read_close_answer(v["answer"])
 
       # A close is no session message, and a session message no close.
       assert {:error, {:missing_field, "type"}} = LocusBackends.read_session(v["body"])
@@ -331,32 +320,39 @@ defmodule Prima.LocusBackendsTest do
                LocusBackends.encode_close(Map.put(close, :type, :close))
 
       assert {:error, {:invalid_field, "status"}} =
-               LocusBackends.encode_close_answer(%{status: :running})
+               read_changed(
+                 v["answer"],
+                 &%{&1 | "status" => "running"},
+                 &LocusBackends.read_close_answer/1
+               )
     end
 
     test "a recv answers lines in rising sequence, each within the line bound" do
-      {:ok, answer} = LocusBackends.read_session_answer(:recv, @vectors["recv"]["answer"])
-      [line] = answer.lines
+      read = &LocusBackends.read_session_answer(:recv, &1)
+      body = @vectors["recv"]["answer"]
+      assert {:ok, %{lines: [_line]}} = read.(body)
 
       assert {:error, {:invalid_field, "lines[1].seq"}} =
-               LocusBackends.encode_session_answer(:recv, %{answer | lines: [line, line]})
+               read_changed(body, &Map.update!(&1, "lines", fn [line] -> [line, line] end), read)
 
-      long = %{line | text: :binary.copy("x", LocusBackends.max_line_bytes() + 1)}
+      long = :binary.copy("x", LocusBackends.max_line_bytes() + 1)
 
       assert {:error, {:invalid_field, "lines[0].text"}} =
-               LocusBackends.encode_session_answer(:recv, %{answer | lines: [long]})
+               read_changed(body, &put_in(&1, ["lines", Access.at(0), "text"], long), read)
     end
 
     test "an ended session's recv names its exit status, and a running one never does" do
       body = @vectors["recv"]["answer_ended"]
 
-      assert {:ok, %{running: false, exit_code: 0} = ended} =
+      assert {:ok, %{running: false, exit_code: 0}} =
                LocusBackends.read_session_answer(:recv, body)
 
-      assert {:ok, ^body} = LocusBackends.encode_session_answer(:recv, ended)
-
       assert {:error, {:invalid_field, "exit_code"}} =
-               LocusBackends.encode_session_answer(:recv, %{ended | running: true})
+               read_changed(
+                 body,
+                 &%{&1 | "running" => true},
+                 &LocusBackends.read_session_answer(:recv, &1)
+               )
 
       {:ok, running} = LocusBackends.read_session_answer(:recv, @vectors["recv"]["answer"])
       assert running.exit_code == nil
@@ -368,11 +364,8 @@ defmodule Prima.LocusBackendsTest do
         type = String.to_existing_atom(type)
         expected = if cause, do: String.to_existing_atom(cause)
 
-        assert {:ok, %{ended_by: ^expected} = answer} =
-                 LocusBackends.read_session_answer(type, body),
+        assert {:ok, %{ended_by: ^expected}} = LocusBackends.read_session_answer(type, body),
                body
-
-        assert {:ok, ^body} = LocusBackends.encode_session_answer(type, answer)
       end
 
       for %{"name" => name, "type" => type, "body" => body} <- @vectors["ended_by"]["invalid"] do
@@ -390,12 +383,9 @@ defmodule Prima.LocusBackendsTest do
       assert {:ok, %{ended_by: :either, status: :ended}} =
                LocusBackends.read_session_answer(:send, @vectors["send"]["answer_memory"])
 
-      # One that ended for no memory carries none, and a running one never does.
+      # One that ended for no memory carries none.
       assert {:ok, %{ended_by: nil}} =
                LocusBackends.read_session_answer(:recv, @vectors["recv"]["answer_ended"])
-
-      assert {:error, {:invalid_field, "ended_by"}} =
-               LocusBackends.encode_session_answer(:send, %{status: :running, ended_by: :cap})
     end
 
     test "a session body is bounded before it is parsed" do
@@ -430,16 +420,18 @@ defmodule Prima.LocusBackendsTest do
       assert {:error, :unsealable} = LocusBackends.open(key, owner(), v["boot"], "not-sealed")
     end
 
-    test "every accepted header verifies as its kind to its fields and body hash" do
-      for %{"kind" => kind, "header" => header, "fields" => fields, "body_hash" => hash} <-
+    test "every accepted header reads as its kind, and is refused only for a body it does not name" do
+      # The vector names each header's body by its hash alone, so the
+      # verifier is shown another body: it refuses at the MAC, past the
+      # header's grammar, version and window.
+      for %{"kind" => kind, "header" => header, "fields" => fields} <-
             @vectors["header_parse"]["accepted"] do
-        expected = atom_keys(fields)
-
-        assert {:ok, ^expected, ^hash} =
-                 LocusBackends.verify_header(
+        assert {:error, :bad_mac} =
+                 LocusBackends.verify(
                    String.to_existing_atom(kind),
                    key(),
                    header,
+                   "",
                    fields["ts"]
                  ),
                header
@@ -449,12 +441,7 @@ defmodule Prima.LocusBackendsTest do
     test "every malformed header is refused as its kind" do
       for %{"kind" => kind, "header" => header} <- @vectors["header_parse"]["malformed"] do
         assert {:error, :malformed} =
-                 LocusBackends.verify_header(
-                   String.to_existing_atom(kind),
-                   key(),
-                   header,
-                   0
-                 ),
+                 LocusBackends.verify(String.to_existing_atom(kind), key(), header, "", 0),
                inspect(header)
       end
     end
@@ -464,10 +451,11 @@ defmodule Prima.LocusBackendsTest do
 
       for %{"kind" => kind, "header" => header} <- @vectors["header_parse"]["unknown_version"] do
         assert {:error, :unknown_version} =
-                 LocusBackends.verify_header(
+                 LocusBackends.verify(
                    String.to_existing_atom(kind),
                    :binary.copy(<<7>>, 32),
                    header,
+                   "",
                    0
                  )
       end
@@ -491,13 +479,12 @@ defmodule Prima.LocusBackendsTest do
       end
     end
 
-    test "every invalid message is refused with its error, answered with its refusal, and described" do
+    test "every invalid message is refused with its error and answered with its refusal" do
       for %{"name" => name, "body" => body, "error" => error, "refusal" => refusal} <-
             @vectors["invalid_messages"] do
         assert {:error, err} = read_message(body), name
         assert Atom.to_string(tag(err)) == error, "#{name}: #{inspect(err)}"
         assert Atom.to_string(LocusBackends.code(LocusBackends.refusal_for(err))) == refusal, name
-        assert is_binary(LocusBackends.describe(err))
       end
 
       names = Enum.map(@vectors["invalid_messages"], & &1["name"])
@@ -513,7 +500,7 @@ defmodule Prima.LocusBackendsTest do
       end
     end
 
-    test "every rejected header is refused at its instant, one-step and header-first" do
+    test "every rejected header is refused at its instant" do
       for %{
             "name" => name,
             "kind" => kind,
@@ -540,15 +527,6 @@ defmodule Prima.LocusBackendsTest do
           end
 
         assert {:error, ^expected} = LocusBackends.verify(kind, key(), header, body, now), name
-
-        case LocusBackends.verify_header(kind, key(), header, now) do
-          {:ok, _fields, hash} ->
-            assert name == "tampered_body"
-            assert {:error, :bad_mac} = LocusBackends.verify_body(kind, hash, body)
-
-          {:error, why} ->
-            assert why == expected, name
-        end
       end
 
       names = Enum.map(@vectors["auth_rejected"], & &1["name"])
@@ -616,12 +594,17 @@ defmodule Prima.LocusBackendsTest do
 
           assert @vectors["routes"][message["route"]] == route
 
-          assert {:ok, fields, body_hash} =
-                   LocusBackends.verify_header(kind, key(), message["header"], message["now"]),
+          assert {:ok, fields} =
+                   LocusBackends.verify(
+                     kind,
+                     key(),
+                     message["header"],
+                     message["body"],
+                     message["now"]
+                   ),
                  name
 
           assert fields.ts == message["now"], name
-          assert body_hash == Prima.Digest.sha256_hex(message["body"]), name
 
           # Every body but a refused one is a message of its route's, read
           # strictly.
@@ -672,53 +655,32 @@ defmodule Prima.LocusBackendsTest do
       end
     end
 
-    test "the masking rule turns the input into the output" do
-      m = @vectors["masking"]
-      assert LocusBackends.mask(m["input"], m["secrets"]) == m["output"]
-    end
-
-    test "a terminal's output is masked as a stream: each chunk releases what the vectors say" do
-      m = @vectors["masking_stream"]
-
-      {released, masker} =
-        Enum.map_reduce(m["chunks"], LocusBackends.masker(m["secrets"]), fn chunk, masker ->
-          LocusBackends.mask_chunk(masker, chunk)
-        end)
-
-      assert released == m["released"]
-      assert LocusBackends.mask_end(masker) == m["end"]
-    end
-
     test "an output answers chunks in rising sequence, each within the chunk bound, as base64" do
-      {:ok, answer} = LocusBackends.read_session_answer(:output, @vectors["output"]["answer"])
-      [first, second] = answer.chunks
+      read = &LocusBackends.read_session_answer(:output, &1)
+      body = @vectors["output"]["answer"]
+      {:ok, answer} = read.(body)
+      [_first, second] = answer.chunks
 
       # Raw bytes, not text: what a terminal writes need not be UTF-8.
       refute String.valid?(second.bytes)
 
       assert {:error, {:invalid_field, "chunks[1].seq"}} =
-               LocusBackends.encode_session_answer(:output, %{answer | chunks: [second, first]})
+               read_changed(body, &Map.update!(&1, "chunks", fn c -> Enum.reverse(c) end), read)
 
-      long = %{first | bytes: :binary.copy("x", LocusBackends.max_chunk_bytes() + 1)}
-
-      assert {:error, {:invalid_field, "chunks[0].bytes"}} =
-               LocusBackends.encode_session_answer(:output, %{answer | chunks: [long]})
+      first_bytes = ["chunks", Access.at(0), "bytes"]
+      long = Base.encode64(:binary.copy("x", LocusBackends.max_chunk_bytes() + 1))
 
       assert {:error, {:invalid_field, "chunks[0].bytes"}} =
-               LocusBackends.encode_session_answer(:output, %{
-                 answer
-                 | chunks: [%{first | bytes: ""}]
-               })
+               read_changed(body, &put_in(&1, first_bytes, long), read)
 
-      body = @vectors["output"]["answer_ended"]
+      assert {:error, {:invalid_field, "chunks[0].bytes"}} =
+               read_changed(body, &put_in(&1, first_bytes, ""), read)
 
-      assert {:ok, %{running: false, exit_code: 0, chunks: []} = ended} =
-               LocusBackends.read_session_answer(:output, body)
-
-      assert {:ok, ^body} = LocusBackends.encode_session_answer(:output, ended)
+      ended = @vectors["output"]["answer_ended"]
+      assert {:ok, %{running: false, exit_code: 0, chunks: []}} = read.(ended)
 
       assert {:error, {:invalid_field, "exit_code"}} =
-               LocusBackends.encode_session_answer(:output, %{ended | running: true})
+               read_changed(ended, &%{&1 | "running" => true}, read)
     end
 
     test "a lifetime carries its boot's tag, and is of that boot alone" do
@@ -745,25 +707,6 @@ defmodule Prima.LocusBackendsTest do
   end
 
   describe "beyond the vectors" do
-    test "header-first verification refuses exactly what one-step verification refuses" do
-      v = @vectors["status"]
-      hash = Prima.Digest.sha256_hex(v["body"])
-      fields = atom_keys(v["fields"])
-
-      assert {:ok, ^fields, ^hash} =
-               LocusBackends.verify_header(:control, key(), v["header"], v["ts"])
-
-      assert :ok = LocusBackends.verify_body(:control, hash, v["body"])
-      assert {:error, :bad_mac} = LocusBackends.verify_body(:control, hash, v["body"] <> " ")
-
-      i = @vectors["open"]
-
-      {:ok, _fields, ihash} =
-        LocusBackends.verify_header(:invoke, key(), i["header"], i["fields"]["ts"])
-
-      assert :ok = LocusBackends.verify_body(:invoke, ihash, i["body"])
-    end
-
     test "neither kind verifies as the other, nor under the builds key" do
       c = @vectors["status"]
       i = @vectors["open"]
@@ -801,22 +744,6 @@ defmodule Prima.LocusBackendsTest do
 
       assert :status_too_large =
                LocusBackends.refusal_for({:too_large, :status_answer, status_max + 1, status_max})
-    end
-
-    test "a status answer the encoder would send past its bound is refused whole" do
-      {:ok, answer} = LocusBackends.read_answer(:status, @vectors["status"]["answer"])
-      [owner] = answer.owners
-      [program] = owner.programs
-      tail = String.duplicate("x", LocusBackends.stderr_tail_bytes())
-
-      programs =
-        for i <- 1..LocusBackends.max_programs(),
-            do: %{program | name: "b#{i}", stderr_tail: tail}
-
-      owner = %{owner | programs: programs}
-
-      assert {:error, {:too_large, :status_answer, _bytes, _max}} =
-               LocusBackends.encode_answer(:status, %{owners: [owner]})
     end
 
     test "a body at another version is refused before its type is read, and maps to the version refusal" do
@@ -864,28 +791,22 @@ defmodule Prima.LocusBackendsTest do
     end
 
     test "a kept program's report names its stderr's length and never its text" do
+      read = &LocusBackends.read_answer(:status, &1)
+      program = ["owners", Access.at(0), "programs", Access.at(0)]
       body = @vectors["status"]["answer_kept"]
 
-      assert {:ok, %{owners: [%{programs: [kept]}]} = answer} =
-               LocusBackends.read_answer(:status, body)
-
+      assert {:ok, %{owners: [%{programs: [kept]}]}} = read.(body)
       assert %{home: :kept, stderr_bytes: 26, stderr_tail: nil} = kept
-      assert {:ok, ^body} = LocusBackends.encode_answer(:status, answer)
-
-      [owner] = answer.owners
-      with_tail = %{owner | programs: [%{kept | stderr_tail: "a secret line"}]}
 
       assert {:error, {:unknown_field, "owners[0].programs[0].stderr_tail"}} =
-               LocusBackends.encode_answer(:status, %{owners: [with_tail]})
+               read_changed(body, &put_in(&1, program ++ ["stderr_tail"], "a secret line"), read)
 
-      {:ok, %{owners: [%{programs: [scratch]} = scratch_owner]}} =
-        LocusBackends.read_answer(:status, @vectors["status"]["answer"])
-
+      scratch_body = @vectors["status"]["answer"]
+      {:ok, %{owners: [%{programs: [scratch]}]}} = read.(scratch_body)
       assert %{home: :scratch, stderr_bytes: nil} = scratch
-      counted = %{scratch_owner | programs: [%{scratch | stderr_bytes: 3}]}
 
       assert {:error, {:unknown_field, "owners[0].programs[0].stderr_bytes"}} =
-               LocusBackends.encode_answer(:status, %{owners: [counted]})
+               read_changed(scratch_body, &put_in(&1, program ++ ["stderr_bytes"], 3), read)
     end
 
     test "a hello and a status carry no memory: the pool alone admits a session" do
@@ -904,9 +825,6 @@ defmodule Prima.LocusBackendsTest do
                  |> Map.put("memory", memory)
                  |> Jason.encode!()
                  |> then(&LocusBackends.read_answer(type, &1))
-
-        assert {:error, {:unknown_field, "memory"}} =
-                 LocusBackends.encode_answer(type, Map.put(answer, :memory, memory))
       end
     end
 
@@ -1012,39 +930,6 @@ defmodule Prima.LocusBackendsTest do
         assert {:ok, ^code} =
                  code |> LocusBackends.encode_refusal() |> LocusBackends.read_refusal()
       end
-    end
-
-    test "a credential split anywhere across two chunks of a terminal's output never passes" do
-      secret = "ghp_0123456789abcdefghij"
-      text = "before " <> secret <> " after, and Bearer " <> secret <> "\r\n"
-
-      for cut <- 0..byte_size(text), cut2 <- [cut, div(cut + byte_size(text), 2)] do
-        between = cut2 - cut
-        <<a::binary-size(^cut), rest::binary>> = text
-        <<b::binary-size(^between), c::binary>> = rest
-
-        {released, masker} =
-          Enum.map_reduce([a, b, c], LocusBackends.masker(["Bearer " <> secret]), fn chunk, m ->
-            LocusBackends.mask_chunk(m, chunk)
-          end)
-
-        output = IO.iodata_to_binary([released, LocusBackends.mask_end(masker)])
-        assert output == "before [REDACTED] after, and [REDACTED]\r\n", "cut at #{cut}, #{cut2}"
-      end
-
-      # Nothing to mask: every byte passes at once, none held.
-      assert {"sk-", masker} = LocusBackends.mask_chunk(LocusBackends.masker([]), "sk-")
-      assert LocusBackends.mask_end(masker) == ""
-
-      # A value's beginning held when the output ends is never released in part.
-      {"key: ", masker} = LocusBackends.mask_chunk(LocusBackends.masker([secret]), "key: ghp_01")
-      assert LocusBackends.mask_end(masker) == "[REDACTED]"
-    end
-
-    test "masking leaves every value alone when there is nothing to mask" do
-      value = %{"a" => ["short", 1, nil]}
-      assert LocusBackends.mask(value, []) == value
-      assert LocusBackends.mask(value, ["short"]) == value
     end
   end
 
@@ -1171,7 +1056,7 @@ defmodule Prima.LocusBackendsTest do
               "control" -> LocusBackends.read_control(body)
               "session" -> LocusBackends.read_session(body)
               "close" -> LocusBackends.read_close(body)
-              "health" -> LocusBackends.read_health(body)
+              "health" -> if(body == LocusBackends.health_body(), do: :ok)
             end
 
           assert match?({:ok, _}, read) or read == :ok, name
@@ -1187,19 +1072,26 @@ defmodule Prima.LocusBackendsTest do
     defp code_of({:capacity, _held}), do: :capacity
     defp code_of(code), do: code
 
-    # What the codec alone decides of a request: :ok for health it reads, a
-    # refusal for its route, its one header, its bound, its body's hash or
-    # its body, :read for a body it reads and leaves to an owner or the
+    # What the codec alone decides of a request: :ok for the health body, a
+    # refusal for its route, its one header and the body it signs, its bound
+    # or its body, :read for a body it reads and leaves to an owner or the
     # keeper, and nil where the step's answer is one an owner decides
-    # before the body is read.
+    # before the body is read, another health body's refusal, or a body
+    # past its bound under a signature that does not verify over it, which
+    # the Go listener decides with its header first.
     defp codec_decides(c, step, body, code) do
       route = step["route"]
       auth = for [h, value] <- step["headers"], String.downcase(h) == "x-cyfr-auth", do: value
       bytes = Map.get(step, "declared", byte_size(body))
 
-      verified =
-        length(auth) == 1 &&
-          LocusBackends.verify_header(route_kind(route), key(), hd(auth), step["now"])
+      # A bad MAC is a header's or a body the header does not name alike.
+      signed =
+        case length(auth) == 1 &&
+               LocusBackends.verify(route_kind(route), key(), hd(auth), body, step["now"]) do
+          {:ok, _fields} -> :ok
+          {:error, :bad_mac} -> :mac
+          _refused -> :refused
+        end
 
       cond do
         (step["method"] || "POST") != "POST" or route == nil ->
@@ -1212,9 +1104,9 @@ defmodule Prima.LocusBackendsTest do
           :too_large
 
         route == "health" ->
-          with({:error, _} = r <- LocusBackends.read_health(body), do: refused_read(r))
+          if body == LocusBackends.health_body(), do: :ok
 
-        (c["given"] || %{})["keyless"] == true or not match?({:ok, _, _}, verified) ->
+        (c["given"] || %{})["keyless"] == true or signed == :refused ->
           :unauthorized
 
         code in @before_body_by_owner ->
@@ -1225,9 +1117,9 @@ defmodule Prima.LocusBackendsTest do
               do: LocusBackends.max_session_bytes(),
               else: LocusBackends.max_control_bytes()
             ) ->
-          :too_large
+          if signed == :ok, do: :too_large
 
-        elem(verified, 2) != Prima.Digest.sha256_hex(body) ->
+        signed == :mac ->
           :unauthorized
 
         true ->
@@ -1256,11 +1148,12 @@ defmodule Prima.LocusBackendsTest do
         Enum.reduce(c["steps"], %{}, fn step, deadlines ->
           case step do
             %{"route" => "control", "status" => 200, "body" => body} = s ->
-              {:ok, fields, _} =
-                LocusBackends.verify_header(
+              {:ok, fields} =
+                LocusBackends.verify(
                   :control,
                   key(),
                   hd(for [_, v] <- s["headers"], do: v),
+                  body,
                   s["now"]
                 )
 
@@ -1299,7 +1192,8 @@ defmodule Prima.LocusBackendsTest do
           else: code_of(elem(LocusBackends.read_refusal(s["answer"]), 1))
 
       with [header] <- for([h, v] <- s["headers"], String.downcase(h) == "x-cyfr-auth", do: v),
-           {:ok, f, _} <- LocusBackends.verify_header(:invoke, key(), header, s["now"]),
+           {:ok, f} <-
+             LocusBackends.verify(:invoke, key(), header, body_text(s["body"]), s["now"]),
            false <- code in ~w(unauthorized stale_boot unknown_owner stale_epoch epoch_ahead)a do
         deadline = deadlines[{f.athanor, f.server, f.generation, f.epoch}]
         assert deadline, "#{c["name"]}: a session message of an owner no sync admitted"
@@ -1328,25 +1222,20 @@ defmodule Prima.LocusBackendsTest do
     defp refusal_of({:capacity, held}, _answer), do: {:capacity, held}
     defp refusal_of(code, _answer), do: code
 
-    # An answer of 200 is its message type's, read strictly and written
-    # back to its own bytes.
+    # An answer of 200 is its message type's, read strictly.
     defp answer_reads("health", _body, answer), do: answer == LocusBackends.health_body()
 
     defp answer_reads("close", _body, answer),
-      do:
-        {:ok, answer} ==
-          LocusBackends.encode_close_answer(elem(LocusBackends.read_close_answer(answer), 1))
+      do: match?({:ok, _}, LocusBackends.read_close_answer(answer))
 
     defp answer_reads("control", body, answer) do
       type = String.to_existing_atom(message_type(body))
-      {:ok, read} = LocusBackends.read_answer(type, answer)
-      {:ok, answer} == LocusBackends.encode_answer(type, read)
+      match?({:ok, _}, LocusBackends.read_answer(type, answer))
     end
 
     defp answer_reads("session", body, answer) do
       type = String.to_existing_atom(message_type(body))
-      {:ok, read} = LocusBackends.read_session_answer(type, answer)
-      {:ok, answer} == LocusBackends.encode_session_answer(type, read)
+      match?({:ok, _}, LocusBackends.read_session_answer(type, answer))
     end
 
     test "the sequences hold the outcomes the backends role keeps" do
@@ -1384,8 +1273,9 @@ defmodule Prima.LocusBackendsTest do
     defp text_of(%{"base64" => b}), do: Base.decode64!(b)
     defp text_of(text) when is_binary(text), do: text
 
-    test "a session's lines are its stdout split, its carriage returns dropped, made text and masked" do
-      cases = for c <- @vectors["buffer"], c["kind"] == "lines", do: c
+    test "a session's lines are its stdout split, its carriage returns dropped and made text" do
+      # A case naming a credential is masking's, which the Go role holds.
+      cases = for c <- @vectors["buffer"], c["kind"] == "lines", c["secrets"] == [], do: c
       assert length(cases) >= 10
 
       for c <- cases do
@@ -1398,29 +1288,13 @@ defmodule Prima.LocusBackendsTest do
         # written and as answered.
         answered =
           Enum.map(raw, fn line ->
-            text =
-              line
-              |> String.trim_trailing("\r")
-              |> String.replace_invalid()
-              |> LocusBackends.mask(c["secrets"])
-
+            text = line |> String.trim_trailing("\r") |> String.replace_invalid()
             {text, byte_size(line) <= max and byte_size(text) <= max}
           end)
 
         {kept, over} = Enum.split_while(answered, &elem(&1, 1))
         killed = over != [] or byte_size(partial) > max
         lines = kept |> Enum.map(&elem(&1, 0)) |> Enum.with_index(1)
-
-        # Every line the buffer keeps is one an answer carries.
-        if lines != [] and length(lines) < 64 do
-          assert {:ok, _} =
-                   LocusBackends.encode_session_answer(:recv, %{
-                     lines: Enum.map(lines, fn {text, seq} -> %{seq: seq, text: text} end),
-                     dropped: 0,
-                     running: true
-                   }),
-                 c["name"]
-        end
 
         assert c["expect"]["killed"] == killed, c["name"]
 
@@ -1452,18 +1326,15 @@ defmodule Prima.LocusBackendsTest do
          else: within(rest, bytes + charge, count + 1, [charge | kept])
     end
 
-    test "a terminal's bytes are masked as a stream and buffered in chunks of their bound" do
-      for c <- @vectors["buffer"], c["kind"] == "chunks" do
-        {released, masker} =
-          Enum.map_reduce(c["writes"], LocusBackends.masker(c["secrets"]), fn w, m ->
-            LocusBackends.mask_chunk(m, text_of(w))
-          end)
+    test "a terminal's bytes are buffered in chunks of their bound" do
+      # A case naming a credential is masking's, which the Go role holds.
+      cases = for c <- @vectors["buffer"], c["kind"] == "chunks", c["secrets"] == [], do: c
+      assert cases != []
 
-        released = if c["end"], do: released ++ [LocusBackends.mask_end(masker)], else: released
-
+      for c <- cases do
         chunks =
-          released
-          |> Enum.flat_map(&chunked/1)
+          c["writes"]
+          |> Enum.flat_map(&chunked(text_of(&1)))
           |> Enum.with_index(1)
 
         assert Enum.map(c["expect"]["chunks"], &{text_of(&1["bytes"]), &1["seq"]}) == chunks,
@@ -1547,22 +1418,6 @@ defmodule Prima.LocusBackendsTest do
                  c["name"]
 
           assert {cost, dropped} == {t["cost"], t["dropped"]}, c["name"]
-
-          type = if c["mode"] == "terminal", do: :output, else: :recv
-          member = if type == :output, do: :chunks, else: :lines
-
-          items =
-            Enum.map(taken, fn {data, seq} ->
-              if type == :output, do: %{seq: seq, bytes: data}, else: %{seq: seq, text: data}
-            end)
-
-          assert {:ok, _} =
-                   LocusBackends.encode_session_answer(type, %{
-                     member => items,
-                     dropped: dropped,
-                     running: true
-                   }),
-                 c["name"]
         end
       end
     end
@@ -1583,24 +1438,19 @@ defmodule Prima.LocusBackendsTest do
           end)
 
         kept = if Enum.sum(left) + stderr > c["drop_to"], do: 0, else: stderr
-        tail = if kept == 0, do: "", else: LocusBackends.mask(c["stderr"], c["secrets"])
         want = c["expect"]
 
-        assert {length(left), dropped, Enum.sum(left) + kept, kept, tail} ==
-                 {want["count"], want["dropped"], want["held"], want["kept_bytes"],
-                  want["stderr_tail"]},
+        assert {length(left), dropped, Enum.sum(left) + kept, kept} ==
+                 {want["count"], want["dropped"], want["held"], want["kept_bytes"]},
                c["name"]
+
+        # A kept tail's text is masked, which the Go role holds; a stderr
+        # gone whole leaves none.
+        if kept == 0, do: assert(want["stderr_tail"] == "", c["name"])
       end
     end
 
-    test "values are masked longest first by their bytes, those of equal length in the order given" do
-      assert @vectors["masking_order"] != []
-
-      for c <- @vectors["masking_order"],
-          do: assert(LocusBackends.mask(c["input"], c["secrets"]) == c["output"], c["name"])
-    end
-
-    test "a stderr tail is masked whole, its cut front left out, then cut to its bound and made text" do
+    test "a stderr tail has its cut front left out, then is cut to its bound and made text" do
       for c <- @vectors["buffer"], c["kind"] == "tail" do
         # What is kept is what was written since the kept stderr was last
         # dropped, to the two bounds.
@@ -1612,46 +1462,41 @@ defmodule Prima.LocusBackendsTest do
 
         keep = LocusBackends.stderr_tail_bytes() + LocusBackends.stderr_tail_slack_bytes()
         kept = binary_part(since, max(byte_size(since) - keep, 0), min(byte_size(since), keep))
-        masked = LocusBackends.mask(kept, c["secrets"])
-
-        longest =
-          c["secrets"]
-          |> Enum.flat_map(&[&1, &1 |> String.split(" ") |> List.last()])
-          |> Enum.map(&byte_size/1)
-          |> Enum.max(fn -> 0 end)
-
-        # A part of a credential grows by at most ten over eight as masked:
-        # every value masked is at least 8 bytes, its marker 10.
-        left_out = max(LocusBackends.stderr_tail_slack_bytes(), div(longest * 10 + 7, 8))
-
-        masked =
-          if written > byte_size(kept),
-            do:
-              binary_part(
-                masked,
-                min(left_out, byte_size(masked)),
-                max(byte_size(masked) - left_out, 0)
-              ),
-            else: masked
-
-        tail_bytes = LocusBackends.stderr_tail_bytes()
-
-        cut =
-          binary_part(
-            masked,
-            max(byte_size(masked) - tail_bytes, 0),
-            min(byte_size(masked), tail_bytes)
-          )
-
-        want = c["expect"]["stderr_tail"]
-
-        assert String.replace_invalid(cut) ==
-                 text_of(want["text"]) <> text_of(want["then"] || "") <> (want["last"] || ""),
-               c["name"]
 
         assert {c["expect"]["stderr_bytes"], c["expect"]["kept_bytes"]} ==
                  {written, byte_size(kept)},
                c["name"]
+
+        # A tail naming a credential is masked whole first, which the Go
+        # role holds; one naming none leaves out the slack it may be cut in.
+        if c["secrets"] == [] do
+          left_out = LocusBackends.stderr_tail_slack_bytes()
+
+          uncut =
+            if written > byte_size(kept),
+              do:
+                binary_part(
+                  kept,
+                  min(left_out, byte_size(kept)),
+                  max(byte_size(kept) - left_out, 0)
+                ),
+              else: kept
+
+          tail_bytes = LocusBackends.stderr_tail_bytes()
+
+          cut =
+            binary_part(
+              uncut,
+              max(byte_size(uncut) - tail_bytes, 0),
+              min(byte_size(uncut), tail_bytes)
+            )
+
+          want = c["expect"]["stderr_tail"]
+
+          assert String.replace_invalid(cut) ==
+                   text_of(want["text"]) <> text_of(want["then"] || "") <> (want["last"] || ""),
+                 c["name"]
+        end
       end
     end
 
@@ -1688,7 +1533,7 @@ defmodule Prima.LocusBackendsTest do
       assert Enum.map(spawn, & &1["keeper_code"]) == Enum.map(place, & &1["keeper_code"])
     end
 
-    test "an open's spawn runs its program's command with its arguments, as the keeper's grammar takes it" do
+    test "an open's spawn runs its program's command with its arguments" do
       for c <- @vectors["spawns"] do
         p = c["program"]
         o = c["open"]
@@ -1715,37 +1560,8 @@ defmodule Prima.LocusBackendsTest do
 
         assert r["packs"] == (o["packs"] && %{"athanor" => c["athanor"], "digest" => o["packs"]}),
                c["name"]
-
-        # The keeper's own grammar takes it, its id and attach added.
-        request =
-          r
-          |> Map.merge(%{
-            "id" => "1",
-            "attach" => %{
-              "path" => "/run/locus/attach.sock",
-              "token" => String.duplicate("ab", 32)
-            }
-          })
-          |> Map.new(fn {k, v} -> {String.to_existing_atom(k), atomized(k, v)} end)
-          |> Map.put(:type, :spawn)
-
-        line = request |> KeeperProtocol.encode() |> IO.iodata_to_binary()
-
-        assert Jason.decode!(line) ==
-                 Map.merge(r, %{
-                   "v" => KeeperProtocol.version(),
-                   "type" => "spawn",
-                   "id" => "1",
-                   "attach" => request.attach |> Map.new(fn {k, v} -> {to_string(k), v} end)
-                 }),
-               c["name"]
       end
     end
-
-    defp atomized(k, v) when k in ["attach", "pty", "packs"],
-      do: Map.new(v, fn {kk, vv} -> {String.to_existing_atom(kk), vv} end)
-
-    defp atomized(_k, v), do: v
 
     test "an opened environment names exactly the sync's programs and their variables, and masks every credential" do
       for c <- @vectors["environments"] do

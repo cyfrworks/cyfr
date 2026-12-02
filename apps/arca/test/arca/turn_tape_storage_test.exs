@@ -264,7 +264,7 @@ defmodule Arca.TurnTapeStorageTest do
       assert turn.status == "accepted"
       assert turn.message_id == message.id
       assert turn.fence != ""
-      assert turn.runner_id == Arca.ControlPlane.owner!()
+      assert turn.runner_id == Arca.Test.SuiteBoot.activation()
 
       assert {:ok, %{turn_seq: 1, agent: "aqua"}} = Threads.get(actor, thread.id)
 
@@ -489,8 +489,10 @@ defmodule Arca.TurnTapeStorageTest do
       {started, _root} = start!(actor, turn)
 
       # The turn names this opening's activation, which holds the row.
-      assert Arca.Repo.get!(Arca.Schemas.Turn, turn.id).runner_id == Arca.ControlPlane.owner!()
-      holder!(Arca.ControlPlane.owner!())
+      assert Arca.Repo.get!(Arca.Schemas.Turn, turn.id).runner_id ==
+               Arca.Test.SuiteBoot.activation()
+
+      holder!(Arca.Test.SuiteBoot.activation())
 
       assert {:ok, %{live_peer?: false}} = Threads.claim_holder(actor, thread.id)
 

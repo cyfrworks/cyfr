@@ -2227,7 +2227,8 @@ defmodule Aqua.CrewTest do
   @slot_keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   # This member holds a real slot, its lease row in the case's sandbox;
@@ -2236,7 +2237,7 @@ defmodule Aqua.CrewTest do
   defp hold_slot! do
     node = "node-#{System.unique_integer([:positive])}"
     for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 

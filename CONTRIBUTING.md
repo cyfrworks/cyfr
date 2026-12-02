@@ -241,8 +241,7 @@ same worktree refuses, naming the run that holds it.
   (`scripts/lib/stage-deps.sh`), and outside a stage `scripts/locus-bins.sh
   build` does. The core's suite therefore needs the Rust and Go toolchains,
   as the Go roles' tagged tests do: its test helper starts both roles at
-  its boot, and without the binaries no core test runs. Locus's
-  own suite starts no runner.
+  its boot, and without the binaries no core test runs.
 - A test waits on an event or a bounded condition (`assert_receive`,
   `Prima.Test.Wait.wait_until/3`), not on a clock. A `Process.sleep` or
   `:timer.sleep` under `apps/*/test` carries its reason on its line or in

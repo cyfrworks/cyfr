@@ -228,7 +228,7 @@ func TestRoleSpecValidation(t *testing.T) {
 	role := Spec{
 		UID: 10011, GID: 10011, User: "locus-runtime", Role: "runtime",
 		HomeRoot: "/run/locus", Home: "/run/locus/runtime",
-		Argv:    []string{"/app/bin/locus", "start"},
+		Argv:    []string{"/usr/local/bin/cyfr-guest", "relay"},
 		Env:     map[string]string{"HOME": "/run/locus/runtime", "PATH": "/usr/bin:/bin", "LOCUS_RUNTIME_KEY": "k", "KEEPER_CHANNEL": "socket:[1]"},
 		Control: true, Reach: pool.ReachRouted, Cgroup: "/service/runtime",
 	}

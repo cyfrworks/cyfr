@@ -159,6 +159,29 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     assert :counters.get(posted, 1) == 0
   end
 
+  # An opening that waits for the file: another BEAM holds its lease,
+  # live, and this one has taken nothing yet. It does not act, so it
+  # refreshes nothing and takes no claim, whatever the key. The control
+  # plane is put in a claimant's state, nothing recorded, each term's
+  # restore registered before it changes.
+  test "an opening waiting for the file's lease runs no refresh and claims nothing", %{
+    key: key,
+    claim_key: claim_key
+  } do
+    for term <- [:standing, :slot, :generation, :declared],
+        do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, term})
+
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+    assert {:ok, _open, _target} = Arca.Instance.current()
+    test = self()
+
+    assert {:error, :database_error} =
+             RefreshLock.run(key, fn -> send(test, :refreshed) end, fn -> :stale end)
+
+    refute_received :refreshed
+    assert {:error, :not_found} = JobClaims.read(@kind, claim_key)
+  end
+
   # The open activation: the lease's owner every claimant names.
   defp activation do
     {:ok, activation} = Arca.ControlPlane.owner()

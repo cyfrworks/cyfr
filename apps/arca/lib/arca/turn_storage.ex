@@ -480,7 +480,7 @@ defmodule Arca.TurnStorage do
           options: encode(Map.get(attrs, :options)),
           origin: origin!(Map.get(attrs, :origin)),
           fence: 1,
-          runner_id: Arca.ControlPlane.owner!(),
+          runner_id: Arca.ControlPlane.claimant!(nil),
           status: "accepted",
           accepted_at: now
         })
@@ -2037,7 +2037,7 @@ defmodule Arca.TurnStorage do
             agent_revision_digest: Map.get(attrs, :agent_revision_digest),
             agent_capability_digest: Map.get(attrs, :agent_capability_digest),
             recovery_limit: limit,
-            runner_id: Arca.ControlPlane.owner!(),
+            runner_id: Arca.ControlPlane.claimant!(nil),
             window_upto_seq: window
           ] ++ brain_pin!(attrs)
 
@@ -2577,7 +2577,7 @@ defmodule Arca.TurnStorage do
             set:
               sets ++
                 [
-                  runner_id: Arca.ControlPlane.owner!(),
+                  runner_id: Arca.ControlPlane.claimant!(nil),
                   recovery_attempts: turn.recovery_attempts + 1
                 ]
           )
@@ -2604,7 +2604,7 @@ defmodule Arca.TurnStorage do
       Arca.ExecutionAttempts.takeover!(
         Prima.Actor.in_athanor(athanor_id),
         turn.root_execution_id,
-        boot_id: Arca.ControlPlane.owner!(),
+        boot_id: Arca.ControlPlane.claimant!(nil),
         lease_until: Arca.ExecutionAttempts.lease_until(),
         grant: stamp!(athanor_id, turn, grant)
       )
@@ -2770,7 +2770,7 @@ defmodule Arca.TurnStorage do
             Arca.ExecutionAttempts.takeover!(
               Prima.Actor.in_athanor(athanor_id),
               turn.root_execution_id,
-              boot_id: Arca.ControlPlane.owner!(),
+              boot_id: Arca.ControlPlane.claimant!(nil),
               lease_until: Arca.ExecutionAttempts.lease_until(),
               grant: stamp!(athanor_id, turn, grant)
             )
@@ -2807,7 +2807,7 @@ defmodule Arca.TurnStorage do
               set: [
                 status: "paused",
                 attempt: successor.attempt,
-                runner_id: Arca.ControlPlane.owner!(),
+                runner_id: Arca.ControlPlane.claimant!(nil),
                 paused_at: now,
                 paused_reason: "uncertain",
                 launch_step_id: nil,

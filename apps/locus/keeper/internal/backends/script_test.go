@@ -351,7 +351,11 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		if code, ok := text(raw); ok && code != "made" {
+		code, _ := text(raw)
+		switch {
+		case code == "retired": // no disk holds the home
+			return protocol.NewHomeRetired(req.ID), nil
+		case code != "" && code != "made":
 			return nil, refused(code)
 		}
 		if req.Type == protocol.TypeHomeRetire {

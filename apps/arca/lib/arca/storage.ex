@@ -13,11 +13,10 @@ defmodule Arca.Storage do
   All file/blob/cache I/O in CYFR flows through this behaviour. Adding a new
   `File.*` / `Path.wildcard` call elsewhere in `apps/cyfr/lib` is a
   regression — the same code would then behave differently on the local
-  filesystem and on a configured object-store adapter. The execution
-  and build workers (`apps/locus/keeper`, `apps/locus/lib`) hold no tenant state
-  and reach storage only through the control plane; the files they touch are
-  a runner's or a build's own sandbox (group D), and the same scan holds
-  them to their tags.
+  filesystem and on a configured object-store adapter. Locus
+  (`apps/locus/keeper`) holds no tenant state and reaches storage only
+  through the control plane; the files it touches are a runner's, a
+  build's or a program's own sandbox.
 
   The seam is the filesystem row of `Cyfr.Boundaries` (`filesystem_seam/0`),
   and `Cyfr.BoundariesTest` holds every application's `lib` to it: a direct
@@ -33,7 +32,7 @@ defmodule Arca.Storage do
   | A | Inside the adapter itself | The adapter IS the layer that translates segments to bytes. | `Arca.Adapters.Local`, any configured object-store adapter |
   | B | Pre-Arca bootstrap | Code runs before `Arca.Repo` / config is up; chicken-and-egg. | `Arca.Instance`'s directory and writability probe before it opens a file, `Cyfr.EnvFiles` reading the operator's `.env` |
   | C | Compile-time embedded resources | Module attribute `@external_resource` — not runtime I/O. | `@sdk_source`, `@reagent_guide`, `@wit_files_*` |
-  | D | Local-only sandbox / OS toolchain / user-import boundary | Tar extraction tmp dirs, cargo build sandbox, user-supplied filesystem paths during publish. After validation, content rejoins Arca. | `Compendium.Registry.extract_and_store_tincture`, `Locus.Keeper` |
+  | D | Local-only sandbox / OS toolchain / user-import boundary | Tar extraction tmp dirs, cargo build sandbox, user-supplied filesystem paths during publish. After validation, content rejoins Arca. | `Compendium.Registry.extract_and_store_tincture` |
   | E | Repo-local code generation | The output is a source file under version control, never an athanor's tree; there is no tenant, adapter or context in reach. | `Mix.Tasks.Ops.Gen.Cli` |
 
   Any code that doesn't fit one of these groups must use `Arca` (which dispatches

@@ -52,10 +52,9 @@ defmodule Opus.MemoryOpeningsTest do
   end
 
   # The suite's CYFR closes for the case, and opens again after it as the
-  # boot opens it, once every opening the case left has closed.
+  # boot opens it, once every opening the case left has closed. The restore
+  # is registered before the close, so it runs whatever the close does.
   defp close_the_suites_opening(_context) do
-    close!(Cyfr.RuntimeConfig.instance_description().id)
-
     on_exit(fn ->
       for {_id, left, _type, _modules} <-
             DynamicSupervisor.which_children(Cyfr.Instances.Supervisor),
@@ -65,5 +64,7 @@ defmodule Opus.MemoryOpeningsTest do
       :ignore = Cyfr.Application.open_at_boot()
       :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
     end)
+
+    close!(Cyfr.RuntimeConfig.instance_description().id)
   end
 end

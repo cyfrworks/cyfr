@@ -12,7 +12,7 @@ defmodule Prima.Test.CodeLines do
   Source inventory matchers can then detect fully qualified names in
   both plain and braced aliases.
 
-  Every application that depends on Prima, Locus included, reaches it
+  Every application that depends on Prima reaches it
   through Prima's test support, which a test build compiles with Prima, so
   there is one filter and no copy to drift.
   """

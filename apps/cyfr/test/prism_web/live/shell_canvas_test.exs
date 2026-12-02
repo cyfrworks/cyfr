@@ -556,7 +556,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-shell-canvas-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 

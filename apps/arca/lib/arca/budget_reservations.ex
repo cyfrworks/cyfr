@@ -86,7 +86,10 @@ defmodule Arca.BudgetReservations do
   charge stands (a retry of the same charge id is `:ok` without a second
   increment); `:exhausted` when the cap is full; `:stale_attempt` when
   the authorizing attempt does not own its execution; `:released` when
-  the reservation is closed. `opts`: `:holder_window_ms`, for a charge
+  the reservation is closed; `{:error, :not_owner}` when this opening
+  holds no slot to charge under (`Arca.ControlPlane.claimant!/1`: the
+  charge's `runner_id` is the owner of the slot its transaction verified),
+  with nothing written. `opts`: `:holder_window_ms`, for a charge
   without a holder execution, how long it is held: its `holder_deadline`
   is that far past the database's clock at the charge.
   """
@@ -122,7 +125,7 @@ defmodule Arca.BudgetReservations do
               generation: Map.get(charge, :generation, 0),
               holder_execution_id: Map.get(charge, :holder_execution_id),
               n: n,
-              runner_id: Arca.ControlPlane.owner!(),
+              runner_id: Arca.ControlPlane.claimant!(nil),
               admit_by:
                 if(Map.get(charge, :holder_execution_id),
                   do: DateTime.add(now, @admission_window_seconds, :second)

@@ -7,6 +7,11 @@ defmodule Emissary.Web.HealthController do
 
   - `/api/health` — liveness probe (always 200)
   - `/api/health/ready` — readiness probe (checks DB + cache)
+
+  Readiness is the live opening's (`Cyfr.Instances.open_instances/0`):
+  between openings it answers 503, `{"status": "not_ready", "opening": "none"}`,
+  and reads nothing an opening owns. A probe's cached result is the
+  activation's it was probed under, so it never outlives its opening.
   """
 
   use Emissary.Web, :controller
@@ -25,13 +30,34 @@ defmodule Emissary.Web.HealthController do
   # a stale value, so the probe of a store that cannot answer still runs.
   @ready_cache_key {__MODULE__, :ready_cache}
 
+  # An opening that ends under the probe takes its settings with it: its
+  # result is kept for no window.
   defp ready_cache_ms do
     {:ok, ms} = Arca.PlatformSettings.effective("health_ready_cache_ms")
     ms
+  rescue
+    _gone -> 0
+  catch
+    :exit, _gone -> 0
   end
 
   def ready(conn, _params) do
-    checks = cached_checks()
+    case Cyfr.Instances.open_instances() do
+      [%Prima.Instance{activation: activation} | _] -> ready_under(conn, activation)
+      [] -> no_opening(conn)
+    end
+  end
+
+  defp no_opening(conn) do
+    Logger.warning("[HealthController] not_ready: no opening of this CYFR is live")
+
+    conn
+    |> put_status(503)
+    |> json(%{status: "not_ready", opening: "none"})
+  end
+
+  defp ready_under(conn, activation) do
+    checks = cached_checks(activation)
 
     all_ok = Enum.all?(checks, fn {_k, v} -> v == :ok or match?({:degraded, _}, v) end)
 
@@ -58,16 +84,17 @@ defmodule Emissary.Web.HealthController do
     })
   end
 
-  # Cache readiness results in ETS. If the table is unavailable,
-  # run the checks and report the cache failure.
-  defp cached_checks do
+  # Cache readiness results in ETS under the activation they were probed
+  # under: another opening's result is a miss. If the table is
+  # unavailable, run the checks and report the cache failure.
+  defp cached_checks(activation) do
     case Arca.Cache.get(@ready_cache_key) do
-      {:ok, checks} ->
+      {:ok, {^activation, checks}} ->
         checks
 
-      :miss ->
+      _miss_or_another_opening ->
         checks = run_checks()
-        Arca.Cache.put(@ready_cache_key, checks, ready_cache_ms())
+        Arca.Cache.put(@ready_cache_key, {activation, checks}, ready_cache_ms())
         checks
     end
   end

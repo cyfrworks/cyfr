@@ -48,7 +48,11 @@ defmodule CyfrWeb.WireDialectTest do
     # The 302 that sends a page to the private address. Phoenix's own
     # `redirect/2` would add a text/html page to it.
     "cyfr_web/plugs/private_name.ex" =>
-      "a redirect is not a refusal and has no body in any dialect"
+      "a redirect is not a refusal and has no body in any dialect",
+    # The ingress answers before any route or pipeline has chosen a
+    # dialect: a host no CYFR answers to, or a CYFR that admits nothing
+    # now, gets one plain sentence and names nothing else.
+    "cyfr_web/ingress.ex" => "refuses before any route chose a dialect, with one plain sentence"
   }
 
   test "every bare send_resp is on the roster with a reason" do

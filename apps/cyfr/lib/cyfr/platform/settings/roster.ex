@@ -40,9 +40,8 @@ defmodule Cyfr.Platform.Settings.Roster do
   Every declaration carries the sentence `configuration-guide.md` gives
   it, which `mix cyfr.gen.configuration_guide` renders from this module.
 
-  `config/runtime.exs` reads this module only on the `cyfr` boot: an island
-  release carries no host module, and `Locus.Config` declares its own
-  prefixes.
+  `config/runtime.exs` reads this module only on the `cyfr` boot. Locus's
+  roles declare their own prefixes (`tests/fixtures/locus_settings.json`).
   """
 
   defmodule Entry do

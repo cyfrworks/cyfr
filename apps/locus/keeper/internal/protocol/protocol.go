@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 10` and a `type`.
+// one JSON object per line, each carrying `"v": 11` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,44 +15,44 @@
 //
 // Client to keeper:
 //
-//	{"v":10,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":10,"type":"drop","place":…}
-//	{"v":10,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":10,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":10,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":10,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":10,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":10,"type":"measure","id":…,"place":…}
-//	{"v":10,"type":"pool","id":…,"pool":…}
-//	{"v":10,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":10,"type":"home_measure","id":…,"home":…}
-//	{"v":10,"type":"home_reset","id":…,"home":…}
-//	{"v":10,"type":"home_retire","id":…,"home":…}
-//	{"v":10,"type":"home_list","id":…,"after":…}
-//	{"v":10,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":10,"type":"report","id":…,"after":…}
-//	{"v":10,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":10,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":11,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":11,"type":"drop","place":…}
+//	{"v":11,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":11,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":11,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":11,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":11,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":11,"type":"measure","id":…,"place":…}
+//	{"v":11,"type":"pool","id":…,"pool":…}
+//	{"v":11,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":11,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":11,"type":"home_reset","id":…,"home":…,"athanor":…}
+//	{"v":11,"type":"home_retire","id":…,"home":…,"athanor":…}
+//	{"v":11,"type":"home_list","id":…,"after":…}
+//	{"v":11,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":11,"type":"report","id":…,"after":…}
+//	{"v":11,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":11,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
 //
 // Keeper to client:
 //
-//	{"v":10,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":10,"type":"assigned","id":…}
-//	{"v":10,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":10,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":10,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":10,"type":"give_way","place":…}
-//	{"v":10,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":10,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
-//	{"v":10,"type":"released","spawn_id":…}
-//	{"v":10,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":10,"type":"home_made","id":…,"uid":…}
-//	{"v":10,"type":"home_measured","id":…,"bytes":…}
-//	{"v":10,"type":"home_retired","id":…}
-//	{"v":10,"type":"homes","id":…,"ids":[…],"next":…}
-//	{"v":10,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":10,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":10,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":11,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":11,"type":"assigned","id":…}
+//	{"v":11,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":11,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":11,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":11,"type":"give_way","place":…}
+//	{"v":11,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":11,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
+//	{"v":11,"type":"released","spawn_id":…}
+//	{"v":11,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":11,"type":"home_made","id":…,"uid":…}
+//	{"v":11,"type":"home_measured","id":…,"bytes":…}
+//	{"v":11,"type":"home_retired","id":…}
+//	{"v":11,"type":"homes","id":…,"ids":[…],"next":…}
+//	{"v":11,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":11,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":11,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -206,7 +206,7 @@
 // exactly those two members, each 1..MaxPtySize; absent, the spawn has
 // none. The `home_make`, `home_measure`, `home_reset` and `home_retire`
 // requests name a kept home by its id, `home`, as a kept spawn does, and
-// `home_make` names whose it is too, its `athanor`.
+// whose it is, its `athanor`.
 //
 // The keeper alone knows its kept homes. Each person, an athanor, has one
 // disk under its `--kept-homes <root>:<first>-<last>` (package home), owned
@@ -214,14 +214,16 @@
 // of the person's program rows, `programs/<home>`, and `work`, which every
 // program of the person shares at /work. The keeper keeps its record of
 // each disk, its uid and the homes it holds, beside the disk and never
-// walks inside it; `home_make` alone names the athanor, and every other
-// request finds a home by its id. A keeper given no --kept-homes refuses
-// every home request and every kept spawn as CodeUnavailable. The keeper
-// runs a kept spawn under its disk's uid in its home, with the disk's work
-// folder at /work and no other home in sight, and takes no uid of the pool
-// for it; one naming a home no disk holds is refused as CodeHomeAbsent, one
-// whose place is another athanor's than its disk's as CodeBadRequest, and
-// one whose home already holds home_max_bytes as CodeHomeOverCap. A `pty`
+// walks inside it, and finds a home by its id in those records. A home
+// request whose `athanor` is not the athanor of the disk holding its home,
+// or a kept spawn whose place is not, is refused as CodeBadRequest before
+// anything else of the home is looked at, and nothing of it is touched. A
+// keeper given no --kept-homes refuses every home request and every kept
+// spawn as CodeUnavailable. The keeper runs a kept spawn under its disk's
+// uid in its home, with the disk's work folder at /work and no other home
+// in sight, and takes no uid of the pool for it; one naming a home no disk
+// holds is refused as CodeHomeAbsent, and one whose home already holds
+// home_max_bytes as CodeHomeOverCap. A `pty`
 // spawn's stdin, stdout and stderr are a pseudo-terminal of the size it
 // names, which its stdout frames carry; its stderr ends at once. A `resize`
 // sets that terminal's size to its `rows` and `cols`, bounded as a spawn's
@@ -239,8 +241,7 @@
 // process holds (the keeper's own read of /proc), no make holds
 // and the keeper does not hold as retiring, quarantined or live; with every
 // uid taken it is refused as CodeCapacity, and with a root or a /proc that
-// cannot be read as CodeUnavailable. One naming a home another athanor's
-// disk holds is refused as CodeBadRequest. `home_measure` answers
+// cannot be read as CodeUnavailable. `home_measure` answers
 // `home_measured` with the bytes allocated under the home, an empty home's
 // zero among them, or is refused as CodeHomeAbsent for a home no disk
 // holds. `home_reset` ends every session of the home, by its group, and
@@ -358,7 +359,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 10
+const Version = 11
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -1024,9 +1025,9 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		if !poolPattern.MatchString(req.Pool) {
 			return nil, refuse("pool must match " + poolPattern.String())
 		}
-	case TypeHomeMake:
+	case TypeHomeMake, TypeHomeMeasure, TypeHomeReset, TypeHomeRetire:
 		if !req.only("id", "home", "athanor") {
-			return nil, refuse("home_make carries only id, home and athanor")
+			return nil, refuse(req.Type + " carries only id, home and athanor")
 		}
 		if !idPattern.MatchString(req.ID) {
 			return nil, refuse("id must match " + idPattern.String())
@@ -1036,16 +1037,6 @@ func ParseRequest(line []byte) (*Request, *RequestError) {
 		}
 		if !athanorPattern.MatchString(req.Athanor) {
 			return nil, refuse("athanor must match " + athanorPattern.String())
-		}
-	case TypeHomeMeasure, TypeHomeReset, TypeHomeRetire:
-		if !req.only("id", "home") {
-			return nil, refuse(req.Type + " carries only id and home")
-		}
-		if !idPattern.MatchString(req.ID) {
-			return nil, refuse("id must match " + idPattern.String())
-		}
-		if !home.ValidID(req.Home) {
-			return nil, refuse("home must be a kept home's id")
 		}
 	case TypeHomeList:
 		if !req.only("id", "after") {

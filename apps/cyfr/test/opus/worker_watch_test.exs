@@ -505,6 +505,37 @@ defmodule Opus.WorkerWatchTest do
     end
   end
 
+  describe "a reopening" do
+    # The watch lives across openings and names its claims for the one
+    # that acts at each landing; a reopening is that name changing under
+    # it. The row the ended opening left is a predecessor's: its count and
+    # its grace stand.
+    test "a worker that stays down across it is lapsed when it would have been", %{ctx: ctx} do
+      fixture = attached!(ctx, "boot_1")
+      endpoint = serve!([status("boot_1", [fixture.attempt])])
+      watch = watch!(endpoint, owner: "opening_a", lease_ms: 300)
+
+      wait_until(
+        fn -> match?(%{boot: "boot_1", misses: 0, claimed: true}, seen(watch)) end,
+        @heard_ms
+      )
+
+      :sys.replace_state(watch, &%{&1 | fixed_owner: "opening_b"})
+      Worker.script!(self(), [@not_a_status])
+
+      # Past the ended opening's lease and its grace, the next opening
+      # takes the row over and goes on counting from what it inherits.
+      assert {:error, {:uncertain, @lapsed}} = AttemptWaiter.await(fixture.pid, fixture.close)
+      assert %{state: "lapsed", outcome: "uncertain", boot_id: "boot_1"} = attempt_row(fixture)
+
+      row = claim_row()
+      assert row.owner == "opening_b"
+      assert %{"boot" => "boot_1", "lapsed" => true, "misses" => misses} = claim_detail(row)
+      assert misses >= 3
+      assert %{boot: "boot_1", lapsed: true, claimed: true} = seen(watch)
+    end
+  end
+
   describe "a boot change" do
     test "lapses the old boot's attempts once, and the same status again lapses nothing more",
          %{ctx: ctx} do

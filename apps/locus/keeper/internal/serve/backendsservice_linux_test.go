@@ -13,6 +13,7 @@ import (
 	stdlog "log"
 	"net"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -264,6 +265,34 @@ func TestAHomeResetBesideAMakeInFlightIsConflict(t *testing.T) {
 	}
 	if !gone(filepath.Join(ck.keptPath("vlt_root"), "f")) {
 		t.Fatal("the reset left the home's file")
+	}
+}
+
+// A home message makes no disk and touches no other athanor's home: a
+// reset of a home no disk holds answers empty and a retirement absent, and
+// a reset of a home another athanor's disk holds is conflict, and through
+// each the keeper's disks and kept uids are what they were (the role once
+// had the keeper make the home, and its athanor's disk, to answer).
+func TestAHomeMessageMakesNoDiskAndTouchesNoOtherAthanorsHome(t *testing.T) {
+	ck := backendsKeeper(t)
+	c, _ := backendsOn(t, ck, backends.SystemClock{})
+	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMake, Home: "vlt_other", Athanor: "ath_other"}).(protocol.HomeMade); !ok {
+		t.Fatal("another person's home was not made")
+	}
+	before := ck.keptState(t)
+	if len(before.Index) != 1 || len(before.Records) != 1 {
+		t.Fatalf("before the messages the keeper holds %+v", before)
+	}
+	for _, m := range []struct{ op, home, state, code string }{
+		{"reset", "vlt_none", "empty", ""}, {"retire", "vlt_none", "absent", ""}, {"reset", "vlt_other", "", "conflict"},
+	} {
+		a := c.Control(t, "home", map[string]any{"op": m.op, "athanor": testAthanor, "home_id": m.home})
+		if m.code != "" && a.Code() != m.code || m.code == "" && (a.Status != 200 || a.Body["state"] != m.state) {
+			t.Fatalf("a %s of %s answered %s", m.op, m.home, a.Raw)
+		}
+		if after := ck.keptState(t); !reflect.DeepEqual(after, before) {
+			t.Fatalf("a %s of %s changed the keeper's disks or kept uids:\n%+v\nwas\n%+v", m.op, m.home, after, before)
+		}
 	}
 }
 

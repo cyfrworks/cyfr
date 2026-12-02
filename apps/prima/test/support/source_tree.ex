@@ -21,8 +21,8 @@ defmodule Prima.Test.SourceTree do
   the same time share one parse of each file. An entry is never changed
   once filled: source files do not change while the suite runs.
 
-  Computes on the spot when the table is absent: Prima's and Locus's
-  suites do not create it.
+  Computes on the spot when the table is absent: Prima's suite does not
+  create it.
   """
 
   alias Prima.Test.CodeLines

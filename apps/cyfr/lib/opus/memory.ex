@@ -23,7 +23,7 @@ defmodule Opus.Memory do
   ## The poller
 
   Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint, while
-  it holds its slot (`Arca.ControlPlane.held?/0`) and the `memory` claim
+  an opening acts (`Arca.ControlPlane.owner/0`) and holds the `memory` claim
   (`Arca.JobClaims`), leased for three polls. It
   asks after the rev the endpoint's row last stored and pages by rev, at
   most `Prima.LocusPool.max_counters/0` counters of one endpoint in one
@@ -444,7 +444,7 @@ defmodule Opus.Memory do
   def terminate(_reason, _state), do: :ok
 
   defp tick(state) do
-    with true <- Arca.ControlPlane.held?(),
+    with {:ok, _acting} <- Arca.ControlPlane.owner(),
          {:ok, owner} <- owner(state),
          {:ok, claim} <- claim(owner),
          {:ok, slot} <- Arca.ControlPlane.member_slot() do

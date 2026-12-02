@@ -880,8 +880,7 @@ defmodule Cyfr.RuntimeConfigWiringTest do
   end
 
   describe "the releases this file configures" do
-    # The `locus` release never reads this file (`config/locus_runtime.exs`),
-    # and no boot that reads it runs a Locus role: a `mix` boot from the
+    # No boot that reads this file runs a Locus role: a `mix` boot from the
     # umbrella root runs CYFR alone, its runtime a container, whatever
     # `LOCUS_RUNTIME_*` names the .env it shares with compose holds.
     test "every boot is CYFR alone, a mix boot included" do

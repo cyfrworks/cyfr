@@ -5,8 +5,10 @@ defmodule Cyfr.Instances.OwnerTest do
   @moduledoc """
   Openings beside each other in one BEAM: one of whose pieces already
   runs for another CYFR is refused naming the piece, and the CYFR that
-  runs it goes on; one that has just ended holds nothing, so another CYFR
-  on its file opens at once and the file answers it.
+  runs it goes on; one whose database or storage equals, holds or lies
+  inside an open CYFR's is refused naming its own field; one that has
+  just ended holds nothing, so another CYFR on its file opens at once and
+  the file answers it.
   """
   # Opens CYFRs beside the suite's, or in its place, in the one registry:
   # alone.
@@ -29,6 +31,62 @@ defmodule Cyfr.Instances.OwnerTest do
     assert Process.alive?(running)
     assert Process.whereis(Arca.Instance) == running
     assert Cyfr.Instances.fetch(suite.id) == {:ok, suite}
+  end
+
+  describe "an opening beside an open CYFR's places" do
+    # Each case holds an open CYFR's footprint in the registry under an id
+    # of its own, as that CYFR's owner holds it, and opens another CYFR:
+    # the registry's table is all the check reads. Every path but `/` is
+    # in the case's folder, so an opening the check lets through writes
+    # nowhere else.
+    test "is refused when one of its places equals, holds or lies inside one of the other's, " <>
+           "naming its own field",
+         %{tmp_dir: dir} do
+      at = &Path.join(dir, &1)
+
+      cases = [
+        # A whole bucket and a prefix in it, both ways.
+        {s3(dir, "b", nil), s3(dir, "b", "cyfrs/x"), :storage},
+        {s3(dir, "b", "cyfrs/x"), s3(dir, "b", nil), :storage},
+        {s3(dir, "b", "/"), s3(dir, "b", "x"), :storage},
+        {s3(dir, "b", "cyfrs"), s3(dir, "b", "/cyfrs/x/"), :storage},
+        # The root holds every path, both ways.
+        {local(at.("a/cyfr.db"), "/"), local(at.("b/cyfr.db"), at.("b")), :database},
+        {local(at.("a/cyfr.db"), at.("a")), local(at.("b/cyfr.db"), "/"), :storage},
+        # A database inside the other's storage root, both ways.
+        {local(at.("a/cyfr.db"), at.("a")), local(at.("a/x/cyfr.db"), at.("b")), :database},
+        {local(at.("a/s/cyfr.db"), at.("a/t")), local(at.("b/cyfr.db"), at.("a/s")), :storage},
+        # Equal paths, spelled apart.
+        {local(at.("a/cyfr.db"), at.("a/s")), local(at.("a/../a/cyfr.db"), at.("b")), :database},
+        {local(at.("a/cyfr.db"), at.("s")), local(at.("b/cyfr.db"), at.("s/")), :storage},
+        {s3(dir, "b", "x"), s3(dir, "b", "/x/"), :storage}
+      ]
+
+      # Every case's answer, so a case let through shows beside the rest.
+      assert answers(cases) ==
+               for(
+                 {open, opening, field} <- cases,
+                 do: answer(open, opening, {:error, {:shared, field}})
+               )
+    end
+
+    test "is not refused beside places that only share a string prefix or are elsewhere",
+         %{tmp_dir: dir} do
+      at = &Path.join(dir, &1)
+
+      cases = [
+        {local(at.("a/b/cyfr.db"), at.("a/b")), local(at.("a/bc/cyfr.db"), at.("a/bc")), nil},
+        {s3(dir, "b", "x/a"), s3(dir, "b", "x/ab"), nil},
+        {s3(dir, "b", nil), s3(dir, "c", nil), nil}
+      ]
+
+      # Each reaches its owner's start, which the suite's own opening
+      # refuses: Arca's supervisor of a file runs for that CYFR.
+      running = {:error, {:already_running, "Arca.Instance is already running for another CYFR"}}
+
+      assert answers(cases) ==
+               for({open, opening, nil} <- cases, do: answer(open, opening, running))
+    end
   end
 
   describe "an opening that has just ended" do
@@ -69,14 +127,48 @@ defmodule Cyfr.Instances.OwnerTest do
     }
   end
 
+  defp local(database, root),
+    do: %{description(Path.dirname(database)) | database: database, storage: {:local, root}}
+
+  # A CYFR on an S3 store, with a database of its own in `dir`.
+  defp s3(dir, bucket, prefix) do
+    options = if prefix, do: [bucket: bucket, prefix: prefix], else: [bucket: bucket]
+    description = description(dir)
+
+    %{
+      description
+      | database: Path.join([dir, description.id, "cyfr.db"]),
+        storage: {:s3, options}
+    }
+  end
+
+  # Each case's opening answered beside its open CYFR, with the two
+  # storages that tell the cases apart.
+  defp answers(cases) do
+    for {open, opening, _expected} <- cases do
+      answer(open, opening, holding(open, fn -> Cyfr.Instances.open(opening) end))
+    end
+  end
+
+  defp answer(open, opening, result), do: {open.storage, opening.storage, result}
+
+  # `fun` run while this process holds `open`'s footprint in the registry
+  # under `open`'s id, as an open CYFR's owner holds it.
+  defp holding(open, fun) do
+    {:ok, _owner} =
+      Registry.register(Openings, {:owner, open.id}, Cyfr.Instances.Owner.footprint(open))
+
+    try do
+      fun.()
+    after
+      :ok = Registry.unregister(Openings, {:owner, open.id})
+    end
+  end
+
   # The suite's CYFR closes for the case, and opens again after it as the
-  # boot opens it, once every opening the case left has closed.
+  # boot opens it, once every opening the case left has closed. The restore
+  # is registered before the close, so it runs whatever the close does.
   defp close_the_suites_opening(_context) do
-    {:ok, owner, _footprint} =
-      Openings.lookup({:owner, Cyfr.RuntimeConfig.instance_description().id})
-
-    :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
-
     on_exit(fn ->
       for {_id, left, _type, _modules} <-
             DynamicSupervisor.which_children(Cyfr.Instances.Supervisor),
@@ -86,6 +178,11 @@ defmodule Cyfr.Instances.OwnerTest do
       :ignore = Cyfr.Application.open_at_boot()
       :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
     end)
+
+    {:ok, owner, _footprint} =
+      Openings.lookup({:owner, Cyfr.RuntimeConfig.instance_description().id})
+
+    :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
   end
 
   # The registry's partitions held still while `fun` runs, so a key whose
