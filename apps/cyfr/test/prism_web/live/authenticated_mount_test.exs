@@ -25,7 +25,7 @@ defmodule PrismWeb.AuthenticatedMountTest do
     conn = log_in_user(conn, user)
     {view, _html} = mount_athanor(conn, "/settings")
 
-    {:ok, _} = Sanctum.Session.revoke_all_for_user(user.user_id)
+    {:ok, _} = Sanctum.Session.revoke_all_for_user(Arca.Test.SuiteBoot.instance(), user.user_id)
     assert_redirect(view, "/login")
   end
 

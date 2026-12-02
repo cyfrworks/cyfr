@@ -121,7 +121,10 @@ defmodule PrismWeb.VaultLiveTest do
   defp material!(ctx, id) do
     {:ok, row} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), id)
     aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, id, row.provider_hint)
-    {:ok, plaintext} = Sanctum.Cipher.decrypt(row.sealed_payload, aad)
+
+    {:ok, plaintext} =
+      Sanctum.Cipher.decrypt(Arca.Test.SuiteBoot.instance(), row.sealed_payload, aad)
+
     {:ok, %{"fields" => fields}} = Sanctum.Vault.Payload.decode(plaintext)
     fields
   end
@@ -767,7 +770,13 @@ defmodule PrismWeb.VaultLiveTest do
     assert rendered =~ "No client credentials stored"
     refute rendered =~ "cnf_"
     refute rendered =~ @client_secret
-    assert {:error, _} = Sanctum.ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+
+    assert {:error, _} =
+             Sanctum.ProviderCredentials.fetch_for_oauth(
+               Arca.Test.SuiteBoot.instance(),
+               ctx.athanor_id,
+               "google"
+             )
 
     # Confirmed, the browser is asked to submit the form again, as typed;
     # the page lists the provider alone.
@@ -791,7 +800,11 @@ defmodule PrismWeb.VaultLiveTest do
 
     assert {:ok,
             %{"client_id" => "abc.apps.googleusercontent.com", "client_secret" => @client_secret}} =
-             Sanctum.ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+             Sanctum.ProviderCredentials.fetch_for_oauth(
+               Arca.Test.SuiteBoot.instance(),
+               ctx.athanor_id,
+               "google"
+             )
 
     assert {:ok, %{providers: [%{provider: "google"}]}} =
              Sanctum.Gate.call_external("oauth", ctx, %{"action" => "list"})
@@ -801,7 +814,13 @@ defmodule PrismWeb.VaultLiveTest do
     |> render_click()
 
     assert render(view) =~ "No client credentials stored"
-    assert {:error, _} = Sanctum.ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "google")
+
+    assert {:error, _} =
+             Sanctum.ProviderCredentials.fetch_for_oauth(
+               Arca.Test.SuiteBoot.instance(),
+               ctx.athanor_id,
+               "google"
+             )
 
     # removing what is not there says so
     assert {:error, msg} =
@@ -823,7 +842,7 @@ defmodule PrismWeb.VaultLiveTest do
        %{conn: conn} do
     conn = log_in_user(conn, test_user())
     {view, _html} = mount_athanor(conn, "/vault")
-    local = Sanctum.Vault.OAuthGrant.redirect_uri()
+    local = Sanctum.Vault.OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance())
     assert local =~ ~r{\Ahttp://localhost:\d+/}
 
     assert texts(view, ~s([data-test="client-redirect-uri"])) ==
@@ -834,7 +853,7 @@ defmodule PrismWeb.VaultLiveTest do
 
     Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example.com")
     {view, _html} = mount_athanor(conn, "/vault")
-    browser = Sanctum.Vault.OAuthGrant.redirect_uri()
+    browser = Sanctum.Vault.OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance())
     assert browser =~ ~r{\Ahttps://cyfr\.example\.com/}
 
     assert texts(view, ~s([data-test="client-redirect-uri"])) ==
@@ -853,7 +872,7 @@ defmodule PrismWeb.VaultLiveTest do
       conn = log_in_user(conn, user)
       {view, _html} = mount_athanor(conn, "/vault")
       ctx = seated_ctx(user)
-      return_address = Sanctum.Vault.OAuthGrant.redirect_uri()
+      return_address = Sanctum.Vault.OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance())
 
       render_click(view, "show_add", %{"mode" => "oauth"})
 
@@ -908,7 +927,7 @@ defmodule PrismWeb.VaultLiveTest do
       user = test_user()
       conn = log_in_user(conn, user)
       ctx = seated_ctx(user)
-      return_address = Sanctum.Vault.OAuthGrant.redirect_uri()
+      return_address = Sanctum.Vault.OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance())
 
       {:ok, entry} =
         Sanctum.TestContext.create_vault(ctx, %{
@@ -991,7 +1010,13 @@ defmodule PrismWeb.VaultLiveTest do
     assert {:ok, %{state: "cancelled"}} =
              Arca.PendingConfirmations.get(Sanctum.Context.actor(ctx), ref)
 
-    assert {:error, _} = Sanctum.ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "github")
+    assert {:error, _} =
+             Sanctum.ProviderCredentials.fetch_for_oauth(
+               Arca.Test.SuiteBoot.instance(),
+               ctx.athanor_id,
+               "github"
+             )
+
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1035,7 +1060,14 @@ defmodule PrismWeb.VaultLiveTest do
     )
 
     assert render(view) =~ "This request expired"
-    assert {:error, _} = Sanctum.ProviderCredentials.fetch_for_oauth(ctx.athanor_id, "github")
+
+    assert {:error, _} =
+             Sanctum.ProviderCredentials.fetch_for_oauth(
+               Arca.Test.SuiteBoot.instance(),
+               ctx.athanor_id,
+               "github"
+             )
+
     Cyfr.Test.Sandbox.end_views()
   end
 
@@ -1379,7 +1411,14 @@ defmodule PrismWeb.VaultLiveTest do
            "other person's name, and reads them again when the person joins a thread or one " <>
            "is archived" do
       %{terry: terry, alice: alice, traders: traders} = traders!()
-      {:ok, pair} = Sanctum.SharedThreads.pair(terry.user.user_id, alice.user.user_id)
+
+      {:ok, pair} =
+        Sanctum.SharedThreads.pair(
+          Arca.Test.SuiteBoot.instance(),
+          terry.user.user_id,
+          alice.user.user_id
+        )
+
       market = key!(terry, "market key", @market)
       share = share!(terry, market, %{"audience" => "everyone"})
       {view, _html} = vault!(terry)
@@ -1417,7 +1456,8 @@ defmodule PrismWeb.VaultLiveTest do
       )
 
       # An archived thread is no audience.
-      {:ok, _archived} = Sanctum.SharedThreads.archive(bob_id, desk.id)
+      {:ok, _archived} =
+        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), bob_id, desk.id)
 
       wait_until(
         fn -> audiences(view, picker, &LazyHTML.text/1) == offered end,
@@ -1461,7 +1501,12 @@ defmodule PrismWeb.VaultLiveTest do
       refute html =~ "market key"
 
       # Leaving writes nothing to the share; the seat's change alone is read.
-      {:ok, %{ended: false}} = Sanctum.SharedThreads.leave(alice.user.user_id, traders.id)
+      {:ok, %{ended: false}} =
+        Sanctum.SharedThreads.leave(
+          Arca.Test.SuiteBoot.instance(),
+          alice.user.user_id,
+          traders.id
+        )
 
       wait_until(fn -> not has_element?(view, with_you(share)) end, 2_000, "the row gone")
       assert has_element?(view, ~s([data-test="shared-with-you-none"]), "No one shares a key")
@@ -2169,7 +2214,8 @@ defmodule PrismWeb.VaultLiveTest do
           :none
         )
 
-      {:ok, %{restore_id: _}} = Arca.SecurityTransitions.restore(slot: :none)
+      {:ok, %{restore_id: _}} =
+        Arca.SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
       terry = %{terry | conn: log_in_user(build_conn(), terry.user)}
       {view, _} = vault!(terry)

@@ -112,7 +112,10 @@ defmodule PrismWeb.InviteLiveTest do
       signed_in(conn, answer)
 
       assert {:ok, %{namespace: "mira"}} =
-               Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+               Sanctum.Tenancy.Users.get_by_identifier(
+                 Arca.Test.SuiteBoot.instance(),
+                 account.identifier
+               )
     end
 
     test "records nothing when the registry names another account by the offered name", %{
@@ -127,7 +130,10 @@ defmodule PrismWeb.InviteLiveTest do
       signed_in(conn, answer)
 
       assert {:ok, %{namespace: nil}} =
-               Sanctum.Tenancy.Users.get_by_identifier(account.identifier)
+               Sanctum.Tenancy.Users.get_by_identifier(
+                 Arca.Test.SuiteBoot.instance(),
+                 account.identifier
+               )
     end
   end
 

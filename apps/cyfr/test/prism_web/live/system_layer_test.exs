@@ -859,7 +859,7 @@ defmodule PrismWeb.SystemLayerTest do
       %{current: %{subject: %{plan: %{plan_token: token}}}} = layer_assigns(view)
 
       _spent =
-        Sanctum.Consent.Proof.consume(token, %{
+        Sanctum.Consent.Proof.consume(Arca.Test.SuiteBoot.instance(), token, %{
           kind: :plan,
           commit_digest: "sha256:spent",
           athanor_id: ctx.athanor_id

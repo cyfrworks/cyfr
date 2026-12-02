@@ -51,7 +51,8 @@ defmodule PrismWeb.ChatOverlayLiveTest do
         user_id: bob.user_id
       )
 
-    {:ok, pair} = Sanctum.SharedThreads.pair(alice.user_id, bob.user_id)
+    {:ok, pair} =
+      Sanctum.SharedThreads.pair(Arca.Test.SuiteBoot.instance(), alice.user_id, bob.user_id)
 
     {:ok, old} =
       Sanctum.SharedThreads.create(
@@ -60,7 +61,8 @@ defmodule PrismWeb.ChatOverlayLiveTest do
         "Old #{alice.namespace}"
       )
 
-    {:ok, _} = Sanctum.SharedThreads.archive(alice.user_id, old.id)
+    {:ok, _} =
+      Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), alice.user_id, old.id)
 
     {:ok, theirs} =
       Sanctum.SharedThreads.create(
@@ -201,7 +203,8 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     assert find_live_child(view, "chat-thread-" <> garden.id)
     assert render(view) =~ "Not added: nobody-here"
 
-    {:ok, people} = Sanctum.SharedThreads.people(alice.user_id, garden.id)
+    {:ok, people} =
+      Sanctum.SharedThreads.people(Arca.Test.SuiteBoot.instance(), alice.user_id, garden.id)
 
     assert Enum.sort(for %{status: "active", user_id: id} <- people, do: id) ==
              Enum.sort([alice.user_id, carol.user_id])
@@ -276,7 +279,13 @@ defmodule PrismWeb.ChatOverlayLiveTest do
       "the added thread in the list"
     )
 
-    {:ok, _} = Sanctum.SharedThreads.rename(bob.user_id, late.id, "Later #{bob.namespace}")
+    {:ok, _} =
+      Sanctum.SharedThreads.rename(
+        Arca.Test.SuiteBoot.instance(),
+        bob.user_id,
+        late.id,
+        "Later #{bob.namespace}"
+      )
 
     wait_until(
       fn -> has_element?(view, "#shared-thread-#{late.id}", "Later #{bob.namespace}") end,
@@ -287,7 +296,10 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     view |> element("#shared-thread-#{late.id} button") |> render_click()
     assert find_live_child(view, "chat-thread-" <> late.id)
 
-    :ok = Sanctum.SharedThreads.remove(bob.user_id, late.id, user_id: alice.user_id)
+    :ok =
+      Sanctum.SharedThreads.remove(Arca.Test.SuiteBoot.instance(), bob.user_id, late.id,
+        user_id: alice.user_id
+      )
 
     wait_until(
       fn -> render(view) =~ "You are no longer in that thread." end,

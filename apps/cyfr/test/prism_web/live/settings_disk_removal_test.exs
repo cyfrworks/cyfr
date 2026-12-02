@@ -47,8 +47,11 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     mira = test_user()
     record_namespace!(mira)
     {:ok, mira_row} = Users.get(Arca.Test.SuiteBoot.instance(), mira.user_id)
-    {:ok, _} = Sanctum.Door.Store.deny("person", mira.user_id, ops.user_id)
-    {:ok, _} = Users.deny(mira_row)
+
+    {:ok, _} =
+      Sanctum.Door.Store.deny(Arca.Test.SuiteBoot.instance(), "person", mira.user_id, ops.user_id)
+
+    {:ok, _} = Users.deny(Arca.Test.SuiteBoot.instance(), mira_row)
 
     %{
       fake: fake,
@@ -102,7 +105,9 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     nobody =
       "per_" <> Prima.Digest.sha256_hex("never-joined-#{System.unique_integer([:positive])}")
 
-    {:ok, _} = Sanctum.Door.Store.deny("identifier", nobody, ops.user_id)
+    {:ok, _} =
+      Sanctum.Door.Store.deny(Arca.Test.SuiteBoot.instance(), "identifier", nobody, ops.user_id)
+
     allowed = "per_" <> Prima.Digest.sha256_hex("allowed-#{System.unique_integer([:positive])}")
 
     {:ok, _} =

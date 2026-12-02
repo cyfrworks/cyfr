@@ -91,7 +91,7 @@ defmodule PrismWeb.EnforcementsLiveTest do
     :ok = Sanctum.Decisions.open(ctx, decision, %{input: %{}})
 
     {:ok, _row} =
-      Arca.PolicyLog.record(%{
+      Arca.PolicyLog.record(Arca.Test.SuiteBoot.instance(), %{
         id: Prima.UUID7.generate_id("pl"),
         request_id: ctx.request_id,
         athanor_id: ctx.athanor_id,

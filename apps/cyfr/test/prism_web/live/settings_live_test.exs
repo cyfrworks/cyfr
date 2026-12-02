@@ -102,7 +102,12 @@ defmodule PrismWeb.SettingsLiveTest do
       view |> form("#invitation-form", %{"name" => "uj-wren"}) |> render_submit()
 
       link = view |> element(~s([data-test="invitation-link"])) |> render() |> text()
-      assert String.starts_with?(link, Sanctum.shared_address() <> "/invite#")
+
+      assert String.starts_with?(
+               link,
+               Sanctum.shared_address(Arca.Test.SuiteBoot.instance()) <> "/invite#"
+             )
+
       code = link |> String.split("#") |> List.last()
       assert has_element?(view, ~s([data-test="invitation-copy"]))
 
@@ -197,7 +202,12 @@ defmodule PrismWeb.SettingsLiveTest do
                from(c in Arca.Schemas.PendingConfirmation, where: c.user_id == ^ops.user_id)
              )
 
-    {:ok, _} = Sanctum.Tenancy.Users.mark_platform_admin(mira_row, ops.user_id)
+    {:ok, _} =
+      Sanctum.Tenancy.Users.mark_platform_admin(
+        Arca.Test.SuiteBoot.instance(),
+        mira_row,
+        ops.user_id
+      )
 
     # Mira, now an administrator, sees the allowlist and changes it.
     {view, _html} = build_conn() |> log_in_user(mira) |> mount_athanor("/settings")
@@ -217,12 +227,22 @@ defmodule PrismWeb.SettingsLiveTest do
 
     # The first administrator's mark comes off; the last one, Mira's, stays.
     {:ok, ops_row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), ops.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.clear_platform_admin(ops_row, mira.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.clear_platform_admin(
+        Arca.Test.SuiteBoot.instance(),
+        ops_row,
+        mira.user_id
+      )
 
     assert {:error, :last_admin} =
-             Sanctum.Tenancy.Users.clear_platform_admin(mira_row, mira.user_id)
+             Sanctum.Tenancy.Users.clear_platform_admin(
+               Arca.Test.SuiteBoot.instance(),
+               mira_row,
+               mira.user_id
+             )
 
-    assert Sanctum.Tenancy.platform_admin?(mira.user_id)
+    assert Sanctum.Tenancy.platform_admin?(Arca.Test.SuiteBoot.instance(), mira.user_id)
   end
 
   test "the page says in words what Mode, the request card, a setting and the sign-in are, and Remove asks first",
@@ -411,14 +431,16 @@ defmodule PrismWeb.SettingsLiveTest do
       assert render(view) =~ "The registry could not be reached just now"
     end)
 
-    assert [_, _] = Sanctum.Door.Store.list()
+    assert [_, _] = Sanctum.Door.Store.list(Arca.Test.SuiteBoot.instance())
 
     # An entry made by no name: a person here shows their name, `*`
     # everyone, and an identifier nothing here names the identifier.
     held = test_user()
     record_namespace!(held)
     typed = "per_" <> Prima.Digest.sha256_hex("typed-#{n}")
-    {:ok, _} = Sanctum.Door.Store.deny("person", held.user_id, ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.deny(Arca.Test.SuiteBoot.instance(), "person", held.user_id, ops.user_id)
 
     {:ok, _} =
       Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "identifier", typed, ops.user_id)
@@ -488,13 +510,20 @@ defmodule PrismWeb.SettingsLiveTest do
         ops.user_id
       )
 
-    {:ok, %{person: first}} = Sanctum.Newcomer.admit({:invitation, hash}, invited)
-    {:ok, %{person: second}} = Sanctum.Newcomer.admit(:open, allowed)
-    assert {:error, {:door, :not_allowed}} = Sanctum.Newcomer.admit(:open, refused)
+    {:ok, %{person: first}} =
+      Sanctum.Newcomer.admit(Arca.Test.SuiteBoot.instance(), {:invitation, hash}, invited)
+
+    {:ok, %{person: second}} =
+      Sanctum.Newcomer.admit(Arca.Test.SuiteBoot.instance(), :open, allowed)
+
+    assert {:error, {:door, :not_allowed}} =
+             Sanctum.Newcomer.admit(Arca.Test.SuiteBoot.instance(), :open, refused)
 
     # A request a member asked for names them.
     asked = "per_" <> Prima.Digest.sha256_hex("asked-#{n}")
-    {:ok, :created, _} = Sanctum.Door.Store.request("identifier", asked, ops.user_id)
+
+    {:ok, :created, _} =
+      Sanctum.Door.Store.request(Arca.Test.SuiteBoot.instance(), "identifier", asked, ops.user_id)
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
 
@@ -525,7 +554,7 @@ defmodule PrismWeb.SettingsLiveTest do
         Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), person.id)
 
       assert {:ok, %{athanor_id: ^athanor_id}} =
-               Sanctum.TinctureAccess.public_context("@" <> name)
+               Sanctum.TinctureAccess.public_context(Arca.Test.SuiteBoot.instance(), "@" <> name)
     end
   end
 
@@ -709,7 +738,7 @@ defmodule PrismWeb.SettingsLiveTest do
           hash,
           %{
             user_id: person.user_id,
-            address: Sanctum.private_address(),
+            address: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
             email: person.email,
             provider: "passkey",
             athanor_id: athanor.id,
@@ -824,7 +853,9 @@ defmodule PrismWeb.SettingsLiveTest do
 
       view |> element(~s([data-test="session-end"][phx-value-id="#{own_id}"])) |> render_click()
       assert_redirect(view, "/login")
-      assert {:error, :invalid_session} = Sanctum.Session.load(own)
+
+      assert {:error, :invalid_session} =
+               Sanctum.Session.load(Arca.Test.SuiteBoot.instance(), own)
     end
   end
 
@@ -903,7 +934,11 @@ defmodule PrismWeb.SettingsLiveTest do
                ["Kind", "On the machine that runs it", "Browser address"]
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
-               ["tailnet", Sanctum.private_address(), "https://cyfr.tail1234.ts.net"]
+               [
+                 "tailnet",
+                 Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
+                 "https://cyfr.tail1234.ts.net"
+               ]
 
       refute has_element?(view, ~s([data-test="setup-reach"] button))
       refute has_element?(view, ~s([data-test="setup-reach"] form))
@@ -914,7 +949,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = mount_athanor(admin.conn, "/settings?setup=1", admin.own)
 
       assert texts(view, ~s([data-test="setup-reach-now"] dd)) ==
-               ["none", Sanctum.private_address(), "None"]
+               ["none", Sanctum.private_address(Arca.Test.SuiteBoot.instance()), "None"]
 
       PrismWeb.Vocabulary.refute_vocabulary(view |> element(~s([data-test="setup"])) |> render())
     end

@@ -72,7 +72,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
     # started in the background.
     assert {:ok, :failed} =
              Cyfr.Test.Fill.settled!(athanor.id, fn ->
-               Sanctum.Provisioning.after_sign_in(user.user_id)
+               Sanctum.Provisioning.after_sign_in(Arca.Test.SuiteBoot.instance(), user.user_id)
              end)
 
     # The registry half failed where it pulls, and the athanor is not filled.
@@ -83,7 +83,9 @@ defmodule PrismWeb.ShellSetupGrantTest do
     # The shipped canvas's grant stands: the newest version the seed ships
     # opens under it.
     version = Cyfr.Test.SeedBundle.local_unit!("t", "canvas").version
-    ctx = Sanctum.Provisioning.person_ctx(user.user_id, athanor.id)
+
+    ctx =
+      Sanctum.Provisioning.person_ctx(Arca.Test.SuiteBoot.instance(), user.user_id, athanor.id)
 
     assert {:ok, %{profile: %{id: profile_id, kind: :owner}, revision: 1}} =
              Sanctum.Consent.TinctureGrant.fetch(ctx, "t:local.canvas:#{version}")

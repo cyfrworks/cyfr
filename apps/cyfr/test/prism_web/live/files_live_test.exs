@@ -489,7 +489,13 @@ defmodule PrismWeb.FilesLiveTest do
       recipient = sharing_person!(ctx, name: "Rita Recipient")
       _stranger = test_user(name: "Stan Stranger")
       archived = sharing_person!(ctx, name: "Archie Archived")
-      {:ok, _} = Sanctum.SharedThreads.archive(ctx.user_id, archived.thread.id)
+
+      {:ok, _} =
+        Sanctum.SharedThreads.archive(
+          Arca.Test.SuiteBoot.instance(),
+          ctx.user_id,
+          archived.thread.id
+        )
 
       :ok = Arca.put(actor(ctx), ["data", "a.txt"], "alpha")
       :ok = Arca.put(actor(ctx), ["data", "b.txt"], "beta")
@@ -855,7 +861,9 @@ defmodule PrismWeb.FilesLiveTest do
           user_id: ola.user_id
         )
 
-      {:ok, _} = Sanctum.SharedThreads.archive(ctx.user_id, gone.id)
+      {:ok, _} =
+        Sanctum.SharedThreads.archive(Arca.Test.SuiteBoot.instance(), ctx.user_id, gone.id)
+
       :ok = Arca.put(actor(ctx), ["data", "a.txt"], "alpha")
 
       {view, _html} = mount_athanor(conn, "/files?p=data")

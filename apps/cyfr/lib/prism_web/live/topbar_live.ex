@@ -113,7 +113,9 @@ defmodule PrismWeb.TopbarLive do
   end
 
   # How many people wait at the door — an operator's number, nobody else's.
-  defp platform_requests(%{platform_admin: true}), do: length(Sanctum.Door.Store.requests())
+  defp platform_requests(%{platform_admin: true, instance: instance}),
+    do: length(Sanctum.Door.Store.requests(instance))
+
   defp platform_requests(_ctx), do: 0
 
   # ============================================================================

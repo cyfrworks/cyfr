@@ -30,9 +30,9 @@ defmodule PrismWeb.Focus do
     socket = person_assigns(socket)
     ctx = socket.assigns.context
 
-    # `by_route_slug/1` names active athanors only, so an archived one is a
+    # `by_route_slug/2` names active athanors only, so an archived one is a
     # 404 here — `Context.focus/2` never sees it.
-    with {:ok, athanor} <- Athanors.by_route_slug(segment),
+    with {:ok, athanor} <- Athanors.by_route_slug(ctx.instance, segment),
          {:ok, focused} <- Context.focus(ctx, athanor),
          {:ok, refocused} <- CyfrWeb.ContextGuard.refocus(socket, focused) do
       {:cont, focus_assigns(refocused, athanor)}

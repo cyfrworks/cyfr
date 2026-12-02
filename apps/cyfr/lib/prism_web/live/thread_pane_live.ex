@@ -246,7 +246,7 @@ defmodule PrismWeb.ThreadPaneLive do
         :model_ready,
         if(connected?(socket), do: model_ready(ctx, agents(ctx)), else: :pending)
       )
-      |> assign(:own?, Users.own_athanor?(ctx.user_id, ctx.athanor_id))
+      |> assign(:own?, Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id))
       |> assign(:links, [])
       |> assign(:held_send, nil)
       |> assign(:model_override, nil)
