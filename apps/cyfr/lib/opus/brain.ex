@@ -1270,8 +1270,8 @@ defmodule Opus.Brain do
 
   defp hold(state), do: {:ok, state}
 
-  # A new process: its lifetime, minted here before the open is parked or
-  # sent, and once more under a grant of the boot that runs when the
+  # A new process: its lifetime, minted here before the open is sent, and
+  # once more under a grant of the boot that runs when the
   # service has left the one it was minted for. A refusal answers with the
   # state that names the lifetime minted.
   defp fresh(state, again? \\ true) do

@@ -164,6 +164,48 @@ defmodule Arca.PlatformSettingsTest do
       assert PlatformSettings.effective("a_rate") == {:ok, 77}
     end
 
+    test "a read begun before a write never replaces a newer read's value, which an outage then serves" do
+      test = self()
+      handler = {__MODULE__, :late_read}
+
+      reader =
+        spawn_link(fn ->
+          receive do: (:start -> send(test, {:answered, PlatformSettings.effective("a_rate")}))
+        end)
+
+      # The query's event runs in the reader, once the store has answered.
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:arca, :repo, :query],
+          fn _event, _measurements, metadata, %{reader: reader} ->
+            if self() == reader and metadata[:source] == "platform_settings" do
+              send(test, {:read, self()})
+              receive do: (:go -> :ok)
+            end
+          end,
+          %{reader: reader}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      send(reader, :start)
+      assert_receive {:read, ^reader}, 5_000
+
+      assert {:ok, _} = PlatformSettings.put("a_rate", 77, revision(), "operator")
+
+      # A read begun after the write caches the write's value.
+      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+
+      send(reader, :go)
+      assert_receive {:answered, {:ok, 120}}, 5_000
+
+      # The older read's late answer replaced nothing: with the store
+      # unable to answer, the last value read is the newer one.
+      break_store!()
+      assert PlatformSettings.effective("a_rate") == {:ok, 77}
+    end
+
     test "installing again drops every cached value" do
       assert PlatformSettings.effective("a_cap") == {:ok, 50}
       PlatformSettings.install_defaults!(%{@defaults | "a_cap" => %{default: 60, stale: :refuse}})

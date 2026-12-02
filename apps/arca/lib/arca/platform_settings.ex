@@ -182,8 +182,26 @@ defmodule Arca.PlatformSettings do
     end
   end
 
+  # The one writer of the cache. A read inside a transaction answers what
+  # its snapshot shows and caches nothing: the snapshot may be older than a
+  # write the count already names. Any other read caches what it read only
+  # while the count it began under is still the table's; once a write has
+  # invalidated since, it drops its result, so it never replaces a newer
+  # read's entry, which the stale fallback would otherwise lose. The check
+  # and the cache's write are one step under a lock of this node's, so a
+  # newer read publishes after it, never before.
   defp remember(key, value, now, generation) do
-    :persistent_term.put(cache_key(key), {value, now, generation})
+    unless Arca.Repo.in_transaction?() do
+      :global.trans(
+        {cache_key(key), self()},
+        fn ->
+          if generation() == generation,
+            do: :persistent_term.put(cache_key(key), {value, now, generation})
+        end,
+        [node()]
+      )
+    end
+
     {:ok, value}
   end
 

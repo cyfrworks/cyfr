@@ -11,7 +11,7 @@ defmodule Cyfr.Bus.SettingsChanged do
       nil). Published by the writer after the write committed.
 
   A setting's value is a plain value and never a credential: every
-  platform setting is a limit, a window, a label or a log level.
+  platform setting is a limit, a window or a label.
   """
 
   alias Cyfr.Bus.Payload

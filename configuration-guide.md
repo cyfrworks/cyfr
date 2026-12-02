@@ -239,5 +239,9 @@ A stored value that keeps an administrator out, or keeps the server
 from serving, is overruled by the environment: set the setting's
 variable in `.env` and restart the server. The pin is read over the
 stored value, which the Settings page then shows as set in this
-server's environment; remove the variable and restart again once the
-value is right.
+server's environment, for as long as the variable stays in `.env`:
+keeping it is a complete recovery. Removing it brings the stored value
+back. To be rid of the stored value, remove the variable, restart, and
+at once run the reset above through `bin/cyfr rpc`, which needs no
+sign-in. If the server cannot serve with the stored value, keep the
+variable.
