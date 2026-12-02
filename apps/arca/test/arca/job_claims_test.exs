@@ -244,7 +244,7 @@ defmodule Arca.JobClaimsTest do
 
       task = Task.async(write)
       assert_receive {:written, holder}, 5_000
-      Application.delete_env(:arca, :job_claims_after_write)
+      Prima.Test.Env.delete_app_env(:arca, :job_claims_after_write)
       {task, holder}
     end
 

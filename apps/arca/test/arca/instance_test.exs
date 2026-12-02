@@ -23,18 +23,21 @@ defmodule Arca.InstanceTest do
   @moduletag :tmp_dir
 
   setup_all do
-    on_exit(SuiteBoot.own_opening!())
+    SuiteBoot.own_opening!()
   end
 
   setup %{tmp_dir: dir} do
     {:ok, suite, suite_target} = Arca.Instance.current()
-    :ok = SuiteBoot.stop_opening!()
 
+    # Registered before the suite's opening stops, so it is put back
+    # however the stop or the case ends.
     on_exit(fn ->
+      :ok = SuiteBoot.stop_opening!()
       if Process.whereis(Arca.Instance), do: Supervisor.stop(Arca.Instance)
       SuiteBoot.start_opening!({suite, suite_target})
     end)
 
+    :ok = SuiteBoot.stop_opening!()
     {:ok, dir: dir}
   end
 
@@ -152,16 +155,7 @@ defmodule Arca.InstanceTest do
 
   describe "the owner where a claimant runs" do
     setup do
-      previous = Application.fetch_env(:arca, :control_plane_claim_enabled)
-
-      on_exit(fn ->
-        case previous do
-          {:ok, value} -> Application.put_env(:arca, :control_plane_claim_enabled, value)
-          :error -> Application.delete_env(:arca, :control_plane_claim_enabled)
-        end
-      end)
-
-      Application.put_env(:arca, :control_plane_claim_enabled, true)
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
       :ok
     end
 
@@ -238,16 +232,7 @@ defmodule Arca.InstanceTest do
 
   describe "a refused second opening" do
     setup do
-      previous = Application.fetch_env(:arca, :control_plane_claim_enabled)
-
-      on_exit(fn ->
-        case previous do
-          {:ok, value} -> Application.put_env(:arca, :control_plane_claim_enabled, value)
-          :error -> Application.delete_env(:arca, :control_plane_claim_enabled)
-        end
-      end)
-
-      Application.put_env(:arca, :control_plane_claim_enabled, true)
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
       :ok
     end
 
