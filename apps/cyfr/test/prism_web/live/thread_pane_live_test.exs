@@ -937,8 +937,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     thread: thread,
     here: here
   } do
-    :ok = PrismWeb.ModelCatalog.remember(athanor.id, %{"models" => %{"kept" => ["kept-model-1"]}})
-    on_exit(fn -> PrismWeb.ModelCatalog.forget(athanor.id) end)
+    :ok =
+      PrismWeb.ModelCatalog.remember(here.instance, athanor.id, %{
+        "models" => %{"kept" => ["kept-model-1"]}
+      })
+
+    on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
 
     # A hit answers the caller at once — the result is in the mailbox before
     # `load/1` returns, so no run was spawned and no deadline armed — with
@@ -3097,10 +3101,12 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     test "a member's thread offers no model to pick, and a pick sent from it leaves the room's " <>
            "next send without one",
          %{conn: conn, athanor: athanor, here: here, thread: room} do
-      on_exit(fn -> PrismWeb.ModelCatalog.forget(athanor.id) end)
+      on_exit(fn -> PrismWeb.ModelCatalog.forget(here.instance, athanor.id) end)
 
       :ok =
-        PrismWeb.ModelCatalog.remember(athanor.id, %{"models" => %{"kept" => ["kept-model-1"]}})
+        PrismWeb.ModelCatalog.remember(here.instance, athanor.id, %{
+          "models" => %{"kept" => ["kept-model-1"]}
+        })
 
       {:ok, child} = Threads.crew_thread(Sanctum.Context.actor(here), room.id, "explorer")
       pane = open_pane(conn, athanor, room)

@@ -139,7 +139,7 @@ defmodule Aqua.Models do
   def capabilities(%Context{} = ctx, resolved_ref, model, binding_digest, opts)
       when is_binary(model) do
     run = opts |> Keyword.fetch!(:run) |> bounded(Keyword.get(opts, :timeout))
-    # Kept under its CYFR (§2.7): another CYFR's athanor of the same id and
+    # Kept under its CYFR: another CYFR's athanor of the same id and
     # brain reads a description of its own.
     key =
       {ctx.instance.id, {:model_caps, Context.athanor!(ctx), resolved_ref, model, binding_digest}}

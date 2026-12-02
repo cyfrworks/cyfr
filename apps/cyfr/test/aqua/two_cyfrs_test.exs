@@ -203,6 +203,51 @@ defmodule Aqua.TwoCyfrsTest do
     end
   end
 
+  describe "the model catalogue the pickers show" do
+    test "remembered in A's athanor is not B's identical athanor's, and A's forget leaves B's kept" do
+      a = signed_in(Instances.a())
+      b = signed_in(Instances.b())
+      a_listed = %{"models" => %{"m" => ["A's"]}}
+      b_listed = %{"models" => %{"m" => ["B's"]}}
+      :ok = PrismWeb.ModelCatalog.remember(Instances.a(), @athanor, a_listed)
+      :ok = PrismWeb.ModelCatalog.remember(Instances.b(), @athanor, b_listed)
+
+      on_exit(fn ->
+        for i <- [Instances.a(), Instances.b()], do: PrismWeb.ModelCatalog.forget(i, @athanor)
+      end)
+
+      assert :ok = PrismWeb.ModelCatalog.load(a, :a)
+      assert_received {:list_models_result, _tag, :a, {:ok, ^a_listed}}
+      assert :ok = PrismWeb.ModelCatalog.load(b, :b)
+      assert_received {:list_models_result, _tag, :b, {:ok, ^b_listed}}
+
+      :ok = PrismWeb.ModelCatalog.forget(Instances.a(), @athanor)
+
+      assert :ok = PrismWeb.ModelCatalog.load(b, :b_after)
+      assert_received {:list_models_result, _tag, :b_after, {:ok, ^b_listed}}
+    end
+  end
+
+  describe "what a session left unsent" do
+    test "in A is neither read nor discarded by B's session of identical ids" do
+      a = %{signed_in(Instances.a()) | session_token_hash: "two-cyfrs-session"}
+      b = %{signed_in(Instances.b()) | session_token_hash: "two-cyfrs-session"}
+      message = "msg_two_cyfrs_unsent"
+      file = %{"filename" => "a.txt", "media_type" => "text/plain", "bytes" => "A's"}
+
+      assert {:ok, [ref]} = Aqua.Attachments.store(a, @thread, message, [file])
+      {:ok, path} = Aqua.Attachments.blob_path(@thread, message, ref)
+
+      assert Aqua.Attachments.discard_unsent(b, @thread, message) == {:ok, []}
+      assert Arca.exists?(Context.actor(a), path)
+
+      assert Aqua.Attachments.discard_unsent(a, @thread, message) ==
+               {:ok, [ref["stored_name"]]}
+
+      refute Arca.exists?(Context.actor(a), path)
+    end
+  end
+
   describe "the Aqua consumers of an instance's global topics" do
     # The suite starts none but the page calls' (their `_enabled` flags):
     # each here is the test's own, under a name of its own, started with A

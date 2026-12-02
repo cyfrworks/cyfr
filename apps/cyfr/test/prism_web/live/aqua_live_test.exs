@@ -260,8 +260,14 @@ defmodule PrismWeb.AquaLiveTest do
 
   defp remember_catalogue!(models, refs) do
     athanor = seated_athanor()
-    :ok = PrismWeb.ModelCatalog.remember(athanor.id, %{"models" => models, "refs" => refs})
-    on_exit(fn -> PrismWeb.ModelCatalog.forget(athanor.id) end)
+
+    :ok =
+      PrismWeb.ModelCatalog.remember(Cyfr.Test.Instances.a(), athanor.id, %{
+        "models" => models,
+        "refs" => refs
+      })
+
+    on_exit(fn -> PrismWeb.ModelCatalog.forget(Cyfr.Test.Instances.a(), athanor.id) end)
   end
 
   # What the page's picker offers, and the reference each provider names.
@@ -3714,12 +3720,12 @@ defmodule PrismWeb.AquaLiveTest do
       athanor = seated_athanor()
 
       :ok =
-        PrismWeb.ModelCatalog.remember(athanor.id, %{
+        PrismWeb.ModelCatalog.remember(Cyfr.Test.Instances.a(), athanor.id, %{
           "models" => %{"openrouter" => ["kept-model-1"]},
           "refs" => %{"openrouter" => "r:local.openrouter"}
         })
 
-      on_exit(fn -> PrismWeb.ModelCatalog.forget(athanor.id) end)
+      on_exit(fn -> PrismWeb.ModelCatalog.forget(Cyfr.Test.Instances.a(), athanor.id) end)
 
       # The page reads the kept catalogue. A key only the catalogue lists
       # is not a connected one, so no form offers it.

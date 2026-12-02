@@ -2176,9 +2176,14 @@ defmodule PrismWeb.VaultLiveTest do
       %{terry: terry} = traders!()
       market = key!(terry, "market key", @market)
       athanor_id = terry.ctx.athanor_id
-      kept = {:model_catalog, athanor_id}
-      :ok = PrismWeb.ModelCatalog.remember(athanor_id, %{"models" => %{"m" => ["old"]}})
-      on_exit(fn -> PrismWeb.ModelCatalog.forget(athanor_id) end)
+      kept = {terry.ctx.instance.id, {:model_catalog, athanor_id}}
+
+      :ok =
+        PrismWeb.ModelCatalog.remember(terry.ctx.instance, athanor_id, %{
+          "models" => %{"m" => ["old"]}
+        })
+
+      on_exit(fn -> PrismWeb.ModelCatalog.forget(terry.ctx.instance, athanor_id) end)
 
       {view, _} = vault!(terry)
       render_click(view, "show_rotate", %{"id" => market.id})
