@@ -166,7 +166,7 @@ defmodule Cyfr.TelemetryBridge do
     # reaching here after its CYFR opened again would otherwise reach the
     # new opening's subscribers, whose topics carry the CYFR's id alone.
     with %{instance: %Prima.Instance{} = instance} <- metadata,
-         true <- live?(instance) do
+         true <- Cyfr.Instances.live?(instance) do
       for message <- messages(event, measurements, metadata),
           do: deliver(event, instance, message)
     else
@@ -182,15 +182,6 @@ defmodule Cyfr.TelemetryBridge do
       )
 
       :ok
-  end
-
-  # Whether the event's opening is live. A check that cannot tell, the
-  # openings' registry not running, answers not live: the event is
-  # dropped and counted, and nothing it raised reaches the handler.
-  defp live?(instance) do
-    Cyfr.Instances.live?(instance)
-  catch
-    _kind, _reason -> false
   end
 
   # ---------------------------------------------------------------------------

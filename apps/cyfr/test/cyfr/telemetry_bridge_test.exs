@@ -879,62 +879,6 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
   end
 
-  # The openings' registry not running, before it starts or after it
-  # stops: the bridge cannot tell whether the event's opening is live. The
-  # suite's own registry links every opening, so the case runs in a BEAM
-  # of its own, with the bridge's handler, the PubSub server and no
-  # opening started: the event is dropped and counted, the handler stays
-  # attached, and once the registry runs and the opening's gate is open
-  # the next event is carried.
-  @cannot_tell ~S'''
-  {:ok, _} = Application.ensure_all_started(:telemetry)
-  {:ok, _} = Application.ensure_all_started(:phoenix_pubsub)
-  {:ok, _} = Phoenix.PubSub.Supervisor.start_link(name: Cyfr.PubSub)
-  test = self()
-  event = [:cyfr, :opus, :execute, :start]
-  bridge = Cyfr.TelemetryBridge.handler_id(event)
-  :ok = :telemetry.attach(bridge, event, &Cyfr.TelemetryBridge.handle_event/4, nil)
-
-  :ok =
-    :telemetry.attach("dropped", [:cyfr, :bus, :bridge_dropped], fn _, _, meta, _ ->
-      send(test, {:dropped, meta.event})
-    end, nil)
-
-  instance = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
-  actor = Prima.Actor.in_athanor(instance, "ath_peer")
-  :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
-  metadata = %{instance: instance, athanor_id: "ath_peer", execution_id: "e1"}
-
-  :telemetry.execute(event, %{count: 1}, metadata)
-  dropped = receive do {:dropped, ^event} -> :dropped after 0 -> :not_counted end
-  attached = bridge in Enum.map(:telemetry.list_handlers(event), & &1.id)
-
-  {:ok, _} = Supervisor.start_link([Cyfr.Instances.Registry], strategy: :one_for_one)
-  {:ok, _} =
-    Registry.register(Cyfr.Instances.Registry, {:gate, instance.id}, {instance.activation, :open})
-
-  :telemetry.execute(event, %{count: 1}, metadata)
-  carried = receive do %Cyfr.Bus.Execution{execution_id: "e1"} -> :carried after 1_000 -> :none end
-  {dropped, attached, carried}
-  '''
-
-  describe "a check that cannot tell" do
-    test "an event while the openings' registry is not running is dropped and counted, " <>
-           "and the attached bridge carries the next live one" do
-      args = [~c"+S", ~c"2:2"] ++ Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
-
-      {:ok, peer, _} =
-        :peer.start_link(%{connection: :standard_io, args: args, wait_boot: 10_000})
-
-      try do
-        {result, _binding} = :peer.call(peer, Code, :eval_string, [@cannot_tell], 30_000)
-        assert result == {:dropped, true, :carried}
-      after
-        :peer.stop(peer)
-      end
-    end
-  end
-
   describe "resilience" do
     test "a publish that raises never detaches the handler, and the next event still arrives" do
       listen(Bus.notify(actor()))
