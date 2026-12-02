@@ -508,15 +508,6 @@ cell_cyfr() {
   cell_env "$cell" ${overrides[@]+"${overrides[@]}"} "$REL/bin/cyfr" "$@"
 }
 
-# How many migrations the cell's database has not run, as the release
-# itself reports them (`Cyfr.Release.pending/0`): the one number that says
-# whether a schema is there, whoever put it there.
-cell_pending() {
-  cell_cyfr "$1" eval \
-    'IO.puts("PENDING=" <> Integer.to_string(length(Cyfr.Release.pending())))' \
-    | sed -n 's/^PENDING=//p' | tail -1
-}
-
 # Values a log of this run must not show beside the ones its cells hold,
 # such as a session token a proof was given; a sourcing script appends to
 # it.

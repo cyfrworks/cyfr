@@ -2,17 +2,13 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Cyfr.ReleaseTest do
-  # The release task sees the same migrations the boot path runs; on a
-  # current schema there is nothing pending.
+  # The release tasks, run here on the suite's database: on a current
+  # schema, migrate/0 runs nothing.
   use ExUnit.Case, async: false
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     :ok
-  end
-
-  test "the test database is current — nothing pending" do
-    assert Cyfr.Release.pending() == []
   end
 
   test "migrate/0 on a current schema is a no-op that returns :ok" do
@@ -148,7 +144,7 @@ defmodule Cyfr.ReleaseTest do
     _ = :logger.remove_primary_filter(:prima_log_filter)
     on_exit(fn -> :ok = Prima.LogFilter.install() end)
 
-    assert Cyfr.Release.pending() == []
+    assert Cyfr.Release.live_slots() == []
 
     filters = Enum.map(:logger.get_primary_config().filters, &elem(&1, 0))
     assert :prima_log_filter in filters
