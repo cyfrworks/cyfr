@@ -880,13 +880,12 @@ refused_with_suite_switch "$COPY" "$WORK/permission-refused.log" \
 
 step "a database built from another version of the schema is refused as that, before anything reads a row it lacks"
 # The copy's database is made what an older release's is: the recorded
-# fingerprint is another release's, and a column the settings' pin check
-# selects when it reads the lease's holder (leases.release) is gone.
-# The boot pins a setting (CYFR_LOG_LEVEL), so that check would read the
-# holder: before the schema check preceded it, that read failed first and
-# the boot reported the pins unreadable instead of the database to
-# recreate. The boot runs under the refusal deadline: a release that does
-# not stop on its own is no refusal (`boot_refused`'s rule on 124 and 137).
+# fingerprint is another release's, and a column of the lease's row
+# (leases.release) is gone. The schema check precedes every read of the
+# file's rows, the settings' among them, so the boot reports the database
+# to recreate, never a store it could not read. The boot runs under the
+# refusal deadline: a release that does not stop on its own is no refusal
+# (`boot_refused`'s rule on 124 and 137).
 staled="$(cell_cyfr "$COPY" eval '[d] = Cyfr.Instances.Configured.held()
 {:ok, :ok} = Arca.Instance.Offline.with_file(Cyfr.Instances.Description.target(d), d.id, fn _instance ->
   :ok = Arca.ServerMetaStorage.compare_and_put(Arca.SchemaFingerprint.key(), Arca.SchemaFingerprint.current(), "an-older-schema")
@@ -901,7 +900,7 @@ STALE_LOG="$WORK/stale.log"
 STALE_SENTENCE="was built from a different schema (an-older-schema)"
 refused_with_suite_switch "$COPY" "$STALE_LOG" "$STALE_SENTENCE" "[Arca] FATAL: " CYFR_LOG_LEVEL=info
 
-if grep -q "pins could not be read" "$STALE_LOG"; then
+if grep -q "platform settings could not be read" "$STALE_LOG"; then
   echo "::error::the settings read the database before the schema check refused it" >&2
   redact_log "$COPY" <"$STALE_LOG" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
   exit 1
