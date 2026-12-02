@@ -62,30 +62,6 @@ defmodule Cyfr.Release do
   end
 
   @doc """
-  The migrations the repo has not run yet. A database built from another
-  version of the baseline records the baseline as run and answers `[]`
-  too: whether the schema is this release's is
-  `Arca.SchemaFingerprint.verify/0`'s answer, which `migrate/0` and every
-  boot give.
-  """
-  @spec pending() :: [{integer(), String.t()}]
-  def pending do
-    load_app()
-
-    Enum.flat_map(repos(), fn repo ->
-      {:ok, pending, _} =
-        Ecto.Migrator.with_repo(repo, fn r ->
-          r
-          |> Ecto.Migrator.migrations()
-          |> Enum.filter(fn {status, _version, _name} -> status == :down end)
-          |> Enum.map(fn {_status, version, name} -> {version, name} end)
-        end)
-
-      pending
-    end)
-  end
-
-  @doc """
   The database's live slots, read with the server stopped: the file's one
   `leases` row while its lease still stands on the database's clock, as
   `%{node, owner, release, lease_until}` (`owner` the activation of the
@@ -103,7 +79,9 @@ defmodule Cyfr.Release do
   update goes on only when it answers an empty list: a live slot is a
   server outside the stopped stack still writing the database. A store
   that cannot answer raises, so `eval` exits non-zero and the update
-  stops, never reading an error as an empty list.
+  stops, never reading an error as an empty list. A file that is not
+  there holds no slot: it answers `[]` and opens nothing, since the
+  repo's first connection would make the file.
   """
   @spec live_slots() :: [
           %{
@@ -117,18 +95,23 @@ defmodule Cyfr.Release do
     load_app()
 
     Enum.flat_map(repos(), fn repo ->
-      {:ok, slots, _} =
-        Ecto.Migrator.with_repo(repo, fn _ ->
-          case Arca.ControlPlane.roster() do
-            {:ok, rows} ->
-              Enum.map(rows, &live_slot/1)
+      # arca:bypass-ok=B — whether the file is there, before any repo opens it.
+      if File.exists?(repo.config()[:database]) do
+        {:ok, slots, _} =
+          Ecto.Migrator.with_repo(repo, fn _ ->
+            case Arca.ControlPlane.roster() do
+              {:ok, rows} ->
+                Enum.map(rows, &live_slot/1)
 
-            {:error, reason} ->
-              raise "the database's live slots could not be read: #{Prima.LoggerContext.shape(reason)}"
-          end
-        end)
+              {:error, reason} ->
+                raise "the database's live slots could not be read: #{Prima.LoggerContext.shape(reason)}"
+            end
+          end)
 
-      slots
+        slots
+      else
+        []
+      end
     end)
   end
 

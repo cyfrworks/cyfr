@@ -18,8 +18,9 @@
 #            `Cyfr.Release.live_slots/0`, the offline read `cyfr update`
 #            makes before it snapshots a cell, run as the update runs it
 #            (`bin/cyfr eval`, which starts no application), answers the
-#            running cell's one slot under this release, and none once the
-#            cell has stopped. The schema fingerprint `cyfr update` reads
+#            running cell's one slot under this release, none once the
+#            cell has stopped, and none for a database file that is not
+#            there, which it does not make. The schema fingerprint `cyfr update` reads
 #            before it stops anything, by the expression it runs, answers the
 #            fingerprint the database records, over `bin/cyfr rpc` while the
 #            cell runs and offline through `bin/cyfr eval` once it stopped.
@@ -290,13 +291,11 @@ release_build
 CELL="$WORK/cell"
 cell_new "$CELL"
 
-step "the database file carries no schema before the release starts"
-before="$(cell_pending "$CELL")"
-if [ "${before:-0}" -lt 1 ]; then
-  echo "::error::the database file is not fresh: it reports $before pending migrations" >&2
-  exit 1
-fi
-echo "pending migrations before the boot: $before"
+step "no database file is there before the release starts"
+for file in "$CELL/db/cyfr.db" "$CELL/data/cyfr.db"; do
+  [ ! -e "$file" ] || fail "a database file is there before the release starts: $file"
+done
+echo "no database file before the boot"
 
 step "booting the release against a fresh database file, which it migrates as it opens it"
 server_start "$CELL"
@@ -312,12 +311,22 @@ grep -q '\[Cyfr\] Not set up:.*/setup#…' "$CELL/boot.log" ||
 echo "the boot: $(grep -o '\[Cyfr\] Not set up:.*' "$CELL/boot.log" | head -1)"
 
 step "the boot migrated the schema itself"
-if ! grep -q "== Migrated" "$CELL/boot.log"; then
-  echo "::error::the boot log does not report a migration it ran" >&2
-  redact_log "$CELL" <"$CELL/boot.log" >&2 || echo "(the log could not be redacted, so it is not printed)" >&2
-  exit 1
-fi
-grep -E "== (Running|Migrated)" "$CELL/boot.log"
+# No file was there before the boot, so what the file records the boot
+# wrote: read on a read-only SQLite connection of the proof's own, which
+# makes and changes no file, and held to the migrations this release
+# carries, each by the version its file name begins with.
+migrated="$(python3 -I -c '
+import pathlib, sqlite3, sys
+db = sqlite3.connect(pathlib.Path(sys.argv[1]).absolute().as_uri() + "?mode=ro", uri=True)
+print(" ".join(str(v) for (v,) in db.execute("SELECT version FROM schema_migrations ORDER BY version")))' \
+  "$CELL/data/cyfr.db")" || fail "the database file the boot made records no migration"
+carried="$(for file in "$ROOT"/apps/arca/priv/repo/migrations/*.exs; do
+  file="${file##*/}"
+  printf '%s\n' "${file%%_*}"
+done | sort | paste -sd ' ')"
+[ "$migrated" = "$carried" ] ||
+  fail "the database file the boot made records the migrations '$migrated', not this release's '$carried'"
+echo "the boot's file records this release's migrations: $migrated"
 
 # Liveness beside readiness, so a half-open server cannot pass as a boot.
 curl -fsS -m 10 "http://127.0.0.1:$PORT/api/health" >"$CELL/health.json"
@@ -405,18 +414,21 @@ sys.exit(0 if json.load(sys.stdin)["slots"] == [] else 1)' ||
   fail "live slots of the stopped CYFR were not empty: $stopped"
 echo "the stopped CYFR: $stopped"
 
+step "live slots: none for a database file that is not there, which the read does not make"
+UNMADE="$WORK/unmade/cyfr.db"
+mkdir -p "${UNMADE%/*}"
+unmade="$(cell_cyfr "$CELL" CYFR_DATABASE_PATH="$UNMADE" eval \
+  'IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(Cyfr.Release.live_slots()))' |
+  sed -n 's/^CYFR_LIVE_SLOTS=//p')" || true
+[ "$unmade" = "[]" ] || fail "live slots of a database file that is not there were not none: ${unmade:-no answer}"
+[ ! -e "$UNMADE" ] || fail "reading live slots made the database file $UNMADE"
+echo "a database file that is not there: none, and the read made none"
+
 step "schema: the stopped CYFR's fingerprint offline is the one its database records"
 stopped_schema="$(schema_read "$CELL" eval)"
 [ "$stopped_schema" = "$recorded" ] ||
   fail "the stopped CYFR's schema offline is $stopped_schema, the database records $recorded"
 echo "the stopped CYFR's schema: $stopped_schema"
-
-after="$(cell_pending "$CELL")"
-if [ "${after:-1}" -ne 0 ]; then
-  echo "::error::the database file still reports $after pending migrations after the boot" >&2
-  exit 1
-fi
-echo "pending migrations after the boot: $after"
 
 step "a CYFR given a domain address gives out the https origin that name implies, and keeps its private address"
 ADDRESS="$WORK/address"
@@ -708,15 +720,7 @@ cp -R "$ORIGIN/db" "$COPY/db"
 rm -rf "$ORIGIN"
 echo "copied: the database file, the storage root, keyring.json and .env"
 
-step "the copy boots with nothing to migrate and passes both fingerprints"
-restored_pending="$(cell_pending "$COPY")"
-[ "${restored_pending:-1}" -eq 0 ] || fail "the copy reports $restored_pending pending migrations"
-verified="$(cell_cyfr "$COPY" eval \
-  '_ = Cyfr.Release.pending(); {:ok, :ok, _} = Ecto.Migrator.with_repo(Arca.Repo, fn _ -> Arca.SchemaFingerprint.verify!() end); IO.puts("SCHEMA_FINGERPRINT=ok")' \
-  | grep -c '^SCHEMA_FINGERPRINT=ok' || true)"
-[ "$verified" = 1 ] || fail "the copy's schema fingerprint did not verify"
-echo "the schema fingerprint verified"
-
+step "the copy boots, passing both fingerprints"
 server_start "$COPY"
 if grep -q "Recorded the crypto keyring fingerprint\|Accepted a different crypto keyring" "$COPY/boot.log"; then
   fail "the copy's boot recorded a keyring fingerprint anew instead of matching the one the CYFR recorded"
