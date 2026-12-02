@@ -32,8 +32,8 @@ defmodule PrismWeb.AttachmentController do
   @inline_types ~w(image/png image/jpeg image/gif image/webp application/pdf text/plain text/csv application/json)
 
   def show(conn, %{"athanor" => route, "message_id" => message_id, "filename" => filename}) do
-    with {:ok, _person} <- CyfrWeb.ContextGuard.authenticate(conn),
-         {:ok, athanor} <- Athanors.by_route_slug(route),
+    with {:ok, person} <- CyfrWeb.ContextGuard.authenticate(conn),
+         {:ok, athanor} <- Athanors.by_route_slug(person.instance, route),
          {:ok, ctx} <- CyfrWeb.ContextGuard.authenticate(conn, athanor.id),
          {:ok, msg} <- Threads.get_message(Sanctum.Context.actor(ctx), message_id),
          {:ok, ref} <- find_ref(msg, filename),

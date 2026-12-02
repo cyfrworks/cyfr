@@ -169,7 +169,7 @@ defmodule PrismWeb.AquaPanelLive do
   defp own(socket, token) do
     ctx = socket.assigns.context
 
-    with {:ok, %{status: "active"} = athanor} <- Athanors.get_by_owner(ctx.user_id),
+    with {:ok, %{status: "active"} = athanor} <- Athanors.get_by_owner(ctx.instance, ctx.user_id),
          {:ok, focused} <- Sanctum.Context.focus(ctx, athanor),
          {:ok, refocused} <- CyfrWeb.ContextGuard.refocus(socket, focused) do
       # The athanor's own notifications: its seeding ending, or a rename,

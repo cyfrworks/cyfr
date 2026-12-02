@@ -115,7 +115,10 @@ defmodule PrismWeb.SharedThreadLiveTest do
                    5_000
 
     wait_until(fn -> render(bob_pane) =~ "hi bob" end, 5_000, "the post in bob's pane")
-    {:ok, messages} = SharedThreads.messages(bob.user_id, thread.id)
+
+    {:ok, messages} =
+      SharedThreads.messages(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
+
     assert %{author: author, content: "hi bob"} = List.last(messages)
     assert author == alice.user_id
 
@@ -134,7 +137,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     pane |> form("#shared-composer", %{"content" => "see attached"}) |> render_submit()
 
-    {:ok, [message]} = SharedThreads.messages(bob.user_id, thread.id)
+    {:ok, [message]} =
+      SharedThreads.messages(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
+
     assert message.content == "see attached"
     assert [%{"filename" => "notes.txt", "stored_name" => stored}] = message.attachments
 
@@ -287,7 +292,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
     |> render_click()
 
     refute has_element?(pane, "#shared-people", waiting)
-    {:ok, people} = SharedThreads.people(alice.user_id, thread.id)
+    {:ok, people} = SharedThreads.people(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id)
     refute Enum.any?(people, &(&1[:identifier] == waiting))
 
     assert has_element?(
@@ -298,7 +303,9 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pane |> element("#shared-rename") |> render_click()
     pane |> form("#shared-rename-form", %{"title" => "Renamed"}) |> render_submit()
     assert has_element?(pane, "#shared-title", "Renamed")
-    assert {:ok, %{title: "Renamed"}} = SharedThreads.get(carol.user_id, thread.id)
+
+    assert {:ok, %{title: "Renamed"}} =
+             SharedThreads.get(Arca.Test.SuiteBoot.instance(), carol.user_id, thread.id)
 
     wait_until(
       fn -> has_element?(overlay, "#shared-thread-#{thread.id}", "Renamed") end,
@@ -322,7 +329,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
   end
 
   test "a pair offers leave alone, and leaving ends it", %{conn: conn, alice: alice, bob: bob} do
-    {:ok, pair} = SharedThreads.pair(alice.user_id, bob.user_id)
+    {:ok, pair} = SharedThreads.pair(Arca.Test.SuiteBoot.instance(), alice.user_id, bob.user_id)
     {overlay, pane} = overlay!(conn, alice, pair.id)
 
     assert has_element?(
@@ -346,8 +353,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
     pair_id = pair.id
     pane |> element("#shared-leave") |> render_click()
 
-    assert {:error, {:not_found, "Thread", _}} = SharedThreads.get(alice.user_id, pair.id)
-    assert {:ok, %{status: "archived"}} = SharedThreads.get(bob.user_id, pair.id)
+    assert {:error, {:not_found, "Thread", _}} =
+             SharedThreads.get(Arca.Test.SuiteBoot.instance(), alice.user_id, pair.id)
+
+    assert {:ok, %{status: "archived"}} =
+             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, pair.id)
 
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^alice_id, thread_id: ^pair_id},
                    5_000
@@ -377,7 +387,8 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     alice_pane |> element("#shared-archive") |> render_click()
 
-    assert {:ok, %{status: "archived"}} = SharedThreads.get(bob.user_id, thread.id)
+    assert {:ok, %{status: "archived"}} =
+             SharedThreads.get(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id)
 
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^bob_id, thread_id: ^thread_id},
                    5_000
@@ -433,7 +444,10 @@ defmodule PrismWeb.SharedThreadLiveTest do
     bob_id = bob.user_id
     thread_id = thread.id
 
-    :ok = SharedThreads.remove(alice.user_id, thread.id, user_id: bob.user_id)
+    :ok =
+      SharedThreads.remove(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        user_id: bob.user_id
+      )
 
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^bob_id, thread_id: ^thread_id},
                    5_000
@@ -458,7 +472,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
   end
 
   defp seated(user, thread) do
-    {:ok, people} = SharedThreads.people(user.user_id, thread.id)
+    {:ok, people} = SharedThreads.people(Arca.Test.SuiteBoot.instance(), user.user_id, thread.id)
 
     people
     |> Enum.flat_map(fn p -> if p.status == "active", do: [p.user_id], else: [] end)

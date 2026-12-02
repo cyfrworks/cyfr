@@ -32,8 +32,8 @@ defmodule PrismWeb.FileController do
   @inline_types ~w(image/png image/jpeg image/gif image/webp application/pdf text/plain text/csv text/markdown application/json)
 
   def show(conn, %{"athanor" => route, "path" => segments}) when is_list(segments) do
-    with {:ok, _person} <- authenticate(conn, nil),
-         {:ok, athanor} <- Athanors.by_route_slug(route),
+    with {:ok, person} <- authenticate(conn, nil),
+         {:ok, athanor} <- Athanors.by_route_slug(person.instance, route),
          {:ok, ctx} <- authenticate(conn, athanor.id),
          {:ok, physical} <- located(ctx, Enum.join(segments, "/")) do
       name = List.last(segments)
@@ -54,8 +54,8 @@ defmodule PrismWeb.FileController do
   def show(conn, _params), do: send_resp(conn, 404, "Not found")
 
   def pack(conn, %{"athanor" => route, "pack" => pack}) when is_binary(pack) do
-    with {:ok, _person} <- authenticate(conn, nil),
-         {:ok, athanor} <- Athanors.by_route_slug(route),
+    with {:ok, person} <- authenticate(conn, nil),
+         {:ok, athanor} <- Athanors.by_route_slug(person.instance, route),
          {:ok, ctx} <- authenticate(conn, athanor.id),
          {:ok, %{filename: filename, stream: stream}} <- packed(ctx, pack) do
       conn

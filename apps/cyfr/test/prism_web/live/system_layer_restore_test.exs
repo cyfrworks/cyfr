@@ -232,7 +232,8 @@ defmodule PrismWeb.SystemLayerRestoreTest do
         :none
       )
 
-    {:ok, %{restore_id: _restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
+    {:ok, %{restore_id: _restore_id}} =
+      Arca.SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
     conn = log_in_user(conn, user)
 

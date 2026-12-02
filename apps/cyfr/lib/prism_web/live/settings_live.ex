@@ -1040,7 +1040,12 @@ defmodule PrismWeb.SettingsLive do
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 
       <div :if={!@loading} class="space-y-6">
-        <.setup_panel :if={@setup} keys={@setup_keys} athanor_route={assigns[:athanor_route]} />
+        <.setup_panel
+          :if={@setup}
+          instance={@context.instance}
+          keys={@setup_keys}
+          athanor_route={assigns[:athanor_route]}
+        />
 
         <p :if={@context.platform_admin and not @setup} class="text-sm">
           <.link
@@ -1742,6 +1747,7 @@ defmodule PrismWeb.SettingsLive do
     """
   end
 
+  attr :instance, Prima.Instance, required: true
   attr :keys, :any, required: true
   attr :athanor_route, :any, default: nil
 
@@ -1751,9 +1757,9 @@ defmodule PrismWeb.SettingsLive do
   defp setup_panel(assigns) do
     assigns =
       assign(assigns,
-        browser_kind: Sanctum.browser(),
-        private_address: Sanctum.private_address(),
-        browser_address: Sanctum.browser_address()
+        browser_kind: Sanctum.browser(assigns.instance),
+        private_address: Sanctum.private_address(assigns.instance),
+        browser_address: Sanctum.browser_address(assigns.instance)
       )
 
     ~H"""

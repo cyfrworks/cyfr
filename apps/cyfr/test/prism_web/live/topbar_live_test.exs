@@ -146,12 +146,20 @@ defmodule PrismWeb.TopbarLiveTest do
     refute has_element?(bar, "#door-requests")
 
     identifier = "per_" <> Prima.Digest.sha256_hex("carol-#{ops.namespace}")
-    {:ok, :created, _} = Sanctum.Door.Store.request("identifier", identifier, ops.user_id)
-    Sanctum.Notify.allowlist_request(identifier)
+
+    {:ok, :created, _} =
+      Sanctum.Door.Store.request(
+        Arca.Test.SuiteBoot.instance(),
+        "identifier",
+        identifier,
+        ops.user_id
+      )
+
+    Sanctum.Notify.allowlist_request(Arca.Test.SuiteBoot.instance(), identifier)
     :sys.get_state(bar.pid)
     assert render(bar) =~ "1 request"
 
-    [%{id: id}] = Sanctum.Door.Store.requests()
+    [%{id: id}] = Sanctum.Door.Store.requests(Arca.Test.SuiteBoot.instance())
 
     ctx =
       Sanctum.Context.build(
@@ -321,7 +329,7 @@ defmodule PrismWeb.TopbarLiveTest do
         },
         reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     # The turn's post is announced on the person's list of threads.

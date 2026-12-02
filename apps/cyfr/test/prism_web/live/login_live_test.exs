@@ -661,7 +661,13 @@ defmodule PrismWeb.LoginLiveTest do
       {:ok, view, _html} = live(asked.conn, ~p"/login")
       assert is_binary(handed(view, signed_at_pages(asked)))
       assert_receive {:held, stub}, @answered_ms
-      assert {:ok, count} = Sanctum.Session.revoke_all_for_user(asked.ctx.user_id)
+
+      assert {:ok, count} =
+               Sanctum.Session.revoke_all_for_user(
+                 Arca.Test.SuiteBoot.instance(),
+                 asked.ctx.user_id
+               )
+
       assert count > 0
       send(stub, :release)
       assert {"/", %{"error" => message}} = assert_redirect(view, @answered_ms)
@@ -1046,7 +1052,13 @@ defmodule PrismWeb.LoginLiveTest do
 
       view = synced!(asked)
       assert text(notice!(view)) =~ "They are now version 2026-11,"
-      assert {:ok, count} = Sanctum.Session.revoke_all_for_user(asked.ctx.user_id)
+
+      assert {:ok, count} =
+               Sanctum.Session.revoke_all_for_user(
+                 Arca.Test.SuiteBoot.instance(),
+                 asked.ctx.user_id
+               )
+
       assert count > 0
 
       view |> element("[data-test=terms-continue]") |> render_click()
@@ -1232,8 +1244,8 @@ defmodule PrismWeb.LoginLiveTest do
         entry: :loopback
       )
 
-    {:ok, _denied} = Sanctum.Tenancy.Users.deny(person)
-    {:ok, _} = Sanctum.Door.Store.remove(wildcard.id)
+    {:ok, _denied} = Sanctum.Tenancy.Users.deny(Arca.Test.SuiteBoot.instance(), person)
+    {:ok, _} = Sanctum.Door.Store.remove(Arca.Test.SuiteBoot.instance(), wildcard.id)
     newcomer = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
 
     said_to_denied = refusal_at_login(conn, denied)
@@ -1288,14 +1300,18 @@ defmodule PrismWeb.LoginLiveTest do
     {:ok, record} =
       Prima.Confirmation.new(
         id: Prima.Confirmation.ref("cnf_" <> Base.url_encode64(:crypto.strong_rand_bytes(32))),
-        home: Sanctum.private_address(),
-        rp_id: URI.parse(Sanctum.private_address()).host,
+        home: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
+        rp_id: URI.parse(Sanctum.private_address(Arca.Test.SuiteBoot.instance())).host,
         athanor: athanor_id,
         person: user.id,
         operation: "vault.create",
         args_digest: Prima.Digest.sha256("args"),
         action: "credential_entry",
-        preview: %{home: Sanctum.private_address(), athanor: "Home", operation: "vault.create"},
+        preview: %{
+          home: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
+          athanor: "Home",
+          operation: "vault.create"
+        },
         challenge: :crypto.strong_rand_bytes(32),
         expires_at: System.system_time(:millisecond) + 300_000
       )

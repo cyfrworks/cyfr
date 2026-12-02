@@ -99,7 +99,11 @@ defmodule PrismWeb.SharedAttachmentControllerTest do
     assert get(member, missing).status == 404
     assert get(member, "/shared/sth_nowhere/attachments/#{message.id}/0-plan.txt").status == 404
 
-    :ok = SharedThreads.remove(alice.user_id, thread.id, user_id: bob.user_id)
+    :ok =
+      SharedThreads.remove(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        user_id: bob.user_id
+      )
+
     former = log_in_user(build_conn(), bob)
     assert get(former, text).status == 404
   end

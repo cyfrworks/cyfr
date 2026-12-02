@@ -178,7 +178,11 @@ defmodule PrismWeb.ShellFrameTest do
     bearer
   end
 
-  defp verify(bearer), do: Sanctum.TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+  defp verify(bearer),
+    do:
+      Sanctum.TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), bearer,
+        entry: :loopback
+      )
 
   defp ended!(view) do
     ref = Process.monitor(view.pid)
@@ -341,7 +345,9 @@ defmodule PrismWeb.ShellFrameTest do
       refute render(view) =~ bearer
 
       assert {:ok, %{frame_id: ^frame_id, id: id}} =
-               Sanctum.TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+               Sanctum.TinctureAuth.verify_frame_credential(
+                 Arca.Test.SuiteBoot.instance(),
+                 bearer, entry: :loopback)
 
       assert id == row.id
 
@@ -357,7 +363,9 @@ defmodule PrismWeb.ShellFrameTest do
       assert row(frame_id).state == "revoked"
 
       assert {:error, :revoked} =
-               Sanctum.TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+               Sanctum.TinctureAuth.verify_frame_credential(
+                 Arca.Test.SuiteBoot.instance(),
+                 bearer, entry: :loopback)
     end
 
     test "the archived-athanor notice ends the view and revokes every credential it minted",

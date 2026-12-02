@@ -222,7 +222,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
              &(&1.content == "what do they mean?")
            )
 
-    {:ok, said} = Sanctum.SharedThreads.messages(user.user_id, team.id)
+    {:ok, said} =
+      Sanctum.SharedThreads.messages(Arca.Test.SuiteBoot.instance(), user.user_id, team.id)
+
     refute Enum.any?(said, &(&1.content == "what do they mean?"))
 
     # The pane stays on today's thread.
@@ -405,7 +407,9 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
     assert html =~ "Pasted onto #{team.title}"
 
-    {:ok, said} = Sanctum.SharedThreads.messages(user.user_id, team.id)
+    {:ok, said} =
+      Sanctum.SharedThreads.messages(Arca.Test.SuiteBoot.instance(), user.user_id, team.id)
+
     copy = Enum.find(said, &(&1.content == "They mean Friday."))
     assert copy.author == user.user_id
 
@@ -1470,7 +1474,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # The fill completing reaches the pane without a reload: provisioning
     # broadcasts on the athanor's own topic.
     {:ok, filled} = Sanctum.TestContext.mark_provisioned(row)
-    Sanctum.Notify.broadcast(own.id, :athanor_changed, %{name: filled.name})
+
+    Sanctum.Notify.broadcast(Arca.Test.SuiteBoot.instance(), own.id, :athanor_changed, %{
+      name: filled.name
+    })
+
     refute render(pane) =~ "Still being prepared"
 
     # And the panel's own line goes with it.
@@ -1522,7 +1530,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
     ready_athanor!(own.id, person.user_id)
     {:ok, row} = Athanors.get(Arca.Test.SuiteBoot.instance(), own.id)
     {:ok, filled} = Sanctum.TestContext.mark_provisioned(row)
-    Sanctum.Notify.broadcast(own.id, :athanor_changed, %{name: filled.name})
+
+    Sanctum.Notify.broadcast(Arca.Test.SuiteBoot.instance(), own.id, :athanor_changed, %{
+      name: filled.name
+    })
 
     wait_until(
       fn ->

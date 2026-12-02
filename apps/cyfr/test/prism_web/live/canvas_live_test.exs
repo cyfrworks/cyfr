@@ -500,7 +500,11 @@ defmodule PrismWeb.CanvasLiveTest do
     column = by_key(view, {:app, "main", "t:local.slot-dash"})
     canvas = by_key(view, {:canvas, "main"})
     bearer = bearer!(view, column.id)
-    assert {:ok, _} = Sanctum.TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+
+    assert {:ok, _} =
+             Sanctum.TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), bearer,
+               entry: :loopback
+             )
 
     render_hook(view, "frame_verb", %{
       "input" => System.unique_integer([:positive, :monotonic]),
@@ -518,7 +522,9 @@ defmodule PrismWeb.CanvasLiveTest do
     assert %{state: :frozen, visible: false} = by_key(view, column.key)
 
     assert {:error, :suspended} =
-             Sanctum.TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+             Sanctum.TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), bearer,
+               entry: :loopback
+             )
 
     assert %{state: :frozen} = by_key(view, {:app, "main", "t:local.tile-dash"})
     assert %{state: :frozen} = by_key(view, {:canvas, "main"})
@@ -527,7 +533,12 @@ defmodule PrismWeb.CanvasLiveTest do
 
     render_click(view, "close_active_tincture", %{})
     assert %{state: :live, visible: true} = by_key(view, column.key)
-    assert {:ok, _} = Sanctum.TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+
+    assert {:ok, _} =
+             Sanctum.TinctureAuth.verify_frame_credential(Arca.Test.SuiteBoot.instance(), bearer,
+               entry: :loopback
+             )
+
     assert_push_event(view, "frame_state", %{frame: ^column_id, state: "live"})
   end
 
