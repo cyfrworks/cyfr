@@ -124,8 +124,10 @@ defmodule Arca.Execution do
   - `:attempt` — the attempt id (minted when absent); `:service_id` (the
     worker service the attempt is dispatched to; nil, the default, when the
     control plane holds it), `:boot_id` (who holds it: the worker
-    service's boot, or, when absent, this CYFR's opening, its activation,
-    `Arca.ControlPlane.owner/0`), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
+    service's boot; held here, the owner of the slot the admitting
+    transaction verifies, `Arca.ControlPlane.claimant!/1`, which a
+    `:boot_id` named must be, or admission is refused
+    `{:error, :not_owner}`), `:lease_until` (defaults from `Arca.ExecutionAttempts`).
   - `:reservation` — `%{budget_id, cap}` to mint the root's reservation.
   - `:charge` — `%{reservation_id, id}` of the hold this child was
     charged under; the hold barrier stamps it admitted while it stands,
@@ -145,9 +147,9 @@ defmodule Arca.Execution do
     committed for the attempt in the same transaction; one that cannot
     be kept refuses admission `{:error, {:payload_not_retained, why}}`.
   - `:occurrence_id` — the schedule occurrence this root runs; it moves
-    from `claimed` to `started` in the same transaction, only while this
-    opening (`Arca.ControlPlane.owner/0`, the activation the scheduler
-    claims as) is its claimant (`Arca.ScheduleOccurrences.start!/4`).
+    from `claimed` to `started` in the same transaction, only while the
+    owner of the slot that transaction verifies (the activation the
+    scheduler claims as) is its claimant (`Arca.ScheduleOccurrences.start!/4`).
     Admission is refused `{:error, :occurrence_not_claimed}` when it is not
     claimed, or is claimed by another opening since a recoverer took it
     over, so a stale
@@ -185,7 +187,9 @@ defmodule Arca.Execution do
   (`Arca.ControlPlane.verify_held/1`): a server whose slot was taken
   over, even while the transaction waited for the write lock, admits
   nothing and is refused `{:error, :not_owner}`. Where no claimant runs
-  the slot is `:none` and the check passes.
+  the slot is `:none` and the check passes. Between openings, with no
+  owner to hold the attempt, admission is refused `{:error, :not_owner}`
+  with nothing written.
 
   Answers `{:ok, %{execution: row, attempt: row}}`, each a plain map; the
   execution's `event_seq` is the number of the `execution.started` event
@@ -215,12 +219,27 @@ defmodule Arca.Execution do
     |> Arca.Data.project()
   end
 
+  # The slot's owner, and the attempt's holder: the worker service's boot
+  # where one is named, else that owner. Rolls back `:not_owner` where
+  # this opening holds no slot, or a `:boot_id` held here is not its owner.
+  # arca:db-raise-ok inside admit's transaction
+  defp holder!(opts) do
+    case Keyword.get(opts, :service_id) do
+      nil ->
+        owner = Arca.ControlPlane.claimant!(Keyword.get(opts, :boot_id))
+        {owner, owner}
+
+      _service ->
+        owner = Arca.ControlPlane.claimant!(nil)
+        {owner, Keyword.get(opts, :boot_id) || owner}
+    end
+  end
+
   # arca:db-raise-ok its caller rescues around it.
   # arca:unscoped-ok the row's athanor is the one admit/2 matched to its execution grant's.
   defp admit(attrs, opts, grant, verify) do
     athanor_id = Map.fetch!(attrs, :athanor_id)
     attempt_id = Keyword.get(opts, :attempt) || Arca.ExecutionAttempts.generate_id()
-    boot_id = Keyword.get(opts, :boot_id) || Arca.ControlPlane.owner!()
     lease_until = Keyword.get(opts, :lease_until) || Arca.ExecutionAttempts.lease_until()
     started_at = Map.get(attrs, :started_at) || DateTime.utc_now()
 
@@ -235,6 +254,11 @@ defmodule Arca.Execution do
       # The athanor's standing first, before any execution or attempt row
       # is written or locked; a child's grant is its parent's stamp.
       Arca.ExecutionStanding.verify!(grant, verify)
+
+      # Who holds the attempt: a worker service's boot, or, held here, the
+      # owner of the slot this transaction verifies, which a `:boot_id` the
+      # caller names must be. The occurrence starts for that owner too.
+      {owner, boot_id} = holder!(opts)
 
       inherits!(athanor_id, Map.get(attrs, :parent_execution_id), grant)
       attrs = origin!(athanor_id, attrs)
@@ -328,7 +352,7 @@ defmodule Arca.Execution do
           if Arca.ScheduleOccurrences.start!(
                Prima.Actor.in_athanor(athanor_id),
                occurrence_id,
-               Arca.ControlPlane.owner!(),
+               owner,
                execution.id
              ) != 1,
              do: Arca.Repo.rollback(:occurrence_not_claimed)

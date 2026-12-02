@@ -93,14 +93,12 @@ defmodule Arca.InstanceTest do
 
       assert Arca.Instance.current() == {:ok, instance, target}
       assert Arca.ControlPlane.owner() == {:ok, instance.activation}
-      assert Arca.ControlPlane.owner!() == instance.activation
 
       :ok = stop_supervised!(Arca.Instance)
       refute Process.alive?(pid)
 
       assert Arca.Instance.current() == :none
       assert Arca.ControlPlane.owner() == :none
-      assert_raise ArgumentError, ~r/no opening/, fn -> Arca.ControlPlane.owner!() end
     end
 
     test "where no claimant runs, a standing lost or run out leaves no owner", %{dir: dir} do
@@ -371,6 +369,64 @@ defmodule Arca.InstanceTest do
       assert sentence =~ "different schema"
       refute Process.whereis(Arca.Instance)
       assert Arca.ControlPlane.owner() == :none
+    end
+
+    test "a database named as the old writability probe was survives its reopening",
+         %{dir: dir} do
+      {instance, target} = opening(dir, ".cyfr_write_test")
+      start_supervised!({Arca.Instance, {instance, target}})
+      :ok = stop_supervised!(Arca.Instance)
+      before = File.read!(target.database)
+
+      # Another CYFR's opening of it is refused, the file left as it was;
+      # the CYFR's own next opening opens it.
+      {other, _} = opening(dir)
+      assert Arca.Instance.start_link({other, target}) == {:error, :wrong_instance}
+      assert File.read!(target.database) == before
+
+      again = %Prima.Instance{instance | activation: Prima.Instance.new_activation()}
+      assert {:ok, _pid} = start_supervised({Arca.Instance, {again, target}})
+      assert read_meta(target.database, "instance_id") == instance.id
+    end
+
+    test "a file beside the database, of any name, is left alone by the probe", %{dir: dir} do
+      beside = Path.join(dir, ".cyfr_write_test")
+      File.write!(beside, "the person's own")
+      {instance, target} = opening(dir)
+
+      start_supervised!({Arca.Instance, {instance, target}})
+
+      assert File.read!(beside) == "the person's own"
+
+      assert dir |> File.ls!() |> Enum.reject(&String.starts_with?(&1, "cyfr.db")) == [
+               ".cyfr_write_test"
+             ]
+    end
+
+    test "an SQLite file of something else is refused as another schema, byte for byte as " <>
+           "it was",
+         %{dir: dir} do
+      {instance, target} = opening(dir, "inventory.db")
+      {:ok, conn} = Exqlite.Sqlite3.open(target.database)
+      :ok = Exqlite.Sqlite3.execute(conn, "CREATE TABLE inventory (value TEXT)")
+      :ok = Exqlite.Sqlite3.execute(conn, "INSERT INTO inventory VALUES ('kept')")
+      :ok = Exqlite.Sqlite3.close(conn)
+      before = File.read!(target.database)
+
+      assert {:error, {:wrong_schema, sentence}} = Arca.Instance.start_link({instance, target})
+      assert sentence =~ target.database
+      assert sentence =~ "not a CYFR's database"
+      refute sentence =~ "Delete"
+      assert File.read!(target.database) == before
+      refute Process.whereis(Arca.Instance)
+    end
+
+    test "an empty file is built as a fresh one", %{dir: dir} do
+      {instance, target} = opening(dir)
+      File.write!(target.database, "")
+
+      start_supervised!({Arca.Instance, {instance, target}})
+      assert read_meta(target.database, "instance_id") == instance.id
     end
 
     test "a file it cannot make is refused, with nothing started", %{dir: dir} do
