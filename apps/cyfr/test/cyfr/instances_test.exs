@@ -370,12 +370,41 @@ defmodule Cyfr.InstancesOpeningTest do
   end
 
   # What a refused opening leaves: no opening of the CYFR, no owner, no
-  # file open in this BEAM, so nothing is served.
-  defp serves_nothing!(%Description{id: id}) do
-    assert Instances.open_instances() == []
+  # file open in this BEAM, so nothing of it is served, while the CYFRs
+  # open beside it, `serving`, are the only ones open and still serve.
+  defp serves_nothing!(%Description{id: id}, serving \\ []) do
+    assert Instances.open_instances() == Enum.sort_by(serving, & &1.id)
     assert Instances.fetch(id) == :error
     assert Openings.lookup({:owner, id}) == :error
     assert Arca.Instance.lookup(id) == :none
+    Enum.each(serving, &serving!/1)
+  end
+
+  # Two CYFRs of the case's own, in folders of their own, opened under
+  # the case's settings and serving: A and B beside the third opening the
+  # case refuses.
+  defp beside!(suite, dir) do
+    for side <- ["a", "b"] do
+      assert {:ok, instance} = Instances.open(description(suite, Path.join(dir, side)))
+      serving!(instance)
+      instance
+    end
+  end
+
+  # `instance` serves: its gate admits, and its file answers through its
+  # opening's pool as its own.
+  defp serving!(%Instance{id: id} = instance) do
+    assert Instances.fetch(id) == {:ok, instance}
+    assert Arca.Instance.lookup(id) == {:ok, instance}
+    assert {:ok, ticket} = Gate.admit(instance)
+    :ok = Gate.release(ticket)
+
+    assert %{rows: [[^id]]} =
+             on_file(instance, fn ->
+               Arca.Repo.query!("SELECT value FROM server_meta WHERE key = ?1", [
+                 Arca.Instance.instance_key()
+               ])
+             end)
   end
 
   # `fun` on `instance`'s file, through its opening's pool.
@@ -780,9 +809,10 @@ defmodule Cyfr.InstancesOpeningTest do
     end
   end
 
-  describe "an opening check that fails refuses the opening, and nothing is served" do
+  describe "an opening check that fails refuses a third opening, while A and B open beside it serve" do
     test "a file of another schema", %{dir: dir, suite: suite} do
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
@@ -792,17 +822,18 @@ defmodule Cyfr.InstancesOpeningTest do
 
       assert {:error, {:wrong_schema, sentence}} = Instances.open(description)
       assert sentence =~ description.database
-      serves_nothing!(description)
+      serves_nothing!(description, serving)
     end
 
     test "a file of another CYFR", %{dir: dir, suite: suite} do
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
       other = %{description | id: Instance.new_id()}
       assert {:error, :wrong_instance} = Instances.open(other)
-      serves_nothing!(other)
+      serves_nothing!(other, serving)
 
       assert [[recorded]] =
                sql!(description.database, "SELECT value FROM server_meta WHERE key = ?1", [
@@ -814,21 +845,23 @@ defmodule Cyfr.InstancesOpeningTest do
 
     test "a keyring that is not the file's", %{dir: dir, suite: suite} do
       seams(claim: false, checks: true, boot_work: false)
-      description = description(suite, dir, keyring: keyring("first"))
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"), keyring: keyring("first"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
       other = %{description | keyring: keyring("second")}
       assert {:error, {:keyring, sentence}} = Instances.open(other)
       assert sentence =~ "not the one this database was sealed with"
-      serves_nothing!(other)
+      serves_nothing!(other, serving)
 
       # The file's own keyring opens it again.
       assert {:ok, _instance} = Instances.open(description)
     end
 
     test "a settings store that cannot be read", %{dir: dir, suite: suite} do
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
@@ -836,13 +869,14 @@ defmodule Cyfr.InstancesOpeningTest do
 
       assert {:error, {:settings, sentence}} = Instances.open(description)
       assert sentence =~ "platform settings could not be read"
-      serves_nothing!(description)
+      serves_nothing!(description, serving)
     end
 
     test "a declared restore that cannot complete keeps its marker for the next opening",
          %{dir: dir, suite: suite} do
       seams(claim: true, checks: false, boot_work: true)
-      description = description(suite, dir)
+      serving = beside!(suite, dir)
+      description = description(suite, Path.join(dir, "c"))
       assert {:ok, _built} = Instances.open(description)
       :ok = close!(description.id)
 
@@ -859,7 +893,7 @@ defmodule Cyfr.InstancesOpeningTest do
       assert {:error, {:declared_restore, {:restore_refused, :database_error}}} =
                ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end) |> elem(0)
 
-      serves_nothing!(description)
+      serves_nothing!(description, serving)
 
       assert [["rst_declared"]] =
                sql!(description.database, "SELECT value FROM server_meta WHERE key = ?1", [
