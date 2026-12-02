@@ -1471,18 +1471,21 @@ defmodule Opus.Programs.Box do
   end
 
   defp do_perform(%{kind: :renew} = spec, keys) do
-    pairs = Map.keys(spec.owners)
+    case fenced(spec.instances, Map.keys(spec.owners)) do
+      # Every CYFR's read failed.
+      {rows, [_ | _]} when rows == %{} ->
+        {:error, :store_unavailable}
 
-    case fenced(spec.instances, pairs) do
-      {:ok, rows} ->
+      # The pairs of a CYFR whose read failed are neither renewed nor
+      # fenced out this round: the next round reads them again.
+      {rows, _unread} ->
         {kept, fenced_out} =
-          Enum.split_with(pairs, &passes_fence?(rows[&1], spec.owners[&1]))
+          rows
+          |> Map.keys()
+          |> Enum.split_with(&passes_fence?(rows[&1], spec.owners[&1]))
 
         answer = if kept == [], do: :nothing_to_renew, else: renew(spec, keys.control, kept)
         {:renewed, answer, fenced_out}
-
-      {:error, _} ->
-        {:error, :store_unavailable}
     end
   end
 
@@ -1643,14 +1646,17 @@ defmodule Opus.Programs.Box do
     end
   end
 
-  # The fences of owners of several CYFRs, each read from its own.
+  # The fences of owners of several CYFRs, each read from its own: the
+  # fence of every pair whose CYFR answered, a pair it does not hold
+  # included (as nil), and the pairs whose CYFR's read failed. One CYFR's
+  # failing store holds back its own owners alone.
   defp fenced(instances, pairs) do
     pairs
     |> Enum.group_by(&instances[&1])
-    |> Enum.reduce_while({:ok, %{}}, fn {instance, owned}, {:ok, rows} ->
+    |> Enum.reduce({%{}, []}, fn {instance, owned}, {rows, unread} ->
       case Arca.McpServerStorage.fenced(instance, owned) do
-        {:ok, read} -> {:cont, {:ok, Map.merge(rows, read)}}
-        {:error, _} = error -> {:halt, error}
+        {:ok, read} -> {Map.merge(rows, Map.new(owned, &{&1, read[&1]})), unread}
+        {:error, _} -> {rows, owned ++ unread}
       end
     end)
   end
