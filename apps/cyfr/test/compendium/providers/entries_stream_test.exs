@@ -130,6 +130,27 @@ defmodule Compendium.Providers.EntriesStreamTest do
     end
   end
 
+  # The registry's own events, not a stand-in's: the telemetry bridge
+  # routes an event by the CYFR its metadata names and drops one naming
+  # none, so a version the registry installs or deletes reaches the
+  # stream only when the registry names its instance.
+  test "a version the registry registers and deletes reaches the stream", %{ctx: ctx} do
+    Arca.Test.UnitFixtures.tenant_entry!(ctx, "r", "local", "fetch", "1.0.0",
+      manifest: %{"version" => "1.0.0", "description" => "fetch"},
+      wasm: Cyfr.Test.Guests.wasm(:reagent)
+    )
+
+    assert {:ok, %{registered: 1}} = Compendium.AutoIndexer.scan(ctx: ctx)
+
+    assert_receive %Entries{} = installed
+    assert %{"kind" => "installed", "ref" => "r:local.fetch"} = read_as(installed)
+
+    assert {:ok, _} = Compendium.Registry.delete(ctx, "fetch", "1.0.0", "local", "r")
+
+    assert_receive %Entries{} = removed
+    assert %{"kind" => "removed", "ref" => "r:local.fetch"} = read_as(removed)
+  end
+
   test "grant revocation updates the entry stream" do
     ctx = Sanctum.TestContext.local(:prism)
     ref = "t:local.board"
