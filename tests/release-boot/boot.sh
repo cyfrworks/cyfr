@@ -15,11 +15,15 @@
 #            raises, exits or never answers fails here, with its whole log.
 #            `cyfr init` printed the setup link with its token, and the boot
 #            says no one is set up and names the setup link, never the token.
-#            `Cyfr.Release.live_slots/0`, the offline read `cyfr update`
-#            makes before it snapshots a cell, run as the update runs it
+#            `Cyfr.Release.holders/0`, the offline read `cyfr update`
+#            makes before it snapshots a CYFR, run as the update runs it
 #            (`bin/cyfr eval`, which starts no application), answers the
-#            running cell's one slot under this release, and none once the
-#            cell has stopped. The schema fingerprint `cyfr update` reads
+#            running CYFR's one holder under this release, and none once
+#            the CYFR has stopped. Through the same cold eval, with no
+#            application of CYFR's started, on a file of its own:
+#            `holders/0` answers none for no file, `migrate/0` makes it,
+#            `mark_restore/0` declares a restore in it and leaves no
+#            holder, and `cipher_audit/0` reads it. The schema fingerprint `cyfr update` reads
 #            before it stops anything, by the expression it runs, answers the
 #            fingerprint the database records, over `bin/cyfr rpc` while the
 #            cell runs and offline through `bin/cyfr eval` once it stopped.
@@ -290,13 +294,11 @@ release_build
 CELL="$WORK/cell"
 cell_new "$CELL"
 
-step "the database file carries no schema before the release starts"
-before="$(cell_pending "$CELL")"
-if [ "${before:-0}" -lt 1 ]; then
-  echo "::error::the database file is not fresh: it reports $before pending migrations" >&2
-  exit 1
-fi
-echo "pending migrations before the boot: $before"
+step "no database file is there before the release starts"
+for file in "$CELL/db/cyfr.db" "$CELL/data/cyfr.db"; do
+  [ ! -e "$file" ] || fail "a database file is there before the release starts: $file"
+done
+echo "no database file before the boot"
 
 step "booting the release against a fresh database file, which it migrates as it opens it"
 server_start "$CELL"
@@ -336,19 +338,19 @@ status="$(curl -sS -m 10 --resolve "$private_host:$PORT:127.0.0.1" -o "$CELL/log
 grep -q 'data-test="not-set-up"' "$CELL/login.html" || fail "the sign-in page does not say no one is set up yet"
 echo "GET /login -> 302 to $private/login -> 200, the sign-in page saying no one is set up yet"
 
-# The cell's live slots as `cyfr update` reads them, by the expression it
+# Who holds the CYFR's file as `cyfr update` reads it, by the expression it
 # runs: the one `CYFR_LIVE_SLOTS=` line, holding this release and the
-# slots. A run that prints no such line, or two, fails the case.
+# holders. A run that prints no such line, or two, fails the case.
 live_slots() {
   local out
   out="$(cell_cyfr "$1" eval \
-    'IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.live_slots()}))' \
-    | grep '^CYFR_LIVE_SLOTS=')" || fail "live_slots/0 printed no answer"
-  [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "live_slots/0 answered twice: $out"
+    'IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.holders()}))' \
+    | grep '^CYFR_LIVE_SLOTS=')" || fail "holders/0 printed no answer"
+  [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "holders/0 answered twice: $out"
   printf '%s\n' "${out#CYFR_LIVE_SLOTS=}"
 }
 
-step "live slots: the running CYFR's one slot, under this release"
+step "holders: the running CYFR's one holder, under this release"
 VERSION="$(sed -n 's/^ *version: "\([^"]*\)",$/\1/p' "$ROOT/apps/prima/mix.exs")"
 running="$(live_slots "$CELL")"
 printf '%s' "$running" | python3 -c '
@@ -359,7 +361,7 @@ slots = answer["slots"]
 ok = (answer["release"] == version and len(slots) == 1
       and slots[0]["node"].startswith(node_prefix) and slots[0]["release"] == version)
 sys.exit(0 if ok else 1)' "$(cell_node "$CELL")" "$VERSION" ||
-  fail "live slots of the running CYFR were not its one slot under $VERSION: $running"
+  fail "the holders of the running CYFR's file were not its one under $VERSION: $running"
 echo "the running CYFR: $running"
 
 # The schema fingerprint as `cyfr update` reads it, by the expression it
@@ -397,12 +399,12 @@ echo "the release keeps every seam's shipped value"
 
 server_stop
 
-step "live slots: none once the CYFR has stopped"
+step "holders: none once the CYFR has stopped"
 stopped="$(live_slots "$CELL")"
 printf '%s' "$stopped" | python3 -c '
 import json, sys
 sys.exit(0 if json.load(sys.stdin)["slots"] == [] else 1)' ||
-  fail "live slots of the stopped CYFR were not empty: $stopped"
+  fail "the stopped CYFR's file still had a holder: $stopped"
 echo "the stopped CYFR: $stopped"
 
 step "schema: the stopped CYFR's fingerprint offline is the one its database records"
@@ -411,12 +413,24 @@ stopped_schema="$(schema_read "$CELL" eval)"
   fail "the stopped CYFR's schema offline is $stopped_schema, the database records $recorded"
 echo "the stopped CYFR's schema: $stopped_schema"
 
-after="$(cell_pending "$CELL")"
-if [ "${after:-1}" -ne 0 ]; then
-  echo "::error::the database file still reports $after pending migrations after the boot" >&2
-  exit 1
-fi
-echo "pending migrations after the boot: $after"
+# The release's maintenance tasks through a cold `bin/cyfr eval`, on a file
+# of their own beside the CYFR's: each reaches the file it is given and
+# starts no application of CYFR's.
+step "maintenance: a cold eval reads, makes, marks and audits a file of its own, starting no CYFR application"
+MADE="$CELL/made/cyfr.db"
+cold="$(cell_cyfr "$CELL" CYFR_DATABASE_PATH="$MADE" eval '
+[] = Cyfr.Release.holders()
+:ok = Cyfr.Release.migrate()
+[] = Cyfr.Release.holders()
+restore_id = Cyfr.Release.mark_restore()
+[] = Cyfr.Release.holders()
+[{_id, {:ok, %{}}}] = Map.to_list(Cyfr.Release.cipher_audit())
+started = Enum.map(Application.started_applications(), &elem(&1, 0))
+[] = Enum.filter(started, &(&1 in [:prima, :arca, :sanctum, :cyfr]))
+IO.puts("COLD_RESTORE_ID=" <> restore_id)' | sed -n 's/^COLD_RESTORE_ID=//p')"
+[[ "$cold" =~ ^rst_ ]] || fail "the cold eval's maintenance did not run through: ${cold:-no answer}"
+[ -f "$MADE" ] || fail "migrate/0 made no file at $MADE"
+echo "made, marked ($cold) and audited $MADE with no CYFR application started"
 
 step "a CYFR given a domain address gives out the https origin that name implies, and keeps its private address"
 ADDRESS="$WORK/address"
@@ -708,15 +722,7 @@ cp -R "$ORIGIN/db" "$COPY/db"
 rm -rf "$ORIGIN"
 echo "copied: the database file, the storage root, keyring.json and .env"
 
-step "the copy boots with nothing to migrate and passes both fingerprints"
-restored_pending="$(cell_pending "$COPY")"
-[ "${restored_pending:-1}" -eq 0 ] || fail "the copy reports $restored_pending pending migrations"
-verified="$(cell_cyfr "$COPY" eval \
-  '_ = Cyfr.Release.pending(); {:ok, :ok, _} = Ecto.Migrator.with_repo(Arca.Repo, fn _ -> Arca.SchemaFingerprint.verify!() end); IO.puts("SCHEMA_FINGERPRINT=ok")' \
-  | grep -c '^SCHEMA_FINGERPRINT=ok' || true)"
-[ "$verified" = 1 ] || fail "the copy's schema fingerprint did not verify"
-echo "the schema fingerprint verified"
-
+step "the copy boots, passing both fingerprints"
 server_start "$COPY"
 if grep -q "Recorded the crypto keyring fingerprint\|Accepted a different crypto keyring" "$COPY/boot.log"; then
   fail "the copy's boot recorded a keyring fingerprint anew instead of matching the one the CYFR recorded"
@@ -850,9 +856,10 @@ step "a database built from another version of the schema is refused as that, be
 # the boot reported the pins unreadable instead of the database to
 # recreate. The boot runs under the refusal deadline: a release that does
 # not stop on its own is no refusal (`boot_refused`'s rule on 124 and 137).
-staled="$(cell_cyfr "$COPY" eval '{:ok, :ok, _} = Ecto.Migrator.with_repo(Arca.Repo, fn _ ->
+staled="$(cell_cyfr "$COPY" eval '[d] = Cyfr.Instances.Configured.held()
+{:ok, :ok} = Arca.Instance.Offline.with_file(Cyfr.Instances.Description.target(d), d.id, fn _instance ->
   :ok = Arca.ServerMetaStorage.compare_and_put(Arca.SchemaFingerprint.key(), Arca.SchemaFingerprint.current(), "an-older-schema")
-  %{} = Ecto.Adapters.SQL.query!(Arca.Repo, "ALTER TABLE leases DROP COLUMN release")
+  %{} = Arca.Repo.query!("ALTER TABLE leases DROP COLUMN release")
   :ok
 end); IO.puts("STALE_SCHEMA=ok")' | grep -c '^STALE_SCHEMA=ok' || true)"
 [ "$staled" = 1 ] || fail "the copy's database could not be made an older schema's"

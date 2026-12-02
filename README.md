@@ -892,7 +892,8 @@ cannot do.
 The database is one SQLite file, `./data/cyfr.db` unless
 `CYFR_DATABASE_PATH` names another. The server makes the schema of a fresh
 file at its boot and refuses a file built from another schema, naming it.
-To make the schema with no server running, from the release:
+To make a fresh file with no server running, from the release (a file
+already there is refused, since its opening checks it):
 
 ```bash
 bin/cyfr eval "Cyfr.Release.migrate()"

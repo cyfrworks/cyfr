@@ -634,7 +634,7 @@ func TestRestoreRefusesALiveMemberOfAnyRelease(t *testing.T) {
 	// A read that errs or does not answer refuses the same way; it never
 	// reads as no slot.
 	r := newRestoreScenario(t, compose, nil, nil)
-	r.answer("eval.out", "** (UndefinedFunctionError) function Cyfr.Release.live_slots/0 is undefined\n")
+	r.answer("eval.out", "** (UndefinedFunctionError) function Cyfr.Release.holders/0 is undefined\n")
 	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "offline roster read") {
 		t.Fatalf("restore answered %v\n%s", err, out)

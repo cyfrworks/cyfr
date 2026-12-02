@@ -181,7 +181,7 @@ defmodule Cyfr.Instances.Owner do
     List.flatten([
       Supervisor.child_spec({Gate, {instance, []}}, restart: :permanent),
       Supervisor.child_spec(
-        {Arca.Instance, {instance, target(description)}},
+        {Arca.Instance, {instance, Description.target(description)}},
         shutdown: :infinity
       ),
       if(Arca.ControlPlane.claimed?(), do: [{Lease, {instance, []}}], else: []),
@@ -193,9 +193,6 @@ defmodule Cyfr.Instances.Owner do
       step(:open, fn -> Gate.open(instance) end)
     ])
   end
-
-  defp target(%Description{database: database, storage: storage}),
-    do: %Arca.Instance.Target{database: database, storage: storage}
 
   # The storage reserve reads the filesystem of its directory (the
   # database's unless set) and of a local storage root; an S3 store is

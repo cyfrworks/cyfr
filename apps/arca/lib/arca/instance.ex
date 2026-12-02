@@ -67,7 +67,7 @@ defmodule Arca.Instance do
              :wrong_instance
              | {:wrong_schema | :tenant_tables | :unopenable, String.t()}}
   def start_link({%Prima.Instance{} = instance, %Arca.Instance.Target{} = target}) do
-    with :ok <- open_file(instance, target) do
+    with :ok <- check_file(instance.id, target.database) do
       Supervisor.start_link(__MODULE__, {instance, target}, name: __MODULE__)
     end
   end
@@ -112,9 +112,23 @@ defmodule Arca.Instance do
 
   # ---- opening the file --------------------------------------------------
 
-  defp open_file(instance, target) do
-    with :ok <- prepare_directory(target.database) do
-      on_own_repo(target.database, fn -> check(instance, target.database) end)
+  @doc """
+  The file at `database` made ready for the CYFR `instance_id`, on a repo of
+  its own (`on_own_repo/3`), steps 1 to 4 of the module doc: its directory
+  made and probed, the baseline migrated into a fresh file, the schema and
+  tenant roster checked, and the id recorded or compared. `:ok`, or the
+  refusal the module doc lists, with nothing of the file's running.
+  `start_link/1` runs it before anything starts, and
+  `Arca.Instance.Offline.create/2` on the file it has just made.
+  """
+  @spec check_file(Prima.Instance.id(), Path.t()) ::
+          :ok
+          | {:error,
+             :wrong_instance
+             | {:wrong_schema | :tenant_tables | :unopenable, String.t()}}
+  def check_file(instance_id, database) do
+    with :ok <- prepare_directory(database) do
+      on_own_repo(database, [], fn _repo -> check(instance_id, database) end)
     end
   end
 
@@ -136,28 +150,35 @@ defmodule Arca.Instance do
     end
   end
 
-  # A repo of one connection, under no name, selected for `fun` alone and
-  # stopped before this returns whatever `fun` did.
-  defp on_own_repo(database, fun) do
+  @doc """
+  Run `fun` on a repo of its own on the file at `database`: started under
+  no name, with a plain pool of two connections (the migrator runs its
+  migration in a task of its own beside the caller's) and `overrides` over
+  that, selected for `fun` alone, which is handed the repo's pid, and
+  stopped before this returns, whatever `fun` did. No connection of an
+  opening's pools is held, and two callers never share one. The
+  applications the repo's adapter needs are started first, as a cold
+  `bin/cyfr eval` has none of them. A repo that cannot start is
+  `{:error, {:unopenable, sentence}}`.
+  """
+  @spec on_own_repo(Path.t(), keyword(), (pid() -> result)) ::
+          result | {:error, {:unopenable, String.t()}}
+        when result: term()
+  def on_own_repo(database, overrides, fun) when is_list(overrides) and is_function(fun, 1) do
     # The repo's configuration under it, with a plain pool: a sandboxed
-    # suite's pool hands connections only to a test's owner, and the
-    # opening's checks are no test's. Two connections, as the migrator
-    # runs its migration in a task of its own beside the caller's.
-    config = [
-      name: nil,
-      database: database,
-      pool: DBConnection.ConnectionPool,
-      pool_size: 2
-    ]
+    # suite's pool hands connections only to a test's owner, and these
+    # connections are no test's.
+    config =
+      Keyword.merge(
+        [name: nil, database: database, pool: DBConnection.ConnectionPool, pool_size: 2],
+        overrides
+      )
 
     case start_repo(config) do
       {:ok, repo} ->
-        previous = Arca.Repo.put_dynamic_repo(repo)
-
         try do
-          fun.()
+          bound(repo, fn -> fun.(repo) end)
         after
-          Arca.Repo.put_dynamic_repo(previous)
           Supervisor.stop(repo)
         end
 
@@ -166,7 +187,29 @@ defmodule Arca.Instance do
     end
   end
 
+  @doc """
+  Run `fun` in the calling process with `repo`, one `on_own_repo/3` started,
+  selected, and the previous selection put back whatever `fun` did: how a
+  process the repo's caller started, such as a lease's renewer, writes on
+  the same file.
+  """
+  @spec bound(pid(), (-> result)) :: result when result: term()
+  def bound(repo, fun) when is_pid(repo) and is_function(fun, 0) do
+    previous = Arca.Repo.put_dynamic_repo(repo)
+
+    try do
+      fun.()
+    after
+      Arca.Repo.put_dynamic_repo(previous)
+    end
+  end
+
   defp start_repo(config) do
+    # What Ecto's migrator starts before it opens a repo: Ecto's own
+    # applications and the adapter's.
+    {:ok, _started} = Application.ensure_all_started(:ecto_sql, :temporary)
+    {:ok, _started} = Arca.Repo.__adapter__().ensure_all_started(Arca.Repo.config(), :temporary)
+
     case Arca.Repo.start_link(config) do
       {:ok, repo} -> {:ok, repo}
       {:error, reason} -> {:error, "the database could not be opened: #{inspect_reason(reason)}"}
@@ -179,11 +222,11 @@ defmodule Arca.Instance do
   # The steps in order, each refusing with nothing after it run. The
   # migration is DDL on this repo alone; a file already at the baseline
   # records it as applied and is left as it is.
-  defp check(instance, database) do
+  defp check(instance_id, database) do
     with :ok <- migrate(),
          :ok <- fingerprint(database),
          :ok <- tenant_tables() do
-      record_id(instance)
+      record_id(instance_id)
     end
   end
 
@@ -230,7 +273,7 @@ defmodule Arca.Instance do
   # Recorded once, by the first opening of a fresh file, and compared by
   # every later one: a file opened under another CYFR's id is refused and
   # left unchanged.
-  defp record_id(%Prima.Instance{id: id}) do
+  defp record_id(id) do
     case Arca.ServerMetaStorage.put_new(@instance_key, id) do
       {:ok, :recorded} ->
         :ok

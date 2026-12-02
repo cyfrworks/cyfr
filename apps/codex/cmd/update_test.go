@@ -149,8 +149,8 @@ exit 0
 
 const (
 	testVersion = "0.9.0"
-	testRoster  = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{boot: Prima.Boot.id(), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
-	testLive    = `IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.live_slots()}))`
+	testRoster  = `IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{owners: Enum.map(Cyfr.Instances.open_instances(), & &1.activation), release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
+	testLive    = `IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
 	testSchema  = `IO.puts("CYFR_SCHEMA=" <> Arca.SchemaFingerprint.current()); IO.puts("CYFR_RELEASE=" <> Prima.Version.current())`
 	// testSchemaContainer names the scenarios' offline read's container.
 	testSchemaContainer = "cyfr-schema-read-test"
@@ -347,7 +347,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	}}})
 	s.answer("config.out", string(config))
 	s.answer("ps.out", "locus-guard\ncyfr\ncaddy\ntailscale\nlocus\nsidecar\n")
-	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("rpc.out", "warming up\nCYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("eval.out", "booting\nCYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[]}`+"\n")
 	s.answer("eval-live.out", "CYFR_LIVE_SLOTS="+`{"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	s.answer("cyfrps.out", "c0ffee\n")
@@ -859,7 +859,7 @@ func TestUpdateSnapshotsWithoutTheS3Store(t *testing.T) {
 // A live slot of a node outside this stack refuses before anything stops.
 func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},{"node":"cyfr@other-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},{"node":"cyfr@other-host","owner":"o2","release":"0.7.9","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
 	out, err := s.run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "cyfr@other-host (release 0.7.9)") || !strings.Contains(err.Error(), "stop it first") {
 		t.Fatalf("update answered %v\n%s", err, out)
@@ -882,7 +882,7 @@ func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 // stops.
 func TestUpdateRefusesASuccessorUnderTheSameNodeName(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
 	out, err := s.run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "cyfr@abc (release 0.8.0)") || !strings.Contains(err.Error(), "stop it first") {
 		t.Fatalf("update answered %v\n%s", err, out)
@@ -901,7 +901,7 @@ func TestUpdateRefusesALiveServerOnTheTargetRelease(t *testing.T) {
 	compose := shippedCompose(t)
 	target := `{"node":"cyfr@first-host","owner":"o2","release":"` + testVersion + `","lease_until":"2026-10-16T12:00:12Z"}`
 	s := newUpdateScenario(t, compose, nil)
-	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"o1","release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},`+target+`]}`+"\n")
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"},`+target+`]}`+"\n")
 	out, err := s.run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "cyfr@first-host (release "+testVersion+")") || !strings.Contains(err.Error(), "stop it first") {
 		t.Fatalf("update answered %v\n%s", err, out)
@@ -961,7 +961,7 @@ func TestUpdateRestartsTheOldStackWhileASlotStaysLive(t *testing.T) {
 func TestUpdateReadsNoAnswerAsNoRoster(t *testing.T) {
 	bad := map[string]struct{ out, exit string }{
 		"error":     {"CYFR_LIVE_SLOTS={\"release\":\"0.8.0\",\"slots\":[]}\n", "1"},
-		"no line":   {"** (UndefinedFunctionError) function Cyfr.Release.live_slots/0 is undefined\n", "0"},
+		"no line":   {"** (UndefinedFunctionError) function Cyfr.Release.holders/0 is undefined\n", "0"},
 		"two lines": {"CYFR_LIVE_SLOTS={\"release\":\"0.8.0\",\"slots\":[]}\nCYFR_LIVE_SLOTS={\"release\":\"0.8.0\",\"slots\":[]}\n", "0"},
 		"bad json":  {"CYFR_LIVE_SLOTS={\"release\":\"0.8.0\",\"slots\":\n", "0"},
 		"no slots":  {"CYFR_LIVE_SLOTS={\"release\":\"0.8.0\"}\n", "0"},
@@ -983,7 +983,7 @@ func TestUpdateReadsNoAnswerAsNoRoster(t *testing.T) {
 		})
 		t.Run("roster "+name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			s.answer("rpc.out", strings.ReplaceAll(strings.ReplaceAll(answer.out, "CYFR_LIVE_SLOTS=", "CYFR_ROSTER="), `"release"`, `"boot":"o1","release"`))
+			s.answer("rpc.out", strings.ReplaceAll(strings.ReplaceAll(answer.out, "CYFR_LIVE_SLOTS=", "CYFR_ROSTER="), `"release"`, `"owners":["o1"],"release"`))
 			s.answer("rpc.exit", answer.exit)
 			out, err := s.run(context.Background())
 			if err == nil || !strings.Contains(err.Error(), "roster") {
@@ -3134,7 +3134,7 @@ func TestUpdateGoesOnToTheHome(t *testing.T) {
 func TestUpdateRefusesAHomeOnANewerReleaseWhateverItsTags(t *testing.T) {
 	askWith(t, true, strings.NewReader("yes\n"))
 	shipped := string(shippedCompose(t))
-	roster := "CYFR_ROSTER=" + `{"boot":"o1","release":"1.0.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"1.0.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
+	roster := "CYFR_ROSTER=" + `{"owners":["o1"],"release":"1.0.0","slots":[{"node":"cyfr@abc","owner":"o1","release":"1.0.0","lease_until":"2026-10-16T12:00:10Z"}]}` + "\n"
 	plain := strings.ReplaceAll(shipped, "image: ghcr.io/cyfrworks/cyfr:latest", "image: ghcr.io/cyfrworks/cyfr:1.0.0@"+digestOld)
 	mixed := strings.Replace(plain, "\nservices:\n", "\nservices:\n  extra:\n    image: ghcr.io/cyfrworks/cyfr:0.8.0\n", 1)
 	if plain == shipped || mixed == plain {

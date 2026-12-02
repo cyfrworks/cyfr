@@ -48,7 +48,7 @@ defmodule Cyfr.MixProject do
   defp aliases do
     [
       test: [&test_after_database/1],
-      "cyfr.bench.step": ["ecto.create --quiet", "ecto.migrate --quiet", "cyfr.bench.step"],
+      "cyfr.bench.step": [&create_database/1, "cyfr.bench.step"],
       "assets.deploy": ["tailwind prism --minify", "esbuild prism --minify", "phx.digest"],
       esbuild: [&install_esbuild/1, "esbuild"],
       "phx.server": [&install_esbuild/1, "phx.server"]
@@ -82,18 +82,26 @@ defmodule Cyfr.MixProject do
     end
   end
 
-  # `mix test` prepares the database, then tests. The database steps take
-  # the compile switches from the same arguments, because a string alias
-  # hands its arguments to the last step only: a root `compile` inside one
-  # partition of `scripts/test-partitioned.sh` deletes and rebuilds the
-  # umbrella's shared protocol consolidation (every child compiles with
-  # consolidation off and cleans the shared path first) while the other
-  # partitions are loading from it.
+  # `mix test` makes the partition's database when it does not exist, then
+  # tests. The database step takes the compile switches from the same
+  # arguments, because a string alias hands its arguments to the last step
+  # only: a root `compile` inside one partition of
+  # `scripts/test-partitioned.sh` deletes and rebuilds the umbrella's shared
+  # protocol consolidation (every child compiles with consolidation off and
+  # cleans the shared path first) while the other partitions are loading
+  # from it.
   defp test_after_database(args) do
-    switches = Enum.filter(args, &(&1 in ["--no-compile", "--no-deps-check"]))
-    Mix.Task.run("ecto.create", ["--quiet" | switches])
-    Mix.Task.run("ecto.migrate", ["--quiet" | switches])
+    create_database(args)
     Mix.Task.run("test", args)
+  end
+
+  # The database by its target (`mix arca.instance.create`), for the
+  # suite's CYFR: the id its configuration names (`config :cyfr,
+  # :instance_id`), which the suite's opening checks.
+  defp create_database(args) do
+    switches = Enum.filter(args, &(&1 in ["--no-compile", "--no-deps-check"]))
+    instance = Application.fetch_env!(:cyfr, :instance_id)
+    Mix.Task.run("arca.instance.create", ["--quiet", "--instance", instance | switches])
   end
 
   defp releases do

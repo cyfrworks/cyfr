@@ -63,6 +63,15 @@ defmodule Arca.MixProject do
   end
 
   defp aliases do
-    [test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"]]
+    [test: [&create_database/1, "test"]]
+  end
+
+  # The test partition's database, made by its target when it does not
+  # exist, for the suite's CYFR: the id its configuration names
+  # (`config :cyfr, :instance_id`), which the suite's opening checks.
+  defp create_database(_args) do
+    Mix.Task.run("loadconfig")
+    instance = Application.fetch_env!(:cyfr, :instance_id)
+    Mix.Task.run("arca.instance.create", ["--quiet", "--instance", instance])
   end
 end
