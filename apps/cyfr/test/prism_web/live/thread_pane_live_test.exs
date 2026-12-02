@@ -154,8 +154,11 @@ defmodule PrismWeb.ThreadPaneLiveTest do
   end
 
   test "a session that no longer establishes is sent to sign in", %{athanor: athanor} do
+    # Admitted for the suite's CYFR, as a request reaching it is.
     stale =
-      Plug.Test.init_test_session(build_conn(), %{
+      build_conn()
+      |> CyfrWeb.ConnCase.admitted()
+      |> Plug.Test.init_test_session(%{
         to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session",
         "instance" => Arca.Test.SuiteBoot.instance_id()
       })
