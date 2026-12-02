@@ -259,7 +259,7 @@ defmodule PrismWeb.SettingsLive do
 
   # The entry rides in `door`, never `value`: for a click LiveView sends
   # the element's own `value` under that key, a button's being empty, so
-  # an entry carried there would reach the home as nothing.
+  # an entry carried there would reach CYFR as nothing.
   def handle_event("door_allow", %{"door" => value} = params, socket) do
     door_call(socket, "door/allow", %{"value" => value, "note" => params["note"]}, "Allowed.")
   end
@@ -355,7 +355,7 @@ defmodule PrismWeb.SettingsLive do
     do: {:noreply, assign(socket, :host_decision, nil)}
 
   # A change is made against the store revision the card was listed at,
-  # so an operator who saved on another member since is not overwritten:
+  # so an administrator who saved on another page since is not overwritten:
   # the write is refused and the card lists again.
   def handle_event("setting_save", %{"key" => key, "value" => value}, socket) do
     args = %{"key" => key, "value" => value, "revision" => socket.assigns.settings_revision}
