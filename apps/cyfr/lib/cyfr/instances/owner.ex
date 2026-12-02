@@ -30,9 +30,16 @@ defmodule Cyfr.Instances.Owner do
     7. the storage reserve's latch, set for the filesystems of its
        database and of its storage root (`Cyfr.StorageReserve`): a
        depleted filesystem does not refuse the opening;
-    8. its gate (`Cyfr.Instances.Gate`), started open, and `:opened`
+    8. the opening declared open (`Arca.ControlPlane.declare_open/1`):
+       from here, and not before, `Arca.ControlPlane.owner/0` answers the
+       activation, so no claimant acts for an opening whose checks have not
+       all passed; a lease lost meanwhile answers `:lost` and refuses the
+       opening before its gate starts;
+    9. its gate (`Cyfr.Instances.Gate`), started open, and `:opened`
        published on `Cyfr.Bus.instances/0`, where the work that recovers at
-       each opening hears it.
+       each opening hears it. Recovery so follows admission, as the boot's
+       did: a request in between meets an ended activation's turn or
+       occurrence and takes it over or waits, by the paths that exist.
 
   A refusal at any step stops what the opening started, in reverse order,
   and is the opening's answer. The suite's own boot leaves out the steps
@@ -253,6 +260,7 @@ defmodule Cyfr.Instances.Owner do
       if(database_checks?(), do: [step(:addresses, &addresses/0)], else: []),
       if(boot_work?(), do: [step(:declared_restore, &declare_restore/0)], else: []),
       if(boot_work?(), do: [reserve(description)], else: []),
+      step(:declared_open, fn -> declare_open(instance) end),
       # Last, so every teardown, the server's stop or any piece's exit,
       # stops it first: admission ends before anything else stops.
       Supervisor.child_spec({Gate, {instance, []}}, restart: :permanent)
@@ -269,6 +277,15 @@ defmodule Cyfr.Instances.Owner do
     roots = for {:local, root} <- [storage], do: root
     # 5 s: its stop, which holds no work in flight.
     Supervisor.child_spec({Cyfr.StorageReserve, roots: roots}, shutdown: 5_000)
+  end
+
+  # Every check has passed: the opening acts from here, while it holds the
+  # lease it took.
+  defp declare_open(%Prima.Instance{activation: activation}) do
+    case Arca.ControlPlane.declare_open(activation) do
+      :ok -> :ok
+      :lost -> {:error, "its file's lease was lost while it opened"}
+    end
   end
 
   # A step of the opening: a check run as its piece starts, which keeps no
