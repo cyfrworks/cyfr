@@ -84,12 +84,17 @@ defmodule Opus do
   alias Sanctum.Context
 
   @typedoc """
-  What an event stream is scoped by: anything carrying the `:athanor_id`
-  of the athanor that owns the execution — a `Sanctum.Context`, or the
-  execution record itself where the viewer's context carries another
-  athanor.
+  Whose event stream: a context, an actor or any map naming the CYFR
+  (`instance`) and the athanor (`athanor_id`) that owns the execution.
   """
-  @type event_scope :: Context.t() | %{:athanor_id => String.t(), optional(atom()) => any()}
+  @type event_scope ::
+          Context.t()
+          | Prima.Actor.t()
+          | %{
+              :instance => Prima.Instance.t(),
+              :athanor_id => String.t(),
+              optional(atom()) => any()
+            }
 
   @doc "Whether a worker service is configured and answers, and the execution slots are up."
   @spec available?() :: boolean()
@@ -285,8 +290,8 @@ defmodule Opus do
 
   @doc """
   Subscribe the calling process to an execution's event stream. Pass the
-  scope of the athanor that owns the execution, and the same scope to
-  `unsubscribe_events/2`.
+  scope of the CYFR and athanor that own the execution, and the same scope
+  to `unsubscribe_events/2`.
   """
   @spec subscribe_events(String.t(), event_scope()) :: :ok | {:error, term()}
   defdelegate subscribe_events(execution_id, scope), to: Events, as: :subscribe
@@ -296,12 +301,17 @@ defmodule Opus do
   defdelegate unsubscribe_events(execution_id, scope), to: Events, as: :unsubscribe
 
   @doc """
-  The events of an execution of `athanor_id` after the cursor
-  `{durable, n}` — the last durable event delivered and, under it, the last
-  delta — for replay on (re)connect.
+  The events of an execution of `instance`'s athanor `athanor_id` after
+  the cursor `{durable, n}` — the last durable event delivered and, under
+  it, the last delta — for replay on (re)connect.
   """
-  @spec events_since(String.t(), {non_neg_integer(), non_neg_integer()}, String.t()) :: [map()]
-  defdelegate events_since(execution_id, cursor, athanor_id), to: Events, as: :since
+  @spec events_since(
+          Prima.Instance.t(),
+          String.t(),
+          {non_neg_integer(), non_neg_integer()},
+          String.t()
+        ) :: [map()]
+  defdelegate events_since(instance, execution_id, cursor, athanor_id), to: Events, as: :since
 
   @doc """
   Who used what memory, as `ctx` may read it (`Opus.Memory.read/2`): the
@@ -470,7 +480,7 @@ defmodule Opus do
   # The child already admitted under the key, handed to its runner again:
   # its attempt answers what its assignment is signed from and its secrets
   # while the calling runner holds its claim and the row is live
-  # (`Opus.Attempt.admitted/2`), and the assignment is signed
+  # (`Opus.Attempt.admitted/3`), and the assignment is signed
   # afresh from that; its keys derive from the same attempt. A repeat
   # naming another connection than the child was admitted with by
   # `caller` is refused before its assignment is signed or anything of it
@@ -482,7 +492,10 @@ defmodule Opus do
       runner: Keyword.fetch!(opts, :runner)
     }
 
-    with {:ok, %{assignment: admitted, secrets: secrets}} <- Attempt.admitted(child_id, holder),
+    %Sanctum.Context{instance: instance} = Keyword.fetch!(opts, :ctx)
+
+    with {:ok, %{assignment: admitted, secrets: secrets}} <-
+           Attempt.admitted(instance, child_id, holder),
          :ok <- same_connection(caller, admitted.authority, Keyword.get(opts, :connection)),
          {:ok, issued} <- Assignments.issue(admitted) do
       {:ok,
@@ -552,7 +565,12 @@ defmodule Opus do
     with :ok <- take_charge(decision, opts) do
       if decision.bound? and is_nil(decision.entry) do
         if decision.slot do
-          Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
+          Sanctum.Authority.release_invoke(
+            ctx.instance,
+            decision.authority.budget.id,
+            decision.slot
+          )
+
           Charge.give_back(decision.authority, opts)
         end
 
@@ -668,17 +686,19 @@ defmodule Opus do
   What follows the commit of a turn's end, for the descendants its one
   terminal write settled (`Arca.TurnStorage.finish/4`'s `settled`): each
   announced, its budget slot given back by its charge and what runs it
-  stopped (`Opus.Dispatch.settled/1`).
+  stopped (`Opus.Dispatch.settled/2`). `instance` is the CYFR the turn ran in.
   """
-  @spec descendants_settled([map()]) :: :ok
-  defdelegate descendants_settled(settled), to: Dispatch, as: :settled
+  @spec descendants_settled(Prima.Instance.t(), [map()]) :: :ok
+  defdelegate descendants_settled(instance, settled), to: Dispatch, as: :settled
 
   @doc """
-  End every program session the turn `turn_id` of the athanor started, as
-  its turn ended (`Opus.Programs.end_turn/2`). Answers at once.
+  End every program session the turn `turn_id` of `instance`'s athanor
+  started, as its turn ended (`Opus.Programs.end_turn/3`). Answers at once.
   """
-  @spec end_turn_programs(String.t(), String.t()) :: :ok
-  defdelegate end_turn_programs(athanor_id, turn_id), to: Opus.Programs, as: :end_turn
+  @spec end_turn_programs(Prima.Instance.t(), String.t(), String.t()) :: :ok
+  defdelegate end_turn_programs(instance, athanor_id, turn_id),
+    to: Opus.Programs,
+    as: :end_turn
 
   @doc """
   Aqua's one way to end the occurrence a turn of a schedule's line ran:
@@ -797,12 +817,12 @@ defmodule Opus do
   end
 
   @doc """
-  Keep the lease of `attempt` of `execution_id`, held outside the engine
-  by the calling process, exiting that process when the lease is lost
-  (`Opus.LeaseWatch.start/3`).
+  Keep the lease of `attempt` of `instance`'s execution `execution_id`,
+  held outside the engine by the calling process, exiting that process
+  when the lease is lost (`Opus.LeaseWatch.start/4`).
   """
-  @spec start_lease_watch(String.t(), String.t(), keyword()) :: {:ok, pid()}
-  defdelegate start_lease_watch(execution_id, attempt, opts \\ []),
+  @spec start_lease_watch(Prima.Instance.t(), String.t(), String.t(), keyword()) :: {:ok, pid()}
+  defdelegate start_lease_watch(instance, execution_id, attempt, opts \\ []),
     to: Opus.LeaseWatch,
     as: :start
 
@@ -829,4 +849,34 @@ defmodule Opus do
   """
   @spec loads_packs?(String.t() | nil) :: boolean()
   defdelegate loads_packs?(driver), to: Opus.Programs.Definition
+
+  @doc """
+  Opus's modules that hold work for an opening of a CYFR between requests
+  or have work due for it (`Prima.InstanceParticipant`), for the owner of
+  the openings: runs and their attempts, handed-over and admitted runs,
+  turns and their leases, event buffers and sequences, the sweeps, the
+  worker and archive watches, usage reads, brain-row cleanup, browsers,
+  terminals and programs, and schedules.
+  """
+  @spec participants() :: [module()]
+  def participants do
+    [
+      Opus.Attempt,
+      Opus.Dispatch,
+      Opus.TurnRoot,
+      Opus.LeaseWatch,
+      Opus.Events,
+      Opus.Events.Sequence,
+      Opus.Sweeper,
+      Opus.WorkerWatch,
+      Opus.ArchiveWatch,
+      Opus.Memory,
+      Opus.Brain.Cleanup,
+      Opus.Browser,
+      Opus.Programs,
+      Opus.Programs.Box,
+      Opus.Programs.Terminal,
+      Opus.Schedules.Scheduler
+    ]
+  end
 end

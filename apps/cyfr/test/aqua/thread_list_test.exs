@@ -12,6 +12,8 @@ defmodule Aqua.ThreadListTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.ShareFixtures
   alias Sanctum.SharedThreads
@@ -21,7 +23,7 @@ defmodule Aqua.ThreadListTest do
 
     test_path = Path.join(System.tmp_dir!(), "thread_list_#{System.unique_integer([:positive])}")
     # The restore is registered before the change.
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf!(test_path) end)
 
     {:ok, ada: ShareFixtures.person!("Ada"), bob: ShareFixtures.person!("Bob")}
@@ -66,10 +68,10 @@ defmodule Aqua.ThreadListTest do
     [shelved] = workspaces!(ada.actor, ["Shelved"], 5, "done", true)
     {:ok, child} = Threads.crew_thread(ada.actor, daily.id, "planner")
 
-    {:ok, trip} = SharedThreads.create(ada.user.id, "Trip")
-    {:ok, :added} = SharedThreads.add(ada.user.id, trip.id, user_id: bob.user.id)
-    {:ok, old} = SharedThreads.create(ada.user.id, "Old")
-    {:ok, _} = SharedThreads.archive(ada.user.id, old.id)
+    {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+    {:ok, :added} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
+    {:ok, old} = SharedThreads.create(Instances.a(), ada.user.id, "Old")
+    {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, old.id)
     {:ok, bobs} = Arca.Test.Days.thread(bob.actor)
 
     assert {:ok, listed} = Aqua.threads(ada.ctx, title: nil)
@@ -157,8 +159,8 @@ defmodule Aqua.ThreadListTest do
     |> Ecto.Changeset.change(last_message_at: moon.last_message_at)
     |> Arca.Repo.update!()
 
-    {:ok, sky} = SharedThreads.create(ada.user.id, "Sky and MOON")
-    {:ok, _bobs_sky} = SharedThreads.create(bob.user.id, "Moon for Bob")
+    {:ok, sky} = SharedThreads.create(Instances.a(), ada.user.id, "Sky and MOON")
+    {:ok, _bobs_sky} = SharedThreads.create(Instances.a(), bob.user.id, "Moon for Bob")
     [_bobs] = workspaces!(bob.actor, ["Moon Report"], 0)
 
     # No post's body holds the title, and the moon is past the window.

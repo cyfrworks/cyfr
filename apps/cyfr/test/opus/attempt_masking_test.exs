@@ -68,7 +68,7 @@ defmodule Opus.AttemptMaskingTest do
 
     assert payload =~ @redacted
     refute_unmasked(payload)
-    refute_unmasked(Opus.Events.since(id, {0, 0}, ctx.athanor_id))
+    refute_unmasked(Opus.Events.since(instance(), id, {0, 0}, ctx.athanor_id))
     refute_unmasked(event_rows(ctx, id))
   end
 
@@ -88,7 +88,7 @@ defmodule Opus.AttemptMaskingTest do
     completed_at = Enum.find_index(live, &(&1.type == "execution.completed"))
     assert is_integer(tail_at) and is_integer(completed_at) and tail_at < completed_at
 
-    refute_unmasked(Opus.Events.since(id, {0, 0}, ctx.athanor_id))
+    refute_unmasked(Opus.Events.since(instance(), id, {0, 0}, ctx.athanor_id))
   end
 
   test "the last delta of a stream that never ends reaches the stream before a failed row",
@@ -236,7 +236,12 @@ defmodule Opus.AttemptMaskingTest do
     log =
       capture_log(fn ->
         assert {:error, :lost} =
-                 Opus.Attempt.call(fixture.execution_id, caller, {:push_deltas, @field})
+                 Opus.Attempt.call(
+                   instance(),
+                   fixture.execution_id,
+                   caller,
+                   {:push_deltas, @field}
+                 )
 
         assert_receive {:DOWN, ^ref, :process, _, _}, 5_000
       end)
@@ -250,7 +255,8 @@ defmodule Opus.AttemptMaskingTest do
     attached = "sk-attached-by-cyfr-42"
     caller = AttemptFixtures.caller(fixture)
 
-    assert :ok = Opus.Attempt.call(fixture.execution_id, caller, {:attached, attached})
+    assert :ok =
+             Opus.Attempt.call(instance(), fixture.execution_id, caller, {:attached, attached})
 
     emit!(fixture, %{"type" => "note", "text" => "the upstream said " <> attached})
     assert %{"ok" => message} = fail(fixture, "failed with #{attached}")
@@ -267,7 +273,9 @@ defmodule Opus.AttemptMaskingTest do
   test "its status shows no value attached to a request", %{fixture: fixture} do
     attached = "sk-attached-by-cyfr-43"
     caller = AttemptFixtures.caller(fixture)
-    assert :ok = Opus.Attempt.call(fixture.execution_id, caller, {:attached, attached})
+
+    assert :ok =
+             Opus.Attempt.call(instance(), fixture.execution_id, caller, {:attached, attached})
 
     status = :sys.get_status(fixture.pid)
     refute inspect(status, limit: :infinity, printable_limit: :infinity) =~ attached
@@ -354,6 +362,8 @@ defmodule Opus.AttemptMaskingTest do
       vault: %{kind: "oauth", fields: %{"KEY" => @field}, oauth: %{"access_token" => @token}}
     )
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp token(fixture),
     do: AttemptFixtures.call(fixture, "oauth_token", %{"provider" => "google"})

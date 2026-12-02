@@ -31,7 +31,7 @@ defmodule Opus.WorkerWatch do
        renews it, writing `misses: 0`. Hearing the worker is what resets
        the count.
     2. **A miss does not renew.** It writes `misses: n + 1` through
-       `Arca.JobClaims.record/2`, which lands while the row still names
+       `Arca.JobClaims.record/3`, which lands while the row still names
        this watch at this fence — lease or no lease, because evidence a
        takeover throws away is evidence never worth writing — and leaves
        the lease exactly where it was.
@@ -50,7 +50,7 @@ defmodule Opus.WorkerWatch do
   the running attempts of the boot the claim records are lapsed
   (`Opus.Lapse.boot/3`), and the attempt process open for each
   is stopped without closing its run
-  (`Opus.Attempt.stop_unclosed/2`), so its waiter answers the
+  (`Opus.Attempt.stop_unclosed/3`), so its waiter answers the
   lapsed row. Further misses lapse nothing more until a status names a
   boot again. A status naming a boot other than the one the claim records
   means the service restarted: the old boot's running attempts are lapsed
@@ -80,11 +80,14 @@ defmodule Opus.WorkerWatch do
   The poll interval is a bounded local timer on `System.monotonic_time/1`,
   because it only decides how long the watch waits before asking again.
 
-  A tick polls only while an opening acts (`Arca.ControlPlane.owner/0`),
-  and an answer landing when none acts counts for nothing: the rows are
-  the holder's to settle. The watch lives across openings: each landing
-  names its claims for the opening that acts then, and what it held for
-  an ended one is not its own any more. The row an ended opening of this
+  One watch serves the BEAM. A tick polls while an opening of some CYFR
+  acts (`Arca.ControlPlane.owner/1`), and each answer lands in every open
+  CYFR whose opening acts, each under its own claims in its own file; in
+  a CYFR none acts for it counts for nothing: the rows are the holder's to
+  settle. The watch lives across openings and keeps what it knows of each
+  CYFR keyed by the CYFR's id, beside the opening it was learnt under:
+  each landing names its claims for the opening that acts then, and what
+  it held for an ended one is not its own any more. The row an ended opening of this
   CYFR left is a predecessor's like any other: its count and its grace
   stand, so a worker that stays down across a reopening is lapsed when it
   would have been.
@@ -96,11 +99,12 @@ defmodule Opus.WorkerWatch do
   `config :cyfr, :worker_watch_enabled` is true (the default). Started with
   `:workers`, as a test starts it, the watch polls those endpoints
   whatever the gate says; `:poll_ms`, `:misses`, `:lease_ms`, `:owner`
-  (the owner the claim is taken for; by default the activation that holds
-  the lease, `Arca.ControlPlane.owner/0`, read as each poll lands) and `:name`
+  (the owner the claim is taken for; by default the activation that acts
+  for the CYFR, `Arca.ControlPlane.owner/1`, read as each poll lands) and `:name`
   (an atom, the process's) override the rest.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
 
   require Logger
@@ -172,16 +176,12 @@ defmodule Opus.WorkerWatch do
     Process.flag(:trap_exit, true)
     send(self(), :poll)
 
-    {:ok,
-     Map.merge(settings, %{
-       seen: Map.new(settings.workers, fn {id, _endpoint} -> {id, unheard()} end),
-       polls: %{}
-     })}
+    {:ok, Map.merge(settings, %{cyfrs: %{}, polls: %{}})}
   end
 
   @impl true
   def handle_info(:poll, state) do
-    state = if match?({:ok, _activation}, Arca.ControlPlane.owner()), do: poll(state), else: state
+    state = if acting() != [], do: poll(state), else: state
     Process.send_after(self(), :poll, state.poll_ms)
     {:noreply, state}
   end
@@ -218,14 +218,22 @@ defmodule Opus.WorkerWatch do
   # exactly as it stands, which is what the successor inherits.
   @impl true
   def terminate(_reason, state) do
-    for {id, seen} <- state.seen, seen.claimed do
-      with {:ok, %{owner: owner} = claim} <- JobClaims.read(@kind, id),
-           true <- owner == state.owner do
-        JobClaims.release(claim)
+    for {_id, cyfr} <- state.cyfrs, {id, seen} <- cyfr.seen, seen.claimed do
+      with {:ok, %{owner: owner} = claim} <- JobClaims.read(cyfr.instance, @kind, id),
+           true <- owner == cyfr.owner do
+        JobClaims.release(cyfr.instance, claim)
       end
     end
 
     :ok
+  end
+
+  # The open CYFRs an opening acts for now.
+  defp acting do
+    Enum.filter(
+      Cyfr.Instances.open_instances(),
+      &match?({:ok, _activation}, Arca.ControlPlane.owner(&1))
+    )
   end
 
   # ---------------------------------------------------------------------------
@@ -251,17 +259,57 @@ defmodule Opus.WorkerWatch do
     end)
   end
 
-  # Each landing names the claims it takes and compares for the opening
-  # that holds the lease now: the watch lives across openings, and a new
-  # one never takes an ended one's claim for its own.
+  # An answer lands in each CYFR an opening acts for; what the watch knows
+  # of a CYFR that is no longer open goes.
   defp landed(state, id, answer) do
-    with {:ok, _acting} <- Arca.ControlPlane.owner(),
-         {:ok, owner} <- owner(state) do
-      state = named_for(state, owner)
-      if heard?(answer, id), do: heard(state, id, elem(answer, 1)), else: missed(state, id)
+    open = acting()
+    kept = Map.take(state.cyfrs, Enum.map(open, & &1.id))
+    Enum.reduce(open, %{state | cyfrs: kept}, &landed(&2, &1, id, answer))
+  end
+
+  # Each landing names the claims it takes and compares for the opening
+  # that acts for the CYFR now: the watch lives across openings, and a new
+  # one never takes an ended one's claim for its own.
+  defp landed(state, instance, id, answer) do
+    with {:ok, _acting} <- Arca.ControlPlane.owner(instance),
+         {:ok, owner} <- owner(state, instance) do
+      cyfr = state |> view(instance) |> named_for(owner)
+
+      cyfr =
+        if heard?(answer, id), do: heard(cyfr, id, elem(answer, 1)), else: missed(cyfr, id)
+
+      keep(state, cyfr)
     else
       _none_acts -> state
     end
+  end
+
+  # The watch's state as one CYFR's landing reads it: the settings and
+  # what it knows of that CYFR, fresh for an opening it has not seen.
+  defp view(state, instance) do
+    cyfr =
+      case Map.fetch(state.cyfrs, instance.id) do
+        {:ok, %{instance: known} = cyfr} ->
+          if Prima.Instance.same?(known, instance), do: cyfr, else: fresh(state, instance)
+
+        :error ->
+          fresh(state, instance)
+      end
+
+    Map.merge(state, cyfr)
+  end
+
+  defp fresh(state, instance) do
+    %{
+      instance: instance,
+      owner: nil,
+      seen: Map.new(state.workers, fn {id, _endpoint} -> {id, unheard()} end)
+    }
+  end
+
+  defp keep(state, cyfr) do
+    known = Map.take(cyfr, [:instance, :owner, :seen])
+    %{state | cyfrs: Map.put(state.cyfrs, cyfr.instance.id, known)}
   end
 
   # A new owner holds none of the claims the last one did.
@@ -272,8 +320,8 @@ defmodule Opus.WorkerWatch do
     %{state | owner: owner, seen: seen}
   end
 
-  defp owner(%{fixed_owner: nil}), do: Arca.ControlPlane.owner()
-  defp owner(%{fixed_owner: owner}), do: {:ok, owner}
+  defp owner(%{fixed_owner: nil}, instance), do: Arca.ControlPlane.owner(instance)
+  defp owner(%{fixed_owner: owner}, _instance), do: {:ok, owner}
 
   defp heard?({:ok, status}, id), do: WorkerAPI.valid_status?(status) and status.service == id
   defp heard?(_answer, _id), do: false
@@ -286,7 +334,7 @@ defmodule Opus.WorkerWatch do
     state = put_seen(state, id, %{seen(state, id) | unheard: 0})
 
     with {:ok, now} <- store_now(),
-         {:ok, row} <- row(id) do
+         {:ok, row} <- row(state.instance, id) do
       case take(state, row, id, now) do
         {:ok, claim} -> write_heard(state, id, claim, boot, attempts, now, 1)
         {:busy, claim} -> state |> adopt(id, claim) |> put_attempts(id, attempts)
@@ -301,13 +349,14 @@ defmodule Opus.WorkerWatch do
   # The claim to write this status under: the one this member already
   # holds, or a row that is free — no row, or one whose lease ran out.
   # A live claim of a peer is not taken.
-  defp take(state, nil, id, _now), do: JobClaims.claim(@kind, id, state.owner, state.lease_ms)
+  defp take(state, nil, id, _now),
+    do: JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms)
 
   defp take(state, %{owner: owner} = row, id, now) do
     cond do
       owner == state.owner and live?(row, now) -> {:ok, row}
       live?(row, now) -> {:busy, row}
-      true -> JobClaims.claim(@kind, id, state.owner, state.lease_ms)
+      true -> JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms)
     end
   end
 
@@ -322,14 +371,14 @@ defmodule Opus.WorkerWatch do
         do: %{recorded | boot: boot, misses: 0, lapsed: false},
         else: %{recorded | misses: 0}
 
-    case JobClaims.renew(claim, state.lease_ms, detail: encode(detail)) do
+    case JobClaims.renew(state.instance, claim, state.lease_ms, detail: encode(detail)) do
       {:ok, held} ->
         state
         |> adopt(id, held)
         |> settle_boot(id, held, recorded, boot, attempts)
 
       :lapsed when retries > 0 ->
-        case JobClaims.claim(@kind, id, state.owner, state.lease_ms) do
+        case JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms) do
           {:ok, again} -> write_heard(state, id, again, boot, attempts, now, retries - 1)
           {:busy, peer} -> state |> adopt(id, peer) |> put_attempts(id, attempts)
           _unavailable -> state
@@ -351,12 +400,22 @@ defmodule Opus.WorkerWatch do
     replaced? =
       recorded.boot != nil and recorded.boot != boot and
         (recorded.lapsed or
-           lapse_boot(id, recorded.boot, seen(state, id).attempts, "was replaced by #{boot}"))
+           lapse_boot(
+             state,
+             id,
+             recorded.boot,
+             seen(state, id).attempts,
+             "was replaced by #{boot}"
+           ))
 
     state =
       with true <- replaced?,
            {:ok, done} <-
-             JobClaims.record(held, encode(%{recorded | boot: boot, misses: 0, lapsed: false})) do
+             JobClaims.record(
+               state.instance,
+               held,
+               encode(%{recorded | boot: boot, misses: 0, lapsed: false})
+             ) do
         adopt(state, id, done)
       else
         _same_unlapsed_or_taken -> state
@@ -374,7 +433,7 @@ defmodule Opus.WorkerWatch do
     state = put_seen(state, id, %{seen | unheard: seen.unheard + 1})
 
     with {:ok, now} <- store_now(),
-         {:ok, row} <- row(id) do
+         {:ok, row} <- row(state.instance, id) do
       count(state, id, row, now)
     else
       _unavailable -> state
@@ -404,7 +463,7 @@ defmodule Opus.WorkerWatch do
       # `detail` and goes on raising it. Without this a worker nobody can
       # reach would never be lapsed.
       past_grace?(row, now, state.lease_ms) ->
-        case JobClaims.claim(@kind, id, state.owner, state.lease_ms) do
+        case JobClaims.claim(state.instance, @kind, id, state.owner, state.lease_ms) do
           {:ok, again} -> bump(state, id, again)
           {:busy, peer} -> adopt(state, id, peer)
           _unavailable -> state
@@ -420,7 +479,7 @@ defmodule Opus.WorkerWatch do
   end
 
   # One more consecutive miss against the recorded boot, written without
-  # renewing: `record/2` lands while the row still names this member at
+  # renewing: `record/3` lands while the row still names this member at
   # this fence, so the count survives a takeover, and the lease stays
   # where it was, so the watch moves away from a member that misses.
   defp bump(state, id, claim) do
@@ -428,7 +487,7 @@ defmodule Opus.WorkerWatch do
     misses = recorded.misses + 1
     counted = %{recorded | misses: misses}
 
-    case JobClaims.record(claim, encode(counted)) do
+    case JobClaims.record(state.instance, claim, encode(counted)) do
       {:ok, held} ->
         state = adopt(state, id, held)
 
@@ -446,8 +505,8 @@ defmodule Opus.WorkerWatch do
   defp lapse_recorded(state, id, held, counted) do
     why = "answered no status in #{counted.misses} polls"
 
-    if lapse_boot(id, counted.boot, seen(state, id).attempts, why) do
-      case JobClaims.record(held, encode(%{counted | lapsed: true})) do
+    if lapse_boot(state, id, counted.boot, seen(state, id).attempts, why) do
+      case JobClaims.record(state.instance, held, encode(%{counted | lapsed: true})) do
         {:ok, done} -> adopt(state, id, done)
         _taken_or_unavailable -> state
       end
@@ -460,13 +519,14 @@ defmodule Opus.WorkerWatch do
   # The lapse
   # ---------------------------------------------------------------------------
 
-  # Lapse the running attempts of `boot` on the service `id`, and stop the
-  # attempt process open for each. Answers whether they were lapsed.
-  defp lapse_boot(id, boot, reported, why) do
-    case Lapse.boot(id, boot, Enum.uniq(reported ++ open_attempts())) do
+  # Lapse the CYFR's running attempts of `boot` on the service `id`, and
+  # stop the attempt process open for each. Answers whether they were
+  # lapsed.
+  defp lapse_boot(%{instance: instance}, id, boot, reported, why) do
+    case Lapse.boot(instance, id, boot, Enum.uniq(reported ++ open_attempts(instance))) do
       {:ok, lapsed} ->
         holder = %{service_id: id, boot_id: boot, runner: nil}
-        Enum.each(lapsed, &Attempt.stop_unclosed(&1.attempt, holder))
+        Enum.each(lapsed, &Attempt.stop_unclosed(instance, &1.attempt, holder))
 
         Logger.warning(
           "[Opus.WorkerWatch] #{id}: boot #{boot} #{why}; " <>
@@ -485,20 +545,24 @@ defmodule Opus.WorkerWatch do
     end
   end
 
-  # The attempts open on this member: `Opus.Attempt` registers
-  # each under its execution's id, with the attempt's id as the value.
-  defp open_attempts do
+  # The attempts of `instance` open on this member: `Opus.Attempt`
+  # registers each under its execution's id, with its CYFR and the
+  # attempt's id as the value.
+  defp open_attempts(instance) do
     Attempt.Registry
-    |> Registry.select([{{:_, :_, :"$1"}, [], [:"$1"]}])
-    |> Enum.filter(&is_binary/1)
+    |> Registry.select([{{:_, :_, {:"$1", :"$2"}}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.filter(fn {registered, attempt} ->
+      is_binary(attempt) and Prima.Instance.same?(registered, instance)
+    end)
+    |> Enum.map(&elem(&1, 1))
   end
 
   # ---------------------------------------------------------------------------
   # The claim row
   # ---------------------------------------------------------------------------
 
-  defp row(id) do
-    case JobClaims.read(@kind, id) do
+  defp row(instance, id) do
+    case JobClaims.read(instance, @kind, id) do
       {:ok, claim} -> {:ok, claim}
       {:error, :not_found} -> {:ok, nil}
       {:error, :database_error} -> :unavailable
@@ -608,8 +672,6 @@ defmodule Opus.WorkerWatch do
        bounded(fixed, %{
          name: name,
          fixed_owner: Keyword.get(opts, :owner),
-         # The owner the last landing named its claims for.
-         owner: nil,
          workers: workers
        })}
     end

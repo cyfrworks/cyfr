@@ -127,7 +127,7 @@ defmodule Opus.WorkerClientTest do
 
     assert boot == Prima.Boot.id()
 
-    assert {:error, :not_found} = WorkerClient.kill(endpoint, "exec_1")
+    assert {:error, :not_found} = WorkerClient.kill(instance(), endpoint, "exec_1")
 
     assert_receive {:request, "/worker/v1/kill", {:ok, %{nonce: n2}},
                     %{"op" => "kill", "args" => %{"execution_id" => "exec_1"}}}
@@ -141,7 +141,7 @@ defmodule Opus.WorkerClientTest do
   test "a lost answer is retried once for kill and status, and never for start" do
     endpoint = serve!(routes(:lost))
 
-    assert {:error, :lost} = WorkerClient.kill(endpoint, "exec_1")
+    assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1")
     assert_receive {:request, "/worker/v1/kill", {:ok, _}, _}
     assert_receive {:request, "/worker/v1/kill", {:ok, _}, _}
     refute_receive {:request, "/worker/v1/kill", _, _}
@@ -165,7 +165,7 @@ defmodule Opus.WorkerClientTest do
       })
 
     assert {:error, :lost} = WorkerClient.start(endpoint, "token", "{}", "sealed")
-    assert {:error, :lost} = WorkerClient.kill(endpoint, "exec_1")
+    assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1")
     assert {:error, :lost} = WorkerClient.status(endpoint)
   end
 
@@ -242,7 +242,7 @@ defmodule Opus.WorkerClientTest do
     assert_receive {:request, "/worker/v1/start", _, _}
     refute_receive {:request, "/worker/v1/start", _, _}
 
-    assert {:error, :lost} = WorkerClient.kill(endpoint, "exec_1")
+    assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1")
     assert_receive {:request, "/worker/v1/kill", _, _}
     assert_receive {:request, "/worker/v1/kill", _, _}
 
@@ -274,7 +274,7 @@ defmodule Opus.WorkerClientTest do
     refute_receive {:request, "/worker/v1/start", _, _}
 
     # Only a start's refusal names why; any other callback's 503 is lost.
-    assert {:error, :lost} = WorkerClient.kill(endpoint, "exec_1")
+    assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1")
     assert {:error, :lost} = WorkerClient.status(endpoint)
   end
 
@@ -382,7 +382,7 @@ defmodule Opus.WorkerClientTest do
           ] do
         endpoint = serve!(routes({:raw, 200, answer}))
 
-        assert {:error, :lost} = WorkerClient.kill(endpoint, "exec_1"), answer
+        assert {:error, :lost} = WorkerClient.kill(instance(), endpoint, "exec_1"), answer
         assert_receive {:body, "/worker/v1/kill", _}
         assert_receive {:body, "/worker/v1/kill", _}
 
@@ -463,8 +463,12 @@ defmodule Opus.WorkerClientTest do
   defp request(endpoint, :start, args),
     do: WorkerClient.start(endpoint, args["assignment"], args["input"], args["sealed_keys"])
 
-  defp request(endpoint, :kill, %{"execution_id" => id}), do: WorkerClient.kill(endpoint, id)
+  defp request(endpoint, :kill, %{"execution_id" => id}),
+    do: WorkerClient.kill(instance(), endpoint, id)
+
   defp request(endpoint, :status, %{}), do: WorkerClient.status(endpoint)
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # What the client answers for `answer` at `status`, as its contract reads
   # it: a `200` is the callback's answer or its refusal by name (a worker
@@ -511,7 +515,7 @@ defmodule Opus.WorkerClientTest do
     endpoint = %{id: @service, url: "http://127.0.0.1:19", reagents: nil}
 
     assert {:error, :unavailable} = WorkerClient.status(endpoint)
-    assert {:error, :unavailable} = WorkerClient.kill(endpoint, "exec_1")
+    assert {:error, :unavailable} = WorkerClient.kill(instance(), endpoint, "exec_1")
     assert {:error, :unavailable} = WorkerClient.start(endpoint, "token", "{}", "sealed")
   end
 
@@ -519,7 +523,7 @@ defmodule Opus.WorkerClientTest do
     endpoint = %{serve!(routes(WorkerWire.ok(true))) | id: "wrk bad id"}
 
     assert {:error, :unavailable} = WorkerClient.status(endpoint)
-    assert {:error, :unavailable} = WorkerClient.kill(endpoint, "exec_1")
+    assert {:error, :unavailable} = WorkerClient.kill(instance(), endpoint, "exec_1")
     refute_receive {:request, _, _, _}
   end
 end

@@ -334,7 +334,9 @@ defmodule Opus.HostListenerTest do
                  "purpose" => "fetch"
                })
 
-      {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
+      {:ok, rows} =
+        Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
+
       assert [row] = Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
       assert row.event_type == "domain_blocked" and row.decision == "denied"
       assert row.decision_reason == "fetch: host outside.example.org is not in the egress domains"
@@ -352,7 +354,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "lapsed"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
     end
@@ -467,7 +469,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 
@@ -484,8 +486,8 @@ defmodule Opus.HostListenerTest do
           service_id: @service
         )
 
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      :ok = Cyfr.Test.Lease.keep!()
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert {503, %{"error" => "lost"}} = attach(url, fixture)
       assert {503, %{"error" => "unavailable"}} = report(url, fixture)
@@ -495,7 +497,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
     end
@@ -584,7 +586,7 @@ defmodule Opus.HostListenerTest do
       test_path =
         Path.join(System.tmp_dir!(), "host_listener_ended_#{System.unique_integer([:positive])}")
 
-      Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
       ctx = Sanctum.TestContext.local(:api)
 
       on_exit(fn ->
@@ -610,7 +612,7 @@ defmodule Opus.HostListenerTest do
            "attempt, and a complete after the attempt stopped by the listener, before its body",
          %{ctx: ctx, listener: listener, url: url} do
       %{child: child} = admitted!(ctx)
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
       watch = Process.monitor(pid)
 
       # The child's attempt is held, so the fail the listener passed waits in
@@ -652,7 +654,7 @@ defmodule Opus.HostListenerTest do
            "stopped; another runner, another fence and a renewal are lost",
          %{ctx: ctx, listener: listener} do
       %{parent: parent, child: child} = admitted!(ctx)
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
       watch = Process.monitor(pid)
 
       outcome = AttemptFixtures.outcome(parent, "completed", %{"output" => %{"done" => true}})
@@ -711,7 +713,7 @@ defmodule Opus.HostListenerTest do
            "caller's claim, else lost",
          %{ctx: ctx} do
       %{parent: parent, child: child} = admitted!(ctx)
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
       watch = Process.monitor(pid)
 
       outcome = AttemptFixtures.outcome(parent, "completed", %{"output" => %{"done" => true}})
@@ -720,7 +722,7 @@ defmodule Opus.HostListenerTest do
                AttemptFixtures.call(parent, "complete", %{"outcome" => outcome})
 
       assert_receive {:DOWN, ^watch, :process, ^pid, :normal}, 5_000
-      wait_until(fn -> Attempt.whereis(child.execution_id) == nil end)
+      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
       ended = ended_row(child)
 
       {:ok, refenced} = Keys.attempt_keys(%{child.keys.attempt | fence: child.fence + 1})
@@ -742,6 +744,8 @@ defmodule Opus.HostListenerTest do
       assert ended_row(child) == ended
     end
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # A caller's attempt, attached by its runner, whose edge reaches
   # `r:local.ended-target`, and the child it admitted for that runner
@@ -1354,12 +1358,15 @@ defmodule Opus.HostListenerTest do
       end
 
       # The route before the plane, the plane before the header count.
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
-      Arca.ControlPlane.record(:lost)
+      :ok = Cyfr.Test.Lease.keep!()
+      Arca.ControlPlane.record(instance(), :lost)
 
       assert %{"error" => "not_found"} = refused.("/host/v1/nope", [], "")
-      assert %{"error" => "lost"} = refused.(renew, [], "does not hold the control plane")
-      Arca.ControlPlane.record(:unclaimed)
+
+      assert %{"error" => "lost"} =
+               refused.(renew, [], "no opening of this BEAM holds its lease")
+
+      Arca.ControlPlane.record(instance(), :unclaimed)
 
       # The header count before its version, its version before its shape.
       assert %{"error" => "lost"} = refused.(renew, ["v2 x", "v2 x"], "2 x-cyfr-auth headers")
@@ -1436,7 +1443,7 @@ defmodule Opus.HostListenerTest do
 
       assert %{state: "running"} =
                Arca.ExecutionAttempts.get(
-                 Prima.Actor.in_athanor(fixture.athanor_id),
+                 Prima.Actor.in_athanor(instance(), fixture.athanor_id),
                  fixture.attempt
                )
 

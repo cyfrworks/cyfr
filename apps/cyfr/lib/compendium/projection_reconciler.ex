@@ -59,13 +59,17 @@ defmodule Compendium.ProjectionReconciler do
   Started after `Compendium.ProvisioningSupervisor` with `enabled: true`, it attaches
   to the storage change notification (`Cyfr.Telemetry.Catalog.consumed_by(:projection)`),
   whose handler only sends to this process's registered name, and
-  reconciles the athanor a ready change names. It recovers every athanor a
-  root is behind in once it has started (`handle_continue/2`, never
-  `init/1`) and every `interval_ms` while an opening acts
-  (`Arca.ControlPlane.owner/0`), so each opening is recovered within an
-  interval of its start and none before its checks pass, settling first
-  the changes whose writer is gone
-  (`Arca.StorageProjectionChanges.settle_stale/3`). It takes no job
+  reconciles the athanor a ready change names, in the CYFR the change
+  names (the event's `:instance`). For each open CYFR
+  (`Cyfr.Instances.open_instances/0`) whose opening acts
+  (`Arca.ControlPlane.owner/1` answers its activation) it recovers every
+  athanor a root is behind in once it has started (`handle_continue/2`,
+  never `init/1`) and every `interval_ms`, so each opening is recovered
+  within an interval of its start and none before its checks pass,
+  settling first the changes whose writer is gone
+  (`Arca.StorageProjectionChanges.settle_stale/3`). A change of an
+  activation that has ended is refused by Arca (`{:error,
+  :instance_closed}`) and logged. It takes no job
   claim: a replacement is generation-checked, and two members replacing
   one root replace it the same. Nothing here is required for a read to
   be right — a lost notification, a crashed or absent process costs the
@@ -78,6 +82,7 @@ defmodule Compendium.ProjectionReconciler do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   require Logger
   require Prima.TestSeam
@@ -351,17 +356,20 @@ defmodule Compendium.ProjectionReconciler do
 
   @impl true
   def handle_info(:tick, state) do
-    if match?({:ok, _activation}, Arca.ControlPlane.owner()), do: recover(state)
+    recover(state)
     {:noreply, schedule(state)}
   end
 
-  def handle_info({:projection_changed, athanor_id, root, true}, state) do
-    guarded("#{root} of #{athanor_id}", fn -> reconcile(athanor(athanor_id), root) end)
+  def handle_info(
+        {:projection_changed, %Prima.Instance{} = instance, athanor_id, root, true},
+        state
+      ) do
+    guarded("#{root} of #{athanor_id}", fn -> reconcile(athanor(instance, athanor_id), root) end)
     {:noreply, state}
   end
 
   # A change not yet ready is reconciled when it is marked ready.
-  def handle_info({:projection_changed, _athanor_id, _root, false}, state),
+  def handle_info({:projection_changed, _instance, _athanor_id, _root, false}, state),
     do: {:noreply, state}
 
   def handle_info(msg, state) do
@@ -376,12 +384,20 @@ defmodule Compendium.ProjectionReconciler do
   @doc false
   # The notification's handler: a send to the registered name, and no
   # database. Runs in the process that committed the change.
-  def handle_event(_event, %{epoch: _}, %{athanor_id: athanor_id, root: root, ready: ready}, %{
-        name: name
-      }) do
+  def handle_event(
+        _event,
+        %{epoch: _},
+        %{
+          instance: %Prima.Instance{} = instance,
+          athanor_id: athanor_id,
+          root: root,
+          ready: ready
+        },
+        %{name: name}
+      ) do
     case Process.whereis(name) do
       nil -> :ok
-      pid -> send(pid, {:projection_changed, athanor_id, root, ready})
+      pid -> send(pid, {:projection_changed, instance, athanor_id, root, ready})
     end
 
     :ok
@@ -428,15 +444,25 @@ defmodule Compendium.ProjectionReconciler do
     state
   end
 
+  # Each open CYFR whose opening acts: an opening not yet declared open, or
+  # one whose lease is lost, is passed over until a later tick.
+  defp recover(state) do
+    for %Prima.Instance{activation: activation} = instance <- Cyfr.Instances.open_instances(),
+        Arca.ControlPlane.owner(instance) == {:ok, activation},
+        do: recover(state, instance)
+
+    :ok
+  end
+
   # Every athanor a root is behind in: the writers gone are settled, then
   # the root is reconciled. One athanor's failure is logged and the walk
   # goes on.
-  defp recover(state) do
+  defp recover(state, instance) do
     # The one read across athanors (`Cyfr.Boundaries.system_responsibilities/0`).
-    case Arca.StorageProjectionChanges.pending_athanors(Prima.Actor.system()) do
+    case Arca.StorageProjectionChanges.pending_athanors(Prima.Actor.system(instance)) do
       {:ok, athanors} ->
         for athanor_id <- athanors, root <- @roots do
-          ctx = athanor(athanor_id)
+          ctx = athanor(instance, athanor_id)
 
           guarded("#{root} of #{athanor_id}", fn ->
             _ =
@@ -475,9 +501,9 @@ defmodule Compendium.ProjectionReconciler do
       )
   end
 
-  # The server's own context inside one athanor, reading its tree.
-  defp athanor(athanor_id) do
-    Sanctum.Context.internal(
+  # The server's own context inside one athanor of `instance`, reading its tree.
+  defp athanor(instance, athanor_id) do
+    Sanctum.Context.internal(instance,
       user_id: "_projection",
       athanor_id: athanor_id,
       scope: :athanor,

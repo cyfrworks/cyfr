@@ -87,4 +87,23 @@ defmodule Cyfr do
       TelemetryBridge
     ],
     check: [aliases: true]
+
+  @doc """
+  Every module of the host that holds work for a CYFR between requests or
+  has a time its work is due (`Prima.InstanceParticipant`): the retention
+  scheduler, the seed offer, the storage reserve's monitor, the requests
+  waiting on a person and the standing watch, each with the behaviour's
+  defaults until the slice that keys it overrides them. The composition
+  root hands this list to the owner of the openings.
+  """
+  @spec participants() :: [module()]
+  def participants do
+    [
+      Cyfr.RetentionScheduler,
+      Cyfr.SeedOffer,
+      Cyfr.StorageReserve,
+      Cyfr.Requests,
+      Cyfr.StandingWatch
+    ]
+  end
 end

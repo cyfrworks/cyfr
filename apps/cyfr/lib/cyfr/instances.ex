@@ -70,6 +70,35 @@ defmodule Cyfr.Instances do
     |> Enum.sort_by(& &1.id)
   end
 
+  @participants {__MODULE__, :participants}
+
+  @doc """
+  Install the participants of every opening (`Prima.InstanceParticipant`),
+  each application's `participants/0` in the order a close settles them:
+  the domains first, then Sanctum, then Arca. `Cyfr.Application` writes
+  it once at start, beside the ports; a module that is not a participant
+  is refused.
+  """
+  @spec install_participants!([module()]) :: :ok
+  def install_participants!(modules) when is_list(modules) do
+    for module <- modules, not participant?(module) do
+      raise ArgumentError, "#{inspect(module)} does not use Prima.InstanceParticipant"
+    end
+
+    :persistent_term.put(@participants, modules)
+  end
+
+  @doc "The participants `install_participants!/1` installed, in their order."
+  @spec participants() :: [module()]
+  def participants, do: :persistent_term.get(@participants)
+
+  defp participant?(module) do
+    Code.ensure_loaded?(module) and
+      Prima.InstanceParticipant in List.flatten(
+        Keyword.get_values(module.module_info(:attributes), :behaviour)
+      )
+  end
+
   @doc "Whether `instance`'s opening is live: its gate `:open` or `:closing`."
   @spec live?(Instance.t()) :: boolean()
   def live?(%Instance{} = instance), do: Gate.state(instance) in [:open, :closing]

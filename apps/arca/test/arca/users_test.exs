@@ -16,7 +16,7 @@ defmodule Arca.UsersTest do
     :ok
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   defp user_attrs do
     now = DateTime.utc_now()
@@ -30,7 +30,7 @@ defmodule Arca.UsersTest do
     }
   end
 
-  defp in_athanor(id), do: %{Prima.Actor.system() | athanor_id: id, scope: :athanor}
+  defp in_athanor(id), do: %{Arca.Test.Actor.platform() | athanor_id: id, scope: :athanor}
 
   defp person!(overrides \\ %{}) do
     n = System.unique_integer([:positive])

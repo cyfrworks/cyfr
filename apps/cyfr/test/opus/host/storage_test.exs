@@ -90,8 +90,11 @@ defmodule Opus.Host.StorageTest do
       Path.join(System.tmp_dir!(), "host_storage_test_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
-    previous = Map.new([:base_path, :storage_adapter], &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_dir)
+
+    previous =
+      Map.new([:test_storage, :test_storage_adapter], &{&1, Application.get_env(:arca, &1)})
+
+    Application.put_env(:arca, :test_storage, {:local, test_dir})
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
@@ -120,14 +123,16 @@ defmodule Opus.Host.StorageTest do
 
   defp storage(fixture, args), do: AttemptFixtures.call(fixture, "storage", args)
 
-  defp gated_adapter, do: Application.put_env(:arca, :storage_adapter, GatedAdapter)
+  defp gated_adapter, do: Application.put_env(:arca, :test_storage_adapter, GatedAdapter)
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp row(fixture), do: Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
 
   defp intents(fixture),
     do:
       Arca.ExecutionAttempts.write_intents(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
         fixture.attempt
       )
 
@@ -202,12 +207,12 @@ defmodule Opus.Host.StorageTest do
 
       {:ok, _successor} =
         Arca.ExecutionAttempts.takeover(
-          Prima.Actor.in_athanor(taken.athanor_id),
+          Prima.Actor.in_athanor(instance(), taken.athanor_id),
           taken.execution_id,
           boot_id: Arca.Test.SuiteBoot.activation(),
           lease_until: Arca.ExecutionAttempts.lease_until(),
           grant: :stored,
-          verify: &Sanctum.ExecutionStanding.verify/1
+          verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
         )
 
       assert %{"v" => 4, "error" => "ended"} == storage(taken, write("data/stale.txt", "late"))
@@ -289,12 +294,12 @@ defmodule Opus.Host.StorageTest do
 
       {:ok, %{attempt: %{fence: 2}}} =
         Arca.ExecutionAttempts.takeover(
-          Prima.Actor.in_athanor(fixture.athanor_id),
+          Prima.Actor.in_athanor(instance(), fixture.athanor_id),
           fixture.execution_id,
           boot_id: Arca.Test.SuiteBoot.activation(),
           lease_until: Arca.ExecutionAttempts.lease_until(),
           grant: :stored,
-          verify: &Sanctum.ExecutionStanding.verify/1
+          verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
         )
 
       send(putter, {:release, :host_storage_put_gate})
@@ -306,7 +311,7 @@ defmodule Opus.Host.StorageTest do
     @tag :capture_log
     test "a store that cannot say, one that refused and an append that kept losing are told apart" do
       fixture = attached(["data/"])
-      Application.put_env(:arca, :storage_adapter, AnsweringAdapter)
+      Application.put_env(:arca, :test_storage_adapter, AnsweringAdapter)
       append = &%{"action" => "append", "path" => &1, "content" => Base.encode64("x")}
 
       assert :unanswered == storage(fixture, write("data/unknown.txt", "x"))
@@ -416,7 +421,9 @@ defmodule Opus.Host.StorageTest do
 
   describe "record_denial" do
     defp rows(fixture) do
-      {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 50)
+      {:ok, rows} =
+        Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 50)
+
       Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
     end
 

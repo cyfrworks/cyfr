@@ -300,7 +300,10 @@ defmodule Arca.RateWindowsTest do
     end
 
     test "an unresolved athanor is refused before any query", %{bucket: bucket} do
-      for actor <- [%Prima.Actor{athanor_id: nil}, %Prima.Actor{athanor_id: ""}] do
+      for actor <- [
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil},
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""}
+          ] do
         assert {:error, :no_athanor} = RateWindows.claim(actor, bucket, 1, 60_000)
         assert {:error, :no_athanor} = RateWindows.estimate(actor, bucket, 1, 60_000)
         assert {:error, :no_athanor} = RateWindows.clear(actor, bucket)

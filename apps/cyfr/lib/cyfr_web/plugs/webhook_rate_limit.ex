@@ -107,7 +107,7 @@ defmodule CyfrWeb.Plugs.WebhookRateLimit do
   # cascade the outage into rejected webhooks. The verify-signature plug
   # answers 503 on the same error.
   defp bucket_for(%Plug.Conn{path_params: %{"slug" => slug}} = conn) do
-    lookup = Sanctum.Webhook.resolve_ingress(slug)
+    lookup = Sanctum.Webhook.resolve_ingress(CyfrWeb.Ingress.instance!(conn), slug)
     conn = assign(conn, :webhook_lookup, lookup)
 
     case lookup do

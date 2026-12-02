@@ -111,7 +111,7 @@ defmodule Opus.Providers.TinctureTest do
     end
 
     test "a caller with no credential is shown the public action alone" do
-      anonymous = Context.build(authenticated: false)
+      anonymous = Context.build(instance: Arca.Test.SuiteBoot.instance(), authenticated: false)
       assert %{"inputSchema" => schema} = listed(anonymous)
       assert schema["properties"]["action"]["enum"] == ["invoke_public"]
     end
@@ -127,7 +127,11 @@ defmodule Opus.Providers.TinctureTest do
   describe "the gate" do
     test "an unauthenticated caller reaches invoke_public, and invoke_protected refuses it" do
       public_ctx =
-        Context.build(athanor_id: Sanctum.TestContext.athanor_id(), authenticated: false)
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          athanor_id: Sanctum.TestContext.athanor_id(),
+          authenticated: false
+        )
 
       # Admitted: the handler answers, and a tincture that does not exist
       # is not found.
@@ -245,9 +249,9 @@ defmodule Opus.Providers.TinctureTest do
       Arca.Cache.init()
 
       base = Path.join(System.tmp_dir!(), "tincture_mcp_#{System.unique_integer([:positive])}")
-      keys = [cyfr: :locus_runtime_workers, arca: :base_path]
+      keys = [cyfr: :locus_runtime_workers, arca: :test_storage]
       prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-      Application.put_env(:arca, :base_path, base)
+      Application.put_env(:arca, :test_storage, {:local, base})
       ctx = Sanctum.TestContext.local(:prism)
       _athanor = Sanctum.TestContext.athanor!()
 

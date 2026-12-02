@@ -274,10 +274,10 @@ defmodule Compendium.Registry.Client do
   @doc """
   Call `POST /v1/namespaces/{slug}/tokens`. Issues an additional push token.
   """
-  @spec issue_additional_token(String.t(), String.t(), String.t() | nil) ::
+  @spec issue_additional_token(Prima.Instance.t(), String.t(), String.t(), String.t() | nil) ::
           {:ok, map()} | {:error, Errors.t()}
-  def issue_additional_token(slug, bearer_token, label \\ nil) do
-    label = label || CredentialStore.device_label()
+  def issue_additional_token(%Prima.Instance{} = instance, slug, bearer_token, label \\ nil) do
+    label = label || CredentialStore.device_label(instance)
     body = Jason.encode!(%{label: label})
 
     headers = json_headers() ++ bearer(bearer_token)

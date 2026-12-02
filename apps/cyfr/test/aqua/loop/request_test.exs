@@ -12,6 +12,8 @@ defmodule Aqua.Loop.RequestTest do
 
   use ExUnit.Case, async: true
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Loop.{Planner, Request}
   alias Arca.Schemas.Message
 
@@ -321,7 +323,9 @@ defmodule Aqua.Loop.RequestTest do
       })
     ]
 
-    messages = rows |> Request.messages(reading()) |> Aqua.Reader.deliver(@mark)
+    messages =
+      rows |> Request.messages(reading()) |> then(&Aqua.Reader.deliver(Instances.a(), &1, @mark))
+
     assert [_said, %{"role" => "assistant", "content" => [call]}, _result] = messages
 
     assert call["arguments"] == %{
@@ -358,8 +362,8 @@ defmodule Aqua.Loop.RequestTest do
     [_call, %{"role" => "tool", "content" => [result]} | _posts] =
       rows
       |> Planner.prune()
-      |> Request.messages(reading(frames: Aqua.Reader.token()))
-      |> Aqua.Reader.deliver(@mark)
+      |> Request.messages(reading(frames: Aqua.Reader.token(Instances.a())))
+      |> then(&Aqua.Reader.deliver(Instances.a(), &1, @mark))
 
     assert result["content"] =~
              ~r/\A⟦#{@mark} outside http⟧\na{500}\n…\[truncated\]\n⟦#{@mark} end⟧\z/
@@ -377,7 +381,8 @@ defmodule Aqua.Loop.RequestTest do
       row(3, "text", @agent, tail <> " second", %{"step_id" => "s2"})
     ]
 
-    messages = rows |> Request.messages(reading()) |> Aqua.Reader.deliver(@mark)
+    messages =
+      rows |> Request.messages(reading()) |> then(&Aqua.Reader.deliver(Instances.a(), &1, @mark))
 
     assert [_said, %{"role" => "assistant", "content" => [%{"type" => "text", "text" => text}]}] =
              messages

@@ -22,10 +22,11 @@ defmodule Opus.MCPIngressTest do
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "mcp_ingress_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     ctx = %Context{
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "ingress_user_#{:rand.uniform(100_000)}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,
@@ -48,9 +49,9 @@ defmodule Opus.MCPIngressTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -202,7 +203,13 @@ defmodule Opus.MCPIngressTest do
     # attempt stops, and every runner exit the service reports is answered,
     # so none of it reaches the store after this test's owner has gone.
     wait_until(fn -> closed?(id) end, 30_000, "the streamed run to close")
-    wait_until(fn -> Opus.Attempt.whereis(id) == nil end, 30_000, "its attempt to stop")
+
+    wait_until(
+      fn -> Opus.Attempt.whereis(ctx.instance, id) == nil end,
+      30_000,
+      "its attempt to stop"
+    )
+
     :ok = RuntimeService.await_reports()
   end
 

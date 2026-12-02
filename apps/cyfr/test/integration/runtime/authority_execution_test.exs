@@ -25,8 +25,8 @@ defmodule Cyfr.AuthorityExecutionTest do
     TwoServices.watch!()
 
     test_path = Path.join(System.tmp_dir!(), "authority_char_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     # The production source, not the Memory fixture: bootstrap writes real
     # rows and the loader reads them back.
@@ -41,9 +41,9 @@ defmodule Cyfr.AuthorityExecutionTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -135,7 +135,7 @@ defmodule Cyfr.AuthorityExecutionTest do
     assert run_result.status == :completed
 
     events =
-      Opus.Events.since(run_result.metadata.execution_id, {0, 0}, ctx.athanor_id)
+      Opus.Events.since(ctx.instance, run_result.metadata.execution_id, {0, 0}, ctx.athanor_id)
 
     emit = Enum.find(events, &(&1.type == "emit"))
 

@@ -50,7 +50,7 @@ defmodule Opus.ArchiveFenceTest do
   alias Prima.Authority
   alias Prima.Authority.Blob.Edge
   alias Opus.{Record, Sweeper}
-  alias Cyfr.Test.{AttemptFixtures, AttemptWaiter}
+  alias Cyfr.Test.{AttemptFixtures, AttemptWaiter, Instances}
   alias Sanctum.Tenancy.Athanors
 
   # One page of the sweep's retired scan (`Opus.Sweeper`).
@@ -66,8 +66,11 @@ defmodule Opus.ArchiveFenceTest do
       Path.join(System.tmp_dir!(), "archive_fence_test_#{System.unique_integer([:positive])}")
 
     File.mkdir_p!(test_dir)
-    previous = Map.new([:base_path, :storage_adapter], &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_dir)
+
+    previous =
+      Map.new([:test_storage, :test_storage_adapter], &{&1, Application.get_env(:arca, &1)})
+
+    Application.put_env(:arca, :test_storage, {:local, test_dir})
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
@@ -89,7 +92,7 @@ defmodule Opus.ArchiveFenceTest do
 
   defp athanor! do
     {:ok, athanor} =
-      Athanors.create(%{
+      Athanors.create(Instances.a(), %{
         name: "Fence",
         slug: "fence-#{System.unique_integer([:positive])}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -102,7 +105,7 @@ defmodule Opus.ArchiveFenceTest do
   # A run over the API: the admission path every root here models.
   defp ctx(athanor_id),
     do:
-      Sanctum.Context.internal(
+      Sanctum.Context.internal(Instances.a(),
         user_id: "usr_fence",
         athanor_id: athanor_id,
         scope: :athanor,
@@ -151,7 +154,7 @@ defmodule Opus.ArchiveFenceTest do
   defp intents(fixture),
     do:
       Arca.ExecutionAttempts.write_intents(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(Instances.a(), fixture.athanor_id),
         fixture.attempt
       )
 
@@ -249,6 +252,7 @@ defmodule Opus.ArchiveFenceTest do
       # A person's own context: the vault is theirs to write.
       person =
         Sanctum.Context.build(
+          instance: Instances.a(),
           user_id: "usr_fence",
           athanor_id: ctx.athanor_id,
           permissions: [:*],
@@ -321,7 +325,8 @@ defmodule Opus.ArchiveFenceTest do
 
       assert {:error, :not_standing} =
                with(
-                 {:ok, grant} <- Record.inherited_grant(ctx.athanor_id, old.execution_id),
+                 {:ok, grant} <-
+                   Record.inherited_grant(ctx.instance, ctx.athanor_id, old.execution_id),
                  do: Record.write_started(ctx, child, grant: grant)
                )
     end
@@ -335,10 +340,12 @@ defmodule Opus.ArchiveFenceTest do
         function: @call["function"]
       }
 
-      assert {:error, :missing_grant} = Arca.Execution.admit(attrs, [])
+      assert {:error, :missing_grant} = Arca.Execution.admit(ctx.instance, attrs, [])
 
       assert {:error, :missing_grant} =
-               Arca.Execution.admit(attrs, verify: &Sanctum.ExecutionStanding.verify/1)
+               Arca.Execution.admit(ctx.instance, attrs,
+                 verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
+               )
 
       refute Arca.Repo.get(Arca.Schemas.Execution, attrs.id)
     end
@@ -350,7 +357,7 @@ defmodule Opus.ArchiveFenceTest do
       ctx: ctx
     } do
       fixture = attached(ctx)
-      Application.put_env(:arca, :storage_adapter, __MODULE__.GatedAdapter)
+      Application.put_env(:arca, :test_storage_adapter, __MODULE__.GatedAdapter)
       Process.register(self(), :archive_fence_put_gate)
 
       writer = Task.async(fn -> storage(fixture, write("data/in-flight.txt", "landed")) end)
@@ -470,16 +477,15 @@ defmodule Opus.ArchiveFenceTest do
       archive!(athanor)
 
       # A member that no longer holds its slot retires nothing.
-      key = {Arca.ControlPlane, :standing}
-      standing = :persistent_term.get(key, :absent)
-      Arca.ControlPlane.record(:lost)
+      instance = Instances.a()
+      :ok = Cyfr.Test.Lease.keep!(instance)
+      cached = Arca.ControlPlane.cached_state(instance)
+      :ok = Arca.ControlPlane.record(instance, :lost)
 
       try do
         :ok = Sweeper.sweep()
       after
-        if standing == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, standing)
+        :ok = Arca.ControlPlane.restore_cached_state(instance, cached)
       end
 
       assert open_count(ctx) == length(roots) + 2
@@ -527,6 +533,7 @@ defmodule Opus.ArchiveFenceTest do
   defp root!(ctx, grant) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.fence-root:0.1.0",
@@ -536,7 +543,7 @@ defmodule Opus.ArchiveFenceTest do
           origin: ctx.origin
         },
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     {execution.id, attempt.attempt}
@@ -545,6 +552,7 @@ defmodule Opus.ArchiveFenceTest do
   defp child!(ctx, grant, parent, parent_attempt) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.fence-child:0.1.0",
@@ -556,7 +564,7 @@ defmodule Opus.ArchiveFenceTest do
         },
         parent_attempt: parent_attempt,
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     {execution.id, attempt.attempt}
@@ -575,6 +583,7 @@ defmodule Opus.ArchiveFenceTest do
 
     {:ok, %{execution: root, attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: Prima.UUID7.execution_id(),
           reference: "agent:local.aqua",
@@ -586,7 +595,7 @@ defmodule Opus.ArchiveFenceTest do
         },
         reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     {:ok, started} =
@@ -627,7 +636,7 @@ defmodule Opus.ArchiveFenceTest do
   end
 
   defp scan(athanor_id, cursor \\ nil, acc \\ []) do
-    case Sanctum.ExecutionStanding.retired_attempts(Prima.Actor.system(), cursor, 50) do
+    case Sanctum.ExecutionStanding.retired_attempts(Prima.Actor.system(Instances.a()), cursor, 50) do
       {:ok, []} -> {:ok, Enum.filter(acc, &(elem(&1, 2) == athanor_id))}
       {:ok, page} -> scan(athanor_id, page |> List.last() |> elem(1), acc ++ page)
     end

@@ -41,7 +41,7 @@ defmodule Cyfr.KeyringFingerprint do
   end
 
   @doc """
-  Compare this boot's keyring with the one the database recorded.
+  Compare this opening's keyring with the one `instance`'s file recorded.
 
     * `:ok` — same primary as recorded.
     * `{:recorded, fp}` — first boot; the fingerprint is now on record.
@@ -50,37 +50,38 @@ defmodule Cyfr.KeyringFingerprint do
     * `{:error, message}` — a different primary nobody accepted, or a
       store that cannot answer. The message is the boot refusal.
   """
-  @spec verify(keyring(), String.t() | nil) ::
+  @spec verify(Prima.Instance.t(), keyring(), String.t() | nil) ::
           :ok
           | {:recorded, String.t()}
           | {:accepted, String.t(), String.t()}
           | {:error, String.t()}
-  def verify(keyring, accept), do: verify(keyring, accept, 2)
+  def verify(%Prima.Instance{} = instance, keyring, accept),
+    do: verify(instance, keyring, accept, 2)
 
-  defp verify(_keyring, _accept, 0),
+  defp verify(_instance, _keyring, _accept, 0),
     do:
       {:error,
        "[Cyfr] FATAL: the keyring fingerprint row changed underneath this boot twice; another boot is racing it"}
 
-  defp verify(keyring, accept, attempts) do
+  defp verify(instance, keyring, accept, attempts) do
     fingerprint = compute(keyring)
 
-    case Arca.ServerMetaStorage.get(@key) do
+    case Arca.ServerMetaStorage.get(instance, @key) do
       {:ok, ^fingerprint} ->
         :ok
 
       {:error, :not_found} ->
-        case Arca.ServerMetaStorage.put_new(@key, fingerprint) do
+        case Arca.ServerMetaStorage.put_new(instance, @key, fingerprint) do
           {:ok, :recorded} -> {:recorded, fingerprint}
-          {:error, :exists} -> verify(keyring, accept, attempts - 1)
+          {:error, :exists} -> verify(instance, keyring, accept, attempts - 1)
           {:error, reason} -> {:error, store_refusal(reason)}
         end
 
       {:ok, previous} ->
         if accept == fingerprint do
-          case Arca.ServerMetaStorage.compare_and_put(@key, previous, fingerprint) do
+          case Arca.ServerMetaStorage.compare_and_put(instance, @key, previous, fingerprint) do
             :ok -> {:accepted, fingerprint, previous}
-            {:error, :stale} -> verify(keyring, accept, attempts - 1)
+            {:error, :stale} -> verify(instance, keyring, accept, attempts - 1)
             {:error, reason} -> {:error, store_refusal(reason)}
           end
         else
@@ -92,10 +93,10 @@ defmodule Cyfr.KeyringFingerprint do
     end
   end
 
-  @doc "`verify/2`, raising the refusal and logging the rest."
-  @spec verify!(keyring(), String.t() | nil) :: :ok
-  def verify!(keyring, accept) do
-    case verify(keyring, accept) do
+  @doc "`verify/3`, raising the refusal and logging the rest."
+  @spec verify!(Prima.Instance.t(), keyring(), String.t() | nil) :: :ok
+  def verify!(%Prima.Instance{} = instance, keyring, accept) do
+    case verify(instance, keyring, accept) do
       :ok ->
         :ok
 

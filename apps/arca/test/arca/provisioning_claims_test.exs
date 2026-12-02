@@ -27,7 +27,11 @@ defmodule Arca.ProvisioningClaimsTest do
     athanor_id = "ath_claims_#{System.unique_integer([:positive])}"
     slot = slot!()
     Process.put({__MODULE__, :slot}, slot)
-    {:ok, actor: %Prima.Actor{athanor_id: athanor_id}, athanor_id: athanor_id, slot: slot}
+
+    {:ok,
+     actor: %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: athanor_id},
+     athanor_id: athanor_id,
+     slot: slot}
   end
 
   # Every case claims as a member holding a slot of its own, written
@@ -266,7 +270,12 @@ defmodule Arca.ProvisioningClaimsTest do
   end
 
   test "an actor without an athanor is refused by every function, before any query" do
-    nobody = %Prima.Actor{athanor_id: nil, user_id: "someone"}
+    nobody = %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: nil,
+      user_id: "someone"
+    }
+
     handler = "claims-no-athanor-#{System.unique_integer([:positive])}"
     parent = self()
 
@@ -289,7 +298,12 @@ defmodule Arca.ProvisioningClaimsTest do
     refute_received :queried
 
     # The probe is live: an actor with an athanor does query.
-    assert {:error, :not_found} = Claims.current(%Prima.Actor{athanor_id: "ath_claims_probe"})
+    assert {:error, :not_found} =
+             Claims.current(%Prima.Actor{
+               instance: Arca.Test.Actor.instance(),
+               athanor_id: "ath_claims_probe"
+             })
+
     assert_received :queried
   end
 
@@ -356,7 +370,10 @@ defmodule Arca.ProvisioningClaimsTest do
   end
 
   test "one athanor's claim is nothing to another's", %{actor: actor} do
-    other = %Prima.Actor{athanor_id: "ath_claims_other_#{System.unique_integer([:positive])}"}
+    other = %Prima.Actor{
+      instance: Arca.Test.Actor.instance(),
+      athanor_id: "ath_claims_other_#{System.unique_integer([:positive])}"
+    }
 
     {:ok, _} = claim(actor, "boot_1/a", "first_need", @lease_ms)
     assert {:ok, %{fence: 1}} = claim(other, "boot_1/b", "first_need", @lease_ms)

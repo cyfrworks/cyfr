@@ -155,18 +155,38 @@ defmodule Cyfr.ReleaseTest do
       assert Cyfr.Release.holders() == []
     end
 
-    test "a CYFR whose keyring is not the one the release seals with is refused", %{held: [a, _b]} do
+    # Each CYFR's task seals with that CYFR's own keyring, handed Sanctum
+    # for the offline activation alone and taken back when the task ends.
+    test "a CYFR's task runs under its own keyring, which Sanctum holds only while it runs",
+         %{held: [a, _b]} do
       :ok = Cyfr.Release.migrate(a)
+      opened = :ets.tab2list(Sanctum.Values)
 
-      other = %{
+      own = %{
         a
         | keyring: %{a.keyring | ring: %{primary: "x", keys: %{"x" => :binary.copy(<<1>>, 32)}}}
       }
 
-      message = assert_raise(RuntimeError, fn -> Cyfr.Release.cipher_audit(other) end).message
-      assert message =~ "keyring is not the one this release seals with"
-      assert message =~ "The ordinary release describes its CYFR with that setting"
+      assert {:ok, %{}} = Cyfr.Release.cipher_audit(own)
+      assert {:ok, %{dry_run: true}} = Cyfr.Release.rotate_cipher_keys(own, dry_run: true)
+      assert :ets.tab2list(Sanctum.Values) == opened
+    end
+
+    test "a CYFR whose keyring Sanctum cannot take is refused naming the field, never a key",
+         %{held: [a, _b]} do
+      :ok = Cyfr.Release.migrate(a)
+      opened = :ets.tab2list(Sanctum.Values)
+
+      broken = %{
+        a
+        | keyring: %{a.keyring | ring: %{primary: "x", keys: %{"y" => :binary.copy(<<1>>, 32)}}}
+      }
+
+      message = assert_raise(RuntimeError, fn -> Cyfr.Release.cipher_audit(broken) end).message
+      assert message =~ "CYFR #{a.id}'s keyring"
+      assert message =~ "Nothing was read or changed"
       refute message =~ Base.encode64(:binary.copy(<<1>>, 32))
+      assert :ets.tab2list(Sanctum.Values) == opened
     end
 
     # A task runs in `bin/cyfr eval`, where no application start installs
@@ -198,20 +218,26 @@ defmodule Cyfr.ReleaseTest do
 
   # `cyfr restore` declares a restore with the server stopped; the next
   # opening's step before its gate consumes it
-  # (`Cyfr.Instances.Owner.declare_restore/0`). The marker is written here
+  # (`Cyfr.Instances.Owner.declare_restore/1`). The marker is written here
   # as `Cyfr.Release.mark_restore/1` writes it in a held file, in the
   # suite's own.
   describe "a declared restore" do
-    test "the boot's step consumes it before the gate, once, and then finds none" do
-      {:ok, restore_id} = mark_restore()
+    setup do
+      {:ok, instance: Arca.Test.SuiteBoot.instance()}
+    end
 
-      assert :ok = Cyfr.Instances.Owner.declare_restore()
-      assert {:error, :not_found} = Arca.ServerMetaStorage.get("restore_pending")
+    test "the boot's step consumes it before the gate, once, and then finds none", %{
+      instance: instance
+    } do
+      {:ok, restore_id} = mark_restore(instance)
+
+      assert :ok = Cyfr.Instances.Owner.declare_restore(instance)
+      assert {:error, :not_found} = Arca.ServerMetaStorage.get(instance, "restore_pending")
 
       # The next opening runs the step again: no marker, nothing applied.
-      assert :ok = Cyfr.Instances.Owner.declare_restore()
+      assert :ok = Cyfr.Instances.Owner.declare_restore(instance)
 
-      assert {:error, :not_found} = Arca.ServerMetaStorage.get("restore_pending")
+      assert {:error, :not_found} = Arca.ServerMetaStorage.get(instance, "restore_pending")
 
       assert is_binary(restore_id)
     end
@@ -219,13 +245,15 @@ defmodule Cyfr.ReleaseTest do
     # The transition revokes every active share on the server, and the
     # step announces each once it committed, before the gate opens, so the
     # recipients' pages read what they are offered again. No person acts.
-    test "the boot's step announces every share the restore revoked, once" do
+    test "the boot's step announces every share the restore revoked, once", %{
+      instance: instance
+    } do
       terry = Arca.Test.Shares.owner!()
       share = Arca.Test.Shares.share!(terry.actor, Arca.Test.Shares.entry!(terry.actor).id)
-      {:ok, _restore_id} = mark_restore()
+      {:ok, _restore_id} = mark_restore(instance)
 
       Sanctum.Test.ShareAnnouncements.listen()
-      assert :ok = Cyfr.Instances.Owner.declare_restore()
+      assert :ok = Cyfr.Instances.Owner.declare_restore(instance)
 
       share_id = share.id
 
@@ -236,8 +264,10 @@ defmodule Cyfr.ReleaseTest do
       assert Arca.Test.Shares.share_status(terry.actor, share.id) == "revoked"
     end
 
-    test "a step whose transition fails refuses the boot and keeps the marker" do
-      {:ok, restore_id} = mark_restore()
+    test "a step whose transition fails refuses the boot and keeps the marker", %{
+      instance: instance
+    } do
+      {:ok, restore_id} = mark_restore(instance)
       name = "release_restore_fail"
 
       Arca.Repo.query!(
@@ -246,14 +276,15 @@ defmodule Cyfr.ReleaseTest do
       )
 
       assert {:error, {:restore_refused, :database_error}} =
-               Cyfr.Instances.Owner.declare_restore()
+               Cyfr.Instances.Owner.declare_restore(instance)
 
-      assert {:ok, ^restore_id} = Arca.ServerMetaStorage.get("restore_pending")
+      assert {:ok, ^restore_id} = Arca.ServerMetaStorage.get(instance, "restore_pending")
     end
   end
 
   # The suite runs no claimant, so no slot (`Arca.ControlPlane.verify_held/1`).
-  defp mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+  defp mark_restore(instance),
+    do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), :none)
 
   # Every task that reaches one CYFR's file.
   defp tasks do

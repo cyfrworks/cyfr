@@ -49,7 +49,7 @@ defmodule Aqua.Crew do
   record whose source committed and died before it broadcast is still
   delivered. Each delivery is a send through the thread's runner
   (`Aqua.Runner.send_message/4`) as the person the record names
-  (`Sanctum.Tenancy.continuation/3`, from the record's person, athanor
+  (`Sanctum.Tenancy.continuation/4`, from the record's person, athanor
   and origin), and carries the consumer's receipt into the acceptance's
   own transaction, so a record is receipted exactly when its row lands.
 
@@ -386,7 +386,13 @@ defmodule Aqua.Crew do
   # ask reaches and whom a list names; nothing is written under that
   # context.
   defp asker(ctx, turn),
-    do: Sanctum.Tenancy.continuation(turn.requested_by, Context.athanor!(ctx), turn.origin)
+    do:
+      Sanctum.Tenancy.continuation(
+        ctx.instance,
+        turn.requested_by,
+        Context.athanor!(ctx),
+        turn.origin
+      )
 
   defp ready(ctx, roster, member) do
     if Admission.member?(roster, member) do
@@ -517,7 +523,7 @@ defmodule Aqua.Crew do
         with {:ok, scrolls} <- read_scrolls(ctx, names, operation),
              kept =
                for(s <- scrolls, do: %{"name" => s.name, "body" => s.body, "files" => s.files}),
-             :ok <- within_bound(kept, operation),
+             :ok <- within_bound(ctx.instance, kept, operation),
              do: {:ok, kept}
     end
   end
@@ -560,12 +566,13 @@ defmodule Aqua.Crew do
   Whether `scrolls`, as a job's row keeps them, fit the bound one job
   carries as a member reads them (`Aqua.Reader.scrolls/2`): measured on
   what is rendered, each frame, delimiter and separator with it, the
-  stand-in no shorter than the mark it becomes (`Aqua.Reader.deliver/2`).
+  stand-in no shorter than the mark it becomes (`Aqua.Reader.deliver/3`).
   Past it, the refusal names `operation`, the bytes and the bound.
   """
-  @spec within_bound([map()], String.t()) :: :ok | {:error, {:invalid_argument, String.t()}}
-  def within_bound(scrolls, operation) do
-    bytes = byte_size(Aqua.Reader.scrolls(scrolls, Aqua.Reader.token()))
+  @spec within_bound(Prima.Instance.t(), [map()], String.t()) ::
+          :ok | {:error, {:invalid_argument, String.t()}}
+  def within_bound(%Prima.Instance{} = instance, scrolls, operation) do
+    bytes = byte_size(Aqua.Reader.scrolls(scrolls, Aqua.Reader.token(instance)))
 
     %{bytes: most} = Compendium.skill_bound()
 
@@ -670,29 +677,39 @@ defmodule Aqua.Crew do
 
   @impl true
   def init(opts) do
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.crew_deliveries())
     # Each opening drains as the first one does: this process lives across
-    # them.
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+    # them. Subscribed to the host's openings before the open ones are
+    # read, so none is missed.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+    Enum.each(Cyfr.Instances.open_instances(), &subscribe/1)
     send(self(), :drain_all)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
 
   @impl true
-  def handle_info(%CrewPending{athanor_id: athanor_id}, state) do
-    _ = drain(athanor_id)
+  def handle_info(
+        %CrewPending{instance: %Prima.Instance{} = instance, athanor_id: athanor_id},
+        state
+      ) do
+    _ = drain(instance, athanor_id)
     {:noreply, state}
   end
 
-  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
-    _ = drain_all()
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    :ok = subscribe(instance)
+    _ = drain_all(instance)
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :closed, instance: instance}, state) do
+    :ok = Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.crew_deliveries())
     {:noreply, state}
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain_all, state) do
-    _ = drain_all()
+    Enum.each(Cyfr.Instances.open_instances(), &drain_all/1)
     Process.send_after(self(), :drain_all, state.tick_ms)
     {:noreply, state}
   end
@@ -702,15 +719,17 @@ defmodule Aqua.Crew do
     {:noreply, state}
   end
 
+  defp subscribe(instance), do: Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.crew_deliveries())
+
   @doc """
-  Drain every athanor holding a crew record this consumer has not
-  receipted. Answers each athanor's drain. Never raises.
+  Drain every athanor of `instance`'s CYFR holding a crew record this
+  consumer has not receipted. Answers each athanor's drain. Never raises.
   """
-  @spec drain_all() :: %{String.t() => drained()}
-  def drain_all do
+  @spec drain_all(Prima.Instance.t()) :: %{String.t() => drained()}
+  def drain_all(%Prima.Instance{} = instance) do
     @kinds
     |> Enum.flat_map(fn kind ->
-      case Arca.Outbox.pending_athanors(@consumer, kind) do
+      case Arca.Outbox.pending_athanors(instance, @consumer, kind) do
         {:ok, athanors} ->
           athanors
 
@@ -720,7 +739,7 @@ defmodule Aqua.Crew do
       end
     end)
     |> Enum.uniq()
-    |> Map.new(&{&1, drain(&1)})
+    |> Map.new(&{&1, drain(instance, &1)})
   catch
     # A tick has no caller to answer to: a read that raises must not take
     # the consumer down, whose restart would tick again at once.
@@ -733,26 +752,28 @@ defmodule Aqua.Crew do
   end
 
   @doc """
-  Work `athanor_id`'s pending crew records under this consumer's claim on
+  Work the pending crew records of `instance`'s `athanor_id` under this consumer's claim on
   it: the requests, then the replies, each kind oldest first. Answers the
   count of each receipt outcome written; `:busy` when another holder has
   the claim; `{:stopped, reason}` when the claim was lost or a record
   could not be worked. A record a passing refusal left pending is
   counted under `"pending"`. The claim is given up when the drain ends.
-  Never raises. The claim is the open activation's
-  (`Arca.ControlPlane.owner/0`), read at each drain; with no opening the
-  drain claims nothing and answers `{:error, :not_owner}`.
+  Never raises. The claim is `instance`'s activation's while it is the
+  one that acts (`Arca.ControlPlane.owner?/2`), read at each drain; with
+  that opening not acting the drain claims nothing and answers
+  `{:error, :not_owner}`.
   """
-  @spec drain(String.t()) :: drained()
-  def drain(athanor_id) when is_binary(athanor_id) and athanor_id != "" do
+  @spec drain(Prima.Instance.t(), String.t()) :: drained()
+  def drain(%Prima.Instance{} = instance, athanor_id)
+      when is_binary(athanor_id) and athanor_id != "" do
     lease_ms = @lease_ms
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     # Asked first without the claim, so a wake with nothing to do writes
     # nothing; asked again under it, where the answer counts.
     with {:ok, [_ | _]} <- pending(actor),
-         {:ok, owner} <- owner(),
-         {:ok, claim} <- JobClaims.claim(@consumer, athanor_id, owner, lease_ms) do
+         {:ok, owner} <- owner(instance),
+         {:ok, claim} <- JobClaims.claim(instance, @consumer, athanor_id, owner, lease_ms) do
       under_claim(actor, claim, lease_ms)
     else
       {:ok, []} -> {:ok, %{}}
@@ -769,8 +790,10 @@ defmodule Aqua.Crew do
       {:error, :crashed}
   end
 
-  defp owner do
-    with :none <- Arca.ControlPlane.owner(), do: {:error, :not_owner}
+  defp owner(%Prima.Instance{activation: activation} = instance) do
+    if Arca.ControlPlane.owner?(instance, activation),
+      do: {:ok, activation},
+      else: {:error, :not_owner}
   end
 
   defp pending(actor) do
@@ -790,33 +813,33 @@ defmodule Aqua.Crew do
         worked(actor, claim, lease_ms)
       catch
         kind, reason ->
-          _ = JobClaims.release(claim)
+          _ = JobClaims.release(actor.instance, claim)
           :erlang.raise(kind, reason, __STACKTRACE__)
       end
 
-    _ = JobClaims.release(last)
+    _ = JobClaims.release(actor.instance, last)
     answer
   end
 
   defp worked(actor, claim, lease_ms) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
          {:ok, records} <- pending(actor) do
-      worked(records, claim, slot, lease_ms)
+      worked(actor.instance, records, claim, slot, lease_ms)
     else
       {:error, :not_owner} -> {{:stopped, :not_owner}, claim}
       {:error, _} = refused -> {refused, claim}
     end
   end
 
-  defp worked(records, claim, slot, lease_ms) do
+  defp worked(instance, records, claim, slot, lease_ms) do
     records
     |> Enum.reduce_while({%{}, MapSet.new(), claim}, fn record, {counts, waiting, claim} ->
       if MapSet.member?(waiting, lane(record)) do
         {:cont, {count(counts, "pending"), waiting, claim}}
       else
-        case work(record, %{claim: claim, slot: slot}) do
+        case work(record, %{instance: instance, claim: claim, slot: slot}) do
           {:ok, outcome} ->
-            case JobClaims.renew(claim, lease_ms) do
+            case JobClaims.renew(instance, claim, lease_ms) do
               {:ok, renewed} -> {:cont, {count(counts, outcome), waiting, renewed}}
               lost -> {:halt, {{:stopped, lost}, waiting, claim}}
             end
@@ -858,7 +881,7 @@ defmodule Aqua.Crew do
   # `{:ok, outcome}` once its receipt is written, `{:wait, reason}` for a
   # refusal that may pass, or `{:stop, reason}`: the claim is lost.
   defp work(%Prima.OutboxRecord{kind: "crew_request", snapshot: snapshot} = record, held) do
-    with {:ok, ctx} <- continuation(record),
+    with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, request} <- request_row(ctx, snapshot["request_id"]),
          :ok <- still_waiting(request) do
       # The member is held to readiness again: one that became unready
@@ -881,7 +904,7 @@ defmodule Aqua.Crew do
   defp work(%Prima.OutboxRecord{kind: "crew_reply", snapshot: snapshot} = record, held) do
     [opening | _] = answers = snapshot["request_ids"]
 
-    with {:ok, ctx} <- continuation(record),
+    with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, request} <- request_row(ctx, opening) do
       ctx
       |> Runner.send_message(snapshot["asking_thread_id"], reply_text(snapshot),
@@ -897,7 +920,7 @@ defmodule Aqua.Crew do
   end
 
   defp work(%Prima.OutboxRecord{kind: "workspace_open", snapshot: snapshot} = record, held) do
-    with {:ok, ctx} <- continuation(record),
+    with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, opening} <- opening_row(ctx, snapshot) do
       ctx
       |> Runner.send_message(opening.thread_id, opening.content,
@@ -911,7 +934,7 @@ defmodule Aqua.Crew do
   end
 
   defp work(%Prima.OutboxRecord{kind: "workspace_report"} = record, held) do
-    with {:ok, ctx} <- continuation(record),
+    with {:ok, ctx} <- continuation(held.instance, record),
          {:ok, daily} <- Aqua.Day.current(ctx) do
       report(ctx, daily, record, held)
     else
@@ -1188,7 +1211,11 @@ defmodule Aqua.Crew do
   end
 
   # The receipt alone, under the claim and this member's slot.
-  defp refused(%Prima.OutboxRecord{} = record, reason, %{claim: claim, slot: slot}) do
+  defp refused(
+         %Prima.OutboxRecord{} = record,
+         reason,
+         %{instance: instance, claim: claim, slot: slot}
+       ) do
     if undeliverable?(reason) do
       Logger.info(
         "[Aqua.Crew] the #{record.kind} of #{record.source_kind} #{record.source_id} is " <>
@@ -1196,7 +1223,7 @@ defmodule Aqua.Crew do
       )
 
       case Arca.ConsumerReceipts.record(
-             Prima.Actor.in_athanor(record.athanor_id),
+             Prima.Actor.in_athanor(instance, record.athanor_id),
              claim,
              slot,
              receipt_of(record, "refused")
@@ -1219,8 +1246,17 @@ defmodule Aqua.Crew do
   defp undeliverable?({:crew_unready, _member, reason}), do: reason != :unavailable
   defp undeliverable?(_reason), do: false
 
-  defp continuation(%Prima.OutboxRecord{athanor_id: athanor_id, snapshot: snapshot}),
-    do: Sanctum.Tenancy.continuation(snapshot["person_id"], athanor_id, snapshot["origin"])
+  defp continuation(
+         %Prima.Instance{} = instance,
+         %Prima.OutboxRecord{athanor_id: athanor_id, snapshot: snapshot}
+       ),
+       do:
+         Sanctum.Tenancy.continuation(
+           instance,
+           snapshot["person_id"],
+           athanor_id,
+           snapshot["origin"]
+         )
 
   # A request the person's stop of its room ended is delivered nowhere,
   # before its member's thread is made; the acceptance asks again under

@@ -52,8 +52,11 @@ defmodule Cyfr.Providers.AttentionTest do
 
     athanor = Sanctum.Test.People.athanor!(user)
 
+    instance = Arca.Test.SuiteBoot.instance()
+
     built =
       Context.build(
+        instance: instance,
         user_id: user.id,
         email: user.email,
         provider: "passkey",
@@ -66,7 +69,11 @@ defmodule Cyfr.Providers.AttentionTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(instance, session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, athanor: athanor, ctx: ctx}
   end
@@ -200,7 +207,7 @@ defmodule Cyfr.Providers.AttentionTest do
 
       assert {:ok, []} = Provider.waiting(other_ctx, other_ctx.user_id)
 
-      :ok = Cyfr.Requests.decide(id, :resolved)
+      :ok = Cyfr.Requests.decide(ctx.instance, id, :resolved)
       assert refreshed(ctx) == []
     end
 
@@ -388,7 +395,15 @@ defmodule Cyfr.Providers.AttentionTest do
         expires_at: DateTime.utc_now()
       }
 
-      :ok = Sanctum.Telemetry.confirmation(:confirmed, actor.athanor_id, ctx.user_id, fields)
+      :ok =
+        Sanctum.Telemetry.confirmation(
+          actor.instance,
+          :confirmed,
+          actor.athanor_id,
+          ctx.user_id,
+          fields
+        )
+
       refute_receive %Attention{}, 200
 
       for {stage, outcome} <- [
@@ -397,7 +412,15 @@ defmodule Cyfr.Providers.AttentionTest do
             voided: "withdrawn",
             expired: "expired"
           ] do
-        :ok = Sanctum.Telemetry.confirmation(stage, actor.athanor_id, ctx.user_id, fields)
+        :ok =
+          Sanctum.Telemetry.confirmation(
+            actor.instance,
+            stage,
+            actor.athanor_id,
+            ctx.user_id,
+            fields
+          )
+
         assert_receive %Attention{kind: :removed} = left
         assert removed?(left, ref, outcome), inspect(stage)
       end
@@ -438,7 +461,7 @@ defmodule Cyfr.Providers.AttentionTest do
         assert_receive %Attention{kind: :grant_request} = entered
         assert [read_as(entered)] == refreshed(ctx)
 
-        :ok = Cyfr.Requests.decide(id, outcome)
+        :ok = Cyfr.Requests.decide(ctx.instance, id, outcome)
         assert_receive %Attention{kind: :removed} = left
         assert removed?(left, id, Atom.to_string(outcome))
       end
@@ -481,6 +504,7 @@ defmodule Cyfr.Providers.AttentionTest do
       occurrence = occurrence!(actor, schedule.id, due, "failed")
 
       :telemetry.execute([:cyfr, :schedules, :failed], %{count: 1}, %{
+        instance: actor.instance,
         schedule_id: schedule.id,
         kind: "schedule",
         occurrence_id: occurrence.id,
@@ -495,6 +519,7 @@ defmodule Cyfr.Providers.AttentionTest do
       refute inspect(entered) =~ @private
 
       :telemetry.execute([:cyfr, :schedules, :completed], %{duration_ms: 1}, %{
+        instance: actor.instance,
         schedule_id: schedule.id,
         kind: "schedule",
         athanor_id: actor.athanor_id,
@@ -513,6 +538,7 @@ defmodule Cyfr.Providers.AttentionTest do
     test "a feed's failure and completion tell nothing", %{ctx: ctx, actor: actor} do
       for event <- [:failed, :completed] do
         :telemetry.execute([:cyfr, :schedules, event], %{count: 1}, %{
+          instance: actor.instance,
           schedule_id: "sch_feed",
           kind: "feed",
           athanor_id: actor.athanor_id,
@@ -588,12 +614,17 @@ defmodule Cyfr.Providers.AttentionTest do
             allowlist_changed: %{},
             passkey_recovered: %{name: "someone"}
           ] do
-        :ok = Sanctum.Notify.broadcast_platform(kind, payload)
+        :ok = Sanctum.Notify.broadcast_platform(actor.instance, kind, payload)
       end
 
       # A tray entry of the athanor is not one either.
-      :ok = Sanctum.Notify.broadcast(actor.athanor_id, :athanor_changed, %{name: "x"})
-      :ok = Sanctum.Notify.broadcast(actor.athanor_id, :execution_failed, %{execution_id: "e1"})
+      :ok =
+        Sanctum.Notify.broadcast(actor.instance, actor.athanor_id, :athanor_changed, %{name: "x"})
+
+      :ok =
+        Sanctum.Notify.broadcast(actor.instance, actor.athanor_id, :execution_failed, %{
+          execution_id: "e1"
+        })
 
       refute_receive %Attention{}, 200
     end
@@ -701,6 +732,7 @@ defmodule Cyfr.Providers.AttentionTest do
     meta =
       Map.merge(
         %{
+          instance: actor.instance,
           execution_id: id,
           reference: reference,
           function: "api#run",
@@ -776,6 +808,7 @@ defmodule Cyfr.Providers.AttentionTest do
   # An offer's transition as `Arca.FileOffers` emits it, per file.
   defp offered(kind, offer_id, from_ctx, to_ctx, filename) do
     :telemetry.execute([:cyfr, :arca, :file_offer, kind], %{system_time: 0}, %{
+      instance: from_ctx.instance,
       offer_id: offer_id,
       kind: kind,
       sender_user_id: from_ctx.user_id,

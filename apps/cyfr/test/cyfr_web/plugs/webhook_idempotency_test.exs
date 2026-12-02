@@ -12,6 +12,8 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
     {:ok, ctx: Sanctum.TestContext.local()}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp create_hook!(ctx, name, opts \\ %{}) do
     Sanctum.Test.EntryHelpers.register_test_entry("handler", "1.0.0", "r", %{})
     profile = Sanctum.Test.ConsentFixtures.bindable_profile(ctx, "r:local.handler")
@@ -26,13 +28,14 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
         |> Map.put_new(:replay_protection, "none")
       )
 
-    {:ok, row} = Arca.WebhookStorage.get_by_slug(slug)
+    {:ok, row} = Arca.WebhookStorage.get_by_slug(instance(), slug)
     row
   end
 
   defp build_conn_with_webhook(webhook, headers) do
     conn =
       Plug.Test.conn(:post, "/hooks/" <> webhook.slug, "{}")
+      |> CyfrWeb.Ingress.put_instance(instance())
       |> Map.put(:path_params, %{"slug" => webhook.slug})
       |> Plug.Conn.assign(:webhook, webhook)
       |> Plug.Conn.assign(:raw_body, "{}")
@@ -278,24 +281,24 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
     end
   end
 
-  describe "Arca.WebhookDeliveryStorage.sweep/1" do
+  describe "Arca.WebhookDeliveryStorage.sweep/2" do
     test "deletes rows older than the cutoff, keeps newer rows", %{ctx: ctx} do
       webhook = create_hook!(ctx, "sweep", %{idempotency_key_header: "X-Cyfr-Delivery"})
 
       # Record a fresh delivery.
-      assert :fresh = Arca.WebhookDeliveryStorage.record(webhook.id, "key1")
+      assert :fresh = Arca.WebhookDeliveryStorage.record(instance(), webhook.id, "key1")
 
       # Sweep with cutoff far in the past — nothing should be deleted.
       cutoff_past = DateTime.add(DateTime.utc_now(), -3600, :second)
-      assert {:ok, 0} = Arca.WebhookDeliveryStorage.sweep(cutoff_past)
+      assert {:ok, 0} = Arca.WebhookDeliveryStorage.sweep(instance(), cutoff_past)
 
       # Sweep with cutoff in the future — record should be deleted.
       cutoff_future = DateTime.add(DateTime.utc_now(), 3600, :second)
-      assert {:ok, count} = Arca.WebhookDeliveryStorage.sweep(cutoff_future)
+      assert {:ok, count} = Arca.WebhookDeliveryStorage.sweep(instance(), cutoff_future)
       assert count >= 1
 
       # After sweep, recording the same key is fresh again.
-      assert :fresh = Arca.WebhookDeliveryStorage.record(webhook.id, "key1")
+      assert :fresh = Arca.WebhookDeliveryStorage.record(instance(), webhook.id, "key1")
     end
   end
 
@@ -310,15 +313,15 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
 
       # First delivery claims.
       assert %{halted: false} = WebhookIdempotency.call(conn, %{})
-      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(hook.id, "evt-1")
+      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-1")
 
       # The task reports it failed — the sender is entitled to retry.
-      :ok = Arca.WebhookDeliveryStorage.settle(hook.id, "evt-1", :failed)
-      assert :fresh = Arca.WebhookDeliveryStorage.record(hook.id, "evt-1")
+      :ok = Arca.WebhookDeliveryStorage.settle(instance(), hook.id, "evt-1", :failed)
+      assert :fresh = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-1")
 
       # This time it ran. Now a retry really is a duplicate.
-      :ok = Arca.WebhookDeliveryStorage.settle(hook.id, "evt-1", :succeeded)
-      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(hook.id, "evt-1")
+      :ok = Arca.WebhookDeliveryStorage.settle(instance(), hook.id, "evt-1", :succeeded)
+      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-1")
     end
 
     test "a delivery whose run ended uncertain is spent: its retry is a duplicate", %{ctx: ctx} do
@@ -327,12 +330,12 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
           idempotency_key_header: "x-delivery-id"
         })
 
-      assert :fresh = Arca.WebhookDeliveryStorage.record(hook.id, "evt-u")
+      assert :fresh = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-u")
 
       # The run may have taken effect: running it again could repeat it.
-      :ok = Arca.WebhookDeliveryStorage.settle(hook.id, "evt-u", :uncertain)
-      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(hook.id, "evt-u")
-      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(hook.id, "evt-u")
+      :ok = Arca.WebhookDeliveryStorage.settle(instance(), hook.id, "evt-u", :uncertain)
+      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-u")
+      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-u")
     end
 
     test "a claim in flight is a duplicate — settling is not the same as never having run",
@@ -342,9 +345,9 @@ defmodule CyfrWeb.Plugs.WebhookIdempotencyTest do
           idempotency_key_header: "x-delivery-id"
         })
 
-      assert :fresh = Arca.WebhookDeliveryStorage.record(hook.id, "evt-2")
+      assert :fresh = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-2")
       # Still `claimed`: another node must not run it concurrently.
-      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(hook.id, "evt-2")
+      assert {:duplicate, _} = Arca.WebhookDeliveryStorage.record(instance(), hook.id, "evt-2")
     end
 
     test "the plug hands the claim to the controller", %{ctx: ctx} do

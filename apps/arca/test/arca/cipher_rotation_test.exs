@@ -21,7 +21,7 @@ defmodule Arca.CipherRotationTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    {:ok, actor: Prima.Actor.system()}
+    {:ok, actor: Arca.Test.Actor.platform()}
   end
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:microsecond)
@@ -97,7 +97,7 @@ defmodule Arca.CipherRotationTest do
   describe "who may ask" do
     @tag :capture_log
     test "an athanor-scoped actor is refused, before any query", %{actor: system} do
-      tenant = %Prima.Actor{athanor_id: @athanor}
+      tenant = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: @athanor}
       put_token("rt_probe", bytes("k1"))
 
       # With the table gone, a facade that queried first would answer

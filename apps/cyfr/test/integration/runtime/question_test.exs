@@ -110,8 +110,11 @@ defmodule Cyfr.QuestionTest do
     athanor = Sanctum.Test.People.athanor!(user)
     _account = Sanctum.TestContext.account!(user.id)
 
+    instance = Arca.Test.SuiteBoot.instance()
+
     built =
       Sanctum.Context.build(
+        instance: instance,
         user_id: user.id,
         email: user.email,
         provider: "passkey",
@@ -124,7 +127,11 @@ defmodule Cyfr.QuestionTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(instance, session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{ctx: Sanctum.TestContext.via(ctx, :prism)}
   end
@@ -520,7 +527,9 @@ defmodule Cyfr.QuestionTest do
 
     # The runner's worker service reports it exited holding the attempt.
     assert :ok =
-             Opus.Lapse.dispatched(runner.service, runner.boot, runner.runner, [runner.attempt])
+             Opus.Lapse.dispatched(ctx.instance, runner.service, runner.boot, runner.runner, [
+               runner.attempt
+             ])
 
     assert_receive {:question, :withdrawn, %{ref: ^question}}, 30_000
     assert %{state: "ended"} = question!(question)

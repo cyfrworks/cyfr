@@ -64,6 +64,14 @@ defmodule Aqua do
   alias Aqua.{Attachments, ConsentStatus, Models, Notes}
   alias Sanctum.Context
 
+  @doc """
+  Aqua's modules that hold work for a CYFR between its requests or have
+  a time that work falls due (`Prima.InstanceParticipant`): the thread
+  runners and the nudge of quiet workspace threads.
+  """
+  @spec participants() :: [module()]
+  def participants, do: [Aqua.Runner, Aqua.Nudge]
+
   @doc "The model listing the console's pickers show. See `Aqua.Models.catalogue/1`."
   @spec models(Context.t()) :: {:ok, map()} | {:error, :forbidden | :unavailable}
   defdelegate models(ctx), to: Models, as: :catalogue
@@ -228,17 +236,17 @@ defmodule Aqua do
   @spec roster(Context.t()) :: [map()]
   defdelegate roster(ctx), to: Aqua.Roster
 
-  @doc "A thread's runner state as viewers see it (`Aqua.Runner.state/2`)."
-  @spec thread_state(String.t(), String.t()) :: map() | {:error, term()}
-  defdelegate thread_state(thread_id, athanor_id), to: Aqua.Runner, as: :state
+  @doc "A thread's runner state as viewers see it (`Aqua.Runner.state/3`)."
+  @spec thread_state(Prima.Instance.t(), String.t(), String.t()) :: map() | {:error, term()}
+  defdelegate thread_state(instance, thread_id, athanor_id), to: Aqua.Runner, as: :state
 
   @doc """
   Keep the person's browser's report of their time zone and language, a
   map that may hold `"time_zone"` and `"locale"`, as theirs, in one write
-  of what reads and differs (`Aqua.Reading.put/2`).
+  of what reads and differs (`Aqua.Reading.put/3`).
   """
-  @spec put_reading(String.t(), map()) :: :ok | {:error, term()}
-  defdelegate put_reading(user_id, report), to: Aqua.Reading, as: :put
+  @spec put_reading(Prima.Instance.t(), String.t(), map()) :: :ok | {:error, term()}
+  defdelegate put_reading(instance, user_id, report), to: Aqua.Reading, as: :put
 
   @doc """
   The date now in the person's own time zone (`Aqua.Day.today/1`): which

@@ -15,6 +15,8 @@ defmodule Aqua.BrainMisfitTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.{Runner, Tape}
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ThreadEvent
@@ -40,7 +42,7 @@ defmodule Aqua.BrainMisfitTest do
     File.rm_rf!(Path.join(unit, "wit"))
     Cyfr.Test.Guests.lay!(unit, :reagent)
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
     # The seed names no published entry, and nothing may be dialled.
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:19")
@@ -58,7 +60,7 @@ defmodule Aqua.BrainMisfitTest do
        %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
     {:ok, thread} = Arca.Test.Days.thread(actor)
-    :ok = Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
 
     assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
              Runner.send_message(%{ctx | origin: :interactive}, thread.id, "@aqua hello")

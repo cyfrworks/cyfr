@@ -25,9 +25,9 @@ defmodule Cyfr.ModelsCatalogueTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "models_cat_#{System.unique_integer([:positive])}")
-    keys = [:base_path, :seed_path]
+    keys = [:test_storage, :seed_path]
     prev = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     Application.put_env(:arca, :seed_path, @seed_root)
 
     on_exit(fn ->
@@ -134,7 +134,7 @@ defmodule Cyfr.ModelsCatalogueTest do
 
     # The athanor is filled by hand above; marked so, a listing starts no
     # fill of its own behind this test.
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.instance, ctx.athanor_id)
     {:ok, _} = Sanctum.TestContext.mark_provisioned(athanor)
     models
   end

@@ -66,226 +66,232 @@
 # browser address (tests/release-boot/fixture.exs `person`): each is
 # established at the proxy listener.
 fn args ->
-  answer = fn map -> "OFFER=" <> Jason.encode!(map) end
+  # The one CYFR this release has open: every command binds to it.
+  [instance] = Cyfr.Instances.open_instances()
 
-  # The person's context as a session reaches it, focused on their own
-  # athanor.
-  person_ctx = fn user_id ->
-    {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+  Arca.Instance.bind(instance, fn ->
+    answer = fn map -> "OFFER=" <> Jason.encode!(map) end
 
-    ctx =
-      Sanctum.Context.build(
-        user_id: user.id,
-        email: user.email,
-        provider: "github",
-        athanor_id: nil,
-        permissions: Sanctum.Context.person_permissions()
-      )
+    # The person's context as a session reaches it, focused on their own
+    # athanor.
+    person_ctx = fn user_id ->
+      {:ok, user} = Sanctum.Tenancy.Users.get(instance, user_id)
 
-    {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
-    {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
-    {:ok, ctx} = Sanctum.Context.focus(ctx, own.id)
-    ctx
-  end
+      ctx =
+        Sanctum.Context.build(
+          instance: instance,
+          user_id: user.id,
+          email: user.email,
+          provider: "github",
+          athanor_id: nil,
+          permissions: Sanctum.Context.person_permissions()
+        )
 
-  actor = fn user_id -> user_id |> person_ctx.() |> Sanctum.Context.actor() end
-
-  segment = fn athanor_id ->
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(athanor_id)
-    Sanctum.Tenancy.Athanors.route_slug(athanor)
-  end
-
-  # A tool called as the console calls it for the session's person
-  # (`PrismWeb.Ops.call_tool/3`, through the gate).
-  console = fn token, tool, arguments ->
-    {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: :proxy)
-
-    case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
-      {:ok, result} -> result
-      {:error, reason} -> raise "#{tool} was refused: #{inspect(reason)}"
+      {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
+      {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(instance, user.id)
+      {:ok, ctx} = Sanctum.Context.focus(ctx, own.id)
+      ctx
     end
-  end
 
-  bytes_under = fn who, path ->
-    {:ok, %{bytes: bytes}} = Arca.usage(who, path)
-    bytes
-  end
+    actor = fn user_id -> user_id |> person_ctx.() |> Sanctum.Context.actor() end
 
-  sha256 = fn bytes -> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower) end
-
-  # What an offer's snapshot holds, as its stored bytes answer: each entry
-  # under `payloads/offers/<offer id>/`, a file with the size and digest of
-  # the bytes read there. A released snapshot holds nothing.
-  snapshot_files = fn who, offer_id ->
-    dir = ["payloads", "offers", offer_id]
-
-    case Arca.list_typed(who, dir) do
-      {:ok, entries} ->
-        Map.new(entries, fn
-          {name, :file} ->
-            {:ok, bytes} = Arca.get(who, dir ++ [name])
-            {name, %{size: byte_size(bytes), sha256: sha256.(bytes)}}
-
-          {name, kind} ->
-            {name, %{kind: kind}}
-        end)
-
-      {:error, :not_found} ->
-        %{}
+    segment = fn athanor_id ->
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance, athanor_id)
+      Sanctum.Tenancy.Athanors.route_slug(athanor)
     end
-  end
 
-  usage = fn who ->
-    {:ok, cap} = Arca.Usage.athanor_bytes(who)
+    # A tool called as the console calls it for the session's person
+    # (`PrismWeb.Ops.call_tool/3`, through the gate).
+    console = fn token, tool, arguments ->
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :proxy)
 
-    %{
-      total: bytes_under.(who, []),
-      data: bytes_under.(who, ["data"]),
-      payloads: bytes_under.(who, ["payloads"]),
-      cap: cap
-    }
-  end
+      case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
+        {:ok, result} -> result
+        {:error, reason} -> raise "#{tool} was refused: #{inspect(reason)}"
+      end
+    end
 
-  offer_fact = fn row ->
-    Map.take(row, [
-      :offer_id,
-      :filename,
-      :size,
-      :digest,
-      :status,
-      :sender_user_id,
-      :recipient_user_id
-    ])
-  end
+    bytes_under = fn who, path ->
+      {:ok, %{bytes: bytes}} = Arca.usage(who, path)
+      bytes
+    end
 
-  receipt_fact = fn row ->
-    Map.take(row, [
-      :offer_id,
-      :filename,
-      :size,
-      :digest,
-      :status,
-      :folder,
-      :attempt_path,
-      :attempt_state,
-      :ever_issued,
-      :recipient_user_id,
-      :sender_user_id
-    ])
-  end
+    sha256 = fn bytes -> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower) end
 
-  case args do
-    ["person", sub] ->
-      {release, _binding} = Code.eval_file(Path.expand("../release-boot/fixture.exs", __DIR__))
-      "FIXTURE=" <> signed_in = release.(["person", sub])
-      %{"user_id" => user_id, "token" => token} = Jason.decode!(signed_in)
-      ctx = person_ctx.(user_id)
-      {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+    # What an offer's snapshot holds, as its stored bytes answer: each entry
+    # under `payloads/offers/<offer id>/`, a file with the size and digest of
+    # the bytes read there. A released snapshot holds nothing.
+    snapshot_files = fn who, offer_id ->
+      dir = ["payloads", "offers", offer_id]
 
-      answer.(%{
-        user_id: user.id,
-        namespace: user.namespace,
-        athanor_id: ctx.athanor_id,
-        segment: segment.(ctx.athanor_id),
-        token: token
-      })
+      case Arca.list_typed(who, dir) do
+        {:ok, entries} ->
+          Map.new(entries, fn
+            {name, :file} ->
+              {:ok, bytes} = Arca.get(who, dir ++ [name])
+              {name, %{size: byte_size(bytes), sha256: sha256.(bytes)}}
 
-    ["admit", token] ->
-      entry = console.(token, "door/allow", %{"value" => "*"})
-      answer.(%{allowed: "*", entry: Map.get(entry, :id)})
+            {name, kind} ->
+              {name, %{kind: kind}}
+          end)
 
-    ["thread", token, user_id, title] ->
-      thread = console.(token, "shared_thread/create", %{"title" => title})
+        {:error, :not_found} ->
+          %{}
+      end
+    end
 
-      added =
-        console.(token, "shared_thread/add", %{"thread" => thread.id, "user_id" => user_id})
+    usage = fn who ->
+      {:ok, cap} = Arca.Usage.athanor_bytes(who)
 
-      answer.(%{id: thread.id, title: thread.title, added: added.state})
+      %{
+        total: bytes_under.(who, []),
+        data: bytes_under.(who, ["data"]),
+        payloads: bytes_under.(who, ["payloads"]),
+        cap: cap
+      }
+    end
 
-    ["file", token, path, base64] ->
-      console.(token, "file/write", %{
-        "path" => path,
-        "content" => base64,
-        "encoding" => "base64"
-      })
+    offer_fact = fn row ->
+      Map.take(row, [
+        :offer_id,
+        :filename,
+        :size,
+        :digest,
+        :status,
+        :sender_user_id,
+        :recipient_user_id
+      ])
+    end
 
-      answer.(%{path: path, size: byte_size(Base.decode64!(base64))})
+    receipt_fact = fn row ->
+      Map.take(row, [
+        :offer_id,
+        :filename,
+        :size,
+        :digest,
+        :status,
+        :folder,
+        :attempt_path,
+        :attempt_state,
+        :ever_issued,
+        :recipient_user_id,
+        :sender_user_id
+      ])
+    end
 
-    ["settle" | user_ids] ->
-      deadline = System.monotonic_time(:millisecond) + 120_000
+    case args do
+      ["person", sub] ->
+        {release, _binding} = Code.eval_file(Path.expand("../release-boot/fixture.exs", __DIR__))
+        "FIXTURE=" <> signed_in = release.(["person", sub])
+        %{"user_id" => user_id, "token" => token} = Jason.decode!(signed_in)
+        ctx = person_ctx.(user_id)
+        {:ok, user} = Sanctum.Tenancy.Users.get(instance, user_id)
 
-      states =
-        Map.new(user_ids, fn user_id ->
-          ctx = person_ctx.(user_id)
+        answer.(%{
+          user_id: user.id,
+          namespace: user.namespace,
+          athanor_id: ctx.athanor_id,
+          segment: segment.(ctx.athanor_id),
+          token: token
+        })
 
-          # Sign-in only announces the fill, so an athanor not yet claimed
-          # reads `:unfilled`, and a store that cannot answer `:unavailable`:
-          # both are waited past, as `:filling` is. `:ready` is the fill
-          # completed; `:failed` is a fill that ended without completing.
-          state =
-            Enum.reduce_while(Stream.repeatedly(fn -> :tick end), nil, fn :tick, _ ->
-              case Sanctum.Provisioning.status(ctx) do
-                settled when settled in [:ready, :failed] ->
-                  {:halt, settled}
+      ["admit", token] ->
+        entry = console.(token, "door/allow", %{"value" => "*"})
+        answer.(%{allowed: "*", entry: Map.get(entry, :id)})
 
-                waiting ->
-                  if System.monotonic_time(:millisecond) > deadline do
-                    {:halt, waiting}
-                  else
-                    Process.sleep(250)
-                    {:cont, waiting}
-                  end
-              end
-            end)
+      ["thread", token, user_id, title] ->
+        thread = console.(token, "shared_thread/create", %{"title" => title})
 
-          {user_id, state}
-        end)
+        added =
+          console.(token, "shared_thread/add", %{"thread" => thread.id, "user_id" => user_id})
 
-      answer.(%{states: states})
+        answer.(%{id: thread.id, title: thread.title, added: added.state})
 
-    ["facts", sender_id, recipient_id, outsider_id] ->
-      sender = actor.(sender_id)
-      recipient = actor.(recipient_id)
-      outsider = actor.(outsider_id)
+      ["file", token, path, base64] ->
+        console.(token, "file/write", %{
+          "path" => path,
+          "content" => base64,
+          "encoding" => "base64"
+        })
 
-      {:ok, outbox} = Arca.FileOffers.outbox(sender)
-      {:ok, inbox} = Arca.FileOffers.inbox(recipient)
-      {:ok, outsider_inbox} = Arca.FileOffers.inbox(outsider)
-      {:ok, outsider_outbox} = Arca.FileOffers.outbox(outsider)
-      {:ok, receipts} = Arca.FileOffers.receipts(recipient)
-      {:ok, outsider_receipts} = Arca.FileOffers.receipts(outsider)
+        answer.(%{path: path, size: byte_size(Base.decode64!(base64))})
 
-      offer_ids = (outbox ++ inbox) |> Enum.map(& &1.offer_id) |> Enum.uniq()
+      ["settle" | user_ids] ->
+        deadline = System.monotonic_time(:millisecond) + 120_000
 
-      landed =
-        for %{attempt_path: path, status: status} = receipt <- receipts,
-            is_binary(path) and status in ["published", "completed"] do
-          {:ok, bytes} = Arca.get(recipient, String.split(path, "/"))
+        states =
+          Map.new(user_ids, fn user_id ->
+            ctx = person_ctx.(user_id)
 
-          %{
-            offer_id: receipt.offer_id,
-            path: path,
-            size: byte_size(bytes),
-            sha256: sha256.(bytes)
-          }
-        end
+            # Sign-in only announces the fill, so an athanor not yet claimed
+            # reads `:unfilled`, and a store that cannot answer `:unavailable`:
+            # both are waited past, as `:filling` is. `:ready` is the fill
+            # completed; `:failed` is a fill that ended without completing.
+            state =
+              Enum.reduce_while(Stream.repeatedly(fn -> :tick end), nil, fn :tick, _ ->
+                case Sanctum.Provisioning.status(ctx) do
+                  settled when settled in [:ready, :failed] ->
+                    {:halt, settled}
 
-      answer.(%{
-        outbox: Enum.map(outbox, offer_fact),
-        inbox: Enum.map(inbox, offer_fact),
-        outsider_inbox: Enum.map(outsider_inbox, offer_fact),
-        outsider_outbox: Enum.map(outsider_outbox, offer_fact),
-        receipts: Enum.map(receipts, receipt_fact),
-        outsider_receipts: Enum.map(outsider_receipts, receipt_fact),
-        snapshots: Map.new(offer_ids, &{&1, bytes_under.(sender, ["payloads", "offers", &1])}),
-        snapshot_files: Map.new(offer_ids, &{&1, snapshot_files.(sender, &1)}),
-        custody: Map.new(offer_ids, &{&1, bytes_under.(recipient, ["payloads", "receipts", &1])}),
-        usage: %{
-          sender: usage.(sender),
-          recipient: usage.(recipient),
-          outsider: usage.(outsider)
-        },
-        landed: landed
-      })
-  end
+                  waiting ->
+                    if System.monotonic_time(:millisecond) > deadline do
+                      {:halt, waiting}
+                    else
+                      Process.sleep(250)
+                      {:cont, waiting}
+                    end
+                end
+              end)
+
+            {user_id, state}
+          end)
+
+        answer.(%{states: states})
+
+      ["facts", sender_id, recipient_id, outsider_id] ->
+        sender = actor.(sender_id)
+        recipient = actor.(recipient_id)
+        outsider = actor.(outsider_id)
+
+        {:ok, outbox} = Arca.FileOffers.outbox(sender)
+        {:ok, inbox} = Arca.FileOffers.inbox(recipient)
+        {:ok, outsider_inbox} = Arca.FileOffers.inbox(outsider)
+        {:ok, outsider_outbox} = Arca.FileOffers.outbox(outsider)
+        {:ok, receipts} = Arca.FileOffers.receipts(recipient)
+        {:ok, outsider_receipts} = Arca.FileOffers.receipts(outsider)
+
+        offer_ids = (outbox ++ inbox) |> Enum.map(& &1.offer_id) |> Enum.uniq()
+
+        landed =
+          for %{attempt_path: path, status: status} = receipt <- receipts,
+              is_binary(path) and status in ["published", "completed"] do
+            {:ok, bytes} = Arca.get(recipient, String.split(path, "/"))
+
+            %{
+              offer_id: receipt.offer_id,
+              path: path,
+              size: byte_size(bytes),
+              sha256: sha256.(bytes)
+            }
+          end
+
+        answer.(%{
+          outbox: Enum.map(outbox, offer_fact),
+          inbox: Enum.map(inbox, offer_fact),
+          outsider_inbox: Enum.map(outsider_inbox, offer_fact),
+          outsider_outbox: Enum.map(outsider_outbox, offer_fact),
+          receipts: Enum.map(receipts, receipt_fact),
+          outsider_receipts: Enum.map(outsider_receipts, receipt_fact),
+          snapshots: Map.new(offer_ids, &{&1, bytes_under.(sender, ["payloads", "offers", &1])}),
+          snapshot_files: Map.new(offer_ids, &{&1, snapshot_files.(sender, &1)}),
+          custody: Map.new(offer_ids, &{&1, bytes_under.(recipient, ["payloads", "receipts", &1])}),
+          usage: %{
+            sender: usage.(sender),
+            recipient: usage.(recipient),
+            outsider: usage.(outsider)
+          },
+          landed: landed
+        })
+    end
+  end)
 end

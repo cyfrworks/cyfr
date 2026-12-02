@@ -13,7 +13,7 @@ defmodule Cyfr.ApplicationBootTest do
   running, and the step before the refusal is not idempotent here: the
   boot installs the roster's settings defaults over the suite's own
   (`Cyfr.Test.Settings.install!/0`). The test reads that state, with the
-  operation table, the drain mark, the boot's name, the worker root and
+  operation table, the suite's CYFR's drain mark, the boot's name, the worker root and
   the running tree, before the boot refuses; puts back what the boot
   rewrote; and asserts the whole of it equal to what it read.
   """
@@ -93,7 +93,7 @@ defmodule Cyfr.ApplicationBootTest do
       # A digest, so a failure never prints the root.
       worker_root: :crypto.hash(:sha256, Opus.Keys.root()),
       tree: Process.whereis(Cyfr.Supervisor),
-      draining?: CyfrWeb.LiveSocket.draining?(),
+      draining?: CyfrWeb.LiveSocket.draining?(Arca.Test.SuiteBoot.instance()),
       providers: Application.fetch_env(:sanctum, :tool_providers),
       operations: Sanctum.Catalog.operations(),
       tools: Sanctum.Catalog.list_tools(),

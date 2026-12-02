@@ -546,15 +546,15 @@ defmodule CyfrWeb.IngressInstanceTest do
       :ok =
         DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, Process.get(:suites_owner))
 
-      assert Arca.Instance.current() == :none
+      assert Arca.Instance.lookup(suite_id()) == :none
     end
 
     # Opened from the environment's description, as the boot opens it:
     # a case may have a stand-in resolver installed, which boots nothing.
     defp reopen_the_suites_opening do
       if Openings.lookup({:owner, suite_id()}) == :error do
-        {:ok, _instance} = Cyfr.Instances.open(Cyfr.RuntimeConfig.instance_description())
-        :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+        {:ok, instance} = Cyfr.Instances.open(Cyfr.RuntimeConfig.instance_description())
+        :ok = Arca.Test.SuiteBoot.manual!(instance)
       end
 
       :ok
@@ -573,7 +573,8 @@ defmodule CyfrWeb.IngressInstanceTest do
 
       # A green probe, kept for the window: the listener's process reads
       # the database through a shared sandbox, closed before the opening.
-      owner = Ecto.Adapters.SQL.Sandbox.start_owner!(Arca.Repo, shared: true)
+      {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
+      owner = Ecto.Adapters.SQL.Sandbox.start_owner!(pool, shared: true)
       assert {"HTTP/1.1 200 OK", %{"status" => "ready"}} = ready(port)
       :ok = Ecto.Adapters.SQL.Sandbox.stop_owner(owner)
 

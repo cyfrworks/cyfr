@@ -15,6 +15,8 @@ defmodule Aqua.ModelsTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   require Ecto.Query
 
   alias Sanctum.Context
@@ -126,6 +128,7 @@ defmodule Aqua.ModelsTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Models #{n}", owner_user_id: user, created_by: user},
         ["models-#{n}"]
       )
@@ -154,6 +157,7 @@ defmodule Aqua.ModelsTest do
 
     {:ok, athanor} =
       Sanctum.Tenancy.Athanors.create_personal(
+        Instances.a(),
         %{name: "Models unread #{n}", owner_user_id: user, created_by: user},
         ["models-unread-#{n}"]
       )
@@ -431,14 +435,14 @@ defmodule Aqua.ModelsTest do
   defp storage_root!(prefix) do
     test_path = Path.join(System.tmp_dir!(), "#{prefix}_#{System.unique_integer([:positive])}")
     on_exit(fn -> remove_root!(test_path) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     fills_end_first!()
     %{Sanctum.TestContext.local() | origin: :interactive}
   end
 
   # The test's athanor is not filled, so a read of it starts its fill in
   # the background, which lays the athanor's folders under whatever root
-  # `:arca, :base_path` names as it runs. Registered last, this runs first
+  # the storage seam (`:arca, :test_storage`) names as it runs. Registered last, this runs first
   # at the test's end: the fills end while the root is still the test's,
   # before the root is restored and removed.
   defp fills_end_first! do
@@ -492,15 +496,15 @@ defmodule Aqua.ModelsTest do
     test_path =
       Path.join(System.tmp_dir!(), "models_status_#{System.unique_integer([:positive])}")
 
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
 
       if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, original),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     fills_end_first!()

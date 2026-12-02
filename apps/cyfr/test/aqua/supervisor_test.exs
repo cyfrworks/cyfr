@@ -11,6 +11,8 @@ defmodule Aqua.SupervisorTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Cyfr.Bus.InstanceEvent
 
   setup tags do
@@ -37,14 +39,15 @@ defmodule Aqua.SupervisorTest do
 
   test "the acting opening is recovered at the start, and each new opening once its scan runs" do
     test = self()
-    {:ok, open} = Arca.ControlPlane.owner()
+    open = Instances.a()
+    assert Arca.ControlPlane.owner?(open, open.activation)
 
-    # The real recovery, reported: the activation it was asked for and
-    # what it answered, a scan that ran (`:ok`) or one its activation did
-    # not act for (`:not_owner`).
-    recover = fn activation ->
-      answer = Aqua.Runner.recover_all(activation)
-      send(test, {:recovered, activation, answer})
+    # The real recovery, reported: the opening it was asked for and what
+    # it answered, a scan that ran (`:ok`) or one whose opening did not
+    # act (`:not_owner`).
+    recover = fn instance ->
+      answer = Aqua.Runner.recover_all(instance)
+      send(test, {:recovered, instance, answer})
       answer
     end
 
@@ -53,29 +56,29 @@ defmodule Aqua.SupervisorTest do
     settled!(recovery)
 
     # The opening already recovered, announced again: nothing more.
-    instance = %Prima.Instance{id: Prima.Instance.new_id(), activation: open}
-    announce!(:opened, instance)
-    refute_receive {:recovered, _activation, _again}, 200
+    announce!(:opened, open)
+    refute_receive {:recovered, _instance, _again}, 200
 
     # An opening announced while it does not act (still waiting for its
     # lease, or ended at once): its scan does not run, and nothing is
     # recorded, so its next announcement scans again.
-    next = %{instance | activation: Prima.Instance.new_activation()}
-    announce!(:closed, instance)
-    announce!(:opened, next)
-    assert_receive {:recovered, activation, :not_owner}, 5_000
-    assert activation == next.activation
+    waiting = %Prima.Instance{
+      id: Prima.Instance.new_id(),
+      activation: Prima.Instance.new_activation()
+    }
+
+    announce!(:opened, waiting)
+    assert_receive {:recovered, ^waiting, :not_owner}, 5_000
     settled!(recovery)
 
-    announce!(:opened, next)
-    assert_receive {:recovered, activation, :not_owner}, 5_000
-    assert activation == next.activation
+    announce!(:opened, waiting)
+    assert_receive {:recovered, ^waiting, :not_owner}, 5_000
   end
 
   defp announce!(kind, instance),
-    do: :ok = Cyfr.Bus.broadcast_global(Cyfr.Bus.instances(), InstanceEvent.new(kind, instance))
+    do: :ok = Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), InstanceEvent.new(kind, instance))
 
   # The recovery has heard its scan's answer.
   defp settled!(recovery),
-    do: Prima.Test.Wait.wait_until(fn -> :sys.get_state(recovery).running == nil end, 5_000)
+    do: Prima.Test.Wait.wait_until(fn -> :sys.get_state(recovery).running == %{} end, 5_000)
 end

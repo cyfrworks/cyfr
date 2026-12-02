@@ -24,6 +24,8 @@ defmodule Aqua.SeedContractTest do
   """
   use ExUnit.Case, async: true
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Hands
 
   @seed Path.expand("../../../../seed/aqua", __DIR__)
@@ -480,7 +482,10 @@ defmodule Aqua.SeedContractTest do
         body
       end
 
-    Enum.join([soul_body(), Aqua.Prompt.briefing(true, true, false, true) | scrolls], "\n")
+    Enum.join(
+      [soul_body(), Aqua.Prompt.briefing(Instances.a(), true, true, false, true) | scrolls],
+      "\n"
+    )
   end
 
   # `entry(action: "search")` is how a body teaches `entry.search`.

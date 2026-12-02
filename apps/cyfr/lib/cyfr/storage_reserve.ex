@@ -62,6 +62,7 @@ defmodule Cyfr.StorageReserve do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   require Logger
 
@@ -72,16 +73,22 @@ defmodule Cyfr.StorageReserve do
   @type refusal :: :not_found | :not_writable | :no_free_space_reading
 
   @doc """
-  Start the monitor. Every option defaults to this member's configuration:
-  `:bytes` (`storage_reserve_bytes`), `:directory`
-  (`storage_reserve_path`, nil for none), `:roots`
-  (`Arca.StorageReserve.local_roots/0`), `:disk` (the filesystem's
-  module, `Cyfr.StorageReserve.Disk`), `:interval` (5 s; `:infinity`
-  polls only on `poll/1`) and `:name`.
+  Start the monitor of the opening `:instance` (required), whose latch it
+  settles (`Arca.StorageReserve.put/1`, one latch for the server). Every other option defaults to
+  this server's configuration: `:bytes` (`storage_reserve_bytes`),
+  `:directory` (`storage_reserve_path`, nil for none), `:roots` (the
+  opening's, `Arca.StorageReserve.local_roots/1`), `:disk` (the
+  filesystem's module, `Cyfr.StorageReserve.Disk`), `:interval` (5 s;
+  `:infinity` polls only on `poll/1`) and `:name` (by default registered
+  under the opening, `Arca.Instance.via/2`).
   """
   @spec start_link(keyword()) :: GenServer.on_start()
-  def start_link(opts \\ []) do
-    {name, opts} = Keyword.pop(opts, :name, __MODULE__)
+  def start_link(opts) do
+    %Prima.Instance{} = instance = Keyword.fetch!(opts, :instance)
+
+    {name, opts} =
+      Keyword.pop_lazy(opts, :name, fn -> Arca.Instance.via(instance, __MODULE__) end)
+
     GenServer.start_link(__MODULE__, opts, name: name)
   end
 
@@ -91,14 +98,17 @@ defmodule Cyfr.StorageReserve do
 
   @doc "Read the free space now and settle the latch, answering it."
   @spec poll(GenServer.server()) :: Arca.StorageReserve.state()
-  def poll(server \\ __MODULE__), do: GenServer.call(server, :poll)
+  def poll(server), do: GenServer.call(server, :poll)
 
   @impl true
   def init(opts) do
+    instance = Keyword.fetch!(opts, :instance)
+
     state = %{
+      instance: instance,
       bytes: Keyword.get_lazy(opts, :bytes, &configured_bytes/0),
       directory: Keyword.get_lazy(opts, :directory, &configured_directory/0),
-      roots: Keyword.get_lazy(opts, :roots, &Arca.StorageReserve.local_roots/0),
+      roots: Keyword.get_lazy(opts, :roots, fn -> Arca.StorageReserve.local_roots(instance) end),
       disk: Keyword.get(opts, :disk, Cyfr.StorageReserve.Disk),
       interval: Keyword.get(opts, :interval, @poll_ms),
       latch: nil

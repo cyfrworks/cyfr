@@ -151,7 +151,7 @@ defmodule Opus.StepSpansTest do
 
   test "the upstream is stopped and the athanor's environment restored when a run fails or times out" do
     test = self()
-    base_path = Application.get_env(:arca, :base_path)
+    storage = Application.get_env(:arca, :test_storage)
     seed_path = Application.get_env(:arca, :seed_path)
 
     failing = fn %{upstream: server} ->
@@ -178,7 +178,7 @@ defmodule Opus.StepSpansTest do
     assert_received {:upstream, server}
     refute Process.alive?(server), "a run that timed out left its upstream running"
 
-    assert Application.get_env(:arca, :base_path) == base_path
+    assert Application.get_env(:arca, :test_storage) == storage
     assert Application.get_env(:arca, :seed_path) == seed_path
   end
 
@@ -251,7 +251,11 @@ defmodule Opus.StepSpansTest do
     assert_received {:mix_shell, :info, [table]}
     assert table =~ "3 model steps on #{@stub} after 1 warmup, mode attached"
     assert table =~ ~r/^commit: [0-9a-f]{40}( with uncommitted changes)?$/m
-    assert table =~ "storage: #{inspect(Arca.Storage.configured_adapter())}"
+    # The adapter of the suite's CYFR, whose storage the bench's run is bound to.
+    adapter =
+      Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), &Arca.Storage.configured_adapter/0)
+
+    assert table =~ "storage: #{inspect(adapter)}"
     assert table =~ "upstream: 4 one-byte fetches, 4 with the key attached"
 
     for measure <- ["admission", "first delta", "time to first delta", "completion", "total"],

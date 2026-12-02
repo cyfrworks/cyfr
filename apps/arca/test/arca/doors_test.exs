@@ -14,7 +14,7 @@ defmodule Arca.DoorsTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    {:ok, actor: Prima.Actor.system()}
+    {:ok, actor: Arca.Test.Actor.platform()}
   end
 
   defp ident(seed), do: "per_" <> Prima.Digest.sha256_hex("door-" <> seed)
@@ -31,7 +31,11 @@ defmodule Arca.DoorsTest do
 
   describe "who may ask" do
     test "an athanor-scoped actor is refused, before any query", %{actor: system} do
-      tenant = %Prima.Actor{athanor_id: "ath_doors_#{System.unique_integer([:positive])}"}
+      tenant = %Prima.Actor{
+        instance: Arca.Test.Actor.instance(),
+        athanor_id: "ath_doors_#{System.unique_integer([:positive])}"
+      }
+
       handler = "doors-not-platform-#{System.unique_integer([:positive])}"
       parent = self()
 
@@ -311,7 +315,7 @@ defmodule Arca.DoorsTest do
 
       assert {:error, :not_platform} =
                Doors.allow_unless_denied(
-                 %Prima.Actor{athanor_id: "ath_doors"},
+                 %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: "ath_doors"},
                  {"identifier", ident("unless-tenant")},
                  %{}
                )
@@ -360,7 +364,7 @@ defmodule Arca.DoorsRaceTest do
   alias Ecto.Adapters.SQL.Sandbox
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   setup do
     value = "per_" <> Prima.Digest.sha256_hex("door-race-#{System.unique_integer()}")

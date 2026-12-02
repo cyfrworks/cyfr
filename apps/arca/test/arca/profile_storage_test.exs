@@ -54,7 +54,7 @@ defmodule Arca.ProfileStorageTest do
     test "revokes the source's live profiles in the actor's athanor, and answers them", %{
       athanor: athanor
     } do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
       {:ok, owner} = Writers.put_profile(attrs(athanor, %{}))
 
       {:ok, blocked} =
@@ -85,7 +85,11 @@ defmodule Arca.ProfileStorageTest do
     end
 
     test "an actor with no athanor is refused before any query" do
-      assert {:error, :no_athanor} = ProfileStorage.revoke_for_source(%Prima.Actor{}, @source_ref)
+      assert {:error, :no_athanor} =
+               ProfileStorage.revoke_for_source(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance()},
+                 @source_ref
+               )
     end
 
     @tag :capture_log
@@ -93,13 +97,13 @@ defmodule Arca.ProfileStorageTest do
       Arca.Repo.query!("ALTER TABLE profiles RENAME TO profiles_unavailable")
 
       assert {:error, :database_error} =
-               ProfileStorage.revoke_for_source(Prima.Actor.in_athanor(athanor), @source_ref)
+               ProfileStorage.revoke_for_source(Arca.Test.Actor.in_athanor(athanor), @source_ref)
     end
   end
 
   describe "transition/4" do
     test "moves a profile only along the table, and never out of revoked", %{athanor: athanor} do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
 
       for {from, to, answer} <- [
             {"active", "needs_consent", :ok},
@@ -125,7 +129,7 @@ defmodule Arca.ProfileStorageTest do
     test "a revoked profile is not reactivated by any source the caller names", %{
       athanor: athanor
     } do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
       profile = profile!(athanor, "revoked")
 
       for from <- [:any, "revoked", ["needs_consent", "revoked"], ["active"], []] do
@@ -137,7 +141,7 @@ defmodule Arca.ProfileStorageTest do
     end
 
     test "writes only while the row holds a status the caller named", %{athanor: athanor} do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
       profile = profile!(athanor, "needs_consent")
 
       # Revoked by another writer after the caller read it active.
@@ -152,9 +156,9 @@ defmodule Arca.ProfileStorageTest do
     test "an unknown status, another athanor's row and a missing row change nothing", %{
       athanor: athanor
     } do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
       profile = profile!(athanor, "active")
-      other = Prima.Actor.in_athanor("#{athanor}_other")
+      other = Arca.Test.Actor.in_athanor("#{athanor}_other")
 
       assert {:error, :illegal_transition} =
                ProfileStorage.transition(actor, profile.id, "active", "bogus")
@@ -166,7 +170,12 @@ defmodule Arca.ProfileStorageTest do
                ProfileStorage.transition(actor, "prof_missing", "active", "needs_consent")
 
       assert {:error, :no_athanor} =
-               ProfileStorage.transition(%Prima.Actor{}, profile.id, "active", "revoked")
+               ProfileStorage.transition(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance()},
+                 profile.id,
+                 "active",
+                 "revoked"
+               )
 
       assert {:ok, %{status: "active"}} = ProfileStorage.get(actor, profile.id)
     end
@@ -177,7 +186,7 @@ defmodule Arca.ProfileStorageTest do
 
       assert {:error, :database_error} =
                ProfileStorage.transition(
-                 Prima.Actor.in_athanor(athanor),
+                 Arca.Test.Actor.in_athanor(athanor),
                  "prof_any",
                  :any,
                  "needs_consent"
@@ -189,7 +198,7 @@ defmodule Arca.ProfileStorageTest do
     test "revokes from any status, naming the person, a removal's revocation among them", %{
       athanor: athanor
     } do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
 
       for status <- ["active", "needs_consent", "revoked"] do
         profile = profile!(athanor, status)
@@ -206,7 +215,7 @@ defmodule Arca.ProfileStorageTest do
     test "a row already revoked keeps its stamp: the person's own is left as it is, a " <>
            "removal's names the person",
          %{athanor: athanor} do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
 
       own = profile!(athanor, "active")
       assert :ok = ProfileStorage.revoke_by_person(actor, own.id)
@@ -225,17 +234,23 @@ defmodule Arca.ProfileStorageTest do
     test "another athanor's row, a missing row and no athanor change nothing", %{
       athanor: athanor
     } do
-      actor = Prima.Actor.in_athanor(athanor)
+      actor = Arca.Test.Actor.in_athanor(athanor)
       profile = profile!(athanor, "active")
 
       assert {:error, :not_found} =
                ProfileStorage.revoke_by_person(
-                 Prima.Actor.in_athanor("#{athanor}_other"),
+                 Arca.Test.Actor.in_athanor("#{athanor}_other"),
                  profile.id
                )
 
       assert {:error, :not_found} = ProfileStorage.revoke_by_person(actor, "prof_missing")
-      assert {:error, :no_athanor} = ProfileStorage.revoke_by_person(%Prima.Actor{}, profile.id)
+
+      assert {:error, :no_athanor} =
+               ProfileStorage.revoke_by_person(
+                 %Prima.Actor{instance: Arca.Test.Actor.instance()},
+                 profile.id
+               )
+
       assert {:ok, %{status: "active", revoked_by: nil}} = ProfileStorage.get(actor, profile.id)
     end
   end

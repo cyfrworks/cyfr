@@ -32,12 +32,13 @@ defmodule Cyfr.ChainTest do
     TwoServices.watch!()
 
     test_path = Path.join(System.tmp_dir!(), "runtime_chain_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     # A person running a reagent: its runs are interactive, as the
     # grants this file seeds admit.
     ctx = %Context{
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "chain_test_user_#{:rand.uniform(100_000)}",
       athanor_id: Sanctum.TestContext.athanor_id(),
       scope: :athanor,
@@ -73,9 +74,9 @@ defmodule Cyfr.ChainTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     Cyfr.Test.Sandbox.stop_work_on_exit()
@@ -332,7 +333,7 @@ defmodule Cyfr.ChainTest do
       id = Prima.UUID7.generate_id("vlt")
       aad = Sanctum.CipherAAD.vault_entry(ctx.athanor_id, id, "")
       {:ok, json} = Sanctum.Vault.Payload.encode_material(%{"api_key" => "sk-gone"}, nil)
-      {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+      {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
       {:ok, entry} =
         Arca.VaultStorage.put(Sanctum.Context.actor(ctx), %{
@@ -636,6 +637,7 @@ defmodule Cyfr.ChainTest do
 
       {:ok, %{attempt: root_attempt}} =
         Arca.Execution.admit(
+          ctx.instance,
           %{
             id: "exec_charge_root_#{System.unique_integer([:positive])}",
             reference: "r:local.root:1.0.0",
@@ -646,7 +648,7 @@ defmodule Cyfr.ChainTest do
           },
           reservation: %{budget_id: auth.budget.id, cap: 1},
           grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-          verify: &Sanctum.ExecutionStanding.verify/1
+          verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
         )
 
       charge = %{
@@ -701,6 +703,7 @@ defmodule Cyfr.ChainTest do
 
       {:ok, %{attempt: root_attempt}} =
         Arca.Execution.admit(
+          ctx.instance,
           %{
             id: "exec_hold_root_#{System.unique_integer([:positive])}",
             reference: "r:local.root:1.0.0",
@@ -711,7 +714,7 @@ defmodule Cyfr.ChainTest do
           },
           reservation: %{budget_id: auth.budget.id, cap: 2},
           grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-          verify: &Sanctum.ExecutionStanding.verify/1
+          verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
         )
 
       child_id = Prima.UUID7.execution_id()

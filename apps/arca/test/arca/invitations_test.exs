@@ -25,10 +25,10 @@ defmodule Arca.InvitationsTest do
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     athanor = "ath_inv_#{System.unique_integer([:positive])}"
-    {:ok, in_athanor: Prima.Actor.in_athanor(athanor), actor: Prima.Actor.system()}
+    {:ok, in_athanor: Arca.Test.Actor.in_athanor(athanor), actor: Arca.Test.Actor.platform()}
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
   defp person, do: "usr_inv_#{System.unique_integer([:positive])}"
   defp code_hash, do: Prima.Digest.sha256_hex(:crypto.strong_rand_bytes(32))
 
@@ -359,7 +359,7 @@ defmodule Arca.InvitationsOwnerTest do
     {:ok, slot: slot}
   end
 
-  defp server, do: Prima.Actor.system()
+  defp server, do: Arca.Test.Actor.platform()
 
   defp ran(test) do
     send(test, :also_ran)

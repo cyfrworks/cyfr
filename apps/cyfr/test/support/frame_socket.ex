@@ -36,7 +36,8 @@ defmodule Cyfr.Test.FrameSocket do
             path: path,
             client_ip: "127.0.0.1",
             entry: :loopback,
-            request_id: request_id
+            request_id: request_id,
+            instance: Arca.Test.SuiteBoot.instance()
           })
 
         loop(test, state)

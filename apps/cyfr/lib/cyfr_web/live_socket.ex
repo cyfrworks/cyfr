@@ -3,59 +3,69 @@
 
 defmodule CyfrWeb.LiveSocket do
   @moduledoc """
-  The console's LiveView socket, mounted at `/live`: `Phoenix.LiveView.Socket`
-  with two refusals. Once this node drains (`drain/0`), every connect is
-  refused, on a new connection or on one already open. And a connect is
-  admitted as a request is (`CyfrWeb.Ingress.admit_connect/1`: its
-  listener, its `:uri`'s host, then a ticket of that CYFR's gate the
-  socket's process holds for its life), or refused, as its upgrade's
-  request was before the endpoint read its cookie. The socket keeps the
-  instance it was admitted for (`:instance` in its assigns).
+  The console's LiveView socket, mounted at `/live`: LiveView's own
+  socket (`Phoenix.LiveView.Socket`'s channels, connect and id) with two
+  refusals. A connect is admitted as a request is
+  (`CyfrWeb.Ingress.admit_connect/1`: its listener, its `:uri`'s host,
+  then a ticket of that CYFR's gate the socket's process holds for its
+  life), or refused, as its upgrade's request was before the endpoint
+  read its cookie. And once that CYFR drains (`drain/1`), every connect to
+  it is refused, on a new connection or on one already open.
 
-  A graceful stop marks the drain before the endpoint stops accepting
-  (`Cyfr.Application.prep_stop/1`). Closing the listening port refuses a
+  The socket hands the instance it was admitted for to every LiveView it
+  mounts, as `:instance` in the `connect_info` LiveView builds each one's
+  socket from (`CyfrWeb.Ingress.instance!/1` reads it): a transport
+  socket's assigns never reach a LiveView, so the connect info is the one
+  way through. That is why this module uses `Phoenix.Socket` itself and
+  declares LiveView's two channels, as `Phoenix.LiveView.Socket.__using__/1`
+  does, rather than `use` it: the `use` hands LiveView's connect the
+  connect info as the transport gave it.
+
+  A graceful stop marks each open CYFR draining before the endpoint stops
+  accepting (`Cyfr.Application.prep_stop/1`). Closing the listening port refuses a
   new connection, but the connections already open stay open through the
   drain, idle keep-alive ones included. With every
   connect refused here too, a tab that rejoins reaches another member or
   the restarted server, never the node that is stopping.
   """
 
-  use Phoenix.LiveView.Socket
+  use Phoenix.Socket
+  use Prima.InstanceParticipant
 
-  # Read on every connect, written once per stop: a persistent term costs
-  # the read nothing, and the write happens when the node is going away.
-  @draining {__MODULE__, :draining}
+  alias Cyfr.Instances.Registry, as: Openings
 
-  # `Phoenix.Socket`'s connect callback, overriding the default the `use`
-  # defines; LiveView's own connect runs after it on an `{:ok, socket}`.
-  # Left without `@impl`: the `use` defines `id/1` without one, and a
-  # module that marks one callback must mark them all.
-  def connect(_params, socket, connect_info) do
-    with false <- draining?(),
-         {:ok, instance} <- CyfrWeb.Ingress.admit_connect(connect_info) do
-      {:ok, Phoenix.Socket.assign(socket, :instance, instance)}
+  channel "lvu:*", Phoenix.LiveView.UploadChannel
+  channel "lv:*", Phoenix.LiveView.Channel
+
+  @impl Phoenix.Socket
+  def connect(params, socket, connect_info) do
+    with {:ok, instance} <- CyfrWeb.Ingress.admit_connect(connect_info),
+         false <- draining?(instance) do
+      Phoenix.LiveView.Socket.connect(
+        params,
+        Phoenix.Socket.assign(socket, :instance, instance),
+        Map.put(connect_info, :instance, instance)
+      )
     else
-      _draining_or_refused -> :error
+      _refused_or_draining -> :error
     end
   end
 
+  @impl Phoenix.Socket
+  defdelegate id(socket), to: Phoenix.LiveView.Socket
+
   @doc """
-  Mark this node draining: from here on every connect is refused. Nothing
-  clears the mark while the node stops; the application's start clears it
-  (`undrain/0`), so a stop and a start in one VM do not leave `/live`
-  refusing.
+  Mark `instance`'s opening draining: from here on every connect to it is
+  refused. The mark is a row of the openings' registry keyed by the CYFR's
+  id and holding its activation, so it ends with this server, and a later
+  opening of the CYFR, under another activation, is not draining.
   """
-  @spec drain() :: :ok
-  def drain, do: :persistent_term.put(@draining, true)
+  @spec drain(Prima.Instance.t()) :: :ok
+  def drain(%Prima.Instance{id: id, activation: activation}),
+    do: Openings.put_meta({:draining, id}, activation)
 
-  @doc "Clear the drain mark: `Cyfr.Application.start/2` calls it before the endpoint starts."
-  @spec undrain() :: :ok
-  def undrain do
-    _existed = :persistent_term.erase(@draining)
-    :ok
-  end
-
-  @doc "Whether this node is draining (`drain/0`), and so refuses every connect."
-  @spec draining?() :: boolean()
-  def draining?, do: :persistent_term.get(@draining, false)
+  @doc "Whether `instance`'s opening is draining (`drain/1`), and so refuses every connect."
+  @spec draining?(Prima.Instance.t()) :: boolean()
+  def draining?(%Prima.Instance{id: id, activation: activation}),
+    do: Openings.meta({:draining, id}) == {:ok, activation}
 end

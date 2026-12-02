@@ -130,7 +130,7 @@ defmodule Arca.DataTest do
     end
 
     test "a Prima contract struct stays that struct, and its fields are projected" do
-      actor = %Prima.Actor{Prima.Actor.system() | request_id: user()}
+      actor = %Prima.Actor{Arca.Test.Actor.platform() | request_id: user()}
       projected = Arca.Data.project({:ok, actor})
 
       assert {:ok, %Prima.Actor{} = kept} = projected

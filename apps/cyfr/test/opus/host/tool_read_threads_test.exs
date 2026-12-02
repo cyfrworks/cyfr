@@ -66,7 +66,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
       with id when is_binary(id) <- args["gone"] do
         actor = Sanctum.Context.actor(ctx)
         {:ok, _released} = Arca.ExecutionPayloads.release(actor, [id])
-        {:ok, 1} = Arca.Execution.delete_ids([id], athanor_id: ctx.athanor_id)
+        {:ok, 1} = Arca.Execution.delete_ids(ctx.instance, [id], athanor_id: ctx.athanor_id)
       end
 
       {:ok, %{"threads" => threads}}
@@ -110,7 +110,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
     test_path =
       Path.join(System.tmp_dir!(), "tool_read_threads_#{System.unique_integer([:positive])}")
 
-    previous = Application.get_env(:arca, :base_path)
+    previous = Application.get_env(:arca, :test_storage)
     ctx = Sanctum.TestContext.local(:api)
 
     on_exit(fn ->
@@ -118,11 +118,11 @@ defmodule Opus.Host.ToolReadThreadsTest do
       File.rm_rf!(test_path)
 
       if previous,
-        do: Application.put_env(:arca, :base_path, previous),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, previous),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     for name <- ["tool-flow-caller", "tool-flow-target"] do
       {:ok, _} =
@@ -155,6 +155,8 @@ defmodule Opus.Host.ToolReadThreadsTest do
 
     {:ok, ctx: ctx, server: server}
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp stub!(ctx, server, answer) do
     {:ok, stub} = ServerStub.start(ctx, server, self(), answer)
@@ -256,7 +258,7 @@ defmodule Opus.Host.ToolReadThreadsTest do
   defp read_threads(fixture) do
     {:ok, threads} =
       Arca.Execution.read_threads(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
         fixture.execution_id
       )
 
@@ -266,14 +268,16 @@ defmodule Opus.Host.ToolReadThreadsTest do
   defp join!(fixture, threads) do
     :ok =
       Arca.Execution.join_threads(
-        Prima.Actor.in_athanor(fixture.athanor_id),
+        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
         fixture.execution_id,
         threads
       )
   end
 
   defp denials(fixture) do
-    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
+    {:ok, rows} =
+      Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
+
     Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
 

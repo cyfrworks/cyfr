@@ -1107,7 +1107,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     sampler = sample(&Arca.DecisionLog.writers/0)
     # Back to back, so the burst never passes between two renewals.
     renewer = renew_every(10)
-    actor = Prima.Actor.in_athanor("ath_test")
+    actor = Arca.Test.Actor.in_athanor("ath_test")
 
     1..200
     |> Task.async_stream(fn i -> audited_call(actor, prefix <> "#{i}") end,

@@ -132,11 +132,11 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
     ctx = %{Sanctum.TestContext.local() | athanor_id: athanor.id}
 
     base = Path.join(System.tmp_dir!(), "shell_grant_#{System.unique_integer([:positive])}")
-    original_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    original_path = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, original_path)
+      Application.put_env(:arca, :test_storage, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
     end)
@@ -194,7 +194,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
       })
 
     acknowledged!(ctx)
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   # The rows these fixtures write are the registry's, as a commit would
@@ -330,9 +330,18 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
            "panel, which reads it under the person's own athanor",
          %{conn: conn, ctx: ctx, user: user} do
       {:ok, plans} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-      {:ok, team} = Sanctum.SharedThreads.create(user.user_id, "Team")
+
+      {:ok, team} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Team")
+
       stranger = test_user()
-      {:ok, theirs} = Sanctum.SharedThreads.create(stranger.user_id, "Not the person's")
+
+      {:ok, theirs} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          stranger.user_id,
+          "Not the person's"
+        )
 
       view = shell!(conn)
       {panel, chat} = overlays!(view)

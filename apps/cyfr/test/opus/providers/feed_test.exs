@@ -21,8 +21,8 @@ defmodule Opus.Providers.FeedTest do
   reagent is real.
   """
 
-  # Takes a slot through `Arca.ControlPlane` (the process-wide standing
-  # record) for the ownership cases, which restore it.
+  # Takes a slot through `Arca.ControlPlane` (the suite's CYFR's cached
+  # standing) for the ownership cases, which restore it.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
@@ -50,19 +50,12 @@ defmodule Opus.Providers.FeedTest do
     "required" => ["price"]
   }
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   setup do
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!()
 
     test_path = Path.join(System.tmp_dir!(), "feed_tool_#{System.unique_integer([:positive])}")
-    keys = [cyfr: :locus_runtime_workers, arca: :base_path]
+    keys = [cyfr: :locus_runtime_workers, arca: :test_storage]
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
     Application.put_env(
@@ -71,7 +64,7 @@ defmodule Opus.Providers.FeedTest do
       ScriptedWorker.workers(@reference, prev[{:cyfr, :locus_runtime_workers}])
     )
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     ctx = Sanctum.TestContext.local(:prism)
 
     on_exit(fn ->
@@ -381,7 +374,7 @@ defmodule Opus.Providers.FeedTest do
       assert {:ok, %{default: 1_000}} =
                Cyfr.Platform.Settings.Roster.fetch("max_feeds_per_athanor")
 
-      assert {:ok, 1_000} = Arca.PlatformSettings.effective("max_feeds_per_athanor")
+      assert {:ok, 1_000} = Arca.PlatformSettings.effective(ctx.instance, "max_feeds_per_athanor")
 
       Cyfr.Test.Settings.put("max_feeds_per_athanor", 1)
       assert {:ok, _} = call(ctx, bind_args("feed-1"))
@@ -480,7 +473,7 @@ defmodule Opus.Providers.FeedTest do
          %{ctx: ctx, actor: actor} do
       {:ok, %{binding: btc}} = call(ctx, bind_args("btc"))
       {:ok, %{binding: eth}} = call(ctx, bind_args("eth"))
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(ctx.instance)
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, eth)
       {:ok, _envelope} = Feeds.accept(ctx, eth, 1, %{"price" => 9_876.5}, slot)
 
@@ -757,7 +750,13 @@ defmodule Opus.Providers.FeedTest do
       script!([%{"price" => 2.0}])
       watch_feeds(actor)
       {:ok, %{binding: id}} = call(ctx, bind_args("btc"))
-      other = Prima.Actor.in_athanor("ath_feed_other_#{System.unique_integer([:positive])}")
+
+      other =
+        Prima.Actor.in_athanor(
+          ctx.instance,
+          "ath_feed_other_#{System.unique_integer([:positive])}"
+        )
+
       test = self()
 
       stranger =
@@ -789,7 +788,7 @@ defmodule Opus.Providers.FeedTest do
       assert_receive {:scripted_probe, worker, _execution_id}, 10_000
 
       # A later claim's result is accepted while the press runs.
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(ctx.instance)
       {:ok, 2} = CronSchedule.claim_feed_seq(actor, id)
       {:ok, _envelope} = Feeds.accept(ctx, id, 2, %{"price" => 2.0}, slot)
 
@@ -822,7 +821,7 @@ defmodule Opus.Providers.FeedTest do
       refute_received %FeedPublished{}
 
       assert {:ok, %{status: "deleted", feed_result_seq: 0, feed_result: nil}} =
-               CronSchedule.get_for_daemon(id)
+               CronSchedule.get_for_daemon(ctx.instance, id)
     end
 
     test "a stale member's accepted-looking result broadcasts nothing", %{ctx: ctx, actor: actor} do
@@ -860,7 +859,7 @@ defmodule Opus.Providers.FeedTest do
       {:ok, _} = call(ctx, bind_args("eth"))
       assert {:ok, []} = Feeds.latest(ctx, "btc")
 
-      {:ok, slot} = Arca.ControlPlane.member_slot()
+      {:ok, slot} = Arca.ControlPlane.member_slot(ctx.instance)
       {:ok, 1} = CronSchedule.claim_feed_seq(actor, id)
       {:ok, accepted} = Feeds.accept(ctx, id, 1, %{"price" => 4.0}, slot)
 
@@ -1009,6 +1008,7 @@ defmodule Opus.Providers.FeedTest do
 
     %Opus.Record{
       id: event["execution_id"],
+      instance: actor.instance,
       athanor_id: actor.athanor_id,
       user_id: "local|local|vector",
       reference: event["reference"],
@@ -1200,16 +1200,11 @@ defmodule Opus.Providers.FeedTest do
   # slot: the umbrella's test configuration runs none, which would leave a
   # write's live check nothing to check. Restored when the case ends.
   defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    instance = Arca.Test.SuiteBoot.instance()
+    :ok = Cyfr.Test.Lease.keep!(instance)
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
         else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
@@ -1217,10 +1212,9 @@ defmodule Opus.Providers.FeedTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-feed-tool-#{System.unique_integer([:positive])}"
-    activation = Arca.Test.SuiteBoot.activation()
-    {:ok, slot} = Arca.ControlPlane.take(node, activation, 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(instance, node, 60_000)
     # An opening acts once declared open: admissions and claims ask it.
-    :ok = Arca.ControlPlane.declare_open(activation)
+    :ok = Arca.ControlPlane.declare_open(instance)
     slot
   end
 

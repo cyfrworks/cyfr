@@ -15,16 +15,17 @@ defmodule PrismWeb.Athanors do
 
   @doc "The label for an athanor, to the person `ctx` names."
   @spec label(map(), Sanctum.Context.t() | nil) :: String.t()
-  def label(%{id: id, name: name}, %{user_id: user_id}) when is_binary(user_id) do
-    if Users.own_athanor?(user_id, id), do: "You", else: name
+  def label(%{id: id, name: name}, %{instance: instance, user_id: user_id})
+      when is_binary(user_id) do
+    if Users.own_athanor?(instance, user_id, id), do: "You", else: name
   end
 
   def label(%{name: name}, _ctx), do: name
 
   @doc "Whether the athanor is the person's own — the one their panel opens onto."
   @spec own?(map(), Sanctum.Context.t() | nil) :: boolean()
-  def own?(%{id: id}, %{user_id: user_id}) when is_binary(user_id),
-    do: Users.own_athanor?(user_id, id)
+  def own?(%{id: id}, %{instance: instance, user_id: user_id}) when is_binary(user_id),
+    do: Users.own_athanor?(instance, user_id, id)
 
   def own?(_athanor, _ctx), do: false
 end

@@ -38,9 +38,9 @@
 #            switched process as it ships (tests/release-boot/test_seams.exs).
 #            Then the domain address `cyfr access browser domain
 #            --domain cyfr.example.com` writes gives out https://cyfr.example.com
-#            (`Sanctum.shared_address()`), and its loopback listener keeps
+#            (`Sanctum.shared_address/1`), and its loopback listener keeps
 #            the private address the tunnel key `cyfr init` minted names
-#            (`Sanctum.address(:loopback)`), with nothing written for either
+#            (`Sanctum.address/2` of `:loopback`), with nothing written for either
 #            but the test's ports, and its proxy listener answers readiness.
 #
 #   refuses  the same environment with the wildcard CORS allowlist, which a
@@ -390,7 +390,9 @@ schema_read() {
 
 step "schema: the running CYFR's fingerprint over RPC is the one its database records"
 recorded="$(cell_cyfr "$CELL" rpc \
-  '{:ok, value} = Arca.ServerMetaStorage.get(Arca.SchemaFingerprint.key()); IO.puts("CYFR_RECORDED=" <> value)' |
+  '[instance] = Cyfr.Instances.open_instances()
+  {:ok, value} = Arca.Instance.bind(instance, fn -> Arca.ServerMetaStorage.get(instance, Arca.SchemaFingerprint.key()) end)
+  IO.puts("CYFR_RECORDED=" <> value)' |
   sed -n 's/^CYFR_RECORDED=//p')"
 [[ "$recorded" =~ ^[0-9a-f]{64}$ ]] || fail "the database records no schema fingerprint: $recorded"
 running_schema="$(schema_read "$CELL" rpc)"
@@ -468,16 +470,16 @@ ADDRESS="$WORK/address"
 cell_new "$ADDRESS"
 cell_hostname "$ADDRESS" cyfr.example.com
 server_start "$ADDRESS"
-home="$(cell_cyfr "$ADDRESS" rpc 'IO.puts("CYFR_HOME=" <> Sanctum.shared_address())' | sed -n 's/^CYFR_HOME=//p' | tail -1)"
+home="$(cell_cyfr "$ADDRESS" rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("CYFR_HOME=" <> Sanctum.shared_address(instance))' | sed -n 's/^CYFR_HOME=//p' | tail -1)"
 [ "$home" = "https://cyfr.example.com" ] ||
   fail "the CYFR given cyfr.example.com gives out '$home', not https://cyfr.example.com"
-echo "Sanctum.shared_address() -> $home"
+echo "Sanctum.shared_address(instance) -> $home"
 # The private address its tunnel key names, whatever its browser address.
 private="$(private_of "$ADDRESS")" || fail "the CYFR's .env holds no tunnel key cyfr init minted, or no port"
-loopback="$(cell_cyfr "$ADDRESS" rpc 'IO.puts("CYFR_PRIVATE=" <> Sanctum.address(:loopback))' | sed -n 's/^CYFR_PRIVATE=//p' | tail -1)"
+loopback="$(cell_cyfr "$ADDRESS" rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("CYFR_PRIVATE=" <> Sanctum.address(instance, :loopback))' | sed -n 's/^CYFR_PRIVATE=//p' | tail -1)"
 [ "$loopback" = "$private" ] ||
   fail "the CYFR's loopback listener is at '$loopback', not its private address $private"
-echo "Sanctum.address(:loopback) -> $loopback"
+echo "Sanctum.address(instance, :loopback) -> $loopback"
 # The listener its TLS front forwards to, as a front forwards.
 proxied="$(curl -sS -m 10 -o "$ADDRESS/proxied.json" -w '%{http_code}' \
   -H 'host: cyfr.example.com' -H 'x-forwarded-proto: https' -H 'x-forwarded-for: 127.0.0.1' \
@@ -725,14 +727,18 @@ step "the namespace cache keeps its shipped lifetime whatever :namespace_cache_t
 # which compiles that test seam out (tests/release-boot/test_seams.exs holds
 # the others): a build that read the key would cache nothing.
 cached="$(cell_cyfr "$ORIGIN" rpc '
-  {:ok, user} = Sanctum.Tenancy.Users.get("'"$user_id"'")
-  {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, "release-boot-backup")
-  key = {:namespace_slug, "'"$user_id"'"}
-  Application.put_env(:sanctum, :namespace_cache_ttl_ms, 0)
-  :ok = Arca.Cache.invalidate(key)
-  {:ok, slug} = Sanctum.Namespace.lookup_status("'"$user_id"'")
-  IO.puts("CYFR_NAMESPACE_CACHED=" <> to_string(Arca.Cache.get(key) == {:ok, slug}))
-  Application.delete_env(:sanctum, :namespace_cache_ttl_ms)' |
+  [instance] = Cyfr.Instances.open_instances()
+
+  Arca.Instance.bind(instance, fn ->
+    {:ok, user} = Sanctum.Tenancy.Users.get(instance, "'"$user_id"'")
+    {:ok, _} = Sanctum.Tenancy.Users.set_namespace(instance, user, "release-boot-backup")
+    key = {:namespace_slug, "'"$user_id"'"}
+    Application.put_env(:sanctum, :namespace_cache_ttl_ms, 0)
+    :ok = Arca.Cache.invalidate(key)
+    {:ok, slug} = Sanctum.Namespace.lookup_status(instance, "'"$user_id"'")
+    IO.puts("CYFR_NAMESPACE_CACHED=" <> to_string(Arca.Cache.get(key) == {:ok, slug}))
+    Application.delete_env(:sanctum, :namespace_cache_ttl_ms)
+  end)' |
   sed -n 's/^CYFR_NAMESPACE_CACHED=//p' | tail -1)"
 [ "$cached" = true ] ||
   fail "the release did not cache $user_id's namespace for its shipped lifetime with the seam's key set to 0 (answered '$cached')"
@@ -798,14 +804,19 @@ status="$(mcp_status)" || fail "/mcp did not answer"
 echo "the pre-backup session: POST /mcp -> 401"
 
 read_entry="$(cell_cyfr "$COPY" rpc \
-  "IO.puts(\"VAULT=\" <> inspect(Sanctum.VaultReader.unseal_disclosed(\"$athanor_id\", \"restore-proof\")))" |
+  "[instance] = Cyfr.Instances.open_instances()
+  read = Arca.Instance.bind(instance, fn -> Sanctum.VaultReader.unseal_disclosed(instance, \"$athanor_id\", \"restore-proof\") end)
+  IO.puts(\"VAULT=\" <> inspect(read))" |
   sed -n 's/^VAULT=//p')"
 [ "$read_entry" = '{:error, {:entry_unavailable, "needs_reauth"}}' ] ||
   fail "the vault entry was read after a declared restore: $read_entry"
 echo "the vault entry restore-proof: $read_entry"
 
 profiles="$(cell_cyfr "$COPY" rpc \
-  'require Ecto.Query; IO.puts("PROFILES=" <> Enum.join(Arca.Repo.all(Ecto.Query.from(p in Arca.Schemas.Profile, select: p.status)), ","))' |
+  'require Ecto.Query
+  [instance] = Cyfr.Instances.open_instances()
+  statuses = Arca.Instance.bind(instance, fn -> Arca.Repo.all(Ecto.Query.from(p in Arca.Schemas.Profile, select: p.status)) end)
+  IO.puts("PROFILES=" <> Enum.join(statuses, ","))' |
   sed -n 's/^PROFILES=//p')"
 case "$profiles" in
   "" | *active*) fail "a profile stands after a declared restore: ${profiles:-none}" ;;
@@ -887,8 +898,8 @@ step "a database built from another version of the schema is refused as that, be
 # refusal deadline: a release that does not stop on its own is no refusal
 # (`boot_refused`'s rule on 124 and 137).
 staled="$(cell_cyfr "$COPY" eval '[d] = Cyfr.Instances.Configured.held()
-{:ok, :ok} = Arca.Instance.Offline.with_file(Cyfr.Instances.Description.target(d), d.id, fn _instance ->
-  :ok = Arca.ServerMetaStorage.compare_and_put(Arca.SchemaFingerprint.key(), Arca.SchemaFingerprint.current(), "an-older-schema")
+{:ok, :ok} = Arca.Instance.Offline.with_file(Cyfr.Instances.Description.target(d), d.id, fn instance ->
+  :ok = Arca.ServerMetaStorage.compare_and_put(instance, Arca.SchemaFingerprint.key(), Arca.SchemaFingerprint.current(), "an-older-schema")
   %{} = Arca.Repo.query!("ALTER TABLE leases DROP COLUMN release")
   :ok
 end); IO.puts("STALE_SCHEMA=ok")' | grep -c '^STALE_SCHEMA=ok' || true)"
@@ -951,61 +962,66 @@ reserve_holder() {
 RESERVE_FIXTURE="$WORK/reserve.exs"
 cat >"$RESERVE_FIXTURE" <<'ELIXIR'
 fn args ->
-  import Ecto.Query, only: [from: 2]
+  # The one CYFR the cell has open, which every command binds to.
+  [instance] = Cyfr.Instances.open_instances()
 
-  answer = fn map -> "RESERVE=" <> Jason.encode!(map) end
-  call = fn ctx, tool, args -> Sanctum.Gate.call_external(tool, ctx, args) end
+  Arca.Instance.bind(instance, fn ->
+    import Ecto.Query, only: [from: 2]
 
-  case args do
-    ["device", token] ->
-      # The device the person's hello paired with them.
-      {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: :loopback)
+    answer = fn map -> "RESERVE=" <> Jason.encode!(map) end
+    call = fn ctx, tool, args -> Sanctum.Gate.call_external(tool, ctx, args) end
 
-      [client_id] =
-        Arca.Repo.all(
-          from(c in Arca.Schemas.PairedClient,
-            where: c.user_id == ^ctx.user_id and c.source_kind == "device_cert" and c.standing == "active",
-            select: c.id
+    case args do
+      ["device", token] ->
+        # The device the person's hello paired with them.
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback)
+
+        [client_id] =
+          Arca.Repo.all(
+            from(c in Arca.Schemas.PairedClient,
+              where: c.user_id == ^ctx.user_id and c.source_kind == "device_cert" and c.standing == "active",
+              select: c.id
+            )
           )
-        )
 
-      answer.(%{client_id: client_id})
+        answer.(%{client_id: client_id})
 
-    ["remove", root, token, client_id] ->
-      {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: :loopback)
-      remove = %{"action" => "remove", "client_id" => client_id}
+      ["remove", root, token, client_id] ->
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback)
+        remove = %{"action" => "remove", "client_id" => client_id}
 
-      {:error, {:confirmation_required, %{id: id}}} = call.(ctx, "pairing", remove)
-      ref = Prima.Confirmation.ref(id)
+        {:error, {:confirmation_required, %{id: id}}} = call.(ctx, "pairing", remove)
+        ref = Prima.Confirmation.ref(id)
 
-      # The list answers only records of an authority-reducing change.
-      {:ok, %{confirmations: [%{ref: ^ref}]}} =
-        call.(ctx, "confirmation", %{"action" => "pending"})
+        # The list answers only records of an authority-reducing change.
+        {:ok, %{confirmations: [%{ref: ^ref}]}} =
+          call.(ctx, "confirmation", %{"action" => "pending"})
 
-      {release_fixture, _binding} =
-        Code.eval_file(Path.join(root, "tests/release-boot/fixture.exs"))
+        {release_fixture, _binding} =
+          Code.eval_file(Path.join(root, "tests/release-boot/fixture.exs"))
 
-      "FIXTURE=" <> confirmed = release_fixture.(["device_confirm", ref])
-      %{"ok" => %{"state" => "confirmed"}} = Jason.decode!(confirmed)
+        "FIXTURE=" <> confirmed = release_fixture.(["device_confirm", ref])
+        %{"ok" => %{"state" => "confirmed"}} = Jason.decode!(confirmed)
 
-      {:ok, %{standing: standing}} = call.(%{ctx | confirmation_id: id}, "pairing", remove)
-      answer.(%{standing: standing})
+        {:ok, %{standing: standing}} = call.(%{ctx | confirmation_id: id}, "pairing", remove)
+        answer.(%{standing: standing})
 
-    ["note", token] ->
-      {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: :loopback)
+      ["note", token] ->
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: :loopback)
 
-      case call.(ctx, "notes", %{"action" => "keep", "name" => "reserve", "content" => "a note"}) do
-        {:ok, _kept} -> answer.(%{note: "kept"})
-        {:error, %Prima.Refusal{reason: reason}} -> answer.(%{note: inspect(reason)})
-        {:error, reason} -> answer.(%{note: inspect(reason)})
-      end
+        case call.(ctx, "notes", %{"action" => "keep", "name" => "reserve", "content" => "a note"}) do
+          {:ok, _kept} -> answer.(%{note: "kept"})
+          {:error, %Prima.Refusal{reason: reason}} -> answer.(%{note: inspect(reason)})
+          {:error, reason} -> answer.(%{note: inspect(reason)})
+        end
 
-    ["state"] ->
-      answer.(%{state: Arca.StorageReserve.state()})
+      ["state"] ->
+        answer.(%{state: Arca.StorageReserve.state(instance)})
 
-    ["standing", client_id] ->
-      answer.(%{standing: Arca.Repo.get!(Arca.Schemas.PairedClient, client_id).standing})
-  end
+      ["standing", client_id] ->
+        answer.(%{standing: Arca.Repo.get!(Arca.Schemas.PairedClient, client_id).standing})
+    end
+  end)
 end
 ELIXIR
 

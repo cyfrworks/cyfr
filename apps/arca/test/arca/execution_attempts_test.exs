@@ -400,7 +400,7 @@ defmodule Arca.ExecutionAttemptsTest do
           {:ok, _} =
             ExecutionAttempts.takeover(actor, parent.id,
               boot_id: Arca.Test.SuiteBoot.activation(),
-              lease_until: ExecutionAttempts.lease_until(),
+              lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
               grant: :stored,
               verify: &Arca.Test.Actor.admits/1
             )

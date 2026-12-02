@@ -25,7 +25,7 @@ defmodule PrismWeb.CanvasChromeTest do
     base = Path.join(System.tmp_dir!(), "canvas_chrome_#{System.unique_integer([:positive])}")
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
       File.rm_rf(base)
@@ -76,7 +76,7 @@ defmodule PrismWeb.CanvasChromeTest do
       })
 
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     :ok
   end
 

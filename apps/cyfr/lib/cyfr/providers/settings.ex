@@ -81,8 +81,8 @@ defmodule Cyfr.Providers.Settings do
   end
 
   @impl true
-  def handle("settings", %Context{}, %{"action" => "list"}) do
-    case Settings.list() do
+  def handle("settings", %Context{instance: instance}, %{"action" => "list"}) do
+    case Settings.list(instance) do
       {:ok, listing} -> {:ok, Map.put(listing, :count, length(listing.settings))}
       {:error, reason} -> refuse(reason, nil)
     end

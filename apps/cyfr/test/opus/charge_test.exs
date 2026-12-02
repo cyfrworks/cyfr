@@ -28,6 +28,7 @@ defmodule Opus.ChargeTest do
 
     {:ok, %{attempt: root_attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: root_id,
           reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
@@ -38,7 +39,7 @@ defmodule Opus.ChargeTest do
         },
         reservation: %{budget_id: auth.budget.id, cap: 1},
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), &1)
       )
 
     {:ok, ctx: ctx, auth: auth, root_id: root_id, attempt: root_attempt.attempt}
@@ -109,7 +110,7 @@ defmodule Opus.ChargeTest do
     # Another holder keeps one slot of the same budget.
     sibling =
       spawn(fn ->
-        :ok = Sanctum.Authority.guarded_acquire_invoke(auth, "chg_sibling")
+        :ok = Sanctum.Authority.guarded_acquire_invoke(ctx.instance, auth, "chg_sibling")
         send(test, :held)
 
         receive do

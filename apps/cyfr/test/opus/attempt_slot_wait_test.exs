@@ -124,9 +124,9 @@ defmodule Opus.AttemptSlotWaitTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     run_dir = Path.join(System.tmp_dir!(), "slot_wait_#{System.unique_integer([:positive])}")
-    keys = [arca: :base_path, cyfr: :locus_runtime_workers]
+    keys = [arca: :test_storage, cyfr: :locus_runtime_workers]
     previous = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
-    Application.put_env(:arca, :base_path, run_dir)
+    Application.put_env(:arca, :test_storage, {:local, run_dir})
     ctx = Sanctum.TestContext.local(:prism)
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
@@ -218,7 +218,13 @@ defmodule Opus.AttemptSlotWaitTest do
 
       # At the cancel, with every slot still held: nothing was granted.
       assert {{:error, @cancelled}, ^queued} = Task.await(waiter, 10_000)
-      wait_until(fn -> Attempt.whereis(queued) == nil end, 10_000, "the queued attempt stopped")
+
+      wait_until(
+        fn -> Attempt.whereis(instance(), queued) == nil end,
+        10_000,
+        "the queued attempt stopped"
+      )
+
       assert_accounting(held, [sibling], 1)
       assert_slots(%{available: 0, queued: 0})
       assert %{state: "cancelled", claimed_by: nil} = attempt(ctx, queued)
@@ -257,9 +263,9 @@ defmodule Opus.AttemptSlotWaitTest do
 
       # The cancel again, and the stop it ends with delivered again.
       assert {:error, :not_cancellable} = Opus.cancel(ctx, queued)
-      assert :ok = Dispatch.stop(queued)
+      assert :ok = Dispatch.stop(instance(), queued)
       assert_accounting(held, [sibling], 1)
-      assert is_pid(Attempt.whereis(sibling))
+      assert is_pid(Attempt.whereis(instance(), sibling))
 
       # The root's two tasks are the sibling and one more: not one short
       # (the queued task's hold came back), not one over (the sibling's did
@@ -290,7 +296,12 @@ defmodule Opus.AttemptSlotWaitTest do
       # slot goes back instead of starting a runner.
       release_slots!(filler, 1)
       assert {{:error, @cancelled}, ^queued} = Task.await(waiter, 10_000)
-      wait_until(fn -> Attempt.whereis(queued) == nil end, 10_000, "the queued attempt stopped")
+
+      wait_until(
+        fn -> Attempt.whereis(instance(), queued) == nil end,
+        10_000,
+        "the queued attempt stopped"
+      )
 
       wait_until(
         fn -> Slots.status(@slots).available == 1 end,
@@ -301,7 +312,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
 
       # The rest of the cancel finds nothing to stop and releases nothing.
-      assert :ok = Dispatch.stop(queued)
+      assert :ok = Dispatch.stop(instance(), queued)
       assert_accounting(%{held | children: held.children - 1}, [sibling], 1)
       assert_slots(%{available: 1, queued: 0})
 
@@ -325,7 +336,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert {:ok, %{cancelled: true}} = Opus.cancel(ctx, queued)
 
       wait_until(
-        fn -> Attempt.whereis(queued) == nil end,
+        fn -> Attempt.whereis(instance(), queued) == nil end,
         10_000,
         "the cancelled attempt stopped"
       )
@@ -370,11 +381,11 @@ defmodule Opus.AttemptSlotWaitTest do
         "the queued task left the queue with its parent's end"
       )
 
-      assert is_pid(Attempt.whereis(sibling))
+      assert is_pid(Attempt.whereis(instance(), sibling))
       send(handler, :proceed)
 
       wait_until(
-        fn -> Attempt.whereis(sibling) == nil end,
+        fn -> Attempt.whereis(instance(), sibling) == nil end,
         10_000,
         "the sibling's attempt stopped"
       )
@@ -382,7 +393,13 @@ defmodule Opus.AttemptSlotWaitTest do
       # Its row had ended by then: the slot went back, and no runner was
       # started for it.
       assert {{:error, ^ended}, ^queued} = Task.await(waiter, 10_000)
-      wait_until(fn -> Attempt.whereis(queued) == nil end, 10_000, "the queued attempt stopped")
+
+      wait_until(
+        fn -> Attempt.whereis(instance(), queued) == nil end,
+        10_000,
+        "the queued attempt stopped"
+      )
+
       assert %{state: "failed", claimed_by: nil} = attempt(ctx, queued)
       assert_accounting(held, [], 0)
       assert_slots(%{available: 1, queued: 0})
@@ -397,7 +414,12 @@ defmodule Opus.AttemptSlotWaitTest do
          %{ctx: ctx, held: held, sibling: sibling, queued: queued, waiter: waiter} do
       assert Task.shutdown(waiter, :brutal_kill) == nil
 
-      wait_until(fn -> Attempt.whereis(queued) == nil end, 10_000, "the queued attempt stopped")
+      wait_until(
+        fn -> Attempt.whereis(instance(), queued) == nil end,
+        10_000,
+        "the queued attempt stopped"
+      )
+
       assert_accounting(held, [sibling], 1)
       assert_slots(%{available: 0, queued: 0})
       assert %{state: "lapsed", claimed_by: nil} = attempt(ctx, queued)
@@ -429,7 +451,7 @@ defmodule Opus.AttemptSlotWaitTest do
       assert refusal == Slots.refusal(:timeout)
 
       wait_until(
-        fn -> Attempt.whereis(timed_out) == nil end,
+        fn -> Attempt.whereis(instance(), timed_out) == nil end,
         10_000,
         "the timed-out attempt stopped"
       )
@@ -518,6 +540,8 @@ defmodule Opus.AttemptSlotWaitTest do
   # ---------------------------------------------------------------------------
   # Work
   # ---------------------------------------------------------------------------
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   defp input, do: %{"function" => "api#run", "args" => %{}}
 

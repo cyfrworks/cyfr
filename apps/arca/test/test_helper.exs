@@ -22,6 +22,6 @@ end
 
 # The boot identity, the storage roots, the schema check, the sandbox mode
 # and the seeded athanors, as every database app's suite has them.
-Arca.Test.SuiteBoot.boot!(seed: &Arca.Test.Actor.seed_athanors!/0, stand_ins: true)
+Arca.Test.SuiteBoot.boot!(seed: &Arca.Test.Actor.seed_athanors!/1, stand_ins: true)
 
 ExUnit.start(assert_receive_timeout: Prima.Test.Wait.receive_ms())

@@ -17,13 +17,13 @@ defmodule Compendium.AquaTemplate do
   reset or of this status: `cyfr` follows the release at each boot and
   every other pack is the person's (`Compendium.Packs`).
 
-  This module is the seed-side surface: `seed_check/0` (is the
+  This module is the seed-side surface: `seed_check/1` (is the
   install's template well-formed — provisioning fails loud on a mount
-  with no soul), `files/0` (what the seed ships), `status/1` (each unit's
+  with no soul), `files/1` (what the seed ships), `status/1` (each unit's
   provenance, from the overlay), `reset/2` (restore edited copies of
   shipped units and pull shipped units the athanor lacks; athanor-made
   crew members are kept unless `all: true` deletes them too)
-  and `shipped_agent/1` (a seed agent as it runs, which the consent
+  and `shipped_agent/2` (a seed agent as it runs, which the consent
   bootstrap vouches for).
   """
 
@@ -41,9 +41,9 @@ defmodule Compendium.AquaTemplate do
   reason, so an operator who mounted a broken tree learns it at boot, not
   from an empty roster.
   """
-  @spec seed_check() :: :ok | {:error, term()}
-  def seed_check do
-    ctx = Sanctum.system_context()
+  @spec seed_check(Prima.Instance.t()) :: :ok | {:error, term()}
+  def seed_check(%Prima.Instance{} = instance) do
+    ctx = Sanctum.system_context(instance)
 
     with {:ok, _soul} <- seed_soul(ctx),
          {:ok, _crew} <- seed_crew(ctx) do
@@ -58,9 +58,9 @@ defmodule Compendium.AquaTemplate do
   (`Compendium.AquaAgent.seated/2`). `{:error, :not_found}` when the seed
   ships no such agent.
   """
-  @spec shipped_agent(String.t()) :: {:ok, AquaAgent.t()} | {:error, term()}
-  def shipped_agent(name) when is_binary(name) do
-    ctx = Sanctum.system_context()
+  @spec shipped_agent(Prima.Instance.t(), String.t()) :: {:ok, AquaAgent.t()} | {:error, term()}
+  def shipped_agent(%Prima.Instance{} = instance, name) when is_binary(name) do
+    ctx = Sanctum.system_context(instance)
 
     if AquaPath.soul?(name) do
       with {:ok, soul} <- seed_soul(ctx),
@@ -80,9 +80,9 @@ defmodule Compendium.AquaTemplate do
   nothing, and says so in the log — a silent empty list reads as "the
   install ships no files", which is never true.
   """
-  @spec files() :: [[String.t()]]
-  def files do
-    case Arca.list_recursive(Prima.Actor.system(), @seed_prefix) do
+  @spec files(Prima.Instance.t()) :: [[String.t()]]
+  def files(%Prima.Instance{} = instance) do
+    case Arca.list_recursive(Prima.Actor.system(instance), @seed_prefix) do
       {:ok, leaves} ->
         leaves
         |> Enum.map(&Enum.drop(&1, length(@seed_prefix)))
@@ -161,7 +161,7 @@ defmodule Compendium.AquaTemplate do
     Context.require_tenant!(ctx)
     all? = Keyword.get(opts, :all, false)
 
-    with :ok <- seed_check(),
+    with :ok <- seed_check(ctx.instance),
          {:ok, statuses} <- agent_statuses(ctx) do
       statuses
       |> Enum.sort_by(fn {unit, _state} -> unit end)
@@ -190,7 +190,7 @@ defmodule Compendium.AquaTemplate do
   def restore(%Context{} = ctx, unit) do
     Context.require_tenant!(ctx)
 
-    with :ok <- seed_check(),
+    with :ok <- seed_check(ctx.instance),
          {:ok, status} <- Arca.Overlay.unit_status(Sanctum.Context.actor(ctx), unit) do
       case status do
         held_or_offered when held_or_offered in [:shipped, :available] ->

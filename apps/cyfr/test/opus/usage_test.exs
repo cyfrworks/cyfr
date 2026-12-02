@@ -189,6 +189,7 @@ defmodule Opus.UsageTest do
 
   test "the read needs the execute permission, as the declaration says" do
     no_execute = %Sanctum.Context{
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "usage_no_exec",
       athanor_id: Sanctum.TestContext.athanor_id(),
       permissions: MapSet.new([:entry_read]),

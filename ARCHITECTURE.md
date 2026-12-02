@@ -52,16 +52,16 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Prima: shared contracts
 
-- The actor, authority data, operation declarations, refusals and the provider, host and worker behaviours.
+- The actor and its CYFR (`Prima.Instance`), authority data, operation declarations, refusals and the provider, host and worker behaviours.
 - The wire shapes and signing domains more than one part implements, such as the HostAPI and the WorkerAPI; the keeper's protocol is the keeper's own.
 - The pure network policy and the Locus role table (`Prima.LocusRoles`).
 - No persistence, no product policy and no process: its two process modules run under the applications that start them.
 
 ### Arca: persistence
 
-- The repo on one SQLite file, and every schema, query and transaction; nothing above Arca names the adapter.
+- Each open CYFR's file, every call bound to its CYFR or refused (`Arca.Instance`), every schema, query and transaction; nothing above Arca names the adapter.
 - Blobs behind one storage abstraction (`Arca.Storage`), and storage revisions.
-- Leases, the server's lease row, job claims, the cache, retention and the durable outbox (§4.3).
+- Each file's lease row, job claims, the cache, retention and the durable outbox (§4.3).
 - The security rows (§6.2), and the records and files providers.
 
 ### Sanctum: decisions and the gate
@@ -74,7 +74,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Cyfr (Host): the machine
 
-- Supervision, boot, the composition root, and each open CYFR's owner and description (`Cyfr.Instances`).
+- Supervision, boot, the composition root, and each open CYFR's owner (`Cyfr.Instances`).
 - The bus (`Cyfr.Bus`), the telemetry bridge, configuration, the addresses and platform settings (§6.8).
 - The endpoint: the listener that accepted a request is its ingress and address, never a header (`CyfrWeb.Ingress`); the proxy's forwarded host picks the CYFR. `Sanctum.Link` admits tunnel peers.
 - The admission roster of every path an intent enters by (`Cyfr.Admission`) and the boundary catalog (`Cyfr.Boundaries`). *Not built yet:* the local socket and the compositor, which the roster declares and defers.
@@ -185,9 +185,9 @@ The person decides; Sanctum validates, records and checks; and the place that re
 ### 5.1 Tenancy
 
 - The athanor is the one tenancy unit, one person's own, and every person admitted to a CYFR has one there.
-- Tenant identity comes from the authenticated actor, never from a guest's argument, and ownership travels with rows, blobs, events and cache keys.
+- Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events and cache keys; a session cookie counts only where issued.
 - Two widenings cross athanors: a share of a vault entry, which its audience uses only through their own consent and never sees the material of (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
-- A platform administrator holds a capability over the instance, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
+- A platform administrator holds a capability over one CYFR, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
 - A shared thread belongs to no athanor and holds no assistant or execution; every read and write checks the caller's seat (`Sanctum.SharedThreads`).
 - Outsiders learn nothing of an athanor's private resources: for those, anyone but its person gets the answer a missing athanor gets. What a person published is public.
 - Nothing lands in an athanor its person did not accept.
@@ -234,7 +234,7 @@ Only Sanctum reads security rows, and only Sanctum and Arca name the stores that
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying that ownership in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are three numbers kept apart.
+A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying its own CYFR's slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are three numbers kept apart.
 
 ### 6.4 Decision audit
 
@@ -254,7 +254,7 @@ One baseline migration is the schema, and a file opens only under the release an
 
 ### 6.8 Configuration and settings
 
-Configuration is parsed explicitly, an invalid security-relevant value refused, and each CYFR's keyring its own, never derived. The machine's policies are its operator's, set in its environment; a CYFR's, its administrator's settings, whose unreadable store refuses an opening. Beside the private address, the browser address and the link are deployment settings the listeners, exposure and proxy trust follow (`Cyfr.RuntimeConfig`): only the machine's `cyfr` writes them, and the boot refuses a setting that contradicts it.
+Configuration is parsed explicitly, an invalid security-relevant value refused. A CYFR opens from its description (`Cyfr.Instances.Description`): file, storage, own keyring, addresses and link, written only by the machine's `cyfr`, contradictions refused; listeners, exposure and proxy trust follow it. The machine's policies are its operator's, set in its environment; a CYFR's, its administrator's settings, whose unreadable store refuses an opening.
 
 ### 6.9 Backup, runtime and budgets
 

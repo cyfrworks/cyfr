@@ -13,8 +13,14 @@ defmodule CyfrWeb.ServedInstance do
   `:acquire`, a function of the route and the served instance, which may
   answer a refusal or report the route it was asked; it runs in the
   process that asks, a listener's. Its gate's lease stands unless the
-  test gives `:held?`, the countdown the gate asks at each admission. The resolver and the registry are the
-  BEAM's: a test that serves runs with `async: false`.
+  test gives `:held?`, the countdown the gate asks at each admission.
+
+  Sanctum holds the served CYFR's values as an opening hands them over
+  (`Sanctum.open/2`): the suite's own, or what the test's `:values`, a
+  function of them, answers; they are taken back when the test exits. The
+  served CYFR has no file: a request that reaches its rows reaches nothing.
+  The resolver and the registry are the BEAM's: a test that serves runs
+  with `async: false`.
   """
 
   @behaviour Cyfr.Instances.Resolver
@@ -28,13 +34,16 @@ defmodule CyfrWeb.ServedInstance do
 
   @doc """
   Serve one instance, open, for the calling test; answers it. `:acquire`
-  replaces the answer to every route, `:held?` the lease's countdown.
+  replaces the answer to every route, `:held?` the lease's countdown,
+  `:values` the suite's values handed Sanctum for it.
   """
   @spec serve(keyword()) :: Instance.t()
   def serve(opts \\ []) do
     instance = %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
     acquire = Keyword.get(opts, :acquire, fn %Route{}, served -> {:ok, served} end)
     held? = Keyword.get(opts, :held?, fn -> true end)
+    values = Keyword.get(opts, :values, & &1)
+    {:ok, suite} = Sanctum.Values.fetch(Arca.Test.SuiteBoot.instance())
     previous = :persistent_term.get({Resolver, :impl}, :not_installed)
 
     on_exit(fn ->
@@ -43,6 +52,9 @@ defmodule CyfrWeb.ServedInstance do
         module -> :persistent_term.put({Resolver, :impl}, module)
       end
     end)
+
+    on_exit(fn -> Sanctum.close(instance) end)
+    :ok = Sanctum.open(instance, values.(suite))
 
     unless Process.whereis(Cyfr.Instances.Registry),
       do: start_supervised!(Cyfr.Instances.Registry)

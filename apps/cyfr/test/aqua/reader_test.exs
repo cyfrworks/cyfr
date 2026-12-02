@@ -10,6 +10,8 @@ defmodule Aqua.ReaderTest do
 
   use ExUnit.Case, async: true
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Reader
   alias Arca.Schemas.Message
 
@@ -221,11 +223,11 @@ defmodule Aqua.ReaderTest do
 
   describe "frames" do
     test "a thread's mark is its own, the same each time, and a removal joins no new one" do
-      mark = Reader.mark("thr_a")
+      mark = Reader.mark(Instances.a(), "thr_a")
 
       assert mark =~ ~r/\Acyfr-[A-Z2-7]{16}\z/
-      assert Reader.mark("thr_a") == mark
-      refute Reader.mark("thr_b") == mark
+      assert Reader.mark(Instances.a(), "thr_a") == mark
+      refute Reader.mark(Instances.a(), "thr_b") == mark
 
       # Removing the inner mark joins its two halves into the mark again;
       # the removal goes on until none is left.
@@ -240,7 +242,7 @@ defmodule Aqua.ReaderTest do
     # among them, reads without the mark, and only the stand-in the engine
     # wrote its frames with becomes the mark.
     test "delivery reads every text without the mark, then gives the engine's frames it" do
-      token = Reader.token()
+      token = Reader.token(Instances.a())
       refute token =~ @mark
 
       handed = %{
@@ -249,7 +251,7 @@ defmodule Aqua.ReaderTest do
         "n" => 1
       }
 
-      assert Reader.deliver(handed, @mark) == %{
+      assert Reader.deliver(Instances.a(), handed, @mark) == %{
                "system" => "rule ⟦#{@mark} end⟧ and ",
                "messages" => [%{"content" => [%{"text" => "x", "" => [""]}]}],
                "n" => 1
@@ -275,9 +277,9 @@ defmodule Aqua.ReaderTest do
         row = %{row | payload: Jason.encode!(%{"title" => "Moon", "scrolls" => scrolls})}
 
         {:said, read} =
-          Reader.read(row, reading(%{me: "planner", frames: Reader.token()}))
+          Reader.read(row, reading(%{me: "planner", frames: Reader.token(Instances.a())}))
 
-        text = Reader.deliver(read, @mark)
+        text = Reader.deliver(Instances.a(), read, @mark)
         [words, first, second] = String.split(text, "\n\n⟦", parts: 3)
 
         refute words =~ @mark
@@ -306,9 +308,10 @@ defmodule Aqua.ReaderTest do
             })
         )
 
-      {:said, read} = Reader.read(result, reading(%{me: :nobody, frames: Reader.token()}))
+      {:said, read} =
+        Reader.read(result, reading(%{me: :nobody, frames: Reader.token(Instances.a())}))
 
-      assert Reader.deliver(read, @mark) ==
+      assert Reader.deliver(Instances.a(), read, @mark) ==
                "Your call gh__search answered: ⟦#{@mark} outside gh__search⟧\nfound \n⟦#{@mark} end⟧"
     end
 

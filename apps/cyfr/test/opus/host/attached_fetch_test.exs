@@ -425,7 +425,7 @@ defmodule Opus.Host.AttachedFetchTest do
     test_path =
       Path.join(System.tmp_dir!(), "attached_fetch_#{System.unique_integer([:positive])}")
 
-    original_base_path = Application.get_env(:arca, :base_path)
+    original_storage = Application.get_env(:arca, :test_storage)
     original_resolver = Application.fetch_env(:cyfr, :egress_resolver)
 
     on_exit(fn ->
@@ -435,14 +435,14 @@ defmodule Opus.Host.AttachedFetchTest do
       end
     end)
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     upstream =
@@ -866,8 +866,12 @@ defmodule Opus.Host.AttachedFetchTest do
   defp header(request, name),
     do: for({^name, value} <- request.headers, do: value)
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp denials(fixture) do
-    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(fixture.athanor_id), limit: 100)
+    {:ok, rows} =
+      Arca.PolicyLog.list(Prima.Actor.in_athanor(instance(), fixture.athanor_id), limit: 100)
+
     Enum.filter(rows, &(&1.entry_ref == fixture.entry_ref))
   end
 
@@ -879,6 +883,7 @@ defmodule Opus.Host.AttachedFetchTest do
   # take answers it.
   defp rate_left?(scenario) do
     Opus.Attempt.call(
+      instance(),
       scenario.fixture.execution_id,
       AttemptFixtures.caller(scenario.fixture),
       {:take_rate, "http:" <> scenario.entry_ref}
@@ -908,7 +913,7 @@ defmodule Opus.Host.AttachedFetchTest do
     test "a run that read a thread is pinned and fetched, and the fetch joins nothing: nothing of what it read is checked",
          %{ctx: ctx, port: port} do
       %{fixture: fixture} = scenario!(ctx, port)
-      actor = Prima.Actor.in_athanor(fixture.athanor_id)
+      actor = Prima.Actor.in_athanor(instance(), fixture.athanor_id)
       :ok = Arca.Execution.join_threads(actor, fixture.execution_id, ["thr_read"])
 
       assert :ok = fetched(fixture, request("http://127.0.0.1:#{port}/hello"))

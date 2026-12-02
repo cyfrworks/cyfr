@@ -46,7 +46,7 @@ defmodule Arca.Test.WritersTest do
   describe "put_profile/1" do
     test "writes the row its attrs name under a fresh prof_ id, or the id given" do
       suffix = System.unique_integer([:positive])
-      actor = Prima.Actor.in_athanor(@athanor)
+      actor = Arca.Test.Actor.in_athanor(@athanor)
       before = DateTime.utc_now()
       source_ref = "r:local.writers-#{suffix}"
 
@@ -93,7 +93,7 @@ defmodule Arca.Test.WritersTest do
 
     test "refuses a label shaped like an id or empty, and a kind or status outside the vocabulary, writing nothing" do
       suffix = System.unique_integer([:positive])
-      actor = Prima.Actor.in_athanor(@athanor)
+      actor = Arca.Test.Actor.in_athanor(@athanor)
 
       for {over, refusal} <- [
             {%{label: "prof_sneaky"}, {:invalid_label, "prof_sneaky"}},
@@ -154,7 +154,7 @@ defmodule Arca.Test.WritersTest do
     test "writes a running row with no attempt, and refuses an attempt or an invalid row, writing nothing" do
       suffix = System.unique_integer([:positive])
       id = "exec_writers_#{suffix}"
-      actor = Prima.Actor.in_athanor(@athanor)
+      actor = Arca.Test.Actor.in_athanor(@athanor)
 
       assert {:ok, written} = Writers.record_start(execution_attrs(id))
       assert written == started(id)
@@ -185,7 +185,7 @@ defmodule Arca.Test.WritersTest do
       %{
         id: id,
         suffix: suffix,
-        actor: Prima.Actor.in_athanor(@athanor),
+        actor: Arca.Test.Actor.in_athanor(@athanor),
         standing: Arca.Test.Actor.standing(@athanor),
         end_attrs: %{
           completed_at: ~U[2026-10-13 00:00:01.000000Z],

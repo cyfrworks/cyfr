@@ -686,7 +686,10 @@ defmodule Arca.ScheduleOccurrencesTest do
     test "an actor that names no athanor is refused before any read" do
       for athanor_id <- [nil, ""] do
         assert {:error, :no_athanor} =
-                 ScheduleOccurrences.recent(%Prima.Actor{athanor_id: athanor_id}, limit: 20)
+                 ScheduleOccurrences.recent(
+                   %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: athanor_id},
+                   limit: 20
+                 )
       end
     end
 

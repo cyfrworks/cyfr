@@ -92,7 +92,7 @@ defmodule Opus.Brain.CleanupTest do
       Arca.ConsumerReceipts.outcome(actor, Cleanup.consumer(), Prima.OutboxRecord.source(record))
 
   # A drain, run beside the test, which plays the row's driver.
-  defp draining(actor), do: Task.async(fn -> Cleanup.drain(actor.athanor_id) end)
+  defp draining(actor), do: Task.async(fn -> Cleanup.drain(actor.instance, actor.athanor_id) end)
 
   # The driver's process opened, its hello written, its one command read.
   defp driver!(fake, row) do
@@ -124,7 +124,7 @@ defmodule Opus.Brain.CleanupTest do
     set_config!(row, bare)
     record = owed!(actor, thread.id, row)
 
-    assert Cleanup.drain(actor.athanor_id) == {:ok, %{"owed" => 1}}
+    assert Cleanup.drain(actor.instance, actor.athanor_id) == {:ok, %{"owed" => 1}}
     refute_received {:session, "open", _open, _fields}
     assert pending(actor) == [record]
     assert outcome(actor, record) == :none
@@ -163,7 +163,7 @@ defmodule Opus.Brain.CleanupTest do
     assert outcome(actor, record) == {:ok, "applied"}
 
     # Nothing is owed any more: a drain opens nothing.
-    assert Cleanup.drain(actor.athanor_id) == {:ok, %{}}
+    assert Cleanup.drain(actor.instance, actor.athanor_id) == {:ok, %{}}
     refute_received {:session, "open", _open, _fields}
   end
 
@@ -200,7 +200,13 @@ defmodule Opus.Brain.CleanupTest do
   test "a forget whose open meets a dead holder's session still being closed waits, owed, writing nothing to it, and forgets in a process of its own",
        %{fake: fake, actor: actor, thread: thread, row: row} do
     record = owed!(actor, thread.id, row)
-    owner = %{athanor_id: actor.athanor_id, server_id: row.id, epoch: row.epoch}
+
+    owner = %{
+      instance: actor.instance,
+      athanor_id: actor.athanor_id,
+      server_id: row.id,
+      epoch: row.epoch
+    }
 
     # The key a brain holder of the thread opens its session under.
     key = "brain-" <> binary_part(Prima.Digest.sha256_hex(thread.id), 0, 40)
@@ -255,7 +261,7 @@ defmodule Opus.Brain.CleanupTest do
     assert Task.await(task, 10_000) == {:ok, %{"owed" => 1}}
 
     Scripted.down(fake)
-    assert Cleanup.drain(actor.athanor_id) == {:ok, %{"owed" => 1}}
+    assert Cleanup.drain(actor.instance, actor.athanor_id) == {:ok, %{"owed" => 1}}
     assert pending(actor) == [record]
     Scripted.up(fake)
 
@@ -269,11 +275,11 @@ defmodule Opus.Brain.CleanupTest do
   test "a caller that dies after its forget was written leaves the removal owed, and the retry ends clean",
        %{fake: fake, actor: actor, thread: thread, row: row} do
     record = owed!(actor, thread.id, row)
-    consumer = spawn(fn -> Cleanup.drain(actor.athanor_id) end)
+    consumer = spawn(fn -> Cleanup.drain(actor.instance, actor.athanor_id) end)
     assert %{"t" => "forget", "id" => id, "session" => @session} = driver!(fake, row)
     # The write answered: the holder reads past the hello.
     assert_receive {:session, "recv", %{"after" => 1}, _fields}, 5_000
-    holder = Opus.Brain.whereis(actor.athanor_id, thread.id)
+    holder = Opus.Brain.whereis(actor.instance, actor.athanor_id, thread.id)
     ended = Process.monitor(holder)
 
     Process.exit(consumer, :kill)
@@ -292,9 +298,9 @@ defmodule Opus.Brain.CleanupTest do
     )
 
     assert {:ok, claim} =
-             Arca.JobClaims.read("mcp_backend", actor.athanor_id <> ":" <> row.id)
+             Arca.JobClaims.read(actor.instance, "mcp_backend", actor.athanor_id <> ":" <> row.id)
 
-    refute Arca.JobClaims.live?(claim)
+    refute Arca.JobClaims.live?(actor.instance, claim)
     assert pending(actor) == [record]
     assert outcome(actor, record) == :none
 
@@ -324,7 +330,9 @@ defmodule Opus.Brain.CleanupTest do
     bare = brain_row!(actor, "claude-code-bare", "npx -y @anthropic-ai/claude-code@2.1.323")
     driverless = owed!(actor, "thr_bare", bare)
 
-    assert Cleanup.drain(actor.athanor_id) == {:ok, %{"superseded" => 2, "owed" => 1}}
+    assert Cleanup.drain(actor.instance, actor.athanor_id) ==
+             {:ok, %{"superseded" => 2, "owed" => 1}}
+
     assert outcome(actor, successor) == {:ok, "superseded"}
     assert outcome(actor, vanished) == {:ok, "superseded"}
     assert pending(actor) == [driverless]
@@ -343,9 +351,15 @@ defmodule Opus.Brain.CleanupTest do
     record = owed!(actor, thread.id, row)
 
     {:ok, _claim} =
-      Arca.JobClaims.claim(Cleanup.consumer(), actor.athanor_id, "boot_other", 60_000)
+      Arca.JobClaims.claim(
+        actor.instance,
+        Cleanup.consumer(),
+        actor.athanor_id,
+        "boot_other",
+        60_000
+      )
 
-    assert Cleanup.drain(actor.athanor_id) == :busy
+    assert Cleanup.drain(actor.instance, actor.athanor_id) == :busy
     assert pending(actor) == [record]
     refute_received {:session, "open", _open, _fields}
   end

@@ -19,7 +19,7 @@ defmodule CyfrWeb.Plugs.PrivateNameTest do
   end
 
   test "a page at localhost or 127.0.0.1 is sent to the same path and query at the private address" do
-    private = Sanctum.private_address()
+    private = Sanctum.private_address(Arca.Test.SuiteBoot.instance())
 
     assert redirected_to(get(at("localhost"), "/"), 302) == private <> "/"
 
@@ -32,7 +32,7 @@ defmodule CyfrWeb.Plugs.PrivateNameTest do
   end
 
   test "a page at the private name is served" do
-    host = URI.parse(Sanctum.private_address()).host
+    host = URI.parse(Sanctum.private_address(Arca.Test.SuiteBoot.instance())).host
 
     assert get(at(host), "/login").status == 200
     assert get(at(String.upcase(host)), "/login").status == 200
@@ -46,7 +46,12 @@ defmodule CyfrWeb.Plugs.PrivateNameTest do
   end
 
   test "the proxy listener never sends a page anywhere" do
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+    # Here the proxy listener's request reaches the suite's CYFR whatever
+    # its host, so `localhost` there reaches the plug as `cyfr.example`
+    # does; a release's resolver routes the browser address's host alone.
+    instance = Arca.Test.SuiteBoot.instance()
+    CyfrWeb.ServedInstance.serve(acquire: fn _route, _served -> {:ok, instance} end)
+    Cyfr.Test.SanctumValues.browser!(instance, {:domain, "https://cyfr.example"})
 
     for host <- ["cyfr.example", "localhost"] do
       assert get(at(host, :proxy), "/login").status == 200, host

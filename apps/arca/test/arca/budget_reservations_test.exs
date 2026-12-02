@@ -157,7 +157,7 @@ defmodule Arca.BudgetReservationsTest do
     {:ok, %{attempt: successor}} =
       ExecutionAttempts.takeover(actor, root.id,
         boot_id: "b2",
-        lease_until: ExecutionAttempts.lease_until(),
+        lease_until: ExecutionAttempts.lease_until(Arca.Test.Actor.instance()),
         grant: :stored,
         verify: &Arca.Test.Actor.admits/1
       )

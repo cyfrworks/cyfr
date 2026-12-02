@@ -22,6 +22,8 @@ defmodule Aqua.PageCallsTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait, only: [wait_until: 3]
 
@@ -78,7 +80,9 @@ defmodule Aqua.PageCallsTest do
 
     # Filled, as a person's athanor stands once its fill has run; the
     # soul's consent is among what it minted.
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     browser_row!(ctx)
 
@@ -146,7 +150,7 @@ defmodule Aqua.PageCallsTest do
         payload: %{"ask" => "Show the page", "asked_by" => ctx.user_id, "apart" => apart}
       })
 
-    :ok = Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     thread
   end
 
@@ -368,7 +372,12 @@ defmodule Aqua.PageCallsTest do
   # opens work of its own.
   defp settled!(ctx, room) do
     wait_until(
-      fn -> match?(%{running: false, paused: false}, Runner.state(room.id, ctx.athanor_id)) end,
+      fn ->
+        match?(
+          %{running: false, paused: false},
+          Runner.state(Instances.a(), room.id, ctx.athanor_id)
+        )
+      end,
       30_000,
       "the thread's work to settle"
     )
@@ -392,7 +401,7 @@ defmodule Aqua.PageCallsTest do
   # The calls the thread's runner holds waiting to become steps.
   defp waiting!(thread, n) do
     wait_until(
-      fn -> length(:sys.get_state(Runner.whereis(thread.id)).pages) == n end,
+      fn -> length(:sys.get_state(Runner.whereis(Instances.a(), thread.id)).pages) == n end,
       10_000,
       "#{n} calls to wait in the runner"
     )
@@ -676,7 +685,7 @@ defmodule Aqua.PageCallsTest do
     worker!([])
     room = workspace!(ctx)
     _put = put!(ctx, room, @html)
-    mark = Aqua.Reader.mark(room.id)
+    mark = Aqua.Reader.mark(Instances.a(), room.id)
 
     {:ok, _job} =
       Arca.ThreadStorage.append(Sanctum.Context.actor(ctx), room.id, %{
@@ -784,7 +793,9 @@ defmodule Aqua.PageCallsTest do
        %{ctx: ctx, driver: driver} do
     app = app!(ctx, @exit)
     worker!([app])
-    {:ok, scheduled} = Sanctum.Tenancy.continuation(ctx.user_id, ctx.athanor_id, "schedule")
+
+    {:ok, scheduled} =
+      Sanctum.Tenancy.continuation(Instances.a(), ctx.user_id, ctx.athanor_id, "schedule")
 
     # A page a scheduled run put: its calls' work runs under the schedule.
     room = workspace!(ctx)
@@ -867,12 +878,17 @@ defmodule Aqua.PageCallsTest do
     put = put!(ctx, room, @html)
 
     wait_until(
-      fn -> match?(%{running: false, paused: false}, Runner.state(room.id, ctx.athanor_id)) end,
+      fn ->
+        match?(
+          %{running: false, paused: false},
+          Runner.state(Instances.a(), room.id, ctx.athanor_id)
+        )
+      end,
       10_000,
       "the putting turn to settle"
     )
 
-    runner = Runner.whereis(room.id)
+    runner = Runner.whereis(Instances.a(), room.id)
     [{holder, _}] = Registry.lookup(Opus.Browser.Registry, {ctx.athanor_id, ctx.user_id, :person})
     ScriptedWorker.script([{:output, %{"late" => true}}])
 
@@ -975,7 +991,7 @@ defmodule Aqua.PageCallsTest do
     action(driver, room, 2, "entry.list")
     waiting!(room, 1)
 
-    runner = Runner.whereis(room.id)
+    runner = Runner.whereis(Instances.a(), room.id)
     ref = Process.monitor(runner)
     Process.exit(runner, :kill)
     assert_receive {:DOWN, ^ref, :process, ^runner, :killed}, 5_000
@@ -987,7 +1003,7 @@ defmodule Aqua.PageCallsTest do
     # The runner that recovers the work holds neither: the call that
     # waited is in no row and no step.
     wait_until(
-      fn -> match?(%{paused: true}, Runner.state(room.id, ctx.athanor_id)) end,
+      fn -> match?(%{paused: true}, Runner.state(Instances.a(), room.id, ctx.athanor_id)) end,
       30_000,
       "the recovered work to wait on its unknown outcome"
     )

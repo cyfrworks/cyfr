@@ -39,6 +39,7 @@ defmodule Compendium.Providers.CanvasTest do
 
   defp person_ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
       athanor_id: Sanctum.TestContext.athanor_id(),
       permissions: Context.person_permissions(),

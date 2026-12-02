@@ -43,15 +43,15 @@ defmodule Cyfr.MemoryBoundTest do
     TwoServices.watch!()
 
     run_dir = Path.join(System.tmp_dir!(), "memory_bound_#{System.unique_integer([:positive])}")
-    previous = Application.fetch_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, run_dir)
+    previous = Application.fetch_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, run_dir})
 
     unique = System.unique_integer([:positive])
 
     # An athanor of the test's own, so the runner its first run takes is the
     # only one idle for it.
     {:ok, athanor} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
         name: "Memory bound #{unique}",
         slug: "memory-bound-#{unique}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -65,8 +65,8 @@ defmodule Cyfr.MemoryBoundTest do
       File.rm_rf!(run_dir)
 
       case previous do
-        {:ok, value} -> Application.put_env(:arca, :base_path, value)
-        :error -> Application.delete_env(:arca, :base_path)
+        {:ok, value} -> Application.put_env(:arca, :test_storage, value)
+        :error -> Application.delete_env(:arca, :test_storage)
       end
     end)
 

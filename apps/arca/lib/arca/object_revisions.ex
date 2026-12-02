@@ -250,15 +250,28 @@ defmodule Arca.ObjectRevisions do
     end
   end
 
-  @doc "Whether a settled object is at `path` — files only, as `Arca.exists?/2`."
+  @doc """
+  Whether a settled object is at `path` — files only, as `Arca.exists?/2`.
+  It has no fallback: a store that cannot answer raises, and so does a
+  CYFR that is not open here, since `false` would say the file is absent.
+  """
   @spec exists?(Prima.Actor.t(), Arca.Storage.path()) :: boolean()
   def exists?(%Prima.Actor{} = actor, path) do
-    Arca.Repo.Errors.on_file(actor, "Arca.ObjectRevisions.exists?", false, fn ->
-      case athanor(actor) do
-        {:ok, athanor_id} -> match?({:ok, %ObjectRevision{}}, visible(athanor_id, key(path)))
-        {:error, _} -> false
-      end
-    end)
+    answer =
+      Arca.Instance.bind(actor.instance, fn ->
+        case athanor(actor) do
+          {:ok, athanor_id} ->
+            {:bound, match?({:ok, %ObjectRevision{}}, visible(athanor_id, key(path)))}
+
+          {:error, _} ->
+            {:bound, false}
+        end
+      end)
+
+    case answer do
+      {:bound, exists?} -> exists?
+      {:error, :instance_closed} -> raise ArgumentError, "the actor's CYFR is not open here"
+    end
   end
 
   @doc """
@@ -351,14 +364,15 @@ defmodule Arca.ObjectRevisions do
   @doc """
   Announce, once its settlement or delete has committed, that what
   `path` names under `data/` changed: `[:cyfr, :arca, :file, :changed]`
-  with the athanor and the path's console spelling, a file's or, for a
+  with the actor's CYFR, the athanor and the path's console spelling, a file's or, for a
   folder's delete, the folder's. The announcement names the path alone; a
   reader reads what the path holds now.
   """
   @spec announce(Prima.Actor.t(), Arca.Storage.path()) :: :ok
-  def announce(%Prima.Actor{athanor_id: athanor_id}, [@root | _] = path)
+  def announce(%Prima.Actor{athanor_id: athanor_id} = actor, [@root | _] = path)
       when is_binary(athanor_id) and athanor_id != "" do
     :telemetry.execute([:cyfr, :arca, :file, :changed], %{system_time: System.system_time()}, %{
+      instance: actor.instance,
       athanor_id: athanor_id,
       path: Enum.join(path, "/")
     })

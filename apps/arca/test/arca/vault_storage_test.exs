@@ -18,7 +18,9 @@ defmodule Arca.VaultStorageTest do
 
     actor = Arca.Test.Actor.local()
 
-    {:ok, actor: actor, other: %Prima.Actor{athanor_id: "ath_other"}}
+    {:ok,
+     actor: actor,
+     other: %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: "ath_other"}}
   end
 
   # The athanor's default for `hint`, as the list a reader is given names it.
@@ -130,7 +132,7 @@ defmodule Arca.VaultStorageTest do
           apply(VaultStorage, :rotate_payload, [actor.athanor_id, "vlt_x", 0, "sealed"])
         end
 
-        nil_athanor = %Prima.Actor{athanor_id: nil}
+        nil_athanor = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil}
 
         assert {:error, :no_athanor} = VaultStorage.get(nil_athanor, "vlt_x")
         assert {:error, :no_athanor} = VaultStorage.get_by_name(nil_athanor, "n")
@@ -165,7 +167,7 @@ defmodule Arca.VaultStorageTest do
     test "an empty athanor is refused, not read as a tenant with nothing in it",
          %{actor: actor} do
       entry = put!(actor, %{name: "resolved-only"})
-      empty = %Prima.Actor{athanor_id: ""}
+      empty = %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""}
 
       # `""` filters as a tenant and matches nothing, so a facade that let
       # it through would answer an ordinary empty result and make "no
@@ -477,7 +479,7 @@ defmodule Arca.VaultStorageTest do
       # effect on it, if any, is the only thing the assertion can see.
       :ok =
         Arca.ProfileStorage.transition(
-          Prima.Actor.in_athanor(actor.athanor_id),
+          Arca.Test.Actor.in_athanor(actor.athanor_id),
           profile.id,
           :any,
           "active"

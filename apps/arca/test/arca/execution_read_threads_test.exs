@@ -25,7 +25,7 @@ defmodule Arca.ExecutionReadThreadsTest do
     :ok
   end
 
-  defp actor, do: Prima.Actor.in_athanor(@athanor)
+  defp actor, do: Arca.Test.Actor.in_athanor(@athanor)
 
   defp admit!(attrs) do
     {:ok, %{execution: row}} =

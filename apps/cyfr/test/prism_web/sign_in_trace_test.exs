@@ -37,7 +37,7 @@ defmodule PrismWeb.SignInTraceTest do
     # The storage roots are the persistence layer's; the directory is the
     # identity domain's. The registry is the suite's, a closed loopback
     # port (`config/test.exs`).
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed_dir)
 
     tls = DirectoryServer.tls()
@@ -53,7 +53,7 @@ defmodule PrismWeb.SignInTraceTest do
     # against the repository's own seed and data trees.
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", "ops")
+    {:ok, _} = Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", "ops")
     %{dir: dir}
   end
 
@@ -102,11 +102,12 @@ defmodule PrismWeb.SignInTraceTest do
   # The fill the person's athanor received with nothing here performing
   # it, and the console mounted from the cookie.
   defp assert_console_on_filled_athanor(signed_in, user_id) do
-    assert {:ok, %{id: athanor_id}} = Athanors.get_by_owner(user_id)
+    assert {:ok, %{id: athanor_id}} =
+             Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user_id)
 
     wait_until(
       fn ->
-        case Athanors.get(athanor_id) do
+        case Athanors.get(Arca.Test.SuiteBoot.instance(), athanor_id) do
           {:ok, %{provisioned_at: %DateTime{}}} ->
             true
 
@@ -124,7 +125,11 @@ defmodule PrismWeb.SignInTraceTest do
     )
 
     # What the fill laid down: the shipped bundle, from the seed alone.
-    reader = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+    reader =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        athanor_id: athanor_id,
+        scope: :athanor
+      )
 
     # Aqua's brains, the two seeded model reagents.
     for name <- ~w(openai openrouter) do
