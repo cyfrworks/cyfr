@@ -249,6 +249,40 @@ defmodule Opus.Schedules.SchedulerTest do
     end
   end
 
+  # A CYFR still listed open whose file has already shut answers its reads
+  # `{:error, :instance_closed}`: its gate, registered here as closing, is
+  # what the scheduler lists, and Arca holds no pool for it.
+  test "a CYFR that closes as its rows are read is armed nothing, and the scheduler goes on" do
+    gone = %Prima.Instance{id: "closed-#{System.unique_integer([:positive])}", activation: "gone"}
+    test = self()
+
+    gate =
+      spawn_link(fn ->
+        {:ok, _} =
+          Registry.register(
+            Cyfr.Instances.Registry,
+            {:gate, gone.id},
+            {gone.activation, :closing}
+          )
+
+        send(test, :listed)
+        receive do: (:stop -> :ok)
+      end)
+
+    on_exit(fn -> send(gate, :stop) end)
+    assert_receive :listed
+    assert gone in Cyfr.Instances.open_instances()
+
+    scheduler = scheduler!()
+    _ = :sys.get_state(scheduler)
+
+    send(scheduler, %Cyfr.Bus.InstanceEvent{kind: :opened, instance: gone})
+    send(scheduler, :retry_load)
+    assert %{timers: timers} = :sys.get_state(scheduler)
+    refute Enum.any?(timers, fn {_id, {_ref, _armed_for, cyfr}} -> cyfr == gone.id end)
+    assert Process.alive?(scheduler)
+  end
+
   test "an old timer that fires behind the standing pass that replaced it leaves no timer the state does not hold",
        %{ctx: ctx} do
     script!([])
