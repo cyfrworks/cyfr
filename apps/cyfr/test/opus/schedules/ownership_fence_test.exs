@@ -66,7 +66,11 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- prev do
@@ -1471,7 +1475,7 @@ defmodule Opus.Schedules.OwnershipFenceTest do
   # recheck, a tick or more away, and no longer the fire it was loaded
   # with, which is due at once.
   defp deferred?(scheduler, schedule_id) do
-    case :sys.get_state(scheduler).timers[schedule_id] do
+    case timer(scheduler, schedule_id) do
       {timer, _armed_for, _cyfr} -> (Process.read_timer(timer) || 0) > div(@tick_ms, 2)
       nil -> false
     end
@@ -1957,7 +1961,11 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- prev do
@@ -2151,4 +2159,8 @@ defmodule Opus.Schedules.OwnershipFenceFeedsTest do
 
     :ok
   end
+
+  # The scheduler's timer of the suite's CYFR's schedule `id`.
+  defp timer(scheduler, id),
+    do: :sys.get_state(scheduler).timers[{Arca.Test.SuiteBoot.instance().id, id}]
 end

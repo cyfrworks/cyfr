@@ -736,7 +736,7 @@ defmodule Opus.Provider do
 
   # Status action - execution slot diagnostics
   def handle("execution", %Context{} = ctx, %{"action" => "status"}) do
-    {:ok, scoped_slot_status(ctx, slot_status())}
+    {:ok, scoped_slot_status(ctx, slot_status(ctx))}
   end
 
   def handle("execution", %Context{} = ctx, %{"action" => "read_resource", "uri" => uri})
@@ -973,17 +973,34 @@ defmodule Opus.Provider do
 
   defp format_root_result(other), do: other
 
-  # The execution slots' status (`Prima.Slots.status/1`), in the slots'
-  # own keys: a key is an athanor, `key_max` its per-athanor cap.
-  defp slot_status, do: Prima.Slots.status(@slots)
+  # The execution slots' status (`Prima.Slots.status/1`) as `ctx`'s CYFR
+  # sees it. The slots are the machine's, one set every CYFR shares, keyed
+  # by each CYFR's athanor (`Opus.Attempt.slot_key/2`): the totals and caps
+  # describe that one set, and the holders, the athanors holding and their
+  # unreaped kills are this CYFR's own alone, named by their athanor
+  # (`key_max` is the per-athanor cap). Another CYFR's holders are not
+  # its to see.
+  defp slot_status(%Context{instance: %Prima.Instance{id: cyfr}}) do
+    status = Prima.Slots.status(@slots)
 
-  # The status is global: every athanor currently executing, with live
-  # counts, holder pids and unreaped kills. The server's own contexts keep
-  # the full diagnostic; a person gets the shared totals plus the counts of
-  # the athanor in focus — other athanors' identifiers and activity levels are
-  # not theirs to enumerate. A platform administrator is answered as any
-  # person is: their capability is over the instance, whose slots the
-  # totals describe, and not over the athanors holding them.
+    %{
+      status
+      | holders:
+          for(%{key: {^cyfr, athanor}} = held <- status.holders, do: %{held | key: athanor}),
+        keys: own_keys(status.keys, cyfr),
+        unreaped: own_keys(status.unreaped, cyfr)
+    }
+  end
+
+  defp own_keys(counts, cyfr),
+    do: for({{^cyfr, athanor}, count} <- counts, into: %{}, do: {athanor, count})
+
+  # Within the CYFR, the server's own contexts keep the full diagnostic; a
+  # person gets the shared totals plus the counts of the athanor in focus:
+  # other athanors' identifiers and activity levels are not theirs to
+  # enumerate. A platform administrator is answered as any person is:
+  # their capability is over the instance, whose slots the totals
+  # describe, and not over the athanors holding them.
   defp scoped_slot_status(%Context{scope: :platform}, status), do: status
 
   defp scoped_slot_status(%Context{} = ctx, status) do

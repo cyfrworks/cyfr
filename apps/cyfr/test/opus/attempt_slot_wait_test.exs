@@ -131,7 +131,7 @@ defmodule Opus.AttemptSlotWaitTest do
     Sanctum.TestContext.ready!(ctx.athanor_id)
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
 
       for {{app, key}, value} <- previous do
         if value,
@@ -503,7 +503,8 @@ defmodule Opus.AttemptSlotWaitTest do
       # Background work stops at half the athanor's cap: with that half
       # held, the athanor's background roots queue in order.
       share = Slots.background_ceiling(Slots.status(@slots).key_max)
-      holders = for _ <- 1..share, do: hold!(ctx.athanor_id, :background)
+      key = Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      holders = for _ <- 1..share, do: hold!(key, :background)
 
       first = Prima.UUID7.execution_id()
       first_task = Task.async(fn -> background(ctx, first) end)
@@ -530,7 +531,7 @@ defmodule Opus.AttemptSlotWaitTest do
       Enum.each(tl(holders), &send(&1, :release))
 
       wait_until(
-        fn -> Map.get(Slots.status(@slots).keys, ctx.athanor_id, 0) == 0 end,
+        fn -> Map.get(Slots.status(@slots).keys, key, 0) == 0 end,
         10_000,
         "the athanor's share came back"
       )

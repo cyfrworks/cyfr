@@ -70,7 +70,11 @@ defmodule Opus.FeedsTest do
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- prev do
@@ -340,7 +344,7 @@ defmodule Opus.FeedsTest do
       # loaded with, and the deferral's own pass, a tick away, fires before
       # the one the scheduler's start asked for two ticks away.
       wait_until(fn ->
-        case :sys.get_state(scheduler).timers[feed.id] do
+        case timer(scheduler, feed.id) do
           {timer, _armed_for, _cyfr} -> (Process.read_timer(timer) || 0) > 15_000
           nil -> false
         end
@@ -1267,4 +1271,8 @@ defmodule Opus.FeedsRaceTest do
       Arca.Instance.bind(Arca.Test.SuiteBoot.instance(), fn ->
         Sandbox.unboxed_run(Arca.Repo, fun)
       end)
+
+  # The scheduler's timer of the suite's CYFR's schedule `id`.
+  defp timer(scheduler, id),
+    do: :sys.get_state(scheduler).timers[{Arca.Test.SuiteBoot.instance().id, id}]
 end

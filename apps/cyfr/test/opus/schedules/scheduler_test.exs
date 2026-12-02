@@ -45,7 +45,11 @@ defmodule Opus.Schedules.SchedulerTest do
     {ctx, _person} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(
+        Opus.Slots,
+        Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id)
+      )
+
       File.rm_rf!(test_path)
 
       for {{app, key}, value} <- prev do
@@ -273,7 +277,7 @@ defmodule Opus.Schedules.SchedulerTest do
 
     scheduler = scheduler!()
     wait_until(fn -> Map.has_key?(:sys.get_state(scheduler).timers, schedule.id) end, 2_000)
-    armed = :sys.get_state(scheduler).timers[schedule.id]
+    armed = timer(scheduler, schedule.id)
 
     gone = closing_cyfr!()
     id = "sched_closed"
@@ -298,7 +302,7 @@ defmodule Opus.Schedules.SchedulerTest do
       create_schedule(ctx, %{next_run_at: DateTime.add(DateTime.utc_now(), 500, :millisecond)})
 
     scheduler = scheduler!()
-    {old_timer, _armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+    {old_timer, _armed_for, _cyfr} = timer(scheduler, schedule.id)
     :ok = :sys.suspend(scheduler)
     on_exit(fn -> if Process.alive?(scheduler), do: :sys.resume(scheduler) end)
 
@@ -322,11 +326,11 @@ defmodule Opus.Schedules.SchedulerTest do
     scheduler = scheduler!()
 
     wait_until(
-      fn -> match?({_ref, :retry, _cyfr}, :sys.get_state(scheduler).timers[schedule.id]) end,
+      fn -> match?({_ref, :retry, _cyfr}, timer(scheduler, schedule.id)) end,
       2_000
     )
 
-    {retry, :retry, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+    {retry, :retry, _cyfr} = timer(scheduler, schedule.id)
     Arca.ControlPlane.record(instance(), :unclaimed)
     actor = Sanctum.Context.actor(ctx)
 
@@ -336,7 +340,7 @@ defmodule Opus.Schedules.SchedulerTest do
       })
 
     send(scheduler, :standing_pass)
-    assert {^retry, :retry, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+    assert {^retry, :retry, _cyfr} = timer(scheduler, schedule.id)
 
     {:ok, _} = CronSchedule.update(actor, schedule.id, %{status: "paused"})
     send(scheduler, :standing_pass)
@@ -351,12 +355,12 @@ defmodule Opus.Schedules.SchedulerTest do
       create_schedule(ctx, %{next_run_at: DateTime.add(DateTime.utc_now(), 7200, :second)})
 
     scheduler = scheduler!()
-    {old, _armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+    {old, _armed_for, _cyfr} = timer(scheduler, schedule.id)
     next = DateTime.add(DateTime.utc_now(), 10_800, :second)
     {:ok, _} = CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, %{next_run_at: next})
 
     send(scheduler, :standing_pass)
-    assert {new, armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+    assert {new, armed_for, _cyfr} = timer(scheduler, schedule.id)
     assert DateTime.compare(armed_for, next) == :eq
     refute new == old
     assert Process.read_timer(old) == false
@@ -368,7 +372,7 @@ defmodule Opus.Schedules.SchedulerTest do
     script!([{:probe, self()}, %{"ran" => true}])
     schedule = create_schedule(ctx)
     scheduler = scheduler!()
-    assert {old_timer, _armed_for, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+    assert {old_timer, _armed_for, _cyfr} = timer(scheduler, schedule.id)
 
     {:ok, _} =
       CronSchedule.update(Sanctum.Context.actor(ctx), schedule.id, %{
@@ -1550,7 +1554,7 @@ defmodule Opus.Schedules.SchedulerTest do
         match?({:ok, %{error_count: 1}}, CronSchedule.get_for_daemon(instance(), schedule.id))
       end)
 
-      assert {timer, :retry, _cyfr} = :sys.get_state(scheduler).timers[schedule.id]
+      assert {timer, :retry, _cyfr} = timer(scheduler, schedule.id)
       assert Process.read_timer(timer) > 15_000
       assert {:ok, %{error_count: 1}} = CronSchedule.get_for_daemon(instance(), schedule.id)
     end)
@@ -2425,4 +2429,8 @@ defmodule Opus.Schedules.SchedulerTest do
     assert_receive :listed
     gone
   end
+
+  # The scheduler's timer of the suite's CYFR's schedule `id`.
+  defp timer(scheduler, id),
+    do: :sys.get_state(scheduler).timers[{Arca.Test.SuiteBoot.instance().id, id}]
 end

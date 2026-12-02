@@ -80,7 +80,11 @@ defmodule Compendium.EmbedsTest do
 
     on_exit(fn ->
       for athanor <- [ctx, other],
-          do: Prima.Test.Slots.clear_unreaped(Opus.Slots, athanor.athanor_id)
+          do:
+            Prima.Test.Slots.clear_unreaped(
+              Opus.Slots,
+              Opus.Attempt.slot_key(athanor.instance, athanor.athanor_id)
+            )
 
       File.rm_rf!(dir)
     end)

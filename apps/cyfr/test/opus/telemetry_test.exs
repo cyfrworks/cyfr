@@ -325,7 +325,14 @@ defmodule Opus.TelemetryTest do
       ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
       Arca.Test.Actor.athanor!(ctx.athanor_id)
       root = Cyfr.Test.AttemptFixtures.attached!(ctx: ctx)
-      on_exit(fn -> Prima.Test.Slots.clear_unreaped(Opus.Slots, root.athanor_id) end)
+
+      on_exit(fn ->
+        Prima.Test.Slots.clear_unreaped(
+          Opus.Slots,
+          Opus.Attempt.slot_key(ctx.instance, root.athanor_id)
+        )
+      end)
+
       Cyfr.Test.Sandbox.stop_work_on_exit()
 
       child =

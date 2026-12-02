@@ -214,6 +214,8 @@ defmodule Opus.Brain do
 
   use GenServer, restart: :temporary
 
+  import Opus.Attempt, only: [registry_key: 2]
+
   alias Opus.Brain.Wire
   alias Opus.Programs
   alias Opus.Programs.Session
@@ -421,13 +423,14 @@ defmodule Opus.Brain do
   end
 
   @doc """
-  The held session of `instance`'s thread, if one runs: a holder another
-  CYFR registered under the same athanor and thread is none.
+  The held session of `instance`'s thread, if one runs: a holder of
+  another opening of the same CYFR is none, and another CYFR's of the
+  same athanor and thread is under another key.
   """
   @spec whereis(Prima.Instance.t(), String.t(), String.t()) :: pid() | nil
   def whereis(%Prima.Instance{} = instance, athanor_id, thread_id) do
     if Process.whereis(@registry) do
-      case Registry.lookup(@registry, {athanor_id, thread_id}) do
+      case Registry.lookup(@registry, registry_key(instance, {athanor_id, thread_id})) do
         [{pid, %Prima.Instance{} = registered}] ->
           if Prima.Instance.same?(registered, instance), do: pid
 
@@ -979,13 +982,13 @@ defmodule Opus.Brain do
   # The holder
   # ===========================================================================
 
-  # A holder is registered under its athanor and thread, beside the CYFR
-  # whose they are (`whereis/3`), and acts in that CYFR alone.
+  # A holder is registered under its CYFR, athanor and thread, beside the
+  # opening whose it is (`whereis/3`), and acts in that opening alone.
   @doc false
   def start_link({%Prima.Instance{} = instance, {_athanor_id, _thread_id} = key}),
     do:
       GenServer.start_link(__MODULE__, {instance, key},
-        name: {:via, Registry, {@registry, key, instance}}
+        name: {:via, Registry, {@registry, registry_key(instance, key), instance}}
       )
 
   @impl true

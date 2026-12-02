@@ -197,6 +197,8 @@ defmodule Opus.Browser do
   use Prima.InstanceParticipant
   use GenServer, restart: :temporary
 
+  import Opus.Attempt, only: [registry_key: 2]
+
   alias Cyfr.Bus.{PageCall, ThreadListed}
   alias Opus.Browser.Frame
   alias Opus.Programs
@@ -703,11 +705,11 @@ defmodule Opus.Browser do
     end
   end
 
-  # The person's holder of `chrome` in `instance`: one another CYFR
-  # registered under the same athanor, person and Chrome is none.
+  # The person's holder of `chrome` in `instance`: one of another opening
+  # of the same CYFR is none, and another CYFR's is under another key.
   defp lookup(instance, athanor_id, user_id, chrome) do
     if Process.whereis(@registry) do
-      case Registry.lookup(@registry, {athanor_id, user_id, chrome}) do
+      case Registry.lookup(@registry, registry_key(instance, {athanor_id, user_id, chrome})) do
         [{pid, %Prima.Instance{} = registered}] ->
           if Prima.Instance.same?(registered, instance), do: pid
 
@@ -734,7 +736,7 @@ defmodule Opus.Browser do
           {:ok, pid} ->
             {:ok, pid}
 
-          # One started meanwhile is this CYFR's only when its entry says so.
+          # One started meanwhile is this opening's only when its entry says so.
           {:error, {:already_started, pid}} ->
             if lookup(instance, athanor_id, user_id, chrome) == pid,
               do: {:ok, pid},
@@ -778,13 +780,15 @@ defmodule Opus.Browser do
   # The holder
   # ===========================================================================
 
-  # A holder is registered under its athanor, person and Chrome, beside
-  # the CYFR whose they are (`lookup/4`), and acts in that CYFR alone.
+  # A holder is registered under its CYFR, athanor, person and Chrome,
+  # beside the opening whose it is (`lookup/4`), and acts in it alone.
   @doc false
   def start_link({%Prima.Instance{} = instance, athanor_id, user_id, chrome}),
     do:
       GenServer.start_link(__MODULE__, {instance, athanor_id, user_id, chrome},
-        name: {:via, Registry, {@registry, {athanor_id, user_id, chrome}, instance}}
+        name:
+          {:via, Registry,
+           {@registry, registry_key(instance, {athanor_id, user_id, chrome}), instance}}
       )
 
   @impl true

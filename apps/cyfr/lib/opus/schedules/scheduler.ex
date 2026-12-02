@@ -307,6 +307,7 @@ defmodule Opus.Schedules.Scheduler do
        load_retry_count: 0,
        recovery_ref: nil,
        recovery_due: nil,
+       recovery_for: MapSet.new(),
        standing_ref: nil,
        lapsed_seen: %{}
      }, {:continue, :load_schedules}}
@@ -322,7 +323,7 @@ defmodule Opus.Schedules.Scheduler do
     {:noreply,
      state
      |> adopt_runs()
-     |> left_open()
+     |> left_open(:all)
      |> arm_standing()
      |> load_all_schedules()
      |> recover_all()}
@@ -338,21 +339,22 @@ defmodule Opus.Schedules.Scheduler do
   def handle_cast({:resume, instance, schedule_id}, state),
     do: {:noreply, schedule_timer(instance, schedule_id, state)}
 
-  def handle_cast({:remove, _instance, schedule_id}, state),
-    do: {:noreply, cancel_timer(schedule_id, state)}
+  def handle_cast({:remove, instance, schedule_id}, state),
+    do: {:noreply, cancel_timer(instance, schedule_id, state)}
 
-  def handle_cast({:pause, _instance, schedule_id}, state),
-    do: {:noreply, cancel_timer(schedule_id, state)}
+  def handle_cast({:pause, instance, schedule_id}, state),
+    do: {:noreply, cancel_timer(instance, schedule_id, state)}
 
   @impl true
   # A member that does not hold its slot claims no occurrence: the
   # schedule is asked again at the recheck. The message can be an older
   # timer's, fired as the standing pass replaced it: the timer the state
   # holds is cancelled, never just dropped, so no timer runs that the
-  # state does not hold. A timer of an opening no longer live is dropped
-  # once the timer is cancelled.
+  # state does not hold. A timer of an opening no longer live is dropped,
+  # and cancels only a timer its own opening armed: the CYFR's next
+  # opening keeps the one it armed for the same schedule.
   def handle_info({:fire, instance, schedule_id}, state) do
-    state = cancel_timer(schedule_id, state)
+    state = cancel_fired(instance, schedule_id, state)
 
     cond do
       not Cyfr.Instances.live?(instance) -> {:noreply, state}
@@ -361,11 +363,13 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
-  # A pass runs, and the one timer is armed again for the latest due a
-  # request recorded while it is still ahead.
+  # A pass runs over the CYFRs the requests named, and the one timer is
+  # armed again for the latest due a request recorded while it is still
+  # ahead, those CYFRs still named for it.
   def handle_info(:recover_occurrences, state) do
     if state.recovery_ref, do: Process.cancel_timer(state.recovery_ref)
-    {:noreply, state |> rearm_recovery() |> recover_all()}
+    requested = state.recovery_for
+    {:noreply, state |> rearm_recovery() |> recover_requested(requested)}
   end
 
   # The standing pass: every two ticks and a second, over each open CYFR
@@ -386,7 +390,7 @@ defmodule Opus.Schedules.Scheduler do
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info({:recheck, instance, schedule_id}, state) do
-    state = cancel_timer(schedule_id, state)
+    state = cancel_fired(instance, schedule_id, state)
 
     cond do
       not Cyfr.Instances.live?(instance) -> {:noreply, state}
@@ -465,28 +469,28 @@ defmodule Opus.Schedules.Scheduler do
           # leaves it open.
           state =
             if failed_run?(reason),
-              do: left_open_unless_ended(state, runner_died(schedule_id, task, reason)),
+              do: left_open_unless_ended(state, instance, runner_died(schedule_id, task, reason)),
               else: state
 
           unless task.feed?, do: Changes.changed(Sanctum.Context.actor(task.ctx), schedule_id)
 
           # A run left to recovery asks for the pass that reaches it.
-          state = if left_to_recovery?(reason), do: left_open(state), else: state
+          state = if left_to_recovery?(reason), do: left_open(state, instance), else: state
 
           schedule_timer(instance, schedule_id, state)
         else
           # The generation was lost under the run: whatever it left is
           # reached by the same pass.
-          defer_occurrence(instance, schedule_id, left_open(state))
+          defer_occurrence(instance, schedule_id, left_open(state, instance))
         end
 
       {nil, _tasks} ->
         cond do
           MapSet.member?(state.orphans, ref) ->
-            left_open(%{state | orphans: MapSet.delete(state.orphans, ref)})
+            left_open(%{state | orphans: MapSet.delete(state.orphans, ref)}, :all)
 
           left_to_recovery?(reason) ->
-            left_open(state)
+            left_open(state, :all)
 
           true ->
             state
@@ -595,15 +599,17 @@ defmodule Opus.Schedules.Scheduler do
       {:ok, rows} ->
         active = MapSet.new(rows, & &1.id)
 
-        # The timers are one map for every CYFR (S2e keys it by CYFR): a
-        # pass drops only its own CYFR's.
+        # The timers are one map for every CYFR, keyed by the CYFR and the
+        # schedule: a pass drops only its own CYFR's.
+        cyfr = instance.id
+
         state =
-          for({id, {_ref, _armed_for, cyfr}} <- state.timers, cyfr == instance.id, do: id)
+          for({{^cyfr, id}, _timer} <- state.timers, do: id)
           |> Enum.reject(&MapSet.member?(active, &1))
-          |> Enum.reduce(state, &cancel_timer/2)
+          |> Enum.reduce(state, &cancel_timer(instance, &1, &2))
 
         rows
-        |> Enum.reject(&held_to_row?(state.timers[&1.id], &1))
+        |> Enum.reject(&held_to_row?(state.timers[{cyfr, &1.id}], instance, &1))
         |> Enum.reduce(state, &load_one_schedule(instance, &1, &2))
 
       {:error, :instance_closed} ->
@@ -628,13 +634,20 @@ defmodule Opus.Schedules.Scheduler do
       state
   end
 
-  defp held_to_row?(nil, _row), do: false
-  defp held_to_row?({_ref, :retry, _cyfr}, _row), do: true
+  # A timer holds its row only when this opening armed it: one an ended
+  # opening of the CYFR armed fires nothing, and is armed again.
+  defp held_to_row?({_ref, armed_for, armed_by}, instance, row) do
+    Prima.Instance.same?(armed_by, instance) and armed_for?(armed_for, row)
+  end
 
-  defp held_to_row?({_ref, %DateTime{} = armed_for, _cyfr}, %{next_run_at: %DateTime{} = cursor}),
+  defp held_to_row?(nil, _instance, _row), do: false
+
+  defp armed_for?(:retry, _row), do: true
+
+  defp armed_for?(%DateTime{} = armed_for, %{next_run_at: %DateTime{} = cursor}),
     do: DateTime.compare(armed_for, cursor) == :eq
 
-  defp held_to_row?({_ref, armed_for, _cyfr}, %{next_run_at: cursor}), do: armed_for == cursor
+  defp armed_for?(armed_for, %{next_run_at: cursor}), do: armed_for == cursor
 
   defp load_retry(state, why, level) do
     retry_count = state.load_retry_count + 1
@@ -685,12 +698,22 @@ defmodule Opus.Schedules.Scheduler do
   defp recover_all(state),
     do: Enum.reduce(Cyfr.Instances.open_instances(), state, &recover_if_held(&2, &1))
 
+  # The requested pass reads only the files of the CYFRs that asked for it:
+  # another CYFR's activity costs none of its reads.
+  defp recover_requested(state, :all), do: recover_all(state)
+
+  defp recover_requested(state, requested) do
+    Cyfr.Instances.open_instances()
+    |> Enum.filter(&MapSet.member?(requested, &1.id))
+    |> Enum.reduce(state, &recover_if_held(&2, &1))
+  end
+
   defp recover_if_held(state, instance) do
     generation = generation(instance)
 
     if still_ours?(generation),
       do: recover_occurrences(state, generation),
-      else: recover_later(state)
+      else: recover_later(state, instance)
   end
 
   # One CYFR's standing pass: its schedules armed from its rows, and its
@@ -720,7 +743,7 @@ defmodule Opus.Schedules.Scheduler do
 
   defp acting?(instance), do: match?({:ok, _activation}, Arca.ControlPlane.owner(instance))
 
-  defp recover_later(state), do: request_recovery(state, @recheck_ms)
+  defp recover_later(state, scope), do: request_recovery(state, scope, @recheck_ms)
 
   # A live member's started occurrence whose execution ended is ended only
   # once this process has seen it so for two ticks on its own monotonic
@@ -732,23 +755,29 @@ defmodule Opus.Schedules.Scheduler do
   # plane reads its own clock early so that its own belief runs out first.
   # What is no longer answered lapsed is forgotten, so the seen-set is
   # bounded by the open set; a restart forgets it all, and waits two ticks
-  # more. The seen-set is one map for every CYFR (S2e keys it by CYFR):
-  # each sighting names its CYFR, and a pass forgets only its own CYFR's.
-  defp graced(instance, lapsed_live, state, seen_at) do
-    others = Map.reject(state.lapsed_seen, fn {_id, {cyfr, _at}} -> cyfr == instance.id end)
+  # more. The seen-set is one map for every CYFR, keyed by the CYFR and the
+  # occurrence: a pass forgets only its own CYFR's sightings.
+  defp graced(%Prima.Instance{id: cyfr}, lapsed_live, state, seen_at) do
+    others = Map.reject(state.lapsed_seen, &match?({{^cyfr, _id}, _at}, &1))
 
     seen =
-      Map.new(lapsed_live, &{&1.id, Map.get(state.lapsed_seen, &1.id, {instance.id, seen_at})})
+      Map.new(lapsed_live, fn %{id: id} ->
+        {{cyfr, id}, Map.get(state.lapsed_seen, {cyfr, id}, seen_at)}
+      end)
 
     graced =
-      Enum.filter(lapsed_live, &(seen_at - elem(Map.fetch!(seen, &1.id), 1) >= @standing_ms))
+      Enum.filter(lapsed_live, &(seen_at - Map.fetch!(seen, {cyfr, &1.id}) >= @standing_ms))
 
     {graced, %{state | lapsed_seen: Map.merge(others, seen)}}
   end
 
-  # Whether a run this process holds in flight is running `occurrence_id`.
-  defp in_flight?(state, occurrence_id),
-    do: Enum.any?(state.tasks, fn {_ref, task} -> task.occurrence_id == occurrence_id end)
+  # Whether a run this process holds in flight is running `instance`'s
+  # `occurrence_id`: another CYFR's occurrence of the same id is not it.
+  defp in_flight?(state, %Prima.Instance{id: cyfr}, occurrence_id) do
+    Enum.any?(state.tasks, fn {_ref, task} ->
+      task.occurrence_id == occurrence_id and task.ctx.instance.id == cyfr
+    end)
+  end
 
   # The standing pass's own timer, armed again by each pass a second past the
   # grace (the margin `Arca.ControlPlane` gives up): a sighting is stamped
@@ -770,10 +799,18 @@ defmodule Opus.Schedules.Scheduler do
   # fires first is kept and the other cancelled. `recovery_due` keeps the
   # latest due any request asked for, on the monotonic clock, so the pass
   # that fires re-arms for it (`rearm_recovery/1`): a pass runs at or after
-  # every requested due, and one that runs early finds nothing yet.
-  defp request_recovery(state, delay_ms) do
+  # every requested due, and one that runs early finds nothing yet. A
+  # request names its CYFR (`scope`), or `:all` for what this process
+  # cannot place in one (its start, a run a predecessor left); the pass
+  # walks the CYFRs named since the last one that ran to the latest due.
+  defp request_recovery(state, scope, delay_ms) do
     due = System.monotonic_time(:millisecond) + delay_ms
-    state = %{state | recovery_due: max(state.recovery_due || due, due)}
+
+    state = %{
+      state
+      | recovery_due: max(state.recovery_due || due, due),
+        recovery_for: recovery_for(state.recovery_for, scope)
+    }
 
     case state.recovery_ref && Process.read_timer(state.recovery_ref) do
       left when is_integer(left) and left > delay_ms ->
@@ -789,14 +826,21 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
+  defp recovery_for(:all, _scope), do: :all
+  defp recovery_for(_named, :all), do: :all
+  defp recovery_for(named, %Prima.Instance{id: id}), do: MapSet.put(named, id)
+
   defp rearm_recovery(%{recovery_due: due} = state) when is_integer(due) do
     case due - System.monotonic_time(:millisecond) do
       left when left > 0 -> arm_recovery(state, left)
-      _passed -> %{state | recovery_ref: nil, recovery_due: nil}
+      _passed -> recovery_done(state)
     end
   end
 
-  defp rearm_recovery(state), do: %{state | recovery_ref: nil, recovery_due: nil}
+  defp rearm_recovery(state), do: recovery_done(state)
+
+  defp recovery_done(state),
+    do: %{state | recovery_ref: nil, recovery_due: nil, recovery_for: MapSet.new()}
 
   defp arm_recovery(state, delay_ms),
     do: %{state | recovery_ref: Process.send_after(self(), :recover_occurrences, delay_ms)}
@@ -804,17 +848,17 @@ defmodule Opus.Schedules.Scheduler do
   # An occurrence this member claimed or re-took and left open, neither
   # run nor ended: the pass that reaches it is asked for, due when its
   # claim is two ticks old.
-  defp left_open(state), do: request_recovery(state, left_to_recovery_ms())
+  defp left_open(state, scope), do: request_recovery(state, scope, left_to_recovery_ms())
 
   # An end of this member's own occurrence that did not happen leaves it
   # open, an end refused for the slot (`:not_owner`) included. Ended, or
   # another member's now (`:stale`), it asks for nothing.
-  defp left_open_unless_ended(state, {:ok, _ended}), do: state
-  defp left_open_unless_ended(state, {:error, :stale}), do: state
-  defp left_open_unless_ended(state, _not_ended), do: left_open(state)
+  defp left_open_unless_ended(state, _instance, {:ok, _ended}), do: state
+  defp left_open_unless_ended(state, _instance, {:error, :stale}), do: state
+  defp left_open_unless_ended(state, instance, _not_ended), do: left_open(state, instance)
 
   defp defer_occurrence(instance, schedule_id, state),
-    do: recheck_later(instance, schedule_id, recover_later(state))
+    do: recheck_later(instance, schedule_id, recover_later(state, instance))
 
   # What a member that is no longer live left open: a claimed occurrence
   # was never invoked and runs once; a started one whose execution is gone
@@ -834,7 +878,7 @@ defmodule Opus.Schedules.Scheduler do
         state =
           Enum.reduce(lapsed ++ graced, state, fn occurrence, acc ->
             cond do
-              in_flight?(acc, occurrence.id) ->
+              in_flight?(acc, instance, occurrence.id) ->
                 acc
 
               still_ours?(generation) ->
@@ -859,18 +903,18 @@ defmodule Opus.Schedules.Scheduler do
                 |> case do
                   {:ok, _ended} -> acc
                   {:error, reason} when reason in [:stale, :not_owner] -> acc
-                  {:error, _not_ended} -> recover_later(acc)
+                  {:error, _not_ended} -> recover_later(acc, instance)
                 end
 
               true ->
-                recover_later(acc)
+                recover_later(acc, instance)
             end
           end)
 
         # Only the occurrence a run in flight holds is skipped: another of
         # the same schedule, left while that run goes on, is re-run.
         Enum.reduce(never_invoked, state, fn occurrence, acc ->
-          if in_flight?(acc, occurrence.id),
+          if in_flight?(acc, instance, occurrence.id),
             do: acc,
             else: rerun_claimed(occurrence, acc, generation)
         end)
@@ -880,7 +924,7 @@ defmodule Opus.Schedules.Scheduler do
         state
 
       {:error, :database_error} ->
-        recover_later(state)
+        recover_later(state, instance)
     end
   rescue
     e in @db_errors ->
@@ -889,14 +933,14 @@ defmodule Opus.Schedules.Scheduler do
       )
 
       # Part-way through, perhaps after a take that committed.
-      left_open(state)
+      left_open(state, instance)
   catch
     :exit, reason ->
       Logger.warning(
         "[Opus.Schedules.Scheduler] occurrence recovery exited: #{Prima.LogFilter.inspect_reason(reason)}"
       )
 
-      left_open(state)
+      left_open(state, instance)
   end
 
   # The occurrence is taken from its abandoned claimant in one statement
@@ -909,7 +953,7 @@ defmodule Opus.Schedules.Scheduler do
   defp rerun_claimed(occurrence, state, generation) do
     if still_ours?(generation),
       do: take_and_rerun(occurrence, state, generation),
-      else: recover_later(state)
+      else: recover_later(state, elem(generation, 0))
   end
 
   # A recovered occurrence runs under the same standing the fire path
@@ -942,7 +986,7 @@ defmodule Opus.Schedules.Scheduler do
       {:error, :database_error} ->
         # After a take that may have succeeded: the occurrence may be this
         # member's claim now, fresh, so the tick's pass would not reach it.
-        state |> recover_later() |> left_open()
+        state |> recover_later(instance) |> left_open(instance)
 
       {:error, {:not_standing, schedule}} ->
         Logger.warning(
@@ -970,10 +1014,14 @@ defmodule Opus.Schedules.Scheduler do
               occurrence
             )
 
-        left_open_unless_ended(state, ended)
+        left_open_unless_ended(state, instance, ended)
 
       not_run ->
-        left_open_unless_ended(state, fail_recovered(occurrence, not_run(not_run), generation))
+        left_open_unless_ended(
+          state,
+          instance,
+          fail_recovered(occurrence, not_run(not_run), generation)
+        )
     end
   end
 
@@ -1077,14 +1125,14 @@ defmodule Opus.Schedules.Scheduler do
       })
 
       # Perhaps after a claim that committed, whose run never started.
-      retry_later(instance, schedule_id, left_open(state))
+      retry_later(instance, schedule_id, left_open(state, instance))
   catch
     :exit, reason ->
       Logger.warning(
         "[Opus.Schedules.Scheduler] fire_schedule #{schedule_id} exited (#{Prima.LogFilter.inspect_reason(reason)}), retrying in 30s"
       )
 
-      retry_later(instance, schedule_id, left_open(state))
+      retry_later(instance, schedule_id, left_open(state, instance))
   end
 
   # A run skipped before its claim (a damaged row, or input that does not
@@ -1141,7 +1189,7 @@ defmodule Opus.Schedules.Scheduler do
             # at again shortly. A recovery pass is asked for too, so an
             # open occurrence nothing will run is reached once it is old
             # enough; a running one is not touched by it.
-            recheck_later(instance, schedule.id, recover_later(state))
+            recheck_later(instance, schedule.id, recover_later(state, instance))
 
           {:error, :not_owner} ->
             # The claim checks the member's slot itself, whatever the
@@ -1157,7 +1205,7 @@ defmodule Opus.Schedules.Scheduler do
           {:error, :database_error} ->
             # The claim's commit may have happened, leaving this member's
             # claim open with no run.
-            retry_later(instance, schedule.id, left_open(state))
+            retry_later(instance, schedule.id, left_open(state, instance))
         end
     end
   end
@@ -1234,7 +1282,7 @@ defmodule Opus.Schedules.Scheduler do
     # is asked for beside it.
     cond do
       not still_ours?(generation) ->
-        defer_occurrence(ctx.instance, schedule.id, left_open(state))
+        defer_occurrence(ctx.instance, schedule.id, left_open(state, ctx.instance))
 
       aqua_line?(schedule) ->
         due_for_aqua(schedule, occurrence, ctx, state)
@@ -1348,9 +1396,13 @@ defmodule Opus.Schedules.Scheduler do
           unless refused?(ended),
             do: emit_schedule_failed(schedule, ctx, {:spawn_failed, reason}, occurrence)
 
-          schedule_timer(ctx.instance, schedule.id, left_open_unless_ended(state, ended))
+          schedule_timer(
+            ctx.instance,
+            schedule.id,
+            left_open_unless_ended(state, ctx.instance, ended)
+          )
         else
-          defer_occurrence(ctx.instance, schedule.id, left_open(state))
+          defer_occurrence(ctx.instance, schedule.id, left_open(state, ctx.instance))
         end
     end
   end
@@ -2261,13 +2313,15 @@ defmodule Opus.Schedules.Scheduler do
     arm(schedule_id, {:fire, instance, schedule_id}, delay_ms, :retry, state)
   end
 
-  # One timer per schedule, beside what it was armed for: the row's cursor
-  # (nil for a row with none), or `:retry` for a timer that reads the row
-  # again when it fires; and the id of the CYFR its message names.
+  # One timer per schedule of each CYFR, keyed by both, beside what it was
+  # armed for: the row's cursor (nil for a row with none), or `:retry` for
+  # a timer that reads the row again when it fires; and the opening its
+  # message names.
   defp arm(schedule_id, {_kind, instance, schedule_id} = message, delay_ms, armed_for, state) do
-    state = cancel_timer(schedule_id, state)
+    state = cancel_timer(instance, schedule_id, state)
     timer_ref = Process.send_after(self(), message, delay_ms)
-    %{state | timers: Map.put(state.timers, schedule_id, {timer_ref, armed_for, instance.id})}
+    timers = Map.put(state.timers, {instance.id, schedule_id}, {timer_ref, armed_for, instance})
+    %{state | timers: timers}
   end
 
   # Up to a tenth of the delay, capped at 30 s: schedules that share a
@@ -2297,7 +2351,7 @@ defmodule Opus.Schedules.Scheduler do
   # The timer for the row's cursor. A cursor in the past fires at once;
   # one beyond the longest timer is looked at again later.
   defp schedule_timer(instance, schedule_id, state) do
-    state = cancel_timer(schedule_id, state)
+    state = cancel_timer(instance, schedule_id, state)
 
     case CronSchedule.get_for_daemon(instance, schedule_id) do
       {:error, :database_error} ->
@@ -2366,14 +2420,29 @@ defmodule Opus.Schedules.Scheduler do
     })
   end
 
-  defp cancel_timer(schedule_id, state) do
-    case Map.get(state.timers, schedule_id) do
-      nil ->
+  # The CYFR's timer of the schedule, whichever of its openings armed it.
+  defp cancel_timer(%Prima.Instance{id: cyfr}, schedule_id, state) do
+    case Map.pop(state.timers, {cyfr, schedule_id}) do
+      {nil, _timers} ->
         state
 
-      {timer_ref, _armed_for, _cyfr} ->
+      {{timer_ref, _armed_for, _armed_by}, timers} ->
         Process.cancel_timer(timer_ref)
-        %{state | timers: Map.delete(state.timers, schedule_id)}
+        %{state | timers: timers}
+    end
+  end
+
+  # A fired timer's message cancels the timer its own opening holds for the
+  # schedule, never one a later opening of the CYFR armed.
+  defp cancel_fired(instance, schedule_id, state) do
+    case Map.get(state.timers, {instance.id, schedule_id}) do
+      {_ref, _armed_for, armed_by} ->
+        if Prima.Instance.same?(armed_by, instance),
+          do: cancel_timer(instance, schedule_id, state),
+          else: state
+
+      nil ->
+        state
     end
   end
 

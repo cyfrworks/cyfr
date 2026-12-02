@@ -67,7 +67,7 @@ defmodule Cyfr.ChildCancelPointsTest do
     Arca.Test.Actor.athanor!(ctx.athanor_id)
 
     on_exit(fn ->
-      Prima.Test.Slots.clear_unreaped(@slots, ctx.athanor_id)
+      Prima.Test.Slots.clear_unreaped(@slots, Opus.Attempt.slot_key(ctx.instance, ctx.athanor_id))
       File.rm_rf!(test_path)
     end)
 
@@ -403,7 +403,8 @@ defmodule Cyfr.ChildCancelPointsTest do
     live = fn ->
       Enum.filter(
         ids,
-        &(Attempt.whereis(instance, &1) != nil or Registry.lookup(Opus.Registry, &1) != [])
+        &(Attempt.whereis(instance, &1) != nil or
+            Registry.lookup(Opus.Registry, Attempt.registry_key(instance, &1)) != [])
       )
     end
 
