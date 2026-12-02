@@ -424,10 +424,6 @@ if config_env() != :test do
   # The browser address's kind (`Sanctum.browser/0`), which Settings shows.
   config :sanctum, :browser, access.browser
 
-  # What freshness answers while a directory cannot be read follows the
-  # server's exposure (`Sanctum.IdentityFreshness`).
-  config :sanctum, :exposure, access.exposure
-
   if config_env() == :prod do
     secret_key_base =
       env_key_base ||

@@ -22,7 +22,7 @@ defmodule Sanctum.ExecutionStandingTest do
     Arca.Test.Sandbox.setup!(tags)
 
     {:ok, athanor} =
-      Athanors.create(%{
+      Athanors.create(instance(), %{
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
         name: "Standing",
         slug: "standing-#{System.unique_integer([:positive])}",
@@ -32,12 +32,14 @@ defmodule Sanctum.ExecutionStandingTest do
     {:ok, athanor: athanor}
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp ctx(athanor_id),
-    do: Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+    do: Sanctum.Context.internal(instance(), athanor_id: athanor_id, scope: :athanor)
 
   defp verify(grant) do
     {:ok, answer} =
-      Arca.Repo.locking_transaction(fn -> ExecutionStanding.verify(grant) end)
+      Arca.Repo.locking_transaction(fn -> ExecutionStanding.verify(instance(), grant) end)
 
     answer
   end
@@ -45,6 +47,7 @@ defmodule Sanctum.ExecutionStandingTest do
   defp admit!(athanor_id, grant) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.standing:0.1.0",
@@ -54,7 +57,7 @@ defmodule Sanctum.ExecutionStandingTest do
           origin: :programmatic
         },
         grant: grant,
-        verify: &ExecutionStanding.verify/1
+        verify: &ExecutionStanding.verify(instance(), &1)
       )
 
     {execution.id, attempt.attempt}
@@ -78,7 +81,7 @@ defmodule Sanctum.ExecutionStandingTest do
 
   test "the check runs only inside a locking transaction", %{athanor: athanor} do
     {:ok, grant} = ExecutionStanding.capture(ctx(athanor.id))
-    assert_raise ArgumentError, fn -> ExecutionStanding.verify(grant) end
+    assert_raise ArgumentError, fn -> ExecutionStanding.verify(instance(), grant) end
   end
 
   test "an archive retires a grant for good; a reopen admits only a fresh one", %{
@@ -133,19 +136,24 @@ defmodule Sanctum.ExecutionStandingTest do
     refute Enum.any?(found, &(elem(&1, 0) == standing_id))
 
     # One page at a time, in attempt-id order, each after the last.
-    {:ok, [first]} = ExecutionStanding.retired_attempts(Prima.Actor.system(), nil, 1)
-    {:ok, [second]} = ExecutionStanding.retired_attempts(Prima.Actor.system(), elem(first, 1), 1)
+    system = Prima.Actor.system(instance())
+    {:ok, [first]} = ExecutionStanding.retired_attempts(system, nil, 1)
+    {:ok, [second]} = ExecutionStanding.retired_attempts(system, elem(first, 1), 1)
     assert elem(second, 1) > elem(first, 1)
   end
 
   test "the scan is the server's own", %{athanor: athanor} do
     assert {:error, :cross_tenant} =
-             ExecutionStanding.retired_attempts(Prima.Actor.in_athanor(athanor.id), nil, 10)
+             ExecutionStanding.retired_attempts(
+               Prima.Actor.in_athanor(instance(), athanor.id),
+               nil,
+               10
+             )
   end
 
   # Every page of the scan, narrowed to one athanor's rows.
   defp scan_of(athanor_id, cursor \\ nil, acc \\ []) do
-    case ExecutionStanding.retired_attempts(Prima.Actor.system(), cursor, 2) do
+    case ExecutionStanding.retired_attempts(Prima.Actor.system(instance()), cursor, 2) do
       {:ok, []} ->
         {:ok, Enum.filter(acc, &(elem(&1, 2) == athanor_id))}
 

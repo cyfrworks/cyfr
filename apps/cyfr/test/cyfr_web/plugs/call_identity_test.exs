@@ -11,6 +11,12 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
 
   alias CyfrWeb.Plugs.CallIdentity
 
+  # A refusal is written to the file of the CYFR its request was admitted
+  # for; one no CYFR admitted is counted and logged and written to none
+  # (`Sanctum.Decisions`). A test that reads a row admits its request for
+  # the suite's CYFR, as the ingress would.
+  defp admitted(conn), do: CyfrWeb.ConnCase.admitted(conn)
+
   setup do
     Cyfr.Test.Sandbox.setup!()
     :ok
@@ -63,7 +69,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
 
   describe "refused/2" do
     test "records one refused decision under the call id, with no actor when no context exists" do
-      conn = CallIdentity.call(conn(:post, "/mcp"), [])
+      conn = conn(:post, "/mcp") |> admitted() |> CallIdentity.call([])
       refused = CallIdentity.refused(conn, :invalid_bearer)
 
       assert refused.assigns.decision_recorded
@@ -110,6 +116,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
     test "names the pipeline's tool and the route's action outside JSON-RPC" do
       conn =
         conn(:get, "/t/ath/pub/name")
+        |> admitted()
         |> put_private(:phoenix_action, :index)
         |> CallIdentity.call(tool: "tincture")
 
@@ -119,7 +126,7 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
     end
 
     test "appends once: a second render, and a request the gate decided, add nothing" do
-      conn = CallIdentity.call(conn(:post, "/mcp"), [])
+      conn = conn(:post, "/mcp") |> admitted() |> CallIdentity.call([])
 
       conn
       |> CallIdentity.refused(:invalid_bearer)
@@ -127,7 +134,9 @@ defmodule CyfrWeb.Plugs.CallIdentityTest do
 
       assert [_one] = decisions(conn.assigns.request_id)
 
-      decided = CallIdentity.call(conn(:post, "/mcp"), []) |> CallIdentity.decided()
+      decided =
+        conn(:post, "/mcp") |> admitted() |> CallIdentity.call([]) |> CallIdentity.decided()
+
       _ = CallIdentity.refused(decided, :invalid_bearer)
       assert decisions(decided.assigns.request_id) == []
     end

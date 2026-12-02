@@ -6,9 +6,16 @@ defmodule CyfrWeb.SessionCookieTest do
   # its own cookies only (`CyfrWeb.SessionCookie`). Two CYFRs open side by
   # side hold identical local ids, so a token whose hash B holds, carried
   # in a cookie A signed, finds B's row unless the issuer is checked first.
-  use CyfrWeb.ConnCase, async: false
+  # Not `CyfrWeb.ConnCase`, which owns A's sandbox alone: an owner on each
+  # opening's pool (`Cyfr.Test.Instances.checkout!/1`).
+  use ExUnit.Case, async: false
+
+  import Phoenix.ConnTest
+  import CyfrWeb.ConnCase, only: [at: 2]
 
   alias Cyfr.Test.Instances
+
+  @endpoint CyfrWeb.Endpoint
 
   @session_key CyfrWeb.ContextGuard.session_key()
 
@@ -69,32 +76,37 @@ defmodule CyfrWeb.SessionCookieTest do
   end
 
   # The test athanor's owner in B's own file (B is seeded with A's local
-  # ids), as `Sanctum.TestContext.owner!/0` makes them in A.
+  # ids), with their account's identity row, as `Sanctum.TestContext.owner!/0`
+  # makes them in A: a session whose holder has none is refused.
   defp person!(b) do
     id = Arca.Test.Actor.owner_id()
 
-    case Sanctum.Tenancy.Users.get(b, id) do
-      {:ok, person} ->
-        person
+    person =
+      case Sanctum.Tenancy.Users.get(b, id) do
+        {:ok, person} ->
+          person
 
-      {:error, :not_found} ->
-        now = DateTime.utc_now()
+        {:error, :not_found} ->
+          now = DateTime.utc_now()
 
-        {:ok, person} =
-          Arca.Instance.bind(b, fn ->
-            Arca.Test.People.mint(Prima.Actor.system(b), %{
-              id: id,
-              namespace: Sanctum.TestContext.local().namespace,
-              prefs: "{}",
-              first_seen_at: now,
-              last_seen_at: now,
-              created_at: now,
-              updated_at: now
-            })
-          end)
+          {:ok, person} =
+            Arca.Instance.bind(b, fn ->
+              Arca.Test.People.mint(Prima.Actor.system(b), %{
+                id: id,
+                namespace: Sanctum.TestContext.local().namespace,
+                prefs: "{}",
+                first_seen_at: now,
+                last_seen_at: now,
+                created_at: now,
+                updated_at: now
+              })
+            end)
 
-        person
-    end
+          person
+      end
+
+    _account = Arca.Instance.bind(b, fn -> Sanctum.TestContext.account!(id, instance: b) end)
+    person
   end
 
   # The session cookie `instance`'s sign-in writes for `token`, signed as

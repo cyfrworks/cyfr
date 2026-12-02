@@ -82,8 +82,7 @@ defmodule Compendium.ProviderTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_mcp_test_#{System.unique_integer([:positive])}")
     File.mkdir_p!(test_dir)
-    original_base_path = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     # The athanor holds the shipped tree, as a fill leaves it; the fixture
     # then edits the shipped soul and makes two crew members.
@@ -99,7 +98,6 @@ defmodule Compendium.ProviderTest do
 
     on_exit(fn ->
       File.rm_rf!(test_dir)
-      Application.put_env(:arca, :base_path, original_base_path)
 
       if original_registry_url,
         do: Application.put_env(:cyfr, :registry_url, original_registry_url),

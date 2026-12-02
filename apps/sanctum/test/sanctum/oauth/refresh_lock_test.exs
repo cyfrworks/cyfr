@@ -46,12 +46,13 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     key: key,
     claim_key: claim_key
   } do
-    assert {:ok, "fresh"} = RefreshLock.run(key, fn -> {:ok, "fresh"} end, fn -> :stale end)
+    assert {:ok, "fresh"} =
+             RefreshLock.run(instance(), key, fn -> {:ok, "fresh"} end, fn -> :stale end)
 
-    assert {:ok, row} = JobClaims.read(@kind, claim_key)
+    assert {:ok, row} = JobClaims.read(instance(), @kind, claim_key)
     assert row.owner == activation()
 
-    refute JobClaims.live?(row),
+    refute JobClaims.live?(instance(), row),
            "a one-shot claim held past its refresh makes the next member wait out a lease"
   end
 
@@ -59,13 +60,18 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     log =
       capture_log(fn ->
         assert {:error, {:authorization_required, _}} =
-                 RefreshLock.run(key, fn -> raise "provider exploded" end, fn -> :stale end)
+                 RefreshLock.run(
+                   instance(),
+                   key,
+                   fn -> raise "provider exploded" end,
+                   fn -> :stale end
+                 )
       end)
 
     assert log =~ "refresh exited"
 
-    assert {:ok, row} = JobClaims.read(@kind, claim_key)
-    refute JobClaims.live?(row)
+    assert {:ok, row} = JobClaims.read(instance(), @kind, claim_key)
+    refute JobClaims.live?(instance(), row)
   end
 
   # A refresh that fails a function clause exits with the raw reason, its
@@ -76,6 +82,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
       capture_log(fn ->
         assert {:error, {:authorization_required, _}} =
                  RefreshLock.run(
+                   instance(),
                    key,
                    fn -> apply(Probe, :refresh, [%{label: @crashed}]) end,
                    fn -> :stale end
@@ -92,7 +99,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     key: key,
     claim_key: claim_key
   } do
-    {:ok, peer} = JobClaims.claim(@kind, claim_key, "member-b", 30_000)
+    {:ok, peer} = JobClaims.claim(instance(), @kind, claim_key, "member-b", 30_000)
     posted = :counters.new(1, [:atomics])
 
     refresh = fn ->
@@ -100,13 +107,14 @@ defmodule Sanctum.OAuth.RefreshLockTest do
       {:ok, "ours"}
     end
 
-    assert {:ok, "the peer's"} = RefreshLock.run(key, refresh, fn -> {:ok, "the peer's"} end)
+    assert {:ok, "the peer's"} =
+             RefreshLock.run(instance(), key, refresh, fn -> {:ok, "the peer's"} end)
 
     assert :counters.get(posted, 1) == 0,
            "this member POSTed beside the member that held the CYFR's claim"
 
     # The peer's claim is untouched: a live claim is never taken.
-    assert {:ok, still_held} = JobClaims.read(@kind, claim_key)
+    assert {:ok, still_held} = JobClaims.read(instance(), @kind, claim_key)
     assert still_held.owner == "member-b"
     assert still_held.fence == peer.fence
   end
@@ -115,7 +123,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     key: key,
     claim_key: claim_key
   } do
-    {:ok, peer} = JobClaims.claim(@kind, claim_key, "member-b", 30_000)
+    {:ok, peer} = JobClaims.claim(instance(), @kind, claim_key, "member-b", 30_000)
     posted = :counters.new(1, [:atomics])
     rechecks = :counters.new(1, [:atomics])
 
@@ -123,7 +131,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     # leader that crashed mid-refresh looks like from here.
     recheck = fn ->
       :counters.add(rechecks, 1, 1)
-      if :counters.get(rechecks, 1) >= 2, do: JobClaims.release(peer)
+      if :counters.get(rechecks, 1) >= 2, do: JobClaims.release(instance(), peer)
       :stale
     end
 
@@ -132,19 +140,19 @@ defmodule Sanctum.OAuth.RefreshLockTest do
       {:ok, "ours"}
     end
 
-    assert {:ok, "ours"} = RefreshLock.run(key, refresh, recheck)
+    assert {:ok, "ours"} = RefreshLock.run(instance(), key, refresh, recheck)
     assert :counters.get(posted, 1) == 1
 
-    assert {:ok, row} = JobClaims.read(@kind, claim_key)
+    assert {:ok, row} = JobClaims.read(instance(), @kind, claim_key)
     assert row.owner == activation()
-    refute JobClaims.live?(row)
+    refute JobClaims.live?(instance(), row)
   end
 
   test "a wait on a peer that never finishes ends at its bound", %{
     key: key,
     claim_key: claim_key
   } do
-    {:ok, _peer} = JobClaims.claim(@kind, claim_key, "member-b", 30_000)
+    {:ok, _peer} = JobClaims.claim(instance(), @kind, claim_key, "member-b", 30_000)
     posted = :counters.new(1, [:atomics])
 
     refresh = fn ->
@@ -153,7 +161,7 @@ defmodule Sanctum.OAuth.RefreshLockTest do
     end
 
     assert {:error, {:authorization_required, detail}} =
-             RefreshLock.run(key, refresh, fn -> :stale end, 400)
+             RefreshLock.run(instance(), key, refresh, fn -> :stale end, 400)
 
     assert detail =~ "concurrent token refresh"
     assert :counters.get(posted, 1) == 0
@@ -161,30 +169,34 @@ defmodule Sanctum.OAuth.RefreshLockTest do
 
   # An opening that waits for the file: another BEAM holds its lease,
   # live, and this one has taken nothing yet. It does not act, so it
-  # refreshes nothing and takes no claim, whatever the key. The control
-  # plane is put in a claimant's state, nothing recorded, each term's
-  # restore registered before it changes.
+  # refreshes nothing and takes no claim, whatever the key. The opening's
+  # control plane is put in a claimant's state, nothing recorded, its
+  # cached state's restore registered before it changes.
   test "an opening waiting for the file's lease runs no refresh and claims nothing", %{
     key: key,
     claim_key: claim_key
   } do
-    for term <- [:standing, :slot, :generation, :declared],
-        do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, term})
+    instance = instance()
+    saved = Arca.ControlPlane.cached_state(instance)
+    on_exit(fn -> Arca.ControlPlane.restore_cached_state(instance, saved) end)
+    :ok = Arca.ControlPlane.reset(instance)
 
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
-    assert {:ok, _open, _target} = Arca.Instance.current()
+    assert Arca.Instance.open?(instance)
     test = self()
 
     assert {:error, :database_error} =
-             RefreshLock.run(key, fn -> send(test, :refreshed) end, fn -> :stale end)
+             RefreshLock.run(instance, key, fn -> send(test, :refreshed) end, fn -> :stale end)
 
     refute_received :refreshed
-    assert {:error, :not_found} = JobClaims.read(@kind, claim_key)
+    assert {:error, :not_found} = JobClaims.read(instance, @kind, claim_key)
   end
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(instance())
     activation
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 end

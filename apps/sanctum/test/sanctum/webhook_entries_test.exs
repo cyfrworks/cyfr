@@ -20,15 +20,17 @@ defmodule Sanctum.WebhookEntriesTest do
     {:ok, ctx: ctx, other: other}
   end
 
-  defp seal(ctx, name, secret),
-    do: elem(Sanctum.Cipher.encrypt(secret, CipherAAD.webhook_secret(ctx.athanor_id, name)), 1)
+  defp seal(ctx, name, secret) do
+    aad = CipherAAD.webhook_secret(ctx.athanor_id, name)
+    elem(Sanctum.Cipher.encrypt(ctx.instance, secret, aad), 1)
+  end
 
   defp hook!(ctx, name, opts \\ []) do
     slug = "wh_" <> name <> "_#{System.unique_integer([:positive])}"
     secret = "whsec_" <> name
 
     :ok =
-      Arca.WebhookStorage.create_webhook(%{
+      Arca.WebhookStorage.create_webhook(ctx.instance, %{
         name: name,
         slug: slug,
         target_ref: Keyword.get(opts, :target_ref, @target <> ":1.0.0"),
@@ -191,7 +193,8 @@ defmodule Sanctum.WebhookEntriesTest do
 
     test "a secret that does not open is unreadable, not a signature failure", %{ctx: ctx} do
       # Sealed for another tenant: the row's own AAD does not open it.
-      foreign = elem(Sanctum.Cipher.encrypt("whsec_x", CipherAAD.webhook_secret("ath_b", "x")), 1)
+      aad = CipherAAD.webhook_secret("ath_b", "x")
+      foreign = elem(Sanctum.Cipher.encrypt(instance(), "whsec_x", aad), 1)
       %{slug: slug} = hook!(ctx, "damaged", secret_encrypted: foreign)
 
       assert {:ok, row} = Webhook.resolve_ingress(instance(), slug)

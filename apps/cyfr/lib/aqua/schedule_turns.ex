@@ -234,7 +234,7 @@ defmodule Aqua.ScheduleTurns do
         schedule: %{schedule_id: claim.schedule_id, occurrence_id: claim.id},
         payload: %{"schedule" => %{"id" => claim.schedule_id, "name" => claim.name}}
       )
-      |> sent(instance, ctx, thread_id, claim)
+      |> then(&sent(instance, &1, ctx, thread_id, claim))
     else
       {:error, reason} -> refused(instance, claim, reason)
     end

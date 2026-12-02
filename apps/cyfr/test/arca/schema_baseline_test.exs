@@ -377,6 +377,7 @@ defmodule Arca.SchemaBaselineTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: "exec_schema_#{System.unique_integer([:positive])}",
           reference: "r:local.schema:0.1.0",

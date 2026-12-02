@@ -66,7 +66,7 @@ defmodule Compendium.EmbedsTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     dir = Path.join(System.tmp_dir!(), "embeds_#{System.unique_integer([:positive])}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
 
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     other = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
@@ -181,7 +181,7 @@ defmodule Compendium.EmbedsTest do
   # told to the test as `{:library_read, path}`.
   defp observe_library_reads!(names) do
     Prima.Test.Env.put_app_env(:cyfr, Compendium.EmbedsTest.LibraryReads, {self(), names})
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Compendium.EmbedsTest.LibraryReads)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Compendium.EmbedsTest.LibraryReads)
   end
 
   # What a library is charged against a build's input bound: its bytes and
@@ -338,7 +338,7 @@ defmodule Compendium.EmbedsTest do
       {:grown, "indicators", extra}
     )
 
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Compendium.EmbedsTest.LibraryReads)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Compendium.EmbedsTest.LibraryReads)
 
     measured = byte_size(wit("indicators"))
 

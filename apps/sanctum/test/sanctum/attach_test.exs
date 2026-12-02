@@ -141,6 +141,7 @@ defmodule Sanctum.AttachTest do
       Sanctum.Test.People.linked(%{id: "local|local|attach-#{n}", provider: "local", name: name})
 
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.id,
       provider: "local",
       namespace: "attach#{n}",

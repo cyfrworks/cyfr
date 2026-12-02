@@ -33,11 +33,9 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
   @entries Boundaries.admission_entries()
 
   setup do
-    # The device channel's connect resolves its CYFR first: the suite's,
-    # whose file every decision here is recorded in.
-    CyfrWeb.ServedInstance.serve(
-      acquire: fn _route, _served -> {:ok, Arca.Test.SuiteBoot.instance()} end
-    )
+    # The device channel's connect resolves its CYFR first: the configured
+    # resolver answers the loopback listener with the suite's, whose file
+    # every decision here is recorded in but the ingress's own.
 
     # The suite's CYFR's cached lease state, put back when the test ends.
     :ok = Cyfr.Test.Lease.keep!()
@@ -175,11 +173,18 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     end
   end
 
+  # A decision recorded in another opening's file than the suite's.
+  defp decisions({:in, instance, where}),
+    do: Arca.Instance.bind(instance, fn -> decisions(where) end)
+
   defp decisions({:request, request_id}),
     do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.request_id == ^request_id))
 
   defp decisions({:tool, tool}),
     do: Arca.Repo.all(from(d in Arca.Schemas.DecisionLog, where: d.tool == ^tool))
+
+  defp mcp_rows({:in, instance, where}),
+    do: Arca.Instance.bind(instance, fn -> mcp_rows(where) end)
 
   defp mcp_rows({:request, request_id}),
     do: Arca.Repo.all(from(l in Arca.Schemas.McpLog, where: l.request_id == ^request_id))
@@ -332,16 +337,22 @@ defmodule Cyfr.AdmissionEntriesSeamTest do
     {request_id_of(conn), refused("invalid_argument", :established)}
   end
 
-  # The ingress around the product's endpoint, at the gate of an opening
-  # that lost its lease, which admits nothing: refused before the endpoint
-  # reads anything, and recorded in that opening's file.
-  def slot_lost(_conn, ctx) do
-    :ok = Arca.ControlPlane.record(ctx.instance, :lost)
+  # The ingress around the product's endpoint, at the shut gate of an
+  # opening that still holds its file, which admits nothing: refused before
+  # the endpoint reads anything, and recorded in that opening's file. The
+  # opening is one of its own (`Cyfr.Test.Instances.open_b!/1`), closed when
+  # the test ends, since a shut gate never opens again; a lost lease would
+  # write nothing (`Arca.DecisionLog`).
+  def slot_lost(_conn, _ctx) do
+    instance = Cyfr.Test.Instances.open_b!()
+    _owner = Arca.Test.Sandbox.owner!(instance)
+    CyfrWeb.ServedInstance.serve(acquire: fn _route, _served -> {:ok, instance} end)
+    :ok = Cyfr.Instances.Gate.shut(instance)
     ingress = CyfrWeb.Ingress.init({:loopback, CyfrWeb.Endpoint, CyfrWeb.Endpoint})
     conn = CyfrWeb.Ingress.call(Plug.Test.conn(:post, "/mcp"), ingress)
 
     assert conn.status == 503
-    {request_id_of(conn), refused("not_owner", :none)}
+    {{:in, instance, request_id_of(conn)}, refused("not_owner", :none)}
   end
 
   # ==========================================================================

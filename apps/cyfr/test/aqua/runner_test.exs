@@ -2327,13 +2327,13 @@ defmodule Aqua.RunnerTest do
   defp refuse_turn_writes(id) do
     id = String.replace(id, "'", "''")
 
-    Ecto.Adapters.SQL.query!(Arca.Repo, """
+    Arca.Repo.query!("""
     CREATE TRIGGER stop_refusal BEFORE UPDATE ON turns WHEN OLD.id = '#{id}'
     BEGIN SELECT RAISE(ABORT, 'test turn write refused'); END
     """)
   end
 
-  defp allow_turn_writes, do: Ecto.Adapters.SQL.query!(Arca.Repo, "DROP TRIGGER stop_refusal")
+  defp allow_turn_writes, do: Arca.Repo.query!("DROP TRIGGER stop_refusal")
 
   test "a turn another process on this boot holds is left to it, and recovered once it is gone while this boot owns the control plane",
        %{ctx: ctx, thread: thread} do
@@ -2896,7 +2896,7 @@ defmodule Aqua.RunnerTest do
       # The page's answer goes to the person's browser, which this test
       # stands in for while the stop runs.
       browser = {ctx.athanor_id, ctx.user_id, :person}
-      {:ok, _owner} = Registry.register(Opus.Browser.Registry, browser, nil)
+      {:ok, _owner} = Registry.register(Opus.Browser.Registry, browser, Instances.a())
       stop = Task.async(fn -> Runner.stop_turn(ctx, ws.id) end)
       request = call.request
 

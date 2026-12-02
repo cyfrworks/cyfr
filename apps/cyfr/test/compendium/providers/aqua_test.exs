@@ -24,7 +24,7 @@ defmodule Compendium.Providers.AquaTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "aqua_tool_#{System.unique_integer([:positive])}")
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, Path.join(base, "seed"))
     File.mkdir_p!(Path.join(base, "seed/aqua"))
 

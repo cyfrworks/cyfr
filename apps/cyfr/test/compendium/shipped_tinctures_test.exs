@@ -25,7 +25,7 @@ defmodule Compendium.ShippedTincturesTest do
     seed = Path.join(test_dir, "seed")
     File.mkdir_p!(Path.join(seed, "entries/local/t"))
     on_exit(fn -> File.rm_rf!(test_dir) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(test_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(test_dir, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
 
     {:ok, seed: seed, ctx: Sanctum.TestContext.local()}
