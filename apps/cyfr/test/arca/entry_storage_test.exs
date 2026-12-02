@@ -405,7 +405,13 @@ defmodule Arca.EntryStorageTest do
 
     setup do
       athanor = "ath_projection_#{System.unique_integer([:positive])}"
-      {:ok, projector: %Prima.Actor{athanor_id: athanor, user_id: "usr_projection"}}
+
+      {:ok,
+       projector: %Prima.Actor{
+         instance: Arca.Test.Actor.instance(),
+         athanor_id: athanor,
+         user_id: "usr_projection"
+       }}
     end
 
     # A unit published and served: its change ready and pending.
@@ -555,7 +561,10 @@ defmodule Arca.EntryStorageTest do
       token = token(actor)
       rows = %{put: [entry_attrs("mine", "1.0.0")], delete: []}
 
-      for nobody <- [%Prima.Actor{athanor_id: nil}, %Prima.Actor{athanor_id: ""}] do
+      for nobody <- [
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: nil},
+            %Prima.Actor{instance: Arca.Test.Actor.instance(), athanor_id: ""}
+          ] do
         assert {:error, :no_athanor} = EntryStorage.replace_projection(nobody, token, rows)
       end
 

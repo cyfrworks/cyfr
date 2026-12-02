@@ -39,6 +39,7 @@ defmodule SanctumTest do
     test "authenticated caller with a narrow permission set stays narrow" do
       caller =
         Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: "narrow-user",
           namespace: "testns",
           permissions: [:execute],
@@ -53,7 +54,12 @@ defmodule SanctumTest do
     end
 
     test "public/unauthenticated caller: dedicated namespace, execute-only, anonymous" do
-      caller = Context.build(authenticated: false, scope: :athanor)
+      caller =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          scope: :athanor
+        )
 
       ctx = Sanctum.build_tincture_context(caller, @tincture)
 
@@ -68,7 +74,11 @@ defmodule SanctumTest do
     test "namespace is never nil or empty for either caller shape" do
       for caller <- [
             Sanctum.TestContext.local(),
-            Context.build(authenticated: false, scope: :athanor)
+            Context.build(
+              instance: Arca.Test.SuiteBoot.instance(),
+              authenticated: false,
+              scope: :athanor
+            )
           ] do
         ctx = Sanctum.build_tincture_context(caller, @tincture)
         refute is_nil(ctx.namespace)

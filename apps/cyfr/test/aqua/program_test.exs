@@ -9197,7 +9197,9 @@ defmodule Aqua.ProgramTest do
   # The thread's pane, as the person has it open.
   defp pane!(conn, ctx, thread) do
     {:ok, pane, _html} =
-      live_isolated(conn, PrismWeb.ThreadPaneLive,
+      conn
+      |> CyfrWeb.ConnCase.admitted(ctx.instance)
+      |> live_isolated(PrismWeb.ThreadPaneLive,
         session: %{"athanor_id" => ctx.athanor_id, "thread_id" => thread.id}
       )
 

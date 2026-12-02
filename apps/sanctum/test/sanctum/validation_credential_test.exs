@@ -12,15 +12,15 @@ defmodule Sanctum.ValidationCredentialTest do
   bearer.
   """
 
-  # Takes a slot through `Arca.ControlPlane`, which writes the process-wide
-  # standing record, and raises the global log level for one case; each is
+  # Takes a slot through `Arca.ControlPlane`, which writes the opening's
+  # cached standing, and raises the global log level for one case; each is
   # restored when its case ends.
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
   import ExUnit.CaptureLog, only: [with_log: 2]
 
-  alias Arca.Schemas.{FrameCredential, Lease}
+  alias Arca.Schemas.FrameCredential
   alias Sanctum.Context
   alias Sanctum.TinctureAuth
 
@@ -28,12 +28,6 @@ defmodule Sanctum.ValidationCredentialTest do
   @digest "sha256:" <> String.duplicate("e", 64)
   @other_digest "sha256:" <> String.duplicate("f", 64)
   @tincture %{publisher: "acme", name: "canvas", version: "1.0.3"}
-
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
@@ -66,7 +60,7 @@ defmodule Sanctum.ValidationCredentialTest do
              } = Arca.Repo.get(FrameCredential, id)
 
       assert {:ok, %{id: ^id, frame_id: ^frame, mode: :validation, deadline: ^deadline}} =
-               TinctureAuth.verify_frame_credential(bearer,
+               TinctureAuth.verify_frame_credential(ctx.instance, bearer,
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
@@ -106,7 +100,8 @@ defmodule Sanctum.ValidationCredentialTest do
       {:ok, %{credential: bearer}} =
         TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 1, frame_id())
 
-      {:ok, framed} = Sanctum.Caller.establish({:frame_credential, bearer}, entry: :loopback)
+      {:ok, framed} =
+        Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer}, entry: :loopback)
 
       assert {:error, :not_primary} =
                TinctureAuth.mint_validation_credential(framed, @tincture, @digest, 1, frame_id())
@@ -136,7 +131,7 @@ defmodule Sanctum.ValidationCredentialTest do
         TinctureAuth.mint_validation_credential(ctx, @tincture, @digest, 2, frame)
 
       assert {:ok, framed} =
-               Sanctum.Caller.establish({:frame_credential, bearer},
+               Sanctum.Caller.establish(ctx.instance, {:frame_credential, bearer},
                  client_ip: "127.0.0.1",
                  entry: :loopback
                )
@@ -157,7 +152,7 @@ defmodule Sanctum.ValidationCredentialTest do
         TinctureAuth.mint_frame_credential(ctx, @tincture, @digest, 2, frame_id())
 
       assert {:ok, %Context{frame: %{mode: :live}}} =
-               Sanctum.Caller.establish({:frame_credential, live}, entry: :loopback)
+               Sanctum.Caller.establish(ctx.instance, {:frame_credential, live}, entry: :loopback)
     end
 
     test "is never suspended or resumed, and is revoked as any frame is", %{source: ctx} do
@@ -197,11 +192,13 @@ defmodule Sanctum.ValidationCredentialTest do
       assert Arca.Repo.get(FrameCredential, id) == before
 
       assert {:ok, %{mode: :validation}} =
-               TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+               TinctureAuth.verify_frame_credential(ctx.instance, bearer, entry: :loopback)
 
       assert :ok = TinctureAuth.consume_validation(ctx, frame, @digest)
       assert %FrameCredential{state: "revoked"} = Arca.Repo.get(FrameCredential, id)
-      assert {:error, :revoked} = TinctureAuth.verify_frame_credential(bearer, entry: :loopback)
+
+      assert {:error, :revoked} =
+               TinctureAuth.verify_frame_credential(ctx.instance, bearer, entry: :loopback)
 
       # Spent once: the same consume again spends nothing.
       assert {:error, :not_validated} = TinctureAuth.consume_validation(ctx, frame, @digest)
@@ -262,12 +259,9 @@ defmodule Sanctum.ValidationCredentialTest do
       # A successor takes the slot over; this member still believes it
       # holds it, so only the consume's own live check stands between it
       # and the write.
-      {1, _} =
-        Arca.Repo.update_all(Lease,
-          set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
-        )
+      :ok = Arca.Test.Lease.take_over!(slot, ctx.instance)
 
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(ctx.instance)
       assert {:error, :not_owner} = TinctureAuth.consume_validation(ctx, frame, @digest)
       assert %FrameCredential{state: "active"} = Arca.Repo.get(FrameCredential, id)
     end
@@ -314,7 +308,7 @@ defmodule Sanctum.ValidationCredentialTest do
 
   defp establish(bearer),
     do:
-      Sanctum.Caller.establish({:frame_credential, bearer},
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), {:frame_credential, bearer},
         client_ip: "127.0.0.1",
         entry: :loopback
       )
@@ -356,6 +350,7 @@ defmodule Sanctum.ValidationCredentialTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         provider: "github",
         athanor_id: athanor_id,
@@ -368,7 +363,7 @@ defmodule Sanctum.ValidationCredentialTest do
     {:ok, session} = Sanctum.TestContext.create_session(ctx)
 
     {:ok, established} =
-      Sanctum.Caller.establish(session.token, focus: athanor_id, entry: :loopback)
+      Sanctum.Caller.establish(ctx.instance, session.token, focus: athanor_id, entry: :loopback)
 
     {session, %{established | client_ip: "127.0.0.1"}}
   end
@@ -383,34 +378,14 @@ defmodule Sanctum.ValidationCredentialTest do
         set: [expires_at: at]
       )
 
-    Sanctum.Caller.invalidate_hash(hash)
+    Sanctum.Caller.invalidate_hash(Arca.Test.SuiteBoot.instance(), hash)
     at
   end
 
   # A claimant runs, as a deployment's does, and this member holds its
   # slot: the umbrella's test configuration runs none, which would leave
   # the consume's live check nothing to check.
-  defp claimant! do
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
-    claim = Application.get_env(:arca, :control_plane_claim_enabled)
-
-    on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
-
-      if is_nil(claim),
-        do: Application.delete_env(:arca, :control_plane_claim_enabled),
-        else: Application.put_env(:arca, :control_plane_claim_enabled, claim)
-    end)
-
-    Application.put_env(:arca, :control_plane_claim_enabled, true)
-    node = "node-vcred-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
-    slot
-  end
+  defp claimant!, do: Arca.Test.Lease.hold!()
 end
 
 defmodule Sanctum.ValidationCredentialRaceTest do
@@ -450,6 +425,7 @@ defmodule Sanctum.ValidationCredentialRaceTest do
   } do
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "usr_vcred_race",
         athanor_id: athanor,
         permissions: [:*],
@@ -491,5 +467,11 @@ defmodule Sanctum.ValidationCredentialRaceTest do
              unboxed(fn -> Arca.Repo.get(FrameCredential, row.id) end)
   end
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a connection of the suite's opening's pool,
+  # bound to its CYFR: neither the test's process nor its tasks are entered.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 end

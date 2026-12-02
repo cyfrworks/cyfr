@@ -45,7 +45,7 @@ defmodule Arca.SubtreeReadRevisionTest do
     actor = Sanctum.Context.actor(Sanctum.TestContext.local())
 
     previous =
-      for key <- [:base_path, :seed_path, :storage_adapter, :read_subtree_concurrency],
+      for key <- [:test_storage, :seed_path, :test_storage_adapter, :read_subtree_concurrency],
           do: {key, Application.fetch_env(:arca, key)}
 
     on_exit(fn ->
@@ -62,9 +62,9 @@ defmodule Arca.SubtreeReadRevisionTest do
       File.rm_rf!(base)
     end)
 
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    Application.put_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, Path.join(base, "seed"))
-    Application.put_env(:arca, :storage_adapter, ParkRead)
+    Application.put_env(:arca, :test_storage_adapter, ParkRead)
     Application.put_env(:arca, :read_subtree_concurrency, 1)
     File.mkdir_p!(Path.join(base, "seed"))
     {:ok, actor: actor}

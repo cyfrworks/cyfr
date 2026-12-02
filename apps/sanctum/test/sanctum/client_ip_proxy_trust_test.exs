@@ -129,11 +129,15 @@ defmodule Sanctum.ClientIpProxyTrustTest do
       # Resolve the missing IP before validation; 0.0.0.0 must fail this allowlist.
       no_ip = ClientIp.resolve(conn(nil))
       assert no_ip == "0.0.0.0"
-      assert Sanctum.ApiKey.validate(key, client_ip: no_ip) == {:error, :ip_not_allowed}
+
+      assert Sanctum.ApiKey.validate(ctx.instance, key, client_ip: no_ip) ==
+               {:error, :ip_not_allowed}
 
       # Sanity: an in-allowlist IP still authenticates.
       assert {:ok, _} =
-               Sanctum.ApiKey.validate(key, client_ip: ClientIp.resolve(conn({203, 0, 113, 9})))
+               Sanctum.ApiKey.validate(ctx.instance, key,
+                 client_ip: ClientIp.resolve(conn({203, 0, 113, 9}))
+               )
     end
 
     test "a spoofed leftmost XFF entry cannot satisfy the allowlist behind a proxy" do
@@ -147,12 +151,14 @@ defmodule Sanctum.ClientIpProxyTrustTest do
       # real peer. Resolution must pick 8.8.8.8 and the allowlist must reject.
       spoofed = ClientIp.resolve(conn({172, 18, 0, 2}, "203.0.113.9, 8.8.8.8"))
       assert spoofed == "8.8.8.8"
-      assert Sanctum.ApiKey.validate(key, client_ip: spoofed) == {:error, :ip_not_allowed}
+
+      assert Sanctum.ApiKey.validate(ctx.instance, key, client_ip: spoofed) ==
+               {:error, :ip_not_allowed}
 
       # The same topology with a genuinely allowlisted client authenticates.
       real = ClientIp.resolve(conn({172, 18, 0, 2}, "203.0.113.9"))
       assert real == "203.0.113.9"
-      assert {:ok, _} = Sanctum.ApiKey.validate(key, client_ip: real)
+      assert {:ok, _} = Sanctum.ApiKey.validate(ctx.instance, key, client_ip: real)
     end
   end
 end

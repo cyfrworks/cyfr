@@ -83,14 +83,9 @@ defmodule Compendium.Providers.SourceTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "source_tool_#{System.unique_integer([:positive])}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      if prev,
-        do: Application.put_env(:arca, :base_path, prev),
-        else: Application.delete_env(:arca, :base_path)
-
       File.rm_rf!(base)
     end)
 

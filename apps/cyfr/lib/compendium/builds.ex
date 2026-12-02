@@ -386,6 +386,7 @@ defmodule Compendium.Builds do
     meta = %{
       build_id: build_id,
       reference: reference,
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       user_id: ctx.user_id
     }
@@ -459,7 +460,11 @@ defmodule Compendium.Builds do
   defp completed(%{size: size, exports: exports}),
     do: "Build complete — #{size} bytes, #{length(exports)} export(s)"
 
-  defp progress(%{build_id: build_id, meta: meta, on_progress: on_progress}, phase, message) do
+  defp progress(
+         %{build_id: build_id, meta: %{instance: _} = meta, on_progress: on_progress},
+         phase,
+         message
+       ) do
     :telemetry.execute(
       [:cyfr, :locus, :build, :progress],
       %{system_time: System.system_time()},

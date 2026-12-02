@@ -15,6 +15,8 @@ defmodule Arca.RecordSinkTest do
     :ok
   end
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp policy_attrs(overrides) do
     Map.merge(
       %{
@@ -267,6 +269,7 @@ defmodule Arca.RecordSinkRevisionRaceTest do
           Task.async(fn ->
             unboxed(fn ->
               ConsentStorage.insert_revision(
+                Arca.Test.SuiteBoot.instance(),
                 attrs(athanor, profile),
                 [ref(@ingress, low), ref(@named, high)],
                 nil
@@ -333,9 +336,11 @@ defmodule Arca.RecordSinkRevisionRaceTest do
 
   defp actor(athanor), do: Prima.Actor.in_athanor(instance(), athanor)
 
+  # Bound to the suite's CYFR: the test's tasks and its on_exit callback
+  # each run in a process of their own.
   defp unboxed(fun) do
     {:ok, pool} = Arca.Instance.pool(instance())
-    Sandbox.unboxed_run(pool, fun)
+    Arca.Instance.bind(instance(), fn -> Sandbox.unboxed_run(pool, fun) end)
   end
 
   defp instance, do: Arca.Test.SuiteBoot.instance()

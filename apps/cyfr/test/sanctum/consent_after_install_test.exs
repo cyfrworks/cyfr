@@ -105,7 +105,6 @@ defmodule Sanctum.ConsentAfterInstallTest do
     {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
 
     keys = [
-      arca: :base_path,
       arca: :seed_path,
       cyfr: :oci_registry_url,
       cyfr: :registry_url,
@@ -114,7 +113,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
 
     prev = Map.new(keys, fn {app, key} -> {{app, key}, Application.get_env(app, key)} end)
 
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
     Application.put_env(:arca, :seed_path, seed_dir)
     # A cosign on PATH would try to verify; point it at nothing so it fails fast.
     Application.put_env(:cyfr, :sigstore, verification: :keyed, key_path: "/nonexistent")
@@ -144,6 +143,7 @@ defmodule Sanctum.ConsentAfterInstallTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: "github|https://github.com|installed-#{n}",
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: [:*],
@@ -162,12 +162,13 @@ defmodule Sanctum.ConsentAfterInstallTest do
 
     {:ok, athanor} =
       Athanors.create_personal(
+        ctx.instance,
         %{name: "Installed #{n}", owner_user_id: ctx.user_id, created_by: ctx.user_id},
         slugs
       )
 
     in_athanor = %{ctx | athanor_id: athanor.id}
-    {:ok, athanor} = Provisioning.provision(athanor, in_athanor)
+    {:ok, athanor} = Provisioning.provision(ctx.instance, athanor, in_athanor)
     assert %DateTime{} = athanor.provisioned_at, inspect(Athanors.settings(athanor))
 
     assert {:ok, %Prima.Authority{}} =

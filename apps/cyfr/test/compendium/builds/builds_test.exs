@@ -73,11 +73,9 @@ defmodule Compendium.BuildsTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     dir = Path.join(System.tmp_dir!(), "builds_#{System.unique_integer([:positive])}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
 
     on_exit(fn ->
-      if prev, do: Application.put_env(:arca, :base_path, prev)
       File.rm_rf!(dir)
     end)
 
@@ -424,7 +422,12 @@ defmodule Compendium.BuildsTest do
   describe "a build's own entry" do
     defp store!(config) do
       Prima.Test.Env.put_app_env(:cyfr, Compendium.BuildsTest.ObservedStore, config)
-      Prima.Test.Env.put_app_env(:arca, :storage_adapter, Compendium.BuildsTest.ObservedStore)
+
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        Compendium.BuildsTest.ObservedStore
+      )
     end
 
     test "is registered when the build is called in a chain, a guest's call, and the build succeeds",
@@ -799,14 +802,11 @@ defmodule Compendium.BuildsTest do
     } do
       ScriptedBuilder.script([{:stream, [{:result, reagent()}]}])
 
-      prev = Application.get_env(:arca, :storage_adapter)
-      Application.put_env(:arca, :storage_adapter, Compendium.BuildsTest.RefusingStore)
-
-      on_exit(fn ->
-        if prev,
-          do: Application.put_env(:arca, :storage_adapter, prev),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        Compendium.BuildsTest.RefusingStore
+      )
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
