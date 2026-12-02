@@ -184,7 +184,7 @@ defmodule Aqua.SeatTest do
   end
 
   defp seat_prompt do
-    {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent("aqua")
+    {:ok, %{prompt: prompt}} = Compendium.AquaTemplate.shipped_agent(Instances.a(), "aqua")
     String.trim_trailing(prompt)
   end
 

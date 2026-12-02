@@ -197,7 +197,7 @@ defmodule Aqua.ScheduleNotesTest do
 
   defp finished!({occurrence, execution_id}, output) do
     {:ok, 1} =
-      Scheduler.complete(occurrence.read_before, occurrence, execution_id, output)
+      Scheduler.complete(Instances.a(), occurrence.read_before, occurrence, execution_id, output)
 
     {occurrence, execution_id}
   end
