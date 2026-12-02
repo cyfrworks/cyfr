@@ -3,7 +3,8 @@
 
 defmodule Cyfr.RetentionScheduler do
   @moduledoc """
-  Periodic retention cleanup, run by one opening of the CYFR at a time.
+  Periodic retention cleanup of each open CYFR, run by one opening of a
+  CYFR at a time.
 
   Each tick asks for the CYFR's `retention` claim
   (`Arca.JobClaims`, key `"instance"`) and, holding it, runs one cycle: every
@@ -30,11 +31,13 @@ defmodule Cyfr.RetentionScheduler do
 
   ## Only a current claimant acts
 
-  A tick does nothing unless an opening acts (`Arca.ControlPlane.owner/0` —
-  a term read, no query: it holds the lease and has passed its checks)
+  Each tick walks the open CYFRs (`Cyfr.Instances.open_instances/0`) and
+  runs each one's cycle in turn. A CYFR's cycle does nothing unless its
+  opening acts (`Arca.ControlPlane.owner/1` — a table read, no query: it
+  holds the lease and has passed its checks)
   *and* wins the claim row, taken for that activation. The cycle acts for
   that activation alone, and stops at the next step once it no longer
-  acts (`Arca.ControlPlane.owner?/1`), a cycle that spans a reopening
+  acts (`Arca.ControlPlane.owner?/2`), a cycle that spans a reopening
   included. An opening that finds another live owner holding it answers
   `{:busy, owner}` and does nothing; it does not take a live claim. The claim is leased for five minutes and
   renewed about once a minute, so an opening that ends mid-cycle is
@@ -166,7 +169,7 @@ defmodule Cyfr.RetentionScheduler do
   end
 
   @doc """
-  Run one retention cycle under the CYFR's `retention` claim.
+  Run one retention cycle of `instance` under its `retention` claim.
 
   `opts`: `:key` (the claim key, `"instance"` by default), `:owner` (the
   owner the claim is taken for, the acting activation by default; with no
@@ -180,26 +183,26 @@ defmodule Cyfr.RetentionScheduler do
   member did nothing, the cycle stopped part-way and why, or the claim
   could not be asked for at all.
   """
-  @spec cycle(keyword()) ::
+  @spec cycle(Prima.Instance.t(), keyword()) ::
           {:ok, summary()}
           | {:busy, String.t()}
           | {:stopped, stopped(), summary()}
           | {:error, :database_error | :not_owner}
-  def cycle(opts \\ []) when is_list(opts) do
+  def cycle(%Prima.Instance{} = instance, opts \\ []) when is_list(opts) do
     key = Keyword.get(opts, :key, JobClaims.instance_key())
 
-    with {:ok, activation} <- acting(),
+    with {:ok, activation} <- acting(instance),
          {:ok, claim} <-
-           JobClaims.claim(@kind, key, Keyword.get(opts, :owner, activation), @lease_ms) do
-      open(claim, activation, opts, @lease_ms)
+           JobClaims.claim(instance, @kind, key, Keyword.get(opts, :owner, activation), @lease_ms) do
+      open(instance, claim, activation, opts, @lease_ms)
     else
       {:busy, %{owner: peer}} -> {:busy, peer}
       {:error, _reason} = unavailable -> unavailable
     end
   end
 
-  defp acting do
-    case Arca.ControlPlane.owner() do
+  defp acting(instance) do
+    case Arca.ControlPlane.owner(instance) do
       {:ok, activation} -> {:ok, activation}
       :none -> {:error, :not_owner}
     end
@@ -209,18 +212,22 @@ defmodule Cyfr.RetentionScheduler do
   # The cycle
   # ---------------------------------------------------------------------------
 
+  # Each open CYFR's cycle in turn, each under its own claim and only
+  # while its opening acts.
   defp tick(%{interval: interval}) do
-    if match?({:ok, _activation}, Arca.ControlPlane.owner()) do
-      report(cycle(interval: interval))
+    for instance <- Cyfr.Instances.open_instances(),
+        match?({:ok, _activation}, Arca.ControlPlane.owner(instance)) do
+      report(cycle(instance, interval: interval))
     end
   end
 
-  defp open(claim, activation, opts, lease_ms) do
-    case store_now() do
+  defp open(instance, claim, activation, opts, lease_ms) do
+    case store_now(instance) do
       {:ok, now} ->
         cursor = resume(claim, now, Keyword.get(opts, :interval, @interval_ms))
 
         walk(%{
+          instance: instance,
           claim: claim,
           # The opening this cycle acts for, and only while it acts.
           activation: activation,
@@ -270,7 +277,7 @@ defmodule Cyfr.RetentionScheduler do
   defp walk(%{cursor: %{step: nil}} = state) do
     case mark(state, :force) do
       {:ok, held} ->
-        _ = JobClaims.release(held)
+        _ = JobClaims.release(state.instance, held)
         {:ok, state.summary}
 
       {:stopped, why} ->
@@ -280,12 +287,12 @@ defmodule Cyfr.RetentionScheduler do
 
   defp walk(state) do
     cond do
-      not Arca.ControlPlane.owner?(state.activation) ->
+      not Arca.ControlPlane.owner?(state.instance, state.activation) ->
         # This opening's slot lapsed under it, or it ended. The rows are
         # the holder's to settle, so it gives the claim up rather than
         # going on: a successor takes it at once and resumes from the
         # cursor.
-        _ = JobClaims.release(state.claim)
+        _ = JobClaims.release(state.instance, state.claim)
         {:stopped, :not_held, state.summary}
 
       state.cursor.step == "retention" ->
@@ -299,7 +306,7 @@ defmodule Cyfr.RetentionScheduler do
   # One of the single-call steps. The cursor advances only once the step
   # has completed, so an interrupted one is redone rather than skipped.
   defp step(%{cursor: %{step: id}} = state) do
-    run_step(label(id), step_fun(id))
+    run_step(label(id), step_fun(state.instance, id))
 
     state
     |> put_cursor(%{state.cursor | step: next_step(id), athanor: nil})
@@ -313,7 +320,7 @@ defmodule Cyfr.RetentionScheduler do
   # adds or removes tenants around it.
   defp retention(%{cursor: %{athanor: from}} = state) do
     remaining =
-      Sanctum.Tenancy.Athanors.list_active()
+      Sanctum.Tenancy.Athanors.list_active(state.instance)
       |> Enum.map(& &1.id)
       |> Enum.sort()
       |> Enum.filter(&(is_nil(from) or &1 > from))
@@ -330,19 +337,19 @@ defmodule Cyfr.RetentionScheduler do
 
   defp sweep_athanors(state, [athanor_id | rest]) do
     cond do
-      not Arca.ControlPlane.owner?(state.activation) ->
-        _ = JobClaims.release(state.claim)
+      not Arca.ControlPlane.owner?(state.instance, state.activation) ->
+        _ = JobClaims.release(state.instance, state.claim)
         {:stopped, :not_held, state.summary}
 
       # Archived since the list was read: its records freeze with it. The
       # cursor still passes it, so a successor does not ask again.
-      not Sanctum.Tenancy.Athanors.active?(athanor_id) ->
+      not Sanctum.Tenancy.Athanors.active?(state.instance, athanor_id) ->
         state
         |> put_cursor(%{state.cursor | athanor: athanor_id})
         |> renew_then(fn held -> sweep_athanors(held, rest) end)
 
       true ->
-        deleted = run_step(label("retention"), fn -> run_retention(athanor_id) end)
+        deleted = run_step(label("retention"), fn -> run_retention(state.instance, athanor_id) end)
 
         state
         |> put_cursor(%{state.cursor | athanor: athanor_id})
@@ -373,12 +380,14 @@ defmodule Cyfr.RetentionScheduler do
   # cursor the successor inherits, and only then stops.
   defp mark(state, when_to_renew) do
     if when_to_renew == :force or System.monotonic_time(:millisecond) >= state.due do
-      case JobClaims.renew(state.claim, state.lease_ms, detail: encode(state.cursor)) do
+      case JobClaims.renew(state.instance, state.claim, state.lease_ms,
+             detail: encode(state.cursor)
+           ) do
         {:ok, held} ->
           {:ok, held}
 
         :lapsed ->
-          _ = JobClaims.record(state.claim, encode(state.cursor))
+          _ = JobClaims.record(state.instance, state.claim, encode(state.cursor))
           {:stopped, :lapsed}
 
         :taken ->
@@ -418,22 +427,22 @@ defmodule Cyfr.RetentionScheduler do
   # The steps
   # ---------------------------------------------------------------------------
 
-  defp step_fun("flush") do
+  defp step_fun(instance, "flush") do
     # Settle the write-behind first so a sweep sees every completion that
     # was queued before it — a row about to be pruned should not have a
     # pending update racing the delete.
-    fn -> Arca.RecordSink.flush() end
+    fn -> Arca.RecordSink.flush(instance) end
   end
 
-  defp step_fun("decisions_global"), do: &purge_host_decisions/0
-  defp step_fun("memory"), do: &purge_memory_record/0
-  defp step_fun("sessions"), do: &sweep_expired_sessions/0
-  defp step_fun("heads"), do: fn -> sweep_heads(@head_batches, 0) end
-  defp step_fun("webhooks"), do: &sweep_webhook_deliveries/0
-  defp step_fun("rates"), do: &sweep_rate_windows/0
-  defp step_fun("share_usage"), do: &sweep_share_usage/0
-  defp step_fun("tmp"), do: &sweep_stale_tmp_files/0
-  defp step_fun("blobs"), do: &sweep_thread_blob_orphans/0
+  defp step_fun(instance, "decisions_global"), do: fn -> purge_host_decisions(instance) end
+  defp step_fun(instance, "memory"), do: fn -> purge_memory_record(instance) end
+  defp step_fun(instance, "sessions"), do: fn -> sweep_expired_sessions(instance) end
+  defp step_fun(instance, "heads"), do: fn -> sweep_heads(instance, @head_batches, 0) end
+  defp step_fun(instance, "webhooks"), do: fn -> sweep_webhook_deliveries(instance) end
+  defp step_fun(instance, "rates"), do: fn -> sweep_rate_windows(instance) end
+  defp step_fun(instance, "share_usage"), do: fn -> sweep_share_usage(instance) end
+  defp step_fun(instance, "tmp"), do: fn -> sweep_stale_tmp_files(instance) end
+  defp step_fun(instance, "blobs"), do: fn -> sweep_thread_blob_orphans(instance) end
 
   # The rate-window rows whose window and prior window are both past —
   # the buckets nobody claims any more. It is not housekeeping: a bucket
@@ -445,8 +454,8 @@ defmodule Cyfr.RetentionScheduler do
   # width, and it is what covers one that has gone quiet and left rows
   # behind. CYFR-wide work, so it runs under the CYFR's claim like every
   # other step.
-  defp sweep_rate_windows do
-    case Arca.RateWindows.purge_expired() do
+  defp sweep_rate_windows(instance) do
+    case Arca.RateWindows.purge_expired(instance) do
       0 -> :ok
       count -> Logger.info("[RetentionScheduler] Removed #{count} expired rate window(s)")
     end
@@ -458,8 +467,8 @@ defmodule Cyfr.RetentionScheduler do
   # rows grow with the people a share reaches rather than with the
   # athanor's own work. One age delete across every athanor, naming no
   # share and no person, under the cycle's claim.
-  defp sweep_share_usage do
-    case Sanctum.Shares.sweep_usage() do
+  defp sweep_share_usage(instance) do
+    case Sanctum.Shares.sweep_usage(instance) do
       {:ok, 0} ->
         :ok
 
@@ -477,11 +486,11 @@ defmodule Cyfr.RetentionScheduler do
   # platform's own actor, once they are older than the
   # `decision_retention_days` platform setting, which serves a stale value.
   # Never an athanor's row.
-  defp purge_host_decisions do
-    {:ok, days} = Arca.PlatformSettings.effective("decision_retention_days")
+  defp purge_host_decisions(instance) do
+    {:ok, days} = Arca.PlatformSettings.effective(instance, "decision_retention_days")
     cutoff = DateTime.add(DateTime.utc_now(), -days * 86_400, :second)
 
-    case Sanctum.Decisions.purge_global(Prima.Actor.system(), cutoff) do
+    case Sanctum.Decisions.purge_global(Prima.Actor.system(instance), cutoff) do
       {:ok, 0} ->
         :ok
 
@@ -496,11 +505,11 @@ defmodule Cyfr.RetentionScheduler do
   # The record of who used what keeps the last
   # `memory_retention_days` UTC days, today among them, in every athanor,
   # and the endpoints heard from in them (`Arca.MemoryRecord.purge/2`).
-  defp purge_memory_record do
-    {:ok, days} = Arca.PlatformSettings.effective("memory_retention_days")
+  defp purge_memory_record(instance) do
+    {:ok, days} = Arca.PlatformSettings.effective(instance, "memory_retention_days")
     before = Date.add(Date.utc_today(), -(days - 1))
 
-    case Arca.MemoryRecord.purge(Prima.Actor.system(), before) do
+    case Arca.MemoryRecord.purge(Prima.Actor.system(instance), before) do
       {:ok, 0} ->
         :ok
 
@@ -513,8 +522,8 @@ defmodule Cyfr.RetentionScheduler do
   end
 
   # Sweep expired sessions; authentication reads independently enforce expiry.
-  defp sweep_expired_sessions do
-    case Sanctum.Session.cleanup() do
+  defp sweep_expired_sessions(instance) do
+    case Sanctum.Session.cleanup(instance) do
       {:ok, 0} ->
         :ok
 
@@ -531,12 +540,12 @@ defmodule Cyfr.RetentionScheduler do
   # until one removes fewer than a batch's worth, at most `@head_batches`
   # a cycle, so a backlog is taken over several cycles rather than holding
   # the claim.
-  defp sweep_heads(0, removed), do: swept_heads(removed)
+  defp sweep_heads(_instance, 0, removed), do: swept_heads(removed)
 
-  defp sweep_heads(left, removed) do
-    case Sanctum.IdentityFreshness.sweep(@head_batch) do
+  defp sweep_heads(instance, left, removed) do
+    case Sanctum.IdentityFreshness.sweep(instance, @head_batch) do
       {:ok, count} when count >= @head_batch ->
-        sweep_heads(left - 1, removed + count)
+        sweep_heads(instance, left - 1, removed + count)
 
       {:ok, count} ->
         swept_heads(removed + count)
@@ -584,8 +593,8 @@ defmodule Cyfr.RetentionScheduler do
   # The athanor rides as metadata, not as text in the sentence: it is on
   # the configured log roster, so an aggregator can filter a whole tenant's
   # retention failures out of a shared server without parsing messages.
-  defp run_retention(athanor_id) do
-    case Arca.Retention.cleanup_athanor(athanor_actor(athanor_id)) do
+  defp run_retention(instance, athanor_id) do
+    case Arca.Retention.cleanup_athanor(athanor_actor(instance, athanor_id)) do
       {:ok, %{deleted: deleted, errors: errors}} ->
         for {kind, reason} <- errors do
           Logger.warning("[RetentionScheduler] #{kind} cleanup failed: #{inspect(reason)}",
@@ -608,12 +617,12 @@ defmodule Cyfr.RetentionScheduler do
   # its rows were reclaimed) — swept so the bytes stop counting against
   # the athanor's storage cap forever. Every active athanor, each inside
   # its own actor.
-  defp sweep_thread_blob_orphans do
-    athanors = Sanctum.Tenancy.Athanors.list_active()
+  defp sweep_thread_blob_orphans(instance) do
+    athanors = Sanctum.Tenancy.Athanors.list_active(instance)
 
     reclaimed =
       Enum.reduce(athanors, 0, fn athanor, reclaimed ->
-        case Arca.ThreadStorage.sweep_orphaned_blobs(athanor_actor(athanor.id)) do
+        case Arca.ThreadStorage.sweep_orphaned_blobs(athanor_actor(instance, athanor.id)) do
           {:ok, count} when is_integer(count) ->
             reclaimed + count
 
@@ -640,9 +649,10 @@ defmodule Cyfr.RetentionScheduler do
   # that one athanor; the user_id is audit attribution only. Least
   # privilege: a deleter reads settings and drops rows and blobs, it
   # executes nothing.
-  defp athanor_actor(athanor_id) do
+  defp athanor_actor(instance, athanor_id) do
     Sanctum.Context.actor(
       Sanctum.Context.internal(
+        instance,
         user_id: "_retention",
         athanor_id: athanor_id,
         scope: :athanor,
@@ -654,8 +664,8 @@ defmodule Cyfr.RetentionScheduler do
   # Orphaned atomic-write temp files are an adapter artifact; the facade
   # asks whichever adapter is configured, and one with nothing to reclaim
   # answers zero.
-  defp sweep_stale_tmp_files do
-    case Arca.sweep_stale_tmp() do
+  defp sweep_stale_tmp_files(instance) do
+    case Arca.sweep_stale_tmp(instance) do
       {:ok, 0} ->
         :ok
 
@@ -674,10 +684,10 @@ defmodule Cyfr.RetentionScheduler do
   # window refuses a stale value: a store that cannot answer it sweeps
   # nothing this cycle, since a window read wrong would delete the claims
   # that stop a replay.
-  defp sweep_webhook_deliveries do
-    case Arca.PlatformSettings.effective("webhook_idempotency_ttl_seconds") do
+  defp sweep_webhook_deliveries(instance) do
+    case Arca.PlatformSettings.effective(instance, "webhook_idempotency_ttl_seconds") do
       {:ok, ttl} when is_integer(ttl) and ttl > 0 ->
-        sweep_webhook_deliveries(DateTime.utc_now() |> DateTime.add(-ttl, :second))
+        sweep_webhook_deliveries(instance, DateTime.utc_now() |> DateTime.add(-ttl, :second))
 
       {:ok, other} ->
         Logger.error(
@@ -697,8 +707,8 @@ defmodule Cyfr.RetentionScheduler do
     end
   end
 
-  defp sweep_webhook_deliveries(cutoff) do
-    case Arca.WebhookDeliveryStorage.sweep(cutoff) do
+  defp sweep_webhook_deliveries(instance, cutoff) do
+    case Arca.WebhookDeliveryStorage.sweep(instance, cutoff) do
       {:ok, count} when count > 0 ->
         Logger.info("[RetentionScheduler] Cleaned #{count} webhook delivery records")
 
@@ -750,8 +760,8 @@ defmodule Cyfr.RetentionScheduler do
   # The store's clock, which dates the cycle every member reads. A store
   # that cannot answer it stops the tick rather than dating a walk on a
   # clock it could not read.
-  defp store_now do
-    {:ok, Arca.ServerMetaStorage.now!()}
+  defp store_now(instance) do
+    {:ok, Arca.ServerMetaStorage.now!(instance)}
   rescue
     _exception -> :unavailable
   catch

@@ -466,6 +466,14 @@ defmodule CyfrWeb.Ingress do
 
   def instance(%Phoenix.LiveView.Socket{}), do: nil
 
+  @doc false
+  # The admitted CYFR, put on the request: the ingress's own step, and the
+  # endpoint's test seam's for a request `Phoenix.ConnTest` hands it past
+  # every listener (`CyfrWeb.Endpoint`).
+  @spec put_instance(Plug.Conn.t(), Prima.Instance.t()) :: Plug.Conn.t()
+  def put_instance(%Plug.Conn{} = conn, %Prima.Instance{} = instance),
+    do: put_private(conn, @instance, instance)
+
   @doc """
   Admit a socket's connect, as a request is admitted: the CYFR its
   `connect_info` reaches (the listener's tag in `:x_headers`, the
@@ -506,7 +514,7 @@ defmodule CyfrWeb.Ingress do
       {:ok, instance} ->
         case Gate.admit(instance) do
           {:ok, ticket} ->
-            holding(put_private(conn, @instance, instance), ticket, serve)
+            holding(put_instance(conn, instance), ticket, serve)
 
           # A live opening whose gate admits nothing: the refusal is
           # recorded in that opening's file.
@@ -543,7 +551,7 @@ defmodule CyfrWeb.Ingress do
     end
 
     conn
-    |> then(&if(instance, do: put_private(&1, @instance, instance), else: &1))
+    |> then(&if(instance, do: put_instance(&1, instance), else: &1))
     |> CallIdentity.mint()
     |> CallIdentity.refused(Sanctum.Refusals.classify(:control_plane_lost))
   end

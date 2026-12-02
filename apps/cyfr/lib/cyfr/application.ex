@@ -740,7 +740,7 @@ defmodule Cyfr.Application do
   # The seed offer's child spec, read by the shutdown census, which the
   # suite's boot (boot work off) does not start.
   def seed_offer_spec do
-    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/0}, restart: :temporary)
+    Supervisor.child_spec({Cyfr.SeedOffer, sync: &Compendium.sync_seeds/1}, restart: :temporary)
   end
 
   # The seed offer and the no-person notice are boot work, which a test

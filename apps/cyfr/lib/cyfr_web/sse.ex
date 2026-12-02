@@ -84,7 +84,7 @@ defmodule CyfrWeb.SSE do
   @spec claim_slot(atom(), Context.t(), atom()) :: :ok | {:error, :stream_limit}
   def claim_slot(tag, %Context{} = ctx, limit_key) when is_atom(tag) and limit_key in @limits do
     key = slot_key(tag, ctx)
-    limit = setting(limit_key)
+    limit = setting(ctx.instance, limit_key)
     :global.trans({{__MODULE__, key}, self()}, fn -> reserve(key, limit) end, [node()])
   end
 
@@ -110,21 +110,21 @@ defmodule CyfrWeb.SSE do
     do: {tag, ctx.athanor_id, ctx.user_id, ctx.api_key_id || ctx.session_token_hash}
 
   @doc """
-  The monotonic deadline for a stream opened now, from the `max_ms_key`
-  platform setting (30 minutes by default). A stream does not live
+  The monotonic deadline for a stream opened now, from `instance`'s
+  `max_ms_key` platform setting (30 minutes by default). A stream does not live
   forever: an unbounded one means a client that vanished uncleanly holds
   a process and a socket until the VM restarts; the client reconnects.
   """
-  @spec deadline(atom()) :: integer()
-  def deadline(max_ms_key) when max_ms_key in @lifetimes do
-    System.monotonic_time(:millisecond) + setting(max_ms_key)
+  @spec deadline(Prima.Instance.t(), atom()) :: integer()
+  def deadline(%Prima.Instance{} = instance, max_ms_key) when max_ms_key in @lifetimes do
+    System.monotonic_time(:millisecond) + setting(instance, max_ms_key)
   end
 
   # Every limit and lifetime is an integer setting. Each serves a stale
   # value, so a store outage answers the last one read and refuses no
   # stream for it.
-  defp setting(key) do
-    case Arca.PlatformSettings.effective(Atom.to_string(key)) do
+  defp setting(instance, key) do
+    case Arca.PlatformSettings.effective(instance, Atom.to_string(key)) do
       {:ok, value} when is_integer(value) -> value
     end
   end

@@ -153,12 +153,17 @@ defmodule CyfrWeb.Endpoint do
   end
 
   # Every request a release serves was tagged by the listener that
-  # accepted it (`CyfrWeb.Ingress`), and one no listener tagged comes in at
-  # no address. A test build's request that `Phoenix.ConnTest` hands the
-  # endpoint straight, past every listener, came in by the loopback
-  # listener unless the test tagged it itself, and at the private name
-  # where it names the host `Phoenix.ConnTest` gives every request
-  # (`Prima.TestSeam.value/2`): a release never reads this.
+  # accepted it (`CyfrWeb.Ingress`), and admitted for the CYFR its route
+  # names; one no listener tagged comes in at no address. A test build's
+  # request that `Phoenix.ConnTest` hands the endpoint straight, past every
+  # listener, came in by the loopback listener unless the test tagged it
+  # itself, at the private name where it names the host `Phoenix.ConnTest`
+  # gives every request, and is admitted for the CYFR the installed
+  # resolver answers its route with, as the ingress chooses one: the
+  # suite's on the loopback listener, and the one a test's host names on
+  # the proxy listener (`Cyfr.Test.Instances`). It takes no gate ticket,
+  # and a route no CYFR answers is left unadmitted. A release never reads
+  # this (`Prima.TestSeam.value/2`).
   defp untagged(conn) do
     Prima.TestSeam.value(conn, fn ->
       conn =
@@ -166,10 +171,43 @@ defmodule CyfrWeb.Endpoint do
           do: Sanctum.ClientIp.put_ingress(conn, :loopback),
           else: conn
 
-      if Sanctum.ClientIp.ingress(conn) == :loopback and conn.host == "www.example.com",
-        do: %{conn | host: URI.parse(Sanctum.private_address()).host},
-        else: conn
+      conn =
+        if Sanctum.ClientIp.ingress(conn) == :loopback and conn.host == "www.example.com",
+          do: %{conn | host: URI.parse(Sanctum.private_address(suite_instance(conn))).host},
+          else: conn
+
+      admitted(conn)
     end)
+  end
+
+  # The seam's CYFR: the one the request already carries, or the one its
+  # route resolves to.
+  defp admitted(conn) do
+    case CyfrWeb.Ingress.instance(conn) do
+      %Prima.Instance{} ->
+        conn
+
+      nil ->
+        route =
+          Cyfr.Instances.Route.new(
+            Sanctum.ClientIp.ingress(conn),
+            conn.host,
+            Sanctum.ClientIp.peer(conn)
+          )
+
+        case Cyfr.Instances.Resolver.acquire(route) do
+          {:ok, instance} -> CyfrWeb.Ingress.put_instance(conn, instance)
+          {:error, _refused} -> conn
+        end
+    end
+  end
+
+  # The private name the seam gives a loopback request is that of the CYFR
+  # the loopback listener reaches.
+  defp suite_instance(conn) do
+    case Cyfr.Instances.Resolver.acquire(Cyfr.Instances.Route.new(:loopback, conn.host)) do
+      {:ok, instance} -> instance
+    end
   end
 
   @doc """
