@@ -81,9 +81,9 @@ defmodule Arca.FilesTest do
     base = Path.join(System.tmp_dir!(), "files_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
 
-    prev_base = Application.fetch_env!(:arca, :base_path)
     prev_seed = Application.fetch_env!(:arca, :seed_path)
-    Application.put_env(:arca, :base_path, Path.join(base, "data"))
+    # The suite's CYFR stores under this test's own root (the storage seam).
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Application.put_env(:arca, :seed_path, seed)
 
     Arca.Test.UnitFixtures.seed_entry!("r", "local", "shelf", "1.0.0",
@@ -97,7 +97,6 @@ defmodule Arca.FilesTest do
     File.write!(Path.join(crew, "scribe.md"), "---\ntitle: Scribe\n---\n")
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       Application.put_env(:arca, :seed_path, prev_seed)
       File.rm_rf!(base)
     end)
@@ -451,7 +450,7 @@ defmodule Arca.FilesTest do
 
   # The store double in place of the configured adapter for one test.
   defp armed!,
-    do: Prima.Test.Env.put_app_env(:arca, :storage_adapter, Arca.FilesTest.Store)
+    do: Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Arca.FilesTest.Store)
 
   # How the double's next store of a `last.txt` behaves, run anew.
   defp arm!(how) do
@@ -951,15 +950,15 @@ defmodule Arca.FilesTest do
   end
 
   test "accepted custody survives the sender deleting the file, without overwriting recipient bytes" do
-    previous_adapter = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, Arca.FilesTest.Store)
+    previous_adapter = Application.get_env(:arca, :test_storage_adapter)
+    Application.put_env(:arca, :test_storage_adapter, Arca.FilesTest.Store)
 
     on_exit(fn ->
       Arca.FilesTest.Store.release()
 
       if previous_adapter,
-        do: Application.put_env(:arca, :storage_adapter, previous_adapter),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, previous_adapter),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
 
     n = System.unique_integer([:positive])
@@ -996,7 +995,12 @@ defmodule Arca.FilesTest do
     # The recipient keeps a file of their own where the transfer would land.
     {:ok, _} = Files.write(recipient.actor, folder <> "q3.csv", "the recipient's own")
 
-    sweeper = %{Prima.Actor.system() | athanor_id: recipient.home.id, scope: :athanor}
+    sweeper = %{
+      Prima.Actor.system(recipient.ctx.instance)
+      | athanor_id: recipient.home.id,
+        scope: :athanor
+    }
+
     assert {:ok, 1} = Arca.Retention.FileReceipts.prune(sweeper, 7, false)
 
     # The recipient's bytes stand; the offered snapshot lands beside them.
@@ -1026,6 +1030,7 @@ defmodule Arca.FilesTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: id,
         namespace: "files#{label}#{n}",
         athanor_id: home.id,
@@ -1040,7 +1045,7 @@ defmodule Arca.FilesTest do
 
   defp athanor!(label, n, owner) do
     {:ok, athanor} =
-      Arca.Athanors.insert(Prima.Actor.system(), %{
+      Arca.Athanors.insert(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
         name: "Files #{label} #{n}",
         slug: "files-#{label}-#{n}",
         owner_user_id: owner,
@@ -1068,7 +1073,7 @@ defmodule Arca.FilesTest do
       staged: staged
     }
 
-    {:ok, 1} = Arca.FencedPublication.publish(change, 0, :none)
+    {:ok, 1} = Arca.FencedPublication.publish(actor.instance, change, 0, :none)
     staged
   end
 end

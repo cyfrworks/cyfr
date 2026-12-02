@@ -46,6 +46,8 @@ defmodule Cyfr.TestSeamsTest do
       :decision_log_budget_ms,
       :job_claims_pause,
       :record_sink_inline,
+      :test_storage,
+      :test_storage_adapter,
       :write_turn
     ],
     cyfr: [

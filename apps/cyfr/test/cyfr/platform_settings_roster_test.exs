@@ -6,7 +6,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
   The one declaration of every name the `cyfr` boot reads
   (`Cyfr.Platform.Settings.Roster`), held to the tree: each platform
   setting complete, stale-served only where a stale value refuses no one,
-  and read through `Arca.PlatformSettings.effective/1`: no reader takes one
+  and read through `Arca.PlatformSettings.effective/2`: no reader takes one
   from the application environment, and no test puts one there; each
   machine setting the operator's, written by the boot under the
   application its accessor reads it under. The compose-only class derived
@@ -539,7 +539,7 @@ defmodule Cyfr.PlatformSettingsRosterTest do
 
              #{Enum.map_join(reads, "\n", fn {path, app, key} -> "  #{path}: :#{app}, :#{key}" end)}
 
-             A live setting is read through `Arca.PlatformSettings.effective/1`,
+             A live setting is read through `Arca.PlatformSettings.effective/2`,
              which answers the environment's pin, the stored row or the default.
              """
 

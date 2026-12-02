@@ -17,6 +17,7 @@ defmodule Cyfr.Providers.SettingsTest do
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
 
+    instance = Arca.Test.SuiteBoot.instance()
     pinned = Application.get_env(:cyfr, :deployment_pinned)
 
     on_exit(fn ->
@@ -24,13 +25,14 @@ defmodule Cyfr.Providers.SettingsTest do
         do: Application.put_env(:cyfr, :deployment_pinned, pinned),
         else: Application.delete_env(:cyfr, :deployment_pinned)
 
-      Store.invalidate(:all)
+      Store.invalidate(instance, :all)
     end)
 
     Application.put_env(:cyfr, :deployment_pinned, [])
 
     ctx = fn admin? ->
       Context.build(
+        instance: instance,
         user_id: "github|https://github.com|ops-#{System.unique_integer([:positive])}",
         athanor_id: Sanctum.TestContext.athanor_id(),
         provider: "github",
@@ -42,7 +44,7 @@ defmodule Cyfr.Providers.SettingsTest do
       )
     end
 
-    {:ok, admin: ctx.(true), member: ctx.(false)}
+    {:ok, admin: ctx.(true), member: ctx.(false), instance: instance}
   end
 
   defp call(ctx, args), do: Sanctum.Gate.call_external("settings", ctx, args)
@@ -67,7 +69,7 @@ defmodule Cyfr.Providers.SettingsTest do
   end
 
   test "set and reset write through the store, against the revision list answered",
-       %{admin: admin} do
+       %{admin: admin, instance: instance} do
     {:ok, %{revision: read}} = call(admin, %{"action" => "list"})
 
     assert {:ok, %{key: "frame_invocation_max", value: 240, revision: set_at}} =
@@ -79,7 +81,7 @@ defmodule Cyfr.Providers.SettingsTest do
              })
 
     assert set_at == read + 1
-    assert Store.effective("frame_invocation_max") == {:ok, 240}
+    assert Store.effective(instance, "frame_invocation_max") == {:ok, 240}
 
     # A second operator who read the same revision is refused, and told why.
     stale =
@@ -99,8 +101,8 @@ defmodule Cyfr.Providers.SettingsTest do
     assert reset_at == set_at + 1
 
     # The row is gone, so the key reads its installed default, the roster's.
-    assert Store.get("frame_invocation_max") == {:error, :not_found}
-    assert Store.effective("frame_invocation_max") == {:ok, 120}
+    assert Store.get(instance, "frame_invocation_max") == {:error, :not_found}
+    assert Store.effective(instance, "frame_invocation_max") == {:ok, 120}
   end
 
   test "each refusal reaches the caller as its class", %{admin: admin} do
