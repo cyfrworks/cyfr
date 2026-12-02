@@ -104,11 +104,13 @@ defmodule Sanctum.Consent.ProofDBTest do
     test "two concurrent consumes produce exactly one :ok" do
       token = mint!()
       parent = self()
+      # The tasks are not entered: each is allowed on the opening's pool.
+      {:ok, pool} = Arca.Instance.pool(SuiteBoot.instance())
 
       tasks =
         for _ <- 1..2 do
           Task.async(fn ->
-            Ecto.Adapters.SQL.Sandbox.allow(Arca.Repo, parent, self())
+            Ecto.Adapters.SQL.Sandbox.allow(pool, parent, self())
             DB.consume(SuiteBoot.instance(), token, bindings())
           end)
         end

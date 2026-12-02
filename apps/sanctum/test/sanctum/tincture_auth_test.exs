@@ -401,7 +401,14 @@ defmodule Sanctum.TinctureAuthTest do
         assert stored == Atom.to_string(change)
 
         assert_receive {:frame_credential_changed, %{count: 1}, metadata}
-        assert metadata == %{user_id: ctx.user_id, credential_id: id, change: change}
+
+        assert metadata == %{
+                 instance: ctx.instance,
+                 user_id: ctx.user_id,
+                 credential_id: id,
+                 change: change
+               }
+
         refute inspect(metadata) =~ bearer
       end
     end

@@ -23,7 +23,14 @@ defmodule Sanctum.DoorAdminsRaceTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias Sanctum.Door.Store
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a connection of the suite's opening's pool,
+  # bound to its CYFR: neither the test's process nor its tasks are entered.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
+
   defp instance, do: Arca.Test.SuiteBoot.instance()
   defp server, do: Prima.Actor.system(instance())
 
