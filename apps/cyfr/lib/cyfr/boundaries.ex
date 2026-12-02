@@ -2437,6 +2437,10 @@ defmodule Cyfr.Boundaries do
     # at, to place a renewal or a reopening inside a takeover.
     control_plane_before_standing: :seam,
     job_claims_pause: :seam,
+    # The storage root and adapter a test build names in place of a CYFR's
+    # description (`Arca.Storage`).
+    test_storage: :seam,
+    test_storage_adapter: :seam,
     # The directory client's resolver and trusted certificates
     # (`Sanctum.Directory.Client`), which a suite sets to reach its
     # scripted directory through paths that pass no options; a caller's
