@@ -148,7 +148,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
-      assert {:ok, summary} = Rotation.reencrypt_all()
+      assert {:ok, summary} = Rotation.reencrypt_all(:none, [])
       assert summary.webhooks == %{scanned: 1, rotated: 1, skipped: 0}
       assert summary.vault_entries == %{scanned: 1, rotated: 1, skipped: 0}
       assert summary.registry_tokens == %{scanned: 1, rotated: 1, skipped: 0}
@@ -191,10 +191,11 @@ defmodule Sanctum.Cipher.RotationTest do
       put_vault_row("probe:s", "v")
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
-      assert {:ok, %{vault_entries: %{rotated: 1, skipped: 0}}} = Rotation.reencrypt_all()
+      assert {:ok, %{vault_entries: %{rotated: 1, skipped: 0}}} =
+               Rotation.reencrypt_all(:none, [])
 
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 0, skipped: 1}}} =
-               Rotation.reencrypt_all()
+               Rotation.reencrypt_all(:none, [])
     end
 
     test "rows already on the primary are skipped, byte-unchanged" do
@@ -203,7 +204,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
       # primary is still k1 (what the row was written under)
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 0, skipped: 1}}} =
-               Rotation.reencrypt_all()
+               Rotation.reencrypt_all(:none, [])
 
       assert col("vault_entries", v, :sealed_payload) == before
     end
@@ -216,7 +217,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 1, skipped: 0}, dry_run: true}} =
-               Rotation.reencrypt_all(dry_run: true)
+               Rotation.reencrypt_all(:none, dry_run: true)
 
       assert col("vault_entries", v, :sealed_payload) == before
       assert {:ok, "k1"} = Cipher.label(col("vault_entries", v, :sealed_payload))
@@ -241,7 +242,7 @@ defmodule Sanctum.Cipher.RotationTest do
       assert {:error,
               {:vault_entries,
                {:decrypt_failed, :sealed_payload, {:decrypt, {:unknown_key_label, "k0"}}}, ^b}} =
-               Rotation.reencrypt_all(batch_size: 1)
+               Rotation.reencrypt_all(:none, batch_size: 1)
 
       # Row by row, never half a row: `a` is wholly on the new key and `c`
       # is wholly on the old one. Neither is a mixture.
@@ -266,7 +267,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k0" => @k0, "k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{vault_entries: %{scanned: 3, rotated: 2, skipped: 1}}} =
-               Rotation.reencrypt_all(batch_size: 1)
+               Rotation.reencrypt_all(:none, batch_size: 1)
 
       for {id, plain} <- [{a, "plain-a"}, {b, "plain-b"}, {c, "plain-c"}] do
         ct = col("vault_entries", id, :sealed_payload)
@@ -315,7 +316,7 @@ defmodule Sanctum.Cipher.RotationTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       assert {:ok, %{vault_entries: %{scanned: 2, rotated: 1, skipped: 1}}} =
-               Rotation.reencrypt_all()
+               Rotation.reencrypt_all(:none, [])
 
       assert_receive {:row, ^a, :rotated}
       assert_receive {:row, ^b, :cas_miss}
@@ -336,7 +337,7 @@ defmodule Sanctum.Cipher.RotationTest do
       assert {:error,
               {:vault_entries,
                {:decrypt_failed, :sealed_payload, {:decrypt, {:unknown_key_label, "k1"}}}, ^id}} =
-               Rotation.reencrypt_all()
+               Rotation.reencrypt_all(:none, [])
     end
   end
 
@@ -380,7 +381,7 @@ defmodule Sanctum.Cipher.RotationTest do
   describe "rotation: roster binding" do
     # Every AAD purpose is a table of sealed rows somewhere; a purpose the
     # rotation tool does not walk is a key an operator retires while it still
-    # seals live secrets. `reencrypt_all/1` and `audit/0` walk one roster —
+    # seals live secrets. `reencrypt_all/2` and `audit/0` walk one roster —
     # `Arca.CipherRotation.tables/0`, where the schemas are — and the AAD
     # each row is re-sealed under is a `rotate_row/3` clause here. The two
     # lists live in different files, so this test is what keeps them one.
@@ -429,7 +430,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 1, skipped: 0}}} =
-               Rotation.reencrypt_all()
+               Rotation.reencrypt_all(:none, [])
 
       new_ct = col("vault_entries", id, :sealed_payload)
       assert {:ok, {4, "k2"}} = Cipher.envelope(new_ct)
@@ -457,7 +458,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{registry_tokens: %{scanned: 1, rotated: 1, skipped: 0}}} =
-               Rotation.reencrypt_all()
+               Rotation.reencrypt_all(:none, [])
 
       new_ct = col("registry_tokens", row.id, :credential_ciphertext)
       assert {:ok, {4, "k2"}} = Cipher.envelope(new_ct)

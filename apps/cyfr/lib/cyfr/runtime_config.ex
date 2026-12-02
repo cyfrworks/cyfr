@@ -1080,7 +1080,12 @@ defmodule Cyfr.RuntimeConfig do
   key's when it is unset, which only a development or test boot reaches.
   """
   @spec link_public(String.t() | nil) :: String.t()
-  def link_public(text), do: blank_to_nil(text) || @development_link_public
+  def link_public(text) do
+    case blank_to_nil(text) do
+      public when is_binary(public) -> public
+      nil -> @development_link_public
+    end
+  end
 
   @doc """
   The link service's key to the control channel, `CYFR_LINK_SECRET` as

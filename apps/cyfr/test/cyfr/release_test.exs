@@ -2,80 +2,208 @@
 # Copyright 2026 CYFR Works Inc.
 
 defmodule Cyfr.ReleaseTest do
-  # The release task sees the same migrations the boot path runs; on a
-  # current schema there is nothing pending.
+  # The release tasks reach the files the configured resolver's `held/0`
+  # names, read cold: here a resolver of the test's own naming two files of
+  # its own, outside the suite's sandboxed one.
   use ExUnit.Case, async: false
+
+  alias Cyfr.Instances.Description
+
+  defmodule TwoFiles do
+    @moduledoc false
+    @behaviour Cyfr.Instances.Resolver
+
+    @impl true
+    def boot, do: []
+
+    @impl true
+    def held, do: Application.fetch_env!(:cyfr, :release_test_held)
+
+    @impl true
+    def acquire(_route), do: {:error, :unknown}
+  end
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
     :ok
   end
 
-  test "the test database is current — nothing pending" do
-    assert Cyfr.Release.pending() == []
-  end
+  describe "the held files" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "release-test-#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(dir) end)
+      File.mkdir_p!(dir)
 
-  test "migrate/0 on a current schema is a no-op that returns :ok" do
-    assert :ok = Cyfr.Release.migrate()
-  end
+      held = for name <- ~w(a b), do: description(Path.join([dir, name, "cyfr.db"]))
+      Prima.Test.Env.put_app_env(:cyfr, :release_test_held, held)
+      Prima.Test.Env.put_app_env(:cyfr, :instance_resolver, TwoFiles)
+      %{held: held}
+    end
 
-  # `cyfr update` reads the file's lease with the server stopped and goes
-  # on only on an empty answer. The suite's own opening holds no lease, so
-  # the row is the case's own, rolled back with it.
-  describe "live_slots/0" do
-    test "answers the lease while it stands on the database clock, and nothing once it lapsed" do
-      node = "node-live-slots-#{System.unique_integer([:positive])}"
-      now = Arca.ServerMetaStorage.now!()
-      until = DateTime.add(now, 60_000, :millisecond)
-      slot!(node, "1.2.3", until, now)
+    test "migrate/0 makes each held file for its CYFR, and refuses one already there",
+         %{held: [a, b]} do
+      assert :ok = Cyfr.Release.migrate()
 
-      slots = Cyfr.Release.live_slots()
+      for d <- [a, b], do: assert(recorded_id(d) == {:ok, d.id})
 
-      assert slots == [
-               %{
-                 node: node,
-                 owner: node <> "#boot",
-                 release: "1.2.3",
-                 lease_until: DateTime.to_iso8601(until)
-               }
-             ]
+      message = assert_raise(RuntimeError, fn -> Cyfr.Release.migrate() end).message
+      assert message =~ "CYFR #{a.id}'s database already exists at #{a.database}"
+    end
+
+    test "holders/0 reads every held file: none for no file, none when idle, a live lease as it stands",
+         %{held: [a, b]} do
+      assert Cyfr.Release.holders() == []
+      # Reading a file that is not there makes none.
+      refute File.exists?(a.database) or File.exists?(b.database)
+
+      :ok = Cyfr.Release.migrate()
+      assert Cyfr.Release.holders() == []
+
+      {:ok, slot} =
+        on_file(b, fn -> Arca.ControlPlane.take_row("elsewhere@host", "b-holder", 60_000) end)
+
+      assert [holder] = Cyfr.Release.holders()
+
+      assert holder == %{
+               node: "elsewhere@host",
+               owner: "b-holder",
+               generation: 1,
+               release: Prima.Version.current(),
+               lease_until: DateTime.to_iso8601(slot.lease_until)
+             }
 
       # What `cyfr update` reads it through.
-      assert [%{"node" => ^node, "release" => "1.2.3"}] =
-               slots |> JSON.encode!() |> JSON.decode!()
+      assert [%{"owner" => "b-holder", "release" => _}] =
+               [holder] |> JSON.encode!() |> JSON.decode!()
 
-      {1, _} =
-        Arca.Repo.update_all(Arca.Schemas.Lease,
-          set: [lease_until: DateTime.add(now, -1_000, :millisecond)]
-        )
-
-      assert Cyfr.Release.live_slots() == []
+      assert Cyfr.Release.holders(a) == []
     end
 
-    test "a file whose opening stopped answers none" do
-      now = Arca.ServerMetaStorage.now!()
+    test "mark_restore/0 declares a restore in every held file and leaves no holder",
+         %{held: [a, b]} do
+      :ok = Cyfr.Release.migrate()
 
-      # A clean stop leaves the row with its lease run out
-      # (`Arca.ControlPlane.release/0`).
-      slot!("node-live-slots-#{System.unique_integer([:positive])}", "1.2.3", now, now)
+      ids = Cyfr.Release.mark_restore()
+      assert [id_a, id_b] = String.split(ids, ",")
+      assert meta(a, "restore_pending") == {:ok, id_a}
+      assert meta(b, "restore_pending") == {:ok, id_b}
+      assert Cyfr.Release.holders() == []
 
-      assert Cyfr.Release.live_slots() == []
+      # A second run declares the same restores.
+      assert Cyfr.Release.mark_restore() == ids
     end
+
+    test "mark_restore/0 refuses a missing file, naming it, and a file a server holds",
+         %{held: [a, b]} do
+      :ok = Cyfr.Release.migrate(a)
+
+      message = assert_raise(RuntimeError, fn -> Cyfr.Release.mark_restore() end).message
+      assert message =~ "CYFR #{b.id}'s database is not at #{b.database}"
+      # Nothing was declared anywhere.
+      assert meta(a, "restore_pending") == {:error, :not_found}
+
+      :ok = Cyfr.Release.migrate(b)
+
+      {:ok, _slot} =
+        on_file(b, fn -> Arca.ControlPlane.take_row("elsewhere@host", "b-holder", 60_000) end)
+
+      message = assert_raise(RuntimeError, fn -> Cyfr.Release.mark_restore(b) end).message
+      assert message =~ "is held by a running server"
+      assert meta(b, "restore_pending") == {:error, :not_found}
+    end
+
+    test "a file made and never built, and a half-made one, are said as they are, " <>
+           "each task leaving it as it was",
+         %{held: [a, b]} do
+      File.mkdir_p!(Path.dirname(a.database))
+      File.write!(a.database, "")
+
+      for task <- tasks() do
+        message = assert_raise(RuntimeError, fn -> task.(a) end).message
+        assert message =~ "The file at #{a.database} holds no CYFR yet"
+        assert message =~ "Start CYFR, whose opening builds an empty file, or remove the file"
+        refute message =~ "Cyfr.Release.migrate()"
+        refute message =~ "Run this again"
+        assert File.read!(a.database) == ""
+      end
+
+      before = half_made!(b)
+
+      for task <- tasks() do
+        message = assert_raise(RuntimeError, fn -> task.(b) end).message
+
+        assert message =~
+                 "#{b.database} holds no CYFR: it holds only the record of its migrations"
+
+        assert message =~ "Remove it"
+        refute message =~ "FATAL"
+        assert length(String.split(message, ~r/nothing was changed/i)) == 2
+        refute message =~ "Run this again"
+        assert File.read!(b.database) == before
+      end
+    end
+
+    test "cipher_audit/0 and a dry rotation read each held file", %{held: [a, b]} do
+      :ok = Cyfr.Release.migrate()
+
+      assert %{} = audits = Cyfr.Release.cipher_audit()
+      assert Map.keys(audits) |> Enum.sort() == Enum.sort([a.id, b.id])
+      assert Enum.all?(Map.values(audits), &match?({:ok, %{}}, &1))
+
+      assert %{} = rotations = Cyfr.Release.rotate_cipher_keys(dry_run: true)
+      assert Enum.all?(Map.values(rotations), &match?({:ok, %{dry_run: true}}, &1))
+      assert Cyfr.Release.holders() == []
+    end
+
+    test "a CYFR whose keyring is not the one the release seals with is refused", %{held: [a, _b]} do
+      :ok = Cyfr.Release.migrate(a)
+
+      other = %{
+        a
+        | keyring: %{a.keyring | ring: %{primary: "x", keys: %{"x" => :binary.copy(<<1>>, 32)}}}
+      }
+
+      message = assert_raise(RuntimeError, fn -> Cyfr.Release.cipher_audit(other) end).message
+      assert message =~ "keyring is not the one this release seals with"
+      assert message =~ "The ordinary release describes its CYFR with that setting"
+      refute message =~ Base.encode64(:binary.copy(<<1>>, 32))
+    end
+
+    # A task runs in `bin/cyfr eval`, where no application start installs
+    # the filter: the task installs it, ahead of Logger's translator.
+    test "a release task installs the log filter" do
+      _ = :logger.remove_primary_filter(:prima_log_filter)
+      on_exit(fn -> :ok = Prima.LogFilter.install() end)
+
+      assert Cyfr.Release.holders() == []
+
+      filters = Enum.map(:logger.get_primary_config().filters, &elem(&1, 0))
+      assert :prima_log_filter in filters
+
+      assert Enum.find_index(filters, &(&1 == :prima_log_filter)) <
+               Enum.find_index(filters, &(&1 == :logger_translator))
+    end
+  end
+
+  # No task starts a repo through Ecto's migrator: each reaches its file
+  # through `Arca.Instance.Offline`.
+  test "no application's code calls Ecto.Migrator.with_repo" do
+    root = Path.expand("../../../..", __DIR__)
+    sources = Path.wildcard(Path.join(root, "apps/*/lib/**/*.ex"))
+    assert Path.join(root, "apps/cyfr/lib/cyfr/release.ex") in sources
+
+    calling = Enum.filter(sources, &(File.read!(&1) =~ "Ecto.Migrator.with_repo"))
+    assert calling == []
   end
 
   # `cyfr restore` declares a restore with the server stopped; the next
   # opening's step before its gate consumes it
-  # (`Cyfr.Instances.Owner.declare_restore/0`).
-  describe "mark_restore/0" do
-    test "declares one restore, which a second run answers again" do
-      restore_id = Cyfr.Release.mark_restore()
-      assert is_binary(restore_id)
-      assert Cyfr.Release.mark_restore() == restore_id
-      assert {:ok, ^restore_id} = Arca.ServerMetaStorage.get("restore_pending")
-    end
-
+  # (`Cyfr.Instances.Owner.declare_restore/0`). The marker is written here
+  # as `Cyfr.Release.mark_restore/1` writes it in a held file, in the
+  # suite's own.
+  describe "a declared restore" do
     test "the boot's step consumes it before the gate, once, and then finds none" do
-      restore_id = Cyfr.Release.mark_restore()
+      {:ok, restore_id} = mark_restore()
 
       assert :ok = Cyfr.Instances.Owner.declare_restore()
       assert {:error, :not_found} = Arca.ServerMetaStorage.get("restore_pending")
@@ -94,7 +222,7 @@ defmodule Cyfr.ReleaseTest do
     test "the boot's step announces every share the restore revoked, once" do
       terry = Arca.Test.Shares.owner!()
       share = Arca.Test.Shares.share!(terry.actor, Arca.Test.Shares.entry!(terry.actor).id)
-      _restore_id = Cyfr.Release.mark_restore()
+      {:ok, _restore_id} = mark_restore()
 
       Sanctum.Test.ShareAnnouncements.listen()
       assert :ok = Cyfr.Instances.Owner.declare_restore()
@@ -109,7 +237,7 @@ defmodule Cyfr.ReleaseTest do
     end
 
     test "a step whose transition fails refuses the boot and keeps the marker" do
-      restore_id = Cyfr.Release.mark_restore()
+      {:ok, restore_id} = mark_restore()
       name = "release_restore_fail"
 
       Arca.Repo.query!(
@@ -124,36 +252,50 @@ defmodule Cyfr.ReleaseTest do
     end
   end
 
-  defp slot!(node, release, lease_until, now) do
-    {1, _} =
-      Arca.Repo.insert_all(Arca.Schemas.Lease, [
-        %{
-          id: 1,
-          node: node,
-          owner: node <> "#boot",
-          generation: 1,
-          fence: 1,
-          lease_until: lease_until,
-          taken_at: now,
-          release: release,
-          inserted_at: now,
-          updated_at: now
-        }
-      ])
+  # The suite runs no claimant, so no slot (`Arca.ControlPlane.verify_held/1`).
+  defp mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
+
+  # Every task that reaches one CYFR's file.
+  defp tasks do
+    [
+      &Cyfr.Release.migrate/1,
+      &Cyfr.Release.holders/1,
+      &Cyfr.Release.mark_restore/1,
+      &Cyfr.Release.cipher_audit/1,
+      &Cyfr.Release.rotate_cipher_keys(&1, [])
+    ]
   end
 
-  # A task runs in `bin/cyfr eval`, where no application start installs the
-  # filter: the task installs it, ahead of Logger's translator.
-  test "a release task installs the log filter" do
-    _ = :logger.remove_primary_filter(:prima_log_filter)
-    on_exit(fn -> :ok = Prima.LogFilter.install() end)
+  # What a making of the file stopped mid-migration leaves: the migrator's
+  # ledger and nothing else. Answers the file's bytes.
+  defp half_made!(description) do
+    File.mkdir_p!(Path.dirname(description.database))
+    {:ok, conn} = Exqlite.Sqlite3.open(description.database)
 
-    assert Cyfr.Release.pending() == []
+    :ok =
+      Exqlite.Sqlite3.execute(
+        conn,
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, inserted_at TEXT)"
+      )
 
-    filters = Enum.map(:logger.get_primary_config().filters, &elem(&1, 0))
-    assert :prima_log_filter in filters
-
-    assert Enum.find_index(filters, &(&1 == :prima_log_filter)) <
-             Enum.find_index(filters, &(&1 == :logger_translator))
+    :ok = Exqlite.Sqlite3.close(conn)
+    File.read!(description.database)
   end
+
+  defp description(database) do
+    suite = Map.from_struct(Cyfr.RuntimeConfig.instance_description())
+
+    {:ok, description} =
+      Description.new(%{suite | id: Prima.Instance.new_id(), database: database})
+
+    description
+  end
+
+  defp recorded_id(description), do: meta(description, Arca.Instance.instance_key())
+
+  defp meta(description, key),
+    do: on_file(description, fn -> Arca.ServerMetaStorage.get(key) end)
+
+  defp on_file(description, fun),
+    do: Arca.Instance.on_own_repo(description.database, fn _repo -> fun.() end)
 end

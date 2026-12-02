@@ -884,7 +884,7 @@ defmodule Sanctum.ApiKeyTest do
   # The declared restore as the boot runs it (`Arca.SecurityTransitions`):
   # every unrevoked key suspended. Answers the restore id.
   defp declared_restore! do
-    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
     {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
     restore_id
   end

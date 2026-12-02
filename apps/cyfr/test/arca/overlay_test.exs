@@ -2088,7 +2088,8 @@ defmodule Arca.OverlayTest do
     @slot_keys [
       {Arca.ControlPlane, :standing},
       {Arca.ControlPlane, :generation},
-      {Arca.ControlPlane, :slot}
+      {Arca.ControlPlane, :slot},
+      {Arca.ControlPlane, :declared}
     ]
 
     # A claimant runs, as a deployment's does, and this member holds its
@@ -2113,6 +2114,7 @@ defmodule Arca.OverlayTest do
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-overlay-#{name}-#{System.unique_integer([:positive])}"
       {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
       slot
     end
 
@@ -2181,6 +2183,7 @@ defmodule Arca.OverlayTest do
       # the row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
       {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
       assert successor.generation > original.generation
       :ok = lapse_claim!(actor.athanor_id)
       {:ok, next} = Sanctum.Provisioning.take_claim(actor.athanor_id, "first_need")
@@ -2204,6 +2207,7 @@ defmodule Arca.OverlayTest do
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
       {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
       assert regained.generation > successor.generation
 
       send(old_pid, :proceed)
@@ -2256,6 +2260,7 @@ defmodule Arca.OverlayTest do
       # row under the open activation, at a newer generation.
       :ok = lapse_slot!(original)
       {:ok, successor} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
       :ok = lapse_claim!(actor.athanor_id)
       {:ok, next} = Sanctum.Provisioning.take_claim(actor.athanor_id, "first_need")
       assert next.fence > held.fence
@@ -2278,6 +2283,7 @@ defmodule Arca.OverlayTest do
       # The old member wins its slot back, at a newer generation than both.
       :ok = lapse_slot!(successor)
       {:ok, regained} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      :ok = Arca.ControlPlane.declare_open(Arca.Test.SuiteBoot.activation())
       assert regained.generation > successor.generation
 
       :ok = :sys.resume(supervisor)

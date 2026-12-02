@@ -440,3 +440,42 @@ func TestAHeaderForAnotherServiceKeepsNoNonce(t *testing.T) {
 		t.Fatalf("the nonce signed for this service was answered %d", status)
 	}
 }
+
+// The image's own health probe (apps/locus/health.sh), an unsigned status
+// with no body, is refused 401 malformed and leaves no line in the log, nor
+// does a request on no route; a header that was sent and does not verify
+// is logged, as is a verified header sent again, refused replayed.
+func TestARequestWithNoHeaderOrNoRouteIsNotLoggedAndASentHeadersRefusalIs(t *testing.T) {
+	r := startService(t)
+	if status, answer := r.post("/worker/v1/status", "", nil); status != 401 || answer != malformedAnswer {
+		t.Fatalf("the health probe's request was answered %d %s", status, answer)
+	}
+	if status, answer := r.post("/worker/v1/nothing", "", nil); status != 404 || answer != notFoundAnswer {
+		t.Fatalf("a request on no route was answered %d %s", status, answer)
+	}
+	if n := r.log.count("refused"); n != 0 {
+		t.Fatalf("a request with no header or on no route was logged: %v", r.log.all())
+	}
+	body := []byte(`{"args":{},"op":"status","v":4}`)
+	other := runtimetest.SignRequest(t, runtimetest.NewServiceKey(t, testService), testService, testBoot, time.Now().UnixMilli(), "n_other", body)
+	if status, _ := r.post("/worker/v1/status", other, body); status != 401 {
+		t.Fatalf("a header under another key was answered %d", status)
+	}
+	header := r.sign(body)
+	if status, _ := r.post("/worker/v1/status", header, body); status != 200 {
+		t.Fatalf("the signed status was answered %d", status)
+	}
+	if status, _ := r.post("/worker/v1/status", header, body); status != 401 {
+		t.Fatalf("the replayed status was answered %d", status)
+	}
+	want := []string{`warning: POST "/worker/v1/status" refused: bad_mac`, `warning: POST "/worker/v1/status" refused: replayed`}
+	var got []string
+	for _, line := range r.log.all() {
+		if strings.Contains(line, "refused") {
+			got = append(got, line)
+		}
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("the refusals logged were %q, want %q", got, want)
+	}
+}

@@ -1197,11 +1197,15 @@ defmodule Cyfr.Test.SandboxTest do
   # groups, and a supervisor a module of the repository starts from a
   # function of its own. A library's own supervisor
   # is not descended into, and a dynamic supervisor's children are the work
-  # a sweep stops.
+  # a sweep stops, but for the openings' supervisor, whose children are
+  # owners: the walk goes through it to the open opening's file supervisor
+  # (`Arca.Instance`, the one opening this release holds) and its own
+  # dynamic supervisors.
   defp dynamic_supervisors(supervisor) do
     Enum.flat_map(Supervisor.which_children(supervisor), fn
       {_id, pid, :supervisor, modules} when is_pid(pid) ->
         cond do
+          openings?(pid) -> opening_dynamic_supervisors()
           dynamic?(pid) -> [pid]
           modules == [Supervisor] or repository_modules?(modules) -> dynamic_supervisors(pid)
           true -> []
@@ -1210,6 +1214,16 @@ defmodule Cyfr.Test.SandboxTest do
       _worker ->
         []
     end)
+  end
+
+  defp openings?(pid),
+    do: Enum.any?(Sandbox.openings_supervisors(), &(Process.whereis(&1) == pid))
+
+  defp opening_dynamic_supervisors do
+    case Process.whereis(Arca.Instance) do
+      nil -> []
+      instance -> dynamic_supervisors(instance)
+    end
   end
 
   # A `Task.Supervisor` is a `DynamicSupervisor` too.

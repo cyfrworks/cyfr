@@ -92,6 +92,24 @@ defmodule Arca.Repo do
     end
   end
 
+  @doc """
+  One statement on a connection `read_unopened/2` lent, its `args` bound
+  in order: the rows it answers, each a list of column values as SQLite
+  holds them, or `{:error, reason}`.
+  """
+  @spec select_unopened(Exqlite.Sqlite3.db(), String.t(), list()) ::
+          {:ok, [list()]} | {:error, term()}
+  def select_unopened(conn, sql, args) when is_binary(sql) and is_list(args) do
+    with {:ok, statement} <- Exqlite.Sqlite3.prepare(conn, sql) do
+      try do
+        with :ok <- Exqlite.Sqlite3.bind(statement, args),
+             do: Exqlite.Sqlite3.fetch_all(conn, statement)
+      after
+        Exqlite.Sqlite3.release(conn, statement)
+      end
+    end
+  end
+
   # The write lock: how long one lock-taking statement may wait inside
   # the driver, the jitter between attempts, the option that marks a read
   # transaction for `prepare_transaction/2`, and the one that carries a

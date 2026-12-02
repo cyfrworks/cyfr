@@ -182,9 +182,9 @@ defmodule Opus.Schedules.OwnershipFenceTest do
     assert [] = Arca.Repo.all(Arca.Schemas.Execution)
     assert ScriptedWorker.calls() == []
 
-    # Its own decision is closed with the refusal; no error is recorded and
-    # no failure is announced.
-    assert [%{completion: "failed", completion_class: "not_owner"}] = fire_decisions()
+    # No decision is written, under a slot this member no longer holds; no
+    # error is recorded and no failure is announced.
+    assert [] = fire_decisions()
     assert {:ok, %{run_count: 0, error_count: 0}} = CronSchedule.get_for_daemon(schedule.id)
     refute_received {:schedule_outcome, _}
     assert log =~ "no longer owns its slot"
@@ -321,7 +321,11 @@ defmodule Opus.Schedules.OwnershipFenceTest do
 
     refute_received %ScheduleCompleted{}
     refute_received {:schedule_outcome, _}
-    assert [%{completion: "succeeded"}] = fire_decisions()
+
+    # The decision stands as it was written before the takeover; its
+    # completion, written only under this opening's verified slot, is not
+    # written once the slot is taken over.
+    assert [%{completion: nil}] = fire_decisions()
     assert log =~ "no longer owns its slot"
 
     state = :sys.get_state(scheduler)

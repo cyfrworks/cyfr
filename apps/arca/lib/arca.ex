@@ -171,6 +171,7 @@ defmodule Arca do
       Health,
       InstallationClaims,
       Instance,
+      Instance.Offline,
       Instance.Target,
       Invitations,
       JobClaims,

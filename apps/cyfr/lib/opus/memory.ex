@@ -67,7 +67,10 @@ defmodule Opus.Memory do
   alone, which only the keeper's report writes, never a setting. While
   that service has not answered within it, or ever, the wall is
   `:unknown`, whatever it last said: its keeper may since have started
-  without one. With no programs service on this boot it is nil. A counter of
+  without one. With no programs service on this boot it is nil. A person's
+  computer, their VM where the machine gives each person one, is a holder
+  of kind `:computer` with no name: what it holds beyond its programs'
+  own use (`Prima.LocusPool.counter_kinds/0`). A counter of
   no athanor (the warm floor's fresh runners) was never stored, so a
   machine's holders need not add up to its `used`. A day is a UTC day,
   counted at the keeper.
@@ -88,7 +91,8 @@ defmodule Opus.Memory do
     "program" => :program,
     "terminal" => :terminal,
     "browser" => :browser,
-    "tool" => :tool
+    "tool" => :tool,
+    "computer" => :computer
   }
 
   @typedoc "One endpoint: its name, its service and how it is asked for a page."
@@ -102,7 +106,7 @@ defmodule Opus.Memory do
   @type person :: %{athanor: String.t(), name: String.t() | nil}
 
   @typedoc "What a person reads a holder as."
-  @type kind :: :run | :build | :program | :terminal | :browser | :tool
+  @type kind :: :run | :build | :program | :terminal | :browser | :tool | :computer
 
   @type holder :: %{
           person: person(),

@@ -95,9 +95,12 @@ defmodule Arca.ControlPlane do
 
   ## Who writes it
 
-  The claimant, and nothing else. This module keeps no timer and no
-  process: `take/4`, `renew/1` and `release/0` are called from the
-  claimant's own process and leave the cached standing behind them.
+  The claimant, and a maintenance command that holds the file while no
+  opening does (`Arca.Instance.Offline`, through `take_row/3`,
+  `renew_row/2` and `release_row/1`, which record nothing here). This
+  module keeps no timer and no process: `take/4`, `renew/1` and
+  `release/0` are called from the claimant's own process and leave the
+  cached standing behind them.
   `verify_held/1` writes nothing: it is how a security transaction or a
   fenced publication (`Arca.FencedPublication`) proves, inside its locking
   transaction, that the slot it runs for is still the holder's. Every
@@ -238,8 +241,11 @@ defmodule Arca.ControlPlane do
   transaction verified, never one read before it.
 
     * `{:ok, owner}` — the slot this opening holds (`member_slot/0`)
-      stands on the database (`verify_held/1`), and `claimant` is its
-      owner or `nil`, which takes that owner.
+      stands on the database (`verify_held/1`), its owner acts now: the
+      opening was declared open (`owner?/1`), and `claimant` is that owner
+      or `nil`, which takes it. An opening that holds the lease and is not
+      yet declared writes no claim: its own steps write under
+      `member_slot/0`, and recovery runs after the declaration.
     * `{:ok, claimant}` — no claimant runs here (`member_slot/0` is
       `{:ok, :none}`): the caller's claimant stands, and `nil` takes the
       open activation (`owner/0`).
@@ -259,7 +265,9 @@ defmodule Arca.ControlPlane do
 
     case member_slot() do
       {:ok, %{owner: owner} = slot} ->
-        if claimant in [nil, owner] and verify_held(slot) == :ok, do: {:ok, owner}, else: :lost
+        if claimant in [nil, owner] and owner?(owner) and verify_held(slot) == :ok,
+          do: {:ok, owner},
+          else: :lost
 
       {:ok, :none} when is_binary(claimant) ->
         {:ok, claimant}
@@ -271,6 +279,17 @@ defmodule Arca.ControlPlane do
         :lost
     end
   end
+
+  @doc """
+  Whether a claim may be written at all: `:ok` while an opening runs
+  (`Arca.Instance.current/0`), and `{:error, :not_owner}` between
+  openings, when there is no file and no repo to write to. Every claim
+  writer asks it before it asks for a transaction, so between openings it
+  answers this refusal and raises nothing; inside the transaction
+  `verify_claimant/1` judges the claimant.
+  """
+  @spec claimable() :: :ok | {:error, :not_owner}
+  def claimable, do: if(open_activation() == :none, do: {:error, :not_owner}, else: :ok)
 
   @doc """
   `verify_claimant/1` as a step of the caller's transaction: the claimant
@@ -510,7 +529,7 @@ defmodule Arca.ControlPlane do
       {:ok, slot} ->
         started = System.monotonic_time(:millisecond)
 
-        case write("Arca.ControlPlane.renew", fn -> push_out(slot, lease_ms) end) do
+        case write("Arca.ControlPlane.renew", fn -> renewal(slot, lease_ms) end) do
           {:ok, {:renewed, renewed}} -> {:ok, won(renewed, lease_ms, started)}
           {:ok, :lost} -> :lost
           _unwritten -> {:error, :database_error}
@@ -518,12 +537,23 @@ defmodule Arca.ControlPlane do
     end
   end
 
+  # The loss is recorded inside the transaction: the row is no longer this
+  # opening's whether or not the transaction commits.
+  defp renewal(slot, lease_ms) do
+    case push_out(slot, lease_ms) do
+      :lost ->
+        lost()
+        :lost
+
+      renewed ->
+        renewed
+    end
+  end
+
   # The clock is read inside the transaction's write lock, so the lease
   # compared below is judged at an instant no take can come after. The row
-  # is renewed while it still reads this opening at the fence it last
-  # wrote under a lease that stands; a row that no longer does is lost,
-  # and the loss is recorded inside the transaction: the row is no longer
-  # this opening's whether or not the transaction commits.
+  # is renewed while it still reads this holder at the fence it last
+  # wrote under a lease that stands; a row that no longer does is lost.
   defp push_out(slot, lease_ms) do
     now = Arca.ServerMetaStorage.now!()
     lease_until = lease_end(now, lease_ms)
@@ -545,7 +575,6 @@ defmodule Arca.ControlPlane do
         {:renewed, %{slot | fence: slot.fence + 1, lease_until: lease_until}}
 
       {0, _} ->
-        lost()
         :lost
     end
   end
@@ -589,6 +618,58 @@ defmodule Arca.ControlPlane do
     |> case do
       {1, _} -> :ok
       {0, _} -> :taken
+    end
+  end
+
+  # ---- a holder outside this BEAM's opening ------------------------------------
+
+  @doc """
+  `take/4` for a holder that is not this BEAM's opening, a maintenance
+  command's (`Arca.Instance.Offline`): the same transition of the row, on
+  the repo the caller has bound, recording nothing in this BEAM's cached
+  standing, generation or slot, and asking no write turn (the turns order
+  an opening's writers, and none runs on the file). Answers the slot won,
+  which the holder hands to `renew_row/2` and `release_row/1`.
+  """
+  @spec take_row(String.t(), String.t(), pos_integer()) ::
+          {:ok, slot()} | {:busy, map()} | {:error, :database_error}
+  def take_row(node, owner, lease_ms)
+      when is_binary(node) and node != "" and is_binary(owner) and owner != "" and
+             is_integer(lease_ms) and lease_ms > 0 do
+    take = fn -> admit_and_take({node, owner, Prima.Version.current()}, lease_ms) end
+
+    case write("Arca.ControlPlane.take_row", take, :bound) do
+      {:ok, {:ok, row}} -> {:ok, slot_of(row)}
+      {:ok, {:busy, _row} = busy} -> busy
+      _unwritten -> {:error, :database_error}
+    end
+    |> Arca.Data.project()
+  end
+
+  @doc """
+  `renew/1` of `slot`, a slot `take_row/3` or this function won, on the
+  repo the caller has bound, recording nothing: the renewed slot, `:lost`
+  when the row is no longer the holder's, or `{:error, :database_error}`.
+  """
+  @spec renew_row(slot(), pos_integer()) :: {:ok, slot()} | :lost | {:error, :database_error}
+  def renew_row(slot, lease_ms) when is_integer(lease_ms) and lease_ms > 0 do
+    case write("Arca.ControlPlane.renew_row", fn -> push_out(slot, lease_ms) end, :bound) do
+      {:ok, {:renewed, renewed}} -> {:ok, renewed}
+      {:ok, :lost} -> :lost
+      _unwritten -> {:error, :database_error}
+    end
+  end
+
+  @doc """
+  `release/0` of `slot` on the repo the caller has bound, recording
+  nothing: the row left with its lease run out, or `:taken` when it is no
+  longer the holder's at that fence.
+  """
+  @spec release_row(slot()) :: :ok | :taken | {:error, :database_error}
+  def release_row(slot) do
+    case write("Arca.ControlPlane.release_row", fn -> give_up(slot) end, :bound) do
+      {:ok, answer} when answer in [:ok, :taken] -> answer
+      _unwritten -> {:error, :database_error}
     end
   end
 
@@ -673,9 +754,9 @@ defmodule Arca.ControlPlane do
 
   @doc """
   The live slots: the row, when its lease still stands on the database's
-  clock, and nothing otherwise. `cyfr update`, `cyfr backup` and
-  `cyfr restore` refuse to go on while one stands
-  (`Cyfr.Release.live_slots/0`).
+  clock, and nothing otherwise, on the repo the caller has bound. `cyfr
+  update`, `cyfr backup` and `cyfr restore` refuse to go on while one
+  stands (`Arca.Instance.Offline.holders/1`).
   """
   @spec roster() :: {:ok, [map()]} | {:error, :database_error}
   def roster do
@@ -684,6 +765,43 @@ defmodule Arca.ControlPlane do
       {:ok, Arca.Repo.all(from(l in Lease, where: l.id == ^@row and l.lease_until > ^now))}
     end)
     |> Arca.Data.project()
+  end
+
+  @doc """
+  `roster/0` of the file at `database`, read before any pool opens it, on
+  a read-only connection of its own (`Arca.Repo.read_unopened/2`), so the
+  reader takes no lock, no lease and no journal change, and counts no
+  holder of its own: the row when its lease still stands on the database's
+  clock, and nothing otherwise. A maintenance command's inspection
+  (`Arca.Instance.Offline.holders/1`). `{:error, reason}` for a file that
+  does not answer.
+  """
+  @spec roster_unopened(Path.t()) :: {:ok, [Lease.t()]} | {:error, term()}
+  def roster_unopened(database) when is_binary(database) do
+    Arca.Repo.read_unopened(database, fn conn ->
+      sql =
+        "SELECT node, owner, generation, fence, lease_until, release FROM leases WHERE id = ?1"
+
+      with {:ok, rows} <- Arca.Repo.select_unopened(conn, sql, [@row]) do
+        now = Arca.ServerMetaStorage.now!()
+        {:ok, for(row <- rows, lease = unopened(row), live?(lease, now), do: lease)}
+      end
+    end)
+  end
+
+  # A row as SQLite holds it, its times in ISO 8601 as the adapter writes them.
+  defp unopened([node, owner, generation, fence, lease_until, release]) do
+    {:ok, naive} = NaiveDateTime.from_iso8601(lease_until)
+
+    %Lease{
+      id: @row,
+      node: node,
+      owner: owner,
+      generation: generation,
+      fence: fence,
+      lease_until: DateTime.from_naive!(naive, "Etc/UTC"),
+      release: release
+    }
   end
 
   @doc """
@@ -809,11 +927,19 @@ defmodule Arca.ControlPlane do
   # for everything else: a store that could not answer, a lock not taken in
   # time, a commit that raised, a transaction rolled back, or an own pool
   # that is not running or stopped under the call.
-  defp write(tag, fun) do
+  # `:bound` is a holder outside this BEAM's opening, on its caller's repo:
+  # one locking transaction, with no turn.
+  defp write(tag, fun, connection \\ :own) do
     Arca.Repo.Errors.with_db_rescue(tag, fn ->
-      on_own_connection(tag, fn ->
-        Arca.Repo.locking_transaction(fun, write_turn: :control_plane)
-      end)
+      case connection do
+        :own ->
+          on_own_connection(tag, fn ->
+            Arca.Repo.locking_transaction(fun, write_turn: :control_plane)
+          end)
+
+        :bound ->
+          Arca.Repo.locking_transaction(fun)
+      end
     end)
     |> case do
       {:ok, _answer} = committed ->
@@ -867,7 +993,17 @@ defmodule Arca.ControlPlane do
   # write went out, with no second reading of the clock. Called once the
   # write has committed, never inside it.
   defp won(row, lease_ms, started) do
-    slot = %{
+    slot = slot_of(row)
+    deadline = started + max(lease_ms - @margin_ms, 0)
+    record_slot(slot)
+    record_generation(row.generation)
+    before_standing()
+    :persistent_term.put(@standing_key, {:held, deadline})
+    slot
+  end
+
+  defp slot_of(row) do
+    %{
       node: row.node,
       owner: row.owner,
       generation: row.generation,
@@ -875,13 +1011,6 @@ defmodule Arca.ControlPlane do
       lease_until: row.lease_until,
       release: row.release
     }
-
-    deadline = started + max(lease_ms - @margin_ms, 0)
-    record_slot(slot)
-    record_generation(row.generation)
-    before_standing()
-    :persistent_term.put(@standing_key, {:held, deadline})
-    slot
   end
 
   # A test's pause between the write and the standing it leaves

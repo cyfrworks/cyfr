@@ -115,6 +115,11 @@ defmodule Cyfr.Instances.Description do
   def browser_host(%__MODULE__{addresses: %{browser: {_kind, origin}}}),
     do: Cyfr.Instances.Route.routing_host(URI.parse(origin).host)
 
+  @doc "Where Arca opens this CYFR's data: its file and its storage (`Arca.Instance.Target`)."
+  @spec target(t()) :: Arca.Instance.Target.t()
+  def target(%__MODULE__{database: database, storage: storage}),
+    do: %Arca.Instance.Target{database: database, storage: storage}
+
   @doc "`:public` for a `:domain` or `:proxy` browser address, `:private` otherwise."
   @spec exposure(t()) :: :public | :private
   def exposure(%__MODULE__{addresses: %{browser: {kind, _origin}}})

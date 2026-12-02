@@ -219,7 +219,10 @@ func ParseHello(line []byte) (Hello, error) {
 //     reporting reports free blocks of every size, so what a finished
 //     session freed goes back to the host while the guest runs (P12: 82.5%
 //     within 60 s); the kernel's own order reports only 2 MiB blocks, and
-//     a session's memory is freed in smaller pieces (P12: 0.1%).
+//     a session's memory is freed in smaller pieces (P12: 0.1%). It returns
+//     only freed pages: the page cache the guest's first process drops each
+//     second (cmd/cyfr-guest's giveBackCache) comes back so, 1.2 GB of it
+//     within 13 s.
 //   - i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd: no probe of a
 //     legacy keyboard controller's extra ports, about 450 ms of a boot
 //     (P12: ready in 0.67 s against 1.12). The controller itself stays:

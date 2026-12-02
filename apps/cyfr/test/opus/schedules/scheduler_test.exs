@@ -1108,7 +1108,7 @@ defmodule Opus.Schedules.SchedulerTest do
         [occurrence_id: "occ_restored"] ++ Cyfr.Test.AttemptFixtures.standing(ctx.athanor_id)
       )
 
-    {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+    {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
     assert {:ok, %{}} = Arca.SecurityTransitions.restore(slot: :none)
 
     assert %{status: "failed", error_message: "Ended by a declared restore"} =

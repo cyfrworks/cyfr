@@ -565,7 +565,7 @@ func TestEveryPoolCaseIsAnsweredInTheBuildsWiresWords(t *testing.T) {
 		case "given_key":
 			header = sign(prefix, r.key, now, body)
 		case "other_body":
-			header = sign(prefix, poolKey, now, []byte(`{"v":1,"after":1}`))
+			header = sign(prefix, poolKey, now, []byte(`{"v":2,"after":1}`))
 		}
 		if _, mac, ok := strings.Cut(header, "mac="); ok && mac != "" {
 			macs = append(macs, mac)

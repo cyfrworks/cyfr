@@ -710,14 +710,31 @@ defmodule Sanctum.Gate.StreamsTest do
       assert_one_refusal(ctx, :forbidden)
     end
 
-    test "a member that lost its slot", %{ctx: ctx} do
+    test "a member that lost its slot writes no decision to the file it does not hold, and counts it lost",
+         %{ctx: ctx} do
+      handler = {__MODULE__, make_ref()}
+      test = self()
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :sanctum, :decision, :lost],
+          fn _event, measurements, metadata, _config ->
+            send(test, {:lost, measurements, metadata})
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
       Arca.ControlPlane.record(:lost)
 
       assert {:error, %Prima.Refusal{class: :not_owner, reason: :control_plane_lost}} =
                Sanctum.Gate.open_stream(ctx, "mcp_servers.changes")
 
       Arca.ControlPlane.record(:unclaimed)
-      assert_one_refusal(ctx, :not_owner)
+      assert_receive {:lost, %{count: 1}, %{stage: :append}}, 1_000
+      refute_received {:lost, _measurements, _metadata}
+      assert decisions(ctx) == []
     end
 
     test "a caller that is not signed in", %{ctx: ctx} do

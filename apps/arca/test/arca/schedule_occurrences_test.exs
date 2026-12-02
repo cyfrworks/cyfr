@@ -15,7 +15,8 @@ defmodule Arca.ScheduleOccurrencesTest do
   @standing_keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   setup tags do
@@ -154,6 +155,8 @@ defmodule Arca.ScheduleOccurrencesTest do
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-occ-#{System.unique_integer([:positive])}"
     {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    # The opening's checks have passed: it is the owner claims are made for.
+    :ok = Arca.ControlPlane.declare_open(slot.owner)
     slot
   end
 
@@ -1227,7 +1230,8 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   setup do
@@ -1262,6 +1266,9 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
 
     {:ok, slot} =
       unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+
+    # The opening's checks have passed: it is the owner claims are made for.
+    :ok = ControlPlane.declare_open(slot.owner)
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end

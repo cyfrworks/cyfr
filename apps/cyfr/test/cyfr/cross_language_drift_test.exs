@@ -618,7 +618,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"apps/locus/keeper/internal/serve/serve_linux_test.go", ~w(home_requests)},
       {"apps/prima/test/prima/keeper_protocol_test.exs",
        ~w(reserved_env_prefixes reserved_env request_bounds athanor_ids)},
-      {"apps/prima/test/prima/locus_pool_test.exs", ~w(replies)}
+      {"apps/prima/test/prima/locus_pool_test.exs", ~w(replies invalid_replies)}
     ],
     "layout.json" => [
       {"apps/prima/test/prima/layout_test.exs", ~w(valid canonical digest invalid unsupported)}
@@ -678,15 +678,16 @@ defmodule Cyfr.CrossLanguageDriftTest do
       {"tests/builder-image/stack_test.py", ~w(lines)}
     ],
     "locus_pool.json" => [
-      {"apps/locus/keeper/internal/wire/locuspool/locuspool_test.go", ~w(kinds wire)},
+      {"apps/locus/keeper/internal/wire/locuspool/locuspool_test.go",
+       ~w(kinds counter_kinds wire)},
       {"apps/locus/keeper/internal/admission/size_test.go",
-       ~w(allowance_bytes allowance_ms cap_bytes counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms)},
+       ~w(allowance_bytes allowance_ms cap_bytes counter_kinds counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms)},
       {"apps/locus/keeper/internal/backends/pool_test.go", ~w(wire)},
       {"apps/locus/keeper/internal/builds/listener_test.go", ~w(wire)},
       {"apps/locus/keeper/internal/listener/pool_test.go", ~w(wire)},
       {"apps/locus/keeper/internal/runtime/poolroute_test.go", ~w(wire)},
       {"apps/prima/test/prima/locus_pool_test.exs",
-       ~w(allowance_bytes allowance_ms cap_bytes counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms wire)},
+       ~w(allowance_bytes allowance_ms cap_bytes counter_kinds counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms wire)},
       {"tests/imagesuite.py",
        ~w(allowance_ms cap_bytes counters floor_runners kinds least_cap_bytes machine_bytes wire)},
       {"tests/imagesuite_test.py", ~w(machine_bytes)},

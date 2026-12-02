@@ -261,6 +261,41 @@ defmodule Opus.MemoryTest do
       refute inspect(terrys) =~ "github"
     end
 
+    test "a person's small computer is their own holder; to another person it is in others and nowhere else",
+         %{terry: terry, alice: alice, admin: admin, claim: claim} do
+      tool = row!(alice, "github", "mcp")
+      athanor = alice.actor.athanor_id
+
+      page =
+        once(
+          report([
+            counter(1, athanor, subject: tool.id, bytes: 239),
+            counter(2, athanor, kind: "computer", subject: nil, bytes: 368)
+          ])
+        )
+
+      Opus.Memory.poll([endpoint("local", :backends, page)], claim, :none)
+
+      assert {:ok, %{machines: [alices]}} = Opus.Memory.read(alice.ctx, :mine)
+
+      assert [
+               %{kind: :computer, name: nil, bytes: 368},
+               %{kind: :tool, name: "github", bytes: 239}
+             ] =
+               Enum.sort_by(alices.holders, & &1.kind)
+
+      assert alices.others == 0
+
+      assert {:ok, %{machines: [terrys], days: []}} = Opus.Memory.read(terry.ctx, :mine)
+      assert terrys.holders == []
+      assert terrys.others == 239 + 368
+
+      assert {:ok, %{machines: [machine]}} = Opus.Memory.read(admin, :everyone)
+
+      assert [%{kind: :computer, person: %{athanor: ^athanor}, bytes: 368}] =
+               Enum.filter(machine.holders, &(&1.kind == :computer))
+    end
+
     test ":everyone is the administrator's alone, their standing read from the store",
          %{terry: terry, alice: alice, admin: admin} do
       assert {:ok, %{machines: [], days: []}} = Opus.Memory.read(admin, :everyone)

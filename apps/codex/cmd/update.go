@@ -99,7 +99,7 @@ var (
 	// updateNow names the snapshot directory and stamps snapshot.json.
 	updateNow = time.Now
 	// liveSlotsWindow bounds the offline re-read, measured from the end of
-	// the stop step: one lease (15 s), within which a member killed past its
+	// the stop step: one lease (15 s), within which a server killed past its
 	// grace lets its row lapse, and 5 s of slack. liveSlotsPoll spaces the
 	// attempts after the first.
 	liveSlotsWindow = 20 * time.Second
@@ -115,17 +115,15 @@ var (
 )
 
 const (
-	// rosterExpr reads the database's live slots through the running
-	// cyfr's own node, beside the activation of the CYFR that node has open
-	// (Cyfr.Instances.open_instances/0), which owns the lease it holds: a
-	// slot another owner holds is a server outside this stack, a successor
-	// that took this node's own row over included. With no CYFR open the
-	// activation is null and the read refuses.
-	rosterExpr = `{:ok, rows} = Arca.ControlPlane.roster(); IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{activation: Enum.find_value(Cyfr.Instances.open_instances(), & &1.activation), release: Prima.Version.current(), slots: Enum.map(rows, fn r -> %{node: r.node, owner: r.owner, release: r.release, lease_until: DateTime.to_iso8601(r.lease_until)} end)}))`
-	// liveSlotsExpr reads the live slots offline, in a container of the old
-	// image with nothing of the stack running; Cyfr.Release.live_slots/0
-	// raises on any error, so an answer is a read.
-	liveSlotsExpr = `IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.live_slots()}))`
+	// rosterExpr reads who holds each file's lease through the running
+	// cyfr (Cyfr.Release.holders/0), beside the activations of the CYFRs it
+	// has open, so a holder that is none of them is a server outside this
+	// stack, a successor that took an opening's own row over included.
+	rosterExpr = `IO.puts("CYFR_ROSTER=" <> JSON.encode!(%{owners: Enum.map(Cyfr.Instances.open_instances(), & &1.activation), release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
+	// liveSlotsExpr reads the same offline, in a container of the old image
+	// with nothing of the stack running; Cyfr.Release.holders/0 raises on
+	// any error, so an answer is a read.
+	liveSlotsExpr = `IO.puts("CYFR_LIVE_SLOTS=" <> JSON.encode!(%{release: Prima.Version.current(), slots: Cyfr.Release.holders()}))`
 	// schemaExpr reads the schema fingerprint of the cyfr code that runs
 	// this CYFR's database, through the running node or offline in a
 	// container of its image, and that code's release; a cyfr boots only on
@@ -1693,7 +1691,9 @@ func (svc composeService) mounts() ([]composeMount, error) {
 }
 
 // readConfig reads cyfr's effective environment and mounts from compose and
-// derives what the snapshot copies, refusing a setting it cannot snapshot.
+// derives what the snapshot copies, refusing a setting it cannot snapshot
+// and, for an update, one without the CYFR's id, which the release it
+// starts refuses.
 func (u *updater) readConfig() error {
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
 	defer cancel()
@@ -1801,6 +1801,12 @@ func (u *updater) readConfig() error {
 		return engineFailure(err)
 	}
 	c.keyring = string(keyringText)
+	// The CYFR's id, which init mints into a new .env alone: the release
+	// an update starts refuses its boot without it, so the update refuses
+	// before anything stops. A backup starts no other release.
+	if u.command == "update" && env(instanceIDVar) == "" {
+		return fmt.Errorf("%s is not set for cyfr, and release %s does not start without it; nothing was changed. Set %s to this CYFR's id, the one its database records, or a new one (`openssl rand 10 | base32 | tr A-Z a-z`) where it records none, and run 'cyfr update' again", instanceIDVar, u.version, instanceIDVar)
+	}
 	if f, err := os.Open(".env"); err != nil {
 		return fmt.Errorf("cyfr %s cannot read .env (%v), which the snapshot copies; nothing was changed", u.command, err)
 	} else {
@@ -2629,10 +2635,9 @@ func markedLine(output, marker string) (string, error) {
 	return found[0], nil
 }
 
-// readRoster reads the database's live slots through the running cyfr's
-// own node and refuses while one is held by another owner than the
-// activation of the CYFR that node has open,
-// whatever its release or node name: one server runs on a database, and one this
+// readRoster reads who holds the database through the running cyfr and
+// refuses while a holder is none of the CYFRs it has open, whatever its
+// release or node name: one server runs on a database, and one this
 // update does not stop could write it during the snapshot.
 func (u *updater) readRoster() error {
 	ctx, cancel := context.WithTimeout(u.ctx, composeRunTimeout)
@@ -2648,16 +2653,16 @@ func (u *updater) readRoster() error {
 		return fmt.Errorf("cyfr update could not read the roster of live slots through the running cyfr (%v); nothing was changed", err)
 	}
 	var answer struct {
-		Activation string        `json:"activation"`
-		Release    string        `json:"release"`
-		Slots      *[]rosterSlot `json:"slots"`
+		Owners  *[]string     `json:"owners"`
+		Release string        `json:"release"`
+		Slots   *[]rosterSlot `json:"slots"`
 	}
 	payload, err := markedLine(output, "CYFR_ROSTER=")
 	if err == nil {
 		err = json.Unmarshal([]byte(payload), &answer)
 	}
-	if err == nil && (answer.Activation == "" || answer.Slots == nil) {
-		err = errors.New("no open CYFR's activation or no slots")
+	if err == nil && (answer.Owners == nil || answer.Slots == nil) {
+		err = errors.New("no owners or no slots")
 	}
 	if err != nil {
 		return fmt.Errorf("The roster of live slots did not read (%v); cyfr update reads no answer as an empty roster, and nothing was changed", err)
@@ -2669,7 +2674,7 @@ func (u *updater) readRoster() error {
 	}
 	var foreign []rosterSlot
 	for _, slot := range *answer.Slots {
-		if slot.Owner == nil || *slot.Owner != answer.Activation {
+		if slot.Owner == nil || !slices.Contains(*answer.Owners, *slot.Owner) {
 			foreign = append(foreign, slot)
 		}
 	}

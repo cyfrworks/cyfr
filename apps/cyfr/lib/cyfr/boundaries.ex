@@ -1245,7 +1245,7 @@ defmodule Cyfr.Boundaries do
           "release task (`Cyfr.Release.mark_restore/0`) writes its marker before the " <>
           "application starts, and a CYFR's opening (`Cyfr.Instances.Owner`) consumes it " <>
           "under its lease before its gate opens, each through the transitions that own it " <>
-          "(`Arca.SecurityTransitions.mark_restore/1`, `restore/1`). Every other security " <>
+          "(`Arca.SecurityTransitions.mark_restore/2`, `restore/1`). Every other security " <>
           "store stays Sanctum's to read from these files too. " <>
           "Boundary's exports are global and its membership is by name, so no declaration " <>
           "exports the transitions to two files alone."
@@ -1879,7 +1879,7 @@ defmodule Cyfr.Boundaries do
       validate_arguments: 2,
       waits?: 2
     ],
-    "Sanctum.Cipher.Rotation" => [audit: 0, reencrypt_all: 1],
+    "Sanctum.Cipher.Rotation" => [audit: 0, reencrypt_all: 2],
     "Sanctum.ClientIp" => [
       from_connect_info: 1,
       ingress: 1,
@@ -2425,10 +2425,10 @@ defmodule Cyfr.Boundaries do
     # Test seams: a hook a test sets and no release does.
     tenancy_resolver_override: :seam,
     record_sink_inline: :seam,
-    # Pauses a test holds Arca's lease standing and a job claim's write
-    # at, to place a renewal or a reread inside a takeover.
+    # Pauses a test holds Arca's lease standing and a job claim's stages
+    # at, to place a renewal or a reopening inside a takeover.
     control_plane_before_standing: :seam,
-    job_claims_after_write: :seam,
+    job_claims_pause: :seam,
     # The directory client's resolver and trusted certificates
     # (`Sanctum.Directory.Client`), which a suite sets to reach its
     # scripted directory through paths that pass no options; a caller's

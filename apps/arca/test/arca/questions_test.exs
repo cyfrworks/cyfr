@@ -634,7 +634,7 @@ defmodule Arca.QuestionsTest do
           verify: &ok/0
         )
 
-      {:ok, _} = SecurityTransitions.mark_restore(Prima.Actor.system())
+      {:ok, _} = SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
 
       assert {:ok, change} = SecurityTransitions.restore(slot: :none)
       assert change.dropped_question_answer_ids == [allow.id]

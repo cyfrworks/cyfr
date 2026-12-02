@@ -31,7 +31,7 @@ defmodule Sanctum.RestoreDeviceTest do
   end
 
   defp restored! do
-    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
     {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
     :ok
   end

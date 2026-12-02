@@ -148,8 +148,10 @@ defmodule Opus.Attempt do
 
   ## An opening that no longer acts
 
-  An attempt acts for the opening it was started under, and writes only
-  while that opening acts (`Arca.ControlPlane.owner?/1`): an attempt
+  An attempt acts for the opening its admission verified, `:activation`
+  (`Opus.Admission` reads it once and the admission's transaction checks
+  it), and writes only while that opening acts
+  (`Arca.ControlPlane.owner?/1`): an attempt
   outlives nothing of its opening, a reopening included. Once it does not
   act, the attempt stops without closing its run and gives back what the
   run held: at its next call, before any close would write, and within a
@@ -361,7 +363,9 @@ defmodule Opus.Attempt do
   `:call_id` (the admission decision the row was started under, as the row
   records it), `:declared_needs` (default `[]`) and `:activation_digest` (the
   resolver's, for its guest's children), `:step_spans`, `:service_id` and
-  `:boot_id` (the id and the boot of that worker service), `:deadline` (the
+  `:boot_id` (the id and the boot of that worker service), `:activation`
+  (the opening its admission verified, which it acts for; with none it
+  acts for nothing and stops at its first check), `:deadline` (the
   run's subtree deadline in Unix ms, which caps its children's), `:digest` (the digest of the
   reagent's artifact, which the runner fetches), `:release_digest` (the
   release admission selected that artifact from, in the registry's
@@ -797,7 +801,7 @@ defmodule Opus.Attempt do
       assignment: Keyword.get(opts, :assignment),
       grant: Keyword.get(opts, :grant),
       held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner),
-      activation: acting()
+      activation: Keyword.get(opts, :activation)
     }
 
     Process.send_after(self(), :owner_check, @owner_check_ms)
@@ -933,16 +937,6 @@ defmodule Opus.Attempt do
     if acts?(state),
       do: handle_owned(message, state),
       else: stop_unowned({:error, :lost}, state)
-  end
-
-  # The opening that acts as the attempt starts (`Arca.ControlPlane.owner/0`),
-  # nil with none, when the attempt acts for nothing and stops at its first
-  # check.
-  defp acting do
-    case Arca.ControlPlane.owner() do
-      {:ok, activation} -> activation
-      :none -> nil
-    end
   end
 
   defp acts?(%__MODULE__{activation: nil}), do: false

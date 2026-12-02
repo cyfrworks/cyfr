@@ -242,6 +242,42 @@ defmodule Opus.TurnRootTest do
              )
   end
 
+  # A reopening that holds the lease and has not passed its checks does no
+  # timer-driven durable work: its sweep reclaims nothing.
+  test "a sweep tick of a reopening not yet declared open reclaims no charge", %{
+    ctx: ctx,
+    turn: turn
+  } do
+    {claim, _started} = claim!(ctx, turn)
+    actor = Sanctum.Context.actor(ctx)
+
+    :ok =
+      Arca.BudgetReservations.charge(
+        actor,
+        claim.budget_id,
+        %{id: "leak-undeclared", attempt: claim.attempt, holder_execution_id: "exec_never"},
+        1
+      )
+
+    # Past its admission window: a sweep of an opening that acts takes it.
+    from(c in Arca.Schemas.BudgetCharge, where: c.reservation_id == ^claim.budget_id)
+    |> Arca.Repo.update_all(set: [admit_by: DateTime.add(DateTime.utc_now(), -1, :second)])
+
+    before = Arca.BudgetReservations.lookup(actor, claim.budget_id)
+    assert before.charged == 1
+
+    _open = Cyfr.Test.Lease.held_undeclared!()
+    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.owner() == :none
+
+    assert {:noreply, %{}} = Opus.Sweeper.handle_info(:sweep, %{})
+
+    assert Arca.BudgetReservations.lookup(actor, claim.budget_id) == before
+
+    assert {:ok, [%{id: "leak-undeclared"}]} =
+             Arca.BudgetReservations.charges(actor, claim.budget_id)
+  end
+
   test "a claim refused at the athanor's cap fails its row with the refusal's sentence", %{
     ctx: ctx,
     turn: turn

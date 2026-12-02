@@ -70,6 +70,10 @@ type counter struct {
 	// byteMs is what its readings measured below one MiB-millisecond, kept
 	// so that no reading's share is lost to rounding.
 	byteMs uint64
+	// measured is what its places' latest readings measure, which
+	// PeakBytes follows; Bytes beside it is what they hold now, which for a
+	// computer may hold a start's room as well (Entry.countedMeasured).
+	measured uint64
 }
 
 // counters is what the ledger counts of who used what, by role, for
@@ -150,22 +154,25 @@ func (cs *counters) withdraw(e *Entry, now time.Time) {
 	if c := e.counted; c != nil {
 		before := c.Counter
 		c.Bytes -= e.countedBytes
+		c.measured -= e.countedMeasured
 		cs.change(c, before, now)
 	}
-	e.counted, e.countedBytes = nil, 0
+	e.counted, e.countedBytes, e.countedMeasured = nil, 0, 0
 }
 
-// deposit puts bytes of e's in the counter of its key at now, made if it is
-// not held, or counts them as uncounted.
-func (cs *counters) deposit(e *Entry, bytes uint64, now time.Time) {
+// deposit puts bytes of e's, and the measured part of them, in the
+// counter of its key at now, made if it is not held, or counts them as
+// uncounted.
+func (cs *counters) deposit(e *Entry, bytes, measured uint64, now time.Time) {
 	c := cs.at(e.keyAt(now), now)
 	if c == nil {
 		return
 	}
 	before := c.Counter
 	c.Bytes += bytes
-	c.PeakBytes = max(c.PeakBytes, c.Bytes)
-	e.counted, e.countedBytes = c, bytes
+	c.measured += measured
+	c.PeakBytes = max(c.PeakBytes, c.measured)
+	e.counted, e.countedBytes, e.countedMeasured = c, bytes, measured
 	cs.change(c, before, now)
 }
 
@@ -175,16 +182,18 @@ func (cs *counters) move(e *Entry, now time.Time) {
 	if e.counted == nil || e.counted == cs.held[e.keyAt(now)] {
 		return
 	}
-	bytes := e.countedBytes
+	bytes, measured := e.countedBytes, e.countedMeasured
 	cs.withdraw(e, now)
-	cs.deposit(e, bytes, now)
+	cs.deposit(e, bytes, measured, now)
 }
 
-// read counts a reading of e of bytes, gap after its last reading within
-// ReadingGap (0 for none): the counter of its key at now holds the reading
-// in place of e's last, and gains gap as measured and gap times bytes as
-// MiB-milliseconds.
-func (cs *counters) read(e *Entry, bytes uint64, gap time.Duration, now time.Time) {
+// read counts a reading of e: bytes it holds now, measured of them its
+// readings' use, gap after its last reading within ReadingGap (0 for none).
+// The counter of its key at now holds both in place of e's last, gains gap
+// as measured and gap times measured as MiB-milliseconds, and its peak
+// follows what is measured: a place's bytes and measured are its reading,
+// and a computer's bytes may hold a start's room beside its use.
+func (cs *counters) read(e *Entry, bytes, measured uint64, gap time.Duration, now time.Time) {
 	key := e.keyAt(now)
 	if e.counted != nil && e.counted != cs.held[key] {
 		cs.withdraw(e, now)
@@ -196,16 +205,18 @@ func (cs *counters) read(e *Entry, bytes uint64, gap time.Duration, now time.Tim
 	before := c.Counter
 	if e.counted == c {
 		c.Bytes -= e.countedBytes
+		c.measured -= e.countedMeasured
 	}
 	c.Bytes += bytes
-	c.PeakBytes = max(c.PeakBytes, c.Bytes)
-	e.counted, e.countedBytes = c, bytes
+	c.measured += measured
+	c.PeakBytes = max(c.PeakBytes, c.measured)
+	e.counted, e.countedBytes, e.countedMeasured = c, bytes, measured
 	ms := uint64(gap.Milliseconds())
 	c.MeasuredMs += ms
-	// gap * bytes in whole MiB-milliseconds, its remainder kept: ms is at
-	// most ReadingGap's 2,000, so the product's high word is under 2^11 and
-	// the sum with a remainder under 2^20 shifts into 64 bits exactly.
-	hi, lo := bits.Mul64(ms, bytes)
+	// gap * measured in whole MiB-milliseconds, its remainder kept: ms is
+	// at most ReadingGap's 2,000, so the product's high word is under 2^11
+	// and the sum with a remainder under 2^20 shifts into 64 bits exactly.
+	hi, lo := bits.Mul64(ms, measured)
 	lo, carry := bits.Add64(lo, c.byteMs, 0)
 	hi += carry
 	c.MiBMs += hi<<44 | lo>>20

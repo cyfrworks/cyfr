@@ -253,6 +253,29 @@ defmodule Emissary.External.ReconcilerTest do
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
     end
 
+    # The open opening holds the row and has not passed its checks: a
+    # reopening before its declaration. The signal and the sweep tick both
+    # find no opening acting, and nothing is raised.
+    test "a reopening that holds the lease and is not yet declared open raises nothing", %{
+      ctx: ctx,
+      entry: entry
+    } do
+      Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, :declared})
+      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.owner() == :none
+
+      {:ok, _} = Vault.revoke(ctx, entry.id)
+      send(Reconciler, :sweep)
+
+      assert %{pending: pending} = sync_reconciler()
+      assert Map.has_key?(pending, {ctx.athanor_id, entry.id})
+      refute_received {:reconciled, %{server: "slotsrv"}}
+
+      assert {:ok, %{epoch: 1, revision: 0}} =
+               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
+    end
+
     test "a slot that ran out with no successor raises nothing", %{
       ctx: ctx,
       entry: entry,

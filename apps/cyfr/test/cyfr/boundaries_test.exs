@@ -552,7 +552,7 @@ defmodule Cyfr.BoundariesTest do
         {"apps/cyfr/lib/cyfr/release.ex",
          CodeLines.aliases(~S'''
          defmodule Cyfr.Release do
-           def mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+           def mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
            def admins(actor), do: Arca.Users.list(actor)
          end
          ''')}
@@ -2799,7 +2799,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "compendium/boundary_plant.ex",
       """
       defmodule Compendium.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all()
+        def plant, do: Aqua.Runner.recover_all("activation")
       end
       """,
       [
@@ -2958,7 +2958,7 @@ defmodule Cyfr.BoundariesTest.CompilerPlants do
       "cyfr/boundary_plant.ex",
       """
       defmodule Cyfr.BoundaryPlant do
-        def plant, do: Aqua.Runner.recover_all()
+        def plant, do: Aqua.Runner.recover_all("activation")
       end
       """,
       [

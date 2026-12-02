@@ -123,6 +123,9 @@ defmodule Cyfr.BoundaryDeclarationsTest do
       {~w(InstallationClaims), "whether this CYFR is set up, which Sanctum's setup check reads"},
       {~w(Instance Instance.Target),
        "one opening's file, which the host's owner starts as a piece of each opening"},
+      {~w(Instance.Offline),
+       "a maintenance command's hands on one CYFR's file, which the release's tasks reach " <>
+         "with no opening running"},
       {~w(StorageReserve),
        "the storage reserve's latch, which the host's monitor sets and Sanctum's gate reads"},
       {~w(ObjectRevisions),

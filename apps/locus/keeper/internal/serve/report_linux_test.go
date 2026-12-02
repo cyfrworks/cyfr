@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"regexp"
@@ -40,7 +41,7 @@ func (r *poolRole) spawnIn(t *testing.T, s *server, id string) *spawn {
 // answers the `reported`, which must be nothing more.
 func (r *poolRole) report(t *testing.T, after uint64) protocol.Reported {
 	t.Helper()
-	r.write(t, fmt.Sprintf(`{"v":11,"type":"report","id":"rp","after":%d}`, after))
+	r.write(t, fmt.Sprintf(`{"v":12,"type":"report","id":"rp","after":%d}`, after))
 	line, _, err := r.channel.Next()
 	if err != nil {
 		t.Fatalf("role %s's report: %v", r.c.role.spec.Name, err)
@@ -231,5 +232,81 @@ func TestAReportPagesARolesCounters(t *testing.T) {
 			t.Fatalf("counter %d of the pages: %+v", i, c)
 		}
 		subjects[c.Subject] = true
+	}
+}
+
+// A report counts each person's computer under that person alone: one
+// counter of kind computer for each person's VM, its charge less their
+// session's reading, and no counter of one person's carries another's VM.
+// What a person's counters hold together is their VM's charge.
+func TestAReportCountsEachPersonsComputerUnderThemAlone(t *testing.T) {
+	if admission.ComputerKind != protocol.KindComputer {
+		t.Fatalf("the ledger's computer kind %q is not the protocol's %q", admission.ComputerKind, protocol.KindComputer)
+	}
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	k.disk(t, "ath_b", "vlt_b1")
+	k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	k.session(t, "s2", "ath_b", "vlt_b1", nil)
+	// Each VM's reading is above what its start still holds (its own
+	// allowance and its session's, about 2 GiB at the test's pool), so its
+	// charge is its reading without the clock moved, which its goroutines
+	// read past the test.
+	charges := map[string]uint64{"ath_a": 3000 * mibs, "ath_b": 2500 * mibs}
+	for athanor, charge := range charges {
+		m := k.machineOfAthanor(athanor)
+		k.s.mu.Lock()
+		f := m.vm.(*fakeVM)
+		k.s.mu.Unlock()
+		f.mu.Lock()
+		f.used = charge
+		f.mu.Unlock()
+	}
+	k.s.read()()
+	k.s.read()()
+	req, perr := protocol.ParseRequest([]byte(`{"v":12,"type":"report","id":"r1","after":0}`))
+	if perr != nil {
+		t.Fatal(perr.Detail)
+	}
+	k.s.handle(k.c, req)
+	report := k.expect(t, "reported")["report"].(map[string]any)
+	held := map[string]uint64{}
+	computers := map[string]uint64{}
+	for _, c := range report["counters"].([]any) {
+		c := c.(map[string]any)
+		athanor, bytes := fmt.Sprint(c["athanor"]), uint64(c["bytes"].(float64))
+		held[athanor] += bytes
+		if c["kind"] == protocol.KindComputer {
+			if _, again := computers[athanor]; again || c["subject"] != nil {
+				t.Fatalf("a second computer of %s, or one with a subject: %v", athanor, c)
+			}
+			computers[athanor] = bytes
+		}
+	}
+	session := uint64(90 * mibs)
+	want := map[string]uint64{"ath_a": charges["ath_a"] - session, "ath_b": charges["ath_b"] - session}
+	if !maps.Equal(computers, want) || !maps.Equal(held, charges) || uint64(report["used"].(float64)) != 5500*mibs {
+		t.Fatalf("the computers %v and the people's counters %v under used %v, want computers %v and each person's VM's charge %v",
+			computers, held, report["used"], want, charges)
+	}
+	// Both VMs end, their sessions released and their places freed, before
+	// the test does: nothing of theirs reads the clock a later test sets.
+	var ends []*machine
+	for athanor := range charges {
+		m := k.machineOfAthanor(athanor)
+		k.s.mu.Lock()
+		f := m.vm.(*fakeVM)
+		k.s.mu.Unlock()
+		f.Kill()
+		ends = append(ends, m)
+	}
+	k.expect(t, "released")
+	k.expect(t, "released")
+	for _, m := range ends {
+		select {
+		case <-m.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a VM of the test was not released within 10 s")
+		}
 	}
 }

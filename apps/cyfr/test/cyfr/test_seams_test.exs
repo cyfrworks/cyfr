@@ -34,8 +34,6 @@ defmodule Cyfr.TestSeamsTest do
   # atom, by file and function, each with its reason. Exact: another such
   # read fails until someone decides it.
   @unnamed_applications %{
-    {"apps/cyfr/lib/cyfr/release.ex", :repos} =>
-      "the release tasks' read of the repositories under `@app`, which is `:arca`"
   }
 
   # The seams each application's code reads through the gate, each once. A
@@ -47,7 +45,7 @@ defmodule Cyfr.TestSeamsTest do
       :control_plane_claim_enabled,
       :control_plane_pool,
       :decision_log_budget_ms,
-      :job_claims_after_write,
+      :job_claims_pause,
       :record_sink_inline,
       :write_turn
     ],
