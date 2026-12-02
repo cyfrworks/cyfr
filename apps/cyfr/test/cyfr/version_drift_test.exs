@@ -19,7 +19,7 @@ defmodule Cyfr.VersionDriftTest do
   test "the root and every application's mix.exs state it" do
     files = [Path.join(@root, "mix.exs") | SourceTree.files!(Path.join(@root, "apps/*/mix.exs"))]
 
-    assert length(files) >= 6
+    assert length(files) >= 5
 
     for file <- files do
       assert [_, version] = Regex.run(~r/^\s*version: "([^"]+)",?$/m, File.read!(file)),

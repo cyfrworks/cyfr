@@ -433,6 +433,34 @@ defmodule Arca.ControlPlaneTest do
     end
   end
 
+  describe "a pause after the write" do
+    test "a take paused between its write and its record publishes no deadline past its lease",
+         %{node: node} do
+      claimed_here(true)
+      test = self()
+
+      Prima.Test.Env.put_app_env(:arca, :control_plane_before_standing, fn ->
+        send(test, {:paused, self()})
+
+        receive do
+          :go -> :ok
+        end
+      end)
+
+      # Counted, the lease leaves 500 ms; the pause outlasts it.
+      lease_ms = ControlPlane.margin_ms() + 500
+      take = Task.async(fn -> ControlPlane.take(node, "boot_a", lease_ms) end)
+      assert_receive {:paused, taker}, 5_000
+
+      # sleep-ok: the pause must outlast the lease on the monotonic clock, which no event marks.
+      Process.sleep(lease_ms)
+      send(taker, :go)
+      assert {:ok, _slot} = Task.await(take)
+
+      refute ControlPlane.held?()
+    end
+  end
+
   describe "the roster" do
     test "the roster is the row while its lease stands, and nothing once it has run out", %{
       node: node
@@ -516,8 +544,14 @@ defmodule Arca.ControlPlaneTest do
       node: node
     } do
       claimed_here(true)
-      assert {:ok, slot} = ControlPlane.take(node, "boot_a", 60_000)
+      assert {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       assert {:ok, ^slot} = assert_queries(0, fn -> ControlPlane.member_slot() end)
+
+      # A slot of an activation that is not the open instance's is not this
+      # opening's, though it stands.
+      :ok = ControlPlane.record_slot(%{slot | owner: "boot_other"})
+      assert {:error, :not_owner} = ControlPlane.member_slot()
+      :ok = ControlPlane.record_slot(slot)
 
       # Its own countdown ran out: no slot to name, whatever the row says.
       :ok = ControlPlane.record(:lost)
@@ -899,7 +933,7 @@ defmodule Arca.ControlPlaneOwnPoolTest do
     node: node
   } do
     own_pool!()
-    {:ok, _} = ControlPlane.take(node, "boot_a", 60_000)
+    {:ok, _} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     test = self()
 
     holders =

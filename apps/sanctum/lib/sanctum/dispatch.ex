@@ -318,7 +318,9 @@ defmodule Sanctum.Dispatch do
 
   # `opts[:charge]` is `%{id, attempt, generation, holder_execution_id}`;
   # the row is held for the call's window, counted on the cell's clock
-  # where the row is written and swept.
+  # where the row is written and swept. A charge whose transaction finds
+  # this member's slot lost is refused as the member that knew it before
+  # routing is (`:control_plane_lost`), never as a spent budget.
   defp charge_row(%Context{athanor_id: athanor_id} = ctx, authority, opts, window_ms)
        when is_binary(athanor_id) do
     case Keyword.get(opts, :charge) do
@@ -327,10 +329,8 @@ defmodule Sanctum.Dispatch do
                holder_window_ms: window_ms
              ) do
           :ok -> :ok
-          :exhausted -> {:error, :invoke_budget_exhausted}
-          :stale_attempt -> {:error, :invoke_budget_exhausted}
-          :released -> {:error, :invoke_budget_exhausted}
-          {:error, _} -> {:error, :invoke_budget_exhausted}
+          {:error, :not_owner} -> {:error, :control_plane_lost}
+          _refused -> {:error, {:invoke_denied, :invoke_budget_exhausted}}
         end
 
       _ ->
@@ -915,9 +915,9 @@ defmodule Sanctum.Dispatch do
 
       {:error, reason} ->
         # The slot the transition charged goes back, and its guard with
-        # it: the row refused it.
+        # it: the row refused it, or this member lost its slot.
         Sanctum.Authority.release_invoke(authority.budget.id, Keyword.fetch!(opts, :slot))
-        refused(opts, args, Refusals.admission({:invoke_denied, reason}))
+        refused(opts, args, Refusals.admission(reason))
     end
   end
 

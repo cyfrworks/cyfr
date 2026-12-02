@@ -47,7 +47,10 @@ defmodule Arca.SchemaFingerprint do
   `:ok` when they agree; `{:error, message}` when the database was built
   from a different schema, records none, or cannot be read. The message
   is the refusal, naming `database`, the file read: by default the one
-  `Arca.Repo`'s configuration names.
+  `Arca.Repo`'s configuration names. Only a schema that differs, or no
+  record of one, tells the operator to recreate the file: a fingerprint
+  that could not be read shows no mismatch, so that refusal says the file
+  could not be read and nothing more.
   """
   @spec verify(Path.t()) :: :ok | {:error, String.t()}
   def verify(database \\ configured()) do
@@ -56,14 +59,17 @@ defmodule Arca.SchemaFingerprint do
         :ok
 
       {:ok, recorded} ->
-        {:error, refusal(database, "was built from a different schema (#{recorded})")}
+        {:error, mismatch(database, "was built from a different schema (#{recorded})")}
 
       {:error, :not_found} ->
-        {:error, refusal(database, "records no schema fingerprint")}
+        {:error, mismatch(database, "records no schema fingerprint")}
 
       {:error, reason} ->
         Logger.error("[Arca.SchemaFingerprint] the fingerprint read failed: #{inspect(reason)}")
-        {:error, refusal(database, "could not be read")}
+
+        {:error,
+         "[Arca] FATAL: the schema fingerprint of #{database} could not be read. " <>
+           "Check that the file is readable and not held by another program, then restart."}
     end
   end
 
@@ -78,7 +84,7 @@ defmodule Arca.SchemaFingerprint do
 
   defp configured, do: Application.get_env(:arca, Arca.Repo, [])[:database] || "the database"
 
-  defp refusal(database, what) do
+  defp mismatch(database, what) do
     "[Arca] FATAL: #{database} #{what}; this release's schema is #{@fingerprint}. " <>
       "There is no upgrade path. Delete the database (the SQLite file and its -wal/-shm " <>
       "siblings) and restart so it is created fresh."

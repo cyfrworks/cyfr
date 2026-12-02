@@ -67,7 +67,7 @@ defmodule Arca.DirectoryHeadsTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
@@ -829,7 +829,10 @@ defmodule Arca.DirectoryHeadsRaceTest do
     end)
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+
     slot
   end
 

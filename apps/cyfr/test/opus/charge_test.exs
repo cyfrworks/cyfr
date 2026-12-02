@@ -6,7 +6,8 @@ defmodule Opus.ChargeTest do
   A child under a known attempt charges the root's reservation row
   whether or not the caller named the charge: the chain gives an unnamed
   one an identity and a pre-minted child id, and the row refuses the run
-  when the reservation is full.
+  when the reservation is full. A charge whose transaction finds this
+  member's slot lost refuses the run as a lost slot, never as a budget.
   """
 
   use ExUnit.Case, async: false
@@ -151,5 +152,30 @@ defmodule Opus.ChargeTest do
 
     Process.exit(sibling, :kill)
     Prima.Test.Wait.wait_until(fn -> Sanctum.TestContext.invoke_budget(auth).in_flight == 0 end)
+  end
+
+  # This member still believes it holds its slot (its cached standing)
+  # after a successor took it over: the charge's own transaction finds it
+  # lost, and the child is refused as its admission refuses a lost slot.
+  test "a charge under a slot a successor took refuses the child as a lost slot, its slot given back",
+       %{ctx: ctx, auth: auth, root_id: root_id, attempt: attempt} do
+    slot = Arca.Test.Lease.hold!()
+    :ok = Arca.Test.Lease.take_over!(slot)
+
+    assert {:error, :not_owner} =
+             Opus.run_child(auth, @child, nil, @call,
+               ctx: ctx,
+               attempt: attempt,
+               parent_execution_id: root_id,
+               root_execution_id: root_id,
+               declared_needs: []
+             )
+
+    assert [] =
+             Arca.Repo.all(Arca.Schemas.ExecutionAttempt)
+             |> Enum.reject(&(&1.execution_id == root_id))
+
+    assert Sanctum.TestContext.invoke_budget(auth).in_flight == 0
+    assert {:ok, []} = Arca.BudgetReservations.charges(Sanctum.Context.actor(ctx), auth.budget.id)
   end
 end

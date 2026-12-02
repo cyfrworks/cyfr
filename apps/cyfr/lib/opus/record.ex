@@ -446,8 +446,10 @@ defmodule Opus.Record do
   `:consent_id` (the consent revision its authority was loaded at), and
   the worker side holding the attempt: `:service_id`, the worker service it
   is dispatched to (absent when this control plane holds it), and
-  `:boot_id`, the worker service's boot holding it, or the opening's
-  activation when this control plane holds it (`boot_id/0` when absent).
+  `:boot_id`, the worker service's boot holding it. Absent, the attempt is
+  this control plane's, and its holder is the owner of the slot the
+  admission's transaction verifies (`Arca.Execution.admit/2`), never an
+  activation read before it.
 
   The row keeps an input envelope — the reference, digest, sizes,
   top-level keys — and the input itself is the
@@ -557,7 +559,6 @@ defmodule Opus.Record do
            Keyword.merge(
              [
                attempt: record.attempt,
-               boot_id: boot_id(),
                reservation: Keyword.get(opts, :reservation),
                payloads: payloads,
                grant: grant,
@@ -597,12 +598,13 @@ defmodule Opus.Record do
     do: Arca.ExecutionPayloads.stage(Sanctum.Context.actor(ctx), record.id, kind, bytes, class)
 
   @doc """
-  The activation of the opening that holds the lease
-  (`Arca.ControlPlane.owner/0`): the `boot_id` of an attempt this control
-  plane holds itself (a turn root's) and of a row admitted with no
-  `:boot_id`. Each opening has a different one, so an attempt an ended
-  opening held reads abandoned to the next. nil before any opening and
-  after one ends, when nothing is admitted.
+  The activation of the opening that acts (`Arca.ControlPlane.owner/0`):
+  the boot a run this control plane holds itself names to its attempt
+  process and its runtime (`Opus.Admission`). The row's own holder is
+  written in the admission's transaction, from the slot it verifies. Each
+  opening has a different one, so an attempt an ended opening held reads
+  abandoned to the next. nil before any opening and after one ends, when
+  nothing is admitted.
   """
   @spec boot_id() :: String.t() | nil
   def boot_id do

@@ -48,6 +48,41 @@ defmodule Arca.TurnStorageTest do
     end
   end
 
+  describe "the runner" do
+    setup tags do
+      Arca.Test.Sandbox.setup!(tags)
+      Arca.Test.Actor.athanor!()
+      actor = Arca.Test.Actor.local()
+      {:ok, thread} = Arca.Test.Days.thread(actor)
+      {:ok, actor: actor, thread: thread}
+    end
+
+    test "an accepted turn runs under the slot its transaction verified", %{
+      actor: actor,
+      thread: thread
+    } do
+      slot = Arca.Test.Lease.hold!()
+      assert accept!(actor, thread).runner_id == slot.owner
+    end
+
+    test "under a slot a successor took, nothing is accepted and no turn names the ended " <>
+           "opening as its runner",
+         %{actor: actor, thread: thread} do
+      slot = Arca.Test.Lease.hold!()
+      before = length(Threads.messages(actor, thread.id))
+      :ok = Arca.Test.Lease.take_over!(slot)
+
+      assert {:error, :not_owner} =
+               TurnStorage.accept_message(actor, thread.id, %{
+                 message: %{author: actor.user_id, sent_by: "person", content: "@aqua go"},
+                 turn: %{agent: "aqua", requested_by: actor.user_id, origin: :interactive}
+               })
+
+      assert length(Threads.messages(actor, thread.id)) == before
+      assert {:ok, []} = TurnStorage.open_turns(actor, thread.id)
+    end
+  end
+
   describe "the origin" do
     setup tags do
       Arca.Test.Sandbox.setup!(tags)

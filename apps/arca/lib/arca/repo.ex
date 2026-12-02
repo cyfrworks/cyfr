@@ -68,6 +68,48 @@ defmodule Arca.Repo do
     end
   end
 
+  @doc """
+  Run `fun` with a read-only connection of its own to the file at
+  `database`, outside every pool, and close it after: how a file is read
+  before any pool opens it, since a pool's first connection turns its
+  journal to WAL and so rewrites its header (`Arca.Instance` judging a
+  file it may refuse). Answers what `fun` answers, or `{:error, reason}`
+  for a file that could not be opened.
+  """
+  @spec read_unopened(Path.t(), (Exqlite.Sqlite3.db() -> result)) :: result | {:error, term()}
+        when result: term()
+  def read_unopened(database, fun) when is_binary(database) and is_function(fun, 1) do
+    case Exqlite.Sqlite3.open(database, mode: :readonly) do
+      {:ok, conn} ->
+        try do
+          fun.(conn)
+        after
+          Exqlite.Sqlite3.close(conn)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
+  One statement on a connection `read_unopened/2` lent, its `args` bound
+  in order: the rows it answers, each a list of column values as SQLite
+  holds them, or `{:error, reason}`.
+  """
+  @spec select_unopened(Exqlite.Sqlite3.db(), String.t(), list()) ::
+          {:ok, [list()]} | {:error, term()}
+  def select_unopened(conn, sql, args) when is_binary(sql) and is_list(args) do
+    with {:ok, statement} <- Exqlite.Sqlite3.prepare(conn, sql) do
+      try do
+        with :ok <- Exqlite.Sqlite3.bind(statement, args),
+             do: Exqlite.Sqlite3.fetch_all(conn, statement)
+      after
+        Exqlite.Sqlite3.release(conn, statement)
+      end
+    end
+  end
+
   # The write lock: how long one lock-taking statement may wait inside
   # the driver, the jitter between attempts, the option that marks a read
   # transaction for `prepare_transaction/2`, and the one that carries a
@@ -541,15 +583,6 @@ defmodule Arca.Repo do
   def busy_timeout_ms, do: busy_timeout_ms(config())
 
   defp busy_timeout_ms(config), do: config[:busy_timeout] || @default_busy_timeout_ms
-
-  @doc """
-  The options that open a repo's connections read-only
-  (`Arca.Instance.on_own_repo/3`): SQLite's read-only open, and no journal
-  mode set, since setting one is a write. A file opened so takes no lock a
-  writer waits for.
-  """
-  @spec read_only() :: keyword()
-  def read_only, do: [mode: :readonly, journal_mode: nil]
 
   @doc "Where this application's migrations live."
   @spec migrations_path() :: String.t()

@@ -14,9 +14,13 @@ defmodule Arca.Instance do
   no name and stopped before it returns, so no connection of the real
   pools is held while the schema moves, and two openings never share one:
 
-    1. the file's directory is made, and probed for writing;
-    2. the baseline migration runs: a fresh file is built, and one already
-       at the baseline is left as it is;
+    1. the file's directory is made, and probed for writing with a file
+       of the probe's own, created where no file stands and removed after;
+    2. a file that holds no table (one just made, or an empty one) is
+       built by the baseline migration; a file that holds tables is
+       migrated by nothing, and one whose tables carry no record of the
+       baseline is refused as another schema, left byte for byte as it
+       was: an unrelated SQLite file is never adopted as a CYFR's;
     3. the schema fingerprint is compared with this release's
        (`Arca.SchemaFingerprint`), and the tenant tables with their roster
        (`Arca.TenantTables`);
@@ -43,11 +47,14 @@ defmodule Arca.Instance do
 
   While it runs, the opening it was started with is Arca's open instance
   (`current/0`), whose activation is the lease's owner
-  (`Arca.ControlPlane.owner/0`). Before it starts and once it has stopped
-  there is none. It is recorded in this supervisor's own `init/1`, before
-  any child starts, beside this supervisor's pid, so a supervisor that is
-  gone, however it went, leaves no instance behind: `current/0` answers
-  one only while the pid it was recorded with is alive.
+  (`Arca.ControlPlane.owner/0`) once it holds the lease and its owner has
+  declared it open. Before it starts and once it has stopped there is
+  none. It is recorded in this supervisor's own `init/1`, before any child
+  starts, beside this supervisor's pid, so a supervisor that is gone,
+  however it went, leaves no instance behind: `current/0` answers one only
+  while the pid it was recorded with is alive. The lease's cached standing
+  is cleared there first (`Arca.ControlPlane.reset/0`), so nothing an
+  ended opening cached is read as this one's.
   """
 
   use Supervisor
@@ -55,6 +62,21 @@ defmodule Arca.Instance do
   @current_key {__MODULE__, :current}
 
   @instance_key "instance_id"
+
+  # The baseline's version, as its migration's file name carries it and
+  # `schema_migrations` records it once it has run.
+  # arca:bypass-ok=C — compile-time read of the tracked migration names.
+  @baseline Path.expand("../../priv/repo/migrations", __DIR__)
+            |> Path.join("*_baseline.exs")
+            |> Path.wildcard()
+            |> then(fn [path] -> path end)
+            |> Path.basename()
+            |> String.split("_", parts: 2)
+            |> hd()
+            |> String.to_integer()
+
+  # The file's own tables, SQLite's internal ones aside.
+  @tables_sql "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
 
   @doc """
   Open `instance`'s file at `target` and start its supervisor. Answers
@@ -67,7 +89,7 @@ defmodule Arca.Instance do
              :wrong_instance
              | {:wrong_schema | :tenant_tables | :unopenable, String.t()}}
   def start_link({%Prima.Instance{} = instance, %Arca.Instance.Target{} = target}) do
-    with :ok <- check_file(instance.id, target.database) do
+    with :ok <- check_file(instance.id, target.database, :open) do
       Supervisor.start_link(__MODULE__, {instance, target}, name: __MODULE__)
     end
   end
@@ -98,6 +120,7 @@ defmodule Arca.Instance do
 
   @impl true
   def init({instance, target}) do
+    :ok = Arca.ControlPlane.reset()
     :persistent_term.put(@current_key, {self(), instance, target})
 
     pool = [database: target.database]
@@ -113,22 +136,32 @@ defmodule Arca.Instance do
   # ---- opening the file --------------------------------------------------
 
   @doc """
-  The file at `database` made ready for the CYFR `instance_id`, on a repo of
-  its own (`on_own_repo/3`), steps 1 to 4 of the module doc: its directory
-  made and probed, the baseline migrated into a fresh file, the schema and
-  tenant roster checked, and the id recorded or compared. `:ok`, or the
-  refusal the module doc lists, with nothing of the file's running.
-  `start_link/1` runs it before anything starts, and
-  `Arca.Instance.Offline.create/2` on the file it has just made.
+  The one check of a CYFR's file, before anything of it runs: the steps
+  of the module doc, for the CYFR `instance_id`, on a repo of the check's
+  own (`on_own_repo/3`), with nothing running afterwards. `how` says
+  what the file is for:
+
+    * `:open`, an opening's (`start_link/1`) or a creation's
+      (`Arca.Instance.Offline.create/2`): a file that does not exist or
+      holds no table is migrated, and the id is recorded or compared.
+    * `:held`, a maintenance command's on a file it holds
+      (`Arca.Instance.Offline.with_file/3`): the file must exist and be
+      built, `{:error, :missing}` otherwise; nothing is migrated or
+      recorded, and the id is compared.
+
+  `:ok`, or the refusal the module doc lists, the file left as it was.
   """
-  @spec check_file(Prima.Instance.id(), Path.t()) ::
+  @spec check_file(Prima.Instance.id(), Path.t(), :open | :held) ::
           :ok
           | {:error,
-             :wrong_instance
+             :missing
+             | :wrong_instance
              | {:wrong_schema | :tenant_tables | :unopenable, String.t()}}
-  def check_file(instance_id, database) do
-    with :ok <- prepare_directory(database) do
-      on_own_repo(database, [], fn _repo -> check(instance_id, database) end)
+  def check_file(instance_id, database, how) when how in [:open, :held] do
+    with :ok <- prepare_directory(database),
+         {:ok, built?} <- judge(database),
+         :ok <- if(how == :held and not built?, do: {:error, :missing}, else: :ok) do
+      on_own_repo(database, [], fn _repo -> check(instance_id, database, built?, how) end)
     end
   end
 
@@ -139,14 +172,36 @@ defmodule Arca.Instance do
 
     # arca:bypass-ok=B — the file's directory, before any repo opens it.
     with :ok <- File.mkdir_p(dir),
-         probe = Path.join(dir, ".cyfr_write_test"),
-         # arca:bypass-ok=B — a writability probe, before any repo opens the file.
-         :ok <- File.touch(probe) do
-      # arca:bypass-ok=B — the probe removed.
-      _ = File.rm(probe)
+         :ok <- probe(dir, 3) do
       :ok
     else
       {:error, reason} -> {:error, {:unopenable, unwritable(dir, reason)}}
+    end
+  end
+
+  # A file of the probe's own: a random name, created only where nothing
+  # stands under it (`:exclusive`), so no existing file — the database
+  # among them, whatever its name — is ever opened, written or removed;
+  # only the file the probe created is removed. A name some file already
+  # holds is passed over for another.
+  defp probe(_dir, 0), do: {:error, :eexist}
+
+  defp probe(dir, tries) do
+    path = Path.join(dir, ".cyfr-write-probe-" <> Base.encode16(:crypto.strong_rand_bytes(8)))
+
+    # arca:bypass-ok=B — a writability probe, before any repo opens the file.
+    case File.open(path, [:write, :exclusive]) do
+      {:ok, device} ->
+        :ok = File.close(device)
+        # arca:bypass-ok=B — the probe this opening created, removed.
+        _ = File.rm(path)
+        :ok
+
+      {:error, :eexist} ->
+        probe(dir, tries - 1)
+
+      {:error, _reason} = refused ->
+        refused
     end
   end
 
@@ -157,8 +212,8 @@ defmodule Arca.Instance do
   that, selected for `fun` alone, which is handed the repo's pid, and
   stopped before this returns, whatever `fun` did. No connection of an
   opening's pools is held, and two callers never share one. The
-  applications the repo's adapter needs are started first, as a cold
-  `bin/cyfr eval` has none of them. A repo that cannot start is
+  applications the repo needs are started first, as a cold `bin/cyfr
+  eval` has none of them. A repo that cannot start is
   `{:error, {:unopenable, sentence}}`.
   """
   @spec on_own_repo(Path.t(), keyword(), (pid() -> result)) ::
@@ -220,14 +275,71 @@ defmodule Arca.Instance do
   end
 
   # The steps in order, each refusing with nothing after it run. The
-  # migration is DDL on this repo alone; a file already at the baseline
-  # records it as applied and is left as it is.
-  defp check(instance_id, database) do
-    with :ok <- migrate(),
+  # migration is DDL on this repo alone, and runs only on a file that
+  # holds no table.
+  defp check(instance_id, database, built?, how) do
+    with :ok <- if(built?, do: :ok, else: migrate()),
          :ok <- fingerprint(database),
          :ok <- tenant_tables() do
-      record_id(instance_id)
+      if how == :open, do: record_id(instance_id), else: compare_id(instance_id)
     end
+  end
+
+  # Whether the file is already built, judged on a read-only connection
+  # of its own before any repo opens it, since a repo's first connection
+  # turns the file's journal to WAL and so rewrites its header: `false` for
+  # a file that does not exist or holds no table, which the baseline
+  # migration builds; `true` for one whose tables record the baseline;
+  # refused, untouched, for one with tables and no such record.
+  defp judge(database) do
+    # arca:bypass-ok=B — whether the file is there, before any repo opens it.
+    if File.exists?(database), do: judge_tables(database), else: {:ok, false}
+  end
+
+  defp judge_tables(database) do
+    Arca.Repo.read_unopened(database, fn conn ->
+      with {:ok, rows} <- read(conn, @tables_sql, []) do
+        tables = List.flatten(rows)
+
+        cond do
+          tables == [] -> {:ok, false}
+          "schema_migrations" in tables and baseline_recorded?(conn) -> {:ok, true}
+          true -> {:error, {:wrong_schema, foreign(database)}}
+        end
+      end
+    end)
+    |> case do
+      {:error, {_refusal, sentence}} = refused when is_binary(sentence) ->
+        refused
+
+      {:error, reason} ->
+        {:error, {:unopenable, "the database could not be opened: #{inspect_reason(reason)}"}}
+
+      judged ->
+        judged
+    end
+  end
+
+  defp baseline_recorded?(conn) do
+    match?(
+      {:ok, [_ | _]},
+      read(conn, "SELECT 1 FROM schema_migrations WHERE version = ?1", [@baseline])
+    )
+  end
+
+  defp read(conn, sql, args) do
+    case Arca.Repo.select_unopened(conn, sql, args) do
+      {:ok, rows} ->
+        {:ok, rows}
+
+      {:error, reason} ->
+        {:error, {:unopenable, "the database could not be read: #{inspect_reason(reason)}"}}
+    end
+  end
+
+  defp foreign(database) do
+    "[Arca] FATAL: #{database} is not a CYFR's database: it holds tables and no record of " <>
+      "this schema's baseline. It was left as it was. Name a file of this CYFR's, or a new one."
   end
 
   # A fresh file's migration compiles the baseline's source, and a BEAM
@@ -275,18 +387,20 @@ defmodule Arca.Instance do
   # left unchanged.
   defp record_id(id) do
     case Arca.ServerMetaStorage.put_new(@instance_key, id) do
-      {:ok, :recorded} ->
-        :ok
+      {:ok, :recorded} -> :ok
+      {:error, :exists} -> compare_id(id)
+      {:error, reason} -> {:error, {:unopenable, unreadable(reason)}}
+    end
+  end
 
-      {:error, :exists} ->
-        case Arca.ServerMetaStorage.get(@instance_key) do
-          {:ok, ^id} -> :ok
-          {:ok, _other} -> {:error, :wrong_instance}
-          {:error, reason} -> {:error, {:unopenable, unreadable(reason)}}
-        end
-
-      {:error, reason} ->
-        {:error, {:unopenable, unreadable(reason)}}
+  # A built file records its CYFR's id from its first opening on: one that
+  # records none, or another, is not this CYFR's.
+  defp compare_id(id) do
+    case Arca.ServerMetaStorage.get(@instance_key) do
+      {:ok, ^id} -> :ok
+      {:ok, _other} -> {:error, :wrong_instance}
+      {:error, :not_found} -> {:error, :wrong_instance}
+      {:error, reason} -> {:error, {:unopenable, unreadable(reason)}}
     end
   end
 

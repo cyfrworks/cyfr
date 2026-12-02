@@ -6,8 +6,7 @@
 // reads a request as its own (one auth header, a body within its bound,
 // the end of a body refused), and the pool wire's one route (pool.go). It
 // answers nothing of its own but the pool route's report: each service
-// answers a refusal in its own words, as Locus.Listener and
-// Locus.PoolRoute leave it to the Elixir service.
+// answers a refusal in its own words.
 package listener
 
 import (

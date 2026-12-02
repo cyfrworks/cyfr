@@ -22,6 +22,7 @@ defmodule Cyfr.GenServerCatchallTest do
     {Arca.Cache.Sweeper, "Sweeper"},
     {Cyfr.TelemetryBridge, "TelemetryBridge"},
     {Cyfr.StandingWatch, "StandingWatch"},
+    {Cyfr.Instances.Opener, "Instances.Opener"},
     {Cyfr.Platform.Settings, "Platform.Settings"},
     {Arca.AuditHandler, "AuditHandler"},
     {Prism.TinctureRegistry, "TinctureRegistry"},

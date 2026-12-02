@@ -21,7 +21,7 @@ const ReportWait = 5 * time.Second
 
 // PoolOptions are what a service serves the pool route with.
 type PoolOptions struct {
-	// Service is the service's name on the pool wire: runtime or builds.
+	// Service is the service's name on the pool wire: runtime, builds or backends.
 	Service string
 	// Key is the service's pool key (locuspool.HeldPoolKey of the key it
 	// holds).
@@ -59,7 +59,7 @@ func (p *PoolRefusal) After(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ServePool serves a role's report on the pool wire (Locus.PoolRoute), at
+// ServePool serves a role's report on the pool wire (Prima.LocusPool), at
 // now, in its order: the header first, under o's pool key; then a body
 // declaring more than locuspool.MaxRequestBytes, refused before any of it
 // is read, or one that runs past the bound as it is read; the body against

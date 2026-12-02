@@ -153,7 +153,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-occ-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 
@@ -404,7 +404,9 @@ defmodule Arca.ScheduleOccurrencesTest do
 
     # Admission starts only the admitting boot's claim.
     running = due!(actor)
-    {:ok, started} = ScheduleOccurrences.claim(running, Arca.ControlPlane.owner!(), cadence())
+
+    {:ok, started} =
+      ScheduleOccurrences.claim(running, Arca.Test.SuiteBoot.activation(), cadence())
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
@@ -446,10 +448,12 @@ defmodule Arca.ScheduleOccurrencesTest do
        %{actor: actor} do
     # This boot holds a live slot, so what it claims is a live member's.
     member = "node-ending-#{System.unique_integer([:positive])}"
-    assert {:ok, _} = Arca.ControlPlane.take(member, Arca.ControlPlane.owner!(), 60_000)
+    assert {:ok, _} = Arca.ControlPlane.take(member, Arca.Test.SuiteBoot.activation(), 60_000)
 
     schedule = due!(actor)
-    {:ok, started} = ScheduleOccurrences.claim(schedule, Arca.ControlPlane.owner!(), cadence())
+
+    {:ok, started} =
+      ScheduleOccurrences.claim(schedule, Arca.Test.SuiteBoot.activation(), cadence())
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
@@ -513,9 +517,11 @@ defmodule Arca.ScheduleOccurrencesTest do
     actor: actor
   } do
     member = "node-orphan-#{System.unique_integer([:positive])}"
-    assert {:ok, _} = Arca.ControlPlane.take(member, Arca.ControlPlane.owner!(), 60_000)
+    assert {:ok, _} = Arca.ControlPlane.take(member, Arca.Test.SuiteBoot.activation(), 60_000)
     schedule = due!(actor)
-    {:ok, orphan} = ScheduleOccurrences.claim(schedule, Arca.ControlPlane.owner!(), cadence())
+
+    {:ok, orphan} =
+      ScheduleOccurrences.claim(schedule, Arca.Test.SuiteBoot.activation(), cadence())
 
     {1, _} =
       Arca.Repo.update_all(
@@ -538,7 +544,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
   test "a live member's freshly claimed occurrence is nobody else's to recover", %{actor: actor} do
     member = "node-live-#{System.unique_integer([:positive])}"
-    boot = member <> "#boot_a"
+    boot = Arca.Test.SuiteBoot.activation()
     assert {:ok, _} = Arca.ControlPlane.take(member, boot, 60_000)
 
     schedule = due!(actor)
@@ -562,16 +568,19 @@ defmodule Arca.ScheduleOccurrencesTest do
        %{actor: actor} do
     member = "node-next-#{System.unique_integer([:positive])}"
     ended = Prima.Instance.new_activation()
-    current = Prima.Instance.new_activation()
+    current = Arca.Test.SuiteBoot.activation()
 
-    assert {:ok, _} = Arca.ControlPlane.take(member, ended, 60_000)
-    {:ok, left} = ScheduleOccurrences.claim(due!(actor), ended, cadence())
-
-    # The opening ended; the next one, another activation in the same BEAM,
-    # takes the row over once its lease has run out.
-    expire(member)
     assert {:ok, _} = Arca.ControlPlane.take(member, current, 60_000)
+    {:ok, left} = ScheduleOccurrences.claim(due!(actor), current, cadence())
     {:ok, held} = ScheduleOccurrences.claim(due!(actor), current, cadence())
+
+    # One left as an ended opening of the same CYFR left it: only the open
+    # opening writes a claim, so its claimant is put in place by hand.
+    {1, _} =
+      Arca.Repo.update_all(
+        from(o in Arca.Schemas.ScheduleOccurrence, where: o.id == ^left.id),
+        set: [claimed_by: ended]
+      )
 
     # The cutoff is behind both claims: only the claimant decides.
     cutoff = DateTime.add(now(), -60_000, :millisecond)
@@ -584,7 +593,7 @@ defmodule Arca.ScheduleOccurrencesTest do
 
   test "a claimant still on the roster but past the cutoff is recoverable", %{actor: actor} do
     member = "node-stuck-#{System.unique_integer([:positive])}"
-    boot = member <> "#boot_a"
+    boot = Arca.Test.SuiteBoot.activation()
     assert {:ok, _} = Arca.ControlPlane.take(member, boot, 60_000)
 
     schedule = due!(actor)
@@ -716,16 +725,41 @@ defmodule Arca.ScheduleOccurrencesTest do
     end
 
     test "a schedule and a feed are claimed while the member holds its slot", %{actor: actor} do
-      claimant!()
+      %{owner: owner} = claimant!()
 
       for row <- [due_feed!(actor), due!(actor)] do
         advanced_to = next_occurrence()
 
-        assert {:ok, %{state: "claimed", claimed_by: "boot-live"}} =
-                 ScheduleOccurrences.claim(row, "boot-live", cadence(advanced_to))
+        assert {:ok, %{state: "claimed", claimed_by: ^owner}} =
+                 ScheduleOccurrences.claim(row, owner, cadence(advanced_to))
 
         assert DateTime.compare(cursor!(row.id), advanced_to) == :eq
-        assert :held = ScheduleOccurrences.claim(row, "boot-other", cadence())
+        assert :held = ScheduleOccurrences.claim(row, owner, cadence())
+      end
+    end
+
+    test "a recoverer of an ended opening takes nothing over", %{actor: actor} do
+      %{owner: owner} = claimant!()
+      ended = Prima.Instance.new_activation()
+      {:ok, occurrence} = ScheduleOccurrences.claim(due!(actor), owner, cadence())
+
+      assert {:error, :not_owner} =
+               ScheduleOccurrences.recover(actor, occurrence.id, owner, ended)
+
+      assert {:ok, %{claimed_by: ^owner}} = ScheduleOccurrences.get(actor, occurrence.id)
+    end
+
+    test "a claimant of an ended opening is refused in the claim's transaction, nothing moved",
+         %{actor: actor} do
+      claimant!()
+      ended = Prima.Instance.new_activation()
+
+      for row <- [due_feed!(actor), due!(actor)] do
+        before = CronSchedule.get_for_daemon(row.id)
+
+        assert {:error, :not_owner} = ScheduleOccurrences.claim(row, ended, cadence())
+        assert {:ok, []} = ScheduleOccurrences.list(actor, row.id)
+        assert CronSchedule.get_for_daemon(row.id) == before
       end
     end
   end
@@ -991,7 +1025,7 @@ defmodule Arca.ScheduleOccurrencesTest do
       schedule = due!(actor, attrs)
 
       {:ok, occurrence} =
-        ScheduleOccurrences.claim(schedule, Arca.ControlPlane.owner!(), cadence())
+        ScheduleOccurrences.claim(schedule, Arca.Test.SuiteBoot.activation(), cadence())
 
       {schedule, occurrence}
     end
@@ -1115,7 +1149,7 @@ defmodule Arca.ScheduleOccurrencesTest do
                ScheduleOccurrences.start!(
                  actor,
                  occurrence.id,
-                 Arca.ControlPlane.owner!(),
+                 Arca.Test.SuiteBoot.activation(),
                  "exec_x"
                )
 
@@ -1125,7 +1159,7 @@ defmodule Arca.ScheduleOccurrencesTest do
                ScheduleOccurrences.start!(
                  actor,
                  occurrence.id,
-                 Arca.ControlPlane.owner!(),
+                 Arca.Test.SuiteBoot.activation(),
                  "exec_y"
                )
 
@@ -1225,7 +1259,9 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
     # A claimant runs, as a deployment's does, and this member holds its
     # slot under a lease long enough for the case's own setup.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot_a", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
 
     {:ok, actor: Arca.Test.Actor.local(athanor_id: athanor), slot: slot}
   end
@@ -1256,9 +1292,15 @@ defmodule Arca.ScheduleOccurrencesTakeoverTest do
       successor = slot.node <> "#boot_b"
 
       # What the successor does once it holds the slot: it takes the
-      # abandoned claim, and its execution's admission starts it.
+      # abandoned claim, and its execution's admission starts it. The
+      # successor is another BEAM, whose slot this one does not hold, so
+      # its take is put on the row as its own `recover/4` leaves it.
       recovered_and_started = fn ->
-        :ok = ScheduleOccurrences.recover(actor, occurrence.id, slot.owner, successor)
+        {1, _} =
+          Arca.Repo.update_all(from(o in ScheduleOccurrence, where: o.id == ^occurrence.id),
+            set: [claimed_by: successor]
+          )
+
         1 = ScheduleOccurrences.start!(actor, occurrence.id, successor, "exec_successor")
       end
 

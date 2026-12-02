@@ -145,6 +145,26 @@ defmodule Arca.Instance.OfflineTest do
       assert leases(target) == []
     end
 
+    test "a file of no CYFR is refused by the opening's own check and left as it was",
+         %{target: target, id: id} do
+      # Tables and no record of the baseline: another program's file.
+      {:ok, conn} = Exqlite.Sqlite3.open(target.database)
+      :ok = Exqlite.Sqlite3.execute(conn, "CREATE TABLE notes (body TEXT)")
+      :ok = Exqlite.Sqlite3.close(conn)
+      before = File.read!(target.database)
+
+      assert {:error, {:wrong_schema, sentence}} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert sentence =~ "is not a CYFR's database"
+      assert File.read!(target.database) == before
+    end
+
+    test "an empty file is no CYFR's yet: refused, and not migrated", %{target: target, id: id} do
+      File.write!(target.database, "")
+
+      assert {:error, :missing} = Offline.with_file(target, id, fn _ -> :ran end)
+      assert File.read!(target.database) == ""
+    end
+
     test "the lease is renewed while the callback runs", %{target: target, id: id} do
       :ok = Offline.create(target, id)
 

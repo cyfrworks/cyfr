@@ -40,12 +40,14 @@ And the service's own memory has a bound, in a service started afresh:
   the group it runs in (the keeper's, `keeper`) peaks at its idle figure.
   Then all but one write 8 MiB of lines each that nobody reads, while one
   is read as it comes. The group's peak stays within its idle peak and the
-  allowance `allowance/1` computes from the role table as harness.py reads
-  it (`Prima.LocusRoles`, `Locus.Output`'s table): the factor of
-  resident bytes to a byte held times what the service counts, its unread
-  and answering bounds, and the keeper reads its sessions' spawns hold, and
-  the kernel's queue of each spawn's relay; the suite prints the peak beside
-  the allowance whether it holds or not. The kernel kills nothing in the container,
+  allowance `allowance/1` computes from the figures the Go role has, as
+  harness.py reads them (`Prima.LocusRoles`, `Prima.LocusBackends`): what
+  its counts let it hold and the one keeper frame each session's spawn is
+  read by at a time, which Go's collector may let grow to GO_HEAP_GROWTH
+  times before it collects, that much again of freed heap not yet given
+  back, the kernel's queue of each spawn's relay and BACKENDS_SLACK,
+  measured; the suite prints the peak beside the allowance whether it
+  holds or not. The kernel kills nothing in the container,
   every session runs on, the service answers health and renewals
   throughout, the session read as it comes loses no line, and each unread
   session kept its newest lines, whole and in order, its oldest dropped and
@@ -70,7 +72,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import (  # noqa: E402
-    POOL_FIRST, POOL_LAST, RELEASE, ROLE, VERSION, Stack, eventually, expect, health, owner_of, probe,
+    BOUNDS, POOL_FIRST, POOL_LAST, RELEASE, ROLE, VERSION, Stack, eventually, expect, health, owner_of, probe,
     require_docker, wait_healthy,
 )
 import imagesuite  # noqa: E402
@@ -85,13 +87,29 @@ BOUND = imagesuite.cap_bytes("program", WORK)
 HOG, SIBLING = owner_of("hog"), owner_of("sibling")
 
 MIB = 1024 * 1024
-# The backends role's own memory and the release's shared figures
+# The backends role's own memory and the figures every role shares
 # (Prima.LocusRoles): what the service keeps unread over every session and
-# answers at once, and what each spawn holds beside them. The Go role is
-# held to the release's factor of resident bytes to a byte held.
+# answers at once, and what each spawn holds beside them; and the most one
+# session keeps unread (Prima.LocusBackends.max_buffer_bytes/0).
 MEMORY, SHARED = ROLE["memory"], RELEASE["memory"]
 UNREAD_BOUND = MEMORY["unread"]
 ANSWERING_BOUND = MEMORY["answering"]
+SESSION_UNREAD = BOUNDS["max_buffer_bytes"]
+# The role sets no GOGC and no memory limit, so under Go's default its heap
+# may grow to twice what is live before a collection.
+GO_HEAP_GROWTH = 2
+# Measured, not derived: how far a working role's rise over idle passed
+# GO_HEAP_GROWTH times what it holds, that much freed and the queues. None
+# did: ten rounds on this tree's image on the verification host
+# (2026-12-01) rose 223.5 to 264.2 MB in the flood, 89% of that line, and
+# 58.1 to 81.4 MB in a stop, 76% of its; GitHub's runners read the flood
+# alike (256.9 and 259.8 MB on the two runs of the pull request that set
+# it). The slack lifts the flood's line a quarter above its highest
+# reading here. A
+# role that kept every line it buffered rose 832.6 to 869.2 MB in the flood
+# and 1,582 to 1,781 MB in a stop, in three rounds, each past its line. The
+# readings are in the pull request that set it.
+BACKENDS_SLACK = 32 * MIB
 # A flood's line: 992 bytes and its newline, which the service charges 1,024
 # with its framing, so 8,192 of them leave a session's 8 MiB unread.
 FLOOD_TEXT = 992
@@ -108,17 +126,36 @@ ROUND = 64
 CREDENTIALS = 200
 
 
+def held(spawns):
+    """What the role's counts let it hold with `spawns` sessions open.
+
+    The unread count, no more than each session's own bound together; the
+    answering count; and the one keeper frame each session's spawn is read
+    by at a time, its next handed only once the session took it.
+    """
+    return min(UNREAD_BOUND, spawns * SESSION_UNREAD) + ANSWERING_BOUND + spawns * SHARED["keeper_read_bytes"]
+
+
 def allowance(spawns):
     """What the flood may raise the service's group by, over its idle peak, with `spawns` sessions open.
 
-    The factor of resident bytes to a byte held times what the service counts
-    (its unread and answering bounds) and the one keeper read each spawn
-    holds, at most its copies at once; and beside them the kernel's queue of
-    each spawn's relay. No session writes stderr or an unfinished line, and
-    what the service writes its sessions is a line at a time.
+    What the role holds (`held/1`), which its heap may grow to
+    GO_HEAP_GROWTH times before a collection; as much again of freed heap,
+    the lines the flood drops and answers, not yet given back by Go's
+    scavenger; the kernel's queue of each spawn's relay; and BACKENDS_SLACK,
+    measured, above that. No session writes stderr or an unfinished line,
+    and what the service writes its sessions is a line at a time.
+
+    The line catches a role that holds more than its counts let it: one
+    that kept every line it buffered rose 832.6 to 869.2 MB in the flood,
+    past the line in every round. A role whose unread count did not hold
+    its bound need not cross it (32 sessions' 8 MiB is 268,435,456 bytes,
+    below the line); the flood's own check of the unread bound, on the
+    lines each session kept, refuses that role first. A memory limit or a
+    lower GOGC set in the role needs this case measured again.
     """
-    held = UNREAD_BOUND + ANSWERING_BOUND + spawns * SHARED["keeper_read_bytes"] * SHARED["keeper_read_copies"]
-    return int(SHARED["byte_cost"] * held) + spawns * SHARED["relay_queue_bytes"]
+    return ((GO_HEAP_GROWTH + 1) * held(spawns) + spawns * SHARED["relay_queue_bytes"]
+            + BACKENDS_SLACK)
 
 
 def role_pids(stack):
@@ -381,9 +418,9 @@ def bounds_the_service(stack):
           f"together, {sum(d for d, _k in reads)} lines dropped; the service leaf holds "
           f"{after_flood['current'] // MIB} MiB, its peak {after_flood['peak'] // MIB} MiB "
           f"({(after_flood['peak'] - idle['peak']) // MIB} MiB past idle, {after_flood['peak'] - idle['peak']} bytes, "
-          f"of the {allowed} allowed: {SHARED['byte_cost']} x ({UNREAD_BOUND} unread + {ANSWERING_BOUND} answering + "
-          f"{len(floods) + 1} x {SHARED['keeper_read_copies']} x {SHARED['keeper_read_bytes']} keeper reads) + "
-          f"{len(floods) + 1} x {SHARED['relay_queue_bytes']} relay queues); keeper events {after_flood['events']}, "
+          f"of the {allowed} allowed: {GO_HEAP_GROWTH + 1} x {held(len(floods) + 1)} held (the unread and answering "
+          f"counts and {len(floods) + 1} keeper frames) + {len(floods) + 1} x {SHARED['relay_queue_bytes']} relay "
+          f"queues + {BACKENDS_SLACK} measured); keeper events {after_flood['events']}, "
           f"container events {container}; {answering.asked} health asks, {rounds + 1} rounds read as they came")
 
     expect(rounds >= 8, f"the session read as it comes answered every line of its {rounds + 1} rounds, in order")

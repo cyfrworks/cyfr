@@ -14,9 +14,8 @@
 # classed. A handoff row is named when no path rule selects it: it runs on
 # every pull request whose paths select its job, and here only to
 # reproduce a red of that run
-# (scripts/stage.sh --reproduce). Dialyzer and Locus alone are named:
-# what they catch the pull request's run catches too, and no path rule
-# picks it out beforehand.
+# (scripts/stage.sh --reproduce). Dialyzer is named: what it catches the
+# pull request's run catches too, and no path rule picks it out beforehand.
 # tests/stage-test.sh holds that, and that every self-test a handoff row runs is
 # one a pull-request workflow runs too.
 save	format	1	600	dev	always	mix format --check-formatted
@@ -116,9 +115,6 @@ handoff	runner-launch	1	1800	test	apps/locus/runner/**,rust-toolchain.toml,wit/*
 # each skipped by name elsewhere. test.yml's test job runs them on one
 # shard, where neither may skip.
 handoff	builds-launch	1	900	-	apps/locus/keeper/internal/builds/**,apps/locus/keeper/internal/listener/**,apps/locus/keeper/internal/count/**,apps/locus/keeper/internal/directchild/**,wit/**,apps/prima/lib/prima/cargo_toml.ex	cd apps/locus/keeper && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go vet -tags directlaunch ./internal/builds/... && env PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH" go test -tags directlaunch -count=1 ./internal/builds/...
-# Locus compiled and tested from its declared apps alone, as the pull
-# request's island job does.
-handoff	locus-alone	1	900	-	named	env TMPDIR="$STAGE_LOGDIR" scripts/locus-island.sh
 
 nightly	janitor	1	1800	-	always	scripts/janitor.sh
 # The host's proofs, on main's head (scripts/nightly.sh). The

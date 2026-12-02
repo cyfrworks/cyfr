@@ -494,7 +494,8 @@ defmodule Opus.Schedules.ProviderTest do
       keys = [
         {Arca.ControlPlane, :standing},
         {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot}
+        {Arca.ControlPlane, :slot},
+        {Arca.ControlPlane, :declared}
       ]
 
       saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
@@ -514,7 +515,8 @@ defmodule Opus.Schedules.ProviderTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-schedules-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      :ok = Arca.ControlPlane.declare_open(slot.owner)
       {:ok, slot: slot}
     end
 

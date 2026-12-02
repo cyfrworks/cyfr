@@ -48,26 +48,23 @@ defmodule Arca.Instance.Offline do
           | :held_elsewhere
           | :wrong_instance
           | :database_error
-          | {:wrong_schema | :unopenable, String.t()}
+          | {:wrong_schema | :tenant_tables | :unopenable, String.t()}
 
   @doc """
   The file's live holders: its lease row while the lease stands on the
   database's clock, `[]` once it has run out or was released, and `[]` for
-  a file that does not exist, which no one holds. Read through a read-only
-  connection of its own; nothing is written and no lease is taken.
+  a file that does not exist, which no one holds. Read before any pool
+  opens the file (`Arca.ControlPlane.roster_unopened/1`); nothing is
+  written and no lease is taken.
   `{:error, :database_error}` when the file does not answer.
   """
-  @spec holders(Target.t()) ::
-          {:ok, [holder()]} | {:error, :database_error | {:unopenable, String.t()}}
+  @spec holders(Target.t()) :: {:ok, [holder()]} | {:error, :database_error}
   def holders(%Target{database: database}) do
     if exists?(database) do
-      Arca.Instance.on_own_repo(
-        database,
-        [pool_size: 1] ++ Arca.Repo.read_only(),
-        fn _repo ->
-          with {:ok, rows} <- Arca.ControlPlane.roster(), do: {:ok, Enum.map(rows, &holder/1)}
-        end
-      )
+      case Arca.ControlPlane.roster_unopened(database) do
+        {:ok, rows} -> {:ok, Enum.map(rows, &holder/1)}
+        {:error, _unanswered} -> {:error, :database_error}
+      end
     else
       {:ok, []}
     end
@@ -88,7 +85,8 @@ defmodule Arca.Instance.Offline do
   exists: the file is created exclusively, so of two creators one makes it
   and the other is refused `{:error, :exists}`; then it is migrated, its
   schema and tenant roster checked and the id recorded
-  (`Arca.Instance.check_file/2`). A file this call made and could not
+  (`Arca.Instance.check_file/3`, as an opening of a fresh file does). A
+  file this call made and could not
   finish is removed again, so the next call starts from nothing.
   """
   @spec create(Target.t(), Prima.Instance.id()) ::
@@ -99,7 +97,7 @@ defmodule Arca.Instance.Offline do
              | {:wrong_schema | :tenant_tables | :unopenable, String.t()}}
   def create(%Target{database: database}, instance_id) when is_binary(instance_id) do
     with :ok <- make(database) do
-      case Arca.Instance.check_file(instance_id, database) do
+      case Arca.Instance.check_file(instance_id, database, :open) do
         :ok ->
           :ok
 
@@ -133,8 +131,10 @@ defmodule Arca.Instance.Offline do
 
   @doc """
   Run `fun` as the CYFR `instance_id`'s holder of its file, while no opening
-  of it runs: the file must exist, be of this release's schema and record
-  `instance_id`; then its lease is taken for an activation of this call's
+  of it runs: the file must exist, be built, be of this release's schema
+  and record `instance_id`, by the opening's own check
+  (`Arca.Instance.check_file/3`, which migrates and records nothing here);
+  then its lease is taken for an activation of this call's
   own (`Prima.Instance.new_activation/0`), and `fun` is given the
   `%Prima.Instance{}` of that activation, with the file's repo bound in the
   calling process. The lease is renewed while `fun` runs, and released
@@ -142,7 +142,8 @@ defmodule Arca.Instance.Offline do
   taken afterwards carries no live lease. Answers `{:ok, fun's answer}`;
   `fun`'s raise is raised again once the lease is released.
 
-  Refused with nothing written: `:missing` for no file, `:held_elsewhere`
+  Refused with nothing written: `:missing` for no file or one that holds
+  no table, `:held_elsewhere`
   while another holder's lease stands, `:wrong_instance` for a file of
   another CYFR, `{:wrong_schema, sentence}` for one of another schema.
 
@@ -155,36 +156,20 @@ defmodule Arca.Instance.Offline do
         when result: term()
   def with_file(%Target{database: database}, instance_id, fun)
       when is_binary(instance_id) and is_function(fun, 1) do
-    if exists?(database) do
+    with :ok <- exists(database),
+         :ok <- Arca.Instance.check_file(instance_id, database, :held) do
       Arca.Instance.on_own_repo(database, [], fn repo ->
-        with :ok <- this_file(database, instance_id) do
-          held(
-            repo,
-            %Prima.Instance{id: instance_id, activation: Prima.Instance.new_activation()},
-            fun
-          )
-        end
+        held(
+          repo,
+          %Prima.Instance{id: instance_id, activation: Prima.Instance.new_activation()},
+          fun
+        )
       end)
-    else
-      {:error, :missing}
     end
   end
 
-  defp this_file(database, instance_id) do
-    case Arca.SchemaFingerprint.verify(database) do
-      :ok -> recorded(instance_id)
-      {:error, sentence} -> {:error, {:wrong_schema, sentence}}
-    end
-  end
-
-  defp recorded(instance_id) do
-    case Arca.ServerMetaStorage.get(Arca.Instance.instance_key()) do
-      {:ok, ^instance_id} -> :ok
-      {:ok, _another} -> {:error, :wrong_instance}
-      {:error, :not_found} -> {:error, :wrong_instance}
-      {:error, _unanswered} -> {:error, :database_error}
-    end
-  end
+  # No file is no CYFR's: the check would make the directory for one.
+  defp exists(database), do: if(exists?(database), do: :ok, else: {:error, :missing})
 
   defp held(repo, instance, fun) do
     case Arca.ControlPlane.take_row(Atom.to_string(node()), instance.activation, @lease_ms) do

@@ -348,7 +348,10 @@ defmodule Arca.SharedMessagesRaceTest do
 
     for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> ControlPlane.take(node, node <> "#boot", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+
     slot
   end
 end

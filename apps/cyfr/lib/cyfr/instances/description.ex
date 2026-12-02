@@ -206,12 +206,12 @@ defmodule Cyfr.Instances.Description do
   defp browser?(_other), do: false
 
   # `scheme://host` with an optional port, and nothing else: no user, path,
-  # query or fragment.
+  # query or fragment. Its host has a routing key, so a request can reach it.
   defp origin?(origin) when is_binary(origin) do
     case URI.new(origin) do
       {:ok, %URI{scheme: scheme, host: host, userinfo: nil, query: nil, fragment: nil} = uri}
-      when scheme in ["http", "https"] and is_binary(host) and host != "" ->
-        uri.path in [nil, ""]
+      when scheme in ["http", "https"] and is_binary(host) ->
+        uri.path in [nil, ""] and Cyfr.Instances.Route.routing_host(host) != ""
 
       _other ->
         false

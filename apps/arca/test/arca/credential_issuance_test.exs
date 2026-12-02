@@ -742,7 +742,10 @@ defmodule Arca.CredentialIssuanceTest do
     end)
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
-    {:ok, slot} = unboxed(fn -> Arca.ControlPlane.take(node, node <> "#boot", 60_000) end)
+
+    {:ok, slot} =
+      unboxed(fn -> Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000) end)
+
     slot
   end
 

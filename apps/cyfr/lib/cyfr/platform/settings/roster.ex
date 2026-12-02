@@ -34,9 +34,8 @@ defmodule Cyfr.Platform.Settings.Roster do
   Every declaration carries the sentence `configuration-guide.md` gives
   it, which `mix cyfr.gen.configuration_guide` renders from this module.
 
-  `config/runtime.exs` reads this module only on the `cyfr` boot: an island
-  release carries no host module, and `Locus.Config` declares its own
-  prefixes.
+  `config/runtime.exs` reads this module only on the `cyfr` boot. Locus's
+  roles declare their own prefixes (`tests/fixtures/locus_settings.json`).
   """
 
   defmodule Entry do
@@ -139,7 +138,7 @@ defmodule Cyfr.Platform.Settings.Roster do
     {"CYFR_COSIGN_KEY",
      "Key-based OCI signature verification: the path of a file holding the cosign public key, readable by the server; a value that names no readable file (a KMS URI among them) refuses verification as `unreadable_key`."},
     {"CYFR_CRYPTO_KEYRING",
-     "The keyring sealing secrets at rest (vault entries, OAuth tokens, webhook secrets and registry tokens), from whose primary key this CYFR derives the key it signs its device certificates with, as JSON `{\"primary\":\"label\",\"keys\":{\"label\":\"<base64, at least 32 bytes>\"}}`. Required: `cyfr init` mints it into a new `.env`, 32 random bytes under their own label, nothing derives it, and a boot without it is refused naming it. A snapshot's key to its data is this setting alone. To rotate, keep the old labels listed and re-seal with `Cyfr.Release.rotate_cipher_keys/1`; under a new primary key each device renews its certificate over its channel. Losing it loses every secret it sealed; it holds no key of anyone's account."},
+     "The keyring sealing secrets at rest (vault entries, OAuth tokens, webhook secrets and registry tokens), from whose primary key this CYFR derives the key it signs its device certificates with, as JSON `{\"primary\":\"label\",\"keys\":{\"label\":\"<base64, at least 32 bytes>\"}}`. Required: `cyfr init` mints it into a new `.env`, 32 random bytes under their own label, nothing derives it, and a boot without it is refused naming it. A snapshot's key to its data is this setting alone. To rotate, keep the old labels listed, stop CYFR (`cyfr down`) and re-seal with `Cyfr.Release.rotate_cipher_keys/1`: it and `Cyfr.Release.cipher_audit/0` hold the database while they run, so a running CYFR refuses them; under a new primary key each device renews its certificate over its channel. Losing it loses every secret it sealed; it holds no key of anyone's account."},
     {"CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT",
      "The primary-key fingerprint the boot's refusal reports, set for one boot to accept a deliberate key change; re-seal, then unset it. It recovers nothing sealed with a key that is gone."},
     {"CYFR_DATABASE_PATH", "The SQLite file (default `cyfr.db` under `CYFR_DATA_PATH`)."},

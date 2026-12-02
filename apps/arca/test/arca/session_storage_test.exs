@@ -381,7 +381,7 @@ defmodule Arca.SessionStorageTest do
 
       Application.put_env(:arca, :control_plane_claim_enabled, true)
       node = "node-ses-#{System.unique_integer([:positive])}"
-      {:ok, _slot} = Arca.ControlPlane.take(node, node <> "#boot", 60_000)
+      {:ok, _slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
       :ok
     end
 

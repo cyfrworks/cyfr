@@ -877,9 +877,9 @@ func TestUpdateRefusesAForeignLiveSlot(t *testing.T) {
 }
 
 // A successor that took this node's own row over, under the same node
-// name, is a server outside this stack: the online read compares the boot
-// the row names with the running cyfr's own, and refuses before anything
-// stops.
+// name, is a server outside this stack: the online read compares the owner
+// the row names with the activation of the CYFR the running cyfr has open,
+// and refuses before anything stops.
 func TestUpdateRefusesASuccessorUnderTheSameNodeName(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.answer("rpc.out", "CYFR_ROSTER="+`{"owners":["o1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"o9","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
@@ -890,6 +890,22 @@ func TestUpdateRefusesASuccessorUnderTheSameNodeName(t *testing.T) {
 	s.nothingStopped()
 	s.composeUnchanged()
 	s.noBackups()
+}
+
+// The running cyfr's own slot is owned by the activation of the CYFR it
+// has open, never by its BEAM's boot: the online read asks Cyfr.Instances
+// for that activation, and a slot it owns is this stack's own even where
+// the answer also names a boot that differs.
+func TestUpdateTakesTheOpenActivationsSlotAsItsOwn(t *testing.T) {
+	if !strings.Contains(rosterExpr, "Cyfr.Instances.open_instances()") || strings.Contains(rosterExpr, "Prima.Boot.id") {
+		t.Fatalf("the online roster read does not name the open CYFR's activation: %s", rosterExpr)
+	}
+	s := newUpdateScenario(t, shippedCompose(t), nil)
+	s.answer("rpc.out", "CYFR_ROSTER="+`{"boot":"b-beam","owners":["a1"],"release":"0.8.0","slots":[{"node":"cyfr@abc","owner":"a1","release":"0.8.0","lease_until":"2026-10-16T12:00:10Z"}]}`+"\n")
+	out, err := s.run(context.Background())
+	if err != nil {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
 }
 
 // One server runs on a database: a live server outside this stack is

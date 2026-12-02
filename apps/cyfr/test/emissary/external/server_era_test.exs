@@ -6,7 +6,7 @@ defmodule Emissary.External.ServerEraTest do
   CYFR is a client as well as a server, and the ecosystem it talks to is mixed.
 
   The fallback exists for third-party servers on the older revision — the
-  bundled backends service (`Locus.Backends.Service`) speaks the current one
+  bundled backends role (`cyfr-locus role backends`) speaks the current one
   inbound, so the default deployment never takes it.
 
   What has to hold is that the fallback triggers on the right signal. A modern

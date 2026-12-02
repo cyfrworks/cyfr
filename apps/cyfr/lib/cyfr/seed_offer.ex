@@ -18,9 +18,12 @@ defmodule Cyfr.SeedOffer do
   server is temporary, so a failed offer restarts nothing.
 
   The offer is the CYFR's: it runs under the `seed_release` claim
-  (`Arca.JobClaims`, key `"instance"`), taken for the activation that
-  holds the lease (`Arca.ControlPlane.owner/0`, read as the offer starts),
-  and an offer that finds another live owner holding it does not wait.
+  (`Arca.JobClaims`, key `"instance"`), taken for the activation that acts
+  (`Arca.ControlPlane.owner/0`, read as the offer starts), and an offer
+  that finds another live owner holding it does not wait. It acts for that
+  activation alone: once it no longer acts (`Arca.ControlPlane.owner?/1`),
+  the next renewal stops the task as a lost renewal does and leaves the
+  ended opening's claim to its lease.
 
   The work runs in a task linked to this server, which renews the claim
   at a third of its lease while the task runs and carries the fence each
@@ -32,7 +35,7 @@ defmodule Cyfr.SeedOffer do
 
   The server stops with `{:shutdown, outcome}`: `:ok`, `:skipped` when a
   live peer holds the claim, or `{:error, reason}` — `:not_owner` when no
-  opening holds the lease, `:database_error` when the claim could not be read, `:exception` when the work raised,
+  opening acts, `:database_error` when the claim could not be read, `:exception` when the work raised,
   `:died` when its task died without answering, `:claim_lost` when a
   renewal did not land. An offer that ran ends in
   `[:cyfr, :seed_offer, :completed]`, and one that took the claim or tried
@@ -59,8 +62,8 @@ defmodule Cyfr.SeedOffer do
   @doc """
   Start the offer; it runs once `start_link/1` has returned.
 
-  `opts`: `:key` (`"instance"` by default), `:owner` (the open activation by
-  default),
+  `opts`: `:key` (`"instance"` by default), `:owner` (the claim's owner, the
+  acting activation by default),
   `:lease_ms`, and `:sync`, the work itself, which the composition root
   names (`Compendium.sync_seeds/0`): the host names no domain.
   """
@@ -78,6 +81,8 @@ defmodule Cyfr.SeedOffer do
     state = %{
       key: Keyword.get(opts, :key, JobClaims.instance_key()),
       owner: Keyword.get(opts, :owner),
+      # The opening the offer acts for, read as it starts.
+      activation: nil,
       lease_ms: Keyword.get(opts, :lease_ms, @lease_ms),
       sync: Keyword.fetch!(opts, :sync),
       claim: nil,
@@ -92,14 +97,19 @@ defmodule Cyfr.SeedOffer do
 
   @impl true
   def handle_continue(:offer, state) do
-    with {:ok, owner} <- owner(state),
+    with {:ok, activation} <- Arca.ControlPlane.owner(),
+         owner = state.owner || activation,
          {:ok, claim} <- JobClaims.claim("seed_release", state.key, owner, state.lease_ms) do
       began = System.monotonic_time()
       task = Task.async(fn -> offer(state.sync) end)
-      {:noreply, renew_later(%{state | claim: claim, task: task, began: began})}
+
+      {:noreply,
+       renew_later(%{state | activation: activation, claim: claim, task: task, began: began})}
     else
-      :none ->
-        Logger.info("[Cyfr.SeedOffer] no opening holds the lease; skipping the seed offer")
+      # No opening acts, or the owner named for the claim is not the one
+      # that does.
+      refused when refused in [:none, {:error, :not_owner}] ->
+        Logger.info("[Cyfr.SeedOffer] no opening acts; skipping the seed offer")
         {:stop, {:shutdown, {:error, :not_owner}}, state}
 
       {:busy, %{owner: peer}} ->
@@ -124,7 +134,29 @@ defmodule Cyfr.SeedOffer do
     stop(%{state | task: nil}, outcome)
   end
 
+  # The opening the offer acts for has ended: the work stops, and the
+  # claim, that opening's, is left to its lease.
   def handle_info(:renew, %{task: %Task{}} = state) do
+    if Arca.ControlPlane.owner?(state.activation),
+      do: renew(state),
+      else: ended(state)
+  end
+
+  # The task's link: its monitor is what decides.
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  def handle_info(msg, state) do
+    Prima.LoggerContext.unexpected(__MODULE__, msg)
+    {:noreply, state}
+  end
+
+  defp ended(state) do
+    Logger.error("[Cyfr.SeedOffer] the opening the seed offer ran for has ended; stopping it")
+    state = stop_task(%{state | timer: nil})
+    stop(%{state | claim: nil}, state.answer || {:error, :claim_lost})
+  end
+
+  defp renew(state) do
     case JobClaims.renew(state.claim, state.lease_ms) do
       {:ok, claim} ->
         # The renewal raised the fence: the claim this server answers for,
@@ -140,14 +172,6 @@ defmodule Cyfr.SeedOffer do
         state = if lost == :taken, do: %{state | claim: nil}, else: state
         stop(state, state.answer || {:error, :claim_lost})
     end
-  end
-
-  # The task's link: its monitor is what decides.
-  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
-
-  def handle_info(msg, state) do
-    Prima.LoggerContext.unexpected(__MODULE__, msg)
-    {:noreply, state}
   end
 
   @impl true
@@ -199,9 +223,6 @@ defmodule Cyfr.SeedOffer do
 
     {:stop, {:shutdown, outcome}, %{state | claim: nil, timer: nil}}
   end
-
-  defp owner(%{owner: nil}), do: Arca.ControlPlane.owner()
-  defp owner(%{owner: owner}), do: {:ok, owner}
 
   defp aborted(state, reason) do
     :telemetry.execute([:cyfr, :seed_offer, :aborted], %{duration: elapsed(state)}, %{

@@ -1460,7 +1460,8 @@ defmodule Opus.AdmissionTest do
   @standing_keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   # A claimant runs, as a deployment's does, and this member holds its
@@ -1485,7 +1486,8 @@ defmodule Opus.AdmissionTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-admission-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    :ok = Arca.ControlPlane.declare_open(slot.owner)
     slot
   end
 

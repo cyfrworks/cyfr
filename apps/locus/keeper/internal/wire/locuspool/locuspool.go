@@ -5,9 +5,7 @@
 // services serve it: the route each service answers its role's report on,
 // CYFR's signed request, the report the role's keeper gives, and the
 // answer written for CYFR. Prima's module is the one definition, and
-// tests/fixtures/locus_pool.json's wire holds this package to it. The
-// backends service serves the same wire from Elixir until it is
-// rewritten, as its row of the role table stays Elixir's.
+// tests/fixtures/locus_pool.json's wire holds this package to it.
 //
 // A request is POST Route, its body {"v": 1, "after": rev} within
 // MaxRequestBytes, signed in macenvelope.AuthHeader as Prima.MacEnvelope
@@ -73,7 +71,7 @@ func envelope(service string) macenvelope.Envelope {
 
 // HeldPoolKey is service's pool key, derived over its pool label from the
 // key the service holds: the runtime's worker key, the builds service's
-// request key (Prima.LocusPool.held_pool_key/2).
+// request key (as Prima.LocusPool.pool_key/2 derives it).
 func HeldPoolKey(service string, held macenvelope.Key) macenvelope.Key {
 	return macenvelope.Derive(held, envelope(service).Prefix)
 }
@@ -346,7 +344,7 @@ func Answer(r Report) ([]byte, error) {
 	return wirejson.Write(wirejson.Ordered{{Name: "v", Value: Version}, {Name: "report", Value: report}})
 }
 
-// Refusal is why the pool route refused a request (Locus.PoolRoute): a
+// Refusal is why the pool route refused a request: a
 // header, Unauthorized, and its reason; a body past MaxRequestBytes,
 // TooLarge, and ErrDeclared or ErrRead; a body that does not read,
 // BadBody, and ErrVersion or ErrMalformed; a keeper that does not answer,

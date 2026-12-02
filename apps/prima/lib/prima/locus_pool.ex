@@ -147,9 +147,8 @@ defmodule Prima.LocusPool do
   holds of it; the backends service's `LOCUS_BACKENDS_KEY`; a worker
   service's `LOCUS_RUNTIME_KEY` (`Prima.WorkerAuth.worker_key/2` of CYFR's
   root). CYFR and every test derive it from the given key with
-  `pool_key/2`; each listener derives it from the key it holds with
-  `held_pool_key/2`, the one definition `pool_key/2` takes its last step
-  through.
+  `pool_key/2`; each listener derives it from the key it holds, as
+  `pool_key/2` does at its last step.
   It signs and verifies this route at that one service and nothing else:
   no other verifier takes a key derived over a `/pool` label, and the key
   gives neither the service's own nor any other key derived from it. The
@@ -418,14 +417,10 @@ defmodule Prima.LocusPool do
   def pool_key(service, given) when service in @services and byte_size(given) == 32,
     do: held_pool_key(service, given)
 
-  @doc """
-  The pool key of `service`, from the key that service holds: the builds
-  service's request key (`Prima.BuilderProtocol.request_key/1`), the
-  backends service key, or a worker service's key.
-  """
-  @spec held_pool_key(service(), binary()) :: binary()
-  def held_pool_key(service, held) when service in @services and byte_size(held) == 32,
-    do: Prima.MacEnvelope.derive(held, label(service))
+  # The pool key of `service`, from the key that service holds: the builds
+  # service's request key, the backends service key, or a worker service's
+  # key.
+  defp held_pool_key(service, held), do: Prima.MacEnvelope.derive(held, label(service))
 
   defp envelope(service),
     do: %Prima.MacEnvelope{prefix: label(service), kind: "pool", fields: [ts: :integer]}

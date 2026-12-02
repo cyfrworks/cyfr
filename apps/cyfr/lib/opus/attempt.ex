@@ -146,12 +146,14 @@ defmodule Opus.Attempt do
   still be doing. A kill its worker service did not answer is asked again
   at the next check.
 
-  ## A boot that does not hold the control plane
+  ## An opening that no longer acts
 
-  An attempt writes only while its boot holds the control plane
-  (`Arca.ControlPlane.held?/0`). Once it does not, the attempt stops
-  without closing its run and gives back what the run held: at its next
-  call, before any close would write, and within a second on its own. It
+  An attempt acts for the opening it was started under, and writes only
+  while that opening acts (`Arca.ControlPlane.owner?/1`): an attempt
+  outlives nothing of its opening, a reopening included. Once it does not
+  act, the attempt stops without closing its run and gives back what the
+  run held: at its next call, before any close would write, and within a
+  second on its own. It
   unseals nothing, dispenses nothing and lapses nothing, and its waiter's
   lost close writes nothing (`Opus.Close.lost/1`); the rows are
   the holder's to settle.
@@ -262,6 +264,8 @@ defmodule Opus.Attempt do
                 :grant,
                 :run_deadline,
                 :release_digest,
+                # The opening it was started under, the one it acts for.
+                :activation,
                 declared_needs: [],
                 held_invoke: nil,
                 runner_killed: false,
@@ -792,7 +796,8 @@ defmodule Opus.Attempt do
       charge: Keyword.get(opts, :charge),
       assignment: Keyword.get(opts, :assignment),
       grant: Keyword.get(opts, :grant),
-      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner)
+      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner),
+      activation: acting()
     }
 
     Process.send_after(self(), :owner_check, @owner_check_ms)
@@ -925,10 +930,23 @@ defmodule Opus.Attempt do
   end
 
   defp owned(message, state) do
-    if Arca.ControlPlane.held?(),
+    if acts?(state),
       do: handle_owned(message, state),
       else: stop_unowned({:error, :lost}, state)
   end
+
+  # The opening that acts as the attempt starts (`Arca.ControlPlane.owner/0`),
+  # nil with none, when the attempt acts for nothing and stops at its first
+  # check.
+  defp acting do
+    case Arca.ControlPlane.owner() do
+      {:ok, activation} -> activation
+      :none -> nil
+    end
+  end
+
+  defp acts?(%__MODULE__{activation: nil}), do: false
+  defp acts?(%__MODULE__{activation: activation}), do: Arca.ControlPlane.owner?(activation)
 
   # The vault fields are projected, and projected again to the runner
   # already attached, only under a grant that stands: the claim the runner
@@ -1010,7 +1028,7 @@ defmodule Opus.Attempt do
   end
 
   def handle_info(:owner_check, state) do
-    if Arca.ControlPlane.held?() do
+    if acts?(state) do
       Process.send_after(self(), :owner_check, @owner_check_ms)
       checked(state)
     else
@@ -1227,7 +1245,7 @@ defmodule Opus.Attempt do
   # run was queued (a cancel, its parent's end, a lapse) is read here,
   # before `take_slot/3` is answered `:ok`.
   defp granted(%__MODULE__{slot: {:waiting, holder, from}} = state) do
-    case Arca.ControlPlane.held?() and row_live(state) do
+    case acts?(state) and row_live(state) do
       true ->
         GenServer.reply(from, :ok)
         {:noreply, %{state | slot: {:held, holder}}}
@@ -1724,7 +1742,7 @@ defmodule Opus.Attempt do
   # the waiter hears the result, and the waiter hears it before the runner
   # is answered and the attempt stops.
   defp close_run(state, answer, close, unowned \\ {:error, :lost}) do
-    if Arca.ControlPlane.held?(),
+    if acts?(state),
       do: close_owned(state, answer, close),
       else: stop_unowned(unowned, state)
   end

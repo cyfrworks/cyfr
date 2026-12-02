@@ -433,7 +433,7 @@ defmodule Aqua.NotesStoreTest do
   # This member's slot, taken and recorded as the claimant takes it.
   defp member! do
     node = "node-notes-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
     slot
   end
 

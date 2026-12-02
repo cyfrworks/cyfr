@@ -140,6 +140,29 @@ defmodule Emissary.External.ServerProgramTest do
              Emissary.External.Server.call_tool(pid, "pulls", %{})
   end
 
+  # The program's owner lapsed at the service, its lease run out with no
+  # renewal (a machine that slept past it), and a person's call reaches it
+  # before any renewal does: the call is answered, and so is the next, by
+  # the same server process, with nothing restarted.
+  test "a call that finds the program's owner lapsed at the service is answered, and so is the next",
+       %{ctx: ctx, fake: fake, row: row} do
+    assert {:ok, _tools} = Servers.ensure_started(row, ctx)
+    pid = server_pid(ctx, row)
+
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
+             Emissary.External.Server.call_tool(pid, "search", %{})
+
+    Scripted.expire(fake)
+
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
+             Emissary.External.Server.call_tool(pid, "search", %{})
+
+    assert {:ok, %{"content" => [%{"text" => "found"}]}} =
+             Emissary.External.Server.call_tool(pid, "search", %{})
+
+    assert server_pid(ctx, row) == pid
+  end
+
   # A program states what it offers in `initialize`'s answer: one with no
   # tools connects and is never asked for them, and its resources and
   # prompts are listed, read and got.

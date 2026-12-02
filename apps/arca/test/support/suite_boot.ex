@@ -16,6 +16,8 @@ defmodule Arca.Test.SuiteBoot do
   the callback list holds it more than once.
   """
 
+  import ExUnit.Callbacks, only: [on_exit: 1]
+
   @cleanup_key {__MODULE__, :roots}
 
   # The suite's CYFR: one id for every run, since the suite's file records
@@ -75,6 +77,18 @@ defmodule Arca.Test.SuiteBoot do
     :ok
   end
 
+  @doc """
+  The activation of the opening that runs now: the owner a case takes the
+  lease under, as the opening's own lease process does, since a slot of
+  any other activation is not the opening's
+  (`Arca.ControlPlane.member_slot/0`).
+  """
+  @spec activation() :: Prima.Instance.activation()
+  def activation do
+    {:ok, %Prima.Instance{activation: activation}, _target} = Arca.Instance.current()
+    activation
+  end
+
   @doc "The id of the suite's CYFR, which its file records."
   @spec instance_id() :: Prima.Instance.id()
   def instance_id, do: @instance_id
@@ -128,31 +142,44 @@ defmodule Arca.Test.SuiteBoot do
   end
 
   @doc """
-  Make the running opening this suite's own for the calling module, and
-  answer the function that puts back what ran before, for the module's
-  `setup_all` to hand to `on_exit/1`. In an umbrella's VM the host
-  application is running when this suite starts, and the opening of the
-  suite's file is the host's, under a supervisor that opens the file
-  again whenever its opening ends: a case that stops the opening to start
-  one of its own would race it. So the host's application stops for the
-  module, this suite's opening starts in its place, and afterwards the
-  application starts again, which opens the file again. Where the
-  opening is already this suite's, nothing changes.
+  Make the running opening this suite's own for the calling module, from
+  its `setup_all`. In an umbrella's VM the host application is running
+  when this suite starts, and the opening of the suite's file is the
+  host's, under a supervisor that opens the file again whenever its
+  opening ends: a case that stops the opening to start one of its own
+  would race it. So the host's application stops for the module, this
+  suite's opening starts in its place, and afterwards the application
+  starts again, which opens the file again. What puts it back is
+  registered (`ExUnit.Callbacks.on_exit/1`) before anything stops, so it
+  runs however the stop or the start ends. Where the opening is already
+  this suite's, nothing changes.
   """
-  @spec own_opening!() :: (-> :ok)
+  @spec own_opening!() :: :ok
   def own_opening! do
+    case host_of_opening() do
+      nil ->
+        :ok
+
+      host ->
+        on_exit(fn ->
+          :ok = stop_opening!()
+          {:ok, _started} = Application.ensure_all_started(host)
+          Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+        end)
+
+        :ok = Application.stop(host)
+        :ok = start_opening!(opening())
+    end
+  end
+
+  # The application whose supervisor runs the opening, when it is not
+  # `:arca`'s own: the umbrella's host.
+  defp host_of_opening do
     with pid when is_pid(pid) <- Process.whereis(Arca.Instance),
          {:ok, host} when host != :arca <- :application.get_application(pid) do
-      :ok = Application.stop(host)
-      :ok = start_opening!(opening())
-
-      fn ->
-        :ok = stop_opening!()
-        {:ok, _started} = Application.ensure_all_started(host)
-        Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
-      end
+      host
     else
-      _suites -> fn -> :ok end
+      _suites -> nil
     end
   end
 

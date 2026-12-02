@@ -198,7 +198,7 @@ defmodule Emissary.External.ReconcilerTest do
       on_exit(fn -> :telemetry.detach(handler_id) end)
 
       node = "node-reconciler-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, node <> "#boot_a", 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
 
       {:ok, entry} =
         Sanctum.TestContext.create_vault(ctx, %{

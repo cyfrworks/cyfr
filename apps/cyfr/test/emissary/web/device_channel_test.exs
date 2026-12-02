@@ -79,7 +79,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   @token String.duplicate("7a", 32)
 
   setup context do
-    # A connect resolves its CYFR first (`CyfrWeb.Ingress.acquire_connect/1`).
+    # A connect is admitted first (`CyfrWeb.Ingress.admit_connect/1`).
     CyfrWeb.ServedInstance.serve()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)

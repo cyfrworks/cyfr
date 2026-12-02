@@ -305,7 +305,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-    # The release's settings from .env.locus, one file for every role. Locus
+    # Locus's settings from .env.locus, one file for every role. Locus
     # never sees the rest of .env: not the keyring, not the database, not
     # the runtime's root, and each role process sees its own variables
     # alone (LOCUS_<ROLE>_*), which the keeper hands it; a role refuses to
@@ -380,7 +380,7 @@ services:
     # memory bound, and the mount's size bounds what all of a role's spawns
     # write. /run/locus is root's, 0711, holding each role's run folder, a
     # tmpfs of the role's own uid, 0700, which the keeper takes as the
-    # role's: its release's temporary files and the socket its spawns'
+    # role's: its temporary files and the socket its spawns'
     # relays attach to, bounded apart so no role fills another's, and no
     # role reaches another's.
     tmpfs:
@@ -420,7 +420,7 @@ services:
   # namespace the roles listen in. Its health is the ready file the guard
   # writes only once every rule is installed and its control listens, re-checked against the rules
   # in place; a guard whose rules failed never turns healthy, so Locus
-  # never starts. It runs no release and holds no key.
+  # never starts. It runs no role and holds no key.
   locus-guard:
     container_name: cyfr-locus-guard
     image: ghcr.io/cyfrworks/cyfr-locus:latest

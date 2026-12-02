@@ -177,18 +177,23 @@ class ReadRound(unittest.TestCase):
 
 
 class Allowance(unittest.TestCase):
-    """The flood's allowance is the role table's: the factor times the counted bounds and each spawn's keeper read, and each spawn's relay queue."""
+    """The flood's allowance is the Go role's figures: three times what its counts and keeper frames let it hold,
+    each spawn's relay queue, and the measured slack."""
 
-    def test_with_no_spawn_it_is_the_factor_times_the_counted_bounds(self):
-        shared, own = memory.RELEASE["memory"], memory.ROLE["memory"]
-        self.assertEqual(memory.allowance(0), int(shared["byte_cost"] * (own["unread"] + own["answering"])))
+    def test_with_no_spawn_it_is_three_answering_counts_and_the_slack(self):
+        own = memory.ROLE["memory"]
+        self.assertEqual(memory.allowance(0), 3 * own["answering"] + memory.BACKENDS_SLACK)
 
-    def test_each_spawn_adds_its_keeper_read_at_the_factor_and_its_relay_queue(self):
+    def test_each_spawn_adds_its_unread_share_three_keeper_frames_and_its_relay_queue(self):
         shared = memory.RELEASE["memory"]
-        per_spawn = shared["byte_cost"] * shared["keeper_read_bytes"] * shared["keeper_read_copies"]
-        added = memory.allowance(memory.SESSIONS) - memory.allowance(0)
-        self.assertAlmostEqual(added, memory.SESSIONS * (per_spawn + shared["relay_queue_bytes"]), delta=1)
+        per_spawn = 3 * (memory.SESSION_UNREAD + shared["keeper_read_bytes"]) + shared["relay_queue_bytes"]
+        self.assertEqual(memory.allowance(1) - memory.allowance(0), per_spawn)
 
+    def test_the_unread_count_holds_past_its_bound(self):
+        shared, own = memory.RELEASE["memory"], memory.ROLE["memory"]
+        self.assertGreater(memory.SESSIONS * memory.SESSION_UNREAD, own["unread"])
+        self.assertEqual(memory.held(memory.SESSIONS),
+                         own["unread"] + own["answering"] + memory.SESSIONS * shared["keeper_read_bytes"])
 
 
 class Answering(unittest.TestCase):

@@ -641,7 +641,7 @@ Builds are on after `cyfr init`: it writes `CYFR_LOCUS_BUILDS_KEY` into `.env`, 
 - **Isolation.** In the builds role, `cyfr-locus` runs every build under a pooled uid of its own (`locus-build01`…`16`) with a private home directory on a tmpfs, and every process a build leaves behind is killed with its uid before the uid is reused. Only `cyfr` reaches the builds role, over the `locus` network; the network is not internal, because cargo and npm fetch from crates.io and the npm registry.
 - **Memory.** Every build is held to 1 GiB, which nothing sets: its processes, its home directory and the kernel memory charged to it, together. A build that reaches it is ended and answered as having reached its bound; a sibling build is untouched. Each build may use one CPU. Builds share the pool's memory with all of Locus's work (`LOCUS_CORE_RESERVE_BYTES` in `.env`). The builder's other settings are in `.env.locus` (copy `.env.locus.example`). The bound needs the [Docker requirement](#prerequisites) above.
 
-**`OOMKilled` is not the container's.** Docker marks the `locus` container `OOMKilled` whenever a runner or a build is ended at its own bound, though neither the container nor its release was touched: the kernel reports the kill in the container's cgroup tree. Read it as a runner or a build that passed its bound — the service's log says which — not as the container running out of memory; alert on the container restarting instead.
+**`OOMKilled` is not the container's.** Docker marks the `locus` container `OOMKilled` whenever a runner or a build is ended at its own bound, though neither the container nor any of its roles was touched: the kernel reports the kill in the container's cgroup tree. Read it as a runner or a build that passed its bound — the service's log says which — not as the container running out of memory; alert on the container restarting instead.
 
 ### Operator notes for shared servers and open sign-in
 
@@ -898,6 +898,24 @@ already there is refused, since its opening checks it):
 ```bash
 bin/cyfr eval "Cyfr.Release.migrate()"
 ```
+
+### Rotating the keyring
+
+Key rotation and the cipher audit run with CYFR stopped: each holds the
+database while it runs, so a running CYFR refuses them, and CYFR does not
+start while one runs. Add the new key to `CYFR_CRYPTO_KEYRING` and make it
+`primary`, keeping the old label among the keys; stop CYFR (`cyfr down`);
+read the spread, re-seal every secret onto the new key, and read it again:
+
+```bash
+docker compose run --rm --no-deps -T cyfr bin/cyfr eval "Cyfr.Release.cipher_audit() |> IO.inspect()"
+docker compose run --rm --no-deps -T cyfr bin/cyfr eval "Cyfr.Release.rotate_cipher_keys() |> IO.inspect()"
+```
+
+Only once the audit shows nothing left on the old label is the old key
+safe to drop. The first start after names the new keyring's fingerprint
+and refuses it: start once with `CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT`
+set to it, then unset it.
 
 ### One server per database
 
@@ -1231,7 +1249,7 @@ Each part of CYFR has one name, and the name is its directory, its binary or ima
 | Emissary | external application protocol adapters: MCP in both directions (external MCP servers over HTTP or through Locus), the HTTP API and its event streams, health, webhooks, the vault's OAuth callback, tinctures' files and data routes | `apps/cyfr/lib/emissary`, `apps/cyfr/lib/emissary/web` | the `cyfr` release | — | — | — | `emissary` | `[Emissary…]` |
 | Prism | the screen: the console | `apps/cyfr/lib/prism`, `apps/cyfr/lib/prism_web` | the `cyfr` release | — | — | — | — | `[Prism…]` |
 | Codex | the CLI | `apps/codex` | the `cyfr` binary | — | — | — | — | — |
-| Locus | where untrusted things run: the roles runtime (WASM), builds and programs, under the keeper `cyfr-locus` | `apps/locus` | the `locus` release and the keeper binary `cyfr-locus`, image `cyfr-locus` | `locus`, `locus-guard` | `LOCUS_RUNTIME_`, `LOCUS_BUILDS_`, `LOCUS_BACKENDS_`, `LOCUS_LOG_`, `KEEPER_`, `RUNTIME_`, `CYFR_LOCUS_RUNTIME_`, `CYFR_LOCUS_BUILDS_`, `CYFR_LOCUS_BACKENDS_` | `cyfr-locus/v1`, with its `runtime`, `builds` and `backends` services, each under a key of its own | — | `[Locus…]`, `[cyfr-locus]` |
+| Locus | where untrusted things run: the roles runtime (WASM), builds and programs, under the keeper `cyfr-locus` | `apps/locus` | the keeper binary `cyfr-locus`, which runs every role, image `cyfr-locus` | `locus`, `locus-guard` | `LOCUS_RUNTIME_`, `LOCUS_BUILDS_`, `LOCUS_BACKENDS_`, `LOCUS_LOG_`, `KEEPER_`, `RUNTIME_`, `CYFR_LOCUS_RUNTIME_`, `CYFR_LOCUS_BUILDS_`, `CYFR_LOCUS_BACKENDS_` | `cyfr-locus/v1`, with its `runtime`, `builds` and `backends` services, each under a key of its own | — | `[Locus…]`, `[cyfr-locus]` |
 | provider | the implementation of a tool's operations, `<Name>.Provider` or `<Name>.Providers.<Tool>`; its service label is its part's name | — | — | — | — | — | — | — |
 | facade | a part's own module, the one entry the parts above it call | — | — | — | — | — | — | — |
 | port | one of four behaviours a lower part declares and a higher one implements, installed at boot | — | — | — | — | — | — | — |
@@ -1256,7 +1274,7 @@ Each part of CYFR has one name, and the name is its directory, its binary or ima
 | pending confirmation | one sensitive change waiting for its fresh confirmation, with the preview CYFR stores and shows on every device of the person's | — | — | — | — | — | — | — |
 | origin | how a run started, `interactive`, `programmatic`, `schedule` or `webhook`, set by the path that admitted it, for the record; a run stands on its person's grant whatever started it | — | — | — | — | — | — | — |
 
-Every setting of the control plane is a `CYFR_` variable; a part named with a prefix of its own beneath it owns those settings. A setting an island's release reads carries the island's own prefix, and the control plane's copy of an island's key carries `CYFR_` before it: `CYFR_LOCUS_BACKENDS_KEY` in `.env` is `LOCUS_BACKENDS_KEY` in the `locus` service. `HostAPI` and `WorkerAPI` are protocol names, and `CYFR_HOST_API_` serves the first.
+Every setting of the control plane is a `CYFR_` variable; a part named with a prefix of its own beneath it owns those settings. A setting an island reads carries the island's own prefix, and the control plane's copy of an island's key carries `CYFR_` before it: `CYFR_LOCUS_BACKENDS_KEY` in `.env` is `LOCUS_BACKENDS_KEY` in the `locus` service. `HostAPI` and `WorkerAPI` are protocol names, and `CYFR_HOST_API_` serves the first.
 
 ## Documentation
 
