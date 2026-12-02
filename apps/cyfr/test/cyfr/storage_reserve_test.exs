@@ -17,7 +17,7 @@ defmodule Cyfr.StorageReserveTest do
   directory the boot cannot use refuses the boot.
   """
 
-  # The latch is this member's, read by every write: one test at a time.
+  # The latch is the suite's opening's, read by every write: one test at a time.
   use ExUnit.Case, async: false
 
   # Each test's scratch directory is under System.tmp_dir!(), which the runner
@@ -48,9 +48,10 @@ defmodule Cyfr.StorageReserveTest do
     def set_free(free), do: Agent.update(__MODULE__, &%{&1 | free: free})
     def fail_allocation(fail?), do: Agent.update(__MODULE__, &%{&1 | fail: fail?})
 
-    def free_bytes(_path) do
+    def free_bytes(path) do
       case Agent.get(__MODULE__, & &1.free) do
         free when is_integer(free) -> {:ok, free}
+        %{^path => free} when is_integer(free) -> {:ok, free}
         _unread -> {:error, :unread}
       end
     end
@@ -67,7 +68,7 @@ defmodule Cyfr.StorageReserveTest do
     Prima.Test.RateLimiter.reset!()
     # Restores registered before anything changes them.
     on_exit(fn ->
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(instance(), :ok)
       Prima.Test.RateLimiter.reset!()
     end)
 
@@ -102,6 +103,8 @@ defmodule Cyfr.StorageReserveTest do
 
   defp reserve_file(directory), do: Cyfr.StorageReserve.file(directory)
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   defp held?(directory),
     do: match?({:ok, %File.Stat{size: @bytes}}, File.stat(reserve_file(directory)))
 
@@ -115,7 +118,7 @@ defmodule Cyfr.StorageReserveTest do
       Disk.set_free(10 * @bytes)
       {pid, _spec} = start!(dir)
 
-      assert Arca.StorageReserve.state() == :ok
+      assert Arca.StorageReserve.state(instance()) == :ok
       assert held?(dir)
       assert Cyfr.StorageReserve.poll(pid) == :ok
     end
@@ -127,7 +130,7 @@ defmodule Cyfr.StorageReserveTest do
 
       Disk.set_free(@bytes - 1)
       assert Cyfr.StorageReserve.poll(pid) == :depleted
-      assert Arca.StorageReserve.depleted?(Arca.Test.SuiteBoot.instance())
+      assert Arca.StorageReserve.depleted?(instance())
       refute File.exists?(reserve_file(dir))
 
       # The freed file's bytes are back on the filesystem: the reading
@@ -147,13 +150,13 @@ defmodule Cyfr.StorageReserveTest do
       assert Cyfr.StorageReserve.poll(pid) == :depleted
 
       :ok = stop_supervised(Cyfr.StorageReserve)
-      # A new VM's term, before any monitor derives it.
-      Arca.StorageReserve.put(:ok)
+      # A new opening's latch, before its monitor derives it.
+      Arca.StorageReserve.put(instance(), :ok)
 
       # Back above the mark, but not above the mark plus the reserve.
       Disk.set_free(2 * @bytes - 1)
       start_supervised!(spec)
-      assert Arca.StorageReserve.state() == :depleted
+      assert Arca.StorageReserve.state(instance()) == :depleted
       refute File.exists?(reserve_file(dir))
     end
 
@@ -166,7 +169,7 @@ defmodule Cyfr.StorageReserveTest do
 
       Disk.set_free(2 * @bytes + 1)
       assert Cyfr.StorageReserve.poll(pid) == :ok
-      assert Arca.StorageReserve.state() == :ok
+      assert Arca.StorageReserve.state(instance()) == :ok
       assert held?(dir)
     end
 
@@ -175,22 +178,22 @@ defmodule Cyfr.StorageReserveTest do
       Disk.set_free(@bytes - 1)
       start!(dir)
       refute File.exists?(reserve_file(dir))
-      assert Arca.StorageReserve.state() == :depleted
+      assert Arca.StorageReserve.state(instance()) == :depleted
       :ok = stop_supervised(Cyfr.StorageReserve)
 
       # A local root whose reading fails (the reserve's own directory
       # refuses the boot instead, below).
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(instance(), :ok)
       Disk.set_free(nil)
       start!(nil, roots: [dir])
-      assert Arca.StorageReserve.state() == :depleted
+      assert Arca.StorageReserve.state(instance()) == :depleted
       :ok = stop_supervised(Cyfr.StorageReserve)
 
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(instance(), :ok)
       Disk.set_free(10 * @bytes)
       Disk.fail_allocation(true)
       {pid, _spec} = start!(dir)
-      assert Arca.StorageReserve.state() == :depleted
+      assert Arca.StorageReserve.state(instance()) == :depleted
       refute File.exists?(reserve_file(dir))
 
       # Allocated once the filesystem takes it.
@@ -213,7 +216,7 @@ defmodule Cyfr.StorageReserveTest do
 
       Disk.set_free(@bytes + 1)
       start!(dir)
-      assert Arca.StorageReserve.state() == :ok
+      assert Arca.StorageReserve.state(instance()) == :ok
     end
 
     test "a stray message is dropped, and the monitor keeps its latch", %{tmp_dir: dir} do
@@ -233,11 +236,11 @@ defmodule Cyfr.StorageReserveTest do
     test "with no directory the local roots alone are read, and with none nothing is" do
       Disk.set_free(@bytes - 1)
       start!(nil, roots: ["/a/root"])
-      assert Arca.StorageReserve.state() == :depleted
+      assert Arca.StorageReserve.state(instance()) == :depleted
       :ok = stop_supervised(Cyfr.StorageReserve)
 
       start!(nil, roots: [])
-      assert Arca.StorageReserve.state() == :ok
+      assert Arca.StorageReserve.state(instance()) == :ok
     end
   end
 
@@ -587,5 +590,82 @@ defmodule Cyfr.StorageReserveTest do
       |> Prima.SignIn.fragment()
 
     %{"ref" => ref, "answer" => answer}
+  end
+end
+
+defmodule Cyfr.StorageReserveTwoCyfrsTest do
+  @moduledoc """
+  With two CYFRs open in one BEAM (`Cyfr.Test.Instances`), holding the
+  same local ids, each opening's monitor reads its own CYFR's
+  filesystems and latches that CYFR alone: A's full filesystem refuses
+  A's writes and none of B's.
+  """
+
+  # Each opening's latch is read by every write of it: one test at a time.
+  use ExUnit.Case, async: false
+
+  alias Cyfr.StorageReserveTest.Disk
+  alias Cyfr.Test.Instances
+
+  @bytes 64 * 1024
+
+  setup_all do
+    {:ok, b: Instances.open_b!()}
+  end
+
+  setup %{b: b} do
+    a = Instances.a()
+    _owners = Instances.checkout!()
+
+    # Restores registered before anything changes them.
+    on_exit(fn ->
+      Arca.StorageReserve.put(a, :ok)
+      Arca.StorageReserve.put(b, :ok)
+    end)
+
+    start_supervised!(%{id: Disk, start: {Disk, :start_link, []}})
+    {:ok, a: a, b: b}
+  end
+
+  # `instance`'s monitor over its own root alone, polling only when asked.
+  defp monitor!(instance, root) do
+    start_supervised!(
+      Supervisor.child_spec(
+        {Cyfr.StorageReserve,
+         instance: instance,
+         name: {:global, {__MODULE__, instance.id}},
+         bytes: @bytes,
+         directory: nil,
+         roots: [root],
+         disk: Disk,
+         interval: :infinity},
+        id: {Cyfr.StorageReserve, instance.id}
+      )
+    )
+  end
+
+  test "A's root on a full filesystem latches A, and B's gate still admits writes",
+       %{a: a, b: b} do
+    Disk.set_free(%{"/fs/a" => @bytes - 1, "/fs/b" => 10 * @bytes})
+    by_a = monitor!(a, "/fs/a")
+    by_b = monitor!(b, "/fs/b")
+
+    assert {Cyfr.StorageReserve.poll(by_a), Cyfr.StorageReserve.poll(by_b)} == {:depleted, :ok}
+
+    assert {Arca.StorageReserve.state(a), Arca.StorageReserve.state(b)} == {:depleted, :ok}
+
+    # The same athanor and path in each: A's write is refused, B's lands.
+    path = ["notes", "reserve.md"]
+
+    assert Arca.put(Arca.Test.Actor.local(instance: a), path, "a note") ==
+             {:error, {:unavailable, :storage_reserve}}
+
+    assert Arca.put(Arca.Test.Actor.local(instance: b), path, "b note") == :ok
+    assert Arca.get(Arca.Test.Actor.local(instance: b), path) == {:ok, "b note"}
+
+    # B's filesystem fills too: B is latched, from its own reading.
+    Disk.set_free(%{"/fs/a" => 10 * @bytes, "/fs/b" => @bytes - 1})
+    assert {Cyfr.StorageReserve.poll(by_a), Cyfr.StorageReserve.poll(by_b)} == {:ok, :depleted}
+    assert {Arca.StorageReserve.state(a), Arca.StorageReserve.state(b)} == {:ok, :depleted}
   end
 end

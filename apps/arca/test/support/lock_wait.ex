@@ -4,15 +4,15 @@
 defmodule Arca.Test.LockWait do
   @moduledoc """
   The wait on a lock another held, on an observable event rather than for
-  a fixed time: a unit's node-local lock seen free after its holder died
+  a fixed time: a unit's in-server lock seen free after its holder died
   (`await_unit_lock_free!/3`).
   """
 
   @doc """
-  Answer `:ok` once no process holds `unit`'s node-local lock, the half
-  of `Arca.Overlay`'s fence a publication, repair or removal holds on
-  this node, so that the next take of the unit is answered by its row
-  alone.
+  Answer `:ok` once no process holds `unit`'s in-server lock of the
+  actor's CYFR and athanor, the half of `Arca.Overlay`'s fence a
+  publication, repair or removal holds in this server, so that the next
+  take of the unit is answered by its row alone.
 
   A test that kills a writer inside its publication waits here before
   its next step. `:global` releases a dead holder's lock when the name
@@ -23,9 +23,13 @@ defmodule Arca.Test.LockWait do
   `timeout_ms` it fails the test, naming the unit.
   """
   @spec await_unit_lock_free!(Prima.Actor.t(), Arca.Storage.path(), non_neg_integer()) :: :ok
-  def await_unit_lock_free!(%Prima.Actor{athanor_id: athanor}, unit, timeout_ms \\ 5_000)
+  def await_unit_lock_free!(
+        %Prima.Actor{instance: %Prima.Instance{id: cyfr}, athanor_id: athanor},
+        unit,
+        timeout_ms \\ 5_000
+      )
       when is_list(unit) do
-    id = {{Arca.Overlay, athanor, unit}, self()}
+    id = {{Arca.Overlay, cyfr, athanor, unit}, self()}
 
     Prima.Test.Wait.wait_until(
       fn -> :global.set_lock(id, [node()], 0) and :global.del_lock(id, [node()]) end,

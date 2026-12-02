@@ -5,8 +5,12 @@
 # are the host's own, outside every athanor's tree and every adapter.
 defmodule Cyfr.StorageReserve do
   @moduledoc """
-  The home's storage reserve (`ARCHITECTURE.md` §6.9): headroom kept so a
-  home that runs out of space can still take authority away.
+  A CYFR's storage reserve (`ARCHITECTURE.md` §6.9): headroom kept so a
+  CYFR that runs out of space can still take authority away. One monitor
+  runs for each opening, a child of that opening's owner
+  (`Cyfr.Instances.Owner`): it starts as its CYFR opens and stops at its
+  close, reads that CYFR's own filesystems and settles that CYFR's latch
+  alone, so a full filesystem of one CYFR latches no other.
 
   At boot, before the gate opens, it checks the reserve's directory
   (`storage_reserve_path`), keeps the reserve file there,
@@ -31,7 +35,7 @@ defmodule Cyfr.StorageReserve do
       allocation stays `depleted`.
 
   Nothing stores the latch; each boot derives it. A file of the reserve's
-  size present at boot means the home held its reserve: it is allocated
+  size present at boot means the CYFR held its reserve: it is allocated
   again in place, a no-op for one already allocated, and the latch is
   `ok` when every reading is at the mark. Without the file — the latch
   freed it, or it was never made — the boot takes the `depleted` rule:
@@ -74,7 +78,7 @@ defmodule Cyfr.StorageReserve do
 
   @doc """
   Start the monitor of the opening `:instance` (required), whose latch it
-  settles (`Arca.StorageReserve.put/1`, one latch for the server). Every other option defaults to
+  settles (`Arca.StorageReserve.put/2`, the opening's own latch). Every other option defaults to
   this server's configuration: `:bytes` (`storage_reserve_bytes`),
   `:directory` (`storage_reserve_path`, nil for none), `:roots` (the
   opening's, `Arca.StorageReserve.local_roots/1`), `:disk` (the
@@ -285,7 +289,7 @@ defmodule Cyfr.StorageReserve do
   # The latch published first, the file freed after: nothing reads the
   # freed space as headroom while the latch still says `ok`.
   defp settle(state, latch) do
-    :ok = Arca.StorageReserve.put(latch)
+    :ok = Arca.StorageReserve.put(state.instance, latch)
     if latch == :depleted and state.directory, do: remove(file(state.directory))
     announce(state.latch, latch, state)
     %{state | latch: latch}
@@ -301,16 +305,18 @@ defmodule Cyfr.StorageReserve do
   defp announce(_was, :depleted, state) do
     Logger.error(
       "[Cyfr.StorageReserve] free space is below the storage reserve's mark of " <>
-        "#{state.bytes} bytes, or could not be read: the home admits only reads and " <>
+        "#{state.bytes} bytes, or could not be read: the CYFR #{state.instance.id} " <>
+        "admits only reads and " <>
         "changes that take authority away until more than twice that is free"
     )
   end
 
   defp announce(nil, :ok, _state), do: :ok
 
-  defp announce(:depleted, :ok, _state) do
+  defp announce(:depleted, :ok, state) do
     Logger.warning(
-      "[Cyfr.StorageReserve] the storage reserve is held again: the home admits all work"
+      "[Cyfr.StorageReserve] the storage reserve is held again: the CYFR " <>
+        "#{state.instance.id} admits all work"
     )
   end
 end

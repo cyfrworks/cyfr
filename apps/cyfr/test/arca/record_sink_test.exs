@@ -345,3 +345,65 @@ defmodule Arca.RecordSinkRevisionRaceTest do
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 end
+
+defmodule Arca.RecordSinkTwoCyfrsTest do
+  @moduledoc """
+  With two CYFRs open in one BEAM (`Cyfr.Test.Instances`), holding the
+  same local ids, each opening's sink holds and writes its own CYFR's
+  rows: a flush of A writes A's to A's file, and B's reach B's alone.
+  """
+
+  # async: false — flips the sink out of inline mode for the duration.
+  use ExUnit.Case, async: false
+
+  alias Arca.RecordSink
+  alias Cyfr.Test.Instances
+
+  setup_all do
+    {:ok, b: Instances.open_b!()}
+  end
+
+  setup %{b: b} do
+    _owners = Instances.checkout!()
+    Application.put_env(:arca, :record_sink_inline, false)
+    on_exit(fn -> Application.put_env(:arca, :record_sink_inline, true) end)
+    {:ok, a: Instances.a(), b: b}
+  end
+
+  # The one row under `id` in `instance`'s file, as `{id, entry_ref}`.
+  defp rows(instance, id) do
+    {:ok, rows} = Arca.PolicyLog.list(Prima.Actor.in_athanor(instance, "ath_a"), limit: 500)
+    for %{id: ^id} = row <- rows, do: {row.id, row.entry_ref}
+  end
+
+  test "a flush of A writes A's rows to A's file, and B's reach B's file alone",
+       %{a: a, b: b} do
+    # The same id, athanor and person in each: only the entry differs.
+    id = Prima.UUID7.generate_id("plog")
+
+    for {instance, ref} <- [{a, "r:local.a:1.0.0"}, {b, "r:local.b:1.0.0"}] do
+      :ok =
+        RecordSink.enqueue(
+          instance,
+          {:policy_log,
+           %{
+             id: id,
+             user_id: "u1",
+             athanor_id: "ath_a",
+             timestamp: DateTime.utc_now(),
+             event_type: "allowed_probe",
+             decision: "allowed",
+             entry_ref: ref
+           }}
+        )
+    end
+
+    # A's flush writes A's row to A's file; B's row is never A's.
+    :ok = RecordSink.flush(a)
+    assert rows(a, id) == [{id, "r:local.a:1.0.0"}]
+
+    # B's flush (or its timer, whichever came first) writes B's to B's.
+    :ok = RecordSink.flush(b)
+    assert {rows(a, id), rows(b, id)} == {[{id, "r:local.a:1.0.0"}], [{id, "r:local.b:1.0.0"}]}
+  end
+end

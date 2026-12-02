@@ -339,7 +339,7 @@ defmodule Emissary.External.ProxyTest do
     # refuses it at admission, on either plane: nothing is resolved,
     # started, rowed or charged.
     setup do
-      on_exit(fn -> Arca.StorageReserve.put(:ok) end)
+      on_exit(fn -> Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok) end)
       :ok
     end
 
@@ -372,7 +372,7 @@ defmodule Emissary.External.ProxyTest do
         )
       end)
 
-      Arca.StorageReserve.put(:depleted)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
       assert reserve_refused?(Sanctum.Gate.call_external("reserve-console:probe", ctx, %{}))
 
       assert [] =
@@ -383,7 +383,7 @@ defmodule Emissary.External.ProxyTest do
 
       # Held again, the same call reaches the proxy: the unreachable server
       # answers, not the reserve.
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok)
       answer = Sanctum.Gate.call_external("reserve-console:probe", ctx, %{})
       assert {:error, _unreachable} = answer
       refute reserve_refused?(answer)
@@ -405,7 +405,7 @@ defmodule Emissary.External.ProxyTest do
       end)
 
       lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
-      Arca.StorageReserve.put(:depleted)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
 
       assert reserve_refused?(
                Sanctum.Gate.call_in_chain("reserve-chain:probe", ctx, %{}, chain_authority(),

@@ -25,7 +25,7 @@ defmodule Arca.DecisionLog do
 
   ## The storage reserve
 
-  While the home's storage reserve is depleted (`Arca.StorageReserve`),
+  While the CYFR's storage reserve is depleted (`Arca.StorageReserve`),
   every append and completion is refused at once as `:storage_reserve`,
   before a worker starts: the space the reserve freed is kept for the
   authority-reducing changes the gate still admits, and an audit row
@@ -33,7 +33,7 @@ defmodule Arca.DecisionLog do
 
   ## The writers
 
-  The writing processes are supervised workers of this node's writer
+  The writing processes are supervised workers of the opening's writer
   supervisor, at most 16 at once (`max_writers/0`). A write past that
   cap is refused at once as `:capacity` and waits for nothing, so an
   overload never grows the number of writers or their queue. A caller's
@@ -135,8 +135,8 @@ defmodule Arca.DecisionLog do
     Why a decision was not written: `:timeout` (the budget ran out),
     `:unavailable` (the store could not answer), `:not_owner` (this
     opening does not hold the file's lease), `:capacity` (every
-    writer this node runs was busy, so none was started),
-    `:storage_reserve` (the home's storage reserve is depleted, so nothing
+    writer the opening runs was busy, so none was started),
+    `:storage_reserve` (the CYFR's storage reserve is depleted, so nothing
     was written), `:conflict` (the
     call id holds a different decision or completion) or `:not_found` (no
     admission under the id in the actor's tenant, for a completion).
@@ -195,6 +195,25 @@ defmodule Arca.DecisionLog do
       nil -> 0
       supervisor -> DynamicSupervisor.count_children(supervisor).active
     end
+  end
+
+  @doc """
+  The writes `instance`'s opening has under way, each `{:decision_write,
+  pid}` naming its writer: what a close of that opening waits for. Only
+  that opening's writers are counted, never another CYFR's or another
+  activation's, and none once its writer supervisor has stopped.
+  """
+  @impl Prima.InstanceParticipant
+  @spec outstanding(Prima.Instance.t()) :: [{:decision_write, pid()}]
+  def outstanding(%Prima.Instance{} = instance) do
+    case Arca.Instance.whereis(instance, __MODULE__) do
+      nil -> []
+      writers -> for pid <- Task.Supervisor.children(writers), do: {:decision_write, pid}
+    end
+  catch
+    # The supervisor stopped between the lookup and the call: its opening
+    # is stopping, and its writers with it.
+    :exit, _reason -> []
   end
 
   # ============================================================================

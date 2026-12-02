@@ -13,9 +13,9 @@ defmodule Arca.Test.Sandbox do
   swept for it.
 
   The owner's rollback is also the end of every platform setting the test
-  wrote, and the settings cache (`Arca.PlatformSettings`) is one per node:
+  wrote, and the settings cache (`Arca.PlatformSettings`) is the opening's:
   a value read inside the test's transaction stays cached past it. So once
-  the owner has stopped, every cached setting is aged, every time, and the
+  the owner has stopped, every cached setting of that opening is aged, every time, and the
   next test's first read of each asks the store. Two limits: a reader
   still in flight when the owner stops can publish what it read after the
   aging, which is work outliving its test, stopped by the templates' sweep

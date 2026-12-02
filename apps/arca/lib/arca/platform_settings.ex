@@ -35,14 +35,18 @@ defmodule Arca.PlatformSettings do
   ## The accessor
 
   `effective/2` answers a pinned key's pin, never asking the store. Every
-  other key it answers from a `:persistent_term` cache that lives thirty
-  seconds, then asks the store again. A write's invalidation, made once it
-  committed, raises one generation for the table; a cached value read under
-  an earlier generation is never answered again, so a read begun before a
-  write cannot publish what it read over the write. When the store
-  cannot answer, the key's stale policy decides: `:refuse` answers
-  `{:error, :unavailable}`, and `:serve` answers the last value it read (the
-  default when it never read one) and emits
+  other key it answers from a cache of the CYFR's opening that lives
+  thirty seconds, then asks the store again. The cache is rows of the
+  opening's own table (`Arca.Instance.standing_table/1`), which goes with
+  that opening: a value one CYFR read is never another's, nor a later
+  opening's of the same CYFR. A write's invalidation, made once it
+  committed, raises the opening's one generation; a cached value read
+  under an earlier generation, or under an earlier installation of the
+  defaults, is never answered again, so a read begun before a write
+  cannot publish what it read over the write. When the store cannot
+  answer, the key's stale policy decides: `:refuse` answers
+  `{:error, :unavailable}`, and `:serve` answers the last value that
+  opening read (the default when it never read one) and emits
   `[:cyfr, :platform_settings, :stale_served]`.
   """
 
@@ -72,6 +76,7 @@ defmodule Arca.PlatformSettings do
   @ttl_ms 30_000
   @stale_event [:cyfr, :platform_settings, :stale_served]
   @installed {__MODULE__, :installed}
+  @installation {__MODULE__, :installation}
   @generation {__MODULE__, :generation}
 
   @typedoc "A setting's key, as the host's declaration names it."
@@ -135,12 +140,36 @@ defmodule Arca.PlatformSettings do
 
   defp cached(instance, key, default, stale) do
     now = System.monotonic_time(:millisecond)
-    generation = generation()
+    table = table(instance)
+    generation = generation(table)
 
-    case :persistent_term.get(cache_key(key), nil) do
-      {value, read_at, ^generation} when now - read_at < @ttl_ms -> {:ok, value}
-      cached -> refresh(instance, key, default, stale, cached, now, generation)
+    case lookup(table, key) do
+      {value, read_at, ^generation} when now - read_at < @ttl_ms ->
+        {:ok, value}
+
+      cached ->
+        refresh(instance, table, key, default, stale, cached, now, generation)
     end
+  end
+
+  defp table(instance) do
+    case Arca.Instance.standing_table(instance) do
+      {:ok, table} -> table
+      :none -> nil
+    end
+  end
+
+  # The opening's cached value of `key`, `{value, read_at, generation}`,
+  # or nil. The table may go with its opening between two reads of it.
+  defp lookup(nil, _key), do: nil
+
+  defp lookup(table, key) do
+    case :ets.lookup(table, cache_key(key)) do
+      [{_key, value, read_at, generation}] -> {value, read_at, generation}
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
   end
 
   defp installed_map do
@@ -160,13 +189,13 @@ defmodule Arca.PlatformSettings do
   # `generation` is the table's as this read began, before it asked the
   # store: what it read is cached under it, and answered again only while
   # no write has invalidated since.
-  defp refresh(instance, key, default, stale, cached, now, generation) do
+  defp refresh(instance, table, key, default, stale, cached, now, generation) do
     case get(instance, key) do
       {:ok, %{value: value}} ->
-        remember(key, value, now, generation)
+        remember(instance, table, key, value, now, generation)
 
       {:error, :not_found} ->
-        remember(key, default, now, generation)
+        remember(instance, table, key, default, now, generation)
 
       {:error, _unavailable} when stale == :refuse ->
         {:error, :unavailable}
@@ -191,40 +220,59 @@ defmodule Arca.PlatformSettings do
   # while the count it began under is still the table's; once a write has
   # invalidated since, it drops its result, so it never replaces a newer
   # read's entry, which the stale fallback would otherwise lose. The check
-  # and the cache's write are one step under a lock of this node's, so a
-  # newer read publishes after it, never before.
-  defp remember(key, value, now, generation) do
+  # and the cache's write are one step under a lock of this server's on
+  # the CYFR's key, so a newer read publishes after it, never before. An
+  # opening that has ended keeps nothing.
+  defp remember(_instance, nil, _key, value, _now, _generation), do: {:ok, value}
+
+  defp remember(%Prima.Instance{id: id}, table, key, value, now, generation) do
     unless Arca.Repo.in_transaction?() do
       :global.trans(
-        {cache_key(key), self()},
+        {{__MODULE__, id, key}, self()},
         fn ->
-          if generation() == generation,
-            do: :persistent_term.put(cache_key(key), {value, now, generation})
+          if generation(table) == generation,
+            do: :ets.insert(table, {cache_key(key), value, now, generation})
         end,
         [node()]
       )
     end
 
     {:ok, value}
+  rescue
+    ArgumentError -> {:ok, value}
   end
 
   defp cache_key(key), do: {__MODULE__, :value, key}
 
-  # The table's invalidation generation: one counter, made by the first
-  # installation (the boot's, before any reader) and never replaced.
-  defp counter do
-    case :persistent_term.get(@generation, nil) do
+  # The generation a cached value stands under: the installation's, which
+  # an installation of the defaults raises for every opening at once, and
+  # the opening's, which a write's invalidation raises for its CYFR alone.
+  defp generation(table), do: {:atomics.get(installation(), 1), invalidations(table)}
+
+  defp invalidations(nil), do: nil
+
+  defp invalidations(table) do
+    case :ets.lookup(table, @generation) do
+      [{_key, count}] -> count
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  # The installation counter: the server's, made by the first installation
+  # (the boot's, before any reader) and never replaced. It names no CYFR.
+  defp installation do
+    case :persistent_term.get(@installation, nil) do
       nil ->
         counter = :atomics.new(1, signed: false)
-        :persistent_term.put(@generation, counter)
+        :persistent_term.put(@installation, counter)
         counter
 
       counter ->
         counter
     end
   end
-
-  defp generation, do: :atomics.get(counter(), 1)
 
   @doc """
   Install the host's declaration: `%{key => %{default: term, stale: :refuse
@@ -289,21 +337,28 @@ defmodule Arca.PlatformSettings do
   end
 
   @doc """
-  Make the next read of `key`, or of every key, ask the store, and keep
-  any read already begun from caching what it read: the table's
-  generation rises, which ages every cached value at once. The values
-  stay: a `:serve` key whose store cannot answer that read still answers
-  its last one.
+  Make `instance`'s next read of `key`, or of every key, ask the store,
+  and keep any read of it already begun from caching what it read: its
+  opening's generation rises, which ages every value it cached at once.
+  Another CYFR's cached values are untouched. The values stay: a `:serve`
+  key whose store cannot answer that read still answers its last one.
   """
   @spec invalidate(Prima.Instance.t(), key() | :all) :: :ok
-  def invalidate(%Prima.Instance{}, key) when key == :all or is_binary(key) do
-    :atomics.add(counter(), 1, 1)
+  def invalidate(%Prima.Instance{} = instance, key) when key == :all or is_binary(key) do
+    case table(instance) do
+      nil -> :ok
+      table -> _ = :ets.update_counter(table, @generation, 1, {@generation, 0})
+    end
+
     :ok
+  rescue
+    ArgumentError -> :ok
   end
 
+  # Every opening's cached values age at once; an opening's table holds
+  # them until it goes or a read replaces them, and none is answered again.
   defp drop_cached do
-    :atomics.add(counter(), 1, 1)
-    for key <- Map.keys(installed() || %{}), do: :persistent_term.erase(cache_key(key))
+    :atomics.add(installation(), 1, 1)
     :ok
   end
 

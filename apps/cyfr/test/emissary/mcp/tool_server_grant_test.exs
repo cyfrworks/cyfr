@@ -118,7 +118,7 @@ defmodule Emissary.MCP.ToolServerGrantTest do
       60_000
     )
 
-    on_exit(fn -> Arca.Cache.delete_match({:external_tools, :_}) end)
+    on_exit(fn -> Arca.Cache.delete_match(Arca.Cache.Keys.match_every(:external_tools)) end)
 
     {:ok, %{tools: tools}} =
       Sanctum.Gate.call_in_chain("tools", guest(ctx), %{"action" => "list"}, auth,

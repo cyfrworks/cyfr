@@ -662,16 +662,19 @@ defmodule Arca.Overlay do
     )
   end
 
-  # The node-local half of the fence: one publication, repair or removal
-  # of a unit at a time on this node, from its lease take to its release.
+  # The in-server half of the fence: one publication, repair or removal
+  # of a unit at a time in this server, from its lease take to its release.
+  # The lock names the unit's CYFR as well as its athanor: two CYFRs may
+  # hold the same athanor id, and one's writer never holds the other's.
   # The lock is never waited for: a unit whose lock is held is another
   # writer's, `{:error, :stale_writer}`, the answer the row gives for a
   # live draft, so a holder stalled inside its section — a token even the
-  # lease would let go of — keeps the unit against every taker on this
-  # node until it is done or dead. The lock of a process that dies is
+  # lease would let go of — keeps the unit against every taker in this
+  # server until it is done or dead. The lock of a process that dies is
   # released with it; no transaction waits on it.
-  defp fenced(%Prima.Actor{athanor_id: athanor}, unit, fun) when is_function(fun, 0) do
-    id = {{__MODULE__, athanor, unit}, self()}
+  defp fenced(%Prima.Actor{instance: %Prima.Instance{id: cyfr}, athanor_id: athanor}, unit, fun)
+       when is_function(fun, 0) do
+    id = {{__MODULE__, cyfr, athanor, unit}, self()}
 
     if :global.set_lock(id, [node()], 0) do
       try do

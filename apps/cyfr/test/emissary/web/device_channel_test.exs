@@ -2274,8 +2274,8 @@ defmodule Emissary.Web.DeviceChannelTest do
       away_ref = Prima.Confirmation.ref(away_id)
       ordinary = Prima.Confirmation.ref(ordinary_id)
 
-      on_exit(fn -> Arca.StorageReserve.put(:ok) end)
-      Arca.StorageReserve.put(:depleted)
+      on_exit(fn -> Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok) end)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
 
       # The reconnect's read of every waiting record finds the revocation
       # alone.

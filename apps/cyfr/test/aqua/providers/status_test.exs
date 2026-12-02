@@ -26,7 +26,7 @@ defmodule Aqua.Providers.StatusTest do
   @soul_brain "r:local.openai"
 
   setup tags do
-    on_exit(fn -> Arca.StorageReserve.put(:ok) end)
+    on_exit(fn -> Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok) end)
     Arca.Cache.init()
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -141,10 +141,10 @@ defmodule Aqua.Providers.StatusTest do
     end
 
     test "reads low_storage while the reserve is spent", %{ctx: ctx} do
-      Arca.StorageReserve.put(:depleted)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :depleted)
       assert [%{"health" => "low_storage"}] = refreshed(ctx)
 
-      Arca.StorageReserve.put(:ok)
+      Arca.StorageReserve.put(Arca.Test.SuiteBoot.instance(), :ok)
       assert [%{"health" => health}] = refreshed(ctx)
       assert health in ["ok", "degraded"]
     end

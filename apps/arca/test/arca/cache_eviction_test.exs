@@ -58,4 +58,49 @@ defmodule Arca.CacheEvictionTest do
     assert Arca.Cache.get({:bytes_test, :mid}) == :miss
     assert {:ok, _} = Arca.Cache.get({:bytes_test, :new})
   end
+
+  # Over the entry cap, the sweeper evicts caches and spares sign-in state
+  # and scan locks, of every CYFR: a key of one CYFR's thing is its id
+  # around the key's own shape (`Arca.Cache.Keys`, and `Sanctum.CyfrCache`,
+  # spelled here as it writes), and the kind spared is the inner key's.
+  test "over the cap, A's and B's sign-in tickets and scan locks stay while caches are evicted" do
+    a = Arca.Test.SuiteBoot.instance()
+    b = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
+    by_a = Prima.Actor.in_athanor(a, "ath_same")
+    by_b = Prima.Actor.in_athanor(b, "ath_same")
+
+    # The same local ids in each: a state, a ticket, a challenge.
+    spared = fn instance, actor ->
+      [
+        {instance.id, {:vault_oauth_pending, "state_same"}},
+        {instance.id, {:device_ticket, "digest_same"}},
+        {instance.id, {:sign_in_request, "challenge_same"}},
+        {instance.id, {:sign_in_registry_nonce, "nonce_same"}},
+        {instance.id, {:sign_in_new_passkey, "per_same", "ref_same"}},
+        Arca.Cache.Keys.established(instance, "hash_same", "focus_same"),
+        Arca.Cache.Keys.tincture_scan_running(actor)
+      ]
+    end
+
+    cached = fn actor -> [Arca.Cache.Keys.entry_meta(actor, "r:local.demo:0.1.0")] end
+
+    protected = spared.(a, by_a) ++ spared.(b, by_b) ++ [{:login_passkey_ticket, "ticket_same"}]
+    evictable = cached.(by_a) ++ cached.(by_b)
+    fillers = for i <- 1..Arca.Cache.max_entries(), do: {:eviction_filler, i}
+
+    on_exit(fn ->
+      for key <- protected ++ evictable ++ fillers, do: Arca.Cache.invalidate(key)
+    end)
+
+    # Nearest to expiry first: without the spare, the sign-in state would
+    # be the first rows evicted, then the caches; the fillers live longest.
+    for key <- protected, do: :ok = Arca.Cache.put(key, :held, 30_000)
+    for key <- evictable, do: :ok = Arca.Cache.put(key, :cached, 40_000)
+    for key <- fillers, do: :ok = Arca.Cache.put(key, :filler, 600_000)
+
+    Arca.Cache.Sweeper.sweep()
+
+    assert Enum.map(protected, &Arca.Cache.get/1) == List.duplicate({:ok, :held}, 15)
+    assert Enum.map(evictable, &Arca.Cache.get/1) == [:miss, :miss]
+  end
 end
