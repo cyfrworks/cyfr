@@ -958,16 +958,16 @@ defmodule PrismWeb.FilesLiveTest do
   # Storage under `StalledStore` for the rest of the test, its custody
   # reads failing until `StalledStore.reset/0`.
   defp stall_publication! do
-    previous = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, StalledStore)
+    previous = Application.get_env(:arca, :test_storage_adapter)
+    Application.put_env(:arca, :test_storage_adapter, StalledStore)
     StalledStore.arm()
 
     on_exit(fn ->
       StalledStore.reset()
 
       if previous,
-        do: Application.put_env(:arca, :storage_adapter, previous),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, previous),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
   end
 

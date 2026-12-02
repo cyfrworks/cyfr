@@ -166,7 +166,7 @@ defmodule PrismWeb.ThreadPaneRemovedFileTest do
   test "a post's folder that cannot be read right now draws nothing as removed", ctx do
     %{conn: conn, athanor: athanor, thread: thread, post: post} = ctx
 
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, UnreadableThreads)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, UnreadableThreads)
     Prima.Test.Env.put_persistent_term(UnreadableThreads.armed(), true)
 
     pane = open_pane(conn, athanor, thread)

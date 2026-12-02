@@ -2647,13 +2647,13 @@ defmodule PrismWeb.ThreadPaneLiveTest do
 
   # The storage adapter for the rest of the test.
   defp storage!(adapter) do
-    original = Application.get_env(:arca, :storage_adapter)
-    Application.put_env(:arca, :storage_adapter, adapter)
+    original = Application.get_env(:arca, :test_storage_adapter)
+    Application.put_env(:arca, :test_storage_adapter, adapter)
 
     on_exit(fn ->
       if original,
-        do: Application.put_env(:arca, :storage_adapter, original),
-        else: Application.delete_env(:arca, :storage_adapter)
+        do: Application.put_env(:arca, :test_storage_adapter, original),
+        else: Application.delete_env(:arca, :test_storage_adapter)
     end)
   end
 
