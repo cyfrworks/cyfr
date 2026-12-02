@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -45,5 +46,24 @@ func TestAMeminfoWithoutItsLinesIsRefused(t *testing.T) {
 	}
 	if _, err := droppable([]byte("Cached: lots kB\nBuffers: 1 kB\nShmem: 1 kB\nMapped: 1 kB\n")); err == nil {
 		t.Fatal("a meminfo whose Cached is not a number was read")
+	}
+}
+
+// A pass with something to take writes the dirty pages out first, then
+// drops the page cache alone, mode 1; one under the floor does neither.
+func TestAPassSyncsThenDropsThePageCacheAlone(t *testing.T) {
+	var done []string
+	sync := func() { done = append(done, "sync") }
+	drop := func(mode []byte) error {
+		done = append(done, "drop "+string(mode))
+		return nil
+	}
+	if err := giveBack(meminfoOf(1291<<10, 5<<10, 20, 53<<10), sync, drop); err != nil ||
+		!slices.Equal(done, []string{"sync", "drop 1"}) {
+		t.Fatalf("a fetch's cache: %v, %v; want a sync, then a drop of mode 1", done, err)
+	}
+	done = nil
+	if err := giveBack(meminfoOf(60<<10, 4<<10, 0, 50<<10), sync, drop); err != nil || done != nil {
+		t.Fatalf("a cache under the floor: %v, %v; want nothing done", done, err)
 	}
 }
