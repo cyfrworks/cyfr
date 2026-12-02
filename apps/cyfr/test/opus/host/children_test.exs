@@ -82,8 +82,8 @@ defmodule Opus.Host.ChildrenTest do
     test_path =
       Path.join(System.tmp_dir!(), "host_children_#{System.unique_integer([:positive])}")
 
-    previous = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    previous = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
     ctx = Sanctum.TestContext.local(:api)
 
     on_exit(fn ->
@@ -91,8 +91,8 @@ defmodule Opus.Host.ChildrenTest do
       File.rm_rf!(test_path)
 
       if previous,
-        do: Application.put_env(:arca, :base_path, previous),
-        else: Application.delete_env(:arca, :base_path)
+        do: Application.put_env(:arca, :test_storage, previous),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     for name <- ["children-caller", "children-target"] do
@@ -110,6 +110,8 @@ defmodule Opus.Host.ChildrenTest do
 
     {:ok, ctx: ctx}
   end
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # The calling reagent's attempt, attached by its runner, under
   # `authority`.
@@ -258,11 +260,12 @@ defmodule Opus.Host.ChildrenTest do
 
       # Handed to its runner: nothing on CYFR waits for it, and a stop
       # reaches it through its worker service.
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
 
       endpoint = ScriptedWorker.endpoint()
+      instance = instance()
 
-      assert [{^pid, {:dispatched, ^endpoint}}] =
+      assert [{^pid, {^instance, {:dispatched, ^endpoint}}}] =
                Registry.lookup(Opus.Registry, child.execution_id)
 
       assert Sanctum.TestContext.invoke_budget(authority).in_flight == 1
@@ -272,7 +275,7 @@ defmodule Opus.Host.ChildrenTest do
 
       assert %{"ok" => "gave up"} = fail!(child, "gave up")
 
-      wait_until(fn -> Attempt.whereis(child.execution_id) == nil end)
+      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
       assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
       assert charges(ctx, authority) == []
       assert Prima.Slots.status(Opus.Slots).child_active == children_before
@@ -422,7 +425,7 @@ defmodule Opus.Host.ChildrenTest do
       assert [_charge] = charges(ctx, authority)
 
       assert %{"ok" => _} = fail!(child, "done")
-      wait_until(fn -> Attempt.whereis(child.execution_id) == nil end)
+      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
       assert Sanctum.TestContext.invoke_budget(authority).in_flight == 0
     end
 
@@ -447,7 +450,7 @@ defmodule Opus.Host.ChildrenTest do
       assert %{"ok" => answer} = admit(fixture, "#{@target}:1.0.0", %{}, child_key: key)
       child = child!(fixture, answer)
       assert %{"ok" => _} = fail!(child, "done")
-      wait_until(fn -> Attempt.whereis(child.execution_id) == nil end)
+      wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
 
       assert %{"error" => "lost"} = admit(fixture, "#{@target}:1.0.0", %{}, child_key: key)
       assert children_of(fixture) == [child.execution_id]
@@ -512,7 +515,7 @@ defmodule Opus.Host.ChildrenTest do
       child = child!(fixture, answer)
       assert Sanctum.TestContext.invoke_budget(authority).in_flight == 1
       assert [_charge] = charges(ctx, authority)
-      pid = Attempt.whereis(child.execution_id)
+      pid = Attempt.whereis(instance(), child.execution_id)
 
       assert %{"ok" => true} =
                AttemptFixtures.call(fixture, "release_child", %{"child_key" => key})
@@ -556,7 +559,7 @@ defmodule Opus.Host.ChildrenTest do
       end
 
       assert %{status: "running"} = Arca.Repo.get!(Arca.Schemas.Execution, child.execution_id)
-      assert Process.alive?(Attempt.whereis(child.execution_id))
+      assert Process.alive?(Attempt.whereis(instance(), child.execution_id))
       assert %{"ok" => _} = fail!(child, "done")
     end
 

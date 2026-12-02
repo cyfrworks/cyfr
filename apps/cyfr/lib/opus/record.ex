@@ -68,6 +68,7 @@ defmodule Opus.Record do
 
   @type t :: %__MODULE__{
           id: String.t(),
+          instance: Prima.Instance.t(),
           request_id: String.t() | nil,
           admitted: admitted(),
           user_id: String.t(),
@@ -104,8 +105,15 @@ defmodule Opus.Record do
   # What admission alone needs to write the row (its grant, its consent
   # revision, its reservation, its payloads' retention class and retained
   # input) is admission's (`write_started/3`), not the row's.
+  #
+  # One execution row, field for field, and `instance`, the CYFR whose file
+  # holds it: no field is merged to stay under the struct-size check.
+  # credo:disable-for-next-line Credo.Check.Warning.StructFieldAmount
   defstruct [
     :id,
+    # The CYFR whose file holds the row: the context's that admitted or
+    # read it. Every write-back and event of the record acts there.
+    :instance,
     :request_id,
     :user_id,
     :athanor_id,
@@ -206,6 +214,7 @@ defmodule Opus.Record do
 
     %__MODULE__{
       id: id,
+      instance: ctx.instance,
       request_id: ctx.request_id,
       admitted:
         admitted(ctx.call_id, ctx.origin, starter(ctx, reference, opts), parent_execution_id),
@@ -459,7 +468,7 @@ defmodule Opus.Record do
   `{:error, {:payload_not_retained, reason}}` and nothing is admitted.
 
   The row is admitted under the grant, checked in the admission
-  transaction (`Sanctum.ExecutionStanding.verify/1`): a grant that does
+  transaction (`Sanctum.ExecutionStanding.verify/2`): a grant that does
   not stand admits nothing and is refused `{:error, :not_standing}`, a
   barrier's refusal (`Arca.Execution.barrier_refusal?/1`).
   """
@@ -506,26 +515,31 @@ defmodule Opus.Record do
   end
 
   @doc """
-  The grant a child of `parent_execution_id` in `athanor_id` inherits: the
+  The grant a child of `parent_execution_id` in `instance`'s `athanor_id`
+  inherits: the
   stamp its parent's current attempt stores, unchanged.
   `{:error, :not_standing}` when the parent has none, `{:error,
   :unavailable}` when the store cannot answer.
   """
-  @spec inherited_grant(String.t() | nil, String.t()) ::
+  @spec inherited_grant(Prima.Instance.t(), String.t() | nil, String.t()) ::
           {:ok, Prima.ExecutionGrant.t()} | {:error, :not_standing | :unavailable}
-  def inherited_grant(athanor_id, parent_execution_id)
+  def inherited_grant(%Prima.Instance{} = instance, athanor_id, parent_execution_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(parent_execution_id) do
-    case Arca.ExecutionAttempts.grant(Prima.Actor.in_athanor(athanor_id), parent_execution_id) do
+    case Arca.ExecutionAttempts.grant(
+           Prima.Actor.in_athanor(instance, athanor_id),
+           parent_execution_id
+         ) do
       {:ok, grant} -> {:ok, grant}
       {:error, :database_error} -> {:error, :unavailable}
       {:error, _none} -> {:error, :not_standing}
     end
   end
 
-  def inherited_grant(_athanor_id, _parent_execution_id), do: {:error, :not_standing}
+  def inherited_grant(_instance, _athanor_id, _parent_execution_id), do: {:error, :not_standing}
 
   defp admit(%__MODULE__{} = record, origin, grant, opts, payloads) do
     case Arca.Execution.admit(
+           record.instance,
            %{
              id: record.id,
              request_id: record.request_id,
@@ -562,7 +576,7 @@ defmodule Opus.Record do
                reservation: Keyword.get(opts, :reservation),
                payloads: payloads,
                grant: grant,
-               verify: &Sanctum.ExecutionStanding.verify/1
+               verify: &Sanctum.ExecutionStanding.verify(record.instance, &1)
              ],
              Keyword.take(opts, [
                :charge,
@@ -598,8 +612,9 @@ defmodule Opus.Record do
   defp stage(ctx, %__MODULE__{} = record, kind, bytes, class),
     do: Arca.ExecutionPayloads.stage(Sanctum.Context.actor(ctx), record.id, kind, bytes, class)
 
-  @doc "A fresh lease expiry from now."
-  def lease_until, do: Arca.ExecutionAttempts.lease_until()
+  @doc "A fresh lease expiry from now, by the clock of `instance`'s file."
+  @spec lease_until(Prima.Instance.t()) :: DateTime.t()
+  def lease_until(%Prima.Instance{} = instance), do: Arca.ExecutionAttempts.lease_until(instance)
 
   @doc """
   Renew the lease this attempt holds on its running execution.
@@ -612,11 +627,13 @@ defmodule Opus.Record do
   answer; the runner keeps working only while the lease it last held
   still holds.
   """
-  @spec renew_lease(String.t(), String.t()) :: {:ok, DateTime.t()} | :lost | :unavailable
-  def renew_lease(execution_id, attempt) when is_binary(execution_id) and is_binary(attempt) do
-    Arca.ExecutionAttempts.renew(attempt, lease_until(),
+  @spec renew_lease(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, DateTime.t()} | :lost | :unavailable
+  def renew_lease(%Prima.Instance{} = instance, execution_id, attempt)
+      when is_binary(execution_id) and is_binary(attempt) do
+    Arca.ExecutionAttempts.renew(instance, attempt, lease_until(instance),
       grant: :stored,
-      verify: &Sanctum.ExecutionStanding.verify/1
+      verify: &Sanctum.ExecutionStanding.verify(instance, &1)
     )
   rescue
     e ->
@@ -643,7 +660,7 @@ defmodule Opus.Record do
   (`write_started/3`), required; and `:grant`, the grant the run was
   admitted under (the attempt's stored stamp when absent). A completion
   commits only under a grant that stands
-  (`Sanctum.ExecutionStanding.verify/1`). One whose athanor was archived
+  (`Sanctum.ExecutionStanding.verify/2`). One whose athanor was archived
   while the run was in flight is never recorded as a success: its attempt
   closes `uncertain` and the row failed, since what the run did may
   already have happened, and the answer is `{:error, :not_standing}`.
@@ -674,17 +691,17 @@ defmodule Opus.Record do
                Map.put(close, :payloads, List.wrap(staged)),
                record.attempt,
                grant: grant,
-               verify: &Sanctum.ExecutionStanding.verify/1
+               verify: &Sanctum.ExecutionStanding.verify(ctx.instance, &1)
              ) do
           {:ok, execution} ->
-            questions_ended(record.athanor_id, execution)
+            questions_ended(record.instance, record.athanor_id, execution)
 
             :ok =
               publish(record, "execution.completed", execution.event_seq, %{
                 "status" => "completed",
                 "duration_ms" => record.duration_ms
               })
-              |> settled(execution)
+              |> settled(record, execution)
 
             {:ok, Arca.Execution.row_threads(execution)}
 
@@ -744,14 +761,14 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        questions_ended(record.athanor_id, execution)
+        questions_ended(record.instance, record.athanor_id, execution)
 
         publish(record, "execution.failed", execution.event_seq, %{
           "status" => "failed",
           "error" => message,
           "duration_ms" => record.duration_ms
         })
-        |> settled(execution)
+        |> settled(record, execution)
 
       _ ->
         :ok
@@ -785,14 +802,14 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        questions_ended(record.athanor_id, execution)
+        questions_ended(record.instance, record.athanor_id, execution)
 
         publish(record, "execution.result_lost", execution.event_seq, %{
           "status" => "failed",
           "error" => "result not retained",
           "duration_ms" => record.duration_ms
         })
-        |> settled(execution)
+        |> settled(record, execution)
 
       _ ->
         :ok
@@ -855,7 +872,7 @@ defmodule Opus.Record do
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
       {:ok, execution} ->
-        questions_ended(record.athanor_id, execution)
+        questions_ended(record.instance, record.athanor_id, execution)
 
         data =
           %{"status" => Atom.to_string(status), "error" => record.error}
@@ -863,7 +880,7 @@ defmodule Opus.Record do
 
         record
         |> publish("execution." <> Atom.to_string(status), execution.event_seq, data)
-        |> settled(execution)
+        |> settled(record, execution)
 
       {:error, reason} ->
         {:error, reason}
@@ -876,12 +893,12 @@ defmodule Opus.Record do
   each its `ref`, `user_id` and `deadline`, or the ended row whose
   `closed_questions` they are. A question whose own deadline has passed
   was ended by it and is `:expired`; any other was `:withdrawn`. Shared by
-  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/1`).
+  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`).
   """
-  @spec questions_ended(String.t(), [map()] | map()) :: :ok
-  def questions_ended(athanor_id, ended)
+  @spec questions_ended(Prima.Instance.t(), String.t(), [map()] | map()) :: :ok
+  def questions_ended(instance, athanor_id, ended)
 
-  def questions_ended(athanor_id, closed) when is_list(closed) do
+  def questions_ended(%Prima.Instance{} = instance, athanor_id, closed) when is_list(closed) do
     now = DateTime.utc_now()
 
     {expired, withdrawn} =
@@ -889,19 +906,19 @@ defmodule Opus.Record do
         DateTime.compare(deadline, now) != :gt
       end)
 
-    if expired != [], do: Sanctum.Questions.ended(athanor_id, expired, :expired)
-    if withdrawn != [], do: Sanctum.Questions.ended(athanor_id, withdrawn, :withdrawn)
+    if expired != [], do: Sanctum.Questions.ended(instance, athanor_id, expired, :expired)
+    if withdrawn != [], do: Sanctum.Questions.ended(instance, athanor_id, withdrawn, :withdrawn)
     :ok
   end
 
-  def questions_ended(athanor_id, %{} = execution),
-    do: questions_ended(athanor_id, Map.get(execution, :closed_questions, []))
+  def questions_ended(instance, athanor_id, %{} = execution),
+    do: questions_ended(instance, athanor_id, Map.get(execution, :closed_questions, []))
 
   # What follows a committed terminal write once the run's own event is
-  # out: the descendants it settled (`Opus.Dispatch.settled/1`). Answers
+  # out: the descendants it settled (`Opus.Dispatch.settled/2`). Answers
   # what the publication answered.
-  defp settled(published, execution) do
-    Opus.Dispatch.settled(execution.settled)
+  defp settled(published, record, execution) do
+    Opus.Dispatch.settled(record.instance, execution.settled)
     published
   end
 
@@ -1000,7 +1017,7 @@ defmodule Opus.Record do
 
         with :ok <- read_authorized(ctx, result),
              :ok <- in_chain(result, Keyword.get(opts, :chain)),
-             {:ok, record} <- from_row(result) do
+             {:ok, record} <- from_row(result, ctx.instance) do
           {:ok, hydrate_output(ctx, record)}
         end
     end
@@ -1015,7 +1032,7 @@ defmodule Opus.Record do
   @spec reread(t()) :: {:ok, t()} | {:error, term()}
   def reread(%__MODULE__{} = record) do
     ctx =
-      Sanctum.Context.internal(
+      Sanctum.Context.internal(record.instance,
         user_id: record.user_id,
         athanor_id: record.athanor_id,
         permissions: [:storage_read],
@@ -1084,7 +1101,7 @@ defmodule Opus.Record do
         |> Enum.map(&execution_to_map/1)
         |> Enum.filter(&(in_chain(&1, chain) == :ok))
         |> Enum.reduce_while({:ok, []}, fn result, {:ok, acc} ->
-          case from_row(result) do
+          case from_row(result, ctx.instance) do
             {:ok, record} -> {:cont, {:ok, [record | acc]}}
             {:error, _} = damaged -> {:halt, damaged}
           end
@@ -1120,8 +1137,9 @@ defmodule Opus.Record do
   # list of posts or SQL NULL; a row holding anything else is damaged,
   # refused `{:corrupt, {:execution, id}}` rather than read as something it
   # is not.
-  @spec from_row(map()) :: {:ok, t()} | {:error, {:corrupt, {:execution, String.t()}}}
-  defp from_row(result) when is_map(result) do
+  @spec from_row(map(), Prima.Instance.t()) ::
+          {:ok, t()} | {:error, {:corrupt, {:execution, String.t()}}}
+  defp from_row(result, %Prima.Instance{} = instance) when is_map(result) do
     with {:ok, status} <- parse_status(result.status),
          {:ok, kind} <- parse_kind(result[:kind]),
          {:ok, input} <- stored_json(result, :input),
@@ -1138,7 +1156,7 @@ defmodule Opus.Record do
         uncertain_posts: uncertain
       }
 
-      {:ok, record_of(result, status, kind, json, caller)}
+      {:ok, %{record_of(result, status, kind, json, caller) | instance: instance}}
     else
       :error ->
         Logger.error(
@@ -1433,7 +1451,7 @@ defmodule Opus.Record do
     # (scope: :athanor + the record's athanor) so the row lands in the
     # correct partition. Routed through the single server-internal builder
     # (auth_method: :system).
-    Sanctum.Context.internal(
+    Sanctum.Context.internal(record.instance,
       user_id: record.user_id,
       athanor_id: record.athanor_id,
       permissions: [],

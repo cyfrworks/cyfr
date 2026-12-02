@@ -43,6 +43,8 @@ defmodule PrismWeb.SetupLive do
   def mount(params, session, socket) do
     socket =
       socket
+      # The CYFR the route admitted, read where `connect_info` is readable.
+      |> assign(:instance, CyfrWeb.Ingress.instance!(socket))
       |> assign(:page_title, "Set up CYFR")
       |> assign(:browser_binding, session["_csrf_token"])
       |> assign(:client_ip, PrismWeb.AuthHelpers.socket_client_ip(socket))
@@ -62,7 +64,7 @@ defmodule PrismWeb.SetupLive do
   # sessionless step, so a stale cookie never keeps a person from setting
   # up.
   defp signed_in(socket, params, session) do
-    case session[to_string(CyfrWeb.ContextGuard.session_key())] do
+    case CyfrWeb.SessionCookie.token(session, socket.assigns.instance) do
       token when is_binary(token) and token != "" ->
         case CyfrWeb.ContextGuard.on_mount(:protected, params, session, socket) do
           {:cont, guarded} -> redirect(guarded, to: ~p"/")
@@ -77,7 +79,7 @@ defmodule PrismWeb.SetupLive do
   @impl true
   def handle_event("account_token", %{"token" => token}, %{assigns: %{step: :reading}} = socket)
       when is_binary(token) do
-    case Sanctum.Newcomer.setup_open(token) do
+    case Sanctum.Newcomer.setup_open(socket.assigns.instance, token) do
       :ok -> {:noreply, assign(socket, step: :open, token: token, error: nil)}
       {:error, :setup_closed} -> {:noreply, redirect(socket, to: ~p"/")}
       {:error, reason} -> {:noreply, assign(socket, :error, PrismWeb.Ops.error_message(reason))}
@@ -93,14 +95,17 @@ defmodule PrismWeb.SetupLive do
   # account pages with it.
   defp hop(%{assigns: %{step: :open, token: token}} = socket, page) do
     cond do
-      not Arca.ControlPlane.held?() ->
+      not Arca.ControlPlane.held?(socket.assigns.instance) ->
         assign(socket, :error, @not_owner)
 
       Prima.RateLimiter.check({:sign_in, socket.assigns.client_ip}, @starts, @window_ms) != :ok ->
         assign(socket, :error, @rate_limited)
 
       true ->
-        case Sanctum.SignIn.request(:sign_in, {:browser, socket.assigns.browser_binding},
+        case Sanctum.SignIn.request(
+               socket.assigns.instance,
+               :sign_in,
+               {:browser, socket.assigns.browser_binding},
                admission: {:setup, token},
                page: page,
                entry: socket.assigns.entry

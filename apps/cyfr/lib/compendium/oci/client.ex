@@ -97,7 +97,15 @@ defmodule Compendium.OCI.Client do
       # Cache manifest for future use, under the same key fetch_manifest
       # reads (a digest-pinned pull must never overwrite a tag entry).
       tag = ref.tag || ref.digest || "latest"
-      Cache.put_manifest(ref.registry, ref.repository, tag, manifest_json, manifest_digest)
+
+      Cache.put_manifest(
+        ctx.instance,
+        ref.registry,
+        ref.repository,
+        tag,
+        manifest_json,
+        manifest_digest
+      )
 
       result = %{
         status: "pulled",
@@ -367,7 +375,7 @@ defmodule Compendium.OCI.Client do
     tag = ref.tag || ref.digest || "latest"
 
     with {:ok, credential} <- Transport.credential_key(ctx, ref) do
-      case Cache.get_manifest(ref.registry, ref.repository, tag) do
+      case Cache.get_manifest(ctx.instance, ref.registry, ref.repository, tag) do
         {:ok, cached_manifest, cached_digest} ->
           if is_nil(ref.tag) and is_binary(ref.digest),
             do: cached_pin(ctx, ref, credential, cached_manifest),
@@ -398,7 +406,7 @@ defmodule Compendium.OCI.Client do
   defp revalidate_tag(ctx, ref, tag, credential, cached_manifest, cached_digest) do
     case head_manifest(ctx, ref, tag) do
       {:ok, remote_digest} when remote_digest == cached_digest ->
-        Cache.entitle(credential, ref.registry, ref.repository)
+        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
         {:ok, cached_manifest, cached_digest, []}
 
       {:ok, _remote_digest} ->
@@ -406,7 +414,8 @@ defmodule Compendium.OCI.Client do
         fetch_manifest_remote(ctx, ref, tag, credential)
 
       {:error, reason} = refused ->
-        if unreachable?(reason) and Cache.entitled?(credential, ref.registry, ref.repository) do
+        if unreachable?(reason) and
+             Cache.entitled?(ctx.instance, credential, ref.registry, ref.repository) do
           Logger.warning(
             "[Compendium.OCI.Client] Stale cache: registry unreachable for digest check, " <>
               "serving potentially stale manifest for #{ref.registry}/#{ref.repository}:#{tag}"
@@ -414,7 +423,7 @@ defmodule Compendium.OCI.Client do
 
           {:ok, cached_manifest, cached_digest, [stale: true]}
         else
-          refused(refused, credential, ref)
+          refused(ctx, refused, credential, ref)
         end
     end
   end
@@ -440,27 +449,27 @@ defmodule Compendium.OCI.Client do
   # The caller's entitlement to `ref`'s repository: the memo, or a HEAD of
   # the ref's manifest under the caller's credential.
   defp entitled(ctx, ref, credential) do
-    if Cache.entitled?(credential, ref.registry, ref.repository) do
+    if Cache.entitled?(ctx.instance, credential, ref.registry, ref.repository) do
       :ok
     else
       case head_manifest(ctx, ref, ref.tag || ref.digest || "latest") do
         {:ok, _digest} ->
-          Cache.entitle(credential, ref.registry, ref.repository)
+          Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
 
         {:error, _} = refused ->
-          refused(refused, credential, ref)
+          refused(ctx, refused, credential, ref)
       end
     end
   end
 
   # A registry that refused the credential takes its memo with it.
-  defp refused({:error, %Errors{reason: reason}} = refused, credential, ref)
+  defp refused(ctx, {:error, %Errors{reason: reason}} = refused, credential, ref)
        when reason in [:unauthorized, :not_found] do
-    Cache.forget_entitlement(credential, ref.registry, ref.repository)
+    Cache.forget_entitlement(ctx.instance, credential, ref.registry, ref.repository)
     refused
   end
 
-  defp refused(refused, _credential, _ref), do: refused
+  defp refused(_ctx, refused, _credential, _ref), do: refused
 
   # The registry could not be reached or answered with its own failure:
   # not the credential store (which never reached it) and not a refusal.
@@ -493,7 +502,7 @@ defmodule Compendium.OCI.Client do
           )
         end
 
-        Cache.entitle(credential, ref.registry, ref.repository)
+        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
 
         if ref.digest && computed != ref.digest do
           {:error, Errors.digest_mismatch(ref.digest, computed)}
@@ -502,7 +511,7 @@ defmodule Compendium.OCI.Client do
         end
 
       {:ok, status, _headers, body} ->
-        refused({:error, Errors.from_response(status, body, ref.registry)}, credential, ref)
+        refused(ctx, {:error, Errors.from_response(status, body, ref.registry)}, credential, ref)
 
       {:error, _} = error ->
         error
@@ -565,7 +574,7 @@ defmodule Compendium.OCI.Client do
           {:ok, binary()} | {:error, term()}
   defp fetch_blob(ctx, %Reference{} = ref, digest) do
     with {:ok, credential} <- Transport.credential_key(ctx, ref) do
-      case Cache.get_blob(digest) do
+      case Cache.get_blob(ctx.instance, digest) do
         {:ok, bytes} ->
           with :ok <- entitled(ctx, ref, credential), do: {:ok, bytes}
 
@@ -578,9 +587,9 @@ defmodule Compendium.OCI.Client do
   defp download_blob(ctx, ref, digest, credential) do
     case Blob.download(ctx, ref, digest) do
       {:ok, bytes} ->
-        Cache.entitle(credential, ref.registry, ref.repository)
+        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
 
-        case Cache.put_blob(digest, bytes) do
+        case Cache.put_blob(ctx.instance, digest, bytes) do
           :ok ->
             :ok
 
@@ -594,7 +603,7 @@ defmodule Compendium.OCI.Client do
 
       # A blob's 404 says nothing of the repository; a refused credential does.
       {:error, %Errors{reason: :unauthorized}} = refused ->
-        refused(refused, credential, ref)
+        refused(ctx, refused, credential, ref)
 
       {:error, _} = error ->
         error
@@ -1021,7 +1030,7 @@ defmodule Compendium.OCI.Client do
     # rule) remaps to the caller's claimed personal namespace; anything
     # else pushes under its own name.
     if Compendium.EntryPath.local_publisher?(cref.namespace) do
-      case Sanctum.Namespace.lookup_status(ctx.user_id) do
+      case Sanctum.Namespace.lookup_status(ctx.instance, ctx.user_id) do
         {:ok, slug} ->
           {:ok, slug}
 

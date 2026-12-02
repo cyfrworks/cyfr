@@ -75,7 +75,10 @@ defmodule Emissary.Web.TinctureDataControllerTest do
     own = Sanctum.Test.People.athanor!(user)
     issuer = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
     {:ok, session} = Sanctum.TestContext.create_session(issuer)
-    {:ok, source} = Sanctum.Caller.establish(session.token, entry: :loopback)
+
+    {:ok, source} =
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
     echo!(source)
 
     {:ok, source: source, session: session}
@@ -237,7 +240,7 @@ defmodule Emissary.Web.TinctureDataControllerTest do
 
   # A public tincture's address names its athanor by its route segment.
   defp address(ctx) do
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     Sanctum.Tenancy.Athanors.route_slug(athanor)
   end
 

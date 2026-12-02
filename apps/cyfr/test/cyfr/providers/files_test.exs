@@ -56,8 +56,11 @@ defmodule Cyfr.Providers.FilesTest do
 
     athanor = Sanctum.Test.People.athanor!(user)
 
+    instance = Arca.Test.SuiteBoot.instance()
+
     built =
       Context.build(
+        instance: instance,
         user_id: user.id,
         email: user.email,
         provider: "passkey",
@@ -70,7 +73,11 @@ defmodule Cyfr.Providers.FilesTest do
     {:ok, session} = Sanctum.TestContext.create_session(built)
 
     {:ok, ctx} =
-      Sanctum.Caller.establish(session.token, focus: athanor.id, refresh: false, entry: :loopback)
+      Sanctum.Caller.establish(instance, session.token,
+        focus: athanor.id,
+        refresh: false,
+        entry: :loopback
+      )
 
     %{user: user, athanor: athanor, ctx: ctx}
   end
@@ -195,7 +202,7 @@ defmodule Cyfr.Providers.FilesTest do
                "from" => from
              } = item
 
-      assert from == Sanctum.Tenancy.Users.public_name(other_ctx.user_id)
+      assert from == Sanctum.Tenancy.Users.public_name(other_ctx.instance, other_ctx.user_id)
       refute from =~ "@example.com"
       refute inspect(item) =~ other_ctx.user_id
     end
@@ -384,6 +391,7 @@ defmodule Cyfr.Providers.FilesTest do
   # An offer's transition as `Arca.FileOffers` emits it, per file.
   defp offered(kind, offer_id, from_ctx, to_ctx, filename) do
     :telemetry.execute([:cyfr, :arca, :file_offer, kind], %{system_time: 0}, %{
+      instance: from_ctx.instance,
       offer_id: offer_id,
       kind: kind,
       sender_user_id: from_ctx.user_id,

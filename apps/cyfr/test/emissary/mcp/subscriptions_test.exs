@@ -88,7 +88,11 @@ defmodule Emissary.MCP.SubscriptionsTest do
       assert Subscriptions.notification_for({:progress, %{}}) == :ignore
 
       progress =
-        Cyfr.Bus.Progress.new(Prima.Actor.in_athanor("ath_1"), {:pull, "p1"}, phase: :pulling)
+        Cyfr.Bus.Progress.new(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), "ath_1"),
+          {:pull, "p1"},
+          phase: :pulling
+        )
 
       assert Subscriptions.notification_for(progress) == :ignore
     end
@@ -256,7 +260,12 @@ defmodule Emissary.MCP.SubscriptionsStreamTest do
     {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
     own = Sanctum.Test.People.athanor!(user)
     ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
-    {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
+
+    {:ok, session} =
+      Sanctum.Session.create(ctx,
+        address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      )
+
     {:ok, ctx: ctx, session: session}
   end
 

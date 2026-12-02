@@ -9,7 +9,8 @@ defmodule Cyfr.NotSetUpNoticeTest do
   set. It never carries the token.
   """
 
-  # The setup token is process-wide configuration.
+  # The setup token is one of the suite's CYFR's values, which every test
+  # of it reads.
   use ExUnit.Case, async: false
 
   @token String.duplicate("5e", 32)
@@ -19,16 +20,26 @@ defmodule Cyfr.NotSetUpNoticeTest do
   end
 
   test "the notice names the setup link, never its token" do
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    instance = with_setup_token(@token)
 
-    assert Cyfr.Application.not_set_up_notice() ==
+    assert Cyfr.Application.not_set_up_notice(instance) ==
              "no one is set up on this CYFR yet. Its first person, who administers it, opens " <>
-               "the setup link `cyfr init` printed (#{Sanctum.shared_address()}/setup#…), or presses Open CYFR " <>
+               "the setup link `cyfr init` printed (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
                "in the CYFR app that set it up."
   end
 
   test "with no setup token, the notice says no one can set it up and what writes one" do
-    Prima.Test.Env.delete_app_env(:sanctum, :setup_token)
-    assert Cyfr.Application.not_set_up_notice() =~ "CYFR_SETUP_TOKEN is unset"
+    instance = with_setup_token(nil)
+    assert Cyfr.Application.not_set_up_notice(instance) =~ "CYFR_SETUP_TOKEN is unset"
+  end
+
+  # The suite's CYFR's values as its opening handed them over, with `token`
+  # as its setup token, and the values it had put back when the test ends.
+  defp with_setup_token(token) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, values} = Sanctum.Values.fetch(instance)
+    on_exit(fn -> :ok = Sanctum.open(instance, values) end)
+    :ok = Sanctum.open(instance, %{values | setup_token: token})
+    instance
   end
 end

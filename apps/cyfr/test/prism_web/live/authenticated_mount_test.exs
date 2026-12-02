@@ -25,7 +25,7 @@ defmodule PrismWeb.AuthenticatedMountTest do
     conn = log_in_user(conn, user)
     {view, _html} = mount_athanor(conn, "/settings")
 
-    {:ok, _} = Sanctum.Session.revoke_all_for_user(user.user_id)
+    {:ok, _} = Sanctum.Session.revoke_all_for_user(Arca.Test.SuiteBoot.instance(), user.user_id)
     assert_redirect(view, "/login")
   end
 
@@ -94,13 +94,16 @@ defmodule PrismWeb.AuthenticatedMountTest do
     assert html =~ "drawer-nav-aqua"
 
     # Dev: the full sidebar in the runtime's vocabulary.
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, row} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, row} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
     {view, _html} = mount_athanor(conn, "/settings")
     assert has_element?(view, "#nav-executions", "Executions")
 
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "lite"})
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
 
     {view, html} = mount_athanor(conn, "/settings")
     refute html =~ "nav-executions"
@@ -115,8 +118,10 @@ defmodule PrismWeb.AuthenticatedMountTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
     # Dev: the sidebar with every page (webhooks and enforcements included),
     # the live indicators, and the drawer for narrow screens.
@@ -126,8 +131,10 @@ defmodule PrismWeb.AuthenticatedMountTest do
     assert has_element?(view, "#drawer #drawer-nav-executions")
     assert render(find_live_child(view, "topbar")) =~ ~s(id="live-indicators")
 
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "lite"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
 
     # Lite: no sidebar link at all, the drawer holds the lite pages, and the
     # topbar carries no indicators — the drawer button is always shown.

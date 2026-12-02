@@ -44,7 +44,7 @@ defmodule CyfrWeb.Plugs.MCPOrigin do
       [origin | _] ->
         ingress = Sanctum.ClientIp.ingress(conn)
 
-        if valid_origin?(origin, Sanctum.address(ingress)) do
+        if valid_origin?(origin, Sanctum.address(CyfrWeb.Ingress.instance!(conn), ingress)) do
           conn
         else
           CyfrWeb.Ingress.log_refused_origin(

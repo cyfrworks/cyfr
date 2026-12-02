@@ -45,96 +45,106 @@ defmodule Cyfr.TelemetryBridgeTest do
   @athanor "ath_bridge"
   # Read against a person's own athanor (its own test below), so no case.
   @thread_archived [:cyfr, :arca, :thread, :archived]
-  @actor Prima.Actor.in_athanor(@athanor)
   @user "user_bridge"
   # A confirmation as the stream names it, and the secret its asker alone holds.
   @ref "cnr_RwUmgDNh5ufeCSEze6Mgzs_TKyc4u-HLi4RFA8i9XZ4"
   @secret "cnf_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+
+  # The suite's CYFR, which every event the bridge forwards names, and the
+  # actor of the athanor the cases are about.
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+  defp actor, do: Prima.Actor.in_athanor(instance(), @athanor)
 
   # Every bridged event: the metadata it is emitted with, the topic its
   # message lands on and the message it must be.
   defp cases do
     tenant = %{athanor_id: @athanor}
 
-    [
-      {[:cyfr, :opus, :execute, :start], Map.put(tenant, :execution_id, "e1"),
-       Bus.executions(@actor), {Execution, %{kind: :started, execution_id: "e1"}}},
-      {[:cyfr, :opus, :execute, :stop], Map.merge(tenant, %{execution_id: "e1", duration_ms: 3}),
-       Bus.executions(@actor), {Execution, %{kind: :completed, duration_ms: 3}}},
-      {[:cyfr, :opus, :execute, :exception], Map.merge(tenant, %{error: "boom"}),
-       Bus.executions(@actor),
-       {Execution, %{kind: :failed, error: %{class: :internal, cause: :failed}}}},
-      {[:cyfr, :emissary, :request], Map.put(tenant, :method, "tools/call"), Bus.requests(@actor),
-       {Request, %{kind: :logged, method: "tools/call"}}},
-      {[:cyfr, :sanctum, :policy, :decision], Map.put(tenant, :decision, "denied"),
-       Bus.enforcement(@actor), {PolicyDecision, %{kind: :changed, decision: "denied"}}},
-      {[:cyfr, :locus, :build, :start], Map.put(tenant, :build_id, "b1"), Bus.builds(@actor),
-       {Build, %{kind: :started, build_id: "b1"}}},
-      {[:cyfr, :locus, :build, :progress], Map.put(tenant, :phase, :compiling),
-       Bus.builds(@actor), {Build, %{kind: :progress, phase: :compiling}}},
-      {[:cyfr, :locus, :build, :stop], Map.put(tenant, :status, :ok), Bus.builds(@actor),
-       {Build, %{kind: :stopped, status: :ok}}},
-      {[:cyfr, :schedules, :fired], Map.merge(tenant, %{schedule_id: "s1", kind: "schedule"}),
-       Bus.schedule_runs(@actor), {ScheduleRun, %{kind: :fired, schedule_id: "s1"}}},
-      {[:cyfr, :schedules, :failed], Map.merge(tenant, %{schedule_id: "s1", kind: "schedule"}),
-       Bus.schedule_runs(@actor), {ScheduleRun, %{kind: :failed, schedule_id: "s1"}}},
-      # A schedule's completed run settles its failing on its person's own
-      # attention topic (`Cyfr.Providers.AttentionTest` holds every kind).
-      {[:cyfr, :schedules, :completed],
-       Map.merge(tenant, %{schedule_id: "s1", kind: "schedule", user_id: @user}),
-       Bus.attention(@actor, @user),
-       {Attention, %{kind: :removed, id: "s1", label: nil, outcome: :resolved}}},
-      {[:cyfr, :compendium, :entry, :install], Map.put(tenant, :name, "c"), Bus.entries(@actor),
-       {Entries, %{kind: :installed, name: "c"}}},
-      {[:cyfr, :compendium, :entry, :remove], Map.put(tenant, :name, "c"), Bus.entries(@actor),
-       {Entries, %{kind: :removed, name: "c"}}},
-      {[:cyfr, :compendium, :entry, :push], tenant, Bus.entries(@actor),
-       {Entries, %{kind: :pushed}}},
-      {[:cyfr, :sanctum, :consent, :changed], Map.put(tenant, :source_ref, "t:local.board"),
-       Bus.entries(@actor), {Entries, %{kind: :changed, ref: "t:local.board", name: "board"}}},
-      {[:cyfr, :opus, :tincture, :invoke, :start], Map.put(tenant, :request_id, "r1"),
-       Bus.tinctures(@actor), {Tinctures, %{kind: :invoke_started, request_id: "r1"}}},
-      {[:cyfr, :opus, :tincture, :invoke, :stop], Map.put(tenant, :status, :error),
-       Bus.tinctures(@actor), {Tinctures, %{kind: :invoke_stopped, status: :error}}},
-      {[:cyfr, :sanctum, :notify], Map.merge(tenant, %{kind: :athanor_changed, payload: %{}}),
-       Bus.notify(@actor), {Notify, %{athanor_id: @athanor, kind: :athanor_changed}}},
-      {[:cyfr, :sanctum, :caller, :invalidated], %{hash: "key_1"},
-       Bus.caller_invalidated_global(), {CallerInvalidated, %{session_key: "key_1"}}},
-      {[:cyfr, :sanctum, :session, :created], %{}, Bus.sessions(), {Session, %{kind: :created}}},
-      {[:cyfr, :sanctum, :sessions, :revoked],
-       %{user_id: @user, reason: :denied, session_keys: ["key_1"]}, Bus.sessions(),
-       {Session, %{kind: :revoked, user_id: @user, reason: :denied, session_keys: ["key_1"]}}},
-      {[:cyfr, :sanctum, :frame_credential, :changed],
-       %{user_id: @user, credential_id: "fcr_1", change: :suspended},
-       Bus.frame_credentials(@user),
-       {FrameCredential, %{kind: :suspended, user_id: @user, id: "fcr_1"}}},
-      {[:cyfr, :sanctum, :shared_thread, :changed], %{thread_id: "sth_1", user_ids: [@user]},
-       Bus.shared_threads(@user),
-       {SharedThreadChanged, %{kind: :changed, user_id: @user, thread_id: "sth_1"}}},
-      {[:cyfr, :sanctum, :shared_thread, :posted], %{thread_id: "sth_1", user_ids: [@user]},
-       Bus.shared_threads(@user),
-       {SharedThreadChanged, %{kind: :posted, user_id: @user, thread_id: "sth_1"}}},
-      {[:cyfr, :sanctum, :shared_thread, :read], %{thread_id: "sth_1", user_ids: [@user]},
-       Bus.shared_threads(@user),
-       {SharedThreadChanged, %{kind: :read, user_id: @user, thread_id: "sth_1"}}},
-      {[:cyfr, :sanctum, :vault, :entry_changed],
-       Map.merge(tenant, %{entry_id: "v1", verb: :rotate, meta: %{name: "k"}}),
-       Bus.vault_changed(@actor),
-       {VaultEntryChanged, %{kind: :rotate, entry_id: "v1", name: "k"}}},
-      {[:cyfr, :sanctum, :athanor, :archived], tenant, Bus.athanor_archived_global(),
-       {AthanorArchived, %{athanor_id: @athanor}}},
-      {[:cyfr, :sanctum, :api_keys, :changed], tenant, Bus.api_keys(@actor),
-       {ApiKeys, %{kind: :changed}}},
-      {[:cyfr, :sanctum, :webhooks, :changed], tenant, Bus.webhooks(@actor),
-       {Webhooks, %{kind: :changed}}},
-      # A path under data/ is read as it stands when its message is
-      # delivered (`Cyfr.Providers.FilesTest` holds a file and an offer).
-      {[:cyfr, :arca, :file, :changed], Map.put(tenant, :path, "data/gone.txt"),
-       Bus.files(@actor), {FileListed, %{kind: :removed, id: "data/gone.txt", name: nil}}}
-    ] ++
-      confirmation_cases(tenant) ++
-      question_cases(tenant) ++
-      share_cases() ++ file_offer_cases()
+    cases =
+      [
+        {[:cyfr, :opus, :execute, :start], Map.put(tenant, :execution_id, "e1"),
+         Bus.executions(actor()), {Execution, %{kind: :started, execution_id: "e1"}}},
+        {[:cyfr, :opus, :execute, :stop],
+         Map.merge(tenant, %{execution_id: "e1", duration_ms: 3}), Bus.executions(actor()),
+         {Execution, %{kind: :completed, duration_ms: 3}}},
+        {[:cyfr, :opus, :execute, :exception], Map.merge(tenant, %{error: "boom"}),
+         Bus.executions(actor()),
+         {Execution, %{kind: :failed, error: %{class: :internal, cause: :failed}}}},
+        {[:cyfr, :emissary, :request], Map.put(tenant, :method, "tools/call"),
+         Bus.requests(actor()), {Request, %{kind: :logged, method: "tools/call"}}},
+        {[:cyfr, :sanctum, :policy, :decision], Map.put(tenant, :decision, "denied"),
+         Bus.enforcement(actor()), {PolicyDecision, %{kind: :changed, decision: "denied"}}},
+        {[:cyfr, :locus, :build, :start], Map.put(tenant, :build_id, "b1"), Bus.builds(actor()),
+         {Build, %{kind: :started, build_id: "b1"}}},
+        {[:cyfr, :locus, :build, :progress], Map.put(tenant, :phase, :compiling),
+         Bus.builds(actor()), {Build, %{kind: :progress, phase: :compiling}}},
+        {[:cyfr, :locus, :build, :stop], Map.put(tenant, :status, :ok), Bus.builds(actor()),
+         {Build, %{kind: :stopped, status: :ok}}},
+        {[:cyfr, :schedules, :fired], Map.merge(tenant, %{schedule_id: "s1", kind: "schedule"}),
+         Bus.schedule_runs(actor()), {ScheduleRun, %{kind: :fired, schedule_id: "s1"}}},
+        {[:cyfr, :schedules, :failed], Map.merge(tenant, %{schedule_id: "s1", kind: "schedule"}),
+         Bus.schedule_runs(actor()), {ScheduleRun, %{kind: :failed, schedule_id: "s1"}}},
+        # A schedule's completed run settles its failing on its person's own
+        # attention topic (`Cyfr.Providers.AttentionTest` holds every kind).
+        {[:cyfr, :schedules, :completed],
+         Map.merge(tenant, %{schedule_id: "s1", kind: "schedule", user_id: @user}),
+         Bus.attention(actor(), @user),
+         {Attention, %{kind: :removed, id: "s1", label: nil, outcome: :resolved}}},
+        {[:cyfr, :compendium, :entry, :install], Map.put(tenant, :name, "c"),
+         Bus.entries(actor()), {Entries, %{kind: :installed, name: "c"}}},
+        {[:cyfr, :compendium, :entry, :remove], Map.put(tenant, :name, "c"), Bus.entries(actor()),
+         {Entries, %{kind: :removed, name: "c"}}},
+        {[:cyfr, :compendium, :entry, :push], tenant, Bus.entries(actor()),
+         {Entries, %{kind: :pushed}}},
+        {[:cyfr, :sanctum, :consent, :changed], Map.put(tenant, :source_ref, "t:local.board"),
+         Bus.entries(actor()), {Entries, %{kind: :changed, ref: "t:local.board", name: "board"}}},
+        {[:cyfr, :opus, :tincture, :invoke, :start], Map.put(tenant, :request_id, "r1"),
+         Bus.tinctures(actor()), {Tinctures, %{kind: :invoke_started, request_id: "r1"}}},
+        {[:cyfr, :opus, :tincture, :invoke, :stop], Map.put(tenant, :status, :error),
+         Bus.tinctures(actor()), {Tinctures, %{kind: :invoke_stopped, status: :error}}},
+        {[:cyfr, :sanctum, :notify], Map.merge(tenant, %{kind: :athanor_changed, payload: %{}}),
+         Bus.notify(actor()), {Notify, %{athanor_id: @athanor, kind: :athanor_changed}}},
+        {[:cyfr, :sanctum, :caller, :invalidated], %{hash: "key_1"},
+         Bus.caller_invalidated_global(), {CallerInvalidated, %{session_key: "key_1"}}},
+        {[:cyfr, :sanctum, :session, :created], %{}, Bus.sessions(),
+         {Session, %{kind: :created}}},
+        {[:cyfr, :sanctum, :sessions, :revoked],
+         %{user_id: @user, reason: :denied, session_keys: ["key_1"]}, Bus.sessions(),
+         {Session, %{kind: :revoked, user_id: @user, reason: :denied, session_keys: ["key_1"]}}},
+        {[:cyfr, :sanctum, :frame_credential, :changed],
+         %{user_id: @user, credential_id: "fcr_1", change: :suspended},
+         Bus.frame_credentials(@user),
+         {FrameCredential, %{kind: :suspended, user_id: @user, id: "fcr_1"}}},
+        {[:cyfr, :sanctum, :shared_thread, :changed], %{thread_id: "sth_1", user_ids: [@user]},
+         Bus.shared_threads(@user),
+         {SharedThreadChanged, %{kind: :changed, user_id: @user, thread_id: "sth_1"}}},
+        {[:cyfr, :sanctum, :shared_thread, :posted], %{thread_id: "sth_1", user_ids: [@user]},
+         Bus.shared_threads(@user),
+         {SharedThreadChanged, %{kind: :posted, user_id: @user, thread_id: "sth_1"}}},
+        {[:cyfr, :sanctum, :shared_thread, :read], %{thread_id: "sth_1", user_ids: [@user]},
+         Bus.shared_threads(@user),
+         {SharedThreadChanged, %{kind: :read, user_id: @user, thread_id: "sth_1"}}},
+        {[:cyfr, :sanctum, :vault, :entry_changed],
+         Map.merge(tenant, %{entry_id: "v1", verb: :rotate, meta: %{name: "k"}}),
+         Bus.vault_changed(actor()),
+         {VaultEntryChanged, %{kind: :rotate, entry_id: "v1", name: "k"}}},
+        {[:cyfr, :sanctum, :athanor, :archived], tenant, Bus.athanor_archived_global(),
+         {AthanorArchived, %{athanor_id: @athanor}}},
+        {[:cyfr, :sanctum, :api_keys, :changed], tenant, Bus.api_keys(actor()),
+         {ApiKeys, %{kind: :changed}}},
+        {[:cyfr, :sanctum, :webhooks, :changed], tenant, Bus.webhooks(actor()),
+         {Webhooks, %{kind: :changed}}},
+        # A path under data/ is read as it stands when its message is
+        # delivered (`Cyfr.Providers.FilesTest` holds a file and an offer).
+        {[:cyfr, :arca, :file, :changed], Map.put(tenant, :path, "data/gone.txt"),
+         Bus.files(actor()), {FileListed, %{kind: :removed, id: "data/gone.txt", name: nil}}}
+      ] ++
+        confirmation_cases(tenant) ++
+        question_cases(tenant) ++
+        share_cases() ++ file_offer_cases()
+
+    for {event, metadata, topic, expected} <- cases,
+        do: {event, Map.put(metadata, :instance, instance()), topic, expected}
   end
 
   # A share's durable changes, each on the one global topic as its share
@@ -182,7 +192,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       })
 
     for kind <- [:opened, :confirmed, :consumed, :cancelled, :voided, :expired] do
-      {[:cyfr, :sanctum, :confirmation, kind], metadata, Bus.prompts(@actor, @user),
+      {[:cyfr, :sanctum, :confirmation, kind], metadata, Bus.prompts(actor(), @user),
        {Prompt,
         %{
           kind: :confirmation,
@@ -208,15 +218,15 @@ defmodule Cyfr.TelemetryBridgeTest do
       })
 
     for fact <- [:opened, :answered, :expired, :withdrawn] do
-      {[:cyfr, :sanctum, :question, fact], metadata, Bus.prompts(@actor, @user),
+      {[:cyfr, :sanctum, :question, fact], metadata, Bus.prompts(actor(), @user),
        {Prompt, %{kind: :question, fact: fact, ref: "q_case", expires_at: expires_at}}}
     end
   end
 
   defp listen(topic) do
     case topic do
-      "tenant:" <> _ -> :ok = Bus.subscribe(@actor, topic)
-      _global -> :ok = Bus.subscribe_global(topic)
+      "tenant:" <> _ -> :ok = Bus.subscribe(actor(), topic)
+      _global -> :ok = Bus.subscribe_global(instance(), topic)
     end
   end
 
@@ -231,10 +241,11 @@ defmodule Cyfr.TelemetryBridgeTest do
   # one a message came by.
   defp relay(topic) do
     test = self()
+    instance = instance()
 
     pid =
       spawn(fn ->
-        :ok = Bus.subscribe_global(topic)
+        :ok = Bus.subscribe_global(instance, topic)
         send(test, {:relaying, topic})
         relay_loop(test, topic)
       end)
@@ -311,7 +322,7 @@ defmodule Cyfr.TelemetryBridgeTest do
         Sanctum.Test.People.linked(%{id: "bridge-archive", provider: "local", verified: true})
 
       athanor = Sanctum.Test.People.athanor!(user)
-      actor = Prima.Actor.in_athanor(athanor.id)
+      actor = Prima.Actor.in_athanor(instance(), athanor.id)
       {:ok, daily} = Arca.ThreadStorage.daily(actor, ~D[2026-01-02])
       :ok = Bus.subscribe(actor, Bus.threads(actor, user.id))
 
@@ -321,6 +332,7 @@ defmodule Cyfr.TelemetryBridgeTest do
 
       # Read when delivered: a thread gone by then is told nothing.
       :telemetry.execute(@thread_archived, %{count: 1}, %{
+        instance: instance(),
         athanor_id: athanor.id,
         thread_id: "thread_gone"
       })
@@ -329,9 +341,10 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "a root's completion and failure reach the notify topic; a child's do not" do
-      listen(Bus.notify(@actor))
+      listen(Bus.notify(actor()))
 
       :telemetry.execute([:cyfr, :opus, :execute, :stop], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         execution_id: "root",
         reference: "r:local.x:1.0.0"
@@ -340,6 +353,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       assert_receive %Notify{kind: :execution_finished, payload: %{execution_id: "root"}}
 
       :telemetry.execute([:cyfr, :opus, :execute, :exception], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         execution_id: "child",
         parent_execution_id: "root"
@@ -349,10 +363,11 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "a vault change reaches the athanor's topic and the global one" do
-      listen(Bus.vault_changed(@actor))
+      listen(Bus.vault_changed(actor()))
       listen(Bus.vault_changed_global())
 
       :telemetry.execute([:cyfr, :sanctum, :vault, :entry_changed], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         entry_id: "v2",
         verb: :rename,
@@ -367,6 +382,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       listen(Bus.shares())
 
       :telemetry.execute([:cyfr, :sanctum, :share, :audience], %{count: 1}, %{
+        instance: instance(),
         share_id: "shr_audience",
         kind: :audience,
         user_id: @user,
@@ -378,7 +394,12 @@ defmodule Cyfr.TelemetryBridgeTest do
 
       assert_receive %ShareChanged{} = heard
 
-      assert Map.from_struct(heard) == %{kind: :audience, share_id: "shr_audience"}
+      assert Map.from_struct(heard) == %{
+               instance: instance(),
+               kind: :audience,
+               share_id: "shr_audience"
+             }
+
       refute inspect(heard) =~ "sk-share"
       refute inspect(heard) =~ @user
       refute inspect(heard) =~ "ath_traders"
@@ -394,9 +415,9 @@ defmodule Cyfr.TelemetryBridgeTest do
       event = [:cyfr, :sanctum, :share, :revoked]
 
       for metadata <- [
-            %{kind: :revoked},
-            %{share_id: "", kind: :revoked},
-            %{share_id: "shr_1", kind: :caps}
+            %{instance: instance(), kind: :revoked},
+            %{instance: instance(), share_id: "", kind: :revoked},
+            %{instance: instance(), share_id: "shr_1", kind: :caps}
           ] do
         :telemetry.execute(event, %{count: 1}, metadata)
         assert_receive {:dropped, %{count: 1}, %{event: ^event}}
@@ -411,6 +432,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       for person <- people, do: relay(Bus.file_offers(person))
 
       metadata = %{
+        instance: instance(),
         offer_id: "ofr_both",
         sender_user_id: "usr_sender",
         recipient_user_id: "usr_recipient",
@@ -420,7 +442,13 @@ defmodule Cyfr.TelemetryBridgeTest do
       }
 
       expected = fn kind ->
-        %{offer_id: "ofr_both", kind: kind, from_user_id: "usr_sender", filename: "q3.csv"}
+        %{
+          instance: instance(),
+          offer_id: "ofr_both",
+          kind: kind,
+          from_user_id: "usr_sender",
+          filename: "q3.csv"
+        }
       end
 
       for kind <- [:offered, :accepted, :declined, :withdrawn, :expired] do
@@ -461,6 +489,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       event = [:cyfr, :arca, :file_offer, :offered]
 
       complete = %{
+        instance: instance(),
         offer_id: "ofr_drop",
         kind: :offered,
         sender_user_id: "usr_sender",
@@ -484,6 +513,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       listen(Bus.platform_notify())
 
       :telemetry.execute([:cyfr, :sanctum, :notify], %{}, %{
+        instance: instance(),
         athanor_id: nil,
         kind: :allowlist_changed,
         payload: %{}
@@ -493,10 +523,11 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "a cancel reaches the executions topic as a cancel, and the notify topic not at all" do
-      listen(Bus.executions(@actor))
-      listen(Bus.notify(@actor))
+      listen(Bus.executions(actor()))
+      listen(Bus.notify(actor()))
 
       record = %Opus.Record{
+        instance: instance(),
         id: "exec_cancelled",
         athanor_id: @athanor,
         user_id: @user,
@@ -524,11 +555,12 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "a failure carries the class its record keeps, its sentence never, and its times" do
-      listen(Bus.executions(@actor))
+      listen(Bus.executions(actor()))
 
       record =
         Opus.Record.fail(
           %Opus.Record{
+            instance: instance(),
             id: "exec_timed_out",
             athanor_id: @athanor,
             user_id: @user,
@@ -553,11 +585,12 @@ defmodule Cyfr.TelemetryBridgeTest do
 
   describe "a run of a schedule or a feed" do
     test "a schedule's fire carries its occurrence and due time, and only the fields the payload names" do
-      listen(Bus.schedule_runs(@actor))
-      listen(Bus.feed_runs(@actor))
+      listen(Bus.schedule_runs(actor()))
+      listen(Bus.feed_runs(actor()))
       due = ~U[2026-10-27 09:00:00.000000Z]
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         schedule_id: "s_due",
         kind: "schedule",
@@ -575,6 +608,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       assert run.revision == DateTime.to_unix(run.at, :microsecond)
 
       assert Map.drop(Map.from_struct(run), [:revision, :at]) == %{
+               instance: instance(),
                athanor_id: @athanor,
                kind: :fired,
                schedule_id: "s_due",
@@ -588,11 +622,12 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "a feed's fire and failure ride the feeds' runs, never the schedules', and its failure keeps its notify notice" do
-      listen(Bus.schedule_runs(@actor))
-      listen(Bus.feed_runs(@actor))
-      listen(Bus.notify(@actor))
+      listen(Bus.schedule_runs(actor()))
+      listen(Bus.feed_runs(actor()))
+      listen(Bus.notify(actor()))
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         schedule_id: "feed_btc",
         kind: "feed",
@@ -603,6 +638,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       assert_receive %FeedRun{kind: :fired, binding: "feed_btc", occurrence_id: "occ_f"}
 
       :telemetry.execute([:cyfr, :schedules, :failed], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         schedule_id: "feed_btc",
         kind: "feed",
@@ -615,11 +651,12 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "a run whose row kind is not named reaches neither topic, and is counted as dropped" do
-      listen(Bus.schedule_runs(@actor))
-      listen(Bus.feed_runs(@actor))
+      listen(Bus.schedule_runs(actor()))
+      listen(Bus.feed_runs(actor()))
       count_drops(self())
 
       :telemetry.execute([:cyfr, :schedules, :fired], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         schedule_id: "s_unknown"
       })
@@ -633,21 +670,25 @@ defmodule Cyfr.TelemetryBridgeTest do
   describe "what the bridge does not forward" do
     test "a tenant event that names no athanor is dropped and counted" do
       count_drops(self())
-      listen(Bus.executions(@actor))
+      listen(Bus.executions(actor()))
 
-      :telemetry.execute([:cyfr, :opus, :execute, :start], %{}, %{execution_id: "nowhere"})
+      :telemetry.execute([:cyfr, :opus, :execute, :start], %{}, %{
+        instance: instance(),
+        execution_id: "nowhere"
+      })
 
       assert_receive {:dropped, %{count: 1}, %{event: [:cyfr, :opus, :execute, :start]}}
       refute_receive %Execution{}, 100
     end
 
     test "an arbitrary error term reaches no payload, only its class and the fixed sentence" do
-      listen(Bus.schedule_runs(@actor))
-      listen(Bus.notify(@actor))
-      listen(Bus.executions(@actor))
+      listen(Bus.schedule_runs(actor()))
+      listen(Bus.notify(actor()))
+      listen(Bus.executions(actor()))
       secret = {:shutdown, %{token: "sk-live-bridge"}}
 
       :telemetry.execute([:cyfr, :schedules, :failed], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         schedule_id: "s_err",
         kind: "schedule",
@@ -660,6 +701,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       assert_receive %Notify{kind: :schedule_failed, payload: %{reason: ^unconfirmed}}
 
       :telemetry.execute([:cyfr, :opus, :execute, :exception], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         execution_id: "e_err",
         parent_execution_id: "p",
@@ -670,9 +712,10 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "an authorization reason is classed by its own vocabulary" do
-      listen(Bus.schedule_runs(@actor))
+      listen(Bus.schedule_runs(actor()))
 
       :telemetry.execute([:cyfr, :schedules, :failed], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         schedule_id: "s_denied",
         kind: "schedule",
@@ -683,9 +726,10 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "metadata a payload does not name is not carried" do
-      listen(Bus.requests(@actor))
+      listen(Bus.requests(actor()))
 
       :telemetry.execute([:cyfr, :emissary, :request], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         method: "tools/call",
         authorization: "Bearer sk-live"
@@ -696,10 +740,11 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "a confirmation reaches its own person alone, with no operation, argument or preview" do
-      listen(Bus.prompts(@actor, @user))
-      listen(Bus.prompts(@actor, "user_other"))
+      listen(Bus.prompts(actor(), @user))
+      listen(Bus.prompts(actor(), "user_other"))
 
       :telemetry.execute([:cyfr, :sanctum, :confirmation, :opened], %{count: 1}, %{
+        instance: instance(),
         athanor_id: @athanor,
         user_id: @user,
         ref: @ref,
@@ -723,7 +768,7 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "Sanctum's announcement of a confirmation is what the bridge carries, fact by fact" do
-      listen(Bus.prompts(@actor, @user))
+      listen(Bus.prompts(actor(), @user))
       expires_at = ~U[2026-09-30 12:05:00Z]
 
       fields = %{
@@ -734,7 +779,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       }
 
       for fact <- Prompt.facts(:confirmation) do
-        :ok = Sanctum.Telemetry.confirmation(fact, @athanor, @user, fields)
+        :ok = Sanctum.Telemetry.confirmation(instance(), fact, @athanor, @user, fields)
 
         assert_receive %Prompt{
           kind: :confirmation,
@@ -746,15 +791,16 @@ defmodule Cyfr.TelemetryBridgeTest do
       end
 
       assert_raise FunctionClauseError, fn ->
-        Sanctum.Telemetry.confirmation(:approved, @athanor, @user, fields)
+        Sanctum.Telemetry.confirmation(instance(), :approved, @athanor, @user, fields)
       end
     end
 
     test "a reagent's question reaches its own person alone, with no summary or operation" do
-      listen(Bus.prompts(@actor, @user))
-      listen(Bus.prompts(@actor, "user_other"))
+      listen(Bus.prompts(actor(), @user))
+      listen(Bus.prompts(actor(), "user_other"))
 
       :telemetry.execute([:cyfr, :sanctum, :question, :opened], %{count: 1}, %{
+        instance: instance(),
         athanor_id: @athanor,
         user_id: @user,
         ref: "q_bridge",
@@ -773,7 +819,7 @@ defmodule Cyfr.TelemetryBridgeTest do
     end
 
     test "Sanctum's announcement of a question is what the bridge carries, fact by fact" do
-      listen(Bus.prompts(@actor, @user))
+      listen(Bus.prompts(actor(), @user))
       expires_at = ~U[2026-09-30 12:05:00Z]
 
       for fact <- Prompt.facts(:question) do
@@ -787,7 +833,7 @@ defmodule Cyfr.TelemetryBridgeTest do
             },
             else: %{ref: "q_facts", expires_at: expires_at}
 
-        :ok = Sanctum.Telemetry.question(fact, @athanor, @user, fields)
+        :ok = Sanctum.Telemetry.question(instance(), fact, @athanor, @user, fields)
 
         assert_receive %Prompt{
           kind: :question,
@@ -803,6 +849,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       count_drops(self())
 
       :telemetry.execute([:cyfr, :sanctum, :confirmation, :opened], %{count: 1}, %{
+        instance: instance(),
         athanor_id: @athanor,
         ref: @ref
       })
@@ -813,10 +860,11 @@ defmodule Cyfr.TelemetryBridgeTest do
 
   describe "resilience" do
     test "a publish that raises never detaches the handler, and the next event still arrives" do
-      listen(Bus.notify(@actor))
+      listen(Bus.notify(actor()))
 
       # A kind the notify topic does not have: the payload refuses it mid-publish.
       :telemetry.execute([:cyfr, :sanctum, :notify], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         kind: :not_a_kind,
         payload: %{}
@@ -824,6 +872,7 @@ defmodule Cyfr.TelemetryBridgeTest do
 
       # A payload that is not a map: a function clause that does not match.
       :telemetry.execute([:cyfr, :sanctum, :notify], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         kind: :athanor_changed,
         payload: :not_a_map
@@ -834,6 +883,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       assert handler in ids
 
       :telemetry.execute([:cyfr, :sanctum, :notify], %{}, %{
+        instance: instance(),
         athanor_id: @athanor,
         kind: :athanor_changed,
         payload: %{}
@@ -847,7 +897,7 @@ defmodule Cyfr.TelemetryBridgeTest do
                Cyfr.TelemetryBridge.handle_event(
                  [:cyfr, :sanctum, :api_keys, :changed],
                  %{},
-                 %{athanor_id: 42},
+                 %{instance: instance(), athanor_id: 42},
                  nil
                )
     end
@@ -917,7 +967,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       topic = Bus.shares()
       share_id = share.id
       assert_receive {:heard, ^topic, %ShareChanged{share_id: ^share_id} = heard}, 1_000
-      assert Map.from_struct(heard) == %{kind: :revoked, share_id: share_id}
+      assert Map.from_struct(heard) == %{instance: instance(), kind: :revoked, share_id: share_id}
       refute_receive {:heard, ^topic, %ShareChanged{share_id: ^share_id}}, 100
     end
   end
@@ -940,6 +990,7 @@ defmodule Cyfr.TelemetryBridgeTest do
       for person <- people ++ ["usr_thread_other"], do: relay(Bus.shared_threads(person))
 
       :telemetry.execute([:cyfr, :sanctum, :shared_thread, :changed], %{count: 1}, %{
+        instance: instance(),
         thread_id: "sth_bridge",
         user_ids: people
       })
@@ -949,6 +1000,7 @@ defmodule Cyfr.TelemetryBridgeTest do
         assert_receive {:heard, ^topic, heard}
 
         assert heard == %Cyfr.Bus.SharedThreadChanged{
+                 instance: instance(),
                  kind: :changed,
                  user_id: person,
                  thread_id: "sth_bridge"
@@ -968,13 +1020,13 @@ defmodule Cyfr.TelemetryBridgeTest do
     test "is published, after its write commits, on the own topic of the person it seats" do
       alice = Cyfr.Test.ShareFixtures.person!("Alice").user.id
       bob = Cyfr.Test.ShareFixtures.person!("Bob").user.id
-      {:ok, thread} = Sanctum.SharedThreads.create(alice, "Plans")
+      {:ok, thread} = Sanctum.SharedThreads.create(instance(), alice, "Plans")
       thread_id = thread.id
 
       topic = Bus.shared_threads(bob)
       relay(topic)
 
-      assert {:ok, :added} = Sanctum.SharedThreads.add(alice, thread_id, user_id: bob)
+      assert {:ok, :added} = Sanctum.SharedThreads.add(instance(), alice, thread_id, user_id: bob)
 
       assert_receive {:heard, ^topic,
                       %Cyfr.Bus.SharedThreadChanged{

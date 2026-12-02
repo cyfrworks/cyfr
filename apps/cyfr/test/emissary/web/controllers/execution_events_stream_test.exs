@@ -26,6 +26,7 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
   defp admit!(ctx) do
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.sse:0.1.0",
@@ -42,7 +43,10 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
 
   defp durable!(exec, type, data) do
     {:ok, row} =
-      Arca.ExecutionEvents.append(Prima.Actor.in_athanor(exec.athanor_id), exec.id, type,
+      Arca.ExecutionEvents.append(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), exec.athanor_id),
+        exec.id,
+        type,
         data: data
       )
 
@@ -209,7 +213,12 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
       {person, user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:api))
       own = Sanctum.Test.People.athanor!(user)
       ctx = Sanctum.TestContext.issuer!(%{person | athanor_id: own.id})
-      {:ok, session} = Sanctum.Session.create(ctx, address: Sanctum.private_address())
+
+      {:ok, session} =
+        Sanctum.Session.create(ctx,
+          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       {:ok, session: session, person: ctx, exec: admit!(ctx)}
     end
 
@@ -235,7 +244,9 @@ defmodule Emissary.Web.ExecutionEventsStreamTest do
       task = bearer_stream(conn, exec, session.token)
       await_live(task)
 
-      {:ok, _} = Sanctum.Session.revoke_all_for_user(person.user_id)
+      {:ok, _} =
+        Sanctum.Session.revoke_all_for_user(Arca.Test.SuiteBoot.instance(), person.user_id)
+
       {:ok, "1.1"} = Events.push(exec.id, %{"i" => 1}, exec, origin: "host")
 
       {conn, elapsed} = Task.await(task, 10_000)

@@ -13,6 +13,8 @@ defmodule Aqua.Loop.ProgramAccessTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Test.ScriptedBackends, as: Scripted
@@ -194,7 +196,7 @@ defmodule Aqua.Loop.ProgramAccessTest do
 
       # Delivered, the member's program starts with the job's effort and
       # the member's saved access.
-      assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(ctx.athanor_id)
+      assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(Instances.a(), ctx.athanor_id)
       [child] = Threads.children(Sanctum.Context.actor(ctx), room.id)
 
       turn_id =

@@ -446,7 +446,7 @@ defmodule Cyfr.Boundaries do
         "the glue and application namespace: boot wiring, the operation table, " <>
           "admission, the invoke budget, the vault edge a run is attached with, and " <>
           "the policy record of every admission. A declared restore's commit ends what " <>
-          "the link held open (`Sanctum.Link.changed_all/0`). The programs controller " <>
+          "the link held open (`Sanctum.Link.changed_all/1`). The programs controller " <>
           "(`Opus.Programs`) posts to the backends service through `Sanctum.Egress` and " <>
           "checks a program's env templates from the vault's metadata " <>
           "(`Sanctum.Vault.disclosed?/2`) before it unseals any. " <>
@@ -543,7 +543,7 @@ defmodule Cyfr.Boundaries do
           "(`destination_matches?/3`) and a backend env's entry is disclosed " <>
           "(`disclosed?/2`). A program's definition is a fresh confirmation, decided " <>
           "through `Sanctum.Consent.confirm_program_definition/2`, and its removal " <>
-          "names the grants that bind its row (`Sanctum.Mount.granted_to/2`). " <>
+          "names the grants that bind its row (`Sanctum.Mount.granted_to/3`). " <>
           "An outbound call's row runs under its caller's grant, checked through " <>
           "Sanctum.ExecutionStanding as it is admitted and closed, and the MCP " <>
           "controller answers a `Sanctum.UnauthorizedError` raised in the request " <>
@@ -765,7 +765,7 @@ defmodule Cyfr.Boundaries do
           "Aqua's program harness (`Aqua.Harness.Program`) opens, writes and reads, each write " <>
           "checked " <>
           "there against the work it is bound to; a thread's deletion closes at once the " <>
-          "holders of the program sessions it owed their removal (`Opus.Brain.forgotten/2`). " <>
+          "holders of the program sessions it owed their removal (`Opus.Brain.forgotten/3`). " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
           "`Keys`, `Programs`, `Programs.Definition`, `Programs.Session`, " <>
           "`Programs.StatusRedaction`, `Programs.Words`, `Schedules.Scheduler` and " <>
@@ -850,7 +850,7 @@ defmodule Cyfr.Boundaries do
           "`close/2`, `running/1`) under the person's own context, prefills the program " <>
           "form with Aqua's browser's definition (`Opus.Programs.Definition.browser/0`), " <>
           "shows the person's browser windows in the workspace's browser view through the " <>
-          "browser's facade (`Opus.Browser.windows/2`, `seen/2`, `input/2`, `unwatch/1`, and " <>
+          "browser's facade (`Opus.Browser.windows/3`, `seen/2`, `input/2`, `unwatch/1`, and " <>
           "the `{Opus.Browser, watch, event}` messages it sends), and names none of " <>
           "their internals. " <>
           "Boundary's exports are global, and `Opus` exports `Brain`, `Browser`, `Host.Children`, " <>
@@ -949,7 +949,7 @@ defmodule Cyfr.Boundaries do
       reason:
         "the host names nothing of the Compendium: the seed offer " <>
           "(`Cyfr.SeedOffer`) runs the work the composition root hands it " <>
-          "(`Compendium.sync_seeds/0`), and the composition root is excepted. " <>
+          "(`Compendium.sync_seeds/1`), and the composition root is excepted. " <>
           "The composition router and the endpoint this row reads are boundaries whose deps " <>
           "admit `Compendium`, and the shared tier's router macros expand in the first, so " <>
           "the compiler admits what this row refuses."
@@ -1814,21 +1814,32 @@ defmodule Cyfr.Boundaries do
     "Sanctum" => [
       # The address of a request's listener, which the ingress, the MCP
       # origin check and a tincture's frame policy hold a request to.
-      address: 1,
+      address: 2,
       # Settings' How this CYFR is reached shows the browser address and
       # its kind (`PrismWeb.SettingsLive`).
-      browser: 0,
-      browser_address: 0,
+      browser: 1,
+      browser_address: 1,
       build_tincture_context: 2,
+      # A CYFR's opening hands Sanctum its description's values and its
+      # end takes them back (`Cyfr.Instances.Owner`); a maintenance command
+      # does the same around its own file (`Cyfr.Release`).
+      close: 1,
       # The sign-in page names the directory (`PrismWeb.LoginLive`).
       directory_url: 0,
+      open: 2,
       # A page asked for under another host is sent to the private address
       # (`CyfrWeb.Plugs.PrivateName`).
-      private_address: 0,
+      private_address: 1,
       registry_base_url: 1,
       # The one address a copied URL and the setup notice name.
-      shared_address: 0,
-      system_context: 0
+      shared_address: 1,
+      # The modules the composition root names as holding work for a CYFR
+      # (`Cyfr.Instances.install_participants!/1`).
+      participants: 0,
+      # The not-set-up notice asks whether the opening holds a setup token
+      # (`Cyfr.Application`).
+      setup_token: 1,
+      system_context: 1
     ],
     "Sanctum.Annotations" => [
       actions_of: 1,
@@ -1843,12 +1854,12 @@ defmodule Cyfr.Boundaries do
     # to a browser credential, and ends when that person no longer stands,
     # read from the store and from no context (`Opus.Programs.Terminal`).
     "Sanctum.Caller" => [
-      drop_memo: 1,
-      establish: 2,
+      drop_memo: 2,
+      establish: 3,
       establish_context: 2,
       fresh?: 1,
       revalidate_session: 1,
-      stands?: 1
+      stands?: 2
     ],
     # `authorize_stream/2`: a desktop's control with a pick reads the
     # picked stream's current state at the press, admitted as the
@@ -1879,7 +1890,7 @@ defmodule Cyfr.Boundaries do
       validate_arguments: 2,
       waits?: 2
     ],
-    "Sanctum.Cipher.Rotation" => [audit: 0, reencrypt_all: 2],
+    "Sanctum.Cipher.Rotation" => [audit: 1, reencrypt_all: 3],
     "Sanctum.ClientIp" => [
       from_connect_info: 1,
       ingress: 1,
@@ -1954,8 +1965,8 @@ defmodule Cyfr.Boundaries do
       build: 1,
       enter_guest: 1,
       focus: 2,
-      for_scheduled: 2,
-      internal: 1,
+      for_scheduled: 3,
+      internal: 2,
       key_bound?: 1,
       refocus: 2,
       require_permission: 2,
@@ -1971,19 +1982,19 @@ defmodule Cyfr.Boundaries do
       purge_global: 2,
       refused: 3
     ],
-    "Sanctum.DeviceCerts" => [challenge_key: 2, verify_connect: 3, verify_request: 2],
+    "Sanctum.DeviceCerts" => [challenge_key: 3, verify_connect: 4, verify_request: 2],
     "Sanctum.DeviceUnlock" => [
-      admit: 4,
-      closed: 3,
-      hello: 4,
-      redeem: 3,
+      admit: 5,
+      closed: 4,
+      hello: 5,
+      redeem: 4,
       report_storage: 2,
       slide: 2
     ],
     "Sanctum.Door" => [refusal_message: 0],
-    "Sanctum.Door.Store" => [requests: 0],
+    "Sanctum.Door.Store" => [requests: 1],
     "Sanctum.Egress" => [pinned_request: 5],
-    "Sanctum.ExecutionStanding" => [capture: 1, retired_attempts: 3, stamp_only: 1, verify: 1],
+    "Sanctum.ExecutionStanding" => [capture: 1, retired_attempts: 3, stamp_only: 1, verify: 2],
     "Sanctum.Gate" => [
       call_external: 3,
       call_external: 4,
@@ -1991,50 +2002,50 @@ defmodule Cyfr.Boundaries do
       open_stream: 2,
       open_stream: 3
     ],
-    "Sanctum.IdentityFreshness" => [sweep: 1],
+    "Sanctum.IdentityFreshness" => [sweep: 2],
     # The invitation page reads an invitation through the peer it came by;
     # a shared thread's pane shows the link only where its person may
     # invite.
-    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 2],
+    "Sanctum.Invitations" => [code_hash: 1, issuable: 2, lookup: 3],
     # The device list's roster: the tunnel listener decides each peer's
     # reach and tracks its sockets, its control channel answers the link
     # service, the console shows the link and reads a pasted request, and
     # a declared restore's commit ends what the link held open.
     "Sanctum.Link" => [
-      admit: 1,
-      changed_all: 0,
+      admit: 2,
+      changed_all: 1,
       channel_open: 1,
       link: 0,
-      reach: 1,
-      reconcile: 1,
+      reach: 2,
+      reconcile: 2,
       request_key: 1,
       secret?: 1,
-      track: 2
+      track: 3
     ],
-    "Sanctum.Namespace" => [lookup_status: 1],
-    "Sanctum.Mount" => [granted_to: 2, orphaned_homes: 1],
+    "Sanctum.Namespace" => [lookup_status: 2],
+    "Sanctum.Mount" => [granted_to: 3, orphaned_homes: 2],
     "Sanctum.Network" => [pin: 2, validate_redirect_url: 2],
-    "Sanctum.Newcomer" => [setup_open: 1],
+    "Sanctum.Newcomer" => [setup_open: 2],
     "Sanctum.Pairing" => [actions: 0, can_confirm?: 1, restore_checklist: 1],
     "Sanctum.Policy.Enforcement" => [record: 1],
     "Sanctum.PolicyLog" => [list: 2],
     "Sanctum.Provisioning" => [
-      athanor: 1,
-      await_claim: 5,
+      athanor: 2,
+      await_claim: 6,
       bootstrap_consents: 2,
       bootstrap_consents_for: 3,
       bounded_work: 3,
-      filled_athanors: 0,
-      holding: 2,
+      filled_athanors: 1,
+      holding: 3,
       lost: 1,
-      mark_filled: 1,
+      mark_filled: 2,
       mint_per_hour_range: 0,
       ready: 1,
-      record_failure: 4,
-      seed_ctx: 1,
-      settle: 4,
+      record_failure: 5,
+      seed_ctx: 2,
+      settle: 5,
       start_provisioning: 1,
-      under_claim: 3
+      under_claim: 4
     ],
     "Sanctum.Proxy" => [host_stamped: 0, impl!: 0, install!: 1],
     "Sanctum.Refusals" => [classify: 1, classify: 2, code_override: 1, known?: 1, render: 1],
@@ -2052,9 +2063,9 @@ defmodule Cyfr.Boundaries do
     # its own checks (`Compendium.Providers.Aqua`, `Opus.Programs`), so the
     # gate answers it early only then (`Sanctum.Dispatch`).
     "Sanctum.RunningTasks" => [
-      cancel: 1,
-      cancel_handle: 1,
-      release_handle: 1,
+      cancel: 2,
+      cancel_handle: 2,
+      release_handle: 2,
       waiting: 0,
       wake: 1
     ],
@@ -2064,71 +2075,71 @@ defmodule Cyfr.Boundaries do
     # refresh (`Cyfr.Providers.Attention`).
     "Sanctum.Questions" => [
       ask: 4,
-      ended: 3,
+      ended: 4,
       find: 4,
       wait: 4,
       waiting: 1
     ],
     "Sanctum.Session" => [
-      cleanup: 0,
-      destroy: 2,
-      load_by_hash: 1,
-      retire_elsewhere: 0,
+      cleanup: 1,
+      destroy: 3,
+      load_by_hash: 2,
+      retire_elsewhere: 1,
       token_hash: 1
     ],
-    "Sanctum.Shares" => [announce_each: 3, sweep_usage: 0],
+    "Sanctum.Shares" => [announce_each: 4, sweep_usage: 1],
     "Sanctum.SharedThreads" => [
-      attachment: 4,
-      get: 2,
+      attachment: 5,
+      get: 3,
       limits: 0,
-      listed: 1,
-      listings: 2,
-      mark_read: 2,
-      people_in_threads_with: 1,
+      listed: 2,
+      listings: 3,
+      mark_read: 3,
+      people_in_threads_with: 2,
       post: 5,
-      tail: 3
+      tail: 4
     ],
     "Sanctum.SignIn" => [
-      answer: 3,
+      answer: 4,
       binding: 1,
       directory_host: 0,
-      record_namespace: 2,
-      request: 3
+      record_namespace: 3,
+      request: 4
     ],
-    "Sanctum.Tenancy" => [channel_active?: 2, continuation: 3, revalidate: 1],
+    "Sanctum.Tenancy" => [channel_active?: 3, continuation: 4, revalidate: 1],
     # The status a canvas reads names the athanor's storage cap.
-    "Sanctum.Tenancy.Caps" => [get: 1],
+    "Sanctum.Tenancy.Caps" => [get: 2],
     "Sanctum.Tenancy.Athanors" => [
-      active?: 1,
-      by_route_slug: 1,
-      get: 1,
-      get_by_owner: 1,
-      list_active: 0,
+      active?: 2,
+      by_route_slug: 2,
+      get: 2,
+      get_by_owner: 2,
+      list_active: 1,
       provisioning_failure: 1,
       route_slug: 1
     ],
     "Sanctum.Tenancy.Users" => [
-      display_name: 1,
-      get: 1,
-      identifier: 1,
-      list_by_id: 1,
-      own_athanor?: 2,
+      display_name: 2,
+      get: 2,
+      identifier: 2,
+      list_by_id: 2,
+      own_athanor?: 3,
       prefs: 1,
-      public_name: 1,
-      put_prefs: 2
+      public_name: 2,
+      put_prefs: 3
     ],
-    "Sanctum.TinctureAccess" => [get_private: 3, get_public: 3, public_context: 1],
+    "Sanctum.TinctureAccess" => [get_private: 3, get_public: 3, public_context: 2],
     "Sanctum.TinctureAuth" => [
       consume_validation: 3,
       mint_asset_credential: 2,
       mint_frame_credential: 5,
       mint_validation_credential: 5,
-      page_frame: 2,
+      page_frame: 3,
       renew_frame: 2,
       resume_frame: 2,
       revoke_frame: 2,
       suspend_frame: 2,
-      verify_asset_credential: 2
+      verify_asset_credential: 3
     ],
     # `definition/1`: the one digest a program's confirmation and its
     # grants are both held to, which Emissary's provider compares to decide
@@ -2144,15 +2155,15 @@ defmodule Cyfr.Boundaries do
     ],
     "Sanctum.Unauthorized" => [message: 1, reason?: 1],
     "Sanctum.Vault" => [destination_matches?: 3, disclosed?: 2],
-    "Sanctum.Vault.OAuthGrant" => [complete: 3, redirect_uri: 0],
+    "Sanctum.Vault.OAuthGrant" => [complete: 4, redirect_uri: 1],
     "Sanctum.VaultReader" => [
       disclosed?: 2,
       fetch: 3,
       oauth_token: 4,
-      revisions: 2,
-      unseal_disclosed: 2,
-      unseal_for: 3,
-      usable: 3
+      revisions: 3,
+      unseal_disclosed: 3,
+      unseal_for: 4,
+      usable: 4
     ],
     "Sanctum.VirtualTools" => [
       action: 2,
@@ -2167,8 +2178,8 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Webhook" => [
       decode_args_template: 1,
       disable_for_entry: 2,
-      resolve_ingress: 1,
-      verify_with_grace: 4
+      resolve_ingress: 2,
+      verify_with_grace: 5
     ]
   }
 
@@ -2243,7 +2254,7 @@ defmodule Cyfr.Boundaries do
           "and redacted from the request path by " <>
           "`CyfrWeb.Plugs.ScrubTinctureCredentials`; the page also holds the path's " <>
           "frame id to a standing frame of that credential's person and version " <>
-          "(`Sanctum.TinctureAuth.page_frame/2`). No " <>
+          "(`Sanctum.TinctureAuth.page_frame/3`). No " <>
           "session cookie: a tincture page is embeddable cross-origin, and an ambient " <>
           "cookie credential on a cross-origin surface is the CSRF food the design refuses"
     },
@@ -2312,7 +2323,7 @@ defmodule Cyfr.Boundaries do
           "with no athanor focused, since what the route reaches is the person's own or " <>
           "decided by Sanctum for them: linking a sign-in method, posted with the browser " <>
           "pipeline's CSRF token, or a shared thread's file, served only to a person " <>
-          "seated in the thread (`Sanctum.SharedThreads.attachment/4`)"
+          "seated in the thread (`Sanctum.SharedThreads.attachment/5`)"
     }
   }
 
@@ -2429,6 +2440,10 @@ defmodule Cyfr.Boundaries do
     # at, to place a renewal or a reopening inside a takeover.
     control_plane_before_standing: :seam,
     job_claims_pause: :seam,
+    # The storage root and adapter a test build names in place of a CYFR's
+    # description (`Arca.Storage`).
+    test_storage: :seam,
+    test_storage_adapter: :seam,
     # The directory client's resolver and trusted certificates
     # (`Sanctum.Directory.Client`), which a suite sets to reach its
     # scripted directory through paths that pass no options; a caller's
@@ -2934,7 +2949,7 @@ defmodule Cyfr.Boundaries do
           "`auth_method == :system`; a hand-assembled actor could claim either."
     },
     %{
-      path: "Prima.Actor.system/0",
+      path: "Prima.Actor.system/1",
       file: "apps/prima/lib/prima/actor.ex",
       reason:
         "the control plane acting as itself, for work no caller asked for. It carries " <>
@@ -2942,7 +2957,7 @@ defmodule Cyfr.Boundaries do
           "a credential someone presented."
     },
     %{
-      path: "Prima.Actor.in_athanor/1",
+      path: "Prima.Actor.in_athanor/2",
       file: "apps/prima/lib/prima/actor.ex",
       reason:
         "row work inside one athanor for a caller established by other means than a " <>
@@ -2951,11 +2966,11 @@ defmodule Cyfr.Boundaries do
           "athanor and nothing else: `scope: :athanor`, `system: false`."
     },
     %{
-      path: "Sanctum.VaultReader.tenant_actor/1",
+      path: "Sanctum.VaultReader.tenant_actor/2",
       file: "apps/sanctum/lib/sanctum/vault_reader.ex",
       reason:
-        "private, and inside the layer that owns tenancy: `usable/3`, `unseal_for/3` " <>
-          "and `unseal_disclosed/2` are reached by host-side callers that hold a " <>
+        "private, and inside the layer that owns tenancy: `usable/4`, `unseal_for/4` " <>
+          "and `unseal_disclosed/3` are reached by host-side callers that hold a " <>
           "resolved tenant and no context. It names the tenant it was already given " <>
           "and widens nothing."
     }
@@ -2992,7 +3007,7 @@ defmodule Cyfr.Boundaries do
           "work its athanor no longer admits is exactly when these run. None of them " <>
           "can report success, and none can write over a successor's attempt. A " <>
           "completion, new output, a renewal, a resume and a recovery each need the " <>
-          "grant to stand (`Sanctum.ExecutionStanding.verify/1`)."
+          "grant to stand (`Sanctum.ExecutionStanding.verify/2`)."
     },
     %{
       responsibility: "resolve an inbound webhook delivery's slug before any caller is known",
@@ -3000,7 +3015,7 @@ defmodule Cyfr.Boundaries do
         Sanctum.Webhook CyfrWeb.Plugs.WebhookRateLimit
         CyfrWeb.Plugs.VerifyWebhookSignature
       ),
-      check: "Sanctum.Webhook.resolve_ingress/1",
+      check: "Sanctum.Webhook.resolve_ingress/2",
       reason:
         "a webhook delivery authenticates by its signature, not by a caller: the slug " <>
           "it is posted to is the only thing that names the row, so the lookup reads " <>

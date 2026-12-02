@@ -35,7 +35,7 @@ defmodule Emissary.Web.FrameSocket do
   Each `subscribe` is admitted as a request is, in order: room on the
   connection; the credential established as a request's, never held, and
   on a canvas path held to the frame the path names, then the version
-  and the grant (`Emissary.Web.FrameAdmission.frame/3`); where it may
+  and the grant (`Emissary.Web.FrameAdmission.frame/4`); where it may
   read (a canvas on its own path alone, `not_a_canvas` and
   `canvas_path_required`); the bind; the declaration (a stream the
   tincture declares with a subject that declaration takes, and none for a
@@ -136,6 +136,8 @@ defmodule Emissary.Web.FrameSocket do
   not cover.
   """
 
+  use Prima.InstanceParticipant
+
   @behaviour WebSock
 
   alias Cyfr.Bus.{AthanorArchived, CallerInvalidated, FrameCredential, Session}
@@ -198,7 +200,10 @@ defmodule Emissary.Web.FrameSocket do
   """
   @spec upgrade(Plug.Conn.t(), path()) :: Plug.Conn.t()
   def upgrade(%Plug.Conn{} = conn, path) do
+    # The connection is the CYFR's the upgrade's request was admitted
+    # for: every frame it admits is established there.
     state = %{
+      instance: CyfrWeb.Ingress.instance!(conn),
       path: path,
       client_ip: Sanctum.ClientIp.resolve(conn),
       entry: Sanctum.ClientIp.ingress(conn),
@@ -396,7 +401,10 @@ defmodule Emissary.Web.FrameSocket do
   defp subscribe(%{sub: sub, credential: bearer} = fields, state) do
     with :ok <- room(state),
          {:ok, caller} <-
-           FrameAdmission.frame(bearer, state.client_ip, path: state.path, entry: state.entry) do
+           FrameAdmission.frame(state.instance, bearer, state.client_ip,
+             path: state.path,
+             entry: state.entry
+           ) do
       # A refusal of either leaves the connection as it was.
       with :ok <- placed(caller, state.path),
            {:ok, bound} <- bind(caller, state) do
@@ -448,7 +456,7 @@ defmodule Emissary.Web.FrameSocket do
   defp bind(%{ctx: %Context{frame: %{id: id}} = ctx} = caller, %{bound: nil} = state) do
     with :ok <- FrameAdmission.charge(caller) do
       :ok = claim_frame(ctx)
-      :ok = Cyfr.Bus.subscribe_standing()
+      :ok = Cyfr.Bus.subscribe_standing(ctx.instance)
       :ok = subscribe_frame(ctx)
       {:ok, %{state | bound: id, caller: caller}}
     end
@@ -480,8 +488,8 @@ defmodule Emissary.Web.FrameSocket do
   # A frame's connection also hears its own person's frame credentials
   # suspended or revoked, so its subscriptions end at once rather than at
   # their next revalidation.
-  defp subscribe_frame(%Context{user_id: user_id}) when is_binary(user_id),
-    do: Cyfr.Bus.subscribe_global(Cyfr.Bus.frame_credentials(user_id))
+  defp subscribe_frame(%Context{instance: instance, user_id: user_id}) when is_binary(user_id),
+    do: Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.frame_credentials(user_id))
 
   defp subscribe_frame(%Context{}), do: :ok
 
@@ -930,7 +938,7 @@ defmodule Emissary.Web.FrameSocket do
   # newest bearer it sent, with its version and grant: a refusal ends every
   # subscription, and each grant's deadline follows the row's.
   defp revalidate(%{caller: caller} = state) do
-    case FrameAdmission.frame(caller.bearer, state.client_ip,
+    case FrameAdmission.frame(state.instance, caller.bearer, state.client_ip,
            path: state.path,
            entry: state.entry,
            held: true

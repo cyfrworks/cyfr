@@ -67,6 +67,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :start],
       %{system_time: System.system_time()},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,
@@ -93,6 +94,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :stop],
       %{duration: native_duration(record)},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,
@@ -129,6 +131,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :exception],
       %{duration: native_duration(record)},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,
@@ -165,6 +168,7 @@ defmodule Opus.Telemetry do
       [:cyfr, :opus, :execute, :exception],
       %{duration: native_duration(record), system_time: System.system_time()},
       %{
+        instance: record.instance,
         execution_id: record.id,
         request_id: record.request_id,
         reference: record.reference,

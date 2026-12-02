@@ -22,45 +22,51 @@ defmodule Cyfr.RequestsTest do
        %{ctx: ctx} do
     id = Prima.UUID7.request_id()
     :ok = Cyfr.Requests.open(ctx, id, "schedule.update")
-    assert [%{id: ^id, kind: :grant_request}] = Cyfr.Requests.waiting(ctx.athanor_id, ctx.user_id)
 
-    assert Cyfr.Requests.decide(id, :expired) == :ok
-    assert Cyfr.Requests.waiting(ctx.athanor_id, ctx.user_id) == []
+    assert [%{id: ^id, kind: :grant_request}] =
+             Cyfr.Requests.waiting(ctx.instance, ctx.athanor_id, ctx.user_id)
+
+    assert Cyfr.Requests.decide(ctx.instance, id, :expired) == :ok
+    assert Cyfr.Requests.waiting(ctx.instance, ctx.athanor_id, ctx.user_id) == []
 
     for outcome <- [:resolved, :expired, :withdrawn],
-        do: assert(Cyfr.Requests.decide(id, outcome) == :decided)
+        do: assert(Cyfr.Requests.decide(ctx.instance, id, outcome) == :decided)
 
-    assert Cyfr.Requests.decide(Prima.UUID7.request_id(), :resolved) == :decided
+    assert Cyfr.Requests.decide(ctx.instance, Prima.UUID7.request_id(), :resolved) == :decided
   end
 
   test "an approved request waits on, listed, until its call settles it, and nothing else ends it",
        %{ctx: ctx} do
     id = Prima.UUID7.request_id()
     :ok = Cyfr.Requests.open(ctx, id, "vault.rebind")
-    assert Cyfr.Requests.settle(id, :resolved) == :decided
+    assert Cyfr.Requests.settle(ctx.instance, id, :resolved) == :decided
 
-    assert Cyfr.Requests.approve(id) == :ok
-    assert Cyfr.Requests.approve(id) == :decided
+    assert Cyfr.Requests.approve(ctx.instance, id) == :ok
+    assert Cyfr.Requests.approve(ctx.instance, id) == :decided
 
     for outcome <- [:resolved, :expired, :withdrawn],
-        do: assert(Cyfr.Requests.decide(id, outcome) == :decided)
+        do: assert(Cyfr.Requests.decide(ctx.instance, id, outcome) == :decided)
 
-    assert [%{id: ^id}] = Cyfr.Requests.waiting(ctx.athanor_id, ctx.user_id)
-    assert Task.await(Task.async(fn -> Cyfr.Requests.settle(id, :resolved) end)) == :decided
+    assert [%{id: ^id}] = Cyfr.Requests.waiting(ctx.instance, ctx.athanor_id, ctx.user_id)
 
-    assert Cyfr.Requests.settle(id, :expired) == :ok
-    assert Cyfr.Requests.waiting(ctx.athanor_id, ctx.user_id) == []
-    assert Cyfr.Requests.settle(id, :resolved) == :decided
-    assert Cyfr.Requests.approve(id) == :decided
+    assert Task.await(Task.async(fn -> Cyfr.Requests.settle(ctx.instance, id, :resolved) end)) ==
+             :decided
+
+    assert Cyfr.Requests.settle(ctx.instance, id, :expired) == :ok
+    assert Cyfr.Requests.waiting(ctx.instance, ctx.athanor_id, ctx.user_id) == []
+    assert Cyfr.Requests.settle(ctx.instance, id, :resolved) == :decided
+    assert Cyfr.Requests.approve(ctx.instance, id) == :decided
   end
 
   test "only the process that holds a request decides it", %{ctx: ctx} do
     id = Prima.UUID7.request_id()
     :ok = Cyfr.Requests.open(ctx, id, "feed.remove")
 
-    assert Task.await(Task.async(fn -> Cyfr.Requests.decide(id, :resolved) end)) == :decided
-    assert [%{id: ^id}] = Cyfr.Requests.waiting(ctx.athanor_id, ctx.user_id)
-    assert Cyfr.Requests.decide(id, :resolved) == :ok
+    assert Task.await(Task.async(fn -> Cyfr.Requests.decide(ctx.instance, id, :resolved) end)) ==
+             :decided
+
+    assert [%{id: ^id}] = Cyfr.Requests.waiting(ctx.instance, ctx.athanor_id, ctx.user_id)
+    assert Cyfr.Requests.decide(ctx.instance, id, :resolved) == :ok
   end
 
   test "a person's waiting requests are theirs alone, in their athanor", %{ctx: ctx, other: other} do
@@ -69,8 +75,11 @@ defmodule Cyfr.RequestsTest do
     :ok = Cyfr.Requests.open(ctx, mine, "layout.edit")
     :ok = Cyfr.Requests.open(other, theirs, "layout.edit")
 
-    assert [%{id: ^mine}] = Cyfr.Requests.waiting(ctx.athanor_id, ctx.user_id)
-    assert [%{id: ^theirs}] = Cyfr.Requests.waiting(other.athanor_id, other.user_id)
-    assert Cyfr.Requests.waiting(other.athanor_id, ctx.user_id) == []
+    assert [%{id: ^mine}] = Cyfr.Requests.waiting(ctx.instance, ctx.athanor_id, ctx.user_id)
+
+    assert [%{id: ^theirs}] =
+             Cyfr.Requests.waiting(other.instance, other.athanor_id, other.user_id)
+
+    assert Cyfr.Requests.waiting(other.instance, other.athanor_id, ctx.user_id) == []
   end
 end

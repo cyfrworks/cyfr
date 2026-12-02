@@ -63,6 +63,7 @@ defmodule Opus.Brain.Cleanup do
   need a consumer call `drain/2`.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
 
   require Logger
@@ -92,40 +93,46 @@ defmodule Opus.Brain.Cleanup do
     end
   end
 
-  @doc "The athanor owes removals: drain it now. Nothing when the consumer does not run."
-  @spec wake(String.t()) :: :ok
-  def wake(athanor_id) when is_binary(athanor_id) do
+  @doc """
+  `instance`'s athanor owes removals: drain it now. Nothing when the
+  consumer does not run.
+  """
+  @spec wake(Prima.Instance.t(), String.t()) :: :ok
+  def wake(%Prima.Instance{} = instance, athanor_id) when is_binary(athanor_id) do
     case Process.whereis(__MODULE__) do
       nil -> :ok
-      pid -> GenServer.cast(pid, {:wake, athanor_id})
+      pid -> GenServer.cast(pid, {:wake, instance, athanor_id})
     end
   end
 
   @impl true
   def init(opts) do
     # Each opening drains as the first one does: this process lives across
-    # them.
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+    # them, one for the BEAM, and hears every CYFR's opening on the host's
+    # topic.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
     send(self(), :drain_all)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
 
+  # A wake of an opening that has since ended drains nothing: its drain
+  # claims under the opening that acts for that CYFR now, or under none.
   @impl true
-  def handle_cast({:wake, athanor_id}, state) do
-    _ = drain(athanor_id)
+  def handle_cast({:wake, instance, athanor_id}, state) do
+    _ = drain(instance, athanor_id)
     {:noreply, state}
   end
 
   @impl true
-  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
-    _ = drain_all()
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    _ = drain_all(instance)
     {:noreply, state}
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain_all, state) do
-    _ = drain_all()
+    Enum.each(Cyfr.Instances.open_instances(), &drain_all/1)
     Process.send_after(self(), :drain_all, state.tick_ms)
     {:noreply, state}
   end
@@ -135,12 +142,12 @@ defmodule Opus.Brain.Cleanup do
     {:noreply, state}
   end
 
-  @doc "Drain every athanor that owes a removal. Never raises."
-  @spec drain_all() :: %{String.t() => term()}
-  def drain_all do
-    case Arca.Outbox.pending_athanors(@consumer, @kind) do
+  @doc "Drain every athanor of `instance` that owes a removal. Never raises."
+  @spec drain_all(Prima.Instance.t()) :: %{String.t() => term()}
+  def drain_all(%Prima.Instance{} = instance) do
+    case Arca.Outbox.pending_athanors(instance, @consumer, @kind) do
       {:ok, athanors} ->
-        Map.new(athanors, &{&1, drain(&1)})
+        Map.new(athanors, &{&1, drain(instance, &1)})
 
       {:error, reason} ->
         Logger.warning("[Brain.Cleanup] pending records not read: #{inspect(reason)}")
@@ -159,7 +166,7 @@ defmodule Opus.Brain.Cleanup do
   end
 
   @doc """
-  Work `athanor_id`'s pending records under the consumer's claim on it,
+  Work `instance`'s `athanor_id`'s pending records under the consumer's claim on it,
   oldest first. Answers how many records it did each thing for, by the
   outcome it receipted (`applied`, `superseded`), and how many it left
   `owed`; a record another writer receipted first keeps that receipt,
@@ -169,21 +176,22 @@ defmodule Opus.Brain.Cleanup do
   raises.
 
   `opts`: `:owner`, the claim's owner, by default the activation that
-  holds the lease (`Arca.ControlPlane.owner/0`), read at each drain;
-  with no opening the drain claims nothing and answers
+  acts for `instance` (`Arca.ControlPlane.owner/1`), read at each drain;
+  with no opening acting the drain claims nothing and answers
   `{:error, :not_owner}`.
   """
-  @spec drain(String.t(), keyword()) ::
+  @spec drain(Prima.Instance.t(), String.t(), keyword()) ::
           {:ok, %{String.t() => non_neg_integer()}}
           | :busy
           | {:stopped, term()}
           | {:error, term()}
-  def drain(athanor_id, opts \\ []) when is_binary(athanor_id) and athanor_id != "" do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  def drain(%Prima.Instance{} = instance, athanor_id, opts \\ [])
+      when is_binary(athanor_id) and athanor_id != "" do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     with {:ok, [_ | _]} <- Arca.Outbox.pending(actor, @consumer, @kind),
-         {:ok, owner} <- owner(opts),
-         {:ok, claim} <- JobClaims.claim(@consumer, athanor_id, owner, @lease_ms) do
+         {:ok, owner} <- owner(instance, opts),
+         {:ok, claim} <- JobClaims.claim(instance, @consumer, athanor_id, owner, @lease_ms) do
       under_claim(actor, claim)
     else
       {:ok, []} -> {:ok, %{}}
@@ -201,9 +209,9 @@ defmodule Opus.Brain.Cleanup do
   end
 
   # The claim's owner: a test's own, or the open activation.
-  defp owner(opts) do
+  defp owner(instance, opts) do
     with :error <- Keyword.fetch(opts, :owner),
-         :none <- Arca.ControlPlane.owner(),
+         :none <- Arca.ControlPlane.owner(instance),
          do: {:error, :not_owner}
   end
 
@@ -214,11 +222,11 @@ defmodule Opus.Brain.Cleanup do
         worked(actor, claim)
       catch
         kind, reason ->
-          _ = JobClaims.release(claim)
+          _ = JobClaims.release(actor.instance, claim)
           :erlang.raise(kind, reason, __STACKTRACE__)
       end
 
-    _ = JobClaims.release(last)
+    _ = JobClaims.release(actor.instance, last)
     answer
   end
 
@@ -230,7 +238,7 @@ defmodule Opus.Brain.Cleanup do
             {:ok, outcome} ->
               counts = Map.update(counts, outcome, 1, &(&1 + 1))
 
-              case JobClaims.renew(claim, @lease_ms) do
+              case JobClaims.renew(actor.instance, claim, @lease_ms) do
                 {:ok, renewed} -> {:cont, {{:ok, counts}, renewed}}
                 lost -> {:halt, {{:stopped, lost}, claim}}
               end
@@ -246,14 +254,16 @@ defmodule Opus.Brain.Cleanup do
   end
 
   @doc """
-  The records `athanor_id` owes for the program rows `row_ids`, each by
-  its source (`Prima.OutboxRecord.source/1`): the transcript cleanups a
-  removal of the disk they lie on takes with it (`gone/2`), fixed when
-  the removal is asked, so a record owed since is never among them.
+  The records `instance`'s `athanor_id` owes for the program rows
+  `row_ids`, each by its source (`Prima.OutboxRecord.source/1`): the
+  transcript cleanups a removal of the disk they lie on takes with it
+  (`gone/3`), fixed when the removal is asked, so a record owed since is
+  never among them.
   """
-  @spec owed(String.t(), [String.t()]) :: {:ok, [map()]} | {:error, term()}
-  def owed(athanor_id, row_ids) when is_binary(athanor_id) and is_list(row_ids) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  @spec owed(Prima.Instance.t(), String.t(), [String.t()]) :: {:ok, [map()]} | {:error, term()}
+  def owed(%Prima.Instance{} = instance, athanor_id, row_ids)
+      when is_binary(athanor_id) and is_list(row_ids) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     with {:ok, records} <- Arca.Outbox.pending(actor, @consumer, @kind) do
       {:ok,
@@ -266,7 +276,7 @@ defmodule Opus.Brain.Cleanup do
   end
 
   @doc """
-  Receipt the records `sources` names (`owed/2`) `superseded`, asking no
+  Receipt the records `sources` names (`owed/3`) `superseded`, asking no
   driver: the removal of the disk their transcripts lay on took them
   (`Opus.Programs.remove_disk/2`), and a driver opened for one would
   open its program on whatever disk the person has next. Written by the
@@ -277,11 +287,17 @@ defmodule Opus.Brain.Cleanup do
   already receipted stays as it is, so doing it twice changes nothing the
   second time.
   """
-  @spec gone(String.t(), [map()]) :: :ok | {:error, term()}
-  def gone(_athanor_id, []), do: :ok
+  @spec gone(Prima.Instance.t(), String.t(), [map()]) :: :ok | {:error, term()}
+  def gone(%Prima.Instance{}, _athanor_id, []), do: :ok
 
-  def gone(athanor_id, sources) when is_binary(athanor_id) and is_list(sources),
-    do: Arca.ConsumerReceipts.supersede(Prima.Actor.in_athanor(athanor_id), @consumer, sources)
+  def gone(%Prima.Instance{} = instance, athanor_id, sources)
+      when is_binary(athanor_id) and is_list(sources),
+      do:
+        Arca.ConsumerReceipts.supersede(
+          Prima.Actor.in_athanor(instance, athanor_id),
+          @consumer,
+          sources
+        )
 
   # `{:ok, outcome}`: the outcome the drain receipted the record with, or
   # `"owed"` for a record left for the next drain; a record another writer
@@ -289,7 +305,7 @@ defmodule Opus.Brain.Cleanup do
   # did. `{:stop, reason}` when the receipt could not be written under the
   # claim and the slot.
   defp work(actor, record, claim) do
-    case Opus.Brain.forget(record) do
+    case Opus.Brain.forget(actor.instance, record) do
       :forgot -> receipted(actor, record, claim, "applied")
       {:error, :successor} -> receipted(actor, record, claim, "superseded")
       # The row's home goes whole, and its retirement is the reconciler's,
@@ -306,7 +322,7 @@ defmodule Opus.Brain.Cleanup do
       |> Prima.OutboxRecord.source()
       |> Map.merge(%{consumer: @consumer, outcome: outcome})
 
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
          :ok <- ConsumerReceipts.record(actor, claim, slot, receipt) do
       {:ok, outcome}
     else

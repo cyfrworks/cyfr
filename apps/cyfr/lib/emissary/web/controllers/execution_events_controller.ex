@@ -121,21 +121,23 @@ defmodule Emissary.Web.ExecutionEventsController do
     end
   end
 
-  # `exec` rides along so unsubscribe targets the SAME tenant-scoped topic
-  # subscribe used, and a platform-scoped viewer may carry a different
-  # athanor than the record it was authorized to read. The subscription
+  # The record's scope, its CYFR and athanor, rides along so unsubscribe
+  # targets the SAME tenant-scoped topic subscribe used, and a
+  # platform-scoped viewer may carry a different athanor than the record it
+  # was authorized to read. The subscription
   # comes first and the replay once, so replay and live never overlap.
   #
   # The lifetime is a timer armed as the stream opens, so a quiet stream
   # ends at its deadline rather than at the next keep-alive. Its message
   # carries a fresh ref: a stale deadline can never end another stream.
   defp stream_events(conn, ctx, execution_id, cursor, exec) do
-    Opus.subscribe_events(execution_id, exec)
+    scope = Prima.Actor.in_athanor(ctx.instance, exec.athanor_id)
+    Opus.subscribe_events(execution_id, scope)
     watch = ContextGuard.watch(ctx)
-    stream = {execution_id, exec, watch}
-    deadline = arm_deadline()
+    stream = {execution_id, scope, watch}
+    deadline = arm_deadline(ctx)
 
-    case drain(conn, execution_id, exec, cursor) do
+    case drain(conn, execution_id, scope, cursor) do
       {conn, _cursor, true} ->
         close(conn, stream, deadline)
 
@@ -144,9 +146,9 @@ defmodule Emissary.Web.ExecutionEventsController do
     end
   end
 
-  defp arm_deadline do
+  defp arm_deadline(ctx) do
     ref = make_ref()
-    remaining = max(CyfrWeb.SSE.deadline(:opus_events_max_ms) - now_ms(), 0)
+    remaining = max(CyfrWeb.SSE.deadline(ctx.instance, :opus_events_max_ms) - now_ms(), 0)
     {ref, Process.send_after(self(), {__MODULE__, :deadline, ref}, remaining)}
   end
 
@@ -155,10 +157,10 @@ defmodule Emissary.Web.ExecutionEventsController do
   # Every exit path closes here. The timer and a deadline message already
   # queued go with the stream, so a kept-alive connection's next request
   # finds neither.
-  defp close(conn, {execution_id, exec, watch}, {ref, timer}) do
+  defp close(conn, {execution_id, scope, watch}, {ref, timer}) do
     Process.cancel_timer(timer)
     flush_deadline(ref)
-    Opus.unsubscribe_events(execution_id, exec)
+    Opus.unsubscribe_events(execution_id, scope)
     ContextGuard.unwatch(watch)
     conn
   end
@@ -174,9 +176,9 @@ defmodule Emissary.Web.ExecutionEventsController do
   # Everything after the cursor, in order: the durable
   # rows first, then the deltas under the last of them. Answers the
   # cursor delivered to, and whether a terminal event ended the stream.
-  defp drain(conn, execution_id, exec, cursor) do
-    execution_id
-    |> Opus.events_since(cursor, exec.athanor_id)
+  defp drain(conn, execution_id, scope, cursor) do
+    scope.instance
+    |> Opus.events_since(execution_id, cursor, scope.athanor_id)
     |> Enum.reduce_while({conn, cursor, false}, fn event, {acc_conn, acc_cursor, _} ->
       case send_sse_event(acc_conn, event) do
         {:ok, new_conn} ->
@@ -204,13 +206,13 @@ defmodule Emissary.Web.ExecutionEventsController do
   # The caller's standing is watched the whole time: a standing
   # announcement about them, or the watch's periodic recheck, revalidates,
   # and a refusal ends the stream the way the deadline does.
-  defp event_loop(conn, {execution_id, exec, watch} = stream, cursor, {ref, _timer} = deadline) do
+  defp event_loop(conn, {execution_id, scope, watch} = stream, cursor, {ref, _timer} = deadline) do
     receive do
       {__MODULE__, :deadline, ^ref} ->
         close(conn, stream, deadline)
 
       %Cyfr.Bus.ExecutionEvent{} = live ->
-        case forward(conn, execution_id, exec, cursor, Cyfr.Bus.ExecutionEvent.event(live)) do
+        case forward(conn, execution_id, scope, cursor, Cyfr.Bus.ExecutionEvent.event(live)) do
           {conn, _cursor, true} ->
             close(conn, stream, deadline)
 
@@ -220,7 +222,7 @@ defmodule Emissary.Web.ExecutionEventsController do
 
       message when ContextGuard.standing_message(message) ->
         case ContextGuard.standing(message, watch) do
-          {:ok, watch} -> event_loop(conn, {execution_id, exec, watch}, cursor, deadline)
+          {:ok, watch} -> event_loop(conn, {execution_id, scope, watch}, cursor, deadline)
           {:refused, _reason} -> close(conn, stream, deadline)
           :ignore -> event_loop(conn, stream, cursor, deadline)
         end
@@ -236,7 +238,7 @@ defmodule Emissary.Web.ExecutionEventsController do
     end
   end
 
-  defp forward(conn, execution_id, exec, {durable, n} = cursor, event) do
+  defp forward(conn, execution_id, scope, {durable, n} = cursor, event) do
     cond do
       # Already delivered: an older prefix, or a delta the replay covered.
       behind?(event, cursor) ->
@@ -250,7 +252,7 @@ defmodule Emissary.Web.ExecutionEventsController do
         end
 
       true ->
-        drain(conn, execution_id, exec, cursor)
+        drain(conn, execution_id, scope, cursor)
     end
   end
 

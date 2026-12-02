@@ -18,7 +18,6 @@ defmodule Opus.Programs.BoxRemovalTest do
   alias Opus.Programs
 
   @root :crypto.strong_rand_bytes(32)
-  @generation_key {Arca.ControlPlane, :generation}
   @busy "The program is starting or its folder is being changed. " <>
           "Try again when that has finished."
 
@@ -29,10 +28,7 @@ defmodule Opus.Programs.BoxRemovalTest do
     ctx = Sanctum.TestContext.local()
     fake = Scripted.start(self(), @root)
 
-    on_exit(fn ->
-      :persistent_term.erase(@generation_key)
-      Arca.ControlPlane.record(:unclaimed)
-    end)
+    Cyfr.Test.Lease.keep!(ctx.instance)
 
     controller = Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
     assert_receive {:control, "hello", %{"g" => 1}, %{boot: "-"}}, 2_000
@@ -96,7 +92,12 @@ defmodule Opus.Programs.BoxRemovalTest do
       })
 
     {:ok, grant} =
-      Programs.hold(%{athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch})
+      Programs.hold(%{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      })
 
     assert_receive {:control, "sync", _sync, _fields}, 2_000
     {row, grant}
@@ -133,7 +134,8 @@ defmodule Opus.Programs.BoxRemovalTest do
     for _home <- homes, do: Scripted.hold(fake, "home", 30_000)
 
     removals =
-      for home <- homes, do: Task.async(fn -> Programs.home(ctx.athanor_id, home, :retire) end)
+      for home <- homes,
+          do: Task.async(fn -> Programs.home(ctx.instance, ctx.athanor_id, home, :retire) end)
 
     held = for _home <- homes, do: held_message("home")
     send(controller, :tick)
@@ -177,7 +179,7 @@ defmodule Opus.Programs.BoxRemovalTest do
   test "a removal overtaken on its way is sent again under a new sequence and applied once",
        %{ctx: ctx, fake: fake, controller: controller} do
     Scripted.refuse_once(fake, "home", "stale_control")
-    answer = Programs.home(ctx.athanor_id, "vlt_overtaken", :retire)
+    answer = Programs.home(ctx.instance, ctx.athanor_id, "vlt_overtaken", :retire)
 
     assert_receive {:control, "home", %{"home_id" => "vlt_overtaken"}, %{seq: first}}, 2_000
     assert_receive {:control, "home", %{"home_id" => "vlt_overtaken"}, %{seq: again}}, 2_000
@@ -200,7 +202,7 @@ defmodule Opus.Programs.BoxRemovalTest do
         Task.async(fn ->
           case what do
             :list -> Programs.homes()
-            op -> Programs.home(ctx.athanor_id, "vlt_restart", op)
+            op -> Programs.home(ctx.instance, ctx.athanor_id, "vlt_restart", op)
           end
         end)
 
@@ -249,7 +251,7 @@ defmodule Opus.Programs.BoxRemovalTest do
     held_owner(ctx, "survivor")
     await_idle(controller)
     Scripted.hold(fake, "home", 30_000)
-    retire = fn -> Programs.home(ctx.athanor_id, "vlt_twice", :retire) end
+    retire = fn -> Programs.home(ctx.instance, ctx.athanor_id, "vlt_twice", :retire) end
     first = Task.async(retire)
     held = held_message("home")
 
@@ -295,7 +297,7 @@ defmodule Opus.Programs.BoxRemovalTest do
     call =
       Task.async(fn ->
         try do
-          Programs.home(ctx.athanor_id, "vlt_killed", :reset)
+          Programs.home(ctx.instance, ctx.athanor_id, "vlt_killed", :reset)
         catch
           :exit, reason -> {:exit, reason}
         end

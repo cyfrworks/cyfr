@@ -33,7 +33,9 @@ defmodule Emissary.External.ServerSseTest do
 
   defp connect(url, name) do
     pid =
-      start_supervised!({Server, [name: name, url: url, athanor_id: "ath_test"]},
+      start_supervised!(
+        {Server,
+         [name: name, url: url, instance: Arca.Test.SuiteBoot.instance(), athanor_id: "ath_test"]},
         id: name
       )
 

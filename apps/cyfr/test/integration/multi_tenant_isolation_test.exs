@@ -22,17 +22,29 @@ defmodule MultiTenantIsolationTest do
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
+    instance = Arca.Test.SuiteBoot.instance()
 
     {:ok, athanor_a} =
-      Athanors.create(%{name: "Alpha", slug: "alpha", owner_user_id: "u_a", created_by: "u_a"})
+      Athanors.create(instance, %{
+        name: "Alpha",
+        slug: "alpha",
+        owner_user_id: "u_a",
+        created_by: "u_a"
+      })
 
     {:ok, athanor_b} =
-      Athanors.create(%{name: "Beta", slug: "beta", owner_user_id: "u_b", created_by: "u_b"})
+      Athanors.create(instance, %{
+        name: "Beta",
+        slug: "beta",
+        owner_user_id: "u_b",
+        created_by: "u_b"
+      })
 
     # Two athanor contexts; the same namespace on both, because identity is
     # not what separates them.
     ctx_a =
       Sanctum.Context.build(
+        instance: instance,
         user_id: "u_a",
         athanor_id: athanor_a.id,
         permissions: @permissions,
@@ -44,6 +56,7 @@ defmodule MultiTenantIsolationTest do
 
     ctx_b =
       Sanctum.Context.build(
+        instance: instance,
         user_id: "u_b",
         athanor_id: athanor_b.id,
         permissions: @permissions,
@@ -215,8 +228,8 @@ defmodule MultiTenantIsolationTest do
           started_at: DateTime.utc_now() |> DateTime.truncate(:microsecond)
         })
 
-      list_a = Arca.Execution.list(Prima.Actor.in_athanor(ctx_a.athanor_id), [])
-      list_b = Arca.Execution.list(Prima.Actor.in_athanor(ctx_b.athanor_id), [])
+      list_a = Arca.Execution.list(Prima.Actor.in_athanor(ctx_a.instance, ctx_a.athanor_id), [])
+      list_b = Arca.Execution.list(Prima.Actor.in_athanor(ctx_b.instance, ctx_b.athanor_id), [])
 
       assert list_a != []
       assert list_b != []
@@ -225,8 +238,11 @@ defmodule MultiTenantIsolationTest do
     end
 
     test "list/2 for an actor without an athanor is refused, not a cross-athanor read" do
-      assert {:error, :no_athanor} = Arca.Execution.list(%Prima.Actor{}, [])
-      assert {:error, :no_athanor} = Arca.Execution.list(%Prima.Actor{athanor_id: ""}, [])
+      instance = Arca.Test.SuiteBoot.instance()
+      assert {:error, :no_athanor} = Arca.Execution.list(%Prima.Actor{instance: instance}, [])
+
+      assert {:error, :no_athanor} =
+               Arca.Execution.list(%Prima.Actor{instance: instance, athanor_id: ""}, [])
     end
   end
 
@@ -359,6 +375,7 @@ defmodule MultiTenantIsolationTest do
       {:ok,
        unresolved:
          Sanctum.Context.build(
+           instance: Arca.Test.SuiteBoot.instance(),
            user_id: "u1",
            namespace: "u1",
            permissions: [:vault_read],
@@ -400,7 +417,7 @@ defmodule MultiTenantIsolationTest do
 
       assert_raise ArgumentError, fn ->
         Arca.VaultStorage.put(
-          %Prima.Actor{athanor_id: "ath_other"},
+          %Prima.Actor{instance: ctx.instance, athanor_id: "ath_other"},
           Map.put(attrs, :athanor_id, "ath_other")
         )
       end
@@ -458,7 +475,8 @@ defmodule MultiTenantIsolationTest do
     # which would break Namespace.lookup → context_from_metadata → ALL
     # production MCP-plug API-key auth.
     test "a platform/system context bypasses the require_tenant! chokepoint" do
-      sys = Sanctum.Context.internal(permissions: [:execute])
+      instance = Arca.Test.SuiteBoot.instance()
+      sys = Sanctum.Context.internal(instance, permissions: [:execute])
       assert sys.scope == :platform
       assert is_nil(sys.athanor_id)
 
@@ -466,7 +484,7 @@ defmodule MultiTenantIsolationTest do
       assert ^sys = Sanctum.Context.require_tenant!(sys)
 
       # Namespace lookup must succeed under the API-key context.
-      result = Sanctum.Namespace.lookup("nobody|x|y")
+      result = Sanctum.Namespace.lookup(instance, "nobody|x|y")
       assert is_nil(result) or is_binary(result)
     end
   end

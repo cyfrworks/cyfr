@@ -88,11 +88,11 @@ defmodule Opus.StartRefusalTest do
       Path.join(System.tmp_dir!(), "start_refusal_#{System.unique_integer([:positive])}")
 
     previous =
-      Map.new([arca: :base_path, cyfr: :locus_runtime_workers], fn {app, key} ->
+      Map.new([arca: :test_storage, cyfr: :locus_runtime_workers], fn {app, key} ->
         {{app, key}, Application.get_env(app, key)}
       end)
 
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     on_exit(fn ->
       File.rm_rf!(test_path)

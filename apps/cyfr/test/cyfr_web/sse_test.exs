@@ -31,6 +31,7 @@ defmodule CyfrWeb.SSETest do
   # A person's session context in `athanor`.
   defp session(athanor) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "usr_sse",
       athanor_id: athanor,
       scope: :athanor,

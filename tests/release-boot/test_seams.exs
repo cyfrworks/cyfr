@@ -37,6 +37,10 @@
 # that passes them all prints the one line `CYFR_TEST_SEAMS=ok`. Every key
 # is left as it was.
 
+# The one CYFR this release has open, whose slot, pools, writers and
+# record sink the checks below read.
+[instance] = Cyfr.Instances.open_instances()
+
 failures = :counters.new(1, [])
 failed = :ets.new(:cyfr_release_proof_failures, [:public, :bag])
 
@@ -108,15 +112,28 @@ try do
   check.(Arca.ControlPlane.claimed?(), "read :control_plane_claim_enabled: no claimant runs")
 
   check.(
-    match?({:ok, %{owner: _}}, Arca.ControlPlane.member_slot()),
-    "holds no control-plane slot: #{inspect(Arca.ControlPlane.member_slot())}"
+    match?({:ok, %{owner: _}}, Arca.ControlPlane.member_slot(instance)),
+    "holds no control-plane slot: #{inspect(Arca.ControlPlane.member_slot(instance))}"
   )
 
   check.(Arca.ControlPlane.own_pool?(), "read :control_plane_pool: no pool of its own")
-  check.(Arca.ControlPlane.children() != [], "would start the control plane without its pool")
+  check.(
+    Arca.ControlPlane.children(instance) != [],
+    "would start the control plane without its pool"
+  )
+
+  # The opening's control-plane pool, a process apart from its main pool.
+  running_pool = fn role ->
+    case Arca.Instance.pool(instance, role) do
+      {:ok, pool} -> GenServer.whereis(pool)
+      {:error, :instance_closed} -> nil
+    end
+  end
+
+  control_pool = running_pool.(:control_plane)
 
   check.(
-    is_pid(Process.whereis(:arca_control_plane_pool)),
+    is_pid(control_pool) and control_pool != running_pool.(:main),
     "runs no control-plane pool"
   )
 
@@ -124,7 +141,9 @@ try do
 
   if Arca.Repo.__adapter__() == Ecto.Adapters.SQLite3 do
     turn =
-      Arca.Repo.locking_transaction(fn -> Arca.WriteTurn.holding?() end, write_turn: :audit)
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.locking_transaction(fn -> Arca.WriteTurn.holding?() end, write_turn: :audit)
+      end)
 
     check.(turn == {:ok, true}, "wrote without a write turn: #{inspect(turn)}")
   end
@@ -135,7 +154,7 @@ try do
   # caller: with the sink held, it waits in the sink's mailbox. The row
   # names no vault entry, so its write, once the sink runs again, touches
   # nothing.
-  sink = Process.whereis(Arca.RecordSink)
+  sink = Arca.Instance.whereis(instance, Arca.RecordSink)
   check.(is_pid(sink), "runs no record sink")
 
   if is_pid(sink) do
@@ -143,7 +162,8 @@ try do
 
     try do
       {:message_queue_len, waiting} = Process.info(sink, :message_queue_len)
-      :ok = Arca.RecordSink.enqueue({:vault_touch, "ath_release_proof", "ent_release_proof"})
+      :ok =
+        Arca.RecordSink.enqueue(instance, {:vault_touch, "ath_release_proof", "ent_release_proof"})
 
       check.(
         Process.info(sink, :message_queue_len) == {:message_queue_len, waiting + 1},
@@ -177,12 +197,13 @@ try do
   validated = DateTime.add(DateTime.utc_now(), -10, :second)
 
   check.(
-    not Sanctum.Caller.fresh?(%Sanctum.Context{validated_at: validated}),
+    not Sanctum.Caller.fresh?(%Sanctum.Context{instance: instance, validated_at: validated}),
     "kept a context fresh past the shipped 2 s memo"
   )
 
   check.(
-    Sanctum.Issuance.expectation(%Sanctum.Context{user_id: "usr_release_proof"},
+    Sanctum.Issuance.expectation(
+      %Sanctum.Context{instance: instance, user_id: "usr_release_proof"},
       generation_snapshot: %{
         user_id: "usr_release_proof",
         user_generation: 1,

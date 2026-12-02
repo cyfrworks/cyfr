@@ -149,7 +149,7 @@ defmodule Compendium.Builds.Client do
 
   @doc """
   Build `request` on the builds service and answer the verified build, or
-  how it ended (`t:outcome/0`).
+  how it ended (`t:outcome/0`). `instance` is the CYFR the request is built for.
 
   Options: `:deadline` (required), the instant in Unix milliseconds by
   which the build must have finished, sent to the builder and held here;
@@ -158,8 +158,12 @@ defmodule Compendium.Builds.Client do
   deadline the builder's own answer is waited for (ten seconds, or the
   time to the deadline when that is less).
   """
-  @spec build(request(), keyword()) :: {:ok, built()} | {:error, outcome()}
-  def build(%{athanor_id: _, target_type: target_type, resolve: _, sources: _} = request, opts)
+  @spec build(Prima.Instance.t(), request(), keyword()) :: {:ok, built()} | {:error, outcome()}
+  def build(
+        %Prima.Instance{} = _instance,
+        %{athanor_id: _, target_type: target_type, resolve: _, sources: _} = request,
+        opts
+      )
       when is_atom(target_type) do
     deadline = Keyword.fetch!(opts, :deadline)
     on_progress = Keyword.get(opts, :on_progress, fn _stage, _message -> :ok end)

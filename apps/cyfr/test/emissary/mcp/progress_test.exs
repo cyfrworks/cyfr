@@ -15,18 +15,18 @@ defmodule Emissary.MCP.ProgressTest do
 
   alias Cyfr.Bus.{BoundedDispatcher, Progress}
 
-  @actor Prima.Actor.in_athanor("ath_progress")
+  defp actor, do: Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), "ath_progress")
 
   defp step(request_id, phase, subject \\ {:build, "b1"}),
-    do: Progress.new(@actor, subject, request_id: request_id, phase: phase, message: "m")
+    do: Progress.new(actor(), subject, request_id: request_id, phase: phase, message: "m")
 
   defp listen!(request_id, token) do
     :ok = Emissary.MCP.Progress.listen(request_id, token)
-    :ok = Cyfr.Bus.subscribe(@actor, Cyfr.Bus.progress(@actor, {:request, request_id}))
+    :ok = Cyfr.Bus.subscribe(actor(), Cyfr.Bus.progress(actor(), {:request, request_id}))
   end
 
   defp stop!(request_id) do
-    :ok = Cyfr.Bus.unsubscribe(@actor, Cyfr.Bus.progress(@actor, {:request, request_id}))
+    :ok = Cyfr.Bus.unsubscribe(actor(), Cyfr.Bus.progress(actor(), {:request, request_id}))
     Emissary.MCP.Progress.forget(request_id)
   end
 
@@ -34,7 +34,7 @@ defmodule Emissary.MCP.ProgressTest do
     listen!("req_own", "opaque-token-42")
     on_exit(fn -> Emissary.MCP.Progress.forget("req_own") end)
 
-    :ok = Cyfr.Bus.broadcast_progress(@actor, step("req_own", :compiling))
+    :ok = Cyfr.Bus.broadcast_progress(actor(), step("req_own", :compiling))
 
     assert_receive %Progress{request_id: "req_own"} = heard
     assert {:ok, notification} = Emissary.MCP.Progress.notification(heard)
@@ -63,7 +63,7 @@ defmodule Emissary.MCP.ProgressTest do
   test "a request never hears or renders another request's progress" do
     listen!("req_a", "tok-a")
 
-    :ok = Cyfr.Bus.broadcast_progress(@actor, step("req_b", :not_for_us))
+    :ok = Cyfr.Bus.broadcast_progress(actor(), step("req_b", :not_for_us))
     refute_receive %Progress{}, 100
     assert Emissary.MCP.Progress.notification(step("req_b", :not_for_us)) == :ignore
 
@@ -74,7 +74,7 @@ defmodule Emissary.MCP.ProgressTest do
     listen!("req_done", "tok")
     stop!("req_done")
 
-    :ok = Cyfr.Bus.broadcast_progress(@actor, step("req_done", :late))
+    :ok = Cyfr.Bus.broadcast_progress(actor(), step("req_done", :late))
     refute_receive %Progress{}, 100
     assert Emissary.MCP.Progress.notification(step("req_done", :late)) == :ignore
   end
@@ -82,12 +82,12 @@ defmodule Emissary.MCP.ProgressTest do
   # Progress is a courtesy. A client that did not ask for it, or that hung
   # up, must not turn into a failure in the code doing the actual work.
   test "publishing with no listener is a silent success" do
-    assert Cyfr.Bus.broadcast_progress(@actor, step("req_nobody", :unheard)) == :ok
+    assert Cyfr.Bus.broadcast_progress(actor(), step("req_nobody", :unheard)) == :ok
   end
 
   test "a step without a request is published on its subject alone" do
-    :ok = Cyfr.Bus.subscribe(@actor, Cyfr.Bus.progress(@actor, {:build, "b1"}))
-    :ok = Cyfr.Bus.broadcast_progress(@actor, step(nil, :solo))
+    :ok = Cyfr.Bus.subscribe(actor(), Cyfr.Bus.progress(actor(), {:build, "b1"}))
+    :ok = Cyfr.Bus.broadcast_progress(actor(), step(nil, :solo))
     assert_receive %Progress{request_id: nil, phase: :solo}
     assert Emissary.MCP.Progress.notification(step(nil, :solo)) == :ignore
   end
@@ -118,7 +118,7 @@ defmodule Emissary.MCP.ProgressTest do
       stalled =
         spawn_link(fn ->
           :ok =
-            Cyfr.Bus.subscribe(@actor, Cyfr.Bus.progress(@actor, {:request, "req_stalled"}))
+            Cyfr.Bus.subscribe(actor(), Cyfr.Bus.progress(actor(), {:request, "req_stalled"}))
 
           send(test, :subscribed)
 
@@ -130,7 +130,7 @@ defmodule Emissary.MCP.ProgressTest do
       assert_receive :subscribed
       for n <- 1..bound, do: send(stalled, {:backlog, n})
 
-      :ok = Cyfr.Bus.broadcast_progress(@actor, step("req_stalled", :dropped_one))
+      :ok = Cyfr.Bus.broadcast_progress(actor(), step("req_stalled", :dropped_one))
 
       assert_receive {:dropped, %{count: 1}, %{request_id: "req_stalled"}}
       assert {:message_queue_len, ^bound} = Process.info(stalled, :message_queue_len)

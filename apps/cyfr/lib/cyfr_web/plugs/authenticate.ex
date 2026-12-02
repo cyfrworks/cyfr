@@ -58,7 +58,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
       # No credential at all: the public surface is reachable that way, and
       # the router gates per action.
       :no_key ->
-        context = established(conn, unauthenticated_context())
+        context = established(conn, unauthenticated_context(conn))
         Prima.LoggerContext.set_from_context(context)
         assign(conn, :context, context)
 
@@ -113,8 +113,9 @@ defmodule CyfrWeb.Plugs.Authenticate do
     %{stamped | origin: :programmatic}
   end
 
-  defp unauthenticated_context do
+  defp unauthenticated_context(conn) do
     Context.build(
+      instance: CyfrWeb.Ingress.instance!(conn),
       user_id: nil,
       athanor_id: nil,
       permissions: [],
@@ -146,6 +147,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
           do: validate_api_key(conn, token),
           else:
             validate_session_token(
+              CyfrWeb.Ingress.instance!(conn),
               token,
               {Sanctum.ClientIp.ingress(conn), Sanctum.ClientIp.peer(conn)}
             )
@@ -153,18 +155,18 @@ defmodule CyfrWeb.Plugs.Authenticate do
   end
 
   # A Sanctum session token presented as a bearer credential.
-  # `Caller.establish/2` reads the row through a short memo that every
+  # `Caller.establish/3` reads the row through a short memo that every
   # session mutation invalidates; the memo bounds establishing, not
   # validating, so the context it answers is then revalidated against the
   # stored session and standing (`Caller.revalidate_session/1`) before it
   # admits anything — a revocation this member never heard of refuses here.
   # A session is good only at the address it was made at: the entry the
-  # request came in by decides (`Sanctum.Caller.establish/2`).
-  defp validate_session_token(token, {_entry, _peer} = entry) do
+  # request came in by decides (`Sanctum.Caller.establish/3`).
+  defp validate_session_token(instance, token, {_entry, _peer} = entry) do
     # This surface never slides the session — the console hooks do.
     # The context arrives carrying its session row key and the binding that
     # names it (`Sanctum.Session`, the one place both are stamped).
-    case establish_session(token, entry) do
+    case establish_session(instance, token, entry) do
       {:ok, ctx} ->
         {:ok, ctx}
 
@@ -200,8 +202,9 @@ defmodule CyfrWeb.Plugs.Authenticate do
     end
   end
 
-  defp establish_session(token, {entry, peer}, retried? \\ false) do
-    with {:ok, ctx} <- Sanctum.Caller.establish(token, refresh: false, entry: entry, peer: peer) do
+  defp establish_session(instance, token, {entry, peer}, retried? \\ false) do
+    with {:ok, ctx} <-
+           Sanctum.Caller.establish(instance, token, refresh: false, entry: entry, peer: peer) do
       case Sanctum.Caller.revalidate_session(ctx) do
         {:ok, fresh} ->
           {:ok, fresh}
@@ -214,8 +217,8 @@ defmodule CyfrWeb.Plugs.Authenticate do
         # member's copy is stale, and one establish without it resolves
         # the session's standing athanor again.
         {:error, :not_member} when not retried? ->
-          Sanctum.Caller.drop_memo(ctx.session_token_hash)
-          establish_session(token, {entry, peer}, true)
+          Sanctum.Caller.drop_memo(instance, ctx.session_token_hash)
+          establish_session(instance, token, {entry, peer}, true)
 
         # Gone, expired or retired since the memo was filled: no longer a
         # session this server stands behind.
@@ -235,7 +238,7 @@ defmodule CyfrWeb.Plugs.Authenticate do
   # the wire. An archived athanor or a denied creator answers exactly like
   # a revoked key, so nothing about either leaks.
   defp validate_api_key(conn, key) do
-    case Sanctum.Caller.establish({:api_key, key},
+    case Sanctum.Caller.establish(CyfrWeb.Ingress.instance!(conn), {:api_key, key},
            client_ip: Sanctum.ClientIp.resolve(conn),
            entry: Sanctum.ClientIp.ingress(conn)
          ) do

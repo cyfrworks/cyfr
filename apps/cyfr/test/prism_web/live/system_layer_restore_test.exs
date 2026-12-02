@@ -90,7 +90,12 @@ defmodule PrismWeb.SystemLayerRestoreTest do
     answer = Authenticator.answer(authenticator, request, account.identifier)
 
     assert {:ok, %{purpose: :confirm, ref: ^ref}} =
-             Sanctum.SignIn.answer(answer, {:session, ctx.session_token_hash}, entry: :loopback)
+             Sanctum.SignIn.answer(
+               Arca.Test.SuiteBoot.instance(),
+               answer,
+               {:session, ctx.session_token_hash},
+               entry: :loopback
+             )
   end
 
   defp open_prompt(view) do
@@ -221,8 +226,14 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       vault: vault!(athanor.id)
     }
 
-    {:ok, _marked} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-    {:ok, %{restore_id: _restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
+    {:ok, _marked} =
+      Arca.SecurityTransitions.mark_restore(
+        Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+        :none
+      )
+
+    {:ok, %{restore_id: _restore_id}} =
+      Arca.SecurityTransitions.restore(Arca.Test.SuiteBoot.instance(), slot: :none)
 
     conn = log_in_user(conn, user)
 

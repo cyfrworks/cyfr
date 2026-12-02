@@ -158,10 +158,10 @@ defmodule Cyfr.Providers.Files do
   # else they may stand.
   defp waiting(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, opts)
        when is_binary(user_id) and user_id != "" do
-    if Sanctum.Tenancy.Users.own_athanor?(user_id, athanor_id) do
+    if Sanctum.Tenancy.Users.own_athanor?(actor.instance, user_id, athanor_id) do
       with {:ok, rows} <-
              Arca.FileOffers.awaiting(%{actor | user_id: user_id}, DateTime.utc_now(), opts) do
-        {:ok, Enum.map(rows, &offer_item/1)}
+        {:ok, Enum.map(rows, &offer_item(actor.instance, &1))}
       end
     else
       {:ok, []}
@@ -183,14 +183,14 @@ defmodule Cyfr.Providers.Files do
     }
   end
 
-  defp offer_item(row) do
+  defp offer_item(instance, row) do
     %{
       kind: :offer,
       id: row.offer_id,
       name: row.filename,
       type: MIME.from_path(row.filename),
       changed_at: row.inserted_at,
-      from: Sanctum.Tenancy.Users.public_name(row.sender_user_id)
+      from: Sanctum.Tenancy.Users.public_name(instance, row.sender_user_id)
     }
   end
 

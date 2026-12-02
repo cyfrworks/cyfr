@@ -106,8 +106,8 @@ defmodule Cyfr.AttachedFetchTest do
     TwoServices.watch!()
 
     run_dir = Path.join(System.tmp_dir!(), "attached_e1_#{System.unique_integer([:positive])}")
-    previous = Application.fetch_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, run_dir)
+    previous = Application.fetch_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, run_dir})
 
     upstream =
       start_supervised!(
@@ -126,8 +126,8 @@ defmodule Cyfr.AttachedFetchTest do
       Prima.Test.Slots.clear_unreaped(Opus.Slots, ctx.athanor_id)
 
       case previous do
-        {:ok, value} -> Application.put_env(:arca, :base_path, value)
-        :error -> Application.delete_env(:arca, :base_path)
+        {:ok, value} -> Application.put_env(:arca, :test_storage, value)
+        :error -> Application.delete_env(:arca, :test_storage)
       end
 
       File.rm_rf!(run_dir)
@@ -272,6 +272,7 @@ defmodule Cyfr.AttachedFetchTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         provider: "github",
         namespace: "attached-#{n}",
@@ -671,12 +672,12 @@ defmodule Cyfr.AttachedFetchTest do
     )
   end
 
-  # A newcomer's first sign-in (`Sanctum.Provisioning.after_sign_in/1`):
+  # A newcomer's first sign-in (`Sanctum.Provisioning.after_sign_in/2`):
   # their athanor filled and the model reagent minted. Answers the
   # reagent's head and its binding rows, as stored.
   defp first_sign_in!(name) do
     newcomer = person!(name)
-    assert :ok = Sanctum.Provisioning.after_sign_in(newcomer.user.id)
+    assert :ok = Sanctum.Provisioning.after_sign_in(newcomer.ctx.instance, newcomer.user.id)
     {:ok, [profile]} = Arca.ProfileStorage.list_for_source(newcomer.actor, @model)
     {:ok, head, refs} = Arca.ConsentStorage.get_head(newcomer.actor, profile.id)
     {newcomer, head, refs}
@@ -815,8 +816,12 @@ defmodule Cyfr.AttachedFetchTest do
     # The restore is declared as `cyfr restore` declares it in a held
     # file (`Cyfr.Release.mark_restore/1`), and the opening's step before
     # its gate opens applies it.
-    assert {:ok, _restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-    assert :ok = Cyfr.Instances.Owner.declare_restore()
+    instance = alice.ctx.instance
+
+    assert {:ok, _restore_id} =
+             Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance), :none)
+
+    assert :ok = Cyfr.Instances.Owner.declare_restore(instance)
 
     # Both shares read revoked to their owner, nothing is offered to Alice,
     # and her run is refused before its guest makes a request: no key is

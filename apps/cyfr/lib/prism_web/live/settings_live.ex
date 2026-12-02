@@ -132,8 +132,8 @@ defmodule PrismWeb.SettingsLive do
     end
 
     if connected?(socket) and socket.assigns.context.platform_admin do
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.platform_notify())
-      Cyfr.Bus.subscribe_global(Cyfr.Bus.settings_changed())
+      Cyfr.Bus.subscribe_global(socket.assigns.context.instance, Cyfr.Bus.platform_notify())
+      Cyfr.Bus.subscribe_global(socket.assigns.context.instance, Cyfr.Bus.settings_changed())
       send(self(), :memory)
     end
 
@@ -191,7 +191,7 @@ defmodule PrismWeb.SettingsLive do
   defp setup_open?(socket) do
     case setup_standing(socket) do
       {:ok, user} ->
-        if connected?(socket), do: setup_seen(user)
+        if connected?(socket), do: setup_seen(socket.assigns.context.instance, user)
         true
 
       :none ->
@@ -206,7 +206,7 @@ defmodule PrismWeb.SettingsLive do
   defp setup_standing(%{assigns: %{context: %Sanctum.Context{user_id: user_id} = ctx}})
        when is_binary(user_id) do
     with {:ok, %Sanctum.Context{platform_admin: true}} <- Sanctum.Tenancy.revalidate(ctx),
-         {:ok, user} <- Sanctum.Tenancy.Users.get(user_id) do
+         {:ok, user} <- Sanctum.Tenancy.Users.get(ctx.instance, user_id) do
       {:ok, user}
     else
       _not_an_administrator -> :none
@@ -220,8 +220,8 @@ defmodule PrismWeb.SettingsLive do
 
   defp setup_still_open(socket), do: socket
 
-  defp setup_seen(user) do
-    case Sanctum.Tenancy.Users.put_prefs(user, %{"admin_setup_seen" => true}) do
+  defp setup_seen(instance, user) do
+    case Sanctum.Tenancy.Users.put_prefs(instance, user, %{"admin_setup_seen" => true}) do
       {:ok, _user} ->
         :ok
 
@@ -382,10 +382,12 @@ defmodule PrismWeb.SettingsLive do
   end
 
   def handle_event("set_mode", %{"mode" => mode}, socket) when mode in ["lite", "dev"] do
-    case Sanctum.Tenancy.Users.get(socket.assigns.context.user_id) do
+    ctx = socket.assigns.context
+
+    case Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       {:ok, user} ->
         # Show storage errors without closing the settings page.
-        case Sanctum.Tenancy.Users.put_prefs(user, %{"mode" => mode}) do
+        case Sanctum.Tenancy.Users.put_prefs(ctx.instance, user, %{"mode" => mode}) do
           {:ok, _} ->
             {:noreply,
              socket
@@ -897,7 +899,7 @@ defmodule PrismWeb.SettingsLive do
   defp load_prefs(socket) do
     ctx = socket.assigns.context
 
-    case Sanctum.Tenancy.Users.get(ctx.user_id) do
+    case Sanctum.Tenancy.Users.get(ctx.instance, ctx.user_id) do
       {:ok, user} ->
         assign(socket, :mode, Prism.Mode.mode(Sanctum.Tenancy.Users.prefs(user)["mode"], ctx))
 
@@ -910,7 +912,10 @@ defmodule PrismWeb.SettingsLive do
 
   # The account's identifier, as this CYFR's row for the person names it.
   defp load_identifier(socket) do
-    case Sanctum.Tenancy.Users.identifier(socket.assigns.context.user_id) do
+    case Sanctum.Tenancy.Users.identifier(
+           socket.assigns.context.instance,
+           socket.assigns.context.user_id
+         ) do
       {:ok, identifier} -> assign(socket, :identifier, identifier)
       {:error, _unread} -> assign(socket, :identifier, nil)
     end
@@ -1035,7 +1040,12 @@ defmodule PrismWeb.SettingsLive do
       <div :if={@loading} class="text-center text-gray-500 py-12">Loading...</div>
 
       <div :if={!@loading} class="space-y-6">
-        <.setup_panel :if={@setup} keys={@setup_keys} athanor_route={assigns[:athanor_route]} />
+        <.setup_panel
+          :if={@setup}
+          instance={@context.instance}
+          keys={@setup_keys}
+          athanor_route={assigns[:athanor_route]}
+        />
 
         <p :if={@context.platform_admin and not @setup} class="text-sm">
           <.link
@@ -1737,6 +1747,7 @@ defmodule PrismWeb.SettingsLive do
     """
   end
 
+  attr :instance, Prima.Instance, required: true
   attr :keys, :any, required: true
   attr :athanor_route, :any, default: nil
 
@@ -1746,9 +1757,9 @@ defmodule PrismWeb.SettingsLive do
   defp setup_panel(assigns) do
     assigns =
       assign(assigns,
-        browser_kind: Sanctum.browser(),
-        private_address: Sanctum.private_address(),
-        browser_address: Sanctum.browser_address()
+        browser_kind: Sanctum.browser(assigns.instance),
+        private_address: Sanctum.private_address(assigns.instance),
+        browser_address: Sanctum.browser_address(assigns.instance)
       )
 
     ~H"""

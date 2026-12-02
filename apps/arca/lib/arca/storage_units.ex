@@ -425,7 +425,7 @@ defmodule Arca.StorageUnits do
 
       case answer do
         {:ok, generation} ->
-          StorageProjectionChanges.announce(athanor, root, generation, false)
+          StorageProjectionChanges.announce(actor.instance, athanor, root, generation, false)
           {:retiring, generation, token}
 
         {:error, _} = refusal ->
@@ -672,7 +672,7 @@ defmodule Arca.StorageUnits do
     end)
     |> case do
       {:ok, {root, generation}} ->
-        StorageProjectionChanges.announce(athanor, root, generation, false)
+        StorageProjectionChanges.announce(actor.instance, athanor, root, generation, false)
         {:committed, generation}
 
       {:error, reason} ->

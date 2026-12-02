@@ -260,7 +260,7 @@ defmodule Cyfr.Test.ScriptedWorker do
     n = System.unique_integer([:positive])
 
     {:ok, %{id: athanor_id, status: "active"}} =
-      Sanctum.Tenancy.Athanors.create(%{
+      Sanctum.Tenancy.Athanors.create(ctx.instance, %{
         id: "ath_scripted_#{n}",
         name: "Scripted #{n}",
         slug: "scripted-#{n}",

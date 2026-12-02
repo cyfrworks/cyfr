@@ -3,12 +3,11 @@
 
 defmodule Cyfr.Instances.OwnerTest do
   @moduledoc """
-  Openings beside each other in one BEAM: one of whose pieces already
-  runs for another CYFR is refused naming the piece, and the CYFR that
-  runs it goes on; one whose database or storage equals, holds or lies
-  inside an open CYFR's is refused naming its own field; one that has
-  just ended holds nothing, so another CYFR on its file opens at once and
-  the file answers it.
+  Openings beside each other in one BEAM: another CYFR's opening runs
+  pieces of its own, and the CYFR open beside it goes on; one whose
+  database or storage equals, holds or lies inside an open CYFR's is
+  refused naming its own field; one that has just ended holds nothing, so
+  another CYFR on its file opens at once and the file answers it.
   """
   # Opens CYFRs beside the suite's, or in its place, in the one registry:
   # alone.
@@ -18,18 +17,22 @@ defmodule Cyfr.Instances.OwnerTest do
 
   @moduletag :tmp_dir
 
-  test "a piece another CYFR's opening runs refuses this opening and leaves that one open",
+  test "another CYFR's opening runs pieces of its own and leaves the open one open",
        %{tmp_dir: dir} do
-    running = Process.whereis(Arca.Instance)
     {:ok, suite} = Cyfr.Instances.fetch(Cyfr.RuntimeConfig.instance_description().id)
-    other = description(dir)
+    running = Arca.Instance.whereis(suite, Arca.Instance)
+    other = addressed(description(dir))
+    on_exit(fn -> close(other.id) end)
 
-    assert {:error, {:already_running, sentence}} = Cyfr.Instances.open(other)
-    assert sentence == "Arca.Instance is already running for another CYFR"
-    assert Cyfr.Instances.fetch(other.id) == :error
+    assert {:ok, %Prima.Instance{id: id} = opened} = Cyfr.Instances.open(other)
+    assert id == other.id
+    assert Cyfr.Instances.fetch(other.id) == {:ok, opened}
+
+    theirs = Arca.Instance.whereis(opened, Arca.Instance)
+    assert is_pid(theirs) and theirs != running
 
     assert Process.alive?(running)
-    assert Process.whereis(Arca.Instance) == running
+    assert Arca.Instance.whereis(suite, Arca.Instance) == running
     assert Cyfr.Instances.fetch(suite.id) == {:ok, suite}
   end
 
@@ -80,12 +83,15 @@ defmodule Cyfr.Instances.OwnerTest do
         {s3(dir, "b", nil), s3(dir, "c", nil), nil}
       ]
 
-      # Each reaches its owner's start, which the suite's own opening
-      # refuses: Arca's supervisor of a file runs for that CYFR.
-      running = {:error, {:already_running, "Arca.Instance is already running for another CYFR"}}
+      # Each reaches its opening's pieces, which refuse at the values the
+      # CYFR hands Sanctum (`Sanctum.open/2`): its description names no
+      # address.
+      started =
+        {:error,
+         {:values, {:addresses, "names no private or browser address, or a malformed one"}}}
 
       assert answers(cases) ==
-               for({open, opening, nil} <- cases, do: answer(open, opening, running))
+               for({open, opening, nil} <- cases, do: answer(open, opening, started))
     end
   end
 
@@ -94,7 +100,7 @@ defmodule Cyfr.Instances.OwnerTest do
 
     test "holds nothing: another CYFR on its file opens at once, and the file refuses its id",
          %{tmp_dir: dir} do
-      first = description(dir)
+      first = addressed(description(dir))
       second = %{first | id: Prima.Instance.new_id()}
       assert {:ok, _instance} = Cyfr.Instances.open(first)
       {:ok, owner, _footprint} = Openings.lookup({:owner, first.id})
@@ -125,6 +131,24 @@ defmodule Cyfr.Instances.OwnerTest do
         storage: {:local, dir},
         addresses: %{private: nil, browser: nil}
     }
+  end
+
+  # A description with a private address, which Sanctum takes at its
+  # opening (`Sanctum.open/2`); no browser address, so its footprint holds
+  # no routing host.
+  defp addressed(description),
+    do: %{description | addresses: %{private: "http://other.localhost:4000", browser: nil}}
+
+  # The owner of the CYFR `id` stopped, when one runs: its opening's
+  # pieces in reverse, its pools last.
+  defp close(id) do
+    case Openings.lookup({:owner, id}) do
+      {:ok, owner, _footprint} ->
+        :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
+
+      :error ->
+        :ok
+    end
   end
 
   defp local(database, root),
@@ -176,7 +200,7 @@ defmodule Cyfr.Instances.OwnerTest do
           do: DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, left)
 
       :ignore = Cyfr.Application.open_at_boot()
-      :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      :ok = Arca.Test.SuiteBoot.manual!(Arca.Test.SuiteBoot.instance())
     end)
 
     {:ok, owner, _footprint} =

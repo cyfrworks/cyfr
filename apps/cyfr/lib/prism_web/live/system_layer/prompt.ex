@@ -39,7 +39,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       frame's request asked for the grant, `asker`, that frame
       (`asker?/1`), and `request`, the request's id
       (`Prima.TinctureWire.request_id?/1`), which the grant decides
-      (`Cyfr.Requests.decide/2`) before it commits;
+      (`Cyfr.Requests.decide/3`) before it commits;
     * `:credential_entry` — `name`, the vault entry to create, and
       optionally `field`, the name its one field is stored under
       (`API_KEY` when absent), created through `vault.create` as an `api_key`
@@ -76,7 +76,7 @@ defmodule PrismWeb.SystemLayer.Prompt do
       `asker`, the frame that asked: exactly its `name`, as the person's
       listing names the tincture, and its `ref`, a tincture reference, and
       `request`, the request's id, which the prompt decides
-      (`Cyfr.Requests.decide/2`) before it runs anything;
+      (`Cyfr.Requests.decide/3`) before it runs anything;
     * `:confirmation` — one pending confirmation as `confirmation.pending`
       lists it: its public `ref`, the `operation` and `action` it confirms,
       the `preview` and `asker` the CYFR stored, its `expires_at`, the

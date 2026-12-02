@@ -21,8 +21,11 @@ defmodule PrismWeb.ApiKeysLiveTest do
   test "the lite page offers the presets, and a key made from one keeps its tools on its row",
        %{conn: conn} do
     user = test_user()
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "lite"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
+
     {view, _html} = conn |> log_in_user(user) |> mount_athanor("/api-keys")
     ctx = %{Sanctum.TestContext.local() | athanor_id: seated_athanor().id, user_id: user.user_id}
     html = render_click(view, "toggle_create")

@@ -17,7 +17,7 @@ defmodule Opus.ChainScopeTest do
   end
 
   # A child is admitted under the stamp its parent's attempt stores, as
-  # admission names it (`Opus.Record.inherited_grant/2`).
+  # admission names it (`Opus.Record.inherited_grant/3`).
   # `opts[:authority]` is the authority a root's chain calls under: the
   # root holds its budget's reservation, as every root does.
   defp record!(ctx, opts \\ []) do
@@ -36,7 +36,7 @@ defmodule Opus.ChainScopeTest do
   defp inherited(_ctx, %Record{parent_execution_id: nil}), do: []
 
   defp inherited(ctx, %Record{parent_execution_id: parent}) do
-    {:ok, grant} = Record.inherited_grant(ctx.athanor_id, parent)
+    {:ok, grant} = Record.inherited_grant(ctx.instance, ctx.athanor_id, parent)
     [grant: grant]
   end
 

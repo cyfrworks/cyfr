@@ -54,9 +54,9 @@ defmodule Cyfr.OrphanChildrenTest do
     test_path =
       Path.join(System.tmp_dir!(), "orphan_children_#{System.unique_integer([:positive])}")
 
-    keys = [:base_path]
+    keys = [:test_storage]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     ctx = Sanctum.TestContext.local(:api)
 
@@ -157,7 +157,7 @@ defmodule Cyfr.OrphanChildrenTest do
 
       assert [_, ms] = Regex.run(timeout, message)
       assert String.to_integer(ms) in 1..1000
-      wait_until(fn -> Opus.Attempt.whereis(id) == nil end)
+      wait_until(fn -> Opus.Attempt.whereis(ctx.instance, id) == nil end)
     end
 
     # The parent's guest was answered each child's end, the called one's
@@ -261,7 +261,7 @@ defmodule Cyfr.OrphanChildrenTest do
       # Once the child's attempt has heard of its runner's end, the tree
       # holds nothing: the parent completed, the child is cancelled, and
       # the root's budget is whole again.
-      wait_until(fn -> Opus.Attempt.whereis(child_id) == nil end, 30_000)
+      wait_until(fn -> Opus.Attempt.whereis(ctx.instance, child_id) == nil end, 30_000)
       assert tree(root_id) == Enum.sort([root_id, child_id])
 
       assert ended(ctx, root_id) == %{

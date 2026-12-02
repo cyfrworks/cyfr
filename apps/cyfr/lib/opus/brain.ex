@@ -111,7 +111,7 @@ defmodule Opus.Brain do
   is read and watches its caller as an attendant is watched, and any
   other call of it waits for its end.
 
-    * **Cleanup** (`forget/1`) runs for the `brain_cleanup` consumer
+    * **Cleanup** (`forget/2`) runs for the `brain_cleanup` consumer
       (`Opus.Brain.Cleanup`), for the session one `brain_forget` record
       names (`Prima.OutboxRecord.brain_forget/1`). The record is read
       again from the store, still owed to that consumer, and only what the
@@ -140,7 +140,7 @@ defmodule Opus.Brain do
 
   A forgetting transaction answers the sessions it owed
   (`t:Arca.ThreadStorage.forgotten/0`), and its caller closes their holders
-  at once (`forgotten/2`), which also wakes the consumer.
+  at once (`forgotten/3`), which also wakes the consumer.
 
   ## What is known of a program
 
@@ -163,11 +163,11 @@ defmodule Opus.Brain do
   once, when it is told (`close/1`: `:closed` once the box has confirmed
   the close, `:unanswered` when it did not, and neither before it
   answered), when a later open replaces
-  it (`:replaced`), when its session is forgotten (`forgotten/2` or a
+  it (`:replaced`), when its session is forgotten (`forgotten/3` or a
   cleanup of its thread, `:forgotten`), on a line lost unread
   (`:dropped`), on a line that does
   not read or past a bound (`:unreadable`, `:too_large`), on its row's
-  change (`:row_changed`, `Opus.Programs.end_mounts/2` or the box telling
+  change (`:row_changed`, `Opus.Programs.end_mounts/3` or the box telling
   it to stand down), when the driver's process ends (`:exited`, or
   `{:exited, why}` when its last line, an `ending`, said why: one of
   `Opus.Brain.Wire.endings/0` as an atom, the driver's own finding), when
@@ -280,11 +280,11 @@ defmodule Opus.Brain do
 
   @doc """
   The most milliseconds of a program's own silence a job runs before it
-  ends (the `program_silence_ms` platform setting).
+  ends (`instance`'s `program_silence_ms` platform setting).
   """
-  @spec silence_ms() :: pos_integer()
-  def silence_ms do
-    case Arca.PlatformSettings.effective("program_silence_ms") do
+  @spec silence_ms(Prima.Instance.t()) :: pos_integer()
+  def silence_ms(%Prima.Instance{} = instance) do
+    case Arca.PlatformSettings.effective(instance, "program_silence_ms") do
       {:ok, value} when is_integer(value) and value > 0 -> value
     end
   end
@@ -334,12 +334,12 @@ defmodule Opus.Brain do
   names for a refusal that carries none.
   """
   @spec open(binding()) :: {:ok, brain()} | {:error, term()}
-  def open(%{ctx: %Sanctum.Context{athanor_id: athanor_id}} = binding)
+  def open(%{ctx: %Sanctum.Context{athanor_id: athanor_id, instance: instance}} = binding)
       when is_binary(athanor_id) do
     key = {athanor_id, binding.thread_id}
 
-    with :ok <- replace(key, binding) do
-      case DynamicSupervisor.start_child(@holders, {__MODULE__, key}) do
+    with :ok <- replace(instance, key, binding) do
+      case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key}}) do
         {:ok, pid} ->
           pid
           |> call({:open, self(), binding}, @open_ms + @answer_margin_ms)
@@ -420,29 +420,36 @@ defmodule Opus.Brain do
     :exit, _ended -> Programs.box_close(ref)
   end
 
-  @doc "The held session of a thread, if one runs."
-  @spec whereis(String.t(), String.t()) :: pid() | nil
-  def whereis(athanor_id, thread_id) do
+  @doc """
+  The held session of `instance`'s thread, if one runs: a holder another
+  CYFR registered under the same athanor and thread is none.
+  """
+  @spec whereis(Prima.Instance.t(), String.t(), String.t()) :: pid() | nil
+  def whereis(%Prima.Instance{} = instance, athanor_id, thread_id) do
     if Process.whereis(@registry) do
       case Registry.lookup(@registry, {athanor_id, thread_id}) do
-        [{pid, _}] -> pid
-        [] -> nil
+        [{pid, %Prima.Instance{} = registered}] ->
+          if Prima.Instance.same?(registered, instance), do: pid
+
+        _none_or_another ->
+          nil
       end
     end
   end
 
   @doc """
-  Close at once the holders of sessions a forgetting transaction owed
-  their removal (`t:Arca.ThreadStorage.forgotten/0`): each holder of the
-  thread whose session generation is that one or older ends,
-  its attendant told `:forgotten`, and one of a later generation runs on.
-  Then the consumer is told the athanor owes removals
-  (`Opus.Brain.Cleanup.wake/1`). Called after the transaction commits.
+  Close at once the holders of sessions a forgetting transaction of
+  `instance`'s owed their removal (`t:Arca.ThreadStorage.forgotten/0`):
+  each holder of the thread whose session generation is that one or older
+  ends, its attendant told `:forgotten`, and one of a later generation
+  runs on. Then the consumer is told the athanor owes removals
+  (`Opus.Brain.Cleanup.wake/2`). Called after the transaction commits.
   """
-  @spec forgotten(String.t(), [Arca.ThreadStorage.forgotten()]) :: :ok
-  def forgotten(athanor_id, forgotten) when is_binary(athanor_id) and is_list(forgotten) do
+  @spec forgotten(Prima.Instance.t(), String.t(), [Arca.ThreadStorage.forgotten()]) :: :ok
+  def forgotten(%Prima.Instance{} = instance, athanor_id, forgotten)
+      when is_binary(athanor_id) and is_list(forgotten) do
     Enum.each(forgotten, fn %{thread_id: thread_id, generation: generation} ->
-      case whereis(athanor_id, thread_id) do
+      case whereis(instance, athanor_id, thread_id) do
         nil ->
           :ok
 
@@ -455,15 +462,16 @@ defmodule Opus.Brain do
       end
     end)
 
-    if forgotten != [], do: Opus.Brain.Cleanup.wake(athanor_id)
+    if forgotten != [], do: Opus.Brain.Cleanup.wake(instance, athanor_id)
     :ok
   end
 
   @doc """
   Remove from its row's folder the native session one `brain_forget`
-  record names, for the `brain_cleanup` consumer (moduledoc, "Two paths
-  no turn admits"). Answers `:forgot` once the driver answered `forgot`
-  for the record's id and session, and otherwise what stands in the way:
+  record of `instance` names, for the `brain_cleanup` consumer
+  (moduledoc, "Two paths no turn admits"). Answers `:forgot` once the
+  driver answered `forgot` for the record's id and session, and otherwise
+  what stands in the way:
   `{:error, :not_owed}` (no such record is owed to the consumer),
   `{:error, :successor}` (the thread holds that session again),
   `{:error, :row_gone}`, `{:error, :not_a_brain_row}`,
@@ -474,20 +482,23 @@ defmodule Opus.Brain do
   session's open or the line's write, and `{:error, :lost}` for an answer
   that did not come.
   """
-  @spec forget(Prima.OutboxRecord.t()) :: :forgot | {:error, term()}
-  def forget(%Prima.OutboxRecord{kind: "brain_forget", athanor_id: athanor_id} = record)
+  @spec forget(Prima.Instance.t(), Prima.OutboxRecord.t()) :: :forgot | {:error, term()}
+  def forget(
+        %Prima.Instance{} = instance,
+        %Prima.OutboxRecord{kind: "brain_forget", athanor_id: athanor_id} = record
+      )
       when is_binary(athanor_id) and athanor_id != "" do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     with {:ok, owed} <- owed(actor, record),
          {:ok, row} <- forget_row(actor, owed["row_id"]),
          key = {athanor_id, owed["thread_id"]},
-         :ok <- retire(key, owed["generation"], owed["row_id"]),
-         {:ok, pid} <- holder(key) do
+         :ok <- retire(instance, key, owed["generation"], owed["row_id"]),
+         {:ok, pid} <- holder(instance, key) do
       id = forget_id(record)
       session = owed["session"]
 
-      case ask_once(pid, &{:forget, owner(athanor_id, row), record, &1}) do
+      case ask_once(pid, &{:forget, owner(instance, athanor_id, row), record, &1}) do
         {:ok, %{"t" => "forgot", "id" => ^id, "session" => ^session}} ->
           :forgot
 
@@ -537,7 +548,7 @@ defmodule Opus.Brain do
   """
   @spec models(Sanctum.Context.t(), String.t()) ::
           {:ok, listing()} | {:error, {:signed_out, String.t()}} | {:error, term()}
-  def models(%Sanctum.Context{athanor_id: athanor_id} = ctx, row_id)
+  def models(%Sanctum.Context{athanor_id: athanor_id, instance: instance} = ctx, row_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(row_id) do
     id = "mdl_" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
 
@@ -548,17 +559,17 @@ defmodule Opus.Brain do
              :row_not_found
            ),
          :ok <- brain_row(row),
-         {:ok, pid} <- holder({athanor_id, id}) do
+         {:ok, pid} <- holder(instance, {athanor_id, id}) do
       command = %{"t" => "models", "id" => id}
 
-      case ask_once(pid, &{:once, owner(athanor_id, row), command, &1}) do
+      case ask_once(pid, &{:once, owner(instance, athanor_id, row), command, &1}) do
         {:ok, %{"t" => "models", "id" => ^id, "models" => models, "access" => access}} ->
           listing = %{
             models: Enum.map(models, &%{id: &1["id"], name: &1["name"], efforts: &1["efforts"]}),
             access: Enum.map(access, &%{id: &1["id"], name: &1["name"]})
           }
 
-          remember(owner(athanor_id, row), :listing, listing)
+          remember(owner(instance, athanor_id, row), :listing, listing)
           {:ok, listing}
 
         {:ok, %{"t" => "refused", "reason" => text, "account" => "signed_out"}} ->
@@ -583,8 +594,8 @@ defmodule Opus.Brain do
   # the check and the ending are one step of that holder's: a request it
   # refuses leaves it running. A holder that ended while asked is gone
   # all the same.
-  defp replace({athanor_id, thread_id}, binding) do
-    case whereis(athanor_id, thread_id) do
+  defp replace(instance, {athanor_id, thread_id}, binding) do
+    case whereis(instance, athanor_id, thread_id) do
       nil ->
         :ok
 
@@ -709,7 +720,9 @@ defmodule Opus.Brain do
     end
   end
 
-  defp owner(athanor_id, row), do: %{athanor_id: athanor_id, server_id: row.id, epoch: row.epoch}
+  # The row's owner as the box holds it, of the CYFR whose row it is.
+  defp owner(instance, athanor_id, row),
+    do: %{instance: instance, athanor_id: athanor_id, server_id: row.id, epoch: row.epoch}
 
   # The id the record's `forget` names: derived from the record's source,
   # so every try of one record names the same.
@@ -728,8 +741,8 @@ defmodule Opus.Brain do
   # successor's, and one on another row holds no session of that row's
   # folder (an attendant starting over there after its brain found the
   # session gone), and the cleanup waits for either.
-  defp retire({athanor_id, thread_id}, generation, row_id) do
-    case whereis(athanor_id, thread_id) do
+  defp retire(instance, {athanor_id, thread_id}, generation, row_id) do
+    case whereis(instance, athanor_id, thread_id) do
       nil ->
         :ok
 
@@ -752,8 +765,8 @@ defmodule Opus.Brain do
     end
   end
 
-  defp holder(key) do
-    case DynamicSupervisor.start_child(@holders, {__MODULE__, key}) do
+  defp holder(instance, key) do
+    case DynamicSupervisor.start_child(@holders, {__MODULE__, {instance, key}}) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, _pid}} -> {:error, :busy}
       {:error, _reason} -> {:error, :unavailable}
@@ -817,7 +830,7 @@ defmodule Opus.Brain do
   defp learn(_owner, _event), do: :ok
 
   defp remember(owner, what, value) do
-    actor = Prima.Actor.in_athanor(owner.athanor_id)
+    actor = Prima.Actor.in_athanor(owner.instance, owner.athanor_id)
     key = Arca.Cache.Keys.brain_known(actor, owner.server_id, owner.epoch, what)
     _ = Arca.Cache.put(key, value, @known_ms)
     :ok
@@ -844,7 +857,7 @@ defmodule Opus.Brain do
     user_id = binding.ctx.user_id
 
     with :ok <- veto(binding.admits?),
-         :ok <- person(binding.ctx.athanor_id, user_id),
+         :ok <- person(binding.ctx.instance, binding.ctx.athanor_id, user_id),
          {:ok, turn} <- read(Arca.TurnStorage.get(actor, binding.turn_id), :turn_not_found),
          :ok <- turn(turn, binding, user_id),
          :ok <- proof(turn.status, t, Keyword.get(opts, :running_only, false)),
@@ -863,15 +876,15 @@ defmodule Opus.Brain do
     end
   end
 
-  defp person(athanor_id, user_id) when is_binary(athanor_id) and is_binary(user_id) do
-    case Programs.stands(athanor_id, user_id) do
+  defp person(instance, athanor_id, user_id) when is_binary(athanor_id) and is_binary(user_id) do
+    case Programs.stands(instance, athanor_id, user_id) do
       {:ok, true} -> :ok
       {:ok, false} -> {:error, :not_standing}
       {:error, :unavailable} -> {:error, :unavailable}
     end
   end
 
-  defp person(_athanor_id, _user_id), do: {:error, :not_standing}
+  defp person(_instance, _athanor_id, _user_id), do: {:error, :not_standing}
 
   defp read({:ok, found}, _not_found), do: {:ok, found}
   defp read({:error, :not_found}, not_found), do: {:error, not_found}
@@ -966,16 +979,22 @@ defmodule Opus.Brain do
   # The holder
   # ===========================================================================
 
+  # A holder is registered under its athanor and thread, beside the CYFR
+  # whose they are (`whereis/3`), and acts in that CYFR alone.
   @doc false
-  def start_link({_athanor_id, _thread_id} = key),
-    do: GenServer.start_link(__MODULE__, key, name: {:via, Registry, {@registry, key}})
+  def start_link({%Prima.Instance{} = instance, {_athanor_id, _thread_id} = key}),
+    do:
+      GenServer.start_link(__MODULE__, {instance, key},
+        name: {:via, Registry, {@registry, key, instance}}
+      )
 
   @impl true
-  def init({athanor_id, thread_id}) do
+  def init({instance, {athanor_id, thread_id}}) do
     Process.flag(:trap_exit, true)
 
     {:ok,
      %{
+       instance: instance,
        athanor_id: athanor_id,
        thread_id: thread_id,
        agent: nil,
@@ -1011,7 +1030,12 @@ defmodule Opus.Brain do
   # it, so one that went stale while the opener or the open waited opens
   # nothing. A take-over asked meanwhile waits in this holder's mailbox.
   def handle_call({:open, attendant, binding}, _from, %{attendant: nil} = state) do
-    owner = %{athanor_id: state.athanor_id, server_id: binding.row_id, epoch: binding.epoch}
+    owner = %{
+      instance: state.instance,
+      athanor_id: state.athanor_id,
+      server_id: binding.row_id,
+      epoch: binding.epoch
+    }
 
     state = %{state | owner: owner, generation: binding.generation, agent: binding.agent}
 
@@ -1081,7 +1105,7 @@ defmodule Opus.Brain do
   # that opened, kept the session and ended before the key was taken is in
   # the thread read here.
   def handle_call({:forget, owner, record, until}, from, %{attendant: nil, owner: nil} = state) do
-    actor = Prima.Actor.in_athanor(state.athanor_id)
+    actor = Prima.Actor.in_athanor(state.instance, state.athanor_id)
 
     with {:ok, owed} <- owed(actor, record),
          :ok <- no_successor(actor, owed) do
@@ -1143,11 +1167,18 @@ defmodule Opus.Brain do
 
   def handle_cast({:read_on, _ref, _pid, _boot, _seq}, state), do: {:noreply, state}
 
-  def handle_cast({:row_ended, athanor_id, row_id}, %{owner: %{server_id: row_id}} = state)
-      when athanor_id == state.athanor_id,
-      do: {:stop, :normal, ended(state, :row_changed)}
+  # A row of another CYFR is none of this holder's, whatever its ids.
+  def handle_cast(
+        {:row_ended, instance, athanor_id, row_id},
+        %{owner: %{server_id: row_id}} = state
+      )
+      when athanor_id == state.athanor_id do
+    if Prima.Instance.same?(instance, state.instance),
+      do: {:stop, :normal, ended(state, :row_changed)},
+      else: {:noreply, state}
+  end
 
-  def handle_cast({:row_ended, _athanor_id, _row_id}, state), do: {:noreply, state}
+  def handle_cast({:row_ended, _instance, _athanor_id, _row_id}, state), do: {:noreply, state}
 
   @impl true
   def handle_info({:read, reader, answer}, %{reader: reader} = state), do: lines(state, answer)
@@ -1523,10 +1554,11 @@ defmodule Opus.Brain do
 
   defp deliver(state, _binding, _command), do: {:reply, {:error, :unreadable}, state}
 
-  # A binding is of this holder's athanor, thread and row, and of the
-  # agent whose work opened it.
+  # A binding is of this holder's CYFR, athanor, thread and row, and of
+  # the agent whose work opened it.
   defp this_place(state, binding) do
-    if binding.ctx.athanor_id == state.athanor_id and binding.thread_id == state.thread_id and
+    if Prima.Instance.same?(binding.ctx.instance, state.instance) and
+         binding.ctx.athanor_id == state.athanor_id and binding.thread_id == state.thread_id and
          binding.agent == state.agent and binding.row_id == state.owner.server_id and
          binding.epoch == state.owner.epoch,
        do: :ok,

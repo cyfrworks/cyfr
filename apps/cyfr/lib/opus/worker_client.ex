@@ -96,10 +96,14 @@ defmodule Opus.WorkerClient do
     end
   end
 
-  @doc "Stop the execution `execution_id` on `endpoint` (`c:Prima.WorkerAPI.kill/1`)."
-  @spec kill(WorkerAPI.endpoint(), String.t()) ::
+  @doc """
+  Stop `instance`'s execution `execution_id` on `endpoint`
+  (`c:Prima.WorkerAPI.kill/1`). The wire names the id alone until it
+  carries its CYFR (S3).
+  """
+  @spec kill(Prima.Instance.t(), WorkerAPI.endpoint(), String.t()) ::
           :ok | {:error, :malformed | :not_found | transport_refusal()}
-  def kill(%{id: id, url: url} = endpoint, execution_id)
+  def kill(%Prima.Instance{}, %{id: id, url: url} = endpoint, execution_id)
       when is_binary(id) and is_binary(url) and is_binary(execution_id) do
     case request(endpoint, :kill, %{"execution_id" => execution_id}) do
       {:ok, true} -> :ok

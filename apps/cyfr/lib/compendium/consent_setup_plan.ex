@@ -418,7 +418,7 @@ defmodule Compendium.ConsentSetupPlan do
   # key, nil otherwise), a disclosed one.
   defp usable(ctx, entry_id, digest, lent, read_itself) do
     # Use the shared vault resolution check for status and binding validity.
-    case VaultReader.usable(ctx.athanor_id, entry_id, digest) do
+    case VaultReader.usable(ctx.instance, ctx.athanor_id, entry_id, digest) do
       {:ok, %{attach_only: true}} when is_binary(read_itself) ->
         {entry_id, false,
          "the reagent reads this value itself and its entry is attach-only — " <>

@@ -2834,7 +2834,7 @@ defmodule Compendium.Packs do
         Arca.Overlay.pull_shipped(actor, unit, claim)
 
       {:ok, :shipped} ->
-        with {:ok, shipped} <- Arca.read_subtree(Prima.Actor.system(), seed),
+        with {:ok, shipped} <- Arca.read_subtree(Prima.Actor.system(actor.instance), seed),
              {:ok, held} <- Arca.read_subtree(actor, unit) do
           if body(shipped) == body(held), do: :ok, else: reship(actor, unit, shipped, claim)
         end

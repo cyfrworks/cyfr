@@ -11,6 +11,8 @@ defmodule Aqua.ReadingTest do
   none.
   """
   use ExUnit.Case, async: false
+
+  alias Cyfr.Test.Instances
   alias Sanctum.Tenancy.Users
 
   @vectors Path.expand("../../../../tests/fixtures/browser_frames.json", __DIR__)
@@ -25,7 +27,7 @@ defmodule Aqua.ReadingTest do
   end
 
   defp prefs(user_id) do
-    {:ok, user} = Users.get(user_id)
+    {:ok, user} = Users.get(Instances.a(), user_id)
     Users.prefs(user)
   end
 
@@ -58,23 +60,32 @@ defmodule Aqua.ReadingTest do
   test "a report is one write of both, only their own keys, and none while they are unchanged", %{
     user: user
   } do
-    {:ok, _} = Users.put_prefs(user, %{"mode" => "dark"})
+    {:ok, _} = Users.put_prefs(Instances.a(), user, %{"mode" => "dark"})
 
     assert {:ok, 1} =
              writes_of_row(user.id, fn ->
-               Aqua.put_reading(user.id, %{"time_zone" => "Asia/Tokyo", "locale" => "ja-JP"})
+               Aqua.put_reading(Instances.a(), user.id, %{
+                 "time_zone" => "Asia/Tokyo",
+                 "locale" => "ja-JP"
+               })
              end)
 
     assert prefs(user.id) == %{"mode" => "dark", "time_zone" => "Asia/Tokyo", "locale" => "ja-JP"}
 
     assert {:ok, 0} =
              writes_of_row(user.id, fn ->
-               Aqua.put_reading(user.id, %{"time_zone" => "Asia/Tokyo", "locale" => "ja-JP"})
+               Aqua.put_reading(Instances.a(), user.id, %{
+                 "time_zone" => "Asia/Tokyo",
+                 "locale" => "ja-JP"
+               })
              end)
 
     assert {:ok, 1} =
              writes_of_row(user.id, fn ->
-               Aqua.put_reading(user.id, %{"time_zone" => "Asia/Tokyo", "locale" => "en-GB"})
+               Aqua.put_reading(Instances.a(), user.id, %{
+                 "time_zone" => "Asia/Tokyo",
+                 "locale" => "en-GB"
+               })
              end)
 
     assert prefs(user.id)["locale"] == "en-GB"
@@ -82,7 +93,12 @@ defmodule Aqua.ReadingTest do
 
   test "a report that differs in one value writes both of its values, so another device's write between its read and its own leaves this report's pair",
        %{user: user} do
-    assert :ok = Aqua.put_reading(user.id, %{"time_zone" => "Asia/Tokyo", "locale" => "en-GB"})
+    assert :ok =
+             Aqua.put_reading(Instances.a(), user.id, %{
+               "time_zone" => "Asia/Tokyo",
+               "locale" => "en-GB"
+             })
+
     test = self()
     handler = "reading-between-#{System.unique_integer([:positive])}"
 
@@ -98,7 +114,10 @@ defmodule Aqua.ReadingTest do
             Process.put(:between, true)
 
             Task.async(fn ->
-              Aqua.put_reading(user.id, %{"time_zone" => "Europe/Lisbon", "locale" => "pt-PT"})
+              Aqua.put_reading(Instances.a(), user.id, %{
+                "time_zone" => "Europe/Lisbon",
+                "locale" => "pt-PT"
+              })
             end)
             |> Task.await()
           end
@@ -107,7 +126,11 @@ defmodule Aqua.ReadingTest do
       )
 
     try do
-      assert :ok = Aqua.put_reading(user.id, %{"time_zone" => "Asia/Tokyo", "locale" => "ja-JP"})
+      assert :ok =
+               Aqua.put_reading(Instances.a(), user.id, %{
+                 "time_zone" => "Asia/Tokyo",
+                 "locale" => "ja-JP"
+               })
     after
       :telemetry.detach(handler)
     end
@@ -130,7 +153,10 @@ defmodule Aqua.ReadingTest do
     for round <- 1..20 do
       tasks =
         for pair <- pairs,
-            do: Task.async(fn -> receive(do: (:go -> Aqua.put_reading(user.id, pair))) end)
+            do:
+              Task.async(fn ->
+                receive(do: (:go -> Aqua.put_reading(Instances.a(), user.id, pair)))
+              end)
 
       Enum.each(tasks, &send(&1.pid, :go))
       assert Enum.all?(Task.await_many(tasks), &(&1 == :ok)), "round #{round}"
@@ -142,12 +168,17 @@ defmodule Aqua.ReadingTest do
   test "a value CYFR's one definition refuses stores nothing, each the vectors refuse", %{
     user: user
   } do
-    assert :ok = Aqua.put_reading(user.id, %{"time_zone" => "Asia/Tokyo", "locale" => "ja-JP"})
+    assert :ok =
+             Aqua.put_reading(Instances.a(), user.id, %{
+               "time_zone" => "Asia/Tokyo",
+               "locale" => "ja-JP"
+             })
+
     refused = (@vectors |> File.read!() |> Jason.decode!())["person"]["refuse"]
 
     for %{"name" => name, "person" => person} <- refused,
         Map.keys(person) -- ["time_zone", "locale"] == [] do
-      assert {:error, :invalid} = Aqua.put_reading(user.id, person), name
+      assert {:error, :invalid} = Aqua.put_reading(Instances.a(), user.id, person), name
 
       assert Map.take(prefs(user.id), ["time_zone", "locale"]) == %{
                "time_zone" => "Asia/Tokyo",

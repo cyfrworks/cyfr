@@ -986,7 +986,7 @@ defmodule Compendium.BuildsTest do
 
     test "whose server lost its control-plane slot is refused for ownership, and nothing is published",
          %{ctx: ctx} do
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
       ScriptedBuilder.script([
         {:stream,
@@ -1001,7 +1001,7 @@ defmodule Compendium.BuildsTest do
       # The slot goes while the builder works, so the publish after the
       # build is the write refused.
       assert_receive {:scripted_builder, :holding, handler}, 5_000
-      Arca.ControlPlane.record(:lost)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
       send(handler, :continue)
 
       assert {:error, :not_owner} = Task.await(build, 30_000)

@@ -191,12 +191,13 @@ defmodule Aqua.Loop.Request do
   apps a launch may name an account of, `t:Aqua.Hands.launch_accounts/0`,
   which the `connection` argument's description lists; absent or nil, as
   when they could not be read, the declared description stands), `:mark`
-  (the turn's thread's mark, `Aqua.Reader.mark/1`).
+  (the turn's thread's mark, `Aqua.Reader.mark/2`), `:token` (the frames'
+  stand-in of the turn's CYFR, `Aqua.Reader.token/1`).
 
   An outside tool is handed under the one name its key spells
   (`Aqua.Loop.Binding.outside_name/1`), never one that holds the thread's
-  mark or the frames' stand-in (`Aqua.Reader.token/0`), which delivery
-  would rename after the name is bound (`Aqua.Reader.deliver/2`), only
+  mark or the frames' stand-in (`Aqua.Reader.token/1`), which delivery
+  would rename after the name is bound (`Aqua.Reader.deliver/3`), only
   when every harness carries
   its definition whole, so every harness is handed the same list: in key
   order, while the list's tools fit their line (`Opus.Brain.max_tools/0`), and
@@ -218,7 +219,7 @@ defmodule Aqua.Loop.Request do
       outside(
         Keyword.get(opts, :external, []),
         hands ++ catalog ++ last,
-        Keyword.get(opts, :mark)
+        Enum.reject([Keyword.get(opts, :mark), Keyword.get(opts, :token)], &is_nil/1)
       )
 
     {hands ++ catalog ++ outside ++ last, unhanded}
@@ -228,7 +229,7 @@ defmodule Aqua.Loop.Request do
   # each other is not. A tool joins a list of `own` and those before it as
   # its share of the line, its stub argument and a comma
   # (`Opus.Brain.tools_bytes/1`).
-  defp outside(entries, own, mark) do
+  defp outside(entries, own, marks) do
     max = Opus.Brain.max_tools()
     room = {max.bytes - Opus.Brain.tools_bytes(own), max.count - length(own)}
 
@@ -236,7 +237,7 @@ defmodule Aqua.Loop.Request do
       entries
       |> Enum.sort_by(& &1.name)
       |> Enum.reduce({[], %{}, room}, fn entry, {handed, unhanded, room} ->
-        case outside_tool(entry, room, mark) do
+        case outside_tool(entry, room, marks) do
           {:ok, tool, room} -> {[tool | handed], unhanded, room}
           {:error, reason, room} -> {handed, Map.put(unhanded, entry.name, reason), room}
         end
@@ -245,8 +246,8 @@ defmodule Aqua.Loop.Request do
     {Enum.reverse(handed), unhanded}
   end
 
-  defp outside_tool(entry, room, mark) do
-    with {:ok, name} <- outside_name(entry.name, mark),
+  defp outside_tool(entry, room, marks) do
+    with {:ok, name} <- outside_name(entry.name, marks),
          tool = %{
            "name" => name,
            "description" => entry.description || "",
@@ -261,10 +262,10 @@ defmodule Aqua.Loop.Request do
 
   # A name delivery would leave as it is: none that holds the thread's mark
   # or the frames' stand-in.
-  defp outside_name(key, mark) do
+  defp outside_name(key, marks) do
     case Aqua.Loop.Binding.outside_name(key) do
       {:ok, name} ->
-        if String.contains?(name, Enum.reject([mark, Aqua.Reader.token()], &is_nil/1)),
+        if marks != [] and String.contains?(name, marks),
           do: {:error, :name},
           else: {:ok, name}
 
@@ -753,7 +754,7 @@ defmodule Aqua.Loop.Request do
   # An assistant message's texts as one block before its calls, in their
   # order: the one string the providers that join an assistant's texts
   # make of them, so what a model reads of them is what
-  # `Aqua.Reader.deliver/2` read.
+  # `Aqua.Reader.deliver/3` read.
   defp joined_text(%{"role" => "assistant", "content" => blocks} = message) do
     case Enum.split_with(blocks, &match?(%{"type" => "text"}, &1)) do
       {[_one], _calls} ->

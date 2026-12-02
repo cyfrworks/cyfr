@@ -140,7 +140,7 @@ defmodule Opus.WorkerWatchTest do
 
   # The `job_claims` row the watch of `@service` is held by, or nil.
   defp claim_row do
-    case Arca.JobClaims.read("worker_watch", @service) do
+    case Arca.JobClaims.read(instance(), "worker_watch", @service) do
       {:ok, row} -> row
       {:error, :not_found} -> nil
     end
@@ -169,6 +169,7 @@ defmodule Opus.WorkerWatchTest do
   defp child!(parent) do
     {:ok, %{execution: child}} =
       Arca.Execution.admit(
+        instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.watch-child:0.1.0",
@@ -179,7 +180,7 @@ defmodule Opus.WorkerWatchTest do
           root_execution_id: parent.execution_id
         },
         grant: parent.grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(instance(), &1)
       )
 
     child
@@ -202,28 +203,37 @@ defmodule Opus.WorkerWatchTest do
   defp row(fixture), do: Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
 
   defp attempt_row(fixture),
-    do: Arca.ExecutionAttempts.get(Prima.Actor.in_athanor(fixture.athanor_id), fixture.attempt)
+    do:
+      Arca.ExecutionAttempts.get(
+        Prima.Actor.in_athanor(instance(), fixture.athanor_id),
+        fixture.attempt
+      )
 
-  defp seen(watch), do: Map.fetch!(:sys.get_state(watch).seen, @service)
+  # What the watch knows of `id` in the suite's CYFR, or nil before an
+  # answer has landed there.
+  defp seen(watch, id \\ @service),
+    do: get_in(:sys.get_state(watch), [:cyfrs, instance().id, :seen, id])
+
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
   # The runner's complete of `fixture`'s attempt with `outcome` and the
   # lapse of its boot, in `order`: each once the other has answered, or
   # raced. Answers what the complete was answered and what the lapse
   # lapsed.
   defp terminal_writers(:lapse_first, fixture, outcome) do
-    assert {:ok, lapsed} = Lapse.boot(@service, "boot_1", [fixture.attempt])
+    assert {:ok, lapsed} = Lapse.boot(instance(), @service, "boot_1", [fixture.attempt])
     {complete(fixture, outcome), lapsed}
   end
 
   defp terminal_writers(:complete_first, fixture, outcome) do
     answered = complete(fixture, outcome)
-    assert {:ok, lapsed} = Lapse.boot(@service, "boot_1", [fixture.attempt])
+    assert {:ok, lapsed} = Lapse.boot(instance(), @service, "boot_1", [fixture.attempt])
     {answered, lapsed}
   end
 
   defp terminal_writers(:race, fixture, outcome) do
     complete = Task.async(fn -> complete(fixture, outcome) end)
-    lapse = Task.async(fn -> Lapse.boot(@service, "boot_1", [fixture.attempt]) end)
+    lapse = Task.async(fn -> Lapse.boot(instance(), @service, "boot_1", [fixture.attempt]) end)
     answered = Task.await(complete, 10_000)
     assert {:ok, lapsed} = Task.await(lapse, 10_000)
     {answered, lapsed}
@@ -271,10 +281,10 @@ defmodule Opus.WorkerWatchTest do
     # repeated lapse finds nothing, and takes nothing back.
     wait_until(fn -> not Process.alive?(fixture.pid) end, @heard_ms)
     wait_until(fn -> Slots.status(@slots).active == before end, @heard_ms, "the slot given back")
-    assert {:ok, []} = Lapse.boot(@service, "boot_1", [fixture.attempt])
+    assert {:ok, []} = Lapse.boot(instance(), @service, "boot_1", [fixture.attempt])
 
     assert :ok =
-             Attempt.stop_unclosed(fixture.attempt, %{
+             Attempt.stop_unclosed(instance(), fixture.attempt, %{
                service_id: @service,
                boot_id: "boot_1",
                runner: nil
@@ -374,12 +384,15 @@ defmodule Opus.WorkerWatchTest do
       # because a miss never takes a watch. There is no boot to lapse and
       # no member that ever heard one, so no row is opened at all — the
       # key is this test's own, so what is measured is this test's run.
-      wait_until(fn -> :sys.get_state(watch).seen[id].unheard >= 4 end, @heard_ms)
+      wait_until(
+        fn -> match?(%{unheard: unheard} when unheard >= 4, seen(watch, id)) end,
+        @heard_ms
+      )
 
       assert %{boot: nil, attempts: [], misses: 0, lapsed: false, claimed: false} =
-               :sys.get_state(watch).seen[id]
+               seen(watch, id)
 
-      assert Arca.JobClaims.read("worker_watch", id) == {:error, :not_found}
+      assert Arca.JobClaims.read(instance(), "worker_watch", id) == {:error, :not_found}
     end
 
     # The lapse's event retires the stream's delta counters after the row
@@ -496,9 +509,11 @@ defmodule Opus.WorkerWatchTest do
       :ok = stop_supervised(watch)
       released = claim_row()
       assert released.owner == "member_a"
-      refute Arca.JobClaims.live?(released)
+      refute Arca.JobClaims.live?(instance(), released)
 
-      assert {:ok, taken} = Arca.JobClaims.claim("worker_watch", @service, "member_b", 10_000)
+      assert {:ok, taken} =
+               Arca.JobClaims.claim(instance(), "worker_watch", @service, "member_b", 10_000)
+
       assert taken.owner == "member_b"
       assert taken.fence > released.fence
       assert claim_detail(taken) == claim_detail(released)
@@ -573,16 +588,16 @@ defmodule Opus.WorkerWatchTest do
     } do
       fixture = attached!(ctx, "boot_1")
       endpoint = serve!([@not_a_status])
-      Arca.ControlPlane.record(:lost)
-      on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+      :ok = Cyfr.Test.Lease.keep!()
+      Arca.ControlPlane.record(instance(), :lost)
       watch = watch!(endpoint)
 
       refute_receive {:status_asked, _answer}, 6 * @poll_ms
-      assert %{boot: nil, misses: 0, lapsed: false} = seen(watch)
+      refute Map.has_key?(:sys.get_state(watch).cyfrs, instance().id)
       assert %{status: "running"} = row(fixture)
 
       # Ownership regained, the next tick polls.
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(instance(), :unclaimed)
       assert_receive {:status_asked, _answer}, @heard_ms
     end
   end
@@ -636,7 +651,7 @@ defmodule Opus.WorkerWatchTest do
       # (`CYFR_LOCUS_RUNTIME_WATCH_POLL_MS`, `CYFR_LOCUS_RUNTIME_WATCH_MISSES`),
       # the default where it sets none; a row stored under an old setting's
       # name is no bound.
-      {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
+      {:ok, %{revision: revision}} = Arca.PlatformSettings.all(instance())
 
       {1, _} =
         Arca.Repo.insert_all(Arca.PlatformSettings.Row, [

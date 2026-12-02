@@ -619,7 +619,7 @@ defmodule Compendium.Canvas do
   # The next version, published as allocated at the revision read.
   defp allocate(ctx, name) do
     with {:ok, installed} <- canvas_name(ctx, name),
-         {:ok, shipped} <- shipped(name),
+         {:ok, shipped} <- shipped(ctx.instance, name),
          {:ok, stored, revision} <- document(ctx, name),
          version = next_version([stored.allocated | Enum.map(installed, & &1.version) ++ shipped]),
          {:ok, _published} <- publish(ctx, name, %{stored | allocated: version}, revision) do
@@ -651,8 +651,8 @@ defmodule Compendium.Canvas do
       else: not_a_canvas_version(name, kept)
   end
 
-  defp shipped(name) do
-    case Compendium.Provenance.shipped_versions(@kind, name) do
+  defp shipped(instance, name) do
+    case Compendium.Provenance.shipped_versions(instance, @kind, name) do
       {:ok, versions} -> {:ok, versions}
       {:error, reason} -> unavailable("The shipped entries", reason)
     end

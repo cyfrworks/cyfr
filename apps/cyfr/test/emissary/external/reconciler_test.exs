@@ -169,21 +169,7 @@ defmodule Emissary.External.ReconcilerTest do
 
   describe "the member's slot" do
     setup %{ctx: ctx} do
-      keys = [
-        {Arca.ControlPlane, :standing},
-        {Arca.ControlPlane, :generation},
-        {Arca.ControlPlane, :slot}
-      ]
-
-      saved = Map.new(keys, &{&1, :persistent_term.get(&1, :absent)})
-
-      on_exit(fn ->
-        for {key, value} <- saved do
-          if value == :absent,
-            do: :persistent_term.erase(key),
-            else: :persistent_term.put(key, value)
-        end
-      end)
+      Cyfr.Test.Lease.keep!(ctx.instance)
 
       test_pid = self()
       handler_id = "reconciler-failed-#{System.unique_integer([:positive])}"
@@ -198,7 +184,7 @@ defmodule Emissary.External.ReconcilerTest do
       on_exit(fn -> :telemetry.detach(handler_id) end)
 
       node = "node-reconciler-#{System.unique_integer([:positive])}"
-      {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+      {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
 
       {:ok, entry} =
         Sanctum.TestContext.create_vault(ctx, %{
@@ -245,7 +231,7 @@ defmodule Emissary.External.ReconcilerTest do
       {:ok, _} = Vault.revoke(ctx, entry.id)
 
       assert %{pending: pending} = sync_reconciler()
-      assert Map.has_key?(pending, {ctx.athanor_id, entry.id})
+      assert Map.has_key?(pending, {ctx.instance, ctx.athanor_id, entry.id})
       refute_received {:reconciled, %{server: "slotsrv"}}
       refute_received {:reconcile_failed, _}
 
@@ -260,16 +246,15 @@ defmodule Emissary.External.ReconcilerTest do
       ctx: ctx,
       entry: entry
     } do
-      Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, :declared})
-      Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
-      assert Arca.ControlPlane.held?()
-      assert Arca.ControlPlane.owner() == :none
+      Cyfr.Test.Lease.held_undeclared!(ctx.instance)
+      assert Arca.ControlPlane.held?(ctx.instance)
+      assert Arca.ControlPlane.owner(ctx.instance) == :none
 
       {:ok, _} = Vault.revoke(ctx, entry.id)
       send(Reconciler, :sweep)
 
       assert %{pending: pending} = sync_reconciler()
-      assert Map.has_key?(pending, {ctx.athanor_id, entry.id})
+      assert Map.has_key?(pending, {ctx.instance, ctx.athanor_id, entry.id})
       refute_received {:reconciled, %{server: "slotsrv"}}
 
       assert {:ok, %{epoch: 1, revision: 0}} =
@@ -292,7 +277,7 @@ defmodule Emissary.External.ReconcilerTest do
       {:ok, _} = Vault.revoke(ctx, entry.id)
 
       assert %{pending: pending} = sync_reconciler()
-      assert Map.has_key?(pending, {ctx.athanor_id, entry.id})
+      assert Map.has_key?(pending, {ctx.instance, ctx.athanor_id, entry.id})
 
       assert {:ok, %{epoch: 1}} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "slotsrv")
@@ -314,9 +299,10 @@ defmodule Emissary.External.ReconcilerTest do
         })
     end
 
-    actor = Prima.Actor.in_athanor(ctx.athanor_id)
+    actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     Cyfr.Bus.broadcast_global(
+      Arca.Test.SuiteBoot.instance(),
       Cyfr.Bus.vault_changed_global(),
       Cyfr.Bus.VaultEntryChanged.new(actor, :delete, entry_id: "vlt_unnamed")
     )
@@ -333,12 +319,14 @@ defmodule Emissary.External.ReconcilerTest do
       Emissary.External.ServerSupervisor.ensure_started(
         name: "archivedsrv",
         url: "https://127.0.0.1:9/mcp",
+        instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
       )
 
     watched = Process.monitor(pid)
 
     Cyfr.Bus.broadcast_global(
+      Arca.Test.SuiteBoot.instance(),
       Cyfr.Bus.athanor_archived_global(),
       Cyfr.Bus.AthanorArchived.new(athanor_id)
     )
@@ -379,7 +367,14 @@ defmodule Emissary.External.ReconcilerTest do
 
   test "creating a server with a vault-referencing credential header is accepted", %{ctx: ctx} do
     admin_ctx = %{ctx | permissions: MapSet.new([:*])}
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("vaultref", ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "vaultref",
+        ctx.athanor_id
+      )
+    end)
 
     {:ok, _} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -418,7 +413,7 @@ defmodule Emissary.External.ReconcilerTest do
 
     # While active, the header resolves through the host-side unseal path.
     assert {:ok, %{"token" => "ghp_live"}} =
-             Sanctum.VaultReader.unseal_for(ctx.athanor_id, "revoke-me", url)
+             Sanctum.VaultReader.unseal_for(ctx.instance, ctx.athanor_id, "revoke-me", url)
 
     {:ok, _} = Vault.revoke(ctx, entry.id)
     # Drain the reconcile the revoke broadcast triggers, so its DB reads aren't
@@ -427,13 +422,20 @@ defmodule Emissary.External.ReconcilerTest do
 
     # After revocation the same reference fails closed.
     assert {:error, {:entry_unavailable, "revoked"}} =
-             Sanctum.VaultReader.unseal_for(ctx.athanor_id, "revoke-me", url)
+             Sanctum.VaultReader.unseal_for(ctx.instance, ctx.athanor_id, "revoke-me", url)
   end
 
   test "an entry rebound elsewhere stops the server that names it, and its next connect is refused",
        %{ctx: ctx} do
     admin_ctx = %{ctx | permissions: MapSet.new([:*])}
-    on_exit(fn -> Emissary.External.ServerSupervisor.stop("movedsrv", ctx.athanor_id) end)
+
+    on_exit(fn ->
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "movedsrv",
+        ctx.athanor_id
+      )
+    end)
 
     {:ok, entry} =
       Sanctum.TestContext.create_vault(ctx, %{
@@ -503,11 +505,12 @@ defmodule Emissary.External.ReconcilerTest do
           name: name,
           url: "https://127.0.0.1:9/mcp",
           headers: %{"authorization" => "vault:" <> entry_name},
+          instance: ctx.instance,
           athanor_id: ctx.athanor_id
         )
 
       {:ok, %{^entry_name => revision}} =
-        Sanctum.VaultReader.revisions(ctx.athanor_id, [entry_name])
+        Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, [entry_name])
 
       # What a connect records before it resolves: the revision it read.
       :sys.replace_state(pid, &%{&1 | status: :ready, vault_revisions: %{entry_name => revision}})
@@ -580,7 +583,7 @@ defmodule Emissary.External.ReconcilerTest do
         )
 
       {:ok, %{"rebound-token" => {^payload_rev, moved}}} =
-        Sanctum.VaultReader.revisions(ctx.athanor_id, ["rebound-token"])
+        Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, ["rebound-token"])
 
       refute moved == digest
 
@@ -624,6 +627,7 @@ defmodule Emissary.External.ReconcilerTest do
           name: "idlesrv",
           url: "https://127.0.0.1:9/mcp",
           headers: %{"authorization" => "vault:idle-token"},
+          instance: ctx.instance,
           athanor_id: ctx.athanor_id
         )
 

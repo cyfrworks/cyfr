@@ -619,14 +619,15 @@ defmodule Aqua.Harness.Api do
   # unless the join was written. A turn whose fence moved answers
   # `:superseded`.
   # What the model is handed is the request delivered
-  # (`Aqua.Reader.deliver/2`): every text in it read without the thread's
+  # (`Aqua.Reader.deliver/3`): every text in it read without the thread's
   # mark, the engine's frames and rule then given it, as the `chat` call
   # (`Aqua.ModelChat.chat/1`). The one place a request of any purpose
   # passes before it leaves.
   defp model_call(%__MODULE__{spec: spec} = state, step, request, retained) do
-    mark = Reader.mark(state.turn.thread_id)
-    call = Aqua.ModelChat.chat(Reader.deliver(request, mark))
-    retained_call = retained && Aqua.ModelChat.chat(Reader.deliver(retained, mark))
+    instance = ctx(state).instance
+    mark = Reader.mark(instance, state.turn.thread_id)
+    call = Aqua.ModelChat.chat(Reader.deliver(instance, request, mark))
+    retained_call = retained && Aqua.ModelChat.chat(Reader.deliver(instance, retained, mark))
 
     guest = guest(state)
     turn = state.turn

@@ -113,8 +113,8 @@ defmodule Compendium.Activation do
     end
   end
 
-  defp epoch_key(%Context{athanor_id: athanor_id}),
-    do: Arca.Cache.Keys.registry_epoch(Prima.Actor.in_athanor(athanor_id))
+  defp epoch_key(%Context{athanor_id: athanor_id, instance: instance}),
+    do: Arca.Cache.Keys.registry_epoch(Prima.Actor.in_athanor(instance, athanor_id))
 
   defp resolve_uncached(ctx, entry) do
     with {:ok, rows} <- walk(ctx, entry, %{}, 0),
@@ -125,12 +125,12 @@ defmodule Compendium.Activation do
     end
   end
 
-  defp cache_key(%Context{athanor_id: athanor_id}, entry)
+  defp cache_key(%Context{athanor_id: athanor_id, instance: instance}, entry)
        when is_binary(athanor_id) and athanor_id != "" do
     case release_digest(entry) do
       digest when is_binary(digest) ->
         Arca.Cache.Keys.activation(
-          Prima.Actor.in_athanor(athanor_id),
+          Prima.Actor.in_athanor(instance, athanor_id),
           Prima.EntryRow.node_key(entry),
           digest
         )

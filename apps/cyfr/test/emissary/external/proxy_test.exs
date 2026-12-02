@@ -150,7 +150,12 @@ defmodule Emissary.External.ProxyTest do
                )
 
       refute Sanctum.Refusals.render(reason) =~ "disabled"
-      Emissary.External.ServerSupervisor.stop("one-rev", ctx.athanor_id)
+
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "one-rev",
+        ctx.athanor_id
+      )
     end
 
     test "refuses an external-plane call unless the server opts in", %{ctx: ctx} do
@@ -168,7 +173,11 @@ defmodule Emissary.External.ProxyTest do
 
       assert msg =~ "only from inside a chain"
 
-      Emissary.External.ServerSupervisor.stop("chain-only", ctx.athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "chain-only",
+        ctx.athanor_id
+      )
     end
 
     test "console opt-in admits the external plane", %{ctx: ctx} do
@@ -185,7 +194,11 @@ defmodule Emissary.External.ProxyTest do
       refute reason == :not_external
       refute Sanctum.Refusals.render(reason) =~ "only from inside a chain"
 
-      Emissary.External.ServerSupervisor.stop("console-ok", ctx.athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "console-ok",
+        ctx.athanor_id
+      )
     end
 
     test "the console flag is not part of the consent digest", %{ctx: ctx} do
@@ -232,7 +245,11 @@ defmodule Emissary.External.ProxyTest do
 
       assert msg =~ "only from inside a chain"
 
-      Emissary.External.ServerSupervisor.stop("plane-pin", ctx.athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "plane-pin",
+        ctx.athanor_id
+      )
     end
 
     test "auto-starts server process on dispatch", %{ctx: ctx} do
@@ -271,7 +288,11 @@ defmodule Emissary.External.ProxyTest do
       assert %Prima.Refusal{} = Sanctum.Refusals.classify(reason)
 
       # Cleanup
-      Emissary.External.ServerSupervisor.stop("autostart", athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "autostart",
+        athanor_id
+      )
     end
 
     test "dispatches to running server", %{ctx: ctx} do
@@ -287,6 +308,7 @@ defmodule Emissary.External.ProxyTest do
       Emissary.External.ServerSupervisor.ensure_started(
         name: "dispatch-test",
         url: "https://localhost:99999/mcp",
+        instance: Arca.Test.SuiteBoot.instance(),
         athanor_id: athanor_id
       )
 
@@ -303,7 +325,11 @@ defmodule Emissary.External.ProxyTest do
       refute is_binary(reason)
 
       # Cleanup
-      Emissary.External.ServerSupervisor.stop("dispatch-test", athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "dispatch-test",
+        athanor_id
+      )
     end
   end
 
@@ -339,7 +365,11 @@ defmodule Emissary.External.ProxyTest do
       })
 
       on_exit(fn ->
-        Emissary.External.ServerSupervisor.stop("reserve-console", ctx.athanor_id)
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          "reserve-console",
+          ctx.athanor_id
+        )
       end)
 
       Arca.StorageReserve.put(:depleted)
@@ -366,7 +396,13 @@ defmodule Emissary.External.ProxyTest do
         url: "https://localhost:99999/mcp"
       })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop("reserve-chain", ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          "reserve-chain",
+          ctx.athanor_id
+        )
+      end)
 
       lineage = Cyfr.Test.AttemptFixtures.lineage!(ctx)
       Arca.StorageReserve.put(:depleted)
@@ -461,12 +497,16 @@ defmodule Emissary.External.ProxyTest do
 
       # Held by this BEAM, not dispatched: its holder is the opening that
       # holds the lease, so a new opening finds it abandoned.
-      {:ok, activation} = Arca.ControlPlane.owner()
+      {:ok, activation} = Arca.ControlPlane.owner(Arca.Test.SuiteBoot.instance())
 
       assert %{state: "failed", outcome: "error", service_id: nil, boot_id: ^activation} =
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), row.id)
 
-      Emissary.External.ServerSupervisor.stop("rowed", ctx.athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "rowed",
+        ctx.athanor_id
+      )
     end
 
     test "a console call writes no row", %{ctx: ctx} do
@@ -481,7 +521,12 @@ defmodule Emissary.External.ProxyTest do
                call("console-rowless:probe", ctx, %{}, :external)
 
       assert [] = tool_calls()
-      Emissary.External.ServerSupervisor.stop("console-rowless", ctx.athanor_id)
+
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "console-rowless",
+        ctx.athanor_id
+      )
     end
   end
 
@@ -548,7 +593,11 @@ defmodule Emissary.External.ProxyTest do
       assert_received {:tools_call, %{"params" => %{"name" => "probe", "arguments" => sent}}}
       assert sent == %{"q" => 1}
 
-      Emissary.External.ServerSupervisor.stop("upstream", ctx.athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "upstream",
+        ctx.athanor_id
+      )
     end
   end
 
@@ -686,7 +735,13 @@ defmodule Emissary.External.ProxyTest do
             url: "http://127.0.0.1:#{stub.port}/#{name}"
           })
 
-        on_exit(fn -> Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id) end)
+        on_exit(fn ->
+          Emissary.External.ServerSupervisor.stop(
+            Arca.Test.SuiteBoot.instance(),
+            name,
+            ctx.athanor_id
+          )
+        end)
       end
 
       # The athanor's listing as another test may have left it is dropped,
@@ -749,7 +804,13 @@ defmodule Emissary.External.ProxyTest do
           url: "http://127.0.0.1:#{stub.port}#{path}"
         })
 
-      on_exit(fn -> Emissary.External.ServerSupervisor.stop(name, ctx.athanor_id) end)
+      on_exit(fn ->
+        Emissary.External.ServerSupervisor.stop(
+          Arca.Test.SuiteBoot.instance(),
+          name,
+          ctx.athanor_id
+        )
+      end)
     end
 
     @png Base.encode64(<<137, 80, 78, 71, 0, 1, 2, 3>>)
@@ -1053,7 +1114,11 @@ defmodule Emissary.External.ProxyTest do
       assert {:error, :not_found} =
                Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), id, "result")
 
-      Emissary.External.ServerSupervisor.stop("kept", ctx.athanor_id)
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "kept",
+        ctx.athanor_id
+      )
     end
 
     test "a call with no step is admitted under a minted id, in the caller's default class",
@@ -1067,7 +1132,12 @@ defmodule Emissary.External.ProxyTest do
                Arca.ExecutionPayloads.get(Sanctum.Context.actor(ctx), row.id, "input")
 
       assert class == Arca.Retention.default_class(Sanctum.Context.actor(ctx))
-      Emissary.External.ServerSupervisor.stop("kept", ctx.athanor_id)
+
+      Emissary.External.ServerSupervisor.stop(
+        Arca.Test.SuiteBoot.instance(),
+        "kept",
+        ctx.athanor_id
+      )
     end
 
     test "a hold or a step the barriers cannot find refuses admission", %{ctx: ctx} do

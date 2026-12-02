@@ -17,6 +17,7 @@ defmodule CyfrWeb.SignInResponseTest do
   defp browser_conn(session \\ %{}) do
     build_conn()
     |> Map.put(:secret_key_base, @secret)
+    |> admitted()
     |> init_test_session(session)
     |> fetch_flash()
   end
@@ -92,6 +93,7 @@ defmodule CyfrWeb.SignInResponseTest do
     test "a response without flash still lands" do
       conn =
         build_conn()
+        |> admitted()
         |> init_test_session(%{})
         |> SignInResponse.respond(:proceed, session: {:token, "tok-4"})
 

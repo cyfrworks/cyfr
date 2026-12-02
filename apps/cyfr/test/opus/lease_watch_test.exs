@@ -12,6 +12,7 @@ defmodule Opus.LeaseWatchTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        ctx.instance,
         %{
           id: Prima.UUID7.execution_id(),
           reference: "peer:probe",
@@ -42,10 +43,11 @@ defmodule Opus.LeaseWatchTest do
   # A holder blocked in a call, watched with a fast tick.
   defp holder!(id, attempt, opts \\ []) do
     parent = self()
+    instance = Arca.Test.SuiteBoot.instance()
 
     {pid, ref} =
       spawn_monitor(fn ->
-        {:ok, watch} = LeaseWatch.start(id, attempt, [tick_ms: 20] ++ opts)
+        {:ok, watch} = LeaseWatch.start(instance, id, attempt, [tick_ms: 20] ++ opts)
         send(parent, {:watching, watch})
 
         receive do
@@ -91,7 +93,8 @@ defmodule Opus.LeaseWatchTest do
     id: id,
     attempt: attempt
   } do
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+    {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
+    Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
     {pid, ref, _watch} = holder!(id, attempt)
     # sleep-ok: renewal ticks run for 100 ms, in which a raising renewal must not end the holder
     Process.sleep(100)
@@ -107,7 +110,8 @@ defmodule Opus.LeaseWatchTest do
   @tag :capture_log
   test "a store that cannot answer leaves the lease undecided, past this member's clock included",
        %{id: id, attempt: attempt} do
-    Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+    {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
+    Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
     {pid, ref, _watch} = holder!(id, attempt, until: DateTime.add(DateTime.utc_now(), -60))
     # Five renewal ticks, each refused by the store.
     # sleep-ok: five renewal ticks pass, in which a store that cannot answer must not end the

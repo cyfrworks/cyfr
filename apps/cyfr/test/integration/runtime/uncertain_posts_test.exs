@@ -137,7 +137,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
 
     on_exit(fn -> File.rm_rf!(run_dir) end)
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
     # The worker service's reports of its runners' events are lost on the
@@ -227,7 +227,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
                  :output,
                  :uncertain_posts
                ]),
-             replayed: emits(Opus.Events.since(id, {0, 0}, ctx.athanor_id)),
+             replayed: emits(Opus.Events.since(ctx.instance, id, {0, 0}, ctx.athanor_id)),
              reports: reports_lost()
            } == %{
              close: %{
@@ -361,7 +361,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
 
   test "a storage write the store cannot say it wrote is answered nothing, ends the guest's " <>
          "call uncertain without waiting, and is named in the close" do
-    Prima.Test.Env.put_app_env(:arca, :storage_adapter, Unknowing)
+    Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Unknowing)
     {ctx, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local(:prism))
     Sanctum.TestContext.ready!(ctx.athanor_id)
     ref = publish_probe!(ctx, %{"storage" => %{"paths" => ["data/"], "actions" => ["write"]}})
@@ -377,7 +377,7 @@ defmodule Cyfr.Integration.Runtime.UncertainPostsTest do
     [call] = calls(:storage, id)
     [complete] = calls(:complete, id)
     row = Arca.Execution.get_tenant(Sanctum.Context.actor(ctx), id)
-    actor = Prima.Actor.in_athanor(ctx.athanor_id)
+    actor = Prima.Actor.in_athanor(ctx.instance, ctx.athanor_id)
     posts = [%{"key" => call.fields.nonce, "op" => "storage"}]
     encoded = Prima.Json.safe_encode(output)
     %{"millis" => millis} = output

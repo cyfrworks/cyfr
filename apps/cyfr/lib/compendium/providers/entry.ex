@@ -729,7 +729,7 @@ defmodule Compendium.Providers.Entry do
            Prima.EntryRef.parse(reference),
          {:ok, entry} <- Registry.get(ctx, cref.name, cref.version, cref.namespace, cref.kind),
          {:ok, overlay} <- Compendium.Provenance.status(ctx, entry),
-         {:ok, shipped} <- status_shipped_versions(overlay, entry, cref) do
+         {:ok, shipped} <- status_shipped_versions(ctx.instance, overlay, entry, cref) do
       drift =
         case overlay.drift do
           :pristine -> %{drift: "pristine"}
@@ -1115,10 +1115,10 @@ defmodule Compendium.Providers.Entry do
 
   # A remote row has no seed counterpart to catalog; everything else asks
   # the seed tree, and a listing fault propagates into the status error.
-  defp status_shipped_versions(%{provenance: :remote}, _entry, _cref), do: {:ok, []}
+  defp status_shipped_versions(_instance, %{provenance: :remote}, _entry, _cref), do: {:ok, []}
 
-  defp status_shipped_versions(_overlay, _entry, cref),
-    do: Compendium.Provenance.shipped_versions(cref.kind, cref.name)
+  defp status_shipped_versions(instance, _overlay, _entry, cref),
+    do: Compendium.Provenance.shipped_versions(instance, cref.kind, cref.name)
 
   # The entry registry is behind the tree and could not be brought up to
   # it: said as unavailable, never as an empty or stale answer.

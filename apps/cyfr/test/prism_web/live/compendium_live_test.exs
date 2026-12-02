@@ -68,6 +68,7 @@ defmodule PrismWeb.CompendiumLiveTest do
     # will mount; the scan mints its row.
     ctx =
       Sanctum.Context.internal(
+        Arca.Test.SuiteBoot.instance(),
         user_id: "_test",
         athanor_id: seated_athanor().id,
         scope: :athanor

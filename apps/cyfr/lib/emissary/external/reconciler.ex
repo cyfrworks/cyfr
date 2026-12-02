@@ -42,16 +42,26 @@ defmodule Emissary.External.Reconciler do
   signed in.
 
   A kept home goes with its program row, whose id is the home's: a deleted
-  row (`row_deleted/2`, which the row's deletion sends) ends its
+  row (`row_deleted/3`, which the row's deletion sends) ends its
   terminals and brain sessions (`Opus.Programs.end_mounts/2`), then its home is
-  retired (`Opus.Programs.home/3`). The programs controller sends a retire
+  retired (`Opus.Programs.home/4`). The programs controller sends a retire
   again on every tick until the backends service acknowledges it. That
   path is not the only one: the periodic sweep asks the backends service
   which kept homes it holds (`Opus.Programs.homes/0`) and retires every
   one that no kept program row holds any more
-  (`Sanctum.Mount.orphaned_homes/1`), so a deletion whose word was lost
+  (`Sanctum.Mount.orphaned_homes/2`), so a deletion whose word was lost
   delays a home's retirement by a sweep and never loses it, and a store
-  that cannot answer retires nothing.
+  that cannot answer retires nothing. The box's homes are the machine's,
+  not yet keyed by their CYFR (S3 keys them), so this sweep does not run
+  while more than one CYFR is open: one CYFR's sweep never retires a home
+  another CYFR's row keeps.
+
+  Each CYFR is reconciled apart. A signal acts under the CYFR its message
+  names (`Cyfr.Bus` sets it), a pending reconcile is its CYFR's activation's
+  and is dropped once that opening ends, and the sweep walks every open
+  CYFR (`Cyfr.Instances.open_instances/0`). The reconciler hears the host's
+  `instances` topic and holds each open CYFR's vault and archive topics
+  while it is open.
 
   Reconcile failures are **not** swallowed: a raise or transient storage error
   emits `[:cyfr, :emissary, :external_server, :reconcile_failed]` telemetry and is
@@ -61,21 +71,22 @@ defmodule Emissary.External.Reconciler do
   A signal can also be lost — delivered to a member that was restarting,
   or dropped by the PubSub itself. The periodic sweep therefore also walks
   every live server process on this member
-  (`Emissary.External.ServerSupervisor.live/0`), rereads the revision
+  (`Emissary.External.ServerSupervisor.live/1`), rereads the revision
   tokens of the entries it resolved against
   (`Emissary.External.Server.vault_revisions/1`,
-  `Sanctum.VaultReader.revisions/2`: the payload revision and the binding
+  `Sanctum.VaultReader.revisions/3`: the payload revision and the binding
   digest) and restarts, as above, any whose token moved — a rotation or a
   rebind — or whose entry is no longer active. A lost signal of any
   relevant verb costs at most one sweep interval.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
 
   require Logger
   require Prima.TestSeam
 
-  alias Cyfr.Bus.{AthanorArchived, VaultEntryChanged}
+  alias Cyfr.Bus.{AthanorArchived, InstanceEvent, VaultEntryChanged}
 
   @relevant_verbs [:rotate, :rebind, :revoke, :delete, :rename]
 
@@ -99,47 +110,61 @@ defmodule Emissary.External.Reconciler do
 
   @impl GenServer
   def init(_opts) do
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.vault_changed_global())
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.athanor_archived_global())
+    # The host's topic first, then the CYFRs already open: one that opens
+    # between the two is heard twice, and a subscription is held once.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+    Enum.each(Cyfr.Instances.open_instances(), &hear/1)
     schedule_sweep()
     {:ok, %{pending: %{}}}
   end
 
   @doc """
-  The program row `row` (as it was deleted) of `athanor_id` is gone: its
-  terminals and brain sessions end, then its kept home, when it kept one,
-  is retired. Answers at once; with no reconciler running, the sweep
-  retires the home.
+  The program row `row` (as it was deleted) of `instance`'s `athanor_id`
+  is gone: its terminals and brain sessions end, then its kept home, when
+  it kept one, is retired. Answers at once; with no reconciler running,
+  the sweep retires the home.
   """
-  @spec row_deleted(String.t(), map()) :: :ok
-  def row_deleted(athanor_id, %{id: row_id} = row) when is_binary(athanor_id) do
+  @spec row_deleted(Prima.Instance.t(), String.t(), map()) :: :ok
+  def row_deleted(%Prima.Instance{} = instance, athanor_id, %{id: row_id} = row)
+      when is_binary(athanor_id) do
     kept? = Map.get(row, :transport) == "program" and Map.get(row, :home) == "kept"
-    GenServer.cast(__MODULE__, {:row_deleted, athanor_id, row_id, kept?})
+    GenServer.cast(__MODULE__, {:row_deleted, instance, athanor_id, row_id, kept?})
   end
 
   @impl GenServer
-  def handle_cast({:row_deleted, athanor_id, row_id, kept?}, state) do
-    Opus.Programs.end_mounts(athanor_id, row_id)
-    if kept?, do: retire_homes(athanor_id, [row_id])
+  def handle_cast({:row_deleted, instance, athanor_id, row_id, kept?}, state) do
+    Opus.Programs.end_mounts(instance, athanor_id, row_id)
+    if kept?, do: retire_homes(instance, athanor_id, [row_id])
     {:noreply, state}
   end
 
   @impl GenServer
-  def handle_info(%VaultEntryChanged{kind: verb} = changed, state)
+  def handle_info(%InstanceEvent{kind: :opened, instance: instance}, state) do
+    hear(instance)
+    {:noreply, state}
+  end
+
+  def handle_info(%InstanceEvent{kind: :closed, instance: instance}, state),
+    do: {:noreply, forget(instance, state)}
+
+  def handle_info(%InstanceEvent{}, state), do: {:noreply, state}
+
+  def handle_info(%VaultEntryChanged{kind: verb, instance: %Prima.Instance{}} = changed, state)
       when verb in @relevant_verbs do
     meta = %{name: changed.name, old_name: changed.old_name}
-    {:noreply, attempt(state, {changed.athanor_id, changed.entry_id}, meta, 0)}
+    key = {changed.instance, changed.athanor_id, changed.entry_id}
+    {:noreply, attempt(state, key, meta, 0)}
   end
 
   # A vault change with a verb we don't reconcile (e.g. :create) — expected;
   # ignore without the catch-all's warning.
   def handle_info(%VaultEntryChanged{}, state), do: {:noreply, state}
 
-  def handle_info(%AthanorArchived{athanor_id: athanor_id}, state) do
-    Emissary.External.ServerSupervisor.stop_athanor(athanor_id)
+  def handle_info(%AthanorArchived{instance: %Prima.Instance{} = instance} = archived, state) do
+    Emissary.External.ServerSupervisor.stop_athanor(instance, archived.athanor_id)
 
     Emissary.External.Proxy.invalidate_external_tools_cache(
-      Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+      Sanctum.Context.internal(instance, athanor_id: archived.athanor_id, scope: :athanor)
     )
 
     {:noreply, state}
@@ -158,11 +183,12 @@ defmodule Emissary.External.Reconciler do
       end)
 
     # Then catch what no signal said: a live server whose vault revisions
-    # moved under it.
-    _ = while_acting(&sweep_revisions/0)
+    # moved under it, in each open CYFR that acts.
+    for instance <- Cyfr.Instances.open_instances(),
+        do: while_acting(instance, fn -> sweep_revisions(instance) end)
 
     # And the kept homes the box holds that no program row keeps any more.
-    _ = while_acting(&sweep_homes/0)
+    _ = sweep_homes()
 
     schedule_sweep()
     {:noreply, state}
@@ -173,28 +199,54 @@ defmodule Emissary.External.Reconciler do
     {:noreply, state}
   end
 
+  # A CYFR's vault and archive topics, held while it is open. Until each
+  # CYFR's topics carry its id (S2c), with two CYFRs open one's close drops
+  # the other's subscription; the sweep still finds what that loses.
+  defp hear(instance) do
+    :ok = Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.vault_changed_global())
+    :ok = Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.athanor_archived_global())
+  end
+
+  # A closed CYFR's pending reconciles end with its opening: the next
+  # opening's own sweep finds what is still owed.
+  defp forget(instance, state) do
+    Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.vault_changed_global())
+    Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.athanor_archived_global())
+
+    pending =
+      Map.reject(state.pending, fn {{pending, _athanor, _entry}, _} ->
+        Prima.Instance.same?(pending, instance)
+      end)
+
+    %{state | pending: pending}
+  end
+
   # Each retire waits on the backends service, so they run in a task of
   # their own; the programs controller keeps an unacknowledged one and sends
   # it again until it lands.
-  defp retire_homes(_athanor_id, []), do: :ok
+  defp retire_homes(_instance, _athanor_id, []), do: :ok
 
-  defp retire_homes(athanor_id, home_ids) do
+  defp retire_homes(instance, athanor_id, home_ids) do
     {:ok, _task} =
       Task.Supervisor.start_child(Emissary.TaskSupervisor, fn ->
-        for home_id <- home_ids, do: Opus.Programs.home(athanor_id, home_id, :retire)
+        for home_id <- home_ids, do: Opus.Programs.home(instance, athanor_id, home_id, :retire)
       end)
 
     :ok
   end
 
-  # A reconcile stops server processes and raises epochs, which is work a
-  # member admits, so it runs only while an opening acts
-  # (`Arca.ControlPlane.owner/0`: it holds the lease and has passed its
+  # A reconcile stops server processes and raises epochs, which is work an
+  # opening admits, so it runs only while its CYFR's opening acts
+  # (`Arca.ControlPlane.owner/1`: it holds the lease and has passed its
   # checks) and is asked on every attempt rather than once: an opening
   # that loses the lease mid-retry, or one still before its checks, stops
-  # here.
-  defp attempt(state, {athanor_id, entry_id} = key, meta, attempt_no) do
-    case while_acting(fn -> reconcile(athanor_id, entry_id, meta) end) do
+  # here. A pending reconcile of an ended activation is dropped: its
+  # CYFR's next opening is another activation, whose sweep reads afresh.
+  defp attempt(state, {instance, athanor_id, entry_id} = key, meta, attempt_no) do
+    case while_acting(instance, fn -> reconcile(instance, athanor_id, entry_id, meta) end) do
+      :ended ->
+        %{state | pending: Map.delete(state.pending, key)}
+
       # Kept pending: the next sweep asks again.
       :not_owner ->
         %{state | pending: Map.put(state.pending, key, %{attempts: attempt_no, meta: meta})}
@@ -224,15 +276,26 @@ defmodule Emissary.External.Reconciler do
     end
   end
 
-  defp while_acting(fun),
-    do: if(match?({:ok, _activation}, Arca.ControlPlane.owner()), do: fun.(), else: :not_owner)
+  # `:ended` when the activation is no longer its CYFR's live opening;
+  # `:not_owner` while it is but does not act (its lease lost, or before
+  # its checks).
+  defp while_acting(%Prima.Instance{activation: activation} = instance, fun) do
+    case Arca.ControlPlane.owner(instance) do
+      {:ok, ^activation} ->
+        fun.()
 
-  @spec reconcile(String.t(), String.t(), map()) :: :ok | :not_owner | {:error, term()}
-  defp reconcile(athanor_id, entry_id, meta) do
-    ctx = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+      _none ->
+        if Cyfr.Instances.live?(instance), do: :not_owner, else: :ended
+    end
+  end
+
+  @spec reconcile(Prima.Instance.t(), String.t(), String.t(), map()) ::
+          :ok | :not_owner | {:error, term()}
+  defp reconcile(instance, athanor_id, entry_id, meta) do
+    ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
     names = changed_names(meta)
 
-    _released = Opus.Programs.release_referencing(athanor_id, names)
+    _released = Opus.Programs.release_referencing(instance, athanor_id, names)
 
     with {:ok, servers} <- Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
       servers
@@ -264,7 +327,7 @@ defmodule Emissary.External.Reconciler do
             "a referenced vault entry changed"
         )
 
-        Emissary.External.ServerSupervisor.stop(server.name, athanor_id)
+        Emissary.External.ServerSupervisor.stop(ctx.instance, server.name, athanor_id)
         bumped = Arca.McpServerStorage.bump_epoch(Sanctum.Context.actor(ctx), server.id)
 
         # Reconciled once the raise landed, or once the row is gone; a
@@ -299,28 +362,38 @@ defmodule Emissary.External.Reconciler do
   defp schedule_sweep, do: Process.send_after(self(), :sweep, @sweep_interval_ms)
 
   # Every kept home the box holds whose row is gone or no longer keeps a
-  # home is retired, under the athanor its row was in (a
-  # home whose row is gone has no athanor to name: "-", which holds no
-  # session). A box or store that cannot answer retires nothing this sweep.
+  # home is retired, under the athanor its row was in (a home whose row is
+  # gone has no athanor to name: "-", which holds no session). A box or
+  # store that cannot answer, or a CYFR that does not act, retires nothing
+  # this sweep. The box's homes are the machine's until S3 keys them by
+  # their CYFR, so the sweep runs only while exactly one CYFR is open.
   @doc false
   @spec sweep_homes() :: :ok
   def sweep_homes do
-    with {:ok, [_ | _] = homes} <- Opus.Programs.homes(),
-         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(homes) do
-      orphans
-      |> Enum.group_by(fn {_home, athanor} -> athanor || "-" end, &elem(&1, 0))
-      |> Enum.each(fn {athanor, ids} -> retire_homes(athanor, ids) end)
+    with [instance] <- Cyfr.Instances.open_instances() do
+      while_acting(instance, fn -> sweep_homes(instance) end)
     end
 
     :ok
   end
 
-  # The revision pass, one athanor at a time. A server that is not
-  # connected resolved nothing and is skipped; an athanor whose revisions
-  # or rows cannot be read is left for the next pass, counted.
-  @spec sweep_revisions() :: :ok
-  defp sweep_revisions do
-    Emissary.External.ServerSupervisor.live()
+  defp sweep_homes(instance) do
+    with {:ok, [_ | _] = homes} <- Opus.Programs.homes(),
+         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, homes) do
+      orphans
+      |> Enum.group_by(fn {_home, athanor} -> athanor || "-" end, &elem(&1, 0))
+      |> Enum.each(fn {athanor, ids} -> retire_homes(instance, athanor, ids) end)
+    end
+  end
+
+  # The revision pass over `instance`'s servers, one athanor at a time. A
+  # server that is not connected resolved nothing and is skipped; an
+  # athanor whose revisions or rows cannot be read is left for the next
+  # pass, counted.
+  @spec sweep_revisions(Prima.Instance.t()) :: :ok
+  defp sweep_revisions(instance) do
+    instance
+    |> Emissary.External.ServerSupervisor.live()
     |> Enum.flat_map(fn {name, athanor_id, pid} ->
       case Emissary.External.Server.vault_revisions(pid) do
         {:ok, recorded} when map_size(recorded) > 0 -> [{athanor_id, name, recorded}]
@@ -328,17 +401,17 @@ defmodule Emissary.External.Reconciler do
       end
     end)
     |> Enum.group_by(&elem(&1, 0))
-    |> Enum.each(fn {athanor_id, held} -> sweep_athanor(athanor_id, held) end)
+    |> Enum.each(fn {athanor_id, held} -> sweep_athanor(instance, athanor_id, held) end)
   end
 
-  defp sweep_athanor(athanor_id, held) do
+  defp sweep_athanor(instance, athanor_id, held) do
     names = held |> Enum.flat_map(fn {_athanor, _name, recorded} -> Map.keys(recorded) end)
 
-    with {:ok, current} <- Sanctum.VaultReader.revisions(athanor_id, Enum.uniq(names)),
+    with {:ok, current} <- Sanctum.VaultReader.revisions(instance, athanor_id, Enum.uniq(names)),
          [_ | _] = moved <- moved(held, current) do
-      ctx = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+      ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
       moved_names = moved |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()
-      _released = Opus.Programs.release_referencing(athanor_id, moved_names)
+      _released = Opus.Programs.release_referencing(instance, athanor_id, moved_names)
 
       with {:ok, servers} <- Arca.McpServerStorage.list(Sanctum.Context.actor(ctx)) do
         server_names = MapSet.new(moved, &elem(&1, 0))

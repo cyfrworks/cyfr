@@ -19,6 +19,7 @@ defmodule Opus.Programs.DiskRemovalTest do
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
+  alias Arca.Test.SuiteBoot
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Emissary.External.Provider
   alias Sanctum.Tenancy.Users
@@ -31,13 +32,13 @@ defmodule Opus.Programs.DiskRemovalTest do
 
     n = System.unique_integer([:positive])
     [ops, mira, nell] = for name <- ~w(ops mira nell), do: person!(name, n)
-    {:ok, mira} = Users.set_namespace(mira, "mira-#{n}")
+    {:ok, mira} = Users.set_namespace(SuiteBoot.instance(), mira, "mira-#{n}")
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.id)
     admin = Sanctum.TestContext.session!(ops.id) |> Map.put(:platform_admin, true)
 
+    Cyfr.Test.Lease.keep!(SuiteBoot.instance())
     fake = Scripted.start(self(), @root)
     controller = start_controller(fake, Map.get(tags, :disk_wait_ms))
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
 
     %{
       admin: admin,
@@ -79,7 +80,7 @@ defmodule Opus.Programs.DiskRemovalTest do
     do: Sanctum.TestContext.confirming(admin, &remove(&1, person))
 
   defp deny!(person) do
-    {:ok, _} = Users.deny(person)
+    {:ok, _} = Users.deny(SuiteBoot.instance(), person)
     :ok
   end
 
@@ -185,8 +186,8 @@ defmodule Opus.Programs.DiskRemovalTest do
     test "to an administrator whose mark another administrator took away, read as it is now",
          %{admin: admin, ops: ops, mira: mira, nell: nell} do
       {:ok, _} = Sanctum.TestContext.ensure_platform(nell.id)
-      {:ok, ops_row} = Users.get(ops.id)
-      {:ok, _} = Users.clear_platform_admin(ops_row, nell.id)
+      {:ok, ops_row} = Users.get(SuiteBoot.instance(), ops.id)
+      {:ok, _} = Users.clear_platform_admin(SuiteBoot.instance(), ops_row, nell.id)
       deny!(mira)
 
       # The context still carries the mark it was built with.
@@ -211,8 +212,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert is_binary(confirmed.confirmation_id)
 
       {:ok, _} = Sanctum.TestContext.ensure_platform(nell.id)
-      {:ok, ops_row} = Users.get(ops.id)
-      {:ok, _} = Users.clear_platform_admin(ops_row, nell.id)
+      {:ok, ops_row} = Users.get(SuiteBoot.instance(), ops.id)
+      {:ok, _} = Users.clear_platform_admin(SuiteBoot.instance(), ops_row, nell.id)
 
       assert {:error, :platform_admin_required} =
                Sanctum.Consent.confirm_disk_removal(confirmed, change)
@@ -234,8 +235,8 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert is_binary(confirmed.confirmation_id)
 
       {:ok, _} = Sanctum.TestContext.ensure_platform(nell.id)
-      {:ok, ops_row} = Users.get(ops.id)
-      {:ok, _} = Users.clear_platform_admin(ops_row, nell.id)
+      {:ok, ops_row} = Users.get(SuiteBoot.instance(), ops.id)
+      {:ok, _} = Users.clear_platform_admin(SuiteBoot.instance(), ops_row, nell.id)
 
       # The device's context still carries the mark it was connected with.
       assert confirmed.platform_admin
@@ -244,7 +245,7 @@ defmodule Opus.Programs.DiskRemovalTest do
                Sanctum.Consent.confirm_disk_removal(confirmed, change)
 
       # The proof was left unspent: the mark given back lets it be used once.
-      {:ok, _} = Users.mark_platform_admin(ops_row, nell.id)
+      {:ok, _} = Users.mark_platform_admin(SuiteBoot.instance(), ops_row, nell.id)
       assert :ok = Sanctum.Consent.confirm_disk_removal(confirmed, change)
 
       assert {:error, {:confirmation_required, _}} =
@@ -313,7 +314,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert {:error, {:invalid_argument, _}} = remove(admin, "@mira")
 
       assert {:error, {:invalid_argument, _}} =
-               remove(admin, Users.identifier(mira.id) |> elem(1))
+               remove(admin, Users.identifier(SuiteBoot.instance(), mira.id) |> elem(1))
 
       refute_receive {:control, "remove_disk", _message, _fields}, 300
     end
@@ -457,10 +458,10 @@ defmodule Opus.Programs.DiskRemovalTest do
       kept_session!(mira, "1b0c3b1e-2f43-4c5e-9d8a-1f6e2a7c9b30")
       deny!(mira)
       assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
-      assert {:ok, _} = Users.allow(mira)
+      assert {:ok, _} = Users.allow(SuiteBoot.instance(), mira)
 
       Scripted.refuse_once(fake, "open", "unavailable")
-      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(athanor)
+      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(SuiteBoot.instance(), athanor)
       refute_received {:session, "open", _message, _fields}
     end
   end
@@ -477,7 +478,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       # Let in again, the person works on: a new program's thread, and a
       # thread's session kept anew, as a turn keeps one.
-      {:ok, _} = Users.allow(mira)
+      {:ok, _} = Users.allow(SuiteBoot.instance(), mira)
       fresh = kept_session!(mira, "claude-session-after", "claude-fresh")
       {_actor, thread} = resaved
 
@@ -602,10 +603,10 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert {:ok, [_owed]} = Arca.ThreadStorage.forget_sessions(actor, row.id)
       deny!(mira)
       assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
-      assert {:ok, _} = Users.allow(mira)
+      assert {:ok, _} = Users.allow(SuiteBoot.instance(), mira)
 
       Scripted.refuse_once(fake, "open", "unavailable")
-      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(athanor)
+      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(SuiteBoot.instance(), athanor)
       refute_received {:session, "open", _message, _fields}
     end
 
@@ -617,16 +618,22 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       # A cleanup run holds the athanor while the removal is answered.
       {:ok, claim} =
-        Arca.JobClaims.claim(Opus.Brain.Cleanup.consumer(), athanor, "a-cleanup-run", 60_000)
+        Arca.JobClaims.claim(
+          SuiteBoot.instance(),
+          Opus.Brain.Cleanup.consumer(),
+          athanor,
+          "a-cleanup-run",
+          60_000
+        )
 
       deny!(mira)
       assert {:ok, %{disk: "removed", message: message}} = confirmed_removal(admin, mira.id)
       assert message == "#{who}'s disk is removed."
-      assert :ok = Arca.JobClaims.release(claim)
-      assert {:ok, _} = Users.allow(mira)
+      assert :ok = Arca.JobClaims.release(SuiteBoot.instance(), claim)
+      assert {:ok, _} = Users.allow(SuiteBoot.instance(), mira)
 
       Scripted.refuse_once(fake, "open", "unavailable")
-      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(athanor)
+      assert {:ok, %{}} = Opus.Brain.Cleanup.drain(SuiteBoot.instance(), athanor)
       refute_received {:session, "open", _message, _fields}
     end
 
@@ -636,7 +643,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
       assert_receive {:held, "remove_disk", responder}, 5_000
 
-      {:ok, _} = Users.allow(mira)
+      {:ok, _} = Users.allow(SuiteBoot.instance(), mira)
       {actor, _thread} = kept_session!(mira, "2c1d4c2f-3054-4d6f-8e9b-2a7f3b8d0c41", "claude-new")
       {:ok, row} = Arca.McpServerStorage.get(actor, "claude-new")
       assert {:ok, [_owed]} = Arca.ThreadStorage.forget_sessions(actor, row.id)
@@ -674,7 +681,12 @@ defmodule Opus.Programs.DiskRemovalTest do
         })
 
       {:ok, grant} =
-        Opus.Programs.hold(%{athanor_id: athanor, server_id: row.id, epoch: row.epoch})
+        Opus.Programs.hold(%{
+          instance: actor.instance,
+          athanor_id: athanor,
+          server_id: row.id,
+          epoch: row.epoch
+        })
 
       assert_receive {:control, "sync", _sync, _fields}, 2_000
       grant
@@ -806,7 +818,7 @@ defmodule Opus.Programs.DiskRemovalTest do
       removal = Task.async(fn -> confirmed_removal(admin, mira.id) end)
       assert_receive {:held, "hello", greeting}, 5_000
 
-      {:ok, _} = Users.allow(mira)
+      {:ok, _} = Users.allow(SuiteBoot.instance(), mira)
       send(greeting, :go)
 
       assert {:error, {:conflict, sentence}} = Task.await(removal)

@@ -77,7 +77,9 @@ defmodule Emissary.Web.ExecutionEventsControllerTest do
           %{email: "eventskey@example.com"}
         )
 
-      {:ok, _} = Sanctum.Tenancy.Users.set_namespace(user, ctx.namespace)
+      {:ok, _} =
+        Sanctum.Tenancy.Users.set_namespace(Arca.Test.SuiteBoot.instance(), user, ctx.namespace)
+
       ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
       exec = admit!(ctx)
       terminal!(exec)
@@ -162,6 +164,7 @@ defmodule Emissary.Web.ExecutionEventsControllerTest do
   defp admit!(%Sanctum.Context{} = ctx) do
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        Arca.Test.SuiteBoot.instance(),
         %{
           id: Prima.UUID7.execution_id(),
           reference: "r:local.sse:0.1.0",
@@ -179,7 +182,7 @@ defmodule Emissary.Web.ExecutionEventsControllerTest do
   defp terminal!(exec) do
     {:ok, _row} =
       Arca.ExecutionEvents.append(
-        Prima.Actor.in_athanor(exec.athanor_id),
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), exec.athanor_id),
         exec.id,
         "execution.completed",
         data: %{"status" => "completed"}

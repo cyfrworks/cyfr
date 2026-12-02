@@ -45,7 +45,7 @@ defmodule Cyfr.CredentialHolderTest do
       Path.join(System.tmp_dir!(), "credential_holder_#{System.unique_integer([:positive])}")
 
     on_exit(fn -> File.rm_rf!(test_path) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
     Cyfr.Test.Sandbox.setup!(tags)
     TwoServices.watch!()
@@ -224,7 +224,12 @@ defmodule Cyfr.CredentialHolderTest do
     # the two decision rows and the two request-log rows agree in all but
     # the ids, the time and the refusal's class and sentence.
     {:ok, chain} =
-      Opus.Attempt.call(host.execution_id, Cyfr.Test.AttemptFixtures.caller(host), :chain)
+      Opus.Attempt.call(
+        ctx.instance,
+        host.execution_id,
+        Cyfr.Test.AttemptFixtures.caller(host),
+        :chain
+      )
 
     assert {:error, %Prima.Refusal{class: :invalid_argument} = gate_refusal} =
              Sanctum.Gate.call_in_chain("tools", chain.ctx, "not an object", chain.authority,
@@ -352,7 +357,7 @@ defmodule Cyfr.CredentialHolderAquaTest do
 
     on_exit(fn -> File.rm_rf!(run_dir) end)
     seed = Fixture.lay_seed!(Path.join(run_dir, "seed"), mode: :disclosed)
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
     # The seed names no published entry, and nothing may be dialled.
     Prima.Test.Env.put_app_env(:cyfr, :registry_url, "127.0.0.1:19")
@@ -369,7 +374,7 @@ defmodule Cyfr.CredentialHolderAquaTest do
   test "a brain bound to a disclosed key answers the person's line", %{ctx: ctx} do
     actor = Sanctum.Context.actor(ctx)
     {:ok, thread} = Arca.Test.Days.thread(actor)
-    :ok = Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Runner.subscribe(ctx.instance, thread.id, ctx.athanor_id)
 
     assert {:ok, %{accepted: true, admitted: :turn, turn_id: turn_id}} =
              Runner.send_message(%{ctx | origin: :interactive}, thread.id, "@aqua hello")

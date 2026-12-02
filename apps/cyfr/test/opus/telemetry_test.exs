@@ -301,7 +301,7 @@ defmodule Opus.TelemetryTest do
   end
 
   # A root's end fails its open children from outside their runners
-  # (`Opus.Dispatch.settled/1`): the tray counts only the root
+  # (`Opus.Dispatch.settled/2`): the tray counts only the root
   # (`Cyfr.TelemetryBridge`).
   describe "a lapsed root and the child its end settled" do
     setup do
@@ -318,7 +318,7 @@ defmodule Opus.TelemetryTest do
           root_execution_id: root.execution_id
         )
 
-      {:ok, grant} = Record.inherited_grant(ctx.athanor_id, root.execution_id)
+      {:ok, grant} = Record.inherited_grant(ctx.instance, ctx.athanor_id, root.execution_id)
       :ok = Record.write_started(ctx, child, parent_attempt: root.attempt, grant: grant)
 
       {:ok, root: root, child: child}
@@ -328,13 +328,14 @@ defmodule Opus.TelemetryTest do
       root: root,
       child: child
     } do
-      actor = Prima.Actor.in_athanor(root.athanor_id)
+      instance = Arca.Test.SuiteBoot.instance()
+      actor = Prima.Actor.in_athanor(instance, root.athanor_id)
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.notify(actor))
       :ok = Cyfr.Bus.subscribe(actor, Cyfr.Bus.executions(actor))
       root_id = root.execution_id
       child_id = child.id
 
-      assert {:ok, [_]} = Opus.Lapse.boot(root.service, root.boot, [root.attempt])
+      assert {:ok, [_]} = Opus.Lapse.boot(instance, root.service, root.boot, [root.attempt])
 
       assert_receive %Cyfr.Bus.Notify{kind: :execution_failed, payload: %{execution_id: ^root_id}}
 

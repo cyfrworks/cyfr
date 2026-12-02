@@ -124,7 +124,7 @@ defmodule Cyfr.Providers.Attention do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(holder) do
     actor = Context.actor(ctx)
     now = DateTime.utc_now()
-    own? = Sanctum.Tenancy.Users.own_athanor?(holder, athanor_id)
+    own? = Sanctum.Tenancy.Users.own_athanor?(ctx.instance, holder, athanor_id)
 
     with {:ok, confirmations} <- Sanctum.Consent.waiting_confirmations(ctx),
          {:ok, questions} <- Sanctum.Questions.waiting(ctx),
@@ -134,7 +134,7 @@ defmodule Cyfr.Providers.Attention do
       items =
         Enum.map(confirmations, &confirmation/1) ++
           Enum.map(questions, &question/1) ++
-          Cyfr.Requests.waiting(athanor_id, holder) ++ offers ++ runs ++ schedules
+          Cyfr.Requests.waiting(ctx.instance, athanor_id, holder) ++ offers ++ runs ++ schedules
 
       {:ok,
        items
@@ -154,12 +154,12 @@ defmodule Cyfr.Providers.Attention do
   # ---------------------------------------------------------------------------
 
   @doc """
-  The person's own athanor, where an item that reaches them from another
+  The person's own athanor in `instance`'s CYFR, where an item that reaches them from another
   athanor (an offer) is told, or `:none` for a person who holds none here.
   """
-  @spec own_athanor(String.t()) :: {:ok, String.t()} | :none
-  def own_athanor(user_id) when is_binary(user_id) do
-    case Sanctum.Tenancy.Athanors.get_by_owner(user_id) do
+  @spec own_athanor(Prima.Instance.t(), String.t()) :: {:ok, String.t()} | :none
+  def own_athanor(%Prima.Instance{} = instance, user_id) when is_binary(user_id) do
+    case Sanctum.Tenancy.Athanors.get_by_owner(instance, user_id) do
       {:ok, %{id: id}} when is_binary(id) -> {:ok, id}
       _none -> :none
     end

@@ -58,7 +58,10 @@ defmodule Cyfr.BusPayloadTest do
     Webhooks
   }
 
-  @actor Prima.Actor.in_athanor("ath_payload")
+  # A CYFR the payloads are built in: a constructor reads nothing of it,
+  # and the bus names it as it publishes.
+  @instance %Prima.Instance{id: "payloadpayloadpa", activation: "a"}
+  @actor Prima.Actor.in_athanor(@instance, "ath_payload")
 
   # One representative of every struct, built the way its producer builds it.
   defp samples do
@@ -125,7 +128,7 @@ defmodule Cyfr.BusPayloadTest do
       FrameCredential.new(:revoked, "usr_payload", "fcr_payload"),
       Notify.new(@actor, :schedule_failed, %{schedule_id: "s", execution_id: "e"}),
       Ping.new(1),
-      InstanceEvent.new(:opened, %Prima.Instance{id: "payloadpayloadpa", activation: "a"}),
+      InstanceEvent.new(:opened, @instance),
       RoomInView.new(%{"athanor_id" => "ath_payload", "thread_id" => "t", "title" => "x"}),
       AquaAsk.new("About the runs widget on my main desktop (canvas): "),
       ScheduleCompleted.new(@actor),
@@ -223,12 +226,15 @@ defmodule Cyfr.BusPayloadTest do
               :prefix,
               :broadcast,
               :broadcast_global,
+              :broadcast_host,
               :broadcast_page,
               :broadcast_progress,
               :subscribe,
               :unsubscribe,
               :subscribe_global,
               :unsubscribe_global,
+              :subscribe_host,
+              :unsubscribe_host,
               :subscribe_page,
               :subscribe_standing,
               :unsubscribe_standing,
@@ -246,7 +252,7 @@ defmodule Cyfr.BusPayloadTest do
 
     test "every topic has a scope, a template, a reason, producers and consumers" do
       for row <- Bus.topics() do
-        assert row.scope in [:tenant, :global, :page]
+        assert row.scope in [:tenant, :global, :host, :page]
         assert is_binary(row.template) and row.template != ""
         assert is_binary(row.reason) and row.reason != ""
         assert roster_gaps(row) == [], "#{row.key}: #{inspect(roster_gaps(row))}"
@@ -415,7 +421,10 @@ defmodule Cyfr.BusPayloadTest do
     end
 
     test "a tenant payload refuses an actor that names no athanor, and a field it does not declare" do
-      assert_raise ArgumentError, fn -> Execution.new(%Prima.Actor{}, :started) end
+      assert_raise ArgumentError, fn ->
+        Execution.new(%Prima.Actor{instance: @instance}, :started)
+      end
+
       assert_raise ArgumentError, fn -> Execution.new(@actor, :started, token: "sk") end
       assert_raise ArgumentError, fn -> Request.new(@actor, :logged, __meta__: :x) end
     end
@@ -457,7 +466,7 @@ defmodule Cyfr.BusPayloadTest do
     end
 
     test "a tenant topic refuses another tenant's payload" do
-      other = Prima.Actor.in_athanor("ath_other")
+      other = Prima.Actor.in_athanor(@instance, "ath_other")
 
       for %{scope: :tenant, key: key, struct: module} <- Bus.topics(),
           sample = Enum.find(samples(), &(&1.__struct__ == module)) do
@@ -495,7 +504,7 @@ defmodule Cyfr.BusPayloadTest do
       fields =
         Prompt.new(@actor, :question, :answered, ref: "q_1") |> Map.from_struct() |> Map.keys()
 
-      assert Enum.sort(fields) == [:athanor_id, :expires_at, :fact, :kind, :ref]
+      assert Enum.sort(fields) == [:athanor_id, :expires_at, :fact, :instance, :kind, :ref]
       assert_raise ArgumentError, fn -> Prompt.new(@actor, :confirmation, :answered) end
       assert_raise ArgumentError, fn -> Prompt.new(@actor, :question, :confirmed) end
 
@@ -508,7 +517,7 @@ defmodule Cyfr.BusPayloadTest do
   describe "a share's change" do
     test "is its share id and kind, and nothing a page could read a share from" do
       fields = ShareChanged.new(:caps, "shr_1") |> Map.from_struct() |> Map.keys()
-      assert Enum.sort(fields) == [:kind, :share_id]
+      assert Enum.sort(fields) == [:instance, :kind, :share_id]
 
       # The kinds are the one list the emitter and the catalog read.
       assert ShareChanged.kinds() == Prima.ShareKinds.all()
@@ -538,7 +547,9 @@ defmodule Cyfr.BusPayloadTest do
       fields = published |> Map.from_struct() |> Map.keys() |> Enum.sort()
 
       assert fields ==
-               Enum.sort(~w(athanor_id kind binding feed revision at result label actions)a)
+               Enum.sort(
+                 ~w(instance athanor_id kind binding feed revision at result label actions)a
+               )
 
       assert FeedPublished.kinds() == [:published]
 
@@ -571,7 +582,7 @@ defmodule Cyfr.BusPayloadTest do
 
       assert fields ==
                Enum.sort(
-                 ~w(athanor_id kind revision at schedule_id name reference cron_expression status next_run_at last_run_at run_count error_count)a
+                 ~w(instance athanor_id kind revision at schedule_id name reference cron_expression status next_run_at last_run_at run_count error_count)a
                )
 
       assert Schedules.kinds() == [:changed, :removed]
@@ -593,7 +604,7 @@ defmodule Cyfr.BusPayloadTest do
 
       assert fields ==
                Enum.sort(
-                 ~w(athanor_id kind revision at schedule_id occurrence_id execution_id scheduled_for reason)a
+                 ~w(instance athanor_id kind revision at schedule_id occurrence_id execution_id scheduled_for reason)a
                )
 
       assert ScheduleRun.kinds() == [:fired, :failed]
@@ -623,7 +634,7 @@ defmodule Cyfr.BusPayloadTest do
       fields =
         FileOffer.new(:failed, "ofr_1", "usr_s", "a.txt") |> Map.from_struct() |> Map.keys()
 
-      assert Enum.sort(fields) == [:filename, :from_user_id, :kind, :offer_id]
+      assert Enum.sort(fields) == [:filename, :from_user_id, :instance, :kind, :offer_id]
 
       assert Enum.sort(FileOffer.kinds()) ==
                Enum.sort(~w(offered accepted declined withdrawn expired failed landed)a)

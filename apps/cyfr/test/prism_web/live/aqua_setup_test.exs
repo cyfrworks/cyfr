@@ -38,7 +38,7 @@ defmodule PrismWeb.AquaSetupTest do
         seated: Map.get(tags, :seated, true)
       )
 
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(run_dir, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(run_dir, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
     # The seed names no published entry, and nothing may be dialled
     # but the attach-mode upstream.

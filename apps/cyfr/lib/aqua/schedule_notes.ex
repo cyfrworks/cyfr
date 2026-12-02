@@ -112,29 +112,39 @@ defmodule Aqua.ScheduleNotes do
 
   @impl true
   def init(opts) do
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.schedule_completions())
     # Each opening drains as the first one does: this process lives across
-    # them.
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+    # them. Subscribed to the host's openings before the open ones are
+    # read, so none is missed.
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+    Enum.each(Cyfr.Instances.open_instances(), &subscribe/1)
     send(self(), :drain_all)
     {:ok, %{tick_ms: Keyword.get(opts, :tick_ms, @tick_ms)}}
   end
 
   @impl true
-  def handle_info(%ScheduleCompleted{athanor_id: athanor_id}, state) do
-    _ = drain(athanor_id)
+  def handle_info(
+        %ScheduleCompleted{instance: %Prima.Instance{} = instance, athanor_id: athanor_id},
+        state
+      ) do
+    _ = drain(instance, athanor_id)
     {:noreply, state}
   end
 
-  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state) do
-    _ = drain_all()
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
+    :ok = subscribe(instance)
+    _ = drain_all(instance)
+    {:noreply, state}
+  end
+
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :closed, instance: instance}, state) do
+    :ok = Cyfr.Bus.unsubscribe_global(instance, Cyfr.Bus.schedule_completions())
     {:noreply, state}
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain_all, state) do
-    _ = drain_all()
+    Enum.each(Cyfr.Instances.open_instances(), &drain_all/1)
     Process.send_after(self(), :drain_all, state.tick_ms)
     {:noreply, state}
   end
@@ -144,15 +154,18 @@ defmodule Aqua.ScheduleNotes do
     {:noreply, state}
   end
 
+  defp subscribe(instance),
+    do: Cyfr.Bus.subscribe_global(instance, Cyfr.Bus.schedule_completions())
+
   @doc """
-  Drain every athanor holding a record this consumer has not receipted.
-  Answers each athanor's drain. Never raises.
+  Drain every athanor of `instance`'s CYFR holding a record this consumer
+  has not receipted. Answers each athanor's drain. Never raises.
   """
-  @spec drain_all() :: %{String.t() => drained()}
-  def drain_all do
-    case Arca.Outbox.pending_athanors(@consumer, @kind) do
+  @spec drain_all(Prima.Instance.t()) :: %{String.t() => drained()}
+  def drain_all(%Prima.Instance{} = instance) do
+    case Arca.Outbox.pending_athanors(instance, @consumer, @kind) do
       {:ok, athanors} ->
-        Map.new(athanors, &{&1, drain(&1)})
+        Map.new(athanors, &{&1, drain(instance, &1)})
 
       {:error, reason} ->
         Logger.warning("[ScheduleNotes] pending records not read: #{inspect(reason)}")
@@ -175,28 +188,29 @@ defmodule Aqua.ScheduleNotes do
   end
 
   @doc """
-  Work `athanor_id`'s pending records under this consumer's claim on it,
+  Work the pending records of `instance`'s `athanor_id` under this consumer's claim on it,
   in the order their occurrences were due. Answers the count of each
   receipt outcome written; `:busy` when another holder has the claim;
   `{:stopped, reason}` when the claim was lost, or a record could not be
   worked and waits for the next drain, after the outcomes before it. The
   claim is given up when the drain ends. Never raises.
 
-  `opts`: `:owner`, the claim's owner, by default the activation that
-  holds the lease (`Arca.ControlPlane.owner/0`), read at each drain;
-  with no opening the drain claims nothing and answers
-  `{:error, :not_owner}`.
+  `opts`: `:owner`, the claim's owner, by default `instance`'s activation
+  while it is the one that acts (`Arca.ControlPlane.owner?/2`), read at
+  each drain; with that opening not acting the drain claims nothing and
+  answers `{:error, :not_owner}`.
   """
-  @spec drain(String.t(), keyword()) :: drained()
-  def drain(athanor_id, opts \\ []) when is_binary(athanor_id) and athanor_id != "" do
+  @spec drain(Prima.Instance.t(), String.t(), keyword()) :: drained()
+  def drain(%Prima.Instance{} = instance, athanor_id, opts \\ [])
+      when is_binary(athanor_id) and athanor_id != "" do
     lease_ms = @lease_ms
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     # Asked first without the claim, so a wake with nothing to do writes
     # nothing; asked again under it, where the answer counts.
     with {:ok, [_ | _]} <- Arca.Outbox.pending(actor, @consumer, @kind),
-         {:ok, owner} <- owner(opts),
-         {:ok, claim} <- JobClaims.claim(@consumer, athanor_id, owner, lease_ms) do
+         {:ok, owner} <- owner(instance, opts),
+         {:ok, claim} <- JobClaims.claim(instance, @consumer, athanor_id, owner, lease_ms) do
       under_claim(actor, claim, lease_ms)
     else
       {:ok, []} -> {:ok, %{}}
@@ -213,11 +227,14 @@ defmodule Aqua.ScheduleNotes do
       {:error, :crashed}
   end
 
-  # The claim's owner: a test's own, or the open activation.
-  defp owner(opts) do
-    with :error <- Keyword.fetch(opts, :owner),
-         :none <- Arca.ControlPlane.owner(),
-         do: {:error, :not_owner}
+  # The claim's owner: a test's own, or the instance's activation while it
+  # acts.
+  defp owner(%Prima.Instance{activation: activation} = instance, opts) do
+    with :error <- Keyword.fetch(opts, :owner) do
+      if Arca.ControlPlane.owner?(instance, activation),
+        do: {:ok, activation},
+        else: {:error, :not_owner}
+    end
   end
 
   # The claim this drain holds is carried forward through every renewal,
@@ -230,11 +247,11 @@ defmodule Aqua.ScheduleNotes do
         worked(actor, claim, lease_ms)
       catch
         kind, reason ->
-          _ = JobClaims.release(claim)
+          _ = JobClaims.release(actor.instance, claim)
           :erlang.raise(kind, reason, __STACKTRACE__)
       end
 
-    _ = JobClaims.release(last)
+    _ = JobClaims.release(actor.instance, last)
     answer
   end
 
@@ -244,11 +261,11 @@ defmodule Aqua.ScheduleNotes do
         records
         |> Enum.sort_by(&due/1, DateTime)
         |> Enum.reduce_while({%{}, claim}, fn record, {counts, claim} ->
-          case work(record, claim) do
+          case work(actor.instance, record, claim) do
             {:ok, outcome} ->
               counts = Map.update(counts, outcome, 1, &(&1 + 1))
 
-              case JobClaims.renew(claim, lease_ms) do
+              case JobClaims.renew(actor.instance, claim, lease_ms) do
                 {:ok, renewed} -> {:cont, {counts, renewed}}
                 lost -> {:halt, {{:stopped, lost}, claim}}
               end
@@ -278,8 +295,8 @@ defmodule Aqua.ScheduleNotes do
 
   # `{:ok, outcome}` once its receipt is written, or `{:stop, reason}`:
   # the claim is lost, or the record could not be worked now.
-  defp work(%Prima.OutboxRecord{snapshot: snapshot} = record, claim) do
-    actor = Prima.Actor.in_athanor(record.athanor_id)
+  defp work(instance, %Prima.OutboxRecord{snapshot: snapshot} = record, claim) do
+    actor = Prima.Actor.in_athanor(instance, record.athanor_id)
     name = snapshot["note_name"] || snapshot["schedule_id"]
 
     cond do
@@ -295,7 +312,7 @@ defmodule Aqua.ScheduleNotes do
         receipted(actor, record, claim, "refused")
 
       true ->
-        case context(record.athanor_id) do
+        case context(instance, record.athanor_id) do
           {:ok, ctx} -> decided(ctx, actor, record, name, claim, @rounds)
           {:error, :archived} -> receipted(actor, record, claim, "refused")
           {:error, reason} -> {:stop, reason}
@@ -303,9 +320,9 @@ defmodule Aqua.ScheduleNotes do
     end
   end
 
-  defp context(athanor_id) do
-    [permissions: [:storage_read, :storage_write]]
-    |> Context.internal()
+  defp context(instance, athanor_id) do
+    instance
+    |> Context.internal(permissions: [:storage_read, :storage_write])
     |> Context.refocus(athanor_id)
   end
 
@@ -389,13 +406,13 @@ defmodule Aqua.ScheduleNotes do
              execution: snapshot["execution_id"]
            ],
            verify: fn ->
-             with :ok <- held(JobClaims.hold(claim)),
+             with :ok <- held(JobClaims.hold(actor.instance, claim)),
                   do: ScheduleOccurrences.authority(actor, authority)
            end,
            also: fn _revision ->
              # The claim again, on the clock read after every lock the
              # publication waited on, the member's lease row among them.
-             with :ok <- held(JobClaims.hold(claim)),
+             with :ok <- held(JobClaims.hold(actor.instance, claim)),
                   do: ConsumerReceipts.put!(actor, applied)
            end
          ) do
@@ -431,7 +448,7 @@ defmodule Aqua.ScheduleNotes do
   # A receipt with nothing published beside it, under the claim and this
   # member's slot, as a publication is.
   defp receipted(actor, record, claim, outcome) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(actor.instance),
          :ok <- ConsumerReceipts.record(actor, claim, slot, receipt(record, outcome)) do
       {:ok, outcome}
     else

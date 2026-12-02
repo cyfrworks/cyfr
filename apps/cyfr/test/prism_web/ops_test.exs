@@ -104,7 +104,7 @@ defmodule PrismWeb.OpsTest do
         refute_received {:reached_handler, _}
 
         # The context's athanor is active, and still the record names none.
-        assert Sanctum.Tenancy.Athanors.active?(stale.athanor_id)
+        assert Sanctum.Tenancy.Athanors.active?(Arca.Test.SuiteBoot.instance(), stale.athanor_id)
         assert {:ok, [refused]} = global_decisions(request_id)
 
         refusal = Sanctum.Refusals.classify(reason)
@@ -147,6 +147,7 @@ defmodule PrismWeb.OpsTest do
 
       ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: person.user_id,
           email: person.email,
           provider: "github",
@@ -158,7 +159,10 @@ defmodule PrismWeb.OpsTest do
         )
 
       {:ok, session} = Sanctum.TestContext.create_session(ctx)
-      {:ok, established} = Sanctum.Caller.establish(session.token, entry: :loopback)
+
+      {:ok, established} =
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token, entry: :loopback)
+
       {:ok, person: person, home: home, established: established}
     end
 
@@ -174,7 +178,7 @@ defmodule PrismWeb.OpsTest do
          %{person: person, established: established} do
       other = other_athanor!()
       assert {:error, :not_found} = Sanctum.Context.focus(established, other.id)
-      assert Sanctum.Tenancy.Athanors.active?(other.id)
+      assert Sanctum.Tenancy.Athanors.active?(Arca.Test.SuiteBoot.instance(), other.id)
 
       assert_no_tenant(%{established | athanor_id: other.id}, other, person)
     end
@@ -182,7 +186,7 @@ defmodule PrismWeb.OpsTest do
     # An active athanor another person owns.
     defp other_athanor! do
       {:ok, athanor} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           name: "Elsewhere",
           slug: "elsewhere-#{System.unique_integer([:positive])}",
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
@@ -223,7 +227,8 @@ defmodule PrismWeb.OpsTest do
     # its tenant is not among them, so the match on one row fails.
     defp global_decisions(request_id),
       do:
-        Arca.DecisionLog.list_global(%Prima.Actor{platform_admin: true},
+        Arca.DecisionLog.list_global(
+          %Prima.Actor{instance: Arca.Test.SuiteBoot.instance(), platform_admin: true},
           request_id: request_id
         )
 

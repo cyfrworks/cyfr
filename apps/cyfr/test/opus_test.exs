@@ -64,7 +64,7 @@ defmodule OpusTest do
     refute Opus.available?()
     assert {:error, :execution_unavailable} = run(ctx)
     assert Arca.Repo.all(Arca.Schemas.Execution) == []
-    assert Opus.events_since("exec_1", {0, 0}, ctx.athanor_id) == []
+    assert Opus.events_since(ctx.instance, "exec_1", {0, 0}, ctx.athanor_id) == []
   end
 
   test "with no worker service, a root run is refused before any consent is resolved or row written",
@@ -88,7 +88,9 @@ defmodule OpusTest do
       {:ok, %{api_key: raw}} =
         Sanctum.TestContext.create_key(issuer, Map.put(attrs, :name, name))
 
-      {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+      {:ok, key_ctx} =
+        Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+
       key_ctx
     end
 
@@ -128,7 +130,9 @@ defmodule OpusTest do
     {:ok, %{api_key: raw}} =
       Sanctum.TestContext.create_key(issuer, %{name: "gone", tools: ["r:local.named"]})
 
-    {:ok, key_ctx} = Sanctum.Caller.establish({:api_key, raw}, client_ip: "127.0.0.1")
+    {:ok, key_ctx} =
+      Sanctum.Caller.establish(ctx.instance, {:api_key, raw}, client_ip: "127.0.0.1")
+
     :ok = Sanctum.ApiKey.revoke(issuer, "gone")
 
     assert {:error, :invalid_api_key} =

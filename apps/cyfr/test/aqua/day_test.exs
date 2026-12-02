@@ -14,6 +14,8 @@ defmodule Aqua.DayTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Providers.Thread, as: Tool
   alias Arca.ThreadStorage, as: Threads
   alias Sanctum.Tenancy.Users
@@ -51,7 +53,7 @@ defmodule Aqua.DayTest do
   end
 
   defp prefs(user_id) do
-    {:ok, user} = Users.get(user_id)
+    {:ok, user} = Users.get(Instances.a(), user_id)
     Users.prefs(user)
   end
 
@@ -91,7 +93,7 @@ defmodule Aqua.DayTest do
 
   test "after a zone change the next send joins the daily thread of the new zone's date, made or used again, and moves nothing made before",
        %{ctx: ctx, user: user, actor: actor} do
-    :ok = Aqua.put_reading(user.id, %{"time_zone" => @west})
+    :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => @west})
     {{west_id, first_message}, west_days} = around(@west, fn -> send!(ctx, "in the west") end)
     {:ok, west} = Threads.get(actor, west_id)
     assert west.day in west_days
@@ -100,7 +102,7 @@ defmodule Aqua.DayTest do
     assert first_message in held
 
     # The zone moves past midnight: the next send is a new date's.
-    :ok = Aqua.put_reading(user.id, %{"time_zone" => @east})
+    :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => @east})
     {{east_id, east_message}, east_days} = around(@east, fn -> send!(ctx, "in the east") end)
     refute east_id == west_id
     {:ok, east} = Threads.get(actor, east_id)
@@ -118,7 +120,7 @@ defmodule Aqua.DayTest do
 
     # Back in the first zone, the send joins the daily thread that exists
     # for that date, unless its midnight passed meanwhile.
-    :ok = Aqua.put_reading(user.id, %{"time_zone" => @west})
+    :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => @west})
     {{again_id, _message}, again_days} = around(@west, fn -> send!(ctx, "west again") end)
     {:ok, again} = Threads.get(actor, again_id)
     assert again.day in again_days
@@ -134,7 +136,7 @@ defmodule Aqua.DayTest do
     user: user,
     actor: actor
   } do
-    :ok = Aqua.put_reading(user.id, %{"time_zone" => @east})
+    :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => @east})
     {:ok, made} = Threads.daily(actor, date_in(@east))
 
     {{joined, _message}, sent_days} = around(@east, fn -> send!(ctx, "kept for the day") end)
@@ -149,9 +151,9 @@ defmodule Aqua.DayTest do
 
   test "a zone is stored only when the day can be read in it, and the person's other prefs stand",
        %{user: user} do
-    {:ok, user} = Users.put_prefs(user, %{"theme" => "dark", "mode" => "lite"})
+    {:ok, user} = Users.put_prefs(Instances.a(), user, %{"theme" => "dark", "mode" => "lite"})
 
-    assert :ok = Aqua.put_reading(user.id, %{"time_zone" => "Europe/Lisbon"})
+    assert :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => "Europe/Lisbon"})
 
     assert prefs(user.id) == %{
              "theme" => "dark",
@@ -163,7 +165,7 @@ defmodule Aqua.DayTest do
     # nothing: the prefs are as they were.
     for zone <- [@unknown, "not a zone", "../etc/passwd", "", nil, 42] do
       refute Aqua.Day.zone?(zone)
-      assert {:error, _} = Aqua.put_reading(user.id, %{"time_zone" => zone})
+      assert {:error, _} = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => zone})
 
       assert prefs(user.id) == %{
                "theme" => "dark",
@@ -187,7 +189,7 @@ defmodule Aqua.DayTest do
 
     # Stored past the shell's check, as an older row or a zone the
     # database dropped would hold it.
-    {:ok, _user} = Users.put_prefs(user, %{"time_zone" => @unknown})
+    {:ok, _user} = Users.put_prefs(Instances.a(), user, %{"time_zone" => @unknown})
     assert prefs(user.id)["time_zone"] == @unknown
 
     before = Date.utc_today()
@@ -195,7 +197,7 @@ defmodule Aqua.DayTest do
     assert today in [before, Date.utc_today()]
 
     # A known zone is read in its own date, which the unknown one never is.
-    :ok = Aqua.put_reading(user.id, %{"time_zone" => @east})
+    :ok = Aqua.put_reading(Instances.a(), user.id, %{"time_zone" => @east})
     {today, days} = around(@east, fn -> Aqua.Day.today(ctx) end)
     assert today in days
   end

@@ -7,6 +7,8 @@ defmodule Aqua.Providers.ThreadTest do
   # credential may not.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   require Ecto.Query
 
   alias Arca.ThreadStorage, as: Threads
@@ -363,15 +365,15 @@ defmodule Aqua.Providers.ThreadTest do
   describe "aloud on the wire" do
     setup %{ctx: ctx} do
       test_path = Path.join(System.tmp_dir!(), "thread_tool_aloud_#{:rand.uniform(1_000_000)}")
-      original = Application.get_env(:arca, :base_path)
-      Application.put_env(:arca, :base_path, test_path)
+      original = Application.get_env(:arca, :test_storage)
+      Application.put_env(:arca, :test_storage, {:local, test_path})
 
       on_exit(fn ->
         File.rm_rf!(test_path)
 
         if original,
-          do: Application.put_env(:arca, :base_path, original),
-          else: Application.delete_env(:arca, :base_path)
+          do: Application.put_env(:arca, :test_storage, original),
+          else: Application.delete_env(:arca, :test_storage)
       end)
 
       # A person of their own (`Sanctum.TestContext.person!/1`), working in
@@ -381,7 +383,7 @@ defmodule Aqua.Providers.ThreadTest do
       ctx = %{ctx | athanor_id: Sanctum.Test.People.athanor!(user).id}
 
       {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-      {:ok, shared} = Sanctum.SharedThreads.create(ctx.user_id, "Trip")
+      {:ok, shared} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Trip")
       {:ok, ctx: ctx, thread: thread, shared: shared}
     end
 
@@ -444,7 +446,7 @@ defmodule Aqua.Providers.ThreadTest do
                })
 
       assert {:ok, [%{content: "hi", author: author}]} =
-               Sanctum.SharedThreads.messages(ctx.user_id, shared.id)
+               Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
 
       assert author == ctx.user_id
 
@@ -464,7 +466,7 @@ defmodule Aqua.Providers.ThreadTest do
       thread: thread
     } do
       someone = Cyfr.Test.ShareFixtures.person!("Someone").user.id
-      {:ok, theirs} = Sanctum.SharedThreads.create(someone, "Theirs")
+      {:ok, theirs} = Sanctum.SharedThreads.create(Instances.a(), someone, "Theirs")
 
       {:ok, mine} =
         Threads.append(Sanctum.Context.actor(ctx), thread.id, %{
@@ -484,7 +486,7 @@ defmodule Aqua.Providers.ThreadTest do
                  "target_thread" => theirs.id
                })
 
-      assert {:ok, []} = Sanctum.SharedThreads.messages(someone, theirs.id)
+      assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), someone, theirs.id)
     end
 
     test "a source in an athanor not the caller's own is refused in plain words", %{
@@ -504,7 +506,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       assert msg == "aloud reads only threads of your own athanor"
       refute msg =~ "member"
-      assert {:ok, []} = Sanctum.SharedThreads.messages(ctx.user_id, shared.id)
+      assert {:ok, []} = Sanctum.SharedThreads.messages(Instances.a(), ctx.user_id, shared.id)
     end
   end
 
@@ -843,8 +845,8 @@ defmodule Aqua.Providers.ThreadTest do
       ctx: ctx,
       thread: thread
     } do
-      {:ok, beside} = Sanctum.SharedThreads.create(ctx.user_id, "Beside")
-      {:ok, _} = Sanctum.SharedThreads.post(ctx.user_id, beside.id, "shared talk")
+      {:ok, beside} = Sanctum.SharedThreads.create(Instances.a(), ctx.user_id, "Beside")
+      {:ok, _} = Sanctum.SharedThreads.post(Instances.a(), ctx.user_id, beside.id, "shared talk")
 
       assert {:ok, %{accepted: true, message_id: id}} =
                call(ctx, %{
@@ -1018,6 +1020,7 @@ defmodule Aqua.Providers.ThreadTest do
 
       {:ok, %{execution: execution, attempt: attempt}} =
         Arca.Execution.admit(
+          Instances.a(),
           %{
             id: "exec_tool_#{System.unique_integer([:positive])}",
             reference: "agent:local.aqua",
@@ -1029,7 +1032,7 @@ defmodule Aqua.Providers.ThreadTest do
           },
           reservation: %{budget_id: "bgt_#{System.unique_integer([:positive])}", cap: 4},
           grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-          verify: &Sanctum.ExecutionStanding.verify/1
+          verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
         )
 
       {:ok, turn} =
@@ -1324,7 +1327,7 @@ defmodule Aqua.Providers.ThreadTest do
       assert {:ok, %{messages: page, cursor: cursor}} =
                in_turn(ctx, turn, %{"action" => "events", "thread" => work.id, "limit" => 500})
 
-      name = Sanctum.Tenancy.Users.display_name(ctx.user_id)
+      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
       assert length(page) == 50 and hd(page).content == "#{name}: step 1"
 
       assert {:ok, %{messages: rest}} =
@@ -1359,7 +1362,7 @@ defmodule Aqua.Providers.ThreadTest do
           outcome: "failed"
         })
 
-      name = Sanctum.Tenancy.Users.display_name(ctx.user_id)
+      name = Sanctum.Tenancy.Users.display_name(Instances.a(), ctx.user_id)
       args = %{"action" => "events", "thread" => work.id}
 
       assert {:ok, %{messages: read}} = in_turn(ctx, running!(ctx, daily), args)
