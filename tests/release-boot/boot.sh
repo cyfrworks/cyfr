@@ -1016,7 +1016,7 @@ fn args ->
         end
 
       ["state"] ->
-        answer.(%{state: Arca.StorageReserve.state(instance)})
+        answer.(%{state: Arca.StorageReserve.state()})
 
       ["standing", client_id] ->
         answer.(%{standing: Arca.Repo.get!(Arca.Schemas.PairedClient, client_id).standing})

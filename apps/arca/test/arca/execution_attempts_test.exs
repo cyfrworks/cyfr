@@ -28,6 +28,7 @@ defmodule Arca.ExecutionAttemptsTest do
   defp admit!(actor, opts \\ []) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         %{
           id: "exec_att_#{System.unique_integer([:positive])}",
           reference: "r:local.files:0.1.0",
@@ -61,7 +62,12 @@ defmodule Arca.ExecutionAttemptsTest do
     until = DateTime.add(DateTime.utc_now(), 300, :second)
 
     assert {:ok, ^until} =
-             ExecutionAttempts.renew(attempt.attempt, until, Arca.Test.Actor.stored())
+             ExecutionAttempts.renew(
+               Arca.Test.Actor.instance(),
+               attempt.attempt,
+               until,
+               Arca.Test.Actor.stored()
+             )
 
     assert :ok =
              ExecutionAttempts.close(
@@ -72,7 +78,13 @@ defmodule Arca.ExecutionAttemptsTest do
                Arca.Test.Actor.stored()
              )
 
-    assert :lost = ExecutionAttempts.renew(attempt.attempt, until, Arca.Test.Actor.stored())
+    assert :lost =
+             ExecutionAttempts.renew(
+               Arca.Test.Actor.instance(),
+               attempt.attempt,
+               until,
+               Arca.Test.Actor.stored()
+             )
 
     assert {:error, :attempt_not_owner} =
              ExecutionAttempts.close(
@@ -145,6 +157,7 @@ defmodule Arca.ExecutionAttemptsTest do
 
       {1, _, _, []} =
         Arca.Execution.mark_failed_if_running(
+          Arca.Test.Actor.instance(),
           execution.id,
           %{completed_at: DateTime.utc_now(), duration_ms: 0, error_message: "ended"},
           [
@@ -180,15 +193,30 @@ defmodule Arca.ExecutionAttemptsTest do
         set: [lease_until: lapsed]
       )
 
-    assert [%{attempt: stale}] = ExecutionAttempts.list_stale(DateTime.utc_now())
+    assert [%{attempt: stale}] =
+             ExecutionAttempts.list_stale(Arca.Test.Actor.instance(), DateTime.utc_now())
+
     assert stale == attempt.attempt
 
     # A renewal that landed after the scan changes the lease; the sweep's
     # observed value then matches nothing.
     later = DateTime.add(DateTime.utc_now(), 300, :second)
-    assert {:ok, 0} = ExecutionAttempts.lapse(attempt.attempt, later, Arca.Test.Actor.stored())
 
-    assert {:ok, 1} = ExecutionAttempts.lapse(attempt.attempt, lapsed, Arca.Test.Actor.stored())
+    assert {:ok, 0} =
+             ExecutionAttempts.lapse(
+               Arca.Test.Actor.instance(),
+               attempt.attempt,
+               later,
+               Arca.Test.Actor.stored()
+             )
+
+    assert {:ok, 1} =
+             ExecutionAttempts.lapse(
+               Arca.Test.Actor.instance(),
+               attempt.attempt,
+               lapsed,
+               Arca.Test.Actor.stored()
+             )
 
     assert %{state: "lapsed", outcome: "uncertain"} =
              ExecutionAttempts.get(actor, attempt.attempt)
@@ -215,8 +243,22 @@ defmodule Arca.ExecutionAttemptsTest do
     assert successor.fence == 2
     assert successor.state == "running"
     assert reload(execution.id).current_attempt == successor.attempt
-    assert :lost = ExecutionAttempts.renew(attempt.attempt, later, Arca.Test.Actor.stored())
-    assert {:ok, _} = ExecutionAttempts.renew(successor.attempt, later, Arca.Test.Actor.stored())
+
+    assert :lost =
+             ExecutionAttempts.renew(
+               Arca.Test.Actor.instance(),
+               attempt.attempt,
+               later,
+               Arca.Test.Actor.stored()
+             )
+
+    assert {:ok, _} =
+             ExecutionAttempts.renew(
+               Arca.Test.Actor.instance(),
+               successor.attempt,
+               later,
+               Arca.Test.Actor.stored()
+             )
 
     # A second takeover retires the successor and takes fence 3.
     assert {:ok, %{attempt: third}} =
@@ -249,7 +291,7 @@ defmodule Arca.ExecutionAttemptsTest do
         set: [lease_until: lapsed]
       )
 
-    assert [] = ExecutionAttempts.list_stale(DateTime.utc_now())
+    assert [] = ExecutionAttempts.list_stale(Arca.Test.Actor.instance(), DateTime.utc_now())
   end
 
   test "the hold and step barriers refuse an admission whose hold or step moved", %{actor: actor} do
@@ -273,6 +315,7 @@ defmodule Arca.ExecutionAttemptsTest do
     # The hold is stamped admitted by the barrier.
     assert {:ok, _} =
              Arca.Execution.admit(
+               Arca.Test.Actor.instance(),
                %{
                  id: "exec_child_1",
                  reference: "r:local.files:0.1.0",
@@ -307,6 +350,7 @@ defmodule Arca.ExecutionAttemptsTest do
 
     assert {:error, :hold_expired} =
              Arca.Execution.admit(
+               Arca.Test.Actor.instance(),
                %{
                  id: "exec_child_2",
                  reference: "r:local.files:0.1.0",
@@ -330,6 +374,7 @@ defmodule Arca.ExecutionAttemptsTest do
 
       result =
         Arca.Execution.admit(
+          Arca.Test.Actor.instance(),
           %{
             id: id,
             reference: "r:local.child:0.1.0",
@@ -377,6 +422,7 @@ defmodule Arca.ExecutionAttemptsTest do
         fn parent, attempt ->
           {1, _, _, []} =
             Arca.Execution.mark_failed_if_running(
+              Arca.Test.Actor.instance(),
               parent.id,
               %{completed_at: DateTime.utc_now(), duration_ms: 0, error_message: "lapsed"},
               attempt: attempt.attempt,
@@ -430,15 +476,10 @@ defmodule Arca.ExecutionAttemptsTest do
     # at fence 1, whose run holds the read threads `threads`.
     defp writer!(actor, threads \\ []) do
       dir = Path.join(System.tmp_dir!(), "attempt_objects_#{System.unique_integer([:positive])}")
-      previous = Application.get_env(:arca, :base_path)
-
-      on_exit(fn ->
-        Application.put_env(:arca, :base_path, previous)
-        File.rm_rf!(dir)
-      end)
+      on_exit(fn -> File.rm_rf!(dir) end)
 
       File.mkdir_p!(dir)
-      Application.put_env(:arca, :base_path, dir)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, dir})
       Arca.Cache.init()
       Arca.Usage.invalidate(actor)
 

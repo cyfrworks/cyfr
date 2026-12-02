@@ -15,25 +15,15 @@ defmodule Sanctum.Cipher.RotationTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-
-    orig_kr = Application.get_env(:sanctum, :crypto_keyring)
-
     put_keyring(%{primary: "k1", keys: %{"k1" => @k1}})
-
-    on_exit(fn ->
-      restore(:crypto_keyring, orig_kr)
-    end)
-
     :ok
   end
 
-  defp put_keyring(kr), do: Application.put_env(:sanctum, :crypto_keyring, kr)
+  defp instance, do: Arca.Test.SuiteBoot.instance()
 
-  # The keyring is the identity domain's key, which is where
-  # `put_keyring/1` sets it: restoring it under the host's application
-  # would leave this suite's test keyring live for every test after.
-  defp restore(k, nil), do: Application.delete_env(:sanctum, k)
-  defp restore(k, v), do: Application.put_env(:sanctum, k, v)
+  # The keyring is the one the suite's opening handed Sanctum: a test's
+  # keyring is handed over again, the suite's restored when it exits.
+  defp put_keyring(kr), do: Sanctum.TestContext.change_values!(&%{&1 | keyring: kr})
 
   defp now, do: DateTime.utc_now() |> DateTime.truncate(:microsecond)
   defp uuid, do: Ecto.UUID.generate()
@@ -47,11 +37,11 @@ defmodule Sanctum.Cipher.RotationTest do
 
     sec =
       case Map.get(over, :secret_encrypted, :seal) do
-        :seal -> elem(Cipher.encrypt(secret, aad), 1)
+        :seal -> elem(Cipher.encrypt(instance(), secret, aad), 1)
         other -> other
       end
 
-    prev_ct = if prev, do: elem(Cipher.encrypt(prev, aad), 1)
+    prev_ct = if prev, do: elem(Cipher.encrypt(instance(), prev, aad), 1)
     id = uuid()
 
     Arca.Repo.insert_all(Arca.Schemas.Webhook, [
@@ -83,7 +73,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
     sealed =
       case Map.get(over, :sealed_payload, :seal) do
-        :seal -> elem(Cipher.encrypt(plaintext, aad), 1)
+        :seal -> elem(Cipher.encrypt(instance(), plaintext, aad), 1)
         other -> other
       end
 
@@ -108,7 +98,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
   defp put_provider_credential_row(provider, plaintext) do
     aad = Sanctum.CipherAAD.provider_credential(@athanor, provider)
-    {:ok, ct} = Cipher.encrypt(plaintext, aad)
+    {:ok, ct} = Cipher.encrypt(instance(), plaintext, aad)
 
     :ok =
       Arca.ProviderCredentialStorage.put(%{
@@ -132,7 +122,7 @@ defmodule Sanctum.Cipher.RotationTest do
       v = put_vault_row("probe:probe", ~s({"v":3,"fields":{}}))
 
       rt_aad = Sanctum.CipherAAD.registry_token("user_1", "registry.test", "alice")
-      {:ok, rt_ct} = Cipher.encrypt(~s({"token":"cyfr_pt_x"}), rt_aad)
+      {:ok, rt_ct} = Cipher.encrypt(instance(), ~s({"token":"cyfr_pt_x"}), rt_aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
@@ -148,7 +138,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
-      assert {:ok, summary} = Rotation.reencrypt_all(:none, [])
+      assert {:ok, summary} = Rotation.reencrypt_all(instance(), :none, [])
       assert summary.webhooks == %{scanned: 1, rotated: 1, skipped: 0}
       assert summary.vault_entries == %{scanned: 1, rotated: 1, skipped: 0}
       assert summary.registry_tokens == %{scanned: 1, rotated: 1, skipped: 0}
@@ -161,22 +151,27 @@ defmodule Sanctum.Cipher.RotationTest do
 
       wh_aad = Sanctum.CipherAAD.webhook_secret(@athanor, "hook1")
 
-      assert {:ok, "whsec_aaa"} = Cipher.decrypt(col("webhooks", w, :secret_encrypted), wh_aad)
+      assert {:ok, "whsec_aaa"} =
+               Cipher.decrypt(instance(), col("webhooks", w, :secret_encrypted), wh_aad)
 
       assert {:ok, "whsec_old"} =
-               Cipher.decrypt(col("webhooks", w, :previous_secret_encrypted), wh_aad)
+               Cipher.decrypt(instance(), col("webhooks", w, :previous_secret_encrypted), wh_aad)
 
       assert {:ok, "k2"} = Cipher.label(col("vault_entries", v, :sealed_payload))
 
       vault_aad = Sanctum.CipherAAD.vault_entry(@athanor, v, "example.com")
 
       assert {:ok, ~s({"v":3,"fields":{}})} =
-               Cipher.decrypt(col("vault_entries", v, :sealed_payload), vault_aad)
+               Cipher.decrypt(instance(), col("vault_entries", v, :sealed_payload), vault_aad)
 
       assert {:ok, "k2"} = Cipher.label(col("registry_tokens", rt_row.id, :credential_ciphertext))
 
       assert {:ok, ~s({"token":"cyfr_pt_x"})} =
-               Cipher.decrypt(col("registry_tokens", rt_row.id, :credential_ciphertext), rt_aad)
+               Cipher.decrypt(
+                 instance(),
+                 col("registry_tokens", rt_row.id, :credential_ciphertext),
+                 rt_aad
+               )
 
       assert {:ok, "k2"} =
                Cipher.label(col("oauth_provider_credentials", pc, :payload_ciphertext))
@@ -184,7 +179,11 @@ defmodule Sanctum.Cipher.RotationTest do
       pc_aad = Sanctum.CipherAAD.provider_credential(@athanor, "google")
 
       assert {:ok, ~s({"client_id":"cid","client_secret":"cs"})} =
-               Cipher.decrypt(col("oauth_provider_credentials", pc, :payload_ciphertext), pc_aad)
+               Cipher.decrypt(
+                 instance(),
+                 col("oauth_provider_credentials", pc, :payload_ciphertext),
+                 pc_aad
+               )
     end
 
     test "re-running is a no-op (idempotent / resumable)" do
@@ -192,10 +191,10 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{vault_entries: %{rotated: 1, skipped: 0}}} =
-               Rotation.reencrypt_all(:none, [])
+               Rotation.reencrypt_all(instance(), :none, [])
 
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 0, skipped: 1}}} =
-               Rotation.reencrypt_all(:none, [])
+               Rotation.reencrypt_all(instance(), :none, [])
     end
 
     test "rows already on the primary are skipped, byte-unchanged" do
@@ -204,7 +203,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
       # primary is still k1 (what the row was written under)
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 0, skipped: 1}}} =
-               Rotation.reencrypt_all(:none, [])
+               Rotation.reencrypt_all(instance(), :none, [])
 
       assert col("vault_entries", v, :sealed_payload) == before
     end
@@ -217,7 +216,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 1, skipped: 0}, dry_run: true}} =
-               Rotation.reencrypt_all(:none, dry_run: true)
+               Rotation.reencrypt_all(instance(), :none, dry_run: true)
 
       assert col("vault_entries", v, :sealed_payload) == before
       assert {:ok, "k1"} = Cipher.label(col("vault_entries", v, :sealed_payload))
@@ -242,7 +241,7 @@ defmodule Sanctum.Cipher.RotationTest do
       assert {:error,
               {:vault_entries,
                {:decrypt_failed, :sealed_payload, {:decrypt, {:unknown_key_label, "k0"}}}, ^b}} =
-               Rotation.reencrypt_all(:none, batch_size: 1)
+               Rotation.reencrypt_all(instance(), :none, batch_size: 1)
 
       # Row by row, never half a row: `a` is wholly on the new key and `c`
       # is wholly on the old one. Neither is a mixture.
@@ -250,6 +249,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
       assert {:ok, "plain-a"} =
                Cipher.decrypt(
+                 instance(),
                  col("vault_entries", a, :sealed_payload),
                  Sanctum.CipherAAD.vault_entry(@athanor, a, "example.com")
                )
@@ -258,6 +258,7 @@ defmodule Sanctum.Cipher.RotationTest do
 
       assert {:ok, "plain-c"} =
                Cipher.decrypt(
+                 instance(),
                  col("vault_entries", c, :sealed_payload),
                  Sanctum.CipherAAD.vault_entry(@athanor, c, "example.com")
                )
@@ -267,14 +268,18 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k0" => @k0, "k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{vault_entries: %{scanned: 3, rotated: 2, skipped: 1}}} =
-               Rotation.reencrypt_all(:none, batch_size: 1)
+               Rotation.reencrypt_all(instance(), :none, batch_size: 1)
 
       for {id, plain} <- [{a, "plain-a"}, {b, "plain-b"}, {c, "plain-c"}] do
         ct = col("vault_entries", id, :sealed_payload)
         assert {:ok, {4, "k2"}} = Cipher.envelope(ct)
 
         assert {:ok, ^plain} =
-                 Cipher.decrypt(ct, Sanctum.CipherAAD.vault_entry(@athanor, id, "example.com"))
+                 Cipher.decrypt(
+                   instance(),
+                   ct,
+                   Sanctum.CipherAAD.vault_entry(@athanor, id, "example.com")
+                 )
       end
     end
   end
@@ -291,7 +296,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       b_aad = Sanctum.CipherAAD.vault_entry(@athanor, b, "example.com")
-      {:ok, concurrent} = Cipher.encrypt("written-by-someone-else", b_aad)
+      {:ok, concurrent} = Cipher.encrypt(instance(), "written-by-someone-else", b_aad)
 
       handler = "rotation-cas-#{System.unique_integer([:positive])}"
       parent = self()
@@ -316,7 +321,7 @@ defmodule Sanctum.Cipher.RotationTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       assert {:ok, %{vault_entries: %{scanned: 2, rotated: 1, skipped: 1}}} =
-               Rotation.reencrypt_all(:none, [])
+               Rotation.reencrypt_all(instance(), :none, [])
 
       assert_receive {:row, ^a, :rotated}
       assert_receive {:row, ^b, :cas_miss}
@@ -324,7 +329,7 @@ defmodule Sanctum.Cipher.RotationTest do
       # Byte-for-byte what the other writer left, not what the rotation
       # had prepared for the ciphertext it read.
       assert col("vault_entries", b, :sealed_payload) == concurrent
-      assert {:ok, "written-by-someone-else"} = Cipher.decrypt(concurrent, b_aad)
+      assert {:ok, "written-by-someone-else"} = Cipher.decrypt(instance(), concurrent, b_aad)
     end
   end
 
@@ -337,7 +342,7 @@ defmodule Sanctum.Cipher.RotationTest do
       assert {:error,
               {:vault_entries,
                {:decrypt_failed, :sealed_payload, {:decrypt, {:unknown_key_label, "k1"}}}, ^id}} =
-               Rotation.reencrypt_all(:none, [])
+               Rotation.reencrypt_all(instance(), :none, [])
     end
   end
 
@@ -348,7 +353,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
       put_webhook_row("hook_c", "3", nil)
 
-      assert {:ok, report} = Rotation.audit()
+      assert {:ok, report} = Rotation.audit(instance())
       wh = report.webhooks
       assert wh.total == 3
       assert wh.on_primary == 1
@@ -360,7 +365,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_vault_row("probe:a", ~s({"v":3,"fields":{}}))
       put_vault_row("gone", "irrelevant", %{sealed_payload: nil, status: "tombstoned"})
 
-      assert {:ok, report} = Rotation.audit()
+      assert {:ok, report} = Rotation.audit(instance())
       assert report.vault_entries.total == 1
       assert report.vault_entries.on_primary == 1
       assert report.vault_entries.unknown == 0
@@ -370,7 +375,7 @@ defmodule Sanctum.Cipher.RotationTest do
       put_provider_credential_row("github", ~s({"client_id":"cid","client_secret":null}))
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
-      assert {:ok, report} = Rotation.audit()
+      assert {:ok, report} = Rotation.audit(instance())
       assert report.oauth_provider_credentials.total == 1
       assert report.oauth_provider_credentials.on_primary == 0
       assert report.oauth_provider_credentials.on_other == %{"k1" => 1}
@@ -430,20 +435,20 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{vault_entries: %{scanned: 1, rotated: 1, skipped: 0}}} =
-               Rotation.reencrypt_all(:none, [])
+               Rotation.reencrypt_all(instance(), :none, [])
 
       new_ct = col("vault_entries", id, :sealed_payload)
       assert {:ok, {4, "k2"}} = Cipher.envelope(new_ct)
 
       aad = Sanctum.CipherAAD.vault_entry(@athanor, id, "example.com")
-      assert {:ok, ~s({"v":3,"fields":{}})} = Cipher.decrypt(new_ct, aad)
+      assert {:ok, ~s({"v":3,"fields":{}})} = Cipher.decrypt(instance(), new_ct, aad)
 
       assert col("vault_entries", id, :payload_rev) == 0
     end
 
     test "registry tokens rotate onto the new primary and keep decrypting" do
       aad = Sanctum.CipherAAD.registry_token("user_1", "registry.test", "alice")
-      {:ok, ct} = Cipher.encrypt(~s({"token":"cyfr_pt_x"}), aad)
+      {:ok, ct} = Cipher.encrypt(instance(), ~s({"token":"cyfr_pt_x"}), aad)
 
       :ok =
         Arca.RegistryTokenStorage.put(%{
@@ -458,11 +463,11 @@ defmodule Sanctum.Cipher.RotationTest do
       put_keyring(%{primary: "k2", keys: %{"k1" => @k1, "k2" => @k2}})
 
       assert {:ok, %{registry_tokens: %{scanned: 1, rotated: 1, skipped: 0}}} =
-               Rotation.reencrypt_all(:none, [])
+               Rotation.reencrypt_all(instance(), :none, [])
 
       new_ct = col("registry_tokens", row.id, :credential_ciphertext)
       assert {:ok, {4, "k2"}} = Cipher.envelope(new_ct)
-      assert {:ok, ~s({"token":"cyfr_pt_x"})} = Cipher.decrypt(new_ct, aad)
+      assert {:ok, ~s({"token":"cyfr_pt_x"})} = Cipher.decrypt(instance(), new_ct, aad)
     end
   end
 end

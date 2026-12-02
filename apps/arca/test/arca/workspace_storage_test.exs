@@ -72,6 +72,7 @@ defmodule Arca.WorkspaceStorageTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        actor.instance,
         %{
           id: "exec_root_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",

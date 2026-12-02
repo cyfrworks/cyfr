@@ -5759,7 +5759,8 @@ defmodule PrismWeb.AquaLiveTest do
         }
       })
 
-    assert {:ok, %{"applied" => 1}} = Aqua.Crew.drain(ctx.athanor_id)
+    assert {:ok, %{"applied" => 1}} =
+             Aqua.Crew.drain(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     [%{turn_id: turn_id}] =
       Enum.filter(
@@ -6286,10 +6287,7 @@ defmodule PrismWeb.AquaLiveTest do
   # The programs controller on a scripted backends service, put back
   # however the test ends; what the service is asked arrives here.
   defp backends! do
-    on_exit(fn ->
-      :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
-    end)
+    Cyfr.Test.Lease.keep!()
 
     fake = Cyfr.Test.ScriptedBackends.start(self(), @backends_root)
 

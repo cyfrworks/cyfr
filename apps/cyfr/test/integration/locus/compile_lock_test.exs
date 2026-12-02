@@ -30,11 +30,14 @@ defmodule Cyfr.Integration.Locus.CompileLockTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     dir = Path.join(System.tmp_dir!(), "compile_lock_#{System.unique_integer([:positive])}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, dir)
+    prev = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, dir})
 
     on_exit(fn ->
-      if prev, do: Application.put_env(:arca, :base_path, prev)
+      if prev,
+        do: Application.put_env(:arca, :test_storage, prev),
+        else: Application.delete_env(:arca, :test_storage)
+
       File.rm_rf!(dir)
     end)
 

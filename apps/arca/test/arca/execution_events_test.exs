@@ -19,6 +19,7 @@ defmodule Arca.ExecutionEventsTest do
 
     {:ok, %{execution: execution}} =
       Arca.Execution.admit(
+        Arca.Test.Actor.instance(),
         %{
           id: "exec_evt_#{System.unique_integer([:positive])}",
           reference: "r:local.files:0.1.0",

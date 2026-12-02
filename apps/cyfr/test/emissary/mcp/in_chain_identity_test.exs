@@ -81,6 +81,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -114,6 +115,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -140,6 +142,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
   test "call_external rejects a guest-plane context outright" do
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -156,6 +159,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -178,6 +182,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -218,6 +223,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",
@@ -242,6 +248,7 @@ defmodule Emissary.MCP.InChainIdentityTest do
 
     ctx =
       Context.enter_guest(%Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         origin: :programmatic,
         user_id: "identity_matrix_user",
         athanor_id: "ath_test",

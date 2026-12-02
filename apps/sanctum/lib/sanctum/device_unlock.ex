@@ -7,12 +7,13 @@ defmodule Sanctum.DeviceUnlock do
   unlock guards, a TPM chip sealing it under a PIN or a passphrase-wrapped
   file. It is admitted here by its hello, unlocks into a browser session,
   and locks that session again. Every unlock and lock proof is
-  `Prima.DeviceCert.Proof` over a challenge this CYFR holds in
-  `Arca.Cache` and consumes at most once (`tests/fixtures/device_unlock.json`).
-  A challenge a member does not hold (a cache lost or another member's) is
-  refused and asked again, never skipped. Every fresh challenge expires
-  60 seconds after the database's clock read when it was issued, and is
-  refused at that instant. The PIN or passphrase never reaches this CYFR.
+  `Prima.DeviceCert.Proof` over a challenge this CYFR's opening holds
+  (`Sanctum.CyfrCache`) and consumes at most once
+  (`tests/fixtures/device_unlock.json`). A challenge a member does not hold
+  (a cache lost, another member's or an ended opening's) is refused and
+  asked again, never skipped. Every fresh challenge expires 60 seconds
+  after the database's clock read when it was issued, and is refused at
+  that instant. The PIN or passphrase never reaches this CYFR.
 
   ## The hello
 
@@ -435,8 +436,9 @@ defmodule Sanctum.DeviceUnlock do
          :ok <- still_reserved(ctx, session_id, now + @lifetime_ms) do
       ticket = :crypto.strong_rand_bytes(@ticket_bytes)
 
-      Arca.Cache.put(
-        {ctx.instance.id, :device_ticket, ticket_digest(ticket)},
+      Sanctum.CyfrCache.put(
+        ctx.instance,
+        {:device_ticket, ticket_digest(ticket)},
         %{
           session_id: session_id,
           client_id: ctx.client_id,
@@ -547,7 +549,7 @@ defmodule Sanctum.DeviceUnlock do
   end
 
   defp take_ticket(instance, digest) do
-    case Arca.Cache.take({instance.id, :device_ticket, digest}) do
+    case Sanctum.CyfrCache.take(instance, {:device_ticket, digest}) do
       {:ok, held} -> {:ok, held}
       :miss -> {:error, :invalid_ticket}
     end
@@ -683,8 +685,9 @@ defmodule Sanctum.DeviceUnlock do
   @spec report_storage(Context.t(), [String.t()]) :: :ok | {:error, :contradictory}
   def report_storage(%Context{auth_method: :device} = ctx, names) when is_list(names) do
     with {:ok, storage} <- Prima.DeviceCert.Storage.read(names) do
-      Arca.Cache.put(
-        {ctx.instance.id, :device_storage, ctx.athanor_id, ctx.client_id},
+      Sanctum.CyfrCache.put(
+        ctx.instance,
+        {:device_storage, ctx.athanor_id, ctx.client_id},
         storage,
         @lifetime_ms
       )
@@ -699,7 +702,7 @@ defmodule Sanctum.DeviceUnlock do
   """
   @spec storage(Prima.Instance.t(), String.t(), String.t()) :: Prima.DeviceCert.Storage.t()
   def storage(instance, athanor_id, client_id) do
-    case Arca.Cache.get({instance.id, :device_storage, athanor_id, client_id}) do
+    case Sanctum.CyfrCache.get(instance, {:device_storage, athanor_id, client_id}) do
       {:ok, %{root: _, data: _} = storage} -> storage
       _none -> %{root: :unknown, data: :unknown}
     end
@@ -750,8 +753,9 @@ defmodule Sanctum.DeviceUnlock do
   # Held under its nonce, beside what the home reads back with it, until
   # its expiry.
   defp hold(instance, scope, challenge, held, now) do
-    Arca.Cache.put(
-      {instance.id, scope, challenge.nonce},
+    Sanctum.CyfrCache.put(
+      instance,
+      {scope, challenge.nonce},
       held,
       max(challenge.expires_at - now, 1)
     )
@@ -764,7 +768,7 @@ defmodule Sanctum.DeviceUnlock do
          nonce when is_binary(nonce) <- presented.challenge.nonce || :refused,
          {:ok, now} <- db_now_ms() do
       held =
-        case Arca.Cache.take({instance.id, scope, nonce}) do
+        case Sanctum.CyfrCache.take(instance, {scope, nonce}) do
           {:ok, held} -> held
           :miss -> nil
         end

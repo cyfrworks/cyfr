@@ -40,9 +40,9 @@ defmodule Cyfr.ExecutorCancelPenaltyTest do
     test_path =
       Path.join(System.tmp_dir!(), "cancel_penalty_#{System.unique_integer([:positive])}")
 
-    keys = [:base_path]
+    keys = [:test_storage]
     previous = Map.new(keys, &{&1, Application.get_env(:arca, &1)})
-    Application.put_env(:arca, :base_path, test_path)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     ctx = %{Sanctum.TestContext.local(:api) | athanor_id: Prima.UUID7.generate_id("ath")}
     Arca.Test.Actor.athanor!(ctx.athanor_id)

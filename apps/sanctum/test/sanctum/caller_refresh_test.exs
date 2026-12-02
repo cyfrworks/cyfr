@@ -29,7 +29,7 @@ defmodule Sanctum.CallerRefreshTest do
     Arca.Cache.init()
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Sanctum.TestContext.change_values!(&%{&1 | exposure: :public})
     Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 0)
     on_exit(fn -> Arca.Cache.delete_match({:established, :_, :_}) end)
 
@@ -70,7 +70,7 @@ defmodule Sanctum.CallerRefreshTest do
         Sanctum.Session.token_hash(token),
         %{
           user_id: person.id,
-          address: Sanctum.private_address(),
+          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
           provider: "device",
           kid: kid,
           head: head,

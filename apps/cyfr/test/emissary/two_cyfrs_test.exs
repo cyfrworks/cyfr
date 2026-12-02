@@ -102,29 +102,11 @@ defmodule Emissary.TwoCyfrsTest do
       ctx_a = Sanctum.TestContext.local()
       ctx_b = %{ctx_a | instance: Instances.b()}
 
+      # Each CYFR's fixtures in its own file: the test's process is bound
+      # to neither (`Instances.checkout!/1`).
       [_entry_a, entry_b] =
         for ctx <- [ctx_a, ctx_b] do
-          {:ok, entry} =
-            Sanctum.TestContext.create_vault(ctx, %{
-              name: "twin-token",
-              kind: "api_key",
-              fields: %{"token" => "t1"},
-              destination: %{"hosts" => ["api.example.com"]}
-            })
-
-          {:ok, _server} =
-            Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-              cap: 0,
-              name: "twinsrv",
-              url: "https://127.0.0.1:9/mcp",
-              config_json:
-                Jason.encode!(%{
-                  "headers" => %{"authorization" => "vault:twin-token"},
-                  "timeout_ms" => 1_000
-                })
-            })
-
-          entry
+          Arca.Instance.bind(ctx.instance, fn -> twin_server!(ctx) end)
         end
 
       {:ok, _} = Vault.revoke(ctx_b, entry_b.id)
@@ -138,6 +120,32 @@ defmodule Emissary.TwoCyfrsTest do
       assert {:ok, %{epoch: 1}} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx_a), "twinsrv")
     end
+  end
+
+  # A vault entry "twin-token" and a server "twinsrv" whose header names
+  # it, in `ctx`'s athanor; answers the entry.
+  defp twin_server!(ctx) do
+    {:ok, entry} =
+      Sanctum.TestContext.create_vault(ctx, %{
+        name: "twin-token",
+        kind: "api_key",
+        fields: %{"token" => "t1"},
+        destination: %{"hosts" => ["api.example.com"]}
+      })
+
+    {:ok, _server} =
+      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+        cap: 0,
+        name: "twinsrv",
+        url: "https://127.0.0.1:9/mcp",
+        config_json:
+          Jason.encode!(%{
+            "headers" => %{"authorization" => "vault:twin-token"},
+            "timeout_ms" => 1_000
+          })
+      })
+
+    entry
   end
 
   defp bust_ready_caches do

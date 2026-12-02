@@ -25,7 +25,7 @@ defmodule Sanctum.RestoreDeviceTest do
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Arca.Repo.delete_all(Arca.Schemas.User)
     %{device: enrolled!(@token)}
   end
