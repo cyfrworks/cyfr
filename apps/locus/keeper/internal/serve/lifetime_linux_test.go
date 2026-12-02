@@ -470,7 +470,13 @@ func TestAnAskedIdleEndIsSaidWithItsReasonAndAnUnaskedOneIsAWarning(t *testing.T
 	}
 
 	k.session(t, "s2", "ath_a", "vlt_a1", nil)
-	k.guest.booted()[1].end(vm.EndOwnExit, cgroup.NotKilled)
+	// Its control connection stands at its end, so the VM's end, not the
+	// relay's, ends the session it holds.
+	second := k.guest.booted()[1]
+	second.mu.Lock()
+	second.keepControls = true
+	second.mu.Unlock()
+	second.end(vm.EndOwnExit, cgroup.NotKilled)
 	k.expect(t, "exited")
 	k.expect(t, "released")
 	want = append(want, "[cyfr-locus] warning: a person's VM ended (own exit; its VMM ended with 0): its 1 sessions end with it")

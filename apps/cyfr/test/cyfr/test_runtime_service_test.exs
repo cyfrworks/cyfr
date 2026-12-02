@@ -215,10 +215,15 @@ defmodule Cyfr.Test.RuntimeServiceTest do
 
   test "a line the role logs reaches this VM's log at its level" do
     # A header that was sent and does not verify is a refusal the role logs;
-    # each of its lines carries its own timestamp, so the new one is told
-    # from any before it.
+    # each of its lines is JSON with its own timestamp, so the new one is
+    # told from any before it.
     said = ~s(POST "/worker/v1/status" refused: malformed)
     before = RuntimeService.lines()
+
+    new_refusal? = fn line ->
+      String.contains?(line, "/worker/v1/status") and
+        String.contains?(line, "refused: malformed")
+    end
 
     log =
       capture_log([level: :warning], fn ->
@@ -229,9 +234,7 @@ defmodule Cyfr.Test.RuntimeServiceTest do
                    retry: false
                  )
 
-        wait_until(fn ->
-          Enum.any?(RuntimeService.lines() -- before, &String.contains?(&1, said))
-        end)
+        wait_until(fn -> Enum.any?(RuntimeService.lines() -- before, new_refusal?) end)
       end)
 
     assert log =~ "[warning] [Locus] " <> said
