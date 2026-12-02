@@ -142,7 +142,7 @@ defmodule Opus.Lapse do
     end)
 
     after_commit(record, "telemetry", fn ->
-      Telemetry.row_failed(record, %{
+      Telemetry.row_failed(instance, record, %{
         error: message,
         error_class: :uncertain,
         ended_at: now,

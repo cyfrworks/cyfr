@@ -222,10 +222,10 @@ defmodule Opus.TelemetryTest do
   end
 
   # ============================================================================
-  # row_failed/2
+  # row_failed/3
   # ============================================================================
 
-  describe "row_failed/2" do
+  describe "row_failed/3" do
     @started ~U[2026-11-09 10:00:00.000001Z]
     @ended ~U[2026-11-09 10:00:00.012001Z]
 
@@ -246,7 +246,11 @@ defmodule Opus.TelemetryTest do
       do: %{error: error, error_class: :cancelled, ended_at: @ended, duration_ms: duration_ms}
 
     test "reports a row failed from outside with its stored reference and function" do
-      Telemetry.row_failed(row(@function), failure("Parent execution (exec_p) terminated", 12))
+      Telemetry.row_failed(
+        Arca.Test.SuiteBoot.instance(),
+        row(@function),
+        failure("Parent execution (exec_p) terminated", 12)
+      )
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :exception], measurements,
                       metadata}
@@ -256,6 +260,7 @@ defmodule Opus.TelemetryTest do
 
       assert metadata == %{
                execution_id: "exec_row_failed",
+               instance: Arca.Test.SuiteBoot.instance(),
                request_id: "req_row_failed",
                reference: "r:local.parent:1.0.0",
                function: @function,
@@ -277,12 +282,20 @@ defmodule Opus.TelemetryTest do
       root = Map.merge(row(@function), %{origin: "schedule", parent_execution_id: nil})
       child = Map.merge(row(@function), %{origin: "schedule", parent_execution_id: "exec_p"})
 
-      Telemetry.row_failed(root, failure("Execution terminated", 0))
+      Telemetry.row_failed(
+        Arca.Test.SuiteBoot.instance(),
+        root,
+        failure("Execution terminated", 0)
+      )
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :exception], _,
                       %{origin: root_origin}}
 
-      Telemetry.row_failed(child, failure("Parent execution (exec_p) terminated", 0))
+      Telemetry.row_failed(
+        Arca.Test.SuiteBoot.instance(),
+        child,
+        failure("Parent execution (exec_p) terminated", 0)
+      )
 
       assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :exception], _,
                       %{origin: child_origin}}
@@ -292,7 +305,11 @@ defmodule Opus.TelemetryTest do
 
     test "reports no function for a row that names none, or a scan that read none" do
       for row <- [row(nil), Map.delete(row(@function), :function)] do
-        Telemetry.row_failed(row, failure("Execution terminated", 0))
+        Telemetry.row_failed(
+          Arca.Test.SuiteBoot.instance(),
+          row,
+          failure("Execution terminated", 0)
+        )
 
         assert_receive {:telemetry_event, [:cyfr, :opus, :execute, :exception], _,
                         %{function: nil}}

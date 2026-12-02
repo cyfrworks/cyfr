@@ -1360,6 +1360,7 @@ defmodule Opus.BrowserTest do
       served =
         Plug.Test.conn(:get, "/")
         |> Sanctum.ClientIp.put_ingress(:loopback)
+        |> CyfrWeb.Ingress.put_instance(ctx.instance)
         |> Emissary.Web.TinctureAssets.serve(
           ctx,
           %{segments: unit, manifest: manifest},
