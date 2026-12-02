@@ -50,9 +50,17 @@ defmodule CyfrWeb.Plugs.TinctureRateLimitTest do
     |> TinctureRateLimit.init()
   end
 
+  # A request admitted for the suite's CYFR, as the endpoint admits every
+  # request before its pipeline (`CyfrWeb.Ingress`).
+  defp admitted(path, method \\ :get),
+    do:
+      method
+      |> Plug.Test.conn(path)
+      |> CyfrWeb.Ingress.put_instance(Arca.Test.SuiteBoot.instance())
+
   # A request on the tincture route, with the params its match binds.
   defp build_conn(ip \\ {127, 0, 0, 1}, tincture \\ "test-app", publisher \\ "local") do
-    Plug.Test.conn(:get, "/t/home/#{publisher}/#{tincture}")
+    admitted("/t/home/#{publisher}/#{tincture}")
     |> Map.put(:remote_ip, ip)
     |> Map.put(:path_params, %{
       "athanor" => "home",
@@ -122,9 +130,25 @@ defmodule CyfrWeb.Plugs.TinctureRateLimitTest do
       refute TinctureRateLimit.call(other, opts()).halted
     end
 
+    # B holds A's athanor id: the same route from the same address at B
+    # has its own budget.
+    test "two CYFRs holding the same athanor, publisher and name have independent limits" do
+      b = %Prima.Instance{
+        id: Prima.Instance.new_id(),
+        activation: Prima.Instance.new_activation()
+      }
+
+      at_b = CyfrWeb.Ingress.put_instance(build_conn({127, 0, 0, 8}), b)
+
+      for _ <- 1..3, do: TinctureRateLimit.call(build_conn({127, 0, 0, 8}), opts())
+
+      assert TinctureRateLimit.call(build_conn({127, 0, 0, 8}), opts()).halted
+      refute TinctureRateLimit.call(at_b, opts()).halted
+    end
+
     test "routes without the tincture route's params key as unknown (per-IP)" do
       conn =
-        Plug.Test.conn(:post, "/_f/v1/invoke")
+        admitted("/_f/v1/invoke", :post)
         |> Map.put(:remote_ip, {127, 0, 0, 4})
 
       for _ <- 1..3 do
@@ -137,7 +161,7 @@ defmodule CyfrWeb.Plugs.TinctureRateLimitTest do
 
     test "a private version's files key per asset credential, whatever the address" do
       served = fn credential, ip ->
-        Plug.Test.conn(:get, "/_s/#{credential}/local/dash/1.0.0/app.js")
+        admitted("/_s/#{credential}/local/dash/1.0.0/app.js")
         |> Map.put(:remote_ip, ip)
       end
 
