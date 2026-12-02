@@ -7,12 +7,14 @@ defmodule CyfrWeb.Plugs.WebhookRateLimit do
 
   Buckets:
 
-    * **Known, enabled slug** → keyed on `{:slug, slug}`. Default `100/1m`,
-      override via the `rate_limit` column on the `webhooks` row.
-    * **Unknown OR disabled slug** → keyed on `{:ip_unknown, ip}` with a
-      smaller cap (`10/1m`). This defends against slug-enumeration scans
+    * **Known, enabled slug** → keyed on the CYFR's id and
+      `{:slug, slug}`. Default `100/1m`, override via the `rate_limit`
+      column on that CYFR's `webhooks` row.
+    * **Unknown OR disabled slug** → keyed on the CYFR's id and
+      `{:ip_unknown, ip}` with a smaller cap (`10/1m`). This defends against slug-enumeration scans
       without giving every random slug attempt a fresh per-slug bucket.
-    * **Every request, whatever the slug** → also keyed on `{:ip, ip}` at
+    * **Every request, whatever the slug or CYFR** → also keyed on
+      `{:ip, ip}`, the machine's, at
       a much higher ceiling (`6_000/1m` by default, the operator's
       `CYFR_WEBHOOK_PER_IP_RATE_LIMIT_MAX`).
       One address cannot mint unbounded per-slug buckets, and bulk probing
@@ -66,12 +68,17 @@ defmodule CyfrWeb.Plugs.WebhookRateLimit do
   def init(_opts), do: %{}
 
   def call(conn, _opts) do
-    {conn, bucket_id, max_requests, window_ms} = bucket_for(conn)
+    instance = CyfrWeb.Ingress.instance!(conn)
+    {conn, bucket_id, max_requests, window_ms} = bucket_for(conn, instance)
 
+    # The per-address bucket is the machine's, one for every CYFR (§2.13);
+    # a slug's bucket and an unknown slug's per address are the CYFR's
+    # own, keyed by its id, so a slug throttled at one leaves another
+    # CYFR's same slug served.
     checks = [
       {{:rate_limit, :webhook, {:ip, ip(conn)}},
        Cyfr.RuntimeConfig.webhook_per_ip_rate_limit_max(), @per_ip_window_ms},
-      {{:rate_limit, :webhook, bucket_id}, max_requests, window_ms}
+      {{instance.id, {:rate_limit, :webhook, bucket_id}}, max_requests, window_ms}
     ]
 
     case Enum.find_value(checks, fn {key, max, window} ->
@@ -106,8 +113,8 @@ defmodule CyfrWeb.Plugs.WebhookRateLimit do
   # slug is legitimate, and rate-limiting legitimate traffic to 10/min would
   # cascade the outage into rejected webhooks. The verify-signature plug
   # answers 503 on the same error.
-  defp bucket_for(%Plug.Conn{path_params: %{"slug" => slug}} = conn) do
-    lookup = Sanctum.Webhook.resolve_ingress(CyfrWeb.Ingress.instance!(conn), slug)
+  defp bucket_for(%Plug.Conn{path_params: %{"slug" => slug}} = conn, instance) do
+    lookup = Sanctum.Webhook.resolve_ingress(instance, slug)
     conn = assign(conn, :webhook_lookup, lookup)
 
     case lookup do
