@@ -16,7 +16,7 @@ defmodule Arca.CronSchedule do
   ## Kinds
 
   A row is a `schedule` or a `feed`. The scheduler fires both, so
-  `active_schedules/0`, `get_for_daemon/1`, `record_run/4` and
+  `active_schedules/1`, `get_for_daemon/2`, `record_run/4` and
   `record_error/4` answer either. `list/2` and `get_by_id_or_name/3` take
   a `kind:` option (nil reads both). A live name is unique per kind, so a feed may share a schedule's name.
 
@@ -55,7 +55,7 @@ defmodule Arca.CronSchedule do
   The generic writers (`update/3`, `record_run/4`, `record_error/4`,
   `soft_delete/2`) read and lock their row tenant-scoped in a transaction
   of their own, and check the server's slot in it after the read
-  (`slot_fence/0`), whatever the row's kind: a server that lost its slot
+  (`slot_fence/1`), whatever the row's kind: a server that lost its slot
   writes no row, records no run and no error, and is answered
   `:not_owner`.
 
@@ -69,7 +69,7 @@ defmodule Arca.CronSchedule do
   # reads a schedule through `get_tenant/2`, whose platform bypass is the
   # shared `where_tenant_unless_platform/2`. A platform-scope actor
   # carries no athanor by design, so these match the actor and leave the
-  # refusal to that backstop; `get_for_daemon/1` reads unscoped and says
+  # refusal to that backstop; `get_for_daemon/2` reads unscoped and says
   # why where it stands. The feed functions are held to the actor's own
   # athanor (`Arca.QueryHelpers.where_tenant/2`), and refuse an actor that
   # names none.
@@ -80,12 +80,12 @@ defmodule Arca.CronSchedule do
   alias Arca.Schemas.CronSchedule, as: Row
   alias Prima.Feed.Binding
 
-  # A schedule's create and every feed write run as `Arca.Repo.owned/2`: one
+  # A schedule's create and every feed write run as `Arca.Repo.owned/3`: one
   # locking transaction whose first step checks the server's slot on the
   # database's clock, so a takeover that committed first refuses it and one
   # that starts later waits for it. A feed's result is accepted, and its
   # acceptance checked, under the slot its claimant read when it claimed
-  # the seq (`Arca.Repo.owned/3`).
+  # the seq (`Arca.Repo.owned/4`).
 
   @kinds Row.kinds()
   @aqua_line Row.aqua_line()
@@ -128,11 +128,14 @@ defmodule Arca.CronSchedule do
              | :not_found
              | :no_athanor
              | :database_error
+             | :instance_closed
              | {:validation, %{atom() => [String.t()]}}}
   def create(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = attrs)
       when is_binary(athanor_id) and athanor_id != "" do
     with {:ok, row, cap} <- schedule_row(actor, attrs) do
-      Arca.Repo.owned("CronSchedule.create", fn -> insert_schedule(actor, row, cap) end)
+      Arca.Repo.owned(actor.instance, "CronSchedule.create", fn ->
+        insert_schedule(actor, row, cap)
+      end)
     end
   end
 
@@ -185,14 +188,15 @@ defmodule Arca.CronSchedule do
              | :schedule_changed
              | {:validation, %{atom() => [String.t()]}}
              | {:invalid_argument, String.t()}
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   def update(%Prima.Actor{} = actor, id, attrs, opts \\ []) do
     by_person = Keyword.get(opts, :by_person, false) == true
     read = Keyword.get(opts, :definition)
     verify = Keyword.get(opts, :verify, fn _row -> :ok end)
 
-    Errors.with_db_rescue("CronSchedule.update", fn ->
+    Errors.on_file(actor, "CronSchedule.update", fn ->
       guarded(actor, id, :live, fn schedule ->
         changeset =
           Row.update_changeset(schedule, Map.put(attrs, :updated_at, DateTime.utc_now()))
@@ -201,7 +205,7 @@ defmodule Arca.CronSchedule do
              :ok <- aqua_target(schedule, attrs, by_person),
              :ok <- verified(changeset, verify),
              {:ok, updated} <- changeset |> Arca.Repo.update() |> mapped_validation() do
-          {:ok, stopped(schedule.status, updated)}
+          {:ok, stopped(actor, schedule.status, updated)}
         end
       end)
     end)
@@ -224,9 +228,11 @@ defmodule Arca.CronSchedule do
   # the row; a once row whose one fire ended gets that fire's time back as
   # its cursor. Answers the row as it now stands.
   # arca:db-raise-ok inside the caller's transaction
-  defp stopped(before, %Row{status: status} = row)
+  defp stopped(%Prima.Actor{} = actor, before, %Row{status: status} = row)
        when status in ["paused", "deleted"] and before != status do
-    case Arca.ScheduleOccurrences.end_unstarted!(Prima.Actor.in_athanor(row.athanor_id), row.id) do
+    owner = Prima.Actor.in_athanor(actor.instance, row.athanor_id)
+
+    case Arca.ScheduleOccurrences.end_unstarted!(owner, row.id) do
       [] ->
         row
 
@@ -246,7 +252,7 @@ defmodule Arca.CronSchedule do
     end
   end
 
-  defp stopped(_before, row), do: row
+  defp stopped(_actor, _before, row), do: row
 
   @doc """
   A digest of what a schedule is defined to do: its name, time (and
@@ -287,35 +293,35 @@ defmodule Arca.CronSchedule do
 
   @doc "Gets a schedule by ID with tenant-scoped lookup."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :not_found | :database_error}
+          {:ok, map()} | {:error, :not_found | :database_error | :instance_closed}
   def get(%Prima.Actor{} = actor, id) do
-    Errors.with_db_rescue("CronSchedule.get", fn -> get_tenant(actor, id) end)
+    Errors.on_file(actor, "CronSchedule.get", fn -> get_tenant(actor, id) end)
     |> Arca.Data.project()
   end
 
   @doc """
   Gets a schedule by ID with tenant-scoped lookup, read only while this
-  server holds its slot (`Arca.Repo.owned/2`): a server that lost it
+  server holds its slot (`Arca.Repo.owned/3`): a server that lost it
   answers `:not_owner` rather than a row it may no longer speak for.
   """
   @spec get_held(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :not_found | :not_owner | :database_error}
+          {:ok, map()} | {:error, :not_found | :not_owner | :database_error | :instance_closed}
   def get_held(%Prima.Actor{} = actor, id),
-    do: Arca.Repo.owned("CronSchedule.get_held", fn -> get_tenant(actor, id) end)
+    do: Arca.Repo.owned(actor.instance, "CronSchedule.get_held", fn -> get_tenant(actor, id) end)
 
   @doc """
-  Gets a schedule by ID (unscoped).
+  Gets a schedule by ID (unscoped) from `instance`'s file.
 
   Reserved for the scheduler daemon, which needs to load schedules
   before a tenant context can be constructed (chicken-and-egg: we need
   the schedule's user_id/athanor_id to build a context).
   """
-  @spec get_for_daemon(String.t()) ::
-          {:ok, map()} | {:error, :not_found | :database_error}
+  @spec get_for_daemon(Prima.Instance.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :database_error | :instance_closed}
   # arca:unscoped-ok the daemon reads the row to LEARN the athanor it must
   # build a context from — scoping first would need the answer it is asking for.
-  def get_for_daemon(id) do
-    Errors.with_db_rescue("CronSchedule.get_for_daemon", fn ->
+  def get_for_daemon(%Prima.Instance{} = instance, id) do
+    Errors.on_file(instance, "CronSchedule.get_for_daemon", fn ->
       case Arca.Repo.get(Row, id) do
         nil -> {:error, :not_found}
         schedule -> {:ok, schedule}
@@ -331,9 +337,9 @@ defmodule Arca.CronSchedule do
   neither and is `:not_found`, never one of the two picked.
   """
   @spec get_by_id_or_name(Prima.Actor.t(), String.t(), keyword()) ::
-          {:ok, map()} | {:error, :not_found | :database_error}
+          {:ok, map()} | {:error, :not_found | :database_error | :instance_closed}
   def get_by_id_or_name(%Prima.Actor{} = actor, id_or_name, opts \\ []) do
-    Errors.with_db_rescue("CronSchedule.get_by_id_or_name", fn ->
+    Errors.on_file(actor, "CronSchedule.get_by_id_or_name", fn ->
       # At most three rows match: the one the id names, and one live row
       # of that name per kind.
       from(s in Row,
@@ -359,11 +365,11 @@ defmodule Arca.CronSchedule do
   answers every live row; `offset:` passes over that many first (0).
   """
   @spec list(Prima.Actor.t(), keyword()) ::
-          {:ok, [map()]} | {:error, :database_error}
+          {:ok, [map()]} | {:error, :database_error | :instance_closed}
   def list(actor, opts \\ [])
 
   def list(%Prima.Actor{} = actor, opts) do
-    Errors.with_db_rescue("CronSchedule.list", fn ->
+    Errors.on_file(actor, "CronSchedule.list", fn ->
       rows =
         from(s in Row, where: s.status != "deleted", order_by: [desc: s.created_at, desc: s.id])
         |> limited(Keyword.get(opts, :limit, 50))
@@ -378,16 +384,18 @@ defmodule Arca.CronSchedule do
   end
 
   @doc """
-  Returns all active rows, schedules and feeds alike (unscoped).
+  Returns all active rows on `instance`'s file, schedules and feeds alike
+  (unscoped).
 
   Unscoped daemon query. The scheduler constructs a context from each
   row's `user_id` and `athanor_id` before executing it.
   """
-  @spec active_schedules() :: {:ok, [map()]} | {:error, :database_error}
+  @spec active_schedules(Prima.Instance.t()) ::
+          {:ok, [map()]} | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok the firing loop walks every athanor by design, then runs
   # each schedule inside a context built from its own row.
-  def active_schedules do
-    Errors.with_db_rescue("CronSchedule.active_schedules", fn ->
+  def active_schedules(%Prima.Instance{} = instance) do
+    Errors.on_file(instance, "CronSchedule.active_schedules", fn ->
       rows =
         from(s in Row,
           where: s.status == "active",
@@ -412,11 +420,15 @@ defmodule Arca.CronSchedule do
   @spec record_run(Prima.Actor.t(), String.t(), String.t(), String.t() | nil) ::
           {:ok, map()}
           | {:error,
-             :not_found | :not_owner | {:validation, %{atom() => [String.t()]}} | :database_error}
+             :not_found
+             | :not_owner
+             | {:validation, %{atom() => [String.t()]}}
+             | :database_error
+             | :instance_closed}
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   # Increment atomically; concurrent runs must not overwrite each other’s counts.
   def record_run(%Prima.Actor{} = actor, id, execution_id, occurrence_id \\ nil) do
-    Errors.with_db_rescue("CronSchedule.record_run", fn ->
+    Errors.on_file(actor, "CronSchedule.record_run", fn ->
       guarded(actor, id, fn schedule ->
         now = DateTime.utc_now()
 
@@ -452,12 +464,16 @@ defmodule Arca.CronSchedule do
   @spec record_error(Prima.Actor.t(), String.t(), String.t(), String.t() | nil) ::
           {:ok, map()}
           | {:error,
-             :not_found | :not_owner | {:validation, %{atom() => [String.t()]}} | :database_error}
+             :not_found
+             | :not_owner
+             | {:validation, %{atom() => [String.t()]}}
+             | :database_error
+             | :instance_closed}
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   # Atomic increment, for the reason spelled out at `record_run/4`.
   def record_error(%Prima.Actor{} = actor, id, said, occurrence_id)
       when is_binary(said) and (is_binary(occurrence_id) or is_nil(occurrence_id)) do
-    Errors.with_db_rescue("CronSchedule.record_error", fn ->
+    Errors.on_file(actor, "CronSchedule.record_error", fn ->
       guarded(actor, id, fn schedule ->
         from(s in Row, where: s.id == ^schedule.id)
         |> Arca.Repo.update_all(
@@ -536,10 +552,14 @@ defmodule Arca.CronSchedule do
   @spec soft_delete(Prima.Actor.t(), String.t()) ::
           {:ok, map()}
           | {:error,
-             :not_found | :not_owner | {:validation, %{atom() => [String.t()]}} | :database_error}
+             :not_found
+             | :not_owner
+             | {:validation, %{atom() => [String.t()]}}
+             | :database_error
+             | :instance_closed}
   # arca:unscoped-ok the row was read and locked tenant-scoped by `guarded/4`'s locked_tenant/3.
   def soft_delete(%Prima.Actor{} = actor, id) do
-    Errors.with_db_rescue("CronSchedule.soft_delete", fn ->
+    Errors.on_file(actor, "CronSchedule.soft_delete", fn ->
       guarded(actor, id, :live, fn schedule ->
         schedule
         |> Row.delete_changeset(DateTime.utc_now())
@@ -547,7 +567,7 @@ defmodule Arca.CronSchedule do
         |> mapped_validation()
         |> case do
           {:ok, deleted} ->
-            _ = stopped(schedule.status, deleted)
+            _ = stopped(actor, schedule.status, deleted)
             {:ok, schedule}
 
           refused ->
@@ -561,7 +581,8 @@ defmodule Arca.CronSchedule do
   # ---- Aqua lines -------------------------------------------------------------
 
   @doc """
-  The occurrences `claimed_by` (an opening's activation) holds still
+  The occurrences on `instance`'s file `claimed_by` (an opening's
+  activation) holds still
   `claimed` of every schedule that holds a line for Aqua
   (`Row.aqua_line/0`), oldest due first: what that opening's turn consumer (`Aqua.ScheduleTurns`) has to
   start or end. Each is the occurrence's `id`, `athanor_id`,
@@ -571,14 +592,16 @@ defmodule Arca.CronSchedule do
   (`update/4`, `soft_delete/2`).
 
   The claimed row is the record of the fire, written in the claim's own
-  transaction (`Arca.ScheduleOccurrences.claim/3`); nothing else records
+  transaction (`Arca.ScheduleOccurrences.claim/4`); nothing else records
   it, and only a turn's admission moves it on (to `started`).
   """
-  @spec aqua_claims(String.t()) :: {:ok, [map()]} | {:error, :database_error}
+  @spec aqua_claims(Prima.Instance.t(), String.t()) ::
+          {:ok, [map()]} | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok an opening's consumer reads its own claims across every
   # athanor, and acts on each under the actor its own row names.
-  def aqua_claims(claimed_by) when is_binary(claimed_by) and claimed_by != "" do
-    Errors.with_db_rescue("CronSchedule.aqua_claims", fn ->
+  def aqua_claims(%Prima.Instance{} = instance, claimed_by)
+      when is_binary(claimed_by) and claimed_by != "" do
+    Errors.on_file(instance, "CronSchedule.aqua_claims", fn ->
       rows =
         from(o in Arca.Schemas.ScheduleOccurrence,
           join: s in Row,
@@ -636,11 +659,14 @@ defmodule Arca.CronSchedule do
              | :not_found
              | :no_athanor
              | :database_error
+             | :instance_closed
              | {:validation, %{atom() => [String.t()]}}}
   def create_feed(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = attrs)
       when is_binary(athanor_id) and athanor_id != "" do
     with {:ok, row, cap} <- feed_row(actor, attrs) do
-      Arca.Repo.owned("CronSchedule.create_feed", fn -> insert_feed(actor, row, cap) end)
+      Arca.Repo.owned(actor.instance, "CronSchedule.create_feed", fn ->
+        insert_feed(actor, row, cap)
+      end)
     end
   end
 
@@ -655,10 +681,12 @@ defmodule Arca.CronSchedule do
   """
   @spec claim_feed_seq(Prima.Actor.t(), String.t()) ::
           {:ok, pos_integer()}
-          | {:error, :not_found | :not_owner | :no_athanor | :database_error}
+          | {:error, :not_found | :not_owner | :no_athanor | :database_error | :instance_closed}
   def claim_feed_seq(%Prima.Actor{athanor_id: athanor_id} = actor, binding_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(binding_id) do
-    Arca.Repo.owned("CronSchedule.claim_feed_seq", fn -> claim_seq(actor, binding_id) end)
+    Arca.Repo.owned(actor.instance, "CronSchedule.claim_feed_seq", fn ->
+      claim_seq(actor, binding_id)
+    end)
   end
 
   def claim_feed_seq(%Prima.Actor{}, _binding_id), do: {:error, :no_athanor}
@@ -667,7 +695,7 @@ defmodule Arca.CronSchedule do
   Accepts `result_json`, a result's JSON text, as the athanor's live feed
   `binding_id`'s result for the run that claimed `seq`, under `slot`: the
   server's slot the claimant read when it claimed the seq
-  (`Arca.ControlPlane.member_slot/0`), verified live in this write's own
+  (`Arca.ControlPlane.member_slot/1`), verified live in this write's own
   transaction.
 
   On the locked row it writes `feed_result`, `feed_result_at` (the
@@ -687,7 +715,13 @@ defmodule Arca.CronSchedule do
         ) ::
           {:ok, map()}
           | {:error,
-             :stale | :unclaimed | :not_found | :not_owner | :no_athanor | :database_error}
+             :stale
+             | :unclaimed
+             | :not_found
+             | :not_owner
+             | :no_athanor
+             | :database_error
+             | :instance_closed}
   def accept_feed_result(
         %Prima.Actor{athanor_id: athanor_id} = actor,
         binding_id,
@@ -697,7 +731,7 @@ defmodule Arca.CronSchedule do
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(binding_id) and
              is_integer(seq) and is_binary(result_json) and (slot == :none or is_map(slot)) do
-    Arca.Repo.owned("CronSchedule.accept_feed_result", slot, fn ->
+    Arca.Repo.owned(actor.instance, "CronSchedule.accept_feed_result", slot, fn ->
       accept_result(actor, binding_id, seq, result_json)
     end)
   end
@@ -723,11 +757,17 @@ defmodule Arca.CronSchedule do
         ) ::
           :ok
           | {:error,
-             :stale | :unclaimed | :not_found | :not_owner | :no_athanor | :database_error}
+             :stale
+             | :unclaimed
+             | :not_found
+             | :not_owner
+             | :no_athanor
+             | :database_error
+             | :instance_closed}
   def check_feed_acceptance(%Prima.Actor{athanor_id: athanor_id} = actor, binding_id, seq, slot)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(binding_id) and
              is_integer(seq) and (slot == :none or is_map(slot)) do
-    case Arca.Repo.owned("CronSchedule.check_feed_acceptance", slot, fn ->
+    case Arca.Repo.owned(actor.instance, "CronSchedule.check_feed_acceptance", slot, fn ->
            with {:ok, _row} <- acceptable(unlocked_feed(actor, binding_id), seq), do: {:ok, :ok}
          end) do
       {:ok, :ok} -> :ok
@@ -745,20 +785,23 @@ defmodule Arca.CronSchedule do
   writes anything.
   """
   @spec remove_feed(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :not_found | :not_owner | :no_athanor | :database_error}
+          {:ok, map()}
+          | {:error, :not_found | :not_owner | :no_athanor | :database_error | :instance_closed}
   def remove_feed(%Prima.Actor{athanor_id: athanor_id} = actor, binding_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(binding_id) do
-    Arca.Repo.owned("CronSchedule.remove_feed", fn -> soft_delete_feed(actor, binding_id) end)
+    Arca.Repo.owned(actor.instance, "CronSchedule.remove_feed", fn ->
+      soft_delete_feed(actor, binding_id)
+    end)
   end
 
   def remove_feed(%Prima.Actor{}, _binding_id), do: {:error, :no_athanor}
 
   @doc "The athanor's live feeds, by name. Nothing is decoded."
   @spec list_feeds(Prima.Actor.t()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :database_error}
+          {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list_feeds(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Errors.with_db_rescue("CronSchedule.list_feeds", fn ->
+    Errors.on_file(actor, "CronSchedule.list_feeds", fn ->
       {:ok, actor |> live_feeds() |> order_by([s], asc: s.name) |> Arca.Repo.all()}
     end)
     |> Arca.Data.project()
@@ -772,10 +815,10 @@ defmodule Arca.CronSchedule do
   decoded.
   """
   @spec get_feed(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, map()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def get_feed(%Prima.Actor{athanor_id: athanor_id} = actor, binding_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(binding_id) do
-    Errors.with_db_rescue("CronSchedule.get_feed", fn ->
+    Errors.on_file(actor, "CronSchedule.get_feed", fn ->
       case actor |> live_feeds() |> where([s], s.id == ^binding_id) |> Arca.Repo.one() do
         nil -> {:error, :not_found}
         row -> {:ok, row}
@@ -980,7 +1023,7 @@ defmodule Arca.CronSchedule do
   defp guarded(actor, id, rows \\ :any, write) do
     Arca.Repo.locking_transaction(fn ->
       with {:ok, row} <- locked_tenant(actor, id, rows),
-           :ok <- slot_fence() do
+           :ok <- slot_fence(actor.instance) do
         write.(row) |> Arca.Repo.committed()
       else
         {:error, reason} -> Arca.Repo.rollback(reason)
@@ -1007,10 +1050,11 @@ defmodule Arca.CronSchedule do
   # here and `Arca.ScheduleOccurrences`' ends use it, so a server that
   # lost its slot records no run or error on any row, writes no feed's
   # row and ends no occurrence; a claim names its claimant and is fenced
-  # by `Arca.ControlPlane.claimant!/1` instead.
-  @spec slot_fence() :: :ok | {:error, :not_owner}
-  def slot_fence do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(), do: held(slot)
+  # by `Arca.ControlPlane.claimant!/2` instead. `instance` is the CYFR
+  # whose file the caller's transaction is on.
+  @spec slot_fence(Prima.Instance.t()) :: :ok | {:error, :not_owner}
+  def slot_fence(%Prima.Instance{} = instance) do
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(instance), do: held(slot)
   end
 
   # In the bind's transaction, whose write lock runs binds into one

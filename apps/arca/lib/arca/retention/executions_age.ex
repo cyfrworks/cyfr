@@ -26,11 +26,11 @@ defmodule Arca.Retention.ExecutionsAge do
     opts = [athanor_id: athanor]
 
     if dry_run,
-      do: Arca.Execution.count_older_than_days(days, opts),
+      do: Arca.Execution.count_older_than_days(actor.instance, days, opts),
       else:
         ExecutionRows.delete(
           actor,
-          fn -> Arca.Execution.ids_older_than_days(days, opts) end,
+          fn -> Arca.Execution.ids_older_than_days(actor.instance, days, opts) end,
           opts
         )
   end

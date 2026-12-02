@@ -16,7 +16,7 @@ defmodule Arca.ConsentStorage do
 
   ## Consumption and replacement serialize on the profile
 
-  `insert_revision/4` and `consume_once/5` each take the profile row's
+  `insert_revision/5` and `consume_once/5` each take the profile row's
   lock (inside `Arca.Repo.locking_transaction/2`, which holds the
   database's write lock from its start) before anything else. A consumption
   is admitted only against the profile's current head and writes that
@@ -30,7 +30,7 @@ defmodule Arca.ConsentStorage do
 
   ## A revision and a change to an entry it binds serialize on the entry
 
-  `insert_revision/4` and `mint_profile_with_revision/4` take, as their
+  `insert_revision/5` and `mint_profile_with_revision/5` take, as their
   transaction's first steps and before the profile's lock or insert, a
   lock on every vault entry they reach, the athanor's own and the source
   entry of every share they bind, in one query over those
@@ -195,9 +195,10 @@ defmodule Arca.ConsentStorage do
   lands wholly before the revision or after it, never between the
   revision and its reactivation.
   """
-  @spec insert_revision(map(), [map()], String.t() | nil, keyword()) ::
+  @spec insert_revision(Prima.Instance.t(), map(), [map()], String.t() | nil, keyword()) ::
           {:ok, map()} | {:error, term()}
-  def insert_revision(attrs, vault_refs, expected_head, opts \\ []) when is_map(attrs) do
+  def insert_revision(%Prima.Instance{} = instance, attrs, vault_refs, expected_head, opts \\ [])
+      when is_map(attrs) do
     athanor_id = Map.fetch!(attrs, :athanor_id)
 
     with {:ok, row} <- revision_row(attrs, athanor_id),
@@ -210,8 +211,8 @@ defmodule Arca.ConsentStorage do
       |> Ecto.Multi.run(:superseded, fn _repo, %{locked: head} ->
         {:ok, superseded_rows(athanor_id, head, expected_head)}
       end)
-      |> revision_multi(row, refs, expected_head, athanor_id, opts)
-      |> run_multi(:consent)
+      |> revision_multi(instance, row, refs, expected_head, athanor_id, opts)
+      |> run_multi(instance, :consent)
     end
   end
 
@@ -219,12 +220,18 @@ defmodule Arca.ConsentStorage do
   Mint a profile together with its first revision in one transaction —
   a failed consent insert must not leave an orphan profile whose
   `head_consent_id` is forever NULL. The vault entries and shares its
-  bindings reach are locked and held first, as `insert_revision/4` holds
+  bindings reach are locked and held first, as `insert_revision/5` holds
   them.
   """
-  @spec mint_profile_with_revision(map(), map(), [map()], keyword()) ::
+  @spec mint_profile_with_revision(Prima.Instance.t(), map(), map(), [map()], keyword()) ::
           {:ok, map()} | {:error, term()}
-  def mint_profile_with_revision(profile_attrs, consent_attrs, vault_refs, opts \\ []) do
+  def mint_profile_with_revision(
+        %Prima.Instance{} = instance,
+        profile_attrs,
+        consent_attrs,
+        vault_refs,
+        opts \\ []
+      ) do
     athanor_id = Map.fetch!(profile_attrs, :athanor_id)
 
     with {:ok, row} <- revision_row(consent_attrs, athanor_id),
@@ -241,8 +248,8 @@ defmodule Arca.ConsentStorage do
         Arca.Schemas.Profile.changeset(%Arca.Schemas.Profile{}, profile_attrs)
       )
       |> Ecto.Multi.put(:superseded, %{})
-      |> revision_multi(row, refs, nil, athanor_id, opts)
-      |> run_multi(:consent)
+      |> revision_multi(instance, row, refs, nil, athanor_id, opts)
+      |> run_multi(instance, :consent)
     end
   end
 
@@ -668,7 +675,7 @@ defmodule Arca.ConsentStorage do
      |> Map.put_new(:granted_at, DateTime.utc_now())}
   end
 
-  defp revision_multi(multi, row, refs, expected_head, athanor_id, opts) do
+  defp revision_multi(multi, instance, row, refs, expected_head, athanor_id, opts) do
     verify = Keyword.get(opts, :verify, fn -> :ok end)
 
     # A writer that lost the race to the same revision meets the unique
@@ -713,7 +720,7 @@ defmodule Arca.ConsentStorage do
     end)
     |> Ecto.Multi.run(:head, fn _repo, _done ->
       case Arca.ProfileStorage.advance_head(
-             Prima.Actor.in_athanor(athanor_id),
+             Prima.Actor.in_athanor(instance, athanor_id),
              row.profile_id,
              expected_head,
              row.id
@@ -747,8 +754,8 @@ defmodule Arca.ConsentStorage do
     count
   end
 
-  defp run_multi(multi, return_key) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.run_multi", fn ->
+  defp run_multi(multi, instance, return_key) do
+    Arca.Repo.Errors.on_file(instance, "Arca.ConsentStorage.run_multi", fn ->
       case Arca.Repo.locking_transaction(multi) do
         {:ok, done} ->
           {:ok, Map.fetch!(done, return_key)}
@@ -781,7 +788,7 @@ defmodule Arca.ConsentStorage do
           | {:error, :no_athanor | :not_found | :no_head | term()}
   def get_head(%Prima.Actor{athanor_id: athanor_id} = actor, profile_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.get_head", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.get_head", fn ->
       with {:ok, profile} <- Arca.ProfileStorage.get(actor, profile_id),
            head_id when is_binary(head_id) <- profile.head_consent_id || {:error, :no_head},
            %Consent{} = consent <-
@@ -811,9 +818,9 @@ defmodule Arca.ConsentStorage do
   """
   @spec head_profiles_referencing(Prima.Actor.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, term()}
-  def head_profiles_referencing(%Prima.Actor{athanor_id: athanor_id}, vault_entry_id)
+  def head_profiles_referencing(%Prima.Actor{athanor_id: athanor_id} = actor, vault_entry_id)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.head_profiles_referencing", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.head_profiles_referencing", fn ->
       ids =
         from(r in ConsentVaultRef,
           join: c in Consent,
@@ -853,9 +860,9 @@ defmodule Arca.ConsentStorage do
           optional(atom()) => term()
         }) ::
           {:ok, [String.t()]} | {:error, term()}
-  def head_profiles_on_row(%Prima.Actor{athanor_id: athanor_id}, %{id: id, name: name})
+  def head_profiles_on_row(%Prima.Actor{athanor_id: athanor_id} = actor, %{id: id, name: name})
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_binary(name) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.head_profiles_on_row", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.head_profiles_on_row", fn ->
       granted =
         from(c in Consent,
           join: p in Arca.Schemas.Profile,
@@ -909,15 +916,15 @@ defmodule Arca.ConsentStorage do
   def block_dependents(%Prima.Actor{} = actor, entry, share_ids, blocked_status)
       when is_list(share_ids) and is_binary(blocked_status) do
     with :ok <- owned_by(actor, entry, share_ids) do
-      pairs = Enum.sort(Enum.uniq(entry_heads(entry) ++ binding_heads(share_ids)))
+      pairs = Enum.sort(Enum.uniq(entry_heads(actor, entry) ++ binding_heads(share_ids)))
       unrevoked = Arca.StatusTransitions.statuses(:profiles) -- ["revoked"]
-      affected = pairs |> lock_unrevoked() |> still_standing(entry)
+      affected = pairs |> lock_unrevoked() |> still_standing(actor, entry)
 
       # The one place the fan-out is authorized: each dependent is written
       # under its own athanor, the caller's ownership checked above.
       Enum.reduce_while(affected, {:ok, affected}, fn {athanor_id, profile_id}, ok ->
         case Arca.ProfileStorage.transition(
-               Prima.Actor.in_athanor(athanor_id),
+               Prima.Actor.in_athanor(actor.instance, athanor_id),
                profile_id,
                unrevoked,
                blocked_status
@@ -929,15 +936,16 @@ defmodule Arca.ConsentStorage do
     end
   end
 
-  defp entry_heads(nil), do: []
+  defp entry_heads(_actor, nil), do: []
 
-  defp entry_heads({athanor_id, %{id: _, name: _} = row}) do
-    {:ok, ids} = head_profiles_on_row(Prima.Actor.in_athanor(athanor_id), row)
+  defp entry_heads(actor, {athanor_id, %{id: _, name: _} = row}) do
+    {:ok, ids} = head_profiles_on_row(Prima.Actor.in_athanor(actor.instance, athanor_id), row)
     Enum.map(ids, &{athanor_id, &1})
   end
 
-  defp entry_heads({athanor_id, entry_id}) do
-    {:ok, ids} = head_profiles_referencing(Prima.Actor.in_athanor(athanor_id), entry_id)
+  defp entry_heads(actor, {athanor_id, entry_id}) do
+    there = Prima.Actor.in_athanor(actor.instance, athanor_id)
+    {:ok, ids} = head_profiles_referencing(there, entry_id)
     Enum.map(ids, &{athanor_id, &1})
   end
 
@@ -946,12 +954,12 @@ defmodule Arca.ConsentStorage do
   # only a profile whose current head still stands on the row is blocked.
   # A revision that comes to stand on it waits for the row's lock the
   # delete took first (`lock_servers/2`), so none is missed.
-  defp still_standing(locked, {athanor_id, %{id: _, name: _} = row}) do
-    {:ok, ids} = head_profiles_on_row(Prima.Actor.in_athanor(athanor_id), row)
+  defp still_standing(locked, actor, {athanor_id, %{id: _, name: _} = row}) do
+    {:ok, ids} = head_profiles_on_row(Prima.Actor.in_athanor(actor.instance, athanor_id), row)
     Enum.filter(locked, fn {_athanor_id, profile_id} -> profile_id in ids end)
   end
 
-  defp still_standing(locked, _entry), do: locked
+  defp still_standing(locked, _actor, _entry), do: locked
 
   # Whose dependents a caller may reach: the platform's actor any, and an
   # athanor's actor those of its own entry and its own shares alone, read
@@ -1042,7 +1050,7 @@ defmodule Arca.ConsentStorage do
           | {:error,
              :no_athanor | :superseded | :already_consumed | :not_found | :not_once | term()}
   def consume_once(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         profile_id,
         pinned_consent_id,
         binding_key,
@@ -1051,7 +1059,7 @@ defmodule Arca.ConsentStorage do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(profile_id) and
              is_binary(pinned_consent_id) and is_binary(binding_key) and
              is_binary(root_execution_id) and root_execution_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.consume_once", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.consume_once", fn ->
       Arca.Repo.locking_transaction(fn ->
         with :ok <- pinned_head(athanor_id, profile_id, pinned_consent_id),
              :ok <- consume_row(athanor_id, pinned_consent_id, binding_key, root_execution_id) do
@@ -1111,9 +1119,9 @@ defmodule Arca.ConsentStorage do
   every entry in one query.
   """
   @spec head_referenced_entries(Prima.Actor.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def head_referenced_entries(%Prima.Actor{athanor_id: athanor_id})
+  def head_referenced_entries(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.head_referenced_entries", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.head_referenced_entries", fn ->
       # A selection's row names no entry and contributes nothing.
       ids =
         from(r in ConsentVaultRef,
@@ -1156,9 +1164,9 @@ defmodule Arca.ConsentStorage do
   before any query.
   """
   @spec entry_uses(Prima.Actor.t()) :: {:ok, [entry_use()]} | {:error, term()}
-  def entry_uses(%Prima.Actor{athanor_id: athanor_id})
+  def entry_uses(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.entry_uses", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.entry_uses", fn ->
       uses =
         from(r in ConsentVaultRef,
           join: c in Consent,
@@ -1215,9 +1223,9 @@ defmodule Arca.ConsentStorage do
           {:ok, [active_head()], truncated? :: boolean()} | {:error, :no_athanor | term()}
   def active_heads(actor, opts)
 
-  def active_heads(%Prima.Actor{athanor_id: athanor_id}, limit: limit)
+  def active_heads(%Prima.Actor{athanor_id: athanor_id} = actor, limit: limit)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(limit) and limit > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.active_heads", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.active_heads", fn ->
       rows =
         from(p in Arca.Schemas.Profile,
           join: c in Consent,
@@ -1305,9 +1313,9 @@ defmodule Arca.ConsentStorage do
   exists.
   """
   @spec revoked_by_person?(Prima.Actor.t(), String.t()) :: {:ok, boolean()} | {:error, term()}
-  def revoked_by_person?(%Prima.Actor{athanor_id: athanor_id}, source_ref)
+  def revoked_by_person?(%Prima.Actor{athanor_id: athanor_id} = actor, source_ref)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(source_ref) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.revoked_by_person?", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.revoked_by_person?", fn ->
       revoked? =
         from(p in Arca.Schemas.Profile,
           where:
@@ -1345,9 +1353,9 @@ defmodule Arca.ConsentStorage do
   """
   @spec absence_cause(Prima.Actor.t(), String.t()) ::
           {:ok, :standing | :person | :removal | :never} | {:error, term()}
-  def absence_cause(%Prima.Actor{athanor_id: athanor_id}, source_ref)
+  def absence_cause(%Prima.Actor{athanor_id: athanor_id} = actor, source_ref)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(source_ref) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ConsentStorage.absence_cause", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ConsentStorage.absence_cause", fn ->
       from(p in Arca.Schemas.Profile,
         where: p.source_ref == ^source_ref,
         order_by: [desc: p.updated_at, desc: p.id],

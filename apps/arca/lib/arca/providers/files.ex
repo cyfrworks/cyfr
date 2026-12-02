@@ -226,7 +226,9 @@ defmodule Arca.Providers.Files do
   end
 
   @impl true
-  def handle("file", %Prima.Actor{} = actor, args), do: dispatch(actor, args)
+  def handle("file", %Prima.Actor{} = actor, args),
+    do: Arca.Instance.bind(actor.instance, fn -> dispatch(actor, args) end)
+
   def handle(tool, %Prima.Actor{}, _args), do: {:error, {:not_found, "tool", tool}}
 
   @doc """
@@ -351,7 +353,7 @@ defmodule Arca.Providers.Files do
         inbox
         |> Enum.map(& &1.sender_user_id)
         |> Enum.uniq()
-        |> Map.new(&{&1, default_folder(&1)})
+        |> Map.new(&{&1, default_folder(actor, &1)})
 
       {:ok,
        %{
@@ -409,7 +411,7 @@ defmodule Arca.Providers.Files do
     with {:ok, inbox} <- FileOffers.inbox(actor) do
       case Enum.find(inbox, &(&1.offer_id == offer_id)) do
         nil -> {:error, {:not_found, "Offer", offer_id}}
-        row -> {:ok, default_folder(row.sender_user_id)}
+        row -> {:ok, default_folder(actor, row.sender_user_id)}
       end
     else
       {:error, reason} -> refusal("offer #{offer_id}", reason)
@@ -421,13 +423,14 @@ defmodule Arca.Providers.Files do
 
   # Where an offer from `sender` lands when its recipient names no folder:
   # the one rule, for the acceptance and for the inbox that shows it first.
-  defp default_folder(sender), do: "data/inbox/" <> sender_slug(sender)
+  defp default_folder(actor, sender), do: "data/inbox/" <> sender_slug(actor, sender)
 
   # The sender's namespace when it is one storage path segment, their
   # person id otherwise. The person row is read under the platform's
-  # actor, as the store reads the shared thread that admits the offer.
-  defp sender_slug(sender) do
-    case Arca.Users.get(Prima.Actor.system(), sender) do
+  # actor of the caller's CYFR, as the store reads the shared thread that
+  # admits the offer.
+  defp sender_slug(%Prima.Actor{instance: instance}, sender) do
+    case Arca.Users.get(Prima.Actor.system(instance), sender) do
       {:ok, %{namespace: namespace}} when is_binary(namespace) ->
         if segment?(namespace), do: namespace, else: sender
 

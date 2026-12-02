@@ -4,7 +4,8 @@
 defmodule Arca.Repo.Errors do
   @moduledoc """
   The database's errors, named once for rescue clauses, so a call site
-  names no driver.
+  names no driver, and the entry of a public function that queries
+  (`on_file/3`): bound to its CYFR's file, those errors rescued.
   """
 
   @db_errors [
@@ -62,6 +63,46 @@ defmodule Arca.Repo.Errors do
       Logger.error("[#{tag}] database error: #{Exception.message(e)}")
       default
   end
+
+  @doc """
+  `with_db_rescue/2` bound to the file of `subject`'s CYFR: an actor's
+  instance, or the instance itself (`Arca.Instance.bind/2`). The one
+  entry of a public Arca function that queries: `{:error,
+  :instance_closed}` before any checkout when that opening is not open
+  here.
+  """
+  @spec on_file(Prima.Actor.t() | Prima.Instance.t(), String.t(), (-> result)) ::
+          result | {:error, :database_error | :instance_closed}
+        when result: term()
+  def on_file(subject, tag, fun) when is_binary(tag) and is_function(fun, 0),
+    do: Arca.Instance.bind(instance!(subject), fn -> with_db_rescue(tag, fun) end)
+
+  @doc """
+  `with_db_rescue/3` bound to the file of `subject`'s CYFR: `default`
+  also when that opening is not open here, as when its store cannot
+  answer, with nothing checked out. For a read whose answer is a bare
+  value; the same rule as `with_db_rescue/3`'s holds for which reads may
+  fall back.
+  """
+  @spec on_file(Prima.Actor.t() | Prima.Instance.t(), String.t(), default, (-> result)) ::
+          result | default
+        when result: term(), default: term()
+  def on_file(subject, tag, default, fun) when is_binary(tag) and is_function(fun, 0) do
+    case Arca.Instance.bind(instance!(subject), fn ->
+           {:bound, with_db_rescue(tag, default, fun)}
+         end) do
+      {:bound, answer} -> answer
+      {:error, :instance_closed} -> default
+    end
+  end
+
+  @doc """
+  The CYFR `subject` names: an actor's instance, or the instance itself.
+  Raises `FunctionClauseError` for anything else.
+  """
+  @spec instance!(Prima.Actor.t() | Prima.Instance.t()) :: Prima.Instance.t()
+  def instance!(%Prima.Actor{instance: %Prima.Instance{} = instance}), do: instance
+  def instance!(%Prima.Instance{} = instance), do: instance
 
   @doc """
   Returns true if the exception represents a unique constraint violation

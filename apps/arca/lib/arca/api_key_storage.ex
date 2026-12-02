@@ -68,12 +68,14 @@ defmodule Arca.ApiKeyStorage do
   violation answers `{:error, :already_exists}`. A server that does not
   own its slot writes nothing (`{:error, :not_owner}`).
   """
-  @spec create_key(map(), keyword()) :: :ok | {:error, term()}
-  def create_key(attrs, opts) when is_list(opts) do
+  @spec create_key(Prima.Instance.t(), map(), keyword()) :: :ok | {:error, term()}
+  def create_key(%Prima.Instance{} = instance, attrs, opts) when is_list(opts) do
     lock = Keyword.fetch!(opts, :lock)
     verify = Keyword.fetch!(opts, :verify)
 
-    Arca.SecurityTransitions.Issuance.run(lock, verify, fn _locked -> insert_key(attrs) end)
+    Arca.SecurityTransitions.Issuance.run(instance, lock, verify, fn _locked ->
+      insert_key(attrs)
+    end)
     |> case do
       {:ok, :inserted} -> :ok
       {:error, _reason} = refusal -> refusal
@@ -120,10 +122,10 @@ defmodule Arca.ApiKeyStorage do
   admission decision, so an unanswerable store refuses rather than defaults.
   """
   @spec capability_bearing?(Prima.Actor.t(), String.t()) ::
-          {:ok, boolean()} | {:error, :no_athanor | :database_error}
-  def capability_bearing?(%Prima.Actor{athanor_id: athanor_id}, name)
+          {:ok, boolean()} | {:error, :no_athanor | :database_error | :instance_closed}
+  def capability_bearing?(%Prima.Actor{athanor_id: athanor_id} = actor, name)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.capability_bearing?", fn ->
+    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.capability_bearing?", fn ->
       found =
         from(k in ApiKey,
           where: k.name == ^name and k.revoked == ^false and not is_nil(k.capability),
@@ -145,10 +147,10 @@ defmodule Arca.ApiKeyStorage do
   Returns `{:ok, row}` or `{:error, :not_found}`.
   """
   @spec get_key(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
-  def get_key(%Prima.Actor{athanor_id: athanor_id}, name)
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get_key(%Prima.Actor{athanor_id: athanor_id} = actor, name)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.get_key", fn ->
+    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.get_key", fn ->
       query =
         from(k in ApiKey,
           where: k.name == ^name and k.revoked == ^false,
@@ -173,10 +175,10 @@ defmodule Arca.ApiKeyStorage do
   attributes.
   """
   @spec get_key_by_id(Prima.Actor.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
-  def get_key_by_id(%Prima.Actor{athanor_id: athanor_id}, id)
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get_key_by_id(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.get_key_by_id", fn ->
+    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.get_key_by_id", fn ->
       query =
         from(k in ApiKey, where: k.id == ^id and k.revoked == false and k.suspended == false)
         |> where_athanor(athanor_id)
@@ -197,10 +199,10 @@ defmodule Arca.ApiKeyStorage do
   one of the person's own keys names before it is asked.
   """
   @spec get_created_key(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error}
-  def get_created_key(%Prima.Actor{athanor_id: athanor_id}, user_id, id)
+          {:ok, map()} | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def get_created_key(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.get_created_key", fn ->
+    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.get_created_key", fn ->
       query =
         from(k in ApiKey,
           where: k.id == ^id and k.created_by == ^user_id,
@@ -229,11 +231,12 @@ defmodule Arca.ApiKeyStorage do
   192-bit globally-unique credential, so this single untenanted lookup is the
   correct and authoritative path regardless of how the deployment is configured.
   """
-  @spec get_key_by_hash(binary()) :: {:ok, map()} | {:error, :not_found | :database_error}
+  @spec get_key_by_hash(Prima.Instance.t(), binary()) ::
+          {:ok, map()} | {:error, :not_found | :database_error | :instance_closed}
   # arca:unscoped-ok a key hash is a 192-bit globally-unique credential; the
   # athanor comes FROM the row, so there is no context to scope by yet.
-  def get_key_by_hash(key_hash) do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.get_key_by_hash", fn ->
+  def get_key_by_hash(%Prima.Instance{} = instance, key_hash) do
+    Arca.Repo.Errors.on_file(instance, "ApiKeyStorage.get_key_by_hash", fn ->
       query =
         from(k in ApiKey,
           where: k.key_hash == ^key_hash,
@@ -253,10 +256,11 @@ defmodule Arca.ApiKeyStorage do
   List all non-revoked keys of an athanor, sorted by inserted_at, a
   suspended one among them with its flag.
   """
-  @spec list_keys(Prima.Actor.t()) :: {:ok, [map()]} | {:error, :no_athanor | :database_error}
-  def list_keys(%Prima.Actor{athanor_id: athanor_id})
+  @spec list_keys(Prima.Actor.t()) ::
+          {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def list_keys(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.list_keys", fn ->
+    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.list_keys", fn ->
       query =
         from(k in ApiKey,
           where: k.revoked == ^false,
@@ -276,10 +280,10 @@ defmodule Arca.ApiKeyStorage do
   Revoke a key by name within an athanor.
   """
   @spec revoke_key(Prima.Actor.t(), String.t()) ::
-          :ok | {:error, :no_athanor | :not_found | :database_error}
-  def revoke_key(%Prima.Actor{athanor_id: athanor_id}, name)
+          :ok | {:error, :no_athanor | :not_found | :database_error | :instance_closed}
+  def revoke_key(%Prima.Actor{athanor_id: athanor_id} = actor, name)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.revoke_key", fn ->
+    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.revoke_key", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       query =
@@ -298,11 +302,12 @@ defmodule Arca.ApiKeyStorage do
   @doc """
   Revoke every live key a person created, across athanors. Returns the count.
   """
-  @spec revoke_all_created_by(String.t()) :: {:ok, non_neg_integer()} | {:error, :database_error}
+  @spec revoke_all_created_by(Prima.Instance.t(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok crossing athanors is the point: a person losing standing
   # loses every key they made, wherever they made it.
-  def revoke_all_created_by(user_id) when is_binary(user_id) do
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.revoke_all_created_by", fn ->
+  def revoke_all_created_by(%Prima.Instance{} = instance, user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.on_file(instance, "ApiKeyStorage.revoke_all_created_by", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
       query = from(k in ApiKey, where: k.created_by == ^user_id and k.revoked == ^false)
       {count, _} = Arca.Repo.update_all(query, set: [revoked: true, updated_at: now])
@@ -324,13 +329,19 @@ defmodule Arca.ApiKeyStorage do
   """
   @spec rotate_key(Prima.Actor.t(), String.t(), binary(), String.t(), keyword()) ::
           :ok | {:error, term()}
-  def rotate_key(%Prima.Actor{athanor_id: athanor_id}, name, new_key_hash, new_key_prefix, opts)
+  def rotate_key(
+        %Prima.Actor{athanor_id: athanor_id} = actor,
+        name,
+        new_key_hash,
+        new_key_prefix,
+        opts
+      )
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
     lock = Keyword.fetch!(opts, :lock)
     verify = Keyword.fetch!(opts, :verify)
 
-    Arca.Repo.Errors.with_db_rescue("ApiKeyStorage.rotate_key", fn ->
-      Arca.SecurityTransitions.Issuance.run(lock, verify, fn _locked ->
+    Arca.Repo.Errors.on_file(actor, "ApiKeyStorage.rotate_key", fn ->
+      Arca.SecurityTransitions.Issuance.run(actor.instance, lock, verify, fn _locked ->
         rotate_row(athanor_id, name, new_key_hash, new_key_prefix)
       end)
       |> case do
@@ -412,16 +423,16 @@ defmodule Arca.ApiKeyStorage do
           {:ok, map()}
           | {:error,
              :no_athanor | :not_found | :revoked | :not_suspended | :database_error | term()}
-  def reenable(%Prima.Actor{athanor_id: athanor_id}, user_id, key_id, opts)
+  def reenable(%Prima.Actor{athanor_id: athanor_id} = actor, user_id, key_id, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and
              is_binary(key_id) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
     # Under the live ownership fence, as every write of this server is
-    # (`Arca.Repo.owned/2`): a server whose slot was taken over writes
+    # (`Arca.Repo.owned/3`): a server whose slot was taken over writes
     # nothing and answers `:not_owner`. The person first, then the row,
     # the order every re-enabling write takes.
-    Arca.Repo.owned("Arca.ApiKeyStorage.reenable", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.ApiKeyStorage.reenable", fn ->
       _locked = Arca.DirectoryHeads.lock_person!(user_id)
       reenable_row(athanor_id, user_id, key_id, verify)
     end)

@@ -35,10 +35,10 @@ defmodule Arca.McpLog do
   - `:since` - Filter logs after this DateTime
   """
   @spec list(Prima.Actor.t(), keyword()) ::
-          {:ok, [map()]} | {:error, :no_athanor | :database_error}
-  def list(%Prima.Actor{athanor_id: athanor_id}, opts)
+          {:ok, [map()]} | {:error, :no_athanor | :database_error | :instance_closed}
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("McpLog.list", fn -> {:ok, do_list(athanor_id, opts)} end)
+    Arca.Repo.Errors.on_file(actor, "McpLog.list", fn -> {:ok, do_list(athanor_id, opts)} end)
     |> Arca.Data.project()
   end
 
@@ -73,9 +73,10 @@ defmodule Arca.McpLog do
 
   Platform scope bypasses tenant filtering.
   """
-  @spec get_tenant(Prima.Actor.t(), String.t()) :: map() | nil | {:error, :database_error}
+  @spec get_tenant(Prima.Actor.t(), String.t()) ::
+          map() | nil | {:error, :database_error | :instance_closed}
   def get_tenant(%Prima.Actor{} = actor, id) do
-    Arca.Repo.Errors.with_db_rescue("McpLog.get_tenant", fn -> row_of(actor, id) end)
+    Arca.Repo.Errors.on_file(actor, "McpLog.get_tenant", fn -> row_of(actor, id) end)
     |> Arca.Data.project()
   end
 
@@ -87,18 +88,19 @@ defmodule Arca.McpLog do
   end
 
   @doc """
-  Deletes all MCP logs with timestamps before the given datetime.
+  Deletes all MCP logs in `instance`'s file with timestamps before the
+  given datetime.
 
   Requires `:athanor_id` — deletion is always scoped to one athanor.
 
   Returns `{:ok, count}` — or `{:error, :database_error}` when the store cannot answer.
   """
-  @spec delete_before(DateTime.t(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def delete_before(%DateTime{} = datetime, opts) do
+  @spec delete_before(Prima.Instance.t(), DateTime.t(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def delete_before(%Prima.Instance{} = instance, %DateTime{} = datetime, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.McpLog.delete_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.McpLog.delete_before", fn ->
       {count, _} =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -109,13 +111,13 @@ defmodule Arca.McpLog do
     end)
   end
 
-  @doc "How many rows `delete_before/2` would remove — the dry-run count."
-  @spec count_before(DateTime.t(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def count_before(%DateTime{} = datetime, opts) do
+  @doc "How many rows `delete_before/3` would remove — the dry-run count."
+  @spec count_before(Prima.Instance.t(), DateTime.t(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def count_before(%Prima.Instance{} = instance, %DateTime{} = datetime, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.McpLog.count_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.McpLog.count_before", fn ->
       count =
         Row
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -140,10 +142,10 @@ defmodule Arca.McpLog do
   """
   @spec stats(Prima.Actor.t(), keyword()) ::
           {:ok, %{total: non_neg_integer(), errors: non_neg_integer(), avg_duration_ms: number()}}
-          | {:error, :no_athanor | :database_error}
-  def stats(%Prima.Actor{athanor_id: athanor_id}, opts)
+          | {:error, :no_athanor | :database_error | :instance_closed}
+  def stats(%Prima.Actor{athanor_id: athanor_id} = actor, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_list(opts) do
-    Arca.Repo.Errors.with_db_rescue("McpLog.stats", fn ->
+    Arca.Repo.Errors.on_file(actor, "McpLog.stats", fn ->
       since = Keyword.get(opts, :since)
       user_id = Keyword.get(opts, :user_id)
 
