@@ -442,6 +442,25 @@ defmodule Opus.TwoCyfrsTest do
       refute MapSet.member?(asked, b.id), "A's pass read B's file"
     end
 
+    # Each CYFR's schedules table renamed in the test's transaction: a
+    # load that reads a CYFR's file fails there and keeps it for the retry.
+    @tag capture_log: true
+    test "a load retry for one CYFR's failed read reads nothing of the other's",
+         %{a: a, b: b, scheduler: scheduler} do
+      for instance <- [a, b] do
+        Arca.Instance.bind(instance, fn ->
+          Arca.Repo.query!("ALTER TABLE cron_schedules RENAME TO cron_schedules_unread")
+        end)
+      end
+
+      :sys.replace_state(scheduler, &%{&1 | load_failed: [a]})
+      send(scheduler, :retry_load)
+      %{load_failed: failed} = :sys.get_state(scheduler)
+
+      assert Enum.any?(failed, &Prima.Instance.same?(&1, a)), "A's retry read A's file"
+      refute Enum.any?(failed, &Prima.Instance.same?(&1, b)), "A's retry read B's file"
+    end
+
     # A's previous opening started a run of the schedule; A opened again
     # (its live opening armed the timer), and the run's task ends now.
     test "a run of an ended opening that ends after the reopen leaves the live opening's timer armed",
