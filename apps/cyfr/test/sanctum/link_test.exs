@@ -220,7 +220,7 @@ defmodule Sanctum.LinkTest do
            "told to drop the peer" do
       _person = person()
       peer = hex(key())
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, {:control, instance().id}, nil)
       test = self()
 
       socket =
@@ -301,7 +301,7 @@ defmodule Sanctum.LinkTest do
 
     test "a provisional peer is kept while no person is set up, and dropped once one is" do
       peer = hex(key())
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, {:control, instance().id}, nil)
 
       :ok = Link.reconcile(instance(), %{peer => "relay"})
       refute_received {:link_drop, ^peer}
@@ -478,7 +478,7 @@ defmodule Sanctum.LinkTest do
 
       # A report outlives the channel that sent it: with none open, nothing
       # is connected.
-      :ok = Registry.unregister(Sanctum.Link.Channels, :control)
+      :ok = Registry.unregister(Sanctum.Link.Channels, {:control, instance().id})
       assert Link.link(instance()) == nil
 
       assert paths.(ctx(ada, ada_athanor)) == [
@@ -512,7 +512,7 @@ defmodule Sanctum.LinkTest do
       # it: a socket killed inside that read would end the test's one
       # shared connection with it.
       assert_receive {:tracked, ^socket}
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, {:control, instance().id}, nil)
 
       assert {:ok, removed} = Arca.PairedClients.remove(actor(athanor_id), row.id)
       assert removed.standing == "removed"

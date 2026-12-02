@@ -336,7 +336,7 @@ defmodule CyfrWeb.IngressTunnelTest do
       assert %{"type" => "answer", "key" => ^peer} = Jason.decode!(read_frame(socket))
       assert Link.link(instance()) == link
 
-      [{channel, _held}] = Registry.lookup(Sanctum.Link.Channels, :control)
+      [{channel, _held}] = Registry.lookup(Sanctum.Link.Channels, {:control, instance().id})
       ref = Process.monitor(channel)
       :ok = :gen_tcp.close(socket)
       assert_receive {:DOWN, ^ref, :process, ^channel, _reason}, 5_000

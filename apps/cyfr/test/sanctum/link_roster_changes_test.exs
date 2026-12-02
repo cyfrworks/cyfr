@@ -235,7 +235,7 @@ defmodule Sanctum.LinkRosterChangesTest do
       peer = hex(key())
       assert Link.reach(instance(), peer) == :provisional
       assert Link.admit(instance(), peer)
-      assert Registry.lookup(Sanctum.Link.Channels, :control) == []
+      assert Registry.lookup(Sanctum.Link.Channels, {:control, instance().id}) == []
       {socket, ref} = tracked!(peer)
 
       _user = set_up!(dir, :loopback)

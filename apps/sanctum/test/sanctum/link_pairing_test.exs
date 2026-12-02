@@ -446,7 +446,13 @@ defmodule Sanctum.LinkPairingTest do
 
       {socket_a, ref_a} = socket!(a.peer)
       {socket_b, _ref_b} = socket!(b.peer)
-      {:ok, _owner} = Registry.register(Sanctum.Link.Channels, :control, nil)
+
+      {:ok, _owner} =
+        Registry.register(
+          Sanctum.Link.Channels,
+          {:control, Arca.Test.SuiteBoot.instance().id},
+          nil
+        )
 
       assert {:ok, %{standing: "removed"}} =
                device_confirmed!(session_ctx, device, &Pairing.remove(&1, a.id))
