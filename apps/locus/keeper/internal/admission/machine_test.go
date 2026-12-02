@@ -618,3 +618,81 @@ func TestARefusalHoldsAnotherPersonsComputerInOthersAlone(t *testing.T) {
 			h.Mine, h.Others/mib, want)
 	}
 }
+
+// A computer's day measures its use, never a start's room: its counter's
+// MiB-milliseconds and its most at once are the VM's readings less its
+// session's, though a report before its first reading held the start's
+// allowance as its bytes now.
+func TestAComputersDayMeasuresItsUseNotItsStartsRoom(t *testing.T) {
+	l := New(4096*mib, false)
+	m := NewMachine("backends", "ath_a", testGuest, nil)
+	a := inVM(m, "pa")
+	admitted(t, l.Place(a, at(0)), a)
+	l.Spawned(m, at(0))
+	l.Spawned(a, at(0))
+	l.Report("backends", 0, at(0))
+	l.Read(a, 90*mib, false, at(1))
+	l.Read(m, 200*mib, false, at(1))
+	l.Read(m, 200*mib, false, at(2))
+	var found bool
+	for _, c := range l.Report("backends", 0, at(2)).Counters {
+		if c.Kind == ComputerKind {
+			found = true
+			if c.MiBMs != 110*1000 || c.MeasuredMs != 1000 || c.PeakBytes != 110*mib {
+				t.Fatalf("the computer's day measured %d MiB-ms over %d ms, at most %d MiB; want 110 MiB for 1 s, at most 110 MiB",
+					c.MiBMs, c.MeasuredMs, c.PeakBytes/mib)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no counter of the computer")
+	}
+}
+
+// An ending computer's counter holds its charge until its release: its
+// session released first, the person's counters are still its charge.
+func TestAnEndingComputersCounterHoldsItsChargeUntilItsRelease(t *testing.T) {
+	l := New(4096*mib, false)
+	m := NewMachine("backends", "ath_a", testGuest, nil)
+	a := inVM(m, "pa")
+	admitted(t, l.Place(a, at(0)), a)
+	l.Spawned(m, at(0))
+	l.Spawned(a, at(0))
+	l.Read(a, 100*mib, false, at(21))
+	l.Read(m, 900*mib, false, at(21))
+	l.Ending(m, at(22))
+	l.Drop(a, at(23))
+	r := l.Report("backends", 0, at(24))
+	var sum uint64
+	for _, c := range r.Counters {
+		sum += c.Bytes
+	}
+	if r.Used != 900*mib || sum != r.Used {
+		t.Fatalf("an ending computer charged %d MiB, its person's counters %d MiB", r.Used/mib, sum/mib)
+	}
+}
+
+// A refusal's others are the others' own charges: a session's reading past
+// its VM's charge, in the asking person's account, takes nothing from them.
+func TestARefusalsOthersAreTheOthersChargesAlone(t *testing.T) {
+	l := New(4096*mib, false)
+	m := NewMachine("backends", "ath_a", testGuest, nil)
+	a := inVM(m, "pa")
+	admitted(t, l.Place(a, at(0)), a)
+	l.Spawned(m, at(0))
+	l.Spawned(a, at(0))
+	neighbour := session("ath_b", "pb")
+	spawned(t, l, neighbour, 0, 200*mib)
+	l.Read(neighbour, 200*mib, false, at(20))
+	l.Read(m, 500*mib, false, at(20))
+	l.Read(a, 600*mib, false, at(20.2))
+	ask := inVM(m, "pc")
+	ask.AthanorMax = 1
+	ev := l.Place(ask, at(20.3))
+	if len(ev.Refused) != 1 {
+		t.Fatalf("the start past its ceiling was not refused: %+v", ev)
+	}
+	if h := ev.Refused[0].Held; h.Others != 200*mib {
+		t.Fatalf("the neighbour is charged 200 MiB, and the refusal says others hold %d MiB: %+v", h.Others/mib, h)
+	}
+}

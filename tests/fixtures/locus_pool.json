@@ -1795,6 +1795,34 @@
         "why": "a counter of kind computer, an athanor's computer, with no subject"
       },
       {
+        "answer": null,
+        "report": {
+          "boot": "5f0c3a9e1b7d4c2a8e6f0b3d5a7c9e1f",
+          "budget": 6174015488,
+          "counters": [
+            {
+              "athanor": "ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b",
+              "bytes": 268435456,
+              "cap": 0,
+              "day": "2026-11-27",
+              "either": 0,
+              "kind": "computer",
+              "machine": 1,
+              "measured_ms": 2000,
+              "mib_ms": 512000,
+              "peak_bytes": 301989888,
+              "rev": 513,
+              "subject": "mcp_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1c"
+            }
+          ],
+          "floor": 41943040,
+          "used": 268435456,
+          "wall": "given",
+          "work": 5066719232
+        },
+        "why": "a counter of kind computer with a subject, which a computer has none of"
+      },
+      {
         "answer": "{\"v\":2,\"report\":{\"boot\":\"5f0c3a9e1b7d4c2a8e6f0b3d5a7c9e1f\",\"budget\":6174015488,\"counters\":[{\"athanor\":\"ath_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b\",\"bytes\":268435456,\"cap\":0,\"day\":\"2026-11-27\",\"either\":0,\"kind\":\"program\",\"machine\":1,\"measured_ms\":2000,\"mib_ms\":512000,\"peak_bytes\":301989888,\"rev\":513,\"subject\":\"mcp_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1c\"}],\"floor\":41943040,\"used\":268435456,\"wall\":\"lacking\",\"work\":5066719232}}",
         "report": {
           "boot": "5f0c3a9e1b7d4c2a8e6f0b3d5a7c9e1f",

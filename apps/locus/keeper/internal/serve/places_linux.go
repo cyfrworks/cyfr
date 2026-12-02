@@ -443,7 +443,7 @@ func (s *server) read() (wait func()) {
 	s.mu.Unlock()
 	var reads sync.WaitGroup
 	// A person's VM is read by its VMM's group: the host's one charge for
-	// it, in no counter.
+	// it, whose counter is its charge less its sessions' readings.
 	for _, m := range machines {
 		if !m.reading.CompareAndSwap(false, true) {
 			continue

@@ -6,41 +6,30 @@ defmodule PrismWeb.MemoryWordsTest do
 
   alias PrismWeb.MemoryWords
 
-  test "the person's own small computer is a line of its own, last, which says when it stops where no program of theirs runs" do
+  test "the person's rows are a label and a size each, their computer last as Your computer" do
     mib = 1024 * 1024
 
     running = [
       %{kind: :computer, name: nil, bytes: 368 * mib},
-      %{kind: :program, name: "openai-codex", bytes: 239 * mib}
+      %{kind: :program, name: "openai-codex", bytes: 239 * mib},
+      %{kind: :terminal, name: nil, bytes: 20 * mib}
     ]
 
     assert MemoryWords.holders(running) == [
-             %{name: "openai-codex", text: "openai-codex uses 239.0 MB"},
-             %{
-               name: nil,
-               text: "The small computer of your own, where your programs run, uses 368.0 MB."
-             }
+             %{name: "openai-codex", kind: nil, label: "openai-codex", size: "239.0 MB"},
+             %{name: nil, kind: :terminal, label: "A terminal", size: "20.0 MB"},
+             %{name: nil, kind: :computer, label: "Your computer", size: "368.0 MB"}
            ]
 
+    # With no program running it is the same row, and nothing more.
     assert MemoryWords.holders([%{kind: :computer, name: nil, bytes: 370 * mib}]) == [
-             %{
-               name: nil,
-               text:
-                 "The small computer of your own, where your programs run, uses 370.0 MB. It stops " <>
-                   "ten minutes after the last of your programs ends, or sooner when this machine " <>
-                   "runs short of memory."
-             }
+             %{name: nil, kind: :computer, label: "Your computer", size: "370.0 MB"}
            ]
 
-    # A run or a build of theirs is no program in the computer.
-    assert [_run, %{text: "The small computer" <> idle}] =
-             MemoryWords.holders([
-               %{kind: :run, name: nil, bytes: 40 * mib},
-               %{kind: :computer, name: nil, bytes: 370 * mib}
-             ])
-
-    assert idle =~ "It stops ten minutes after"
-    assert MemoryWords.kind(:computer) == "small computer"
+    assert MemoryWords.in_use(%{used: 3686 * mib, work: 4832 * mib}) == "3.6 GB / 4.7 GB"
+    assert MemoryWords.others(%{others: 3 * 1024 * mib}) == "3.0 GB"
+    assert MemoryWords.others(%{others: 0}) == nil
+    assert MemoryWords.kind(:computer) == "computer"
   end
 
   test "a length of time is said in words" do

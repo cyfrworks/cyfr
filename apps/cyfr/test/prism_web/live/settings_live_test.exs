@@ -1169,7 +1169,7 @@ defmodule PrismWeb.SettingsLiveTest do
       assert section =~ "Memory use"
 
       assert section =~
-               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
+               "In use: 1000.0 MB / 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
                  "40.0 MB more is kept ready for the next run."
 
       assert section =~ "claude"
@@ -1228,7 +1228,7 @@ defmodule PrismWeb.SettingsLiveTest do
       end
 
       assert use_line.() ==
-               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
+               "In use: 1000.0 MB / 4.7 GB, of which the work listed below uses 540.0 MB now; " <>
                  "40.0 MB more is kept ready for the next run."
 
       set_endpoint = fn fields ->
@@ -1243,13 +1243,13 @@ defmodule PrismWeb.SettingsLiveTest do
       set_endpoint.(floor: 0)
 
       assert use_line.() ==
-               "In use: 1000.0 MB of 4.7 GB, of which the work listed below uses 540.0 MB now."
+               "In use: 1000.0 MB / 4.7 GB, of which the work listed below uses 540.0 MB now."
 
       set_endpoint.(used: 540 * @mib)
-      assert use_line.() == "In use: 540.0 MB of 4.7 GB."
+      assert use_line.() == "In use: 540.0 MB / 4.7 GB."
 
       set_endpoint.(used: 500 * @mib)
-      assert use_line.() == "In use: 500.0 MB of 4.7 GB."
+      assert use_line.() == "In use: 500.0 MB / 4.7 GB."
     end
 
     # The ledger check (plan native-locus §23): where each person's work
@@ -1303,7 +1303,7 @@ defmodule PrismWeb.SettingsLiveTest do
       {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
 
       assert use_line.(view) ==
-               "In use: #{first}.0 MB of 4.7 GB, of which the work listed below uses 90.0 MB now" <>
+               "In use: #{first}.0 MB / 4.7 GB, of which the work listed below uses 90.0 MB now" <>
                  kept
 
       assert cells(view, ~s(#memory-use [data-test="memory-machine"] table)) == [
@@ -1323,7 +1323,7 @@ defmodule PrismWeb.SettingsLiveTest do
       send(view.pid, :memory)
 
       assert use_line.(view) ==
-               "In use: 520.0 MB of 4.7 GB, of which the work listed below uses 200.0 MB now" <>
+               "In use: 520.0 MB / 4.7 GB, of which the work listed below uses 200.0 MB now" <>
                  kept
 
       # The VM's release: nothing is in use, as before its boot.
@@ -1336,7 +1336,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       charged.(0)
       send(view.pid, :memory)
-      assert use_line.(view) == "In use: 0 B of 4.7 GB" <> kept
+      assert use_line.(view) == "In use: 0 B / 4.7 GB" <> kept
     end
 
     test "a program marked mcp reads as an mcp program, its terminal as a terminal" do
@@ -1756,7 +1756,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       # The line under the total says the rows account for none of it.
       assert section =~
-               "In use: 1000.0 MB of 4.7 GB; 40.0 MB more is kept ready for the next run."
+               "In use: 1000.0 MB / 4.7 GB; 40.0 MB more is kept ready for the next run."
     end
 
     test "a row keeps its place when its size passes another's" do

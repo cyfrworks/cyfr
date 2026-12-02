@@ -468,7 +468,8 @@
     { "why": "a refusal for room whose need is below zero", "line": "{\"v\":12,\"type\":\"error\",\"id\":\"p\",\"code\":\"no_memory\",\"held\":{\"need\":-1,\"free\":0,\"mine\":[],\"others_bytes\":0}}" },
     { "why": "a refusal for room holding a kind no place has", "line": "{\"v\":12,\"type\":\"error\",\"id\":\"p\",\"code\":\"no_memory\",\"held\":{\"need\":1,\"free\":0,\"mine\":[{\"kind\":\"browser\",\"bytes\":1}],\"others_bytes\":0}}" },
     { "why": "a refusal for room holding an athanor", "line": "{\"v\":12,\"type\":\"error\",\"id\":\"p\",\"code\":\"no_memory\",\"held\":{\"need\":1,\"free\":0,\"mine\":[{\"kind\":\"run\",\"bytes\":1,\"athanor\":\"ath_two\"}],\"others_bytes\":0}}" },
-    { "why": "a refusal for room holding a subject of no id's grammar", "line": "{\"v\":12,\"type\":\"error\",\"id\":\"p\",\"code\":\"no_memory\",\"held\":{\"need\":1,\"free\":0,\"mine\":[{\"kind\":\"run\",\"bytes\":1,\"subject\":\"a b\"}],\"others_bytes\":0}}" }
+    { "why": "a refusal for room holding a subject of no id's grammar", "line": "{\"v\":12,\"type\":\"error\",\"id\":\"p\",\"code\":\"no_memory\",\"held\":{\"need\":1,\"free\":0,\"mine\":[{\"kind\":\"run\",\"bytes\":1,\"subject\":\"a b\"}],\"others_bytes\":0}}" },
+    { "why": "a refusal for room holding a computer with a subject, which a computer has none of", "line": "{\"v\":12,\"type\":\"error\",\"id\":\"p\",\"code\":\"no_memory\",\"held\":{\"need\":1,\"free\":0,\"mine\":[{\"kind\":\"computer\",\"bytes\":1,\"subject\":\"mcp_one\"}],\"others_bytes\":0}}" }
   ],
   "pack_bounds": { "set_files": 8192, "set_bytes": 134217728, "pack_files": 2048, "pack_bytes": 33554432, "file_bytes": 20000000, "name_bytes": 240, "path_bytes": 255, "manifest": ".cyfr-packs.json" },
   "pack_waits": { "put_idle_ms": 10000, "busy_every_ms": 500, "busy_wait_ms": 60000 },

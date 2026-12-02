@@ -678,7 +678,7 @@ defmodule PrismWeb.SettingsLive do
     listed = Enum.sum_by(holders, & &1.bytes)
 
     IO.iodata_to_binary([
-      "In use: #{MemoryWords.size(used)} of #{MemoryWords.size(work)}",
+      "In use: #{MemoryWords.in_use(%{used: used, work: work})}",
       if(holders != [] and used > listed,
         do: ", of which the work listed below uses #{MemoryWords.size(listed)} now",
         else: []

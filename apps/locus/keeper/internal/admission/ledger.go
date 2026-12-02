@@ -32,7 +32,8 @@ type Entry struct {
 	Machine *Entry
 
 	// vm says the place is a person's VM's own (NewMachine): the keeper's,
-	// of no kind, counted in no counter, admitted with its first session.
+	// of ComputerKind, its counter its charge less its sessions' readings,
+	// admitted with its first session.
 	vm bool
 	// own is, for a VM's place, its own allowance (MachineBytes of its
 	// guest's size), which its first session's start holds beside its own.
@@ -60,10 +61,12 @@ type Entry struct {
 	// one is never charged under; frozen is an ending's charge.
 	last   uint64
 	frozen uint64
-	// counted is the counter its latest reading is in, and countedBytes the
-	// bytes it put there; nil before its first reading, or uncounted.
-	counted      *counter
-	countedBytes uint64
+	// counted is the counter its latest reading is in, countedBytes the
+	// bytes it put there and countedMeasured the part its readings measure;
+	// nil before its first reading, or uncounted.
+	counted         *counter
+	countedBytes    uint64
+	countedMeasured uint64
 }
 
 // Admitted says the place was given room.
@@ -249,13 +252,26 @@ func (l *Ledger) machineCharge(m *Entry, now time.Time) uint64 {
 // own system and the pages its sessions map, is the VM's own, as is a
 // start's allowance it holds while its time runs.
 func (l *Ledger) computerBytes(m *Entry, now time.Time) uint64 {
+	return sub(l.charge(m, now), l.sessionReadings(m))
+}
+
+// computerMeasured is what the VM m's reading measures beyond its
+// sessions' readings: its use, where computerBytes is its charge, which
+// may hold a start's room as well. A day's counter measures this alone.
+func (l *Ledger) computerMeasured(m *Entry) uint64 {
+	return sub(m.reading, l.sessionReadings(m))
+}
+
+// sessionReadings is the sum of the readings of the sessions admitted in
+// the VM m.
+func (l *Ledger) sessionReadings(m *Entry) uint64 {
 	var readings uint64
 	for _, e := range l.admitted {
 		if e.Machine == m {
 			readings += e.reading
 		}
 	}
-	return sub(l.charge(m, now), readings)
+	return readings
 }
 
 // sessionsIn is how many places are admitted in the VM m.
@@ -445,10 +461,10 @@ func (l *Ledger) Read(e *Entry, bytes uint64, lesser bool, now time.Time) {
 	if e.vm {
 		e.reading, e.lesser, e.readAt = bytes, lesser, now
 		e.last = l.charge(e, now)
-		l.counters.read(e, l.computerBytes(e, now), gap, now)
+		l.counters.read(e, l.computerBytes(e, now), l.computerMeasured(e), gap, now)
 		return
 	}
-	l.counters.read(e, bytes, gap, now)
+	l.counters.read(e, bytes, bytes, gap, now)
 	e.reading, e.lesser, e.readAt = bytes, lesser, now
 	e.last = l.charge(e, now)
 }
@@ -481,11 +497,12 @@ func (l *Ledger) Killed(e *Entry, cause string, now time.Time) {
 // counters are never in it. Each VM's counter is first brought to now,
 // measuring nothing (computerBytes): its sessions' readings and its charge
 // move between the VM's own readings, and a report holds the person's
-// counters of a VM to its charge.
+// counters of a VM to its charge, as long as that charge stands, an ending
+// VM's frozen one too. What its counter measures stays its last reading's.
 func (l *Ledger) Report(role string, after uint64, now time.Time) Report {
 	for _, m := range l.admitted {
-		if m.vm && !m.ending {
-			l.counters.read(m, l.computerBytes(m, now), 0, now)
+		if m.vm {
+			l.counters.read(m, l.computerBytes(m, now), m.countedMeasured, 0, now)
 		}
 	}
 	page, next := l.counters.report(role, after)
@@ -621,9 +638,15 @@ func (l *Ledger) giveWay(in map[*Entry]bool, now time.Time, second bool) []*Entr
 // one sum.
 func (l *Ledger) held(e *Entry, in map[*Entry]bool, now time.Time) Held {
 	h := Held{Need: l.need(e, in), Free: l.free(in, now), Mine: []Holding{}}
-	var mine uint64
 	for _, o := range l.admitted {
-		if in[o] || o == e || e.Athanor == "" || o.Athanor != e.Athanor {
+		if in[o] || o == e {
+			continue
+		}
+		// Everyone else's is the sum of their own charges: nothing of e's
+		// athanor's is taken from it, where a session's reading passes its
+		// VM's charge and the VM's holding stops at 0.
+		if e.Athanor == "" || o.Athanor != e.Athanor {
+			h.Others += l.charge(o, now)
 			continue
 		}
 		c := l.charge(o, now)
@@ -638,8 +661,6 @@ func (l *Ledger) held(e *Entry, in map[*Entry]bool, now time.Time) Held {
 			holding.Subject = o.Subject
 		}
 		h.Mine = append(h.Mine, holding)
-		mine += c
 	}
-	h.Others = sub(l.used(in, now), mine)
 	return h
 }

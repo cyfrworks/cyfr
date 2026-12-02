@@ -25,6 +25,14 @@ defmodule Prima.LocusPoolTest do
                |> Enum.filter(&(&1["code"] == "no_memory"))
                |> Enum.map(& &1["held"])
 
+  # The lines every reader of the keeper's replies refuses (the vector's
+  # invalid_replies): each refusal for room among them carries a held that
+  # read_held refuses as well.
+  @keeper_invalid Path.expand("../../../../tests/fixtures/keeper_protocol.json", __DIR__)
+                  |> File.read!()
+                  |> Jason.decode!()
+                  |> Map.fetch!("invalid_replies")
+
   test "the vector file holds the module's numbers and nothing else" do
     assert Map.keys(@vectors) |> Enum.sort() ==
              ~w(allowance_bytes allowance_ms cap_bytes comment counter_kinds counters floor_bytes floor_runners kinds least_cap_bytes machine_bytes processors room_wait_ms stale_ms wire)
@@ -399,6 +407,22 @@ defmodule Prima.LocusPoolTest do
               }} = LocusPool.read_held(hd(@keeper_held))
     end
 
+    test "every held the keeper's invalid refusals for room carry is refused, a computer's with a subject among them" do
+      invalid =
+        for %{"line" => line} <- @keeper_invalid,
+            {:ok, %{"code" => "no_memory", "held" => held}} <- [Jason.decode(line)],
+            do: held
+
+      assert Enum.any?(invalid, fn held ->
+               Enum.any?(
+                 held["mine"] || [],
+                 &(&1["kind"] == "computer" and Map.has_key?(&1, "subject"))
+               )
+             end)
+
+      for held <- invalid, do: assert(LocusPool.read_held(held) == :error, inspect(held))
+    end
+
     test "a holding with no subject is written without one, never as null" do
       held = %{
         need: 1,
@@ -535,7 +559,7 @@ defmodule Prima.LocusPoolTest do
       end
     end
 
-    test "names the person's own small computer after their programs, by its own words" do
+    test "names the person's own computer after their programs" do
       held = %{
         need: 384 * @mib,
         free: 100 * @mib,
@@ -548,14 +572,14 @@ defmodule Prima.LocusPoolTest do
 
       assert plain!(LocusPool.refusal_sentence(held, %{"mcp_codex" => "openai-codex"})) ==
                "This CYFR has not enough memory free. Of yours, openai-codex uses 239.0 MB " <>
-                 "and the small computer of your own uses 368.0 MB. Others use 3.0 GB. " <>
+                 "and your computer uses 368.0 MB. Others use 3.0 GB. " <>
                  "Stop one on the Programs page, or wait."
 
       idle = %{held | mine: [%{kind: "computer", subject: nil, bytes: 370 * @mib}]}
 
       assert plain!(LocusPool.refusal_sentence(idle)) ==
-               "This CYFR has not enough memory free. Of yours, the small computer of your own " <>
-                 "uses 370.0 MB. Others use 3.0 GB. Wait, or try again later."
+               "This CYFR has not enough memory free. Of yours, your computer uses 370.0 MB. " <>
+                 "Others use 3.0 GB. Wait, or try again later."
     end
 
     test "with nothing of the person's own, says what is under way uses it and never others or yours" do

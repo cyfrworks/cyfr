@@ -628,6 +628,7 @@ defmodule Prima.LocusPool do
          true <- optional -- ~w(athanor subject) == [],
          true <- Enum.all?(numbers, &whole?(c[&1])) and rev?(c["rev"]),
          true <- c["kind"] in @counter_kinds,
+         true <- c["kind"] != "computer" or not Map.has_key?(c, "subject"),
          {:ok, day} <- read_day(c["day"]),
          {:ok, athanor} <- read_optional(c, "athanor", &athanor?/1),
          {:ok, subject} <- read_optional(c, "subject", &Prima.KeeperProtocol.id?/1) do
@@ -718,10 +719,11 @@ defmodule Prima.LocusPool do
   defp read_holding(%{"kind" => kind, "bytes" => bytes} = h) when kind in @counter_kinds do
     members = Map.keys(h) -- ~w(kind bytes)
 
+    # A computer's holding has no subject: its person's VM is no row's.
     subject =
       case {members, h} do
         {[], _} -> {:ok, nil}
-        {["subject"], %{"subject" => s}} when is_binary(s) -> subject(s)
+        {["subject"], %{"subject" => s}} when is_binary(s) and kind != "computer" -> subject(s)
         _ -> :error
       end
 
@@ -749,7 +751,7 @@ defmodule Prima.LocusPool do
     {"terminal", {"terminal", "terminals"}},
     {"browser", {"browser", "browsers"}},
     {"tool", {"mcp program", "mcp programs"}},
-    {"computer", {"small computer", "small computers"}}
+    {"computer", {"computer", "computers"}}
   ]
   @holder_kinds Enum.map(@holder_words, &elem(&1, 0))
 
@@ -777,8 +779,8 @@ defmodule Prima.LocusPool do
   whose subject `names` does not name is counted by its kind, so no
   other person's name or row is in it. With nothing of the person's own
   in `held` it never says "others": it says what is under way uses the
-  memory. The person's computer, their VM, is said as the small computer
-  of their own, after the rest of theirs. A runner's place is no
+  memory. The person's computer, their VM, is said as their computer,
+  after the rest of theirs. A runner's place is no
   athanor's until its work is assigned, so a refused run's `held` holds
   nothing of the person's own; a caller
   that knows the person's holders from elsewhere hands them as `mine`
@@ -855,7 +857,7 @@ defmodule Prima.LocusPool do
       {one, several} = holder_words(word)
 
       case {word, length(held)} do
-        {"computer", _one_a_machine} -> "the #{one} of your own uses #{bytes}"
+        {"computer", _one_a_machine} -> "your #{one} uses #{bytes}"
         {_word, 1} -> "a #{one} uses #{bytes}"
         {_word, n} -> "#{n} #{several} use #{bytes}"
       end
@@ -864,7 +866,7 @@ defmodule Prima.LocusPool do
 
   @doc """
   What a person calls a kind of holder (`run`, `build`, `program`,
-  `terminal`, `browser`, `tool` or `computer`, their own small computer):
+  `terminal`, `browser`, `tool` or `computer`, their own computer):
   its word for one and for several. A
   sentence of what holds memory, here or on a page, takes its words from
   this one table.

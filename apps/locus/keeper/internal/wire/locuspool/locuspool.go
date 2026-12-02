@@ -180,8 +180,8 @@ func whole(v any) (uint64, bool) { return wirejson.Uint(v, math.MaxUint64) }
 // lowercase hexadecimal digits; wall one of walls; every number at most
 // 2^53 − 1; at most ReportCounters counters in ascending rev, each rev
 // from 1, its day a date, its kind one of kinds, its athanor and
-// subject, where it has them, of their grammars. ReadReport and Answer
-// both go through it.
+// subject, where it has them, of their grammars, and a computer's with no
+// subject. ReadReport and Answer both go through it.
 func valid(r Report) error {
 	safe := func(ns ...uint64) bool {
 		for _, n := range ns {
@@ -197,7 +197,7 @@ func valid(r Report) error {
 	for i, c := range r.Counters {
 		if c.Rev < 1 || (i > 0 && c.Rev <= r.Counters[i-1].Rev) ||
 			!safe(c.Rev, c.Bytes, c.MibMs, c.MeasuredMs, c.PeakBytes, c.Cap, c.Machine, c.Either) ||
-			!isDay(c.Day) || !kinds[c.Kind] ||
+			!isDay(c.Day) || !kinds[c.Kind] || (c.Kind == "computer" && c.Subject != "") ||
 			(c.Athanor != "" && !AthanorID(c.Athanor)) || (c.Subject != "" && !subject.MatchString(c.Subject)) {
 			return ErrMalformed
 		}
