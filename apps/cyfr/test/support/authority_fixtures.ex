@@ -15,13 +15,16 @@ defmodule Sanctum.Test.AuthorityFixtures do
   `origin` (`Prima.Origin`), the admission path the case models.
   """
   def reserve!(%Authority{} = auth, athanor_id, origin) when is_atom(origin) do
+    instance = Arca.Test.SuiteBoot.instance()
+
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+        Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
       )
 
     {:ok, _} =
       Arca.Execution.admit(
+        instance,
         %{
           id: Prima.UUID7.execution_id(),
           reference: "#{AuthorityFixtures.caller_ref()}:1.0.0",
@@ -32,7 +35,7 @@ defmodule Sanctum.Test.AuthorityFixtures do
         },
         reservation: %{budget_id: auth.budget.id, cap: auth.budget.cap},
         grant: grant,
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify/2
       )
 
     auth

@@ -193,14 +193,17 @@ defmodule Cyfr.Test.AttemptFixtures do
   """
   @spec standing(String.t()) :: keyword()
   def standing(athanor_id) when is_binary(athanor_id),
-    do: [grant: grant(athanor_id), verify: &Sanctum.ExecutionStanding.verify/1]
+    do: [grant: grant(athanor_id), verify: &Sanctum.ExecutionStanding.verify/2]
 
   @doc "The grant of `athanor_id` as a root's admission reads it now."
   @spec grant(String.t()) :: Prima.ExecutionGrant.t()
   def grant(athanor_id) when is_binary(athanor_id) do
     {:ok, grant} =
       Sanctum.ExecutionStanding.capture(
-        Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+        Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+          athanor_id: athanor_id,
+          scope: :athanor
+        )
       )
 
     grant
@@ -211,7 +214,7 @@ defmodule Cyfr.Test.AttemptFixtures do
   its attempt stores, which must still stand.
   """
   @spec stored() :: keyword()
-  def stored, do: [grant: :stored, verify: &Sanctum.ExecutionStanding.verify/1]
+  def stored, do: [grant: :stored, verify: &Sanctum.ExecutionStanding.verify/2]
 
   @doc """
   The host-stamped lineage of an in-chain call from a real execution: a
@@ -323,9 +326,13 @@ defmodule Cyfr.Test.AttemptFixtures do
   @spec current!(String.t(), String.t()) :: map()
   def current!(athanor_id, execution_id) do
     %{attempt: _} =
-      row = Arca.ExecutionAttempts.current(Prima.Actor.in_athanor(athanor_id), execution_id)
+      row =
+        Arca.ExecutionAttempts.current(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          execution_id
+        )
 
-    {:ok, generation} = Keys.generation()
+    {:ok, generation} = Keys.generation(Arca.Test.SuiteBoot.instance())
 
     {:ok, keys} =
       Keys.attempt_keys(%{
@@ -509,6 +516,7 @@ defmodule Cyfr.Test.AttemptFixtures do
 
     {:ok, consent} =
       Arca.ConsentStorage.insert_revision(
+        ctx.instance,
         %{
           athanor_id: ctx.athanor_id,
           profile_id: profile_id,
