@@ -26,7 +26,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
 
     File.mkdir_p!(test_dir)
     on_exit(fn -> File.rm_rf!(test_dir) end)
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
     actor = Context.actor(ctx)
@@ -107,6 +107,7 @@ defmodule Compendium.Providers.EntriesStreamTest do
   test "a registry install and removal reach the stream by the version they name", %{ctx: ctx} do
     for action <- [:install, :remove] do
       :telemetry.execute([:cyfr, :compendium, :entry, action], %{count: 1}, %{
+        instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         user_id: ctx.user_id,
         name: "later",

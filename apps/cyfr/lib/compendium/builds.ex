@@ -386,6 +386,7 @@ defmodule Compendium.Builds do
     meta = %{
       build_id: build_id,
       reference: reference,
+      instance: ctx.instance,
       athanor_id: ctx.athanor_id,
       user_id: ctx.user_id
     }
