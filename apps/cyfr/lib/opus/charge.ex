@@ -68,7 +68,7 @@ defmodule Opus.Charge do
           # The slot was taken guarded (`Sanctum.Authority.step/4`); its
           # release takes the guard with it, so the holder's later death
           # gives back nothing twice.
-          Sanctum.Authority.release_invoke(actor.instance, budget.id, slot)
+          Sanctum.Authority.release_invoke(budget.id, slot)
           refused(refusal)
       end
     else
