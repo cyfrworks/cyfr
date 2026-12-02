@@ -89,10 +89,17 @@ defmodule Arca.ActorStandingDriftTest do
   end
 
   defp run(verifier, grant) do
-    {:ok, verifier.verify(grant)}
+    {:ok, verify(verifier, grant)}
   rescue
     error -> {:raised, error.__struct__}
   end
+
+  # Sanctum's verifier is the suite CYFR's; the arca stand-in reads the
+  # suite's CYFR itself.
+  defp verify(Sanctum.ExecutionStanding, grant),
+    do: Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), grant)
+
+  defp verify(verifier, grant), do: verifier.verify(grant)
 
   defp grant(athanor_id, generation) do
     {:ok, grant} = Prima.ExecutionGrant.new(athanor_id, generation)
