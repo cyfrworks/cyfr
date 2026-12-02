@@ -18,12 +18,16 @@ defmodule Cyfr.Test.ScriptedBackends do
   lifetime and owner version against what runs, and its body read strictly
   (`read_session/1`). An owner holds a lease, set by its `sync` and
   extended by each `renew`; once it has run out the owner is lapsed, as
-  Locus lapses one, and gone once its sessions have drained, which a
-  scripted session does at once: the session message that finds the
-  lease run out is refused `lapsed`, every later one `unknown_owner`, a
-  renewal answers it unknown and a release or a status names it no more,
-  until a sync admits it as a new owner, and a sync at another version or
-  a reconcile that keeps none ends the sessions of the owner it replaces.
+  Locus lapses one (`Prima.LocusBackends`' text): its sessions end, and it
+  stays routed, its session messages and a sync at its version refused
+  `lapsed`, a renewal answering it unknown and a status naming it
+  `draining`, until a sync at another version, a release, a reconcile that
+  does not keep it or its disk's removal retires it. A sync follows the
+  wire's ordered rules, lapsed or not: below the routed version it is
+  `stale_epoch`, at it defining other programs `conflict`, at it while
+  the owner is lapsed `lapsed`. A sync at another version, a reconcile
+  that keeps none and a disk's removal end the sessions of the owners
+  they retire, and a release and a reconcile answer each one they retired.
   An open answers the session running for its lifetime, waits while
   another lifetime's runs under its key, and is refused `lifetime_over`
   for a lifetime closed, ended or of another boot than the one it runs.
@@ -128,6 +132,7 @@ defmodule Cyfr.Test.ScriptedBackends do
              hwm: {0, 0},
              owners: %{},
              leases: %{},
+             lapsed: MapSet.new(),
              programs: %{},
              sessions: %{},
              spent: MapSet.new(),
@@ -241,6 +246,7 @@ defmodule Cyfr.Test.ScriptedBackends do
             hwm: {0, 0},
             owners: %{},
             leases: %{},
+            lapsed: MapSet.new(),
             sessions: %{},
             spent: MapSet.new()
         }
@@ -343,6 +349,15 @@ defmodule Cyfr.Test.ScriptedBackends do
   sessions ended, with no message of any client's to find it.
   """
   def lapse(%{agent: agent}), do: lapse_expired(agent)
+
+  @doc """
+  Runs every owner's lease out now, as a service finds them whose box let
+  its renewals lapse (a machine that slept): the next message lapses them.
+  """
+  def expire(%{agent: agent}) do
+    now = now()
+    Agent.update(agent, &%{&1 | leases: Map.new(&1.leases, fn {key, _until} -> {key, now} end)})
+  end
 
   @doc "Whether the service carried out a close of the box's `lifetime`, a refused one being none."
   def closed?(%{agent: agent}, lifetime) do
@@ -576,18 +591,110 @@ defmodule Cyfr.Test.ScriptedBackends do
       for %{"athanor" => a, "server" => s, "e" => e} <- keep,
           do: {{a, s}, {fields.generation, e}}
 
-    Agent.update(agent, fn st ->
-      {owners, gone} = Map.split_with(st.owners, fn owner -> owner in kept end)
-      ended(%{st | owners: owners}, Map.keys(gone))
-    end)
+    gone =
+      Agent.get_and_update(agent, fn st ->
+        {owners, gone} = Map.split_with(st.owners, fn owner -> owner in kept end)
+        {gone, ended(retired(%{st | owners: owners}, Map.keys(gone)), Map.keys(gone))}
+      end)
 
-    control_answer(conn, Agent.get(agent, & &1), %{"released" => []})
+    released =
+      for {{a, s}, {g, e}} <- gone,
+          do: %{"athanor" => a, "server" => s, "g" => g, "e" => e}
+
+    control_answer(conn, Agent.get(agent, & &1), %{"released" => released})
   end
 
+  # The wire's ordered rules (`Prima.LocusBackends`, "Applying a control
+  # message"), a lapsed owner's as any other's.
   defp handle(conn, agent, %{"type" => "sync"} = message, fields) do
     st = Agent.get(agent, & &1)
     %{"owner" => %{"athanor" => athanor, "server" => server}, "e" => e} = message
+    key = {athanor, server}
+    routed = Map.get(st.owners, key)
+    version = {fields.generation, e}
 
+    cond do
+      routed != nil and version < routed ->
+        refuse(conn, st, :stale_epoch)
+
+      routed == version and definition(st.programs[key]) != definition(message["programs"]) ->
+        refuse(conn, st, :conflict)
+
+      routed == version and MapSet.member?(st.lapsed, key) ->
+        refuse(conn, st, :lapsed)
+
+      true ->
+        sync(conn, agent, st, message, fields)
+    end
+  end
+
+  defp handle(conn, agent, %{"type" => "renew", "owners" => owners} = message, fields),
+    do: renew(conn, agent, owners, message, fields)
+
+  defp handle(conn, agent, %{"type" => "release", "owners" => owners}, fields),
+    do: release(conn, agent, owners, fields)
+
+  defp handle(conn, agent, %{"type" => "status", "owners" => named}, _fields),
+    do: status(conn, agent, named)
+
+  # As Locus does, a reset or a retire ends every session of the home among
+  # the athanor's owners first.
+  defp handle(
+         conn,
+         agent,
+         %{"type" => "home", "op" => op, "athanor" => athanor, "home_id" => home_id},
+         _fields
+       ) do
+    Agent.update(agent, fn st ->
+      sessions =
+        Map.new(st.sessions, fn {id, s} ->
+          if s.home_id == home_id and elem(s.owner, 0) == athanor,
+            do: {id, %{s | running: false}},
+            else: {id, s}
+        end)
+
+      homes = if op == "retire", do: MapSet.delete(st.homes, home_id), else: st.homes
+      %{st | sessions: sessions, homes: homes}
+    end)
+
+    st = Agent.get(agent, & &1)
+    state = if op == "reset", do: "empty", else: "absent"
+    control_answer(conn, st, %{"home_id" => home_id, "state" => state})
+  end
+
+  # A disk's removal retires its athanor's owners, as Locus does, lapsed or
+  # not, and ends their sessions.
+  defp handle(conn, agent, %{"type" => "remove_disk", "athanor" => athanor}, _fields) do
+    Agent.update(agent, fn st ->
+      gone = for {{a, _s} = key, _version} <- st.owners, a == athanor, do: key
+
+      sessions =
+        Map.new(st.sessions, fn {id, s} ->
+          if elem(s.owner, 0) == athanor, do: {id, %{s | running: false}}, else: {id, s}
+        end)
+
+      retired(%{st | sessions: sessions, owners: Map.drop(st.owners, gone)}, gone)
+    end)
+
+    st = Agent.get(agent, & &1)
+    control_answer(conn, st, %{"athanor" => athanor, "state" => Map.get(st, :disk, "removed")})
+  end
+
+  defp handle(conn, agent, %{"type" => "homes"}, _fields) do
+    st = Agent.get(agent, & &1)
+    control_answer(conn, st, %{"homes" => st.homes |> MapSet.to_list() |> Enum.sort()})
+  end
+
+  # Two syncs define the same programs when they name the same programs in
+  # the same order, each with the same members, its `env_names` a set.
+  defp definition(programs) do
+    for program <- programs, do: Map.update(program, "env_names", [], &Enum.sort(Enum.uniq(&1)))
+  end
+
+  # A sync admitted: one at another version retires the owner it replaces,
+  # lapsed or not, and ends its sessions.
+  defp sync(conn, agent, st, message, fields) do
+    %{"owner" => %{"athanor" => athanor, "server" => server}, "e" => e} = message
     owner = %{athanor: athanor, server: server, generation: fields.generation, epoch: e}
 
     {:ok, plaintext} =
@@ -598,7 +705,11 @@ defmodule Cyfr.Test.ScriptedBackends do
     Agent.update(agent, fn st ->
       version = {fields.generation, e}
       held = Map.get(st.owners, {athanor, server}, version)
-      st = if held == version, do: st, else: ended(st, [{athanor, server}])
+
+      st =
+        if held == version,
+          do: st,
+          else: st |> ended([{athanor, server}]) |> retired([{athanor, server}])
 
       st
       |> put_in([:owners, {athanor, server}], version)
@@ -612,8 +723,9 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   # An owner is renewed, as Locus renews one, only while it runs at exactly
   # the message's `(g, e)` and its lease has not run out; a renewal extends
-  # the lease from now by the message's `lease_ms`. Any other is unknown.
-  defp handle(conn, agent, %{"type" => "renew", "owners" => owners} = message, fields) do
+  # the lease from now by the message's `lease_ms`. Any other is unknown,
+  # a lapsed owner among them.
+  defp renew(conn, agent, owners, message, fields) do
     now = now()
 
     {renewed, unknown} =
@@ -621,6 +733,7 @@ defmodule Cyfr.Test.ScriptedBackends do
         {renewed, unknown} =
           Enum.split_with(owners, fn %{"athanor" => a, "server" => s, "e" => e} ->
             Map.get(st.owners, {a, s}) == {fields.generation, e} and
+              not MapSet.member?(st.lapsed, {a, s}) and
               Map.get(st.leases, {a, s}, now) > now
           end)
 
@@ -636,7 +749,9 @@ defmodule Cyfr.Test.ScriptedBackends do
     control_answer(conn, Agent.get(agent, & &1), %{"renewed" => renewed, "unknown" => unknown})
   end
 
-  defp handle(conn, agent, %{"type" => "release", "owners" => owners}, fields) do
+  # A release retires the owners it names at or above their version, a
+  # lapsed one among them.
+  defp release(conn, agent, owners, fields) do
     released =
       for %{"athanor" => a, "server" => s, "e" => e} <- owners,
           version = Agent.get(agent, &Map.get(&1.owners, {a, s})),
@@ -651,13 +766,18 @@ defmodule Cyfr.Test.ScriptedBackends do
           if MapSet.member?(gone, s.owner), do: {id, %{s | running: false}}, else: {id, s}
         end)
 
-      %{st | owners: Map.drop(st.owners, MapSet.to_list(gone)), sessions: sessions}
+      retired(
+        %{st | owners: Map.drop(st.owners, MapSet.to_list(gone)), sessions: sessions},
+        MapSet.to_list(gone)
+      )
     end)
 
     control_answer(conn, Agent.get(agent, & &1), %{"released" => released})
   end
 
-  defp handle(conn, agent, %{"type" => "status", "owners" => named}, _fields) do
+  # A status names each owner routed, a lapsed one `draining` with no lease
+  # left.
+  defp status(conn, agent, named) do
     st = Agent.get(agent, & &1)
 
     owners =
@@ -687,60 +807,18 @@ defmodule Cyfr.Test.ScriptedBackends do
             )
           end
 
+        lapsed? = MapSet.member?(st.lapsed, key)
+
         Map.merge(owner, %{
           "g" => g,
           "e" => e,
-          "state" => "running",
-          "lease_ms_left" => 30_000,
+          "state" => if(lapsed?, do: "draining", else: "running"),
+          "lease_ms_left" => if(lapsed?, do: 0, else: 30_000),
           "programs" => programs
         })
       end
 
     control_answer(conn, st, %{"owners" => owners})
-  end
-
-  # As Locus does, a reset or a retire ends every session of the home among
-  # the athanor's owners first.
-  defp handle(
-         conn,
-         agent,
-         %{"type" => "home", "op" => op, "athanor" => athanor, "home_id" => home_id},
-         _fields
-       ) do
-    Agent.update(agent, fn st ->
-      sessions =
-        Map.new(st.sessions, fn {id, s} ->
-          if s.home_id == home_id and elem(s.owner, 0) == athanor,
-            do: {id, %{s | running: false}},
-            else: {id, s}
-        end)
-
-      homes = if op == "retire", do: MapSet.delete(st.homes, home_id), else: st.homes
-      %{st | sessions: sessions, homes: homes}
-    end)
-
-    st = Agent.get(agent, & &1)
-    state = if op == "reset", do: "empty", else: "absent"
-    control_answer(conn, st, %{"home_id" => home_id, "state" => state})
-  end
-
-  defp handle(conn, agent, %{"type" => "remove_disk", "athanor" => athanor}, _fields) do
-    Agent.update(agent, fn st ->
-      sessions =
-        Map.new(st.sessions, fn {id, s} ->
-          if elem(s.owner, 0) == athanor, do: {id, %{s | running: false}}, else: {id, s}
-        end)
-
-      %{st | sessions: sessions}
-    end)
-
-    st = Agent.get(agent, & &1)
-    control_answer(conn, st, %{"athanor" => athanor, "state" => Map.get(st, :disk, "removed")})
-  end
-
-  defp handle(conn, agent, %{"type" => "homes"}, _fields) do
-    st = Agent.get(agent, & &1)
-    control_answer(conn, st, %{"homes" => st.homes |> MapSet.to_list() |> Enum.sort()})
   end
 
   # A retired owner's sessions end, as Locus drains them.
@@ -753,22 +831,17 @@ defmodule Cyfr.Test.ScriptedBackends do
     %{st | sessions: sessions}
   end
 
-  # An owner whose lease ran out is lapsed, as Locus lapses one
-  # (`Locus.Backends.Owners`): its sessions end and it leaves the owners.
-  # Locus answers `lapsed` while a lapsed owner drains and `unknown_owner`
-  # once it is gone; a scripted session ends at once, so the drain does
-  # too, and only the message that finds the lease run out (Locus's own
-  # admission lapses an owner there) is told `lapsed`. Answers the owners
-  # this call lapsed. Done before each message is answered, so a renewal
-  # answers such an owner unknown and a release or a status names it no
-  # more.
+  # An owner whose lease ran out is lapsed: its sessions end, and it stays
+  # routed and lapsed until something retires it (Prima.LocusBackends'
+  # text). Done before each message is answered, so every answer finds it
+  # lapsed from its lease's end.
   defp lapse_expired(agent) do
     now = now()
 
-    Agent.get_and_update(agent, fn st ->
+    Agent.update(agent, fn st ->
       case for {key, until} <- st.leases, until <= now, Map.has_key?(st.owners, key), do: key do
         [] ->
-          {[], st}
+          st
 
         expired ->
           sessions =
@@ -776,22 +849,30 @@ defmodule Cyfr.Test.ScriptedBackends do
               if s.owner in expired, do: {id, %{s | running: false}}, else: {id, s}
             end)
 
-          {expired,
-           %{
-             st
-             | owners: Map.drop(st.owners, expired),
-               leases: Map.drop(st.leases, expired),
-               sessions: sessions
-           }}
+          %{
+            st
+            | leases: Map.drop(st.leases, expired),
+              lapsed: MapSet.union(st.lapsed, MapSet.new(expired)),
+              sessions: sessions
+          }
       end
     end)
+  end
+
+  # The owners retired leave the lapsed and the leases with the owners.
+  defp retired(st, owners) do
+    %{
+      st
+      | lapsed: MapSet.difference(st.lapsed, MapSet.new(owners)),
+        leases: Map.drop(st.leases, owners)
+    }
   end
 
   # ————— sessions —————
 
   defp session(conn, agent) do
     {:ok, body, conn} = read_body(conn)
-    lapsed = lapse_expired(agent)
+    lapse_expired(agent)
     st = Agent.get(agent, & &1)
     header = get_req_header(conn, LocusBackends.auth_header())
     now = System.os_time(:millisecond)
@@ -800,7 +881,7 @@ defmodule Cyfr.Test.ScriptedBackends do
          {:ok, fields} <- LocusBackends.verify(:invoke, st.root, header, body, now) do
       case LocusBackends.read_session(body) do
         {:ok, message} ->
-          session_admitted(conn, agent, st, fields, message, Jason.decode!(body), lapsed)
+          session_admitted(conn, agent, st, fields, message, Jason.decode!(body))
 
         {:error, error} ->
           refuse(conn, st, LocusBackends.refusal_for(error))
@@ -810,16 +891,13 @@ defmodule Cyfr.Test.ScriptedBackends do
     end
   end
 
-  defp session_admitted(conn, agent, st, fields, message, wire, lapsed) do
+  defp session_admitted(conn, agent, st, fields, message, wire) do
     running = Map.get(st.owners, {fields.athanor, fields.server})
     version = {fields.generation, fields.epoch}
 
     cond do
       fields.boot != st.boot ->
         refuse(conn, st, :stale_boot)
-
-      running == nil and {fields.athanor, fields.server} in lapsed ->
-        refuse(conn, st, :lapsed)
 
       running == nil ->
         refuse(conn, st, :unknown_owner)
@@ -829,6 +907,9 @@ defmodule Cyfr.Test.ScriptedBackends do
 
       version > running ->
         refuse(conn, st, :epoch_ahead)
+
+      MapSet.member?(st.lapsed, {fields.athanor, fields.server}) ->
+        refuse(conn, st, :lapsed)
 
       message.owner != %{athanor: fields.athanor, server: fields.server} or
           message.e != fields.epoch ->
@@ -1044,7 +1125,7 @@ defmodule Cyfr.Test.ScriptedBackends do
         {id, _s} = own
         {{:ok, opened(id, true)}, touch(st, id)}
 
-      Map.get(st.owners, named.owner) != named.version ->
+      Map.get(st.owners, named.owner) != named.version or MapSet.member?(st.lapsed, named.owner) ->
         {{:error, :lapsed}, st}
 
       MapSet.member?(st.spent, named) or

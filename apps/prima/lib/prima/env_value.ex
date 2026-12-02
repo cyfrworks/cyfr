@@ -110,45 +110,6 @@ defmodule Prima.EnvValue do
   end
 
   @doc """
-  A TCP port within `range`, its setting's: 1 to 65535, or 0 to 65535 for
-  a listener that takes a port of the system's choosing at 0.
-  """
-  @spec port(getenv(), String.t(), Range.t()) ::
-          {:ok, :inet.port_number() | nil} | {:error, String.t()}
-  def port(getenv, key, first..last//1) when is_function(getenv, 1) do
-    case trimmed(getenv, key) do
-      nil ->
-        {:ok, nil}
-
-      text ->
-        case Integer.parse(text) do
-          {port, ""} when port >= first and port <= last -> {:ok, port}
-          _ -> {:error, "#{key}=#{inspect(text)} is not a port from #{first} to #{last}."}
-        end
-    end
-  end
-
-  @doc """
-  An IPv4 or IPv6 address to bind, read as a pin's address is
-  (`Prima.PinnedTarget.parse_ip/1`): four decimal fields for IPv4, none
-  with a leading zero or a sign, so `127.1`, `10`, `0x7f.0.0.1` and
-  `0177.0.0.1` are refused.
-  """
-  @spec bind(getenv(), String.t()) :: {:ok, :inet.ip_address() | nil} | {:error, String.t()}
-  def bind(getenv, key) when is_function(getenv, 1) do
-    case trimmed(getenv, key) do
-      nil ->
-        {:ok, nil}
-
-      text ->
-        case Prima.PinnedTarget.parse_ip(text) do
-          {:ok, address} -> {:ok, address}
-          :error -> {:error, "#{key}=#{inspect(text)} is not an IPv4 or IPv6 address."}
-        end
-    end
-  end
-
-  @doc """
   A base URL a route is appended to: `http` or `https` with a host name,
   an IPv4 address or an IPv6 address in brackets, and no path, query,
   fragment or credentials (`Prima.WorkerWire.base_url/1`), without its

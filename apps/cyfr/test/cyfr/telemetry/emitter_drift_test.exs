@@ -9,8 +9,8 @@ defmodule Cyfr.Telemetry.EmitterDriftTest do
   them. So every event is emitted by a module the control plane's release
   holds: the host's own (`apps/cyfr/lib`) or one of the two applications
   below it (`apps/arca/lib`, `apps/sanctum/lib`), which start in the same
-  VM. Nothing else emits one: the contracts run in both VMs, Locus's nodes
-  have no one listening, and a runner is a program of its own. The
+  VM. Nothing else emits one: the contracts own no process, and Locus and
+  a runner are programs of their own. The
   runner's operator events are `Prima.RunnerControl`'s roster: the
   catalog's `[:cyfr, :locus, :runtime, …]` events are exactly it, each
   for the operator alone, and the control plane emits each as a runner's
@@ -337,12 +337,12 @@ defmodule Cyfr.Telemetry.EmitterDriftTest do
     end
   end
 
-  test "a credential read audited in Locus is refused both ways", %{tree: tree} do
-    # A Locus module emitting the credential read the control plane's
-    # audit consumes: the audit attaches in the control plane's VM, so it
-    # never hears the event.
+  test "a credential read audited in the contracts is refused both ways", %{tree: tree} do
+    # A module of the contracts emitting the credential read the control
+    # plane's audit consumes: the contracts own no process, so no event of
+    # theirs is the control plane's to hear.
     planted = """
-    defmodule Locus.Runtime.Planted do
+    defmodule Prima.Planted do
       def get(name) do
         :telemetry.execute([:cyfr, :opus, :secret, :accessed], %{}, %{secret_name: name})
       end
@@ -355,12 +355,12 @@ defmodule Cyfr.Telemetry.EmitterDriftTest do
       |> Map.put([:cyfr, :opus, :secret, :accessed], %{consumers: [:audit]})
 
     emitted =
-      Map.update!(tree, "apps/locus/lib", &MapSet.union(&1, emitted_by_source(planted)))
+      Map.update!(tree, "apps/prima/lib", &MapSet.union(&1, emitted_by_source(planted)))
 
     assert {:consumed_in_the_control_plane_but_emitted_elsewhere,
             [:cyfr, :opus, :secret, :accessed]} in violations(catalog, emitted)
 
-    assert {:emitted_outside_the_control_plane, "apps/locus/lib",
+    assert {:emitted_outside_the_control_plane, "apps/prima/lib",
             [:cyfr, :opus, :secret, :accessed]} in violations(catalog, emitted)
   end
 
@@ -405,15 +405,12 @@ defmodule Cyfr.Telemetry.EmitterDriftTest do
            ]
   end
 
-  test "an event emitted by the contracts or by Locus is refused", %{tree: tree} do
+  test "an event emitted by the contracts is refused", %{tree: tree} do
     event = [:cyfr, :opus, :emit]
+    emitted = Map.update!(tree, "apps/prima/lib", &MapSet.put(&1, event))
 
-    for lib <- ["apps/prima/lib", "apps/locus/lib"] do
-      emitted = Map.update!(tree, lib, &MapSet.put(&1, event))
-
-      assert violations(Catalog.all(), emitted) == [
-               {:emitted_outside_the_control_plane, lib, event}
-             ]
-    end
+    assert violations(Catalog.all(), emitted) == [
+             {:emitted_outside_the_control_plane, "apps/prima/lib", event}
+           ]
   end
 end

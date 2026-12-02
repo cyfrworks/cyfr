@@ -32,7 +32,7 @@ func TestAPlaceDroppedWhileAMeasureBootsLeavesNothingWhenTheBootFails(t *testing
 		<-gate
 		return nil, errors.New("the VMM's space did not start")
 	}
-	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: "m1", Home: "vlt_a1"})
+	go k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMeasure, ID: "m1", Home: "vlt_a1", Athanor: "ath_a"})
 	select {
 	case <-entered:
 	case <-time.After(20 * time.Second):

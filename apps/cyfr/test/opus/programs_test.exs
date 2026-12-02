@@ -3325,6 +3325,72 @@ defmodule Opus.ProgramsTest do
       tick(controller)
       assert_receive {:heard, ^holder, {Opus.Programs, :stand_down, _key}}, 3_000
     end
+
+    # A holder's call finds its owner lapsed at the service while another
+    # holder's close of it is out. The release that retires the lapsed
+    # version waits for that close, and the sync that admits the version
+    # again waits for the release: the call, and a holder that joins
+    # meanwhile, are answered at the same epoch once both have landed, and
+    # the close is confirmed, once.
+    test "a hold that finds its owner lapsed while another holder's close is out is answered once that close and the release have landed",
+         %{fake: fake, row: row} do
+      controller = start_controller(fake)
+      owner = %{athanor_id: row.athanor_id, server_id: row.id, epoch: row.epoch}
+      key = {row.athanor_id, row.id}
+      test = self()
+
+      asker =
+        Task.async(fn ->
+          {:ok, _grant} = Programs.hold(owner)
+          send(test, :holding)
+
+          receive do
+            :again -> Programs.hold(owner)
+          end
+        end)
+
+      assert_receive :holding, 3_000
+      assert_receive {:control, "sync", _message, _fields}, 2_000
+      closing = box_holder(row)
+      assert {:ok, %{session: session}} = box_open(closing, "k")
+      lifetime = lifetime_of(closing, "k")
+      Scripted.hold(fake, "close", 15_000)
+      send(closing, {:close, "k"})
+      assert_receive {:held, "close", service}, 2_000
+
+      Scripted.expire(fake)
+      send(asker.pid, :again)
+      assert_receive {:control, "sync", _message, _fields}, 2_000
+      await_idle(controller)
+      assert Task.yield(asker, 0) == nil
+
+      joiner = Task.async(fn -> Programs.hold(owner) end)
+
+      eventually(
+        fn ->
+          entry = :sys.get_state(controller).owners[key]
+          entry == nil or match?(%{waiters: [_, _]}, entry)
+        end,
+        "the joining holder to wait with the asker, or the owner to be dropped"
+      )
+
+      await_idle(controller)
+      assert Task.yield(asker, 0) == nil
+      assert Task.yield(joiner, 0) == nil
+      refute_received {:control, _type, _message, _fields}
+
+      send(service, :go)
+      assert_receive {:closed, ^closing, "k", :ok}, 3_000
+      assert_receive {:control, "release", %{"owners" => [%{"e" => epoch}]}, _fields}, 3_000
+      assert epoch == row.epoch
+      assert {:ok, %{epoch: ^epoch}} = Task.await(asker)
+      assert {:ok, %{epoch: ^epoch}} = Task.await(joiner)
+      assert_received {:control, "sync", %{"e" => ^epoch}, _fields}
+
+      assert_received {:session, "close", %{"session" => ^session}, _fields}
+      refute_received {:session, "close", _message, _fields}
+      assert Scripted.closed?(fake, lifetime)
+    end
   end
 
   describe "status" do

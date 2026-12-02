@@ -58,9 +58,11 @@ type vectors struct {
 	HomeReplies   []json.RawMessage `json:"home_replies"`
 	HomeElsewhere struct {
 		Made, Again, Reply json.RawMessage
+		Asks               []askVector
 	} `json:"home_elsewhere"`
-	PacksRequests []json.RawMessage `json:"packs_requests"`
-	PacksReplies  []json.RawMessage `json:"packs_replies"`
+	HomesNoDiskHolds []askVector       `json:"homes_no_disk_holds"`
+	PacksRequests    []json.RawMessage `json:"packs_requests"`
+	PacksReplies     []json.RawMessage `json:"packs_replies"`
 	// InvalidReplies are lines every reader of a reply refuses.
 	InvalidReplies []struct {
 		Why  string `json:"why"`
@@ -248,9 +250,31 @@ func TestSharedHomeRequestsParse(t *testing.T) {
 	}
 }
 
-// A home_make of a home another athanor's disk holds is a valid request,
-// refused bad_request by the keeper's state (TestAHomeOnOneDiskIsRefusedToAnother
-// in package serve), whose reply encodes to the vector's bytes.
+// askVector is a request the keeper's state answers, with its answer.
+type askVector struct {
+	Request, Reply json.RawMessage
+}
+
+// sameJSON fails t where the reply encodes to other members than want.
+func sameJSON(t *testing.T, reply any, want json.RawMessage) {
+	t.Helper()
+	line, err := json.Marshal(reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, wanted map[string]any
+	_ = json.Unmarshal(line, &got)
+	_ = json.Unmarshal(want, &wanted)
+	if !reflect.DeepEqual(got, wanted) {
+		t.Fatalf("reply %s, want %s", line, want)
+	}
+}
+
+// Each home request of a home another athanor's disk holds is a valid
+// request, refused bad_request by the keeper's state
+// (TestAHomeOnOneDiskIsRefusedToAnother in package serve), whose reply
+// encodes to the vector's bytes: a home_make, and a home_measure, a
+// home_reset and a home_retire of the home made.
 func TestTheHomeElsewhereVectorsParse(t *testing.T) {
 	v := loadVectors(t).HomeElsewhere
 	made, err := ParseRequest(v.Made)
@@ -264,15 +288,50 @@ func TestTheHomeElsewhereVectorsParse(t *testing.T) {
 	if made.Home != again.Home || made.Athanor == again.Athanor {
 		t.Fatalf("the two makes: %+v, %+v", made, again)
 	}
-	line, merr := json.Marshal(NewError(again.ID, "", CodeBadRequest))
-	if merr != nil {
-		t.Fatal(merr)
+	sameJSON(t, NewError(again.ID, "", CodeBadRequest), v.Reply)
+	types := map[string]bool{}
+	for _, ask := range v.Asks {
+		req, err := ParseRequest(ask.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req.Home != made.Home || req.Athanor != again.Athanor {
+			t.Fatalf("an ask of another athanor: %+v", req)
+		}
+		types[req.Type] = true
+		sameJSON(t, NewError(req.ID, "", CodeBadRequest), ask.Reply)
 	}
-	var got, want map[string]any
-	_ = json.Unmarshal(line, &got)
-	_ = json.Unmarshal(v.Reply, &want)
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("reply %s, want %s", line, v.Reply)
+	if want := map[string]bool{TypeHomeMeasure: true, TypeHomeReset: true, TypeHomeRetire: true}; !reflect.DeepEqual(types, want) {
+		t.Fatalf("the asks under another athanor are %v, want %v", types, want)
+	}
+}
+
+// Each home request of a home no disk holds is valid, and is answered by
+// the keeper's state (TestAHomeNoDiskHoldsIsAnsweredAndNothingIsMade in
+// package serve) as the vector says: a measure refused home_absent, a reset
+// and a retirement home_retired.
+func TestTheHomesNoDiskHoldsVectorsParse(t *testing.T) {
+	want := map[string]any{TypeHomeMeasure: NewError("", "", CodeHomeAbsent), TypeHomeReset: NewHomeRetired(""), TypeHomeRetire: NewHomeRetired("")}
+	seen := map[string]bool{}
+	for _, ask := range loadVectors(t).HomesNoDiskHolds {
+		req, err := ParseRequest(ask.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[req.Type] = true
+		switch reply := want[req.Type].(type) {
+		case ErrorReply:
+			reply.ID = req.ID
+			sameJSON(t, reply, ask.Reply)
+		case HomeRetired:
+			reply.ID = req.ID
+			sameJSON(t, reply, ask.Reply)
+		default:
+			t.Fatalf("a %s of a home no disk holds", req.Type)
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("the vector asks %v, want one of each of %v", seen, want)
 	}
 }
 
@@ -339,30 +398,30 @@ func TestHomeRequestBounds(t *testing.T) {
 		line string
 		ok   bool
 	}{
-		{`{"v":10,"type":"home_retire","id":"1","home":"vlt_a-1"}`, true},
-		{`{"v":10,"type":"home_reset","id":"1","home":"` + longest + `"}`, true},
-		{`{"v":10,"type":"home_reset","id":"1","home":"` + longest + `a"}`, false},
-		{`{"v":10,"type":"home_retire","id":"1","home":"_a"}`, false},
-		{`{"v":10,"type":"home_retire","id":"1","home":"a.b"}`, false},
-		{`{"v":10,"type":"home_retire","id":"1","home":""}`, false},
-		{`{"v":10,"type":"home_retire","id":"1"}`, false},
-		{`{"v":10,"type":"home_retire","id":"1","home":"k","pool":"backends"}`, false},
-		{`{"v":10,"type":"home_retire","id":"1","home":"k","home_mode":"kept"}`, false},
-		{`{"v":10,"type":"home_retire","id":"1","home":"k","uid":1}`, false},
-		{`{"v":10,"type":"home_make","home":"k"}`, false},
-		{`{"v":10,"type":"home_list","id":"1"}`, true},
-		{`{"v":10,"type":"home_list","id":"1","after":"k"}`, true},
-		{`{"v":10,"type":"home_list","id":"1","after":""}`, false},
-		{`{"v":10,"type":"home_list","id":"1","after":"k","home":"k"}`, false},
-		{`{"v":10,"type":"pool","id":"1","pool":"backends","home":"k"}`, false},
-		{`{"v":10,"type":"pool","id":"1","pool":"backends","pty":{"rows":24,"cols":80}}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a","home":"vlt_a-1"}`, true},
+		{`{"v":11,"type":"home_reset","id":"1","athanor":"ath_a","home":"` + longest + `"}`, true},
+		{`{"v":11,"type":"home_reset","id":"1","athanor":"ath_a","home":"` + longest + `a"}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a","home":"_a"}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a","home":"a.b"}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a","home":""}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a"}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","pool":"backends"}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","home_mode":"kept"}`, false},
+		{`{"v":11,"type":"home_retire","id":"1","athanor":"ath_a","home":"k","uid":1}`, false},
+		{`{"v":11,"type":"home_make","home":"k"}`, false},
+		{`{"v":11,"type":"home_list","id":"1"}`, true},
+		{`{"v":11,"type":"home_list","id":"1","after":"k"}`, true},
+		{`{"v":11,"type":"home_list","id":"1","after":""}`, false},
+		{`{"v":11,"type":"home_list","id":"1","after":"k","home":"k"}`, false},
+		{`{"v":11,"type":"pool","id":"1","pool":"backends","home":"k"}`, false},
+		{`{"v":11,"type":"pool","id":"1","pool":"backends","pty":{"rows":24,"cols":80}}`, false},
 	} {
 		req, err := ParseRequest([]byte(c.line))
 		if c.ok != (err == nil) {
 			t.Errorf("%s: request %+v, refusal %+v", c.line, req, err)
 		}
 	}
-	spawn := `{"v":10,"type":"spawn","id":"1","place":"pl-1","pool":"backends","argv":["x"],"attach":{"path":"/run/a.sock","token":"` + strings.Repeat("a", 64) + `"}`
+	spawn := `{"v":11,"type":"spawn","id":"1","place":"pl-1","pool":"backends","argv":["x"],"attach":{"path":"/run/a.sock","token":"` + strings.Repeat("a", 64) + `"}`
 	for _, c := range []struct {
 		fields string
 		ok     bool
@@ -400,7 +459,7 @@ func TestAPageOfHomesFitsAFrame(t *testing.T) {
 	if len(line) > frame.MaxPayload {
 		t.Fatalf("a full page of homes is %d bytes, past a frame's %d", len(line), frame.MaxPayload)
 	}
-	if empty, _ := Encode(NewHomes("1", nil, "")); string(empty) != `{"v":10,"type":"homes","id":"1","ids":[]}`+"\n" {
+	if empty, _ := Encode(NewHomes("1", nil, "")); string(empty) != `{"v":11,"type":"homes","id":"1","ids":[]}`+"\n" {
 		t.Fatalf("an empty page is %s", empty)
 	}
 }
@@ -504,11 +563,11 @@ func TestAReportsAfterIsARev(t *testing.T) {
 		t.Fatalf("the vectors' reports are after %v", revs)
 	}
 	for _, line := range []string{
-		`{"v":10,"type":"report","id":"r","after":1.0}`,
-		`{"v":10,"type":"report","id":"r","after":1e3}`,
-		`{"v":10,"type":"report","id":"r","after":true}`,
-		`{"v":10,"type":"report","id":"r","after":null}`,
-		`{"v":10,"type":"home_list","id":"r","after":{"id":"k"}}`,
+		`{"v":11,"type":"report","id":"r","after":1.0}`,
+		`{"v":11,"type":"report","id":"r","after":1e3}`,
+		`{"v":11,"type":"report","id":"r","after":true}`,
+		`{"v":11,"type":"report","id":"r","after":null}`,
+		`{"v":11,"type":"home_list","id":"r","after":{"id":"k"}}`,
 	} {
 		if _, err := ParseRequest([]byte(line)); err == nil || err.Reply() != NewError("r", "", CodeBadRequest) {
 			t.Errorf("%s: refusal %+v", line, err)
@@ -592,7 +651,7 @@ func TestSharedPacksRepliesMatchTheEncoders(t *testing.T) {
 // of the request.
 func TestAPacksPutsLargestPartFitsALine(t *testing.T) {
 	data := base64.StdEncoding.EncodeToString(make([]byte, MaxPackPartBytes))
-	line := `{"v":10,"type":"packs_put","id":"` + strings.Repeat("i", 64) + `","athanor":"` + strings.Repeat("a", 256) +
+	line := `{"v":11,"type":"packs_put","id":"` + strings.Repeat("i", 64) + `","athanor":"` + strings.Repeat("a", 256) +
 		`","lifetime":"` + strings.Repeat("l", 128) + `","digest":"sha256:` + strings.Repeat("0", 64) + `","seq":65536,"last":true,"data":"` + data + `"}`
 	if len(line) > MaxLineBytes {
 		t.Fatalf("the largest put is %d bytes, past a line's %d", len(line), MaxLineBytes)
@@ -726,7 +785,7 @@ func TestASpawnNamesNoBound(t *testing.T) {
 			}
 		}
 	}
-	req, refused := ParseRequest([]byte(`{"v":10,"type":"place","id":"pl-5","kind":"terminal","athanor":"ath_one","athanor_max_bytes":2147483648}`))
+	req, refused := ParseRequest([]byte(`{"v":11,"type":"place","id":"pl-5","kind":"terminal","athanor":"ath_one","athanor_max_bytes":2147483648}`))
 	if refused != nil || req.AthanorMax == nil || *req.AthanorMax != 2<<30 {
 		t.Fatalf("a session's place with its athanor's ceiling: %+v, %+v", req, refused)
 	}
@@ -768,8 +827,8 @@ func TestRlimitsDefaultToTheCeilings(t *testing.T) {
 func TestMalformedJSONIsRefusedWithoutEchoingInput(t *testing.T) {
 	for _, line := range []string{
 		`not json`,
-		`{"v":10,"type":"pool","id":"1","pool":"backends"} {"v":2}`,
-		`{"v":10,"type":"spawn","id":"1","pool":"backends","argv":"secret-value"}`,
+		`{"v":11,"type":"pool","id":"1","pool":"backends"} {"v":2}`,
+		`{"v":11,"type":"spawn","id":"1","pool":"backends","argv":"secret-value"}`,
 		`[]`,
 		``,
 	} {
@@ -788,7 +847,7 @@ func TestMalformedJSONIsRefusedWithoutEchoingInput(t *testing.T) {
 }
 
 func TestEnvValueNeverAppearsInARefusal(t *testing.T) {
-	line := `{"v":10,"type":"spawn","id":"1","pool":"backends","argv":["x"],"env":{"TOKEN":"secret-value\u0000"},"memory_bytes":536870912,"attach":{"path":"/run/a.sock","token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}`
+	line := `{"v":11,"type":"spawn","id":"1","pool":"backends","argv":["x"],"env":{"TOKEN":"secret-value\u0000"},"memory_bytes":536870912,"attach":{"path":"/run/a.sock","token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}`
 	_, err := ParseRequest([]byte(line))
 	if err == nil {
 		t.Fatal("a NUL in an env value was accepted")
@@ -896,11 +955,11 @@ func TestALineThatIsNoReplyIsRefusedWithoutEchoingIt(t *testing.T) {
 	for _, line := range []string{
 		`{"v":8,"type":"released","spawn_id":"` + secret + `"}`,
 		`{"type":"released","spawn_id":"` + secret + `"}`,
-		`{"v":10,"type":"` + secret + `"}`,
-		`{"v":10,"type":"spawn","id":"` + secret + `"}`,
-		`{"v":10,"type":"released","spawn_id":"00112233445566778899aabbccddeeff","extra":"` + secret + `"}`,
-		`{"v":10,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"} {}`,
-		`{"v":10,"type":"placed","id":"` + secret + `","memory_bytes":"` + secret + `"}`,
+		`{"v":11,"type":"` + secret + `"}`,
+		`{"v":11,"type":"spawn","id":"` + secret + `"}`,
+		`{"v":11,"type":"released","spawn_id":"00112233445566778899aabbccddeeff","extra":"` + secret + `"}`,
+		`{"v":11,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"} {}`,
+		`{"v":11,"type":"placed","id":"` + secret + `","memory_bytes":"` + secret + `"}`,
 		`not json ` + secret,
 	} {
 		reply, err := ParseReply([]byte(line))
@@ -967,7 +1026,7 @@ func TestSharedInvalidRepliesAreRefused(t *testing.T) {
 // A line past the protocol's bound is no reply, whatever it holds.
 func TestAReplyPastTheLineBoundIsRefused(t *testing.T) {
 	pad := strings.Repeat(" ", MaxLineBytes)
-	if _, err := ParseReply([]byte(`{"v":10,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"}` + pad)); err == nil {
+	if _, err := ParseReply([]byte(`{"v":11,"type":"released","spawn_id":"00112233445566778899aabbccddeeff"}` + pad)); err == nil {
 		t.Fatal("a reply past the line bound was read")
 	}
 }
