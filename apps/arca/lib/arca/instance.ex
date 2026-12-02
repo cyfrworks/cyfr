@@ -68,11 +68,12 @@ defmodule Arca.Instance do
   ## Binding
 
   Nothing reaches a file but through its opening: `bind/3` selects the
-  pool of an open instance for the length of a function, and `enter/2`
-  for the rest of the calling process's life. A process bound to no
-  instance reaches no file (`Arca.Repo`'s default names nothing), a
-  public Arca function binds from its actor's instance before its first
-  query, and an instance whose opening is not open here is answered
+  pool of an open instance for the length of a function, and, in the
+  test build alone, `enter/2` for the rest of a test's process's life. A
+  process bound to no instance reaches no file (`Arca.Repo`'s default
+  names nothing), a public Arca function binds from its actor's instance
+  before its first query, and an instance whose opening is not open here
+  is answered
   `{:error, :instance_closed}` before any checkout. This module is the
   one place a process's repository is selected
   (`Arca.Repo.put_dynamic_repo/1`).
@@ -159,7 +160,8 @@ defmodule Arca.Instance do
   reaches another's file from inside its own. A test's process entered
   to one CYFR (`enter/2`) is inside no binding of a call: there it
   selects `instance`'s pool for `fun`'s length, as for a process bound
-  to nothing.
+  to nothing, and `fun` runs in a call's binding, inside which a binding
+  of another CYFR raises.
   """
   @spec bind(Prima.Instance.t(), role(), (-> result)) :: result | {:error, :instance_closed}
         when result: term()
@@ -171,41 +173,61 @@ defmodule Arca.Instance do
         bind_pool(instance, role, fun)
 
       %{instance: bound, role: bound_role} = binding ->
+        entered? = Map.get(binding, :entered, false)
+
         cond do
-          same_instance?(bound, instance) and bound_role == role -> fun.()
-          same_instance?(bound, instance) -> bind_pool(instance, role, fun)
-          Map.get(binding, :entered, false) -> bind_pool(instance, role, fun)
-          true -> cross!(bound, instance)
+          # A call's binding inside an entered process: from here a
+          # binding of another CYFR raises, as it does in a release.
+          same_instance?(bound, instance) and bound_role == role and entered? ->
+            with_binding(%{binding | entered: false}, fun)
+
+          same_instance?(bound, instance) and bound_role == role ->
+            fun.()
+
+          same_instance?(bound, instance) or entered? ->
+            bind_pool(instance, role, fun)
+
+          true ->
+            cross!(bound, instance)
         end
     end
   end
 
-  @doc """
-  Bind the calling process to `instance`'s pool of `role` for the rest of
-  its life: the SQL sandbox's, for a test's process, whose own queries go
-  straight to `Arca.Repo`. Production code never calls it: work binds for
-  the length of a call (`bind/3`), from the instance its actor names, and
-  a call's binding of another CYFR selects that CYFR's pool for its
-  length, so a test of two CYFRs reaches each through its actors. `:ok`,
-  also when the process is already entered so; `{:error,
-  :instance_closed}` when that opening is not open here, with nothing
-  selected. A process bound otherwise raises `ArgumentError`. Once that
-  opening's pool has stopped, every query the process makes outside a
-  binding raises: it never reaches another opening's pool.
-  """
-  @spec enter(Prima.Instance.t(), role()) :: :ok | {:error, :instance_closed}
-  def enter(%Prima.Instance{} = instance, role \\ :main) when role in @roles do
-    case Process.get(@binding_key) do
-      nil ->
-        with {:ok, repo} <- pool(instance, role) do
-          _previous = put_binding(%{instance: instance, role: role, repo: repo, entered: true})
-          :ok
-        end
+  # The test build's binding of a test's process, compiled only with the
+  # test permission (`:prima, :test_seams_permitted`, the test
+  # configurations alone): every other build, a release among them, holds
+  # no such function, so nothing in it can bind a process for its life.
+  if Application.compile_env(:prima, :test_seams_permitted, false) do
+    @doc """
+    Bind the calling process to `instance`'s pool of `role` for the rest
+    of its life: the SQL sandbox's, for a test's process, whose own
+    queries go straight to `Arca.Repo`. Defined only in a build compiled
+    with the test permission: work binds for the length of a call
+    (`bind/3`), from the instance its actor names, and a call's binding of
+    another CYFR selects that CYFR's pool for its length, so a test of two
+    CYFRs reaches each through its actors. `:ok`, also when the process is
+    already entered so; `{:error, :instance_closed}` when that opening is
+    not open here, with nothing selected. A process bound otherwise raises
+    `ArgumentError`. Once that opening's pool has stopped, every query the
+    process makes outside a binding raises: it never reaches another
+    opening's pool.
+    """
+    @spec enter(Prima.Instance.t(), role()) :: :ok | {:error, :instance_closed}
+    def enter(%Prima.Instance{} = instance, role \\ :main) when role in @roles do
+      case Process.get(@binding_key) do
+        nil ->
+          with {:ok, repo} <- pool(instance, role) do
+            _previous =
+              put_binding(%{instance: instance, role: role, repo: repo, entered: true})
 
-      %{instance: bound, role: bound_role} ->
-        if same_instance?(bound, instance) and bound_role == role,
-          do: :ok,
-          else: cross!(bound, instance)
+            :ok
+          end
+
+        %{instance: bound, role: bound_role} ->
+          if same_instance?(bound, instance) and bound_role == role,
+            do: :ok,
+            else: cross!(bound, instance)
+      end
     end
   end
 
