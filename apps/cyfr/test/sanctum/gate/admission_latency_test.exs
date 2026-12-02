@@ -662,6 +662,20 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
     Sanctum.Session.destroy(Arca.Test.SuiteBoot.instance(), dead.token, :loopback)
 
     guest = Sanctum.Context.enter_guest(ctx)
+    # The chain's root is a console admission, so it carries the origin
+    # Prism's path gives (`interactive`); a root with none is refused.
+    lineage = Cyfr.Test.AttemptFixtures.lineage!(Sanctum.TestContext.via(guest, :prism))
+    authority = authority_granting(["#{NoOp.tool()}.run"])
+
+    # A call on a running attempt is charged to its root's reservation of
+    # the authority's budget, as the root's admission mints it.
+    {:ok, _} =
+      Arca.BudgetReservations.mint(
+        Sanctum.Context.actor(guest),
+        lineage.root_execution_id,
+        authority.budget.id,
+        authority.budget.cap
+      )
 
     %{
       athanor_id: athanor.id,
@@ -669,10 +683,8 @@ defmodule Sanctum.Gate.AdmissionLatencyTest do
       token: session.token,
       dead_token: dead.token,
       guest: guest,
-      # The chain's root is a console admission, so it carries the origin
-      # Prism's path gives (`interactive`); a root with none is refused.
-      lineage: Cyfr.Test.AttemptFixtures.lineage!(Sanctum.TestContext.via(guest, :prism)),
-      authority: authority_granting(["#{NoOp.tool()}.run"])
+      lineage: lineage,
+      authority: authority
     }
   end
 
