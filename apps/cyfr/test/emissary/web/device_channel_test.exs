@@ -734,7 +734,7 @@ defmodule Emissary.Web.DeviceChannelTest do
 
     test "on a public CYFR with the directory unreachable it pauses: closed 1013 unavailable, the pairing standing",
          %{device: device, user: user, dir: dir, account: account} do
-      Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+      Cyfr.Test.SanctumValues.exposure!(:public)
       state = proven(device)
       {token, _timer} = state.keepalive
 
@@ -2678,7 +2678,7 @@ defmodule Emissary.Web.DeviceChannelTest do
   # account at a scripted directory with one device key, not yet admitted
   # here.
   defp account(_context) do
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Arca.Repo.delete_all(Arca.Schemas.User)
     tls = DirectoryServer.tls()
     DirectoryServer.listen!()
