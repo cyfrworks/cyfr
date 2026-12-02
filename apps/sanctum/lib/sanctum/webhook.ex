@@ -27,7 +27,7 @@ defmodule Sanctum.Webhook do
   be reproducible at verification time — every inbound POST recomputes the
   HMAC against the stored secret. So secrets are encrypted at rest via the
   `Sanctum.Cipher` (the `:webhook_secret` purpose) and decrypted
-  just-in-time. Inbound verification (`verify_with_grace/4`) binds the
+  just-in-time. Inbound verification (`verify_with_grace/5`) binds the
   webhook row's tenant identity into the cipher's AAD.
 
   Secrets are returned in plaintext exactly twice in their lifetime:
@@ -35,7 +35,7 @@ defmodule Sanctum.Webhook do
     * When rotated (`rotate/2`).
   Never on `get/2` or `list/1`. The CLI/UI must surface a one-time reveal.
   The inbound path opens them once more, inside the server:
-  `resolve_ingress/1` hands the ingress plugs a row carrying a function
+  `resolve_ingress/2` hands the ingress plugs a row carrying a function
   that opens its signing secrets when it is called. Nothing is decrypted
   at the lookup, so a delivery the rate limiter refuses costs no
   decryption, and no inspection of the row or the connection carrying it
@@ -118,7 +118,7 @@ defmodule Sanctum.Webhook do
            }),
          {:ok, secret} <- generate_secret(),
          {:ok, secret_encrypted} <-
-           Sanctum.Cipher.encrypt(secret, Sanctum.CipherAAD.webhook_secret(athanor_id, name)),
+           Sanctum.Cipher.encrypt(ctx.instance, secret, Sanctum.CipherAAD.webhook_secret(athanor_id, name)),
          slug <- generate_slug(),
          attrs <-
            build_attrs(
@@ -131,7 +131,7 @@ defmodule Sanctum.Webhook do
              args_template_json,
              opts
            ),
-         :ok <- WebhookStorage.create_webhook(attrs, hold) do
+         :ok <- WebhookStorage.create_webhook(ctx.instance, attrs, hold) do
       now = DateTime.utc_now() |> DateTime.to_iso8601()
 
       {:ok,
@@ -139,7 +139,7 @@ defmodule Sanctum.Webhook do
          name: name,
          slug: slug,
          secret: secret,
-         url: build_url(slug),
+         url: build_url(ctx.instance, slug),
          target_ref: target_ref,
          function: function,
          # A round-trip of the JSON `encode_args_template/1` just produced,
@@ -201,7 +201,7 @@ defmodule Sanctum.Webhook do
   @spec get(Context.t(), String.t()) :: {:ok, map()} | {:error, :not_found}
   def get(%Context{} = ctx, name) when is_binary(name) do
     case WebhookStorage.get_by_name(actor!(ctx), name) do
-      {:ok, row} -> {:ok, public_view(row)}
+      {:ok, row} -> {:ok, public_view(ctx.instance, row)}
       {:error, :not_found} -> {:error, :not_found}
     end
   end
@@ -212,7 +212,7 @@ defmodule Sanctum.Webhook do
   @spec list(Context.t()) :: {:ok, [map()]} | {:error, term()}
   def list(%Context{} = ctx) do
     case WebhookStorage.list_webhooks(actor!(ctx)) do
-      {:ok, rows} -> {:ok, Enum.map(rows, &public_view/1)}
+      {:ok, rows} -> {:ok, Enum.map(rows, &public_view(ctx.instance, &1))}
       error -> error
     end
   end
@@ -232,9 +232,9 @@ defmodule Sanctum.Webhook do
          :ok <- maybe_validate_function(normalized),
          :ok <- maybe_validate_target_ref(ctx, normalized),
          :ok <- maybe_authorize_profile_binding(ctx, name, athanor_id, normalized),
-         :ok <- check_replay_transition(athanor_id, name, normalized, attrs),
+         :ok <- check_replay_transition(ctx.instance, athanor_id, name, normalized, attrs),
          :ok <-
-           WebhookStorage.update_webhook(Prima.Actor.in_athanor(athanor_id), name, normalized) do
+           WebhookStorage.update_webhook(Prima.Actor.in_athanor(ctx.instance, athanor_id), name, normalized) do
       get(ctx, name)
     end
   end
@@ -250,13 +250,13 @@ defmodule Sanctum.Webhook do
   # Judged on the RESULTING row, not the patch: an update that touches
   # neither header changes nothing to decide, and one that names a header
   # is its own answer.
-  defp check_replay_transition(athanor_id, name, normalized, attrs) do
+  defp check_replay_transition(instance, athanor_id, name, normalized, attrs) do
     touches_headers? =
       Map.has_key?(normalized, :timestamp_header) or
         Map.has_key?(normalized, :idempotency_key_header)
 
     if touches_headers? do
-      case WebhookStorage.get_by_name(Prima.Actor.in_athanor(athanor_id), name) do
+      case WebhookStorage.get_by_name(Prima.Actor.in_athanor(instance, athanor_id), name) do
         {:ok, row} ->
           resulting = %{
             timestamp_header: resulting_header(normalized, row, :timestamp_header),
@@ -301,7 +301,7 @@ defmodule Sanctum.Webhook do
               {:ok, ref}
 
             _ ->
-              case WebhookStorage.get_by_name(Prima.Actor.in_athanor(athanor_id), name) do
+              case WebhookStorage.get_by_name(Prima.Actor.in_athanor(ctx.instance, athanor_id), name) do
                 {:ok, row} -> {:ok, row.target_ref}
                 {:error, _} = error -> error
               end
@@ -387,18 +387,18 @@ defmodule Sanctum.Webhook do
   An enabled row carries `:signing_secrets`, a function that — when
   called, and not before — opens the current and, inside its grace window,
   previous secret, answering each as a binary or `:unreadable`, for
-  `verify_with_grace/4`. The sealed columns are not carried as fields,
+  `verify_with_grace/5`. The sealed columns are not carried as fields,
   and a disabled row carries no secret at all. A webhook a declared
   restore suspended is `{:error, :not_found}`, as a slug no row holds,
   and its secrets are never opened. The plug that verifies drops the
   function from the connection once it has.
   """
-  @spec resolve_ingress(String.t()) :: {:ok, map()} | {:error, :not_found | :unavailable}
-  def resolve_ingress(slug) when is_binary(slug) do
-    case WebhookStorage.get_by_slug(slug) do
+  @spec resolve_ingress(Prima.Instance.t(), String.t()) :: {:ok, map()} | {:error, :not_found | :unavailable}
+  def resolve_ingress(instance, slug) when is_binary(slug) do
+    case WebhookStorage.get_by_slug(instance, slug) do
       # A declared restore suspended it: refused as a slug no row holds.
       {:ok, %{suspended: true}} -> {:error, :not_found}
-      {:ok, row} -> {:ok, ingress_view(row)}
+      {:ok, row} -> {:ok, ingress_view(instance, row)}
       {:error, :not_found} -> {:error, :not_found}
       {:error, _unreadable} -> {:error, :unavailable}
     end
@@ -407,7 +407,7 @@ defmodule Sanctum.Webhook do
   # The closure holds the sealed bytes and the AAD they open under; it
   # decrypts only when the verifying plug calls it, so a lookup the rate
   # limiter refuses never touches the keyring.
-  defp ingress_view(row) do
+  defp ingress_view(instance, row) do
     view = Map.drop(row, [:secret_encrypted, :previous_secret_encrypted])
 
     if row.enabled == true and row.suspended == false do
@@ -417,23 +417,23 @@ defmodule Sanctum.Webhook do
       expires_at = Map.get(row, :previous_secret_expires_at)
 
       Map.put(view, :signing_secrets, fn ->
-        open_signing_secrets(current, previous, expires_at, aad)
+        open_signing_secrets(instance, current, previous, expires_at, aad)
       end)
     else
       view
     end
   end
 
-  defp open_signing_secrets(current, previous, expires_at, aad) do
+  defp open_signing_secrets(instance, current, previous, expires_at, aad) do
     %{
-      current: open_secret(current, aad),
+      current: open_secret(instance, current, aad),
       previous:
-        if(is_binary(previous) and previous_active?(expires_at), do: open_secret(previous, aad))
+        if(is_binary(previous) and previous_active?(expires_at), do: open_secret(instance, previous, aad))
     }
   end
 
-  defp open_secret(sealed, aad) do
-    case decrypt_secret(sealed, aad) do
+  defp open_secret(instance, sealed, aad) do
+    case decrypt_secret(instance, sealed, aad) do
       {:ok, secret} -> secret
       {:error, :secret_unreadable} -> :unreadable
     end
@@ -445,7 +445,7 @@ defmodule Sanctum.Webhook do
   paired device's client and certificate as at `create/2`.
 
   Not a hard cutover: the outgoing secret stays valid for
-  `#{@previous_secret_grace_seconds}` seconds (`verify_with_grace/4` accepts
+  `#{@previous_secret_grace_seconds}` seconds (`verify_with_grace/5` accepts
   it until then), so in-flight requests signed with the old secret keep
   working while the sender is updated. The answer carries the moment the
   outgoing secret stops verifying, `previous_expires_at`, as stored, so
@@ -471,10 +471,10 @@ defmodule Sanctum.Webhook do
            }),
          {:ok, new_secret} <- generate_secret(),
          {:ok, new_secret_encrypted} <-
-           Sanctum.Cipher.encrypt(new_secret, Sanctum.CipherAAD.webhook_secret(athanor_id, name)),
+           Sanctum.Cipher.encrypt(ctx.instance, new_secret, Sanctum.CipherAAD.webhook_secret(athanor_id, name)),
          :ok <-
            WebhookStorage.rotate_secret(
-             Prima.Actor.in_athanor(athanor_id),
+             Prima.Actor.in_athanor(ctx.instance, athanor_id),
              name,
              new_secret_encrypted,
              previous_expires_at,
@@ -523,7 +523,7 @@ defmodule Sanctum.Webhook do
              end
            ) do
       Sanctum.Consent.Authz.consumed(ctx)
-      reenabled(row)
+      reenabled(ctx.instance, row)
     end
   end
 
@@ -558,15 +558,15 @@ defmodule Sanctum.Webhook do
     }
   end
 
-  defp reenabled(row) do
-    Sanctum.Telemetry.webhooks_changed(row.athanor_id)
+  defp reenabled(instance, row) do
+    Sanctum.Telemetry.webhooks_changed(instance, row.athanor_id)
 
     {:ok,
      %{
        id: row.id,
        name: row.name,
        slug: row.slug,
-       url: build_url(row.slug),
+       url: build_url(instance, row.slug),
        target_ref: row.target_ref,
        function: row.function,
        description: row.description,
@@ -580,24 +580,24 @@ defmodule Sanctum.Webhook do
   # The secret is opened only once the signature (and any timestamp) is
   # well-formed, so a malformed delivery is reported as malformed whatever
   # the state of the stored secret.
-  defp do_verify(source, raw_body, "sha256=" <> received_hex, nil)
+  defp do_verify(_instance, source, raw_body, "sha256=" <> received_hex, nil)
        when is_binary(raw_body) and is_binary(received_hex) do
     with {:ok, secret} <- open_source(source) do
       compare(:crypto.mac(:hmac, :sha256, secret, raw_body), received_hex)
     end
   end
 
-  defp do_verify(source, raw_body, "sha256=" <> received_hex, timestamp)
+  defp do_verify(instance, source, raw_body, "sha256=" <> received_hex, timestamp)
        when is_binary(raw_body) and is_binary(received_hex) and is_binary(timestamp) do
     with {:ok, ts} <- parse_timestamp(timestamp),
-         :ok <- check_skew(ts),
+         :ok <- check_skew(instance, ts),
          {:ok, secret} <- open_source(source) do
       payload = Integer.to_string(ts) <> "." <> raw_body
       compare(:crypto.mac(:hmac, :sha256, secret, payload), received_hex)
     end
   end
 
-  defp do_verify(_source, _raw_body, _received, _timestamp),
+  defp do_verify(_instance, _source, _raw_body, _received, _timestamp),
     do: {:error, :malformed_signature}
 
   # A secret the ingress row opened.
@@ -606,14 +606,14 @@ defmodule Sanctum.Webhook do
 
   # Return stored-secret decryption failures separately from signature
   # mismatches. The rotation grace path may retry with the previous secret.
-  defp decrypt_secret(secret_encrypted, aad) when is_binary(secret_encrypted) do
-    case Sanctum.Cipher.decrypt(secret_encrypted, aad) do
+  defp decrypt_secret(instance, secret_encrypted, aad) when is_binary(secret_encrypted) do
+    case Sanctum.Cipher.decrypt(instance, secret_encrypted, aad) do
       {:ok, secret} -> {:ok, secret}
       {:error, _} -> {:error, :secret_unreadable}
     end
   end
 
-  defp decrypt_secret(_secret_encrypted, _aad), do: {:error, :secret_unreadable}
+  defp decrypt_secret(_instance, _secret_encrypted, _aad), do: {:error, :secret_unreadable}
 
   @doc """
   Verify a signature against a webhook row, accepting the **previous** secret
@@ -624,18 +624,18 @@ defmodule Sanctum.Webhook do
   in the future. After the grace window the previous secret is ignored, so
   a rotation isn't a hard cutover.
 
-  `webhook` is a `resolve_ingress/1` row, whose secrets open under the AAD
+  `webhook` is a `resolve_ingress/2` row, whose secrets open under the AAD
   of the row's tenant tuple. A secret that does not open is
   `{:error, :secret_unreadable}`, and a timestamped delivery whose skew
   window the store cannot answer is `{:error, :unavailable}`.
   """
-  @spec verify_with_grace(map(), binary(), binary(), binary() | nil) ::
+  @spec verify_with_grace(Prima.Instance.t(), map(), binary(), binary(), binary() | nil) ::
           :ok | {:error, atom()}
-  def verify_with_grace(webhook, raw_body, received_signature, timestamp \\ nil)
+  def verify_with_grace(instance, webhook, raw_body, received_signature, timestamp \\ nil)
       when is_map(webhook) do
     {current, previous} = secret_sources(webhook)
 
-    case do_verify(current, raw_body, received_signature, timestamp) do
+    case do_verify(instance, current, raw_body, received_signature, timestamp) do
       :ok ->
         :ok
 
@@ -647,7 +647,7 @@ defmodule Sanctum.Webhook do
       {:error, reason} ->
         if previous != nil and
              previous_active?(Map.get(webhook, :previous_secret_expires_at)) do
-          do_verify(previous, raw_body, received_signature, timestamp)
+          do_verify(instance, previous, raw_body, received_signature, timestamp)
         else
           {:error, reason}
         end
@@ -685,10 +685,10 @@ defmodule Sanctum.Webhook do
   # refuses a stale value: a store that cannot answer it refuses the
   # delivery (`{:error, :unavailable}`) rather than admit one against a
   # window this member cannot read.
-  defp check_skew(ts) when is_integer(ts) do
+  defp check_skew(instance, ts) when is_integer(ts) do
     skew = abs(System.system_time(:second) - ts)
 
-    case Arca.PlatformSettings.effective("webhook_max_skew_seconds") do
+    case Arca.PlatformSettings.effective(instance, "webhook_max_skew_seconds") do
       {:ok, max} when is_integer(max) and skew <= max ->
         :ok
 
@@ -965,14 +965,14 @@ defmodule Sanctum.Webhook do
     "wh_" <> (:crypto.strong_rand_bytes(@slug_random_bytes) |> Base.url_encode64(padding: false))
   end
 
-  defp public_view(row) do
+  defp public_view(instance, row) do
     slug = row.slug
 
     %{
       id: row.id,
       name: row.name,
       slug: slug,
-      url: build_url(slug),
+      url: build_url(instance, slug),
       target_ref: row.target_ref,
       function: row.function,
       signature_header: row.signature_header,
@@ -1004,13 +1004,13 @@ defmodule Sanctum.Webhook do
 
   # The sender needs an absolute URL at an address the settings name,
   # never the bind address or a request's `Host`: the server's shared
-  # address (`Sanctum.shared_address/0`), its browser address when it has
+  # address (`Sanctum.shared_address/1`), its browser address when it has
   # one, otherwise its private address, which a sender on this machine
   # alone reaches.
-  defp build_url(slug) when is_binary(slug) and slug != "",
-    do: Sanctum.shared_address() <> "/hooks/" <> slug
+  defp build_url(instance, slug) when is_binary(slug) and slug != "",
+    do: Sanctum.shared_address(instance) <> "/hooks/" <> slug
 
-  defp build_url(_), do: nil
+  defp build_url(_instance, _), do: nil
 
   # The athanor every management path keys on, behind the tenant chokepoint:
   # an athanor-less context raises before it can touch any row.

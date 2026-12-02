@@ -106,7 +106,7 @@ defmodule Sanctum.Tenancy do
   end
 
   defp resolve_from_person(%Context{user_id: user_id} = ctx) do
-    case user_row(user_id) do
+    case user_row(ctx.instance, user_id) do
       {:ok, user} ->
         {ctx, athanor} = apply_person(ctx, user)
         {:ok, bind(ctx, user, athanor)}
@@ -123,8 +123,8 @@ defmodule Sanctum.Tenancy do
   # The person's row. One of the server's own principals has none, and
   # resolves with no binding; any other id with no row names nobody, and
   # stands on nothing.
-  defp user_row(user_id) do
-    case Users.get(user_id) do
+  defp user_row(instance, user_id) do
+    case Users.get(instance, user_id) do
       {:ok, user} ->
         {:ok, user}
 
@@ -144,7 +144,7 @@ defmodule Sanctum.Tenancy do
     {%{
        ctx
        | scope: :athanor,
-         platform_admin: platform_admin?(user),
+         platform_admin: platform_admin?(ctx.instance, user),
          athanor_id: athanor && athanor.id
      }, athanor}
   end
@@ -197,11 +197,11 @@ defmodule Sanctum.Tenancy do
   only a claim — the issuance that consumes it locks and rereads both
   rows and refuses a generation that has since moved.
   """
-  @spec generation_snapshot(String.t(), String.t() | nil) ::
+  @spec generation_snapshot(Prima.Instance.t(), String.t(), String.t() | nil) ::
           {:ok, snapshot()} | {:error, :not_found | :unavailable}
-  def generation_snapshot(user_id, athanor_id) when is_binary(user_id) do
-    with {:ok, user} <- snapshot_row(Users.get(user_id)),
-         {:ok, athanor_generation} <- athanor_generation(athanor_id) do
+  def generation_snapshot(instance, user_id, athanor_id) when is_binary(user_id) do
+    with {:ok, user} <- snapshot_row(Users.get(instance, user_id)),
+         {:ok, athanor_generation} <- athanor_generation(instance, athanor_id) do
       {:ok,
        %{
          user_id: user.id,
@@ -212,10 +212,10 @@ defmodule Sanctum.Tenancy do
     end
   end
 
-  defp athanor_generation(nil), do: {:ok, nil}
+  defp athanor_generation(_instance, nil), do: {:ok, nil}
 
-  defp athanor_generation(athanor_id) when is_binary(athanor_id) do
-    with {:ok, athanor} <- snapshot_row(Athanors.get(athanor_id)),
+  defp athanor_generation(instance, athanor_id) when is_binary(athanor_id) do
+    with {:ok, athanor} <- snapshot_row(Athanors.get(instance, athanor_id)),
          do: {:ok, athanor.security_generation}
   end
 
@@ -226,8 +226,8 @@ defmodule Sanctum.Tenancy do
   # The person's own athanor, by its owner, while it is active; otherwise
   # none. The capability keeps no athanor. An unanswerable read is none:
   # entering an athanor still reads its owner strictly.
-  defp working_athanor(%Context{user_id: user_id}) when is_binary(user_id) do
-    case Athanors.get_by_owner(user_id) do
+  defp working_athanor(%Context{user_id: user_id} = ctx) when is_binary(user_id) do
+    case Athanors.get_by_owner(ctx.instance, user_id) do
       {:ok, %{status: "active"} = athanor} -> athanor
       _archived_absent_or_unreadable -> nil
     end
@@ -267,7 +267,7 @@ defmodule Sanctum.Tenancy do
   """
   @spec revalidate(Context.t()) :: {:ok, Context.t()} | {:error, :unavailable}
   def revalidate(%Context{user_id: user_id} = ctx) when is_binary(user_id) do
-    case user_row(user_id) do
+    case user_row(ctx.instance, user_id) do
       {:ok, %{status: "denied"}} ->
         {:ok, %{ctx | authenticated: false, athanor_id: nil, platform_admin: false}}
 
@@ -288,7 +288,7 @@ defmodule Sanctum.Tenancy do
     do: {:ok, ctx |> apply_person(user) |> elem(0)}
 
   defp revalidate_key(%Context{athanor_id: id} = ctx) when is_binary(id) and id != "" do
-    case Athanors.get(id) do
+    case Athanors.get(ctx.instance, id) do
       {:ok, %{id: ^id, status: "active"}} -> {:ok, ctx}
       {:ok, %{id: ^id}} -> {:ok, keyless_athanor(ctx)}
       {:error, :not_found} -> {:ok, keyless_athanor(ctx)}
@@ -320,20 +320,20 @@ defmodule Sanctum.Tenancy do
   `:archived` when the athanor is not active, `:unavailable` when the
   store cannot answer.
   """
-  @spec continuation(String.t(), String.t(), String.t() | nil) ::
+  @spec continuation(Prima.Instance.t(), String.t(), String.t(), String.t() | nil) ::
           {:ok, Context.t()}
           | {:error, :no_origin | :denied | :not_member | :archived | :unavailable}
-  def continuation(user_id, athanor_id, origin)
+  def continuation(instance, user_id, athanor_id, origin)
       when is_binary(user_id) and user_id != "" and is_binary(athanor_id) and athanor_id != "" do
     with {:ok, origin} <- stored_origin(origin) do
-      case Users.get(user_id) do
+      case Users.get(instance, user_id) do
         {:ok, %{status: "denied"}} ->
           {:error, :denied}
 
         {:ok, _user} ->
-          case Athanors.get(athanor_id) do
+          case Athanors.get(instance, athanor_id) do
             {:ok, %{owner_user_id: ^user_id, status: "active"}} ->
-              {:ok, continuation_context(user_id, athanor_id, origin)}
+              {:ok, continuation_context(instance, user_id, athanor_id, origin)}
 
             {:ok, %{owner_user_id: ^user_id}} ->
               {:error, :archived}
@@ -375,8 +375,9 @@ defmodule Sanctum.Tenancy do
   defp stored_origin(_origin), do: {:error, :no_origin}
 
   # The one site that builds a person's continuation context.
-  defp continuation_context(user_id, athanor_id, origin) do
+  defp continuation_context(instance, user_id, athanor_id, origin) do
     Context.build(
+      instance: instance,
       user_id: user_id,
       athanor_id: athanor_id,
       permissions: Sanctum.Atoms.person_permissions(),
@@ -413,13 +414,13 @@ defmodule Sanctum.Tenancy do
   token, a schedule about to fire — so a store that cannot answer FAILS
   CLOSED: the firing is refused and the sender's own retry asks again.
   """
-  @spec channel_active?(String.t() | nil, String.t() | nil) :: boolean()
-  def channel_active?(athanor_id, created_by) do
-    athanor_active?(athanor_id) and creator_not_denied?(created_by)
+  @spec channel_active?(Prima.Instance.t(), String.t() | nil, String.t() | nil) :: boolean()
+  def channel_active?(instance, athanor_id, created_by) do
+    athanor_active?(instance, athanor_id) and creator_not_denied?(instance, created_by)
   end
 
-  defp athanor_active?(athanor_id) when is_binary(athanor_id) and athanor_id != "" do
-    case Athanors.get(athanor_id) do
+  defp athanor_active?(instance, athanor_id) when is_binary(athanor_id) and athanor_id != "" do
+    case Athanors.get(instance, athanor_id) do
       {:ok, %{status: status}} ->
         status == "active"
 
@@ -436,13 +437,13 @@ defmodule Sanctum.Tenancy do
     end
   end
 
-  defp athanor_active?(_), do: false
+  defp athanor_active?(_instance, _), do: false
 
-  defp creator_not_denied?(user_id) when is_binary(user_id) do
+  defp creator_not_denied?(instance, user_id) when is_binary(user_id) do
     if synthetic_principal?(user_id) do
       true
     else
-      case Users.get(user_id) do
+      case Users.get(instance, user_id) do
         {:ok, %{status: "denied"}} ->
           false
 
@@ -463,10 +464,10 @@ defmodule Sanctum.Tenancy do
     end
   end
 
-  defp creator_not_denied?(_), do: false
+  defp creator_not_denied?(_instance, _), do: false
 
   # The server's own principals, declared once: `system` (the default of
-  # `Sanctum.Context.internal/1`), `_seed` (`Sanctum.Provisioning.seed_ctx/1`)
+  # `Sanctum.Context.internal/1`), `_seed` (`Sanctum.Provisioning.seed_ctx/2`)
   # and `webhook:<slug>` (a webhook's own context, `Sanctum.Caller`).
   @synthetic_principals ["system", "_seed"]
 
@@ -475,7 +476,7 @@ defmodule Sanctum.Tenancy do
   and context ids that are no person and have no `users` row: `system`,
   `_seed` and `webhook:<slug>`. They are never denied. Any other id names
   a person only through a row; one with no row names nobody, and stands
-  on nothing (`channel_active?/2`, `resolve_status/2`, `revalidate/1`).
+  on nothing (`channel_active?/3`, `resolve_status/2`, `revalidate/1`).
   """
   @spec synthetic_principal?(term()) :: boolean()
   def synthetic_principal?(id) when is_binary(id),
@@ -490,14 +491,15 @@ defmodule Sanctum.Tenancy do
 
   Returns false on a failed read; capability checks fail closed.
   """
-  @spec platform_admin?(String.t() | map() | nil) :: boolean()
-  def platform_admin?(user_id) when is_binary(user_id) do
-    case Users.get(user_id) do
-      {:ok, user} -> platform_admin?(user)
+  @spec platform_admin?(Prima.Instance.t(), String.t() | map() | nil) :: boolean()
+  def platform_admin?(instance, user_id) when is_binary(user_id) do
+    case Users.get(instance, user_id) do
+      {:ok, user} -> platform_admin?(instance, user)
       {:error, _} -> false
     end
   end
 
-  def platform_admin?(%{status: "active", platform_admin_at: %DateTime{}}), do: true
-  def platform_admin?(_user), do: false
+  def platform_admin?(_instance, %{status: "active", platform_admin_at: %DateTime{}}), do: true
+  def platform_admin?(_instance, _user), do: false
+
 end

@@ -9,7 +9,7 @@ defmodule Sanctum.Providers.Door do
   The entry's kind is read from its value (`entry_for/2`): `*` is the
   wildcard, a person identifier (`per_…`) an identifier, a person's own
   id (`usr_…`) a person, and a handle (`@name`) the identifier the
-  registry answers for it (`Sanctum.Handle.identifier/1`), resolved
+  registry answers for it (`Sanctum.Handle.identifier/2`), resolved
   before anything is written and written as an identifier entry labelled
   with the handle. The entry keeps the identifier, so a handle the
   registry later gives someone else moves no access; `list` shows the
@@ -27,11 +27,11 @@ defmodule Sanctum.Providers.Door do
   allow never names a person's own id.
   `deny` writes a sticky exclusion of a person or an identifier, ejects
   the person when they are already known
-  (`Sanctum.Tenancy.Users.deny/1`) and withdraws the invitations the
+  (`Sanctum.Tenancy.Users.deny/2`) and withdraws the invitations the
   identifier holds in shared threads either way
-  (`Sanctum.SharedThreads.withdraw_identifier/1`); `remove` deletes an entry — and,
+  (`Sanctum.SharedThreads.withdraw_identifier/2`); `remove` deletes an entry — and,
   when it was an allow, ejects everyone the door would now refuse
-  (`Sanctum.Door.reconcile/0`), which is the only way `*` is covered,
+  (`Sanctum.Door.reconcile/1`), which is the only way `*` is covered,
   since it names nobody; `list` shows the door; `requests` what is
   waiting on the operator — an identifier someone invited into a thread, or one whose
   sign-in the door refused; `resolve` approves or drops one. `list` also
@@ -39,7 +39,7 @@ defmodule Sanctum.Providers.Door do
 
   `mark_admin` makes another person of this CYFR a platform administrator
   and writes their identifier's allow; `clear_admin` takes the mark away,
-  never the last one (`Sanctum.Tenancy.Users.mark_platform_admin/2`,
+  never the last one (`Sanctum.Tenancy.Users.mark_platform_admin/3`,
   `clear_platform_admin/2`). Each is a sensitive change
   (`platform_admin_marking`): the administrator's fresh confirmation names
   the person (`Sanctum.Consent.Authz.confirm/3`).
@@ -169,42 +169,42 @@ defmodule Sanctum.Providers.Door do
     )
   end
 
-  def handle(%Context{}, %{"action" => "list"}) do
-    entries = Store.list()
+  def handle(%Context{instance: instance}, %{"action" => "list"}) do
+    entries = Store.list(instance)
 
     {:ok,
      %{
-       entries: Enum.map(entries, &render/1),
+       entries: Enum.map(entries, &render(instance, &1)),
        count: length(entries),
-       admins: Enum.map(Users.platform_admins(), &admin/1)
+       admins: Enum.map(Users.platform_admins(instance), &admin/1)
      }}
   end
 
-  def handle(%Context{}, %{"action" => "requests"}) do
-    requests = Store.requests()
-    {:ok, %{requests: Enum.map(requests, &render/1), count: length(requests)}}
+  def handle(%Context{instance: instance}, %{"action" => "requests"}) do
+    requests = Store.requests(instance)
+    {:ok, %{requests: Enum.map(requests, &render(instance, &1)), count: length(requests)}}
   end
 
   def handle(%Context{} = ctx, %{"action" => "allow", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- entry_for(value, "allow") do
-      case Store.allow(kind, value, ctx.user_id, note: Map.get(args, "note"), label: label) do
+    with {:ok, kind, value, label} <- entry_for(ctx.instance, value, "allow") do
+      case Store.allow(ctx.instance, kind, value, ctx.user_id, note: Map.get(args, "note"), label: label) do
         {:ok, entry} ->
-          Sanctum.Notify.allowlist_changed()
+          Sanctum.Notify.allowlist_changed(ctx.instance)
 
           # A person denied earlier may sign in again and their own athanor
           # reopens; the thread seats the deny removed stay removed — a
           # thread's people add them again. Said in the result, not left to guess.
-          case denied_users(kind, value) do
+          case denied_users(ctx.instance, kind, value) do
             {:ok, restored} ->
-              failed = refused(restored, &Users.allow/1)
+              failed = refused(restored, &Users.allow(ctx.instance, &1))
 
               partial(
                 failed,
                 restored,
                 "Sign-in is allowed",
                 @not_restored,
-                with_restore_note(render(entry), restored)
+                with_restore_note(render(ctx.instance, entry), restored)
               )
 
             {:error, :unavailable} ->
@@ -222,21 +222,21 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "deny", "value" => value} = args)
       when is_binary(value) do
-    with {:ok, kind, value, label} <- entry_for(value, "deny") do
-      case Store.deny(kind, value, ctx.user_id, note: Map.get(args, "note"), label: label) do
+    with {:ok, kind, value, label} <- entry_for(ctx.instance, value, "deny") do
+      case Store.deny(ctx.instance, kind, value, ctx.user_id, note: Map.get(args, "note"), label: label) do
         {:ok, entry} ->
-          Sanctum.Notify.allowlist_changed()
+          Sanctum.Notify.allowlist_changed(ctx.instance)
 
           # An identifier nobody here holds can still hold invitations in
-          # shared threads. `Users.deny/1` withdraws them for a person it
+          # shared threads. `Users.deny/2` withdraws them for a person it
           # knows; for an identifier it does not, this is the whole eject.
-          with {:ok, denied} <- known_users(kind, value),
-               {:ok, withdrawn} <- withdraw_pending(kind, value) do
-            failed = refused(denied, &Users.deny/1)
+          with {:ok, denied} <- known_users(ctx.instance, kind, value),
+               {:ok, withdrawn} <- withdraw_pending(ctx.instance, kind, value) do
+            failed = refused(denied, &Users.deny(ctx.instance, &1))
             ejected = length(denied) - length(failed)
 
             rendered =
-              render(entry)
+              render(ctx.instance, entry)
               |> Map.put(:ejected, ejected)
               |> Map.put(:invites_withdrawn, withdrawn)
 
@@ -263,31 +263,31 @@ defmodule Sanctum.Providers.Door do
     end
   end
 
-  def handle(%Context{}, %{"action" => "remove", "id" => id}) when is_binary(id) do
+  def handle(%Context{instance: instance}, %{"action" => "remove", "id" => id}) when is_binary(id) do
     # What follows the removal is decided by the entry as it stood when it
     # was removed, read in the removal's own transaction.
-    with {:ok, entry} <- Store.remove(id) do
+    with {:ok, entry} <- Store.remove(instance, id) do
       # Removing a deny is letting the person back through: undo what the
       # deny did to their account, exactly as `allow` does — otherwise they
       # stay `denied` with no entry left to explain why.
       restored =
         if entry.effect == "deny",
-          do: denied_users(entry.kind, entry.value),
+          do: denied_users(instance, entry.kind, entry.value),
           else: {:ok, []}
 
       # Removing an allow is closing the door on whoever it admitted, and the
       # credentials it issued would otherwise outlive it by their whole TTL.
-      # `Door.reconcile/0` re-asks the door about everyone rather than guess
+      # `Door.reconcile/1` re-asks the door about everyone rather than guess
       # which entry admitted whom — the only way `*` is covered, since it
       # names nobody. Standing is untouched: this closes a door, it does not
       # deny a person.
-      {:ok, ejected} = if entry.effect == "allow", do: Door.reconcile(), else: {:ok, 0}
+      {:ok, ejected} = if entry.effect == "allow", do: Door.reconcile(instance), else: {:ok, 0}
 
-      Sanctum.Notify.allowlist_changed()
+      Sanctum.Notify.allowlist_changed(instance)
 
       case restored do
         {:ok, restored} ->
-          failed = refused(restored, &Users.allow/1)
+          failed = refused(restored, &Users.allow(instance, &1))
 
           partial(
             failed,
@@ -310,12 +310,12 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => "resolve", "id" => id, "decision" => decision})
       when is_binary(id) and decision in ["allow", "reject"] do
-    result = Store.resolve(id, String.to_existing_atom(decision), ctx.user_id)
-    Sanctum.Notify.allowlist_changed()
+    result = Store.resolve(ctx.instance, id, String.to_existing_atom(decision), ctx.user_id)
+    Sanctum.Notify.allowlist_changed(ctx.instance)
 
     case result do
       {:ok, entry} ->
-        {:ok, render(entry)}
+        {:ok, render(ctx.instance, entry)}
 
       :ok ->
         {:ok, %{id: id, rejected: true}}
@@ -327,7 +327,7 @@ defmodule Sanctum.Providers.Door do
 
   def handle(%Context{} = ctx, %{"action" => action, "person" => value})
       when action in ["mark_admin", "clear_admin"] and is_binary(value) do
-    with {:ok, user} <- person_for(value),
+    with {:ok, user} <- person_for(ctx.instance, value),
          :ok <-
            Authz.confirm(ctx, :platform_admin_marking, %{
              operation: "door." <> action,
@@ -336,13 +336,13 @@ defmodule Sanctum.Providers.Door do
            }) do
       result =
         case action do
-          "mark_admin" -> Users.mark_platform_admin(user, ctx.user_id)
-          "clear_admin" -> Users.clear_platform_admin(user, ctx.user_id)
+          "mark_admin" -> Users.mark_platform_admin(ctx.instance, user, ctx.user_id)
+          "clear_admin" -> Users.clear_platform_admin(ctx.instance, user, ctx.user_id)
         end
 
       case result do
         {:ok, row} ->
-          Sanctum.Notify.allowlist_changed()
+          Sanctum.Notify.allowlist_changed(ctx.instance)
           {:ok, %{user_id: row.id, platform_admin: not is_nil(row.platform_admin_at)}}
 
         {:error, reason} ->
@@ -379,7 +379,7 @@ defmodule Sanctum.Providers.Door do
     })
   end
 
-  # `transition` (`Users.deny/1` or `Users.allow/1`) run for each person,
+  # `transition` (`Users.deny/2` or `Users.allow/2`) run for each person,
   # answering the ones it refused, each with its refusal.
   defp refused(people, transition) do
     for user <- people,
@@ -416,27 +416,27 @@ defmodule Sanctum.Providers.Door do
 
   # Every invitation the identifier still holds, withdrawn once; the count
   # is what a pending seat cost.
-  defp withdraw_pending("identifier", value) do
-    case Sanctum.SharedThreads.withdraw_identifier(value) do
+  defp withdraw_pending(instance, "identifier", value) do
+    case Sanctum.SharedThreads.withdraw_identifier(instance, value) do
       {:ok, count} -> {:ok, count}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
-  defp withdraw_pending(_kind, _value), do: {:ok, 0}
+  defp withdraw_pending(_instance, _kind, _value), do: {:ok, 0}
 
   # The people an entry names here, or `{:error, :unavailable}` when they
   # could not be read: never none for a read that failed.
-  defp known_users("person", value), do: people(Users.get(value))
-  defp known_users("identifier", value), do: people(Users.get_by_identifier(value))
-  defp known_users(_kind, _value), do: {:ok, []}
+  defp known_users(instance, "person", value), do: people(Users.get(instance, value))
+  defp known_users(instance, "identifier", value), do: people(Users.get_by_identifier(instance, value))
+  defp known_users(_instance, _kind, _value), do: {:ok, []}
 
   defp people({:ok, user}), do: {:ok, [user]}
   defp people({:error, :not_found}), do: {:ok, []}
   defp people({:error, _unanswered}), do: {:error, :unavailable}
 
-  defp denied_users(kind, value) do
-    with {:ok, people} <- known_users(kind, value),
+  defp denied_users(instance, kind, value) do
+    with {:ok, people} <- known_users(instance, kind, value),
          do: {:ok, Enum.filter(people, &(&1.status == "denied"))}
   end
 
@@ -444,12 +444,12 @@ defmodule Sanctum.Providers.Door do
   # of the registry first, and only its answer's identifier is written:
   # the resolution writes nothing, so a call stopped before the write
   # leaves no entry.
-  defp entry_for("@" <> handle, _effect) do
-    with {:ok, identifier} <- Sanctum.Handle.identifier(handle),
+  defp entry_for(instance, "@" <> handle, _effect) do
+    with {:ok, identifier} <- Sanctum.Handle.identifier(instance, handle),
          do: {:ok, "identifier", identifier, handle}
   end
 
-  defp entry_for(value, effect) do
+  defp entry_for(_instance, value, effect) do
     with {:ok, kind} <- kind_for(value, effect), do: {:ok, kind, value, nil}
   end
 
@@ -491,12 +491,12 @@ defmodule Sanctum.Providers.Door do
 
   # A person of this CYFR, by their id, their account's identifier or the
   # name they hold here.
-  defp person_for(value) do
+  defp person_for(instance, value) do
     found =
       cond do
-        Prima.PersonId.person?(value) -> Users.get(value)
-        Prima.Identity.Encoding.identifier?(value) -> Users.get_by_identifier(value)
-        String.starts_with?(value, "@") -> Users.get_by_namespace(String.trim_leading(value, "@"))
+        Prima.PersonId.person?(value) -> Users.get(instance, value)
+        Prima.Identity.Encoding.identifier?(value) -> Users.get_by_identifier(instance, value)
+        String.starts_with?(value, "@") -> Users.get_by_namespace(instance, String.trim_leading(value, "@"))
         true -> :unread
       end
 
@@ -575,8 +575,8 @@ defmodule Sanctum.Providers.Door do
 
   # The label is a key only when the entry was made from a handle; a name
   # only when one is known.
-  defp render(entry) do
-    holder = held(entry.kind, entry.value)
+  defp render(instance, entry) do
+    holder = held(instance, entry.kind, entry.value)
 
     %{
       id: entry.id,
@@ -592,7 +592,7 @@ defmodule Sanctum.Providers.Door do
     |> then(&if(is_binary(entry.label), do: Map.put(&1, :label, entry.label), else: &1))
     |> known(:name, entry.label || namespace(holder))
     |> known(:person, denied_person(entry, holder))
-    |> known(:asked_by_name, asker_name(entry))
+    |> known(:asked_by_name, asker_name(instance, entry))
   end
 
   # The person a deny names, by their id, when this CYFR holds them.
@@ -608,14 +608,14 @@ defmodule Sanctum.Providers.Door do
 
   # The person an entry names, by their id or their account's identifier,
   # as this CYFR holds them.
-  defp held("person", user_id), do: Users.get(user_id)
-  defp held("identifier", identifier), do: Users.get_by_identifier(identifier)
-  defp held(_kind, _value), do: nil
+  defp held(instance, "person", user_id), do: Users.get(instance, user_id)
+  defp held(instance, "identifier", identifier), do: Users.get_by_identifier(instance, identifier)
+  defp held(_instance, _kind, _value), do: nil
 
   # A request is asked by a member, by their id, or by the refused account
   # itself, whose name the entry already carries.
-  defp asker_name(%{requested_by: "usr_" <> _ = user_id}), do: namespace(Users.get(user_id))
-  defp asker_name(_entry), do: nil
+  defp asker_name(instance, %{requested_by: "usr_" <> _ = user_id}), do: namespace(Users.get(instance, user_id))
+  defp asker_name(_instance, _entry), do: nil
 
   defp namespace({:ok, %{namespace: name}}) when is_binary(name) and name != "", do: name
   defp namespace(_unnamed), do: nil

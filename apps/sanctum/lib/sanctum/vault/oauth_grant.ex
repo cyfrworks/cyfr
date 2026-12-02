@@ -5,7 +5,7 @@ defmodule Sanctum.Vault.OAuthGrant do
   @moduledoc """
   The initial OAuth authorization for a vault entry — entry-keyed,
   never reagent-keyed. `authorize_url/2` starts a browser grant for a
-  new or existing `kind: "oauth"` vault entry; `complete/3` (driven by
+  new or existing `kind: "oauth"` vault entry; `complete/4` (driven by
   the callback route) exchanges the code and seals the token bundle into
   the entry's material.
 
@@ -36,7 +36,7 @@ defmodule Sanctum.Vault.OAuthGrant do
   when it names none; an answer naming a scope the grant did not ask for
   writes nothing.
 
-  `complete/3` runs with no browser Context:
+  `complete/4` runs with no browser Context:
   proof-of-initiation is the single-use 256-bit `state`
   (delete-on-read, 2-minute TTL) plus the server-held PKCE verifier, and
   the interactive-class check happened at `authorize_url/2` when the
@@ -46,7 +46,7 @@ defmodule Sanctum.Vault.OAuthGrant do
   never from a tenant named in a row it reads — and that standing is read
   again before the credential is written: a session-backed context is
   revalidated (`Sanctum.Caller.revalidate_session/1`), anything else is
-  held to the channel rule (`Sanctum.Tenancy.channel_active?/2`). A grant
+  held to the channel rule (`Sanctum.Tenancy.channel_active?/3`). A grant
   a paired device started is written in a transaction that holds the
   device's client and certificate (`Sanctum.Issuance.device_hold/1`), so a
   revocation that commits after that revalidation writes nothing either.
@@ -102,7 +102,7 @@ defmodule Sanctum.Vault.OAuthGrant do
     # start without one is refused for it, never confirmed first.
     with {:ok, :interactive} <- Authz.authorize_interactive(ctx),
          {:ok, target} <- resolve_target(ctx, params),
-         {:ok, creds} <- provider_creds(ctx.athanor_id, target.provider),
+         {:ok, creds} <- provider_creds(ctx.instance, ctx.athanor_id, target.provider),
          :ok <-
            Authz.confirm(ctx, :credential_entry, %{
              operation: "vault.authorize",
@@ -116,7 +116,7 @@ defmodule Sanctum.Vault.OAuthGrant do
       code_challenge =
         :crypto.hash(:sha256, code_verifier) |> Base.url_encode64(padding: false)
 
-      redirect_uri = redirect_uri()
+      redirect_uri = redirect_uri(ctx.instance)
 
       pending = %{
         target: target,
@@ -126,7 +126,7 @@ defmodule Sanctum.Vault.OAuthGrant do
         actor: Context.actor(ctx)
       }
 
-      Arca.Cache.put({:vault_oauth_pending, state}, pending, @pending_ttl_ms)
+      Arca.Cache.put({ctx.instance.id, :vault_oauth_pending, state}, pending, @pending_ttl_ms)
 
       # Provider-specific knobs go UNDER the parameters this server minted:
       # `extra_params` is caller data (an entry's stored endpoints), and
@@ -168,15 +168,15 @@ defmodule Sanctum.Vault.OAuthGrant do
   response naming a scope outside the request is `{:error,
   :scopes_not_requested}` and stores nothing.
   """
-  @spec complete(String.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def complete(state, code, redirect_uri) do
+  @spec complete(Prima.Instance.t(), String.t(), String.t(), String.t()) :: {:ok, map()} | {:error, term()}
+  def complete(instance, state, code, redirect_uri) do
     # Standing is read before the code is spent at the provider and again
     # after, since the exchange is an outbound round trip a revocation can
     # land inside.
-    with {:ok, pending} <- fetch_pending(state),
+    with {:ok, pending} <- fetch_pending(instance, state),
          :ok <- validate_redirect_uri(pending, redirect_uri),
          {:ok, _before} <- still_standing(pending),
-         {:ok, creds} <- provider_creds(pending.actor.athanor_id, pending.target.provider),
+         {:ok, creds} <- provider_creds(instance, pending.actor.athanor_id, pending.target.provider),
          {:ok, response} <- exchange(pending, creds, code, redirect_uri),
          {:ok, scopes} <- granted_scopes(pending.target.scopes, response),
          {:ok, standing} <- still_standing(pending),
@@ -187,7 +187,7 @@ defmodule Sanctum.Vault.OAuthGrant do
         "expires_at" => VaultOAuth.compute_expires_at(response["expires_in"])
       }
 
-      pending |> put_in([:target, :scopes], scopes) |> apply_grant(bundle, hold) |> unheld()
+      apply_grant(put_in(pending, [:target, :scopes], scopes), bundle, hold) |> unheld()
     end
   end
 
@@ -236,8 +236,8 @@ defmodule Sanctum.Vault.OAuthGrant do
 
   defp same_athanor(%Context{}, actor), do: channel(actor)
 
-  defp channel(%Prima.Actor{athanor_id: athanor_id, user_id: user_id}) do
-    if Sanctum.Tenancy.channel_active?(athanor_id, user_id),
+  defp channel(%Prima.Actor{instance: instance, athanor_id: athanor_id, user_id: user_id}) do
+    if Sanctum.Tenancy.channel_active?(instance, athanor_id, user_id),
       do: :ok,
       else: {:error, :unauthenticated}
   end
@@ -343,17 +343,17 @@ defmodule Sanctum.Vault.OAuthGrant do
 
   # `{:oauth_client_required, provider}` when the athanor holds no client
   # for the provider.
-  defp provider_creds(athanor_id, provider) do
-    Sanctum.ProviderCredentials.fetch_for_oauth(athanor_id, provider)
+  defp provider_creds(instance, athanor_id, provider) do
+    Sanctum.ProviderCredentials.fetch_for_oauth(instance, athanor_id, provider)
   end
 
   # ---------------------------------------------------------------------------
   # Exchange
   # ---------------------------------------------------------------------------
 
-  defp fetch_pending(state) do
+  defp fetch_pending(instance, state) do
     # Consume state atomically so replayed or concurrent callbacks fail.
-    case Arca.Cache.take({:vault_oauth_pending, state}) do
+    case Arca.Cache.take({instance.id, :vault_oauth_pending, state}) do
       {:ok, pending} -> {:ok, pending}
       :miss -> {:error, :unknown_state}
     end
@@ -434,13 +434,13 @@ defmodule Sanctum.Vault.OAuthGrant do
   # Applying the grant
   # ---------------------------------------------------------------------------
 
-  # A cipher fault (a missing or rotated keyring — `Cipher.encrypt/2`
+  # A cipher fault (a missing or rotated keyring — `Cipher.encrypt/3`
   # RAISES on those; its success type is `{:ok, binary}` only) at this
   # point is unrecoverable either way: the single-use authorization code
   # is already spent. It is answered as a refusal naming the cause, so the
   # operator reads why and the grant is never left half-applied.
-  defp seal(json, aad) do
-    Sanctum.Cipher.encrypt(json, aad)
+  defp seal(instance, json, aad) do
+    Sanctum.Cipher.encrypt(instance, json, aad)
   rescue
     e ->
       Logger.error(
@@ -455,7 +455,7 @@ defmodule Sanctum.Vault.OAuthGrant do
     aad = CipherAAD.vault_entry(actor.athanor_id, id, target.provider)
 
     with {:ok, json} <- Payload.encode_material(%{}, bundle),
-         {:ok, sealed} <- seal(json, aad) do
+         {:ok, sealed} <- seal(actor.instance, json, aad) do
       # The binding columns are known before the insert, so the digest
       # derived from them is too: the row lands complete rather than
       # existing for a moment with no cached digest. The tenant is the
@@ -494,7 +494,7 @@ defmodule Sanctum.Vault.OAuthGrant do
       aad = CipherAAD.vault_entry(actor.athanor_id, entry.id, entry.provider_hint)
 
       with {:ok, json} <- Payload.encode_material(fields, bundle),
-           {:ok, sealed} <- seal(json, aad) do
+           {:ok, sealed} <- seal(actor.instance, json, aad) do
         case commit_grant(actor, entry, target, sealed, hold) do
           {:ok, rebound} ->
             granted(pending, entry, target, rebound)
@@ -524,7 +524,7 @@ defmodule Sanctum.Vault.OAuthGrant do
           aad = CipherAAD.vault_entry(actor.athanor_id, entry.id, entry.provider_hint)
 
           with {:ok, json} <- Payload.encode_material(fields, bundle),
-               {:ok, sealed} <- seal(json, aad),
+               {:ok, sealed} <- seal(actor.instance, json, aad),
                {:ok, rebound} <- commit_grant(actor, entry, target, sealed, hold) do
             granted(pending, entry, target, rebound)
           end
@@ -594,7 +594,7 @@ defmodule Sanctum.Vault.OAuthGrant do
     aad = CipherAAD.vault_entry(actor.athanor_id, entry.id, entry.provider_hint)
 
     with sealed when is_binary(sealed) <- entry.sealed_payload,
-         {:ok, plaintext} <- Sanctum.Cipher.decrypt(sealed, aad),
+         {:ok, plaintext} <- Sanctum.Cipher.decrypt(actor.instance, sealed, aad),
          {:ok, %{"fields" => fields}} <- Payload.decode(plaintext) do
       {:ok, fields}
     else
@@ -632,7 +632,7 @@ defmodule Sanctum.Vault.OAuthGrant do
 
   defp broadcast(%{actor: actor}, entry_id, name, verb) do
     meta = Map.put(Sanctum.Vault.standing(actor, entry_id), :name, name)
-    Sanctum.Telemetry.vault_entry_changed(actor.athanor_id, entry_id, verb, meta)
+    Sanctum.Telemetry.vault_entry_changed(actor.instance, actor.athanor_id, entry_id, verb, meta)
   end
 
   @doc """
@@ -646,16 +646,16 @@ defmodule Sanctum.Vault.OAuthGrant do
   @doc """
   The `redirect_uri` this deployment registers with a provider.
 
-  Uses `Sanctum.oauth_return_address/0`: the browser address when the
+  Uses `Sanctum.oauth_return_address/1`: the browser address when the
   server has one, otherwise `http://localhost:<port>`, which a provider
   takes over plain HTTP where it likely refuses the private name. The
   callback needs its single-use state and no session, so it completes on
   the loopback listener under that name, in a browser on the server's
   own machine. Absolute either way — a provider cannot redirect to a path.
   """
-  @spec redirect_uri() :: String.t()
-  def redirect_uri do
-    Sanctum.oauth_return_address() <> callback_path()
+  @spec redirect_uri(Prima.Instance.t()) :: String.t()
+  def redirect_uri(instance) do
+    Sanctum.oauth_return_address(instance) <> callback_path()
   end
 
   defp decode_map(nil), do: %{}

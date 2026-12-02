@@ -6,14 +6,14 @@ defmodule Sanctum.DeviceCerts do
   Device certificates (`Prima.DeviceCert`, `cyfr-device-cert/v2`): this
   CYFR's own word that a device of a person's account is admitted here,
   issued and verified under its installation key
-  (`Sanctum.Cipher.installation_key/0`) and read by nothing else.
+  (`Sanctum.Cipher.installation_key/1`) and read by nothing else.
 
   ## Issuing
 
   `issue/3` signs a certificate for a paired client that is a key of its
   person's account, naming the client's `kid`, the account's identifier
   and the account head it is issued under, for the address of the entry
-  it is issued at as audience (`Sanctum.SignIn.audience/1`), valid `device_cert_seconds` from now, and
+  it is issued at as audience (`Sanctum.SignIn.audience/2`), valid `device_cert_seconds` from now, and
   records it on the client's row under the issuance fence
   (`Arca.DeviceCertificates.record/2`, `Arca.DirectoryHeads.fence!/2`): a
   head that is no longer the cached head of the person's account is
@@ -25,7 +25,7 @@ defmodule Sanctum.DeviceCerts do
 
   ## On a connection
 
-  `verify_connect/3` decides the proof a device sends on its channel,
+  `verify_connect/4` decides the proof a device sends on its channel,
   against the challenge the channel holds for that connection
   (`Prima.DeviceCert.Challenge`), by the challenge's purpose:
 
@@ -49,7 +49,7 @@ defmodule Sanctum.DeviceCerts do
 
   ## On every request
 
-  `verify_request/2` takes only a device context `verify_connect/3`
+  `verify_request/2` takes only a device context `verify_connect/4`
   produced, and a certificate for it: the one that context was
   established under (its credential deadline is the certificate's
   expiry), or, for the renewal exchange's context, the replacement the
@@ -57,7 +57,7 @@ defmodule Sanctum.DeviceCerts do
   without the proof of possession that context stands for. In order: the
   paired client the certificate names stands and holds the certificate's
   kid; the account it names is the client's person's, and its head is
-  read within freshness's policy (`Sanctum.IdentityFreshness.fresh?/2`),
+  read within freshness's policy (`Sanctum.IdentityFreshness.fresh?/3`),
   whose walk retires what a removed key or a recovery ends before
   anything else is read; the certificate is one this CYFR recorded for
   the client and still holds, and verifies under the installation key
@@ -71,7 +71,7 @@ defmodule Sanctum.DeviceCerts do
 
   This module verifies and builds no context: once a proof or a request
   verifies, the client's context is established by
-  `Sanctum.Caller.establish_device/2` from what was read here.
+  `Sanctum.Caller.establish_device/3` from what was read here.
 
   ## Verification bounds
 
@@ -115,7 +115,7 @@ defmodule Sanctum.DeviceCerts do
       refuses it; `:bad_signature` also for one this CYFR never recorded.
     * `:client_mismatch` — the certificate names another client, athanor,
       key or account than the paired-client row or the context, or the
-      context is not a device context `verify_connect/3` produced.
+      context is not a device context `verify_connect/4` produced.
     * `:revoked` — the paired client was revoked or removed, or the
       certificate revoked.
     * `:not_standing` — no such paired client here, a suspended one, the
@@ -189,29 +189,29 @@ defmodule Sanctum.DeviceCerts do
   Issue and record a certificate for the paired client `client` (its
   row, a key of its person's account: `kid` set) under the account head
   `head`, at `entry`, whose address is its audience (the module doc),
-  through the installation `via` (`Sanctum.Link.via/2`): the install row
+  through the installation `via` (`Sanctum.Link.via/3`): the install row
   it is recorded as issued through, so that removing the installation
   revokes it, or `nil` off the tunnel entry. Refusals: `:stale_head`,
   `:not_standing` (the client no longer stands, or `via` names no
   standing installation, `:none` among them), `:unavailable` (no entry
   among them), and the store's own.
   """
-  @spec issue(map(), String.t(), Sanctum.entry() | nil, String.t() | nil | :none) ::
+  @spec issue(Prima.Instance.t(), map(), String.t(), Sanctum.entry() | nil, String.t() | nil | :none) ::
           {:ok, DeviceCert.t()} | {:error, term()}
-  def issue(client, head, entry, via)
+  def issue(instance, client, head, entry, via)
 
-  def issue(_client, _head, _entry, :none), do: {:error, :not_standing}
+  def issue(_instance, _client, _head, _entry, :none), do: {:error, :not_standing}
 
-  def issue(
+  def issue(instance, 
         %{id: client_id, kid: kid, athanor_id: athanor_id, user_id: user_id} = client,
         head,
         entry,
         via
       )
       when is_binary(kid) and is_binary(head) and (is_nil(via) or is_binary(via)) do
-    with {:ok, identifier} <- Sanctum.Caller.holder_identity(user_id, :not_standing),
-         {:ok, seconds} <- cert_seconds(),
-         {:ok, home} <- Sanctum.SignIn.audience(entry),
+    with {:ok, identifier} <- Sanctum.Caller.holder_identity(instance, user_id, :not_standing),
+         {:ok, seconds} <- cert_seconds(instance),
+         {:ok, home} <- Sanctum.SignIn.audience(instance, entry),
          now = System.os_time(:millisecond),
          {:ok, unsigned} <-
            DeviceCert.new(
@@ -224,10 +224,10 @@ defmodule Sanctum.DeviceCerts do
              not_before: now,
              expires_at: now + seconds * 1_000
            ) do
-      {_public, private} = Sanctum.Cipher.installation_key()
+      {_public, private} = Sanctum.Cipher.installation_key(instance)
       certificate = DeviceCert.sign(unsigned, private)
 
-      with {:ok, _row} <- record(client, certificate, via), do: {:ok, certificate}
+      with {:ok, _row} <- record(instance, client, certificate, via), do: {:ok, certificate}
     else
       {:error, {reason, _field}} when reason in [:invalid_field, :missing_field] ->
         {:error, :unavailable}
@@ -237,15 +237,15 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  def issue(_client, _head, _entry, _via), do: {:error, :not_standing}
+  def issue(_instance, _client, _head, _entry, _via), do: {:error, :not_standing}
 
   # The certificate on the client's row, as signed: its JCS bytes and
   # their digest, under the member's live ownership, the person's lock and
   # the fence, and the client's lock.
-  defp record(client, %DeviceCert{} = certificate, via) do
+  defp record(instance, client, %DeviceCert{} = certificate, via) do
     bytes = Encoding.jcs!(DeviceCert.encode(certificate))
 
-    case Arca.DeviceCertificates.record(Prima.Actor.in_athanor(client.athanor_id), %{
+    case Arca.DeviceCertificates.record(Prima.Actor.in_athanor(instance, client.athanor_id), %{
            paired_client_id: client.id,
            user_id: client.user_id,
            identifier: certificate.identifier,
@@ -272,8 +272,8 @@ defmodule Sanctum.DeviceCerts do
   # A certificate's validity refuses a stale value: a store that cannot
   # answer it issues nothing, as a session is not issued on a window this
   # member cannot read.
-  defp cert_seconds do
-    case Arca.PlatformSettings.effective("device_cert_seconds") do
+  defp cert_seconds(instance) do
+    case Arca.PlatformSettings.effective(instance, "device_cert_seconds") do
       {:ok, seconds} when is_integer(seconds) and seconds > 0 ->
         {:ok, seconds}
 
@@ -302,18 +302,18 @@ defmodule Sanctum.DeviceCerts do
   to: the key the paired client the connection names stores, at any
   standing, when its `kid` is the one the certificate names. The source
   address's bound of the purpose's family is read first, counting
-  nothing, as `verify_connect/3` reads it. A client this CYFR does not
+  nothing, as `verify_connect/4` reads it. A client this CYFR does not
   hold, or one of another key, is `:unchallengeable`.
   """
-  @spec challenge_key(:connect | :renew, connection()) ::
+  @spec challenge_key(Prima.Instance.t(), :connect | :renew, connection()) ::
           {:ok, binary()}
           | {:error, :unchallengeable | {:rate_limited, non_neg_integer()} | :unavailable}
-  def challenge_key(purpose, %{client_id: client_id, certificate: %DeviceCert{} = cert} = conn)
+  def challenge_key(instance, purpose, %{client_id: client_id, certificate: %DeviceCert{} = cert} = conn)
       when purpose in [:connect, :renew] and is_binary(client_id) do
     family = if purpose == :connect, do: :device_connect, else: :device_verification
 
-    with :ok <- source_room(family, Map.get(conn, :source)) do
-      case Arca.PairedClients.list(Prima.Actor.in_athanor(cert.athanor), standing: :all) do
+    with :ok <- source_room(instance, family, Map.get(conn, :source)) do
+      case Arca.PairedClients.list(Prima.Actor.in_athanor(instance, cert.athanor), standing: :all) do
         {:ok, rows} ->
           case Enum.find(rows, &(&1.id == client_id)) do
             %{kid: kid, device_public_key: key} when kid == cert.kid and is_binary(key) ->
@@ -329,20 +329,20 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  def challenge_key(_purpose, _connection), do: {:error, :unchallengeable}
+  def challenge_key(_instance, _purpose, _connection), do: {:error, :unchallengeable}
 
   @doc """
   Decide the proof `proof` a device sent on its connection, against the
   challenge `challenge` the channel holds for it, by the challenge's
   purpose (the module doc). Answers the client's context, which
-  `Sanctum.Caller.establish_device/2` builds from what was verified here:
+  `Sanctum.Caller.establish_device/3` builds from what was verified here:
   `auth_method: :device`, its `client_id`, the person and athanor of the
   paired-client row, `origin: :interactive`, and, for a `connect`, the
   certificate's expiry as its credential deadline.
   """
-  @spec verify_connect(connection(), Proof.t() | map(), Challenge.t()) ::
+  @spec verify_connect(Prima.Instance.t(), connection(), Proof.t() | map(), Challenge.t()) ::
           {:ok, Context.t()} | {:error, refusal()}
-  def verify_connect(
+  def verify_connect(instance, 
         %{client_id: client_id, certificate: %DeviceCert{} = certificate} = connection,
         proof,
         %Challenge{purpose: :connect} = challenge
@@ -355,44 +355,44 @@ defmodule Sanctum.DeviceCerts do
     # spent one refuses with nothing verified and nothing counted.
     entry = Map.get(connection, :entry)
 
-    with :ok <- source_room(:device_connect, source) do
-      case connect_attribution(certificate, client_id, proof, challenge, entry, now) do
-        {:ok, row} -> attributed_connect(row, certificate, client_id, source, entry, now)
-        :not_the_clients -> unattributed_connect(certificate, client_id, source, entry, now)
-        {:unattributed, refused} -> unattributed(:device_connect, source, refused)
+    with :ok <- source_room(instance, :device_connect, source) do
+      case connect_attribution(instance, certificate, client_id, proof, challenge, entry, now) do
+        {:ok, row} -> attributed_connect(instance, row, certificate, client_id, source, entry, now)
+        :not_the_clients -> unattributed_connect(instance, certificate, client_id, source, entry, now)
+        {:unattributed, refused} -> unattributed(instance, :device_connect, source, refused)
         {:error, :unavailable} = unanswered -> unanswered
       end
     end
   end
 
-  def verify_connect(%{client_id: client_id} = connection, proof, %Challenge{purpose: :renew} = c)
+  def verify_connect(instance, %{client_id: client_id} = connection, proof, %Challenge{purpose: :renew} = c)
       when is_binary(client_id) do
     now = now_ms()
     source = Map.get(connection, :source)
 
     entry = Map.get(connection, :entry)
 
-    with :ok <- source_room(:device_verification, source) do
-      case renewal_attribution(c, client_id, proof, entry, now) do
-        {:ok, row} -> attributed_renewal(row, source, entry)
-        {:unattributed, refused} -> unattributed(:device_verification, source, refused)
+    with :ok <- source_room(instance, :device_verification, source) do
+      case renewal_attribution(instance, c, client_id, proof, entry, now) do
+        {:ok, row} -> attributed_renewal(instance, row, source, entry)
+        {:unattributed, refused} -> unattributed(instance, :device_verification, source, refused)
         {:error, :unavailable} = unanswered -> unanswered
       end
     end
   end
 
-  def verify_connect(_connection, _proof, _challenge), do: {:error, :proof_refused}
+  def verify_connect(_instance, _connection, _proof, _challenge), do: {:error, :proof_refused}
 
   # A connect is the named client's once its proof, made by the device key
   # the challenge names over the challenge held for it, shows that key is
   # the one the client's row stores. A proof or a challenge that fails
   # first is no one's, refused with its own word; one the client's row
   # does not stand behind is no one's either (`:not_the_clients`).
-  defp connect_attribution(certificate, client_id, proof, challenge, entry, now) do
-    with :ok <- held(challenge, client_id, certificate, entry),
+  defp connect_attribution(instance, certificate, client_id, proof, challenge, entry, now) do
+    with :ok <- held(instance, challenge, client_id, certificate, entry),
          :ok <- possession(proof, challenge, now),
          :ok <- names_client(certificate, %{client_id: client_id}) do
-      case attribution(certificate.athanor, client_id, challenge.device_key) do
+      case attribution(instance, certificate.athanor, client_id, challenge.device_key) do
         {:ok, row} -> {:ok, row}
         {:unattributed, _row_says} -> :not_the_clients
         {:error, :unavailable} -> {:error, :unavailable}
@@ -406,13 +406,13 @@ defmodule Sanctum.DeviceCerts do
   # and the installation first, so past either bound it is refused having
   # cost nothing more. Under them it is answered the word its certificate's
   # own check gives, as every connect is checked.
-  defp unattributed_connect(certificate, client_id, source, entry, now) do
-    case claim_unattributed(:device_connect, source) do
+  defp unattributed_connect(instance, certificate, client_id, source, entry, now) do
+    case claim_unattributed(instance, :device_connect, source) do
       {:error, {:rate_limited, _retry_after_ms}} = spent ->
         spent
 
       _counted ->
-        checked_request(certificate, %{client_id: client_id}, now,
+        checked_request(instance, certificate, %{client_id: client_id}, now,
           client_ip: source,
           entry: entry
         )
@@ -423,11 +423,11 @@ defmodule Sanctum.DeviceCerts do
   # checked, and counts only a failure: a paired device reconnecting is
   # no guess. The row read to attribute the connect only attributes it:
   # its standing is read again once the certificate is checked.
-  defp attributed_connect(row, certificate, client_id, source, entry, now) do
+  defp attributed_connect(instance, row, certificate, client_id, source, entry, now) do
     name = {:client, row.id}
 
-    with :ok <- device_bound(named_room(:device_connect, name)) do
-      case checked_request(certificate, %{client_id: client_id}, now,
+    with :ok <- device_bound(named_room(instance, :device_connect, name)) do
+      case checked_request(instance, certificate, %{client_id: client_id}, now,
              client_ip: source,
              entry: entry
            ) do
@@ -439,7 +439,7 @@ defmodule Sanctum.DeviceCerts do
           unanswered
 
         {:error, refused} ->
-          case device_bound(claim_named(:device_connect, name)) do
+          case device_bound(claim_named(instance, :device_connect, name)) do
             {:error, {:device_rate_limited, _retry_after_ms}} = spent -> spent
             _counted -> {:error, refused}
           end
@@ -450,10 +450,10 @@ defmodule Sanctum.DeviceCerts do
   # A renewal is the named client's once its proof shows the device key
   # the client's row stores; the certificate the device brought only
   # located the client.
-  defp renewal_attribution(%Challenge{} = challenge, client_id, proof, entry, now) do
-    with :ok <- renewal_held(challenge, client_id, entry),
+  defp renewal_attribution(instance, %Challenge{} = challenge, client_id, proof, entry, now) do
+    with :ok <- renewal_held(instance, challenge, client_id, entry),
          :ok <- possession(proof, challenge, now) do
-      attribution(challenge.athanor, client_id, challenge.device_key)
+      attribution(instance, challenge.athanor, client_id, challenge.device_key)
     else
       {:error, refused} -> {:unattributed, refused}
     end
@@ -462,13 +462,13 @@ defmodule Sanctum.DeviceCerts do
   # Counted against the client's own budget before anything more is read;
   # the account's head is read before the client again, so a walk that
   # retired the client is seen.
-  defp attributed_renewal(row, source, entry) do
-    with :ok <- device_bound(claim_named(:device_verification, {:client, row.id})),
-         {:ok, identifier} <- Sanctum.Caller.holder_identity(row.user_id, :not_standing),
-         :ok <- fresh(identifier),
-         {:ok, row} <- paired_client(row.athanor_id, row.user_id, row.id),
-         {:ok, standing} <- standing(row.user_id, row.athanor_id) do
-      established(row, standing, nil, identifier, client_ip: source, entry: entry)
+  defp attributed_renewal(instance, row, source, entry) do
+    with :ok <- device_bound(claim_named(instance, :device_verification, {:client, row.id})),
+         {:ok, identifier} <- Sanctum.Caller.holder_identity(instance, row.user_id, :not_standing),
+         :ok <- fresh(instance, identifier),
+         {:ok, row} <- paired_client(instance, row.athanor_id, row.user_id, row.id),
+         {:ok, standing} <- standing(instance, row.user_id, row.athanor_id) do
+      established(instance, row, standing, nil, identifier, client_ip: source, entry: entry)
     end
   end
 
@@ -476,10 +476,10 @@ defmodule Sanctum.DeviceCerts do
   # and whether `device_key`, which a verified proof was just made by, is
   # the key its row stores: only then is the attempt that client's.
   # Otherwise answers the refusal the row itself gives.
-  defp attribution(athanor_id, client_id, device_key)
+  defp attribution(instance, athanor_id, client_id, device_key)
        when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) and
               is_binary(device_key) do
-    case Arca.PairedClients.list(Prima.Actor.in_athanor(athanor_id), standing: :all) do
+    case Arca.PairedClients.list(Prima.Actor.in_athanor(instance, athanor_id), standing: :all) do
       {:ok, rows} ->
         case Enum.find(rows, &(&1.id == client_id)) do
           %{device_public_key: ^device_key} = row ->
@@ -500,26 +500,26 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  defp attribution(_athanor_id, _client_id, _device_key), do: {:unattributed, :not_standing}
+  defp attribution(_instance, _athanor_id, _client_id, _device_key), do: {:unattributed, :not_standing}
 
   # The challenge the channel holds for this connect: this CYFR's, for
   # this client, bound to the certificate's athanor and to the device key
   # whose kid the certificate names.
-  defp held(%Challenge{} = challenge, client_id, %DeviceCert{} = certificate, entry) do
-    if this_home?(challenge.home, entry) and challenge.client_id == client_id and
+  defp held(instance, %Challenge{} = challenge, client_id, %DeviceCert{} = certificate, entry) do
+    if this_home?(instance, challenge.home, entry) and challenge.client_id == client_id and
          challenge.athanor == certificate.athanor and
          Key.kid(challenge.device_key) == certificate.kid,
        do: :ok,
        else: {:error, :proof_refused}
   end
 
-  defp renewal_held(%Challenge{} = challenge, client_id, entry) do
-    if this_home?(challenge.home, entry) and challenge.client_id == client_id,
+  defp renewal_held(instance, %Challenge{} = challenge, client_id, entry) do
+    if this_home?(instance, challenge.home, entry) and challenge.client_id == client_id,
       do: :ok,
       else: {:error, :proof_refused}
   end
 
-  defp this_home?(home, entry), do: Sanctum.SignIn.audience(entry) == {:ok, home}
+  defp this_home?(instance, home, entry), do: Sanctum.SignIn.audience(instance, entry) == {:ok, home}
 
   defp possession(proof, %Challenge{} = challenge, now) do
     case Proof.verify(proof, challenge, now) do
@@ -535,7 +535,7 @@ defmodule Sanctum.DeviceCerts do
   @doc """
   Check `certificate` for a request of the device context `ctx` (the
   module doc): a `%Sanctum.Context{auth_method: :device}` that
-  `verify_connect/3` produced, or that an earlier call here answered.
+  `verify_connect/4` produced, or that an earlier call here answered.
   The certificate must be the one the context was established under (its
   credential deadline is the certificate's expiry), or, for the renewal
   exchange's context, which has none, the replacement the renewal issued.
@@ -552,7 +552,7 @@ defmodule Sanctum.DeviceCerts do
       when is_binary(client_id) do
     with :ok <- names_context(certificate, ctx),
          {:ok, %Context{user_id: user_id} = checked} <-
-           checked_request(certificate, ctx, now_ms(),
+           checked_request(ctx.instance, certificate, ctx, now_ms(),
              request_id: ctx.request_id,
              client_ip: ctx.client_ip,
              entry: ctx.entry
@@ -564,31 +564,31 @@ defmodule Sanctum.DeviceCerts do
   def verify_request(%DeviceCert{}, _not_a_device_context), do: {:error, :client_mismatch}
 
   # A certificate and the client it is presented for: the context's, or,
-  # inside `verify_connect/3` once the proof verified, the client the
+  # inside `verify_connect/4` once the proof verified, the client the
   # connection names. Private: a certificate alone proves nothing.
   #
   # The client's standing is read before the certificate is, so a revoked
   # or suspended client is told its standing ended whatever its
   # certificate's age; the account's head is read before the certificate's
   # row and the client again, so whatever its walk retires is seen.
-  defp checked_request(certificate, client, now, carried) do
+  defp checked_request(instance, certificate, client, now, carried) do
     with :ok <- names_client(certificate, client),
-         {:ok, row} <- certified_client(certificate),
-         {:ok, identifier} <- Sanctum.Caller.holder_identity(row.user_id, :not_standing),
+         {:ok, row} <- certified_client(instance, certificate),
+         {:ok, identifier} <- Sanctum.Caller.holder_identity(instance, row.user_id, :not_standing),
          :ok <- same(identifier, certificate.identifier),
-         :ok <- fresh(identifier),
-         {:ok, head} <- recorded(row, certificate),
-         {:ok, certificate} <- checked(certificate, head, Keyword.get(carried, :entry), now),
-         {:ok, row} <- paired_client(row.athanor_id, row.user_id, row.id),
-         {:ok, standing} <- standing(row.user_id, certificate.athanor) do
-      established(row, standing, certificate, identifier, carried)
+         :ok <- fresh(instance, identifier),
+         {:ok, head} <- recorded(instance, row, certificate),
+         {:ok, certificate} <- checked(instance, certificate, head, Keyword.get(carried, :entry), now),
+         {:ok, row} <- paired_client(instance, row.athanor_id, row.user_id, row.id),
+         {:ok, standing} <- standing(instance, row.user_id, certificate.athanor) do
+      established(instance, row, standing, certificate, identifier, carried)
     end
   end
 
   # The client the certificate names, at any standing, standing and
   # holding the certificate's kid.
-  defp certified_client(%DeviceCert{athanor: athanor_id, client_id: client_id, kid: kid}) do
-    case Arca.PairedClients.list(Prima.Actor.in_athanor(athanor_id), standing: :all) do
+  defp certified_client(instance, %DeviceCert{athanor: athanor_id, client_id: client_id, kid: kid}) do
+    case Arca.PairedClients.list(Prima.Actor.in_athanor(instance, athanor_id), standing: :all) do
       {:ok, rows} ->
         case Enum.find(rows, &(&1.id == client_id)) do
           nil ->
@@ -627,8 +627,8 @@ defmodule Sanctum.DeviceCerts do
   # The account's head within freshness's policy: a refresh walks the
   # entries after the cached head before it answers, so a key it removes
   # or a recovery has retired its bindings by now.
-  defp fresh(identifier) do
-    case Sanctum.IdentityFreshness.fresh?(identifier) do
+  defp fresh(instance, identifier) do
+    case Sanctum.IdentityFreshness.fresh?(instance, identifier) do
       {:ok, _head} -> :ok
       {:refused, :identity_stale} -> {:error, :identity_stale}
       {:refused, _gone} -> {:error, :not_standing}
@@ -639,10 +639,10 @@ defmodule Sanctum.DeviceCerts do
   # The head the certificate's own row names: the row this CYFR recorded
   # when it issued these bytes, read now, so one revoked since stands for
   # nothing and one never recorded here is no certificate of this CYFR's.
-  defp recorded(row, %DeviceCert{} = certificate) do
+  defp recorded(instance, row, %DeviceCert{} = certificate) do
     digest = Prima.Digest.sha256(Encoding.jcs!(DeviceCert.encode(certificate)))
 
-    case Arca.DeviceCertificates.list(Prima.Actor.in_athanor(row.athanor_id),
+    case Arca.DeviceCertificates.list(Prima.Actor.in_athanor(instance, row.athanor_id),
            paired_client_id: row.id,
            status: :all
          ) do
@@ -662,11 +662,11 @@ defmodule Sanctum.DeviceCerts do
   # The certificate under the installation key, for the address of the
   # entry it is presented at, at the head its row names, within its window.
   # An entry with no address refuses it as for another audience.
-  defp checked(certificate, head, entry, now) do
-    {public, _private} = Sanctum.Cipher.installation_key()
+  defp checked(instance, certificate, head, entry, now) do
+    {public, _private} = Sanctum.Cipher.installation_key(instance)
 
-    with {:ok, home} <- audience_at(entry),
-         {:ok, skew_ms} <- skew_ms() do
+    with {:ok, home} <- audience_at(instance, entry),
+         {:ok, skew_ms} <- skew_ms(instance) do
       case DeviceCert.verify(certificate, public,
              home: home,
              head: head,
@@ -692,8 +692,8 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  defp audience_at(entry) do
-    case Sanctum.SignIn.audience(entry) do
+  defp audience_at(instance, entry) do
+    case Sanctum.SignIn.audience(instance, entry) do
       {:ok, home} -> {:ok, home}
       {:error, :unavailable} -> {:error, :wrong_audience}
     end
@@ -702,8 +702,8 @@ defmodule Sanctum.DeviceCerts do
   # The clock tolerance, applied to a certificate's not-before alone. A
   # value the store cannot answer refuses the request: a certificate is
   # never accepted on a tolerance this member cannot read.
-  defp skew_ms do
-    case Arca.PlatformSettings.effective("clock_skew_seconds") do
+  defp skew_ms(instance) do
+    case Arca.PlatformSettings.effective(instance, "clock_skew_seconds") do
       {:ok, seconds} when is_integer(seconds) and seconds >= 0 ->
         {:ok, seconds * 1_000}
 
@@ -734,14 +734,14 @@ defmodule Sanctum.DeviceCerts do
   declared restore's) and for one this CYFR does not hold, and
   `:unavailable` when the store cannot answer.
   """
-  @spec paired_client(String.t(), String.t(), String.t()) ::
+  @spec paired_client(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, :revoked | :not_standing | :unavailable}
-  def paired_client(athanor_id, user_id, client_id)
+  def paired_client(instance, athanor_id, user_id, client_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(user_id) and
              is_binary(client_id) do
     filters = [user_id: user_id, standing: :all]
 
-    case Arca.PairedClients.list(Prima.Actor.in_athanor(athanor_id), filters) do
+    case Arca.PairedClients.list(Prima.Actor.in_athanor(instance, athanor_id), filters) do
       {:ok, rows} ->
         case Enum.find(rows, &(&1.id == client_id)) do
           nil -> {:error, :not_standing}
@@ -753,7 +753,7 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  def paired_client(_athanor_id, _user_id, _client_id), do: {:error, :not_standing}
+  def paired_client(_instance, _athanor_id, _user_id, _client_id), do: {:error, :not_standing}
 
   # Only an active device client that is a key of the account stands. A
   # suspended one is refused as a client whose standing ended, never as
@@ -775,16 +775,16 @@ defmodule Sanctum.DeviceCerts do
   (`platform_admin`) and stands for nothing in the athanor.
   `:not_standing` otherwise, `:unavailable` when the store cannot answer.
   """
-  @spec standing(String.t(), String.t()) ::
+  @spec standing(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, standing()} | {:error, :not_standing | :unavailable}
-  def standing(user_id, athanor_id) when is_binary(user_id) and is_binary(athanor_id) do
-    with {:ok, user} <- row(Sanctum.Tenancy.Users.get(user_id)),
+  def standing(instance, user_id, athanor_id) when is_binary(user_id) and is_binary(athanor_id) do
+    with {:ok, user} <- row(Sanctum.Tenancy.Users.get(instance, user_id)),
          :ok <- active(user),
-         {:ok, athanor} <- row(Sanctum.Tenancy.Athanors.get(athanor_id)),
+         {:ok, athanor} <- row(Sanctum.Tenancy.Athanors.get(instance, athanor_id)),
          :ok <- active(athanor),
          :ok <- owned(athanor, user_id) do
       {:ok,
-       %{user: user, athanor: athanor, platform_admin: Sanctum.Tenancy.platform_admin?(user)}}
+       %{user: user, athanor: athanor, platform_admin: Sanctum.Tenancy.platform_admin?(instance, user)}}
     end
   end
 
@@ -802,7 +802,7 @@ defmodule Sanctum.DeviceCerts do
   Whether the paired client a device context names still stands: its
   certificate's deadline not passed, the paired-client row active (a
   suspended one is `:not_standing`) and the person's standing in the
-  athanor (`standing/2`). For a grant decided under a paired device
+  athanor (`standing/3`). For a grant decided under a paired device
   (`Sanctum.Consent.Authz.authorize/3`) and for who can confirm
   (`Sanctum.Pairing.can_confirm?/1`). Any other context stands for no
   paired client.
@@ -814,8 +814,8 @@ defmodule Sanctum.DeviceCerts do
       )
       when is_binary(client_id) and is_binary(user_id) and is_binary(a) do
     with :ok <- within(ctx.credential_deadline),
-         {:ok, _row} <- paired_client(a, user_id, client_id),
-         {:ok, _standing} <- standing(user_id, a) do
+         {:ok, _row} <- paired_client(ctx.instance, a, user_id, client_id),
+         {:ok, _standing} <- standing(ctx.instance, user_id, a) do
       :ok
     end
   end
@@ -830,12 +830,12 @@ defmodule Sanctum.DeviceCerts do
       else: {:error, :not_standing}
   end
 
-  # The client's context, established by `Sanctum.Caller.establish_device/2`
+  # The client's context, established by `Sanctum.Caller.establish_device/3`
   # from what was verified here: the certificate (nil for a renewal, whose
   # certificate only located the client), the paired-client row, the
   # account it is a key of, and its person and athanor as just read, with
   # the connection's request correlation and address.
-  defp established(row, standing, certificate, identifier, carried) do
+  defp established(instance, row, standing, certificate, identifier, carried) do
     device = %{
       certificate: certificate,
       client: row,
@@ -847,7 +847,7 @@ defmodule Sanctum.DeviceCerts do
 
     # The rows were read as standing just now; establish refusing them is
     # a standing that no longer reads as one.
-    case Sanctum.Caller.establish_device(device, carried) do
+    case Sanctum.Caller.establish_device(instance, device, carried) do
       {:ok, ctx} -> {:ok, ctx}
       {:error, _refused} -> {:error, :not_standing}
     end
@@ -857,17 +857,17 @@ defmodule Sanctum.DeviceCerts do
   # Verification bounds
   # ---------------------------------------------------------------------------
 
-  defp source_room(family, source) do
+  defp source_room(instance, family, source) do
     key = source_key(source)
 
     with :ok <- node_room({family, :source, key}, @source_cap) do
-      cell_room(bucket(family, :source), key, @source_cap)
+      cell_room(instance, bucket(family, :source), key, @source_cap)
     end
   end
 
-  defp named_room(family, {kind, id}) do
+  defp named_room(instance, family, {kind, id}) do
     with :ok <- node_room({family, kind, id}, @name_cap) do
-      cell_room(bucket(family, kind), id, @name_cap)
+      cell_room(instance, bucket(family, kind), id, @name_cap)
     end
   end
 
@@ -878,8 +878,8 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  defp cell_room(bucket, key, cap) do
-    case Arca.RequestRateWindows.check(Prima.Actor.system(), bucket, key, cap, @window_ms) do
+  defp cell_room(instance, bucket, key, cap) do
+    case Arca.RequestRateWindows.check(Prima.Actor.system(instance), bucket, key, cap, @window_ms) do
       :ok -> :ok
       {:error, {:rate_limited, retry_after_ms}} -> {:error, {:rate_limited, retry_after_ms}}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -888,29 +888,29 @@ defmodule Sanctum.DeviceCerts do
 
   # A proven client's own budget. Only a client an attempt proved reaches
   # this node's table, so no caller chooses how many keys it holds.
-  defp claim_named(family, {:client, id}) when is_binary(id) do
+  defp claim_named(instance, family, {:client, id}) when is_binary(id) do
     with :ok <- on_node({family, :client, id}, @name_cap) do
-      in_cell(bucket(family, :client), id, @name_cap)
+      in_cell(instance, bucket(family, :client), id, @name_cap)
     end
   end
 
   # The source's and then the installation's bounds, this server's before
   # the CYFR's: past this server's installation count nothing more is
   # written, so a flood from many addresses writes at most the cap.
-  defp claim_unattributed(family, source) do
+  defp claim_unattributed(instance, family, source) do
     key = source_key(source)
 
     with :ok <- on_node({family, :source, key}, @source_cap),
          :ok <- on_node({family, :installation}, @installation_cap),
-         :ok <- in_cell(bucket(family, :source), key, @source_cap) do
-      in_cell(bucket(family, :installation), "installation", @installation_cap)
+         :ok <- in_cell(instance, bucket(family, :source), key, @source_cap) do
+      in_cell(instance, bucket(family, :installation), "installation", @installation_cap)
     end
   end
 
   # An attempt nothing attributed is counted and refused; one that finds
   # its bound spent says so.
-  defp unattributed(family, source, refusal) do
-    case claim_unattributed(family, source) do
+  defp unattributed(instance, family, source, refusal) do
+    case claim_unattributed(instance, family, source) do
       {:error, {:rate_limited, _retry_after_ms}} = spent -> spent
       _counted_or_unanswered -> {:error, refusal}
     end
@@ -939,8 +939,8 @@ defmodule Sanctum.DeviceCerts do
     end
   end
 
-  defp in_cell(bucket, key, cap) do
-    case Arca.RequestRateWindows.claim(Prima.Actor.system(), bucket, key, cap, @window_ms) do
+  defp in_cell(instance, bucket, key, cap) do
+    case Arca.RequestRateWindows.claim(Prima.Actor.system(instance), bucket, key, cap, @window_ms) do
       :ok -> :ok
       {:error, {:rate_limited, retry_after_ms}} -> {:error, {:rate_limited, retry_after_ms}}
       {:error, _unanswered} -> {:error, :unavailable}

@@ -48,8 +48,8 @@ defmodule Sanctum.Shares do
   name or material. A share answers only while it is active, its audience
   includes the person (everyone, or a person seated in an active shared
   thread, read now), the person is not its owner, the person and the owner stand
-  (`Sanctum.Caller.stands?/1`), and the source is active and attach-only.
-  `binding_facts/1` answers the source's facts for any active share to a
+  (`Sanctum.Caller.stands?/2`), and the source is active and attach-only.
+  `binding_facts/2` answers the source's facts for any active share to a
   boot's revision that has no person, and `administrator_shares/1` the
   shares to everyone of the platform administrator a first sign-in binds
   from.
@@ -177,7 +177,7 @@ defmodule Sanctum.Shares do
                verify: fn -> Authz.consume(ctx, {:credential_sharing, change}) end
              ) do
         Authz.consumed(ctx)
-        announce(ctx, :created, share.id)
+        announce(ctx.instance, ctx, :created, share.id)
         {:ok, owner_view(share, 0)}
       end
     end
@@ -217,7 +217,7 @@ defmodule Sanctum.Shares do
          :ok <- usage_days(days),
          {:ok, _share} <- Store.get(actor, share_id),
          {:ok, %{people: people, totals: totals}} <- Usage.usage(actor, share_id, days) do
-      names = people |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, display_name(&1)})
+      names = people |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, display_name(ctx.instance, &1)})
       people = Enum.map(people, &Map.put(&1, :display_name, names[&1.user_id]))
       {:ok, %{people: people, totals: totals}}
     end
@@ -269,7 +269,7 @@ defmodule Sanctum.Shares do
 
   defp write_audience(ctx, id, expected, audience) do
     with {:ok, _moved} <- Store.set_audience(Context.actor(ctx), id, expected, audience) do
-      announce(ctx, :audience, id)
+      announce(ctx.instance, ctx, :audience, id)
       {:ok, :changed}
     end
   end
@@ -291,7 +291,7 @@ defmodule Sanctum.Shares do
         {:ok, :unchanged}
       else
         with {:ok, _set} <- Store.set_caps(actor, id, caps.person_daily, caps.total_daily) do
-          announce(ctx, :caps, id)
+          announce(ctx.instance, ctx, :caps, id)
           {:ok, :changed}
         end
       end
@@ -313,7 +313,7 @@ defmodule Sanctum.Shares do
     with :ok <- owner(ctx),
          {:ok, %{blocked: blocked}} <-
            Store.revoke(Context.actor(ctx), share_id, Sanctum.Vault.blocked_profile_status()) do
-      announce(ctx, :revoked, share_id)
+      announce(ctx.instance, ctx, :revoked, share_id)
       {:ok, %{affected: blocked}}
     end
   end
@@ -339,10 +339,10 @@ defmodule Sanctum.Shares do
   def binding(%Context{} = ctx, share_id) when is_binary(share_id) do
     with :ok <- person(ctx),
          :ok <- recipient_stands(ctx),
-         {:ok, offered} <- source(share_id),
+         {:ok, offered} <- source(ctx.instance, share_id),
          :ok <- offered_to(ctx, offered),
-         :ok <- owner_stands(offered) do
-      view(offered)
+         :ok <- owner_stands(ctx.instance, offered) do
+      view(ctx.instance, offered)
     end
   end
 
@@ -367,7 +367,7 @@ defmodule Sanctum.Shares do
   def offered_with_use(%Context{} = ctx) do
     with {:ok, pairs} <- offered_pairs(ctx) do
       collect(pairs, fn {offered, view} ->
-        owner = Context.actor(owner_context(offered))
+        owner = Context.actor(owner_context(ctx.instance, offered))
 
         with {:ok, count} <- unavailable(Usage.used_today(owner, view.id, ctx.user_id)),
              do:
@@ -383,7 +383,7 @@ defmodule Sanctum.Shares do
     with :ok <- person(ctx),
          :ok <- recipient_stands(ctx),
          {:ok, rows} <- unavailable(Store.offered_to(Context.actor(ctx), [])) do
-      admitted(rows, &offered_to(ctx, &1))
+      admitted(ctx.instance, rows, &offered_to(ctx, &1))
     end
   end
 
@@ -397,13 +397,13 @@ defmodule Sanctum.Shares do
   The person's own standing is not read here: the caller is a first
   sign-in's walk, whose person stands by the sign-in that admitted it.
   A caller without that precondition reads `offered/1`, which holds the
-  person to `Sanctum.Caller.stands?/1` first.
+  person to `Sanctum.Caller.stands?/2` first.
   """
   @spec administrator_shares(Context.t()) :: {:ok, [binding_view()]} | {:error, term()}
   def administrator_shares(%Context{} = ctx) do
     with :ok <- person(ctx),
          {:ok, rows} <- unavailable(Store.administrator_shares(Context.actor(ctx))),
-         {:ok, pairs} <- admitted(rows, &not_own(ctx, &1)) do
+         {:ok, pairs} <- admitted(ctx.instance, rows, &not_own(ctx, &1)) do
       {:ok, Enum.map(pairs, &elem(&1, 1))}
     end
   end
@@ -420,11 +420,11 @@ defmodule Sanctum.Shares do
   Nothing is unsealed and no person is named: whose use it is, the
   attach path decides.
   """
-  @spec binding_facts(String.t()) :: {:ok, binding_facts()} | {:error, term()}
-  def binding_facts(share_id) when is_binary(share_id) do
-    with {:ok, offered} <- source(share_id),
+  @spec binding_facts(Prima.Instance.t(), String.t()) :: {:ok, binding_facts()} | {:error, term()}
+  def binding_facts(instance, share_id) when is_binary(share_id) do
+    with {:ok, offered} <- source(instance, share_id),
          :ok <- active(offered),
-         {:ok, view} <- view(offered) do
+         {:ok, view} <- view(instance, offered) do
       {:ok, Map.drop(view, [:id, :owner, :destination])}
     end
   end
@@ -485,13 +485,13 @@ defmodule Sanctum.Shares do
       when is_binary(share_id) and is_binary(approved_digest) and is_binary(method) do
     with :ok <- person(ctx),
          :ok <- recipient_stands(ctx),
-         {:ok, offered} <- source(share_id),
+         {:ok, offered} <- source(ctx.instance, share_id),
          :ok <- offered_to(ctx, offered),
-         :ok <- owner_stands(offered),
-         {:ok, view} <- view(offered),
+         :ok <- owner_stands(ctx.instance, offered),
+         {:ok, view} <- view(ctx.instance, offered),
          :ok <- same_digest(view.binding_digest, approved_digest),
          :ok <- inside(offered.source.destination, request) do
-      owner = owner_context(offered)
+      owner = owner_context(ctx.instance, offered)
 
       with {:ok, _counted} <- claim(owner, offered.share, ctx.user_id),
            {:ok, payload} <- unseal(owner, offered.source.id, approved_digest) do
@@ -505,16 +505,16 @@ defmodule Sanctum.Shares do
   every athanor, under the platform's system actor, naming no share and
   no person, for `Cyfr.RetentionScheduler`. Answers how many went.
   """
-  @spec sweep_usage() :: {:ok, non_neg_integer()} | {:error, term()}
-  def sweep_usage, do: Usage.sweep(Prima.Actor.system())
+  @spec sweep_usage(Prima.Instance.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def sweep_usage(instance), do: Usage.sweep(Prima.Actor.system(instance))
 
   @doc false
   # Announce `kind` for each share in `share_ids`, a change another
   # module's transaction made to the share's source: an entry's rebind,
   # rotation, revoke or delete (`Sanctum.Vault`), or a standing transition.
-  @spec announce_each(Context.t() | nil, kind(), [String.t()]) :: :ok
-  def announce_each(ctx, kind, share_ids) when kind in @kinds and is_list(share_ids) do
-    Enum.each(share_ids, &announce(ctx, kind, &1))
+  @spec announce_each(Prima.Instance.t(), Context.t() | nil, kind(), [String.t()]) :: :ok
+  def announce_each(instance, ctx, kind, share_ids) when kind in @kinds and is_list(share_ids) do
+    Enum.each(share_ids, &announce(instance, ctx, kind, &1))
   end
 
   # ---------------------------------------------------------------------------
@@ -525,8 +525,8 @@ defmodule Sanctum.Shares do
   # place it is built for a share. It projects a system actor of that
   # athanor alone, wider than a person's, and reads only the share's own
   # use rows and its source entry, for the person whose consent named it.
-  defp owner_context(%{share: share}),
-    do: Context.internal(athanor_id: share.athanor_id, scope: :athanor)
+  defp owner_context(instance, %{share: share}),
+    do: Context.internal(instance, athanor_id: share.athanor_id, scope: :athanor)
 
   # The claim is held to the audience the person was admitted under: a
   # revoke that landed after the share was read is waited for by the
@@ -590,22 +590,22 @@ defmodule Sanctum.Shares do
 
   defp owner_reader(%Context{} = ctx) do
     with :ok <- person(ctx) do
-      if Sanctum.Tenancy.Users.own_athanor?(ctx.user_id, ctx.athanor_id),
+      if Sanctum.Tenancy.Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id),
         do: :ok,
         else: {:error, :not_own_athanor}
     end
   end
 
   defp recipient_stands(ctx) do
-    case Sanctum.Caller.stands?(ctx.user_id) do
+    case Sanctum.Caller.stands?(ctx.instance, ctx.user_id) do
       {:ok, true} -> :ok
       {:ok, false} -> {:error, :denied}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
 
-  defp owner_stands(%{owner_user_id: owner}) do
-    case Sanctum.Caller.stands?(owner) do
+  defp owner_stands(instance, %{owner_user_id: owner}) do
+    case Sanctum.Caller.stands?(instance, owner) do
       {:ok, true} -> :ok
       {:ok, false} -> {:error, :owner_not_standing}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -614,8 +614,8 @@ defmodule Sanctum.Shares do
 
   # The share and its source by the id a binding names. An absent share is
   # not offered to anyone.
-  defp source(share_id) do
-    case Store.get_for_source(Prima.Actor.system(), share_id) do
+  defp source(instance, share_id) do
+    case Store.get_for_source(Prima.Actor.system(instance), share_id) do
       {:ok, offered} -> {:ok, offered}
       {:error, :not_found} -> {:error, :not_offered}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -652,13 +652,13 @@ defmodule Sanctum.Shares do
   # The offered rows `admit` holds for the person, each through the owner's
   # standing and the source's checks as `binding/2` makes them, beside its
   # view. A refusal leaves the share out; an outage fails the whole read.
-  defp admitted(rows, admit) do
+  defp admitted(instance, rows, admit) do
     rows
     |> Enum.reduce_while({:ok, []}, fn offered, {:ok, acc} ->
       result =
         with :ok <- admit.(offered),
-             :ok <- owner_stands(offered),
-             do: view(offered)
+             :ok <- owner_stands(instance, offered),
+             do: view(instance, offered)
 
       case result do
         {:ok, view} -> {:cont, {:ok, [{offered, view} | acc]}}
@@ -676,14 +676,14 @@ defmodule Sanctum.Shares do
   # or why it binds nothing: a source no longer active, and a row no share
   # could have named (not attach-only, of a kind no share offers, or with
   # binding columns that derive no digest), which is damage.
-  defp view(%{share: share, source: source, owner_user_id: owner}) do
+  defp view(instance, %{share: share, source: source, owner_user_id: owner}) do
     with :ok <- source_active(source),
          :ok <- source_held(source),
          {:ok, digest} <- derived_digest(source) do
       {:ok,
        %{
          id: share.id,
-         owner: display_name(owner),
+         owner: display_name(instance, owner),
          audience: share.audience,
          thread_id: share.thread_id,
          kind: source.kind,
@@ -888,7 +888,7 @@ defmodule Sanctum.Shares do
     }
   end
 
-  defp display_name(user_id), do: Sanctum.Tenancy.Users.display_name(user_id)
+  defp display_name(instance, user_id), do: Sanctum.Tenancy.Users.display_name(instance, user_id)
 
   defp decode_destination(text) when is_binary(text) do
     case Prima.Json.decode(text) do
@@ -912,11 +912,11 @@ defmodule Sanctum.Shares do
   # the telemetry catalog's source scan finds the family here and reads its
   # kinds from that list. The share, the kind and who acted travel; never
   # an entry, an audience or a value.
-  defp announce(ctx, kind, id) when kind in @kinds do
+  defp announce(instance, ctx, kind, id) when kind in @kinds do
     :telemetry.execute(
       [:cyfr, :sanctum, :share, kind],
       %{count: 1},
-      %{share_id: id, kind: kind, user_id: actor_id(ctx)}
+      %{instance: instance, share_id: id, kind: kind, user_id: actor_id(ctx)}
     )
   end
 

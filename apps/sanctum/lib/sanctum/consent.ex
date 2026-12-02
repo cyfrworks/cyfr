@@ -432,7 +432,7 @@ defmodule Sanctum.Consent do
         {:ok, %{revoked: []}}
 
       {:ok, ids} ->
-        Sanctum.Telemetry.consent_changed(ctx.athanor_id, source_ref)
+        Sanctum.Telemetry.consent_changed(ctx.instance, ctx.athanor_id, source_ref)
         {:ok, %{revoked: ids}}
 
       {:error, :no_athanor} ->

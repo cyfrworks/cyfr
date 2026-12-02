@@ -89,7 +89,7 @@ defmodule Sanctum.RegistryCredentials do
         }
         |> put_label(Keyword.get(opts, :label))
 
-      seal_and_store(user_id, registry, namespace_slug, credential, now)
+      seal_and_store(ctx.instance, user_id, registry, namespace_slug, credential, now)
     end
   end
 
@@ -103,9 +103,9 @@ defmodule Sanctum.RegistryCredentials do
   def get(%Context{} = ctx, registry, namespace_slug)
       when is_binary(registry) and is_binary(namespace_slug) do
     with {:ok, user_id} <- person(ctx) do
-      case Arca.RegistryTokenStorage.get(user_id, registry, namespace_slug) do
+      case Arca.RegistryTokenStorage.get(ctx.instance, user_id, registry, namespace_slug) do
         {:ok, row} ->
-          case unseal(row) do
+          case unseal(ctx.instance, row) do
             {:ok, credential} -> {:ok, credential}
             :corrupt -> {:error, :corrupt}
           end
@@ -130,10 +130,10 @@ defmodule Sanctum.RegistryCredentials do
   def delete_push_token(%Context{} = ctx, registry, namespace_slug, token)
       when is_binary(registry) and is_binary(namespace_slug) and is_binary(token) do
     with {:ok, user_id} <- person(ctx) do
-      case Arca.RegistryTokenStorage.get(user_id, registry, namespace_slug) do
+      case Arca.RegistryTokenStorage.get(ctx.instance, user_id, registry, namespace_slug) do
         {:ok, row} ->
-          if refused_token?(row, token) do
-            case Arca.RegistryTokenStorage.delete_if_unchanged(
+          if refused_token?(ctx.instance, row, token) do
+            case Arca.RegistryTokenStorage.delete_if_unchanged(ctx.instance, 
                    user_id,
                    registry,
                    namespace_slug,
@@ -156,8 +156,8 @@ defmodule Sanctum.RegistryCredentials do
     end
   end
 
-  defp refused_token?(row, token) do
-    case unseal(row) do
+  defp refused_token?(instance, row, token) do
+    case unseal(instance, row) do
       {:ok, %{token: stored}} -> Plug.Crypto.secure_compare(stored, token)
       :corrupt -> true
     end
@@ -174,13 +174,13 @@ defmodule Sanctum.RegistryCredentials do
           {:ok, [credential() | corrupt()]} | {:error, :unavailable | :forbidden}
   def list(%Context{} = ctx, registry) when is_binary(registry) do
     with {:ok, user_id} <- person(ctx) do
-      case Arca.RegistryTokenStorage.list(user_id, registry) do
+      case Arca.RegistryTokenStorage.list(ctx.instance, user_id, registry) do
         {:ok, rows} ->
           {:ok,
            rows
            |> Enum.sort_by(&{publisher_rank(&1.namespace_slug), &1.namespace_slug})
            |> Enum.map(fn row ->
-             case unseal(row) do
+             case unseal(ctx.instance, row) do
                {:ok, credential} -> credential
                :corrupt -> %{id: row.id, status: :corrupt}
              end
@@ -234,11 +234,11 @@ defmodule Sanctum.RegistryCredentials do
 
   # A keyring that cannot seal raises; it is the store being unable to
   # take the write, reported as such, and the token is not logged.
-  defp seal_and_store(user_id, registry, namespace_slug, credential, issued_at) do
+  defp seal_and_store(instance, user_id, registry, namespace_slug, credential, issued_at) do
     aad = CipherAAD.registry_token(user_id, registry, namespace_slug)
-    {:ok, ciphertext} = Sanctum.Cipher.encrypt(Jason.encode!(credential), aad)
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(instance, Jason.encode!(credential), aad)
 
-    case Arca.RegistryTokenStorage.put(%{
+    case Arca.RegistryTokenStorage.put(instance, %{
            user_id: user_id,
            registry: registry,
            namespace_slug: namespace_slug,
@@ -259,10 +259,10 @@ defmodule Sanctum.RegistryCredentials do
       {:error, :unavailable}
   end
 
-  defp unseal(row) do
+  defp unseal(instance, row) do
     aad = CipherAAD.registry_token(row.user_id, row.registry, row.namespace_slug)
 
-    with {:ok, value} <- Sanctum.Cipher.decrypt(row.credential_ciphertext, aad),
+    with {:ok, value} <- Sanctum.Cipher.decrypt(instance, row.credential_ciphertext, aad),
          {:ok, %{"type" => "push_token", "token" => token} = map}
          when is_binary(token) and token != "" <- Jason.decode(value) do
       credential =

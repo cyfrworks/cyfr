@@ -19,7 +19,7 @@ defmodule Sanctum.ApiKey do
   granted. Both live in the stored `scope` list: a tool's name
   always holds a `:` and a permission never does, and a name outside the
   permission vocabulary never reaches the key's context
-  (`context_from_metadata/1`), so only `admit_tool/2` reads the tools.
+  (`context_from_metadata/2`), so only `admit_tool/2` reads the tools.
 
   ## Usage
 
@@ -32,7 +32,7 @@ defmodule Sanctum.ApiKey do
         Sanctum.ApiKey.list(ctx)
 
       {:ok, %{name: "deploy", scope: [...]}} =
-        Sanctum.ApiKey.validate("cyfr_sk_...", client_ip: "192.168.1.10")
+        Sanctum.ApiKey.validate(instance, "cyfr_sk_...", client_ip: "192.168.1.10")
 
   ## Storage
 
@@ -189,7 +189,7 @@ defmodule Sanctum.ApiKey do
 
     # An unencodable allowlist must not become a key: `safe_encode/1`'s "[]"
     # fallback is fail-closed for `scope` (no permissions) but fail-OPEN
-    # here, because `validate/2` reads an empty allowlist as "no IP
+    # here, because `validate/3` reads an empty allowlist as "no IP
     # restriction" — the restriction the operator asked for would silently
     # not exist.
     with {:ok, allowlist_json} <- encode_allowlist(ip_allowlist) do
@@ -204,7 +204,7 @@ defmodule Sanctum.ApiKey do
         athanor_id: athanor_id
       }
 
-      store_key(attrs, Map.fetch!(opts, :expectation), key, name, scope_list, tools, now)
+      store_key(ctx.instance, attrs, Map.fetch!(opts, :expectation), key, name, scope_list, tools, now)
     end
   end
 
@@ -213,7 +213,7 @@ defmodule Sanctum.ApiKey do
   # The shape is checked here, not only that it encodes. `ip_allowed?/2`
   # matches binary entries only, and the MCP input validator checks
   # `type: array` without descending into `items`, so a key stored with
-  # `"ip_allowlist": [1, 2]` would raise on every later `validate/2`: a
+  # `"ip_allowlist": [1, 2]` would raise on every later `validate/3`: a
   # 500 on the authentication path and a key that can never be used.
   defp encode_allowlist(ip_allowlist) when is_list(ip_allowlist) do
     if Enum.all?(ip_allowlist, &is_binary/1) do
@@ -232,8 +232,8 @@ defmodule Sanctum.ApiKey do
   # locked and reread at the generations the context read, the athanor
   # still the creator's own and the credential the creator
   # holds still live (`Sanctum.Issuance`).
-  defp store_key(attrs, expectation, key, name, scope_list, tools, now) do
-    case Arca.ApiKeyStorage.create_key(attrs,
+  defp store_key(instance, attrs, expectation, key, name, scope_list, tools, now) do
+    case Arca.ApiKeyStorage.create_key(instance, attrs,
            lock: Sanctum.Issuance.lock(expectation),
            verify: Sanctum.Issuance.verify(expectation)
          ) do
@@ -325,9 +325,9 @@ defmodule Sanctum.ApiKey do
   end
 
   @doc "Revoke every live key a person created — part of denying them on this server."
-  @spec revoke_all_created_by(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def revoke_all_created_by(user_id) when is_binary(user_id) do
-    Arca.ApiKeyStorage.revoke_all_created_by(user_id)
+  @spec revoke_all_created_by(Prima.Instance.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def revoke_all_created_by(instance, user_id) when is_binary(user_id) do
+    Arca.ApiKeyStorage.revoke_all_created_by(instance, user_id)
   end
 
   @doc """
@@ -358,7 +358,7 @@ defmodule Sanctum.ApiKey do
              end
            ) do
       Sanctum.Consent.Authz.consumed(ctx)
-      reenabled(row)
+      reenabled(ctx.instance, row)
     end
   end
 
@@ -386,8 +386,8 @@ defmodule Sanctum.ApiKey do
     }
   end
 
-  defp reenabled(row) do
-    Sanctum.Telemetry.api_keys_changed(row.athanor_id)
+  defp reenabled(instance, row) do
+    Sanctum.Telemetry.api_keys_changed(instance, row.athanor_id)
     {:ok, redact_key(row)}
   end
 
@@ -477,15 +477,15 @@ defmodule Sanctum.ApiKey do
 
   ## Examples
 
-      iex> {:ok, meta} = Sanctum.ApiKey.validate("cyfr_sk_...", client_ip: "192.168.1.10")
+      iex> {:ok, meta} = Sanctum.ApiKey.validate(instance, "cyfr_sk_...", client_ip: "192.168.1.10")
       iex> meta.name
       "my-key"
   """
-  def validate(key, opts \\ []) when is_binary(key) do
+  def validate(instance, key, opts \\ []) when is_binary(key) do
     client_ip = Keyword.get(opts, :client_ip)
 
     if looks_like_key?(key) do
-      validate_key_against_store(key, client_ip)
+      validate_key_against_store(instance, key, client_ip)
     else
       # Equalize the malformed-key fast path with the store-lookup path so a
       # missing/foreign prefix is not distinguishable by response timing.
@@ -503,8 +503,8 @@ defmodule Sanctum.ApiKey do
   #
   # A key is a standing channel of its athanor: it stops when the athanor is
   # archived or its creator is denied on this server.
-  defp validate_key_against_store(key, client_ip) do
-    case Arca.ApiKeyStorage.get_key_by_hash(hash_key(key)) do
+  defp validate_key_against_store(instance, key, client_ip) do
+    case Arca.ApiKeyStorage.get_key_by_hash(instance, hash_key(key)) do
       {:error, :not_found} ->
         {:error, :invalid_key}
 
@@ -524,7 +524,7 @@ defmodule Sanctum.ApiKey do
         ip_allowlist = decode_allowlist(row.ip_allowlist)
 
         cond do
-          not Sanctum.Tenancy.channel_active?(row.athanor_id, row.created_by) ->
+          not Sanctum.Tenancy.channel_active?(instance, row.athanor_id, row.created_by) ->
             {:error, :channel_closed}
 
           # A restriction that cannot be read admits no address.
@@ -532,7 +532,7 @@ defmodule Sanctum.ApiKey do
             {:error, :ip_not_allowed}
 
           ip_allowlist in [nil, []] ->
-            key_metadata(row)
+            key_metadata(instance, row)
 
           # An allowlisted key with no caller-supplied IP fails closed:
           # absence of the IP is not proof the restriction is satisfied
@@ -542,7 +542,7 @@ defmodule Sanctum.ApiKey do
             {:error, :ip_not_allowed}
 
           ip_allowed?(client_ip, ip_allowlist) ->
-            key_metadata(row)
+            key_metadata(instance, row)
 
           true ->
             {:error, :ip_not_allowed}
@@ -551,9 +551,9 @@ defmodule Sanctum.ApiKey do
   end
 
   # A stored scope no rule admits makes the key authenticate nothing.
-  defp key_metadata(row) do
+  defp key_metadata(instance, row) do
     with {:ok, {scope_list, _tools}} <- stored_scope(row.scope),
-         {:ok, binding} <- key_binding(row) do
+         {:ok, binding} <- key_binding(instance, row) do
       {:ok, row |> build_key_metadata(scope_list) |> Map.put(:credential_binding, binding)}
     end
   end
@@ -564,8 +564,8 @@ defmodule Sanctum.ApiKey do
   # keeps its primary authentication and can issue nothing. A creator with
   # no row that is none of those principals names nobody, and the key is
   # refused as `channel_active?/2` refuses it.
-  defp key_binding(%{id: id, created_by: creator, athanor_id: athanor_id}) do
-    case Sanctum.Tenancy.generation_snapshot(creator || "", athanor_id) do
+  defp key_binding(instance, %{id: id, created_by: creator, athanor_id: athanor_id}) do
+    case Sanctum.Tenancy.generation_snapshot(instance, creator || "", athanor_id) do
       {:ok, snapshot} ->
         {:ok,
          %{
@@ -591,7 +591,7 @@ defmodule Sanctum.ApiKey do
   Builds an API-key context from the stored key row. The `athanor_id` comes
   from that row, and is the one athanor the context works in: a key works
   in the athanor it was minted in alone (`Sanctum.Context.focus/2`). The
-  namespace is the creator's personal slug from `Sanctum.Namespace.lookup/1`,
+  namespace is the creator's personal slug from `Sanctum.Namespace.lookup/2`,
   or nil when no slug is recorded (the namespace is identity-only, so the
   key still works, and the lookup's miss is logged).
 
@@ -599,8 +599,8 @@ defmodule Sanctum.ApiKey do
   (`Sanctum.Context.require_tenant!/1`) after building — an athanor-less key
   is rejected by `Sanctum.TenantPolicy`.
   """
-  @spec context_from_metadata(map()) :: Sanctum.Context.t()
-  def context_from_metadata(metadata) when is_map(metadata) do
+  @spec context_from_metadata(Prima.Instance.t(), map()) :: Sanctum.Context.t()
+  def context_from_metadata(instance, metadata) when is_map(metadata) do
     permissions =
       metadata.scope
       |> List.wrap()
@@ -610,7 +610,7 @@ defmodule Sanctum.ApiKey do
     # namespace is identity-only (not path-bearing), so a nil is fine. An
     # orphaned key (owner's namespace gone from their users row) still works —
     # log it so operators can spot keys worth revoking.
-    namespace = Sanctum.Namespace.lookup(metadata[:user_id])
+    namespace = Sanctum.Namespace.lookup(instance, metadata[:user_id])
 
     if is_nil(namespace) do
       Logger.warning(
@@ -622,6 +622,7 @@ defmodule Sanctum.ApiKey do
     end
 
     Context.build(
+      instance: instance,
       user_id: metadata[:user_id],
       namespace: namespace,
       athanor_id: metadata[:athanor_id],

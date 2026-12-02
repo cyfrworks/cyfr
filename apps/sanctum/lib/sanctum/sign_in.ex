@@ -11,11 +11,11 @@ defmodule Sanctum.SignIn do
 
   ## The request
 
-  `request/3` mints a request for one purpose, `:sign_in`, `:confirm` or
+  `request/4` mints a request for one purpose, `:sign_in`, `:confirm` or
   `:registry`, at the entry that asked for it: the address of that entry
-  (`Sanctum.address/1`, in its one spelling) is its audience and the
+  (`Sanctum.address/2`, in its one spelling) is its audience and the
   sign-in page on it, `/login`, its return. A request minted at one
-  address is answered at no other: `answer/3` takes the entry that
+  address is answered at no other: `answer/4` takes the entry that
   delivered the answer and refuses an audience that is not its address. It is held here, keyed by its challenge, for its lifetime
   (`Prima.SignIn.lifetime_ms/0`, five minutes), bound to what asked for
   it, as its browser's session cookie or its channel holds it: a browser
@@ -56,7 +56,7 @@ defmodule Sanctum.SignIn do
 
   ## The answer
 
-  `answer/3` takes a passkey's answer, as the fragment the account pages
+  `answer/4` takes a passkey's answer, as the fragment the account pages
   returned to `/login` or decoded, or a device's
   (`Prima.SignIn.DeviceAnswer`), with the binding of what delivered it,
   and checks it in this order, the first failure refusing:
@@ -72,7 +72,7 @@ defmodule Sanctum.SignIn do
        other address, or past the request's expiry, signs no one in;
     3. the answering account's log (`:identity_stale`, `:identity_gone`,
        `:unavailable`). A sign-in's is read now
-       (`Sanctum.IdentityFreshness.fresh!/2`), the entries after the
+       (`Sanctum.IdentityFreshness.fresh!/3`), the entries after the
        cached head walked before anything binds, a directory that does not
        answer left to the exposure: what it binds lasts, so a key
        removed and added again binds the head that lists it again, where
@@ -88,13 +88,13 @@ defmodule Sanctum.SignIn do
        answers at once;
     5. what the purpose does:
        * `:sign_in` asks about the identifier's person here. A person this
-         CYFR holds is asked about by the door (`Sanctum.Door.sign_in/1`);
+         CYFR holds is asked about by the door (`Sanctum.Door.sign_in/2`);
          one an invitation came with redeems it first
-         (`Sanctum.Invitations.redeem_for/4`), and an invitation that can
+         (`Sanctum.Invitations.redeem_for/5`), and an invitation that can
          no longer be used grants nothing: a person the door admits anyway
          is signed in, anyone else is refused `:invitation_invalid`. A new
          person is admitted under the request's admission or the door
-         (`Sanctum.Newcomer.admit/3`). A browser's answer then records
+         (`Sanctum.Newcomer.admit/4`). A browser's answer then records
          the passkey that signed as a paired client of the person's, in
          their own athanor, by its key and the head it was verified under
          (`Arca.PairedClients.record_passkey/2`, the one that stands when
@@ -103,20 +103,20 @@ defmodule Sanctum.SignIn do
          (`Sanctum.Session.create/2`, `:stale_head` when the head moved
          meanwhile). A request that offered a name at the new page then
          records it as the person's name, once the registry says the
-         answering account holds it (`record_name/2`); a registry that
+         answering account holds it (`record_name/3`); a registry that
          does not, or does not answer, records nothing and the sign-in
          stands. A device's answer
          to its hello, by the key the hello named, pairs the device
-         instead (`Sanctum.DeviceUnlock.pair/4`): in the new person's
+         instead (`Sanctum.DeviceUnlock.pair/5`): in the new person's
          admission, in the redemption of the invitation a person this
          CYFR holds came with, or right after the door admitted them, and
          answers the key that signed.
        * `:confirm` requires the answer's identifier to be the
-         confirmation's person's (`Sanctum.Tenancy.Users.identifier/1`, a
+         confirmation's person's (`Sanctum.Tenancy.Users.identifier/2`, a
          `usr_` id never compared with a `per_` one), then confirms the
          record by that key at that head, under the fence
          (`Arca.PendingConfirmations.confirm/3`), and announces it
-         (`Sanctum.Consent.Authz.announce/2`); the asking client repeats
+         (`Sanctum.Consent.Authz.announce/3`); the asking client repeats
          the change, which consumes it.
        * `:registry` requires the answer's identifier to be the caller's,
          and answers the signed request's bytes
@@ -125,7 +125,7 @@ defmodule Sanctum.SignIn do
 
   A terminal signs a `:registry` request's registry request itself, with
   its own key as `signer` (`Prima.RegistryRequest`), and answers with
-  that signed request (`answer/3` takes it decoded). Its nonce names the
+  that signed request (`answer/4` takes it decoded). Its nonce names the
   request held for it, which is taken and so spent; it must be bound to
   what delivered the answer and unexpired, as above, and be exactly the
   registry request held, every field but `signer` and `sig` equal, so it
@@ -143,7 +143,7 @@ defmodule Sanctum.SignIn do
 
   The account pages may answer a browser's `:sign_in` request with a new
   passkey instead (`Prima.SignIn.NewPasskey`): the passkey they made for
-  the account the person named. `answer/3` takes it through steps 1 and 2
+  the account the person named. `answer/4` takes it through steps 1 and 2
   and `Prima.SignIn.offered/3` (a `:sign_in` request, `:answer_refused`
   otherwise), reads no log, since it signs nothing and admits no one, and
   holds it for the request's lifetime, keyed by the account and a fresh
@@ -164,12 +164,12 @@ defmodule Sanctum.SignIn do
 
   ## Registry answers
 
-  `record_namespace/2`: the namespace lands on the `users` row the moment
+  `record_namespace/3`: the namespace lands on the `users` row the moment
   a registry answer names it. A sign-in asks for the account's name by its
   identifier (`Sanctum.Handle.name_of/1`) while this CYFR has no name for
   the person, and nothing that lookup meets refuses the sign-in. A token
   mint's answer records it before, and regardless of, the push tokens. That row is what every request reads
-  (`Sanctum.Namespace`). `record_name/2` records a name the person says is
+  (`Sanctum.Namespace`). `record_name/3` records a name the person says is
   theirs, once the registry's answer for that name names their account.
   """
 
@@ -266,15 +266,15 @@ defmodule Sanctum.SignIn do
   Refusals: `{:not_found, "confirmation", ref}`, `:not_pending`,
   `:unauthenticated`, `{:invalid_argument, sentence}`, `:unavailable`.
   """
-  @spec request(Prima.SignIn.purpose(), binding(), keyword()) ::
+  @spec request(Prima.Instance.t(), Prima.SignIn.purpose(), binding(), keyword()) ::
           {:ok, minted()} | {:error, term()}
-  def request(purpose, binding, opts \\ []) when is_list(opts) do
+  def request(instance, purpose, binding, opts \\ []) when is_list(opts) do
     with :ok <- binding(binding, opts),
-         {:ok, home} <- home(Keyword.get(opts, :entry)),
-         {:ok, held} <- held(purpose, opts),
+         {:ok, home} <- home(instance, Keyword.get(opts, :entry)),
+         {:ok, held} <- held(instance, purpose, opts),
          {:ok, request} <- minted(purpose, home, held),
          url = url(binding, request, Keyword.get(opts, :page, :sign)),
-         :ok <- hold(request, binding, held) do
+         :ok <- hold(instance, request, binding, held) do
       {:ok, %{request: request, url: url}}
     end
   end
@@ -294,7 +294,7 @@ defmodule Sanctum.SignIn do
 
   @doc """
   What a request the caller's own client asks for is bound to, and its
-  answer taken under, with the options `request/3` and `answer/3` take
+  answer taken under, with the options `request/4` and `answer/4` take
   for it: a protected device's own channel, with the account it speaks
   for (`identifier:`), or the person's browser by their session; each
   with the context's entry (`entry:`).
@@ -305,7 +305,7 @@ defmodule Sanctum.SignIn do
           {:ok, binding(), keyword()} | {:error, :unauthenticated | :unavailable}
   def binding(%Context{auth_method: :device, client_id: client_id, user_id: user_id} = ctx)
       when is_binary(client_id) and is_binary(user_id) do
-    with {:ok, identifier} <- account_of(user_id),
+    with {:ok, identifier} <- account_of(ctx.instance, user_id),
          do: {:ok, {:channel, client_id}, [identifier: identifier, entry: ctx.entry]}
   end
 
@@ -315,8 +315,8 @@ defmodule Sanctum.SignIn do
   def binding(%Context{}), do: {:error, :unauthenticated}
 
   # The account a person here speaks for: none is a caller who cannot.
-  defp account_of(user_id) do
-    case Users.identifier(user_id) do
+  defp account_of(instance, user_id) do
+    case Users.identifier(instance, user_id) do
       {:ok, identifier} when is_binary(identifier) -> {:ok, identifier}
       {:ok, nil} -> {:error, :unauthenticated}
       {:error, :not_found} -> {:error, :unauthenticated}
@@ -325,19 +325,19 @@ defmodule Sanctum.SignIn do
   end
 
   @doc """
-  The address of `entry` (`Sanctum.address/1`) in its one spelling (its
+  The address of `entry` (`Sanctum.address/2`) in its one spelling (its
   scheme and host lowercased, a default port and any path dropped): the
   audience of every request this CYFR mints there and of every device
   certificate it issues there. `:unavailable` for no entry, the proxy
   entry of a server with no browser address, and, logged, an address that
   names no scheme and host.
   """
-  @spec audience(Sanctum.entry() | nil) :: {:ok, String.t()} | {:error, :unavailable}
-  def audience(entry), do: home(entry)
+  @spec audience(Prima.Instance.t(), Sanctum.entry() | nil) :: {:ok, String.t()} | {:error, :unavailable}
+  def audience(instance, entry), do: home(instance, entry)
 
   # An address served under a path names no audience a request can carry.
-  defp home(entry) do
-    case Sanctum.address(entry) do
+  defp home(instance, entry) do
+    case Sanctum.address(instance, entry) do
       nil ->
         {:error, :unavailable}
 
@@ -358,7 +358,7 @@ defmodule Sanctum.SignIn do
   end
 
   # What each purpose holds beside its request.
-  defp held(:sign_in, opts) do
+  defp held(_instance, :sign_in, opts) do
     if admission?(opts[:admission]) do
       {:ok,
        %{
@@ -374,7 +374,7 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp held(:confirm, opts) do
+  defp held(_instance, :confirm, opts) do
     with {:ok, ctx} <- person(opts[:ctx]),
          {:ok, row} <- pending(ctx, opts[:ref]) do
       {:ok,
@@ -389,9 +389,9 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp held(:registry, opts) do
+  defp held(instance, :registry, opts) do
     with {:ok, ctx} <- person(opts[:ctx]),
-         {:ok, identifier} <- account_of(ctx.user_id),
+         {:ok, identifier} <- account_of(instance, ctx.user_id),
          {:ok, registry} <- registry_request(identifier, opts) do
       {:ok,
        %{
@@ -403,7 +403,7 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp held(_purpose, _opts),
+  defp held(_instance, _purpose, _opts),
     do: {:error, {:invalid_argument, "A request is for sign_in, confirm or registry"}}
 
   # The name the new page was offered, which the answer may record.
@@ -516,7 +516,7 @@ defmodule Sanctum.SignIn do
   end
 
   @doc """
-  The host of the account pages a browser is sent to (`request/3`'s url),
+  The host of the account pages a browser is sent to (`request/4`'s url),
   which the setup and invitation pages name before they send it there.
   """
   @spec directory_host() :: String.t()
@@ -532,12 +532,12 @@ defmodule Sanctum.SignIn do
   # (`Sanctum.Supervisor`).
   defp directory, do: Sanctum.directory_url() |> Encoding.directory_origin() |> elem(0)
 
-  defp hold(request, binding, held) do
+  defp hold(instance, request, binding, held) do
     entry = Map.merge(held, %{request: request, binding: binding})
     lifetime = Prima.SignIn.lifetime_ms()
 
-    with :ok <- Arca.Cache.put(key(request.challenge), entry, lifetime),
-         :ok <- by_nonce(request, lifetime) do
+    with :ok <- Arca.Cache.put(key(instance, request.challenge), entry, lifetime),
+         :ok <- by_nonce(instance, request, lifetime) do
       :ok
     else
       {:error, _unavailable} -> {:error, :unavailable}
@@ -546,17 +546,17 @@ defmodule Sanctum.SignIn do
 
   # A terminal answers a registry request with the registry request it
   # signed, which names no challenge: its nonce finds the challenge.
-  defp by_nonce(
+  defp by_nonce(instance, 
          %Prima.SignIn{purpose: :registry, registry_request: registry} = request,
          lifetime
        ),
-       do: Arca.Cache.put(nonce_key(registry.nonce), request.challenge, lifetime)
+       do: Arca.Cache.put(nonce_key(instance, registry.nonce), request.challenge, lifetime)
 
-  defp by_nonce(_request, _lifetime), do: :ok
+  defp by_nonce(_instance, _request, _lifetime), do: :ok
 
-  defp key(challenge), do: {:sign_in_request, challenge}
-  defp nonce_key(nonce), do: {:sign_in_registry_nonce, nonce}
-  defp waiting_key(identifier, ref), do: {:sign_in_new_passkey, identifier, ref}
+  defp key(instance, challenge), do: {instance.id, :sign_in_request, challenge}
+  defp nonce_key(instance, nonce), do: {instance.id, :sign_in_registry_nonce, nonce}
+  defp waiting_key(instance, identifier, ref), do: {instance.id, :sign_in_new_passkey, identifier, ref}
 
   @max_waiting 3
 
@@ -591,9 +591,9 @@ defmodule Sanctum.SignIn do
   `max_waiting/0`), `:identity_stale`, `:identity_gone`,
   `:stale_head`, `{:door, reason}`, `:invitation_invalid`,
   `:setup_closed`, `:not_set_up`, `:not_standing`, the newcomer's own
-  refusals (`Sanctum.Newcomer.admit/2`), `:unavailable`.
+  refusals (`Sanctum.Newcomer.admit/3`), `:unavailable`.
   """
-  @spec answer(
+  @spec answer(Prima.Instance.t(), 
           String.t()
           | PasskeyAnswer.t()
           | NewPasskey.t()
@@ -603,52 +603,52 @@ defmodule Sanctum.SignIn do
           keyword()
         ) ::
           {:ok, outcome()} | {:error, term()}
-  def answer(answer, binding, opts \\ [])
+  def answer(instance, answer, binding, opts \\ [])
 
-  def answer(fragment, binding, opts) when is_binary(fragment) do
+  def answer(instance, fragment, binding, opts) when is_binary(fragment) do
     with {:ok, map} <- Prima.SignIn.parse_fragment(fragment),
          {:ok, answer} <- Prima.SignIn.decode_answer(map) do
-      answer(answer, binding, opts)
+      answer(instance, answer, binding, opts)
     else
       {:error, reason} -> refused(reason)
     end
   end
 
-  def answer(%NewPasskey{} = answer, binding, opts) when is_list(opts) do
+  def answer(instance, %NewPasskey{} = answer, binding, opts) when is_list(opts) do
     now = Keyword.get_lazy(opts, :now, fn -> System.system_time(:millisecond) end)
 
-    with {:ok, held} <- spent(answer.challenge),
+    with {:ok, held} <- spent(instance, answer.challenge),
          :ok <- bound(held.binding, binding),
          :ok <- expected(held, opts),
-         {:ok, home} <- answered_at(opts),
+         {:ok, home} <- answered_at(instance, opts),
          {:ok, key} <- offered(answer, held.request, home, now),
-         :ok <- wait(answer.identifier, key, now) do
+         :ok <- wait(instance, answer.identifier, key, now) do
       {:ok, %{purpose: :sign_in, waiting: NewPasskey.code(key)}}
     end
   end
 
-  def answer(%struct{} = answer, binding, opts)
+  def answer(instance, %struct{} = answer, binding, opts)
       when struct in [PasskeyAnswer, DeviceAnswer] and is_list(opts) do
     now = Keyword.get_lazy(opts, :now, fn -> System.system_time(:millisecond) end)
 
-    with {:ok, held} <- spent(answer.challenge),
+    with {:ok, held} <- spent(instance, answer.challenge),
          :ok <- bound(held.binding, binding),
          :ok <- expected(held, opts),
-         {:ok, home} <- answered_at(opts),
+         {:ok, home} <- answered_at(instance, opts),
          :ok <- current(held.request, home, now),
          {:ok, identifier} <- answering(answer, held),
-         {:ok, key, head} <- signed_by(answer, held.request, identifier, home, now) do
-      done(held, answer, identifier, key, head, opts)
+         {:ok, key, head} <- signed_by(instance, answer, held.request, identifier, home, now) do
+      done(instance, held, answer, identifier, key, head, opts)
     end
   end
 
-  def answer(%Prima.RegistryRequest{} = signed, binding, opts) when is_list(opts) do
+  def answer(instance, %Prima.RegistryRequest{} = signed, binding, opts) when is_list(opts) do
     now = Keyword.get_lazy(opts, :now, fn -> System.system_time(:millisecond) end)
 
-    with {:ok, held} <- spent_by_nonce(signed.nonce),
+    with {:ok, held} <- spent_by_nonce(instance, signed.nonce),
          :ok <- bound(held.binding, binding),
          :ok <- expected(held, opts),
-         {:ok, home} <- answered_at(opts),
+         {:ok, home} <- answered_at(instance, opts),
          :ok <- current(held.request, home, now),
          :ok <- composed(held.request, signed),
          {:ok, bytes} <- sent(signed) do
@@ -656,7 +656,7 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  def answer(_answer, _binding, _opts), do: refused(:invalid_answer)
+  def answer(_instance, _answer, _binding, _opts), do: refused(:invalid_answer)
 
   defp offered(answer, request, home, now) do
     case Prima.SignIn.offered(answer, request, home: home, now: now) do
@@ -669,7 +669,7 @@ defmodule Sanctum.SignIn do
   # ref: a device of that account reads it there, and nothing else does.
   # It is counted once held, and taken back when more than the bound wait,
   # so answers that race each other never leave more than the bound held.
-  defp wait(identifier, key, now) do
+  defp wait(instance, identifier, key, now) do
     ref = Encoding.b64(:crypto.strong_rand_bytes(16))
 
     waiting = %{
@@ -680,10 +680,10 @@ defmodule Sanctum.SignIn do
       asked_at: now
     }
 
-    held = waiting_key(identifier, ref)
+    held = waiting_key(instance, identifier, ref)
 
     with :ok <- put(held, waiting) do
-      if length(Arca.Cache.match(waiting_key(identifier, :_))) > @max_waiting do
+      if length(Arca.Cache.match(waiting_key(instance, identifier, :_))) > @max_waiting do
         Arca.Cache.invalidate(held)
         {:error, :too_many_waiting}
       else
@@ -712,15 +712,15 @@ defmodule Sanctum.SignIn do
   """
   @spec waiting(Context.t(), String.t() | nil) ::
           {:ok, [waiting()]} | {:error, :unauthenticated | :unavailable}
-  def waiting(%Context{user_id: user_id}, ref) when is_binary(user_id) do
-    with {:ok, identifier} <- account_of(user_id) do
+  def waiting(%Context{user_id: user_id, instance: instance}, ref) when is_binary(user_id) do
+    with {:ok, identifier} <- account_of(instance, user_id) do
       offered =
-        identifier
-        |> waiting_key(ref || :_)
+        instance
+        |> waiting_key(identifier, ref || :_)
         |> Arca.Cache.match()
         |> Enum.map(&elem(&1, 1))
 
-      listed = if offered == [], do: [], else: listed(identifier)
+      listed = if offered == [], do: [], else: listed(instance, identifier)
 
       {:ok,
        offered
@@ -732,8 +732,8 @@ defmodule Sanctum.SignIn do
   def waiting(%Context{}, _ref), do: {:error, :unauthenticated}
 
   # The kids the account's log lists now, read from its directory.
-  defp listed(identifier) do
-    with {:ok, head} <- Sanctum.IdentityFreshness.fresh!(identifier),
+  defp listed(instance, identifier) do
+    with {:ok, head} <- Sanctum.IdentityFreshness.fresh!(instance, identifier),
          {:ok, state} <- state(head) do
       Enum.map(state.keys, & &1.kid)
     else
@@ -742,16 +742,16 @@ defmodule Sanctum.SignIn do
   end
 
   # Taken, so spent on this answer whatever the rest says.
-  defp spent(challenge) do
-    case Arca.Cache.take(key(challenge)) do
+  defp spent(instance, challenge) do
+    case Arca.Cache.take(key(instance, challenge)) do
       {:ok, %{request: %Prima.SignIn{}} = held} -> {:ok, held}
       _miss -> refused(:unknown_challenge)
     end
   end
 
-  defp spent_by_nonce(nonce) do
-    case Arca.Cache.take(nonce_key(nonce)) do
-      {:ok, challenge} when is_binary(challenge) -> spent(challenge)
+  defp spent_by_nonce(instance, nonce) do
+    case Arca.Cache.take(nonce_key(instance, nonce)) do
+      {:ok, challenge} when is_binary(challenge) -> spent(instance, challenge)
       _miss -> refused(:unknown_challenge)
     end
   end
@@ -807,8 +807,8 @@ defmodule Sanctum.SignIn do
 
   # The audience of the entry that delivered the answer: an answer at no
   # address, or at one this CYFR cannot spell, signs no one in.
-  defp answered_at(opts) do
-    case home(Keyword.get(opts, :entry)) do
+  defp answered_at(instance, opts) do
+    case home(instance, Keyword.get(opts, :entry)) do
       {:ok, home} -> {:ok, home}
       {:error, :unavailable} -> refused(:wrong_audience)
     end
@@ -842,14 +842,14 @@ defmodule Sanctum.SignIn do
   # directory; a key the cached log does not list yet is looked for once
   # more in the log read now, so a passkey or device just added to the
   # account answers at once.
-  defp signed_by(answer, request, identifier, home, now) do
-    with {:ok, head, state, read} <- account(identifier, request.purpose) do
+  defp signed_by(instance, answer, request, identifier, home, now) do
+    with {:ok, head, state, read} <- account(instance, identifier, request.purpose) do
       case verify(answer, request, state, home, now) do
         {:ok, key} ->
           {:ok, key, head}
 
         {:error, :unknown_key} when read == :cached ->
-          signed_now(answer, request, head, home, now)
+          signed_now(instance, answer, request, head, home, now)
 
         {:error, reason} ->
           refused(reason)
@@ -857,8 +857,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp signed_now(answer, request, cached, home, now) do
-    case Sanctum.IdentityFreshness.fresh!(cached.identifier) do
+  defp signed_now(instance, answer, request, cached, home, now) do
+    case Sanctum.IdentityFreshness.fresh!(instance, cached.identifier) do
       {:ok, %{head_hash: same}} when same == cached.head_hash ->
         refused(:unknown_key)
 
@@ -878,20 +878,20 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp account(identifier, purpose) do
+  defp account(instance, identifier, purpose) do
     fresh =
-      case {purpose, Arca.DirectoryHeads.get(Prima.Actor.system(), identifier)} do
+      case {purpose, Arca.DirectoryHeads.get(Prima.Actor.system(instance), identifier)} do
         {_purpose, {:error, :not_found}} ->
           read(
-            Sanctum.IdentityFreshness.fresh!(identifier, directory: Sanctum.directory_url()),
+            Sanctum.IdentityFreshness.fresh!(instance, identifier, directory: Sanctum.directory_url()),
             :read
           )
 
         {:sign_in, {:ok, _cached}} ->
-          read(Sanctum.IdentityFreshness.fresh!(identifier), :read)
+          read(Sanctum.IdentityFreshness.fresh!(instance, identifier), :read)
 
         {_purpose, {:ok, _cached}} ->
-          read(Sanctum.IdentityFreshness.fresh?(identifier), :cached)
+          read(Sanctum.IdentityFreshness.fresh?(instance, identifier), :cached)
 
         {_purpose, {:error, _unanswered}} ->
           {:error, :unavailable}
@@ -932,7 +932,7 @@ defmodule Sanctum.SignIn do
 
   # A device's hello: answered by the key it named, which is paired here
   # with the person's admission.
-  defp done(
+  defp done(instance, 
          %{request: %{purpose: :sign_in}, binding: {:channel, client_id}} = held,
          _answer,
          identifier,
@@ -949,16 +949,16 @@ defmodule Sanctum.SignIn do
         peer: opts[:peer]
       }
 
-      pair = &Sanctum.DeviceUnlock.pair(&1, device, key, head.head_hash)
+      pair = &Sanctum.DeviceUnlock.pair(instance, &1, device, key, head.head_hash)
 
-      with {:ok, user} <- signed_in(identifier, held.admission, head, pair, opts),
-           do: {:ok, %{purpose: :sign_in, user: learned(user), kid: kid}}
+      with {:ok, user} <- signed_in(instance, identifier, held.admission, head, pair, opts),
+           do: {:ok, %{purpose: :sign_in, user: learned(instance, user), kid: kid}}
     else
       refused(:wrong_key)
     end
   end
 
-  defp done(
+  defp done(_instance, 
          %{request: %{purpose: :sign_in}, binding: {:channel, _id}},
          _answer,
          _id2,
@@ -968,26 +968,26 @@ defmodule Sanctum.SignIn do
        ),
        do: refused(:wrong_key)
 
-  defp done(%{request: %{purpose: :sign_in}} = held, _answer, identifier, key, head, opts) do
-    with {:ok, user} <- signed_in(identifier, held.admission, head, nil, opts),
-         {:ok, token} <- session(user, key, head, opts) do
-      {:ok, %{purpose: :sign_in, user: named(user, held[:name]), session_token: token}}
+  defp done(instance, %{request: %{purpose: :sign_in}} = held, _answer, identifier, key, head, opts) do
+    with {:ok, user} <- signed_in(instance, identifier, held.admission, head, nil, opts),
+         {:ok, token} <- session(instance, user, key, head, opts) do
+      {:ok, %{purpose: :sign_in, user: named(instance, user, held[:name]), session_token: token}}
     end
   end
 
-  defp done(%{request: %{purpose: :confirm}} = held, _answer, identifier, key, head, _opts) do
-    with :ok <- theirs(held.user_id, identifier) do
+  defp done(instance, %{request: %{purpose: :confirm}} = held, _answer, identifier, key, head, _opts) do
+    with :ok <- theirs(instance, held.user_id, identifier) do
       proof =
         %{proof: proof(key), kid: key.kid, head: head.head_hash}
         |> Map.merge(confirming_client(held.binding, key))
 
       case Arca.PendingConfirmations.confirm(
-             Prima.Actor.in_athanor(held.athanor_id),
+             Prima.Actor.in_athanor(instance, held.athanor_id),
              held.ref,
              proof
            ) do
         {:ok, row} ->
-          Sanctum.Consent.Authz.announce(:confirmed, row)
+          Sanctum.Consent.Authz.announce(instance, :confirmed, row)
           {:ok, %{purpose: :confirm, ref: row.ref, back: held.back}}
 
         {:error, reason}
@@ -1005,7 +1005,7 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp done(
+  defp done(instance, 
          %{request: %{purpose: :registry} = request} = held,
          answer,
          identifier,
@@ -1013,7 +1013,7 @@ defmodule Sanctum.SignIn do
          _head,
          _opts
        ) do
-    with :ok <- theirs(held.user_id, identifier) do
+    with :ok <- theirs(instance, held.user_id, identifier) do
       case Prima.SignIn.registry_bytes(request, answer) do
         {:ok, signed} -> {:ok, registry_outcome(held, signed)}
         {:error, reason} -> refused(reason)
@@ -1026,10 +1026,10 @@ defmodule Sanctum.SignIn do
   # records for the account, asked by its identifier while this CYFR has no
   # name for the person. Nothing either meets refuses the sign-in, which is
   # made already: the person can still name themselves in Settings.
-  defp named(user, nil), do: learned(user)
+  defp named(instance, user, nil), do: learned(instance, user)
 
-  defp named(user, name) do
-    case record_name(user.id, name) do
+  defp named(instance, user, name) do
+    case record_name(instance, user.id, name) do
       {:ok, named} ->
         named
 
@@ -1043,10 +1043,10 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp learned(%{namespace: nil} = user) do
-    with {:ok, identifier} <- account_of(user.id),
+  defp learned(instance, %{namespace: nil} = user) do
+    with {:ok, identifier} <- account_of(instance, user.id),
          {:ok, %Prima.HandleAnswer{handle: name}} <- Sanctum.Handle.name_of(identifier),
-         {:ok, named} <- record_namespace(user.id, name) do
+         {:ok, named} <- record_namespace(instance, user.id, name) do
       named
     else
       {:error, reason} ->
@@ -1059,7 +1059,7 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp learned(user), do: user
+  defp learned(_instance, user), do: user
 
   defp registry_outcome(held, signed) do
     %{
@@ -1073,8 +1073,8 @@ defmodule Sanctum.SignIn do
 
   # The person a confirmation or a registry request is for, as their
   # account: a `usr_` id mapped to its identifier, never compared with one.
-  defp theirs(user_id, identifier) do
-    case Users.identifier(user_id) do
+  defp theirs(instance, user_id, identifier) do
+    case Users.identifier(instance, user_id) do
       {:ok, ^identifier} -> :ok
       {:ok, _another} -> refused(:wrong_person)
       {:error, :not_found} -> refused(:wrong_person)
@@ -1095,28 +1095,28 @@ defmodule Sanctum.SignIn do
   # writes for them: in a new person's admission, or once the door
   # admitted a person this CYFR holds.
   # A sign-in at the tunnel entry carries its peer to a first person's
-  # setup, which lists that installation (`Sanctum.Newcomer.admit/3`).
-  defp signed_in(identifier, admission, head, also, opts) do
-    with :ok <- listed(admission, tunnel_peer(opts)) do
-      case Users.get_by_identifier(identifier) do
-        {:ok, user} -> redeemed(user, admission, also, opts)
-        {:error, :not_found} -> newcomer(identifier, admission, head, also, tunnel_peer(opts))
+  # setup, which lists that installation (`Sanctum.Newcomer.admit/4`).
+  defp signed_in(instance, identifier, admission, head, also, opts) do
+    with :ok <- listed(instance, admission, tunnel_peer(opts)) do
+      case Users.get_by_identifier(instance, identifier) do
+        {:ok, user} -> redeemed(instance, user, admission, also, opts)
+        {:error, :not_found} -> newcomer(instance, identifier, admission, head, also, tunnel_peer(opts))
         {:error, _unanswered} -> {:error, :unavailable}
       end
     end
   end
 
   # Through the tunnel a session or a device stands only on its peer's
-  # install row (`Sanctum.Link.via/2`). A peer on none, under an invitation
+  # install row (`Sanctum.Link.via/3`). A peer on none, under an invitation
   # other than the one made for that installation, whose redemption alone
   # lists it, is refused before anything is redeemed or made.
-  defp listed({:invitation, hash}, peer) when is_binary(peer) do
-    if Sanctum.Link.via(:tunnel, peer) == :none,
-      do: Sanctum.Invitations.made_for(hash, peer),
+  defp listed(instance, {:invitation, hash}, peer) when is_binary(peer) do
+    if Sanctum.Link.via(instance, :tunnel, peer) == :none,
+      do: Sanctum.Invitations.made_for(instance, hash, peer),
       else: :ok
   end
 
-  defp listed(_admission, _peer), do: :ok
+  defp listed(_instance, _admission, _peer), do: :ok
 
   defp also(nil, user), do: {:ok, user}
 
@@ -1131,18 +1131,18 @@ defmodule Sanctum.SignIn do
   # redemption back whole, the invitation unspent. An invitation that can
   # no longer be used grants nothing: the door decides, and a person it
   # refuses is told the invitation failed.
-  defp redeemed(user, {:invitation, hash}, also, opts) do
-    case Sanctum.Invitations.redeem_for(hash, user.id, tunnel_peer(opts),
+  defp redeemed(instance, user, {:invitation, hash}, also, opts) do
+    case Sanctum.Invitations.redeem_for(instance, hash, user.id, tunnel_peer(opts),
            also: also && fn -> within(also, user) end
          ) do
       {:ok, :unspent} ->
-        with {:ok, user} <- admitted(user, nil), do: also(also, user)
+        with {:ok, user} <- admitted(instance, user, nil), do: also(also, user)
 
       {:ok, _redeemed} ->
-        admitted(user, nil)
+        admitted(instance, user, nil)
 
       {:error, :invitation_invalid} ->
-        case admitted(user, nil) do
+        case admitted(instance, user, nil) do
           {:ok, user} -> also(also, user)
           {:error, {:door, _reason}} -> {:error, :invitation_invalid}
           {:error, reason} -> {:error, reason}
@@ -1163,8 +1163,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp redeemed(user, admission, also, _opts) do
-    with {:ok, user} <- admitted(user, admission), do: also(also, user)
+  defp redeemed(instance, user, admission, also, _opts) do
+    with {:ok, user} <- admitted(instance, user, admission), do: also(also, user)
   end
 
   # `also` inside a redemption, its refusal told apart from the
@@ -1175,34 +1175,34 @@ defmodule Sanctum.SignIn do
 
   defp within(_also, _user), do: {:error, {:also, {:door, :denied}}}
 
-  defp admitted(%{status: "active"} = user, _admission) do
-    with {:ok, :allowed} <- Sanctum.Door.sign_in(user), do: unlocked(user.id)
+  defp admitted(instance, %{status: "active"} = user, _admission) do
+    with {:ok, :allowed} <- Sanctum.Door.sign_in(instance, user), do: unlocked(instance, user.id)
   end
 
   # A person this CYFR held and no longer admits reads what a stranger
   # reads: the door's one refusal, so no sentence tells a denied person
   # from one nobody listed.
-  defp admitted(_user, _admission), do: {:error, {:door, :denied}}
+  defp admitted(_instance, _user, _admission), do: {:error, {:door, :denied}}
 
   # A new person: admitted under the request's admission, or as the door
   # admits their identifier. One another answer made meanwhile is the
   # person this answer signs in.
   defp tunnel_peer(opts), do: if(opts[:entry] == :tunnel, do: opts[:peer])
 
-  defp newcomer(identifier, admission, head, also, peer) do
+  defp newcomer(instance, identifier, admission, head, also, peer) do
     account = %{
       identifier: identifier,
       directory_url: head.directory_url,
       head_hash: head.head_hash
     }
 
-    case Sanctum.Newcomer.admit(admission || :open, account, also: also, peer: peer) do
+    case Sanctum.Newcomer.admit(instance, admission || :open, account, also: also, peer: peer) do
       {:ok, %{person: user}} ->
         {:ok, user}
 
       {:error, :conflict} ->
-        case Users.get_by_identifier(identifier) do
-          {:ok, user} -> with {:ok, user} <- admitted(user, nil), do: also(also, user)
+        case Users.get_by_identifier(instance, identifier) do
+          {:ok, user} -> with {:ok, user} <- admitted(instance, user, nil), do: also(also, user)
           {:error, _unread} -> {:error, :unavailable}
         end
 
@@ -1214,8 +1214,8 @@ defmodule Sanctum.SignIn do
   # Invitations by identifier activate and fills are asked for without
   # refusing the sign-in: a pending invitation activates on the next one,
   # and a fill's failure lands on its athanor's row.
-  defp unlocked(user_id) do
-    case Sanctum.SharedThreads.activate_invited(%{id: user_id}) do
+  defp unlocked(instance, user_id) do
+    case Sanctum.SharedThreads.activate_invited(instance, %{id: user_id}) do
       {:ok, _n} ->
         :ok
 
@@ -1226,9 +1226,9 @@ defmodule Sanctum.SignIn do
         )
     end
 
-    :ok = Sanctum.Provisioning.after_sign_in(user_id)
+    :ok = Sanctum.Provisioning.after_sign_in(instance, user_id)
 
-    case Users.get(user_id) do
+    case Users.get(instance, user_id) do
       {:ok, user} -> {:ok, user}
       {:error, _unanswered} -> {:error, :unavailable}
     end
@@ -1240,9 +1240,10 @@ defmodule Sanctum.SignIn do
   # first, so a revocation of it that commits before the session leaves
   # the session unminted (`Arca.SessionStorage.create_session/3`). It
   # records the browser and system the browser's user agent names.
-  defp session(user, key, head, opts) do
+  defp session(instance, user, key, head, opts) do
     ctx =
       Context.build(
+        instance: instance,
         user_id: user.id,
         email: user[:email],
         provider: proof(key),
@@ -1250,13 +1251,13 @@ defmodule Sanctum.SignIn do
         permissions: Context.person_permissions()
       )
 
-    with {:ok, client} <- passkey_client(user, key, head),
+    with {:ok, client} <- passkey_client(instance, user, key, head),
          {:ok, ctx} <-
            Sanctum.Tenancy.resolve_status(%{ctx | namespace: user[:namespace]}, force: true),
          {:ok, session} <-
            Sanctum.Session.create(ctx,
-             address: Sanctum.address(opts[:entry]),
-             via: Sanctum.Link.via(opts[:entry], opts[:peer]),
+             address: Sanctum.address(instance, opts[:entry]),
+             via: Sanctum.Link.via(instance, opts[:entry], opts[:peer]),
              kid: key.kid,
              head: head.head_hash,
              client_id: client.id,
@@ -1280,9 +1281,9 @@ defmodule Sanctum.SignIn do
 
   # The passkey's client in the person's own athanor: the one that stands,
   # or a new one at the head the answer was verified under.
-  defp passkey_client(user, %Prima.Identity.Key{kind: :passkey, kid: kid}, head) do
-    with {:ok, athanor_id} <- own_athanor(user.id) do
-      Prima.Actor.in_athanor(athanor_id)
+  defp passkey_client(instance, user, %Prima.Identity.Key{kind: :passkey, kid: kid}, head) do
+    with {:ok, athanor_id} <- own_athanor(instance, user.id) do
+      Prima.Actor.in_athanor(instance, athanor_id)
       |> Arca.PairedClients.record_passkey(%{user_id: user.id, kid: kid, head: head.head_hash})
       |> case do
         {:ok, client} -> {:ok, client}
@@ -1292,8 +1293,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp own_athanor(user_id) do
-    case Arca.Athanors.get_by_owner(Prima.Actor.system(), user_id) do
+  defp own_athanor(instance, user_id) do
+    case Arca.Athanors.get_by_owner(Prima.Actor.system(instance), user_id) do
       {:ok, %{id: athanor_id}} -> {:ok, athanor_id}
       {:error, :not_found} -> {:error, :not_standing}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -1303,9 +1304,9 @@ defmodule Sanctum.SignIn do
   # ---- registry answers --------------------------------------------------------
 
   @doc """
-  Record `name` as the person `user_id`'s name here (`record_namespace/2`)
+  Record `name` as the person `user_id`'s name here (`record_namespace/3`)
   once the registry says their account holds it: its answer for that name
-  (`Sanctum.Handle.resolve/1`, which also reads the account it names at
+  (`Sanctum.Handle.resolve/2`, which also reads the account it names at
   its directory) names the person's own identifier. A sign-in asks the
   registry for the account's name by its identifier
   (`Sanctum.Handle.name_of/1`); this is the way the person names
@@ -1317,9 +1318,9 @@ defmodule Sanctum.SignIn do
   `:name_unheld` (no account holds it, or the one that did is closed),
   `:registry_unavailable` (no usable answer),
   `:unauthenticated` (a person here with no account), `:unavailable`, and
-  `record_namespace/2`'s own.
+  `record_namespace/3`'s own.
   """
-  @spec record_name(String.t(), String.t()) ::
+  @spec record_name(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, Sanctum.Tenancy.Users.user()}
           | {:error,
              :invalid_name
@@ -1329,14 +1330,14 @@ defmodule Sanctum.SignIn do
              | :unauthenticated
              | :unavailable
              | term()}
-  def record_name(user_id, name) when is_binary(user_id) and is_binary(name) do
-    with {:ok, identifier} <- account_of(user_id),
-         :ok <- holds(identifier, name),
-         do: record_namespace(user_id, name)
+  def record_name(instance, user_id, name) when is_binary(user_id) and is_binary(name) do
+    with {:ok, identifier} <- account_of(instance, user_id),
+         :ok <- holds(instance, identifier, name),
+         do: record_namespace(instance, user_id, name)
   end
 
-  defp holds(identifier, name) do
-    case Sanctum.Handle.resolve(name) do
+  defp holds(instance, identifier, name) do
+    case Sanctum.Handle.resolve(instance, name) do
       {:ok, %Prima.HandleAnswer{identifier: ^identifier}} -> :ok
       {:ok, %Prima.HandleAnswer{}} -> {:error, :name_not_theirs}
       {:error, :invalid_handle} -> {:error, :invalid_name}
@@ -1353,12 +1354,12 @@ defmodule Sanctum.SignIn do
   row that already carries a *different* slug keeps it (logged — the
   registry, not this server, would have to say which is right).
   """
-  @spec record_namespace(String.t(), String.t()) ::
+  @spec record_namespace(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, Sanctum.Tenancy.Users.user()}
           | {:error, :not_found | :invalid_slug | :namespace_owned_by_another_identity | term()}
-  def record_namespace(user_id, slug) when is_binary(user_id) and is_binary(slug) do
+  def record_namespace(instance, user_id, slug) when is_binary(user_id) and is_binary(slug) do
     with :ok <- personal_slug(slug),
-         {:ok, user} <- Users.get(user_id) do
+         {:ok, user} <- Users.get(instance, user_id) do
       cond do
         user.namespace == slug ->
           {:ok, user}
@@ -1384,7 +1385,7 @@ defmodule Sanctum.SignIn do
           {:ok, user}
 
         true ->
-          case Users.get_by_namespace(slug) do
+          case Users.get_by_namespace(instance, slug) do
             {:ok, %{id: other}} when other != user_id ->
               {:error, :namespace_owned_by_another_identity}
 
@@ -1392,11 +1393,11 @@ defmodule Sanctum.SignIn do
               err
 
             _ ->
-              with {:ok, user} <- Users.set_namespace(user, slug) do
+              with {:ok, user} <- Users.set_namespace(instance, user, slug) do
                 # The athanor exists since admission; the hook retries any
                 # provisioning that failed. It never undoes the identity.
-                _ = Sanctum.Provisioning.after_sign_in(user_id)
-                Users.get(user_id) |> or_user(user)
+                _ = Sanctum.Provisioning.after_sign_in(instance, user_id)
+                Users.get(instance, user_id) |> or_user(user)
               end
           end
       end

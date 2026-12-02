@@ -11,7 +11,7 @@ defmodule Sanctum.Providers.Session do
   `whoami` answers the caller here: their person, athanor and whether
   this call carries the operator capability (`platform_admin`, never for a
   key's call), when their session ends, their name as the screen shows it
-  (`name`, `Sanctum.Tenancy.Users.display_name/1`), their `role`
+  (`name`, `Sanctum.Tenancy.Users.display_name/2`), their `role`
   (`administrator` or `person`, by the mark on their row) and, for a call
   made with an API key, the key's name (`key_name`, nil otherwise).
 
@@ -25,7 +25,7 @@ defmodule Sanctum.Providers.Session do
   is already gone. A browser's session, or any other context, is refused.
 
   `name` records the name the person's account holds at cyfr.run as their
-  name here (`Sanctum.SignIn.record_name/2`): the person types it, with or
+  name here (`Sanctum.SignIn.record_name/3`): the person types it, with or
   without its `@`, and the registry's answer for it must name their own
   account. A name another account holds, or none, is refused in a sentence
   the person reads, and nothing is recorded. A name already recorded is
@@ -183,8 +183,8 @@ defmodule Sanctum.Providers.Session do
            platform_admin: ctx.platform_admin,
            session_expires_at: session_expires_at(ctx),
            key_name: key_name,
-           name: Sanctum.Tenancy.Users.display_name(ctx.user_id),
-           role: role(ctx.user_id)
+           name: Sanctum.Tenancy.Users.display_name(ctx.instance, ctx.user_id),
+           role: role(ctx.instance, ctx.user_id)
          }}
 
       {:error, :not_found} ->
@@ -196,11 +196,13 @@ defmodule Sanctum.Providers.Session do
   end
 
   # Revoke the Sanctum session authenticated by this request.
-  def handle(%Context{session_token_hash: hash, session_address: address}, %{
+  def handle(
+        %Context{session_token_hash: hash, session_address: address, instance: instance},
+        %{
         "action" => "logout"
       })
       when is_binary(hash) and is_binary(address) do
-    case Sanctum.Session.destroy_by_hash(hash, address) do
+    case Sanctum.Session.destroy_by_hash(instance, hash, address) do
       {:ok, _gone} ->
         {:ok, %{message: "Logged out successfully"}}
 
@@ -267,7 +269,7 @@ defmodule Sanctum.Providers.Session do
     typed = name |> String.trim() |> String.trim_leading("@") |> String.downcase()
 
     if ctx.authenticated and Prima.PersonId.person?(user_id) do
-      case Sanctum.SignIn.record_name(user_id, typed) do
+      case Sanctum.SignIn.record_name(ctx.instance, user_id, typed) do
         {:ok, user} -> {:ok, %{name: user.namespace}}
         {:error, reason} -> {:error, name_refusal(reason, typed)}
       end
@@ -429,8 +431,8 @@ defmodule Sanctum.Providers.Session do
   # The person's role here, by the administrator's mark on their row, as
   # Settings and the door read it: a key's call never carries the mark on
   # its context (`platform_admin`), whoever made the key.
-  defp role(user_id) do
-    if Sanctum.Tenancy.platform_admin?(user_id), do: "administrator", else: "person"
+  defp role(instance, user_id) do
+    if Sanctum.Tenancy.platform_admin?(instance, user_id), do: "administrator", else: "person"
   end
 
   defp derive_email(%Context{email: email}) when is_binary(email) and email != "", do: email
@@ -445,8 +447,8 @@ defmodule Sanctum.Providers.Session do
   # what a consent's "this session" lifetime is held to. A caller whose
   # credential is no session (an API key) has none, and neither does one
   # whose session row cannot be read now.
-  defp session_expires_at(%Context{session_token_hash: hash}) when is_binary(hash) do
-    case Sanctum.Session.expires_at_by_hash(hash) do
+  defp session_expires_at(%Context{instance: instance, session_token_hash: hash}) when is_binary(hash) do
+    case Sanctum.Session.expires_at_by_hash(instance, hash) do
       {:ok, %DateTime{} = at} -> DateTime.to_iso8601(at)
       {:error, _unread} -> nil
     end

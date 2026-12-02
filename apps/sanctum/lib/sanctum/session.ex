@@ -16,13 +16,13 @@ defmodule Sanctum.Session do
       {:ok, session} = Sanctum.Session.create(ctx, address: address, kid: kid, head: head)
 
       # Load context from session token
-      {:ok, ctx} = Sanctum.Session.load(session.token)
+      {:ok, ctx} = Sanctum.Session.load(instance, session.token)
 
       # Refresh session (extend expiration)
-      {:ok, session} = Sanctum.Session.refresh(session.token)
+      {:ok, session} = Sanctum.Session.refresh(instance, session.token)
 
       # Destroy session on logout
-      {:ok, :removed} = Sanctum.Session.destroy(session.token, :loopback)
+      {:ok, :removed} = Sanctum.Session.destroy(instance, session.token, :loopback)
 
   ## Session Format
 
@@ -48,7 +48,7 @@ defmodule Sanctum.Session do
   # The idle timeout is the `session_ttl_hours` platform setting (720, 30
   # days, by default), read through `Arca.PlatformSettings.effective/1` on
   # each create and refresh. Sessions slide forward on activity (see
-  # `refresh_if_stale/1`), so it is an idle timeout, not a hard cap.
+  # `refresh_if_stale/2`), so it is an idle timeout, not a hard cap.
   @token_bytes 32
   # Year 9999 — used as expires_at when TTL is 0 (infinite)
   # Microsecond precision so it dumps cleanly into the `:utc_datetime_usec`
@@ -59,8 +59,8 @@ defmodule Sanctum.Session do
   # choice. The setting refuses a stale value: a store that cannot answer
   # it is `{:error, :unavailable}`, and nothing is issued or extended on a
   # window this member cannot read.
-  defp session_ttl_hours do
-    case Arca.PlatformSettings.effective("session_ttl_hours") do
+  defp session_ttl_hours(instance) do
+    case Arca.PlatformSettings.effective(instance, "session_ttl_hours") do
       {:ok, hours} when is_integer(hours) and hours >= 0 ->
         {:ok, hours}
 
@@ -111,7 +111,7 @@ defmodule Sanctum.Session do
   session after the allow or the reopen: `{:error, :stale_generation}`.
   A context with no binding is `{:error, :missing_generation}` — except
   where `generation_snapshot:` supplies one read from the rows
-  (`Sanctum.Tenancy.generation_snapshot/2`), which only a test fixture
+  (`Sanctum.Tenancy.generation_snapshot/3`), which only a test fixture
   building a context by hand does. `{:error, :unauthenticated}` is a
   person or athanor that no longer stands, and
   `{:error, :unavailable}` an idle timeout the store cannot answer.
@@ -130,23 +130,23 @@ defmodule Sanctum.Session do
   ## Where and when
 
   A session records the address of the entry that made it (`address:`,
-  `Sanctum.address/1`), required: it is good at either entry of that
-  address and at no other (`Sanctum.Caller.establish/2`), and a boot
-  whose server no longer has the address retires it (`retire_elsewhere/0`).
+  `Sanctum.address/2`), required: it is good at either entry of that
+  address and at no other (`Sanctum.Caller.establish/3`), and a boot
+  whose server no longer has the address retires it (`retire_elsewhere/1`).
 
   A browser's sign-in hands its user agent (`user_agent:`), and the
   session records the browser and system it names in words
   (`Sanctum.UserAgent`), never the user agent itself. A session is last
   seen at its sign-in, and then at most once a minute while it is used:
   a load that finds it seen over a minute ago says a sighting is due
-  (`load_sliding/1`), and its caller records one (`seen/1`).
+  (`load_sliding/2`), and its caller records one (`seen/2`).
 
   Returns a session map containing the token and identity fields.
   """
   @spec create(Context.t(), keyword()) :: {:ok, session()} | {:error, term()}
   def create(%Context{} = ctx, opts \\ []) when is_list(opts) do
     with {:ok, binding} <- key_binding(opts),
-         {:ok, address} <- address(opts),
+         {:ok, address} <- address(ctx.instance, opts),
          {:ok, via} <- via(opts),
          {:ok, expectation} <- Sanctum.Issuance.expectation(ctx, opts) do
       token = generate_token()
@@ -172,16 +172,16 @@ defmodule Sanctum.Session do
   end
 
   # The address the session is made at: one the server has.
-  defp address(opts) do
+  defp address(instance, opts) do
     address = Keyword.get(opts, :address)
 
-    if is_binary(address) and address in Sanctum.addresses(),
+    if is_binary(address) and address in Sanctum.addresses(instance),
       do: {:ok, address},
       else: {:error, :invalid_request}
   end
 
   # The install row the sign-in came through on the tunnel entry, or nil
-  # off it (`Sanctum.Link.via/2`): a tunnel peer that stands on no install
+  # off it (`Sanctum.Link.via/3`): a tunnel peer that stands on no install
   # row makes no session.
   defp via(opts) do
     case Keyword.get(opts, :via) do
@@ -225,9 +225,9 @@ defmodule Sanctum.Session do
   is `{:error, :reservation_retired}`. Answers `%{token, expires_at}`, or
   the refusals `create/2` answers.
   """
-  @spec create_unlocked(map()) ::
+  @spec create_unlocked(Prima.Instance.t(), map()) ::
           {:ok, %{token: String.t(), expires_at: DateTime.t()}} | {:error, term()}
-  def create_unlocked(
+  def create_unlocked(instance, 
         %{session_id: "ses_" <> _ = session_id, client_id: client_id, expectation: expectation} =
           held
       )
@@ -235,7 +235,7 @@ defmodule Sanctum.Session do
     token = generate_token()
 
     with {:ok, now} <- db_now(),
-         {:ok, head} <- account_head(held.user_id) do
+         {:ok, head} <- account_head(instance, held.user_id) do
       expires_at =
         Enum.min(
           [DateTime.add(now, Sanctum.DeviceUnlock.lifetime_ms(), :millisecond), held.deadline],
@@ -252,12 +252,12 @@ defmodule Sanctum.Session do
         expires_at: expires_at
       }
 
-      case Arca.SessionStorage.activate_client_session(hash_token(token), attrs,
+      case Arca.SessionStorage.activate_client_session(instance, hash_token(token), attrs,
              lock: Sanctum.Issuance.lock(expectation),
              verify: Sanctum.Issuance.verify(expectation)
            ) do
         :ok ->
-          broadcast_session_created(%{})
+          broadcast_session_created(instance, %{})
           {:ok, %{token: token, expires_at: expires_at}}
 
         {:error, _reason} = refusal ->
@@ -268,8 +268,8 @@ defmodule Sanctum.Session do
 
   # The account head this CYFR holds for the person now: the head an
   # unlocked session names, which the fence holds to the cached head.
-  defp account_head(user_id) do
-    case Arca.PersonIdentities.get(Prima.Actor.system(), user_id) do
+  defp account_head(instance, user_id) do
+    case Arca.PersonIdentities.get(Prima.Actor.system(instance), user_id) do
       {:ok, %{head_hash: head}} when is_binary(head) -> {:ok, head}
       {:ok, _none} -> {:error, :unauthenticated}
       {:error, :not_found} -> {:error, :unauthenticated}
@@ -286,7 +286,7 @@ defmodule Sanctum.Session do
   # What a session is minted under: its token's hash and first
   # characters, and the step run after the insert in its transaction.
   defp insert(%Context{} = ctx, expectation, minting) do
-    with {:ok, hours} <- session_ttl_hours() do
+    with {:ok, hours} <- session_ttl_hours(ctx.instance) do
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
       insert(ctx, expectation, now, expires_at(hours, now), minting)
     end
@@ -319,7 +319,7 @@ defmodule Sanctum.Session do
       inserted_at: now
     }
 
-    case Arca.SessionStorage.create_session(minting.token_hash, attrs,
+    case Arca.SessionStorage.create_session(ctx.instance, minting.token_hash, attrs,
            lock: Sanctum.Issuance.lock(expectation),
            verify: Sanctum.Issuance.verify(expectation)
          ) do
@@ -332,7 +332,7 @@ defmodule Sanctum.Session do
           expires_at: DateTime.to_iso8601(expires_at)
         }
 
-        broadcast_session_created(session)
+        broadcast_session_created(ctx.instance, session)
         {:ok, session}
 
       {:error, _} = error ->
@@ -352,33 +352,33 @@ defmodule Sanctum.Session do
 
   ## Examples
 
-      {:ok, ctx} = Sanctum.Session.load("abc123...")
+      {:ok, ctx} = Sanctum.Session.load(instance, "abc123...")
       ctx.user_id
       #=> "123"
 
   """
-  @spec load(String.t()) ::
+  @spec load(Prima.Instance.t(), String.t()) ::
           {:ok, Context.t()}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
-  def load(token) when is_binary(token), do: load_by_hash(hash_token(token))
+  def load(instance, token) when is_binary(token), do: load_by_hash(instance, hash_token(token))
 
   @doc """
-  `load/1`, also saying what upkeep the session is due, read off the row
+  `load/2`, also saying what upkeep the session is due, read off the row
   the load already read, so the caller starts a write only when one
   would land: `:slide`, its sliding refresh (about a day, or half the
   TTL, since it was last extended), and `:seen`, a sighting (last seen
-  over a minute ago, `seen/1`).
+  over a minute ago, `seen/2`).
   """
-  @spec load_sliding(String.t()) ::
+  @spec load_sliding(Prima.Instance.t(), String.t()) ::
           {:ok, Context.t(), [:slide | :seen]}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
-  def load_sliding(token) when is_binary(token) do
+  def load_sliding(instance, token) when is_binary(token) do
     token_hash = hash_token(token)
 
-    with {:ok, row} <- stored(token_hash),
-         {:ok, ctx} <- row_to_context(row, token_hash) do
+    with {:ok, row} <- stored(instance, token_hash),
+         {:ok, ctx} <- row_to_context(instance, row, token_hash) do
       due =
-        [slide: row.slides and slide_due?(row.expires_at), seen: seen_due?(row.last_seen_at)]
+        [slide: row.slides and slide_due?(instance, row.expires_at), seen: seen_due?(row.last_seen_at)]
         |> Enum.filter(&elem(&1, 1))
         |> Enum.map(&elem(&1, 0))
 
@@ -391,10 +391,10 @@ defmodule Sanctum.Session do
   seen within the last minute: one write a minute at most, whichever
   member serves it. A store that cannot answer costs the sighting alone.
   """
-  @spec seen(String.t()) :: :ok
-  def seen(token) when is_binary(token) do
+  @spec seen(Prima.Instance.t(), String.t()) :: :ok
+  def seen(instance, token) when is_binary(token) do
     now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
-    _written = Arca.SessionStorage.seen(hash_token(token), now, seen_since(now))
+    _written = Arca.SessionStorage.seen(instance, hash_token(token), now, seen_since(now))
     :ok
   end
 
@@ -411,13 +411,13 @@ defmodule Sanctum.Session do
   Load a Context from a session's row key (`token_hash/1`) rather than its
   token: what `Sanctum.Caller.revalidate_session/1` rebuilds a retained
   context from, since a holder keeps the hash and never the token. The
-  same assembly as `load/1`, with the same results.
+  same assembly as `load/2`, with the same results.
   """
-  @spec load_by_hash(binary()) ::
+  @spec load_by_hash(Prima.Instance.t(), binary()) ::
           {:ok, Context.t()}
           | {:error, :invalid_session | :database_error | :namespace_unavailable}
-  def load_by_hash(token_hash) when is_binary(token_hash) do
-    with {:ok, row} <- stored(token_hash), do: row_to_context(row, token_hash)
+  def load_by_hash(instance, token_hash) when is_binary(token_hash) do
+    with {:ok, row} <- stored(instance, token_hash), do: row_to_context(instance, row, token_hash)
   end
 
   # A session that names a client stands on it too, read again at every
@@ -428,17 +428,17 @@ defmodule Sanctum.Session do
   # (`slides`) follows the client's verified source, never what it reports
   # of its holder: a passkey sign-in's slides as any session does, and a
   # protected device's only on its channel.
-  defp stored(token_hash) do
-    case Arca.SessionStorage.get_session(token_hash) do
+  defp stored(instance, token_hash) do
+    case Arca.SessionStorage.get_session(instance, token_hash) do
       {:ok, %{client_id: nil} = row} -> {:ok, Map.put(row, :slides, true)}
-      {:ok, row} -> client_stands(row)
+      {:ok, row} -> client_stands(instance, row)
       {:error, :not_found} -> {:error, :invalid_session}
       {:error, :database_error} -> {:error, :database_error}
     end
   end
 
-  defp client_stands(%{client_id: client_id, user_id: user_id} = row) do
-    case Arca.PairedClients.list(Prima.Actor.system(), user_id: user_id, standing: :active) do
+  defp client_stands(instance, %{client_id: client_id, user_id: user_id} = row) do
+    case Arca.PairedClients.list(Prima.Actor.system(instance), user_id: user_id, standing: :active) do
       {:ok, clients} ->
         case Enum.find(clients, &(&1.id == client_id)) do
           %{source_kind: source} -> {:ok, Map.put(row, :slides, source == "passkey")}
@@ -450,7 +450,7 @@ defmodule Sanctum.Session do
     end
   end
 
-  defp client_stands(_row), do: {:error, :invalid_session}
+  defp client_stands(_instance, _row), do: {:error, :invalid_session}
 
   @doc """
   When the session whose row key is `token_hash` (`token_hash/1`, a
@@ -458,10 +458,10 @@ defmodule Sanctum.Session do
   row's `expires_at`. `{:error, :invalid_session}` when no living session
   has that key, `{:error, :database_error}` when the store cannot say.
   """
-  @spec expires_at_by_hash(binary()) ::
+  @spec expires_at_by_hash(Prima.Instance.t(), binary()) ::
           {:ok, DateTime.t()} | {:error, :invalid_session | :database_error}
-  def expires_at_by_hash(token_hash) when is_binary(token_hash) do
-    case Arca.SessionStorage.get_session(token_hash) do
+  def expires_at_by_hash(instance, token_hash) when is_binary(token_hash) do
+    case Arca.SessionStorage.get_session(instance, token_hash) do
       {:ok, row} -> {:ok, row.expires_at}
       {:error, :not_found} -> {:error, :invalid_session}
       {:error, :database_error} -> {:error, :database_error}
@@ -473,22 +473,22 @@ defmodule Sanctum.Session do
 
   ## Examples
 
-      {:ok, session} = Sanctum.Session.refresh("abc123...")
+      {:ok, session} = Sanctum.Session.refresh(instance, "abc123...")
       # Expires `session_ttl_hours` (30 days by default) from the refresh
 
   """
-  @spec refresh(String.t()) ::
+  @spec refresh(Prima.Instance.t(), String.t()) ::
           {:ok, session()} | {:error, :invalid_session | :database_error | :unavailable}
-  def refresh(token) when is_binary(token) do
+  def refresh(instance, token) when is_binary(token) do
     token_hash = hash_token(token)
 
-    with {:ok, _row} <- get_session_direct(token),
-         {:ok, hours} <- session_ttl_hours() do
+    with {:ok, _row} <- get_session_direct(instance, token),
+         {:ok, hours} <- session_ttl_hours(instance) do
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
-      case Arca.SessionStorage.refresh_session(token_hash, expires_at(hours, now)) do
+      case Arca.SessionStorage.refresh_session(instance, token_hash, expires_at(hours, now)) do
         :ok ->
-          case get_session_direct(token) do
+          case get_session_direct(instance, token) do
             {:ok, row} -> {:ok, row_to_external(row, token)}
             {:error, :not_found} -> {:error, :invalid_session}
             {:error, :database_error} -> {:error, :database_error}
@@ -510,22 +510,22 @@ defmodule Sanctum.Session do
   @doc """
   Extend a session's expiration, but only if it hasn't been extended recently.
   Never a protected device's session, which only its device channel moves
-  (`Sanctum.DeviceUnlock.slide/2`); `refresh/1` does not find one either.
+  (`Sanctum.DeviceUnlock.slide/2`); `refresh/2` does not find one either.
   A passkey sign-in's slides as any session does: its client is the
   passkey's, decided by the client's source.
 
   This is the activity-based ("sliding window") refresh used on the hot path —
-  calling `refresh/1` on every authenticated request would write the session
+  calling `refresh/2` on every authenticated request would write the session
   row each time, so this no-ops unless more than ~1 day (or half the TTL,
   whichever is smaller) has elapsed since the last extension. Always returns `:ok`
   (best-effort — load/write failures are swallowed). No-op for infinite (TTL 0)
   sessions.
   """
-  @spec refresh_if_stale(String.t()) :: :ok
-  def refresh_if_stale(token) when is_binary(token) do
-    with {:ok, %{slides: true} = row} <- stored(hash_token(token)),
-         true <- slide_due?(row.expires_at),
-         {:ok, _session} <- refresh(token) do
+  @spec refresh_if_stale(Prima.Instance.t(), String.t()) :: :ok
+  def refresh_if_stale(instance, token) when is_binary(token) do
+    with {:ok, %{slides: true} = row} <- stored(instance, hash_token(token)),
+         true <- slide_due?(instance, row.expires_at),
+         {:ok, _session} <- refresh(instance, token) do
       :ok
     else
       _ -> :ok
@@ -536,8 +536,8 @@ defmodule Sanctum.Session do
   # more than ~1 day (or half the TTL, whichever is smaller) has passed
   # since it was last extended. Never for infinite (TTL 0) sessions, nor
   # while the idle timeout cannot be read.
-  defp slide_due?(%DateTime{} = expires_at) do
-    case session_ttl_hours() do
+  defp slide_due?(instance, %DateTime{} = expires_at) do
+    case session_ttl_hours(instance) do
       {:ok, 0} ->
         false
 
@@ -559,30 +559,30 @@ defmodule Sanctum.Session do
   archived, not a door action: the next request re-derives
   through `Sanctum.Tenancy.revalidate/1` instead of serving the cached
   athanor for the memo TTL. The door's revocations go through
-  `revoke_all_for_user/1`, which drops the memo as a side effect of
+  `revoke_all_for_user/2`, which drops the memo as a side effect of
   deleting the rows.
   """
-  @spec invalidate_memo_for_user(String.t()) :: :ok
-  def invalidate_memo_for_user(user_id) when is_binary(user_id) do
-    user_id
-    |> Arca.SessionStorage.hashes_by_user()
-    |> Enum.each(&Sanctum.Caller.invalidate_hash/1)
+  @spec invalidate_memo_for_user(Prima.Instance.t(), String.t()) :: :ok
+  def invalidate_memo_for_user(instance, user_id) when is_binary(user_id) do
+    instance
+    |> Arca.SessionStorage.hashes_by_user(user_id)
+    |> Enum.each(&Sanctum.Caller.invalidate_hash(instance, &1))
   end
 
   @doc """
   Revoke every session of a person (server-denied, or removed as an
   operator). Announces the revocation as a denial
-  (`Sanctum.Telemetry.sessions_revoked/3`), so mounted LiveViews let go
+  (`Sanctum.Telemetry.sessions_revoked/4`), so mounted LiveViews let go
   and tell their person why.
   """
-  @spec revoke_all_for_user(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def revoke_all_for_user(user_id) when is_binary(user_id) do
+  @spec revoke_all_for_user(Prima.Instance.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
+  def revoke_all_for_user(instance, user_id) when is_binary(user_id) do
     # The delete answers the hashes of exactly the rows it removed, which
     # are what is announced and whose memos go: the revocation is
-    # announced before the memos (`announce_revoked/3`).
-    with {:ok, hashes} <- Arca.SessionStorage.delete_by_user(user_id) do
-      broadcast_sessions_revoked(user_id, :denied, hashes)
-      Enum.each(hashes, &Sanctum.Caller.invalidate_hash/1)
+    # announced before the memos (`announce_revoked/4`).
+    with {:ok, hashes} <- Arca.SessionStorage.delete_by_user(instance, user_id) do
+      broadcast_sessions_revoked(instance, user_id, :denied, hashes)
+      Enum.each(hashes, &Sanctum.Caller.invalidate_hash(instance, &1))
       {:ok, length(hashes)}
     end
   end
@@ -591,18 +591,18 @@ defmodule Sanctum.Session do
   Announce sessions a committed transaction already removed: drop the
   established-context memo of each token hash that transaction's DELETE
   returned, then announce the revocation for `reason`
-  (`Cyfr.Bus.Session.reasons/0`) as `revoke_all_for_user/1` does. Called
+  (`Cyfr.Bus.Session.reasons/0`) as `revoke_all_for_user/2` does. Called
   only after the commit, so a context re-established in between finds no
   row to cache.
   """
-  @spec announce_revoked(String.t(), [binary()], :denied | :device_removed | :signed_out) :: :ok
-  def announce_revoked(user_id, hashes, reason) when is_binary(user_id) and is_list(hashes) do
+  @spec announce_revoked(Prima.Instance.t(), String.t(), [binary()], :denied | :device_removed | :signed_out) :: :ok
+  def announce_revoked(instance, user_id, hashes, reason) when is_binary(user_id) and is_list(hashes) do
     # The revocation, which says why, goes before each memo's drop, which
     # makes a holder of that session revalidate too: a page whose session
     # went hears the reason first, so it can tell its person. The rows are
     # gone already, so a holder that revalidates on either is refused.
-    broadcast_sessions_revoked(user_id, reason, hashes)
-    Enum.each(hashes, &Sanctum.Caller.invalidate_hash/1)
+    broadcast_sessions_revoked(instance, user_id, reason, hashes)
+    Enum.each(hashes, &Sanctum.Caller.invalidate_hash(instance, &1))
     :ok
   end
 
@@ -613,15 +613,15 @@ defmodule Sanctum.Session do
 
   ## Examples
 
-      {:ok, :removed} = Sanctum.Session.destroy("abc123...", :loopback)
+      {:ok, :removed} = Sanctum.Session.destroy(instance, "abc123...", :loopback)
 
-  Answers as `destroy_by_hash/2` does.
+  Answers as `destroy_by_hash/3` does.
   """
-  @spec destroy(String.t(), Sanctum.entry() | nil) :: {:ok, :removed | :absent} | {:error, term()}
-  def destroy(token, entry) when is_binary(token) do
-    case Sanctum.address(entry) do
+  @spec destroy(Prima.Instance.t(), String.t(), Sanctum.entry() | nil) :: {:ok, :removed | :absent} | {:error, term()}
+  def destroy(instance, token, entry) when is_binary(token) do
+    case Sanctum.address(instance, entry) do
       nil -> {:ok, :absent}
-      address -> destroy_by_hash(hash_token(token), address)
+      address -> destroy_by_hash(instance, hash_token(token), address)
     end
   end
 
@@ -631,37 +631,37 @@ defmodule Sanctum.Session do
   Returns `{:ok, count}`, the number of rows removed, or
   `{:error, :database_error}` when the store cannot answer.
   """
-  @spec cleanup() :: {:ok, non_neg_integer()} | {:error, :database_error}
-  def cleanup do
-    Arca.SessionStorage.cleanup_expired_sessions()
+  @spec cleanup(Prima.Instance.t()) :: {:ok, non_neg_integer()} | {:error, :database_error}
+  def cleanup(instance) do
+    Arca.SessionStorage.cleanup_expired_sessions(instance)
   end
 
   @doc """
   End every session made at an address the server no longer has
-  (`Sanctum.addresses/0`), and every device certificate issued for one
+  (`Sanctum.addresses/1`), and every device certificate issued for one
   (`Sanctum.DeviceCerts.audience/1`), with the sessions that stand on it:
   the boot's step before the endpoint serves, so adding, changing or
   removing the browser address signs out only what was signed in there.
   Each ended session's memo is dropped here and announced to the rest of
-  the cell (`Sanctum.Caller.invalidate_hash/1`). Answers how many of each
+  the cell (`Sanctum.Caller.invalidate_hash/2`). Answers how many of each
   it ended, or `{:error, :unavailable}` when the store cannot answer.
   """
-  @spec retire_elsewhere() ::
+  @spec retire_elsewhere(Prima.Instance.t()) ::
           {:ok, %{sessions: non_neg_integer(), certificates: non_neg_integer()}}
           | {:error, :unavailable}
-  def retire_elsewhere do
-    addresses = Sanctum.addresses()
+  def retire_elsewhere(instance) do
+    addresses = Sanctum.addresses(instance)
 
     homes =
       for address <- addresses,
           {:ok, home} <- [Prima.Identity.Encoding.canonical_home(address)],
           do: home
 
-    with {:ok, hashes} <- Arca.SessionStorage.delete_elsewhere(addresses),
+    with {:ok, hashes} <- Arca.SessionStorage.delete_elsewhere(instance, addresses),
          {:ok, %{certificate_ids: ids, session_hashes: standing}} <-
-           Arca.DeviceCertificates.revoke_elsewhere(homes) do
+           Arca.DeviceCertificates.revoke_elsewhere(instance, homes) do
       ended = Enum.uniq(hashes ++ standing)
-      Enum.each(ended, &Sanctum.Caller.invalidate_hash/1)
+      Enum.each(ended, &Sanctum.Caller.invalidate_hash(instance, &1))
       {:ok, %{sessions: length(ended), certificates: length(ids)}}
     else
       {:error, _unanswered} -> {:error, :unavailable}
@@ -672,8 +672,8 @@ defmodule Sanctum.Session do
   # Internal
   # ============================================================================
 
-  defp get_session_direct(token) do
-    Arca.SessionStorage.get_session(hash_token(token))
+  defp get_session_direct(instance, token) do
+    Arca.SessionStorage.get_session(instance, hash_token(token))
   end
 
   defp generate_token do
@@ -696,17 +696,20 @@ defmodule Sanctum.Session do
   person signs one session of theirs here out, whichever browser or
   device holds it, their own included (`session.end`). The row goes, then
   its memo, and the revocation is announced, so a page or stream under it
-  lets go (`announce_revoked/3`). Another person's session, a protected
+  lets go (`announce_revoked/4`). Another person's session, a protected
   device's reservation or an unknown id is `{:error, :not_found}`; no
   person is `{:error, :unauthenticated}`.
   """
   @spec end_own(Context.t(), String.t()) ::
           :ok | {:error, :not_found | :unauthenticated | :unavailable}
-  def end_own(%Context{plane: plane, authenticated: true, user_id: user_id}, id)
+  def end_own(
+        %Context{plane: plane, authenticated: true, user_id: user_id, instance: instance},
+        id
+      )
       when plane != :guest and is_binary(user_id) and is_binary(id) do
     if Prima.PersonId.person?(user_id) do
-      case Arca.SessionStorage.delete_own(user_id, id) do
-        {:ok, hash} -> announce_revoked(user_id, [hash], :signed_out)
+      case Arca.SessionStorage.delete_own(instance, user_id, id) do
+        {:ok, hash} -> announce_revoked(instance, user_id, [hash], :signed_out)
         {:error, :not_found} -> {:error, :not_found}
         {:error, :database_error} -> {:error, :unavailable}
       end
@@ -725,12 +728,12 @@ defmodule Sanctum.Session do
   established-context memo of that key dropped. An error leaves the
   session as it was.
   """
-  @spec destroy_by_hash(binary(), String.t()) :: {:ok, :removed | :absent} | {:error, term()}
-  def destroy_by_hash(hash, address) when is_binary(hash) and is_binary(address) do
-    with {:ok, _gone} = gone <- Arca.SessionStorage.delete_session(hash, address) do
+  @spec destroy_by_hash(Prima.Instance.t(), binary(), String.t()) :: {:ok, :removed | :absent} | {:error, term()}
+  def destroy_by_hash(instance, hash, address) when is_binary(hash) and is_binary(address) do
+    with {:ok, _gone} = gone <- Arca.SessionStorage.delete_session(instance, hash, address) do
       # After the row delete, so an establish racing the logout cannot
       # re-cache a context the delete is about to orphan.
-      Sanctum.Caller.invalidate_hash(hash)
+      Sanctum.Caller.invalidate_hash(instance, hash)
       gone
     end
   end
@@ -743,13 +746,14 @@ defmodule Sanctum.Session do
   # The one assembly of a session's context: the row key
   # (`session_token_hash`) and the binding that names it are stamped here
   # together and nowhere else.
-  defp row_to_context(row, token_hash) do
+  defp row_to_context(instance, row, token_hash) do
     # A namespace is a publishing credential, not identity: a person
     # without one is as signed in as anyone, with `namespace: nil`.
-    case namespace_of(row.user_id) do
+    case namespace_of(instance, row.user_id) do
       {:ok, ns} ->
         ctx =
           Context.build(
+            instance: instance,
             user_id: row.user_id,
             email: row.email,
             provider: row.provider,
@@ -821,15 +825,15 @@ defmodule Sanctum.Session do
   end
 
   defp snapshot_of(%Context{} = ctx) do
-    case Sanctum.Tenancy.generation_snapshot(ctx.user_id, ctx.athanor_id) do
+    case Sanctum.Tenancy.generation_snapshot(ctx.instance, ctx.user_id, ctx.athanor_id) do
       {:ok, snapshot} -> {:ok, snapshot}
       {:error, :not_found} -> {:ok, nil}
       {:error, :unavailable} -> {:error, :database_error}
     end
   end
 
-  defp namespace_of(user_id) do
-    case Sanctum.Namespace.lookup_status(user_id) do
+  defp namespace_of(instance, user_id) do
+    case Sanctum.Namespace.lookup_status(instance, user_id) do
       {:ok, ns} -> {:ok, ns}
       :not_claimed -> {:ok, nil}
       {:error, _} = err -> err
@@ -850,8 +854,8 @@ defmodule Sanctum.Session do
   # Subscribers hear that a session was created. No token travels: a
   # subscriber holds only the session of its own request. Sanctum
   # announces; the host's bridge is what broadcasts.
-  defp broadcast_session_created(_session), do: Sanctum.Telemetry.session_created()
+  defp broadcast_session_created(instance, _session), do: Sanctum.Telemetry.session_created(instance)
 
-  defp broadcast_sessions_revoked(user_id, reason, hashes),
-    do: Sanctum.Telemetry.sessions_revoked(user_id, reason, hashes)
+  defp broadcast_sessions_revoked(instance, user_id, reason, hashes),
+    do: Sanctum.Telemetry.sessions_revoked(instance, user_id, reason, hashes)
 end

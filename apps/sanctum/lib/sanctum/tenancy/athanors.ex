@@ -7,13 +7,13 @@ defmodule Sanctum.Tenancy.Athanors do
 
   An athanor is the unit everything is owned by — one person's. Rows are
   created here, inside the person's admission's transaction
-  (`Sanctum.Provisioning.mint_personal/1`), and archived, never deleted.
+  (`Sanctum.Provisioning.mint_personal/2`), and archived, never deleted.
   Filling an athanor with entries and consents is the caller's job
   (`Sanctum.Provisioning`), not this module's: a row is a name,
   provisioning is what fills it.
 
   An athanor is archived only by its person's denial
-  (`Sanctum.Tenancy.Users.deny/1`), and reopened only by their allow.
+  (`Sanctum.Tenancy.Users.deny/2`), and reopened only by their allow.
 
   ## What is decided here, and what is stored below
 
@@ -36,11 +36,11 @@ defmodule Sanctum.Tenancy.Athanors do
   (`Arca.Athanors.mint/2`), so two creations at the server's last place
   cannot both land.
   """
-  @spec create(map()) :: {:ok, athanor()} | {:error, term()}
-  def create(attrs) do
+  @spec create(Prima.Instance.t(), map()) :: {:ok, athanor()} | {:error, term()}
+  def create(instance, attrs) do
     attrs = Map.new(attrs)
 
-    Arca.Athanors.mint(server(), hold: owner(attrs), caps: [:max_athanors], attrs: attrs)
+    Arca.Athanors.mint(server(instance), hold: owner(attrs), caps: [:max_athanors], attrs: attrs)
   end
 
   defp owner(%{owner_user_id: user_id}) when is_binary(user_id), do: [user_id]
@@ -48,17 +48,17 @@ defmodule Sanctum.Tenancy.Athanors do
 
   @doc """
   Mint a person's own athanor, inside their admission's transaction
-  (`Sanctum.Provisioning.mint_personal/1`): the row, with the first slug of
+  (`Sanctum.Provisioning.mint_personal/2`): the row, with the first slug of
   `slugs` no athanor holds, in one
   `Arca.Athanors.mint/2` under the census lock, so two admissions cannot
   take one slug. It counts no cap: the admission counted the server-wide
-  cap before the person's row (`personal_place/0`), or is the
+  cap before the person's row (`personal_place/1`), or is the
   installation's administrator, minted past it.
   """
-  @spec create_personal(map(), [String.t()]) :: {:ok, athanor()} | {:error, term()}
-  def create_personal(%{owner_user_id: user_id} = attrs, slugs)
+  @spec create_personal(Prima.Instance.t(), map(), [String.t()]) :: {:ok, athanor()} | {:error, term()}
+  def create_personal(instance, %{owner_user_id: user_id} = attrs, slugs)
       when is_binary(user_id) and is_list(slugs) do
-    Arca.Athanors.mint(server(), hold: [user_id], slugs: slugs, attrs: attrs)
+    Arca.Athanors.mint(server(instance), hold: [user_id], slugs: slugs, attrs: attrs)
   end
 
   @doc """
@@ -67,23 +67,23 @@ defmodule Sanctum.Tenancy.Athanors do
   to the transaction's end so the place counted free stays free for the
   person's athanor (`Arca.Athanors.within_caps/2`).
   """
-  @spec personal_place() :: :ok | {:error, term()}
-  def personal_place, do: Arca.Athanors.within_caps(server(), [:max_athanors])
+  @spec personal_place(Prima.Instance.t()) :: :ok | {:error, term()}
+  def personal_place(instance), do: Arca.Athanors.within_caps(server(instance), [:max_athanors])
 
-  @spec get(String.t()) :: {:ok, athanor()} | {:error, :not_found | :database_error}
-  def get(id) when is_binary(id), do: Arca.Athanors.get(server(), id)
+  @spec get(Prima.Instance.t(), String.t()) :: {:ok, athanor()} | {:error, :not_found | :database_error}
+  def get(instance, id) when is_binary(id), do: Arca.Athanors.get(server(instance), id)
 
   @doc """
   A person's own athanor, by its owner. At most one exists per person
   (a unique index on `owner_user_id`).
   """
-  @spec get_by_owner(String.t()) :: {:ok, athanor()} | {:error, :not_found | term()}
-  def get_by_owner(user_id) when is_binary(user_id),
-    do: Arca.Athanors.get_by_owner(server(), user_id)
+  @spec get_by_owner(Prima.Instance.t(), String.t()) :: {:ok, athanor()} | {:error, :not_found | term()}
+  def get_by_owner(instance, user_id) when is_binary(user_id),
+    do: Arca.Athanors.get_by_owner(server(instance), user_id)
 
   @doc "Find an athanor by slug."
-  @spec get_by_slug(String.t()) :: {:ok, athanor()} | {:error, :not_found | :database_error}
-  def get_by_slug(slug) when is_binary(slug), do: Arca.Athanors.get_by_slug(server(), slug)
+  @spec get_by_slug(Prima.Instance.t(), String.t()) :: {:ok, athanor()} | {:error, :not_found | :database_error}
+  def get_by_slug(instance, slug) when is_binary(slug), do: Arca.Athanors.get_by_slug(server(instance), slug)
 
   @doc """
   Resolve a route segment: `@<namespace>` names a person's athanor. Only
@@ -91,14 +91,14 @@ defmodule Sanctum.Tenancy.Athanors do
   `include_archived: true` (a read that must still see an archived row —
   `athanor.get`, `unarchive`).
   """
-  @spec by_route_slug(String.t(), keyword()) :: {:ok, athanor()} | {:error, :not_found}
-  def by_route_slug(segment, opts \\ [])
+  @spec by_route_slug(Prima.Instance.t(), String.t(), keyword()) :: {:ok, athanor()} | {:error, :not_found}
+  def by_route_slug(instance, segment, opts \\ [])
 
-  def by_route_slug("@" <> namespace, opts) when namespace != "" do
-    get_by_slug(namespace) |> status_gate(opts)
+  def by_route_slug(instance, "@" <> namespace, opts) when namespace != "" do
+    get_by_slug(instance, namespace) |> status_gate(opts)
   end
 
-  def by_route_slug(_, _opts), do: {:error, :not_found}
+  def by_route_slug(_instance, _, _opts), do: {:error, :not_found}
 
   @doc "The route segment for an athanor: `@<slug>`."
   @spec route_slug(athanor()) :: String.t()
@@ -116,15 +116,18 @@ defmodule Sanctum.Tenancy.Athanors do
   either way. Athanors the transition actually moved tell their person's
   open views.
   """
-  @spec announce_archived([String.t()], map()) :: :ok
-  def announce_archived(ids, %{member_user_ids: members, athanors: moved}) do
+  @spec announce_archived(Prima.Instance.t(), [String.t()], map()) :: :ok
+  def announce_archived(instance, ids, %{member_user_ids: members, athanors: moved}) do
     for id <- ids do
-      members |> Map.get(id, []) |> Enum.each(&Sanctum.Session.invalidate_memo_for_user/1)
-      Sanctum.Telemetry.athanor_archived(id)
+      members
+      |> Map.get(id, [])
+      |> Enum.each(&Sanctum.Session.invalidate_memo_for_user(instance, &1))
+
+      Sanctum.Telemetry.athanor_archived(instance, id)
     end
 
     for %{id: id, name: name, status: "archived"} <- moved do
-      Sanctum.Notify.broadcast(id, :athanor_changed, %{name: name})
+      Sanctum.Notify.broadcast(instance, id, :athanor_changed, %{name: name})
     end
 
     :ok
@@ -142,13 +145,13 @@ defmodule Sanctum.Tenancy.Athanors do
 
   def provisioning_failure(%{}), do: nil
 
-  @spec list_by_ids([String.t()]) :: [athanor()]
-  def list_by_ids([]), do: []
+  @spec list_by_ids(Prima.Instance.t(), [String.t()]) :: [athanor()]
+  def list_by_ids(_instance, []), do: []
 
-  def list_by_ids(ids) when is_list(ids) do
+  def list_by_ids(instance, ids) when is_list(ids) do
     # Deliberate default: a display batch-read over ids the caller already
     # holds — an outage renders an empty list, it grants or archives nothing.
-    rows_or_empty(Arca.Athanors.list_by_ids(server(), ids))
+    rows_or_empty(Arca.Athanors.list_by_ids(server(instance), ids))
   end
 
   @doc """
@@ -156,23 +159,23 @@ defmodule Sanctum.Tenancy.Athanors do
   scans walk (the tincture registry rebuilds itself from it). Uncapped: this
   is the server's own tenant roster, not a user page.
   """
-  @spec list_active() :: [athanor()]
-  def list_active do
+  @spec list_active(Prima.Instance.t()) :: [athanor()]
+  def list_active(instance) do
     # Deliberate default: the roster scan's read — a scan that sees [] this
     # cadence walks the full roster on the next one; nothing is deleted on it.
-    rows_or_empty(Arca.Athanors.list_active(server()))
+    rows_or_empty(Arca.Athanors.list_active(server(instance)))
   end
 
   @doc "Whether the athanor exists and is active."
-  @spec active?(String.t() | nil) :: boolean()
-  def active?(id) when is_binary(id) and id != "" do
-    case get(id) do
+  @spec active?(Prima.Instance.t(), String.t() | nil) :: boolean()
+  def active?(instance, id) when is_binary(id) and id != "" do
+    case get(instance, id) do
       {:ok, %{status: "active"}} -> true
       _ -> false
     end
   end
 
-  def active?(_), do: false
+  def active?(_instance, _), do: false
 
   @doc """
   How many athanors were minted after `since` — the mint-rate cap's
@@ -180,18 +183,18 @@ defmodule Sanctum.Tenancy.Athanors do
   count the store cannot answer is `{:error, :database_error}`, never a
   zero the cap would admit past its ceiling.
   """
-  @spec count_created_since(DateTime.t()) ::
+  @spec count_created_since(Prima.Instance.t(), DateTime.t()) ::
           {:ok, non_neg_integer()} | {:error, :database_error}
-  def count_created_since(%DateTime{} = since),
-    do: Arca.Athanors.count_created_since(server(), since)
+  def count_created_since(instance, %DateTime{} = since),
+    do: Arca.Athanors.count_created_since(server(instance), since)
 
   @doc """
   How many active athanors this server holds — an archived one frees its
-  place. Strict like `count_created_since/1`: the caps consult this, and
+  place. Strict like `count_created_since/2`: the caps consult this, and
   an unanswerable count must refuse, not read as an empty server.
   """
-  @spec count() :: {:ok, non_neg_integer()} | {:error, :database_error}
-  def count, do: Arca.Athanors.count_active(server())
+  @spec count(Prima.Instance.t()) :: {:ok, non_neg_integer()} | {:error, :database_error}
+  def count(instance), do: Arca.Athanors.count_active(server(instance))
 
   @doc "The athanor's settings document (JSON on the row), as a map."
   @spec settings(athanor()) :: map()
@@ -213,18 +216,18 @@ defmodule Sanctum.Tenancy.Athanors do
   Every member's open views hear of the change on the athanor's notify
   topic.
   """
-  @spec put_settings(athanor(), map()) :: {:ok, athanor()} | {:error, term()}
-  def put_settings(%{id: _} = athanor, patch) when is_map(patch) do
-    put_settings_cas(athanor, patch, 3)
+  @spec put_settings(Prima.Instance.t(), athanor(), map()) :: {:ok, athanor()} | {:error, term()}
+  def put_settings(instance, %{id: _} = athanor, patch) when is_map(patch) do
+    put_settings_cas(instance, athanor, patch, 3)
   end
 
-  defp put_settings_cas(_athanor, _patch, 0), do: {:error, :settings_conflict}
+  defp put_settings_cas(_instance, _athanor, _patch, 0), do: {:error, :settings_conflict}
 
-  defp put_settings_cas(%{id: _} = athanor, patch, attempts) do
+  defp put_settings_cas(instance, %{id: _} = athanor, patch, attempts) do
     # Merge against the current row with compare-and-set to avoid lost updates.
     # If the read fails, fall back to the caller's copy.
     current =
-      case get(athanor.id) do
+      case get(instance, athanor.id) do
         {:ok, fresh} -> fresh
         _ -> athanor
       end
@@ -232,19 +235,19 @@ defmodule Sanctum.Tenancy.Athanors do
     merged = deep_merge(settings(current), patch)
 
     case Arca.Athanors.put_settings(
-           in_athanor(current.id),
+           in_athanor(instance, current.id),
            current.settings,
            Jason.encode!(merged),
            DateTime.utc_now()
          ) do
       :ok ->
-        with {:ok, updated} <- get(current.id) do
-          Sanctum.Notify.broadcast(updated.id, :athanor_changed, %{name: updated.name})
+        with {:ok, updated} <- get(instance, current.id) do
+          Sanctum.Notify.broadcast(instance, updated.id, :athanor_changed, %{name: updated.name})
           {:ok, updated}
         end
 
       :stale ->
-        put_settings_cas(athanor, patch, attempts - 1)
+        put_settings_cas(instance, athanor, patch, attempts - 1)
 
       {:error, _} = error ->
         error
@@ -271,11 +274,12 @@ defmodule Sanctum.Tenancy.Athanors do
 
   # The tenancy fabric reads as the server: which athanor a caller works
   # in is what these reads decide, so they cannot be filtered by one.
-  defp server, do: Prima.Actor.system()
+  defp server(instance), do: Prima.Actor.system(instance)
 
   # The server narrowed to one athanor — the actor a write that must land
   # in exactly that athanor, and nowhere else, runs as.
-  defp in_athanor(id), do: %{Prima.Actor.system() | athanor_id: id, scope: :athanor}
+  defp in_athanor(instance, id),
+    do: %{Prima.Actor.system(instance) | athanor_id: id, scope: :athanor}
 
   defp rows_or_empty({:ok, rows}), do: rows
   defp rows_or_empty({:error, _}), do: []
@@ -298,18 +302,18 @@ defmodule Sanctum.Tenancy.Athanors do
   not an identity — and a hint another person's athanor already holds is
   no refusal, it just is not the address.
   """
-  @spec person_slug(String.t() | nil, String.t()) :: {:ok, String.t()} | {:error, term()}
-  def person_slug(hint, name) do
-    if is_binary(hint) and Sanctum.Slug.valid?(hint) and slug_free?(hint),
+  @spec person_slug(Prima.Instance.t(), String.t() | nil, String.t()) :: {:ok, String.t()} | {:error, term()}
+  def person_slug(instance, hint, name) do
+    if is_binary(hint) and Sanctum.Slug.valid?(hint) and slug_free?(instance, hint),
       do: {:ok, hint},
-      else: derived_slug(name)
+      else: derived_slug(instance, name)
   end
 
   @doc """
   The candidates for a person athanor's slug, in order of preference:
   `hint` when it is a valid slug, then those derived from `name` with a
   numeric suffix. The mint takes the first one free in its own
-  transaction (`create_personal/2`).
+  transaction (`create_personal/3`).
   """
   @spec person_slugs(String.t() | nil, String.t()) :: {:ok, [String.t()]} | {:error, term()}
   def person_slugs(hint, name) do
@@ -323,13 +327,14 @@ defmodule Sanctum.Tenancy.Athanors do
     end
   end
 
-  defp derived_slug(name) do
+  defp derived_slug(instance, name) do
     case Sanctum.Slug.from_name(name) do
       nil ->
         {:error, :invalid_name}
 
       base ->
-        case Enum.find(derived_candidates(base), &slug_free?/1) do
+        case Enum.find(derived_candidates(base), &slug_free?(instance, &1)) do
+
           nil -> {:error, :slug_taken_or_invalid}
           slug -> {:ok, slug}
         end
@@ -348,7 +353,8 @@ defmodule Sanctum.Tenancy.Athanors do
   # fails with a format error rather than taking the next free name.
   defp suffixable(base), do: base |> String.slice(0, 36) |> String.trim_trailing("-")
 
-  defp slug_free?(slug), do: match?({:error, :not_found}, get_by_slug(slug))
+  defp slug_free?(instance, slug), do: match?({:error, :not_found}, get_by_slug(instance, slug))
+
 
   @doc """
   Whether `value` is an athanor id (`"ath_..."`) rather than a route slug.

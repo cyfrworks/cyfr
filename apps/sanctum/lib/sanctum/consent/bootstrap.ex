@@ -84,7 +84,7 @@ defmodule Sanctum.Consent.Bootstrap do
   shipped entry's new release does not silently drop it, while the
   binding is still of that need's kind, the destination it was bound at
   still covers the need, and an active share whose active source derives
-  the digest the head bound (`Sanctum.Shares.binding_facts/1`).
+  the digest the head bound (`Sanctum.Shares.binding_facts/2`).
   Otherwise it binds none. A revoke landing after that read meets the
   revision's storage lock, and the walk reports that source skipped with
   the refusal. A share's binding is also held there to the audience the
@@ -424,8 +424,7 @@ defmodule Sanctum.Consent.Bootstrap do
          {:ok, digests} <-
            compute_digests(shape, Prima.Digest.sha256(blob_json), List.wrap(binding)),
          {:ok, activation_json} <- JCS.encode(activation.graph) do
-      insert(
-        {ctx, claim},
+      insert({ctx, claim},
         source_ref,
         blob_json,
         digests,
@@ -494,7 +493,7 @@ defmodule Sanctum.Consent.Bootstrap do
   defp first_sign_in_binding(ctx, entry, source_ref) do
     with true <- person?(ctx),
          %{} = need <- attached_need(entry, source_ref),
-         true <- Sanctum.Tenancy.Users.own_athanor?(ctx.user_id, ctx.athanor_id),
+         true <- Sanctum.Tenancy.Users.own_athanor?(ctx.instance, ctx.user_id, ctx.athanor_id),
          {:ok, shares} <- administrator_shares(ctx, source_ref) do
       newest_fit(shares, need, source_ref)
     else
@@ -618,7 +617,7 @@ defmodule Sanctum.Consent.Bootstrap do
   defp kept_binding(ctx, {profile, head, refs}, entry, source_ref) do
     if person?(ctx),
       do: offered_binding(ctx, head, entry, source_ref),
-      else: carried_binding({profile.id, head, refs}, entry, source_ref)
+      else: carried_binding(ctx.instance, {profile.id, head, refs}, entry, source_ref)
   end
 
   # Under a person, a binding read the store could not answer keeps the
@@ -648,7 +647,7 @@ defmodule Sanctum.Consent.Bootstrap do
   # still of that need's kind, the destination the head bound it at
   # (pinned by the equal binding digest) covers the need, and the share is
   # active with an active source that derives the digest the head bound
-  # (`Sanctum.Shares.binding_facts/1`). Any fact moved, or the share is
+  # (`Sanctum.Shares.binding_facts/2`). Any fact moved, or the share is
   # gone, and the revision binds none. A store that cannot answer decides
   # nothing: the source is skipped this boot with the head kept, rather
   # than revised without its binding, as the walk refuses facts it cannot
@@ -659,13 +658,13 @@ defmodule Sanctum.Consent.Bootstrap do
   # policy that does not parse, or an ingress binding no ref row holds) is
   # the profile damaged: the source is skipped with the head kept, never
   # revised as a head that bound nothing.
-  defp carried_binding({profile_id, head, refs}, entry, source_ref) do
+  defp carried_binding(instance, {profile_id, head, refs}, entry, source_ref) do
     with {:ok, blob} <- head_blob(profile_id, head),
          {:ok, %{vault: %{scope: "share", entry_id: id, binding_key: key} = vault}} <-
            Prima.Authority.Blob.ingress(blob, source_ref),
          {:ok, row} <- carried_row(profile_id, refs, key, id),
          %{} = need <- attached_need(entry, source_ref),
-         {:ok, facts} <- carried_facts(id, source_ref),
+         {:ok, facts} <- carried_facts(instance, id, source_ref),
          true <- still_holds?(facts, need, vault),
          {:ok, fields} <- automatic_map(need, facts.field_names) do
       {:ok,
@@ -706,8 +705,8 @@ defmodule Sanctum.Consent.Bootstrap do
 
   # A share no longer active, or whose source is no longer active or no
   # longer one a share offers, binds none; an outage skips the source.
-  defp carried_facts(id, source_ref) do
-    case Sanctum.Shares.binding_facts(id) do
+  defp carried_facts(instance, id, source_ref) do
+    case Sanctum.Shares.binding_facts(instance, id) do
       {:ok, facts} -> {:ok, facts}
       {:error, outage} when outage in @outages -> unanswered(source_ref, "Shares", outage)
       {:error, _revoked_inactive_or_damaged} -> :gone
@@ -806,8 +805,7 @@ defmodule Sanctum.Consent.Bootstrap do
          {:ok, binding} <-
            kept_binding(ctx, {profile, head, refs}, entry, source_ref) do
       revise =
-        &revise_with(
-          {ctx, claim},
+        &revise_with({ctx, claim},
           entry,
           source_ref,
           {profile, head},
@@ -820,8 +818,7 @@ defmodule Sanctum.Consent.Bootstrap do
     end
   end
 
-  defp revise_with(
-         {ctx, claim},
+  defp revise_with({ctx, claim},
          entry,
          source_ref,
          {profile, head},
@@ -840,7 +837,7 @@ defmodule Sanctum.Consent.Bootstrap do
          :ok <- revisable(head, digests, activation.graph, vouched),
          {:ok, activation_json} <- JCS.encode(activation.graph),
          {:ok, _consent} <-
-           Arca.ConsentStorage.insert_revision(
+           Arca.ConsentStorage.insert_revision(ctx.instance, 
              %{
                athanor_id: ctx.athanor_id,
                profile_id: profile.id,
@@ -964,7 +961,7 @@ defmodule Sanctum.Consent.Bootstrap do
     # must not leave an orphan profile with a NULL head — and under the
     # claim, held in the same transaction.
     with {:ok, _consent} <-
-           Arca.ConsentStorage.mint_profile_with_revision(
+           Arca.ConsentStorage.mint_profile_with_revision(ctx.instance, 
              %{
                id: profile_id,
                athanor_id: ctx.athanor_id,

@@ -5,6 +5,10 @@ defmodule Sanctum.Telemetry do
   @moduledoc """
   Telemetry events for Sanctum.
 
+  Every event a host consumer reads (`Cyfr.Telemetry.Catalog`) names the
+  CYFR it happened in: its emitter takes the instance first and puts it
+  in the metadata as `:instance`.
+
   ## Events
 
   - `[:cyfr, :sanctum, :auth]` - Authentication events
@@ -139,9 +143,9 @@ defmodule Sanctum.Telemetry do
   with `athanor_id: nil` — something server-level its operators do.
   `kind` and `payload` are `Sanctum.Notify`'s vocabulary.
   """
-  @spec notify(String.t() | nil, atom(), map()) :: :ok
-  def notify(athanor_id, kind, payload) when is_atom(kind) and is_map(payload) do
-    :telemetry.execute(@notify_event, %{count: 1}, %{
+  @spec notify(Prima.Instance.t(), String.t() | nil, atom(), map()) :: :ok
+  def notify(instance, athanor_id, kind, payload) when is_atom(kind) and is_map(payload) do
+    :telemetry.execute(@notify_event, %{count: 1}, %{instance: instance, 
       athanor_id: athanor_id,
       kind: kind,
       payload: payload
@@ -156,27 +160,27 @@ defmodule Sanctum.Telemetry do
   member drops the memos it holds for that key; the one that announced
   has already dropped its own, synchronously, before this fires.
   """
-  @spec caller_invalidated(binary()) :: :ok
-  def caller_invalidated(hash) when is_binary(hash),
-    do: :telemetry.execute(@caller_invalidated_event, %{count: 1}, %{hash: hash})
+  @spec caller_invalidated(Prima.Instance.t(), binary()) :: :ok
+  def caller_invalidated(instance, hash) when is_binary(hash),
+    do: :telemetry.execute(@caller_invalidated_event, %{count: 1}, %{instance: instance, hash: hash})
 
   @doc "A session was minted. No token travels — a subscriber adopts its own."
-  @spec session_created() :: :ok
-  def session_created, do: :telemetry.execute(@session_created_event, %{count: 1}, %{})
+  @spec session_created(Prima.Instance.t()) :: :ok
+  def session_created(instance), do: :telemetry.execute(@session_created_event, %{count: 1}, %{instance: instance})
 
   @doc """
   Sessions of `user_id` were retired, every one or only some (those a
-  refreshed identity head retired, `Sanctum.Caller.drop_retired/2`), for
+  refreshed identity head retired, `Sanctum.Caller.drop_retired/3`), for
   `reason` (`Cyfr.Bus.Session.reasons/0`), naming the retired sessions'
   row keys: whatever holds a context of theirs establishes it again and
   lets go of one that no longer stands, telling its person why when its
   own session is among them.
   """
-  @spec sessions_revoked(String.t(), :denied | :device_removed | :signed_out, [binary()]) :: :ok
-  def sessions_revoked(user_id, reason, session_keys)
+  @spec sessions_revoked(Prima.Instance.t(), String.t(), :denied | :device_removed | :signed_out, [binary()]) :: :ok
+  def sessions_revoked(instance, user_id, reason, session_keys)
       when reason in [:denied, :device_removed, :signed_out] and is_list(session_keys),
       do:
-        :telemetry.execute(@sessions_revoked_event, %{count: 1}, %{
+        :telemetry.execute(@sessions_revoked_event, %{count: 1}, %{instance: instance, 
           user_id: user_id,
           reason: reason,
           session_keys: session_keys
@@ -188,11 +192,11 @@ defmodule Sanctum.Telemetry do
   `user_ids`: its people, and anyone a change took from it; or a person's
   own read mark in it moved (`:read`), told to that person alone.
   """
-  @spec shared_thread(:changed | :posted | :read, String.t(), [String.t()]) :: :ok
-  def shared_thread(kind, thread_id, user_ids)
+  @spec shared_thread(Prima.Instance.t(), :changed | :posted | :read, String.t(), [String.t()]) :: :ok
+  def shared_thread(instance, kind, thread_id, user_ids)
       when is_map_key(@shared_thread_events, kind) and is_binary(thread_id) and
              is_list(user_ids) do
-    :telemetry.execute(Map.fetch!(@shared_thread_events, kind), %{count: 1}, %{
+    :telemetry.execute(Map.fetch!(@shared_thread_events, kind), %{count: 1}, %{instance: instance, 
       thread_id: thread_id,
       user_ids: Enum.uniq(user_ids)
     })
@@ -205,9 +209,9 @@ defmodule Sanctum.Telemetry do
   left it (`Sanctum.Vault.standing/2`: `type` and `status`, both nil for
   an entry that no longer stands).
   """
-  @spec vault_entry_changed(String.t(), String.t(), atom() | String.t(), map()) :: :ok
-  def vault_entry_changed(athanor_id, entry_id, verb, meta) when is_map(meta) do
-    :telemetry.execute(@vault_entry_event, %{count: 1}, %{
+  @spec vault_entry_changed(Prima.Instance.t(), String.t(), String.t(), atom() | String.t(), map()) :: :ok
+  def vault_entry_changed(instance, athanor_id, entry_id, verb, meta) when is_map(meta) do
+    :telemetry.execute(@vault_entry_event, %{count: 1}, %{instance: instance, 
       athanor_id: athanor_id,
       entry_id: entry_id,
       verb: verb,
@@ -221,11 +225,11 @@ defmodule Sanctum.Telemetry do
   was revoked, after the write committed. It carries the source's
   reference and nothing of the grant.
   """
-  @spec consent_changed(String.t(), String.t()) :: :ok
-  def consent_changed(athanor_id, source_ref)
+  @spec consent_changed(Prima.Instance.t(), String.t(), String.t()) :: :ok
+  def consent_changed(instance, athanor_id, source_ref)
       when is_binary(athanor_id) and is_binary(source_ref),
       do:
-        :telemetry.execute(@consent_changed_event, %{count: 1}, %{
+        :telemetry.execute(@consent_changed_event, %{count: 1}, %{instance: instance, 
           athanor_id: athanor_id,
           source_ref: source_ref
         })
@@ -236,29 +240,29 @@ defmodule Sanctum.Telemetry do
   the credentials revoked, the caller memos dropped — so nothing reads
   this as permission to keep going.
   """
-  @spec athanor_archived(String.t()) :: :ok
-  def athanor_archived(athanor_id) when is_binary(athanor_id),
-    do: :telemetry.execute(@athanor_archived_event, %{count: 1}, %{athanor_id: athanor_id})
+  @spec athanor_archived(Prima.Instance.t(), String.t()) :: :ok
+  def athanor_archived(instance, athanor_id) when is_binary(athanor_id),
+    do: :telemetry.execute(@athanor_archived_event, %{count: 1}, %{instance: instance, athanor_id: athanor_id})
 
   @doc "The API key rows of `athanor_id` changed; readers re-read them."
-  @spec api_keys_changed(String.t()) :: :ok
-  def api_keys_changed(athanor_id) when is_binary(athanor_id),
-    do: :telemetry.execute(@api_keys_event, %{count: 1}, %{athanor_id: athanor_id})
+  @spec api_keys_changed(Prima.Instance.t(), String.t()) :: :ok
+  def api_keys_changed(instance, athanor_id) when is_binary(athanor_id),
+    do: :telemetry.execute(@api_keys_event, %{count: 1}, %{instance: instance, athanor_id: athanor_id})
 
   @doc "The webhook rows of `athanor_id` changed; readers re-read them."
-  @spec webhooks_changed(String.t()) :: :ok
-  def webhooks_changed(athanor_id) when is_binary(athanor_id),
-    do: :telemetry.execute(@webhooks_event, %{count: 1}, %{athanor_id: athanor_id})
+  @spec webhooks_changed(Prima.Instance.t(), String.t()) :: :ok
+  def webhooks_changed(instance, athanor_id) when is_binary(athanor_id),
+    do: :telemetry.execute(@webhooks_event, %{count: 1}, %{instance: instance, athanor_id: athanor_id})
 
   @doc """
   The frame credential `credential_id` of `user_id` was suspended or
   revoked: whatever holds an open stream under it re-establishes it at
   once rather than at its next revalidation. No bearer travels.
   """
-  @spec frame_credential_changed(String.t(), String.t(), :suspended | :revoked) :: :ok
-  def frame_credential_changed(user_id, credential_id, change)
+  @spec frame_credential_changed(Prima.Instance.t(), String.t(), String.t(), :suspended | :revoked) :: :ok
+  def frame_credential_changed(instance, user_id, credential_id, change)
       when is_binary(user_id) and is_binary(credential_id) and change in [:suspended, :revoked] do
-    :telemetry.execute(@frame_credential_event, %{count: 1}, %{
+    :telemetry.execute(@frame_credential_event, %{count: 1}, %{instance: instance, 
       user_id: user_id,
       credential_id: credential_id,
       change: change
@@ -271,10 +275,10 @@ defmodule Sanctum.Telemetry do
   was and the head was refused. An honest directory's log only grows, so
   this is evidence about the directory, kept on the audit trail.
   """
-  @spec identity_not_descendant(String.t(), String.t()) :: :ok
-  def identity_not_descendant(identifier, directory)
+  @spec identity_not_descendant(Prima.Instance.t(), String.t(), String.t()) :: :ok
+  def identity_not_descendant(instance, identifier, directory)
       when is_binary(identifier) and is_binary(directory) do
-    :telemetry.execute(@identity_not_descendant_event, %{count: 1}, %{
+    :telemetry.execute(@identity_not_descendant_event, %{count: 1}, %{instance: instance, 
       identifier: identifier,
       directory: directory
     })
@@ -286,10 +290,10 @@ defmodule Sanctum.Telemetry do
   could not refresh it: that person's protected work here pauses. No
   person, token or key is named.
   """
-  @spec identity_stale(String.t(), String.t() | nil, pos_integer()) :: :ok
-  def identity_stale(identifier, directory, bound_seconds)
+  @spec identity_stale(Prima.Instance.t(), String.t(), String.t() | nil, pos_integer()) :: :ok
+  def identity_stale(instance, identifier, directory, bound_seconds)
       when is_binary(identifier) and is_integer(bound_seconds) do
-    :telemetry.execute(@identity_stale_event, %{count: 1}, %{
+    :telemetry.execute(@identity_stale_event, %{count: 1}, %{instance: instance, 
       identifier: identifier,
       directory: directory,
       bound_seconds: bound_seconds
@@ -310,13 +314,13 @@ defmodule Sanctum.Telemetry do
   the change's arguments or its preview, which a client reads under its
   own session. The host's bridge carries it to the person's own clients.
   """
-  @spec confirmation(confirmation_kind(), String.t(), String.t(), %{
+  @spec confirmation(Prima.Instance.t(), confirmation_kind(), String.t(), String.t(), %{
           ref: String.t(),
           operation: String.t(),
           opened_at: DateTime.t(),
           expires_at: DateTime.t()
         }) :: :ok
-  def confirmation(kind, athanor_id, user_id, %{
+  def confirmation(instance, kind, athanor_id, user_id, %{
         ref: ref,
         operation: operation,
         opened_at: %DateTime{} = opened_at,
@@ -324,7 +328,7 @@ defmodule Sanctum.Telemetry do
       })
       when is_map_key(@confirmation_events, kind) and is_binary(athanor_id) and
              is_binary(user_id) and is_binary(ref) and is_binary(operation) do
-    :telemetry.execute(Map.fetch!(@confirmation_events, kind), %{count: 1}, %{
+    :telemetry.execute(Map.fetch!(@confirmation_events, kind), %{count: 1}, %{instance: instance, 
       athanor_id: athanor_id,
       user_id: user_id,
       ref: ref,
@@ -349,15 +353,15 @@ defmodule Sanctum.Telemetry do
   summary or the operation, which a client reads under its own session.
   The host's bridge carries it to the person's own clients.
   """
-  @spec question(question_stage(), String.t(), String.t(), map()) :: :ok
-  def question(:opened, athanor_id, user_id, %{
+  @spec question(Prima.Instance.t(), question_stage(), String.t(), String.t(), map()) :: :ok
+  def question(instance, :opened, athanor_id, user_id, %{
         ref: ref,
         expires_at: %DateTime{} = expires_at,
         opened_at: %DateTime{} = opened_at,
         label: label
       })
       when is_binary(athanor_id) and is_binary(user_id) and is_binary(ref) and is_binary(label) do
-    :telemetry.execute(@question_events.opened, %{count: 1}, %{
+    :telemetry.execute(@question_events.opened, %{count: 1}, %{instance: instance, 
       athanor_id: athanor_id,
       user_id: user_id,
       ref: ref,
@@ -367,10 +371,10 @@ defmodule Sanctum.Telemetry do
     })
   end
 
-  def question(stage, athanor_id, user_id, %{ref: ref, expires_at: %DateTime{} = expires_at})
+  def question(instance, stage, athanor_id, user_id, %{ref: ref, expires_at: %DateTime{} = expires_at})
       when stage in [:answered, :expired, :withdrawn] and is_binary(athanor_id) and
              is_binary(user_id) and is_binary(ref) do
-    :telemetry.execute(Map.fetch!(@question_events, stage), %{count: 1}, %{
+    :telemetry.execute(Map.fetch!(@question_events, stage), %{count: 1}, %{instance: instance, 
       athanor_id: athanor_id,
       user_id: user_id,
       ref: ref,

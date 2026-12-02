@@ -489,7 +489,7 @@ defmodule Sanctum.Consent.Commit do
       }
       |> Prima.MapUtil.put_present(:profile_id, prep.profile_id)
 
-    Proof.mint(bindings, ttl_ms: 600_000)
+    Proof.mint(ctx.instance, bindings, ttl_ms: 600_000)
   end
 
   # ---------------------------------------------------------------------------
@@ -2526,7 +2526,7 @@ defmodule Sanctum.Consent.Commit do
       }
       |> Prima.MapUtil.put_present(:profile_id, prep.profile_id)
 
-    case Proof.consume(Map.get(params, :plan_token, ""), bindings) do
+    case Proof.consume(ctx.instance, Map.get(params, :plan_token, ""), bindings) do
       :ok ->
         :ok
 
@@ -2565,7 +2565,7 @@ defmodule Sanctum.Consent.Commit do
       }
       |> Prima.MapUtil.put_present(:profile_id, prep.profile_id)
 
-    Proof.mint(bindings)
+    Proof.mint(ctx.instance, bindings)
   end
 
   defp consume_commit_proof(ctx, params, prep) do
@@ -2579,7 +2579,7 @@ defmodule Sanctum.Consent.Commit do
       }
       |> Prima.MapUtil.put_present(:profile_id, prep.profile_id)
 
-    case Proof.consume(Map.get(params, :proof, ""), bindings) do
+    case Proof.consume(ctx.instance, Map.get(params, :proof, ""), bindings) do
       :ok ->
         :ok
 
@@ -2765,13 +2765,13 @@ defmodule Sanctum.Consent.Commit do
         # needs_consent; it is unblocked inside the revision's transaction,
         # so a revoke blocking it lands before the revision or after it.
         with {:ok, head_id} <- current_head_id(ctx, prep.profile_id) do
-          Arca.ConsentStorage.insert_revision(attrs, refs, head_id,
+          Arca.ConsentStorage.insert_revision(ctx.instance, attrs, refs, head_id,
             verify: verify,
             reactivate: true
           )
         end
       else
-        Arca.ConsentStorage.mint_profile_with_revision(
+        Arca.ConsentStorage.mint_profile_with_revision(ctx.instance, 
           %{
             id: profile_id,
             athanor_id: ctx.athanor_id,
@@ -2788,7 +2788,7 @@ defmodule Sanctum.Consent.Commit do
 
     case result do
       {:ok, consent} ->
-        Sanctum.Telemetry.consent_changed(ctx.athanor_id, prep.source_ref)
+        Sanctum.Telemetry.consent_changed(ctx.instance, ctx.athanor_id, prep.source_ref)
         {:ok, consent}
 
       {:error, :head_moved} ->

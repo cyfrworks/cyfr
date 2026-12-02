@@ -11,7 +11,7 @@ defmodule Sanctum.Providers.Invitation do
   offering its newcomer a `name` their invitation page fills in, and
   answers its
   code once with the link that opens it, `invitation_url`:
-  `<this CYFR's shared address>/invite#<code>` (`Sanctum.shared_address/0`):
+  `<this CYFR's shared address>/invite#<code>` (`Sanctum.shared_address/1`):
   its browser address when it has one. With a `request`, the request the
   newcomer's CYFR app shows, it is a private invitation instead: bound to
   that installation alone, which reaches this CYFR through its link while
@@ -107,7 +107,7 @@ defmodule Sanctum.Providers.Invitation do
   def handle(%Context{} = ctx, %{"action" => "create"} = args) do
     with {:ok, %{invitation: invitation, code: code}} <-
            Invitations.create(ctx, Map.get(args, "thread_id"), Map.get(args, "name")) do
-      origin = Sanctum.shared_address()
+      origin = Sanctum.shared_address(ctx.instance)
 
       answer = %{
         invitation: render(invitation),
@@ -115,7 +115,7 @@ defmodule Sanctum.Providers.Invitation do
         invitation_url: origin <> "/invite#" <> code
       }
 
-      {:ok, if(local_only?(origin), do: Map.put(answer, :local_only, true), else: answer)}
+      {:ok, if(local_only?(ctx.instance, origin), do: Map.put(answer, :local_only, true), else: answer)}
     end
   end
 
@@ -146,9 +146,11 @@ defmodule Sanctum.Providers.Invitation do
     end
   end
 
-  defp local_only?(origin) do
+  defp local_only?(instance, origin) do
     case URI.parse(origin) do
-      %URI{host: host} when is_binary(host) -> Sanctum.loopback_host?(host)
+      %URI{host: host} when is_binary(host) ->
+        Sanctum.loopback_host?(host, Sanctum.private_address(instance))
+
       _unparsed -> false
     end
   end

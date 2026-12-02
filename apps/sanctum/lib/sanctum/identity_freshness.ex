@@ -13,10 +13,10 @@ defmodule Sanctum.IdentityFreshness do
   instant it was verified on the database's clock, so the next entries
   verify against it alone. `keys/1` answers the listed keys with when
   each was added and a passkey's maker, which the person's own surfaces
-  show (`Sanctum.AccountKeys`). `fresh?/2` answers
+  show (`Sanctum.AccountKeys`). `fresh?/3` answers
   the cached head while it is within `identity_freshness_seconds` of that
   clock, and past the bound reads the directory the cached genesis names
-  again. `fresh!/2` reads it whatever the cache says, for the paths that
+  again. `fresh!/3` reads it whatever the cache says, for the paths that
   need a live read; with nothing cached it reads the whole log at the
   directory the caller names (`:directory`), verifies it from the genesis
   (`Prima.Identity.verify_chain/1`) and caches it. An identifier this home
@@ -38,11 +38,11 @@ defmodule Sanctum.IdentityFreshness do
   a sign-in reads the log live (`Sanctum.SignIn`), so what it signs after
   it was added again binds the head that lists it again and stands. The
   retired sessions' memos are dropped on every member once the walk
-  committed (`Sanctum.Caller.drop_retired/2`).
+  committed (`Sanctum.Caller.drop_retired/3`).
 
   A log that does not hold the cached head (`/from/{hash}` answers
   `not_found`) is not the history this home verified: the cache is left as
-  it was, the event is counted (`Sanctum.Telemetry.identity_not_descendant/2`)
+  it was, the event is counted (`Sanctum.Telemetry.identity_not_descendant/3`)
   and the work pauses.
 
   ## Gone
@@ -57,14 +57,14 @@ defmodule Sanctum.IdentityFreshness do
   Past the bound with the directory not answering (unreachable, timed
   out, refused by the address policy, shedding, a 5xx or a 429), or inside
   a transaction, or within 15 seconds of finding it so on this member
-  (`Arca.Cache.Keys.identity_unreachable/1`), the answer follows how this
-  server reaches (`Sanctum.exposure/0`):
+  (`Arca.Cache.Keys.identity_unreachable/2`), the answer follows how this
+  server reaches (`Sanctum.exposure/1`):
 
     * `public`, with a browser address at a domain:
       `{:refused, :identity_stale}`: that person's protected work here
       pauses, distinguishably from a denial and from an absent person,
       and the bound is named in the log line and the telemetry
-      (`Sanctum.Telemetry.identity_stale/3`). The 300-second default is a
+      (`Sanctum.Telemetry.identity_stale/4`). The 300-second default is a
       revocation guarantee and is not lengthened to hide an outage.
     * `private`, with no browser address or a tailnet one: the cached
       head, so the people this server holds keep working on the keys it
@@ -82,7 +82,7 @@ defmodule Sanctum.IdentityFreshness do
   transaction holds the person's lock (on SQLite, the one write lock),
   which the walk takes first, and a network read would wait under it. A
   request revalidates outside a transaction before it enters one, and the
-  refresh happens there. `fresh!/2` always reads the directory, so its
+  refresh happens there. `fresh!/3` always reads the directory, so its
   callers call it outside any transaction.
   """
 
@@ -142,17 +142,17 @@ defmodule Sanctum.IdentityFreshness do
   :unavailable}` when the store or the setting cannot answer. `opts`
   takes only the directory client's `:resolver` and `:cacerts`.
   """
-  @spec fresh?(String.t(), resolver: module(), cacerts: [binary()]) ::
+  @spec fresh?(Prima.Instance.t(), String.t(), resolver: module(), cacerts: [binary()]) ::
           {:ok, head()} | refusal() | {:error, :unavailable}
-  def fresh?(identifier, opts \\ []) when is_binary(identifier) do
+  def fresh?(instance, identifier, opts \\ []) when is_binary(identifier) do
     client_opts = client_options!(opts)
 
-    with {:ok, bound} <- bound() do
-      case Arca.DirectoryHeads.fresh(system(), identifier, bound) do
+    with {:ok, bound} <- bound(instance) do
+      case Arca.DirectoryHeads.fresh(system(instance), identifier, bound) do
         {:ok, %{head: %{gone_at: %DateTime{}}}} -> {:refused, :identity_gone}
         {:ok, %{head: head, fresh: true}} -> {:ok, head}
-        {:ok, %{head: head}} -> past_bound(head, bound, client_opts)
-        {:error, :not_found} -> stale(identifier, nil, bound, :past_bound, :never_read)
+        {:ok, %{head: head}} -> past_bound(instance, head, bound, client_opts)
+        {:error, :not_found} -> stale(instance, identifier, nil, bound, :past_bound, :never_read)
         {:error, _unanswered} -> {:error, :unavailable}
       end
     end
@@ -161,26 +161,26 @@ defmodule Sanctum.IdentityFreshness do
   @doc """
   `identifier`'s head read from its directory now, whatever the cache
   says: for the paths that need a live read. With nothing cached it is
-  read at `opts[:directory]`. Answers as `fresh?/2` does, the
+  read at `opts[:directory]`. Answers as `fresh?/3` does, the
   exposure deciding for a directory that does not answer.
   """
-  @spec fresh!(String.t(), opts()) :: {:ok, head()} | refusal() | {:error, :unavailable}
-  def fresh!(identifier, opts \\ []) when is_binary(identifier) do
+  @spec fresh!(Prima.Instance.t(), String.t(), opts()) :: {:ok, head()} | refusal() | {:error, :unavailable}
+  def fresh!(instance, identifier, opts \\ []) when is_binary(identifier) do
     {directory, client_opts} = options!(opts)
 
-    with {:ok, bound} <- bound() do
-      case Arca.DirectoryHeads.get(system(), identifier) do
+    with {:ok, bound} <- bound(instance) do
+      case Arca.DirectoryHeads.get(system(instance), identifier) do
         {:ok, %{gone_at: %DateTime{}}} ->
           {:refused, :identity_gone}
 
         {:ok, head} ->
-          refresh(head, bound, client_opts, :live, @rounds)
+          refresh(instance, head, bound, client_opts, :live, @rounds)
 
         {:error, :not_found} when is_binary(directory) ->
-          first_read(identifier, directory, bound, client_opts, opts)
+          first_read(instance, identifier, directory, bound, client_opts, opts)
 
         {:error, :not_found} ->
-          stale(identifier, nil, bound, :live, :never_read)
+          stale(instance, identifier, nil, bound, :live, :never_read)
 
         {:error, _unanswered} ->
           {:error, :unavailable}
@@ -195,9 +195,9 @@ defmodule Sanctum.IdentityFreshness do
   (`Prima.SignIn.lifetime_ms/0`, `Arca.DirectoryHeads.sweep/3`). A head a
   person or a pending invitation here names stays. Answers how many went.
   """
-  @spec sweep(pos_integer()) :: {:ok, non_neg_integer()} | {:error, :unavailable}
-  def sweep(batch) when is_integer(batch) and batch > 0 do
-    case Arca.DirectoryHeads.sweep(system(), Prima.SignIn.lifetime_ms(), batch) do
+  @spec sweep(Prima.Instance.t(), pos_integer()) :: {:ok, non_neg_integer()} | {:error, :unavailable}
+  def sweep(instance, batch) when is_integer(batch) and batch > 0 do
+    case Arca.DirectoryHeads.sweep(system(instance), Prima.SignIn.lifetime_ms(), batch) do
       {:ok, count} -> {:ok, count}
       {:error, _reason} -> {:error, :unavailable}
     end
@@ -318,29 +318,29 @@ defmodule Sanctum.IdentityFreshness do
   # unreachable within the last `@unreachable_ms`, or a caller's
   # transaction holds the person's lock: then the exposure decides on
   # what is cached.
-  defp past_bound(head, bound, client_opts) do
+  defp past_bound(instance, head, bound, client_opts) do
     cond do
       Arca.in_transaction?() ->
-        offline(head, bound, :past_bound, :in_transaction)
+        offline(instance, head, bound, :past_bound, :in_transaction)
 
-      match?({:ok, _unreachable}, Arca.Cache.get(Keys.identity_unreachable(head.identifier))) ->
-        offline(head, bound, :past_bound, :recently_unreachable)
+      match?({:ok, _unreachable}, Arca.Cache.get(Keys.identity_unreachable(instance, head.identifier))) ->
+        offline(instance, head, bound, :past_bound, :recently_unreachable)
 
       true ->
-        refresh(head, bound, client_opts, :past_bound, @rounds)
+        refresh(instance, head, bound, client_opts, :past_bound, @rounds)
     end
   end
 
   # The entries after the cached head, verified from its state and walked
   # in the advance's transaction. A cache another refresh moved meanwhile
   # is read again.
-  defp refresh(head, bound, client_opts, why, rounds) do
+  defp refresh(instance, head, bound, client_opts, why, rounds) do
     with {:ok, state, added} <- cached_state(head),
          {:ok, log} <- read_after(head, state, client_opts),
          {:ok, next, steps, entries} <- walked(state, log) do
-      settle(head, {next, added(entries, added)}, steps, bound, client_opts, why, rounds)
+      settle(instance, head, {next, added(entries, added)}, steps, bound, client_opts, why, rounds)
     else
-      {:error, reason} -> unrefreshed(head, bound, why, reason)
+      {:error, reason} -> unrefreshed(instance, head, bound, why, reason)
     end
   end
 
@@ -398,16 +398,16 @@ defmodule Sanctum.IdentityFreshness do
   defp step(%Entry{kind: :recover}, steps), do: [:recover | steps]
   defp step(%Entry{}, steps), do: steps
 
-  defp settle(head, {next, _added}, [], _bound, _client_opts, _why, _rounds)
+  defp settle(instance, head, {next, _added}, [], _bound, _client_opts, _why, _rounds)
        when next.head == head.head_hash do
-    case Arca.DirectoryHeads.touch(system(), head.identifier, head.head_hash) do
-      {:ok, touched} -> reached(touched)
-      {:error, :stale} -> reread(head.identifier)
+    case Arca.DirectoryHeads.touch(system(instance), head.identifier, head.head_hash) do
+      {:ok, touched} -> reached(instance, touched)
+      {:error, :stale} -> reread(instance, head.identifier)
       {:error, _reason} -> {:error, :unavailable}
     end
   end
 
-  defp settle(head, {next, added}, steps, bound, client_opts, why, rounds) do
+  defp settle(instance, head, {next, added}, steps, bound, client_opts, why, rounds) do
     attrs = %{
       genesis: head.genesis,
       directory_url: head.directory_url,
@@ -416,14 +416,14 @@ defmodule Sanctum.IdentityFreshness do
       keys_added: encode_added(added)
     }
 
-    case Arca.DirectoryHeads.advance(system(), head.identifier, head.head_hash, attrs, steps) do
+    case Arca.DirectoryHeads.advance(system(instance), head.identifier, head.head_hash, attrs, steps) do
       {:ok, %{head: advanced, retired: retired}} ->
-        drop_retired(head.identifier, retired)
-        reached(advanced)
+        drop_retired(instance, head.identifier, retired)
+        reached(instance, advanced)
 
       {:error, :stale} when rounds > 1 ->
-        case Arca.DirectoryHeads.get(system(), head.identifier) do
-          {:ok, moved} -> refresh(moved, bound, client_opts, why, rounds - 1)
+        case Arca.DirectoryHeads.get(system(instance), head.identifier) do
+          {:ok, moved} -> refresh(instance, moved, bound, client_opts, why, rounds - 1)
           {:error, _reason} -> {:error, :unavailable}
         end
 
@@ -437,23 +437,23 @@ defmodule Sanctum.IdentityFreshness do
   end
 
   # A head another refresh verified meanwhile: the cache as it stands now.
-  defp reread(identifier) do
-    case Arca.DirectoryHeads.get(system(), identifier) do
+  defp reread(instance, identifier) do
+    case Arca.DirectoryHeads.get(system(instance), identifier) do
       {:ok, %{gone_at: %DateTime{}}} -> {:refused, :identity_gone}
-      {:ok, head} -> reached(head)
+      {:ok, head} -> reached(instance, head)
       {:error, _reason} -> {:error, :unavailable}
     end
   end
 
   # A read that succeeded ends this member's unreachable window.
-  defp reached(head) do
-    Arca.Cache.invalidate(Keys.identity_unreachable(head.identifier))
+  defp reached(instance, head) do
+    Arca.Cache.invalidate(Keys.identity_unreachable(instance, head.identifier))
     {:ok, head}
   end
 
   # An identifier never read: its whole log, verified from the genesis,
   # which must hash to it and name the directory it was read at.
-  defp first_read(identifier, directory, bound, client_opts, opts) do
+  defp first_read(instance, identifier, directory, bound, client_opts, opts) do
     with {:ok, log} <- Client.log(identifier, directory, client_opts),
          {:ok, state, entries} <- verified(identifier, directory, log) do
       attrs = %{
@@ -465,14 +465,14 @@ defmodule Sanctum.IdentityFreshness do
         keys_added: keys_added(entries)
       }
 
-      case Arca.DirectoryHeads.put(system(), attrs) do
-        {:ok, head} -> reached(head)
-        {:error, :exists} -> fresh!(identifier, opts)
+      case Arca.DirectoryHeads.put(system(instance), attrs) do
+        {:ok, head} -> reached(instance, head)
+        {:error, :exists} -> fresh!(instance, identifier, opts)
         {:error, _reason} -> {:error, :unavailable}
       end
     else
       {:error, :gone} -> {:refused, :identity_gone}
-      {:error, reason} -> stale(identifier, directory, bound, :live, reason)
+      {:error, reason} -> stale(instance, identifier, directory, bound, :live, reason)
     end
   end
 
@@ -504,21 +504,21 @@ defmodule Sanctum.IdentityFreshness do
   # Why a refresh did not reach a head: the account gone, a log that does
   # not hold the cached head, an outage the exposure decides on, or a
   # log that does not verify, which pauses the work.
-  defp unrefreshed(head, bound, why, reason) do
+  defp unrefreshed(instance, head, bound, why, reason) do
     cond do
       reason == :gone ->
-        gone!(head.identifier)
+        gone!(instance, head.identifier)
 
       reason == :not_found ->
-        Sanctum.Telemetry.identity_not_descendant(head.identifier, head.directory_url)
-        stale(head.identifier, head.directory_url, bound, why, :not_descendant)
+        Sanctum.Telemetry.identity_not_descendant(instance, head.identifier, head.directory_url)
+        stale(instance, head.identifier, head.directory_url, bound, why, :not_descendant)
 
       outage?(reason) ->
-        if reason in [:unreachable, :timeout], do: unreachable!(head.identifier)
-        offline(head, bound, why, reason)
+        if reason in [:unreachable, :timeout], do: unreachable!(instance, head.identifier)
+        offline(instance, head, bound, why, reason)
 
       true ->
-        stale(head.identifier, head.directory_url, bound, why, reason)
+        stale(instance, head.identifier, head.directory_url, bound, why, reason)
     end
   end
 
@@ -534,10 +534,10 @@ defmodule Sanctum.IdentityFreshness do
 
   # The directory answered gone: every binding of the account retires with
   # the mark, and the retired sessions' memos go once it committed.
-  defp gone!(identifier) do
-    case Arca.DirectoryHeads.gone(system(), identifier) do
+  defp gone!(instance, identifier) do
+    case Arca.DirectoryHeads.gone(system(instance), identifier) do
       {:ok, %{retired: retired}} ->
-        drop_retired(identifier, retired)
+        drop_retired(instance, identifier, retired)
 
         Logger.warning(
           "[Sanctum.IdentityFreshness] the directory answered #{identifier} gone: every " <>
@@ -557,10 +557,10 @@ defmodule Sanctum.IdentityFreshness do
   # The exposure decides on a cached head this server could not refresh:
   # a public server pauses the work, a private one answers the keys it
   # last read.
-  defp offline(head, bound, why, reason) do
-    case Sanctum.exposure() do
+  defp offline(instance, head, bound, why, reason) do
+    case Sanctum.exposure(instance) do
       :public ->
-        stale(head.identifier, head.directory_url, bound, why, reason)
+        stale(instance, head.identifier, head.directory_url, bound, why, reason)
 
       :private ->
         Logger.debug(
@@ -575,10 +575,10 @@ defmodule Sanctum.IdentityFreshness do
   # The pause after a directory that could not be reached or timed out:
   # this member reads it again for this account only once the entry
   # lapses, or once another read of it succeeds.
-  defp unreachable!(identifier),
-    do: Arca.Cache.put(Keys.identity_unreachable(identifier), :unreachable, @unreachable_ms)
+  defp unreachable!(instance, identifier),
+    do: Arca.Cache.put(Keys.identity_unreachable(instance, identifier), :unreachable, @unreachable_ms)
 
-  defp stale(identifier, directory, bound, why, reason) do
+  defp stale(instance, identifier, directory, bound, why, reason) do
     where = if directory, do: "its directory #{directory}", else: "no directory this home knows"
 
     sentence =
@@ -598,20 +598,20 @@ defmodule Sanctum.IdentityFreshness do
         "not refresh it (#{word(reason)}): its protected work here pauses"
     )
 
-    Sanctum.Telemetry.identity_stale(identifier, directory, bound)
+    Sanctum.Telemetry.identity_stale(instance, identifier, directory, bound)
     {:refused, :identity_stale}
   end
 
-  defp drop_retired(_identifier, %{session_hashes: []}), do: :ok
+  defp drop_retired(_instance, _identifier, %{session_hashes: []}), do: :ok
 
-  defp drop_retired(identifier, %{session_hashes: hashes}) do
+  defp drop_retired(instance, identifier, %{session_hashes: hashes}) do
     people =
-      case Arca.PersonIdentities.lookup_identifier(system(), identifier) do
+      case Arca.PersonIdentities.lookup_identifier(system(instance), identifier) do
         {:ok, %{user_id: user_id}} -> [user_id]
         _none -> []
       end
 
-    Sanctum.Caller.drop_retired(people, hashes)
+    Sanctum.Caller.drop_retired(instance, people, hashes)
   end
 
   defp encode(state), do: state |> State.encode() |> Jason.encode!()
@@ -619,8 +619,8 @@ defmodule Sanctum.IdentityFreshness do
   # The setting refuses a stale value: a store that cannot answer it
   # confirms no head, as a certificate's validity is not read from a
   # window this member cannot read.
-  defp bound do
-    case Arca.PlatformSettings.effective("identity_freshness_seconds") do
+  defp bound(instance) do
+    case Arca.PlatformSettings.effective(instance, "identity_freshness_seconds") do
       {:ok, seconds} when is_integer(seconds) and seconds > 0 ->
         {:ok, seconds}
 
@@ -667,5 +667,5 @@ defmodule Sanctum.IdentityFreshness do
   defp word(reason) when is_tuple(reason) and is_atom(elem(reason, 0)), do: word(elem(reason, 0))
   defp word(_reason), do: "unexpected"
 
-  defp system, do: Prima.Actor.system()
+  defp system(instance), do: Prima.Actor.system(instance)
 end

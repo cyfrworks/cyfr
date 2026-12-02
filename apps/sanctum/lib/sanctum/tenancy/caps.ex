@@ -78,9 +78,9 @@ defmodule Sanctum.Tenancy.Caps do
   the store cannot answer it. Raises when no declaration is installed:
   nothing checks a cap before the host's boot installed one.
   """
-  @spec get(key()) :: {:ok, pos_integer() | nil} | {:error, :unavailable}
-  def get(key) when key in @keys do
-    case Arca.PlatformSettings.effective(Atom.to_string(key)) do
+  @spec get(Prima.Instance.t(), key()) :: {:ok, pos_integer() | nil} | {:error, :unavailable}
+  def get(%Prima.Instance{} = instance, key) when key in @keys do
+    case Arca.PlatformSettings.effective(instance, Atom.to_string(key)) do
       {:ok, n} when is_integer(n) and n > 0 ->
         {:ok, n}
 
@@ -105,12 +105,17 @@ defmodule Sanctum.Tenancy.Caps do
   the database blinks is not a cap. With the cap off, nothing is counted
   and nothing can refuse.
   """
-  @spec check_counted(key(), (-> {:ok, non_neg_integer()} | {:error, term()})) ::
+  @spec check_counted(
+          Prima.Instance.t() | Prima.Actor.t(),
+          key(),
+          (-> {:ok, non_neg_integer()} | {:error, term()})
+        ) ::
           :ok
           | {:error, {:limit_reached, key(), pos_integer()}}
           | {:error, {:cap_unverifiable, key()}}
-  def check_counted(key, count_fun) when key in @keys and is_function(count_fun, 0) do
-    case get(key) do
+  def check_counted(%Prima.Instance{} = instance, key, count_fun)
+      when key in @keys and is_function(count_fun, 0) do
+    case get(instance, key) do
       {:ok, nil} ->
         :ok
 
@@ -138,20 +143,20 @@ defmodule Sanctum.Tenancy.Caps do
     end
   end
 
-  @doc """
-  `Prima.Caps.check_counted/3`: the port's door onto `check_counted/2`.
-
-  The actor is matched and not otherwise read. What a counted cap bounds
-  is counted by the caller's own `count` — Arca counts the shared
-  threads and their seats, the tenancy domain counts athanors —
-  and each closure already names the tenant or the person it counts for.
-  Matching the actor is what keeps a caller from passing a bare key or a
-  context in its place.
-  """
+  # `Prima.Caps.check_counted/3`: the port's door onto the counted check
+  # of the actor's CYFR.
+  #
+  # The actor is matched and read for its CYFR alone. What a counted cap bounds
+  # is counted by the caller's own `count` — Arca counts the shared
+  # threads and their seats, the tenancy domain counts athanors —
+  # and each closure already names the tenant or the person it counts for.
+  # Matching the actor is what keeps a caller from passing a bare key or a
+  # context in its place.
   @impl Prima.Caps
-  @spec check_counted(Prima.Actor.t(), key(), Prima.Caps.count()) :: Prima.Caps.counted_decision()
-  def check_counted(%Prima.Actor{}, key, count) when key in @keys and is_function(count, 0),
-    do: check_counted(key, count)
+  def check_counted(%Prima.Actor{instance: instance}, key, count)
+      when key in @keys and is_function(count, 0),
+      do: check_counted(instance, key, count)
+
 
   # A cap the store cannot answer is refused as unverifiable, never read
   # as off: a ceiling that lifts whenever the store blinks is not one.
@@ -205,7 +210,7 @@ defmodule Sanctum.Tenancy.Caps do
   # — bounded and accepted, the same call Prima.RateLimiter documents for
   # its ingress buckets.
   def check_storage(%Prima.Actor{} = actor, incoming) when is_integer(incoming) do
-    case get(:athanor_storage_bytes) do
+    case get(actor.instance, :athanor_storage_bytes) do
       {:ok, nil} ->
         :ok
 

@@ -42,19 +42,22 @@ defmodule Sanctum.Notify do
   def kinds, do: @kinds
 
   @doc "Announce an event about one athanor."
-  @spec broadcast(String.t(), kind(), map()) :: :ok
-  def broadcast(athanor_id, kind, payload \\ %{})
+  @spec broadcast(Prima.Instance.t(), String.t(), kind(), map()) :: :ok
+  def broadcast(%Prima.Instance{} = instance, athanor_id, kind, payload \\ %{})
       when is_binary(athanor_id) and is_atom(kind) and is_map(payload),
-      do: Sanctum.Telemetry.notify(athanor_id, kind, payload)
+      do: Sanctum.Telemetry.notify(instance, athanor_id, kind, payload)
 
-  @doc "Announce a server-level event to platform admins."
-  @spec broadcast_platform(kind(), map()) :: :ok
-  def broadcast_platform(kind, payload \\ %{}) when is_atom(kind) and is_map(payload),
-    do: Sanctum.Telemetry.notify(nil, kind, payload)
+  @doc "Announce a CYFR-level event to its platform admins."
+  @spec broadcast_platform(Prima.Instance.t(), kind(), map()) :: :ok
+  def broadcast_platform(%Prima.Instance{} = instance, kind, payload \\ %{})
+      when is_atom(kind) and is_map(payload),
+      do: Sanctum.Telemetry.notify(instance, nil, kind, payload)
 
   @doc false
-  def allowlist_request(email), do: broadcast_platform(:allowlist_request, %{email: email})
+  def allowlist_request(instance, email),
+    do: broadcast_platform(instance, :allowlist_request, %{email: email})
 
   @doc "The door's list changed (an allow, deny, remove or resolve): operators re-read it."
-  def allowlist_changed, do: broadcast_platform(:allowlist_changed)
+  def allowlist_changed(instance), do: broadcast_platform(instance, :allowlist_changed)
+
 end
