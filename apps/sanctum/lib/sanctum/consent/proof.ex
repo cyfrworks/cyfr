@@ -65,7 +65,7 @@ defmodule Sanctum.Consent.Proof do
   Mint a proof in the store.
   """
   @spec mint(Prima.Instance.t(), bindings(), keyword()) :: {:ok, token()} | {:error, term()}
-  def mint(instance, bindings, opts \\ []) do
+  def mint(%Prima.Instance{} = instance, bindings, opts \\ []) do
     with :ok <- validate_bindings(bindings) do
       DB.mint(instance, bindings, Keyword.get(opts, :ttl_ms, @default_ttl_ms))
     end

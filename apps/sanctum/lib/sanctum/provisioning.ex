@@ -191,7 +191,7 @@ defmodule Sanctum.Provisioning do
   """
   @spec mint_personal(Prima.Instance.t(), Sanctum.Tenancy.Users.user(), String.t() | nil) ::
           {:ok, Sanctum.Tenancy.Athanors.athanor()} | {:error, term()}
-  def mint_personal(instance, %{id: user_id} = user, athanor_id \\ nil) do
+  def mint_personal(%Prima.Instance{} = instance, %{id: user_id} = user, athanor_id \\ nil) do
     name = personal_name(user)
     attrs = %{name: name, owner_user_id: user_id, created_by: user_id}
     attrs = if is_binary(athanor_id), do: Map.put(attrs, :id, athanor_id), else: attrs

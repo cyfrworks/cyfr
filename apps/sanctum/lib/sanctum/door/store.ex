@@ -85,7 +85,8 @@ defmodule Sanctum.Door.Store do
   """
   @spec allow(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, entry()} | {:error, term()}
-  def allow(instance, kind, value, added_by, opts \\ []) when kind in @allow_kinds do
+  def allow(%Prima.Instance{} = instance, kind, value, added_by, opts \\ [])
+      when kind in @allow_kinds do
     opts = Keyword.validate!(opts, [:note, :label])
 
     upsert(instance, kind, value, %{
@@ -114,7 +115,13 @@ defmodule Sanctum.Door.Store do
           write_opts()
         ) ::
           {:ok, entry()} | {:error, :denied | term()}
-  def allow_unless_denied(instance, "identifier" = kind, value, added_by, opts \\ [])
+  def allow_unless_denied(
+        %Prima.Instance{} = instance,
+        "identifier" = kind,
+        value,
+        added_by,
+        opts \\ []
+      )
       when is_binary(value) do
     opts = Keyword.validate!(opts, [:note, :label])
 
@@ -134,7 +141,8 @@ defmodule Sanctum.Door.Store do
   """
   @spec deny(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, entry()} | {:error, :platform_admin | :unavailable | term()}
-  def deny(instance, kind, value, added_by, opts \\ []) when kind in @deny_kinds do
+  def deny(%Prima.Instance{} = instance, kind, value, added_by, opts \\ [])
+      when kind in @deny_kinds do
     opts = Keyword.validate!(opts, [:note, :label])
 
     # A deny answers whatever request produced the row: the member who
@@ -218,7 +226,7 @@ defmodule Sanctum.Door.Store do
   """
   @spec request(Prima.Instance.t(), String.t(), String.t(), String.t() | nil, write_opts()) ::
           {:ok, :created | :existing, entry()} | {:error, term()}
-  def request(instance, "identifier" = kind, value, requested_by, opts \\ [])
+  def request(%Prima.Instance{} = instance, "identifier" = kind, value, requested_by, opts \\ [])
       when is_binary(value) do
     opts = Keyword.validate!(opts, [:note, :label])
 
