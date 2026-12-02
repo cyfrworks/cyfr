@@ -1221,8 +1221,11 @@ defmodule PrismWeb.AquaPanelLiveTest do
     assert html =~ ~s(id="aqua-panel-button")
     refute html =~ "aqua-panel-sheet"
 
+    # Admitted for the suite's CYFR, as a request reaching it is.
     stale =
-      Plug.Test.init_test_session(build_conn(), %{
+      build_conn()
+      |> CyfrWeb.ConnCase.admitted()
+      |> Plug.Test.init_test_session(%{
         to_string(CyfrWeb.SignInResponse.session_key()) => "not-a-session",
         "instance" => Arca.Test.SuiteBoot.instance_id()
       })
