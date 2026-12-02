@@ -3,10 +3,10 @@
 
 defmodule Cyfr.StandingWatch do
   @moduledoc """
-  Drops this server's cached authorization decisions when a CYFR says one
-  is no longer good: it listens to each open CYFR's announcements,
-  subscribing as each opens (`Cyfr.Bus.InstanceEvent`) and dropping the
-  memo of the CYFR the announcement names.
+  Drops this server's cached authorization decisions when the identity
+  domain says one is no longer good: it listens to each open CYFR's
+  announcements, subscribing as each opens (`Cyfr.Bus.InstanceEvent`) and
+  dropping the memo of the CYFR the announcement names.
 
   `Sanctum.Caller` memoizes an established Context for a short TTL, and
   that memo is a cached *authorization* decision carrying the athanor it
@@ -27,7 +27,7 @@ defmodule Cyfr.StandingWatch do
   a dropped message means a peer never hears. The memo's TTL, 2 s in
   every release (`Sanctum.Caller.fresh?/1`), is therefore the bound,
   not the mechanism — a revoked authority cannot survive longer than that
-  anywhere in the cell, whether or not the announcement arrived, and the
+  anywhere on the server, whether or not the announcement arrived, and the
   broadcast is what makes the usual case immediate instead.
 
   It holds no state and asks no store, so it starts on every member with

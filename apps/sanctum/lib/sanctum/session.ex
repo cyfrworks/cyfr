@@ -658,7 +658,7 @@ defmodule Sanctum.Session do
   the boot's step before the endpoint serves, so adding, changing or
   removing the browser address signs out only what was signed in there.
   Each ended session's memo is dropped here and announced to the rest of
-  the cell (`Sanctum.Caller.invalidate_hash/2`). Answers how many of each
+  the server (`Sanctum.Caller.invalidate_hash/2`). Answers how many of each
   it ended, or `{:error, :unavailable}` when the store cannot answer.
   """
   @spec retire_elsewhere(Prima.Instance.t()) ::

@@ -71,7 +71,7 @@ defmodule Emissary.External.Servers do
 
   Always a typed answer: a server stopped between the two halves — a vault
   revocation, an archived athanor, a restart on a config change, or a
-  program whose claim moved to another member of the cell — is
+  program whose claim moved to another opening — is
   `{:error, {:server_exited, reason}}` and never an exit of this caller.
   """
   @spec ensure_started(map(), Context.t()) :: {:ok, [map()]} | {:error, term()}

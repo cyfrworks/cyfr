@@ -14,8 +14,8 @@ defmodule Opus.LeaseWatch do
   a cancelled row's included, stops the holder at once
   (`{:lease_lost, execution_id}`); a store that cannot answer, a renewal
   that raises included, decides nothing, and the keeper renews again a
-  tick later. The lease is the cell's (`Opus.Record.lease_until/1`), and
-  this member's clock is never set against it: as the sweeper does, a
+  tick later. The lease is the database's (`Opus.Record.lease_until/1`),
+  and this server's clock is never set against it: as the sweeper does, a
   lease decision waits for a store that answers. A lease that lapsed in
   the outage is lapsed by a sweeper that reads the store, and the next
   renewal that reaches it answers `:lost`.

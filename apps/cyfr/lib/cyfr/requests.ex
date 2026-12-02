@@ -9,9 +9,10 @@ defmodule Cyfr.Requests do
   by the shell that presents it: the shell's own process registers it
   here, under its id, and it leaves with that process whatever ends it,
   so no request outlives the prompt that asks it. Nothing is stored: a
-  request lives on the server whose shell holds it and expires with it.
-  A request is its CYFR's: its entry holds the actor that opened it, and
-  each function here answers only for requests of the CYFR it is given.
+  request lives in this server's memory with the shell that holds it and
+  expires with it, so a restart leaves none to list. A request is its
+  CYFR's: its entry holds the actor that opened it, and each function
+  here answers only for requests of the CYFR it is given.
 
   This registry is the one authority on whether a request still waits.
   Whatever decides it first acts, and nothing after it: the person's

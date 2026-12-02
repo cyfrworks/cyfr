@@ -24,7 +24,7 @@ defmodule Opus.Emit do
   execution under it reports to the attempt that member holds — so its
   events are counted where they are produced and there is no second
   count anywhere to disagree with. It bounds one member's own work,
-  which makes it advisory: nothing multiplies across the cell, and a
+  which makes it advisory: nothing multiplies across openings, and a
   member's restart ends the root whose budget it forgot. A root recovered
   on another member starts a fresh budget, which is looser and grants
   nothing.

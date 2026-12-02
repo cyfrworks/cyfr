@@ -3,7 +3,7 @@
 
 defmodule Cyfr.Bus.CallerInvalidated do
   @moduledoc """
-  An established-caller memo is no longer good anywhere in the cell, on
+  An established-caller memo is no longer good anywhere on the server, on
   the global `Cyfr.Bus.caller_invalidated_global/0`. `session_key` is the
   session row's key — the SHA-256 the sessions table is addressed by —
   never the token itself.

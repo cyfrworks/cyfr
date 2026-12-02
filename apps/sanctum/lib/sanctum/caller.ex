@@ -193,7 +193,7 @@ defmodule Sanctum.Caller do
     # an announcement the bus did not deliver. What is cached is an
     # AUTHORIZATION decision, so the TTL is a security bound and not a
     # tuning knob: it is how long a revoked authority may outlive its
-    # revocation anywhere in the cell — the same bound `fresh?/1` holds
+    # revocation anywhere on the server — the same bound `fresh?/1` holds
     # a retained context to. At a TTL of 0 nothing is memoized
     # (`memoize/3`), so every establish runs the pipeline.
     key = memo_key(instance, token, opts)
@@ -1201,7 +1201,7 @@ defmodule Sanctum.Caller do
   The memo table is each member's own, so this member's copy goes first
   and synchronously, before this returns: the caller is usually mid-way
   through an authorization change and must not depend on a round trip.
-  The rest of the cell is reached by announcement — a foundation below
+  The rest of the server is reached by announcement — a foundation below
   the host emits telemetry and the host puts it on the bus
   (`Cyfr.StandingWatch`). A delivery that never arrives leaves a peer
   serving its memo for the rest of its TTL and no longer: the TTL is the
