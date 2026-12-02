@@ -25,7 +25,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
     assert_receive {:control, "hello", _hello, _fields}, 2_000
     assert_receive {:control, "reconcile", _reconcile, _fields}, 2_000
-    on_exit(fn -> Arca.ControlPlane.record(:unclaimed) end)
+    on_exit(fn -> Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed) end)
 
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
@@ -33,6 +33,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     admin =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: ops.user_id,
         athanor_id: own.id,
         permissions: [:*],

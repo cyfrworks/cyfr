@@ -31,6 +31,7 @@ defmodule PrismWeb.BrowserLogoutTest do
     {:ok, %{token: token}} =
       Sanctum.TestContext.create_session(
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: person.id,
           provider: "local",
           athanor_id: Sanctum.TestContext.athanor_id(),

@@ -36,7 +36,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
     on_exit(fn ->
       File.rm_rf(base)
-      Prism.TinctureRegistry.reload_athanor(athanor.id)
+      Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
     end)
 
     {:ok, conn: conn, user: user, athanor: athanor, ctx: ctx}
@@ -89,7 +89,7 @@ defmodule PrismWeb.ShellDesktopTest do
       Arca.StorageProjectionChanges.replace(actor, "entries", token, fn -> :acknowledged end)
 
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
 
@@ -145,6 +145,7 @@ defmodule PrismWeb.ShellDesktopTest do
 
   defp person(user, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.user_id,
       athanor_id: athanor.id,
       permissions: Sanctum.Context.person_permissions(),
@@ -594,7 +595,8 @@ defmodule PrismWeb.ShellDesktopTest do
         |> element(~s(#system-layer-desktop-dialog button[data-test="#{test}"]))
         |> render_click()
 
-    defp waiting(ctx, user), do: Cyfr.Requests.waiting(ctx.athanor_id, user.user_id)
+    defp waiting(ctx, user),
+      do: Cyfr.Requests.waiting(Arca.Test.SuiteBoot.instance(), ctx.athanor_id, user.user_id)
 
     test "asks the person above every frame on CYFR's preview, naming the frame, and runs only once approved",
          %{conn: conn, ctx: ctx, user: user, digest: digest} do

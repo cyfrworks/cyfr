@@ -197,6 +197,7 @@ defmodule PrismWeb.SystemLayerTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: Context.person_permissions(),
@@ -213,6 +214,7 @@ defmodule PrismWeb.SystemLayerTest do
   defp none_client(%{conn: conn}) do
     ctx =
       [
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
         athanor_id: Sanctum.TestContext.athanor_id(),
         permissions: [:*],
@@ -298,6 +300,7 @@ defmodule PrismWeb.SystemLayerTest do
 
   defp person_context(user, athanor) do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.user_id,
       athanor_id: athanor.id,
       permissions: Context.person_permissions(),

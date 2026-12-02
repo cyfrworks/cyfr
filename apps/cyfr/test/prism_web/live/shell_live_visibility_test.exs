@@ -41,7 +41,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
       files: [{"index.html", "<html><body>visibility</body></html>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     on_exit(fn ->
       Application.put_env(:arca, :base_path, original_path)
@@ -185,7 +185,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
       files: [{"index.html", "<html><body>two</body></html>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     {view, html} = mount_desktop(conn)
 
@@ -286,7 +286,7 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
     )
 
     public_profile!(ctx, :active, "acme")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
 
     {view, _html} = mount_desktop(conn)
 

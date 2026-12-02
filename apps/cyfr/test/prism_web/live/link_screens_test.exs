@@ -157,10 +157,13 @@ defmodule PrismWeb.LinkScreensTest do
       key = key()
 
       {:ok, row} =
-        Arca.PairedClients.record_install(Prima.Actor.in_athanor(athanor_id), %{
-          user_id: user_id,
-          tunnel_key: key
-        })
+        Arca.PairedClients.record_install(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+          %{
+            user_id: user_id,
+            tunnel_key: key
+          }
+        )
 
       {row, hex(key)}
     end

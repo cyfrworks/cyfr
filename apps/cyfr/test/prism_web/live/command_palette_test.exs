@@ -87,7 +87,7 @@ defmodule PrismWeb.CommandPaletteTest do
       files: [{"index.html", "<!doctype html><title>palette-app</title>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
@@ -117,7 +117,7 @@ defmodule PrismWeb.CommandPaletteTest do
       files: [{"index.html", "<!doctype html><title>palette-word</title>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
@@ -164,7 +164,7 @@ defmodule PrismWeb.CommandPaletteTest do
       files: [{"index.html", "<!doctype html><title>api-kit</title>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
@@ -220,7 +220,7 @@ defmodule PrismWeb.CommandPaletteTest do
       )
     end
 
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})
@@ -429,7 +429,7 @@ defmodule PrismWeb.CommandPaletteTest do
       files: [{"index.html", "<!doctype html><title>palette-desk</title>"}]
     )
 
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     {view, _html} = mount_athanor(conn, "/settings")
     view |> with_target("#command-palette") |> render_click("toggle", %{})

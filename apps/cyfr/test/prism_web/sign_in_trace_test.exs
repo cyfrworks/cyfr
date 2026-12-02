@@ -124,7 +124,11 @@ defmodule PrismWeb.SignInTraceTest do
     )
 
     # What the fill laid down: the shipped bundle, from the seed alone.
-    reader = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+    reader =
+      Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+        athanor_id: athanor_id,
+        scope: :athanor
+      )
 
     # Aqua's brains, the two seeded model reagents.
     for name <- ~w(openai openrouter) do

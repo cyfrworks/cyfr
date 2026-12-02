@@ -46,10 +46,10 @@ defmodule PrismWeb.ShellTinctureUrlTest do
     )
 
     release_digest = register!(ctx, manifest)
-    Prism.TinctureRegistry.reload_athanor(athanor.id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), athanor.id)
 
     on_exit(fn ->
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
       Application.put_env(:arca, :base_path, original_path)
       File.rm_rf(base)
       reload_registry(athanor.id)
@@ -195,7 +195,7 @@ defmodule PrismWeb.ShellTinctureUrlTest do
 
   test "an open the store or the control plane cannot serve renders unavailable", %{conn: conn} do
     {view, _html} = mount_desktop(conn)
-    Arca.ControlPlane.record(:lost)
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
     send(view.pid, :tinctures_refreshed)
     html = render_click(view, "select_tincture", %{"tincture" => @window_id})
 

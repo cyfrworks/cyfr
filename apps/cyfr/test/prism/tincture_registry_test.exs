@@ -60,7 +60,13 @@ defmodule Prism.TinctureRegistryTest do
   end
 
   defp fixture_ctx(athanor_id),
-    do: Sanctum.Context.build(user_id: "fixture", athanor_id: athanor_id, authenticated: true)
+    do:
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        user_id: "fixture",
+        athanor_id: athanor_id,
+        authenticated: true
+      )
 
   describe "GenServer lifecycle" do
     test "starts and loads tinctures" do
@@ -240,7 +246,7 @@ defmodule Prism.TinctureRegistryTest do
     end
   end
 
-  describe "reload_athanor/2" do
+  describe "reload_athanor/3" do
     # An athanor-scoped reload must pick up its changes without reading other athanors.
     test "picks up one athanor's change and leaves the others alone" do
       {:ok, other} =
@@ -275,7 +281,7 @@ defmodule Prism.TinctureRegistryTest do
 
       assert {:ok, _} = Compendium.acknowledged_projection_epoch(lookup("ath_test"), "entries")
       assert held(name, "ath_test") == ["test-dash"]
-      :ok = TinctureRegistry.reload_athanor(name, "ath_test")
+      :ok = TinctureRegistry.reload_athanor(name, Arca.Test.SuiteBoot.instance(), "ath_test")
       assert held(name, "ath_test") == ["scoped-add", "test-dash"]
       assert held(name, other.id) == ["other-dash"]
 
@@ -299,7 +305,7 @@ defmodule Prism.TinctureRegistryTest do
       :ok = Arca.delete_tree(Sanctum.Context.actor(fixture_ctx("ath_test")), unit)
       assert {:ok, _} = Compendium.acknowledged_projection_epoch(lookup("ath_test"), "entries")
       assert held(name, "ath_test") == ["test-dash"]
-      :ok = TinctureRegistry.reload_athanor(name, "ath_test")
+      :ok = TinctureRegistry.reload_athanor(name, Arca.Test.SuiteBoot.instance(), "ath_test")
       assert held(name, "ath_test") == []
 
       assert TinctureRegistry.list_tinctures(name, lookup("ath_test")) == []
@@ -806,7 +812,14 @@ defmodule Prism.TinctureRegistryTest do
       {:ok, pid} = TinctureRegistry.start_link(name: name)
       :sys.get_state(pid)
 
-      anon = Sanctum.Context.build(user_id: "anon", athanor_id: nil, authenticated: false)
+      anon =
+        Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          user_id: "anon",
+          athanor_id: nil,
+          authenticated: false
+        )
+
       assert TinctureRegistry.list_tinctures(name, anon) == []
       GenServer.stop(pid)
     end
@@ -815,6 +828,10 @@ defmodule Prism.TinctureRegistryTest do
   # The registry is shell-plane only: every reader carries the member's
   # Context, and the athanor it names is the one listed.
   defp lookup(athanor_id) do
-    Sanctum.Context.internal(user_id: "_test", athanor_id: athanor_id, scope: :athanor)
+    Sanctum.Context.internal(Arca.Test.SuiteBoot.instance(),
+      user_id: "_test",
+      athanor_id: athanor_id,
+      scope: :athanor
+    )
   end
 end

@@ -107,7 +107,7 @@ defmodule PrismWeb.ShellPromptsTest do
 
     acknowledged!(ctx)
     Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:local.#{name}")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
 
@@ -224,6 +224,7 @@ defmodule PrismWeb.ShellPromptsTest do
   # The person's own context, as another of their sessions holds it.
   defp person(user, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.user_id,
       athanor_id: athanor.id,
       permissions: Sanctum.Context.person_permissions(),

@@ -107,7 +107,7 @@ defmodule PrismWeb.ShellCanvasTest do
     if Keyword.get(opts, :granted, true),
       do: Sanctum.Test.ConsentFixtures.grant_tincture!(ctx, "t:#{publisher}.#{name}")
 
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
     release_digest
   end
 
@@ -141,7 +141,7 @@ defmodule PrismWeb.ShellCanvasTest do
       end)
 
     true = cleared in [:ok, {:error, :not_found}]
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   # A canvas version, granted as the person would grant it unless
@@ -193,7 +193,7 @@ defmodule PrismWeb.ShellCanvasTest do
       Arca.Overlay.drop_unit(actor, ["entries", "local", "t", name, version])
 
     :ok = Arca.EntryStorage.delete_entry(actor, name, version, "local", "t")
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   # The canvas `name`'s versions document, as a glass's validation leaves it.
@@ -261,6 +261,7 @@ defmodule PrismWeb.ShellCanvasTest do
   # The person's own context, as another of their sessions holds it.
   defp person(user, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user.user_id,
       athanor_id: athanor.id,
       permissions: Sanctum.Context.person_permissions(),
@@ -556,7 +557,7 @@ defmodule PrismWeb.ShellCanvasTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-shell-canvas-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = Arca.ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
     slot
   end
 
@@ -567,7 +568,7 @@ defmodule PrismWeb.ShellCanvasTest do
         set: [owner: slot.node <> "#boot_b", generation: slot.generation + 1]
       )
 
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
   end
 
   # Two canvases with working versions, `main` on markets and `work` on

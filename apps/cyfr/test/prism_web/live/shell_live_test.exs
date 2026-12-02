@@ -194,7 +194,7 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
       })
 
     acknowledged!(ctx)
-    Prism.TinctureRegistry.reload_athanor(ctx.athanor_id)
+    Prism.TinctureRegistry.reload_athanor(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
   end
 
   # The rows these fixtures write are the registry's, as a commit would

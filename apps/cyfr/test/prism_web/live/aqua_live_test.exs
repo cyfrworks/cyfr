@@ -6282,7 +6282,7 @@ defmodule PrismWeb.AquaLiveTest do
   defp backends! do
     on_exit(fn ->
       :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(:unclaimed)
+      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
     end)
 
     fake = Cyfr.Test.ScriptedBackends.start(self(), @backends_root)

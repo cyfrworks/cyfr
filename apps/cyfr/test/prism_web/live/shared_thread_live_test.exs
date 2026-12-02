@@ -59,7 +59,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   # What a person is told of their threads, heard by the test as the
   # overlay and the pane hear it.
-  defp listen!(user), do: :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.shared_threads(user.user_id))
+  defp listen!(user),
+    do:
+      :ok =
+        Cyfr.Bus.subscribe_global(
+          Arca.Test.SuiteBoot.instance(),
+          Cyfr.Bus.shared_threads(user.user_id)
+        )
 
   defp identifier, do: "per_" <> Prima.Digest.sha256_hex("stl-#{System.unique_integer()}")
 
@@ -414,6 +420,7 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   defp alice_ctx(alice) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: alice.user_id,
       athanor_id: Sanctum.Test.People.athanor!(alice.user_id).id,
       permissions: [:*],

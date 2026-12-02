@@ -147,6 +147,7 @@ defmodule PrismWeb.OpsTest do
 
       ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: person.user_id,
           email: person.email,
           provider: "github",
@@ -223,7 +224,8 @@ defmodule PrismWeb.OpsTest do
     # its tenant is not among them, so the match on one row fails.
     defp global_decisions(request_id),
       do:
-        Arca.DecisionLog.list_global(%Prima.Actor{platform_admin: true},
+        Arca.DecisionLog.list_global(
+          %Prima.Actor{instance: Arca.Test.SuiteBoot.instance(), platform_admin: true},
           request_id: request_id
         )
 

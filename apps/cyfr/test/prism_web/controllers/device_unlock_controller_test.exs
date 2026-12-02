@@ -123,7 +123,12 @@ defmodule PrismWeb.DeviceUnlockControllerTest do
     assert shell["session_provider"] == "unlock"
 
     assert PrismWeb.DeviceUnlockController.shell?(
-             Sanctum.Context.build(user_id: "usr_1", authenticated: true, provider: "unlock")
+             Sanctum.Context.build(
+               instance: Arca.Test.SuiteBoot.instance(),
+               user_id: "usr_1",
+               authenticated: true,
+               provider: "unlock"
+             )
            )
   end
 end

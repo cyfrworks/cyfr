@@ -207,7 +207,13 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     bob = test_user()
     {view, _feed} = mount_chat(conn)
     open!(view)
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.shared_threads(alice.user_id))
+
+    :ok =
+      Cyfr.Bus.subscribe_global(
+        Arca.Test.SuiteBoot.instance(),
+        Cyfr.Bus.shared_threads(alice.user_id)
+      )
+
     alice_id = alice.user_id
 
     {:ok, late} = Sanctum.SharedThreads.create(bob.user_id, "Late #{bob.namespace}")

@@ -387,7 +387,13 @@ defmodule PrismWeb.AquaPanelLiveTest do
     copy = Enum.find(said, &(&1.content == "They mean Friday."))
     assert copy.author == user.user_id
 
-    {:ok, stored} = Arca.SharedMessages.get(Prima.Actor.system(), team.id, copy.id)
+    {:ok, stored} =
+      Arca.SharedMessages.get(
+        Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+        team.id,
+        copy.id
+      )
+
     assert stored.payload["shared_agent"] == true
 
     # The shared thread's own pane in the chat heard of it.
@@ -1208,6 +1214,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   defp member_ctx(person, athanor) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: person.user_id,
       athanor_id: athanor.id,
       permissions: [:*],
@@ -1233,7 +1240,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
   defp hold_fill!(own) do
     {:ok, _held} =
       Arca.ProvisioningClaims.claim(
-        %Prima.Actor{athanor_id: own.id},
+        %Prima.Actor{instance: Arca.Test.SuiteBoot.instance(), athanor_id: own.id},
         "boot_elsewhere/own_held",
         "first_need",
         60_000,
@@ -1829,7 +1836,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # An id of no thread of the person's opens today's.
     other = test_user()
     theirs = Sanctum.Test.People.athanor!(other.user_id)
-    {:ok, foreign} = Arca.Test.Days.thread(Prima.Actor.in_athanor(theirs.id))
+
+    {:ok, foreign} =
+      Arca.Test.Days.thread(Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), theirs.id))
+
     send(panel.pid, {:open, foreign.id})
     on_thread!(child!(panel, "aqua-panel-pane"), today!(me).id)
 

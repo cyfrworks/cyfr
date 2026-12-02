@@ -903,6 +903,7 @@ defmodule PrismWeb.FilesLiveTest do
 
     session =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: person.user_id,
         athanor_id: own.id,
         permissions: Sanctum.Context.person_permissions(),
@@ -924,7 +925,12 @@ defmodule PrismWeb.FilesLiveTest do
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
 
   # The retention sweep's actor for the athanor: the server's own, narrowed.
-  defp sweeper(ctx), do: %{Prima.Actor.system() | athanor_id: ctx.athanor_id, scope: :athanor}
+  defp sweeper(ctx),
+    do: %{
+      Prima.Actor.system(Arca.Test.SuiteBoot.instance())
+      | athanor_id: ctx.athanor_id,
+        scope: :athanor
+    }
 
   # Storage under `StalledStore` for the rest of the test, its custody
   # reads failing until `StalledStore.reset/0`.

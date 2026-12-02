@@ -83,7 +83,12 @@ defmodule PrismWeb.TopbarLiveTest do
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("")
     bar = topbar(view)
-    actor = %Prima.Actor{Prima.Actor.system() | athanor_id: seated_athanor().id, scope: :athanor}
+
+    actor = %Prima.Actor{
+      Prima.Actor.system(Arca.Test.SuiteBoot.instance())
+      | athanor_id: seated_athanor().id,
+        scope: :athanor
+    }
 
     started = fn n ->
       for i <- 1..n do
@@ -150,6 +155,7 @@ defmodule PrismWeb.TopbarLiveTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: ops.user_id,
         athanor_id: seated_athanor().id,
         permissions: [:*],
@@ -180,7 +186,7 @@ defmodule PrismWeb.TopbarLiveTest do
     wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
 
     # Coalesce bursts of telemetry into one reload.
-    actor = Prima.Actor.in_athanor(seated_athanor().id)
+    actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), seated_athanor().id)
     burst = for _ <- 1..10, do: Cyfr.Bus.Request.new(actor, :logged)
 
     # All ten have been seen and none has been served — that is the whole
@@ -203,7 +209,7 @@ defmodule PrismWeb.TopbarLiveTest do
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("")
     bar = topbar(view)
-    actor = Prima.Actor.in_athanor(seated_athanor().id)
+    actor = Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), seated_athanor().id)
 
     send(
       bar.pid,
@@ -256,7 +262,14 @@ defmodule PrismWeb.TopbarLiveTest do
       )
 
     :ok = Sanctum.Decisions.open(ctx, call, %{method: "tincture/invoke", input: %{}})
-    send(bar.pid, Cyfr.Bus.Request.new(Prima.Actor.in_athanor(athanor_id), :logged))
+
+    send(
+      bar.pid,
+      Cyfr.Bus.Request.new(
+        Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor_id),
+        :logged
+      )
+    )
 
     wait_until(
       fn -> render(bar) =~ "In-flight requests (1)" end,
@@ -509,6 +522,7 @@ defmodule PrismWeb.TopbarLiveTest do
 
   defp session(user_id, athanor_id) do
     Sanctum.Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: user_id,
       athanor_id: athanor_id,
       permissions: Sanctum.Context.person_permissions(),

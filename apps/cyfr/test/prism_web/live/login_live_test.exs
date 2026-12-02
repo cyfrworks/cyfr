@@ -324,6 +324,7 @@ defmodule PrismWeb.LoginLiveTest do
       {:ok, session} =
         Sanctum.TestContext.create_session(
           Sanctum.Context.build(
+            instance: Arca.Test.SuiteBoot.instance(),
             user_id: user.id,
             athanor_id: athanor_id,
             provider: "passkey",
@@ -1226,6 +1227,7 @@ defmodule PrismWeb.LoginLiveTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         athanor_id: athanor_id,
         provider: "passkey",

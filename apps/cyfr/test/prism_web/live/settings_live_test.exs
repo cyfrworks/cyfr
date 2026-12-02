@@ -278,12 +278,20 @@ defmodule PrismWeb.SettingsLiveTest do
     request_id = Prima.UUID7.request_id()
 
     anonymous =
-      Sanctum.Context.build(authenticated: false, permissions: [], request_id: request_id)
+      Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
+        authenticated: false,
+        permissions: [],
+        request_id: request_id
+      )
 
     {:error, _} = Sanctum.Gate.call_external("tools", anonymous, %{"action" => "list"})
 
     {:ok, [refused]} =
-      Arca.DecisionLog.list_global(%Prima.Actor{platform_admin: true}, request_id: request_id)
+      Arca.DecisionLog.list_global(
+        %Prima.Actor{instance: Arca.Test.SuiteBoot.instance(), platform_admin: true},
+        request_id: request_id
+      )
 
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
     assert has_element?(view, "#host-decisions tr", ~r/tools\.list\s*refused/)
@@ -513,7 +521,10 @@ defmodule PrismWeb.SettingsLiveTest do
     assert html =~ "set in this server&#39;s environment"
 
     view |> form("#setting-frame_invocation_max", %{"value" => "240"}) |> render_submit()
-    assert Arca.PlatformSettings.effective("frame_invocation_max") == {:ok, 240}
+
+    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
+             {:ok, 240}
+
     assert render(view) =~ "frame_invocation_max saved."
 
     # A stored value is the administrator's, never named the operator's.
@@ -524,7 +535,9 @@ defmodule PrismWeb.SettingsLiveTest do
     # A value under the floor is refused with its range, and nothing moves.
     view |> form("#setting-frame_invocation_max", %{"value" => "0"}) |> render_submit()
     assert render(view) =~ "from 1 to 1000000000"
-    assert Arca.PlatformSettings.effective("frame_invocation_max") == {:ok, 240}
+
+    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
+             {:ok, 240}
 
     # A write this card has not heard of since it listed refuses its next
     # change, and the card lists again, so the one after goes through.
@@ -534,7 +547,9 @@ defmodule PrismWeb.SettingsLiveTest do
     reset = "button[phx-click=setting_reset][phx-value-key=frame_invocation_max]"
     view |> element(reset) |> render_click()
     assert render(view) =~ "changed since they were read"
-    assert Arca.PlatformSettings.effective("frame_invocation_max") == {:ok, 240}
+
+    assert Arca.PlatformSettings.effective(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
+             {:ok, 240}
 
     view |> element(reset) |> render_click()
     assert Arca.PlatformSettings.get("frame_invocation_max") == {:error, :not_found}
@@ -627,7 +642,13 @@ defmodule PrismWeb.SettingsLiveTest do
       token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       hash = Sanctum.Session.token_hash(token)
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(person.user_id)
-      {:ok, %{head_hash: head}} = Arca.PersonIdentities.get(Prima.Actor.system(), person.user_id)
+
+      {:ok, %{head_hash: head}} =
+        Arca.PersonIdentities.get(
+          Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+          person.user_id
+        )
+
       {browser, system} = Sanctum.UserAgent.words(user_agent)
 
       :ok =
@@ -656,18 +677,26 @@ defmodule PrismWeb.SettingsLiveTest do
     # The terminal's client here, named as its hello named it.
     defp named_device!(person, {pub, _priv}, name) do
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(person.user_id)
-      {:ok, %{head_hash: head}} = Arca.PersonIdentities.get(Prima.Actor.system(), person.user_id)
+
+      {:ok, %{head_hash: head}} =
+        Arca.PersonIdentities.get(
+          Prima.Actor.system(Arca.Test.SuiteBoot.instance()),
+          person.user_id
+        )
 
       {:ok, _client} =
-        Arca.PairedClients.record(Prima.Actor.in_athanor(athanor.id), %{
-          user_id: person.user_id,
-          source_kind: "device_cert",
-          source_id: "req_#{System.unique_integer([:positive])}",
-          device_public_key: pub,
-          kid: Prima.Identity.Key.kid(pub),
-          head: head,
-          display_name: name
-        })
+        Arca.PairedClients.record(
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), athanor.id),
+          %{
+            user_id: person.user_id,
+            source_kind: "device_cert",
+            source_id: "req_#{System.unique_integer([:positive])}",
+            device_public_key: pub,
+            kid: Prima.Identity.Key.kid(pub),
+            head: head,
+            display_name: name
+          }
+        )
 
       :ok
     end
@@ -756,6 +785,7 @@ defmodule PrismWeb.SettingsLiveTest do
 
       ctx =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: user.user_id,
           athanor_id: own.id,
           permissions: [:*],

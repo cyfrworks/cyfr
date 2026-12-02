@@ -91,6 +91,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: Context.person_permissions(),
@@ -216,6 +217,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
   # context, as a frame's is.
   defp guest_context(ctx) do
     [
+      instance: ctx.instance,
       user_id: ctx.user_id,
       athanor_id: ctx.athanor_id,
       permissions: [:*],
@@ -1386,7 +1388,7 @@ defmodule PrismWeb.SystemLayerQuestionTest do
       # as no longer waiting, and the card goes.
       {:ok, _ended} =
         Arca.Execution.record_end(
-          Prima.Actor.in_athanor(setup.ctx.athanor_id),
+          Prima.Actor.in_athanor(Arca.Test.SuiteBoot.instance(), setup.ctx.athanor_id),
           run.execution_id,
           "cancelled",
           %{completed_at: DateTime.utc_now(), duration_ms: 1},

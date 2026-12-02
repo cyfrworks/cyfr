@@ -52,6 +52,7 @@ defmodule PrismWeb.ConsentSheetComponentTest do
 
   defp session_ctx do
     Context.build(
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "consent_sheet_test_user",
       namespace: "consent_sheet_test_user",
       athanor_id: "ath_test",

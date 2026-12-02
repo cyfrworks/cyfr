@@ -872,6 +872,7 @@ defmodule PrismWeb.EntryLiveTest do
 
       person =
         Sanctum.Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
           user_id: user.user_id,
           athanor_id: seated_athanor().id,
           permissions: Sanctum.Context.person_permissions(),

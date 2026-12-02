@@ -24,6 +24,7 @@ defmodule PrismWeb.SystemLayerDocumentTest do
 
     ctx =
       Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.user_id,
         athanor_id: athanor.id,
         permissions: Context.person_permissions(),
