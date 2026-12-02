@@ -227,6 +227,83 @@ defmodule Arca.JobClaimsTest do
     end
   end
 
+  describe "a claim is its taker's" do
+    # The holder pauses once its write has landed; meanwhile its lease runs
+    # out and another owner takes the row over. What the holder is answered
+    # must be its own row.
+    defp paused_after_write(write) do
+      test = self()
+
+      Prima.Test.Env.put_app_env(:arca, :job_claims_after_write, fn ->
+        send(test, {:written, self()})
+
+        receive do
+          :go -> :ok
+        end
+      end)
+
+      task = Task.async(write)
+      assert_receive {:written, holder}, 5_000
+      Application.delete_env(:arca, :job_claims_after_write)
+      {task, holder}
+    end
+
+    defp taken_over!(key) do
+      past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+
+      {1, _} =
+        Arca.Repo.update_all(from(c in JobClaim, where: c.key == ^key), set: [lease_until: past])
+
+      {:ok, successor} = watch(key, "boot_b")
+      successor
+    end
+
+    test "a take paused after its write is answered its own row, which releases nothing of " <>
+           "the successor's",
+         %{key: key} do
+      {task, holder} = paused_after_write(fn -> watch(key, "boot_a") end)
+      successor = taken_over!(key)
+      send(holder, :go)
+
+      assert {:ok, %{owner: "boot_a", fence: 1} = mine} = Task.await(task)
+      assert :taken = JobClaims.release(mine)
+      assert {:ok, ^successor} = JobClaims.read("worker_watch", key)
+    end
+
+    test "a renewal paused after its write is answered its own row", %{key: key} do
+      {:ok, held} = watch(key, "boot_a")
+      {task, holder} = paused_after_write(fn -> JobClaims.renew(held, @lease_ms) end)
+      successor = taken_over!(key)
+      send(holder, :go)
+
+      assert {:ok, %{owner: "boot_a", fence: 2} = mine} = Task.await(task)
+      assert :taken = JobClaims.release(mine)
+      assert {:ok, ^successor} = JobClaims.read("worker_watch", key)
+    end
+
+    test "an opening that does not hold the file's lease takes no claim", %{key: key} do
+      Arca.Test.Lease.hold!()
+      :ok = Arca.ControlPlane.record(:lost)
+
+      assert {:error, :not_owner} = watch(key, Arca.Test.SuiteBoot.activation())
+      assert rows(key) == 0
+    end
+
+    test "a claim taken under one activation is not renewed or released once it no longer acts",
+         %{key: key} do
+      Arca.Test.Lease.hold!()
+      {:ok, held} = watch(key, Arca.Test.SuiteBoot.activation())
+
+      # The opening ended: its activation is no longer the one that acts.
+      :ok = Arca.ControlPlane.record(:lost)
+
+      assert :taken = JobClaims.renew(held, @lease_ms)
+      assert :taken = JobClaims.release(held)
+      assert {:ok, row} = JobClaims.read("worker_watch", key)
+      assert {row.owner, row.fence, row.lease_until} == {held.owner, held.fence, held.lease_until}
+    end
+  end
+
   describe "holding a claim inside a locking transaction" do
     test "the held row is answered as locked at the fence it was taken at", %{key: key} do
       {:ok, held} = watch(key, "boot_a")
