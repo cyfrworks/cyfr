@@ -114,7 +114,7 @@ defmodule Aqua.Crew.Activity do
     CrewActivity.new(actor, kind,
       id: turn.id,
       member: turn.agent,
-      asked_by: asked_by(turn),
+      asked_by: asked_by(actor.instance, turn),
       title: title(actor, turn),
       since: turn.accepted_at,
       status: turn.status
@@ -123,15 +123,15 @@ defmodule Aqua.Crew.Activity do
 
   # Who asked: a person by the name a reader outside CYFR may see, the
   # soul as the console names it, another agent by its name.
-  defp asked_by(%{sent_by: sent_by} = turn) when is_binary(sent_by) do
+  defp asked_by(instance, %{sent_by: sent_by} = turn) when is_binary(sent_by) do
     cond do
-      sent_by == Admission.person() -> Users.public_name(turn.requested_by)
+      sent_by == Admission.person() -> Users.public_name(instance, turn.requested_by)
       Prima.AgentRef.soul?(sent_by) -> "Aqua"
       true -> sent_by
     end
   end
 
-  defp asked_by(_turn), do: nil
+  defp asked_by(_instance, _turn), do: nil
 
   # The title kept on the request whose reply address the turn holds. A
   # turn no request opened, a request with none, and a request that no

@@ -125,11 +125,12 @@ defmodule Aqua.Runner do
   under a raised fence (the person's stop of a workspace thread, a
   deletion or an archive of its room, each committed in storage first
   and announced on the thread after) is stopped here then, as
-  `stop_cancelled/1` stops it on the writer's own member, not at its
+  `stop_cancelled/2` stops it on the writer's own member, not at its
   root's next lease tick (`ended_elsewhere/1`).
   """
 
   use GenServer, restart: :transient
+  use Prima.InstanceParticipant
 
   require Logger
 
@@ -441,7 +442,7 @@ defmodule Aqua.Runner do
   stops all of the thread's work, its crew members' included, in one
   transaction (`Aqua.Tape.stop_work/2`): the thread's runner stops what
   it holds of it and refuses a page's calls queued there, and the crew
-  threads' runners stop theirs after (`stop_cancelled/1`). In a crew
+  threads' runners stop theirs after (`stop_cancelled/2`). In a crew
   member's thread it ends the jobs it stops there as that stop does:
   the requests they answer end with them, so their replies wake nobody.
   """
@@ -1553,7 +1554,7 @@ defmodule Aqua.Runner do
   # stop refuses. Answers the turns of the crew threads under it, whose
   # runners the caller stops.
   # The turns this runner holds are stopped here, and then the descendants
-  # their ends settled; the caller stops the rest (`stop_cancelled/1`).
+  # their ends settled; the caller stops the rest (`stop_cancelled/2`).
   defp stop_work(state, ctx) do
     with {:ok, %{cancelled: cancelled}} <- Tape.stop_work(ctx, state.id),
          {own, elsewhere} = Enum.split_with(cancelled, &(&1.thread_id == state.id)),
@@ -1589,7 +1590,7 @@ defmodule Aqua.Runner do
   end
 
   # The turns this runner holds that another writer ended, stopped here
-  # as `stop_cancelled/1` stops them: each the store reads ended, or
+  # as `stop_cancelled/2` stops them: each the store reads ended, or
   # gone with its thread, whose end this runner did not write. The
   # running turn's own loop ends it under the fence it announced, and its
   # result retires it, so the running turn is another's only when the

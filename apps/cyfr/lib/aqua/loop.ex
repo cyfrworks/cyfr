@@ -589,7 +589,7 @@ defmodule Aqua.Loop do
   # child execution and its in-process catalog handler.
   defp cancel_dispatched(ctx, turn, step) do
     with :ok <- cancel_aborted_child(ctx, cancellable(step)) do
-      Aqua.Ops.cancel_call(handle(turn, step))
+      Aqua.Ops.cancel_call(ctx.instance, handle(turn, step))
       :ok
     end
   end
@@ -1571,11 +1571,11 @@ defmodule Aqua.Loop do
 
   # A call that waits, with a post its turn has not read as it starts
   # (`early?/2`), is woken at once: the gate decides it first, and answers
-  # it early only once its handler waits (`Aqua.Ops.wake_call/1`).
+  # it early only once its handler waits (`Aqua.Ops.wake_call/2`).
   defp collect(state, pending, running, cap) when map_size(running) < cap and pending != [] do
     [item | rest] = pending
     task = Aqua.Loop.Worker.async(fn -> run_one(state, item) end)
-    if early?(state, item), do: Aqua.Ops.wake_call(task.pid)
+    if early?(state, item), do: Aqua.Ops.wake_call(ctx(state).instance, task.pid)
     collect(state, rest, Map.put(running, task.ref, %{item: item, task: task}), cap)
   end
 
@@ -1615,7 +1615,7 @@ defmodule Aqua.Loop do
       {:moved, ^turn_id} ->
         for {_ref, %{item: item, task: task}} <- running,
             early?(state, item),
-            do: Aqua.Ops.wake_call(task.pid)
+            do: Aqua.Ops.wake_call(ctx(state).instance, task.pid)
 
         state |> owe() |> collect(pending, running, cap)
 
@@ -1922,7 +1922,7 @@ defmodule Aqua.Loop do
   # proposed keeps the proposal its thread shows the person to save.
   defp result_row(state, %{purpose: "page"}, _call, outcome, result, text, payload) do
     {status, body} = Aqua.PageCalls.answer(outcome, result, text)
-    mark = Reader.mark(state.turn.thread_id)
+    mark = Reader.mark(ctx(state).instance, state.turn.thread_id)
 
     with_status(%{
       content: Reader.unmarked(body, mark),
@@ -2082,7 +2082,7 @@ defmodule Aqua.Loop do
         # The handle is the dead worker's own generation's, so a successor
         # generation's call is untouched.
         if id = cancellable(fresh), do: Opus.cancel(ctx(state), id)
-        Aqua.Ops.cancel_call(handle(state, step))
+        Aqua.Ops.cancel_call(ctx(state).instance, handle(state, step))
 
         why = describe(reason)
         # A dead waiter handed back no completion result, so what its run
@@ -2205,9 +2205,9 @@ defmodule Aqua.Loop do
     Enum.each(rest, fn %{item: %{step: step} = item, task: task} ->
       if task, do: Aqua.Loop.Worker.shutdown(task)
       if id = cancellable(step), do: Opus.cancel(ctx(state), id)
-      Aqua.Ops.cancel_call(handle(state, step))
+      Aqua.Ops.cancel_call(ctx(state).instance, handle(state, step))
       _ = settle_dead(state, item, :cancelled, :mark)
-      Aqua.Ops.release_call(handle(state, step))
+      Aqua.Ops.release_call(ctx(state).instance, handle(state, step))
     end)
   end
 
@@ -2646,8 +2646,8 @@ defmodule Aqua.Loop do
   # generation is touched.
   defp interrupted(%State{} = state, step) do
     if id = cancellable(step), do: Opus.cancel(ctx(state), id)
-    Aqua.Ops.cancel_call(handle(state, step))
-    Aqua.Ops.release_call(handle(state, step))
+    Aqua.Ops.cancel_call(ctx(state).instance, handle(state, step))
+    Aqua.Ops.release_call(ctx(state).instance, handle(state, step))
   end
 
   defp proposed_items(%State{} = state) do
@@ -2715,7 +2715,7 @@ defmodule Aqua.Loop do
   # was handed while one of its asks was open, which it reads only with
   # its asks' results (P9), so it counts until every ask open then has
   # answered. Such a call has no effect to undo and is woken: the gate
-  # answers it early once its handler waits (`Aqua.Ops.wake_call/1`). A
+  # answers it early once its handler waits (`Aqua.Ops.wake_call/2`). A
   # call that does work is never woken, whatever arrives.
   defp early?(%State{} = state, item),
     do: waits?(item) and (Tape.steer_pending?(guest(state), state.turn) or unread_post?(state))

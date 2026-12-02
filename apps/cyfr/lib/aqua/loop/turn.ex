@@ -158,7 +158,7 @@ defmodule Aqua.Loop.Turn do
         request_cap: request_cap(brain_authority, brain_ref),
         tools:
           ctx
-          |> tools(offered, authority, Keyword.get(opts, :reading), Aqua.Reader.mark(thread.id))
+          |> tools(offered, authority, Keyword.get(opts, :reading), Aqua.Reader.mark(ctx.instance, thread.id))
           |> elem(0),
         options: options,
         brain_options: brain_options,
@@ -700,7 +700,8 @@ defmodule Aqua.Loop.Turn do
       Request.tools(offered,
         external: external,
         accounts: launch_accounts(ctx, offered),
-        mark: mark
+        mark: mark,
+        token: Aqua.Reader.token(ctx.instance)
       )
 
     {tools, Map.merge(unhanded, refused)}
@@ -807,7 +808,7 @@ defmodule Aqua.Loop.Turn do
   inputs: an entry the grant already names judged under it, so a server
   changed since the grant reads as a grant to give again, every other by
   its name, its carry and the list's line. A handed name that holds what
-  reads as a thread's mark (`Aqua.Reader.mark/1`) is the turn's to decide,
+  reads as a thread's mark (`Aqua.Reader.mark/2`) is the turn's to decide,
   by the thread it runs in (`:per_thread`). It writes nothing and changes
   no grant.
   """

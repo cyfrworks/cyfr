@@ -82,6 +82,7 @@ defmodule Aqua.Nudge do
   """
 
   use GenServer
+  use Prima.InstanceParticipant
 
   require Logger
   require Prima.TestSeam

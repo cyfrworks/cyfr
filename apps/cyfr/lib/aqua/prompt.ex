@@ -45,8 +45,8 @@ defmodule Aqua.Prompt do
 
   A row it shows, the first opening's ask and each open request, is in
   `Aqua.Reader`'s words. The rule on scrolls and outside text names the
-  thread's mark as the stand-in `Aqua.Reader.token/0`, which the prompt's
-  delivery to a model makes the mark (`Aqua.Reader.deliver/2`), after
+  thread's mark as the stand-in `Aqua.Reader.token/1`, which the prompt's
+  delivery to a model makes the mark (`Aqua.Reader.deliver/3`), after
   every text it quotes is read without one.
 
   ## The instructions and the turn's facts
@@ -144,12 +144,12 @@ defmodule Aqua.Prompt do
           [
             String.trim_trailing(prompt),
             "\n\n---\n\n",
-            briefing(own_tools?, search?, loader?, writes?),
+            briefing(ctx.instance, own_tools?, search?, loader?, writes?),
             @buttons
           ]
 
         %{"prompt" => nil} ->
-          crew_briefing(own_tools?, search?, loader?, writes?)
+          crew_briefing(ctx.instance, own_tools?, search?, loader?, writes?)
       end
 
     where = Keyword.get(opts, :where)
@@ -283,7 +283,7 @@ defmodule Aqua.Prompt do
                     "it describes."
 
   # The one rule on what a model follows and what it only uses, naming the
-  # thread's mark by its stand-in (`Aqua.Reader.token/0`): a scroll is the
+  # thread's mark by its stand-in (`Aqua.Reader.token/1`): a scroll is the
   # athanor's procedure, an outside answer is material, and only the
   # engine's frames, which alone hold the mark, are either. For a program
   # that loads the packs itself, the rule speaks of the scrolls CYFR
@@ -306,7 +306,7 @@ defmodule Aqua.Prompt do
   secrets through setup, a question asked in the reply, the browser's
   limit, failed calls, scrolls kept current), then the rule on scrolls
   and outside text, which names the thread's mark by its stand-in
-  (`Aqua.Reader.token/0`). A brain with tools of its own (`own_tools?`) is
+  (`Aqua.Reader.token/1`). A brain with tools of its own (`own_tools?`) is
   told besides that its own tools act in its own folder, a workbench the
   person does not see, and, where it is offered `files.write`
   (`writes?`), that what the person should see is written under `data/`
@@ -319,14 +319,14 @@ defmodule Aqua.Prompt do
   how to propose a scroll beside how to propose a change, and its rule
   speaks of the scrolls CYFR delivers.
   """
-  @spec briefing(boolean(), boolean(), boolean(), boolean()) :: String.t()
-  def briefing(own_tools?, search?, loader?, writes?)
+  @spec briefing(Prima.Instance.t(), boolean(), boolean(), boolean(), boolean()) :: String.t()
+  def briefing(%Prima.Instance{} = instance, own_tools?, search?, loader?, writes?)
       when is_boolean(own_tools?) and is_boolean(search?) and is_boolean(loader?) and
              is_boolean(writes?) do
     IO.iodata_to_binary([
       @standing,
       if(loader?, do: @loader_propose, else: []),
-      frames_rule(Reader.token(), loader?),
+      frames_rule(Reader.token(instance), loader?),
       if(own_tools?,
         do: [@own_folder, if(writes?, do: @workbench_write, else: []), @own_tools_briefing],
         else: []
@@ -341,12 +341,13 @@ defmodule Aqua.Prompt do
   read another unless the program loads the packs itself (`loader?`),
   then CYFR's part (`briefing/4`).
   """
-  @spec crew_briefing(boolean(), boolean(), boolean(), boolean()) :: String.t()
-  def crew_briefing(own_tools?, search?, loader?, writes?),
+  @spec crew_briefing(Prima.Instance.t(), boolean(), boolean(), boolean(), boolean()) ::
+          String.t()
+  def crew_briefing(%Prima.Instance{} = instance, own_tools?, search?, loader?, writes?),
     do:
       @crew_member <>
         if(loader?, do: ".", else: @crew_skill_get) <>
-        "\n\n" <> briefing(own_tools?, search?, loader?, writes?)
+        "\n\n" <> briefing(instance, own_tools?, search?, loader?, writes?)
 
   # ---------------------------------------------------------------------------
   # Sections

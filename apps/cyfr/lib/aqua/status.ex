@@ -12,7 +12,7 @@ defmodule Aqua.Status do
 
   | field | source |
   |---|---|
-  | `health` | `low_storage` while the storage reserve is spent (`Arca.StorageReserve.depleted?/0`); otherwise the gate's own `system.status`, `ok` when it answers `ok` and `degraded` for any other answer |
+  | `health` | `low_storage` while the storage reserve is spent (`Arca.StorageReserve.depleted?/1`); otherwise the gate's own `system.status`, `ok` when it answers `ok` and `degraded` for any other answer |
   | `storage_used` | the athanor's stored bytes (`Arca.Usage.athanor_bytes/1`) |
   | `storage_cap` | the athanor storage cap (`Sanctum.Tenancy.Caps.get/1`), nil when off |
   | `model_connected`, `crew_ready`, `crew_total` | the brains (`Aqua.Crew.brains/1`) |
@@ -66,7 +66,7 @@ defmodule Aqua.Status do
     SystemStatus.new(Context.actor(ctx), :changed, %{
       health: health(ctx),
       storage_used: answered(Arca.Usage.athanor_bytes(Context.actor(ctx))),
-      storage_cap: answered(Sanctum.Tenancy.Caps.get(:athanor_storage_bytes)),
+      storage_cap: answered(Sanctum.Tenancy.Caps.get(ctx.instance, :athanor_storage_bytes)),
       model_connected: brains[:model_connected],
       crew_ready: brains[:crew_ready],
       crew_total: brains[:crew_total],
@@ -87,7 +87,7 @@ defmodule Aqua.Status do
     do: GenServer.cast(__MODULE__, {:watch, ctx, status})
 
   defp health(ctx) do
-    if Arca.StorageReserve.depleted?() do
+    if Arca.StorageReserve.depleted?(ctx.instance) do
       "low_storage"
     else
       case Aqua.Ops.call_tool("system", ctx, %{"action" => "status"}) do

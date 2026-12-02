@@ -66,8 +66,8 @@ defmodule Aqua.Day do
 
   @doc "The date now in the context's person's stored zone."
   @spec today(Context.t()) :: Date.t()
-  def today(%Context{user_id: user_id}) do
-    zone = zone_of(user_id)
+  def today(%Context{instance: instance, user_id: user_id}) do
+    zone = zone_of(instance, user_id)
 
     case now_in(zone) do
       {:ok, now} -> DateTime.to_date(now)
@@ -83,8 +83,8 @@ defmodule Aqua.Day do
   def current(%Context{} = ctx),
     do: Arca.ThreadStorage.daily(Context.actor(ctx), today(ctx))
 
-  defp zone_of(user_id) when is_binary(user_id) do
-    with {:ok, user} <- Users.get(user_id),
+  defp zone_of(instance, user_id) when is_binary(user_id) do
+    with {:ok, user} <- Users.get(instance, user_id),
          zone when is_binary(zone) <- Users.prefs(user)["time_zone"] do
       zone
     else
