@@ -1217,7 +1217,7 @@ defmodule Sanctum.QuestionsTest do
       set(person.ctx, "delete_table", %{"effect" => "allow", "caller" => "person"})
       set(person.ctx, "delete_rows", %{"effect" => "deny", "caller" => "any"})
 
-      {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+      {:ok, _} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
       {:ok, _} = Arca.SecurityTransitions.restore(slot: :none)
       ctx = session_ctx(person.user, person.athanor)
 

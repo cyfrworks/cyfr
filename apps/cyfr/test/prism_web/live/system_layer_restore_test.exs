@@ -221,7 +221,7 @@ defmodule PrismWeb.SystemLayerRestoreTest do
       vault: vault!(athanor.id)
     }
 
-    {:ok, _marked} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+    {:ok, _marked} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
     {:ok, %{restore_id: _restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
 
     conn = log_in_user(conn, user)

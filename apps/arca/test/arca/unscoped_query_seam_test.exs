@@ -74,7 +74,9 @@ defmodule Arca.UnscopedQuerySeamTest do
     "put_dynamic_repo" => "sets the process's repository",
     "read_transaction" => "a transaction, whose own queries the scan reads",
     "read_unopened" =>
-      "lends a read-only connection to a file no pool has opened, issuing nothing itself; its one caller reads SQLite's catalog and the migration ledger, no tenant table",
+      "lends a read-only connection to a file no pool has opened, issuing nothing itself; its callers read SQLite's catalog, the migration ledger and the lease row, no tenant table",
+    "select_unopened" =>
+      "one statement on a connection read_unopened lent, never through the pool; its callers read SQLite's catalog, the migration ledger and the lease row, no tenant table",
     "rollback" => "ends a transaction",
     "start_link" => "starts the repository",
     "stop" => "stops the repository",

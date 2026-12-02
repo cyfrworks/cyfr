@@ -35,7 +35,7 @@ defmodule Arca.SecurityTransitions do
   removed through every transition (`Arca.PairedClients.revoke_all/1`).
 
   A declared restore (`restore/1`) consumes the marker `cyfr restore`
-  writes (`mark_restore/1`): it raises every person's and athanor's
+  writes (`mark_restore/2`): it raises every person's and athanor's
   standing, retires every session, suspends every key, webhook and active
   paired client, revokes every device certificate and every open
   invitation to become a person here (`Arca.Invitations`), blocks every
@@ -177,7 +177,7 @@ defmodule Arca.SecurityTransitions do
   # (the moduledoc's "The deadline").
   @deadline_ms 60_000
   @open_confirmation ~w(pending confirmed)
-  # The declared restore's marker (`mark_restore/1`, `restore/1`).
+  # The declared restore's marker (`mark_restore/2`, `restore/1`).
   @restore_marker "restore_pending"
 
   @typedoc "The caller's policy over the locked rows."
@@ -678,20 +678,29 @@ defmodule Arca.SecurityTransitions do
   its value a new restore id), or answer the one already written, so
   running it twice marks one restore. `cyfr restore` runs it through
   `Cyfr.Release.mark_restore/0` once the backup's parts are back and
-  before the server starts; the next opening consumes it (`restore/1`).
+  before the server starts, under the slot its hold on the file won
+  (`Arca.Instance.Offline.with_file/3`); the next opening consumes it
+  (`restore/1`). The marker is written in a transaction that verifies
+  `slot` first (`Arca.Repo.owned/3`): once the row is another's, or its
+  lease has run out, it is `{:error, :not_owner}` with nothing written.
+  `:none` is `Arca.ControlPlane.verify_held/1`'s: no claimant runs here.
   """
-  @spec mark_restore(Prima.Actor.t()) :: {:ok, String.t()} | {:error, term()}
-  def mark_restore(%Prima.Actor{scope: :platform, system: true}) do
+  @spec mark_restore(Prima.Actor.t(), Arca.ControlPlane.slot() | :none) ::
+          {:ok, String.t()} | {:error, term()}
+  def mark_restore(%Prima.Actor{scope: :platform, system: true}, slot)
+      when is_map(slot) or slot == :none do
     restore_id = Prima.UUID7.generate_id("rst")
 
-    case Arca.ServerMetaStorage.put_new(@restore_marker, restore_id) do
+    case Arca.Repo.owned("Arca.SecurityTransitions.mark_restore", slot, fn ->
+           Arca.ServerMetaStorage.put_new(@restore_marker, restore_id)
+         end) do
       {:ok, :recorded} -> {:ok, restore_id}
       {:error, :exists} -> Arca.ServerMetaStorage.get(@restore_marker)
-      {:error, _unanswered} = refusal -> refusal
+      {:error, _unwritten} = refusal -> refusal
     end
   end
 
-  def mark_restore(%Prima.Actor{}), do: {:error, :cross_tenant}
+  def mark_restore(%Prima.Actor{}, _slot), do: {:error, :cross_tenant}
 
   @doc """
   Consume the declared restore's marker, when there is one, in one

@@ -552,7 +552,7 @@ defmodule Cyfr.BoundariesTest do
         {"apps/cyfr/lib/cyfr/release.ex",
          CodeLines.aliases(~S'''
          defmodule Cyfr.Release do
-           def mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system())
+           def mark_restore, do: Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
            def admins(actor), do: Arca.Users.list(actor)
          end
          ''')}

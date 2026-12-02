@@ -892,11 +892,30 @@ cannot do.
 The database is one SQLite file, `./data/cyfr.db` unless
 `CYFR_DATABASE_PATH` names another. The server makes the schema of a fresh
 file at its boot and refuses a file built from another schema, naming it.
-To make the schema with no server running, from the release:
+To make a fresh file with no server running, from the release (a file
+already there is refused, since its opening checks it):
 
 ```bash
 bin/cyfr eval "Cyfr.Release.migrate()"
 ```
+
+### Rotating the keyring
+
+Key rotation and the cipher audit run with CYFR stopped: each holds the
+database while it runs, so a running CYFR refuses them, and CYFR does not
+start while one runs. Add the new key to `CYFR_CRYPTO_KEYRING` and make it
+`primary`, keeping the old label among the keys; stop CYFR (`cyfr down`);
+read the spread, re-seal every secret onto the new key, and read it again:
+
+```bash
+docker compose run --rm --no-deps -T cyfr bin/cyfr eval "Cyfr.Release.cipher_audit() |> IO.inspect()"
+docker compose run --rm --no-deps -T cyfr bin/cyfr eval "Cyfr.Release.rotate_cipher_keys() |> IO.inspect()"
+```
+
+Only once the audit shows nothing left on the old label is the old key
+safe to drop. The first start after names the new keyring's fingerprint
+and refuses it: start once with `CYFR_CRYPTO_KEYRING_FINGERPRINT_ACCEPT`
+set to it, then unset it.
 
 ### One server per database
 

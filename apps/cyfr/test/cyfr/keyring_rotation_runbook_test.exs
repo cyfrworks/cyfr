@@ -6,9 +6,9 @@ defmodule Cyfr.KeyringRotationRunbookTest do
   The rotation runbook as one flow, not two halves.
 
   The fingerprint and the re-seal are each tested alone — a mismatch refuses,
-  and `reencrypt_all/1` moves rows onto the primary — but the order between
+  and `reencrypt_all/2` moves rows onto the primary — but the order between
   them is the part an operator gets wrong, so this walks the two as one. It is not
-  "write, rotate, restart": `reencrypt_all/1` seals onto the keyring's
+  "write, rotate, restart": `reencrypt_all/2` seals onto the keyring's
   CURRENT primary, so running it before the primary moves does nothing at all.
 
   The real sequence, and what this walks: add the new key and point `primary`
@@ -81,9 +81,9 @@ defmodule Cyfr.KeyringRotationRunbookTest do
     aad = seal_webhook!("runbook", "s3cret")
     assert {:recorded, old_fp} = KeyringFingerprint.verify(only_old(), nil)
 
-    # The guess: re-seal before moving the primary. `reencrypt_all/1` targets
+    # The guess: re-seal before moving the primary. `reencrypt_all/2` targets
     # the CURRENT primary, so there is nothing to move and nothing happens.
-    assert {:ok, before} = Rotation.reencrypt_all([])
+    assert {:ok, before} = Rotation.reencrypt_all(:none, [])
     assert before.webhooks.rotated == 0
 
     # 2. Point `primary` at the new key, KEEPING the old label so the rows
@@ -101,7 +101,7 @@ defmodule Cyfr.KeyringRotationRunbookTest do
     assert :ok = KeyringFingerprint.verify(both(), nil)
 
     # 4. Now the re-seal has somewhere to move the rows to.
-    assert {:ok, summary} = Rotation.reencrypt_all([])
+    assert {:ok, summary} = Rotation.reencrypt_all(:none, [])
     assert summary.webhooks.rotated >= 1
 
     # 5. Drop the old label. The rows are still readable, which is the whole

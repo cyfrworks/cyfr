@@ -592,7 +592,7 @@ defmodule Arca.SecurityTransitionsRestoreTest do
   end
 
   defp marked! do
-    {:ok, restore_id} = SecurityTransitions.mark_restore(server())
+    {:ok, restore_id} = SecurityTransitions.mark_restore(server(), :none)
     restore_id
   end
 
@@ -631,12 +631,12 @@ defmodule Arca.SecurityTransitionsRestoreTest do
     test "is written once, and a second mark declares the same restore" do
       restore_id = marked!()
       assert %{value: ^restore_id} = marker()
-      assert {:ok, ^restore_id} = SecurityTransitions.mark_restore(server())
+      assert {:ok, ^restore_id} = SecurityTransitions.mark_restore(server(), :none)
     end
 
     test "only the system marks a restore" do
       assert {:error, :cross_tenant} =
-               SecurityTransitions.mark_restore(Prima.Actor.in_athanor("ath_x"))
+               SecurityTransitions.mark_restore(Prima.Actor.in_athanor("ath_x"), :none)
 
       assert is_nil(marker())
     end
