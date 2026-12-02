@@ -149,16 +149,16 @@ defmodule Compendium.OCI.Cache do
   Whether the registry has answered `credential` for `repository` within
   the memo's lifetime.
   """
-  @spec entitled?(String.t(), String.t(), String.t()) :: boolean()
-  def entitled?(credential, registry, repository),
+  @spec entitled?(Prima.Instance.t(), String.t(), String.t(), String.t()) :: boolean()
+  def entitled?(%Prima.Instance{}, credential, registry, repository),
     do: Arca.Cache.get(entitlement_key(credential, registry, repository)) == {:ok, true}
 
   @doc """
   Record that the registry answered `credential` for `repository`. A cache
   that cannot take the memo only costs the next read another HEAD.
   """
-  @spec entitle(String.t(), String.t(), String.t()) :: :ok
-  def entitle(credential, registry, repository) do
+  @spec entitle(Prima.Instance.t(), String.t(), String.t(), String.t()) :: :ok
+  def entitle(%Prima.Instance{}, credential, registry, repository) do
     _ =
       Arca.Cache.put(entitlement_key(credential, registry, repository), true, @entitlement_ttl_ms)
 
@@ -166,8 +166,8 @@ defmodule Compendium.OCI.Cache do
   end
 
   @doc "Drop the memo: the registry refused `credential` for `repository`."
-  @spec forget_entitlement(String.t(), String.t(), String.t()) :: :ok
-  def forget_entitlement(credential, registry, repository),
+  @spec forget_entitlement(Prima.Instance.t(), String.t(), String.t(), String.t()) :: :ok
+  def forget_entitlement(%Prima.Instance{}, credential, registry, repository),
     do: Arca.Cache.invalidate(entitlement_key(credential, registry, repository))
 
   # ============================================================================

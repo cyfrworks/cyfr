@@ -406,7 +406,7 @@ defmodule Compendium.OCI.Client do
   defp revalidate_tag(ctx, ref, tag, credential, cached_manifest, cached_digest) do
     case head_manifest(ctx, ref, tag) do
       {:ok, remote_digest} when remote_digest == cached_digest ->
-        Cache.entitle(credential, ref.registry, ref.repository)
+        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
         {:ok, cached_manifest, cached_digest, []}
 
       {:ok, _remote_digest} ->
@@ -414,7 +414,8 @@ defmodule Compendium.OCI.Client do
         fetch_manifest_remote(ctx, ref, tag, credential)
 
       {:error, reason} = refused ->
-        if unreachable?(reason) and Cache.entitled?(credential, ref.registry, ref.repository) do
+        if unreachable?(reason) and
+             Cache.entitled?(ctx.instance, credential, ref.registry, ref.repository) do
           Logger.warning(
             "[Compendium.OCI.Client] Stale cache: registry unreachable for digest check, " <>
               "serving potentially stale manifest for #{ref.registry}/#{ref.repository}:#{tag}"
@@ -448,12 +449,12 @@ defmodule Compendium.OCI.Client do
   # The caller's entitlement to `ref`'s repository: the memo, or a HEAD of
   # the ref's manifest under the caller's credential.
   defp entitled(ctx, ref, credential) do
-    if Cache.entitled?(credential, ref.registry, ref.repository) do
+    if Cache.entitled?(ctx.instance, credential, ref.registry, ref.repository) do
       :ok
     else
       case head_manifest(ctx, ref, ref.tag || ref.digest || "latest") do
         {:ok, _digest} ->
-          Cache.entitle(credential, ref.registry, ref.repository)
+          Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
 
         {:error, _} = refused ->
           refused(refused, credential, ref)
@@ -464,7 +465,7 @@ defmodule Compendium.OCI.Client do
   # A registry that refused the credential takes its memo with it.
   defp refused({:error, %Errors{reason: reason}} = refused, credential, ref)
        when reason in [:unauthorized, :not_found] do
-    Cache.forget_entitlement(credential, ref.registry, ref.repository)
+    Cache.forget_entitlement(ctx.instance, credential, ref.registry, ref.repository)
     refused
   end
 
@@ -501,7 +502,7 @@ defmodule Compendium.OCI.Client do
           )
         end
 
-        Cache.entitle(credential, ref.registry, ref.repository)
+        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
 
         if ref.digest && computed != ref.digest do
           {:error, Errors.digest_mismatch(ref.digest, computed)}
@@ -586,7 +587,7 @@ defmodule Compendium.OCI.Client do
   defp download_blob(ctx, ref, digest, credential) do
     case Blob.download(ctx, ref, digest) do
       {:ok, bytes} ->
-        Cache.entitle(credential, ref.registry, ref.repository)
+        Cache.entitle(ctx.instance, credential, ref.registry, ref.repository)
 
         case Cache.put_blob(ctx.instance, digest, bytes) do
           :ok ->

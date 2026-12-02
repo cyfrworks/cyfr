@@ -529,9 +529,19 @@ defmodule Compendium do
     to: Compendium.ProjectionReconciler,
     as: :acknowledged_epoch
 
-  @doc "Refresh every filled athanor's seeded entries (`Compendium.Provisioning.sync_seeds/0`)."
-  @spec sync_seeds() :: :ok
-  defdelegate sync_seeds(), to: Compendium.Provisioning
+  @doc """
+  Every module of the Compendium that holds work for a CYFR between
+  requests (`Prima.InstanceParticipant`): the builds started and the
+  requests to the builds service, the fills of an athanor, and the
+  reconciler of the seeded roots' projections.
+  """
+  @spec participants() :: [module()]
+  def participants,
+    do: [Compendium.Builds, Compendium.Provisioning, Compendium.ProjectionReconciler]
+
+  @doc "Refresh every filled athanor's seeded entries of `instance` (`Compendium.Provisioning.sync_seeds/1`)."
+  @spec sync_seeds(Prima.Instance.t()) :: :ok
+  defdelegate sync_seeds(instance), to: Compendium.Provisioning
 
   @doc """
   Complete a registry request the person's passkey signed at the account

@@ -87,6 +87,8 @@ defmodule Compendium.Builds do
   the build id, reference, athanor and person in the metadata.
   """
 
+  use Prima.InstanceParticipant
+
   require Logger
 
   alias Arca.BuildRecords

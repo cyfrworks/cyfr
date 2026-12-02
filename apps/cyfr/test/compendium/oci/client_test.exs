@@ -374,7 +374,7 @@ defmodule Compendium.OCI.ClientTest do
         )
 
       :ok = put_blobs(wasm_digest, wasm, wit)
-      :ok = Cache.entitle("anonymous", registry, "alice/r/pinned")
+      :ok = Cache.entitle(Arca.Test.SuiteBoot.instance(), "anonymous", registry, "alice/r/pinned")
 
       assert {:ok, %{digest: ^wasm_digest}} =
                Client.pull(caller, "#{registry}/alice/r/pinned@#{pin}")
@@ -437,7 +437,7 @@ defmodule Compendium.OCI.ClientTest do
       # Every refusal was the registry's answer to B's own credential.
       assert [_ | _] = seen = requests(ctx.agent)
       assert Enum.all?(seen, fn {_method, _path, auth} -> auth == "Bearer tok_b" end)
-      refute Cache.entitled?(key(b, ref), registry, @repo)
+      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(b, ref), registry, @repo)
     end
 
     @tag :capture_log
@@ -456,12 +456,13 @@ defmodule Compendium.OCI.ClientTest do
 
       # The memo lapses: the registry is asked again, refuses, and nothing
       # is served or remembered.
-      :ok = Cache.forget_entitlement(key(a, ref), ctx.registry, @repo)
+      :ok =
+        Cache.forget_entitlement(Arca.Test.SuiteBoot.instance(), key(a, ref), ctx.registry, @repo)
 
       assert {:error, refusal} = Client.pull(a, pinned)
       assert refusal =~ "push tokens on the Registry page"
       assert [{"HEAD", _, "Bearer tok_a"}] = requests(ctx.agent)
-      refute Cache.entitled?(key(a, ref), ctx.registry, @repo)
+      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(a, ref), ctx.registry, @repo)
     end
 
     @tag :capture_log
@@ -503,7 +504,13 @@ defmodule Compendium.OCI.ClientTest do
           ctx.pin
         )
 
-      :ok = Cache.forget_entitlement(key(anonymous, ref), registry, @repo)
+      :ok =
+        Cache.forget_entitlement(
+          Arca.Test.SuiteBoot.instance(),
+          key(anonymous, ref),
+          registry,
+          @repo
+        )
 
       stop_supervised!(:registry)
       assert {:error, message} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
@@ -527,12 +534,12 @@ defmodule Compendium.OCI.ClientTest do
           ctx.pin
         )
 
-      assert Cache.entitled?(key(anonymous, ref), registry, @repo)
+      assert Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(anonymous, ref), registry, @repo)
 
       Agent.update(ctx.agent, &%{&1 | manifest_status: 404})
       assert {:error, message} = Client.pull(anonymous, "#{registry}/#{@repo}:1.0.0")
       assert message =~ "not found"
-      refute Cache.entitled?(key(anonymous, ref), registry, @repo)
+      refute Cache.entitled?(Arca.Test.SuiteBoot.instance(), key(anonymous, ref), registry, @repo)
     end
 
     @tag :capture_log

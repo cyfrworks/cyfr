@@ -561,8 +561,11 @@ defmodule Compendium.Registry.ClientSyncTest do
 
   # The memo outlives the test unless it is forgotten.
   defp entitle!(key, c) do
-    :ok = Cache.entitle(key, c.registry, c.repository)
-    on_exit(fn -> Cache.forget_entitlement(key, c.registry, c.repository) end)
+    :ok = Cache.entitle(Arca.Test.SuiteBoot.instance(), key, c.registry, c.repository)
+
+    on_exit(fn ->
+      Cache.forget_entitlement(Arca.Test.SuiteBoot.instance(), key, c.registry, c.repository)
+    end)
   end
 
   defp credential_key(ctx, ref) do
