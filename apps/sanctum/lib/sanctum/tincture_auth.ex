@@ -386,7 +386,18 @@ defmodule Sanctum.TinctureAuth do
   defp asset_claims(%Prima.Instance{id: instance_id}, credential) do
     case Plug.Crypto.verify(signing_secret(), @asset_credential_salt, credential) do
       {:ok,
-       [@version, ^instance_id, user_id, athanor_id, digest, kind, source_id, user_gen, ath_gen, expires]} ->
+       [
+         @version,
+         ^instance_id,
+         user_id,
+         athanor_id,
+         digest,
+         kind,
+         source_id,
+         user_gen,
+         ath_gen,
+         expires
+       ]} ->
         with {:ok, source_kind} <- source_kind(kind),
              true <-
                Enum.all?([user_id, athanor_id, digest, source_id], &(is_binary(&1) and &1 != "")),

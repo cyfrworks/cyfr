@@ -61,7 +61,13 @@ defmodule Sanctum.Authority.BudgetCounter do
   """
   @spec take(Instance.t(), Budget.t(), String.t(), pid(), term()) ::
           :ok | :held | {:error, :invoke_budget_exhausted}
-  def take(%Instance{id: instance_id, activation: activation}, %Budget{id: id, cap: cap}, key, holder, charge) do
+  def take(
+        %Instance{id: instance_id, activation: activation},
+        %Budget{id: id, cap: cap},
+        key,
+        holder,
+        charge
+      ) do
     case :ets.lookup(@table, {instance_id, id, key}) do
       [{_slot, _holder, _charge, _ref, ^activation}] ->
         :held

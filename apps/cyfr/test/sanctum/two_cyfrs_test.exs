@@ -143,9 +143,12 @@ defmodule Sanctum.TwoCyfrsTest do
       mirror!(from(u in User, where: u.id == ^user.id))
       mirror!(from(t in Athanor, where: t.id == ^athanor_id))
       mirror!(from(i in PersonIdentity, where: i.user_id == ^user.id))
+
       identifiers =
         Arca.Instance.bind(a, fn ->
-          Arca.Repo.all(from(i in PersonIdentity, where: i.user_id == ^user.id, select: i.identifier))
+          Arca.Repo.all(
+            from(i in PersonIdentity, where: i.user_id == ^user.id, select: i.identifier)
+          )
         end)
 
       mirror!(from(h in DirectoryHead, where: h.identifier in ^identifiers))
@@ -192,7 +195,10 @@ defmodule Sanctum.TwoCyfrsTest do
     fields = schema.__schema__(:fields)
     rows = Arca.Instance.bind(Instances.a(), fn -> Arca.Repo.all(query) end)
     entries = Enum.map(rows, &Map.take(&1, fields))
-    {count, _} = Arca.Instance.bind(Instances.b(), fn -> Arca.Repo.insert_all(schema, entries) end)
+
+    {count, _} =
+      Arca.Instance.bind(Instances.b(), fn -> Arca.Repo.insert_all(schema, entries) end)
+
     ^count = length(rows)
     :ok
   end

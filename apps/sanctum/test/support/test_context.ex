@@ -109,7 +109,12 @@ defmodule Sanctum.TestContext do
   @spec beside!() :: Prima.Instance.t()
   def beside! do
     {:ok, values} = Sanctum.Values.fetch(SuiteBoot.instance())
-    other = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
+
+    other = %Prima.Instance{
+      id: Prima.Instance.new_id(),
+      activation: Prima.Instance.new_activation()
+    }
+
     ExUnit.Callbacks.on_exit(fn -> Sanctum.close(other) end)
     :ok = Sanctum.open(other, values)
     other
