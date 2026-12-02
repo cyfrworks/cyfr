@@ -828,6 +828,23 @@ defmodule Opus.HostTest do
       assert terminal_events(fixture) == []
     end
 
+    # An attempt acts for the opening its admission verified and names to
+    # it, never one it reads itself: opened naming none, it acts for
+    # nothing, whichever opening acts now.
+    test "an attempt whose admission named no opening stops on its own, without closing its run" do
+      fixture =
+        AttemptFixtures.attached!(
+          ctx: Sanctum.TestContext.local(:api),
+          attach: false,
+          activation: nil
+        )
+
+      assert {:ok, _activation} = Arca.ControlPlane.owner()
+      wait_until(fn -> not Process.alive?(fixture.pid) end, 3_000)
+      assert %{status: "running"} = row(fixture)
+      assert terminal_events(fixture) == []
+    end
+
     # An attempt acts for the opening it was started under. The next
     # opening holds the file, and acts: the attempt is not its work.
     test "an open attempt of an ended opening stops on its own within a second, without closing its run" do

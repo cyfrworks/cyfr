@@ -120,6 +120,7 @@ defmodule Cyfr.Test.AttemptFixtures do
         activation_digest: Keyword.get(opts, :activation_digest),
         service_id: service_id,
         boot_id: boot_id,
+        activation: Keyword.get(opts, :activation, Arca.Test.SuiteBoot.activation()),
         deadline: deadline,
         worker: Keyword.get_lazy(opts, :worker, fn -> unreachable_worker(service_id) end),
         digest: digest,
