@@ -959,6 +959,34 @@ defmodule PrismWeb.ShellDesktopTest do
       assert attach_only?(person, entry.id)
     end
 
+    # The panel's expiry is sent once: it ends the panel and the request's
+    # entry whether or not the context could be checked again then. (The
+    # view itself takes no message while its check cannot answer, so the
+    # frame is told nothing until it can.)
+    test "a fresh confirmation that expires while the context cannot be checked still ends it",
+         %{conn: conn, ctx: ctx, user: user} do
+      %{view: view, ref: ref, person: person, entry: entry} = confirming!(conn, ctx, user, 72)
+
+      # The context is stale and the store cannot answer: `check/1` is
+      # `{:error, :unavailable}`, and a guarded callback runs nothing.
+      Prima.Test.Env.put_app_env(:sanctum, :caller_memo_ttl_ms, 0)
+      Arca.Repo.query!("ALTER TABLE sessions RENAME TO sessions_unavailable")
+      assert {:error, :unavailable} = CyfrWeb.ContextGuard.check(assigns(view).context)
+
+      Phoenix.LiveView.send_update(view.pid, PrismWeb.SystemLayer,
+        id: "system-layer-desktop",
+        expire: ref
+      )
+
+      assert has_element?(
+               view,
+               ~s([data-test="confirmation"][data-ref="#{ref}"] [data-status="expired"])
+             )
+
+      assert waiting(ctx, user) == []
+      assert attach_only?(person, entry.id)
+    end
+
     test "a control that asks is a request under its press's call", %{
       conn: conn,
       ctx: ctx,
