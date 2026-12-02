@@ -23,15 +23,13 @@ defmodule Cyfr.Instances.Owner do
        (`Cyfr.Platform.Settings`);
     5. the sessions and device certificates of an address the CYFR no
        longer has, retired against the addresses it has
-       (`Sanctum.Session.retire_elsewhere/0`); until the actor carries its
-       CYFR, those addresses are the application environment's, set before
-       the boot from the same configuration as the description;
+       (`Sanctum.Session.retire_elsewhere/1`);
     6. a declared restore, run (`declare_restore/1`);
     7. the storage reserve's latch, set for the filesystems of its
        database and of its storage root (`Cyfr.StorageReserve`): a
        depleted filesystem does not refuse the opening;
     8. the opening declared open (`Arca.ControlPlane.declare_open/1`):
-       from here, and not before, `Arca.ControlPlane.owner/0` answers the
+       from here, and not before, `Arca.ControlPlane.owner/1` answers the
        activation, so no claimant acts for an opening whose checks have not
        all passed; a lease lost meanwhile answers `:lost` and refuses the
        opening before its gate starts;
@@ -255,11 +253,17 @@ defmodule Cyfr.Instances.Owner do
         shutdown: :infinity
       ),
       if(Arca.ControlPlane.claimed?(), do: [{Lease, {instance, []}}], else: []),
-      if(database_checks?(), do: [step(:keyring, fn -> keyring(description) end)], else: []),
-      step(:settings, &settings/0),
-      if(database_checks?(), do: [step(:addresses, &addresses/0)], else: []),
-      if(boot_work?(), do: [step(:declared_restore, &declare_restore/0)], else: []),
-      if(boot_work?(), do: [reserve(description)], else: []),
+      if(database_checks?(),
+        do: [step(:keyring, fn -> keyring(instance, description) end)],
+        else: []
+      ),
+      step(:settings, fn -> settings(instance) end),
+      if(database_checks?(), do: [step(:addresses, fn -> addresses(instance) end)], else: []),
+      if(boot_work?(),
+        do: [step(:declared_restore, fn -> declare_restore(instance) end)],
+        else: []
+      ),
+      if(boot_work?(), do: [reserve(instance)], else: []),
       step(:declared_open, fn -> declare_open(instance) end),
       # Last, so every teardown, the server's stop or any piece's exit,
       # stops it first: admission ends before anything else stops.
@@ -267,19 +271,18 @@ defmodule Cyfr.Instances.Owner do
     ])
   end
 
-  # The storage reserve reads the filesystem of its directory (the
-  # database's unless set) and of a local storage root; an S3 store is
-  # outside it.
-  defp reserve(%Description{storage: storage}) do
-    roots = for {:local, root} <- [storage], do: root
+  # The storage reserve reads the filesystem of the opening's database
+  # and of its local storage root (`Arca.StorageReserve.local_roots/1`);
+  # an S3 store is outside it.
+  defp reserve(instance) do
     # 5 s: its stop, which holds no work in flight.
-    Supervisor.child_spec({Cyfr.StorageReserve, roots: roots}, shutdown: 5_000)
+    Supervisor.child_spec({Cyfr.StorageReserve, instance: instance}, shutdown: 5_000)
   end
 
   # Every check has passed: the opening acts from here, while it holds the
   # lease it took.
-  defp declare_open(%Prima.Instance{activation: activation}) do
-    case Arca.ControlPlane.declare_open(activation) do
+  defp declare_open(%Prima.Instance{} = instance) do
+    case Arca.ControlPlane.declare_open(instance) do
       :ok -> :ok
       :lost -> {:error, "its file's lease was lost while it opened"}
     end
@@ -301,13 +304,13 @@ defmodule Cyfr.Instances.Owner do
     e -> {:error, {id, Prima.LogFilter.exception_message(e)}}
   end
 
-  defp keyring(%Description{keyring: %{ring: ring, accept: accept}}),
-    do: Cyfr.KeyringFingerprint.verify!(ring, accept)
+  defp keyring(instance, %Description{keyring: %{ring: ring, accept: accept}}),
+    do: Cyfr.KeyringFingerprint.verify!(instance, ring, accept)
 
-  defp settings, do: Cyfr.Platform.Settings.check_store!()
+  defp settings(instance), do: Cyfr.Platform.Settings.check_store!(instance)
 
-  defp addresses do
-    case Sanctum.Session.retire_elsewhere() do
+  defp addresses(instance) do
+    case Sanctum.Session.retire_elsewhere(instance) do
       {:ok, _ended} ->
         :ok
 
@@ -329,11 +332,11 @@ defmodule Cyfr.Instances.Owner do
   marker stays for the next opening, and nothing admits work over a
   half-restored file.
   """
-  @spec declare_restore() :: :ok | {:error, {:restore_refused, atom()}}
-  def declare_restore do
-    with {:ok, slot} <- restore_slot(),
-         {:ok, change} <- Arca.SecurityTransitions.restore(slot: slot) do
-      restored(change)
+  @spec declare_restore(Prima.Instance.t()) :: :ok | {:error, {:restore_refused, atom()}}
+  def declare_restore(%Prima.Instance{} = instance) do
+    with {:ok, slot} <- restore_slot(instance),
+         {:ok, change} <- Arca.SecurityTransitions.restore(instance, slot: slot) do
+      restored(instance, change)
     else
       {:error, reason} -> restore_refused(reason)
     end
@@ -343,20 +346,20 @@ defmodule Cyfr.Instances.Owner do
     kind, _reason -> restore_refused({:exception, kind})
   end
 
-  # The slot this opening holds (`Arca.ControlPlane.member_slot/0`): where
+  # The slot this opening holds (`Arca.ControlPlane.member_slot/1`): where
   # no claimant runs there is nothing to fence and the transition runs
   # under none; an opening that should hold a slot and does not runs
   # nothing.
-  defp restore_slot do
-    case Arca.ControlPlane.member_slot() do
+  defp restore_slot(instance) do
+    case Arca.ControlPlane.member_slot(instance) do
       {:ok, slot} -> {:ok, slot}
       {:error, :not_owner} -> {:error, :slot_not_held}
     end
   end
 
-  defp restored(:none), do: :ok
+  defp restored(_instance, :none), do: :ok
 
-  defp restored(%{restore_id: restore_id} = change) do
+  defp restored(instance, %{restore_id: restore_id} = change) do
     Logger.warning(
       "[Cyfr.Instances] declared restore #{restore_id} applied: " <>
         "#{length(change.revoked_session_hashes)} sessions retired, " <>
@@ -371,11 +374,15 @@ defmodule Cyfr.Instances.Owner do
     # The restore suspended every install row and ended every open
     # invitation, so the link's roster is empty: what the link memoized or
     # holds open is ended, and only the machine's own entry reaches.
-    :ok = Sanctum.Link.changed_all()
+    :ok = Sanctum.Link.changed_all(instance)
 
     # From the committed answer: the recipients of every share it revoked,
     # in other athanors, read what they are offered again.
-    Sanctum.Shares.announce_each(nil, :revoked, change.revoked_share_ids)
+    Sanctum.Shares.announce_each(
+      Sanctum.system_context(instance),
+      :revoked,
+      change.revoked_share_ids
+    )
     :ok
   end
 
@@ -418,7 +425,7 @@ defmodule Cyfr.Instances.Owner do
   defp refusal(reason), do: reason
 
   defp publish(kind, instance) do
-    Cyfr.Bus.broadcast_global(Cyfr.Bus.instances(), Cyfr.Bus.InstanceEvent.new(kind, instance))
+    Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), Cyfr.Bus.InstanceEvent.new(kind, instance))
   end
 
   # The seams of the suite's own boot (`Prima.TestSeam.value/2`): a test

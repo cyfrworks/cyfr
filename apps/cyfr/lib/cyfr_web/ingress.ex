@@ -112,7 +112,7 @@ defmodule CyfrWeb.Ingress do
     * Every other request names its peer in exactly one well-formed
       `x-cyfr-link-peer` header (`Sanctum.ClientIp.put_peer/1`), read on
       each request and never from the connection, or is refused 400.
-    * Then the peer's standing decides (`Sanctum.Link.reach/1`): a peer on
+    * Then the peer's standing decides (`Sanctum.Link.reach/2`): a peer on
       the device list is served; while no person is set up here any peer
       is provisional and is served the setup surface alone (`/setup`,
       `/login`, the live socket, the device channel and the static
@@ -123,14 +123,21 @@ defmodule CyfrWeb.Ingress do
   A served peer's socket upgrade then meets the origin check above, as on
   every listener: its `Origin` is the private address or none, and a
   refused one is logged alike. A socket a served peer upgrades is tracked
-  by its peer (`Sanctum.Link.track/2`), so a change that ends the peer's
+  by its peer (`Sanctum.Link.track/3`), so a change that ends the peer's
   standing closes it at once.
   """
 
   @behaviour Plug
 
   import Plug.Conn,
-    only: [get_req_header: 2, halt: 1, put_resp_header: 3, register_before_send: 2, send_resp: 3]
+    only: [
+      get_req_header: 2,
+      halt: 1,
+      put_private: 3,
+      put_resp_header: 3,
+      register_before_send: 2,
+      send_resp: 3
+    ]
 
   require Logger
 
@@ -158,6 +165,9 @@ defmodule CyfrWeb.Ingress do
   # when the request ends upgraded, returned with the request's own
   # ticket when it does not (`holding/3`).
   @connect_ticket {__MODULE__, :connect_ticket}
+
+  # Where a request carries the CYFR it was admitted for (`instance!/1`).
+  @instance :cyfr_instance
 
   @doc false
   # Phoenix's adapter callback: the endpoint's listeners as children of
@@ -424,6 +434,39 @@ defmodule CyfrWeb.Ingress do
   defp machine_health?(_ingress, _path), do: false
 
   @doc """
+  The CYFR the ingress admitted `conn` or a LiveView's `socket` for: put
+  in the request by the ingress before any plug reads it, and carried
+  into a LiveView in its `connect_info` (`CyfrWeb.LiveSocket`), on its
+  dead render (the request) as on its live mount. It is the one source of
+  a request's CYFR before authentication; an authenticated pipeline reads
+  its context's. Raises where no CYFR was admitted: the loopback
+  listener's machine health, which no CYFR admits, never asks.
+  """
+  @spec instance!(Plug.Conn.t() | Phoenix.LiveView.Socket.t()) :: Prima.Instance.t()
+  def instance!(conn_or_socket) do
+    case instance(conn_or_socket) do
+      %Prima.Instance{} = instance -> instance
+      nil -> raise ArgumentError, "no CYFR was admitted for this request"
+    end
+  end
+
+  @doc """
+  The CYFR the ingress admitted `conn` or `socket` for (`instance!/1`), or
+  nil where none was: a request the ingress refused before choosing one,
+  and the machine's health.
+  """
+  @spec instance(Plug.Conn.t() | Phoenix.LiveView.Socket.t()) :: Prima.Instance.t() | nil
+  def instance(%Plug.Conn{private: private}), do: Map.get(private, @instance)
+
+  def instance(%Phoenix.LiveView.Socket{private: %{connect_info: %Plug.Conn{} = conn}}),
+    do: instance(conn)
+
+  def instance(%Phoenix.LiveView.Socket{private: %{connect_info: %{} = connect_info}}),
+    do: Map.get(connect_info, :instance)
+
+  def instance(%Phoenix.LiveView.Socket{}), do: nil
+
+  @doc """
   Admit a socket's connect, as a request is admitted: the CYFR its
   `connect_info` reaches (the listener's tag in `:x_headers`, the
   request's `:uri` and, on the tunnel, the peer), and a ticket of that
@@ -459,12 +502,23 @@ defmodule CyfrWeb.Ingress do
   # untouched. A gate that ended between the choice and the ticket is
   # refused as unavailable: the next opening serves.
   defp admitted(conn, route, serve) do
-    with {:ok, instance} <- Resolver.acquire(route),
-         {:ok, ticket} <- Gate.admit(instance) do
-      holding(conn, ticket, serve)
-    else
-      {:error, reason} when reason in [:closed, :unavailable] ->
-        conn |> not_admitting(route.entry) |> refuse_route(:unavailable)
+    case Resolver.acquire(route) do
+      {:ok, instance} ->
+        case Gate.admit(instance) do
+          {:ok, ticket} ->
+            holding(put_private(conn, @instance, instance), ticket, serve)
+
+          # A live opening whose gate admits nothing: the refusal is
+          # recorded in that opening's file.
+          {:error, :closed} ->
+            conn |> not_admitting(route.entry, instance) |> refuse_route(:unavailable)
+
+          {:error, reason} ->
+            refuse_route(conn, reason)
+        end
+
+      {:error, :unavailable} ->
+        conn |> not_admitting(route.entry, nil) |> refuse_route(:unavailable)
 
       {:error, reason} ->
         refuse_route(conn, reason)
@@ -479,7 +533,7 @@ defmodule CyfrWeb.Ingress do
   # (`CyfrWeb.Plugs.CallIdentity`). Between openings no decision writer
   # runs, since no file is held: the refusal is counted and logged, and
   # no row is written. A host no CYFR answers to records nothing.
-  defp not_admitting(conn, ingress) do
+  defp not_admitting(conn, ingress, instance) do
     if Prima.RateLimiter.check({__MODULE__, :not_admitting, ingress}, @refusals_logged, 60_000) ==
          :ok do
       Logger.warning(
@@ -489,6 +543,7 @@ defmodule CyfrWeb.Ingress do
     end
 
     conn
+    |> then(&if(instance, do: put_private(&1, @instance, instance), else: &1))
     |> CallIdentity.mint()
     |> CallIdentity.refused(Sanctum.Refusals.classify(:control_plane_lost))
   end
@@ -542,9 +597,10 @@ defmodule CyfrWeb.Ingress do
   # its peer, so a standing change closes it.
   defp tunnel(conn, path, module, opts, sockets) do
     peer = Sanctum.ClientIp.peer(conn)
+    instance = instance!(conn)
 
     served? =
-      case Sanctum.Link.reach(peer) do
+      case Sanctum.Link.reach(instance, peer) do
         {:standing, _install} -> true
         :provisional -> setup_surface?(path)
         :refused -> false
@@ -554,7 +610,7 @@ defmodule CyfrWeb.Ingress do
       case socket_origin(conn, :tunnel, sockets) do
         :ok ->
           conn = module.call(conn, opts)
-          if conn.state == :upgraded, do: Sanctum.Link.track(peer, self())
+          if conn.state == :upgraded, do: Sanctum.Link.track(instance, peer, self())
           conn
 
         {:refused, origin} ->
@@ -575,7 +631,7 @@ defmodule CyfrWeb.Ingress do
   defp socket_origin(conn, ingress, sockets) do
     with true <- conn.path_info in sockets,
          [origin | _] <- get_req_header(conn, "origin"),
-         false <- origin == Sanctum.address(ingress) do
+         false <- origin == Sanctum.address(instance!(conn), ingress) do
       {:refused, origin}
     else
       _not_a_socket_no_origin_or_its_own -> :ok
@@ -588,7 +644,7 @@ defmodule CyfrWeb.Ingress do
     log_refused_origin(ingress, origin, fn quoted ->
       "[CyfrWeb.Ingress] refused a live connection on the #{ingress} listener: its page is " <>
         "at #{quoted}, and this listener answers " <>
-        "#{Sanctum.address(ingress) || "no address"}. A page opens a live connection only " <>
+        "#{Sanctum.address(instance!(conn), ingress) || "no address"}. A page opens a live connection only " <>
         "at the address it was served from; behind a proxy, give cyfr access the address " <>
         "the browser shows, port included."
     end)

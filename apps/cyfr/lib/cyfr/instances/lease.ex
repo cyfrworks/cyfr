@@ -21,7 +21,7 @@ defmodule Cyfr.Instances.Lease do
   under the activation that lost it. A renewal that cannot reach the
   database records nothing, since a holder that cannot read the row does
   not know it lost it; once the lease's known expiry passes on this
-  process's countdown (`Arca.ControlPlane.held?/0`), the opening ends all
+  process's countdown (`Arca.ControlPlane.held?/1`), the opening ends all
   the same, and its gate has admitted nothing since that instant.
 
   A server connected to another Erlang node refuses to start: a CYFR
@@ -63,7 +63,7 @@ defmodule Cyfr.Instances.Lease do
     do: %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}, shutdown: 5_000}
 
   @impl true
-  def init({%Instance{activation: activation} = instance, opts}) do
+  def init({%Instance{} = instance, opts}) do
     # Stopped with its opening, it releases the row (`terminate/2`), so
     # the next opening takes it at once instead of waiting it out.
     Process.flag(:trap_exit, true)
@@ -78,7 +78,7 @@ defmodule Cyfr.Instances.Lease do
       release: Keyword.get_lazy(opts, :release, &Prima.Version.current/0)
     }
 
-    case take_or_wait(state, activation) do
+    case take_or_wait(state) do
       {:ok, _won} ->
         Process.send_after(self(), :renew, state.renew_ms)
         {:ok, state}
@@ -98,7 +98,7 @@ defmodule Cyfr.Instances.Lease do
 
   @impl true
   def handle_info(:renew, state) do
-    case Arca.ControlPlane.renew(state.lease_ms) do
+    case Arca.ControlPlane.renew(state.instance, state.lease_ms) do
       {:ok, _slot} ->
         Process.send_after(self(), :renew, state.renew_ms)
         {:noreply, state}
@@ -106,7 +106,7 @@ defmodule Cyfr.Instances.Lease do
       {:error, reason} ->
         # The row could not be reached: what this opening believes runs
         # out on its own countdown, and at its end the opening ends.
-        if Arca.ControlPlane.held?() do
+        if Arca.ControlPlane.held?(state.instance) do
           Logger.warning(
             "[Cyfr.Instances.Lease] the lease was not renewed (#{inspect(reason)}); asking again"
           )
@@ -128,10 +128,10 @@ defmodule Cyfr.Instances.Lease do
   end
 
   @impl true
-  def terminate(_reason, _state) do
+  def terminate(_reason, state) do
     # `:taken` is a successor already holding the row, and `:unclaimed` an
     # opening that holds none: neither has a row to give up.
-    case Arca.ControlPlane.release() do
+    case Arca.ControlPlane.release(state.instance) do
       {:error, reason} ->
         Logger.warning(
           "[Cyfr.Instances.Lease] the lease was not released at stop (#{inspect(reason)}); " <>
@@ -163,10 +163,11 @@ defmodule Cyfr.Instances.Lease do
   # row standing until it lapses. Wait for that deadline once, never
   # longer than a lease of our own, and take it again; a row renewed
   # meanwhile is a live holder's and is refused.
-  defp take_or_wait(state, activation) do
-    case take(state, activation) do
+  defp take_or_wait(state) do
+    case take(state) do
       {:busy, row} = busy ->
-        wait_ms = DateTime.diff(row.lease_until, Arca.ServerMetaStorage.now!(), :millisecond)
+        wait_ms =
+          DateTime.diff(row.lease_until, Arca.ServerMetaStorage.now!(state.instance), :millisecond)
 
         if wait_ms > 0 and wait_ms <= state.lease_ms + @wait_slack_ms do
           Logger.warning(
@@ -176,7 +177,7 @@ defmodule Cyfr.Instances.Lease do
           )
 
           Process.sleep(wait_ms + @wait_slack_ms)
-          take(state, activation)
+          take(state)
         else
           busy
         end
@@ -186,8 +187,9 @@ defmodule Cyfr.Instances.Lease do
     end
   end
 
-  defp take(state, activation),
-    do: Arca.ControlPlane.take(state.node, activation, state.lease_ms, release: state.release)
+  # The row is taken under the instance's activation.
+  defp take(state),
+    do: Arca.ControlPlane.take(state.instance, state.node, state.lease_ms, release: state.release)
 
   # A server is never distributed: an Erlang node already connected at
   # its start would receive what the bus broadcasts. A remote console is

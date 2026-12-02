@@ -11,7 +11,7 @@
 #   admit IDENTIFIER
 #       The account IDENTIFIER made this CYFR's first person under its own
 #       setup token, its head read at this CYFR's directory
-#       (`Sanctum.Newcomer.admit/3`, the one path that makes a person): a
+#       (`Sanctum.Newcomer.admit/4`, the one path that makes a person): a
 #       stand-in for an invitation, which the box's device then reaches by
 #       its own hello and the door's verdict. `{admitted}` or `{refused}`.
 #
@@ -22,69 +22,74 @@
 #       and its reservations of an unlock (`reserved`).
 
 fn args ->
-  import Ecto.Query, only: [from: 2]
+  # The one CYFR this server has open: every command binds to it.
+  [instance] = Cyfr.Instances.open_instances()
 
-  answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
+  Arca.Instance.bind(instance, fn ->
+    import Ecto.Query, only: [from: 2]
 
-  case args do
-    ["admit", identifier] ->
-      directory = Sanctum.directory_url()
+    answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
 
-      with {:ok, token} <- Application.fetch_env(:sanctum, :setup_token),
-           {:ok, head} <- Sanctum.IdentityFreshness.fresh!(identifier, directory: directory),
-           {:ok, %{person: person}} <-
-             Sanctum.Newcomer.admit({:setup, token}, %{
-               identifier: identifier,
-               directory_url: directory,
-               head_hash: head.head_hash
-             }) do
-        answer.(%{admitted: person.id})
-      else
-        other -> answer.(%{refused: inspect(other)})
-      end
+    case args do
+      ["admit", identifier] ->
+        directory = Sanctum.directory_url()
 
-    ["sessions", identifier] ->
-      now = DateTime.utc_now()
-
-      user_id =
-        Arca.Repo.one(
-          from(i in Arca.Schemas.PersonIdentity,
-            where: i.identifier == ^identifier,
-            select: i.user_id
-          )
-        )
-
-      sessions =
-        if user_id do
-          Arca.Repo.all(
-            from(s in Arca.Schemas.Session,
-              where: s.user_id == ^user_id and s.expires_at > ^now,
-              select: %{kid: s.kid, client_id: s.client_id, provider: s.provider}
-            )
-          )
+        with {:ok, token} <- Application.fetch_env(:sanctum, :setup_token),
+             {:ok, head} <- Sanctum.IdentityFreshness.fresh!(instance, identifier, directory: directory),
+             {:ok, %{person: person}} <-
+               Sanctum.Newcomer.admit(instance, {:setup, token}, %{
+                 identifier: identifier,
+                 directory_url: directory,
+                 head_hash: head.head_hash
+               }) do
+          answer.(%{admitted: person.id})
         else
-          []
+          other -> answer.(%{refused: inspect(other)})
         end
 
-      clients =
-        if user_id do
-          Arca.Repo.all(
-            from(c in Arca.Schemas.PairedClient,
-              where: c.user_id == ^user_id,
-              select: %{kid: c.kid, standing: c.standing}
+      ["sessions", identifier] ->
+        now = DateTime.utc_now()
+
+        user_id =
+          Arca.Repo.one(
+            from(i in Arca.Schemas.PersonIdentity,
+              where: i.identifier == ^identifier,
+              select: i.user_id
             )
           )
-        else
-          []
-        end
 
-      {reserved, live} = Enum.split_with(sessions, &(&1.provider == "unlock_reserved"))
+        sessions =
+          if user_id do
+            Arca.Repo.all(
+              from(s in Arca.Schemas.Session,
+                where: s.user_id == ^user_id and s.expires_at > ^now,
+                select: %{kid: s.kid, client_id: s.client_id, provider: s.provider}
+              )
+            )
+          else
+            []
+          end
 
-      answer.(%{
-        person: not is_nil(user_id),
-        clients: clients,
-        live: Enum.map(live, &Map.take(&1, [:kid, :client_id])),
-        reserved: length(reserved)
-      })
-  end
+        clients =
+          if user_id do
+            Arca.Repo.all(
+              from(c in Arca.Schemas.PairedClient,
+                where: c.user_id == ^user_id,
+                select: %{kid: c.kid, standing: c.standing}
+              )
+            )
+          else
+            []
+          end
+
+        {reserved, live} = Enum.split_with(sessions, &(&1.provider == "unlock_reserved"))
+
+        answer.(%{
+          person: not is_nil(user_id),
+          clients: clients,
+          live: Enum.map(live, &Map.take(&1, [:kid, :client_id])),
+          reserved: length(reserved)
+        })
+    end
+  end)
 end

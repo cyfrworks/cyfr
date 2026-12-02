@@ -23,7 +23,7 @@ defmodule Cyfr.Platform.Settings do
   reads the store once: an unreadable store refuses the opening.
 
   A stored row of a key the roster no longer declares is ignored: nothing
-  reads it, `list/0` does not show it, and `set/4` and `reset/3` refuse
+  reads it, `list/1` does not show it, and `set/4` and `reset/3` refuse
   its key as unknown.
 
   ## Writes
@@ -42,7 +42,7 @@ defmodule Cyfr.Platform.Settings do
   console reaches them on a running node through the release's remote
   shell:
 
-      bin/cyfr rpc 'Cyfr.Platform.Settings.reset(Sanctum.system_context(), "session_ttl_hours")'
+      bin/cyfr rpc 'Cyfr.Platform.Settings.reset(Sanctum.system_context(hd(Cyfr.Instances.open_instances())), "session_ttl_hours")'
 
   With no server running there is no store to write: a CYFR's file is
   opened by its opening alone. A stored value that keeps an administrator
@@ -64,7 +64,7 @@ defmodule Cyfr.Platform.Settings do
           | :unavailable
           | {:invalid, String.t(), String.t()}
 
-  @typedoc "One rostered setting as `list/0` describes it."
+  @typedoc "One rostered setting as `list/1` describes it."
   @type setting :: %{
           key: String.t(),
           group: String.t(),
@@ -79,7 +79,7 @@ defmodule Cyfr.Platform.Settings do
           set_at: DateTime.t() | nil
         }
 
-  @typedoc "What `list/0` answers."
+  @typedoc "What `list/1` answers."
   @type listing :: %{
           revision: non_neg_integer(),
           settings: [setting()]
@@ -100,9 +100,9 @@ defmodule Cyfr.Platform.Settings do
   Read the store once, as a CYFR opens: raises when it cannot be read, so
   the opening is refused rather than serving on settings it cannot see.
   """
-  @spec check_store!() :: :ok
-  def check_store! do
-    case Store.all() do
+  @spec check_store!(Prima.Instance.t()) :: :ok
+  def check_store!(%Prima.Instance{} = instance) do
+    case Store.all(instance) do
       {:ok, _snapshot} ->
         :ok
 
@@ -123,9 +123,9 @@ defmodule Cyfr.Platform.Settings do
   row sets it, else `default`),
   and the row's revision, writer and time. With them, the store revision.
   """
-  @spec list() :: {:ok, listing()} | {:error, :unavailable}
-  def list do
-    case Store.all() do
+  @spec list(Prima.Instance.t()) :: {:ok, listing()} | {:error, :unavailable}
+  def list(%Prima.Instance{} = instance) do
+    case Store.all(instance) do
       {:ok, %{revision: revision, settings: rows}} ->
         rows = Map.new(rows, &{&1.key, &1})
         pins = Map.new(pinned())
@@ -169,7 +169,7 @@ defmodule Cyfr.Platform.Settings do
   The value passes the roster's validator first, `{:error, {:invalid,
   key, form}}` naming the form and range it must take. A key the
   environment pins is `{:error, :pinned}`. `opts[:revision]` is the store
-  revision the change was made against, as `list/0` answered it; without
+  revision the change was made against, as `list/1` answered it; without
   it, the revision is read now. A write since that revision is `{:error,
   :stale}`, and a store that cannot write is `{:error, :unavailable}`:
   either way nothing changed. The change reaches new and refreshed work
@@ -182,11 +182,12 @@ defmodule Cyfr.Platform.Settings do
     with {:ok, entry} <- fetch(key),
          :ok <- unpinned(key),
          {:ok, value} <- validate(entry, raw),
-         {:ok, revision} <- snapshot(opts),
-         {:ok, next} <- written(Store.put(key, value, revision, writer(ctx))) do
+         {:ok, revision} <- snapshot(ctx.instance, opts),
+         {:ok, next} <- written(Store.put(ctx.instance, key, value, revision, writer(ctx))) do
       Logger.info("[Cyfr.Platform.Settings] #{key} set by #{writer(ctx)} at revision #{next}")
 
       announce(
+        ctx.instance,
         SettingsChanged.new(:changed, setting: key, revision: next, op: :put, value: plain(value))
       )
 
@@ -204,10 +205,13 @@ defmodule Cyfr.Platform.Settings do
   def reset(%Sanctum.Context{} = ctx, key, opts \\ []) when is_binary(key) and is_list(opts) do
     with {:ok, entry} <- fetch(key),
          :ok <- unpinned(key),
-         {:ok, revision} <- snapshot(opts),
-         {:ok, next} <- written(Store.delete(key, revision)) do
+         {:ok, revision} <- snapshot(ctx.instance, opts),
+         {:ok, next} <- written(Store.delete(ctx.instance, key, revision)) do
       Logger.info("[Cyfr.Platform.Settings] #{key} reset by #{writer(ctx)} at revision #{next}")
-      announce(SettingsChanged.new(:changed, setting: key, revision: next, op: :delete))
+      announce(
+        ctx.instance,
+        SettingsChanged.new(:changed, setting: key, revision: next, op: :delete)
+      )
       {:ok, %{key: key, value: plain(entry.default), revision: next}}
     end
   end
@@ -235,13 +239,13 @@ defmodule Cyfr.Platform.Settings do
   # write's compare-and-set names. A revision the caller read must be the
   # one this read answers: an older one is stale now. Never the cache,
   # which may be a TTL behind.
-  defp snapshot(opts) do
+  defp snapshot(instance, opts) do
     named = Keyword.get(opts, :revision)
 
     unless is_nil(named) or (is_integer(named) and named >= 0),
       do: raise(ArgumentError, "a revision is a non-negative integer")
 
-    case Store.all() do
+    case Store.all(instance) do
       {:ok, %{revision: revision}} when is_nil(named) or named == revision -> {:ok, revision}
       {:ok, _moved} -> {:error, :stale}
       {:error, _reason} -> {:error, :unavailable}
@@ -257,8 +261,8 @@ defmodule Cyfr.Platform.Settings do
 
   # The committed write, to the pages that show the settings. The store
   # already dropped this server's cached value.
-  defp announce(%SettingsChanged{} = change),
-    do: Cyfr.Bus.broadcast_global(Cyfr.Bus.settings_changed(), change)
+  defp announce(instance, %SettingsChanged{} = change),
+    do: Cyfr.Bus.broadcast_global(instance, Cyfr.Bus.settings_changed(), change)
 
   # This server's environment pins, as the store holds values.
   defp pinned, do: for({key, value} <- Roster.pinned(), do: {key, plain(value)})

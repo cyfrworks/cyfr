@@ -9,19 +9,20 @@ defmodule CyfrWeb.SignInResponse do
   hand it a token: a sign-in's (`PrismWeb.PasskeyController`) and a
   protected device's unlock (`PrismWeb.DeviceUnlockController`).
 
-  The session token travels in the cookie and nowhere else.
+  The session token travels in the cookie and nowhere else, beside the
+  CYFR that issued it (`CyfrWeb.SessionCookie`).
   """
 
-  import Plug.Conn
+  import Plug.Conn, only: [configure_session: 2, clear_session: 1]
 
   @session_key CyfrWeb.ContextGuard.session_key()
 
   @doc """
   The Plug session key holding the Sanctum session token. This module is
-  the one writer; the spelling is the guard's that reads it on every
-  protected mount (`CyfrWeb.ContextGuard.session_key/0`), and every other
-  reader takes it from here (LiveView mounts see the session as a
-  string-keyed map — `to_string/1` it).
+  the one writer, through `CyfrWeb.SessionCookie.put/3`; the spelling is
+  the guard's (`CyfrWeb.ContextGuard.session_key/0`), and every reader
+  takes the token through `CyfrWeb.SessionCookie.token/2`, which answers
+  it only for the CYFR that issued it.
   """
   def session_key, do: @session_key
 
@@ -30,7 +31,7 @@ defmodule CyfrWeb.SignInResponse do
   def respond(conn, :proceed, session: {:token, token}) when is_binary(token) do
     conn
     |> renew_session()
-    |> put_session(@session_key, token)
+    |> CyfrWeb.SessionCookie.put(CyfrWeb.Ingress.instance!(conn), token)
     |> CyfrWeb.SafeRedirect.post_login()
   end
 

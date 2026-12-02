@@ -16,7 +16,7 @@ defmodule Cyfr.Instances.Gate do
   `state/1` reads a table and never calls the process.
 
   `admit/1` answers a ticket only while the gate is `:open` and its
-  activation is the file's owner (`Arca.ControlPlane.owner?/1`): declared
+  activation is the file's owner (`Arca.ControlPlane.owner?/2`): declared
   open and holding the lease on its own countdown, so a lease past its
   known expiry admits nothing, whatever the gate last heard. Every other answer is a refusal: `:closing` while it closes,
   `:closed` before it opens, after it ended, for an activation that is not
@@ -142,7 +142,7 @@ defmodule Cyfr.Instances.Gate do
      %{
        instance: instance,
        state: :open,
-       held?: Keyword.get(opts, :held?, fn -> Arca.ControlPlane.owner?(instance.activation) end),
+       held?: Keyword.get(opts, :held?, fn -> Arca.ControlPlane.owner?(instance, instance.activation) end),
        # ticket reference => holder's monitor; monitor => ticket reference
        tickets: %{},
        holders: %{}

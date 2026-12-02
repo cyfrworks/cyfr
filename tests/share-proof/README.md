@@ -155,7 +155,7 @@ The bounds:
 of the payload document each form typed (`Sanctum.Vault.Payload`'s version
 3, its one field, no token bundle, in canonical text). The fixture unseals
 the stored payload as its owner does (the vault entry's AAD,
-`Sanctum.Cipher.decrypt/2` and `Sanctum.Vault.Payload.decode/1`), hashes the
+`Sanctum.Cipher.decrypt/3` and `Sanctum.Vault.Payload.decode/1`), hashes the
 decoded document's canonical text, and answers only the outcome. So a
 payload replaced by another validly sealed value fails as one that unseals
 to another value than its form typed. A payload that does not unseal fails

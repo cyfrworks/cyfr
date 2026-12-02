@@ -366,7 +366,7 @@ asked="$(printf '%s\n' "$maps" | grep -cx 'map GET tailcat.dev Tailcat-Mode="ser
 [ "$asked" -ge 1 ] || fail "the stand-in served no map to a GET of https://tailcat.dev/derpmap.json with Tailcat-Mode: server: ${maps:-none}"
 [ "$(printf '%s\n' "$maps" | grep -c . || true)" = "$asked" ] || fail "the stand-in served a map asked otherwise: $maps"
 ok "the stand-in served https://tailcat.dev/derpmap.json $asked time(s), each a GET with Tailcat-Mode: server"
-out="$(rpc 'IO.puts("LINK=" <> (Sanctum.Link.link() || "")); IO.puts("ADDRESS=" <> Sanctum.private_address())')" ||
+out="$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("LINK=" <> (Sanctum.Link.link() || "")); IO.puts("ADDRESS=" <> Sanctum.private_address(instance))')" ||
   fail "the endpoint named no link or private address: $out"
 link="$(field LINK "$out")"
 address="$(field ADDRESS "$out")"
@@ -405,7 +405,7 @@ out="$(docker run --rm --name "$OTHER" --network none --user "$other_uid:$other_
 ok "a container of user $other_uid, not the image's user ($app_uid), with the socket's volume mounted: $out"
 
 step "provisional: while no person is set up, a new installation is served the setup surface alone"
-claim="$(field SETUP "$(rpc 'IO.puts("SETUP=" <> inspect(Arca.InstallationClaims.setup(Prima.Actor.system())))')")"
+claim="$(field SETUP "$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("SETUP=" <> inspect(Arca.Instance.bind(instance, fn -> Arca.InstallationClaims.setup(Prima.Actor.system(instance)) end)))')")"
 [ "$claim" = "{:ok, :first}" ] || fail "the installation is not waiting for its first person: ${claim:-no answer}"
 P="$(new_key provisional)"
 ask provisional name=provisional

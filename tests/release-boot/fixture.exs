@@ -143,7 +143,7 @@
 #   session_thread_read SESSION_TOKEN THREAD_ID
 #       The same read under the session SESSION_TOKEN, by its own actor, as
 #       a request of that session reads: the session established as a
-#       request establishes it (`Sanctum.Caller.establish/2`). Answers the
+#       request establishes it (`Sanctum.Caller.establish/3`). Answers the
 #       session's person and the contents.
 #
 #   console SESSION_TOKEN TOOL ARGUMENTS_JSON
@@ -169,859 +169,869 @@
 # naming it.
 
 fn args ->
-  answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
+  # The one CYFR this release has open: every command's work binds to it,
+  # and its actors and contexts name it.
+  [instance] = Cyfr.Instances.open_instances()
 
-  # The listener a session command acts at (above).
-  here = if Sanctum.browser_address(), do: :proxy, else: :loopback
+  Arca.Instance.bind(instance, fn ->
+    answer = fn map -> "FIXTURE=" <> Jason.encode!(map) end
 
-  # The person's context as a session reaches it: its athanor filled in as
-  # the person's own.
-  person_ctx = fn user_id ->
-    {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+    # The listener a session command acts at (above).
+    here = if Sanctum.browser_address(instance), do: :proxy, else: :loopback
 
-    ctx =
-      Sanctum.Context.build(
-        user_id: user.id,
-        email: user.email,
-        provider: "device",
-        athanor_id: nil,
-        permissions: Sanctum.Context.person_permissions()
-      )
+    # The person's context as a session reaches it: its athanor filled in as
+    # the person's own.
+    person_ctx = fn user_id ->
+      {:ok, user} = Sanctum.Tenancy.Users.get(instance, user_id)
 
-    {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
-    ctx
-  end
-
-  segment = fn athanor_id ->
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(athanor_id)
-    "@" <> athanor.slug
-  end
-
-  # Where this fixture keeps the devices it pairs: the server's working
-  # directory, a release cell's own, or, where that is not this user's to
-  # write (an image's /app), the server's temporary one. Each record is
-  # readable by this user alone.
-  device_dir =
-    Enum.find([File.cwd!(), System.tmp_dir!()], fn dir ->
-      match?({:ok, %{access: access}} when access in [:write, :read_write], File.stat(dir))
-    end) || raise "neither the working nor the temporary directory is this server's to write"
-
-  device_path = fn identifier -> Path.join(device_dir, "device-#{identifier}.json") end
-
-  write_device = fn path, device ->
-    {:ok, file} = File.open(path, [:write])
-    :ok = File.chmod(path, 0o600)
-    :ok = IO.binwrite(file, Jason.encode!(device))
-    :ok = File.close(file)
-  end
-
-  # The seed of the device a record already kept for the account names,
-  # to be used again, for this home alone; nil where no record is kept.
-  kept_seed = fn identifier ->
-    path = device_path.(identifier)
-
-    if File.exists?(path) do
-      with {:ok, text} <- File.read(path),
-           {:ok, %{"seed" => seed} = kept} <- Jason.decode(text),
-           {:ok, <<_::binary-size(32)>> = seed} <- Base.url_decode64(seed, padding: false),
-           true <- kept["home"] == Sanctum.private_address() do
-        seed
-      else
-        _another ->
-          raise "#{path} names no device of this home; remove it to make a new one"
-      end
-    end
-  end
-
-  keep_device = fn person, identifier, client_id, seed ->
-    {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(person.id)
-    actor = Prima.Actor.in_athanor(athanor_id)
-    {:ok, row} = Arca.DeviceCertificates.current(actor, client_id)
-
-    write_device.(device_path.(identifier), %{
-      seed: Base.url_encode64(seed, padding: false),
-      client_id: client_id,
-      athanor_id: athanor_id,
-      home: Sanctum.private_address(),
-      certificate: Jason.decode!(row.certificate)
-    })
-  end
-
-  # The account SUB names, with the device key `device_pub` listed: a
-  # genesis signed by the recovery key SUB derives, at this deployment's
-  # directory, and the key added by it. The genesis is SUB's alone, so its
-  # identifier is; the head is the device's.
-  account = fn sub, device_pub ->
-    alias Prima.Identity
-    alias Prima.Identity.{Entry, Key}
-
-    directory = Sanctum.directory_url()
-
-    {recovery_pub, recovery} =
-      :crypto.generate_key(:eddsa, :ed25519, :crypto.hash(:sha256, ["release-proof|", sub]))
-
-    signer = Identity.recovery_signer(recovery_pub)
-    at = 1_700_000_000_000
-
-    {:ok, genesis} =
-      Entry.new(
-        kind: :genesis,
-        seq: 0,
-        at: at,
-        signer: signer,
-        directory: directory,
-        recovery: [recovery_pub]
-      )
-
-    genesis = Identity.sign(genesis, recovery)
-    {:ok, key} = Key.new(alg: :ed25519, kind: :device, pub: device_pub)
-
-    {:ok, added} =
-      Entry.new(
-        kind: :add_key,
-        prev: Identity.hash(genesis),
-        seq: 1,
-        at: at,
-        signer: signer,
-        key: key
-      )
-
-    added = Identity.sign(added, recovery)
-    {:ok, state} = Identity.verify_chain([genesis, added])
-
-    %{
-      identifier: state.identifier,
-      directory_url: directory,
-      head_hash: state.head,
-      key: key,
-      signer: signer,
-      recovery: recovery,
-      genesis: Identity.canonical(genesis),
-      added: Identity.canonical(added),
-      state: state |> Identity.State.encode() |> Jason.encode!(),
-      keys_added: Sanctum.IdentityFreshness.keys_added([genesis, added])
-    }
-  end
-
-  # The account published at its directory, as the account pages publish
-  # one: the genesis registered, then the key appended after it. Each
-  # answers `:exists` for an entry already there, so an account published
-  # once is found as written. At cyfr.run, which is never asked, and at a
-  # directory this deployment's egress refuses, so that nothing leaves the
-  # machine, the account's head is cached here alone, as a first read
-  # leaves it. Answers the account with `published?`, whether its
-  # directory holds it.
-  published = fn account ->
-    alias Sanctum.Directory.Client
-
-    cache_alone = fn ->
-      {:ok, _head} =
-        Arca.DirectoryHeads.put(
-          Prima.Actor.system(),
-          Map.take(account, [
-            :identifier,
-            :genesis,
-            :directory_url,
-            :head_hash,
-            :state,
-            :keys_added
-          ])
+      ctx =
+        Sanctum.Context.build(
+          instance: instance,
+          user_id: user.id,
+          email: user.email,
+          provider: "device",
+          athanor_id: nil,
+          permissions: Sanctum.Context.person_permissions()
         )
+
+      {:ok, ctx} = Sanctum.Tenancy.resolve_status(%{ctx | namespace: user.namespace}, force: true)
+      ctx
     end
 
-    published? =
-      if URI.parse(account.directory_url).host == "cyfr.run" do
-        cache_alone.()
-        false
-      else
-        case Client.register(account.genesis) do
-          {:ok, _registered} ->
-            {:ok, _appended} =
-              Client.append(account.identifier, account.directory_url, account.added)
+    segment = fn athanor_id ->
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance, athanor_id)
+      "@" <> athanor.slug
+    end
 
-            true
+    # Where this fixture keeps the devices it pairs: the server's working
+    # directory, a release cell's own, or, where that is not this user's to
+    # write (an image's /app), the server's temporary one. Each record is
+    # readable by this user alone.
+    device_dir =
+      Enum.find([File.cwd!(), System.tmp_dir!()], fn dir ->
+        match?({:ok, %{access: access}} when access in [:write, :read_write], File.stat(dir))
+      end) || raise "neither the working nor the temporary directory is this server's to write"
 
-          {:error, :egress_refused} ->
-            cache_alone.()
-            false
+    device_path = fn identifier -> Path.join(device_dir, "device-#{identifier}.json") end
 
-          refused ->
-            raise "#{account.directory_url} did not take #{account.identifier}: #{inspect(refused)}"
+    write_device = fn path, device ->
+      {:ok, file} = File.open(path, [:write])
+      :ok = File.chmod(path, 0o600)
+      :ok = IO.binwrite(file, Jason.encode!(device))
+      :ok = File.close(file)
+    end
+
+    # The seed of the device a record already kept for the account names,
+    # to be used again, for this home alone; nil where no record is kept.
+    kept_seed = fn identifier ->
+      path = device_path.(identifier)
+
+      if File.exists?(path) do
+        with {:ok, text} <- File.read(path),
+             {:ok, %{"seed" => seed} = kept} <- Jason.decode(text),
+             {:ok, <<_::binary-size(32)>> = seed} <- Base.url_decode64(seed, padding: false),
+             true <- kept["home"] == Sanctum.private_address(instance) do
+          seed
+        else
+          _another ->
+            raise "#{path} names no device of this home; remove it to make a new one"
         end
       end
-
-    Map.put(account, :published?, published?)
-  end
-
-  # The name SUB claimed for the account at this deployment's registry, as
-  # an account's birth claims one: `handle.claim` signed by its recovery
-  # key, after `policy.accept` of the version the registry asks for. An
-  # account its directory does not hold has no name a registry would give
-  # it, and a deployment that names cyfr.run gets no claim: its person has
-  # no name.
-  named = fn account, sub ->
-    case {account.published?, Sanctum.registry_host()} do
-      {true, host} when host != "cyfr.run" ->
-        send_signed = fn operation, body ->
-          {:ok, request} =
-            Prima.RegistryRequest.new(
-              registry: host,
-              operation: operation,
-              identifier: account.identifier,
-              signer: account.signer,
-              nonce: :crypto.strong_rand_bytes(Prima.RegistryRequest.nonce_bytes()),
-              expires_at: System.system_time(:millisecond) + Prima.RegistryRequest.lifetime_ms(),
-              body: body
-            )
-
-          {:ok, bytes} = Prima.RegistryRequest.sign(request, account.recovery)
-          Compendium.Registry.Client.signed(operation, bytes)
-        end
-
-        claim = fn -> send_signed.("handle.claim", %{"handle" => sub}) end
-
-        case claim.() do
-          {:ok, _claimed} ->
-            :ok
-
-          {:error, {:policy_required, version}} when is_binary(version) ->
-            {:ok, _accepted} = send_signed.("policy.accept", %{"policy_version" => version})
-            {:ok, _claimed} = claim.()
-            :ok
-
-          refused ->
-            raise "the registry gave #{account.identifier} no name #{sub}: #{inspect(refused)}"
-        end
-
-      _unnamed ->
-        :ok
     end
-  end
 
-  # The device's hello on its channel's door, under a client id reserved
-  # as the channel reserves one, answered with its key: the person
-  # admitted (under `admission`, or by the door), their name learned, the
-  # device paired. Answers the paired client's id.
-  hello = fn account, seed, admission ->
-    client_id = Prima.UUID7.generate_id("pcl")
+    keep_device = fn person, identifier, client_id, seed ->
+      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(instance, person.id)
+      actor = Prima.Actor.in_athanor(instance, athanor_id)
+      {:ok, row} = Arca.DeviceCertificates.current(actor, client_id)
 
-    said = %{
-      kid: account.key.kid,
-      identifier: account.identifier,
-      holder_kind: "software",
-      display_name: "Release proof",
-      admission: admission
-    }
-
-    # A device on this machine, as its channel takes it on the loopback
-    # listener, through no tunnel peer.
-    with {:ok, request} <- Sanctum.DeviceUnlock.hello(client_id, said, :loopback),
-         answer = Prima.SignIn.DeviceAnswer.sign(request, account.key.kid, seed),
-         {:ok, %{client_id: paired}} <-
-           Sanctum.DeviceUnlock.admit(client_id, answer, :loopback, nil) do
-      paired
-    else
-      {:error, {:door, reason}} ->
-        raise "the door admitted no #{account.identifier} (#{inspect(reason)}): allow * before a second person"
-
-      {:error, reason} ->
-        raise "the hello of #{account.identifier}'s device was refused: #{inspect(reason)}"
+      write_device.(device_path.(identifier), %{
+        seed: Base.url_encode64(seed, padding: false),
+        client_id: client_id,
+        athanor_id: athanor_id,
+        home: Sanctum.private_address(instance),
+        certificate: Jason.decode!(row.certificate)
+      })
     end
-  end
 
-  # The person of the account SUB names (the `person` command above), and
-  # the account: the head this CYFR holds and the one device key it lists.
-  # A person this CYFR holds already is not admitted again. A new one is:
-  # the installation's first person (`Arca.InstallationClaims.setup/1`
-  # says whether this is it) under a setup token put for this call alone,
-  # the installation's own, if it has one, put back however the hello
-  # ends; every later one by the door.
-  admitted = fn sub ->
-    system = Prima.Actor.system()
+    # The account SUB names, with the device key `device_pub` listed: a
+    # genesis signed by the recovery key SUB derives, at this deployment's
+    # directory, and the key added by it. The genesis is SUB's alone, so its
+    # identifier is; the head is the device's.
+    account = fn sub, device_pub ->
+      alias Prima.Identity
+      alias Prima.Identity.{Entry, Key}
 
-    {derived_pub, derived} =
-      :crypto.generate_key(:eddsa, :ed25519, :crypto.hash(:sha256, ["release-device|", sub]))
+      directory = Sanctum.directory_url()
 
-    identifier = account.(sub, derived_pub).identifier
+      {recovery_pub, recovery} =
+        :crypto.generate_key(:eddsa, :ed25519, :crypto.hash(:sha256, ["release-proof|", sub]))
 
-    person =
-      case Sanctum.Tenancy.Users.get_by_identifier(identifier) do
-        {:ok, person} ->
-          person
+      signer = Identity.recovery_signer(recovery_pub)
+      at = 1_700_000_000_000
 
-        {:error, :not_found} ->
-          first? = Arca.InstallationClaims.setup(system) == {:ok, :first}
+      {:ok, genesis} =
+        Entry.new(
+          kind: :genesis,
+          seq: 0,
+          at: at,
+          signer: signer,
+          directory: directory,
+          recovery: [recovery_pub]
+        )
 
-          seed =
-            kept_seed.(identifier) ||
-              if(first?, do: :crypto.strong_rand_bytes(32), else: derived)
+      genesis = Identity.sign(genesis, recovery)
+      {:ok, key} = Key.new(alg: :ed25519, kind: :device, pub: device_pub)
 
-          {device_pub, ^seed} = :crypto.generate_key(:eddsa, :ed25519, seed)
-          account = published.(account.(sub, device_pub))
-          :ok = named.(account, sub)
+      {:ok, added} =
+        Entry.new(
+          kind: :add_key,
+          prev: Identity.hash(genesis),
+          seq: 1,
+          at: at,
+          signer: signer,
+          key: key
+        )
 
-          client_id =
-            if first? do
-              token = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
-              configured = Application.fetch_env(:sanctum, :setup_token)
-              Application.put_env(:sanctum, :setup_token, token)
+      added = Identity.sign(added, recovery)
+      {:ok, state} = Identity.verify_chain([genesis, added])
 
-              try do
-                hello.(account, seed, {:setup, token})
-              after
-                case configured do
-                  {:ok, value} -> Application.put_env(:sanctum, :setup_token, value)
-                  :error -> Application.delete_env(:sanctum, :setup_token)
-                end
-              end
-            else
-              hello.(account, seed, nil)
-            end
+      %{
+        identifier: state.identifier,
+        directory_url: directory,
+        head_hash: state.head,
+        key: key,
+        signer: signer,
+        recovery: recovery,
+        genesis: Identity.canonical(genesis),
+        added: Identity.canonical(added),
+        state: state |> Identity.State.encode() |> Jason.encode!(),
+        keys_added: Sanctum.IdentityFreshness.keys_added([genesis, added])
+      }
+    end
 
-          {:ok, person} = Sanctum.Tenancy.Users.get_by_identifier(identifier)
-          :ok = keep_device.(person, identifier, client_id, seed)
-          person
+    # The account published at its directory, as the account pages publish
+    # one: the genesis registered, then the key appended after it. Each
+    # answers `:exists` for an entry already there, so an account published
+    # once is found as written. At cyfr.run, which is never asked, and at a
+    # directory this deployment's egress refuses, so that nothing leaves the
+    # machine, the account's head is cached here alone, as a first read
+    # leaves it. Answers the account with `published?`, whether its
+    # directory holds it.
+    published = fn account ->
+      alias Sanctum.Directory.Client
+
+      cache_alone = fn ->
+        {:ok, _head} =
+          Arca.DirectoryHeads.put(
+            Prima.Actor.system(instance),
+            Map.take(account, [
+              :identifier,
+              :genesis,
+              :directory_url,
+              :head_hash,
+              :state,
+              :keys_added
+            ])
+          )
       end
 
-    {:ok, head} = Arca.DirectoryHeads.get(system, identifier)
-    {:ok, %{keys: [key]}} = head.state |> Jason.decode!() |> Prima.Identity.State.decode()
-    {person, %{identifier: identifier, head_hash: head.head_hash, key: key}}
-  end
+      published? =
+        if URI.parse(account.directory_url).host == "cyfr.run" do
+          cache_alone.()
+          false
+        else
+          case Client.register(account.genesis) do
+            {:ok, _registered} ->
+              {:ok, _appended} =
+                Client.append(account.identifier, account.directory_url, account.added)
 
-  # Returns once no fill holds the context's athanor. The sign-in takes
-  # the athanor's claim before it answers and fills it in the background,
-  # copying the shipped units into `entries/`; while a unit's move is
-  # pending, every read of the entries projection behind
-  # `Compendium.ProjectionReconciler.await/2` answers
-  # `:projection_unavailable`, and the `/t/` route answers 503. The fill
-  # ends in a write to the athanor's row, which announces `:athanor_changed`
-  # (`Sanctum.Provisioning.mark_filled/1`, `record_failure/4`), so the wait
-  # is on that announcement, attached before the status is read, under one
-  # deadline.
-  fill_settled = fn ctx ->
-    me = self()
-    handler = {:release_boot_fill, make_ref()}
-    athanor_id = ctx.athanor_id
+              true
 
-    :telemetry.attach(
-      handler,
-      [:cyfr, :sanctum, :notify],
-      fn _event, _measurements, %{athanor_id: id, kind: kind}, _config ->
-        if id == athanor_id and kind == :athanor_changed, do: send(me, {handler, :changed})
-      end,
-      nil
-    )
+            {:error, :egress_refused} ->
+              cache_alone.()
+              false
 
-    deadline = System.monotonic_time(:millisecond) + 120_000
+            refused ->
+              raise "#{account.directory_url} did not take #{account.identifier}: #{inspect(refused)}"
+          end
+        end
 
-    settle = fn settle ->
-      case Sanctum.Provisioning.status(ctx) do
-        :filling ->
-          receive do
-            {^handler, :changed} -> settle.(settle)
-          after
-            max(deadline - System.monotonic_time(:millisecond), 0) ->
-              raise "the fill of #{athanor_id} still holds it after 120 s"
+      Map.put(account, :published?, published?)
+    end
+
+    # The name SUB claimed for the account at this deployment's registry, as
+    # an account's birth claims one: `handle.claim` signed by its recovery
+    # key, after `policy.accept` of the version the registry asks for. An
+    # account its directory does not hold has no name a registry would give
+    # it, and a deployment that names cyfr.run gets no claim: its person has
+    # no name.
+    named = fn account, sub ->
+      case {account.published?, Sanctum.registry_host()} do
+        {true, host} when host != "cyfr.run" ->
+          send_signed = fn operation, body ->
+            {:ok, request} =
+              Prima.RegistryRequest.new(
+                registry: host,
+                operation: operation,
+                identifier: account.identifier,
+                signer: account.signer,
+                nonce: :crypto.strong_rand_bytes(Prima.RegistryRequest.nonce_bytes()),
+                expires_at: System.system_time(:millisecond) + Prima.RegistryRequest.lifetime_ms(),
+                body: body
+              )
+
+            {:ok, bytes} = Prima.RegistryRequest.sign(request, account.recovery)
+            Compendium.Registry.Client.signed(operation, bytes)
           end
 
-        :unavailable ->
-          raise "the fill of #{athanor_id} could not be read"
+          claim = fn -> send_signed.("handle.claim", %{"handle" => sub}) end
 
-        :failed ->
-          raise "the fill of #{athanor_id} failed"
+          case claim.() do
+            {:ok, _claimed} ->
+              :ok
 
-        :unfilled ->
-          raise "the fill of #{athanor_id} ended and left it unfilled"
+            {:error, {:policy_required, version}} when is_binary(version) ->
+              {:ok, _accepted} = send_signed.("policy.accept", %{"policy_version" => version})
+              {:ok, _claimed} = claim.()
+              :ok
 
-        :ready ->
+            refused ->
+              raise "the registry gave #{account.identifier} no name #{sub}: #{inspect(refused)}"
+          end
+
+        _unnamed ->
           :ok
       end
     end
 
-    try do
-      settle.(settle)
-    after
-      :telemetry.detach(handler)
-    end
-  end
+    # The device's hello on its channel's door, under a client id reserved
+    # as the channel reserves one, answered with its key: the person
+    # admitted (under `admission`, or by the door), their name learned, the
+    # device paired. Answers the paired client's id.
+    hello = fn account, seed, admission ->
+      client_id = Prima.UUID7.generate_id("pcl")
 
-  # A kept device's channel, as `Emissary.Web.DeviceChannel` holds one:
-  # its context once its `connect` proof is decided, the certificate it
-  # stands under renewed first when it is past its life; or the refusal
-  # of a device that no longer connects.
-  device_channel = fn path ->
-    alias Prima.DeviceCert
-    alias Prima.DeviceCert.{Challenge, Proof}
-
-    device = path |> File.read!() |> Jason.decode!()
-    {:ok, seed} = Base.url_decode64(device["seed"], padding: false)
-    {device_key, ^seed} = :crypto.generate_key(:eddsa, :ed25519, seed)
-    {:ok, certificate} = DeviceCert.decode(device["certificate"])
-    client_id = device["client_id"]
-
-    base =
-      Sanctum.Context.build(
-        request_id: Prima.UUID7.request_id(),
-        client_ip: "127.0.0.1",
-        origin: :interactive
-      )
-
-    proven = fn purpose, certificate ->
-      {:ok, challenge} =
-        Challenge.new(
-          purpose: purpose,
-          home: certificate.audience,
-          athanor: certificate.athanor,
-          client_id: client_id,
-          device_key: device_key,
-          nonce: :crypto.strong_rand_bytes(Challenge.nonce_bytes()),
-          now: System.system_time(:millisecond)
-        )
-
-      proof = Proof.sign(challenge, seed)
-
-      connection = %{
-        client_id: client_id,
-        certificate: certificate,
-        source: base.client_ip,
-        entry: :loopback
+      said = %{
+        kid: account.key.kid,
+        identifier: account.identifier,
+        holder_kind: "software",
+        display_name: "Release proof",
+        admission: admission
       }
 
-      {Sanctum.DeviceCerts.verify_connect(connection, proof, challenge), proof}
+      # A device on this machine, as its channel takes it on the loopback
+      # listener, through no tunnel peer.
+      with {:ok, request} <- Sanctum.DeviceUnlock.hello(instance, client_id, said, :loopback),
+           answer = Prima.SignIn.DeviceAnswer.sign(request, account.key.kid, seed),
+           {:ok, %{client_id: paired}} <-
+             Sanctum.DeviceUnlock.admit(instance, client_id, answer, :loopback, nil) do
+        paired
+      else
+        {:error, {:door, reason}} ->
+          raise "the door admitted no #{account.identifier} (#{inspect(reason)}): allow * before a second person"
+
+        {:error, reason} ->
+          raise "the hello of #{account.identifier}'s device was refused: #{inspect(reason)}"
+      end
     end
 
-    carried = fn client ->
-      %{
-        client
-        | request_id: base.request_id,
-          client_ip: base.client_ip,
-          call_id: Prima.UUID7.generate_id("call"),
-          confirmation_id: nil,
-          origin: :interactive
-      }
-    end
+    # The person of the account SUB names (the `person` command above), and
+    # the account: the head this CYFR holds and the one device key it lists.
+    # A person this CYFR holds already is not admitted again. A new one is:
+    # the installation's first person (`Arca.InstallationClaims.setup/1`
+    # says whether this is it) under a setup token put for this call alone,
+    # the installation's own, if it has one, put back however the hello
+    # ends; every later one by the door.
+    admitted = fn sub ->
+      system = Prima.Actor.system(instance)
 
-    case proven.(:connect, certificate) do
-      {{:ok, client}, _proof} ->
-        {:ok, {carried.(client), certificate, {device_key, seed}}}
+      {derived_pub, derived} =
+        :crypto.generate_key(:eddsa, :ed25519, :crypto.hash(:sha256, ["release-device|", sub]))
 
-      {{:error, :expired}, _proof} ->
-        {{:ok, client}, proof} = proven.(:renew, certificate)
-        ctx = carried.(client)
+      identifier = account.(sub, derived_pub).identifier
 
-        {:ok, %{certificate: issued}} =
-          Sanctum.Gate.call_external(
-            "pairing",
-            ctx,
-            %{
-              "action" => "renew",
-              "client_id" => client_id,
-              "device_key" => Prima.Identity.Encoding.b64(device_key),
-              "proof" => Proof.encode(proof)
-            },
-            call_id: ctx.call_id,
-            method: "device/renew"
-          )
+      person =
+        case Sanctum.Tenancy.Users.get_by_identifier(instance, identifier) do
+          {:ok, person} ->
+            person
 
-        {:ok, renewed} = DeviceCert.decode(issued)
-        :ok = write_device.(path, Map.put(device, "certificate", issued))
+          {:error, :not_found} ->
+            first? = Arca.InstallationClaims.setup(system) == {:ok, :first}
 
-        case proven.(:connect, renewed) do
-          {{:ok, client}, _proof} -> {:ok, {carried.(client), renewed, {device_key, seed}}}
-          {refused, _proof} -> refused
-        end
+            seed =
+              kept_seed.(identifier) ||
+                if(first?, do: :crypto.strong_rand_bytes(32), else: derived)
 
-      {refused, _proof} ->
-        refused
-    end
-  end
+            {device_pub, ^seed} = :crypto.generate_key(:eddsa, :ed25519, seed)
+            account = published.(account.(sub, device_pub))
+            :ok = named.(account, sub)
 
-  # One intent on the device's channel, as the channel dispatches it: its
-  # certificate and the client's standing read now
-  # (`Sanctum.DeviceCerts.verify_request/2`), then through the gate under a
-  # call id of its own.
-  device_intent = fn ctx, certificate, tool, args ->
-    with {:ok, client} <- Sanctum.DeviceCerts.verify_request(certificate, ctx) do
-      client = %{
-        client
-        | request_id: ctx.request_id,
-          client_ip: ctx.client_ip,
-          call_id: Prima.UUID7.generate_id("call"),
-          confirmation_id: nil,
-          origin: :interactive
-      }
+            client_id =
+              if first? do
+                token = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
+                configured = Application.fetch_env(:sanctum, :setup_token)
+                Application.put_env(:sanctum, :setup_token, token)
 
-      Sanctum.Gate.call_external(tool, client, args,
-        call_id: client.call_id,
-        method: "device/intent"
-      )
-    end
-  end
-
-  # A refusal as a proof compares it: a refusal's reason and the sentence
-  # the person is shown, anything else as written.
-  refusal = fn
-    %Prima.Refusal{reason: reason, message: message} -> %{reason: reason, message: message}
-    other -> inspect(other)
-  end
-
-  # The records of the devices this fixture kept for this home.
-  kept_devices = fn ->
-    device_dir
-    |> Path.join("device-per_*.json")
-    |> Path.wildcard()
-    |> Enum.filter(
-      &(&1 |> File.read!() |> Jason.decode!() |> Map.get("home") == Sanctum.private_address())
-    )
-  end
-
-  # The confirmation `ref` given by the device of the person whose record
-  # it is (the `device_confirm` command above): each device this fixture
-  # kept for this home connects and reads its own person's records, and
-  # the one that finds the record answers it. Answers the command's map.
-  confirm_ref = fn ref, tamper ->
-    alias Prima.SignIn.DeviceAnswer
-
-    holder =
-      Enum.find_value(kept_devices.(), fn path ->
-        with {:ok, {ctx, certificate, keys}} <- device_channel.(path),
-             {:ok, %{confirmations: [%{ref: ^ref} = record]}} <-
-               device_intent.(ctx, certificate, "confirmation", %{
-                 "action" => "pending",
-                 "request" => ref
-               }) do
-          {path, ctx, certificate, keys, record}
-        else
-          _not_its_own -> nil
-        end
-      end)
-
-    case holder do
-      nil ->
-        %{error: "no device kept at this home holds #{ref}"}
-
-      {path, ctx, certificate, {device_key, seed}, record} ->
-        kid = Prima.Identity.Key.kid(device_key)
-
-        case device_intent.(ctx, certificate, "confirmation", %{
-               "action" => "request",
-               "ref" => ref
-             }) do
-          {:ok, %{request: encoded}} ->
-            {:ok, request} = Prima.SignIn.decode(encoded)
-            sign = fn digest, key -> :crypto.sign(:eddsa, :none, digest, [key, :ed25519]) end
-
-            {answer_ref, signed} =
-              case tamper do
-                [] ->
-                  {ref, DeviceAnswer.sign(request, kid, seed)}
-
-                ["digest"] ->
-                  {ref,
-                   %DeviceAnswer{
-                     challenge: request.challenge,
-                     kid: kid,
-                     sig: sign.(:crypto.hash(:sha256, "another digest"), seed)
-                   }}
-
-                ["ref"] ->
-                  {"cnr_" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false),
-                   DeviceAnswer.sign(request, kid, seed)}
-
-                ["key"] ->
-                  {ref,
-                   %DeviceAnswer{
-                     challenge: request.challenge,
-                     kid: kid,
-                     sig: sign.(Prima.SignIn.digest(request), :crypto.strong_rand_bytes(32))
-                   }}
-
-                ["other"] ->
-                  other =
-                    Enum.find(kept_devices.(), &(&1 != path)) ||
-                      raise "no other person's device is kept at this home"
-
-                  {:ok, other_seed} =
-                    other
-                    |> File.read!()
-                    |> Jason.decode!()
-                    |> Map.fetch!("seed")
-                    |> Base.url_decode64(padding: false)
-
-                  {other_key, ^other_seed} = :crypto.generate_key(:eddsa, :ed25519, other_seed)
-                  {ref, DeviceAnswer.sign(request, Prima.Identity.Key.kid(other_key), other_seed)}
+                try do
+                  hello.(account, seed, {:setup, token})
+                after
+                  case configured do
+                    {:ok, value} -> Application.put_env(:sanctum, :setup_token, value)
+                    :error -> Application.delete_env(:sanctum, :setup_token)
+                  end
+                end
+              else
+                hello.(account, seed, nil)
               end
 
-            confirmed =
-              device_intent.(ctx, certificate, "confirmation", %{
-                "action" => "confirm",
-                "ref" => answer_ref,
-                "answer" => DeviceAnswer.encode(signed)
-              })
-
-            Map.merge(
-              %{operation: record.operation, preview: record.preview, digest: request.subject},
-              case confirmed do
-                {:ok, result} -> %{ok: result}
-                {:error, reason} -> %{error: refusal.(reason)}
-              end
-            )
-
-          {:error, reason} ->
-            %{error: inspect(reason)}
+            {:ok, person} = Sanctum.Tenancy.Users.get_by_identifier(instance, identifier)
+            :ok = keep_device.(person, identifier, client_id, seed)
+            person
         end
+
+      {:ok, head} = Arca.DirectoryHeads.get(system, identifier)
+      {:ok, %{keys: [key]}} = head.state |> Jason.decode!() |> Prima.Identity.State.decode()
+      {person, %{identifier: identifier, head_hash: head.head_hash, key: key}}
     end
-  end
 
-  # TOOL called as the console calls it under the session (the `confirmed`
-  # command above): a change that asks for a fresh confirmation confirmed
-  # by the person's own device, then called again under it. With
-  # `refused?`, the two wrong answers are given first and their refusals
-  # kept: another person's device's, and one over a changed record.
-  confirmed_call = fn token, tool, arguments, refused? ->
-    {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: here)
+    # Returns once no fill holds the context's athanor. The sign-in takes
+    # the athanor's claim before it answers and fills it in the background,
+    # copying the shipped units into `entries/`; while a unit's move is
+    # pending, every read of the entries projection behind
+    # `Compendium.ProjectionReconciler.await/2` answers
+    # `:projection_unavailable`, and the `/t/` route answers 503. The fill
+    # ends in a write to the athanor's row, which announces `:athanor_changed`
+    # (`Sanctum.Provisioning.mark_filled/1`, `record_failure/4`), so the wait
+    # is on that announcement, attached before the status is read, under one
+    # deadline.
+    fill_settled = fn ctx ->
+      me = self()
+      handler = {:release_boot_fill, make_ref()}
+      athanor_id = ctx.athanor_id
 
-    case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
-      {:error, {:confirmation_required, %{id: id}}} ->
-        ref = Prima.Confirmation.ref(id)
+      :telemetry.attach(
+        handler,
+        [:cyfr, :sanctum, :notify],
+        fn _event, _measurements, %{athanor_id: id, kind: kind}, _config ->
+          if id == athanor_id and kind == :athanor_changed, do: send(me, {handler, :changed})
+        end,
+        nil
+      )
 
-        refusals =
-          if refused?,
-            do:
-              Map.new([other: ["other"], changed: ["digest"]], fn {name, tamper} ->
-                {name, confirm_ref.(ref, tamper)[:error]}
-              end),
-            else: %{}
+      deadline = System.monotonic_time(:millisecond) + 120_000
 
-        case confirm_ref.(ref, []) do
-          %{ok: _confirmed} ->
-            case PrismWeb.Ops.call_tool(ctx, tool, arguments, confirmation_id: id) do
-              {:ok, result} when refused? -> %{ok: result, refused: refusals}
-              {:ok, result} -> %{ok: result}
-              {:error, reason} -> %{error: inspect(reason)}
+      settle = fn settle ->
+        case Sanctum.Provisioning.status(ctx) do
+          :filling ->
+            receive do
+              {^handler, :changed} -> settle.(settle)
+            after
+              max(deadline - System.monotonic_time(:millisecond), 0) ->
+                raise "the fill of #{athanor_id} still holds it after 120 s"
             end
 
-          unconfirmed ->
-            %{error: inspect({:unconfirmed, unconfirmed[:error]}), refused: refusals}
+          :unavailable ->
+            raise "the fill of #{athanor_id} could not be read"
+
+          :failed ->
+            raise "the fill of #{athanor_id} failed"
+
+          :unfilled ->
+            raise "the fill of #{athanor_id} ended and left it unfilled"
+
+          :ready ->
+            :ok
         end
+      end
 
-      {:ok, result} ->
-        %{ok: result}
-
-      {:error, reason} ->
-        %{error: inspect(reason)}
+      try do
+        settle.(settle)
+      after
+        :telemetry.detach(handler)
+      end
     end
-  end
 
-  case args do
-    ["device_confirm", ref | tamper]
-    when tamper in [[], ["digest"], ["ref"], ["key"], ["other"]] ->
-      answer.(confirm_ref.(ref, tamper))
+    # A kept device's channel, as `Emissary.Web.DeviceChannel` holds one:
+    # its context once its `connect` proof is decided, the certificate it
+    # stands under renewed first when it is past its life; or the refusal
+    # of a device that no longer connects.
+    device_channel = fn path ->
+      alias Prima.DeviceCert
+      alias Prima.DeviceCert.{Challenge, Proof}
 
-    ["confirmed", token, tool, arguments | refused] when refused in [[], ["refused"]] ->
-      answer.(confirmed_call.(token, tool, Jason.decode!(arguments), refused == ["refused"]))
+      device = path |> File.read!() |> Jason.decode!()
+      {:ok, seed} = Base.url_decode64(device["seed"], padding: false)
+      {device_key, ^seed} = :crypto.generate_key(:eddsa, :ed25519, seed)
+      {:ok, certificate} = DeviceCert.decode(device["certificate"])
+      client_id = device["client_id"]
 
-    ["person", sub | at] when at in [[], ["loopback"], ["proxy"]] ->
-      {person, account} = admitted.(sub)
-      ctx = person_ctx.(person.id)
-
-      entry =
-        case at do
-          [] -> here
-          [name] -> String.to_existing_atom(name)
-        end
-
-      {:ok, session} =
-        Sanctum.Session.create(ctx,
-          address: Sanctum.address(entry),
-          kid: account.key.kid,
-          head: account.head_hash
+      base =
+        Sanctum.Context.build(
+          instance: instance,
+          request_id: Prima.UUID7.request_id(),
+          client_ip: "127.0.0.1",
+          origin: :interactive
         )
 
-      answer.(%{
-        user_id: person.id,
-        athanor_id: ctx.athanor_id,
-        segment: segment.(ctx.athanor_id),
-        token: session.token
-      })
+      proven = fn purpose, certificate ->
+        {:ok, challenge} =
+          Challenge.new(
+            purpose: purpose,
+            home: certificate.audience,
+            athanor: certificate.athanor,
+            client_id: client_id,
+            device_key: device_key,
+            nonce: :crypto.strong_rand_bytes(Challenge.nonce_bytes()),
+            now: System.system_time(:millisecond)
+          )
 
-    ["tincture", user_id, dir, name, visibility] when visibility in ["public", "private"] ->
-      ctx = person_ctx.(user_id)
-      actor = Sanctum.Context.actor(ctx)
-      unit = Prima.EntryPath.version_dir("t", "local", name, "1.0.0")
-      :ok = fill_settled.(ctx)
+        proof = Proof.sign(challenge, seed)
 
-      # One commit of the whole unit, its row and its revision, as a
-      # local build lands one (`Arca.Overlay.commit_unit/4`): a plain write
-      # under `entries/` needs a unit already committed there.
-      files =
-        for file <- Path.wildcard(Path.join(dir, "**/*"), match_dot: false),
-            File.regular?(file),
-            do: {Path.split(Path.relative_to(file, dir)), File.read!(file)}
+        connection = %{
+          client_id: client_id,
+          certificate: certificate,
+          source: base.client_ip,
+          entry: :loopback
+        }
 
-      {:ok, _written} = Arca.Overlay.commit_unit(actor, unit, {:files, files}, cap: :exempt)
-
-      {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
-
-      ref = Prima.EntryRef.build("t", "local", name)
-      {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
-      public? = Enum.any?(profiles, &(&1.kind == :public and &1.status == :active))
-
-      # The release refuses the consent walk's first step here, the plan,
-      # as unavailable, because the entries projection
-      # is still behind the units the sign-in's seeding just copied
-      # (`Compendium.ProjectionReconciler`'s read barrier answers
-      # `:projection_unavailable` and never waits). So the profile the walk
-      # would leave is written as the suite writes it: a release compiles
-      # no test support, and the writer is loaded from the checkout, here
-      # and nowhere else, so a copy of this file that runs the other
-      # commands needs none of it.
-      if visibility == "public" and not public? do
-        Code.require_file(Path.expand("../../apps/arca/test/support/writers.ex", __DIR__))
-
-        {:ok, _profile} =
-          Arca.Test.Writers.put_profile(%{
-            id: "prof_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
-            athanor_id: ctx.athanor_id,
-            source_ref: ref,
-            kind: "public",
-            label: "public",
-            status: "active"
-          })
+        {Sanctum.DeviceCerts.verify_connect(instance, connection, proof, challenge), proof}
       end
 
-      if visibility == "public" do
-        {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
-
-        unless Enum.any?(profiles, &(&1.kind == :public and &1.status == :active)),
-          do: raise("tincture #{ref} holds no active public profile")
-
-        # The `/t/` route's own read (`Emissary.Web.TinctureController`):
-        # the address answers what this answers.
-        {:ok, public_ctx} = Sanctum.TinctureAccess.public_context(segment.(ctx.athanor_id))
-
-        case Sanctum.TinctureAccess.get_public(public_ctx, "local", name) do
-          {:ok, _tincture} -> :ok
-          other -> raise "tincture #{ref} is not served at its address: #{inspect(other)}"
-        end
+      carried = fn client ->
+        %{
+          client
+          | request_id: base.request_id,
+            client_ip: base.client_ip,
+            call_id: Prima.UUID7.generate_id("call"),
+            confirmation_id: nil,
+            origin: :interactive
+        }
       end
 
-      answer.(%{
-        name: name,
-        path: Prima.TinctureUrl.path(segment.(ctx.athanor_id), "local", name),
-        entry: is_map(entry) and Map.get(entry, :id)
-      })
+      case proven.(:connect, certificate) do
+        {{:ok, client}, _proof} ->
+          {:ok, {carried.(client), certificate, {device_key, seed}}}
 
-    ["grant", token, name | version] when length(version) <= 1 ->
-      {:ok, console} = Sanctum.Caller.establish({:session, token}, entry: here)
-      ctx = %{console | origin: :interactive}
-      ref = "t:local." <> name
-      pinned = ref <> ":" <> List.first(version, "1.0.0")
+        {{:error, :expired}, _proof} ->
+          {{:ok, client}, proof} = proven.(:renew, certificate)
+          ctx = carried.(client)
 
-      # The entries projection may still be behind the unit the proof
-      # just wrote, which the plan and the open's read answer as unavailable
-      # rather than waiting: each is asked again, for up to ten seconds.
-      settled = fn ask ->
-        Enum.reduce_while(1..100, nil, fn _try, _ ->
-          case ask.() do
-            {:error, :unavailable} ->
-              Process.sleep(100)
-              {:cont, nil}
+          {:ok, %{certificate: issued}} =
+            Sanctum.Gate.call_external(
+              "pairing",
+              ctx,
+              %{
+                "action" => "renew",
+                "client_id" => client_id,
+                "device_key" => Prima.Identity.Encoding.b64(device_key),
+                "proof" => Proof.encode(proof)
+              },
+              call_id: ctx.call_id,
+              method: "device/renew"
+            )
 
-            {:error, {:unavailable, _what}} ->
-              Process.sleep(100)
-              {:cont, nil}
+          {:ok, renewed} = DeviceCert.decode(issued)
+          :ok = write_device.(path, Map.put(device, "certificate", issued))
 
-            answered ->
-              {:halt, answered}
+          case proven.(:connect, renewed) do
+            {{:ok, client}, _proof} -> {:ok, {carried.(client), renewed, {device_key, seed}}}
+            {refused, _proof} -> refused
           end
-        end) || raise("#{ref} was unavailable for ten seconds")
+
+        {refused, _proof} ->
+          refused
       end
+    end
 
-      opens = fn -> settled.(fn -> Compendium.tincture_grant_revision(ctx, pinned) end) end
+    # One intent on the device's channel, as the channel dispatches it: its
+    # certificate and the client's standing read now
+    # (`Sanctum.DeviceCerts.verify_request/2`), then through the gate under a
+    # call id of its own.
+    device_intent = fn ctx, certificate, tool, args ->
+      with {:ok, client} <- Sanctum.DeviceCerts.verify_request(certificate, ctx) do
+        client = %{
+          client
+          | request_id: ctx.request_id,
+            client_ip: ctx.client_ip,
+            call_id: Prima.UUID7.generate_id("call"),
+            confirmation_id: nil,
+            origin: :interactive
+        }
 
-      committed =
-        case opens.() do
-          {:ok, _revision} ->
-            false
-
-          {:error, :ungranted} ->
-            decisions = %{ref: ref, origins: [:interactive]}
-            {:ok, plan} = settled.(fn -> Sanctum.Consent.Plan.plan(ctx, %{ref: ref}) end)
-
-            {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
-
-            {:ok, _committed} =
-              Sanctum.Consent.Commit.commit(ctx, %{
-                decisions: decisions,
-                plan_token: plan.plan_token,
-                proof: preview.proof,
-                commit_digest: preview.commit_digest,
-                expected_consent_revision: plan.expected_consent_revision
-              })
-
-            true
-        end
-
-      case opens.() do
-        {:ok, revision} -> answer.(%{revision: revision, committed: committed})
-        other -> raise "#{pinned} opens under no grant after the walk: #{inspect(other)}"
+        Sanctum.Gate.call_external(tool, client, args,
+          call_id: client.call_id,
+          method: "device/intent"
+        )
       end
+    end
 
-    ["console", token, tool, arguments] ->
-      # What the console does when the person runs a tool: the session
-      # established as a request establishes it, then the console's adapter
-      # onto the operation catalog, through the one gate.
-      {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: here)
+    # A refusal as a proof compares it: a refusal's reason and the sentence
+    # the person is shown, anything else as written.
+    refusal = fn
+      %Prima.Refusal{reason: reason, message: message} -> %{reason: reason, message: message}
+      other -> inspect(other)
+    end
 
-      case PrismWeb.Ops.call_tool(ctx, tool, Jason.decode!(arguments)) do
-        {:ok, result} -> answer.(%{ok: result})
-        {:error, reason} -> answer.(%{error: inspect(reason)})
+    # The records of the devices this fixture kept for this home.
+    kept_devices = fn ->
+      device_dir
+      |> Path.join("device-per_*.json")
+      |> Path.wildcard()
+      |> Enum.filter(
+        &(&1 |> File.read!() |> Jason.decode!() |> Map.get("home") ==
+            Sanctum.private_address(instance))
+      )
+    end
+
+    # The confirmation `ref` given by the device of the person whose record
+    # it is (the `device_confirm` command above): each device this fixture
+    # kept for this home connects and reads its own person's records, and
+    # the one that finds the record answers it. Answers the command's map.
+    confirm_ref = fn ref, tamper ->
+      alias Prima.SignIn.DeviceAnswer
+
+      holder =
+        Enum.find_value(kept_devices.(), fn path ->
+          with {:ok, {ctx, certificate, keys}} <- device_channel.(path),
+               {:ok, %{confirmations: [%{ref: ^ref} = record]}} <-
+                 device_intent.(ctx, certificate, "confirmation", %{
+                   "action" => "pending",
+                   "request" => ref
+                 }) do
+            {path, ctx, certificate, keys, record}
+          else
+            _not_its_own -> nil
+          end
+        end)
+
+      case holder do
+        nil ->
+          %{error: "no device kept at this home holds #{ref}"}
+
+        {path, ctx, certificate, {device_key, seed}, record} ->
+          kid = Prima.Identity.Key.kid(device_key)
+
+          case device_intent.(ctx, certificate, "confirmation", %{
+                 "action" => "request",
+                 "ref" => ref
+               }) do
+            {:ok, %{request: encoded}} ->
+              {:ok, request} = Prima.SignIn.decode(encoded)
+              sign = fn digest, key -> :crypto.sign(:eddsa, :none, digest, [key, :ed25519]) end
+
+              {answer_ref, signed} =
+                case tamper do
+                  [] ->
+                    {ref, DeviceAnswer.sign(request, kid, seed)}
+
+                  ["digest"] ->
+                    {ref,
+                     %DeviceAnswer{
+                       challenge: request.challenge,
+                       kid: kid,
+                       sig: sign.(:crypto.hash(:sha256, "another digest"), seed)
+                     }}
+
+                  ["ref"] ->
+                    {"cnr_" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false),
+                     DeviceAnswer.sign(request, kid, seed)}
+
+                  ["key"] ->
+                    {ref,
+                     %DeviceAnswer{
+                       challenge: request.challenge,
+                       kid: kid,
+                       sig: sign.(Prima.SignIn.digest(request), :crypto.strong_rand_bytes(32))
+                     }}
+
+                  ["other"] ->
+                    other =
+                      Enum.find(kept_devices.(), &(&1 != path)) ||
+                        raise "no other person's device is kept at this home"
+
+                    {:ok, other_seed} =
+                      other
+                      |> File.read!()
+                      |> Jason.decode!()
+                      |> Map.fetch!("seed")
+                      |> Base.url_decode64(padding: false)
+
+                    {other_key, ^other_seed} = :crypto.generate_key(:eddsa, :ed25519, other_seed)
+                    {ref, DeviceAnswer.sign(request, Prima.Identity.Key.kid(other_key), other_seed)}
+                end
+
+              confirmed =
+                device_intent.(ctx, certificate, "confirmation", %{
+                  "action" => "confirm",
+                  "ref" => answer_ref,
+                  "answer" => DeviceAnswer.encode(signed)
+                })
+
+              Map.merge(
+                %{operation: record.operation, preview: record.preview, digest: request.subject},
+                case confirmed do
+                  {:ok, result} -> %{ok: result}
+                  {:error, reason} -> %{error: refusal.(reason)}
+                end
+              )
+
+            {:error, reason} ->
+              %{error: inspect(reason)}
+          end
       end
+    end
 
-    ["vault", token, name, field, value] ->
-      # Disclosed, since a proof hands this entry's value to a backend's
-      # environment.
-      case confirmed_call.(
-             token,
-             "vault/create",
-             %{
-               "name" => name,
-               "kind" => "api_key",
-               "fields" => %{field => value},
-               "destination" => %{"hosts" => ["fixture.test"]},
-               "disclose" => true
-             },
-             false
-           ) do
-        %{ok: %{entry: entry}} -> answer.(%{id: entry.id, name: entry.name})
-        refused -> raise "the vault entry #{name} was not entered: #{inspect(refused)}"
+    # TOOL called as the console calls it under the session (the `confirmed`
+    # command above): a change that asks for a fresh confirmation confirmed
+    # by the person's own device, then called again under it. With
+    # `refused?`, the two wrong answers are given first and their refusals
+    # kept: another person's device's, and one over a changed record.
+    confirmed_call = fn token, tool, arguments, refused? ->
+      {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+
+      case PrismWeb.Ops.call_tool(ctx, tool, arguments) do
+        {:error, {:confirmation_required, %{id: id}}} ->
+          ref = Prima.Confirmation.ref(id)
+
+          refusals =
+            if refused?,
+              do:
+                Map.new([other: ["other"], changed: ["digest"]], fn {name, tamper} ->
+                  {name, confirm_ref.(ref, tamper)[:error]}
+                end),
+              else: %{}
+
+          case confirm_ref.(ref, []) do
+            %{ok: _confirmed} ->
+              case PrismWeb.Ops.call_tool(ctx, tool, arguments, confirmation_id: id) do
+                {:ok, result} when refused? -> %{ok: result, refused: refusals}
+                {:ok, result} -> %{ok: result}
+                {:error, reason} -> %{error: inspect(reason)}
+              end
+
+            unconfirmed ->
+              %{error: inspect({:unconfirmed, unconfirmed[:error]}), refused: refusals}
+          end
+
+        {:ok, result} ->
+          %{ok: result}
+
+        {:error, reason} ->
+          %{error: inspect(reason)}
       end
+    end
 
-    ["thread", user_id, text] ->
-      ctx = person_ctx.(user_id)
-      actor = Sanctum.Context.actor(ctx)
-      # The person's daily thread of today, through the storage's own door.
-      {:ok, thread} = Arca.ThreadStorage.daily(actor, Aqua.Day.today(ctx))
+    case args do
+      ["device_confirm", ref | tamper]
+      when tamper in [[], ["digest"], ["ref"], ["key"], ["other"]] ->
+        answer.(confirm_ref.(ref, tamper))
 
-      # The person's own message, sent as a person's send is.
-      {:ok, _message} =
-        Arca.ThreadStorage.append(actor, thread.id, %{
-          author: user_id,
-          sent_by: Aqua.Runner.Admission.person(),
-          content: text
+      ["confirmed", token, tool, arguments | refused] when refused in [[], ["refused"]] ->
+        answer.(confirmed_call.(token, tool, Jason.decode!(arguments), refused == ["refused"]))
+
+      ["person", sub | at] when at in [[], ["loopback"], ["proxy"]] ->
+        {person, account} = admitted.(sub)
+        ctx = person_ctx.(person.id)
+
+        entry =
+          case at do
+            [] -> here
+            [name] -> String.to_existing_atom(name)
+          end
+
+        {:ok, session} =
+          Sanctum.Session.create(ctx,
+            address: Sanctum.address(instance, entry),
+            kid: account.key.kid,
+            head: account.head_hash
+          )
+
+        answer.(%{
+          user_id: person.id,
+          athanor_id: ctx.athanor_id,
+          segment: segment.(ctx.athanor_id),
+          token: session.token
         })
 
-      answer.(%{thread_id: thread.id, athanor_id: ctx.athanor_id})
+      ["tincture", user_id, dir, name, visibility] when visibility in ["public", "private"] ->
+        ctx = person_ctx.(user_id)
+        actor = Sanctum.Context.actor(ctx)
+        unit = Prima.EntryPath.version_dir("t", "local", name, "1.0.0")
+        :ok = fill_settled.(ctx)
 
-    ["thread_read", user_id, thread_id] ->
-      actor = Sanctum.Context.actor(person_ctx.(user_id))
-      messages = Arca.ThreadStorage.messages(actor, thread_id)
-      answer.(%{contents: Enum.map(messages, & &1.content)})
+        # One commit of the whole unit, its row and its revision, as a
+        # local build lands one (`Arca.Overlay.commit_unit/4`): a plain write
+        # under `entries/` needs a unit already committed there.
+        files =
+          for file <- Path.wildcard(Path.join(dir, "**/*"), match_dot: false),
+              File.regular?(file),
+              do: {Path.split(Path.relative_to(file, dir)), File.read!(file)}
 
-    ["session_thread_read", token, thread_id] ->
-      {:ok, ctx} = Sanctum.Caller.establish({:session, token}, entry: here)
-      messages = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread_id)
-      answer.(%{user_id: ctx.user_id, contents: Enum.map(messages, & &1.content)})
-  end
+        {:ok, _written} = Arca.Overlay.commit_unit(actor, unit, {:files, files}, cap: :exempt)
+
+        {:ok, entry} = Compendium.Registry.register_from_arca(ctx, unit, force: true)
+
+        ref = Prima.EntryRef.build("t", "local", name)
+        {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
+        public? = Enum.any?(profiles, &(&1.kind == :public and &1.status == :active))
+
+        # The release refuses the consent walk's first step here, the plan,
+        # as unavailable, because the entries projection
+        # is still behind the units the sign-in's seeding just copied
+        # (`Compendium.ProjectionReconciler`'s read barrier answers
+        # `:projection_unavailable` and never waits). So the profile the walk
+        # would leave is written as the suite writes it: a release compiles
+        # no test support, and the writer is loaded from the checkout, here
+        # and nowhere else, so a copy of this file that runs the other
+        # commands needs none of it.
+        if visibility == "public" and not public? do
+          Code.require_file(Path.expand("../../apps/arca/test/support/writers.ex", __DIR__))
+
+          {:ok, _profile} =
+            Arca.Test.Writers.put_profile(%{
+              id: "prof_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower),
+              athanor_id: ctx.athanor_id,
+              source_ref: ref,
+              kind: "public",
+              label: "public",
+              status: "active"
+            })
+        end
+
+        if visibility == "public" do
+          {:ok, profiles} = Arca.ConsentStorage.profiles(actor, ref)
+
+          unless Enum.any?(profiles, &(&1.kind == :public and &1.status == :active)),
+            do: raise("tincture #{ref} holds no active public profile")
+
+          # The `/t/` route's own read (`Emissary.Web.TinctureController`):
+          # the address answers what this answers.
+          {:ok, public_ctx} =
+            Sanctum.TinctureAccess.public_context(instance, segment.(ctx.athanor_id))
+
+          case Sanctum.TinctureAccess.get_public(public_ctx, "local", name) do
+            {:ok, _tincture} -> :ok
+            other -> raise "tincture #{ref} is not served at its address: #{inspect(other)}"
+          end
+        end
+
+        answer.(%{
+          name: name,
+          path: Prima.TinctureUrl.path(segment.(ctx.athanor_id), "local", name),
+          entry: is_map(entry) and Map.get(entry, :id)
+        })
+
+      ["grant", token, name | version] when length(version) <= 1 ->
+        {:ok, console} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+        ctx = %{console | origin: :interactive}
+        ref = "t:local." <> name
+        pinned = ref <> ":" <> List.first(version, "1.0.0")
+
+        # The entries projection may still be behind the unit the proof
+        # just wrote, which the plan and the open's read answer as unavailable
+        # rather than waiting: each is asked again, for up to ten seconds.
+        settled = fn ask ->
+          Enum.reduce_while(1..100, nil, fn _try, _ ->
+            case ask.() do
+              {:error, :unavailable} ->
+                Process.sleep(100)
+                {:cont, nil}
+
+              {:error, {:unavailable, _what}} ->
+                Process.sleep(100)
+                {:cont, nil}
+
+              answered ->
+                {:halt, answered}
+            end
+          end) || raise("#{ref} was unavailable for ten seconds")
+        end
+
+        opens = fn -> settled.(fn -> Compendium.tincture_grant_revision(ctx, pinned) end) end
+
+        committed =
+          case opens.() do
+            {:ok, _revision} ->
+              false
+
+            {:error, :ungranted} ->
+              decisions = %{ref: ref, origins: [:interactive]}
+              {:ok, plan} = settled.(fn -> Sanctum.Consent.Plan.plan(ctx, %{ref: ref}) end)
+
+              {:ok, preview} = Sanctum.Consent.Commit.preview(ctx, decisions)
+
+              {:ok, _committed} =
+                Sanctum.Consent.Commit.commit(ctx, %{
+                  decisions: decisions,
+                  plan_token: plan.plan_token,
+                  proof: preview.proof,
+                  commit_digest: preview.commit_digest,
+                  expected_consent_revision: plan.expected_consent_revision
+                })
+
+              true
+          end
+
+        case opens.() do
+          {:ok, revision} -> answer.(%{revision: revision, committed: committed})
+          other -> raise "#{pinned} opens under no grant after the walk: #{inspect(other)}"
+        end
+
+      ["console", token, tool, arguments] ->
+        # What the console does when the person runs a tool: the session
+        # established as a request establishes it, then the console's adapter
+        # onto the operation catalog, through the one gate.
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+
+        case PrismWeb.Ops.call_tool(ctx, tool, Jason.decode!(arguments)) do
+          {:ok, result} -> answer.(%{ok: result})
+          {:error, reason} -> answer.(%{error: inspect(reason)})
+        end
+
+      ["vault", token, name, field, value] ->
+        # Disclosed, since a proof hands this entry's value to a backend's
+        # environment.
+        case confirmed_call.(
+               token,
+               "vault/create",
+               %{
+                 "name" => name,
+                 "kind" => "api_key",
+                 "fields" => %{field => value},
+                 "destination" => %{"hosts" => ["fixture.test"]},
+                 "disclose" => true
+               },
+               false
+             ) do
+          %{ok: %{entry: entry}} -> answer.(%{id: entry.id, name: entry.name})
+          refused -> raise "the vault entry #{name} was not entered: #{inspect(refused)}"
+        end
+
+      ["thread", user_id, text] ->
+        ctx = person_ctx.(user_id)
+        actor = Sanctum.Context.actor(ctx)
+        # The person's daily thread of today, through the storage's own door.
+        {:ok, thread} = Arca.ThreadStorage.daily(actor, Aqua.Day.today(ctx))
+
+        # The person's own message, sent as a person's send is.
+        {:ok, _message} =
+          Arca.ThreadStorage.append(actor, thread.id, %{
+            author: user_id,
+            sent_by: Aqua.Runner.Admission.person(),
+            content: text
+          })
+
+        answer.(%{thread_id: thread.id, athanor_id: ctx.athanor_id})
+
+      ["thread_read", user_id, thread_id] ->
+        actor = Sanctum.Context.actor(person_ctx.(user_id))
+        messages = Arca.ThreadStorage.messages(actor, thread_id)
+        answer.(%{contents: Enum.map(messages, & &1.content)})
+
+      ["session_thread_read", token, thread_id] ->
+        {:ok, ctx} = Sanctum.Caller.establish(instance, {:session, token}, entry: here)
+        messages = Arca.ThreadStorage.messages(Sanctum.Context.actor(ctx), thread_id)
+        answer.(%{user_id: ctx.user_id, contents: Enum.map(messages, & &1.content)})
+    end
+  end)
 end
