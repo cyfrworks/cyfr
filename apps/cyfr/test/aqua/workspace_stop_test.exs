@@ -36,8 +36,10 @@ defmodule Aqua.WorkspaceStopTest do
     # connection of its own, so what it shows is the code's, not the
     # shared sandbox connection's.
     if tags[:independent_checkouts] do
-      :ok = Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :auto)
-      on_exit(fn -> Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual) end)
+      :ok = Arca.Instance.enter(Instances.a())
+      {:ok, pool} = Arca.Instance.pool(Instances.a())
+      :ok = Ecto.Adapters.SQL.Sandbox.mode(pool, :auto)
+      on_exit(fn -> Ecto.Adapters.SQL.Sandbox.mode(pool, :manual) end)
     else
       Cyfr.Test.Sandbox.setup!()
     end
@@ -50,7 +52,7 @@ defmodule Aqua.WorkspaceStopTest do
     # committed: its athanor's rows go when it ends, after its runners.
     if tags[:independent_checkouts], do: on_exit(fn -> forget!(athanor.id, user.id) end)
     segments = Arca.Storage.physical_segments(Sanctum.Context.actor(ctx), [])
-    tree = Path.join([Application.fetch_env!(:arca, :base_path) | segments])
+    tree = Path.join([Arca.Test.SuiteBoot.storage_root() | segments])
     on_exit(fn -> File.rm_rf!(tree) end)
 
     # The shipped brains, in a seed of this test's own; the suite's own
