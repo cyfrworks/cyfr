@@ -10,7 +10,9 @@ defmodule Sanctum.Authority.BudgetGuard do
   it charges (`Prima.Instance`), and the slot is keyed by that CYFR and
   held for that opening (`Sanctum.Authority.BudgetCounter`), so a call
   naming another CYFR, or another opening of the same CYFR, finds no slot
-  to release, take over or take again, and counts none of its slots.
+  to release, take over or take again. A CYFR's count is its own: another
+  CYFR's slots count none of it, and every opening's slots of the CYFR
+  count all of it.
 
   A slot is taken here and guarded in one call (`acquire/5`), under the
   key its taker names: a child's or a tool call's charge id, or a key of

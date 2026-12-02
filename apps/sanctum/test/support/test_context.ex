@@ -99,27 +99,6 @@ defmodule Sanctum.TestContext do
     :ok = Sanctum.open(instance, change.(found))
   end
 
-  @doc """
-  Another CYFR opened beside the suite's, to Sanctum alone: the suite's
-  values (`Sanctum.open/2`: its addresses, exposure, keyring and setup
-  token) under a CYFR id and activation of its own, closed when the test
-  ends. It has no file: a case that asks it for something of the suite's
-  CYFR shows what Sanctum hands across CYFRs before any row is read.
-  """
-  @spec beside!() :: Prima.Instance.t()
-  def beside! do
-    {:ok, values} = Sanctum.Values.fetch(SuiteBoot.instance())
-
-    other = %Prima.Instance{
-      id: Prima.Instance.new_id(),
-      activation: Prima.Instance.new_activation()
-    }
-
-    ExUnit.Callbacks.on_exit(fn -> Sanctum.close(other) end)
-    :ok = Sanctum.open(other, values)
-    other
-  end
-
   @doc "Two contexts working in different athanors."
   @spec two_contexts() :: {Context.t(), Context.t()}
   def two_contexts do

@@ -59,8 +59,8 @@ defmodule Sanctum.TinctureAuth do
   :unavailable}`: nothing is minted and nothing served.
 
   Both credentials name the CYFR that minted them. Presented to another
-  CYFR, one is `:invalid_credential` before any row is read, even where
-  that CYFR's file holds rows of the same ids.
+  CYFR, one is `:invalid_credential`, expired or not, before any row is
+  read, even where that CYFR's file holds rows of the same ids.
   """
 
   alias Sanctum.Context
@@ -287,8 +287,9 @@ defmodule Sanctum.TinctureAuth do
   under a session at one address opens nothing at the other.
 
   Refused with `:invalid_credential` for anything this server did not
-  sign as an asset credential of `instance`'s CYFR, `:expired_credential` past its window, and
-  as `Sanctum.Caller.derived_standing/3` refuses when its source was
+  sign as an asset credential of `instance`'s CYFR, expired or not,
+  `:expired_credential` for one of its own past its window, and as
+  `Sanctum.Caller.derived_standing/3` refuses when its source was
   retired or its person or athanor changed standing since: a retirement
   refuses every later fetch. A remote person's session source pauses it
   as `:identity_stale` while their identity cannot be confirmed fresh.
@@ -383,8 +384,14 @@ defmodule Sanctum.TinctureAuth do
     ]
   end
 
+  # The signature is checked with no age limit, so a credential of another
+  # CYFR, of another format or of no signature answers alike, expired or
+  # not; only this CYFR's own is then judged by its age: its signed
+  # `expires`, the second it was signed to live until.
   defp asset_claims(%Prima.Instance{id: instance_id}, credential) do
-    case Plug.Crypto.verify(signing_secret(), @asset_credential_salt, credential) do
+    case Plug.Crypto.verify(signing_secret(), @asset_credential_salt, credential,
+           max_age: :infinity
+         ) do
       {:ok,
        [
          @version,
@@ -401,7 +408,8 @@ defmodule Sanctum.TinctureAuth do
         with {:ok, source_kind} <- source_kind(kind),
              true <-
                Enum.all?([user_id, athanor_id, digest, source_id], &(is_binary(&1) and &1 != "")),
-             true <- positive?(user_gen) and positive?(ath_gen) and is_integer(expires) do
+             true <- positive?(user_gen) and positive?(ath_gen) and is_integer(expires),
+             :ok <- unexpired(expires * 1_000) do
           {:ok,
            %{
              user_id: user_id,
@@ -412,16 +420,11 @@ defmodule Sanctum.TinctureAuth do
              source_id: source_id
            }, digest, expires}
         else
+          {:error, :expired_credential} -> {:error, :expired_credential}
           _ -> {:error, :invalid_credential}
         end
 
-      {:ok, _other} ->
-        {:error, :invalid_credential}
-
-      {:error, :expired} ->
-        {:error, :expired_credential}
-
-      {:error, _} ->
+      _other_or_unsigned ->
         {:error, :invalid_credential}
     end
   end
@@ -593,8 +596,8 @@ defmodule Sanctum.TinctureAuth do
   row's, or the bearer's own when that is earlier: a bearer a renewal
   replaced keeps the deadline it was signed with) and the source binding
   — or `:invalid_credential` for a bearer this server did not sign as one
-  of `instance`'s CYFR,
-  `:suspended`, `:revoked`, `:expired_credential` past either deadline,
+  of `instance`'s CYFR, expired or not, `:suspended`, `:revoked`,
+  `:expired_credential` past either deadline,
   and a source's or a standing's refusal (`:not_standing`, `:not_member`,
   `:ip_not_allowed`, and `:identity_stale` while a remote person's session
   source cannot have their identity confirmed fresh); `:unavailable` when
@@ -915,32 +918,40 @@ defmodule Sanctum.TinctureAuth do
       else: {:error, :expired_credential}
   end
 
-  # A held stream's bearer is read for the row it names whatever its own
-  # age: the stream is held to the row, so the bearer's signed deadline is
-  # not what ends it.
+  # The signature is checked with no age limit, so a bearer of another
+  # CYFR, of another format or of no signature answers alike, expired or
+  # not; only this CYFR's own is then judged by its age: the deadline it
+  # was signed with. A held stream's bearer is read for the row it names
+  # whatever its own age: the stream is held to the row, so the bearer's
+  # signed deadline is not what ends it.
   defp frame_bearer(%Prima.Instance{id: instance_id}, bearer, held?) do
-    opts = if held?, do: [max_age: :infinity], else: []
-
-    case Plug.Crypto.verify(signing_secret(), @frame_credential_salt, bearer, opts) do
+    case Plug.Crypto.verify(signing_secret(), @frame_credential_salt, bearer, max_age: :infinity) do
       {:ok, [@frame_version, ^instance_id, id, athanor_id, user_gen, ath_gen, deadline]}
       when is_binary(id) and id != "" and is_binary(athanor_id) and athanor_id != "" and
              is_integer(deadline) ->
-        if positive?(user_gen) and positive?(ath_gen),
-          do:
-            {:ok, id, athanor_id,
-             %{
-               user_generation: user_gen,
-               athanor_generation: ath_gen,
-               deadline: DateTime.from_unix!(deadline, :microsecond)
-             }},
-          else: {:error, :invalid_credential}
+        with true <- positive?(user_gen) and positive?(ath_gen),
+             :ok <- if(held?, do: :ok, else: unexpired(div(deadline, 1_000))) do
+          {:ok, id, athanor_id,
+           %{
+             user_generation: user_gen,
+             athanor_generation: ath_gen,
+             deadline: DateTime.from_unix!(deadline, :microsecond)
+           }}
+        else
+          {:error, :expired_credential} -> {:error, :expired_credential}
+          _ -> {:error, :invalid_credential}
+        end
 
-      {:error, :expired} ->
-        {:error, :expired_credential}
-
-      _ ->
+      _other_or_unsigned ->
         {:error, :invalid_credential}
     end
+  end
+
+  # A signed limit, in Unix milliseconds, judged as the signature library
+  # judges a token's age, on its clock (`System.os_time/1`):
+  # `:expired_credential` once it has passed.
+  defp unexpired(limit_ms) do
+    if System.os_time(:millisecond) <= limit_ms, do: :ok, else: {:error, :expired_credential}
   end
 
   # The row the bearer names, in the athanor the bearer names. A bearer is
