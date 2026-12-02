@@ -234,17 +234,21 @@ defmodule Arca.JobClaimsTest do
     defp paused_after_write(write) do
       test = self()
 
-      Prima.Test.Env.put_app_env(:arca, :job_claims_after_write, fn ->
-        send(test, {:written, self()})
+      Prima.Test.Env.put_app_env(:arca, :job_claims_pause, fn
+        :after_write ->
+          send(test, {:written, self()})
 
-        receive do
-          :go -> :ok
-        end
+          receive do
+            :go -> :ok
+          end
+
+        _stage ->
+          :ok
       end)
 
       task = Task.async(write)
       assert_receive {:written, holder}, 5_000
-      Prima.Test.Env.delete_app_env(:arca, :job_claims_after_write)
+      Prima.Test.Env.delete_app_env(:arca, :job_claims_pause)
       {task, holder}
     end
 
@@ -279,6 +283,35 @@ defmodule Arca.JobClaimsTest do
       assert {:ok, %{owner: "boot_a", fence: 2} = mine} = Task.await(task)
       assert :taken = JobClaims.release(mine)
       assert {:ok, ^successor} = JobClaims.read("worker_watch", key)
+    end
+
+    test "an opening that ends between its caller's check and the write takes no claim", %{
+      key: key
+    } do
+      slot = Arca.Test.Lease.hold!()
+      test = self()
+
+      Prima.Test.Env.put_app_env(:arca, :job_claims_pause, fn
+        :before_write ->
+          send(test, {:checked, self()})
+
+          receive do
+            :go -> :ok
+          end
+
+        _stage ->
+          :ok
+      end)
+
+      take = Task.async(fn -> watch(key, slot.owner) end)
+      assert_receive {:checked, taker}, 5_000
+
+      # The next opening takes the file's lease over meanwhile.
+      :ok = Arca.Test.Lease.take_over!(slot)
+      send(taker, :go)
+
+      assert {:error, :not_owner} = Task.await(take)
+      assert rows(key) == 0
     end
 
     test "an opening that does not hold the file's lease takes no claim", %{key: key} do

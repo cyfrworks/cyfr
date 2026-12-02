@@ -59,6 +59,14 @@ defmodule Arca.JobClaims do
 
   ## Whose claims they are
 
+  A take, a renewal and a release are each written in a locking
+  transaction whose first step verifies this opening's slot
+  (`Arca.ControlPlane.verify_held/1`), and the claim's owner must be that
+  slot's owner, or name it as its prefix (`activation/…`): an opening that
+  ended between its caller's check and the write writes nothing, the
+  take answered `{:error, :not_owner}` and a renewal or a release
+  `:taken`.
+
   A job claim belongs to the opening that took it: its owner is that
   opening's activation. Where a claimant runs (`Arca.ControlPlane.claimed?/0`),
   a take, a renewal or a release whose owner is not the activation that
@@ -147,8 +155,16 @@ defmodule Arca.JobClaims do
     known!(kind)
 
     if acting?(owner) do
+      pause(:before_write)
+
       Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.claim", fn ->
-        take(kind, key, owner, lease_ms, @rounds)
+        under_slot(owner, fn -> take(kind, key, owner, lease_ms, @rounds) end)
+        |> case do
+          {:ok, answer} -> answer
+          {:error, :not_owner} -> {:error, :not_owner}
+          {:error, _rolled_back} -> {:error, :database_error}
+        end
+        |> after_write()
       end)
       |> Arca.Data.project()
     else
@@ -173,7 +189,15 @@ defmodule Arca.JobClaims do
 
     if acting?(held.owner) do
       Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.renew", fn ->
-        checked_renew(held, lease_ms, Keyword.get(opts, :detail, :keep))
+        under_slot(held.owner, fn ->
+          checked_renew(held, lease_ms, Keyword.get(opts, :detail, :keep))
+        end)
+        |> case do
+          {:ok, answer} -> answer
+          {:error, :not_owner} -> :taken
+          {:error, _rolled_back} -> {:error, :database_error}
+        end
+        |> after_write()
       end)
       |> Arca.Data.project()
     else
@@ -254,13 +278,20 @@ defmodule Arca.JobClaims do
 
   defp give_up(held) do
     Arca.Repo.Errors.with_db_rescue("Arca.JobClaims.release", fn ->
-      now = Arca.ServerMetaStorage.now!()
+      under_slot(held.owner, fn ->
+        now = Arca.ServerMetaStorage.now!()
 
-      case Arca.Repo.update_all(mine(held),
-             set: [lease_until: now, fence: held.fence + 1, updated_at: now]
-           ) do
-        {1, _} -> :ok
-        {0, _} -> :taken
+        case Arca.Repo.update_all(mine(held),
+               set: [lease_until: now, fence: held.fence + 1, updated_at: now]
+             ) do
+          {1, _} -> :ok
+          {0, _} -> :taken
+        end
+      end)
+      |> case do
+        {:ok, answer} -> answer
+        {:error, :not_owner} -> :taken
+        {:error, _rolled_back} -> {:error, :database_error}
       end
     end)
   end
@@ -337,7 +368,7 @@ defmodule Arca.JobClaims do
     case row(kind, key) do
       nil ->
         case insert(kind, key, owner, lease_ms, now) do
-          {:ok, claim} -> after_write({:ok, claim})
+          {:ok, claim} -> {:ok, claim}
           :lost -> take(kind, key, owner, lease_ms, rounds - 1)
         end
 
@@ -351,7 +382,7 @@ defmodule Arca.JobClaims do
 
           true ->
             case take_over(claim, owner, lease_ms, now) do
-              {:ok, taken} -> after_write({:ok, taken})
+              {:ok, taken} -> {:ok, taken}
               :lost -> take(kind, key, owner, lease_ms, rounds - 1)
             end
         end
@@ -423,7 +454,7 @@ defmodule Arca.JobClaims do
     )
   end
 
-  defp landed({1, [claim]}, _held), do: after_write({:ok, claim})
+  defp landed({1, [claim]}, _held), do: {:ok, claim}
 
   # Nothing landed, and which of the two it is decides whether the caller
   # stops or asks again. The row still reading this holder's own owner and
@@ -443,14 +474,43 @@ defmodule Arca.JobClaims do
 
   defp lease_end(now, lease_ms), do: DateTime.add(now, lease_ms, :millisecond)
 
-  # A test's pause after a write has landed and before its answer returns
-  # (`:job_claims_after_write`, a function of no arguments), read only in a
-  # build compiled with the test permission (`Prima.TestSeam`).
-  defp after_write(answer) do
-    pause =
-      Prima.TestSeam.value(nil, fn -> Application.get_env(:arca, :job_claims_after_write) end)
+  # `write` in a locking transaction whose first step verifies this
+  # opening's slot and that `owner` is its owner's: the slot's activation
+  # itself, or `activation/…` naming it. Rolls back `:not_owner` otherwise.
+  # Where no claimant runs there is no slot, and the caller's owner stands.
+  defp under_slot(owner, write) do
+    Arca.Repo.locking_transaction(fn ->
+      case Arca.ControlPlane.member_slot() do
+        {:ok, :none} ->
+          write.()
 
-    if is_function(pause, 0), do: pause.()
+        {:ok, %{owner: activation} = slot} ->
+          if owns?(owner, activation) and Arca.ControlPlane.verify_held(slot) == :ok,
+            do: write.(),
+            else: Arca.Repo.rollback(:not_owner)
+
+        {:error, :not_owner} ->
+          Arca.Repo.rollback(:not_owner)
+      end
+    end)
+  end
+
+  defp owns?(owner, activation),
+    do: owner == activation or String.starts_with?(owner, activation <> "/")
+
+  # A test's pause at `stage` of a write (`:before_write`, once the caller's
+  # owner was judged and before the write's transaction opens;
+  # `:after_write`, once it committed and before its answer returns), from
+  # `:job_claims_pause`, a function of the stage, read only in a build
+  # compiled with the test permission (`Prima.TestSeam`).
+  defp pause(stage) do
+    pause = Prima.TestSeam.value(nil, fn -> Application.get_env(:arca, :job_claims_pause) end)
+    if is_function(pause, 1), do: pause.(stage)
+    :ok
+  end
+
+  defp after_write(answer) do
+    pause(:after_write)
     answer
   end
 
