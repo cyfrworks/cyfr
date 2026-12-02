@@ -23,21 +23,17 @@ defmodule Sanctum.DeviceUnlockReview353Test do
   end
 
   test "review353 a lost member cannot slide a device session", %{ctx: ctx, answer: answer} do
-    {:ok, _session} = DeviceUnlock.redeem(answer.ticket, :loopback, nil)
+    {:ok, _session} =
+      DeviceUnlock.redeem(Arca.Test.SuiteBoot.instance(), answer.ticket, :loopback, nil)
+
     at = DateTime.add(DateTime.utc_now(), 10, :second)
 
     Arca.Repo.update_all(from(s in Arca.Schemas.Session, where: s.id == ^answer.session_id),
       set: [expires_at: at]
     )
 
-    key = {Arca.ControlPlane, :standing}
-    saved = :persistent_term.get(key, :absent)
-
-    on_exit(fn ->
-      if saved == :absent, do: :persistent_term.erase(key), else: :persistent_term.put(key, saved)
-    end)
-
-    Arca.ControlPlane.record(:lost)
+    :ok = Cyfr.Test.Lease.keep!()
+    Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :lost)
     result = DeviceUnlock.slide(ctx, [answer.session_id])
     after_slide = Arca.Repo.get!(Arca.Schemas.Session, answer.session_id).expires_at
 

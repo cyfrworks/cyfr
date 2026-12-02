@@ -26,6 +26,8 @@ defmodule Sanctum.WebhookTest do
 
   @function "api#on-push"
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   # Injects the seeded profile for the target so each test stays a one-liner;
   # a test may still pass its own :profile_id to exercise binding behaviour.
   defp create(ctx, opts) do
@@ -541,8 +543,10 @@ defmodule Sanctum.WebhookTest do
   # The declared restore as the boot runs it (`Arca.SecurityTransitions`):
   # every webhook suspended. Answers the restore id.
   defp declared_restore! do
-    {:ok, restore_id} = Arca.SecurityTransitions.mark_restore(Prima.Actor.system(), :none)
-    {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(slot: :none)
+    {:ok, restore_id} =
+      Arca.SecurityTransitions.mark_restore(Prima.Actor.system(instance()), :none)
+
+    {:ok, %{restore_id: ^restore_id}} = Arca.SecurityTransitions.restore(instance(), slot: :none)
     restore_id
   end
 
@@ -564,8 +568,8 @@ defmodule Sanctum.WebhookTest do
   # A delivery as the ingress plugs take it: the row its slug resolves to,
   # verified with the secret the sender signs with.
   defp deliver(slug, secret, body) do
-    with {:ok, hook} <- Webhook.resolve_ingress(slug) do
-      Webhook.verify_with_grace(hook, body, "sha256=" <> hmac_hex(secret, body))
+    with {:ok, hook} <- Webhook.resolve_ingress(instance(), slug) do
+      Webhook.verify_with_grace(instance(), hook, body, "sha256=" <> hmac_hex(secret, body))
     end
   end
 
@@ -574,13 +578,15 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{name: "restored", target_ref: "r:local.handler"})
 
-      assert {:ok, %{signing_secrets: _}} = Webhook.resolve_ingress(slug)
+      assert {:ok, %{signing_secrets: _}} = Webhook.resolve_ingress(instance(), slug)
       assert :ok = deliver(slug, secret, "body")
 
       declared_restore!()
 
-      assert Webhook.resolve_ingress(slug) == Webhook.resolve_ingress("wh_no_such_slug")
-      assert {:error, :not_found} = Webhook.resolve_ingress(slug)
+      assert Webhook.resolve_ingress(instance(), slug) ==
+               Webhook.resolve_ingress(instance(), "wh_no_such_slug")
+
+      assert {:error, :not_found} = Webhook.resolve_ingress(instance(), slug)
       assert {:error, :not_found} = deliver(slug, secret, "body")
     end
 
@@ -663,7 +669,7 @@ defmodule Sanctum.WebhookTest do
     end
   end
 
-  describe "verify_with_grace/3" do
+  describe "verify_with_grace/4" do
     test "verifies a correctly-signed payload", %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{name: "v", target_ref: "r:local.handler"})
@@ -680,25 +686,25 @@ defmodule Sanctum.WebhookTest do
       sig = "sha256=" <> hmac_hex(secret, body)
       tampered = ~s({"hello":"WORLD"})
 
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
 
       assert {:error, :signature_mismatch} =
-               Webhook.verify_with_grace(hook, tampered, sig)
+               Webhook.verify_with_grace(instance(), hook, tampered, sig)
     end
 
     test "rejects malformed signature header", %{ctx: ctx} do
       {:ok, %{slug: slug}} = create(ctx, %{name: "m", target_ref: "r:local.handler"})
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
 
       assert {:error, :malformed_signature} =
-               Webhook.verify_with_grace(hook, "body", "no-prefix")
+               Webhook.verify_with_grace(instance(), hook, "body", "no-prefix")
 
       assert {:error, :malformed_signature} =
-               Webhook.verify_with_grace(hook, "body", "")
+               Webhook.verify_with_grace(instance(), hook, "body", "")
     end
   end
 
-  describe "verify_with_grace/4 (replay protection)" do
+  describe "verify_with_grace/5 (replay protection)" do
     test "verifies a timestamped payload within the skew window", %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{
@@ -707,7 +713,7 @@ defmodule Sanctum.WebhookTest do
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
       assert hook.timestamp_header == "x-cyfr-timestamp"
 
       body = ~s({"event":"x"})
@@ -715,7 +721,7 @@ defmodule Sanctum.WebhookTest do
       payload = ts <> "." <> body
       sig = "sha256=" <> hmac_hex(secret, payload)
 
-      assert :ok = Webhook.verify_with_grace(hook, body, sig, ts)
+      assert :ok = Webhook.verify_with_grace(instance(), hook, body, sig, ts)
     end
 
     test "rejects timestamps outside the skew window", %{ctx: ctx} do
@@ -726,7 +732,7 @@ defmodule Sanctum.WebhookTest do
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
 
       body = "{}"
       stale_ts = (System.system_time(:second) - 600) |> Integer.to_string()
@@ -734,7 +740,7 @@ defmodule Sanctum.WebhookTest do
       sig = "sha256=" <> hmac_hex(secret, payload)
 
       assert {:error, :timestamp_skew} =
-               Webhook.verify_with_grace(hook, body, sig, stale_ts)
+               Webhook.verify_with_grace(instance(), hook, body, sig, stale_ts)
     end
 
     test "the skew window is the platform setting, taken by the next delivery", %{ctx: ctx} do
@@ -745,16 +751,17 @@ defmodule Sanctum.WebhookTest do
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
 
       body = "{}"
       ts = (System.system_time(:second) - 600) |> Integer.to_string()
       sig = "sha256=" <> hmac_hex(secret, ts <> "." <> body)
 
-      assert {:error, :timestamp_skew} = Webhook.verify_with_grace(hook, body, sig, ts)
+      assert {:error, :timestamp_skew} =
+               Webhook.verify_with_grace(instance(), hook, body, sig, ts)
 
       Cyfr.Test.Settings.put("webhook_max_skew_seconds", 900)
-      assert :ok = Webhook.verify_with_grace(hook, body, sig, ts)
+      assert :ok = Webhook.verify_with_grace(instance(), hook, body, sig, ts)
     end
 
     @tag :capture_log
@@ -766,7 +773,7 @@ defmodule Sanctum.WebhookTest do
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
 
       body = "{}"
       ts = System.system_time(:second) |> Integer.to_string()
@@ -777,20 +784,20 @@ defmodule Sanctum.WebhookTest do
 
       # A delivery inside the window, refused: the window cannot be read,
       # so it is not admitted against a window this member cannot see.
-      assert {:error, :unavailable} = Webhook.verify_with_grace(hook, body, sig, ts)
+      assert {:error, :unavailable} = Webhook.verify_with_grace(instance(), hook, body, sig, ts)
     end
 
     test "rejects malformed (non-integer) timestamps", %{ctx: ctx} do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{name: "ts-bad", target_ref: "r:local.handler"})
 
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
 
       body = "{}"
       sig = "sha256=" <> hmac_hex(secret, "0." <> body)
 
       assert {:error, :malformed_timestamp} =
-               Webhook.verify_with_grace(hook, body, sig, "not-a-number")
+               Webhook.verify_with_grace(instance(), hook, body, sig, "not-a-number")
     end
 
     test "without a timestamp arg, body-only HMAC verifies (replay protection off)",
@@ -798,12 +805,12 @@ defmodule Sanctum.WebhookTest do
       {:ok, %{slug: slug, secret: secret}} =
         create(ctx, %{name: "no-ts", target_ref: "r:local.handler"})
 
-      {:ok, hook} = Webhook.resolve_ingress(slug)
+      {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
       body = ~s({"a":1})
       sig = "sha256=" <> hmac_hex(secret, body)
 
-      assert :ok = Webhook.verify_with_grace(hook, body, sig)
-      assert :ok = Webhook.verify_with_grace(hook, body, sig, nil)
+      assert :ok = Webhook.verify_with_grace(instance(), hook, body, sig)
+      assert :ok = Webhook.verify_with_grace(instance(), hook, body, sig, nil)
     end
 
     test "empty timestamp_header on create stores nil (replay protection off)", %{ctx: ctx} do
@@ -814,7 +821,7 @@ defmodule Sanctum.WebhookTest do
           timestamp_header: ""
         })
 
-      {:ok, hook} = Arca.WebhookStorage.get_by_slug(slug)
+      {:ok, hook} = Arca.WebhookStorage.get_by_slug(instance(), slug)
       assert hook.timestamp_header == nil
     end
 
@@ -829,7 +836,7 @@ defmodule Sanctum.WebhookTest do
           timestamp_header: "X-Cyfr-Timestamp"
         })
 
-      {:ok, hook} = Arca.WebhookStorage.get_by_slug(slug)
+      {:ok, hook} = Arca.WebhookStorage.get_by_slug(instance(), slug)
       assert hook.timestamp_header == "x-cyfr-timestamp"
 
       assert {:error, :replay_protection_required} =
@@ -841,7 +848,7 @@ defmodule Sanctum.WebhookTest do
                  replay_protection: "none"
                })
 
-      {:ok, hook} = Arca.WebhookStorage.get_by_slug(slug)
+      {:ok, hook} = Arca.WebhookStorage.get_by_slug(instance(), slug)
       assert hook.timestamp_header == nil
     end
   end
@@ -875,9 +882,9 @@ defmodule Sanctum.WebhookTest do
   end
 
   defp verify_with_slug(slug, secret, body) do
-    {:ok, hook} = Webhook.resolve_ingress(slug)
+    {:ok, hook} = Webhook.resolve_ingress(instance(), slug)
     sig = "sha256=" <> hmac_hex(secret, body)
-    Webhook.verify_with_grace(hook, body, sig)
+    Webhook.verify_with_grace(instance(), hook, body, sig)
   end
 
   # The same check, named for the cases that exercise the grace window.
@@ -886,8 +893,8 @@ defmodule Sanctum.WebhookTest do
 
   defp verify_with_secret(ctx, name, secret, body) do
     {:ok, hook_meta} = Webhook.get(ctx, name)
-    {:ok, hook_row} = Webhook.resolve_ingress(hook_meta.slug)
+    {:ok, hook_row} = Webhook.resolve_ingress(instance(), hook_meta.slug)
     sig = "sha256=" <> hmac_hex(secret, body)
-    Webhook.verify_with_grace(hook_row, body, sig)
+    Webhook.verify_with_grace(instance(), hook_row, body, sig)
   end
 end

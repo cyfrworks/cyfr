@@ -130,7 +130,7 @@ defmodule Sanctum.Context do
 
   @typedoc """
   The frame a context acts for, when a frame credential established it
-  (`Sanctum.Caller.establish({:frame_credential, bearer}, …)`): the
+  (`Sanctum.Caller.establish(instance, {:frame_credential, bearer}, …)`): the
   credential row's `id`, the shell's `frame_id`, the tincture version the
   frame opened (`reference`) and its release digest (`version_digest`),
   the `grant_revision` the frame was opened under, and its `mode`:

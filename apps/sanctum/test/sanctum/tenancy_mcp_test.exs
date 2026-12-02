@@ -43,6 +43,7 @@ defmodule Sanctum.TenancyMCPTest do
 
     ctx =
       Sanctum.Context.build(
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: user.id,
         email: user.email,
         provider: "github",
@@ -77,7 +78,7 @@ defmodule Sanctum.TenancyMCPTest do
       n = System.unique_integer([:positive])
 
       {:ok, theirs} =
-        Athanors.create(%{
+        Athanors.create(ctx.instance, %{
           name: "Not Yours #{n}",
           slug: "not-yours-#{n}",
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),

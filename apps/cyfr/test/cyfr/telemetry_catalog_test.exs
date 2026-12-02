@@ -12,6 +12,7 @@ defmodule Cyfr.TelemetryCatalogTest do
   """
 
   alias Cyfr.Telemetry.Catalog
+  alias Cyfr.Test.TelemetryInstance
 
   # apps/cyfr/test/cyfr -> umbrella root
   @umbrella_root Path.expand("../../../..", __DIR__)
@@ -79,6 +80,50 @@ defmodule Cyfr.TelemetryCatalogTest do
 
     assert MapSet.size(stale) == 0,
            "catalog entries with no source site: #{inspect(MapSet.to_list(stale))}"
+  end
+
+  # Every message a CYFR's consumers hear is that CYFR's: the bridge and
+  # the projection reconciler drop an event that names none, so its
+  # emitter must name it (`Cyfr.Test.TelemetryInstance`).
+  test "every event the bridge or the projection reconciler consumes names its CYFR" do
+    events = Catalog.consumed_by(:bridge) ++ Catalog.consumed_by(:projection)
+
+    unnamed =
+      for path <- source_files(),
+          site <-
+            TelemetryInstance.violations(
+              Prima.Test.SourceTree.quoted(path),
+              Path.relative_to(path, @umbrella_root),
+              events
+            ),
+          do: site
+
+    assert unnamed == [],
+           "consumed events emitted without :instance in their metadata:\n" <>
+             Enum.join(unnamed, "\n")
+  end
+
+  test "the CYFR rule refuses a planted emission that names none, and follows its metadata" do
+    events = [[:cyfr, :planted, :changed]]
+
+    planted = fn code ->
+      TelemetryInstance.violations(Code.string_to_quoted!(code), "p", events)
+    end
+
+    named = """
+    defmodule P do
+      @event [:cyfr, :planted, :changed]
+      def a(i), do: :telemetry.execute(@event, %{}, %{instance: i})
+      def b(i), do: emit(%{instance: i, at: 1})
+      def c(id), do: :telemetry.execute([:cyfr, :other], %{}, %{id: id})
+      defp emit(meta), do: :telemetry.execute(@event, %{}, Map.put(meta, :b, 2))
+    end
+    """
+
+    assert planted.(named) == []
+
+    assert planted.(String.replace(named, "%{instance: i}", "%{id: i}")) == ["p:3"]
+    assert planted.(String.replace(named, "%{instance: i, at: 1}", "%{at: 1}")) == ["p:6"]
   end
 
   test "every :operator disposition says why" do

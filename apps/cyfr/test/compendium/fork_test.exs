@@ -12,13 +12,11 @@ defmodule Compendium.ForkTest do
 
     test_dir = Path.join(System.tmp_dir!(), "cyfr_fork_test_#{:rand.uniform(100_000)}")
     File.mkdir_p!(test_dir)
-    prev_base = Application.fetch_env!(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_dir)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
     ctx = Sanctum.TestContext.local()
 
     on_exit(fn ->
-      Application.put_env(:arca, :base_path, prev_base)
       File.rm_rf!(test_dir)
     end)
 

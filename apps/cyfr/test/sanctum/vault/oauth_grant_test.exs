@@ -15,6 +15,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
   import Ecto.Query, only: [from: 2]
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   @provider "google"
   @scopes ["https://www.googleapis.com/auth/gmail.readonly"]
 
@@ -73,16 +75,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     test_path = Path.join(System.tmp_dir!(), "oauth_grant_#{:rand.uniform(1_000_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
-
-    on_exit(fn ->
-      File.rm_rf!(test_path)
-
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
-    end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
+    on_exit(fn -> File.rm_rf!(test_path) end)
 
     # The scripted provider's token endpoint answers the grants' exchanges
     # and the dispenses' refreshes (`RaceIdp`); restored by on_exit,
@@ -126,7 +120,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
     id = Prima.UUID7.generate_id("vlt")
     aad = CipherAAD.vault_entry(ctx.athanor_id, id, hint)
     {:ok, json} = Payload.encode_material(fields, oauth)
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
     binding = %{
       provider_hint: hint,
@@ -176,7 +170,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       actor: Sanctum.Context.actor(ctx)
     }
 
-    Arca.Cache.put({:vault_oauth_pending, state}, pending, 120_000)
+    Sanctum.CyfrCache.put(ctx.instance, {:vault_oauth_pending, state}, pending, 120_000)
     {state, pending}
   end
 
@@ -219,9 +213,9 @@ defmodule Sanctum.Vault.OAuthGrantTest do
   end
 
   defp unseal!(entry_id, athanor_id) do
-    {:ok, entry} = Arca.VaultStorage.get(%Prima.Actor{athanor_id: athanor_id}, entry_id)
+    {:ok, entry} = Arca.VaultStorage.get(Arca.Test.Actor.in_athanor(athanor_id), entry_id)
     aad = CipherAAD.vault_entry(athanor_id, entry.id, entry.provider_hint)
-    {:ok, plaintext} = Sanctum.Cipher.decrypt(entry.sealed_payload, aad)
+    {:ok, plaintext} = Sanctum.Cipher.decrypt(instance(), entry.sealed_payload, aad)
     {:ok, payload} = Payload.decode(plaintext)
     {entry, payload}
   end
@@ -244,7 +238,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert query["access_type"] == "offline"
       assert query["state"] == state
 
-      assert {:ok, pending} = Arca.Cache.get({:vault_oauth_pending, state})
+      assert {:ok, pending} = Sanctum.CyfrCache.get(ctx.instance, {:vault_oauth_pending, state})
       assert pending.target.kind == :new
       assert pending.target.name == "My Google"
       # The new entry will hold the preset's endpoints, and only those.
@@ -337,7 +331,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
                Sanctum.TestContext.authorize_vault(ctx, %{entry_id: view.id, scopes: wider})
 
       assert URI.decode_query(URI.parse(url).query)["scope"] == Enum.join(wider, " ")
-      assert {:ok, pending} = Arca.Cache.get({:vault_oauth_pending, state})
+      assert {:ok, pending} = Sanctum.CyfrCache.get(ctx.instance, {:vault_oauth_pending, state})
       assert pending.target.scopes == wider
       assert pending.target.endpoints == Sanctum.Vault.OAuth.preset(@provider).endpoints
 
@@ -422,7 +416,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       refute Map.has_key?(query, "access_type")
       refute Map.has_key?(query, "prompt")
 
-      assert {:ok, pending} = Arca.Cache.get({:vault_oauth_pending, state})
+      assert {:ok, pending} = Sanctum.CyfrCache.get(ctx.instance, {:vault_oauth_pending, state})
       assert pending.target.endpoints == stored
     end
 
@@ -610,7 +604,9 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
       {state, pending} = mint_pending!(ctx, new_target("My Google"))
 
-      assert {:ok, result} = OAuthGrant.complete(state, "code-1", pending.redirect_uri)
+      assert {:ok, result} =
+               OAuthGrant.complete(instance(), state, "code-1", pending.redirect_uri)
+
       assert result.provider == RaceIdp.hint()
       refute result.rebound
 
@@ -654,7 +650,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
                  destination: %{"hosts" => ["GMAIL.googleapis.com"], "paths" => ["/gmail/v1/"]}
                })
 
-      assert {:ok, %{target: target}} = Arca.Cache.get({:vault_oauth_pending, state})
+      assert {:ok, %{target: target}} =
+               Sanctum.CyfrCache.get(ctx.instance, {:vault_oauth_pending, state})
 
       assert target.destination ==
                ~s({"hosts":["gmail.googleapis.com"],"paths":["/gmail/v1/"],"scheme":"https"})
@@ -671,7 +668,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
                })
 
       assert {:ok, %{target: %{attach_only: false}}} =
-               Arca.Cache.get({:vault_oauth_pending, disclosed})
+               Sanctum.CyfrCache.get(ctx.instance, {:vault_oauth_pending, disclosed})
     end
 
     test "a new entry's grant without a destination, or with one off the grammar, is refused",
@@ -713,15 +710,17 @@ defmodule Sanctum.Vault.OAuthGrantTest do
     end
 
     test "an unknown state is its own refusal" do
-      assert {:error, :unknown_state} = OAuthGrant.complete("no-such-state", "c", "r")
+      assert {:error, :unknown_state} = OAuthGrant.complete(instance(), "no-such-state", "c", "r")
     end
 
     test "the state is single-use", %{ctx: ctx} do
       script!([{:ok, %{"access_token" => "at"}}])
       {state, pending} = mint_pending!(ctx, new_target("Once"))
 
-      assert {:ok, _} = OAuthGrant.complete(state, "code", pending.redirect_uri)
-      assert {:error, :unknown_state} = OAuthGrant.complete(state, "code", pending.redirect_uri)
+      assert {:ok, _} = OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
+
+      assert {:error, :unknown_state} =
+               OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
     end
 
     test "a redirect_uri mismatch is refused before any provider contact", %{ctx: ctx} do
@@ -729,7 +728,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       {state, _pending} = mint_pending!(ctx, new_target("Strict"))
 
       assert {:error, "redirect_uri mismatch"} =
-               OAuthGrant.complete(state, "code", "https://evil.example/callback")
+               OAuthGrant.complete(instance(), state, "code", "https://evil.example/callback")
 
       refute_received {:token_request, _}
     end
@@ -745,7 +744,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       {state, pending} = mint_pending!(ctx, plain)
 
       assert {:error, "token_url must use https://"} =
-               OAuthGrant.complete(state, "code", pending.redirect_uri)
+               OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
 
       refute_received {:token_request, _}
       assert entries_named(ctx, "Plain") == []
@@ -763,7 +762,9 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       script!([{:ok, %{"access_token" => "at-2", "refresh_token" => "rt-2"}}])
       {state, pending} = mint_pending!(ctx, existing_target(entry, @scopes))
 
-      assert {:ok, result} = OAuthGrant.complete(state, "code-2", pending.redirect_uri)
+      assert {:ok, result} =
+               OAuthGrant.complete(instance(), state, "code-2", pending.redirect_uri)
+
       assert result.entry_id == view.id
       refute result.rebound
 
@@ -784,7 +785,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       # entry cannot open.
       {:ok, other_json} = Payload.encode_material(%{}, %{"access_token" => "other"})
       other_aad = CipherAAD.vault_entry(ctx.athanor_id, "vlt_other", RaceIdp.hint())
-      {:ok, foreign} = Sanctum.Cipher.encrypt(other_json, other_aad)
+      {:ok, foreign} = Sanctum.Cipher.encrypt(ctx.instance, other_json, other_aad)
 
       {1, _} =
         Arca.Repo.update_all(
@@ -798,7 +799,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       {state, pending} = mint_pending!(ctx, existing_target(entry, @scopes))
 
       assert {:error, :unseal_failed} =
-               OAuthGrant.complete(state, "code-damaged", pending.redirect_uri)
+               OAuthGrant.complete(instance(), state, "code-damaged", pending.redirect_uri)
 
       {:ok, after_entry} = Arca.VaultStorage.get(actor, view.id)
       assert after_entry.sealed_payload == foreign
@@ -849,7 +850,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       {state, pending} = mint_pending!(ctx, existing_target(entry, wider))
 
       assert {:ok, %{rebound: true}} =
-               OAuthGrant.complete(state, "code-3", pending.redirect_uri)
+               OAuthGrant.complete(instance(), state, "code-3", pending.redirect_uri)
 
       {:ok, after_entry} = Arca.VaultStorage.get(Sanctum.Context.actor(ctx), view.id)
       assert after_entry.binding_digest != digest_before
@@ -873,7 +874,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       wider = @scopes ++ ["https://www.googleapis.com/auth/gmail.send"]
       {state, pending} = mint_pending!(ctx, existing_target(entry, wider))
 
-      assert {:ok, %{rebound: true}} = OAuthGrant.complete(state, "code-5", pending.redirect_uri)
+      assert {:ok, %{rebound: true}} =
+               OAuthGrant.complete(instance(), state, "code-5", pending.redirect_uri)
 
       {after_entry, payload} = unseal!(view.id, ctx.athanor_id)
       assert Jason.decode!(after_entry.oauth_scopes) == wider
@@ -902,7 +904,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       {state, pending} = mint_pending!(ctx, moved)
 
       assert {:error, :endpoints_immutable} =
-               OAuthGrant.complete(state, "code-4", pending.redirect_uri)
+               OAuthGrant.complete(instance(), state, "code-4", pending.redirect_uri)
 
       {after_entry, payload} = unseal!(view.id, ctx.athanor_id)
       assert after_entry.payload_rev == entry.payload_rev
@@ -926,7 +928,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
       {state, pending} = mint_pending!(ctx, %{new_target(name) | scopes: requested})
 
-      case OAuthGrant.complete(state, "code-#{name}", pending.redirect_uri) do
+      case OAuthGrant.complete(instance(), state, "code-#{name}", pending.redirect_uri) do
         {:ok, %{entry_id: id}} -> {:ok, unseal!(id, ctx.athanor_id), {state, pending}}
         {:error, _} = refused -> {refused, {state, pending}}
       end
@@ -970,7 +972,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       script!([{:ok, %{"access_token" => "at-renarrow", "scope" => @send}}])
       {state, pending} = mint_pending!(ctx, existing_target(entry, requested))
 
-      assert {:ok, %{rebound: true}} = OAuthGrant.complete(state, "code", pending.redirect_uri)
+      assert {:ok, %{rebound: true}} =
+               OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
 
       {after_entry, _payload} = stored = unseal!(view.id, ctx.athanor_id)
       assert stored_scopes(stored) == [@send]
@@ -985,7 +988,8 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       assert entries_named(ctx, "G-wide") == []
 
       # The pending grant was spent as every refused exchange spends it.
-      assert {:error, :unknown_state} = OAuthGrant.complete(state, "code", pending.redirect_uri)
+      assert {:error, :unknown_state} =
+               OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
 
       view = idp_entry!(ctx, "G-rewide", %{"note" => "kept"})
       {:ok, _} = Arca.VaultStorage.set_status(Sanctum.Context.actor(ctx), view.id, "needs_reauth")
@@ -995,7 +999,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       {state, pending} = mint_pending!(ctx, existing_target(entry, @scopes))
 
       assert {:error, :scopes_not_requested} =
-               OAuthGrant.complete(state, "code", pending.redirect_uri)
+               OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
 
       {after_entry, payload} = unseal!(view.id, ctx.athanor_id)
       assert after_entry.payload_rev == entry.payload_rev
@@ -1075,7 +1079,10 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       {state, pending} = mint_pending!(ctx, existing_target(entry, wide))
-      assert {:ok, %{rebound: true}} = OAuthGrant.complete(state, "code", pending.redirect_uri)
+
+      assert {:ok, %{rebound: true}} =
+               OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
+
       assert row!(ctx, entry).binding_digest != entry.binding_digest
 
       release!(lock)
@@ -1365,7 +1372,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
     id = Prima.UUID7.generate_id("vlt")
     aad = CipherAAD.vault_entry(ctx.athanor_id, id, hint)
     {:ok, json} = Payload.encode_material(%{}, bundle)
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
 
     binding = %{
       provider_hint: hint,
@@ -1419,7 +1426,13 @@ defmodule Sanctum.Vault.OAuthGrantTest do
 
     leader =
       spawn(fn ->
-        {:ok, _} = Registry.register(Sanctum.OAuth.RefreshRegistry, key, :leader)
+        {:ok, _} =
+          Registry.register(
+            Sanctum.OAuth.RefreshRegistry,
+            {ctx.instance.id, key},
+            ctx.instance.activation
+          )
+
         send(test, {:leading, self()})
 
         receive do
@@ -1459,7 +1472,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
     row = row || row!(ctx, entry)
     aad = CipherAAD.vault_entry(ctx.athanor_id, entry.id, row.provider_hint)
     {:ok, json} = Payload.encode_material(%{}, bundle)
-    {:ok, sealed} = Sanctum.Cipher.encrypt(json, aad)
+    {:ok, sealed} = Sanctum.Cipher.encrypt(ctx.instance, json, aad)
     {:ok, digest} = Sanctum.VaultReader.binding_digest(Map.merge(row, changes))
 
     {:ok, _} =

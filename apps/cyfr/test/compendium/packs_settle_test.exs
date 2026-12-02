@@ -38,7 +38,7 @@ defmodule Compendium.PacksSettleTest do
 
     base = Path.join(System.tmp_dir!(), "packs_settle_#{System.unique_integer([:positive])}")
     seed = Path.join(base, "seed")
-    Prima.Test.Env.put_app_env(:arca, :base_path, Path.join(base, "data"))
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
     Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
 
     on_exit(fn ->

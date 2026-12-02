@@ -3,7 +3,7 @@
 
 defmodule Sanctum.EstablishBoundaryTest do
   @moduledoc """
-  `Sanctum.Caller.establish/2` is the only builder of an authenticated
+  `Sanctum.Caller.establish/3` is the only builder of an authenticated
   context from a credential. Mechanically: every place code gives
   `authenticated` the value `true` is one of the enumerated sites, and
   the credential recipes — a session load, an API key's context and a
@@ -19,15 +19,15 @@ defmodule Sanctum.EstablishBoundaryTest do
   # Every file that builds an authenticated context, with its site count
   # and what each site is.
   @sites %{
-    # The recipes `establish/2` runs in place, a frame credential and a
-    # webhook row; and `establish_device/2`: a paired device
+    # The recipes `establish/3` runs in place, a frame credential and a
+    # webhook row; and `establish_device/3`: a paired device
     # `Sanctum.DeviceCerts`, its one caller, verified.
     "apps/sanctum/lib/sanctum/caller.ex" => 3,
-    # `Session.load/1`, the session recipe `establish/2` calls.
+    # `Session.load/2`, the session recipe `establish/3` calls.
     "apps/sanctum/lib/sanctum/session.ex" => 1,
-    # `ApiKey.context_from_metadata/1`, the key recipe `establish/2` calls.
+    # `ApiKey.context_from_metadata/2`, the key recipe `establish/3` calls.
     "apps/sanctum/lib/sanctum/api_key.ex" => 1,
-    # `Context.internal/1`: the server's own tasks; no credential.
+    # `Context.internal/2`: the server's own tasks; no credential.
     "apps/sanctum/lib/sanctum/context.ex" => 1,
     # The context a tincture invocation runs under, derived from an
     # already established caller's, or the public identity.
@@ -35,7 +35,7 @@ defmodule Sanctum.EstablishBoundaryTest do
     # `Provisioning`'s person context: the server filling an admitted
     # person's athanor with their pull credential; no credential of its own.
     "apps/sanctum/lib/sanctum/provisioning.ex" => 1,
-    # `Tenancy.continuation/3`: the person-shaped context a recovered
+    # `Tenancy.continuation/4`: the person-shaped context a recovered
     # turn continues under, rebuilt from the turn's rows and refused when
     # the person is denied, or the athanor is not theirs or is archived.
     "apps/sanctum/lib/sanctum/tenancy.ex" => 1,
@@ -201,7 +201,7 @@ defmodule Sanctum.EstablishBoundaryTest do
 
            #{Enum.map_join(Enum.sort(new_sites), "\n", &"  #{&1}")}
 
-           A credential becomes a context through `Sanctum.Caller.establish/2`
+           A credential becomes a context through `Sanctum.Caller.establish/3`
            alone. A site that is not a credential (the server's own work)
            belongs in this test's roster, with a comment saying what it is.
            """
@@ -269,16 +269,16 @@ defmodule Sanctum.EstablishBoundaryTest do
     assert authenticated_sets(Code.string_to_quoted!(planted)) == set
   end
 
-  test "a paired device's verifier builds no context: establish_device/2 builds it" do
+  test "a paired device's verifier builds no context: establish_device/3 builds it" do
     file = "apps/sanctum/lib/sanctum/device_certs.ex"
     lines = Enum.map(SourceTree.code_lines(Path.join(@root, file)), &elem(&1, 0))
 
     refute Enum.any?(lines, &Regex.match?(~r/\bContext\.build\(|%Context\{[^}]*\|/, &1)),
            "#{file} builds or rewrites a context; it verifies, then calls " <>
-             "Sanctum.Caller.establish_device/2"
+             "Sanctum.Caller.establish_device/3"
   end
 
-  test "establish_device/2 has one call site, in Sanctum.DeviceCerts" do
+  test "establish_device/3 has one call site, in Sanctum.DeviceCerts" do
     calls =
       for {rel, lines} <- code_lines(builder_paths()),
           line <- lines,
@@ -287,20 +287,21 @@ defmodule Sanctum.EstablishBoundaryTest do
           do: rel
 
     assert calls == ["apps/sanctum/lib/sanctum/device_certs.ex"],
-           "establish_device/2 is Sanctum.DeviceCerts' alone, called once: #{inspect(calls)}"
+           "establish_device/3 is Sanctum.DeviceCerts' alone, called once: #{inspect(calls)}"
   end
 
-  test "no Host module can reach establish_device/2: Host's export roster refuses it" do
+  test "no Host module can reach establish_device/3: Host's export roster refuses it" do
     # The Host's calls into Sanctum are held to its export roster, and the
     # device branch is not on it.
-    refute {:establish_device, 2} in Map.get(Cyfr.Boundaries.sanctum_exports(), "Sanctum.Caller")
+    refute {:establish_device, 3} in Map.get(Cyfr.Boundaries.sanctum_exports(), "Sanctum.Caller")
 
-    assert Cyfr.Boundaries.sanctum_export_violations([{"Sanctum.Caller", :establish_device, 2}]) ==
-             ["Sanctum.Caller.establish_device/2"]
+    assert Cyfr.Boundaries.sanctum_export_violations([
+             {"Sanctum.Caller", :establish_device, 3}
+           ]) == ["Sanctum.Caller.establish_device/3"]
   end
 
-  test "establish/2 takes no device credential: made-up rows open nothing" do
-    # A Host module handing `establish/2` rows of its own gets no
+  test "establish/3 takes no device credential: made-up rows open nothing" do
+    # A Host module handing `establish/3` rows of its own gets no
     # authenticated device context back: no clause takes a device row.
     user_id = Prima.UUID7.generate_id("usr")
     athanor_id = Prima.UUID7.generate_id("ath")
@@ -320,9 +321,11 @@ defmodule Sanctum.EstablishBoundaryTest do
       platform_admin: true
     }
 
-    # Called through `apply/3`, since no clause of `establish/2` takes it
+    # Called through `apply/3`, since no clause of `establish/3` takes it
     # and the compiler says so.
-    for args <- [[{:device, forged}], [{:device, forged}, []]] do
+    instance = Arca.Test.SuiteBoot.instance()
+
+    for args <- [[instance, {:device, forged}], [instance, {:device, forged}, []]] do
       assert_raise FunctionClauseError, fn -> apply(Sanctum.Caller, :establish, args) end
     end
   end

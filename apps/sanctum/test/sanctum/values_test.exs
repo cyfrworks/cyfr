@@ -12,7 +12,7 @@ defmodule Sanctum.ValuesTest do
 
   alias Sanctum.Cipher
 
-  @aad %{purpose: "values_test", athanor_id: "ath_values"}
+  @aad %{purpose: :vault_entry, athanor: "ath_values", name: "ve_values", sub: "values"}
 
   # An opening of a CYFR of its own, its values handed over and taken back
   # when the test ends.

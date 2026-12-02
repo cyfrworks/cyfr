@@ -89,10 +89,17 @@ defmodule Arca.ActorStandingDriftTest do
   end
 
   defp run(verifier, grant) do
-    {:ok, verifier.verify(grant)}
+    {:ok, verify(verifier, grant)}
   rescue
     error -> {:raised, error.__struct__}
   end
+
+  # Sanctum's verifier is the suite CYFR's; the arca stand-in reads the
+  # suite's CYFR itself.
+  defp verify(Sanctum.ExecutionStanding, grant),
+    do: Sanctum.ExecutionStanding.verify(Arca.Test.SuiteBoot.instance(), grant)
+
+  defp verify(verifier, grant), do: verifier.verify(grant)
 
   defp grant(athanor_id, generation) do
     {:ok, grant} = Prima.ExecutionGrant.new(athanor_id, generation)
@@ -101,7 +108,7 @@ defmodule Arca.ActorStandingDriftTest do
 
   defp standing(athanor) do
     {:ok, row} =
-      Arca.ExecutionStanding.current(Prima.Actor.in_athanor(athanor.id), athanor.id)
+      Arca.ExecutionStanding.current(Arca.Test.Actor.in_athanor(athanor.id), athanor.id)
 
     row
   end
@@ -110,7 +117,7 @@ defmodule Arca.ActorStandingDriftTest do
 
   defp athanor! do
     {:ok, athanor} =
-      Athanors.create(%{
+      Athanors.create(Arca.Test.SuiteBoot.instance(), %{
         name: "Drift",
         slug: "drift-#{System.unique_integer([:positive])}",
         owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),

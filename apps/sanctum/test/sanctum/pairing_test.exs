@@ -25,6 +25,8 @@ defmodule Sanctum.PairingTest do
   @token String.duplicate("6a", 32)
   @source "198.51.100.20"
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   @sensitive [
     :credential_entry,
     :credential_issuance,
@@ -65,7 +67,13 @@ defmodule Sanctum.PairingTest do
   defp ctx(attrs) do
     Context.build(
       Map.merge(
-        %{user_id: "usr_pair", athanor_id: "ath_pair", authenticated: true, permissions: [:*]},
+        %{
+          instance: instance(),
+          user_id: "usr_pair",
+          athanor_id: "ath_pair",
+          authenticated: true,
+          permissions: [:*]
+        },
         Map.new(attrs)
       )
     )
@@ -76,6 +84,7 @@ defmodule Sanctum.PairingTest do
   defp session_ctx!(%{user: user, certificate: certificate}, entry \\ :loopback) do
     built =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         provider: "passkey",
         athanor_id: certificate.athanor,
@@ -84,10 +93,10 @@ defmodule Sanctum.PairingTest do
         authenticated: true
       )
 
-    {:ok, session} = Sanctum.TestContext.create_session(built, Sanctum.address(entry))
+    {:ok, session} = Sanctum.TestContext.create_session(built, Sanctum.address(instance(), entry))
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(session.token,
+      Sanctum.Caller.establish(instance(), session.token,
         focus: certificate.athanor,
         refresh: false,
         entry: entry
@@ -120,6 +129,7 @@ defmodule Sanctum.PairingTest do
   defp renewing!(device, challenge) do
     {:ok, ctx} =
       DeviceCerts.verify_connect(
+        instance(),
         %{
           client_id: device.client_id,
           certificate: device.certificate,
@@ -168,10 +178,13 @@ defmodule Sanctum.PairingTest do
     {:ok, binding, opts} = Sanctum.SignIn.binding(device_ctx)
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:confirm, binding, [ctx: device_ctx, ref: ref] ++ opts)
+      Sanctum.SignIn.request(instance(), :confirm, binding, [ctx: device_ctx, ref: ref] ++ opts)
 
     {:ok, %{purpose: :confirm, ref: ^ref}} =
-      Sanctum.SignIn.answer(Devices.answer(request, by.key), binding, ref: ref, entry: :loopback)
+      Sanctum.SignIn.answer(instance(), Devices.answer(request, by.key), binding,
+        ref: ref,
+        entry: :loopback
+      )
 
     %{session_ctx | confirmation_id: id}
   end
@@ -236,7 +249,7 @@ defmodule Sanctum.PairingTest do
         ctx(auth_method: :scheduled),
         ctx(auth_method: :system),
         ctx(auth_method: :session, anonymous: true),
-        Context.build(%{auth_method: :session, authenticated: false})
+        Context.build(%{instance: instance(), auth_method: :session, authenticated: false})
       ]
 
       for context <- nobody,
@@ -349,11 +362,9 @@ defmodule Sanctum.PairingTest do
         Arca.PendingConfirmations.get(Context.actor(session_ctx), Prima.Confirmation.ref(id))
 
       {:ok, home} =
-        Prima.Identity.Encoding.canonical_home(
-          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-        )
+        Prima.Identity.Encoding.canonical_home(Sanctum.private_address(instance()))
 
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance(), session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{
                "home" => home,
@@ -382,11 +393,9 @@ defmodule Sanctum.PairingTest do
         Arca.PendingConfirmations.get(Context.actor(session_ctx), Prima.Confirmation.ref(id))
 
       {:ok, home} =
-        Prima.Identity.Encoding.canonical_home(
-          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-        )
+        Prima.Identity.Encoding.canonical_home(Sanctum.private_address(instance()))
 
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance(), session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{
                "home" => home,
@@ -438,7 +447,7 @@ defmodule Sanctum.PairingTest do
 
       account = DirectoryServer.add_device!(dir.dir, account)
       other = Devices.admitted!(account, List.last(account.devices))
-      assert other.certificate.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      assert other.certificate.audience == Sanctum.private_address(instance())
       change = &Pairing.remove(&1, device.client_id)
 
       {:error, {:confirmation_required, %{id: id}}} = change.(session_ctx)
@@ -454,12 +463,12 @@ defmodule Sanctum.PairingTest do
       {:ok, binding, opts} = Sanctum.SignIn.binding(device_ctx)
 
       {:ok, %{request: request}} =
-        Sanctum.SignIn.request(:confirm, binding, [ctx: device_ctx, ref: ref] ++ opts)
+        Sanctum.SignIn.request(instance(), :confirm, binding, [ctx: device_ctx, ref: ref] ++ opts)
 
-      assert request.audience == Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+      assert request.audience == Sanctum.private_address(instance())
 
       assert {:ok, %{purpose: :confirm, ref: ^ref}} =
-               Sanctum.SignIn.answer(Devices.answer(request, other.key), binding,
+               Sanctum.SignIn.answer(instance(), Devices.answer(request, other.key), binding,
                  ref: ref,
                  entry: :loopback
                )
@@ -507,6 +516,7 @@ defmodule Sanctum.PairingTest do
 
       assert {:error, :removed_here} =
                Sanctum.DeviceUnlock.admit(
+                 instance(),
                  client_id,
                  Devices.answer(request, device.key),
                  :loopback,
@@ -623,11 +633,9 @@ defmodule Sanctum.PairingTest do
         )
 
       {:ok, home} =
-        Prima.Identity.Encoding.canonical_home(
-          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-        )
+        Prima.Identity.Encoding.canonical_home(Sanctum.private_address(instance()))
 
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance(), session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{
                "home" => home,

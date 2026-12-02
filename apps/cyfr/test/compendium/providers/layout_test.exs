@@ -24,11 +24,9 @@ defmodule Compendium.Providers.LayoutTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     base = Path.join(System.tmp_dir!(), "layout_tool_#{System.unique_integer([:positive])}")
-    prev = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     on_exit(fn ->
-      if prev, do: Application.put_env(:arca, :base_path, prev)
       File.rm_rf!(base)
     end)
 

@@ -30,6 +30,8 @@ defmodule Sanctum.LinkPairingTest do
 
   @token String.duplicate("6b", 32)
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   setup_all do
     %{tls: DirectoryServer.tls()}
   end
@@ -39,14 +41,14 @@ defmodule Sanctum.LinkPairingTest do
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
-    on_exit(fn -> Link.changed_all() end)
+    on_exit(fn -> Link.changed_all(instance()) end)
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
     Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token, exposure: :public})
     Arca.Repo.delete_all(User)
-    Link.changed_all()
+    Link.changed_all(instance())
 
     account = DirectoryServer.account!(dir.dir, dir.url)
     device = Devices.admitted!(account, List.last(account.devices), {:setup, @token})
@@ -65,6 +67,7 @@ defmodule Sanctum.LinkPairingTest do
   defp session_ctx!(%{user: user, certificate: certificate}) do
     built =
       Context.build(
+        instance: instance(),
         user_id: user.id,
         provider: "passkey",
         athanor_id: certificate.athanor,
@@ -73,10 +76,11 @@ defmodule Sanctum.LinkPairingTest do
         authenticated: true
       )
 
-    {:ok, session} = Sanctum.TestContext.create_session(built, Sanctum.address(:loopback))
+    {:ok, session} =
+      Sanctum.TestContext.create_session(built, Sanctum.address(instance(), :loopback))
 
     {:ok, session_ctx} =
-      Sanctum.Caller.establish(session.token,
+      Sanctum.Caller.establish(instance(), session.token,
         focus: certificate.athanor,
         refresh: false,
         entry: :loopback
@@ -100,10 +104,13 @@ defmodule Sanctum.LinkPairingTest do
     {:ok, binding, opts} = Sanctum.SignIn.binding(device_ctx)
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:confirm, binding, [ctx: device_ctx, ref: ref] ++ opts)
+      Sanctum.SignIn.request(instance(), :confirm, binding, [ctx: device_ctx, ref: ref] ++ opts)
 
     {:ok, %{purpose: :confirm, ref: ^ref}} =
-      Sanctum.SignIn.answer(Devices.answer(request, by.key), binding, ref: ref, entry: :loopback)
+      Sanctum.SignIn.answer(instance(), Devices.answer(request, by.key), binding,
+        ref: ref,
+        entry: :loopback
+      )
 
     %{session_ctx | confirmation_id: id}
   end
@@ -117,7 +124,7 @@ defmodule Sanctum.LinkPairingTest do
         tunnel_key: key()
       })
 
-    :ok = Link.changed([row.source_id])
+    :ok = Link.changed(instance(), [row.source_id])
     Map.put(row, :peer, row.source_id)
   end
 
@@ -153,14 +160,18 @@ defmodule Sanctum.LinkPairingTest do
     |> Enum.sort()
   end
 
-  # The pending requests of `peers` given the code `code`.
+  # The pending requests of `peers` given the code `code`, among the ones
+  # the link keeps for this opening.
   defp coded!(peers, code) do
+    %Prima.Instance{id: id} = instance()
+
     :sys.replace_state(Link, fn state ->
-      update_in(state.pending, fn pending ->
-        Map.new(pending, fn
-          {peer, {at, order, held}} ->
-            {peer, {at, order, if(peer in peers, do: code, else: held)}}
-        end)
+      update_in(state.pending[id], fn {activation, pending} ->
+        {activation,
+         Map.new(pending, fn
+           {peer, {at, order, held}} ->
+             {peer, {at, order, if(peer in peers, do: code, else: held)}}
+         end)}
       end)
     end)
 
@@ -174,7 +185,7 @@ defmodule Sanctum.LinkPairingTest do
 
     pid =
       spawn(fn ->
-        :ok = Link.track(peer, self())
+        :ok = Link.track(instance(), peer, self())
         send(test, {:tracked, self()})
         receive do: (:never -> :ok)
       end)
@@ -188,11 +199,14 @@ defmodule Sanctum.LinkPairingTest do
   # installation `peer`: the session's token.
   defp signed_in!(account, peer) do
     binding = {:browser, "csrf-" <> peer}
-    {:ok, %{request: request}} = Sanctum.SignIn.request(:sign_in, binding, entry: :tunnel)
+
+    {:ok, %{request: request}} =
+      Sanctum.SignIn.request(instance(), :sign_in, binding, entry: :tunnel)
+
     answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
 
     {:ok, %{purpose: :sign_in, session_token: token}} =
-      Sanctum.SignIn.answer(answer, binding, entry: :tunnel, peer: peer)
+      Sanctum.SignIn.answer(instance(), answer, binding, entry: :tunnel, peer: peer)
 
     token
   end
@@ -243,18 +257,16 @@ defmodule Sanctum.LinkPairingTest do
 
       # Asked, nothing is written: the key does not stand yet.
       assert installs(device.user.id) == []
-      assert Link.reach(peer) == :refused
+      assert Link.reach(instance(), peer) == :refused
 
       # The record shows the installation's code, which the person compares.
       {:ok, record} =
         Arca.PendingConfirmations.get(Context.actor(session_ctx), Prima.Confirmation.ref(id))
 
       {:ok, home} =
-        Prima.Identity.Encoding.canonical_home(
-          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
-        )
+        Prima.Identity.Encoding.canonical_home(Sanctum.private_address(instance()))
 
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(instance(), session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{
                "home" => home,
@@ -268,7 +280,7 @@ defmodule Sanctum.LinkPairingTest do
 
       assert {row.source_kind, row.source_id, row.standing} == {"install", peer, "active"}
       assert installs(device.user.id) == [{key, peer, "active"}]
-      assert Link.reach(peer) == {:standing, row.id}
+      assert Link.reach(instance(), peer) == {:standing, row.id}
     end
   end
 
@@ -278,8 +290,8 @@ defmodule Sanctum.LinkPairingTest do
       session_ctx: session_ctx
     } do
       [typed, other] = [hex(key()), hex(key())]
-      refute Link.admit(typed)
-      refute Link.admit(other)
+      refute Link.admit(instance(), typed)
+      refute Link.admit(instance(), other)
 
       assert {:ok, %{request: request, check: check}} =
                Pairing.resolve(session_ctx, Link.code(typed).code)
@@ -291,9 +303,9 @@ defmodule Sanctum.LinkPairingTest do
       assert row.source_id == typed
 
       assert installs(device.user.id) == [{Base.decode16!(typed, case: :lower), typed, "active"}]
-      assert Link.reach(typed) == {:standing, row.id}
-      assert Link.reach(other) == :refused
-      refute Link.admit(other)
+      assert Link.reach(instance(), typed) == {:standing, row.id}
+      assert Link.reach(instance(), other) == :refused
+      refute Link.admit(instance(), other)
     end
 
     test "with no pending match approves nothing", %{device: device, session_ctx: session_ctx} do
@@ -311,7 +323,7 @@ defmodule Sanctum.LinkPairingTest do
          %{device: device, session_ctx: session_ctx} do
       [first, later, dropped] = [hex(key()), hex(key()), hex(key())]
       code = Link.code(first).code
-      refute Link.admit(first)
+      refute Link.admit(instance(), first)
 
       {:ok, %{request: request}} = Pairing.resolve(session_ctx, code)
       proven = device_proven!(session_ctx, device, &Pairing.approve(&1, request))
@@ -320,15 +332,15 @@ defmodule Sanctum.LinkPairingTest do
       # shares its code, and a later key now holds the code. No two keys'
       # digests share a code in practice: the kept requests are given it,
       # as the server keeps a request's code.
-      refute Link.admit(dropped)
+      refute Link.admit(instance(), dropped)
       coded!([dropped], code)
 
-      assert Link.resolve(code) == {:error, :ambiguous}
-      assert Link.resolve(code) == {:error, :no_match}
+      assert Link.resolve(instance(), code) == {:error, :ambiguous}
+      assert Link.resolve(instance(), code) == {:error, :no_match}
 
-      refute Link.admit(later)
+      refute Link.admit(instance(), later)
       coded!([later], code)
-      assert Link.resolve(code) == {:ok, later}
+      assert Link.resolve(instance(), code) == {:ok, later}
 
       # The confirmation names the first key's whole request: the later
       # key's is asked afresh, and nothing is written for it.
@@ -340,8 +352,8 @@ defmodule Sanctum.LinkPairingTest do
       assert {:ok, row} = Pairing.approve(proven, request)
       assert row.source_id == first
       assert installs(device.user.id) == [{Base.decode16!(first, case: :lower), first, "active"}]
-      assert Link.reach(first) == {:standing, row.id}
-      assert Link.reach(later) == :refused
+      assert Link.reach(instance(), first) == {:standing, row.id}
+      assert Link.reach(instance(), later) == :refused
     end
   end
 
@@ -380,7 +392,7 @@ defmodule Sanctum.LinkPairingTest do
       {:ok, row} = device_confirmed!(session_ctx, device, approve)
       assert device_confirmed!(session_ctx, device, approve) == {:error, :install_listed}
       assert installs(device.user.id) == [{key, peer, "active"}]
-      assert Link.reach(peer) == {:standing, row.id}
+      assert Link.reach(instance(), peer) == {:standing, row.id}
     end
 
     test "a removed key is refused removed until it is allowed again, and is then approved " <>
@@ -396,7 +408,7 @@ defmodule Sanctum.LinkPairingTest do
 
       assert device_confirmed!(session_ctx, device, approve) == {:error, :install_removed}
       assert installs(device.user.id) == [{key, peer, "removed"}]
-      assert Link.reach(peer) == :refused
+      assert Link.reach(instance(), peer) == :refused
 
       {:ok, %{standing: "revoked"}} =
         device_confirmed!(session_ctx, device, &Pairing.allow_again(&1, row.id))
@@ -404,7 +416,7 @@ defmodule Sanctum.LinkPairingTest do
       assert {:ok, again} = device_confirmed!(session_ctx, device, approve)
       assert again.id != row.id
       assert installs(device.user.id) == [{key, peer, "revoked"}, {key, peer, "active"}]
-      assert Link.reach(peer) == {:standing, again.id}
+      assert Link.reach(instance(), peer) == {:standing, again.id}
     end
   end
 
@@ -447,10 +459,10 @@ defmodule Sanctum.LinkPairingTest do
       assert Process.alive?(socket_b)
 
       assert session_vias(device.user.id) == [b.id]
-      assert Sanctum.Session.load(token_a) == {:error, :invalid_session}
+      assert Sanctum.Session.load(instance(), token_a) == {:error, :invalid_session}
 
       assert {:ok, %{user_id: user_id, session_via: via}} =
-               Sanctum.Caller.establish(token_b,
+               Sanctum.Caller.establish(instance(), token_b,
                  focus: session_ctx.athanor_id,
                  refresh: false,
                  entry: :tunnel,
@@ -458,8 +470,8 @@ defmodule Sanctum.LinkPairingTest do
                )
 
       assert {user_id, via} == {device.user.id, b.id}
-      assert Link.reach(a.peer) == :refused
-      assert Link.reach(b.peer) == {:standing, b.id}
+      assert Link.reach(instance(), a.peer) == :refused
+      assert Link.reach(instance(), b.peer) == {:standing, b.id}
     end
 
     # A device key used through two installations has a certificate from
@@ -480,9 +492,9 @@ defmodule Sanctum.LinkPairingTest do
       ctx_a = tunnel_ctx!(via_a, a.peer)
       ctx_b = tunnel_ctx!(via_b, b.peer)
       %{ticket: ticket_a, session_id: session_a} = unlocked!(ctx_a, key)
-      {:ok, _a} = DeviceUnlock.redeem(ticket_a, :tunnel, a.peer)
+      {:ok, _a} = DeviceUnlock.redeem(instance(), ticket_a, :tunnel, a.peer)
       %{ticket: ticket_b, session_id: session_b} = unlocked!(ctx_b, key)
-      {:ok, _b} = DeviceUnlock.redeem(ticket_b, :tunnel, b.peer)
+      {:ok, _b} = DeviceUnlock.redeem(instance(), ticket_b, :tunnel, b.peer)
       assert session_vias(device.user.id) == Enum.sort([a.id, b.id])
 
       assert {:ok, %{standing: "removed"}} =
@@ -532,7 +544,10 @@ defmodule Sanctum.LinkPairingTest do
         DirectoryServer.remove_key!(dir.dir, account, Prima.Identity.Key.kid(passkey.pub))
 
       aged!(account.identifier)
-      assert {:ok, %{head_hash: head}} = Sanctum.IdentityFreshness.fresh?(account.identifier)
+
+      assert {:ok, %{head_hash: head}} =
+               Sanctum.IdentityFreshness.fresh?(instance(), account.identifier)
+
       assert head == DirectoryServer.head(account)
 
       assert certificates(client_id) == Enum.sort([{a.id, "revoked"}, {b.id, "revoked"}])
@@ -544,8 +559,8 @@ defmodule Sanctum.LinkPairingTest do
                {Base.decode16!(b.peer, case: :lower), b.peer, "active"}
              ]
 
-      assert Link.reach(a.peer) == {:standing, a.id}
-      assert Link.reach(b.peer) == {:standing, b.id}
+      assert Link.reach(instance(), a.peer) == {:standing, a.id}
+      assert Link.reach(instance(), b.peer) == {:standing, b.id}
 
       # The account's key that stays, the first device's, is untouched.
       assert client_standing(device.client_id) == "active"
@@ -573,16 +588,19 @@ defmodule Sanctum.LinkPairingTest do
       client = Enum.find(rows, &(&1.id == device.client_id))
 
       {:ok, %{head_hash: head}} =
-        Arca.PersonIdentities.get(Prima.Actor.system(), device.user.id)
+        Arca.PersonIdentities.get(Prima.Actor.system(instance()), device.user.id)
 
       before = certificates(client.id)
 
-      assert DeviceCerts.issue(client, head, :tunnel, a.id) == {:error, :not_standing}
-      assert DeviceCerts.issue(client, head, :tunnel, :none) == {:error, :not_standing}
+      assert DeviceCerts.issue(instance(), client, head, :tunnel, a.id) == {:error, :not_standing}
+
+      assert DeviceCerts.issue(instance(), client, head, :tunnel, :none) ==
+               {:error, :not_standing}
+
       assert certificates(client.id) == before
 
       # Through a standing installation it is issued, and records it.
-      assert {:ok, _certificate} = DeviceCerts.issue(client, head, :tunnel, b.id)
+      assert {:ok, _certificate} = DeviceCerts.issue(instance(), client, head, :tunnel, b.id)
       assert certificates(client.id) == Enum.sort([{b.id, "active"} | before])
 
       # A hello of another key of the account, through a peer on no
@@ -591,7 +609,9 @@ defmodule Sanctum.LinkPairingTest do
       {pub, _priv} = other = List.last(account.devices)
       {client_id, request} = Devices.hello!(account, other, nil, Devices.holder(), :tunnel)
 
-      assert DeviceUnlock.admit(client_id, Devices.answer(request, other), :tunnel, hex(key())) ==
+      answer = Devices.answer(request, other)
+
+      assert DeviceUnlock.admit(instance(), client_id, answer, :tunnel, hex(key())) ==
                {:error, :not_standing}
 
       assert Arca.Repo.all(from(c in PairedClient, where: c.device_public_key == ^pub)) == []
@@ -613,11 +633,11 @@ defmodule Sanctum.LinkPairingTest do
 
       # Redeemed through another installation, the ticket is refused and spent.
       %{ticket: ticket} = unlocked!(ctx, key)
-      assert DeviceUnlock.redeem(ticket, :tunnel, b.peer) == {:error, :invalid_ticket}
-      assert DeviceUnlock.redeem(ticket, :tunnel, a.peer) == {:error, :invalid_ticket}
+      assert DeviceUnlock.redeem(instance(), ticket, :tunnel, b.peer) == {:error, :invalid_ticket}
+      assert DeviceUnlock.redeem(instance(), ticket, :tunnel, a.peer) == {:error, :invalid_ticket}
 
       %{ticket: ticket, session_id: session_id} = unlocked!(ctx, key)
-      assert {:ok, %{token: token}} = DeviceUnlock.redeem(ticket, :tunnel, a.peer)
+      assert {:ok, %{token: token}} = DeviceUnlock.redeem(instance(), ticket, :tunnel, a.peer)
       assert %{via: via, client_id: client_id} = Arca.Repo.get(Session, session_id)
       assert {via, client_id} == {a.id, through_a.client_id}
       assert Sanctum.Session.token_hash(token) == Arca.Repo.get(Session, session_id).token_hash

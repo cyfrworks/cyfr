@@ -21,12 +21,12 @@ defmodule Sanctum.RegistryCredentialsTest do
 
   # A row written past the facade: sealed bytes the caller chooses, under
   # the AAD of the key it is stored at unless `aad_slug` says otherwise.
-  defp plant!(%Context{user_id: user_id}, slug, plaintext, aad_slug \\ nil) do
+  defp plant!(%Context{instance: instance, user_id: user_id}, slug, plaintext, aad_slug \\ nil) do
     aad = CipherAAD.registry_token(user_id, @registry, aad_slug || slug)
-    {:ok, ciphertext} = Sanctum.Cipher.encrypt(plaintext, aad)
+    {:ok, ciphertext} = Sanctum.Cipher.encrypt(instance, plaintext, aad)
 
     :ok =
-      Arca.RegistryTokenStorage.put(%{
+      Arca.RegistryTokenStorage.put(instance, %{
         user_id: user_id,
         registry: @registry,
         namespace_slug: slug,
