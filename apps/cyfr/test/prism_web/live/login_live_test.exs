@@ -40,7 +40,7 @@ defmodule PrismWeb.LoginLiveTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Arca.Repo.delete_all(Arca.Schemas.User)
     %{dir: dir}
   end

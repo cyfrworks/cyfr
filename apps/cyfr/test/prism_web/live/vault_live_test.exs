@@ -851,7 +851,7 @@ defmodule PrismWeb.VaultLiveTest do
                  @local_return
              ]
 
-    Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example.com")
+    Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
     {view, _html} = mount_athanor(conn, "/vault")
     browser = Sanctum.Vault.OAuthGrant.redirect_uri(Arca.Test.SuiteBoot.instance())
     assert browser =~ ~r{\Ahttps://cyfr\.example\.com/}
