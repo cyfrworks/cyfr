@@ -17,6 +17,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
     Cyfr.Test.Sandbox.setup!(tags)
 
     ctx = %Context{
+      instance: Arca.Test.SuiteBoot.instance(),
       user_id: "bind_user",
       athanor_id: "ath_test",
       scope: :athanor,
@@ -245,8 +246,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
   describe "write-surface gates" do
     setup %{ctx: ctx} do
       test_path = Path.join(System.tmp_dir!(), "reg_bind_#{:rand.uniform(1_000_000)}")
-      original_base_path = Application.get_env(:arca, :base_path)
-      Application.put_env(:arca, :base_path, test_path)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
 
       admin_ctx = Sanctum.TestContext.local()
 
@@ -258,10 +258,6 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
 
       on_exit(fn ->
         File.rm_rf!(test_path)
-
-        if original_base_path,
-          do: Application.put_env(:arca, :base_path, original_base_path),
-          else: Application.delete_env(:arca, :base_path)
       end)
 
       {:ok, ctx: ctx}
@@ -291,7 +287,7 @@ defmodule Sanctum.Consent.RegistrationBindingTest do
                })
 
       {:ok, row} =
-        Arca.WebhookStorage.get_by_slug(created.slug)
+        Arca.WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), created.slug)
 
       assert row.profile_id == "prof-bind"
     end

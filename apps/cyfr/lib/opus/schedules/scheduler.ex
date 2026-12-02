@@ -558,8 +558,13 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
+  # A CYFR that closed after it was listed has nothing to arm here, and no
+  # retry is asked for it: its next opening arms its rows (`:opened`).
   defp load_schedules(instance, state) do
     case CronSchedule.active_schedules(instance) do
+      {:error, :instance_closed} ->
+        {:ok, state}
+
       {:error, :database_error} ->
         {:error, "storage unavailable", :error}
 
@@ -583,7 +588,8 @@ defmodule Opus.Schedules.Scheduler do
   # A retry's timer reads the row itself within a tick, and is left. The
   # timer of a row gone or paused is dropped. The writer's cast to its own
   # scheduler is the fast path. A pass the store does not answer arms
-  # nothing and drops nothing; the next one looks again.
+  # nothing and drops nothing; the next one looks again. A CYFR closed
+  # since the pass was asked for has nothing to arm.
   defp arm_from_rows(state, instance) do
     case CronSchedule.active_schedules(instance) do
       {:ok, rows} ->
@@ -599,6 +605,9 @@ defmodule Opus.Schedules.Scheduler do
         rows
         |> Enum.reject(&held_to_row?(state.timers[&1.id], &1))
         |> Enum.reduce(state, &load_one_schedule(instance, &1, &2))
+
+      {:error, :instance_closed} ->
+        state
 
       {:error, :database_error} ->
         state
@@ -866,6 +875,10 @@ defmodule Opus.Schedules.Scheduler do
             else: rerun_claimed(occurrence, acc, generation)
         end)
 
+      # Closed since its slot was read: its next opening recovers it.
+      {:error, :instance_closed} ->
+        state
+
       {:error, :database_error} ->
         recover_later(state)
     end
@@ -920,6 +933,10 @@ defmodule Opus.Schedules.Scheduler do
       :held ->
         # A peer took the occurrence between this member's read and its
         # take: theirs to run, and nothing is written here.
+        state
+
+      # Closed since its slot was read: its next opening recovers it.
+      {:error, :instance_closed} ->
         state
 
       {:error, :database_error} ->
@@ -1016,6 +1033,10 @@ defmodule Opus.Schedules.Scheduler do
   defp fire_schedule(instance, schedule_id, state) do
     case CronSchedule.get_for_daemon(instance, schedule_id) do
       {:error, :not_found} ->
+        state
+
+      # Closed since its slot was read: its next opening arms the row.
+      {:error, :instance_closed} ->
         state
 
       {:error, :database_error} ->
@@ -1128,6 +1149,10 @@ defmodule Opus.Schedules.Scheduler do
             # member that lost its slot wrote nothing and recorded no
             # error, and defers as a lost generation does.
             defer_occurrence(instance, schedule.id, state)
+
+          # Closed before the claim reached its file: nothing was claimed.
+          {:error, :instance_closed} ->
+            state
 
           {:error, :database_error} ->
             # The claim's commit may have happened, leaving this member's

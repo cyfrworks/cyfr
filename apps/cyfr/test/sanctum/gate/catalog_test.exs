@@ -226,7 +226,12 @@ defmodule Sanctum.Gate.CatalogTest do
 
   describe "external tool auth gate" do
     test "rejects unauthenticated callers before reaching the external provider" do
-      ctx = Context.build(authenticated: false, permissions: [])
+      ctx =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          permissions: []
+        )
 
       # An auth refusal, never "Unknown tool" — the gate fires first.
       assert {:error,
@@ -244,7 +249,12 @@ defmodule Sanctum.Gate.CatalogTest do
     end
 
     test "unauthenticated caller with a bare unknown name still gets Unknown tool" do
-      ctx = Context.build(authenticated: false, permissions: [])
+      ctx =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          permissions: []
+        )
 
       assert {:error, %Refusal{stage: :admission, message: message}} =
                Sanctum.Gate.call_external("definitely_not_a_tool", ctx, %{})
@@ -597,6 +607,7 @@ defmodule Sanctum.Gate.CatalogTest do
     test "call returns error tuple on missing context fields" do
       # Create a minimal context with nil user_id
       ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new([:*]),
@@ -699,12 +710,12 @@ defmodule Sanctum.Gate.CatalogTest do
 
         # The task registers itself before its handler runs, so the entry is
         # there by the handler's first message.
-        assert :ets.lookup(Sanctum.RunningTasks, "req_tracked") == [{"req_tracked", handler_pid}]
+        assert running_row("req_tracked") == [{"req_tracked", handler_pid}]
 
         # The gate runs the handler under its own task supervisor.
         assert handler_pid in Task.Supervisor.children(Sanctum.Gate.TaskSupervisor)
 
-        assert :ok = Sanctum.RunningTasks.cancel("req_tracked")
+        assert :ok = Sanctum.RunningTasks.cancel(Arca.Test.SuiteBoot.instance(), "req_tracked")
 
         # Killing the handler surfaces to the caller as a typed error rather than
         # taking the dispatcher down with it; the handler had run, and its
@@ -715,7 +726,10 @@ defmodule Sanctum.Gate.CatalogTest do
 
         # A second cancel, once the first one's unregister has run, finds nothing.
         :sys.get_state(Sanctum.RunningTasks)
-        assert {:error, :not_found = gone} = Sanctum.RunningTasks.cancel("req_tracked")
+
+        assert {:error, :not_found = gone} =
+                 Sanctum.RunningTasks.cancel(Arca.Test.SuiteBoot.instance(), "req_tracked")
+
         assert %Prima.Refusal{class: :not_found} = Sanctum.Refusals.classify(gone)
       end)
     end
@@ -742,14 +756,14 @@ defmodule Sanctum.Gate.CatalogTest do
 
         assert_receive {:handler_running, handler_pid}, 5_000
         ref = Process.monitor(handler_pid)
-        assert [{^handle, ^handler_pid}] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
+        assert [{^handle, ^handler_pid}] = handle_row(handle)
 
-        assert :ok = Sanctum.RunningTasks.cancel_handle(handle)
+        assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), handle)
         assert_receive {:DOWN, ^ref, :process, _, :cancelled}, 5_000
         assert_receive {:result, {:error, {:uncertain, "Tool " <> _}}}, 5_000
 
-        assert :ok = Sanctum.RunningTasks.cancel_handle(handle)
-        assert [] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
+        assert :ok = Sanctum.RunningTasks.cancel_handle(Arca.Test.SuiteBoot.instance(), handle)
+        assert [] = handle_row(handle)
       end)
     end
 
@@ -787,8 +801,8 @@ defmodule Sanctum.Gate.CatalogTest do
         assert_receive {:DOWN, ^waiter_ref, :process, ^waiter, _}, 5_000
         assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
         :sys.get_state(Sanctum.RunningTasks)
-        assert [] = :ets.lookup(Sanctum.RunningTasks.Handles, handle)
-        assert [] = :ets.lookup(Sanctum.RunningTasks, ctx.request_id)
+        assert [] = handle_row(handle)
+        assert [] = running_row(ctx.request_id)
       end)
     end
 
@@ -799,7 +813,9 @@ defmodule Sanctum.Gate.CatalogTest do
         Sanctum.Gate.call_external("system", ctx, %{"action" => "status"}, runner: :supervised)
 
       :sys.get_state(Sanctum.RunningTasks)
-      assert {:error, :not_found} = Sanctum.RunningTasks.cancel("req_finished")
+
+      assert {:error, :not_found} =
+               Sanctum.RunningTasks.cancel(Arca.Test.SuiteBoot.instance(), "req_finished")
     end
 
     # The in-process runner: the console and the assistant hold an
@@ -812,7 +828,7 @@ defmodule Sanctum.Gate.CatalogTest do
         args = %{"action" => "block", "release" => true}
         assert {:ok, %{ran_on: pid}} = Sanctum.Gate.call_external(@blocking_tool, ctx, args)
         assert pid == self()
-        assert [] = :ets.lookup(Sanctum.RunningTasks, "req_inline")
+        assert [] = running_row("req_inline")
       end)
     end
 
@@ -893,6 +909,7 @@ defmodule Sanctum.Gate.CatalogTest do
     test "provider crash with nil context field is handled" do
       # Context with potentially problematic nil fields
       ctx = %Context{
+        instance: Arca.Test.SuiteBoot.instance(),
         user_id: nil,
         athanor_id: nil,
         permissions: MapSet.new(),
@@ -1257,13 +1274,21 @@ defmodule Sanctum.Gate.CatalogTest do
 
     test "a refused tools.list is one refused decision" do
       request_id = Prima.UUID7.request_id()
-      ctx = Context.build(authenticated: false, permissions: [], request_id: request_id)
+
+      ctx =
+        Context.build(
+          instance: Arca.Test.SuiteBoot.instance(),
+          authenticated: false,
+          permissions: [],
+          request_id: request_id
+        )
 
       assert {:error, %Refusal{stage: :admission}} =
                Sanctum.Gate.call_external("tools", ctx, %{"action" => "list"})
 
       assert {:ok, [refused]} =
-               Arca.DecisionLog.list_global(%Prima.Actor{platform_admin: true},
+               Arca.DecisionLog.list_global(
+                 %Prima.Actor{instance: Arca.Test.SuiteBoot.instance(), platform_admin: true},
                  request_id: request_id
                )
 
@@ -1348,6 +1373,19 @@ defmodule Sanctum.Gate.CatalogTest do
     assert {:monitored_by, by} = Process.info(pid, :monitored_by)
     assert self() in by
     ref
+  end
+
+  # The running-task rows of the suite's CYFR (keyed by the CYFR's id and
+  # activation, then the request id or the handle), named by that alone.
+  defp running_row(request_id), do: rows(Sanctum.RunningTasks, request_id)
+
+  defp handle_row(handle), do: rows(Sanctum.RunningTasks.Handles, handle)
+
+  defp rows(table, name) do
+    %Prima.Instance{id: id, activation: activation} = Arca.Test.SuiteBoot.instance()
+
+    for {{^id, ^activation, ^name}, value} <- :ets.lookup(table, {id, activation, name}),
+        do: {name, value}
   end
 
   defp following?(name) do

@@ -565,6 +565,8 @@ defmodule Opus.WorkerWatch do
     case JobClaims.read(instance, @kind, id) do
       {:ok, claim} -> {:ok, claim}
       {:error, :not_found} -> {:ok, nil}
+      # Closed since its owner was read: nothing is written for it.
+      {:error, :instance_closed} -> :unavailable
       {:error, :database_error} -> :unavailable
     end
   end
