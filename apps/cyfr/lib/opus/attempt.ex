@@ -409,14 +409,19 @@ defmodule Opus.Attempt do
   end
 
   @doc """
-  The process of the open attempt of `execution_id` in `instance`, or nil:
-  an attempt of another CYFR, or of another opening of this one, is none.
+  The live process of the open attempt of `execution_id` in `instance`, or
+  nil: an attempt of another CYFR, or of another opening of this one, is
+  none, and so is one that has exited, which the registry may still list
+  until it has handled the exit.
   """
   @spec whereis(Prima.Instance.t(), String.t()) :: pid() | nil
   def whereis(%Prima.Instance{} = instance, execution_id) when is_binary(execution_id) do
     case Registry.lookup(@registry, execution_id) do
-      [{pid, {registered, _attempt}}] -> if Prima.Instance.same?(registered, instance), do: pid
-      [] -> nil
+      [{pid, {registered, _attempt}}] ->
+        if Prima.Instance.same?(registered, instance) and Process.alive?(pid), do: pid
+
+      [] ->
+        nil
     end
   end
 
