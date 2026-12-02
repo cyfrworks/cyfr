@@ -193,10 +193,9 @@ defmodule Opus.AttemptMaskingTest do
 
     assert Enum.map(emitted(live), & &1["text"]) == ["held "]
 
-    # The lapse ended the row under the runner's claim and the attempt
-    # stopped: with no live attempt of the run in any CYFR, its next call
-    # is lost.
-    assert %{"error" => "lost"} = push(fixture, %{"type" => "note"})
+    # The lapse ended the row under the runner's claim: its next call is
+    # answered ended.
+    assert %{"error" => "ended"} = push(fixture, %{"type" => "note"})
 
     # Its row lapses, with the lapse's sentence and nothing it held.
     row = Arca.Repo.get!(Arca.Schemas.Execution, fixture.execution_id)
