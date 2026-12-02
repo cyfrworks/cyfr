@@ -1571,11 +1571,11 @@ defmodule Aqua.Loop do
 
   # A call that waits, with a post its turn has not read as it starts
   # (`early?/2`), is woken at once: the gate decides it first, and answers
-  # it early only once its handler waits (`Aqua.Ops.wake_call/2`).
+  # it early only once its handler waits (`Aqua.Ops.wake_call/1`).
   defp collect(state, pending, running, cap) when map_size(running) < cap and pending != [] do
     [item | rest] = pending
     task = Aqua.Loop.Worker.async(fn -> run_one(state, item) end)
-    if early?(state, item), do: Aqua.Ops.wake_call(ctx(state).instance, task.pid)
+    if early?(state, item), do: Aqua.Ops.wake_call(task.pid)
     collect(state, rest, Map.put(running, task.ref, %{item: item, task: task}), cap)
   end
 
@@ -1615,7 +1615,7 @@ defmodule Aqua.Loop do
       {:moved, ^turn_id} ->
         for {_ref, %{item: item, task: task}} <- running,
             early?(state, item),
-            do: Aqua.Ops.wake_call(ctx(state).instance, task.pid)
+            do: Aqua.Ops.wake_call(task.pid)
 
         state |> owe() |> collect(pending, running, cap)
 
@@ -2715,7 +2715,7 @@ defmodule Aqua.Loop do
   # was handed while one of its asks was open, which it reads only with
   # its asks' results (P9), so it counts until every ask open then has
   # answered. Such a call has no effect to undo and is woken: the gate
-  # answers it early once its handler waits (`Aqua.Ops.wake_call/2`). A
+  # answers it early once its handler waits (`Aqua.Ops.wake_call/1`). A
   # call that does work is never woken, whatever arrives.
   defp early?(%State{} = state, item),
     do: waits?(item) and (Tape.steer_pending?(guest(state), state.turn) or unread_post?(state))

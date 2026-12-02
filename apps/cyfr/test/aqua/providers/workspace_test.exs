@@ -96,7 +96,12 @@ defmodule Aqua.Providers.WorkspaceTest do
   end
 
   defp provisioned(ctx),
-    do: Sanctum.Provisioning.provision(Process.get({__MODULE__, :athanor, ctx.athanor_id}), ctx)
+    do:
+      Sanctum.Provisioning.provision(
+        ctx.instance,
+        Process.get({__MODULE__, :athanor, ctx.athanor_id}),
+        ctx
+      )
 
   defp script!(items), do: start_supervised!({ScriptedWorker, ref: @model, script: items})
 

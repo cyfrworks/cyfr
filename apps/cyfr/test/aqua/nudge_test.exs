@@ -49,7 +49,9 @@ defmodule Aqua.NudgeTest do
     Cyfr.Test.SeedBundle.lay!(~w(openai files http))
     Cyfr.Test.Sandbox.stop_work_on_exit()
 
-    {:ok, %{provisioned_at: %DateTime{}}} = Sanctum.Provisioning.provision(athanor, ctx)
+    {:ok, %{provisioned_at: %DateTime{}}} =
+      Sanctum.Provisioning.provision(ctx.instance, athanor, ctx)
+
     Sanctum.Test.ConsentFixtures.bind_key!(ctx, @model, %{"OPENAI_API_KEY" => "sk-test"})
     ScriptedWorker.fresh_limits!(ctx, [@model, "r:local.files", "r:local.http"])
 

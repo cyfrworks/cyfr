@@ -84,7 +84,7 @@ defmodule Aqua.Providers.ThreadsTest do
         },
         reservation: %{budget_id: budget.id, cap: budget.cap},
         grant: Cyfr.Test.AttemptFixtures.grant(ctx.athanor_id),
-        verify: &Sanctum.ExecutionStanding.verify/1
+        verify: &Sanctum.ExecutionStanding.verify(Instances.a(), &1)
       )
 
     {:ok, _turn} =
