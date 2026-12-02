@@ -88,13 +88,12 @@ defmodule Arca.JobClaims do
   again. Recording is an act of evidence, so it lands while the identity
   that would record it is still the row's, lease or no lease.
 
-  `detail` is that evidence, and it is what a successor inherits: the
-  worker watch's consecutive misses and the worker boot it last heard, a
-  sweep's cursor. It is written in the same conditional statement as the
-  rest, never in a second one, so a takeover racing it either loses or
-  finds it whole. The worker watch is why `record/3` does not renew: a
-  miss must raise its count without extending the lease, or an owner that
-  cannot reach a worker keeps the watch through its own misses.
+  `detail` is that evidence, and it is what a successor inherits: a
+  sweep's cursor, a count of failures. It is written in the same
+  conditional statement as the rest, never in a second one, so a takeover
+  racing it either loses or finds it whole. `record/3` does not renew: a
+  failure must be counted without extending the lease, or an owner that
+  cannot do its job keeps the claim through its own failures.
 
   The bytes of `detail` are the job's own business. This module carries
   them and compares nothing in them.
