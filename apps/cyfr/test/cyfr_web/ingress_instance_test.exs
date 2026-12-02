@@ -810,7 +810,13 @@ defmodule CyfrWeb.IngressInstanceTest do
       {live, live_socket} =
         in_socket_process(fn -> CyfrWeb.LiveSocket.connect(%{}, %Phoenix.Socket{}, served) end)
 
-      assert {:ok, %Phoenix.Socket{assigns: %{instance: ^instance}}} = live
+      # Its views take their CYFR from the socket's connect info, which
+      # LiveView builds them from.
+      assert {:ok,
+              %Phoenix.Socket{
+                assigns: %{instance: ^instance},
+                private: %{connect_info: %{instance: ^instance}}
+              }} = live
 
       {device, device_socket} = in_socket_process(fn -> device_connect(served) end)
       assert {:ok, %{instance: ^instance}} = device
