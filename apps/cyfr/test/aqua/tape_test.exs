@@ -11,6 +11,8 @@ defmodule Aqua.TapeTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Tape
   alias Arca.ThreadStorage, as: Threads
   alias Cyfr.Bus.ThreadEvent
@@ -20,13 +22,14 @@ defmodule Aqua.TapeTest do
     Sanctum.TestContext.athanor!()
     ctx = Sanctum.TestContext.local(:prism)
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Aqua.Runner.subscribe(thread.id, ctx.athanor_id)
+    :ok = Aqua.Runner.subscribe(Instances.a(), thread.id, ctx.athanor_id)
     {:ok, ctx: ctx, thread: thread}
   end
 
   defp root!(ctx, turn) do
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_tape_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",

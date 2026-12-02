@@ -109,10 +109,10 @@ defmodule Aqua.Runner.Admission do
       ctx.athanor_id != athanor_id ->
         {:error, :not_member}
 
-      not Athanors.active?(athanor_id) ->
+      not Athanors.active?(ctx.instance, athanor_id) ->
         {:error, :archived}
 
-      not Users.own_athanor?(user_id, athanor_id) ->
+      not Users.own_athanor?(ctx.instance, user_id, athanor_id) ->
         {:error, :not_member}
 
       true ->

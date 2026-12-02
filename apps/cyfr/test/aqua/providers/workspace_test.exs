@@ -53,6 +53,8 @@ defmodule Aqua.Providers.WorkspaceTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
@@ -115,7 +117,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
   defp rows(ctx, thread_id), do: Threads.messages(actor(ctx), thread_id)
   defp thread(ctx, id), do: elem(Threads.get(actor(ctx), id), 1)
-  defp drain(ctx), do: Crew.drain(ctx.athanor_id)
+  defp drain(ctx), do: Crew.drain(Instances.a(), ctx.athanor_id)
 
   defp records(ctx, kind) do
     {:ok, records} = Arca.Outbox.pending(actor(ctx), "crew_delivery", kind)
@@ -289,7 +291,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   defp dying_try(fun) do
     {answer, _log} =
       ExUnit.CaptureLog.with_log(fn ->
-        Prima.Test.Env.with_app_env(:arca, :storage_adapter, __MODULE__.DyingCopy, fun)
+        Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.DyingCopy, fun)
       end)
 
     answer
@@ -300,7 +302,7 @@ defmodule Aqua.Providers.WorkspaceTest do
   defp lost_database(fun) do
     {answer, _log} =
       ExUnit.CaptureLog.with_log(fn ->
-        Prima.Test.Env.with_app_env(:arca, :storage_adapter, __MODULE__.LostDatabase, fun)
+        Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.LostDatabase, fun)
       end)
 
     answer
@@ -535,7 +537,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       %{turn_id: turn_id} = Enum.find(rows(ctx, workspace.id), &(&1.id == opening.id))
       await_status(ctx, turn_id, "completed")
 
-      mark = Aqua.Reader.mark(workspace.id)
+      mark = Aqua.Reader.mark(Instances.a(), workspace.id)
       [first] = chats(@model)
 
       assert [%{"role" => "user", "content" => [%{"text" => text} | _]}] =
@@ -827,7 +829,7 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       # Nothing woke the consumer; its tick delivers the report.
       [record] = records(ctx, "workspace_report")
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       assert {:ok, "applied"} = outcome(ctx, record)
 
       {:ok, today} = Aqua.Day.current(ctx)
@@ -850,7 +852,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       # workspace thread's turn read through its opening.
       assert read_threads(ctx, daily_turn) == Enum.sort([daily.id, workspace.id])
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       assert [_once] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
     end
 
@@ -866,7 +868,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       {:ok, _} = Tape.report_workspace(ctx, turn, "done", %{summary: "Full moon tonight."})
       stop!(ctx, turn)
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
       [%{turn_id: daily_turn}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
       await_status(ctx, daily_turn, "completed")
@@ -879,19 +881,19 @@ defmodule Aqua.Providers.WorkspaceTest do
     test "a report delivered after midnight lands on the new day's daily thread",
          %{ctx: ctx, daily: daily} do
       script!([reply("Working."), reply("Your report arrived.")])
-      :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @west})
+      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
       workspace = open!(ctx, daily)
       turn = turn!(ctx, workspace.id)
       {:ok, _} = Tape.report_workspace(ctx, turn, "done", %{summary: "Done."})
       stop!(ctx, turn)
       {:ok, before} = Aqua.Day.current(ctx)
 
-      :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @east})
+      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @east})
       {:ok, after_midnight} = Aqua.Day.current(ctx)
       assert after_midnight.id != before.id
 
       [record] = records(ctx, "workspace_report")
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       assert {:ok, "applied"} = outcome(ctx, record)
 
       assert [%{kind: "report"}] =
@@ -952,7 +954,7 @@ defmodule Aqua.Providers.WorkspaceTest do
         })
 
       stop!(ctx, turn)
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
       [report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
       [copied] = Aqua.Attachments.refs_of(report)
@@ -1001,7 +1003,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       assert thread(ctx, workspace.id).workspace_state == "done"
 
       # The person reads two reports on the daily thread, in order.
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
 
       assert ["First done", "Second done"] =
@@ -1013,7 +1015,7 @@ defmodule Aqua.Providers.WorkspaceTest do
     # across midnight.
     test "a report tried again after midnight discards what a try that died copied, behind 200 more recently active daily threads",
          %{ctx: ctx, daily: daily} do
-      :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @west})
+      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @west})
       record = charted!(ctx, daily)
       id = Crew.report_id(record)
       {:ok, earlier} = Aqua.Day.current(ctx)
@@ -1040,11 +1042,11 @@ defmodule Aqua.Providers.WorkspaceTest do
 
       {200, _} = Arca.Repo.insert_all(Arca.Schemas.Thread, rows)
 
-      :ok = Aqua.put_reading(ctx.user_id, %{"time_zone" => @east})
+      :ok = Aqua.put_reading(Instances.a(), ctx.user_id, %{"time_zone" => @east})
       {:ok, today} = Aqua.Day.current(ctx)
       assert today.id != earlier.id
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       assert {:ok, "applied"} = outcome(ctx, record)
       assert [%{id: ^id} = report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
       assert [_one] = Aqua.Attachments.refs_of(report)
@@ -1082,7 +1084,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       {:ok, today} = Aqua.Day.current(ctx)
       assert today.id != earlier.id
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       assert {:ok, "applied"} = outcome(ctx, record)
       assert [%{id: ^id}] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
       assert copies(ctx, earlier.id, id) == []
@@ -1118,7 +1120,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       id = Crew.report_id(record)
       {:ok, [_residue]} = Aqua.Attachments.copy(ctx, today.id, id, [png])
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       assert {:ok, "applied"} = outcome(ctx, record)
       [report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
       assert report.id == id
@@ -1203,7 +1205,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       stop!(ctx, reporter)
       assert read_threads(ctx, reporter.id) == []
 
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       {:ok, today} = Aqua.Day.current(ctx)
       [report] = Enum.filter(rows(ctx, today.id), &(&1.kind == "report"))
       assert [%{"read_threads" => ["thr_moon"]}] = Aqua.Attachments.refs_of(report)
@@ -1262,7 +1264,7 @@ defmodule Aqua.Providers.WorkspaceTest do
       # Its queued deliveries deliver nothing, each receipted once.
       [opening_record] = records(ctx, "workspace_open")
       [report_record] = records(ctx, "workspace_report")
-      assert %{} = Crew.drain_all()
+      assert %{} = Crew.drain_all(Instances.a())
       assert {:ok, "refused"} = outcome(ctx, opening_record)
       assert {:ok, "refused"} = outcome(ctx, report_record)
       {:ok, today} = Aqua.Day.current(ctx)

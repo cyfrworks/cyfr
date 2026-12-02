@@ -13,6 +13,7 @@ defmodule Aqua.Runner.RecoveryPolicyTest do
 
   alias Aqua.Runner.RecoveryPolicy
   alias Aqua.Tape
+  alias Cyfr.Test.Instances
 
   setup tags do
     Cyfr.Test.Sandbox.setup!(tags)
@@ -32,6 +33,7 @@ defmodule Aqua.Runner.RecoveryPolicyTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_policy_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",

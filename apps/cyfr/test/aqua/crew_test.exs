@@ -28,6 +28,8 @@ defmodule Aqua.CrewTest do
 
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   import Ecto.Query, only: [from: 2]
   import Phoenix.ConnTest, only: [get: 2, response: 2]
 
@@ -84,7 +86,7 @@ defmodule Aqua.CrewTest do
     member!(ctx, "planner")
 
     {:ok, room} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-    :ok = Runner.subscribe(room.id, ctx.athanor_id)
+    :ok = Runner.subscribe(Instances.a(), room.id, ctx.athanor_id)
     {:ok, ctx: ctx, room: room}
   end
 
@@ -107,7 +109,7 @@ defmodule Aqua.CrewTest do
 
   defp actor(ctx), do: Sanctum.Context.actor(ctx)
 
-  defp drain(ctx), do: Crew.drain(ctx.athanor_id)
+  defp drain(ctx), do: Crew.drain(Instances.a(), ctx.athanor_id)
   defp refs_of(row), do: Aqua.Attachments.refs_of(row)
 
   defp pending(ctx, kind) do
@@ -211,7 +213,7 @@ defmodule Aqua.CrewTest do
         turn: %{agent: child.agent, requested_by: ctx.user_id}
       })
 
-    {:ok, _pid} = Runner.ensure(child.id, ctx.athanor_id)
+    {:ok, _pid} = Runner.ensure(Instances.a(), child.id, ctx.athanor_id)
     turn.id
   end
 
@@ -1020,7 +1022,7 @@ defmodule Aqua.CrewTest do
     ScriptedWorker.fresh_limits!(other, [@model, "r:local.files", "r:local.http"])
     member!(other, "planner")
     {:ok, their_room} = Arca.Test.Days.thread(Sanctum.Context.actor(other))
-    :ok = Runner.subscribe(their_room.id, other.athanor_id)
+    :ok = Runner.subscribe(Instances.a(), their_room.id, other.athanor_id)
 
     {:ok, [ours]} = Arca.ConsentStorage.profiles(actor(ctx), "agent:local.aqua")
     {:ok, [theirs]} = Arca.ConsentStorage.profiles(actor(other), "agent:local.aqua")
@@ -1401,7 +1403,7 @@ defmodule Aqua.CrewTest do
     assert [_ | _] = params["tools"]
 
     [opening, context] = String.split(params["system"], @context, parts: 2)
-    assert opening == briefing(Aqua.Reader.mark(child.id))
+    assert opening == briefing(Aqua.Reader.mark(Instances.a(), child.id))
     assert context =~ scroll_list(ctx)
     refute params["system"] =~ "folder"
     refute params["system"] =~ "plan the move"
@@ -1430,7 +1432,7 @@ defmodule Aqua.CrewTest do
     assert %{"provider-tools" => ["web_search"], "system" => system} = request_of(chat)
 
     assert [opening, _context] = String.split(system, @context, parts: 2)
-    assert opening == briefing(Aqua.Reader.mark(child.id)) <> @searches
+    assert opening == briefing(Aqua.Reader.mark(Instances.a(), child.id)) <> @searches
   end
 
   test "a request committed by a runner that died before it broadcast is delivered by the tick",
@@ -1438,14 +1440,14 @@ defmodule Aqua.CrewTest do
     script!([reply("done here"), reply("noted")])
     request = soul_request!(ctx, room, "planner", "check the logs")
 
-    assert %{} = Map.new(Crew.drain_all())
+    assert %{} = Map.new(Crew.drain_all(Instances.a()))
     assert {:ok, "applied"} = outcome(ctx, "message", request.id)
 
     child = child!(ctx, room, "planner")
     await_status(ctx, delivered_turn(ctx, child, request.id), "completed")
 
     # The reply to the soul's request opens the soul's turn on the room.
-    assert %{} = Crew.drain_all()
+    assert %{} = Crew.drain_all(Instances.a())
     reply = Enum.find(rows(ctx, room.id), &(&1.reply_to == request.id))
     assert %{sent_by: "planner", addressee: "aqua", outcome: "done", turn_id: soul} = reply
     await_status(ctx, soul, "completed")
@@ -1551,7 +1553,7 @@ defmodule Aqua.CrewTest do
     child = child!(ctx, room, "planner")
     await_status(ctx, delivered_turn(ctx, child, request.id), "completed")
 
-    mark = Aqua.Reader.mark(child.id)
+    mark = Aqua.Reader.mark(Instances.a(), child.id)
     assert [chat] = member_chats(ctx, "planner")
     assert [%{"role" => "user", "content" => [%{"text" => text}]}] = request_of(chat)["messages"]
 
@@ -1656,7 +1658,7 @@ defmodule Aqua.CrewTest do
         name <- ["mine:half-a", "mine:half-b"],
         do: %{"name" => name, "body" => String.duplicate("a", 70_000)}
       )
-      |> Aqua.Reader.scrolls(Aqua.Reader.token())
+      |> Aqua.Reader.scrolls(Aqua.Reader.token(Instances.a()))
       |> byte_size()
 
     asks = [
@@ -1795,7 +1797,7 @@ defmodule Aqua.CrewTest do
     queued = delivered_turn(ctx, child, soul.id)
     assert queued != opened
     assert delivered_turn(ctx, child, also) == opened
-    assert %{running: true, queued: 1} = Runner.state(child.id, ctx.athanor_id)
+    assert %{running: true, queued: 1} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
 
     send(worker, :continue)
     await_status(ctx, opened, "completed")
@@ -1845,7 +1847,7 @@ defmodule Aqua.CrewTest do
     assert queued != running
     assert {:ok, %{status: "accepted", request_id: request_id}} = Tape.turn(ctx, queued)
     assert request_id == second.id
-    assert %{running: true, queued: 1} = Runner.state(child.id, ctx.athanor_id)
+    assert %{running: true, queued: 1} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
 
     send(worker, :continue)
     for id <- [running, queued], do: await_status(ctx, id, "completed")
@@ -1868,7 +1870,7 @@ defmodule Aqua.CrewTest do
 
     {waiting, [last]} = Enum.split(asks, 8)
     assert {:ok, %{"pending" => 1}} = drain(ctx)
-    assert %{running: true, queued: 8} = Runner.state(child.id, ctx.athanor_id)
+    assert %{running: true, queued: 8} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
     assert :none = outcome(ctx, "message", last)
     assert delivered_turn(ctx, child, last) == nil
     for id <- waiting, do: assert({:ok, "applied"} = outcome(ctx, "message", id))
@@ -2151,8 +2153,12 @@ defmodule Aqua.CrewTest do
         from(e in Arca.Schemas.Execution, where: e.athanor_id == ^ctx.athanor_id, select: e.id)
       )
 
-    assert :ok = Runner.stop_cancelled(cancelled)
-    wait_until(fn -> Enum.all?(executions, &is_nil(Opus.Attempt.whereis(&1))) end, 30_000)
+    assert :ok = Runner.stop_cancelled(Instances.a(), cancelled)
+
+    wait_until(
+      fn -> Enum.all?(executions, &is_nil(Opus.Attempt.whereis(Instances.a(), &1))) end,
+      30_000
+    )
 
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     assert %{status: "answered"} = row(ctx, request.id)
@@ -2175,7 +2181,7 @@ defmodule Aqua.CrewTest do
     assert_receive {:scripted_probe, _call, _}, 60_000
     child = child!(ctx, room, "planner")
     turn_id = delivered_turn(ctx, child, request.id)
-    runner = Runner.whereis(child.id)
+    runner = Runner.whereis(Instances.a(), child.id)
     %{live: %{task: %Aqua.Loop.Worker.Handle{pid: loop}}} = :sys.get_state(runner)
     {:ok, turn} = Tape.turn(ctx, turn_id)
     {:ok, steps} = Tape.steps(ctx, turn)
@@ -2190,10 +2196,10 @@ defmodule Aqua.CrewTest do
     # cancel stops it.
     claimer =
       spawn(fn ->
-        :ok = Sanctum.RunningTasks.claim(handle)
+        :ok = Sanctum.RunningTasks.claim(Instances.a(), handle)
 
         Task.Supervisor.async_nolink(Sanctum.Gate.TaskSupervisor, fn ->
-          :ok = Sanctum.RunningTasks.register_handle(handle, self())
+          :ok = Sanctum.RunningTasks.register_handle(Instances.a(), handle, self())
           send(test, {:handler_registered, self()})
           Process.sleep(:infinity)
         end)
@@ -2203,8 +2209,8 @@ defmodule Aqua.CrewTest do
 
     on_exit(fn ->
       Process.exit(claimer, :kill)
-      Aqua.Ops.cancel_call(handle)
-      Aqua.Ops.release_call(handle)
+      Aqua.Ops.cancel_call(Instances.a(), handle)
+      Aqua.Ops.release_call(Instances.a(), handle)
     end)
 
     assert_receive {:handler_registered, handler}, 5_000
@@ -2220,24 +2226,18 @@ defmodule Aqua.CrewTest do
     assert_receive {:DOWN, ^handler_ref, :process, ^handler, :cancelled}, 5_000
     assert_receive {:DOWN, ^loop_ref, :process, ^loop, _}, 5_000
     assert {:ok, %{status: "cancelled"}} = Tape.turn(ctx, turn_id)
-    assert %{running: false} = Runner.state(child.id, ctx.athanor_id)
+    assert %{running: false} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
     assert [%{snapshot: %{"outcome" => "cancelled"}}] = replies_of(ctx, turn_id)
   end
 
-  @slot_keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot},
-    {Arca.ControlPlane, :declared}
-  ]
-
   # This member holds a real slot, its lease row in the case's sandbox;
-  # each process-wide value it changes is given back after the case,
-  # registered before it changes (`Prima.Test.Env`).
+  # what the suite's opening cached is given back after the case,
+  # registered before it changes (`Cyfr.Test.Lease`).
   defp hold_slot! do
     node = "node-#{System.unique_integer([:positive])}"
-    for key <- @slot_keys, do: Prima.Test.Env.erase_persistent_term(key)
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    Cyfr.Test.Lease.keep!()
+    :ok = Arca.ControlPlane.reset(Instances.a())
+    {:ok, slot} = Arca.ControlPlane.take(Instances.a(), node, 60_000)
     slot
   end
 
@@ -2249,7 +2249,7 @@ defmodule Aqua.CrewTest do
       from(l in Arca.Schemas.Lease, where: l.node == ^slot.node)
       |> Arca.Repo.update_all(set: [lease_until: ~U[2000-01-01 00:00:00.000000Z]])
 
-    assert Arca.ControlPlane.held?()
+    assert Arca.ControlPlane.held?(Instances.a())
   end
 
   describe "the person's Stop in a member's thread" do
@@ -2309,7 +2309,7 @@ defmodule Aqua.CrewTest do
       second = soul_request!(ctx, room, "planner", "second job")
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       queued = delivered_turn(ctx, child, second.id)
-      assert %{running: true, queued: 1} = Runner.state(child.id, ctx.athanor_id)
+      assert %{running: true, queued: 1} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
 
       assert :ok = Runner.stop_turn(ctx, child.id)
 
@@ -2318,7 +2318,7 @@ defmodule Aqua.CrewTest do
         assert %{status: "expired"} = row(ctx, request.id)
       end
 
-      assert %{running: false, queued: 0} = Runner.state(child.id, ctx.athanor_id)
+      assert %{running: false, queued: 0} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
       assert {:ok, %{"applied" => 2}} = drain(ctx)
       room_rows = rows(ctx, room.id)
 
@@ -2342,7 +2342,9 @@ defmodule Aqua.CrewTest do
       await_status(ctx, delivered_turn(ctx, child, first.id), "completed")
       assert {:ok, %{"applied" => 1}} = drain(ctx)
       assert_receive {:scripted_probe, _, _}, 60_000
-      assert %{running: true, turn_id: live} = Runner.state(room.id, ctx.athanor_id)
+
+      assert %{running: true, turn_id: live} =
+               Runner.state(Instances.a(), room.id, ctx.athanor_id)
 
       {second, same_child, _} = held_job!(ctx, room, "second job")
       assert same_child.id == child.id
@@ -2488,7 +2490,7 @@ defmodule Aqua.CrewTest do
       |> Sanctum.ClientIp.put_ingress(:loopback)
       |> Plug.Test.init_test_session(%{CyfrWeb.SignInResponse.session_key() => session.token})
 
-    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+    {:ok, athanor} = Sanctum.Tenancy.Athanors.get(Instances.a(), ctx.athanor_id)
     [ref] = refs_of(delivered)
 
     picture =
@@ -2561,7 +2563,7 @@ defmodule Aqua.CrewTest do
 
     _request = filed_request!(ctx, room, "what is this?", message_id, refs)
 
-    Prima.Test.Env.with_app_env(:arca, :storage_adapter, __MODULE__.ReadOutage, fn ->
+    Prima.Test.Env.with_app_env(:arca, :test_storage_adapter, __MODULE__.ReadOutage, fn ->
       assert {:ok, outcome} = drain(ctx)
       refute Map.has_key?(outcome, "refused")
       assert [_waits] = pending(ctx, "crew_request")
@@ -2759,7 +2761,9 @@ defmodule Aqua.CrewTest do
     script!([reply("taken over")])
     request = soul_request!(ctx, room, "planner", "go")
 
-    {:ok, _} = Arca.JobClaims.claim("crew_delivery", ctx.athanor_id, "boot_dead", 60_000)
+    {:ok, _} =
+      Arca.JobClaims.claim(Instances.a(), "crew_delivery", ctx.athanor_id, "boot_dead", 60_000)
+
     assert :busy = drain(ctx)
 
     past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
@@ -2774,7 +2778,10 @@ defmodule Aqua.CrewTest do
 
     assert {:ok, %{"applied" => 1}} = drain(ctx)
     assert {:ok, "applied"} = outcome(ctx, "message", request.id)
-    assert {:ok, %{owner: owner}} = Arca.JobClaims.read("crew_delivery", ctx.athanor_id)
+
+    assert {:ok, %{owner: owner}} =
+             Arca.JobClaims.read(Instances.a(), "crew_delivery", ctx.athanor_id)
+
     assert owner == activation()
   end
 
@@ -3107,7 +3114,7 @@ defmodule Aqua.CrewTest do
         |> Arca.Repo.update_all(set: [{field, past}])
       end
 
-      refute Map.has_key?(Map.get(Aqua.Nudge.tick(), ctx.athanor_id, %{}), "opened")
+      refute Map.has_key?(Map.get(Aqua.Nudge.tick(Instances.a()), ctx.athanor_id, %{}), "opened")
       refute Enum.any?(rows(ctx, workspace.id), &(&1.kind == "nudge"))
       assert Enum.map(room_turns(ctx, workspace), & &1.id) == [aqua]
     end
@@ -3175,7 +3182,7 @@ defmodule Aqua.CrewTest do
       await_status(ctx, member, "cancelled")
       assert %{status: "expired"} = row(ctx, request.id)
       assert replies_of(ctx, member) == []
-      assert %{running: false} = Runner.state(child.id, ctx.athanor_id)
+      assert %{running: false} = Runner.state(Instances.a(), child.id, ctx.athanor_id)
       refute Enum.any?(rows(ctx, workspace.id), &(&1.reply_to == request.id))
       assert Enum.map(room_turns(ctx, workspace), & &1.id) == [aqua]
       assert work_state(ctx, workspace.id) == "stopped"
@@ -3457,7 +3464,7 @@ defmodule Aqua.CrewTest do
 
   # The open activation: the lease's owner every claimant names.
   defp activation do
-    {:ok, activation} = Arca.ControlPlane.owner()
+    {:ok, activation} = Arca.ControlPlane.owner(Instances.a())
     activation
   end
 end

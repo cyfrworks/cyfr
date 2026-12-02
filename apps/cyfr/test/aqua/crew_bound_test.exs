@@ -10,6 +10,8 @@ defmodule Aqua.CrewBoundTest do
 
   use ExUnit.Case, async: true
 
+  alias Cyfr.Test.Instances
+
   @bound 131_072
 
   # Many small scrolls whose names and bodies fit the bound, each in its
@@ -20,17 +22,18 @@ defmodule Aqua.CrewBoundTest do
       for n <- 1..1_400,
           do: %{"name" => "s" <> String.pad_leading("#{n}", 4, "0"), "body" => "b", "files" => []}
 
-    framed = scrolls |> Aqua.Reader.scrolls(Aqua.Reader.token()) |> byte_size()
+    framed = scrolls |> Aqua.Reader.scrolls(Aqua.Reader.token(Instances.a())) |> byte_size()
 
     assert Enum.sum(for s <- scrolls, do: byte_size(s["name"]) + byte_size(s["body"])) < @bound
     assert framed > @bound
 
-    assert {:error, {:invalid_argument, refusal}} = Aqua.Crew.within_bound(scrolls, "crew.ask")
+    assert {:error, {:invalid_argument, refusal}} =
+             Aqua.Crew.within_bound(Instances.a(), scrolls, "crew.ask")
 
     assert refusal ==
              "crew.ask: the scrolls named come to #{framed} bytes as the member reads them, " <>
                "more than the 131072 one job carries"
 
-    assert :ok = Aqua.Crew.within_bound(Enum.take(scrolls, 100), "crew.ask")
+    assert :ok = Aqua.Crew.within_bound(Instances.a(), Enum.take(scrolls, 100), "crew.ask")
   end
 end

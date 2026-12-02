@@ -49,20 +49,23 @@ defmodule Aqua.Ops do
   end
 
   @doc "Stop the supervised handler of the in-chain call named by `handle`."
-  @spec cancel_call(term()) :: :ok
-  def cancel_call(handle), do: Sanctum.RunningTasks.cancel_handle(handle)
+  @spec cancel_call(Prima.Instance.t(), term()) :: :ok
+  def cancel_call(%Prima.Instance{} = instance, handle),
+    do: Sanctum.RunningTasks.cancel_handle(instance, handle)
 
   @doc """
-  Wake the call that waits a worker runs (`Sanctum.RunningTasks.wake/1`):
+  Wake the call that waits a worker runs (`Sanctum.RunningTasks.wake/2`):
   the gate answers it early once its handler waits, and a worker running
   no such call, or done, ignores it.
   """
-  @spec wake_call(pid()) :: :ok
-  def wake_call(worker), do: Sanctum.RunningTasks.wake(worker)
+  @spec wake_call(Prima.Instance.t(), pid()) :: :ok
+  def wake_call(%Prima.Instance{} = instance, worker),
+    do: Sanctum.RunningTasks.wake(instance, worker)
 
   @doc "Forget a call's cancellation handle once the loop is done with it."
-  @spec release_call(term()) :: :ok
-  def release_call(handle), do: Sanctum.RunningTasks.release_handle(handle)
+  @spec release_call(Prima.Instance.t(), term()) :: :ok
+  def release_call(%Prima.Instance{} = instance, handle),
+    do: Sanctum.RunningTasks.release_handle(instance, handle)
 
   @doc """
   Whether `tool`/`action` is reviewed as safe to re-dispatch after an

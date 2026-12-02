@@ -18,6 +18,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
 
   alias Aqua.Tape
   alias Cyfr.Test.HTTPStub
+  alias Cyfr.Test.Instances
   alias Cyfr.Test.ScriptedWorker
   alias Sanctum.Consent.Bootstrap
 
@@ -237,6 +238,7 @@ defmodule Aqua.Loop.CatalogReadThreadsTest do
 
     {:ok, %{attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: id,
           reference: "r:local.reader",

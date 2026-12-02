@@ -20,6 +20,8 @@ defmodule Aqua.StreamsTest do
   # athanors they made and assert on what those carry.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Crew.Activity
   alias Aqua.Providers.Thread, as: Provider
   alias Aqua.{Tape, ThreadList}
@@ -37,7 +39,7 @@ defmodule Aqua.StreamsTest do
 
     test_path = Path.join(System.tmp_dir!(), "aqua_streams_#{System.unique_integer([:positive])}")
     # The restore is registered before the change.
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf!(test_path) end)
 
     {:ok, ada: ShareFixtures.person!("Ada"), bob: ShareFixtures.person!("Bob")}
@@ -220,7 +222,7 @@ defmodule Aqua.StreamsTest do
       listen(ada)
       listen(bob)
 
-      {:ok, thread} = SharedThreads.create(ada.user.id, "Trip")
+      {:ok, thread} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
 
       assert %{
                "kind" => "shared",
@@ -233,45 +235,52 @@ defmodule Aqua.StreamsTest do
       bobs_athanor = bob.athanor.id
       refute_receive %ThreadListed{athanor_id: ^bobs_athanor}, 200
 
-      {:ok, :added} = SharedThreads.add(ada.user.id, thread.id, user_id: bob.user.id)
+      {:ok, :added} =
+        SharedThreads.add(Instances.a(), ada.user.id, thread.id, user_id: bob.user.id)
+
       assert %{"people" => ["Ada", "Bob"], "last_activity" => joined} = heard(ada, thread.id)
       assert %{"kind" => "shared", "people" => ["Ada", "Bob"]} = heard(bob, thread.id)
 
-      {:ok, _} = SharedThreads.post(bob.user.id, thread.id, @said)
+      {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, thread.id, @said)
       assert %{"last_activity" => posted} = said = heard(ada, thread.id)
       assert later_or_same?(posted, joined)
       assert %{"last_activity" => ^posted} = heard(bob, thread.id)
       refute inspect(said) =~ @said
 
-      {:ok, _} = SharedThreads.leave(bob.user.id, thread.id)
+      {:ok, _} = SharedThreads.leave(Instances.a(), bob.user.id, thread.id)
       assert %{"kind" => "removed", "id" => id, "title" => nil} = heard(bob, thread.id)
       assert id == thread.id
       assert %{"kind" => "shared", "people" => ["Ada"]} = heard(ada, thread.id)
 
-      {:ok, _} = SharedThreads.archive(ada.user.id, thread.id)
+      {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, thread.id)
       assert %{"kind" => "removed"} = heard(ada, thread.id)
       refute_receive %ThreadListed{}, 200
     end
 
     test "another's post is unread to a person until their own read mark moves, told to them alone",
          %{ada: ada, bob: bob} do
-      {:ok, thread} = SharedThreads.create(ada.user.id, "Trip")
-      {:ok, :added} = SharedThreads.add(ada.user.id, thread.id, user_id: bob.user.id)
+      {:ok, thread} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+
+      {:ok, :added} =
+        SharedThreads.add(Instances.a(), ada.user.id, thread.id, user_id: bob.user.id)
+
       thread_id = thread.id
       listen(ada)
       listen(bob)
-      for person <- [ada, bob], do: :ok = Cyfr.Bus.subscribe_global(changes(person))
 
-      {:ok, _} = SharedThreads.post(bob.user.id, thread.id, @said)
+      for person <- [ada, bob],
+          do: :ok = Cyfr.Bus.subscribe_global(Instances.a(), changes(person))
+
+      {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, thread.id, @said)
       assert %{"unread" => 1} = heard(ada, thread_id)
       assert %{"unread" => 0} = heard(bob, thread_id)
 
-      {:ok, _} = SharedThreads.post(bob.user.id, thread.id, @said)
+      {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, thread.id, @said)
       assert %{"unread" => 2} = heard(ada, thread_id)
       assert %{"unread" => 0} = heard(bob, thread_id)
       flush_changes()
 
-      assert :ok = SharedThreads.mark_read(ada.user.id, thread_id)
+      assert :ok = SharedThreads.mark_read(Instances.a(), ada.user.id, thread_id)
 
       ada_id = ada.user.id
       assert_receive %SharedThreadChanged{kind: :read, user_id: ^ada_id, thread_id: ^thread_id}
@@ -289,7 +298,7 @@ defmodule Aqua.StreamsTest do
       refute_receive %SharedThreadChanged{}, 100
 
       # A mark that stood announces nothing.
-      assert :ok = SharedThreads.mark_read(ada.user.id, thread_id)
+      assert :ok = SharedThreads.mark_read(Instances.a(), ada.user.id, thread_id)
       refute_receive %ThreadListed{}, 200
       refute_receive %SharedThreadChanged{}, 100
     end
@@ -311,7 +320,7 @@ defmodule Aqua.StreamsTest do
       assert is_integer(shared) and shared > 0
       assert is_integer(daily) and daily >= 0
 
-      actor = Prima.Actor.in_athanor(ada.athanor.id)
+      actor = Prima.Actor.in_athanor(Instances.a(), ada.athanor.id)
 
       for event <- events do
         {:ok, last_activity, 0} = DateTime.from_iso8601(event["last_activity"])
@@ -341,8 +350,8 @@ defmodule Aqua.StreamsTest do
 
       {:ok, %{id: own}} = call(ada.ctx, %{"action" => "today"})
       {:ok, _} = say(ada, own, "hello")
-      {:ok, alone} = SharedThreads.create(ada.user.id, "Alone")
-      {:ok, _} = SharedThreads.post(ada.user.id, alone.id, "hi")
+      {:ok, alone} = SharedThreads.create(Instances.a(), ada.user.id, "Alone")
+      {:ok, _} = SharedThreads.post(Instances.a(), ada.user.id, alone.id, "hi")
       {:ok, %{deleted: true}} = call(ada.ctx, %{"action" => "delete", "thread" => own})
 
       refute_receive %ThreadListed{}, 300
@@ -358,7 +367,7 @@ defmodule Aqua.StreamsTest do
       carol = ShareFixtures.person!("Carol")
 
       {:ok, _} =
-        Arca.Users.update(Prima.Actor.system(), carol.user.id, %{
+        Arca.Users.update(Prima.Actor.system(Instances.a()), carol.user.id, %{
           display_name: nil,
           namespace: "carol-#{System.unique_integer([:positive])}"
         })
@@ -370,13 +379,16 @@ defmodule Aqua.StreamsTest do
       done = reported!(ada, "Find flights", "done")
       {:ok, child} = Threads.crew_thread(ada.actor, plans, "planner")
 
-      {:ok, trip} = SharedThreads.create(ada.user.id, "Trip")
-      {:ok, :added} = SharedThreads.add(ada.user.id, trip.id, user_id: bob.user.id)
-      {:ok, :added} = SharedThreads.add(ada.user.id, trip.id, user_id: carol.user.id)
-      {:ok, _} = SharedThreads.post(bob.user.id, trip.id, @said)
+      {:ok, trip} = SharedThreads.create(Instances.a(), ada.user.id, "Trip")
+      {:ok, :added} = SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: bob.user.id)
 
-      {:ok, old} = SharedThreads.create(ada.user.id, "Old")
-      {:ok, _} = SharedThreads.archive(ada.user.id, old.id)
+      {:ok, :added} =
+        SharedThreads.add(Instances.a(), ada.user.id, trip.id, user_id: carol.user.id)
+
+      {:ok, _} = SharedThreads.post(Instances.a(), bob.user.id, trip.id, @said)
+
+      {:ok, old} = SharedThreads.create(Instances.a(), ada.user.id, "Old")
+      {:ok, _} = SharedThreads.archive(Instances.a(), ada.user.id, old.id)
 
       {:ok, %{id: bobs}} = call(bob.ctx, %{"action" => "today"})
 
@@ -827,6 +839,7 @@ defmodule Aqua.StreamsTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_streams_#{n}",
           reference: "agent:local.#{turn.agent}",

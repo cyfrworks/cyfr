@@ -7,6 +7,8 @@ defmodule Aqua.Providers.ThreadsTest do
   # only, marking nothing read and writing nothing.
   use ExUnit.Case, async: false
 
+  alias Cyfr.Test.Instances
+
   alias Aqua.Providers.Thread, as: Tool
   alias Prima.Authority
   alias Prima.Authority.Blob
@@ -19,14 +21,16 @@ defmodule Aqua.Providers.ThreadsTest do
     test_path = Path.join(System.tmp_dir!(), "threads_tool_#{:rand.uniform(1_000_000)}")
     # The restore is registered before the change, so a test killed at its
     # timeout leaves the setting as it found it.
-    Prima.Test.Env.put_app_env(:arca, :base_path, test_path)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_path})
     on_exit(fn -> File.rm_rf!(test_path) end)
 
     reader = Cyfr.Test.ShareFixtures.person!("Rae")
     other = Cyfr.Test.ShareFixtures.person!("Otto")
 
-    {:ok, thread} = SharedThreads.create(reader.user.id, "Plans")
-    {:ok, :added} = SharedThreads.add(reader.user.id, thread.id, user_id: other.user.id)
+    {:ok, thread} = SharedThreads.create(Instances.a(), reader.user.id, "Plans")
+
+    {:ok, :added} =
+      SharedThreads.add(Instances.a(), reader.user.id, thread.id, user_id: other.user.id)
 
     me = %{reader.ctx | origin: :interactive}
 
@@ -43,7 +47,7 @@ defmodule Aqua.Providers.ThreadsTest do
   end
 
   defp say(user_id, thread, text) do
-    {:ok, _message} = SharedThreads.post(user_id, thread.id, text)
+    {:ok, _message} = SharedThreads.post(Instances.a(), user_id, thread.id, text)
     :ok
   end
 
@@ -68,6 +72,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
     {:ok, %{execution: execution, attempt: attempt}} =
       Arca.Execution.admit(
+        Instances.a(),
         %{
           id: "exec_threads_#{System.unique_integer([:positive])}",
           reference: "agent:local.aqua",
@@ -159,10 +164,10 @@ defmodule Aqua.Providers.ThreadsTest do
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
     say(reader, thread, "plan?")
     say(other, thread, "ship friday")
-    {:ok, theirs} = SharedThreads.create(other, "Not mine")
+    {:ok, theirs} = SharedThreads.create(Instances.a(), other, "Not mine")
     say(other, theirs, "secret")
 
-    {:ok, [listing]} = SharedThreads.listed(reader)
+    {:ok, [listing]} = SharedThreads.listed(Instances.a(), reader)
 
     assert threads(me, %{"action" => "list"}, turn) ==
              {:ok,
@@ -185,7 +190,7 @@ defmodule Aqua.Providers.ThreadsTest do
   test "read marks every message past the person's read mark that someone else wrote, and moves no mark",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
     say(other, thread, "seen before")
-    :ok = SharedThreads.mark_read(reader, thread.id)
+    :ok = SharedThreads.mark_read(Instances.a(), reader, thread.id)
     say(other, thread, "ship friday")
     say(reader, thread, "noted")
     say(other, thread, "bring the deck")
@@ -200,7 +205,7 @@ defmodule Aqua.Providers.ThreadsTest do
                     "Otto: seen before\n(unread) Otto: ship friday\nRae: noted\n(unread) Otto: bring the deck"
               }}
 
-    {:ok, [%{unread: 2}]} = SharedThreads.listed(reader)
+    {:ok, [%{unread: 2}]} = SharedThreads.listed(Instances.a(), reader)
   end
 
   # Fires once, in the reading process, after its second read of a seat:
@@ -229,7 +234,7 @@ defmodule Aqua.Providers.ThreadsTest do
     # Once the mark has been read with the lines: the person reads A, and
     # someone else says B. A was unread and B not yet said at that instant.
     act = fn ->
-      :ok = SharedThreads.mark_read(reader, thread.id)
+      :ok = SharedThreads.mark_read(Instances.a(), reader, thread.id)
       say(other, thread, "B")
     end
 
@@ -261,7 +266,7 @@ defmodule Aqua.Providers.ThreadsTest do
   test "an unread message of files alone is counted and named as one",
        %{me: me, other: other, thread: thread, turn: turn} do
     {:ok, _} =
-      SharedThreads.post(other, thread.id, nil, [
+      SharedThreads.post(Instances.a(), other, thread.id, nil, [
         %{filename: "plan.txt", media_type: "text/plain", bytes: "FILE-BYTES"}
       ])
 
@@ -305,7 +310,7 @@ defmodule Aqua.Providers.ThreadsTest do
   test "read takes exactly the threads list names: an archived one is missing",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
     say(other, thread, "before the archive")
-    {:ok, _} = SharedThreads.archive(reader, thread.id)
+    {:ok, _} = SharedThreads.archive(Instances.a(), reader, thread.id)
     thread_id = thread.id
 
     assert threads(me, %{"action" => "list"}, turn) == {:ok, %{count: 0, threads: []}}
@@ -321,7 +326,7 @@ defmodule Aqua.Providers.ThreadsTest do
 
   test "a thread the person holds no seat in, or has left, answers as a missing one",
        %{me: me, reader: reader, other: other, thread: thread, turn: turn} do
-    {:ok, theirs} = SharedThreads.create(other, "Not mine")
+    {:ok, theirs} = SharedThreads.create(Instances.a(), other, "Not mine")
     say(other, theirs, "secret")
     theirs_id = theirs.id
 
@@ -329,7 +334,7 @@ defmodule Aqua.Providers.ThreadsTest do
              {:error, {:not_found, "Thread", theirs_id}}
 
     say(other, thread, "before you left")
-    {:ok, _} = SharedThreads.leave(reader, thread.id)
+    {:ok, _} = SharedThreads.leave(Instances.a(), reader, thread.id)
     thread_id = thread.id
 
     assert threads(me, %{"action" => "read", "thread" => thread_id}, turn) ==
