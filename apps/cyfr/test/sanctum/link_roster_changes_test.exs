@@ -548,6 +548,7 @@ defmodule Sanctum.LinkRosterChangesTest do
            "naming no thread",
          %{first: first} do
       second = person!()
+
       assert {:ok, _marked} =
                Sanctum.Tenancy.Users.mark_platform_admin(instance(), second, first.id)
 

@@ -159,10 +159,12 @@ defmodule Sanctum.LinkSessionsTest do
       {:ok, %{token: token}} = session(user_id, nil)
 
       assert through(token, a.peer) == {:error, :unauthenticated}
+
       assert {:ok, %Context{entry: :loopback}} =
                Caller.establish(instance(), token, entry: :loopback)
 
       warm!()
+
       assert {:ok, %Context{entry: :loopback}} =
                Caller.establish(instance(), token, entry: :loopback)
 

@@ -163,6 +163,7 @@ defmodule Sanctum.ProviderTest do
 
       whoami = fn key_name ->
         {:ok, %{api_key: raw}} = Sanctum.TestContext.create_key(issuer, %{name: key_name})
+
         {:ok, key_ctx} =
           Sanctum.Caller.establish(instance(), {:api_key, raw}, client_ip: "127.0.0.1")
 

@@ -225,6 +225,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
   test "door.resolve rejecting a request on a member whose slot a successor took answers the ownership refusal, and removes nothing",
        %{ops: ops, ctx: ctx, n: n} do
     identifier = "per_" <> Prima.Digest.sha256_hex("resolve-owner-#{n}")
+
     {:ok, :created, request} =
       Sanctum.Door.Store.request(instance(), "identifier", identifier, ops)
 
@@ -280,6 +281,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
        %{ops: ops, ctx: ctx} do
     admin = ctx.(ops, Sanctum.TestContext.athanor_id(), platform_admin: true)
     {:ok, identifier} = Users.identifier(instance(), ops)
+
     {:ok, %{id: own}} =
       Sanctum.Door.Store.allow(instance(), "identifier", identifier, ops, note: "setup")
 
@@ -432,6 +434,7 @@ defmodule Sanctum.Providers.AthanorMemberDoorToolsTest do
     for thread <- [plans, trip] do
       assert {:ok, :added} =
                Sanctum.SharedThreads.add(instance(), alice, thread, identifier: identifier)
+
       assert {:ok, people} = Sanctum.SharedThreads.people(instance(), alice, thread)
       assert %{status: "invited"} = Enum.find(people, &(&1[:identifier] == identifier))
     end

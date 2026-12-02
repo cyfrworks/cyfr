@@ -271,6 +271,7 @@ defmodule Sanctum.ProviderCredentialsTest do
                })
 
       Arca.ControlPlane.record(instance(), :unclaimed)
+
       assert {:error, _missing} =
                ProviderCredentials.fetch_for_oauth(instance(), ctx.athanor_id, "google")
     end

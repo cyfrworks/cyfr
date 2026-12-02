@@ -718,6 +718,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       {state, pending} = mint_pending!(ctx, new_target("Once"))
 
       assert {:ok, _} = OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
+
       assert {:error, :unknown_state} =
                OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
     end
@@ -1078,6 +1079,7 @@ defmodule Sanctum.Vault.OAuthGrantTest do
       ])
 
       {state, pending} = mint_pending!(ctx, existing_target(entry, wide))
+
       assert {:ok, %{rebound: true}} =
                OAuthGrant.complete(instance(), state, "code", pending.redirect_uri)
 

@@ -31,6 +31,7 @@ defmodule Sanctum.Providers.RetiredSignInTest do
         authenticated: false,
         client_ip: "198.51.100.120"
       })
+
     person = Sanctum.TestContext.session!(test_user().user_id)
     before = Arca.Repo.aggregate(Arca.Schemas.Session, :count)
 

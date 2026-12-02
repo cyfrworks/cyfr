@@ -382,6 +382,7 @@ defmodule Sanctum.SessionTest do
       # Over a minute ago: due, and the establish that read it records it, once.
       stale = seen_ago!(session.token, 120)
       assert {:ok, %Context{}, [:seen]} = Session.load_sliding(instance(), session.token)
+
       {:ok, _} =
         Sanctum.Caller.establish(instance(), session.token, refresh: false, entry: :loopback)
 
@@ -488,6 +489,7 @@ defmodule Sanctum.SessionTest do
       # A key lands after the sign-in verified under `verified`, and a
       # refresh here reads it: a session under the old head is refused.
       moved = DirectoryServer.add_device!(dir, account)
+
       assert {:ok, %{head_hash: current}} =
                Sanctum.IdentityFreshness.fresh!(instance(), account.identifier)
 
