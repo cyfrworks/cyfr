@@ -53,7 +53,8 @@ defmodule Opus.Providers.FeedTest do
   @keys [
     {Arca.ControlPlane, :standing},
     {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
+    {Arca.ControlPlane, :slot},
+    {Arca.ControlPlane, :declared}
   ]
 
   setup do
@@ -1216,7 +1217,10 @@ defmodule Opus.Providers.FeedTest do
 
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-feed-tool-#{System.unique_integer([:positive])}"
-    {:ok, slot} = Arca.ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    activation = Arca.Test.SuiteBoot.activation()
+    {:ok, slot} = Arca.ControlPlane.take(node, activation, 60_000)
+    # An opening acts once declared open: admissions and claims ask it.
+    :ok = Arca.ControlPlane.declare_open(activation)
     slot
   end
 
