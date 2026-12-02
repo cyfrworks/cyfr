@@ -7,7 +7,7 @@ defmodule Sanctum.Test.Entries do
 
   The host installs `Compendium.ConsentFacts` at its boot. This suite
   boots Arca and Sanctum alone, and an uninstalled port raises where an
-  athanor is filled (`Sanctum.Consent.Entries.fill/3`), which every
+  athanor is filled (`Sanctum.Consent.Entries.fill/4`), which every
   sign-in asks for. So the suite installs this one when nothing is
   installed: it answers every fact unavailable, as an uninstalled port
   answers them, and fills nothing.
@@ -42,8 +42,8 @@ defmodule Sanctum.Test.Entries do
   def tincture_kind(_ctx, _row), do: unavailable()
 
   @impl true
-  def fill(_athanor, _ctx, "provision"), do: {:error, :unavailable}
-  def fill(_athanor, _ctx, _entry_kind), do: :ok
+  def fill(_instance, _athanor, _ctx, "provision"), do: {:error, :unavailable}
+  def fill(_instance, _athanor, _ctx, _entry_kind), do: :ok
 
   defp unavailable, do: {:error, :entry_facts_unavailable}
 end

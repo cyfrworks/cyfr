@@ -265,7 +265,7 @@ defmodule Sanctum.Test.RegistryStub do
     {:ok, state} = Identity.verify_chain([genesis, Identity.sign(added, recovery_priv)])
 
     {:ok, _row} =
-      Arca.PersonIdentities.create(Prima.Actor.system(), %{
+      Arca.PersonIdentities.create(Prima.Actor.system(Arca.Test.SuiteBoot.instance()), %{
         user_id: user_id,
         identifier: state.identifier,
         directory_url: @directory,
