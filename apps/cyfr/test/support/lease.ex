@@ -12,9 +12,11 @@ defmodule Cyfr.Test.Lease do
     * `held_by_another!/0` — another activation of this CYFR holds the
       lease: the opening the test began under has ended, and no
       activation acts here.
-    * `held_undeclared!/0` — the open opening holds the lease and has not
-      declared itself open (`Arca.ControlPlane.declare_open/1`): a
-      reopening whose checks have not all passed, which does not act yet.
+    * `held_undeclared!/0` — the open opening holds the lease, its row
+      taken in the calling test's sandbox, and has not declared itself
+      open (`Arca.ControlPlane.declare_open/1`): a reopening whose checks
+      have not all passed, which does not act yet, though a write's own
+      slot check passes.
 
   Both change the BEAM's control plane: a test that uses them runs with
   `async: false`.
@@ -33,14 +35,20 @@ defmodule Cyfr.Test.Lease do
   @doc "The open opening holds the lease, undeclared; answers its activation."
   @spec held_undeclared!() :: Prima.Instance.activation()
   def held_undeclared! do
-    {:ok, %Prima.Instance{activation: open}, _target} = Arca.Instance.current()
-    held_by!(open)
+    open = Arca.Test.SuiteBoot.activation()
+    claimant!()
+    node = "node-#{System.unique_integer([:positive])}"
+    {:ok, _slot} = Arca.ControlPlane.take(node, open, 60_000)
     open
   end
 
-  defp held_by!(owner) do
+  defp claimant! do
     for term <- @terms, do: Prima.Test.Env.erase_persistent_term({Arca.ControlPlane, term})
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+  end
+
+  defp held_by!(owner) do
+    claimant!()
 
     :ok =
       Arca.ControlPlane.record_slot(%{
