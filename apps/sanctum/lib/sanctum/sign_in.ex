@@ -537,7 +537,7 @@ defmodule Sanctum.SignIn do
     entry = Map.merge(held, %{request: request, binding: binding})
     lifetime = Prima.SignIn.lifetime_ms()
 
-    with :ok <- Arca.Cache.put(key(instance, request.challenge), entry, lifetime),
+    with :ok <- Sanctum.CyfrCache.put(instance, key(request.challenge), entry, lifetime),
          :ok <- by_nonce(instance, request, lifetime) do
       :ok
     else
@@ -552,15 +552,15 @@ defmodule Sanctum.SignIn do
          %Prima.SignIn{purpose: :registry, registry_request: registry} = request,
          lifetime
        ),
-       do: Arca.Cache.put(nonce_key(instance, registry.nonce), request.challenge, lifetime)
+       do: Sanctum.CyfrCache.put(instance, nonce_key(registry.nonce), request.challenge, lifetime)
 
   defp by_nonce(_instance, _request, _lifetime), do: :ok
 
-  defp key(instance, challenge), do: {instance.id, :sign_in_request, challenge}
-  defp nonce_key(instance, nonce), do: {instance.id, :sign_in_registry_nonce, nonce}
-
-  defp waiting_key(instance, identifier, ref),
-    do: {instance.id, :sign_in_new_passkey, identifier, ref}
+  # Each is a key beside the CYFR's id, held for one opening
+  # (`Sanctum.CyfrCache`).
+  defp key(challenge), do: {:sign_in_request, challenge}
+  defp nonce_key(nonce), do: {:sign_in_registry_nonce, nonce}
+  defp waiting_key(identifier, ref), do: {:sign_in_new_passkey, identifier, ref}
 
   @max_waiting 3
 
@@ -685,11 +685,11 @@ defmodule Sanctum.SignIn do
       asked_at: now
     }
 
-    held = waiting_key(instance, identifier, ref)
+    held = waiting_key(identifier, ref)
 
-    with :ok <- put(held, waiting) do
-      if length(Arca.Cache.match(waiting_key(instance, identifier, :_))) > @max_waiting do
-        Arca.Cache.invalidate(held)
+    with :ok <- put(instance, held, waiting) do
+      if length(Sanctum.CyfrCache.match(instance, waiting_key(identifier, :_))) > @max_waiting do
+        Sanctum.CyfrCache.invalidate(instance, held)
         {:error, :too_many_waiting}
       else
         :ok
@@ -697,8 +697,8 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp put(key, waiting) do
-    case Arca.Cache.put(key, waiting, Prima.SignIn.lifetime_ms()) do
+  defp put(instance, key, waiting) do
+    case Sanctum.CyfrCache.put(instance, key, waiting, Prima.SignIn.lifetime_ms()) do
       :ok -> :ok
       {:error, _unavailable} -> {:error, :unavailable}
     end
@@ -721,8 +721,7 @@ defmodule Sanctum.SignIn do
     with {:ok, identifier} <- account_of(instance, user_id) do
       offered =
         instance
-        |> waiting_key(identifier, ref || :_)
-        |> Arca.Cache.match()
+        |> Sanctum.CyfrCache.match(waiting_key(identifier, ref || :_))
         |> Enum.map(&elem(&1, 1))
 
       listed = if offered == [], do: [], else: listed(instance, identifier)
@@ -748,14 +747,14 @@ defmodule Sanctum.SignIn do
 
   # Taken, so spent on this answer whatever the rest says.
   defp spent(instance, challenge) do
-    case Arca.Cache.take(key(instance, challenge)) do
+    case Sanctum.CyfrCache.take(instance, key(challenge)) do
       {:ok, %{request: %Prima.SignIn{}} = held} -> {:ok, held}
       _miss -> refused(:unknown_challenge)
     end
   end
 
   defp spent_by_nonce(instance, nonce) do
-    case Arca.Cache.take(nonce_key(instance, nonce)) do
+    case Sanctum.CyfrCache.take(instance, nonce_key(nonce)) do
       {:ok, challenge} when is_binary(challenge) -> spent(instance, challenge)
       _miss -> refused(:unknown_challenge)
     end

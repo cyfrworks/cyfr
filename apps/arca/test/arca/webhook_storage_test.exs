@@ -34,7 +34,7 @@ defmodule Arca.WebhookStorageTest do
   describe "create_webhook/1 + get_by_name/2" do
     test "stores and retrieves a webhook", %{athanor_id: athanor_id} do
       attrs = wh_attrs("test-hook", athanor_id)
-      assert :ok = WebhookStorage.create_webhook(attrs)
+      assert :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
 
       assert {:ok, hook} =
                WebhookStorage.get_by_name(Arca.Test.Actor.in_athanor(athanor_id), "test-hook")
@@ -54,26 +54,29 @@ defmodule Arca.WebhookStorageTest do
 
     test "duplicate name returns already_exists", %{athanor_id: athanor_id} do
       attrs = wh_attrs("dup-hook", athanor_id)
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
 
-      assert {:error, :already_exists} = WebhookStorage.create_webhook(attrs)
+      assert {:error, :already_exists} =
+               WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
     end
 
     test "duplicate slug returns already_exists", %{athanor_id: athanor_id} do
       attrs1 = wh_attrs("hook-a", athanor_id)
       attrs2 = wh_attrs("hook-b", athanor_id, %{slug: attrs1.slug})
 
-      :ok = WebhookStorage.create_webhook(attrs1)
-      assert {:error, :already_exists} = WebhookStorage.create_webhook(attrs2)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs1)
+
+      assert {:error, :already_exists} =
+               WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs2)
     end
   end
 
   describe "get_by_slug/1" do
     test "returns webhook regardless of tenant" do
       attrs = wh_attrs("slug-hook", "ath_isolated")
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
 
-      assert {:ok, hook} = WebhookStorage.get_by_slug(attrs.slug)
+      assert {:ok, hook} = WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
       assert hook.name == "slug-hook"
       assert hook.athanor_id == "ath_isolated"
     end
@@ -81,22 +84,32 @@ defmodule Arca.WebhookStorageTest do
     test "returns disabled webhooks too — caller must check :enabled",
          %{athanor_id: athanor_id} do
       attrs = wh_attrs("disabled-hook", athanor_id)
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
       :ok = WebhookStorage.set_disabled(Arca.Test.Actor.in_athanor(athanor_id), "disabled-hook")
 
-      assert {:ok, hook} = WebhookStorage.get_by_slug(attrs.slug)
+      assert {:ok, hook} = WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
       assert hook.enabled == false
     end
 
     test "returns not_found for unknown slug" do
-      assert {:error, :not_found} = WebhookStorage.get_by_slug("wh_does_not_exist")
+      assert {:error, :not_found} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), "wh_does_not_exist")
     end
   end
 
   describe "list_webhooks/3" do
     test "lists enabled webhooks within tenant scope", %{athanor_id: athanor_id} do
-      :ok = WebhookStorage.create_webhook(wh_attrs("list-a", athanor_id))
-      :ok = WebhookStorage.create_webhook(wh_attrs("list-b", athanor_id))
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("list-a", athanor_id)
+        )
+
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("list-b", athanor_id)
+        )
 
       {:ok, hooks} = WebhookStorage.list_webhooks(Arca.Test.Actor.in_athanor(athanor_id))
       names = Enum.map(hooks, & &1.name)
@@ -105,7 +118,12 @@ defmodule Arca.WebhookStorageTest do
     end
 
     test "excludes disabled webhooks", %{athanor_id: athanor_id} do
-      :ok = WebhookStorage.create_webhook(wh_attrs("hidden", athanor_id))
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("hidden", athanor_id)
+        )
+
       :ok = WebhookStorage.set_disabled(Arca.Test.Actor.in_athanor(athanor_id), "hidden")
 
       {:ok, hooks} = WebhookStorage.list_webhooks(Arca.Test.Actor.in_athanor(athanor_id))
@@ -118,7 +136,7 @@ defmodule Arca.WebhookStorageTest do
       athanor_id: athanor_id
     } do
       attrs = wh_attrs("update-me", athanor_id)
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
 
       assert :ok =
                WebhookStorage.update_webhook(
@@ -139,7 +157,11 @@ defmodule Arca.WebhookStorageTest do
     end
 
     test "rejects when no allowed fields provided", %{athanor_id: athanor_id} do
-      :ok = WebhookStorage.create_webhook(wh_attrs("no-fields", athanor_id))
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("no-fields", athanor_id)
+        )
 
       assert {:error, :no_fields} =
                WebhookStorage.update_webhook(
@@ -163,14 +185,15 @@ defmodule Arca.WebhookStorageTest do
     test "soft-disables webhook so list excludes it but slug still resolves",
          %{athanor_id: athanor_id} do
       attrs = wh_attrs("dis", athanor_id)
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
 
       assert :ok = WebhookStorage.set_disabled(Arca.Test.Actor.in_athanor(athanor_id), "dis")
 
       assert {:error, :not_found} =
                WebhookStorage.get_by_name(Arca.Test.Actor.in_athanor(athanor_id), "dis")
 
-      assert {:ok, %{enabled: false}} = WebhookStorage.get_by_slug(attrs.slug)
+      assert {:ok, %{enabled: false}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
     end
 
     test "returns not_found for missing webhook", %{athanor_id: athanor_id} do
@@ -189,22 +212,32 @@ defmodule Arca.WebhookStorageTest do
       done = wh_attrs("all-done", athanor_id)
       kept = wh_attrs("all-kept", athanor_id)
       theirs = wh_attrs("all-theirs", "ath_b")
-      for attrs <- [a, b, done, kept, theirs], do: :ok = WebhookStorage.create_webhook(attrs)
+
+      for attrs <- [a, b, done, kept, theirs],
+          do: :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
+
       :ok = WebhookStorage.set_disabled(actor, "all-done")
 
       ids =
         for attrs <- [a, b, done, theirs] do
-          {:ok, row} = WebhookStorage.get_by_slug(attrs.slug)
+          {:ok, row} = WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
           row.id
         end
 
       assert {:ok, disabled} = WebhookStorage.disable_all(actor, ids)
       assert Enum.sort(disabled) == Enum.sort(Enum.take(ids, 2))
 
-      assert {:ok, %{enabled: false}} = WebhookStorage.get_by_slug(a.slug)
-      assert {:ok, %{enabled: false}} = WebhookStorage.get_by_slug(b.slug)
-      assert {:ok, %{enabled: true}} = WebhookStorage.get_by_slug(kept.slug)
-      assert {:ok, %{enabled: true}} = WebhookStorage.get_by_slug(theirs.slug)
+      assert {:ok, %{enabled: false}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), a.slug)
+
+      assert {:ok, %{enabled: false}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), b.slug)
+
+      assert {:ok, %{enabled: true}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), kept.slug)
+
+      assert {:ok, %{enabled: true}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), theirs.slug)
     end
 
     test "an actor with no athanor is refused before any query" do
@@ -227,7 +260,7 @@ defmodule Arca.WebhookStorageTest do
     test "replaces secret, retains the old one as previous within the grace window",
          %{athanor_id: athanor_id} do
       attrs = wh_attrs("rotate-me", athanor_id)
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
       old_secret = attrs.secret_encrypted
 
       new_secret = :crypto.strong_rand_bytes(64)
@@ -241,7 +274,7 @@ defmodule Arca.WebhookStorageTest do
                  grace_until
                )
 
-      {:ok, hook} = WebhookStorage.get_by_slug(attrs.slug)
+      {:ok, hook} = WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
       assert hook.secret_encrypted == new_secret
       assert hook.rotated_at != nil
       # The outgoing secret is retained for the grace window.
@@ -265,8 +298,17 @@ defmodule Arca.WebhookStorageTest do
 
   describe "tenant isolation" do
     test "different athanors see disjoint webhooks" do
-      :ok = WebhookStorage.create_webhook(wh_attrs("shared-name", "ath_alpha"))
-      :ok = WebhookStorage.create_webhook(wh_attrs("shared-name", "ath_beta"))
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("shared-name", "ath_alpha")
+        )
+
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("shared-name", "ath_beta")
+        )
 
       {:ok, hook_a} =
         WebhookStorage.get_by_name(Arca.Test.Actor.in_athanor("ath_alpha"), "shared-name")
@@ -301,11 +343,13 @@ defmodule Arca.WebhookStorageTest do
   describe "a suspended webhook" do
     test "is no ingress lookup's, and is listed with its flag", %{athanor_id: athanor_id} do
       attrs = wh_attrs("held", athanor_id)
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
       hook = suspend!(athanor_id, "held")
 
       assert hook.suspended == true
-      assert {:error, :not_found} = WebhookStorage.get_by_slug(attrs.slug)
+
+      assert {:error, :not_found} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
 
       assert {:ok, [%{name: "held", suspended: true}]} =
                WebhookStorage.list_webhooks(Arca.Test.Actor.in_athanor(athanor_id))
@@ -315,7 +359,7 @@ defmodule Arca.WebhookStorageTest do
   describe "reenable/4" do
     setup %{athanor_id: athanor_id} do
       attrs = wh_attrs("held", athanor_id)
-      :ok = WebhookStorage.create_webhook(attrs)
+      :ok = WebhookStorage.create_webhook(Arca.Test.SuiteBoot.instance(), attrs)
 
       %{
         attrs: attrs,
@@ -345,7 +389,9 @@ defmodule Arca.WebhookStorageTest do
       refute Map.has_key?(seen, :secret_encrypted)
 
       assert %{suspended: false} = stored(hook.id)
-      assert {:ok, %{name: "held"}} = WebhookStorage.get_by_slug(attrs.slug)
+
+      assert {:ok, %{name: "held"}} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
     end
 
     test "a verify refusal rolls back and is the answer", %{
@@ -359,7 +405,9 @@ defmodule Arca.WebhookStorageTest do
                )
 
       assert %{suspended: true} = stored(hook.id)
-      assert {:error, :not_found} = WebhookStorage.get_by_slug(attrs.slug)
+
+      assert {:error, :not_found} =
+               WebhookStorage.get_by_slug(Arca.Test.SuiteBoot.instance(), attrs.slug)
     end
 
     test "another person's webhook, another athanor's or an unknown id is not found", %{
@@ -403,7 +451,12 @@ defmodule Arca.WebhookStorageTest do
 
       assert %{enabled: false, suspended: true} = stored(hook.id)
 
-      :ok = WebhookStorage.create_webhook(wh_attrs("live", athanor_id))
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("live", athanor_id)
+        )
+
       {:ok, live} = WebhookStorage.get_by_name(actor, "live")
 
       assert {:error, :not_suspended} =
@@ -415,7 +468,12 @@ defmodule Arca.WebhookStorageTest do
     test "reads the person's own webhook in any state, without secrets, and no one else's", %{
       athanor_id: athanor_id
     } do
-      :ok = WebhookStorage.create_webhook(wh_attrs("mine", athanor_id))
+      :ok =
+        WebhookStorage.create_webhook(
+          Arca.Test.SuiteBoot.instance(),
+          wh_attrs("mine", athanor_id)
+        )
+
       actor = Arca.Test.Actor.in_athanor(athanor_id)
       {:ok, hook} = WebhookStorage.get_by_name(actor, "mine")
       :ok = WebhookStorage.set_disabled(actor, "mine")

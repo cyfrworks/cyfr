@@ -226,14 +226,9 @@ defmodule Arca.AppendParityTest do
     setup tags do
       Arca.Test.Sandbox.setup!(tags)
       test_dir = Path.join(System.tmp_dir!(), "append_parity_#{:rand.uniform(1_000_000)}")
+      on_exit(fn -> File.rm_rf!(test_dir) end)
       File.mkdir_p!(test_dir)
-      prev_base = Application.fetch_env!(:arca, :base_path)
-      Application.put_env(:arca, :base_path, test_dir)
-
-      on_exit(fn ->
-        Application.put_env(:arca, :base_path, prev_base)
-        File.rm_rf!(test_dir)
-      end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, test_dir})
 
       {:ok, actor: Arca.Test.Actor.local(), dir: ["data", "parity"]}
     end
@@ -285,17 +280,14 @@ defmodule Arca.AppendParityTest do
       path = ["data", "contended.log"]
       :ok = Arca.put(actor, path, "base;", cap: :exempt)
 
-      previous = Application.get_env(:arca, :storage_adapter)
+      on_exit(fn -> Arca.AppendParityTest.Interloper.disarm() end)
 
-      on_exit(fn ->
-        Arca.AppendParityTest.Interloper.disarm()
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage_adapter,
+        Arca.AppendParityTest.Interloper
+      )
 
-        if previous,
-          do: Application.put_env(:arca, :storage_adapter, previous),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
-
-      Application.put_env(:arca, :storage_adapter, Arca.AppendParityTest.Interloper)
       Arca.AppendParityTest.Interloper.arm(actor, path)
 
       assert {:error, :precondition_failed} = Arca.append(actor, path, "suffix", cap: :exempt)
@@ -345,24 +337,24 @@ defmodule Arca.AppendParityTest do
 
   describe "Arca.Adapters.S3 (in-process store)" do
     setup do
-      Application.put_env(:arca, :s3,
-        bucket: "test-bucket",
-        region: "us-east-1",
-        endpoint: "http://localhost:9000",
-        access_key_id: "AKIATEST",
-        secret_access_key: "secret/test+key",
-        prefix: nil,
-        path_style: true
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage,
+        {:s3,
+         bucket: "test-bucket",
+         region: "us-east-1",
+         endpoint: "http://localhost:9000",
+         access_key_id: "AKIATEST",
+         secret_access_key: "secret/test+key",
+         prefix: nil,
+         path_style: true}
       )
 
       store = start_supervised!({Agent, fn -> %{} end})
       Req.Test.stub(:s3_parity, &serve(&1, store))
       Req.default_options(plug: {Req.Test, :s3_parity})
 
-      on_exit(fn ->
-        Req.default_options([])
-        Application.delete_env(:arca, :s3)
-      end)
+      on_exit(fn -> Req.default_options([]) end)
 
       {:ok, actor: Arca.Test.Actor.local(), dir: ["data", "parity"]}
     end

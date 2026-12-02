@@ -626,7 +626,10 @@ defmodule Arca.StorageOffersSweepTest do
       user_id: "usr_offers_sweep"
     }
 
-    on_exit(fn -> File.rm_rf(Arca.Adapters.Local.build_path(actor, [])) end)
+    # Resolved here, in the test's process, entered into the suite's CYFR:
+    # the on_exit process is bound to none.
+    root = Arca.Adapters.Local.build_path(actor, [])
+    on_exit(fn -> File.rm_rf(root) end)
     {:ok, actor: actor}
   end
 

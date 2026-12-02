@@ -14,8 +14,8 @@ defmodule Cyfr.ResourceLimitsTest do
 
   setup tags do
     test_path = Path.join(System.tmp_dir!(), "runtime_limits_test_#{:rand.uniform(100_000)}")
-    original_base_path = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, test_path)
+    original_storage = Application.get_env(:arca, :test_storage)
+    Application.put_env(:arca, :test_storage, {:local, test_path})
 
     Cyfr.Test.Sandbox.setup!(tags)
 
@@ -32,9 +32,9 @@ defmodule Cyfr.ResourceLimitsTest do
     on_exit(fn ->
       File.rm_rf!(test_path)
 
-      if original_base_path,
-        do: Application.put_env(:arca, :base_path, original_base_path),
-        else: Application.delete_env(:arca, :base_path)
+      if original_storage,
+        do: Application.put_env(:arca, :test_storage, original_storage),
+        else: Application.delete_env(:arca, :test_storage)
     end)
 
     {:ok, ctx: ctx, test_path: test_path, ref: @test_ref}

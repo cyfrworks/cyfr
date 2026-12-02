@@ -179,11 +179,21 @@ defmodule Arca.LockingTransactionTest do
   alias Arca.Schemas.JobClaim
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Outside the sandbox, on a real connection of the suite's opening's
+  # pool, bound to its CYFR.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     key = "lock-#{System.unique_integer([:positive])}"
-    {:ok, claim} = unboxed(fn -> Arca.JobClaims.claim("retention", key, "boot_lock", 60_000) end)
+    instance = Arca.Test.SuiteBoot.instance()
+
+    {:ok, claim} =
+      unboxed(fn -> Arca.JobClaims.claim(instance, "retention", key, "boot_lock", 60_000) end)
+
     on_exit(fn -> unboxed(fn -> Arca.Repo.delete_all(where(JobClaim, key: ^key)) end) end)
     {:ok, claim: claim}
   end

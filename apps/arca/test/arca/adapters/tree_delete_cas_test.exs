@@ -10,22 +10,18 @@ defmodule Arca.Adapters.TreeDeleteCasTest do
   @rename {Local, :write_via_rename, 2}
 
   setup do
-    previous = Application.fetch_env!(:arca, :base_path)
     base = Path.join(System.tmp_dir!(), "tree_delete_cas_#{System.unique_integer([:positive])}")
 
     # Registered before mutation; worker cleanup callbacks are registered
     # later and therefore run before the fixture and trace patterns go.
-    on_exit(fn ->
-      Application.put_env(:arca, :base_path, previous)
-      File.rm_rf!(base)
-    end)
+    on_exit(fn -> File.rm_rf!(base) end)
 
     on_exit(fn ->
       :erlang.trace_pattern(@holding, false, [:local])
       :erlang.trace_pattern(@rename, false, [:local])
     end)
 
-    Application.put_env(:arca, :base_path, base)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
     Code.ensure_loaded!(Local)
     1 = :erlang.trace_pattern(@holding, true, [:local])
     1 = :erlang.trace_pattern(@rename, true, [:local])

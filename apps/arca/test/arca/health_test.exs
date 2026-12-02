@@ -67,7 +67,8 @@ defmodule Arca.HealthTest do
       # The failure arrives as a `DBConnection.OwnershipError`, which is
       # not one of `Arca.Repo.Errors.db_errors()` — so the probe must
       # answer it on its own rather than through `with_db_rescue/2`.
-      Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      {:ok, pool} = Arca.Instance.pool(Arca.Test.SuiteBoot.instance())
+      Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
       :ok
     end
 

@@ -244,16 +244,8 @@ defmodule Arca.Adapters.ContractTest do
       base =
         Path.join(System.tmp_dir!(), "contract_local_#{System.unique_integer([:positive])}")
 
-      original = Application.get_env(:arca, :base_path)
-      Application.put_env(:arca, :base_path, base)
-
-      on_exit(fn ->
-        File.rm_rf(base)
-
-        if original,
-          do: Application.put_env(:arca, :base_path, original),
-          else: Application.delete_env(:arca, :base_path)
-      end)
+      on_exit(fn -> File.rm_rf(base) end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
       actor = Arca.Test.Actor.local()
       :ok = Local.put(actor, ["data", "a.txt"], "a")
@@ -398,20 +390,11 @@ defmodule Arca.Adapters.ContractTest do
 
   describe "Arca.Storage conditional dispatch" do
     setup do
-      actor = local_tree!("contract_dispatch")
-      original = Application.get_env(:arca, :storage_adapter)
-
-      on_exit(fn ->
-        if original,
-          do: Application.put_env(:arca, :storage_adapter, original),
-          else: Application.delete_env(:arca, :storage_adapter)
-      end)
-
-      {:ok, actor: actor}
+      {:ok, actor: local_tree!("contract_dispatch")}
     end
 
     test "reaches the configured adapter's callbacks", %{actor: actor} do
-      Application.put_env(:arca, :storage_adapter, Double)
+      Prima.Test.Env.put_app_env(:arca, :test_storage_adapter, Double)
       key = ["data", "registry", "dispatched"]
 
       assert {:ok, precondition} =
@@ -435,16 +418,8 @@ defmodule Arca.Adapters.ContractTest do
   # the test; the actor to read it with.
   defp local_tree!(tag) do
     base = Path.join(System.tmp_dir!(), "#{tag}_#{System.unique_integer([:positive])}")
-    original = Application.get_env(:arca, :base_path)
-    Application.put_env(:arca, :base_path, base)
-
-    on_exit(fn ->
-      File.rm_rf(base)
-
-      if original,
-        do: Application.put_env(:arca, :base_path, original),
-        else: Application.delete_env(:arca, :base_path)
-    end)
+    on_exit(fn -> File.rm_rf(base) end)
+    Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, base})
 
     actor = Arca.Test.Actor.local()
     :ok = Local.put(actor, ["data", "a.txt"], "a")
@@ -469,22 +444,9 @@ defmodule Arca.Adapters.ContractTest do
       seed = Path.join(base, "seed")
       File.mkdir_p!(seed)
 
-      original_base = Application.get_env(:arca, :base_path)
-      original_seed = Application.get_env(:arca, :seed_path)
-      Application.put_env(:arca, :base_path, Path.join(base, "data"))
-      Application.put_env(:arca, :seed_path, seed)
-
-      on_exit(fn ->
-        File.rm_rf(base)
-
-        if original_base,
-          do: Application.put_env(:arca, :base_path, original_base),
-          else: Application.delete_env(:arca, :base_path)
-
-        if original_seed,
-          do: Application.put_env(:arca, :seed_path, original_seed),
-          else: Application.delete_env(:arca, :seed_path)
-      end)
+      on_exit(fn -> File.rm_rf(base) end)
+      Prima.Test.Env.put_app_env(:arca, :test_storage, {:local, Path.join(base, "data")})
+      Prima.Test.Env.put_app_env(:arca, :seed_path, seed)
 
       actor = Arca.Test.Actor.local()
       :ok = Arca.Overlay.put(actor, ["data", "a.txt"], "a")
@@ -569,14 +531,17 @@ defmodule Arca.Adapters.ContractTest do
 
   describe "Arca.Adapters.S3" do
     setup do
-      Application.put_env(:arca, :s3,
-        bucket: "test-bucket",
-        region: "us-east-1",
-        endpoint: "http://localhost:9000",
-        access_key_id: "AKIATEST",
-        secret_access_key: "secret/test+key",
-        prefix: nil,
-        path_style: true
+      Prima.Test.Env.put_app_env(
+        :arca,
+        :test_storage,
+        {:s3,
+         bucket: "test-bucket",
+         region: "us-east-1",
+         endpoint: "http://localhost:9000",
+         access_key_id: "AKIATEST",
+         secret_access_key: "secret/test+key",
+         prefix: nil,
+         path_style: true}
       )
 
       listing = """
@@ -692,10 +657,7 @@ defmodule Arca.Adapters.ContractTest do
 
       Req.default_options(plug: {Req.Test, :s3})
 
-      on_exit(fn ->
-        Req.default_options([])
-        Application.delete_env(:arca, :s3)
-      end)
+      on_exit(fn -> Req.default_options([]) end)
 
       {:ok, actor: Arca.Test.Actor.local()}
     end

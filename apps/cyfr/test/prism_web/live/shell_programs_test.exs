@@ -43,10 +43,7 @@ defmodule PrismWeb.ShellProgramsTest do
   # The programs controller on a scripted backends service, put back
   # however the test ends.
   defp controller! do
-    on_exit(fn ->
-      :persistent_term.erase({Arca.ControlPlane, :generation})
-      Arca.ControlPlane.record(Arca.Test.SuiteBoot.instance(), :unclaimed)
-    end)
+    Cyfr.Test.Lease.keep!()
 
     fake = Scripted.start(self(), @root)
     Scripted.supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)

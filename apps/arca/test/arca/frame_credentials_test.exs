@@ -28,23 +28,13 @@ defmodule Arca.FrameCredentialsTest do
   alias Arca.FrameCredentials
   alias Arca.Schemas.{Lease, FrameCredential}
 
-  @keys [
-    {Arca.ControlPlane, :standing},
-    {Arca.ControlPlane, :generation},
-    {Arca.ControlPlane, :slot}
-  ]
-
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    saved = Map.new(@keys, &{&1, :persistent_term.get(&1, :absent)})
+    cached = Arca.ControlPlane.cached_state(Arca.Test.SuiteBoot.instance())
     claim = Application.get_env(:arca, :control_plane_claim_enabled)
 
     on_exit(fn ->
-      for {key, value} <- saved do
-        if value == :absent,
-          do: :persistent_term.erase(key),
-          else: :persistent_term.put(key, value)
-      end
+      :ok = Arca.ControlPlane.restore_cached_state(Arca.Test.SuiteBoot.instance(), cached)
 
       if is_nil(claim),
         do: Application.delete_env(:arca, :control_plane_claim_enabled),
@@ -54,7 +44,7 @@ defmodule Arca.FrameCredentialsTest do
     # A claimant runs, and this member holds its slot.
     Application.put_env(:arca, :control_plane_claim_enabled, true)
     node = "node-frc-#{System.unique_integer([:positive])}"
-    {:ok, slot} = ControlPlane.take(node, Arca.Test.SuiteBoot.activation(), 60_000)
+    {:ok, slot} = ControlPlane.take(Arca.Test.SuiteBoot.instance(), node, 60_000)
 
     athanor = "ath_frc_#{System.unique_integer([:positive])}"
     {:ok, actor: Arca.Test.Actor.in_athanor(athanor), slot: slot}
@@ -307,7 +297,7 @@ defmodule Arca.FrameCredentialsTest do
       # The member still believes it holds its slot: only the lease row,
       # read inside the renew's transaction, says it does not.
       take_over!(slot)
-      assert Arca.ControlPlane.held?()
+      assert Arca.ControlPlane.held?(Arca.Test.SuiteBoot.instance())
 
       assert {:error, :not_owner} = FrameCredentials.renew(actor, row.id, in_s(1_200))
       assert {:ok, ^row} = FrameCredentials.get(actor, row.id)

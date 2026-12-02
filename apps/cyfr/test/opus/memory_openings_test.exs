@@ -22,8 +22,7 @@ defmodule Opus.MemoryOpeningsTest do
       Cyfr.RuntimeConfig.instance_description()
       | id: Prima.Instance.new_id(),
         database: Path.join(dir, "cyfr.db"),
-        storage: {:local, dir},
-        addresses: %{private: nil, browser: nil}
+        storage: {:local, dir}
     }
 
     {:ok, first} = Cyfr.Instances.open(description)

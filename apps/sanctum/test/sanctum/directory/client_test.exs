@@ -142,15 +142,19 @@ defmodule Sanctum.Directory.ClientTest do
                 http://localhost:4000 http://h-aaaaaaaaaaaaaaaa.localhost:4002)
 
     test "this server's own private name is no account service's transport" do
-      refute Sanctum.directory_transport?(Sanctum.private_address())
-      refute Sanctum.enrollment_directory?(Sanctum.private_address())
+      refute Sanctum.directory_transport?(Sanctum.private_address(Arca.Test.SuiteBoot.instance()))
+
+      refute Sanctum.enrollment_directory?(
+               Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+             )
+
       refute Sanctum.directory_transport?("http://localhost:4002")
       refute Sanctum.directory_transport?("http://h-aaaaaaaaaaaaaaaa.localhost:4002")
     end
 
     test "plain HTTP to any other host is insecure_directory, before any lookup or request",
          ctx do
-      for url <- [Sanctum.private_address() | @refused] do
+      for url <- [Sanctum.private_address(Arca.Test.SuiteBoot.instance()) | @refused] do
         alice = composed(url)
 
         assert {:error, :insecure_directory} = Client.log(alice.identifier, url, opts(ctx)), url
@@ -439,7 +443,7 @@ defmodule Sanctum.Directory.ClientTest do
   describe "a log at this node's own origin" do
     setup ctx do
       dir = DirectoryServer.start!(ctx.tls)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, dir.url)
+      Sanctum.TestContext.change_values!(&put_in(&1.addresses.browser, {:domain, dir.url}))
       %{dir: dir, alice: DirectoryServer.account!(dir.dir, dir.url)}
     end
 

@@ -160,7 +160,7 @@ defmodule Arca.StorageStagingTest do
         assert {:ok, id} = Arca.Storage.stage(ctx.actor, attempt, upload)
 
         assert {:error, :expired} =
-                 FencedPublication.publish(document(ctx.actor, id), 0, slot)
+                 FencedPublication.publish(ctx.actor.instance, document(ctx.actor, id), 0, slot)
 
         assert {:ok, 1} = FencedStaging.prune(ctx.actor, 1, false)
         assert {:error, :not_found} = Arca.get(ctx.actor, ["staging", id])
@@ -184,7 +184,7 @@ defmodule Arca.StorageStagingTest do
                  Arca.Storage.cancel_stage(ctx.actor, "01NOSUCHATTEMPT00000000000")
 
         assert {:error, :expired} =
-                 FencedPublication.publish(document(ctx.actor, id), 0, slot)
+                 FencedPublication.publish(ctx.actor.instance, document(ctx.actor, id), 0, slot)
 
         assert {:ok, 1} = FencedStaging.prune(ctx.actor, 1, false)
         assert {:error, :not_found} = Arca.get(ctx.actor, ["staging", id])
@@ -215,7 +215,9 @@ defmodule Arca.StorageStagingTest do
       test "published bytes past their staging deadline are never the sweep's", ctx do
         slot = slot!()
         assert {:ok, id} = Arca.Storage.stage(ctx.actor, "a", "published")
-        assert {:ok, 1} = FencedPublication.publish(document(ctx.actor, id), 0, slot)
+
+        assert {:ok, 1} =
+                 FencedPublication.publish(ctx.actor.instance, document(ctx.actor, id), 0, slot)
 
         expire!(id)
         age!(ctx, ["staging", id], @window_s + 60)
@@ -235,7 +237,9 @@ defmodule Arca.StorageStagingTest do
         assert {:error, :not_found} = Arca.get(ctx.actor, ["staging", expired])
         assert {:ok, "identical"} = Arca.get(ctx.actor, ["staging", live])
 
-        assert {:ok, 1} = FencedPublication.publish(document(ctx.actor, live), 0, slot)
+        assert {:ok, 1} =
+                 FencedPublication.publish(ctx.actor.instance, document(ctx.actor, live), 0, slot)
+
         assert %{blob_key: blob_key} = FencedPublication.document(ctx.actor, "doc")
         assert {:ok, "identical"} = Arca.get(ctx.actor, String.split(blob_key, "/"))
       end
@@ -246,8 +250,21 @@ defmodule Arca.StorageStagingTest do
         assert {:ok, first} = Arca.Storage.stage(ctx.actor, "a", "first content")
         assert {:ok, second} = Arca.Storage.stage(ctx.actor, "a", "second content")
 
-        assert {:ok, 1} = FencedPublication.publish(document(ctx.actor, first), 0, slot)
-        assert {:ok, 2} = FencedPublication.publish(document(ctx.actor, second), 1, slot)
+        assert {:ok, 1} =
+                 FencedPublication.publish(
+                   ctx.actor.instance,
+                   document(ctx.actor, first),
+                   0,
+                   slot
+                 )
+
+        assert {:ok, 2} =
+                 FencedPublication.publish(
+                   ctx.actor.instance,
+                   document(ctx.actor, second),
+                   1,
+                   slot
+                 )
 
         # Handed over in the publication's own transaction.
         assert %StorageStaging{state: "deleting"} = row(first)
@@ -264,17 +281,47 @@ defmodule Arca.StorageStagingTest do
       test "an idempotent re-publication marks nothing", ctx do
         slot = slot!()
         assert {:ok, first} = Arca.Storage.stage(ctx.actor, "a", "first content")
-        assert {:ok, 1} = FencedPublication.publish(document(ctx.actor, first), 0, slot)
+
+        assert {:ok, 1} =
+                 FencedPublication.publish(
+                   ctx.actor.instance,
+                   document(ctx.actor, first),
+                   0,
+                   slot
+                 )
+
         before = row(first)
 
-        assert {:ok, 1} = FencedPublication.publish(document(ctx.actor, first), 0, slot)
+        assert {:ok, 1} =
+                 FencedPublication.publish(
+                   ctx.actor.instance,
+                   document(ctx.actor, first),
+                   0,
+                   slot
+                 )
+
         assert row(first) == before
 
         assert {:ok, second} = Arca.Storage.stage(ctx.actor, "a", "second content")
-        assert {:ok, 2} = FencedPublication.publish(document(ctx.actor, second), 1, slot)
+
+        assert {:ok, 2} =
+                 FencedPublication.publish(
+                   ctx.actor.instance,
+                   document(ctx.actor, second),
+                   1,
+                   slot
+                 )
+
         rows = {row(first), row(second)}
 
-        assert {:ok, 2} = FencedPublication.publish(document(ctx.actor, second), 1, slot)
+        assert {:ok, 2} =
+                 FencedPublication.publish(
+                   ctx.actor.instance,
+                   document(ctx.actor, second),
+                   1,
+                   slot
+                 )
+
         assert {row(first), row(second)} == rows
         assert {%StorageStaging{state: "deleting"}, %StorageStaging{state: "published"}} = rows
       end
@@ -377,31 +424,23 @@ defmodule Arca.StorageStagingTest do
 
   defp use_adapter(%{adapter: :s3}) do
     {:ok, bucket} = Agent.start_link(fn -> %{} end)
-    previous_adapter = Application.fetch_env(:arca, :storage_adapter)
 
-    Application.put_env(:arca, :s3,
-      bucket: "test-bucket",
-      region: "us-east-1",
-      endpoint: "http://localhost:9000",
-      access_key_id: "AKIATEST",
-      secret_access_key: "secret/test+key",
-      prefix: nil,
-      path_style: true
+    Prima.Test.Env.put_app_env(
+      :arca,
+      :test_storage,
+      {:s3,
+       bucket: "test-bucket",
+       region: "us-east-1",
+       endpoint: "http://localhost:9000",
+       access_key_id: "AKIATEST",
+       secret_access_key: "secret/test+key",
+       prefix: nil,
+       path_style: true}
     )
 
-    Application.put_env(:arca, :storage_adapter, Arca.Adapters.S3)
+    on_exit(fn -> Req.default_options([]) end)
     Req.Test.stub(:s3_staging, fn conn -> serve(conn, bucket) end)
     Req.default_options(plug: {Req.Test, :s3_staging})
-
-    on_exit(fn ->
-      Req.default_options([])
-      Application.delete_env(:arca, :s3)
-
-      case previous_adapter do
-        {:ok, adapter} -> Application.put_env(:arca, :storage_adapter, adapter)
-        :error -> Application.delete_env(:arca, :storage_adapter)
-      end
-    end)
 
     {:ok, bucket: bucket}
   end
@@ -495,8 +534,13 @@ defmodule Arca.StorageStagingTest do
   defp jam!(%{adapter: :s3, actor: actor, bucket: bucket}, id),
     do: Agent.update(bucket, &Map.put(&1, {:jammed, key(actor, ["staging", id])}, true))
 
-  defp unjam!(%{adapter: :local, actor: actor}, _id),
-    do: File.chmod(Arca.Adapters.Local.build_path(actor, ["staging"]), 0o755)
+  # Also from the exit callback's process, bound to the actor's CYFR for
+  # the path's root.
+  defp unjam!(%{adapter: :local, actor: actor}, _id) do
+    Arca.Instance.bind(actor.instance, fn ->
+      File.chmod(Arca.Adapters.Local.build_path(actor, ["staging"]), 0o755)
+    end)
+  end
 
   defp unjam!(%{adapter: :s3, actor: actor, bucket: bucket}, id) do
     if Process.alive?(bucket),

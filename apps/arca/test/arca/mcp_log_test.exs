@@ -179,14 +179,17 @@ defmodule Arca.McpLogTest do
     end
   end
 
-  describe "delete_before/2" do
+  describe "delete_before/3" do
     test "deletes logs before cutoff scoped by tenant" do
       old_time = DateTime.add(DateTime.utc_now(), -7200, :second)
       {:ok, _} = seed(log_attrs(%{id: "req_del1", timestamp: old_time}))
       {:ok, _} = seed(log_attrs(%{id: "req_del2", timestamp: DateTime.utc_now()}))
 
       cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
-      {:ok, count} = McpLog.delete_before(cutoff, athanor_id: "ath_test")
+
+      {:ok, count} =
+        McpLog.delete_before(Arca.Test.SuiteBoot.instance(), cutoff, athanor_id: "ath_test")
+
       assert count >= 1
 
       platform = Arca.Test.Actor.platform(user_id: "admin")
@@ -217,7 +220,10 @@ defmodule Arca.McpLogTest do
         )
 
       cutoff = DateTime.add(DateTime.utc_now(), -60, :second)
-      {:ok, count} = McpLog.delete_before(cutoff, athanor_id: "ath_a")
+
+      {:ok, count} =
+        McpLog.delete_before(Arca.Test.SuiteBoot.instance(), cutoff, athanor_id: "ath_a")
+
       assert count >= 1
 
       platform = Arca.Test.Actor.platform(user_id: "admin")
