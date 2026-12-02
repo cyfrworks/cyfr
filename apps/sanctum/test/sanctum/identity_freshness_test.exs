@@ -57,7 +57,7 @@ defmodule Sanctum.IdentityFreshnessTest do
   # ---- fixtures ----------------------------------------------------------------
 
   # How far this server reaches, restored after the case.
-  defp exposure!(exposure), do: Prima.Test.Env.put_app_env(:sanctum, :exposure, exposure)
+  defp exposure!(exposure), do: Sanctum.TestContext.change_values!(&%{&1 | exposure: exposure})
 
   defp system, do: Prima.Actor.system()
 
@@ -106,7 +106,7 @@ defmodule Sanctum.IdentityFreshnessTest do
            hash,
            %{
              user_id: user_id,
-             address: Sanctum.private_address(),
+             address: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
              provider: "cyfr",
              kid: kid,
              head: head,

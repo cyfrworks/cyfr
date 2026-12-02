@@ -219,7 +219,11 @@ defmodule Sanctum.TinctureAuthTest do
     setup do
       Arca.Cache.init()
       settings!(3_600, 900)
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example")
+
+      Sanctum.TestContext.change_values!(
+        &put_in(&1.addresses.browser, {:domain, "https://cyfr.example"})
+      )
+
       {_session, ctx} = session_ctx!(frame_person!())
       {:ok, source: ctx}
     end

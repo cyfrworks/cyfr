@@ -99,7 +99,10 @@ defmodule Sanctum.Link do
   alias Sanctum.ClientIp
 
   # The memo, the tracked sockets and the pending requests are each CYFR's,
-  # keyed by its id; the control channel is the machine's one (S2b keys it).
+  # keyed by its id, each holding the activation that wrote it: the memo
+  # and the pending requests answer only the opening that wrote them, and
+  # a peer's drop ends its sockets of every opening. The control channel
+  # is the machine's one (S2b keys it).
   @memo __MODULE__.Memo
   @peers __MODULE__.Peers
   @channels __MODULE__.Channels
@@ -197,15 +200,21 @@ defmodule Sanctum.Link do
   defp memoized(instance, peer) do
     now = System.monotonic_time(:millisecond)
 
+    activation = instance.activation
+
     case lookup({instance.id, :reach, peer}) do
-      {reach, until} when until > now ->
+      {^activation, reach, until} when until > now ->
         reach
 
       _miss ->
         case read(instance, peer) do
           {:ok, {:standing, _install} = reach} ->
             ttl = Sanctum.Caller.memo_ttl_ms()
-            if ttl > 0, do: :ets.insert(@memo, {{instance.id, :reach, peer}, {reach, now + ttl}})
+
+            if ttl > 0,
+              do:
+                :ets.insert(@memo, {{instance.id, :reach, peer}, {activation, reach, now + ttl}})
+
             reach
 
           {:ok, reach} ->
@@ -252,7 +261,7 @@ defmodule Sanctum.Link do
   def admit(instance, peer) do
     case reach(instance, peer) do
       :refused ->
-        if ClientIp.peer?(peer), do: GenServer.cast(__MODULE__, {:pending, instance.id, peer})
+        if ClientIp.peer?(peer), do: GenServer.cast(__MODULE__, {:pending, instance, peer})
         false
 
       _standing_or_provisional ->
@@ -272,7 +281,7 @@ defmodule Sanctum.Link do
     typed = code |> String.downcase() |> String.replace([" ", "-"], "")
 
     if Regex.match?(~r/\A[0-9a-f]{16}\z/, typed),
-      do: GenServer.call(__MODULE__, {:resolve, instance.id, typed}),
+      do: GenServer.call(__MODULE__, {:resolve, instance, typed}),
       else: {:error, :no_match}
   end
 
@@ -316,7 +325,7 @@ defmodule Sanctum.Link do
   """
   @spec track(Prima.Instance.t(), ClientIp.peer(), pid()) :: :ok
   def track(instance, peer, pid) when pid == self() do
-    {:ok, _owner} = Registry.register(@peers, {instance.id, peer}, nil)
+    {:ok, _owner} = Registry.register(@peers, {instance.id, peer}, instance.activation)
 
     case read(instance, peer) do
       {:ok, :refused} -> drop(instance, peer)
@@ -484,16 +493,6 @@ defmodule Sanctum.Link do
     end
   end
 
-  @doc """
-  The close of `instance`'s opening: its memoized reaches and its pending
-  requests are forgotten.
-  """
-  @impl Prima.InstanceParticipant
-  def close(%Prima.Instance{id: id}) do
-    :ets.match_delete(@memo, {{id, :reach, :_}, :_})
-    GenServer.cast(__MODULE__, {:close, id})
-  end
-
   defp lookup(key) do
     case :ets.lookup(@memo, key) do
       [{^key, value}] -> value
@@ -503,8 +502,10 @@ defmodule Sanctum.Link do
 
   # ---- the server: the memo's owner and the pending requests ---------------------
 
-  # The pending requests: each key with when it last asked, in an order
-  # that breaks a tie, and its code, found once as the request is kept.
+  # The pending requests, by CYFR id: the activation that kept them, and
+  # each key with when it last asked, in an order that breaks a tie, and
+  # its code, found once as the request is kept. Another activation's
+  # requests are none to a read; a keep replaces them.
 
   @impl GenServer
   def init([]) do
@@ -513,10 +514,10 @@ defmodule Sanctum.Link do
   end
 
   @impl GenServer
-  def handle_cast({:pending, id, peer}, state) do
+  def handle_cast({:pending, instance, peer}, state) do
     now = System.monotonic_time(:millisecond)
     asked = {now, System.unique_integer([:monotonic]), code(peer).code}
-    pending = state.pending |> Map.get(id, %{}) |> live(now) |> Map.put(peer, asked)
+    pending = state |> pending(instance) |> live(now) |> Map.put(peer, asked)
 
     pending =
       if map_size(pending) > @pending_max do
@@ -526,15 +527,12 @@ defmodule Sanctum.Link do
         pending
       end
 
-    {:noreply, %{state | pending: Map.put(state.pending, id, pending)}}
+    {:noreply, keep(state, instance, pending)}
   end
 
-  def handle_cast({:close, id}, state),
-    do: {:noreply, %{state | pending: Map.delete(state.pending, id)}}
-
   @impl GenServer
-  def handle_call({:resolve, id, typed}, _from, state) do
-    pending = state.pending |> Map.get(id, %{}) |> live(System.monotonic_time(:millisecond))
+  def handle_call({:resolve, instance, typed}, _from, state) do
+    pending = state |> pending(instance) |> live(System.monotonic_time(:millisecond))
 
     {reply, pending} =
       case for({peer, {_at, _order, ^typed}} <- pending, do: peer) do
@@ -543,7 +541,25 @@ defmodule Sanctum.Link do
         many -> {{:error, :ambiguous}, Map.drop(pending, many)}
       end
 
-    {:reply, reply, %{state | pending: Map.put(state.pending, id, pending)}}
+    {:reply, reply, keep_own(state, instance, pending)}
+  end
+
+  defp pending(state, %Prima.Instance{id: id, activation: activation}) do
+    case state.pending do
+      %{^id => {^activation, pending}} -> pending
+      _none_or_ended -> %{}
+    end
+  end
+
+  defp keep(state, %Prima.Instance{id: id, activation: activation}, pending),
+    do: %{state | pending: Map.put(state.pending, id, {activation, pending})}
+
+  # A resolve rewrites only its own opening's requests, never another's.
+  defp keep_own(state, %Prima.Instance{id: id, activation: activation} = instance, pending) do
+    case state.pending do
+      %{^id => {other, _pending}} when other != activation -> state
+      _own_or_none -> keep(state, instance, pending)
+    end
   end
 
   defp live(pending, now),

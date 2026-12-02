@@ -37,16 +37,7 @@ defmodule Sanctum.IssuanceTest do
     Arca.Cache.init()
     Arca.Test.Sandbox.setup!(tags)
     Prima.Test.RateLimiter.reset!()
-
-    browser_address = Application.get_env(:sanctum, :browser_address)
-
-    on_exit(fn ->
-      Prima.Test.RateLimiter.reset!()
-
-      if browser_address,
-        do: Application.put_env(:sanctum, :browser_address, browser_address),
-        else: Application.delete_env(:sanctum, :browser_address)
-    end)
+    on_exit(&Prima.Test.RateLimiter.reset!/0)
 
     person!()
   end
@@ -1050,7 +1041,7 @@ defmodule Sanctum.IssuanceRaceTest do
         client_id: client_id,
         identifier: identifier,
         head: Prima.Digest.sha256("the head the certificate was issued under"),
-        audience: Sanctum.private_address(),
+        audience: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
         athanor: athanor_id,
         not_before: now,
         expires_at: now + 3_600_000

@@ -23,7 +23,7 @@ defmodule Sanctum.AccountKeysTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Sanctum.TestContext.change_values!(&%{&1 | exposure: :public})
 
     person = person!()
     %{account: account, dir: dir} = DirectoryServer.member!(person.id)
@@ -59,7 +59,7 @@ defmodule Sanctum.AccountKeysTest do
         hash,
         %{
           user_id: person.id,
-          address: Sanctum.private_address(),
+          address: Sanctum.private_address(Arca.Test.SuiteBoot.instance()),
           provider: "passkey",
           kid: kid,
           head: DirectoryServer.head(account),
