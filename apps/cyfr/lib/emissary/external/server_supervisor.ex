@@ -18,9 +18,10 @@ defmodule Emissary.External.ServerSupervisor do
   Start an external server process if not already running, restarting it
   when its stored configuration has changed.
 
-  Registers each server's configuration digest. A changed transport, URL,
-  header template, command, env, epoch or timeout replaces the process before the
-  next call.
+  Registers each server under its opening and its configuration digest
+  (`registration/1`). A changed transport, URL, header template, command,
+  env, epoch or timeout, or a later opening of its CYFR, replaces the
+  process before the next call.
 
   Returns `{:ok, pid}` if started, already running, or restarted. A
   start that meets a process another start of the name put up meanwhile,
@@ -128,8 +129,9 @@ defmodule Emissary.External.ServerSupervisor do
   end
 
   @doc """
-  Every external server process of `instance`, which its reconciler pass
-  walks, as `{name, athanor_id, pid}`.
+  Every external server process of `instance`'s CYFR, whichever opening
+  of it started the process, which its reconciler pass walks, as `{name,
+  athanor_id, pid}`.
   """
   @spec live(Prima.Instance.t()) :: [{String.t(), String.t(), pid()}]
   def live(%Prima.Instance{id: id}) do
@@ -138,7 +140,10 @@ defmodule Emissary.External.ServerSupervisor do
     ])
   end
 
-  @doc "Stop every external server process serving `instance`'s `athanor_id`."
+  @doc """
+  Stop every external server process serving `athanor_id` of `instance`'s
+  CYFR, whichever opening of it started the process.
+  """
   @spec stop_athanor(Prima.Instance.t(), String.t()) :: :ok
   def stop_athanor(%Prima.Instance{id: id}, athanor_id) when is_binary(athanor_id) do
     Emissary.External.ServerRegistry

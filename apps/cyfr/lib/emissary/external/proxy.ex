@@ -315,7 +315,7 @@ defmodule Emissary.External.Proxy do
              Emissary.External.ServerRegistry,
              Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id)
            ) do
-        [{^pid, _digest}] -> {:ok, offerings}
+        [{^pid, _registration}] -> {:ok, offerings}
         _replaced -> {:error, :configuration_moved}
       end
     end

@@ -2042,7 +2042,7 @@ defmodule Emissary.External.Server do
       receive_timeout: state.timeout_ms,
       private_policy: :operator,
       # Enforced while the body streams in — the transfer aborts at the
-      # ceiling, so a hostile peer cannot make this server buffer an
+      # ceiling, so a hostile peer cannot make this process buffer an
       # arbitrarily large body before a post-hoc check.
       max_response_bytes: @max_response_body_bytes
     ]

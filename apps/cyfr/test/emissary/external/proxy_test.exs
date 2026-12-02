@@ -1017,13 +1017,13 @@ defmodule Emissary.External.ProxyTest do
     # test that made it.
     def start(ctx, server, answer) do
       config = Emissary.External.Servers.server_config(server, ctx)
-      digest = Emissary.External.ServerSupervisor.registration(config)
+      registration = Emissary.External.ServerSupervisor.registration(config)
 
       with {:ok, pid} <-
              GenServer.start(
                __MODULE__,
-               {Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id), digest,
-                answer}
+               {Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id),
+                registration, answer}
              ) do
         ExUnit.Callbacks.on_exit(fn ->
           ref = Process.monitor(pid)
@@ -1039,8 +1039,8 @@ defmodule Emissary.External.ProxyTest do
     end
 
     @impl true
-    def init({key, digest, answer}) do
-      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, digest)
+    def init({key, registration, answer}) do
+      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, registration)
 
       {:ok, answer}
     end
