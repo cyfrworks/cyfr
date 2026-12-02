@@ -38,9 +38,8 @@ defmodule Sanctum.TestContext do
   Hand Sanctum `instance`'s values (`Sanctum.open/2`) from the suite's
   configuration, as an owner hands them at opening: the private address,
   the browser address (`{kind, origin}` from `:browser` and
-  `:browser_address`, `nil` when either names none), the exposure
-  (private where the build configures none), the keyring and the setup
-  token.
+  `:browser_address`, `nil` when either names none), the private
+  exposure, the keyring and the setup token.
   """
   @spec open_values!(Prima.Instance.t()) :: :ok
   def open_values!(%Prima.Instance{} = instance) do
@@ -58,7 +57,7 @@ defmodule Sanctum.TestContext do
           private: Application.fetch_env!(:sanctum, :private_address),
           browser: browser
         },
-        exposure: Application.get_env(:sanctum, :exposure, :private),
+        exposure: :private,
         keyring: Application.fetch_env!(:sanctum, :crypto_keyring),
         setup_token: Application.get_env(:sanctum, :setup_token)
       })
