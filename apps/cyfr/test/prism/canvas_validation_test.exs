@@ -30,7 +30,6 @@ defmodule Prism.CanvasValidationTest do
   alias Prism.CanvasValidation
   alias Prism.Frames
 
-
   setup %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
