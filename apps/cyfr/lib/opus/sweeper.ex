@@ -16,12 +16,12 @@ defmodule Opus.Sweeper do
   process still open for it is stopped (`Opus.Attempt.stop_unclosed/3`),
   so its waiter answers the lapsed row.
 
-  A tick sweeps only while an opening acts (`Arca.ControlPlane.owner/0`:
-  it holds the lease and has passed its checks), and each step of the
-  sweep only while that same opening still acts
-  (`Arca.ControlPlane.owner?/1`), so a reopening that holds the lease
-  before its checks pass sweeps nothing, and a sweep that spans a
-  reopening stops. The process starts only when
+  A tick sweeps each open CYFR (`Cyfr.Instances.open_instances/0`) whose
+  opening acts (`Arca.ControlPlane.owner/1`: it holds the lease and has
+  passed its checks), and each step of that CYFR's sweep only while that
+  same opening still acts (`Arca.ControlPlane.owner?/2`), so a reopening
+  that holds the lease before its checks pass sweeps nothing, and a sweep
+  that spans a reopening stops. The process starts only when
   `config :cyfr, :execution_sweeper_enabled` is true (the default).
 
   The sweep needs no claim of its own. Its authority is the attempt row:
@@ -63,6 +63,7 @@ defmodule Opus.Sweeper do
   take the give-back), so a root's cap counts only live work.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
   require Logger
   require Prima.TestSeam
@@ -113,26 +114,29 @@ defmodule Opus.Sweeper do
   end
 
   @doc false
-  # One sweep, for the opening that acts now; none without one.
+  # One sweep of every open CYFR, each for the opening that acts for it
+  # now; none for a CYFR without one.
   def sweep do
-    case Arca.ControlPlane.owner() do
-      {:ok, activation} -> sweep(activation)
-      :none -> :ok
-    end
+    Enum.each(Cyfr.Instances.open_instances(), fn instance ->
+      case Arca.ControlPlane.owner(instance) do
+        {:ok, activation} -> sweep(instance, activation)
+        :none -> :ok
+      end
+    end)
   end
 
-  defp sweep(activation) do
-    lapse_stale(activation)
-    retire_retired(activation, nil)
-    reclaim_charges(activation, Sanctum.Tenancy.Athanors.list_active())
+  defp sweep(instance, activation) do
+    lapse_stale(instance, activation)
+    retire_retired(instance, activation, nil)
+    reclaim_charges(instance, activation, Sanctum.Tenancy.Athanors.list_active(instance))
   end
 
   # An opening that no longer acts stops at once; an athanor whose sweep
   # fails is swept again at the next tick.
-  defp reclaim_charges(activation, athanors) do
+  defp reclaim_charges(instance, activation, athanors) do
     Enum.reduce_while(athanors, :ok, fn athanor, :ok ->
-      if Arca.ControlPlane.owner?(activation) do
-        reclaim_charges(athanor.id)
+      if Arca.ControlPlane.owner?(instance, activation) do
+        reclaim_charges(instance, athanor.id)
         {:cont, :ok}
       else
         {:halt, :ok}
@@ -140,8 +144,8 @@ defmodule Opus.Sweeper do
     end)
   end
 
-  defp reclaim_charges(athanor_id) do
-    case Arca.BudgetReservations.sweep(Prima.Actor.in_athanor(athanor_id)) do
+  defp reclaim_charges(instance, athanor_id) do
+    case Arca.BudgetReservations.sweep(Prima.Actor.in_athanor(instance, athanor_id)) do
       {:ok, 0} ->
         :ok
 
@@ -161,14 +165,14 @@ defmodule Opus.Sweeper do
       )
   end
 
-  defp lapse_stale(activation) do
+  defp lapse_stale(instance, activation) do
     stale =
       try do
         # Database time, not this member's: see the module doc. `now!/0`
         # raises when the store cannot answer, which the rescue below
         # turns into an empty sweep — a lease decision taken on a clock
         # that could not be read is the one thing that must not happen.
-        Arca.Execution.list_stale_running(Arca.ServerMetaStorage.now!())
+        Arca.Execution.list_stale_running(instance, Arca.ServerMetaStorage.now!())
       rescue
         e ->
           Logger.error(
@@ -178,10 +182,10 @@ defmodule Opus.Sweeper do
           []
       end
 
-    for record <- stale, Arca.ControlPlane.owner?(activation) do
-      if Lapse.lapse(record),
+    for record <- stale, Arca.ControlPlane.owner?(instance, activation) do
+      if Lapse.lapse(instance, record),
         do:
-          Attempt.stop_unclosed(record.attempt, %{
+          Attempt.stop_unclosed(instance, record.attempt, %{
             service_id: record.service_id,
             boot_id: record.boot_id,
             runner: nil
@@ -194,15 +198,19 @@ defmodule Opus.Sweeper do
   # One page after another from `cursor`, each acted on before the cursor
   # moves past it; a short page ends the scan. A store that cannot answer
   # ends it too, and the next sweep scans afresh.
-  defp retire_retired(activation, cursor) do
-    case Sanctum.ExecutionStanding.retired_attempts(Prima.Actor.system(), cursor, @retired_page) do
+  defp retire_retired(instance, activation, cursor) do
+    case Sanctum.ExecutionStanding.retired_attempts(
+           Prima.Actor.system(instance),
+           cursor,
+           @retired_page
+         ) do
       {:ok, []} ->
         :ok
 
       {:ok, page} ->
-        if Enum.all?(page, &retire(activation, &1)) and length(page) == @retired_page do
+        if Enum.all?(page, &retire(instance, activation, &1)) and length(page) == @retired_page do
           {_execution_id, last, _athanor_id, _generation} = List.last(page)
-          retire_retired(activation, last)
+          retire_retired(instance, activation, last)
         else
           :ok
         end
@@ -216,10 +224,10 @@ defmodule Opus.Sweeper do
 
   # The normal cancellation of one retired attempt, answering whether the
   # scan may go on: false once the opening it runs for no longer acts.
-  defp retire(activation, {execution_id, _attempt, athanor_id, generation}) do
-    if Arca.ControlPlane.owner?(activation) do
+  defp retire(instance, activation, {execution_id, _attempt, athanor_id, generation}) do
+    if Arca.ControlPlane.owner?(instance, activation) do
       {:ok, grant} = Prima.ExecutionGrant.new(athanor_id, generation)
-      cancel(execution_id, athanor_id, grant)
+      cancel(instance, execution_id, athanor_id, grant)
       true
     else
       false
@@ -234,15 +242,15 @@ defmodule Opus.Sweeper do
       true
   end
 
-  defp cancel(execution_id, athanor_id, grant) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp cancel(instance, execution_id, athanor_id, grant) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     case Arca.Execution.get_tenant(actor, execution_id) do
       %{kind: "turn", turn_id: turn_id} when is_binary(turn_id) ->
         end_turn(actor, execution_id, turn_id, grant)
 
       %{status: "running"} ->
-        ctx = Sanctum.Context.internal(athanor_id: athanor_id, scope: :athanor)
+        ctx = Sanctum.Context.internal(instance, athanor_id: athanor_id, scope: :athanor)
         _ = Dispatch.cancel(ctx, execution_id)
         :ok
 
@@ -265,9 +273,9 @@ defmodule Opus.Sweeper do
              verify: &Sanctum.ExecutionStanding.stamp_only/1
            }) do
       Logger.info("[Opus.Sweeper] retired turn #{ended.id} ended cancelled")
-      Opus.Programs.end_turn(actor.athanor_id, ended.id)
-      Dispatch.settled(ended.settled)
-      Dispatch.stop(execution_id)
+      Opus.Programs.end_turn(actor.instance, actor.athanor_id, ended.id)
+      Dispatch.settled(actor.instance, ended.settled)
+      Dispatch.stop(actor.instance, execution_id)
     else
       {:error, reason} ->
         Logger.warning("[Opus.Sweeper] retired turn #{turn_id} was not ended: #{inspect(reason)}")

@@ -16,6 +16,7 @@ defmodule Opus.Events.Sequence do
   stream. Each takes the CYFR the stream belongs to.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
 
   require Logger

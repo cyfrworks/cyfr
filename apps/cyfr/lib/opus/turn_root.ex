@@ -25,7 +25,7 @@ defmodule Opus.TurnRoot do
   The slot is one of the execution slots (`Prima.Slots`, the instance
   `Opus.Slots`), keyed by the athanor. It is taken together with
   the registry entry that lets a cancel find the holder
-  (`Opus.Dispatch.stop/1`), and both are given back together. A
+  (`Opus.Dispatch.stop/2`), and both are given back together. A
   claim or an adoption reads its row once it holds both: a root whose row
   ended while it waited for the slot, when a cancel found no holder to
   stop, gives them straight back and is refused. A cancel that finds the
@@ -42,6 +42,8 @@ defmodule Opus.TurnRoot do
   the admission's answer. So the record of why a turn with nobody present
   started is one line from its root back to the fire.
   """
+
+  use Prima.InstanceParticipant
 
   alias Opus.{Admission, LeaseWatch, Record}
   alias Prima.Slots
@@ -149,7 +151,7 @@ defmodule Opus.TurnRoot do
            ),
          {:ok, token} <- claim_slot(ctx, record) do
       {:ok, keeper} =
-        LeaseWatch.start(record.id, record.attempt, Keyword.take(opts, [:tick_ms]))
+        LeaseWatch.start(ctx.instance, record.id, record.attempt, Keyword.take(opts, [:tick_ms]))
 
       {:ok,
        %{
@@ -234,7 +236,12 @@ defmodule Opus.TurnRoot do
            }) do
         {:ok, turn} ->
           {:ok, keeper} =
-            LeaseWatch.start(execution_id, turn.attempt, Keyword.take(opts, [:tick_ms]))
+            LeaseWatch.start(
+              ctx.instance,
+              execution_id,
+              turn.attempt,
+              Keyword.take(opts, [:tick_ms])
+            )
 
           {:ok,
            %{
@@ -267,7 +274,7 @@ defmodule Opus.TurnRoot do
     with {:ok, token} <- take_slot(ctx, execution_id, @slot_wait_ms),
          {:ok, token} <- hold_live(ctx, execution_id, attempt, token) do
       {:ok, keeper} =
-        LeaseWatch.start(execution_id, attempt, Keyword.take(opts, [:tick_ms]))
+        LeaseWatch.start(ctx.instance, execution_id, attempt, Keyword.take(opts, [:tick_ms]))
 
       {:ok,
        %{

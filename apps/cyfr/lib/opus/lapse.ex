@@ -11,7 +11,7 @@ defmodule Opus.Lapse do
   settles its open descendants in the same transaction
   (`Arca.Execution.mark_failed_if_running/3`); then fires the failure
   telemetry, publishes the event, and stops the descendants
-  (`Opus.Dispatch.settled/1`).
+  (`Opus.Dispatch.settled/2`).
 
   Four things find such an attempt: the sweeper, by its lapsed lease
   (`Opus.Sweeper`); a worker service's report that a runner
@@ -76,7 +76,15 @@ defmodule Opus.Lapse do
         false
 
       {:ok, {_count, event_seq, closed_questions, settled}} ->
-        lapsed(instance, record, message, {event_seq, closed_questions, settled}, now, duration_ms)
+        lapsed(
+          instance,
+          record,
+          message,
+          {event_seq, closed_questions, settled},
+          now,
+          duration_ms
+        )
+
         true
 
       :error ->
@@ -197,7 +205,14 @@ defmodule Opus.Lapse do
           [String.t()],
           Prima.HostAPI.memory_end()
         ) :: :ok | {:error, :unavailable}
-  def dispatched(%Prima.Instance{} = instance, service_id, boot_id, runner, attempts, memory \\ nil)
+  def dispatched(
+        %Prima.Instance{} = instance,
+        service_id,
+        boot_id,
+        runner,
+        attempts,
+        memory \\ nil
+      )
       when is_binary(boot_id) and is_list(attempts) do
     case listed(instance, service_id, boot_id, runner, attempts, memory) do
       {:ok, _lapsed} -> :ok

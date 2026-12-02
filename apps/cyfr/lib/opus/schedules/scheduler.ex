@@ -7,11 +7,16 @@ defmodule Opus.Schedules.Scheduler do
   schedule (`Process.send_after/3`), each firing claiming one occurrence
   and running it as a root (`Opus.run_root/5`).
 
-  Each occurrence fires at most once across the CYFR:
-  `Arca.ScheduleOccurrences.claim/3` advances the schedule's cursor and
+  One scheduler serves every open CYFR of the BEAM
+  (`Cyfr.Instances.open_instances/0`): each of its passes walks them, and
+  every timer, run and captured generation carries the CYFR it is for. A
+  timer that fires for an opening no longer live is dropped.
+
+  Each occurrence fires at most once across its CYFR:
+  `Arca.ScheduleOccurrences.claim/4` advances the schedule's cursor and
   inserts the occurrence row in one transaction, on the file's clock, and
   the loser is told `:held`. The occurrence is claimed for the opening
-  that holds the lease (its activation, `Arca.ControlPlane.owner/0`, read
+  that holds the lease (its activation, `Arca.ControlPlane.owner/1`, read
   at each claim and end), so it is held while that opening lives and
   recoverable once it has ended.
 
@@ -24,7 +29,7 @@ defmodule Opus.Schedules.Scheduler do
   shortly; `allow` claims it regardless.
 
   A scheduler recovers what a member that is no longer live left, and
-  never a peer's work in hand: `Arca.ScheduleOccurrences.recoverable/1`
+  never a peer's work in hand: `Arca.ScheduleOccurrences.recoverable/2`
   answers only the occurrences whose claimant's lease is no longer live
   (`Arca.ControlPlane.live_member?/1`) or that were claimed more than two ticks ago, and the
   re-run is admitted by a compare-and-set on the occurrence, so two
@@ -44,16 +49,17 @@ defmodule Opus.Schedules.Scheduler do
   that fires at most `catch_up_limit` (1 to `max_catch_up/0`) of the
   missed times, one per claim, oldest first, and then resumes after them;
   the episode is kept on the schedule's row, so a restart or a takeover
-  resumes it (`Arca.ScheduleOccurrences.claim/3`). Each fired time is its
+  resumes it (`Arca.ScheduleOccurrences.claim/4`). Each fired time is its
   own occurrence, at most once per `(schedule_id, scheduled_for)`.
   Missed has this one meaning whatever kept the time from its claim:
   downtime, a `forbid` schedule held back past the bound by a run that
   overran, or retries after store errors, since why a time waited is not
   kept and a restart during the wait would read as downtime anyway.
 
-  Every write this scheduler makes is gated twice: on an opening acting
-  (`Arca.ControlPlane.owner/0`: it holds the lease and has passed its
-  checks) and on the generation it captured when the work began. A member taken over raises its successor's
+  Every write this scheduler makes is gated twice: on its CYFR's opening
+  acting (`Arca.ControlPlane.owner/1`: it holds the lease and has passed
+  its checks) and on the generation of that CYFR it captured when the
+  work began. A member taken over raises its successor's
   generation, so a task that outlived the take-over stops where it stands
   instead of writing after the successor has begun.
 
@@ -143,7 +149,7 @@ defmodule Opus.Schedules.Scheduler do
   whose runner task died: its decision reads as unknown.
 
   A completed occurrence's outcome is recorded in the outbox in the
-  transaction that closes it (`complete/4`, `Prima.OutboxRecord`), the
+  transaction that closes it (`complete/5`, `Prima.OutboxRecord`), the
   durable fact `Aqua.ScheduleNotes` keeps a note from. It is then
   announced on `Cyfr.Bus.schedule_completions/0`
   (`Cyfr.Bus.ScheduleCompleted`) once: only when closing it moved the
@@ -168,7 +174,7 @@ defmodule Opus.Schedules.Scheduler do
   of such a row is woken again, never run here.
 
   Its end is `end_turn/4`, this module's one public end of an occurrence
-  besides `complete/4`, which Aqua reaches through the execution domain's
+  besides `complete/5`, which Aqua reaches through the execution domain's
   facade alone (`Opus.end_schedule_turn/4`): the occurrence ends through
   the same one ending, as its turn's root execution row says, so the
   caller decides nothing recovery would not read from that row itself. A
@@ -183,7 +189,7 @@ defmodule Opus.Schedules.Scheduler do
   and drops the timers of rows gone or paused. So a schedule created,
   resumed, edited or bound on a peer fires here too, its claim deciding
   which member runs it. A writer's cast to its own member's scheduler
-  (`add/1`, `update/1`, `resume/1`, `remove/1`, `pause/1`) is the fast
+  (`add/2`, `update/2`, `resume/2`, `remove/2`, `pause/2`) is the fast
   path.
 
   A row of kind `feed` (`Opus.Feeds`) fires through the same claim,
@@ -202,6 +208,7 @@ defmodule Opus.Schedules.Scheduler do
   stale, refused or failed accept publishes nothing.
   """
 
+  use Prima.InstanceParticipant
   use GenServer
   require Logger
   require Prima.TestSeam
@@ -254,11 +261,20 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
-  def add(schedule_id), do: GenServer.cast(__MODULE__, {:add, schedule_id})
-  def remove(schedule_id), do: GenServer.cast(__MODULE__, {:remove, schedule_id})
-  def pause(schedule_id), do: GenServer.cast(__MODULE__, {:pause, schedule_id})
-  def resume(schedule_id), do: GenServer.cast(__MODULE__, {:resume, schedule_id})
-  def update(schedule_id), do: GenServer.cast(__MODULE__, {:update, schedule_id})
+  def add(%Prima.Instance{} = instance, schedule_id),
+    do: GenServer.cast(__MODULE__, {:add, instance, schedule_id})
+
+  def remove(%Prima.Instance{} = instance, schedule_id),
+    do: GenServer.cast(__MODULE__, {:remove, instance, schedule_id})
+
+  def pause(%Prima.Instance{} = instance, schedule_id),
+    do: GenServer.cast(__MODULE__, {:pause, instance, schedule_id})
+
+  def resume(%Prima.Instance{} = instance, schedule_id),
+    do: GenServer.cast(__MODULE__, {:resume, instance, schedule_id})
+
+  def update(%Prima.Instance{} = instance, schedule_id),
+    do: GenServer.cast(__MODULE__, {:update, instance, schedule_id})
 
   @doc "The most missed times a `catch_up` schedule's episode fires (its `catch_up_limit` ceiling)."
   @spec max_catch_up() :: pos_integer()
@@ -279,9 +295,9 @@ defmodule Opus.Schedules.Scheduler do
   @impl true
   def init(_opts) do
     Process.flag(:trap_exit, true)
-    # Each opening of the CYFR is recovered as the first one is: this
+    # Each opening of each CYFR is armed and recovered as it opens: this
     # process lives across them.
-    :ok = Cyfr.Bus.subscribe_global(Cyfr.Bus.instances())
+    :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
 
     {:ok,
      %{
@@ -309,68 +325,74 @@ defmodule Opus.Schedules.Scheduler do
      |> left_open()
      |> arm_standing()
      |> load_all_schedules()
-     |> recover_if_held()}
+     |> recover_all()}
   end
 
   @impl true
-  def handle_cast({:add, schedule_id}, state), do: {:noreply, schedule_timer(schedule_id, state)}
+  def handle_cast({:add, instance, schedule_id}, state),
+    do: {:noreply, schedule_timer(instance, schedule_id, state)}
 
-  def handle_cast({:update, schedule_id}, state),
-    do: {:noreply, schedule_timer(schedule_id, state)}
+  def handle_cast({:update, instance, schedule_id}, state),
+    do: {:noreply, schedule_timer(instance, schedule_id, state)}
 
-  def handle_cast({:resume, schedule_id}, state),
-    do: {:noreply, schedule_timer(schedule_id, state)}
+  def handle_cast({:resume, instance, schedule_id}, state),
+    do: {:noreply, schedule_timer(instance, schedule_id, state)}
 
-  def handle_cast({:remove, schedule_id}, state), do: {:noreply, cancel_timer(schedule_id, state)}
-  def handle_cast({:pause, schedule_id}, state), do: {:noreply, cancel_timer(schedule_id, state)}
+  def handle_cast({:remove, _instance, schedule_id}, state),
+    do: {:noreply, cancel_timer(schedule_id, state)}
+
+  def handle_cast({:pause, _instance, schedule_id}, state),
+    do: {:noreply, cancel_timer(schedule_id, state)}
 
   @impl true
   # A member that does not hold its slot claims no occurrence: the
   # schedule is asked again at the recheck. The message can be an older
   # timer's, fired as the standing pass replaced it: the timer the state
   # holds is cancelled, never just dropped, so no timer runs that the
-  # state does not hold.
-  def handle_info({:fire, schedule_id}, state) do
+  # state does not hold. A timer of an opening no longer live is dropped
+  # once the timer is cancelled.
+  def handle_info({:fire, instance, schedule_id}, state) do
     state = cancel_timer(schedule_id, state)
 
-    if acting?(),
-      do: {:noreply, fire_schedule(schedule_id, state)},
-      else: {:noreply, recheck_later(schedule_id, state)}
+    cond do
+      not Cyfr.Instances.live?(instance) -> {:noreply, state}
+      acting?(instance) -> {:noreply, fire_schedule(instance, schedule_id, state)}
+      true -> {:noreply, recheck_later(instance, schedule_id, state)}
+    end
   end
 
   # A pass runs, and the one timer is armed again for the latest due a
   # request recorded while it is still ahead.
   def handle_info(:recover_occurrences, state) do
     if state.recovery_ref, do: Process.cancel_timer(state.recovery_ref)
-    {:noreply, state |> rearm_recovery() |> recover_if_held()}
+    {:noreply, state |> rearm_recovery() |> recover_all()}
   end
 
-  # The standing pass: every two ticks and a second, while this member holds its slot,
-  # whatever any exit asked for. A member that does not hold it runs
-  # nothing, and looks again at the next.
+  # The standing pass: every two ticks and a second, over each open CYFR
+  # whose member holds its slot, whatever any exit asked for. A CYFR whose
+  # member does not hold it runs nothing, and is looked at again at the
+  # next.
   def handle_info(:standing_pass, state) do
-    state = state |> arm_standing() |> arm_from_rows()
-    generation = Arca.ControlPlane.generation()
-
-    if still_ours?(generation),
-      do: {:noreply, recover_occurrences(state, generation)},
-      else: {:noreply, state}
+    state = arm_standing(state)
+    {:noreply, Enum.reduce(Cyfr.Instances.open_instances(), state, &standing_pass/2)}
   end
 
   # A new opening: the schedules are armed from its rows, which a declared
   # restore may have changed, and what an ended opening left is
   # recovered under the new one, as at the start.
-  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened}, state),
-    do: {:noreply, state |> arm_from_rows() |> recover_if_held()}
+  def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state),
+    do: {:noreply, state |> arm_from_rows(instance) |> recover_if_held(instance)}
 
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
-  def handle_info({:recheck, schedule_id}, state) do
+  def handle_info({:recheck, instance, schedule_id}, state) do
     state = cancel_timer(schedule_id, state)
 
-    if acting?(),
-      do: {:noreply, schedule_timer(schedule_id, state)},
-      else: {:noreply, recheck_later(schedule_id, state)}
+    cond do
+      not Cyfr.Instances.live?(instance) -> {:noreply, state}
+      acting?(instance) -> {:noreply, schedule_timer(instance, schedule_id, state)}
+      true -> {:noreply, recheck_later(instance, schedule_id, state)}
+    end
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, state),
@@ -410,7 +432,7 @@ defmodule Opus.Schedules.Scheduler do
 
   @impl true
   def terminate(_reason, state) do
-    Enum.each(state.timers, fn {_id, {ref, _armed_for}} -> Process.cancel_timer(ref) end)
+    Enum.each(state.timers, fn {_id, {ref, _armed_for, _cyfr}} -> Process.cancel_timer(ref) end)
     if state.recovery_ref, do: Process.cancel_timer(state.recovery_ref)
     if state.standing_ref, do: Process.cancel_timer(state.standing_ref)
 
@@ -435,7 +457,7 @@ defmodule Opus.Schedules.Scheduler do
   # that ends left to recovery.
   defp run_ended(ref, reason, state) do
     case Map.pop(state.tasks, ref) do
-      {%{schedule_id: schedule_id} = task, tasks} ->
+      {%{schedule_id: schedule_id, ctx: %{instance: instance}} = task, tasks} ->
         state = %{state | tasks: tasks}
 
         if still_ours?(task.generation) do
@@ -451,11 +473,11 @@ defmodule Opus.Schedules.Scheduler do
           # A run left to recovery asks for the pass that reaches it.
           state = if left_to_recovery?(reason), do: left_open(state), else: state
 
-          schedule_timer(schedule_id, state)
+          schedule_timer(instance, schedule_id, state)
         else
           # The generation was lost under the run: whatever it left is
           # reached by the same pass.
-          defer_occurrence(schedule_id, left_open(state))
+          defer_occurrence(instance, schedule_id, left_open(state))
         end
 
       {nil, _tasks} ->
@@ -519,23 +541,39 @@ defmodule Opus.Schedules.Scheduler do
   # Loading and recovery
   # ---------------------------------------------------------------------------
 
+  # Every open CYFR's schedules are armed; one retry is asked for when any
+  # CYFR's could not be read, and the retry walks them all again.
   defp load_all_schedules(state) do
-    case CronSchedule.active_schedules() do
+    {state, failed} =
+      Enum.reduce(Cyfr.Instances.open_instances(), {state, nil}, fn instance, {acc, failed} ->
+        case load_schedules(instance, acc) do
+          {:ok, acc} -> {acc, failed}
+          {:error, why, level} -> {acc, failed || {why, level}}
+        end
+      end)
+
+    case failed do
+      nil -> %{state | load_retry_count: 0}
+      {why, level} -> load_retry(state, why, level)
+    end
+  end
+
+  defp load_schedules(instance, state) do
+    case CronSchedule.active_schedules(instance) do
       {:error, :database_error} ->
-        load_retry(state, "storage unavailable")
+        {:error, "storage unavailable", :error}
 
       {:ok, schedules} ->
         Logger.info("[Opus.Schedules.Scheduler] loading #{length(schedules)} active schedule(s)")
 
-        state = Enum.reduce(schedules, state, &load_one_schedule/2)
-        %{state | load_retry_count: 0}
+        {:ok, Enum.reduce(schedules, state, &load_one_schedule(instance, &1, &2))}
     end
   rescue
     e in @db_errors ->
-      load_retry(state, Exception.message(e))
+      {:error, Exception.message(e), :error}
   catch
     :exit, reason ->
-      load_retry(state, Prima.LogFilter.format_exception(:exit, reason), :warning)
+      {:error, Prima.LogFilter.format_exception(:exit, reason), :warning}
   end
 
   # Every member arms every active schedule from its row, so a schedule
@@ -546,20 +584,21 @@ defmodule Opus.Schedules.Scheduler do
   # timer of a row gone or paused is dropped. The writer's cast to its own
   # scheduler is the fast path. A pass the store does not answer arms
   # nothing and drops nothing; the next one looks again.
-  defp arm_from_rows(state) do
-    case CronSchedule.active_schedules() do
+  defp arm_from_rows(state, instance) do
+    case CronSchedule.active_schedules(instance) do
       {:ok, rows} ->
         active = MapSet.new(rows, & &1.id)
 
+        # The timers are one map for every CYFR (S2e keys it by CYFR): a
+        # pass drops only its own CYFR's.
         state =
-          state.timers
-          |> Map.keys()
+          for({id, {_ref, _armed_for, cyfr}} <- state.timers, cyfr == instance.id, do: id)
           |> Enum.reject(&MapSet.member?(active, &1))
           |> Enum.reduce(state, &cancel_timer/2)
 
         rows
         |> Enum.reject(&held_to_row?(state.timers[&1.id], &1))
-        |> Enum.reduce(state, &load_one_schedule/2)
+        |> Enum.reduce(state, &load_one_schedule(instance, &1, &2))
 
       {:error, :database_error} ->
         state
@@ -581,14 +620,14 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   defp held_to_row?(nil, _row), do: false
-  defp held_to_row?({_ref, :retry}, _row), do: true
+  defp held_to_row?({_ref, :retry, _cyfr}, _row), do: true
 
-  defp held_to_row?({_ref, %DateTime{} = armed_for}, %{next_run_at: %DateTime{} = cursor}),
+  defp held_to_row?({_ref, %DateTime{} = armed_for, _cyfr}, %{next_run_at: %DateTime{} = cursor}),
     do: DateTime.compare(armed_for, cursor) == :eq
 
-  defp held_to_row?({_ref, armed_for}, %{next_run_at: cursor}), do: armed_for == cursor
+  defp held_to_row?({_ref, armed_for, _cyfr}, %{next_run_at: cursor}), do: armed_for == cursor
 
-  defp load_retry(state, why, level \\ :error) do
+  defp load_retry(state, why, level) do
     retry_count = state.load_retry_count + 1
     delay_ms = min(5_000 * Integer.pow(2, retry_count - 1), 60_000)
 
@@ -604,10 +643,10 @@ defmodule Opus.Schedules.Scheduler do
   # Boot arms timers: the cursor each row carries is the next occurrence,
   # and a cursor already in the past is claimed at once, where its
   # schedule's missed-run policy decides it.
-  defp load_one_schedule(schedule, acc) do
+  defp load_one_schedule(instance, schedule, acc) do
     case Cron.parse(schedule.cron_expression) do
       {:ok, _} ->
-        schedule_timer(schedule.id, acc)
+        schedule_timer(instance, schedule.id, acc)
 
       {:error, reason} ->
         Logger.warning(
@@ -634,24 +673,43 @@ defmodule Opus.Schedules.Scheduler do
       acc
   end
 
-  defp recover_if_held(state) do
-    generation = Arca.ControlPlane.generation()
+  defp recover_all(state),
+    do: Enum.reduce(Cyfr.Instances.open_instances(), state, &recover_if_held(&2, &1))
+
+  defp recover_if_held(state, instance) do
+    generation = generation(instance)
 
     if still_ours?(generation),
       do: recover_occurrences(state, generation),
       else: recover_later(state)
   end
 
-  # This member still holds its slot, under the generation the work
+  # One CYFR's standing pass: its schedules armed from its rows, and its
+  # occurrences recovered while its member holds its slot.
+  defp standing_pass(instance, state) do
+    state = arm_from_rows(state, instance)
+    generation = generation(instance)
+
+    if still_ours?(generation),
+      do: recover_occurrences(state, generation),
+      else: state
+  end
+
+  # The generation `instance`'s opening holds now, captured with the
+  # instance it is of: the token every later check of this work is
+  # against (`still_ours?/1`).
+  defp generation(instance), do: {instance, Arca.ControlPlane.generation(instance)}
+
+  # This member still holds its CYFR's slot, under the generation the work
   # was started with. Both halves matter: the slot answers "may I act at
   # all", the generation answers "is what I issued still the current
   # holder's". A generation this member could not read authorizes nothing.
-  defp still_ours?(expected) do
+  defp still_ours?({instance, expected}) do
     known? = expected == :none or match?({:ok, n} when is_integer(n) and n > 0, expected)
-    known? and acting?() and Arca.ControlPlane.generation() == expected
+    known? and acting?(instance) and Arca.ControlPlane.generation(instance) == expected
   end
 
-  defp acting?, do: match?({:ok, _activation}, Arca.ControlPlane.owner())
+  defp acting?(instance), do: match?({:ok, _activation}, Arca.ControlPlane.owner(instance))
 
   defp recover_later(state), do: request_recovery(state, @recheck_ms)
 
@@ -665,11 +723,18 @@ defmodule Opus.Schedules.Scheduler do
   # plane reads its own clock early so that its own belief runs out first.
   # What is no longer answered lapsed is forgotten, so the seen-set is
   # bounded by the open set; a restart forgets it all, and waits two ticks
-  # more.
-  defp graced(lapsed_live, state, seen_at) do
-    seen = Map.new(lapsed_live, &{&1.id, Map.get(state.lapsed_seen, &1.id, seen_at)})
-    graced = Enum.filter(lapsed_live, &(seen_at - Map.fetch!(seen, &1.id) >= @standing_ms))
-    {graced, %{state | lapsed_seen: seen}}
+  # more. The seen-set is one map for every CYFR (S2e keys it by CYFR):
+  # each sighting names its CYFR, and a pass forgets only its own CYFR's.
+  defp graced(instance, lapsed_live, state, seen_at) do
+    others = Map.reject(state.lapsed_seen, fn {_id, {cyfr, _at}} -> cyfr == instance.id end)
+
+    seen =
+      Map.new(lapsed_live, &{&1.id, Map.get(state.lapsed_seen, &1.id, {instance.id, seen_at})})
+
+    graced =
+      Enum.filter(lapsed_live, &(seen_at - elem(Map.fetch!(seen, &1.id), 1) >= @standing_ms))
+
+    {graced, %{state | lapsed_seen: Map.merge(others, seen)}}
   end
 
   # Whether a run this process holds in flight is running `occurrence_id`.
@@ -739,7 +804,8 @@ defmodule Opus.Schedules.Scheduler do
   defp left_open_unless_ended(state, {:error, :stale}), do: state
   defp left_open_unless_ended(state, _not_ended), do: left_open(state)
 
-  defp defer_occurrence(schedule_id, state), do: recheck_later(schedule_id, recover_later(state))
+  defp defer_occurrence(instance, schedule_id, state),
+    do: recheck_later(instance, schedule_id, recover_later(state))
 
   # What a member that is no longer live left open: a claimed occurrence
   # was never invoked and runs once; a started one whose execution is gone
@@ -747,12 +813,12 @@ defmodule Opus.Schedules.Scheduler do
   # is the store's clock less two of this scheduler's own ticks, so only a
   # claimant whose slot is no longer live or that stopped making progress
   # is recovered.
-  defp recover_occurrences(state, generation) do
-    case ScheduleOccurrences.recoverable(abandoned_before()) do
+  defp recover_occurrences(state, {instance, _held} = generation) do
+    case ScheduleOccurrences.recoverable(instance, abandoned_before()) do
       {:ok, %{never_invoked: never_invoked, lapsed: lapsed, lapsed_live: lapsed_live}} ->
         # Read once the reads that saw these occurrences have returned.
         seen_at = System.monotonic_time(:millisecond)
-        {graced, state} = graced(lapsed_live, state, seen_at)
+        {graced, state} = graced(instance, lapsed_live, state, seen_at)
 
         # A lapsed occurrence a run of this process still holds is that
         # run's to end: its execution closed before the run's own end.
@@ -773,8 +839,9 @@ defmodule Opus.Schedules.Scheduler do
                 # (`:not_owner`) ends nothing and leaves it to the holder. An
                 # end whose summary could not be written ended nothing, and
                 # the next pass ends both.
-                occurrence
+                instance
                 |> end_occurrence(
+                  occurrence,
                   occurrence.claimed_by,
                   occurrence.execution_id,
                   "uncertain",
@@ -836,13 +903,13 @@ defmodule Opus.Schedules.Scheduler do
   # checks: the schedule's athanor still active and its creator not denied
   # (`Sanctum.Tenancy.channel_active?/2`). One that no longer stands is
   # recorded as the fire path records a skipped run, and failed.
-  defp take_and_rerun(occurrence, state, generation) do
-    with :ok <- take_over(occurrence),
+  defp take_and_rerun(occurrence, state, {instance, _held} = generation) do
+    with :ok <- take_over(instance, occurrence),
          {:ok, %{status: "active"} = schedule} <-
-           CronSchedule.get_for_daemon(occurrence.schedule_id),
-         :ok <- standing(schedule),
+           CronSchedule.get_for_daemon(instance, occurrence.schedule_id),
+         :ok <- standing(instance, schedule),
          {:ok, exec_reference, input} <- runnable(schedule) do
-      ctx = context_of(schedule)
+      ctx = context_of(instance, schedule)
 
       Logger.info(
         "[Opus.Schedules.Scheduler] occurrence #{occurrence.id} of #{schedule.id} claimed and never run: running it"
@@ -881,7 +948,7 @@ defmodule Opus.Schedules.Scheduler do
           do:
             emit_schedule_failed(
               schedule,
-              context_of(schedule),
+              context_of(instance, schedule),
               "athanor_or_creator_inactive",
               occurrence
             )
@@ -899,8 +966,8 @@ defmodule Opus.Schedules.Scheduler do
   defp not_run({:ok, %{status: status}}), do: "the schedule is " <> status
   defp not_run({:error, reason}), do: Sanctum.Refusals.render(reason)
 
-  defp standing(schedule) do
-    if Sanctum.Tenancy.channel_active?(schedule.athanor_id, schedule.user_id),
+  defp standing(instance, schedule) do
+    if Sanctum.Tenancy.channel_active?(instance, schedule.athanor_id, schedule.user_id),
       do: :ok,
       else: {:error, {:not_standing, schedule}}
   end
@@ -909,20 +976,20 @@ defmodule Opus.Schedules.Scheduler do
   # `reason` on its schedule: `recover/4` made it this member's claim,
   # never started. Answers the end's answer, or nil when the member no
   # longer holds its standing and ends nothing.
-  defp fail_recovered(occurrence, reason, generation) do
+  defp fail_recovered(occurrence, reason, {instance, _held} = generation) do
     if still_ours?(generation),
-      do: end_occurrence(occurrence, claimant(), nil, "failed", reason)
+      do: end_occurrence(instance, occurrence, claimant(instance), nil, "failed", reason)
   end
 
-  defp take_over(occurrence) do
-    case claimant() do
+  defp take_over(instance, occurrence) do
+    case claimant(instance) do
       # No opening to take it for: left to the holder of the next.
       :none ->
         :held
 
       claimant ->
         case ScheduleOccurrences.recover(
-               Prima.Actor.in_athanor(occurrence.athanor_id),
+               Prima.Actor.in_athanor(instance, occurrence.athanor_id),
                occurrence.id,
                occurrence.claimed_by,
                claimant
@@ -946,18 +1013,18 @@ defmodule Opus.Schedules.Scheduler do
   # Firing
   # ---------------------------------------------------------------------------
 
-  defp fire_schedule(schedule_id, state) do
-    case CronSchedule.get_for_daemon(schedule_id) do
+  defp fire_schedule(instance, schedule_id, state) do
+    case CronSchedule.get_for_daemon(instance, schedule_id) do
       {:error, :not_found} ->
         state
 
       {:error, :database_error} ->
-        retry_later(schedule_id, state)
+        retry_later(instance, schedule_id, state)
 
       {:ok, %{status: "active"} = schedule} ->
-        ctx = context_of(schedule)
+        ctx = context_of(instance, schedule)
 
-        if Sanctum.Tenancy.channel_active?(schedule.athanor_id, schedule.user_id) do
+        if Sanctum.Tenancy.channel_active?(instance, schedule.athanor_id, schedule.user_id) do
           fire_active_schedule(schedule, ctx, state)
         else
           # The athanor is archived or the creator was denied on this
@@ -972,7 +1039,7 @@ defmodule Opus.Schedules.Scheduler do
           record_error(ctx, schedule_id, "Athanor or creator no longer active — run skipped")
 
           emit_schedule_failed(schedule, ctx, "athanor_or_creator_inactive")
-          recheck_later(schedule_id, state)
+          recheck_later(instance, schedule_id, state)
         end
 
       {:ok, _other_status} ->
@@ -989,21 +1056,21 @@ defmodule Opus.Schedules.Scheduler do
       })
 
       # Perhaps after a claim that committed, whose run never started.
-      retry_later(schedule_id, left_open(state))
+      retry_later(instance, schedule_id, left_open(state))
   catch
     :exit, reason ->
       Logger.warning(
         "[Opus.Schedules.Scheduler] fire_schedule #{schedule_id} exited (#{Prima.LogFilter.inspect_reason(reason)}), retrying in 30s"
       )
 
-      retry_later(schedule_id, left_open(state))
+      retry_later(instance, schedule_id, left_open(state))
   end
 
   # A run skipped before its claim (a damaged row, or input that does not
   # read) leaves the cursor where it was: the schedule is looked at again
   # at the recheck, never re-armed for a cursor already past, which would
   # fire it again at once.
-  defp fire_active_schedule(schedule, ctx, state) do
+  defp fire_active_schedule(schedule, %{instance: instance} = ctx, state) do
     case runnable(schedule) do
       {:error, :damaged_reference} ->
         Logger.error(
@@ -1013,7 +1080,7 @@ defmodule Opus.Schedules.Scheduler do
 
         emit_schedule_failed(schedule, ctx, :damaged_reference)
         record_error(ctx, schedule.id, "Damaged schedule: no pinned reference")
-        recheck_later(schedule.id, state)
+        recheck_later(instance, schedule.id, state)
 
       {:error, :invalid_input} ->
         Logger.error(
@@ -1023,18 +1090,19 @@ defmodule Opus.Schedules.Scheduler do
 
         emit_schedule_failed(schedule, ctx, :invalid_input)
         record_error(ctx, schedule.id, @invalid_input)
-        recheck_later(schedule.id, state)
+        recheck_later(instance, schedule.id, state)
 
       {:ok, exec_reference, input} ->
-        case claim(schedule) do
+        case claim(instance, schedule) do
           {:ok, occurrence} ->
-            run_occurrence(schedule, occurrence, ctx, exec_reference, input, state)
+            generation = generation(instance)
+            run_occurrence(schedule, occurrence, ctx, exec_reference, input, state, generation)
 
           :held ->
             # Not due, or another node advanced the cursor first; a cursor
             # naming a time already fired moved past it.
             announce(schedule, ctx)
-            schedule_timer(schedule.id, state)
+            schedule_timer(instance, schedule.id, state)
 
           :skipped ->
             # Missed under `skip`: nothing ran, and the cursor moved on to
@@ -1044,7 +1112,7 @@ defmodule Opus.Schedules.Scheduler do
             )
 
             announce(schedule, ctx)
-            schedule_timer(schedule.id, state)
+            schedule_timer(instance, schedule.id, state)
 
           :overlapping ->
             # An occurrence of this schedule is still open and the
@@ -1052,19 +1120,19 @@ defmodule Opus.Schedules.Scheduler do
             # at again shortly. A recovery pass is asked for too, so an
             # open occurrence nothing will run is reached once it is old
             # enough; a running one is not touched by it.
-            recheck_later(schedule.id, recover_later(state))
+            recheck_later(instance, schedule.id, recover_later(state))
 
           {:error, :not_owner} ->
             # The claim checks the member's slot itself, whatever the
             # row's kind, so the cached standing never stands in for it: a
             # member that lost its slot wrote nothing and recorded no
             # error, and defers as a lost generation does.
-            defer_occurrence(schedule.id, state)
+            defer_occurrence(instance, schedule.id, state)
 
           {:error, :database_error} ->
             # The claim's commit may have happened, leaving this member's
             # claim open with no run.
-            retry_later(schedule.id, left_open(state))
+            retry_later(instance, schedule.id, left_open(state))
         end
     end
   end
@@ -1110,17 +1178,17 @@ defmodule Opus.Schedules.Scheduler do
   # are ordinary. An expression that no longer parses cannot yield a next
   # occurrence — nothing is claimed rather than an occurrence nothing can
   # advance past.
-  defp claim(schedule) do
+  defp claim(instance, schedule) do
     case Cron.parse(schedule.cron_expression) do
       {:ok, parsed} ->
-        case claimant() do
+        case claimant(instance) do
           # No opening holds the lease: nothing is claimed, and the
           # schedule defers as a member that lost its slot does.
           :none ->
             {:error, :not_owner}
 
           claimant ->
-            ScheduleOccurrences.claim(schedule, claimant, %{
+            ScheduleOccurrences.claim(instance, schedule, claimant, %{
               next_after: &Cron.next_run(parsed, &1),
               missed_bound_ms: missed_bound_ms()
             })
@@ -1135,21 +1203,13 @@ defmodule Opus.Schedules.Scheduler do
     end
   end
 
-  defp run_occurrence(
-         schedule,
-         occurrence,
-         ctx,
-         exec_reference,
-         input,
-         state,
-         generation \\ Arca.ControlPlane.generation()
-       ) do
+  defp run_occurrence(schedule, occurrence, ctx, exec_reference, input, state, generation) do
     # Right after the claim or the take, the claim is this member's and
     # fresh: the tick's pass would find it too young, so the two-tick pass
     # is asked for beside it.
     cond do
       not still_ours?(generation) ->
-        defer_occurrence(schedule.id, left_open(state))
+        defer_occurrence(ctx.instance, schedule.id, left_open(state))
 
       aqua_line?(schedule) ->
         due_for_aqua(schedule, occurrence, ctx, state)
@@ -1182,7 +1242,11 @@ defmodule Opus.Schedules.Scheduler do
 
     actor = Sanctum.Context.actor(ctx)
 
-    case Cyfr.Bus.broadcast_global(Cyfr.Bus.schedule_turns(), ScheduleTurnDue.new(actor)) do
+    case Cyfr.Bus.broadcast_global(
+           ctx.instance,
+           Cyfr.Bus.schedule_turns(),
+           ScheduleTurnDue.new(actor)
+         ) do
       :ok ->
         :ok
 
@@ -1193,7 +1257,7 @@ defmodule Opus.Schedules.Scheduler do
     end
 
     announce(schedule, ctx)
-    schedule_timer(schedule.id, state)
+    schedule_timer(ctx.instance, schedule.id, state)
   end
 
   defp aqua_line?(%{kind: "schedule", resolved_reference: reference}),
@@ -1247,8 +1311,9 @@ defmodule Opus.Schedules.Scheduler do
           # an end that did not happen leaves the claim open.
           ended =
             end_occurrence(
+              ctx.instance,
               occurrence,
-              claimant(),
+              claimant(ctx.instance),
               execution_id,
               "failed",
               Sanctum.Refusals.render(:unavailable)
@@ -1257,9 +1322,9 @@ defmodule Opus.Schedules.Scheduler do
           unless refused?(ended),
             do: emit_schedule_failed(schedule, ctx, {:spawn_failed, reason}, occurrence)
 
-          schedule_timer(schedule.id, left_open_unless_ended(state, ended))
+          schedule_timer(ctx.instance, schedule.id, left_open_unless_ended(state, ended))
         else
-          defer_occurrence(schedule.id, left_open(state))
+          defer_occurrence(ctx.instance, schedule.id, left_open(state))
         end
     end
   end
@@ -1308,7 +1373,7 @@ defmodule Opus.Schedules.Scheduler do
   # A schedule claims no seq. A feed claims its next one under the member
   # slot read now, which its result's acceptance is later fenced by.
   defp claim_seq(%{kind: "feed", id: id}, ctx) do
-    with {:ok, slot} <- Arca.ControlPlane.member_slot(),
+    with {:ok, slot} <- Arca.ControlPlane.member_slot(ctx.instance),
          {:ok, seq} <- CronSchedule.claim_feed_seq(Sanctum.Context.actor(ctx), id) do
       {:ok, %{seq: seq, slot: slot}}
     end
@@ -1321,8 +1386,9 @@ defmodule Opus.Schedules.Scheduler do
   defp seq_refused(schedule, occurrence, ctx, reason, execution_id) do
     ended =
       end_occurrence(
+        ctx.instance,
         occurrence,
-        claimant(),
+        claimant(ctx.instance),
         execution_id,
         "failed",
         Sanctum.Refusals.render(reason)
@@ -1419,7 +1485,7 @@ defmodule Opus.Schedules.Scheduler do
             routed_to: Opus.service()
           }
 
-          case complete(schedule, occurrence, execution_id, output) do
+          case complete(ctx.instance, schedule, occurrence, execution_id, output) do
             {:error, :stale} ->
               # Another member's occurrence now: this member's decision is
               # still closed, and nothing else is written or announced.
@@ -1490,8 +1556,9 @@ defmodule Opus.Schedules.Scheduler do
           # way it ends failed, and nothing was invoked twice.
           ended =
             end_occurrence(
+              ctx.instance,
               occurrence,
-              claimant(),
+              claimant(ctx.instance),
               execution_id,
               "failed",
               Sanctum.Refusals.render(reason)
@@ -1561,8 +1628,9 @@ defmodule Opus.Schedules.Scheduler do
 
         ended =
           end_occurrence(
+            ctx.instance,
             occurrence,
-            claimant(),
+            claimant(ctx.instance),
             fired.execution_id,
             "failed",
             Sanctum.Refusals.render(reason)
@@ -1582,8 +1650,9 @@ defmodule Opus.Schedules.Scheduler do
       {:error, reason} ->
         ended =
           end_occurrence(
+            ctx.instance,
             occurrence,
-            claimant(),
+            claimant(ctx.instance),
             fired.execution_id,
             "failed",
             Sanctum.Refusals.render(reason)
@@ -1611,7 +1680,15 @@ defmodule Opus.Schedules.Scheduler do
   # the run. An occurrence that is another member's now records no run.
   # The line names the outcome, never the result.
   defp feed_ended(schedule, occurrence, ctx, feed, fired, outcome) do
-    ended = end_occurrence(occurrence, claimant(), fired.execution_id, "completed", nil)
+    ended =
+      end_occurrence(
+        ctx.instance,
+        occurrence,
+        claimant(ctx.instance),
+        fired.execution_id,
+        "completed",
+        nil
+      )
 
     unless refused?(ended) do
       :telemetry.execute(
@@ -1669,17 +1746,17 @@ defmodule Opus.Schedules.Scheduler do
   # name another note than the one read, and the record says `absent`,
   # which publishes only over nothing or over this schedule's own earlier
   # outcome, never over a note the run did not read.
-  @spec complete(map(), map(), String.t(), term()) ::
+  @spec complete(Prima.Instance.t(), map(), map(), String.t(), term()) ::
           {:ok, 1} | {:error, :stale | :not_owner | :no_athanor | :database_error | term()}
-  def complete(schedule, occurrence, execution_id, output) do
-    end_occurrence(occurrence, claimant(), execution_id, "completed", nil,
-      also: &record_outcome(&1, schedule, output)
+  def complete(%Prima.Instance{} = instance, schedule, occurrence, execution_id, output) do
+    end_occurrence(instance, occurrence, claimant(instance), execution_id, "completed", nil,
+      also: &record_outcome(instance, &1, schedule, output)
     )
   end
 
   @doc """
   End the occurrence a turn of Aqua ran for a schedule's line, through the
-  one ending (`end_occurrence/6`), and say it: the completed or failed
+  one ending (`end_occurrence/7`), and say it: the completed or failed
   event, so the schedule's attention item comes or goes as for a
   reagent's run. `actor` is the schedule's athanor.
 
@@ -1716,17 +1793,17 @@ defmodule Opus.Schedules.Scheduler do
          {:ok, schedule} <- CronSchedule.get(actor, occurrence.schedule_id),
          :ok <- if(aqua_line?(schedule), do: :ok, else: {:error, :not_an_aqua_line}),
          {:ok, claimed_by, state} <- turn_end(actor, occurrence, execution_id) do
-      ended = end_occurrence(occurrence, claimed_by, execution_id, state, reason)
+      ended = end_occurrence(actor.instance, occurrence, claimed_by, execution_id, state, reason)
 
       with {:ok, _moved} <- ended do
-        said_ended(schedule, occurrence, execution_id, state)
+        said_ended(actor.instance, schedule, occurrence, execution_id, state)
         {:ok, state}
       end
     end
   end
 
   # Which end a turn's answer comes to, read from the rows alone.
-  defp turn_end(_actor, _occurrence, nil), do: {:ok, claimant(), "failed"}
+  defp turn_end(actor, _occurrence, nil), do: {:ok, claimant(actor.instance), "failed"}
 
   defp turn_end(actor, %{state: "started", execution_id: id} = occurrence, id) do
     case Arca.Execution.get_tenant(actor, id) do
@@ -1745,8 +1822,8 @@ defmodule Opus.Schedules.Scheduler do
 
   defp turn_end(_actor, _occurrence, _execution_id), do: {:error, :stale}
 
-  defp said_ended(schedule, occurrence, execution_id, "completed") do
-    ctx = context_of(schedule)
+  defp said_ended(instance, schedule, occurrence, execution_id, "completed") do
+    ctx = context_of(instance, schedule)
 
     :telemetry.execute(
       [:cyfr, :schedules, :completed],
@@ -1764,18 +1841,24 @@ defmodule Opus.Schedules.Scheduler do
     )
   end
 
-  defp said_ended(schedule, occurrence, execution_id, "failed") do
+  defp said_ended(instance, schedule, occurrence, execution_id, "failed") do
     reason =
-      case CronSchedule.get(Prima.Actor.in_athanor(schedule.athanor_id), schedule.id) do
+      case CronSchedule.get(Prima.Actor.in_athanor(instance, schedule.athanor_id), schedule.id) do
         {:ok, %{last_error: said}} when is_binary(said) -> said
         _unread -> "turn_failed"
       end
 
-    emit_schedule_failed(schedule, context_of(schedule), reason, occurrence, execution_id)
+    emit_schedule_failed(
+      schedule,
+      context_of(instance, schedule),
+      reason,
+      occurrence,
+      execution_id
+    )
   end
 
-  defp record_outcome(%{occurrence: occurrence} = finished, read_before, output) do
-    actor = Prima.Actor.in_athanor(occurrence.athanor_id)
+  defp record_outcome(instance, %{occurrence: occurrence} = finished, read_before, output) do
+    actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
 
     record =
       Prima.OutboxRecord.schedule_outcome(%{
@@ -1868,7 +1951,7 @@ defmodule Opus.Schedules.Scheduler do
   # The runner died without answering: the occurrence it held ends as
   # what the row says — never invoked, or started under the execution this
   # member minted — while it is still this member's, with its schedule's
-  # summary read from that execution's row (`end_occurrence/6`). Answers
+  # summary read from that execution's row (`end_occurrence/7`). Answers
   # the settlement, so a settlement that did not happen leaves the
   # occurrence open (`left_open_unless_ended/2`).
   defp runner_died(schedule_id, task, reason) do
@@ -1878,36 +1961,38 @@ defmodule Opus.Schedules.Scheduler do
     )
 
     end_occurrence(
+      task.ctx.instance,
       %{id: task.occurrence_id, athanor_id: task.athanor_id, schedule_id: schedule_id},
-      claimant(),
+      claimant(task.ctx.instance),
       task.execution_id,
       :dead,
       Sanctum.Refusals.render(reason)
     )
   end
 
-  # An occurrence's one ending. The occurrence ends — `state`, or `:dead`
-  # for a runner that died (`Arca.ScheduleOccurrences.settle_dead/5`) —
+  # An occurrence of `instance`'s one ending. The occurrence ends —
+  # `state`, or `:dead` for a runner that died
+  # (`Arca.ScheduleOccurrences.settle_dead/5`) —
   # and its schedule's summary is written in the same transaction (the
   # end's `also:`, after the owner's own `opts[:also]`), so both are
   # written or neither, and an end whose summary cannot be written leaves
   # the occurrence open for the next recovery pass. The summary is read
-  # there from the outcome the run's row stores (`summary/2`); `reason` is
+  # there from the outcome the run's row stores (`summary/3`); `reason` is
   # the caller's, for a run that never started or a result refused after
   # its run. The schedule is announced once both committed.
-  defp end_occurrence(occurrence, claimed_by, execution_id, state, reason, opts \\ [])
+  defp end_occurrence(instance, occurrence, claimed_by, execution_id, state, reason, opts \\ [])
 
   # No opening holds the lease: nothing is ended, as for a member that
   # lost its slot.
-  defp end_occurrence(_occurrence, :none, _execution_id, _state, _reason, _opts),
+  defp end_occurrence(_instance, _occurrence, :none, _execution_id, _state, _reason, _opts),
     do: {:error, :not_owner}
 
-  defp end_occurrence(occurrence, claimed_by, execution_id, state, reason, opts) do
-    actor = Prima.Actor.in_athanor(occurrence.athanor_id)
+  defp end_occurrence(instance, occurrence, claimed_by, execution_id, state, reason, opts) do
+    actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
     own = Keyword.get(opts, :also, fn _finished -> :ok end)
 
     also = fn finished ->
-      with :ok <- own.(finished), do: summary(finished, reason)
+      with :ok <- own.(finished), do: summary(instance, finished, reason)
     end
 
     ended =
@@ -1944,8 +2029,8 @@ defmodule Opus.Schedules.Scheduler do
   # end's transaction: a completed run is the last run; anything else is
   # what `said/3` reads from the run's row. A summary refused rolls the
   # end back, and says so to the operator.
-  defp summary(%{occurrence: occurrence}, reason) do
-    actor = Prima.Actor.in_athanor(occurrence.athanor_id)
+  defp summary(instance, %{occurrence: occurrence}, reason) do
+    actor = Prima.Actor.in_athanor(instance, occurrence.athanor_id)
 
     written =
       case said(actor, occurrence, reason) do
@@ -1997,7 +2082,7 @@ defmodule Opus.Schedules.Scheduler do
     if still_ours?(generation) do
       completion = ScheduleCompleted.new(Sanctum.Context.actor(ctx))
 
-      case Cyfr.Bus.broadcast_global(Cyfr.Bus.schedule_completions(), completion) do
+      case Cyfr.Bus.broadcast_global(ctx.instance, Cyfr.Bus.schedule_completions(), completion) do
         :ok ->
           :ok
 
@@ -2126,8 +2211,8 @@ defmodule Opus.Schedules.Scheduler do
   # person who bound the feed) in the athanor the row is in, so its run is
   # attributed to them and charged to that athanor; its grant is the row's
   # bound profile.
-  defp context_of(schedule),
-    do: Sanctum.Context.for_scheduled(schedule.user_id, athanor_id: schedule.athanor_id)
+  defp context_of(instance, schedule),
+    do: Sanctum.Context.for_scheduled(instance, schedule.user_id, athanor_id: schedule.athanor_id)
 
   # ---------------------------------------------------------------------------
   # Timers
@@ -2135,21 +2220,23 @@ defmodule Opus.Schedules.Scheduler do
 
   # A retry after a failure waits 30 s plus a little noise, so nodes that
   # failed together do not fire together.
-  defp retry_later(schedule_id, state) do
-    arm(schedule_id, {:fire, schedule_id}, @recheck_ms + jitter_ms(@recheck_ms), :retry, state)
+  defp retry_later(instance, schedule_id, state) do
+    delay_ms = @recheck_ms + jitter_ms(@recheck_ms)
+    arm(schedule_id, {:fire, instance, schedule_id}, delay_ms, :retry, state)
   end
 
-  defp recheck_later(schedule_id, state) do
-    arm(schedule_id, {:fire, schedule_id}, @recheck_ms + jitter_ms(@recheck_ms), :retry, state)
+  defp recheck_later(instance, schedule_id, state) do
+    delay_ms = @recheck_ms + jitter_ms(@recheck_ms)
+    arm(schedule_id, {:fire, instance, schedule_id}, delay_ms, :retry, state)
   end
 
   # One timer per schedule, beside what it was armed for: the row's cursor
   # (nil for a row with none), or `:retry` for a timer that reads the row
-  # again when it fires.
-  defp arm(schedule_id, message, delay_ms, armed_for, state) do
+  # again when it fires; and the id of the CYFR its message names.
+  defp arm(schedule_id, {_kind, instance, schedule_id} = message, delay_ms, armed_for, state) do
     state = cancel_timer(schedule_id, state)
     timer_ref = Process.send_after(self(), message, delay_ms)
-    %{state | timers: Map.put(state.timers, schedule_id, {timer_ref, armed_for})}
+    %{state | timers: Map.put(state.timers, schedule_id, {timer_ref, armed_for, instance.id})}
   end
 
   # Up to a tenth of the delay, capped at 30 s: schedules that share a
@@ -2164,13 +2251,13 @@ defmodule Opus.Schedules.Scheduler do
   end
 
   # The occurrence is the opening's: its claimant is the activation that
-  # holds the lease, read at each claim and end, never once at this
-  # process's start, since the scheduler lives across openings. An ended
-  # opening's occurrences are a successor's to take; `:none` before any
-  # opening and after one ends.
-  @spec claimant() :: String.t() | :none
-  defp claimant do
-    case Arca.ControlPlane.owner() do
+  # holds `instance`'s lease, read at each claim and end, never once at
+  # this process's start, since the scheduler lives across openings. An
+  # ended opening's occurrences are a successor's to take; `:none` before
+  # any opening and after one ends.
+  @spec claimant(Prima.Instance.t()) :: String.t() | :none
+  defp claimant(instance) do
+    case Arca.ControlPlane.owner(instance) do
       {:ok, activation} -> activation
       :none -> :none
     end
@@ -2178,22 +2265,22 @@ defmodule Opus.Schedules.Scheduler do
 
   # The timer for the row's cursor. A cursor in the past fires at once;
   # one beyond the longest timer is looked at again later.
-  defp schedule_timer(schedule_id, state) do
+  defp schedule_timer(instance, schedule_id, state) do
     state = cancel_timer(schedule_id, state)
 
-    case CronSchedule.get_for_daemon(schedule_id) do
+    case CronSchedule.get_for_daemon(instance, schedule_id) do
       {:error, :database_error} ->
-        retry_later(schedule_id, state)
+        retry_later(instance, schedule_id, state)
 
       {:ok, %{status: "active", next_run_at: %DateTime{} = next_run}} ->
         delay_ms = max(DateTime.diff(next_run, DateTime.utc_now(), :millisecond), 0)
 
         if delay_ms > @max_timer_ms,
-          do: arm(schedule_id, {:recheck, schedule_id}, @max_timer_ms, next_run, state),
+          do: arm(schedule_id, {:recheck, instance, schedule_id}, @max_timer_ms, next_run, state),
           else:
             arm(
               schedule_id,
-              {:fire, schedule_id},
+              {:fire, instance, schedule_id},
               delay_ms + jitter_ms(delay_ms),
               next_run,
               state
@@ -2211,7 +2298,8 @@ defmodule Opus.Schedules.Scheduler do
         case compute_next_run(schedule.cron_expression) do
           {:ok, next_run} ->
             delay_ms = max(DateTime.diff(next_run, DateTime.utc_now(), :millisecond), 0)
-            arm(schedule_id, {:fire, schedule_id}, delay_ms + jitter_ms(delay_ms), nil, state)
+            message = {:fire, instance, schedule_id}
+            arm(schedule_id, message, delay_ms + jitter_ms(delay_ms), nil, state)
 
           {:error, reason} ->
             Logger.warning("[Opus.Schedules.Scheduler] cannot schedule #{schedule_id}: #{reason}")
@@ -2230,14 +2318,14 @@ defmodule Opus.Schedules.Scheduler do
       )
 
       timer_failed(schedule_id, Exception.message(e))
-      retry_later(schedule_id, state)
+      retry_later(instance, schedule_id, state)
   catch
     :exit, reason ->
       Logger.warning(
         "[Opus.Schedules.Scheduler] schedule_timer #{schedule_id} exited (#{Prima.LogFilter.inspect_reason(reason)}), retrying in 30s"
       )
 
-      retry_later(schedule_id, state)
+      retry_later(instance, schedule_id, state)
   end
 
   defp timer_failed(schedule_id, reason) do
@@ -2252,7 +2340,7 @@ defmodule Opus.Schedules.Scheduler do
       nil ->
         state
 
-      {timer_ref, _armed_for} ->
+      {timer_ref, _armed_for, _cyfr} ->
         Process.cancel_timer(timer_ref)
         %{state | timers: Map.delete(state.timers, schedule_id)}
     end

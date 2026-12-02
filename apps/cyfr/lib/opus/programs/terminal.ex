@@ -59,7 +59,7 @@ defmodule Opus.Programs.Terminal do
     * `:idle`: a day passed with nothing attached and nothing printed,
       unless the session is kept (`keep/3`);
     * `:row_changed`: its row was changed, disabled or removed
-      (`Opus.Programs.end_mounts/2`, or the box telling it to stand down);
+      (`Opus.Programs.end_mounts/3`, or the box telling it to stand down);
     * `:standing`: its person no longer stands on this CYFR, or the
       athanor is no longer theirs and active, read from the store on
       every standing announcement and every five minutes. A store that
@@ -75,7 +75,7 @@ defmodule Opus.Programs.Terminal do
   counted from its first byte, and a wait is answered once output past
   its offset pauses for half a second, the program ends, or its own
   time passes. It also ends with its turn (`:standing`): at once when the
-  turn's end says so (`Opus.Programs.end_turn/2`), or at the next
+  turn's end says so (`Opus.Programs.end_turn/3`), or at the next
   standing check, which reads the turn. When its program exits by
   itself, it closes its session and releases its owner as any session
   does, but keeps its last output and its ending for its turn to read
@@ -95,6 +95,7 @@ defmodule Opus.Programs.Terminal do
   is an `Opus.Programs.Output`, and its status shows none of it.
   """
 
+  use Prima.InstanceParticipant
   use GenServer, restart: :temporary
 
   require Prima.TestSeam
@@ -132,14 +133,15 @@ defmodule Opus.Programs.Terminal do
   end
 
   # A browser's row holds one session at a time, which names it in the
-  # registry as it starts: only one Chrome ever opens its profile. Another
-  # start of that row is ignored, and its caller refused `:already_running`.
+  # registry, beside its CYFR, as it starts: only one Chrome ever opens its
+  # profile. Another start of that row is ignored, and its caller refused
+  # `:already_running`.
   defp one_of_its_row(args) do
     if Keyword.fetch!(args, :by) == :browser do
       case Registry.register(
              Opus.Programs.Registry,
              {:browser_row, Keyword.fetch!(args, :row_id)},
-             nil
+             Keyword.fetch!(args, :instance)
            ) do
         {:ok, _owner} -> :ok
         {:error, {:already_registered, _pid}} -> :taken
@@ -149,12 +151,16 @@ defmodule Opus.Programs.Terminal do
     end
   end
 
+  # The session acts in the CYFR its caller acts in, and hears that CYFR's
+  # standing announcements alone.
   defp init_session(args) do
     Process.flag(:trap_exit, true)
-    :ok = Cyfr.Bus.subscribe_standing()
+    instance = Keyword.fetch!(args, :instance)
+    :ok = Cyfr.Bus.subscribe_standing(instance)
 
     {:ok,
      %{
+       instance: instance,
        id: Keyword.fetch!(args, :id),
        lifetime: Keyword.fetch!(args, :lifetime),
        athanor_id: Keyword.fetch!(args, :athanor_id),
@@ -379,10 +385,11 @@ defmodule Opus.Programs.Terminal do
     {:stop, :normal, state}
   end
 
-  def handle_cast({:row_ended, athanor_id, row_id}, state) do
-    if state.athanor_id == athanor_id and state.row_id == row_id,
-      do: finish(state, :row_changed),
-      else: {:noreply, state}
+  def handle_cast({:row_ended, instance, athanor_id, row_id}, state) do
+    if Prima.Instance.same?(instance, state.instance) and state.athanor_id == athanor_id and
+         state.row_id == row_id,
+       do: finish(state, :row_changed),
+       else: {:noreply, state}
   end
 
   # A turn that ended while its start was opening refuses the start; the
@@ -786,11 +793,13 @@ defmodule Opus.Programs.Terminal do
       end)
 
   # The person stands on this CYFR and the athanor is active and theirs
-  # (`Opus.Programs.stands/2`), read from the store and from no context,
+  # (`Opus.Programs.stands/3`), read from the store and from no context,
   # since the session is the person's and no browser's; and a turn's
   # session's turn is still open. A store that cannot answer ends nothing.
   defp recheck(state) do
-    case {Opus.Programs.stands(state.athanor_id, state.user_id), turn_open(state)} do
+    stands = Opus.Programs.stands(state.instance, state.athanor_id, state.user_id)
+
+    case {stands, turn_open(state)} do
       {{:ok, false}, _turn} -> finish(state, :standing)
       {_stands, {:ok, false}} -> finish(state, :standing)
       _standing_or_unanswered -> {:noreply, state}
@@ -800,18 +809,19 @@ defmodule Opus.Programs.Terminal do
   defp turn_open(%{turn_id: nil}), do: {:ok, true}
 
   defp turn_open(state) do
-    with {:ok, status} <- Opus.Programs.turn_status(state.athanor_id, state.turn_id),
+    with {:ok, status} <-
+           Opus.Programs.turn_status(state.instance, state.athanor_id, state.turn_id),
          do: {:ok, status in Prima.TurnState.open_statuses()}
   end
 
   # A turn's start opens nothing unless its turn still runs, read once the
   # process is registered under it: a turn's end marks its row before it
-  # ends what is registered (`Opus.Programs.end_turn/2`), so either the end
+  # ends what is registered (`Opus.Programs.end_turn/3`), so either the end
   # finds this process or this read finds the end.
   defp turn_running(%{turn_id: nil}), do: :ok
 
   defp turn_running(state) do
-    case Opus.Programs.turn_status(state.athanor_id, state.turn_id) do
+    case Opus.Programs.turn_status(state.instance, state.athanor_id, state.turn_id) do
       {:ok, "running"} -> :ok
       {:ok, _not_running} -> {:error, :not_found}
       {:error, _unanswered} -> {:error, :unavailable}
@@ -851,7 +861,7 @@ defmodule Opus.Programs.Terminal do
   end
 
   defp announce(state, kind, extra \\ []) do
-    actor = Prima.Actor.in_athanor(state.athanor_id)
+    actor = Prima.Actor.in_athanor(state.instance, state.athanor_id)
     payload = Cyfr.Bus.Program.new(actor, kind, Map.merge(summary(state), Map.new(extra)))
     _ = Cyfr.Bus.broadcast(actor, Cyfr.Bus.programs(actor, state.user_id), payload)
     :ok

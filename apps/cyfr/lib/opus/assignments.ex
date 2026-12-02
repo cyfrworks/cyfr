@@ -18,8 +18,8 @@ defmodule Opus.Assignments do
   bytes it signs. A child's call reaches its runner in the host's answer
   to `admit_child`, which writes it with `Prima.Call.encode/1` as well.
 
-  An assignment is issued under the current generation
-  (`Opus.Keys.generation/0`), to the worker service and the boot
+  An assignment is issued under the current generation of the run's CYFR
+  (`Opus.Keys.generation/1`), to the worker service and the boot
   of it the run is dispatched to, and may be claimed within the claim
   window (`Prima.Assignment.claim_window_ms/0`). Its deadline is the
   subtree deadline admission settled, and its lease runs one lease period
@@ -73,13 +73,13 @@ defmodule Opus.Assignments do
   @doc """
   Sign the assignment of the admitted attempt at fence 1. Answers
   `{:error, :unavailable}` when the control-plane generation is not known
-  (`Opus.Keys.generation/0`), `{:error, :unencodable}` when the call
+  in the run's CYFR (`Opus.Keys.generation/1`), `{:error, :unencodable}` when the call
   document has no JSON text, and `{:error, reason}` when what admission
   settled is not a valid assignment (`Prima.Assignment.sign/2`).
   """
   @spec issue(admitted()) :: {:ok, issued()} | {:error, term()}
   def issue(%{record: %Record{} = record, input: call} = admitted) do
-    with {:ok, generation} <- Keys.generation(),
+    with {:ok, generation} <- Keys.generation(record.instance),
          {:ok, input} <- Prima.Call.encode(call) do
       sign(admitted, record, generation, input)
     end
@@ -129,8 +129,10 @@ defmodule Opus.Assignments do
     end
   end
 
+  # The wire's four members alone: an assignment carries no live actor,
+  # and the control plane never makes one from it.
   defp actor(%Context{} = ctx) do
-    %Actor{
+    %Actor.Wire{
       user_id: present(ctx.user_id),
       request_id: present(ctx.request_id),
       authenticated: ctx.authenticated == true,

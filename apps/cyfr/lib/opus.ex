@@ -555,7 +555,12 @@ defmodule Opus do
     with :ok <- take_charge(decision, opts) do
       if decision.bound? and is_nil(decision.entry) do
         if decision.slot do
-          Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
+          Sanctum.Authority.release_invoke(
+            ctx.instance,
+            decision.authority.budget.id,
+            decision.slot
+          )
+
           Charge.give_back(decision.authority, opts)
         end
 
@@ -832,4 +837,34 @@ defmodule Opus do
   """
   @spec loads_packs?(String.t() | nil) :: boolean()
   defdelegate loads_packs?(driver), to: Opus.Programs.Definition
+
+  @doc """
+  Opus's modules that hold work for an opening of a CYFR between requests
+  or have work due for it (`Prima.InstanceParticipant`), for the owner of
+  the openings: runs and their attempts, handed-over and admitted runs,
+  turns and their leases, event buffers and sequences, the sweeps, the
+  worker and archive watches, usage reads, brain-row cleanup, browsers,
+  terminals and programs, and schedules.
+  """
+  @spec participants() :: [module()]
+  def participants do
+    [
+      Opus.Attempt,
+      Opus.Dispatch,
+      Opus.TurnRoot,
+      Opus.LeaseWatch,
+      Opus.Events,
+      Opus.Events.Sequence,
+      Opus.Sweeper,
+      Opus.WorkerWatch,
+      Opus.ArchiveWatch,
+      Opus.Memory,
+      Opus.Brain.Cleanup,
+      Opus.Browser,
+      Opus.Programs,
+      Opus.Programs.Box,
+      Opus.Programs.Terminal,
+      Opus.Schedules.Scheduler
+    ]
+  end
 end

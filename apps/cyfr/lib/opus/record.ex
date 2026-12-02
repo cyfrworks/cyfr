@@ -484,7 +484,7 @@ defmodule Opus.Record do
           :ok
 
         {:error, reason} ->
-          _ = Arca.ExecutionPayloads.discard(record.instance, staged)
+          _ = Arca.ExecutionPayloads.discard(staged)
           {:error, reason}
       end
     end
@@ -701,15 +701,15 @@ defmodule Opus.Record do
             {:ok, Arca.Execution.row_threads(execution)}
 
           {:error, :not_standing} ->
-            if staged, do: Arca.ExecutionPayloads.discard(record.instance, staged)
+            if staged, do: Arca.ExecutionPayloads.discard(staged)
             retired(ctx, record, grant)
 
           {:error, {:payload_not_retained, reason}} ->
-            if staged, do: Arca.ExecutionPayloads.discard(record.instance, staged)
+            if staged, do: Arca.ExecutionPayloads.discard(staged)
             result_lost(ctx, record, grant, reason)
 
           {:error, reason} ->
-            if staged, do: Arca.ExecutionPayloads.discard(record.instance, staged)
+            if staged, do: Arca.ExecutionPayloads.discard(staged)
             {:error, reason}
         end
 
@@ -888,7 +888,7 @@ defmodule Opus.Record do
   each its `ref`, `user_id` and `deadline`, or the ended row whose
   `closed_questions` they are. A question whose own deadline has passed
   was ended by it and is `:expired`; any other was `:withdrawn`. Shared by
-  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/1`).
+  every write that ends a run (`Opus.Lapse`, `Opus.Dispatch.settled/2`).
   """
   @spec questions_ended(Prima.Instance.t(), String.t(), [map()] | map()) :: :ok
   def questions_ended(instance, athanor_id, ended)
@@ -910,7 +910,7 @@ defmodule Opus.Record do
     do: questions_ended(instance, athanor_id, Map.get(execution, :closed_questions, []))
 
   # What follows a committed terminal write once the run's own event is
-  # out: the descendants it settled (`Opus.Dispatch.settled/1`). Answers
+  # out: the descendants it settled (`Opus.Dispatch.settled/2`). Answers
   # what the publication answered.
   defp settled(published, record, execution) do
     Opus.Dispatch.settled(record.instance, execution.settled)

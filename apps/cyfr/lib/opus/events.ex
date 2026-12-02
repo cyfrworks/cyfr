@@ -22,6 +22,8 @@ defmodule Opus.Events do
   to and its event is dropped, loudly.
   """
 
+  use Prima.InstanceParticipant
+
   # Restart on crashes, but allow normal idle-timeout exits to reap the buffer.
   use GenServer, restart: :transient
 

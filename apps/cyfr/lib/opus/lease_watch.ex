@@ -10,7 +10,7 @@ defmodule Opus.LeaseWatch do
 
   A caller blocked in a call cannot service a timer of its own, so the
   keeper is a linked sibling that renews through
-  `Opus.Record.renew_lease/2`: a renewal the store refuses,
+  `Opus.Record.renew_lease/3`: a renewal the store refuses,
   a cancelled row's included, stops the holder at once
   (`{:lease_lost, execution_id}`); a store that cannot answer, a renewal
   that raises included, decides nothing, and the keeper renews again a
@@ -33,20 +33,23 @@ defmodule Opus.LeaseWatch do
   keeper keeps its pid throughout.
   """
 
+  use Prima.InstanceParticipant
+
   alias Opus.Record
 
   @tick_ms 60_000
 
   @doc """
-  Start a keeper for `attempt` of `execution_id`, held by the calling
-  process. `opts`: `:tick_ms` (the renewal period).
+  Start a keeper for `attempt` of `instance`'s `execution_id`, held by
+  the calling process. `opts`: `:tick_ms` (the renewal period).
   """
-  @spec start(String.t(), String.t(), keyword()) :: {:ok, pid()}
-  def start(execution_id, attempt, opts \\ [])
+  @spec start(Prima.Instance.t(), String.t(), String.t(), keyword()) :: {:ok, pid()}
+  def start(%Prima.Instance{} = instance, execution_id, attempt, opts \\ [])
       when is_binary(execution_id) and is_binary(attempt) do
     holder = self()
 
     watch = %{
+      instance: instance,
       holder: holder,
       execution_id: execution_id,
       attempt: attempt,
@@ -113,7 +116,7 @@ defmodule Opus.LeaseWatch do
   end
 
   defp renew(%{holder: holder, execution_id: execution_id} = watch) do
-    case Record.renew_lease(execution_id, watch.attempt) do
+    case Record.renew_lease(watch.instance, execution_id, watch.attempt) do
       {:ok, _renewed} -> loop(watch)
       :lost -> Process.exit(holder, {:lease_lost, execution_id})
       :unavailable -> loop(watch)

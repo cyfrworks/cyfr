@@ -256,10 +256,11 @@ defmodule Opus.Host.Children do
       # not held here, or the store could not answer — so the gate never
       # saw it. This is the HostAPI's admission entry, and the refusal is
       # recorded here as the gate would have: on the in-chain plane, under
-      # no actor (there is no context to name one), with no parent call.
+      # no actor (there is no context to name one) in the caller's CYFR,
+      # with no parent call.
       {:error, reason} = refused ->
         Sanctum.Decisions.open(
-          nil,
+          caller.instance,
           Sanctum.Decisions.refused(nil, reason, plane: :in_chain, tool: tool.name)
         )
 

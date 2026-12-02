@@ -259,7 +259,7 @@ defmodule Opus.Close do
     do: uncertain(close, SecretMasker.mask(message, secrets))
 
   defp uncertain(%__MODULE__{record: record} = close, message) do
-    if Arca.ControlPlane.held?() do
+    if Arca.ControlPlane.held?(record.instance) do
       failed_record = Record.fail(record, message, :uncertain)
 
       case Record.write_uncertain(failed_record, close.admission) do
