@@ -292,14 +292,6 @@ defmodule Opus.HostListener do
       {:error, :not_held} ->
         not_held(callback)
 
-      {:error, :not_open} ->
-        Logger.warning(
-          "[Opus.HostListener] #{callback} refused: no open CYFR of this BEAM holds " <>
-            "the attempt it names"
-        )
-
-        {:refused, 401, :lost}
-
       {:error, :unavailable} ->
         Logger.warning(
           "[Opus.HostListener] #{callback} refused: the control-plane generation, or " <>
