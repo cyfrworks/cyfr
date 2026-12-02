@@ -41,7 +41,7 @@ defmodule Arca.MixProject do
   # Persistence and nothing above it: the schemas, the queries, the
   # transactions, the blob doors, the cache and the leases, over the
   # shapes the contracts own, on SQLite. The S3 object-store adapter ships
-  # in every build, opt-in via `:arca, :storage_adapter`.
+  # in every build, chosen by a CYFR's storage (`Arca.Instance.Target`).
   defp deps do
     [
       {:prima, in_umbrella: true},

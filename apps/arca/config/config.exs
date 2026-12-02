@@ -23,13 +23,9 @@ config :arca, Arca.Repo,
   busy_timeout: 5_000,
   default_transaction_mode: :immediate
 
-# The filesystem adapter over two sibling roots: all tenant storage under
-# `base_path`, and the shipped seed tree, read in place through the
-# overlay, under `seed_path`.
-config :arca,
-  storage_adapter: Arca.Adapters.Local,
-  base_path: Path.expand("data"),
-  seed_path: Path.expand("seed")
+# The shipped seed tree, read in place through the overlay. A CYFR's own
+# storage is its opening's (`Arca.Instance.Target`).
+config :arca, seed_path: Path.expand("seed")
 
 # Concurrent object reads in the shared subtree dump
 # (`Arca.Storage.read_subtree_via/4`) — bounded so a wide tree cannot open
@@ -62,9 +58,11 @@ if config_env() == :test do
   # Throwaway sibling roots, the topology dev and prod use.
   test_run = "arca_test_#{System.system_time(:millisecond)}"
 
-  config :arca,
-    base_path: Path.join(System.tmp_dir!(), "#{test_run}_data"),
-    seed_path: Path.join(System.tmp_dir!(), "#{test_run}_seed")
+  config :arca, seed_path: Path.join(System.tmp_dir!(), "#{test_run}_seed")
+
+  # The suite's CYFR's storage (`Arca.Test.SuiteBoot`, test support's alone).
+  config :arca, Arca.Test.SuiteBoot,
+    storage: {:local, Path.join(System.tmp_dir!(), "#{test_run}_data")}
 
   # Bookkeeping rows are written in the caller: the sandbox connection is
   # the test's, and every assertion reads the row right after the call.
