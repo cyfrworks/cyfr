@@ -922,7 +922,7 @@ defmodule Emissary.External.ProviderTest do
 
       assert Registry.lookup(
                Emissary.External.ServerRegistry,
-               {"lazy-1", ctx.athanor_id}
+               Emissary.External.Server.key(ctx.instance, "lazy-1", ctx.athanor_id)
              ) == []
     end
 
@@ -1061,7 +1061,10 @@ defmodule Emissary.External.ProviderTest do
       refute "dormant" in refreshed
       refute Enum.any?(failed, &(&1.name == "dormant"))
 
-      assert Registry.lookup(Emissary.External.ServerRegistry, {"dormant", ctx.athanor_id}) ==
+      assert Registry.lookup(
+               Emissary.External.ServerRegistry,
+               Emissary.External.Server.key(ctx.instance, "dormant", ctx.athanor_id)
+             ) ==
                []
     end
   end

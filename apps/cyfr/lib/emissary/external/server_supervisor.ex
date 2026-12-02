@@ -40,11 +40,9 @@ defmodule Emissary.External.ServerSupervisor do
   end
 
   defp ensure_mcp_started(config) do
-    name = config[:name]
-    athanor_id = Emissary.External.Server.athanor_id!(config)
     digest = config_digest(config)
 
-    case Registry.lookup(Emissary.External.ServerRegistry, {name, athanor_id}) do
+    case Registry.lookup(Emissary.External.ServerRegistry, key(config)) do
       # The registry drops a stopped process's entry only when its partition
       # handles the exit, after the stopper and every monitor already saw it
       # go; until then the lookup still lists the dead process, which is
@@ -79,10 +77,9 @@ defmodule Emissary.External.ServerSupervisor do
   # The process registered under the name when this start tried to: the
   # caller's own only when it serves the caller's configuration.
   defp standing(pid, config) do
-    key = {config[:name], Emissary.External.Server.athanor_id!(config)}
     digest = config_digest(config)
 
-    case Registry.lookup(Emissary.External.ServerRegistry, key) do
+    case Registry.lookup(Emissary.External.ServerRegistry, key(config)) do
       [{^pid, ^digest}] -> {:ok, pid}
       _another_configuration -> {:error, :configuration_moved}
     end
@@ -98,48 +95,54 @@ defmodule Emissary.External.ServerSupervisor do
   changes the digest. It is a SHA-256 of those fields, so two unequal
   configurations are never taken for one. It is the process's identity,
   not the consent's (`Sanctum.ToolServerDigest`), which leaves out the
-  epoch and the timeout a process is replaced for. It names the CYFR the
-  row is in, so a process serving one CYFR's row is never handed to a call
-  of another's that names the same server and athanor.
+  epoch and the timeout a process is replaced for. The CYFR the row is in
+  is the process's registry key (`Emissary.External.Server.key/3`), so a
+  process serving one CYFR's row is never found by another's.
   """
   def config_digest(config) do
     fields =
-      {instance_id(config[:instance]), config[:id], config[:transport], config[:epoch],
-       config[:url], config[:headers] || %{}, config[:command], config[:env] || %{},
-       config[:timeout_ms], config[:home_id]}
+      {config[:id], config[:transport], config[:epoch], config[:url], config[:headers] || %{},
+       config[:command], config[:env] || %{}, config[:timeout_ms], config[:home_id]}
 
     :crypto.hash(:sha256, :erlang.term_to_binary(fields, [:deterministic]))
   end
 
-  defp instance_id(%Prima.Instance{id: id}), do: id
-  defp instance_id(_none), do: nil
+  defp key(config) do
+    Emissary.External.Server.key(
+      Emissary.External.Server.instance!(config),
+      config[:name],
+      Emissary.External.Server.athanor_id!(config)
+    )
+  end
 
   @doc """
-  Every external server process `instance`'s reconciler pass walks, as
-  `{name, athanor_id, pid}`. The registry is keyed by name and athanor
-  alone until S2h keys it by its CYFR, so this names every CYFR's.
+  Every external server process of `instance`, which its reconciler pass
+  walks, as `{name, athanor_id, pid}`.
   """
   @spec live(Prima.Instance.t()) :: [{String.t(), String.t(), pid()}]
-  def live(%Prima.Instance{}) do
+  def live(%Prima.Instance{id: id}) do
     Registry.select(Emissary.External.ServerRegistry, [
-      {{{:"$1", :"$2"}, :"$3", :_}, [], [{{:"$1", :"$2", :"$3"}}]}
+      {{{id, :"$1", :"$2"}, :"$3", :_}, [], [{{:"$1", :"$2", :"$3"}}]}
     ])
   end
 
   @doc "Stop every external server process serving `instance`'s `athanor_id`."
   @spec stop_athanor(Prima.Instance.t(), String.t()) :: :ok
-  def stop_athanor(%Prima.Instance{}, athanor_id) when is_binary(athanor_id) do
+  def stop_athanor(%Prima.Instance{id: id}, athanor_id) when is_binary(athanor_id) do
     Emissary.External.ServerRegistry
-    |> Registry.select([{{{:"$1", athanor_id}, :"$2", :_}, [], [{{:"$1", :"$2"}}]}])
-    |> Enum.each(fn {_name, pid} -> DynamicSupervisor.terminate_child(__MODULE__, pid) end)
+    |> Registry.select([{{{id, :_, athanor_id}, :"$1", :_}, [], [:"$1"]}])
+    |> Enum.each(&DynamicSupervisor.terminate_child(__MODULE__, &1))
   end
 
   @doc """
   Stop `instance`'s external server process `name` of `athanor_id`.
   """
   @spec stop(Prima.Instance.t(), String.t(), String.t()) :: :ok | {:error, :not_found}
-  def stop(%Prima.Instance{}, name, athanor_id) do
-    case Registry.lookup(Emissary.External.ServerRegistry, {name, athanor_id}) do
+  def stop(instance, name, athanor_id) do
+    case Registry.lookup(
+           Emissary.External.ServerRegistry,
+           Emissary.External.Server.key(instance, name, athanor_id)
+         ) do
       [{pid, _}] ->
         DynamicSupervisor.terminate_child(__MODULE__, pid)
 

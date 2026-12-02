@@ -32,13 +32,16 @@ defmodule Emissary.External.InChainProbeTest do
     def start(ctx, server, test) do
       config = Emissary.External.Servers.server_config(server, ctx)
       digest = Emissary.External.ServerSupervisor.config_digest(config)
-      GenServer.start(__MODULE__, {server.name, ctx.athanor_id, digest, test})
+
+      GenServer.start(
+        __MODULE__,
+        {Emissary.External.Server.key(ctx.instance, server.name, ctx.athanor_id), digest, test}
+      )
     end
 
     @impl true
-    def init({name, athanor_id, digest, test}) do
-      {:ok, _} =
-        Registry.register(Emissary.External.ServerRegistry, {name, athanor_id}, digest)
+    def init({key, digest, test}) do
+      {:ok, _} = Registry.register(Emissary.External.ServerRegistry, key, digest)
 
       {:ok, test}
     end

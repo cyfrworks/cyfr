@@ -168,8 +168,7 @@ defmodule Emissary.External.Server do
   # ============================================================================
 
   def start_link(config) do
-    name = config[:name]
-    athanor_id = athanor_id!(config)
+    key = key(instance!(config), config[:name], athanor_id!(config))
 
     # The Registry value is the digest of the config this process serves;
     # ServerSupervisor.ensure_started/1 compares it against the
@@ -177,9 +176,14 @@ defmodule Emissary.External.Server do
     GenServer.start_link(__MODULE__, config,
       name:
         {:via, Registry,
-         {@registry, {name, athanor_id}, Emissary.External.ServerSupervisor.config_digest(config)}}
+         {@registry, key, Emissary.External.ServerSupervisor.config_digest(config)}}
     )
   end
+
+  @doc false
+  # The registry key of a server process: its CYFR, its name and its
+  # athanor, so two CYFRs' servers of one name and athanor run apart.
+  def key(%Prima.Instance{id: id}, name, athanor_id), do: {id, name, athanor_id}
 
   @doc false
   # The athanor a server config belongs to. Required: a server row without
@@ -231,22 +235,22 @@ defmodule Emissary.External.Server do
   answers `{:error, sentence}`: the sentence the process keeps as its
   status error, with the credentials it injected masked out.
   """
-  @spec get_tools(String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def get_tools(name, athanor_id) do
-    case lookup(name, athanor_id) do
+  @spec get_tools(Prima.Instance.t(), String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
+  def get_tools(instance, name, athanor_id) do
+    case lookup(instance, name, athanor_id) do
       {:ok, pid} -> call_server(pid, :get_tools, @connect_call_timeout_ms)
       {:error, _} = err -> err
     end
   end
 
   @doc """
-  What the server offers, connecting it as `get_tools/2` does: its tools,
+  What the server offers, connecting it as `get_tools/3` does: its tools,
   and which of its resources and prompts it declares.
   """
-  @spec offerings(String.t(), String.t()) ::
+  @spec offerings(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, %{tools: [map()], declared: [:prompts | :resources]}} | {:error, term()}
-  def offerings(name, athanor_id) do
-    case lookup(name, athanor_id) do
+  def offerings(instance, name, athanor_id) do
+    case lookup(instance, name, athanor_id) do
       {:ok, pid} -> call_server(pid, :offerings, @connect_call_timeout_ms)
       {:error, _} = err -> err
     end
@@ -281,8 +285,8 @@ defmodule Emissary.External.Server do
   @doc """
   Get the connection status of the external server.
   """
-  def status(name, athanor_id) do
-    case lookup(name, athanor_id) do
+  def status(instance, name, athanor_id) do
+    case lookup(instance, name, athanor_id) do
       {:ok, pid} -> GenServer.call(pid, :status)
       {:error, :not_running} -> :disconnected
     end
@@ -293,11 +297,12 @@ defmodule Emissary.External.Server do
 
   @doc """
   Reinitialize the connection (e.g., after config change). A connect that
-  fails answers as `get_tools/2` does: the masked sentence.
+  fails answers as `get_tools/3` does: the masked sentence.
   """
-  @spec reinitialize(String.t(), String.t()) :: {:ok, atom()} | {:error, term()}
-  def reinitialize(name, athanor_id) do
-    case lookup(name, athanor_id) do
+  @spec reinitialize(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, atom()} | {:error, term()}
+  def reinitialize(instance, name, athanor_id) do
+    case lookup(instance, name, athanor_id) do
       {:ok, pid} -> call_server(pid, :reinitialize, @connect_call_timeout_ms)
       {:error, _} = err -> err
     end
@@ -310,7 +315,7 @@ defmodule Emissary.External.Server do
   # `Emissary.External.ServerSupervisor.ensure_started/1`, and a program
   # whose claim moved to another opening through `Opus.Programs` — so a call
   # in flight when one of those lands sees its process go. The contract of
-  # `get_tools/2`, `call_tool/3` and `reinitialize/2`, and of
+  # `get_tools/3`, `call_tool/3` and `reinitialize/3`, and of
   # `Emissary.External.Servers.ensure_started/2` above them, is a typed
   # error; an exit here would instead take down whoever asked, which for
   # `ensure_started/2` is a tool listing, a console read or a dispatch.
@@ -320,8 +325,8 @@ defmodule Emissary.External.Server do
     :exit, reason -> {:error, {:server_exited, reason}}
   end
 
-  defp lookup(name, athanor_id) do
-    case Registry.lookup(@registry, {name, athanor_id}) do
+  defp lookup(instance, name, athanor_id) do
+    case Registry.lookup(@registry, key(instance, name, athanor_id)) do
       [{pid, _}] -> {:ok, pid}
       [] -> {:error, :not_running}
     end
