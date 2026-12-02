@@ -460,10 +460,13 @@ defmodule Prima.HostAPI do
   alias Prima.Assignment
   alias Prima.Delta
   alias Prima.Outcome
-  alias Prima.WorkerAuth
 
-  @typedoc "A call's verified header: the attempt it is made for and the runner presenting it."
-  @type caller :: WorkerAuth.host_call()
+  @typedoc """
+  A verified call: its header's fields (`Prima.WorkerAuth.host_call/0`),
+  the attempt it is made for and the runner presenting it, and, as
+  `:instance`, the CYFR whose opening verified it.
+  """
+  @type caller :: %{required(:instance) => Prima.Instance.t(), optional(atom()) => term()}
 
   @typedoc """
   A refusal every runner call may answer. `:lost`: the attempt is not

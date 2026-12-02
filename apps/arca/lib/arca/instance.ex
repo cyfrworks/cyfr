@@ -414,6 +414,7 @@ defmodule Arca.Instance do
 
   defp same_instance?(_a, _b), do: false
 
+  @spec cross!(Prima.Instance.t() | nil, Prima.Instance.t() | nil) :: no_return()
   defp cross!(bound, instance) do
     raise ArgumentError,
           "Arca.Instance: a binding of #{describe(instance)} was asked for inside one of " <>

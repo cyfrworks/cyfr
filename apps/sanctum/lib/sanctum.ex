@@ -267,11 +267,11 @@ defmodule Sanctum do
 
   @doc """
   The one address a value that is not tied to a request names: the
-  browser address when the CYFR has one, otherwise the private address.
-  A webhook's address, an address a person copies, a browser invitation
-  and the setup link read it.
+  browser address when the CYFR has one, otherwise the private address,
+  and `nil` for a CYFR with neither. A webhook's address, an address a
+  person copies, a browser invitation and the setup link read it.
   """
-  @spec shared_address(Prima.Instance.t()) :: String.t()
+  @spec shared_address(Prima.Instance.t()) :: String.t() | nil
   def shared_address(%Prima.Instance{} = instance) do
     case browser_address(instance) do
       nil -> private_address(instance)

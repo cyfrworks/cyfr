@@ -437,11 +437,12 @@ defmodule CyfrWeb.ContextGuard do
         assign(socket, :instance, instance)
 
       nil ->
-        assign_new(socket, :instance, fn ->
-          raise ArgumentError, "no CYFR was admitted for this view"
-        end)
+        assign_new(socket, :instance, &unadmitted!/0)
     end
   end
+
+  @spec unadmitted!() :: no_return()
+  defp unadmitted!, do: raise(ArgumentError, "no CYFR was admitted for this view")
 
   # `Phoenix.LiveViewTest` joins a nested view with no connect info at all,
   # where every transport carries the CYFR its connect was admitted for: a

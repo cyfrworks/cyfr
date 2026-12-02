@@ -280,8 +280,8 @@ defmodule Opus.Attempt do
                 nonces: %{}
               ]
 
-  @typedoc "A verified host call's header fields (`Prima.WorkerAuth.host_call/0`)."
-  @type caller :: Prima.WorkerAuth.host_call()
+  @typedoc "A verified host call (`Prima.HostAPI.caller/0`)."
+  @type caller :: Prima.HostAPI.caller()
 
   @typedoc "An operation a runner calls on its attempt once it has attached."
   @type op ::
@@ -1815,7 +1815,7 @@ defmodule Opus.Attempt do
   defp close_owned(state, answer, close) do
     result =
       try do
-        flush(state)
+        flush_held(state)
         close.()
       rescue
         exception ->
@@ -1834,9 +1834,9 @@ defmodule Opus.Attempt do
   # The text the emitter still holds is published only while the run's
   # grant stands, read once for the whole drained batch; a grant that
   # retired, or a standing that cannot be read, drops it unpublished.
-  defp flush(%__MODULE__{emit: %Emit{held: held}}) when held == %{}, do: :ok
+  defp flush_held(%__MODULE__{emit: %Emit{held: held}}) when held == %{}, do: :ok
 
-  defp flush(state) do
+  defp flush_held(state) do
     case Arca.ExecutionAttempts.standing?(
            Context.actor(state.ctx),
            state.attempt,

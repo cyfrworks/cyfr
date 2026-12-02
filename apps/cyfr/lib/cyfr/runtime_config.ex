@@ -167,7 +167,7 @@ defmodule Cyfr.RuntimeConfig do
   console reads it: its surface names no root `Sanctum` module
   (`Cyfr.Boundaries`), so the host's glue carries this one value to it.
   """
-  @spec shared_address(Prima.Instance.t()) :: String.t()
+  @spec shared_address(Prima.Instance.t()) :: String.t() | nil
   defdelegate shared_address(instance), to: Sanctum
 
   @doc """
