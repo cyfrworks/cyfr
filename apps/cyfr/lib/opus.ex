@@ -84,12 +84,6 @@ defmodule Opus do
   alias Sanctum.Context
 
   @typedoc """
-  What an event stream is scoped by: anything carrying the `:athanor_id`
-  of the athanor that owns the execution — a `Sanctum.Context`, or the
-  execution record itself where the viewer's context carries another
-  athanor.
-  """
-  @typedoc """
   Whose event stream: a context, an actor or any map naming the CYFR
   (`instance`) and the athanor (`athanor_id`) that owns the execution.
   """
@@ -571,11 +565,7 @@ defmodule Opus do
     with :ok <- take_charge(decision, opts) do
       if decision.bound? and is_nil(decision.entry) do
         if decision.slot do
-          Sanctum.Authority.release_invoke(
-            ctx.instance,
-            decision.authority.budget.id,
-            decision.slot
-          )
+          Sanctum.Authority.release_invoke(decision.authority.budget.id, decision.slot)
 
           Charge.give_back(decision.authority, opts)
         end

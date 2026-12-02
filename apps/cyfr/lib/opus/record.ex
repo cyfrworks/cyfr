@@ -105,6 +105,10 @@ defmodule Opus.Record do
   # What admission alone needs to write the row (its grant, its consent
   # revision, its reservation, its payloads' retention class and retained
   # input) is admission's (`write_started/3`), not the row's.
+  #
+  # One execution row, field for field, and `instance`, the CYFR whose file
+  # holds it: no field is merged to stay under the struct-size check.
+  # credo:disable-for-next-line Credo.Check.Warning.StructFieldAmount
   defstruct [
     :id,
     # The CYFR whose file holds the row: the context's that admitted or

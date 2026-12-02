@@ -409,19 +409,14 @@ defmodule Opus.Attempt do
   end
 
   @doc """
-  The live process of the open attempt of `execution_id` in `instance`, or
-  nil: an attempt of another CYFR, or of another opening of this one, is
-  none, and so is one that has exited, which the registry may still list
-  until it has handled the exit.
+  The process of the open attempt of `execution_id` in `instance`, or nil:
+  an attempt of another CYFR, or of another opening of this one, is none.
   """
   @spec whereis(Prima.Instance.t(), String.t()) :: pid() | nil
   def whereis(%Prima.Instance{} = instance, execution_id) when is_binary(execution_id) do
     case Registry.lookup(@registry, execution_id) do
-      [{pid, {registered, _attempt}}] ->
-        if Prima.Instance.same?(registered, instance) and Process.alive?(pid), do: pid
-
-      [] ->
-        nil
+      [{pid, {registered, _attempt}}] -> if Prima.Instance.same?(registered, instance), do: pid
+      [] -> nil
     end
   end
 
@@ -832,8 +827,7 @@ defmodule Opus.Attempt do
       charge: Keyword.get(opts, :charge),
       assignment: Keyword.get(opts, :assignment),
       grant: Keyword.get(opts, :grant),
-      held_invoke:
-        take_over_invoke(ctx.instance, Keyword.get(opts, :held_invoke), authority, owner),
+      held_invoke: take_over_invoke(Keyword.get(opts, :held_invoke), authority, owner),
       activation: Keyword.get(opts, :activation)
     }
 
@@ -843,11 +837,11 @@ defmodule Opus.Attempt do
 
   # The waiter holds the slot under the invoke-budget guard until here; a
   # waiter that died first had its slot given back already.
-  defp take_over_invoke(instance, slot, authority, owner) when is_binary(slot) do
-    if Sanctum.Authority.take_over_invoke(instance, authority, slot, owner) == :ok, do: slot
+  defp take_over_invoke(slot, authority, owner) when is_binary(slot) do
+    if Sanctum.Authority.take_over_invoke(authority, slot, owner) == :ok, do: slot
   end
 
-  defp take_over_invoke(_instance, nil, _authority, _owner), do: nil
+  defp take_over_invoke(nil, _authority, _owner), do: nil
 
   # A row can end before its attempt is registered, where no `stop_ended/2`
   # finds it: a parent's end waits on the lock its child's admission
@@ -990,10 +984,17 @@ defmodule Opus.Attempt do
 
       true ->
         case held(state, caller, :attach) do
-          :ok when state.claimed_by == caller.runner -> {:reply, {:ok, state.secrets}, state}
-          :ok -> unseal(state, caller)
-          :unavailable -> {:reply, {:error, :unavailable}, state}
-          _gone -> {:stop, :normal, {:error, gone(caller)}, release_holds(state)}
+          :ok when state.claimed_by == caller.runner ->
+            {:reply, {:ok, state.secrets}, state}
+
+          :ok ->
+            unseal(state, caller)
+
+          :unavailable ->
+            {:reply, {:error, :unavailable}, state}
+
+          _gone ->
+            {:stop, :normal, {:error, gone(state.ctx.instance, caller)}, release_holds(state)}
         end
     end
   end
@@ -1002,10 +1003,17 @@ defmodule Opus.Attempt do
     with :ok <- claimant(state, caller),
          {:ok, noted} <- fresh_nonce(state, caller) do
       case held(noted, caller, op) do
-        :ok -> run(op, noted)
-        :ending -> {:reply, {:error, :lost}, noted}
-        :gone -> {:stop, :normal, {:error, gone(caller)}, release_holds(noted)}
-        :unavailable -> {:reply, {:error, :unavailable}, noted}
+        :ok ->
+          run(op, noted)
+
+        :ending ->
+          {:reply, {:error, :lost}, noted}
+
+        :gone ->
+          {:stop, :normal, {:error, gone(noted.ctx.instance, caller)}, release_holds(noted)}
+
+        :unavailable ->
+          {:reply, {:error, :unavailable}, noted}
       end
     else
       :lost -> {:reply, {:error, :lost}, state}
@@ -1157,12 +1165,7 @@ defmodule Opus.Attempt do
 
   defp give_back_budget(state) do
     if state.held_invoke,
-      do:
-        Sanctum.Authority.release_invoke(
-          state.ctx.instance,
-          state.authority.budget.id,
-          state.held_invoke
-        )
+      do: Sanctum.Authority.release_invoke(state.authority.budget.id, state.held_invoke)
 
     if state.charge, do: give_back_charge(state)
     %{state | held_invoke: nil, charge: nil}
@@ -1375,7 +1378,9 @@ defmodule Opus.Attempt do
     :ok
   end
 
-  defp lapse(state), do: Lapse.dispatched(state.service_id, state.boot_id, nil, [state.attempt])
+  defp lapse(state),
+    do:
+      Lapse.dispatched(state.ctx.instance, state.service_id, state.boot_id, nil, [state.attempt])
 
   # ---------------------------------------------------------------------------
   # Attach
@@ -1748,7 +1753,8 @@ defmodule Opus.Attempt do
   defp run(op, state) when elem(op, 0) in [:storage, :fetch_artifact, :record_denial] do
     case Host.Storage.run(op, host_storage(state)) do
       {:error, :lost} ->
-        {:stop, :normal, {:error, gone(audit_identity(state, state.claimed_by))},
+        {:stop, :normal,
+         {:error, gone(state.ctx.instance, audit_identity(state, state.claimed_by))},
          release_holds(state)}
 
       reply ->
