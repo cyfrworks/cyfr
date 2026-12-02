@@ -132,7 +132,8 @@ defmodule Arca.CanvasVersions do
   document or no longer hold the digest their reference records;
   `:invalid_name` for a name outside the entry-name grammar;
   `:no_athanor` for an actor naming none; `:database_error` or
-  `{:storage, reason}` when the store cannot answer.
+  `{:storage, reason}` when the store cannot answer; `:instance_closed`
+  when the actor's CYFR is not open here.
   """
   @spec get(Prima.Actor.t(), String.t()) ::
           {:ok, stored()}
@@ -142,6 +143,7 @@ defmodule Arca.CanvasVersions do
              | :invalid_name
              | :no_athanor
              | :database_error
+             | :instance_closed
              | {:storage, term()}}
   def get(%Prima.Actor{} = actor, name) do
     with :ok <- name(name) do
@@ -164,9 +166,9 @@ defmodule Arca.CanvasVersions do
   server's slot.
 
   Answers `{:ok, revision}`, the revision the document now holds; or the
-  refusals of `Arca.FencedPublication.publish/3` (`:stale` for a
+  refusals of `Arca.FencedPublication.publish/5` (`:stale` for a
   publication over a newer revision, `:not_owner`, `:expired`, `:budget`,
-  `:database_error`), `{:storage, reason}` when the bytes could not be
+  `:database_error`, `:instance_closed`), `{:storage, reason}` when the bytes could not be
   staged, `:invalid_name`, `:invalid_document` or `:no_athanor`. A
   refused publication's staged bytes have their reservation ended, for
   the sweep to remove.
@@ -178,7 +180,7 @@ defmodule Arca.CanvasVersions do
     with :ok <- name(name),
          {:ok, bytes} <- encode(document),
          :ok <- athanor(actor),
-         {:ok, slot} <- slot(),
+         {:ok, slot} <- slot(actor.instance),
          {:ok, staged} <- stage(actor, bytes) do
       change = %FencedPublication.Change{
         resource: {:document, actor.athanor_id, key(name)},
@@ -186,7 +188,7 @@ defmodule Arca.CanvasVersions do
         digest: Prima.Digest.sha256(bytes)
       }
 
-      case FencedPublication.publish(change, revision_read, slot) do
+      case FencedPublication.publish(actor.instance, change, revision_read, slot) do
         {:ok, revision} ->
           {:ok, revision}
 
@@ -291,12 +293,13 @@ defmodule Arca.CanvasVersions do
       {:ok, staged} -> {:ok, staged}
       {:error, :no_athanor} -> {:error, :no_athanor}
       {:error, :database_error} -> {:error, :database_error}
+      {:error, :instance_closed} -> {:error, :instance_closed}
       {:error, reason} -> {:error, {:storage, reason}}
     end
   end
 
-  defp slot do
-    case Arca.ControlPlane.member_slot() do
+  defp slot(instance) do
+    case Arca.ControlPlane.member_slot(instance) do
       {:ok, slot} -> {:ok, slot}
       {:error, :not_owner} -> {:error, :not_owner}
     end

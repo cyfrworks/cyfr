@@ -40,8 +40,10 @@ defmodule Arca.ExecutionEvents do
   def append!(actor, execution_id, type, opts \\ [])
 
   # arca:db-raise-ok inside the caller's transaction
-  def append!(%Prima.Actor{athanor_id: athanor_id}, execution_id, type, opts)
+  def append!(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, type, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(type) do
+    Arca.Repo.Errors.bound!(actor)
+
     {count, _} =
       from(e in Arca.Schemas.Execution,
         where: e.id == ^execution_id and e.athanor_id == ^athanor_id
@@ -81,7 +83,7 @@ defmodule Arca.ExecutionEvents do
 
   def append(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, type, opts)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.ExecutionEvents.append", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionEvents.append", fn ->
       Arca.Repo.transaction(fn -> append!(actor, execution_id, type, opts) end)
     end)
     |> Arca.Data.project()
@@ -94,9 +96,9 @@ defmodule Arca.ExecutionEvents do
           {:ok, [map()]} | {:error, term()}
   def since(actor, execution_id, after_seq, limit \\ 500)
 
-  def since(%Prima.Actor{athanor_id: athanor_id}, execution_id, after_seq, limit)
+  def since(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, after_seq, limit)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(after_seq) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ExecutionEvents.since", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionEvents.since", fn ->
       {:ok,
        Arca.Repo.all(
          from(v in ExecutionEvent,

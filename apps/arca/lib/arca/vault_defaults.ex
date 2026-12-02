@@ -36,15 +36,15 @@ defmodule Arca.VaultDefaults do
   @typedoc "What a default names: one of the athanor's entries."
   @type target :: %{vault_entry_id: String.t()}
 
-  @type refusal :: {:error, :no_athanor | :database_error}
+  @type refusal :: {:error, :no_athanor | :database_error | :instance_closed}
 
   defguardp resolved(athanor_id) when is_binary(athanor_id) and athanor_id != ""
   defguardp provider(hint) when is_binary(hint) and hint != ""
 
   @doc "Every default of the actor's athanor, by provider."
   @spec list(Prima.Actor.t()) :: {:ok, [default()]} | refusal()
-  def list(%Prima.Actor{athanor_id: athanor_id}) when resolved(athanor_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultDefaults.list", fn ->
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor) when resolved(athanor_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultDefaults.list", fn ->
       rows =
         from(d in VaultDefault, order_by: d.provider_hint)
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -66,10 +66,10 @@ defmodule Arca.VaultDefaults do
   """
   @spec set(Prima.Actor.t(), String.t(), target()) ::
           {:ok, default()} | {:error, :invalid_target | :not_found} | refusal()
-  def set(%Prima.Actor{athanor_id: athanor_id}, provider_hint, target)
+  def set(%Prima.Actor{athanor_id: athanor_id} = actor, provider_hint, target)
       when resolved(athanor_id) and provider(provider_hint) and is_map(target) do
     with {:ok, columns} <- target_columns(target) do
-      Arca.Repo.Errors.with_db_rescue("Arca.VaultDefaults.set", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.VaultDefaults.set", fn ->
         Arca.Repo.locking_transaction(fn ->
           with :ok <- living(athanor_id, columns) do
             upsert!(athanor_id, provider_hint, columns)
@@ -86,9 +86,9 @@ defmodule Arca.VaultDefaults do
 
   @doc "Remove the actor's athanor's default for `provider_hint`; `:ok` when it had none."
   @spec clear(Prima.Actor.t(), String.t()) :: :ok | refusal()
-  def clear(%Prima.Actor{athanor_id: athanor_id}, provider_hint)
+  def clear(%Prima.Actor{athanor_id: athanor_id} = actor, provider_hint)
       when resolved(athanor_id) and provider(provider_hint) do
-    Arca.Repo.Errors.with_db_rescue("Arca.VaultDefaults.clear", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.VaultDefaults.clear", fn ->
       {_count, _} =
         from(d in VaultDefault, where: d.provider_hint == ^provider_hint)
         |> Arca.QueryHelpers.where_athanor(athanor_id)
@@ -110,8 +110,10 @@ defmodule Arca.VaultDefaults do
     do: :ok
 
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def put_new!(%Prima.Actor{athanor_id: athanor_id}, provider_hint, entry_id)
+  def put_new!(%Prima.Actor{athanor_id: athanor_id} = actor, provider_hint, entry_id)
       when resolved(athanor_id) and provider(provider_hint) and is_binary(entry_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = now()
 
     Arca.Repo.insert_all(
@@ -138,8 +140,10 @@ defmodule Arca.VaultDefaults do
   # athanor names an entry that is gone.
   @spec drop_entry!(Prima.Actor.t(), String.t()) :: :ok
   # arca:db-raise-ok a step inside the caller's transaction; a raise rolls it back.
-  def drop_entry!(%Prima.Actor{athanor_id: athanor_id}, entry_id)
+  def drop_entry!(%Prima.Actor{athanor_id: athanor_id} = actor, entry_id)
       when resolved(athanor_id) and is_binary(entry_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     {_count, _} =
       from(d in VaultDefault, where: d.vault_entry_id == ^entry_id)
       |> Arca.QueryHelpers.where_athanor(athanor_id)

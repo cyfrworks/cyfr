@@ -47,19 +47,24 @@ defmodule Arca.RequestRateWindows do
   @doc """
   Count one request against `bucket` and `key`: at most `cap` in each
   window of `window_ms`. Answers `:ok`, or `{:error, {:rate_limited,
-  retry_after_ms}}` with no write, or `{:error, :database_error}`.
+  retry_after_ms}}` with no write, or `{:error, :database_error}`, or
+  `{:error, :instance_closed}` when the actor's opening is not open here.
   """
   @spec claim(Prima.Actor.t(), atom(), String.t(), pos_integer(), pos_integer()) ::
           :ok
-          | {:error, {:rate_limited, non_neg_integer()} | :cross_tenant | :database_error}
-  def claim(%Prima.Actor{scope: :platform, system: true}, bucket, key, cap, window_ms)
+          | {:error,
+             {:rate_limited, non_neg_integer()}
+             | :cross_tenant
+             | :database_error
+             | :instance_closed}
+  def claim(%Prima.Actor{scope: :platform, system: true} = actor, bucket, key, cap, window_ms)
       when is_atom(bucket) and not is_nil(bucket) and not is_boolean(bucket) and is_binary(key) and
              key != "" and is_integer(cap) and cap > 0 and is_integer(window_ms) and
              window_ms > 0 do
     bucket = Atom.to_string(bucket)
     key_hash = Prima.Digest.sha256(key)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.RequestRateWindows.claim", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.RequestRateWindows.claim", fn ->
       claim_round(bucket, key_hash, cap, window_ms)
     end)
   end
@@ -81,15 +86,19 @@ defmodule Arca.RequestRateWindows do
   """
   @spec check(Prima.Actor.t(), atom(), String.t(), pos_integer(), pos_integer()) ::
           :ok
-          | {:error, {:rate_limited, non_neg_integer()} | :cross_tenant | :database_error}
-  def check(%Prima.Actor{scope: :platform, system: true}, bucket, key, cap, window_ms)
+          | {:error,
+             {:rate_limited, non_neg_integer()}
+             | :cross_tenant
+             | :database_error
+             | :instance_closed}
+  def check(%Prima.Actor{scope: :platform, system: true} = actor, bucket, key, cap, window_ms)
       when is_atom(bucket) and not is_nil(bucket) and not is_boolean(bucket) and is_binary(key) and
              key != "" and is_integer(cap) and cap > 0 and is_integer(window_ms) and
              window_ms > 0 do
     bucket = Atom.to_string(bucket)
     key_hash = Prima.Digest.sha256(key)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.RequestRateWindows.check", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.RequestRateWindows.check", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       case window(bucket, key_hash) do

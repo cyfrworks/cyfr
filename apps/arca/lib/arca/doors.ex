@@ -20,7 +20,7 @@ defmodule Arca.Doors do
   a session exists, so at admission time there is no tenant, no person and
   no credential to scope a read to. What a door row belongs to is the
   server, and the authority that reaches it is the platform scope.
-  `Prima.Actor.system/0` carries it — that is how `Sanctum.Door` asks at
+  `Prima.Actor.system/1` carries it — that is how `Sanctum.Door` asks at
   sign-in, the server asking its own question on behalf of someone who is
   not yet anyone here. A platform admin's context projects the same scope
   (`Sanctum.Context.actor/1`), so the operator verbs that edit the door
@@ -81,7 +81,7 @@ defmodule Arca.Doors do
           updated_at: DateTime.t()
         }
 
-  @type refusal :: {:error, :not_platform | :database_error}
+  @type refusal :: {:error, :not_platform | :database_error | :instance_closed}
 
   @doc "The kinds a door row may name, as the rows themselves define them."
   @spec kinds() :: [String.t()]
@@ -93,8 +93,8 @@ defmodule Arca.Doors do
 
   @doc "Every entry, allowed and requested, newest first."
   @spec list(Prima.Actor.t()) :: {:ok, [entry()]} | refusal()
-  def list(%Prima.Actor{scope: :platform}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.list", fn ->
+  def list(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.list", fn ->
       {:ok,
        Arca.Repo.all(from(e in ServerAllowlistEntry, order_by: [desc: e.created_at]))
        |> Enum.map(&row/1)}
@@ -106,8 +106,8 @@ defmodule Arca.Doors do
 
   @doc "The entries still waiting on an operator, oldest first."
   @spec requests(Prima.Actor.t()) :: {:ok, [entry()]} | refusal()
-  def requests(%Prima.Actor{scope: :platform}) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.requests", fn ->
+  def requests(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.requests", fn ->
       query =
         from(e in ServerAllowlistEntry,
           where: e.status == "requested",
@@ -123,8 +123,8 @@ defmodule Arca.Doors do
 
   @doc "One entry by id."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, entry()} | {:error, :not_found} | refusal()
-  def get(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.get", fn ->
+  def get(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.get", fn ->
       case Arca.Repo.get(ServerAllowlistEntry, id) do
         nil -> {:error, :not_found}
         entry -> {:ok, row(entry)}
@@ -143,7 +143,9 @@ defmodule Arca.Doors do
   """
   @spec lock(Prima.Actor.t(), String.t()) :: {:ok, entry()} | {:error, :not_found} | refusal()
   # arca:db-raise-ok raises outside a transaction, as its doc says; its caller holds one
-  def lock(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
+  def lock(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.Errors.bound!(actor)
+
     unless Arca.Repo.in_transaction?(),
       do: raise("Arca.Doors.lock/2 called outside a transaction")
 
@@ -168,9 +170,9 @@ defmodule Arca.Doors do
   """
   @spec find(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, entry()} | {:error, :not_found} | refusal()
-  def find(%Prima.Actor{scope: :platform}, kind, value)
+  def find(%Prima.Actor{scope: :platform} = actor, kind, value)
       when is_binary(kind) and is_binary(value) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.find", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.find", fn ->
       case Arca.Repo.get_by(ServerAllowlistEntry, kind: kind, value: value) do
         nil -> {:error, :not_found}
         entry -> {:ok, row(entry)}
@@ -191,8 +193,8 @@ defmodule Arca.Doors do
   """
   @spec insert(Prima.Actor.t(), map()) ::
           {:ok, entry()} | {:error, :already_exists | {:invalid, map()}} | refusal()
-  def insert(%Prima.Actor{scope: :platform}, attrs) when is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.insert", fn ->
+  def insert(%Prima.Actor{scope: :platform} = actor, attrs) when is_map(attrs) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.insert", fn ->
       now = DateTime.utc_now()
 
       %ServerAllowlistEntry{}
@@ -224,8 +226,10 @@ defmodule Arca.Doors do
           {:ok, entry()} | {:error, :denied | {:invalid, map()} | :not_platform}
   # arca:db-raise-ok a step inside the redemption's transaction, whose caller
   # rescues around it.
-  def allow_unless_denied(%Prima.Actor{scope: :platform}, {kind, value}, attrs)
+  def allow_unless_denied(%Prima.Actor{scope: :platform} = actor, {kind, value}, attrs)
       when is_binary(kind) and is_binary(value) and is_map(attrs) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = DateTime.utc_now()
 
     changeset =
@@ -284,8 +288,9 @@ defmodule Arca.Doors do
   """
   @spec update(Prima.Actor.t(), String.t(), map()) ::
           {:ok, entry()} | {:error, :not_found | :already_exists | {:invalid, map()}} | refusal()
-  def update(%Prima.Actor{scope: :platform}, id, attrs) when is_binary(id) and is_map(attrs) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.update", fn ->
+  def update(%Prima.Actor{scope: :platform} = actor, id, attrs)
+      when is_binary(id) and is_map(attrs) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.update", fn ->
       case Arca.Repo.get(ServerAllowlistEntry, id) do
         nil ->
           {:error, :not_found}
@@ -316,9 +321,9 @@ defmodule Arca.Doors do
   """
   @spec label_request(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, entry()} | {:error, :not_found} | refusal()
-  def label_request(%Prima.Actor{scope: :platform}, id, label)
+  def label_request(%Prima.Actor{scope: :platform} = actor, id, label)
       when is_binary(id) and is_binary(label) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.label_request", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.label_request", fn ->
       from(e in ServerAllowlistEntry,
         where: e.id == ^id and e.status == "requested" and is_nil(e.label)
       )
@@ -337,8 +342,8 @@ defmodule Arca.Doors do
 
   @doc "Delete the entry `id` names."
   @spec delete(Prima.Actor.t(), String.t()) :: :ok | {:error, :not_found} | refusal()
-  def delete(%Prima.Actor{scope: :platform}, id) when is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Doors.delete", fn ->
+  def delete(%Prima.Actor{scope: :platform} = actor, id) when is_binary(id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.Doors.delete", fn ->
       case Arca.Repo.delete_all(from(e in ServerAllowlistEntry, where: e.id == ^id)) do
         {0, _} -> {:error, :not_found}
         _ -> :ok

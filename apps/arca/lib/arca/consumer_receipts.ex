@@ -74,10 +74,12 @@ defmodule Arca.ConsumerReceipts do
   @spec put!(Prima.Actor.t(), receipt()) :: :ok | {:error, :receipted}
   # arca:db-raise-ok a step inside the consumer's transaction; a raise rolls it back.
   def put!(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         %{outcome: outcome, consumer: consumer} = receipt
       )
       when is_binary(athanor_id) and athanor_id != "" and outcome in @outcomes do
+    Errors.bound!(actor)
+
     unless consumer in Arca.Outbox.all_consumers() do
       raise ArgumentError,
             "no outbox kind declares the consumer #{Prima.LoggerContext.shape(consumer)}"
@@ -113,14 +115,14 @@ defmodule Arca.ConsumerReceipts do
   @doc """
   Write `superseded` for each of `sources` (`Prima.OutboxRecord.source/1`)
   as `consumer`'s, in one transaction only the control plane's holder
-  runs (`Arca.Repo.owned/2`) and under no claim: the act that made their
+  runs (`Arca.Repo.owned/3`) and under no claim: the act that made their
   work moot writes it, and a source already receipted keeps its receipt.
-  Answers `:ok`, or `{:error, :not_owner | :database_error}`.
+  Answers `:ok`, or `{:error, :not_owner | :database_error | :instance_closed}`.
   """
   @spec supersede(Prima.Actor.t(), String.t(), [map()]) :: :ok | {:error, term()}
   def supersede(%Prima.Actor{athanor_id: athanor_id} = actor, consumer, sources)
       when is_binary(athanor_id) and athanor_id != "" and is_list(sources) do
-    Arca.Repo.owned("Arca.ConsumerReceipts.supersede", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.ConsumerReceipts.supersede", fn ->
       for source <- sources,
           do: put!(actor, Map.merge(source, %{consumer: consumer, outcome: "superseded"}))
 
@@ -137,7 +139,7 @@ defmodule Arca.ConsumerReceipts do
   @doc """
   Write `receipt` in a transaction of its own, under `claim` and the
   writer's server `slot`: the claim's row is held at its owner and fence
-  (`Arca.JobClaims.hold/1`), then the slot verified live
+  (`Arca.JobClaims.hold/2`), then the slot verified live
   (`Arca.ControlPlane.verify_held/1`, `:none` where no claimant runs),
   then the claim's lease judged again on the database's clock read after
   that wait, and the receipt written only while both stand.
@@ -145,15 +147,16 @@ defmodule Arca.ConsumerReceipts do
   Answers `:ok`, `:taken` or `:lapsed` (the claim is no longer this
   consumer's to act under), `{:error, :not_owner}` (the server does not
   own its slot) — each with nothing written — `{:error, :receipted}` or
-  `{:error, :database_error}`.
+  `{:error, :database_error}`, or `{:error, :instance_closed}` when the
+  actor's opening is not open here.
   """
   @spec record(Prima.Actor.t(), Arca.JobClaims.held(), map() | :none, receipt()) ::
           :ok
           | Arca.JobClaims.lost()
-          | {:error, :receipted | :not_owner | :no_athanor | :database_error}
+          | {:error, :receipted | :not_owner | :no_athanor | :database_error | :instance_closed}
   def record(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = claim, slot, %{} = receipt)
       when is_binary(athanor_id) and athanor_id != "" do
-    Errors.with_db_rescue("Arca.ConsumerReceipts.record", fn ->
+    Errors.on_file(actor, "Arca.ConsumerReceipts.record", fn ->
       Arca.Repo.locking_transaction(fn -> record!(actor, claim, slot, receipt) end)
       |> case do
         {:ok, :ok} -> :ok
@@ -176,12 +179,14 @@ defmodule Arca.ConsumerReceipts do
   # arca:db-raise-ok a step inside the consumer's transaction; a refusal rolls it back.
   def record!(%Prima.Actor{athanor_id: athanor_id} = actor, %{} = claim, slot, %{} = receipt)
       when is_binary(athanor_id) and athanor_id != "" do
+    Errors.bound!(actor)
+
     # The claim is asked again after the slot is verified: a claim that
     # ran out meanwhile is judged on the clock read after it, and writes
     # nothing.
-    with {:ok, _held} <- Arca.JobClaims.hold(claim),
+    with {:ok, _held} <- Arca.JobClaims.hold(actor.instance, claim),
          :ok <- Arca.ControlPlane.verify_held(slot),
-         {:ok, _still} <- Arca.JobClaims.hold(claim),
+         {:ok, _still} <- Arca.JobClaims.hold(actor.instance, claim),
          :ok <- put!(actor, receipt) do
       :ok
     else
@@ -199,10 +204,10 @@ defmodule Arca.ConsumerReceipts do
   `:none`.
   """
   @spec outcome(Prima.Actor.t(), String.t(), Prima.OutboxRecord.source()) ::
-          {:ok, String.t()} | :none | {:error, :no_athanor | :database_error}
-  def outcome(%Prima.Actor{athanor_id: athanor_id}, consumer, %{} = source)
+          {:ok, String.t()} | :none | {:error, :no_athanor | :database_error | :instance_closed}
+  def outcome(%Prima.Actor{athanor_id: athanor_id} = actor, consumer, %{} = source)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(consumer) do
-    Errors.with_db_rescue("Arca.ConsumerReceipts.outcome", fn ->
+    Errors.on_file(actor, "Arca.ConsumerReceipts.outcome", fn ->
       from(c in ConsumerReceipt,
         where: c.athanor_id == ^athanor_id and c.consumer == ^consumer,
         where: c.source_kind == ^source.source_kind and c.source_id == ^source.source_id,
@@ -229,16 +234,16 @@ defmodule Arca.ConsumerReceipts do
   replacing an earlier try's place in that athanor and no other's.
   """
   @spec place(Prima.Actor.t(), String.t(), Prima.OutboxRecord.source(), place()) ::
-          :ok | {:error, :no_athanor | :database_error}
+          :ok | {:error, :no_athanor | :database_error | :instance_closed}
   def place(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         consumer,
         %{source_kind: kind, source_id: id, source_revision: revision},
         %{thread_id: thread_id, message_id: message_id}
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(consumer) and
              is_binary(thread_id) and is_binary(message_id) do
-    Errors.with_db_rescue("Arca.ConsumerReceipts.place", fn ->
+    Errors.on_file(actor, "Arca.ConsumerReceipts.place", fn ->
       row = %{
         consumer: consumer,
         source_kind: kind,
@@ -264,14 +269,14 @@ defmodule Arca.ConsumerReceipts do
 
   @doc "Where an earlier try of `consumer` for `source` put bytes, or `:none`."
   @spec placed(Prima.Actor.t(), String.t(), Prima.OutboxRecord.source()) ::
-          {:ok, place()} | :none | {:error, :no_athanor | :database_error}
+          {:ok, place()} | :none | {:error, :no_athanor | :database_error | :instance_closed}
   def placed(
-        %Prima.Actor{athanor_id: athanor_id},
+        %Prima.Actor{athanor_id: athanor_id} = actor,
         consumer,
         %{source_kind: kind, source_id: id, source_revision: revision}
       )
       when is_binary(athanor_id) and athanor_id != "" and is_binary(consumer) do
-    Errors.with_db_rescue("Arca.ConsumerReceipts.placed", fn ->
+    Errors.on_file(actor, "Arca.ConsumerReceipts.placed", fn ->
       from(c in DeliveryCopy,
         where: c.athanor_id == ^athanor_id and c.consumer == ^consumer,
         where: c.source_kind == ^kind and c.source_id == ^id and c.source_revision == ^revision,

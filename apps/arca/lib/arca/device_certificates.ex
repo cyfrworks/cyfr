@@ -40,7 +40,7 @@ defmodule Arca.DeviceCertificates do
 
   # Recording a certificate widens what a device may do, so its transaction
   # first proves this server still owns its slot on the database's clock
-  # (`Arca.Repo.owned/2`): a stale owner records nothing.
+  # (`Arca.Repo.owned/3`): a stale owner records nothing.
 
   @typedoc "A certificate row, as a plain map with its `status`."
   @type row :: map()
@@ -74,7 +74,9 @@ defmodule Arca.DeviceCertificates do
   def record(%Prima.Actor{athanor_id: athanor_id} = actor, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     with {:ok, row} <- build(QueryHelpers.stamp_tenant!(actor, Map.new(attrs))) do
-      Arca.Repo.owned("Arca.DeviceCertificates.record", fn -> record_in(athanor_id, row) end)
+      Arca.Repo.owned(actor.instance, "Arca.DeviceCertificates.record", fn ->
+        record_in(athanor_id, row)
+      end)
     end
   end
 
@@ -82,10 +84,10 @@ defmodule Arca.DeviceCertificates do
 
   @doc "The certificate `id` in the actor's athanor, with its status."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.DeviceCertificates.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.DeviceCertificates.get", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       DeviceCertificate
@@ -104,10 +106,10 @@ defmodule Arca.DeviceCertificates do
 
   @doc "The certificates of the actor's athanor, newest first, narrowed by `filters`."
   @spec list(Prima.Actor.t(), filters()) ::
-          {:ok, [row()]} | {:error, :no_athanor | :database_error}
+          {:ok, [row()]} | {:error, :no_athanor | :database_error | :instance_closed}
   def list(%Prima.Actor{athanor_id: athanor_id} = actor, filters)
       when is_binary(athanor_id) and athanor_id != "" and is_list(filters) do
-    Arca.Repo.Errors.with_db_rescue("Arca.DeviceCertificates.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.DeviceCertificates.list", fn ->
       now = Arca.ServerMetaStorage.now!()
 
       rows =
@@ -131,7 +133,7 @@ defmodule Arca.DeviceCertificates do
   `{:error, :not_found}`.
   """
   @spec current(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def current(%Prima.Actor{athanor_id: athanor_id} = actor, paired_client_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(paired_client_id) do
     case list(actor, paired_client_id: paired_client_id, status: :active) do
@@ -150,10 +152,10 @@ defmodule Arca.DeviceCertificates do
   revoked one answers as it is, with none.
   """
   @spec revoke(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.DeviceCertificates.revoke", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.DeviceCertificates.revoke", fn ->
       Arca.Repo.locking_transaction(fn ->
         mine = DeviceCertificate |> QueryHelpers.where_tenant(actor) |> where([c], c.id == ^id)
 
@@ -196,6 +198,8 @@ defmodule Arca.DeviceCertificates do
   # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person or an account's key.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def revoke_all(query) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, revoked} =
@@ -243,6 +247,8 @@ defmodule Arca.DeviceCertificates do
   # arca:unscoped-ok the certificates addressed by the install row the caller removes, in whichever athanor they were issued.
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def revoke_via!(via) when is_binary(via) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, revoked} =
@@ -270,6 +276,8 @@ defmodule Arca.DeviceCertificates do
   # arca:db-raise-ok a transaction step: its callers rescue around it.
   def standing_count!(%Prima.Actor{athanor_id: athanor_id} = actor, client_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(client_id) do
+    Arca.Repo.Errors.bound!(actor)
+
     now = Arca.ServerMetaStorage.now!()
 
     Arca.Repo.aggregate(
@@ -304,15 +312,16 @@ defmodule Arca.DeviceCertificates do
   opening after the browser address was added, changed or removed retires
   only the certificates issued at an address it no longer has, with the
   sessions that stand on them. Answers the ids revoked and the token
-  hashes of the sessions deleted, or `{:error, :database_error}`.
+  hashes of the sessions deleted, or `{:error, :database_error}`, or
+  `{:error, :instance_closed}`.
   """
-  @spec revoke_elsewhere([String.t(), ...]) ::
+  @spec revoke_elsewhere(Prima.Instance.t(), [String.t(), ...]) ::
           {:ok, %{certificate_ids: [String.t()], session_hashes: [binary()]}}
-          | {:error, :database_error}
+          | {:error, :database_error | :instance_closed}
   # arca:unscoped-ok the server's own addresses are the scope: a
   # certificate for an audience the server no longer is, is no one's to keep.
-  def revoke_elsewhere([_ | _] = homes) do
-    Arca.Repo.Errors.with_db_rescue("Arca.DeviceCertificates.revoke_elsewhere", fn ->
+  def revoke_elsewhere(%Prima.Instance{} = instance, [_ | _] = homes) do
+    Arca.Repo.Errors.on_file(instance, "Arca.DeviceCertificates.revoke_elsewhere", fn ->
       Arca.Repo.transaction(fn ->
         revoke_all(from(c in DeviceCertificate, where: c.audience_home not in ^homes))
       end)

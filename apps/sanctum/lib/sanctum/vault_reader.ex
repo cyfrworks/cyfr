@@ -43,8 +43,8 @@ defmodule Sanctum.VaultReader do
   ## By name
 
   An external MCP server's credentials have no consent edge. An http
-  server's header entry is read with `unseal_for/3`, held to the entry's
-  destination, and a stdio backend's env entry with `unseal_disclosed/2`,
+  server's header entry is read with `unseal_for/4`, held to the entry's
+  destination, and a stdio backend's env entry with `unseal_disclosed/3`,
   held to its disclosure; each refuses before anything is unsealed.
 
   Both read only the athanor's own entries by name
@@ -96,7 +96,7 @@ defmodule Sanctum.VaultReader do
         }
 
   @typedoc """
-  What `revisions/2` answers for an active entry: the payload revision a
+  What `revisions/3` answers for an active entry: the payload revision a
   rotation moves, and the binding digest a rebind moves.
   """
   @type revision :: {non_neg_integer(), String.t() | nil}
@@ -234,11 +234,11 @@ defmodule Sanctum.VaultReader do
   `POST` to `url` (`destination_admits?/2`), so a definition edited to
   point elsewhere carries nothing there.
   """
-  @spec unseal_for(String.t(), String.t(), String.t()) ::
+  @spec unseal_for(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
           {:ok, %{String.t() => String.t()}} | {:error, error()}
-  def unseal_for(athanor_id, name, url)
+  def unseal_for(instance, athanor_id, name, url)
       when is_binary(athanor_id) and is_binary(name) and is_binary(url) do
-    actor = tenant_actor(athanor_id)
+    actor = tenant_actor(instance, athanor_id)
 
     with {:ok, entry} <- Arca.VaultStorage.get_by_name(actor, name),
          :ok <- check_status(entry),
@@ -251,16 +251,17 @@ defmodule Sanctum.VaultReader do
   Unseal by name the entry a stdio backend's environment reads, returning
   `%{field => value}`.
 
-  The same host-side read as `unseal_for/3`, for a `vault:<name>` template
+  The same host-side read as `unseal_for/4`, for a `vault:<name>` template
   in a stdio backend's env: an environment hands the value to the process
   it starts, so only a disclosed entry is read, and an attach-only one
   answers `{:error, :disclosure_refused}` before anything is unsealed.
   Fails closed on a missing, non-`active` or unreadable entry.
   """
-  @spec unseal_disclosed(String.t(), String.t()) ::
+  @spec unseal_disclosed(Prima.Instance.t(), String.t(), String.t()) ::
           {:ok, %{String.t() => String.t()}} | {:error, error()}
-  def unseal_disclosed(athanor_id, name) when is_binary(athanor_id) and is_binary(name) do
-    actor = tenant_actor(athanor_id)
+  def unseal_disclosed(instance, athanor_id, name)
+      when is_binary(athanor_id) and is_binary(name) do
+    actor = tenant_actor(instance, athanor_id)
 
     with {:ok, entry} <- Arca.VaultStorage.get_by_name(actor, name),
          :ok <- check_status(entry),
@@ -311,15 +312,15 @@ defmodule Sanctum.VaultReader do
   from its binding fields, which a rebind moves — so the token changes on
   either. One that is missing, tombstoned or otherwise not `active`
   answers `:inactive`. A holder of material resolved by name
-  (`unseal_for/3`, `unseal_disclosed/2`) compares these with the tokens it
+  (`unseal_for/4`, `unseal_disclosed/3`) compares these with the tokens it
   resolved under, so a rotation, rebind or revocation whose announcement
   never reached it is still found. A store that cannot answer refuses whole, so an outage
   never reads as a changed credential.
   """
-  @spec revisions(String.t(), [String.t()]) ::
+  @spec revisions(Prima.Instance.t(), String.t(), [String.t()]) ::
           {:ok, %{String.t() => revision() | :inactive}} | {:error, term()}
-  def revisions(athanor_id, names) when is_binary(athanor_id) and is_list(names) do
-    actor = tenant_actor(athanor_id)
+  def revisions(instance, athanor_id, names) when is_binary(athanor_id) and is_list(names) do
+    actor = tenant_actor(instance, athanor_id)
 
     names
     |> Enum.uniq()
@@ -444,14 +445,14 @@ defmodule Sanctum.VaultReader do
   A store that could not answer is `{:error, {:unavailable, "Vault"}}`,
   never an entry that does not exist.
   """
-  @spec usable(String.t(), String.t(), String.t()) ::
+  @spec usable(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
           {:ok, map()}
           | {:error, :not_found}
           | {:error, {:entry_unavailable, name :: String.t() | nil, status :: String.t()}}
           | {:error, {:binding_mismatch, name :: String.t() | nil}}
           | {:error, {:unavailable, String.t()}}
-  def usable(athanor_id, entry_id, binding_digest) when is_binary(binding_digest) do
-    case Arca.VaultStorage.get(tenant_actor(athanor_id), entry_id) do
+  def usable(instance, athanor_id, entry_id, binding_digest) when is_binary(binding_digest) do
+    case Arca.VaultStorage.get(tenant_actor(instance, athanor_id), entry_id) do
       {:ok, entry} ->
         with :ok <- check_status(entry),
              :ok <- check_binding(entry, %{binding_digest: binding_digest}) do
@@ -503,11 +504,14 @@ defmodule Sanctum.VaultReader do
   # row outside that athanor, and binding the ciphertext to the reader's
   # tenant means a row that reached a foreign context by any path fails to
   # unseal instead of decrypting under the tenant it brought with it.
-  defp unseal_material(%Prima.Actor{athanor_id: athanor_id}, %{sealed_payload: sealed} = entry)
+  defp unseal_material(
+         %Prima.Actor{athanor_id: athanor_id} = actor,
+         %{sealed_payload: sealed} = entry
+       )
        when is_binary(sealed) do
     aad = CipherAAD.vault_entry(athanor_id, entry.id, entry.provider_hint)
 
-    case Sanctum.Cipher.decrypt(sealed, aad) do
+    case Sanctum.Cipher.decrypt(actor, sealed, aad) do
       {:ok, plaintext} -> Sanctum.Vault.Payload.decode(plaintext)
       {:error, _} -> {:error, :unseal_failed}
     end
@@ -516,15 +520,16 @@ defmodule Sanctum.VaultReader do
   defp unseal_material(%Prima.Actor{}, _entry), do: {:error, :unseal_failed}
 
   # The one place a bare athanor becomes an actor, and it is inside the
-  # layer that owns tenancy. `usable/3`, `unseal_for/3` and
-  # `unseal_disclosed/2` are reached by host-side callers that hold a
+  # layer that owns tenancy. `usable/4`, `unseal_for/4` and
+  # `unseal_disclosed/3` are reached by host-side callers that hold a
   # resolved tenant and no context — an external MCP server resolving a
   # `vault:<name>` template, the consent planner checking an edge — so what
   # they get is the narrowest actor there is: this athanor, no person,
   # athanor scope, no system authority. Nothing here widens a caller; it
   # names the tenant it was already given.
-  defp tenant_actor(athanor_id) when is_binary(athanor_id) and athanor_id != "" do
-    %Prima.Actor{athanor_id: athanor_id}
+  defp tenant_actor(%Prima.Instance{} = instance, athanor_id)
+       when is_binary(athanor_id) and athanor_id != "" do
+    %Prima.Actor{instance: instance, athanor_id: athanor_id}
   end
 
   # ---------------------------------------------------------------------------

@@ -19,7 +19,7 @@ defmodule Arca.SharedThreadMembers do
   ## Writes
 
   A seat or an invitation widens who reads a thread, so every write runs
-  under this server's slot (`Arca.Repo.owned/2`; `:not_owner` once a
+  under this server's slot (`Arca.Repo.owned/3`; `:not_owner` once a
   successor holds it). A write that seats a person locks that person's row
   first and the thread after it, the order a person's standing
   transitions take (`Arca.SecurityTransitions`), so a seat never lands
@@ -50,8 +50,8 @@ defmodule Arca.SharedThreadMembers do
   `{:limit_reached, key, cap}` or `{:cap_unverifiable, key}` (a row the
   thread already holds is `:conflict` first, since it takes no place), the
   `verify:` option's own refusal,
-  `{:invalid, %{field => [message]}}`, `:cross_tenant`, `:not_owner` or
-  `:database_error`.
+  `{:invalid, %{field => [message]}}`, `:cross_tenant`, `:not_owner`,
+  `:database_error` or `:instance_closed`.
   """
 
   import Ecto.Query
@@ -62,7 +62,7 @@ defmodule Arca.SharedThreadMembers do
   @typedoc "A seat or an invitation, as a plain map."
   @type row :: map()
 
-  @type refusal :: {:error, :cross_tenant | :not_owner | :database_error}
+  @type refusal :: {:error, :cross_tenant | :not_owner | :database_error | :instance_closed}
 
   @seated "(thread_id, user_id) WHERE status = 'active'"
   @invited "(thread_id, person_identifier) WHERE status = 'invited'"
@@ -85,7 +85,7 @@ defmodule Arca.SharedThreadMembers do
     verify = Keyword.get(Keyword.validate!(opts, [:verify]), :verify, fn -> :ok end)
 
     with :ok <- valid(user_id: person?(user_id), added_by: person?(added_by)) do
-      Arca.Repo.owned("Arca.SharedThreadMembers.seat", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.seat", fn ->
         hold_people!([user_id])
 
         with :ok <- not_denied(user_id) do
@@ -112,7 +112,7 @@ defmodule Arca.SharedThreadMembers do
   def invite(%Prima.Actor{scope: :platform} = actor, thread_id, identifier, added_by)
       when is_binary(thread_id) do
     with :ok <- valid(person_identifier: present?(identifier), added_by: person?(added_by)) do
-      Arca.Repo.owned("Arca.SharedThreadMembers.invite", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.invite", fn ->
         add(actor, thread_id, @invited, fn -> :ok end, %{
           person_identifier: identifier,
           status: "invited",
@@ -197,8 +197,11 @@ defmodule Arca.SharedThreadMembers do
   @spec seated?(String.t(), String.t()) :: boolean()
   # arca:unscoped-ok a shared thread is no athanor's; a seat is read by its thread and person.
   # arca:db-raise-ok a step inside the caller's transaction.
-  def seated?(thread_id, user_id) when is_binary(thread_id) and is_binary(user_id),
-    do: Arca.Repo.exists?(seat_of(thread_id, user_id))
+  def seated?(thread_id, user_id) when is_binary(thread_id) and is_binary(user_id) do
+    Arca.Repo.Errors.bound!()
+
+    Arca.Repo.exists?(seat_of(thread_id, user_id))
+  end
 
   def seated?(_thread_id, _user_id), do: false
 
@@ -225,14 +228,14 @@ defmodule Arca.SharedThreadMembers do
   @spec activate(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, {:invalid, map()}} | refusal()
   # arca:unscoped-ok invitations are keyed by identifier, activated in every thread that holds one.
-  def activate(%Prima.Actor{scope: :platform}, user_id, identifier) do
+  def activate(%Prima.Actor{scope: :platform} = actor, user_id, identifier) do
     with :ok <- valid(user_id: person?(user_id), person_identifier: present?(identifier)) do
       invited =
         from(m in SharedThreadMember,
           where: m.person_identifier == ^identifier and m.status == "invited"
         )
 
-      Arca.Repo.owned("Arca.SharedThreadMembers.activate", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.activate", fn ->
         hold_people!([user_id])
         open = lock_open_threads(invited)
 
@@ -274,9 +277,9 @@ defmodule Arca.SharedThreadMembers do
   """
   @spec withdraw(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           {:ok, row()} | {:error, :not_found | :not_member | :pair} | refusal()
-  def withdraw(%Prima.Actor{scope: :platform}, thread_id, identifier, by)
+  def withdraw(%Prima.Actor{scope: :platform} = actor, thread_id, identifier, by)
       when is_binary(thread_id) and is_binary(identifier) and is_binary(by) do
-    Arca.Repo.owned("Arca.SharedThreadMembers.withdraw", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.withdraw", fn ->
       with :ok <- held_by(thread_id, by) do
         drop(
           from(m in SharedThreadMember,
@@ -301,14 +304,14 @@ defmodule Arca.SharedThreadMembers do
   """
   @spec withdraw_identifier(Prima.Actor.t(), String.t()) :: {:ok, [String.t()]} | refusal()
   # arca:unscoped-ok invitations are keyed by identifier, withdrawn from every thread that holds one.
-  def withdraw_identifier(%Prima.Actor{scope: :platform}, identifier)
+  def withdraw_identifier(%Prima.Actor{scope: :platform} = actor, identifier)
       when is_binary(identifier) and identifier != "" do
     invited =
       from(m in SharedThreadMember,
         where: m.person_identifier == ^identifier and m.status == "invited"
       )
 
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedThreadMembers.withdraw_identifier", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.withdraw_identifier", fn ->
       Arca.Repo.locking_transaction(fn ->
         from(t in SharedThread,
           where: t.id in subquery(select(invited, [m], m.thread_id)),
@@ -346,9 +349,9 @@ defmodule Arca.SharedThreadMembers do
   """
   @spec leave(Prima.Actor.t(), String.t(), String.t()) ::
           {:ok, %{seat: row(), ended: boolean()}} | {:error, :not_found} | refusal()
-  def leave(%Prima.Actor{scope: :platform}, thread_id, user_id)
+  def leave(%Prima.Actor{scope: :platform} = actor, thread_id, user_id)
       when is_binary(thread_id) and is_binary(user_id) do
-    Arca.Repo.owned("Arca.SharedThreadMembers.leave", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.leave", fn ->
       case SharedThreads.lock!(thread_id) do
         nil ->
           {:error, :not_found}
@@ -393,9 +396,9 @@ defmodule Arca.SharedThreadMembers do
   """
   @spec remove(Prima.Actor.t(), String.t(), String.t(), String.t()) ::
           {:ok, row()} | {:error, :not_found | :not_member | :pair} | refusal()
-  def remove(%Prima.Actor{scope: :platform}, thread_id, user_id, by)
+  def remove(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, by)
       when is_binary(thread_id) and is_binary(user_id) and is_binary(by) do
-    Arca.Repo.owned("Arca.SharedThreadMembers.remove", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.remove", fn ->
       with :ok <- held_by(thread_id, by), do: drop(seat_of(thread_id, user_id))
     end)
   end
@@ -417,11 +420,11 @@ defmodule Arca.SharedThreadMembers do
 
   @doc "The person `user_id`'s seat in the thread."
   @spec find(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error}
+          {:ok, row()} | {:error, :not_found | :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a shared thread is no athanor's; a seat is read by its thread and person.
-  def find(%Prima.Actor{scope: :platform}, thread_id, user_id)
+  def find(%Prima.Actor{scope: :platform} = actor, thread_id, user_id)
       when is_binary(thread_id) and is_binary(user_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedThreadMembers.find", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.find", fn ->
       case Arca.Repo.one(seat_of(thread_id, user_id)) do
         nil -> {:error, :not_found}
         row -> {:ok, row}
@@ -439,10 +442,10 @@ defmodule Arca.SharedThreadMembers do
   (`together!/2`), where it decides.
   """
   @spec together?(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, boolean()} | {:error, :cross_tenant | :database_error}
-  def together?(%Prima.Actor{scope: :platform}, user_a, user_b)
+          {:ok, boolean()} | {:error, :cross_tenant | :database_error | :instance_closed}
+  def together?(%Prima.Actor{scope: :platform} = actor, user_a, user_b)
       when is_binary(user_a) and is_binary(user_b) do
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedThreadMembers.together?", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.together?", fn ->
       {:ok, together!(user_a, user_b)}
     end)
   end
@@ -459,11 +462,11 @@ defmodule Arca.SharedThreadMembers do
   """
   @spec people_with(Prima.Actor.t(), String.t()) ::
           {:ok, [%{user_id: String.t(), display_name: String.t() | nil, email: String.t() | nil}]}
-          | {:error, :cross_tenant | :database_error}
+          | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a shared thread is no athanor's; every row is reached through the
   # person's own active seat, so nothing of a thread they do not sit in is read.
-  def people_with(%Prima.Actor{scope: :platform}, user_id) when is_binary(user_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedThreadMembers.people_with", fn ->
+  def people_with(%Prima.Actor{scope: :platform} = actor, user_id) when is_binary(user_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.people_with", fn ->
       {:ok,
        Arca.Repo.all(
          from(u in User,
@@ -500,6 +503,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a shared thread is no athanor's; two people's threads are locked by their seats.
   # arca:db-raise-ok a step inside the caller's transaction.
   def lock_shared!(user_a, user_b) when is_binary(user_a) and is_binary(user_b) do
+    Arca.Repo.Errors.bound!()
+
     seated = fn user_id ->
       from(m in SharedThreadMember,
         where: m.user_id == ^user_id and m.status == "active",
@@ -524,6 +529,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a shared thread is no athanor's; two people's seats are read by their ids.
   # arca:db-raise-ok a step inside the caller's transaction.
   def together!(user_a, user_b) when is_binary(user_a) and is_binary(user_b) do
+    Arca.Repo.Errors.bound!()
+
     Arca.Repo.exists?(
       from(a in SharedThreadMember,
         join: b in SharedThreadMember,
@@ -548,10 +555,10 @@ defmodule Arca.SharedThreadMembers do
   @spec mark_read(Prima.Actor.t(), String.t(), String.t(), non_neg_integer()) ::
           {:ok, :moved | :unchanged} | {:error, :not_found | {:invalid, map()}} | refusal()
   # arca:unscoped-ok a shared thread is no athanor's; a seat's mark is written by its thread and person.
-  def mark_read(%Prima.Actor{scope: :platform}, thread_id, user_id, seq)
+  def mark_read(%Prima.Actor{scope: :platform} = actor, thread_id, user_id, seq)
       when is_binary(thread_id) and is_binary(user_id) do
     with :ok <- valid(seq: is_integer(seq) and seq >= 0) do
-      Arca.Repo.owned("Arca.SharedThreadMembers.mark_read", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.SharedThreadMembers.mark_read", fn ->
         seat = seat_of(thread_id, user_id)
 
         case Arca.Repo.update_all(where(seat, [m], m.read_seq < ^seq), set: [read_seq: seq]) do
@@ -573,11 +580,11 @@ defmodule Arca.SharedThreadMembers do
   """
   @spec unread(Prima.Actor.t(), [user_id: String.t()] | [thread_id: String.t()]) ::
           {:ok, [%{thread_id: String.t(), user_id: String.t(), unread: non_neg_integer()}]}
-          | {:error, :cross_tenant | :database_error}
+          | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a shared thread is no athanor's; seats are read by their person or their thread.
-  def unread(%Prima.Actor{scope: :platform}, [{by, id}])
+  def unread(%Prima.Actor{scope: :platform} = actor, [{by, id}])
       when by in [:user_id, :thread_id] and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedThreadMembers.unread", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.unread", fn ->
       {:ok,
        Arca.Repo.all(
          from(m in SharedThreadMember,
@@ -595,10 +602,10 @@ defmodule Arca.SharedThreadMembers do
 
   @doc "The thread's seats and invitations, oldest first."
   @spec list(Prima.Actor.t(), String.t()) ::
-          {:ok, [row()]} | {:error, :cross_tenant | :database_error}
+          {:ok, [row()]} | {:error, :cross_tenant | :database_error | :instance_closed}
   # arca:unscoped-ok a shared thread is no athanor's; its people are read by its id.
-  def list(%Prima.Actor{scope: :platform}, thread_id) when is_binary(thread_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.SharedThreadMembers.list", fn ->
+  def list(%Prima.Actor{scope: :platform} = actor, thread_id) when is_binary(thread_id) do
+    Arca.Repo.Errors.on_file(actor, "Arca.SharedThreadMembers.list", fn ->
       {:ok,
        Arca.Repo.all(
          from(m in SharedThreadMember,
@@ -620,6 +627,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a shared thread is no athanor's; its first seats are written by its id.
   # arca:db-raise-ok a step inside the caller's transaction.
   def seat!(thread_id, user_id, added_by, %DateTime{} = now) do
+    Arca.Repo.Errors.bound!()
+
     {1, _} =
       Arca.Repo.insert_all(SharedThreadMember, [
         %{
@@ -643,6 +652,8 @@ defmodule Arca.SharedThreadMembers do
   # arca:unscoped-ok a person is no athanor's; people are locked by their own ids.
   # arca:db-raise-ok a step inside the caller's transaction.
   def hold_people!(user_ids) when is_list(user_ids) do
+    Arca.Repo.Errors.bound!()
+
     from(u in User, where: u.id in ^user_ids, order_by: [asc: u.id], select: u.id)
     |> Arca.Repo.all()
 

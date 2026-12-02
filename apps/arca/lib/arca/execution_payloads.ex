@@ -112,15 +112,19 @@ defmodule Arca.ExecutionPayloads do
   # caller's transaction; a row that already exists for the execution,
   # kind and attempt raises, and the transaction rolls back. An
   # in-transaction helper: it answers the schema row to Arca's own
-  # transactions, never across the boundary.
+  # transactions, never across the boundary. Bound to the staging actor's
+  # CYFR, which is the caller's binding, so it runs in that transaction.
   @spec commit!(Staged.t(), String.t() | nil) :: ExecutionPayload.t()
   # arca:db-raise-ok inside the caller's transaction
   # arca:unscoped-ok the row inserted carries the staged athanor_id
-  def commit!(%Staged{} = staged, attempt) when is_binary(attempt) or is_nil(attempt) do
-    %ExecutionPayload{}
-    |> Ecto.Changeset.change(row_attrs(staged, attempt))
-    |> Ecto.Changeset.unique_constraint([:execution_id, :kind, :attempt])
-    |> Arca.Repo.insert!()
+  def commit!(%Staged{actor: %Prima.Actor{} = actor} = staged, attempt)
+      when is_binary(attempt) or is_nil(attempt) do
+    Arca.Instance.bind(actor.instance, fn ->
+      %ExecutionPayload{}
+      |> Ecto.Changeset.change(row_attrs(staged, attempt))
+      |> Ecto.Changeset.unique_constraint([:execution_id, :kind, :attempt])
+      |> Arca.Repo.insert!()
+    end)
   end
 
   @doc """
@@ -128,12 +132,14 @@ defmodule Arca.ExecutionPayloads do
   — the same bytes committed by another writer — is left as it is.
   """
   @spec discard(Staged.t()) :: :ok | {:error, term()}
-  def discard(%Staged{} = staged) do
-    case referenced?(staged) do
-      {:ok, true} -> :ok
-      {:ok, false} -> delete_object(staged.actor, staged.segments)
-      {:error, reason} -> {:error, reason}
-    end
+  def discard(%Staged{actor: %Prima.Actor{} = actor} = staged) do
+    Arca.Instance.bind(actor.instance, fn ->
+      case referenced?(staged) do
+        {:ok, true} -> :ok
+        {:ok, false} -> delete_object(actor, staged.segments)
+        {:error, reason} -> {:error, reason}
+      end
+    end)
   end
 
   @doc """
@@ -156,26 +162,28 @@ defmodule Arca.ExecutionPayloads do
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) and
              kind in @kinds and is_binary(bytes) and
              is_binary(retention_class) and is_list(opts) do
-    with {:ok, current} <- current_attempt(athanor_id, execution_id),
-         attempt = Keyword.get(opts, :attempt, current),
-         :none <- existing(athanor_id, execution_id, kind, attempt),
-         {:ok, staged} <- stage(actor, execution_id, kind, bytes, retention_class) do
-      case insert_row(staged, attempt) do
-        {:ok, row} ->
-          {:ok, row}
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, current} <- current_attempt(athanor_id, execution_id),
+           attempt = Keyword.get(opts, :attempt, current),
+           :none <- existing(athanor_id, execution_id, kind, attempt),
+           {:ok, staged} <- stage(actor, execution_id, kind, bytes, retention_class) do
+        case insert_row(staged, attempt) do
+          {:ok, row} ->
+            {:ok, row}
 
-        {:error, reason} ->
-          # Another writer's row won the unique key. The object written
-          # here is removed unless it is that row's own — same bytes, same
-          # name — so the winner's payload is never touched.
-          _ = discard(staged)
-          {:error, reason}
+          {:error, reason} ->
+            # Another writer's row won the unique key. The object written
+            # here is removed unless it is that row's own — same bytes, same
+            # name — so the winner's payload is never touched.
+            _ = discard(staged)
+            {:error, reason}
+        end
+      else
+        {:exists, _row} -> {:error, :exists}
+        {:error, reason} -> {:error, reason}
       end
-    else
-      {:exists, _row} -> {:error, :exists}
-      {:error, reason} -> {:error, reason}
-    end
-    |> Arca.Data.project()
+      |> Arca.Data.project()
+    end)
   end
 
   def put(%Prima.Actor{}, _execution_id, _kind, _bytes, _retention_class, _opts),
@@ -194,20 +202,22 @@ defmodule Arca.ExecutionPayloads do
   def get(%Prima.Actor{athanor_id: athanor_id} = actor, execution_id, kind, opts)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(execution_id) and
              kind in @kinds and is_list(opts) do
-    with {:ok, row} <- fetch_row(athanor_id, execution_id, kind, Keyword.get(opts, :attempt)),
-         {:ok, bytes} <- Store.impl().get(actor, String.split(row.blob_ref, "/")) do
-      if Prima.Digest.sha256(bytes) == row.digest do
-        {:ok, row, bytes}
-      else
-        Logger.error(
-          "[Arca.ExecutionPayloads] payload #{row.id} of #{execution_id} does not match " <>
-            "its digest #{row.digest} — refusing to serve it"
-        )
+    Arca.Instance.bind(actor.instance, fn ->
+      with {:ok, row} <- fetch_row(athanor_id, execution_id, kind, Keyword.get(opts, :attempt)),
+           {:ok, bytes} <- Store.impl().get(actor, String.split(row.blob_ref, "/")) do
+        if Prima.Digest.sha256(bytes) == row.digest do
+          {:ok, row, bytes}
+        else
+          Logger.error(
+            "[Arca.ExecutionPayloads] payload #{row.id} of #{execution_id} does not match " <>
+              "its digest #{row.digest} — refusing to serve it"
+          )
 
-        {:error, :payload_corrupt}
+          {:error, :payload_corrupt}
+        end
       end
-    end
-    |> Arca.Data.project()
+      |> Arca.Data.project()
+    end)
   end
 
   def get(%Prima.Actor{}, _execution_id, _kind, _opts), do: {:error, :no_athanor}
@@ -217,10 +227,10 @@ defmodule Arca.ExecutionPayloads do
   @doc "How many of the context's athanor's payloads in `classes` are older than `days`."
   @spec count_older_than_days(Prima.Actor.t(), pos_integer(), [String.t()]) ::
           {:ok, non_neg_integer()} | {:error, term()}
-  def count_older_than_days(%Prima.Actor{athanor_id: athanor_id}, days, classes)
+  def count_older_than_days(%Prima.Actor{athanor_id: athanor_id} = actor, days, classes)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(days) and days > 0 and
              is_list(classes) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ExecutionPayloads.count_older_than_days", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionPayloads.count_older_than_days", fn ->
       {:ok, Arca.Repo.aggregate(aged(athanor_id, days, classes), :count)}
     end)
     |> Arca.Data.project()
@@ -239,7 +249,7 @@ defmodule Arca.ExecutionPayloads do
   def delete_older_than_days(%Prima.Actor{athanor_id: athanor_id} = actor, days, classes)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(days) and days > 0 and
              is_list(classes) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ExecutionPayloads.delete_older_than_days", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionPayloads.delete_older_than_days", fn ->
       {:ok, delete_rows(actor, Arca.Repo.all(aged(athanor_id, days, classes)))}
     end)
     |> Arca.Data.project()
@@ -258,7 +268,7 @@ defmodule Arca.ExecutionPayloads do
 
   def release(%Prima.Actor{athanor_id: athanor_id} = actor, execution_ids)
       when is_binary(athanor_id) and athanor_id != "" and is_list(execution_ids) do
-    Arca.Repo.Errors.with_db_rescue("Arca.ExecutionPayloads.release", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.ExecutionPayloads.release", fn ->
       rows =
         Arca.Repo.all(
           from(p in ExecutionPayload,

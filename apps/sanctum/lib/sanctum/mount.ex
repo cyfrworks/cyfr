@@ -12,8 +12,8 @@ defmodule Sanctum.Mount do
   the home's own that it draws when it first makes the home, and no CYFR
   process can read it.
 
-  `granted_to/2` names the grants of a row's tools, which a change or
-  removal of the row asks again; `orphaned_homes/1` names the homes a box
+  `granted_to/3` names the grants of a row's tools, which a change or
+  removal of the row asks again; `orphaned_homes/2` names the homes a box
   holds that no kept row holds any more.
   """
 
@@ -30,15 +30,15 @@ defmodule Sanctum.Mount do
   it is given.
   `{:error, :unavailable}` when the store cannot answer.
   """
-  @spec granted_to(String.t(), %{
+  @spec granted_to(Prima.Instance.t(), String.t(), %{
           required(:id) => String.t(),
           required(:name) => String.t(),
           optional(atom()) => term()
         }) ::
           {:ok, [String.t()]} | {:error, :unavailable}
-  def granted_to(athanor_id, %{id: id, name: name} = row)
+  def granted_to(instance, athanor_id, %{id: id, name: name} = row)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) and is_binary(name) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
 
     with {:ok, ids} <- Arca.ConsentStorage.head_profiles_on_row(actor, row),
          {:ok, profiles} <- profiles(actor, ids) do
@@ -71,10 +71,10 @@ defmodule Sanctum.Mount do
   the store cannot answer, so the sweep retires nothing and asks again
   later.
   """
-  @spec orphaned_homes([home_id()]) ::
+  @spec orphaned_homes(Prima.Instance.t(), [home_id()]) ::
           {:ok, [{home_id(), String.t() | nil}]} | {:error, :unavailable}
-  def orphaned_homes(home_ids) when is_list(home_ids) do
-    case Arca.McpServerStorage.standing(home_ids) do
+  def orphaned_homes(instance, home_ids) when is_list(home_ids) do
+    case Arca.McpServerStorage.standing(instance, home_ids) do
       {:ok, standing} ->
         orphans =
           Enum.flat_map(home_ids, fn id ->

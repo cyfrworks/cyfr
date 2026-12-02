@@ -635,7 +635,7 @@ defmodule Sanctum.Catalog do
   # reference that names no record of the caller's, or a record of an
   # action not declared so, is refused alike.
   defp reserve_admits(name, meta, action, ctx, args) do
-    if Arca.StorageReserve.depleted?(),
+    if Arca.StorageReserve.depleted?(ctx.instance),
       do: depleted_admits(name, declared_operation(meta, action), ctx, args),
       else: :ok
   end
@@ -702,7 +702,7 @@ defmodule Sanctum.Catalog do
   def authorize_proxied(name, %Context{} = ctx, in_chain?) when is_binary(name) do
     with :ok <- Sanctum.Visibility.authorize(name, @proxied_access, ctx, in_chain?),
          :ok <- key_admits(name, ctx, in_chain?) do
-      if Arca.StorageReserve.depleted?(), do: {:error, reserve_refusal()}, else: :ok
+      if Arca.StorageReserve.depleted?(ctx.instance), do: {:error, reserve_refusal()}, else: :ok
     end
   end
 

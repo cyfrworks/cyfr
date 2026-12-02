@@ -17,12 +17,13 @@ defmodule Arca.Retention.McpLogs do
   def unit, do: :days
 
   @impl true
-  def prune(%Prima.Actor{athanor_id: athanor}, days, dry_run) when is_binary(athanor) do
+  def prune(%Prima.Actor{athanor_id: athanor, instance: instance}, days, dry_run)
+      when is_binary(athanor) do
     cutoff = Kind.days_cutoff(days)
     opts = [athanor_id: athanor]
 
     if dry_run,
-      do: Arca.McpLog.count_before(cutoff, opts),
-      else: Arca.McpLog.delete_before(cutoff, opts)
+      do: Arca.McpLog.count_before(instance, cutoff, opts),
+      else: Arca.McpLog.delete_before(instance, cutoff, opts)
   end
 end

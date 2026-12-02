@@ -14,6 +14,14 @@ defmodule Arca.Test.Actor do
 
   @athanor_id "ath_test"
 
+  @doc """
+  The CYFR every actor here acts in: the suite's open instance
+  (`Arca.Test.SuiteBoot.instance/0`). `local/1` and `platform/1` take
+  `instance:` for a case that acts in another.
+  """
+  @spec instance() :: Prima.Instance.t()
+  def instance, do: Arca.Test.SuiteBoot.instance()
+
   @doc "The athanor `local/0` works in, and the one the suite seeds."
   @spec athanor_id() :: String.t()
   def athanor_id, do: @athanor_id
@@ -25,6 +33,7 @@ defmodule Arca.Test.Actor do
   @spec local(keyword()) :: Prima.Actor.t()
   def local(opts \\ []) do
     %Prima.Actor{
+      instance: Keyword.get_lazy(opts, :instance, &instance/0),
       athanor_id: Keyword.get(opts, :athanor_id, @athanor_id),
       user_id: Keyword.get(opts, :user_id, "local|local|testns"),
       authenticated: true,
@@ -40,7 +49,7 @@ defmodule Arca.Test.Actor do
   @spec platform(keyword()) :: Prima.Actor.t()
   def platform(opts \\ []) do
     %Prima.Actor{
-      Prima.Actor.system()
+      Prima.Actor.system(Keyword.get_lazy(opts, :instance, &instance/0))
       | athanor_id: Keyword.get(opts, :athanor_id),
         user_id: Keyword.get(opts, :user_id)
     }
@@ -87,7 +96,10 @@ defmodule Arca.Test.Actor do
   @spec grant(String.t()) :: Prima.ExecutionGrant.t()
   def grant(athanor_id \\ @athanor_id) do
     generation =
-      case Arca.ExecutionStanding.current(Prima.Actor.in_athanor(athanor_id), athanor_id) do
+      case Arca.ExecutionStanding.current(
+             Prima.Actor.in_athanor(instance(), athanor_id),
+             athanor_id
+           ) do
         {:ok, %{security_generation: generation}} -> generation
         _none -> 1
       end
@@ -103,7 +115,7 @@ defmodule Arca.Test.Actor do
   """
   @spec verify(Prima.ExecutionGrant.t()) :: :ok | {:error, :not_standing | :unavailable}
   def verify(%Prima.ExecutionGrant{athanor_id: athanor_id, generation: generation}) do
-    case Arca.ExecutionStanding.locked(Prima.Actor.in_athanor(athanor_id), athanor_id) do
+    case Arca.ExecutionStanding.locked(Prima.Actor.in_athanor(instance(), athanor_id), athanor_id) do
       {:ok, %{status: "active", security_generation: ^generation}} -> :ok
       {:ok, _retired} -> {:error, :not_standing}
       {:error, _reason} -> {:error, :unavailable}
@@ -112,7 +124,7 @@ defmodule Arca.Test.Actor do
 
   @doc "A bare tenant caller — an athanor, and nothing else."
   @spec in_athanor(String.t()) :: Prima.Actor.t()
-  def in_athanor(athanor_id), do: Prima.Actor.in_athanor(athanor_id)
+  def in_athanor(athanor_id), do: Prima.Actor.in_athanor(instance(), athanor_id)
 
   @doc """
   The `athanors` row `local/0` names, minted if the suite has not already.
@@ -188,7 +200,7 @@ defmodule Arca.Test.Actor do
   """
   @spec ensure_athanor_row(String.t(), keyword()) :: Arca.Schemas.Athanor.t()
   def ensure_athanor_row(athanor_id, opts \\ []) do
-    system = Prima.Actor.system()
+    system = Prima.Actor.system(instance())
 
     case Arca.Athanors.get(system, athanor_id) do
       {:ok, athanor} ->
@@ -243,7 +255,7 @@ defmodule Arca.Test.Actor do
         inc: [security_generation: 1]
       )
 
-    {:ok, athanor} = Arca.Athanors.get(Prima.Actor.system(), athanor_id)
+    {:ok, athanor} = Arca.Athanors.get(Prima.Actor.system(instance()), athanor_id)
     athanor
   end
 end

@@ -97,7 +97,7 @@ defmodule Arca.RateWindows do
   *new* bucket's row therefore first deletes that athanor's rows of the
   same width whose window and prior window are both past — the rows a
   claim would open a fresh window over anyway. Reclamation is paid for by
-  the claims that cause the growth. `purge_expired/0` is the same delete
+  the claims that cause the growth. `purge_expired/1` is the same delete
   across every athanor and width, for the rows of a tenant that has
   stopped claiming altogether.
   """
@@ -115,7 +115,7 @@ defmodule Arca.RateWindows do
   # write.
   @rounds 8
 
-  @type refusal :: {:error, :no_athanor | :contended | :database_error}
+  @type refusal :: {:error, :no_athanor | :contended | :database_error | :instance_closed}
 
   @doc """
   Claim one of `bucket`'s allowance for the actor's athanor, against a cap
@@ -128,10 +128,10 @@ defmodule Arca.RateWindows do
   """
   @spec claim(Prima.Actor.t(), String.t(), non_neg_integer(), pos_integer()) ::
           {:ok, non_neg_integer()} | {:refused, non_neg_integer()} | refusal()
-  def claim(%Prima.Actor{athanor_id: athanor_id}, bucket, cap, window_ms)
+  def claim(%Prima.Actor{athanor_id: athanor_id} = actor, bucket, cap, window_ms)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(bucket) and bucket != "" and
              is_integer(cap) and cap >= 0 and is_integer(window_ms) and window_ms > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.RateWindows.claim", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.RateWindows.claim", fn ->
       # A cap of zero admits nothing, so it reads and writes nothing: the
       # window it would wait for is a whole one.
       if cap == 0,
@@ -153,10 +153,10 @@ defmodule Arca.RateWindows do
   """
   @spec estimate(Prima.Actor.t(), String.t(), non_neg_integer(), pos_integer()) ::
           {:ok, non_neg_integer(), non_neg_integer(), pos_integer()} | refusal()
-  def estimate(%Prima.Actor{athanor_id: athanor_id}, bucket, cap, window_ms)
+  def estimate(%Prima.Actor{athanor_id: athanor_id} = actor, bucket, cap, window_ms)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(bucket) and bucket != "" and
              is_integer(cap) and cap >= 0 and is_integer(window_ms) and window_ms > 0 do
-    Arca.Repo.Errors.with_db_rescue("Arca.RateWindows.estimate", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.RateWindows.estimate", fn ->
       now = Arca.ServerMetaStorage.now!()
       {_start, prior, count, elapsed} = view(read(athanor_id, bucket), window_ms, now)
 
@@ -173,10 +173,11 @@ defmodule Arca.RateWindows do
   fresh one. No library path calls it: it is how a test starts a bucket
   from nothing.
   """
-  @spec clear(Prima.Actor.t(), String.t()) :: :ok | {:error, :no_athanor | :database_error}
-  def clear(%Prima.Actor{athanor_id: athanor_id}, bucket)
+  @spec clear(Prima.Actor.t(), String.t()) ::
+          :ok | {:error, :no_athanor | :database_error | :instance_closed}
+  def clear(%Prima.Actor{athanor_id: athanor_id} = actor, bucket)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(bucket) and bucket != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.RateWindows.clear", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.RateWindows.clear", fn ->
       Arca.Repo.delete_all(
         from(w in RateWindow, where: w.athanor_id == ^athanor_id and w.bucket == ^bucket)
       )
@@ -189,18 +190,19 @@ defmodule Arca.RateWindows do
   def clear(%Prima.Actor{}, _bucket), do: {:error, :no_athanor}
 
   @doc """
-  Delete every row whose window and prior window are both past, across
-  every athanor and width: the buckets nobody claims any more. Answers
-  how many rows went.
+  Delete every row on `instance`'s file whose window and prior window are
+  both past, across every athanor and width: the buckets nobody claims
+  any more. Answers how many rows went.
 
-  Deliberate default: housekeeping. A sweep the store could not answer is
-  0 and is retried on the next cadence, and no row it would have deleted
-  admits anything it should not — a claim rotates such a row to a fresh
-  window of its own before weighing itself against it.
+  Deliberate default: housekeeping. A sweep the store could not answer,
+  or of an opening not open here, is 0 and is retried on the next
+  cadence, and no row it would have deleted admits anything it should
+  not — a claim rotates such a row to a fresh window of its own before
+  weighing itself against it.
   """
-  @spec purge_expired() :: non_neg_integer()
-  def purge_expired do
-    Arca.Repo.Errors.with_db_rescue("Arca.RateWindows.purge_expired", 0, fn ->
+  @spec purge_expired(Prima.Instance.t()) :: non_neg_integer()
+  def purge_expired(%Prima.Instance{} = instance) do
+    Arca.Repo.Errors.on_file(instance, "Arca.RateWindows.purge_expired", 0, fn ->
       now = Arca.ServerMetaStorage.now!()
       Enum.sum(Enum.map(widths(), &purge_width(&1, now)))
     end)

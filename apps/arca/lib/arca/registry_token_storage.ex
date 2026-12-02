@@ -15,11 +15,11 @@ defmodule Arca.RegistryTokenStorage do
 
   alias Arca.Schemas.RegistryToken
 
-  @spec get(String.t(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, :not_found | :database_error}
-  def get(user_id, registry, namespace_slug)
+  @spec get(Prima.Instance.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :database_error | :instance_closed}
+  def get(%Prima.Instance{} = instance, user_id, registry, namespace_slug)
       when is_binary(user_id) and is_binary(registry) and is_binary(namespace_slug) do
-    Arca.Repo.Errors.with_db_rescue("RegistryTokenStorage.get", fn ->
+    Arca.Repo.Errors.on_file(instance, "RegistryTokenStorage.get", fn ->
       query =
         from(t in RegistryToken,
           where:
@@ -36,9 +36,11 @@ defmodule Arca.RegistryTokenStorage do
     |> Arca.Data.project()
   end
 
-  @spec list(String.t(), String.t()) :: {:ok, [map()]} | {:error, :database_error}
-  def list(user_id, registry) when is_binary(user_id) and is_binary(registry) do
-    Arca.Repo.Errors.with_db_rescue("RegistryTokenStorage.list", fn ->
+  @spec list(Prima.Instance.t(), String.t(), String.t()) ::
+          {:ok, [map()]} | {:error, :database_error | :instance_closed}
+  def list(%Prima.Instance{} = instance, user_id, registry)
+      when is_binary(user_id) and is_binary(registry) do
+    Arca.Repo.Errors.on_file(instance, "RegistryTokenStorage.list", fn ->
       query =
         from(t in RegistryToken,
           where: t.user_id == ^user_id and t.registry == ^registry,
@@ -53,12 +55,13 @@ defmodule Arca.RegistryTokenStorage do
   @doc """
   Store a push-token row, replacing the one its `(user, registry,
   namespace)` held. A token is stored after the registry answered, so it
-  is the holder's write alone (`Arca.Repo.owned/2`): a server whose slot
+  is the holder's write alone (`Arca.Repo.owned/3`): a server whose slot
   was taken meanwhile is refused `:not_owner` and stores nothing.
   """
-  @spec put(map()) :: :ok | {:error, :not_owner | :database_error}
-  def put(attrs) do
-    Arca.Repo.owned("Arca.RegistryTokenStorage.put", fn ->
+  @spec put(Prima.Instance.t(), map()) ::
+          :ok | {:error, :not_owner | :database_error | :instance_closed}
+  def put(%Prima.Instance{} = instance, attrs) do
+    Arca.Repo.owned(instance, "Arca.RegistryTokenStorage.put", fn ->
       now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
 
       row = %{
@@ -90,14 +93,20 @@ defmodule Arca.RegistryTokenStorage do
   still holds `credential_ciphertext`: a token stored since the caller
   read the row is kept. Answers `:ok` whether or not a row went. It
   follows the registry's refusal of a push, so it is the holder's write
-  alone (`Arca.Repo.owned/2`).
+  alone (`Arca.Repo.owned/3`).
   """
-  @spec delete_if_unchanged(String.t(), String.t(), String.t(), binary()) ::
-          :ok | {:error, :not_owner | :database_error}
-  def delete_if_unchanged(user_id, registry, namespace_slug, credential_ciphertext)
+  @spec delete_if_unchanged(Prima.Instance.t(), String.t(), String.t(), String.t(), binary()) ::
+          :ok | {:error, :not_owner | :database_error | :instance_closed}
+  def delete_if_unchanged(
+        %Prima.Instance{} = instance,
+        user_id,
+        registry,
+        namespace_slug,
+        credential_ciphertext
+      )
       when is_binary(user_id) and is_binary(registry) and is_binary(namespace_slug) and
              is_binary(credential_ciphertext) do
-    Arca.Repo.owned("Arca.RegistryTokenStorage.delete_if_unchanged", fn ->
+    Arca.Repo.owned(instance, "Arca.RegistryTokenStorage.delete_if_unchanged", fn ->
       query =
         from(t in RegistryToken,
           where:

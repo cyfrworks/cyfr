@@ -21,7 +21,7 @@ defmodule Sanctum.Pairing do
     * `renew/2` — a paired device's replacement certificate, through its
       device channel's renewal exchange alone: after the channel verified
       a fresh `renew` challenge it issued and holds against the key the
-      paired-client row stores (`Sanctum.DeviceCerts.verify_connect/3`),
+      paired-client row stores (`Sanctum.DeviceCerts.verify_connect/4`),
       with the proof consumed once, and only while the client and its
       person stand; a revoked client is never revived. The certificate is
       issued under the account head this CYFR holds now, under the
@@ -53,7 +53,7 @@ defmodule Sanctum.Pairing do
       link ends its connections at once.
     * `list/1` — the person's paired clients in the athanor in focus that
       stand or were removed here, a protected device's with what it
-      reports of its disks (`Sanctum.DeviceUnlock.storage/2`), and an
+      reports of its disks (`Sanctum.DeviceUnlock.storage/3`), and an
       installation's with its code and its path (`Sanctum.Link.path/1`).
     * `installs/1` — every installation on this server's device list,
       whoever's, each with its person, code and path: the platform
@@ -226,7 +226,7 @@ defmodule Sanctum.Pairing do
   Issue a paired device's replacement certificate (the module doc).
 
   `ctx` is the renewal exchange's context and no other: the one the
-  device channel obtains from `Sanctum.DeviceCerts.verify_connect/3` for
+  device channel obtains from `Sanctum.DeviceCerts.verify_connect/4` for
   a `renew` proof against the challenge the channel issued and holds,
   which names the client and carries no certificate and so no deadline.
   An ordinary device context, one established under a certificate, is
@@ -245,7 +245,7 @@ defmodule Sanctum.Pairing do
   proof consumed by an issuance that then fails is spent: the glass asks
   for another challenge. The certificate is issued under the account head
   this CYFR holds for the person now and recorded under the issuance
-  fence (`Sanctum.DeviceCerts.issue/4`): a head that moves meanwhile is
+  fence (`Sanctum.DeviceCerts.issue/5`): a head that moves meanwhile is
   `:stale_head`. Answers `t:paired/0`.
   """
   @spec renew(Context.t(), renewal()) :: {:ok, paired()} | {:error, refusal()}
@@ -266,13 +266,19 @@ defmodule Sanctum.Pairing do
 
     with {:ok, proof} <- read_proof(proof),
          :ok <- renewal_proof(proof, ctx, device_key, now),
-         {:ok, client} <- DeviceCerts.paired_client(a, user_id, client_id),
+         {:ok, client} <- DeviceCerts.paired_client(ctx.instance, a, user_id, client_id),
          :ok <- stored_key(client, device_key),
-         {:ok, _standing} <- DeviceCerts.standing(user_id, a),
-         {:ok, head} <- account_head(user_id),
-         :ok <- consumed(proof),
+         {:ok, _standing} <- DeviceCerts.standing(ctx.instance, user_id, a),
+         {:ok, head} <- account_head(ctx.instance, user_id),
+         :ok <- consumed(ctx.instance, proof),
          {:ok, certificate} <-
-           DeviceCerts.issue(client, head, ctx.entry, Sanctum.Link.via(ctx.entry, ctx.peer)) do
+           DeviceCerts.issue(
+             ctx.instance,
+             client,
+             head,
+             ctx.entry,
+             Sanctum.Link.via(ctx.instance, ctx.entry, ctx.peer)
+           ) do
       {:ok, %{client_id: client_id, certificate: certificate}}
     end
   end
@@ -280,7 +286,7 @@ defmodule Sanctum.Pairing do
   def renew(%Context{}, _renewal), do: {:error, :renewal_exchange_only}
 
   defp renewal_proof(%Proof{challenge: %Challenge{} = presented} = proof, ctx, device_key, now) do
-    with {:ok, home} <- Sanctum.SignIn.audience(ctx.entry) do
+    with {:ok, home} <- Sanctum.SignIn.audience(ctx.instance, ctx.entry) do
       expected = %Challenge{
         presented
         | purpose: :renew,
@@ -296,8 +302,8 @@ defmodule Sanctum.Pairing do
 
   # The account head this CYFR holds for the person now: the head a
   # renewed certificate is issued under.
-  defp account_head(user_id) do
-    case Arca.PersonIdentities.get(Prima.Actor.system(), user_id) do
+  defp account_head(instance, user_id) do
+    case Arca.PersonIdentities.get(Prima.Actor.system(instance), user_id) do
       {:ok, %{head_hash: head}} when is_binary(head) -> {:ok, head}
       {:ok, _none} -> {:error, :not_standing}
       {:error, :not_found} -> {:error, :not_standing}
@@ -313,9 +319,9 @@ defmodule Sanctum.Pairing do
   # shares and a conditional write decides. The claim is a pre-
   # authentication bound (`Arca.RequestRateWindows`), keyed by the nonce the
   # channel drew, and a second claim of one nonce finds the bound spent.
-  defp consumed(%Proof{challenge: %Challenge{nonce: nonce}}) do
+  defp consumed(instance, %Proof{challenge: %Challenge{nonce: nonce}}) do
     case Arca.RequestRateWindows.claim(
-           Prima.Actor.system(),
+           Prima.Actor.system(instance),
            :device_renewal_proof,
            Encoding.b64(nonce),
            1,
@@ -335,7 +341,7 @@ defmodule Sanctum.Pairing do
   (`Arca.PairedClients.revoke/2`). A sensitive change
   (`pairing_revocation`, `Sanctum.Consent.Authz.confirm/3`). Once the
   removal commits it is announced as a standing change of the person
-  (`Sanctum.Telemetry.sessions_revoked/3`), so every holder of their
+  (`Sanctum.Telemetry.sessions_revoked/4`), so every holder of their
   context, the client's device channel among them, reads the standing
   again at once rather than at its next ping, and the channel refuses the
   client and closes. Answers the client's row as removed or revoked. Only
@@ -376,10 +382,11 @@ defmodule Sanctum.Pairing do
           # each listener revalidate, never drop unread: a holder of the
           # person's context whose own credential still stands keeps it,
           # and only the revoked client's goes.
-          :ok = unlinked(row)
+          :ok = unlinked(ctx.instance, row)
 
           :ok =
             Sanctum.Telemetry.sessions_revoked(
+              ctx.instance,
               row.user_id,
               :device_removed,
               row.revoked_session_hashes
@@ -406,8 +413,10 @@ defmodule Sanctum.Pairing do
 
   defp retired(actor, %{id: id}), do: Arca.PairedClients.revoke(actor, id)
 
-  defp unlinked(%{source_kind: "install", source_id: peer}), do: Sanctum.Link.changed([peer])
-  defp unlinked(_client), do: :ok
+  defp unlinked(instance, %{source_kind: "install", source_id: peer}),
+    do: Sanctum.Link.changed(instance, [peer])
+
+  defp unlinked(_instance, _client), do: :ok
 
   @doc """
   Allow the installation of the CYFR app whose request is `request`
@@ -420,7 +429,7 @@ defmodule Sanctum.Pairing do
   transaction, as `allow_again/2`'s is. A request reached by a typed code
   is the one `resolve/2` answered, so confirming writes the key the record
   names whatever the pending requests hold by then. Once the row commits
-  the link reads the installation's standing again (`Sanctum.Link.changed/1`)
+  the link reads the installation's standing again (`Sanctum.Link.changed/2`)
   and serves its next request.
 
   Refused `:install_request_invalid` for text that is no request,
@@ -443,7 +452,7 @@ defmodule Sanctum.Pairing do
              end
            ) do
       Authz.consumed(ctx)
-      :ok = Sanctum.Link.changed([peer])
+      :ok = Sanctum.Link.changed(ctx.instance, [peer])
       {:ok, row}
     else
       {:error, :removed} -> {:error, :install_removed}
@@ -454,7 +463,7 @@ defmodule Sanctum.Pairing do
   end
 
   @doc """
-  The pending request a person's typed code names (`Sanctum.Link.resolve/1`),
+  The pending request a person's typed code names (`Sanctum.Link.resolve/2`),
   with the check the person compares with the installation's own screen:
   `{:ok, %{request: request, check: check}}`; `:install_code_unknown` for
   none, and `:install_code_ambiguous` for a code two pending requests
@@ -465,7 +474,7 @@ defmodule Sanctum.Pairing do
           {:ok, %{request: String.t(), check: String.t()}} | {:error, refusal()}
   def resolve(%Context{} = ctx, code) when is_binary(code) do
     with :ok <- person_focused(ctx) do
-      case Sanctum.Link.resolve(code) do
+      case Sanctum.Link.resolve(ctx.instance, code) do
         {:ok, peer} ->
           {:ok, %{request: Sanctum.Link.request(peer), check: Sanctum.Link.code(peer).check}}
 
@@ -598,7 +607,7 @@ defmodule Sanctum.Pairing do
       current: row.id == ctx.client_id or row.id == ctx.session_via,
       holder_kind: row.holder_kind,
       display_name: row.display_name,
-      storage: holder_storage(row),
+      storage: holder_storage(actor.instance, row),
       code: install_code(row),
       path: install_path(row)
     }
@@ -613,10 +622,11 @@ defmodule Sanctum.Pairing do
   connection takes now (`Sanctum.Link.path/1`).
   """
   @spec installs(Context.t()) :: {:ok, [map()]} | {:error, refusal()}
-  def installs(%Context{platform_admin: true}) do
-    case Arca.PairedClients.installs(Prima.Actor.system()) do
+  def installs(%Context{platform_admin: true, instance: instance}) do
+    case Arca.PairedClients.installs(Prima.Actor.system(instance)) do
       {:ok, rows} ->
-        names = rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(&1)})
+        names =
+          rows |> Enum.map(& &1.user_id) |> Enum.uniq() |> Map.new(&{&1, held_name(instance, &1)})
 
         {:ok,
          Enum.map(rows, fn row ->
@@ -637,8 +647,8 @@ defmodule Sanctum.Pairing do
 
   def installs(%Context{}), do: {:error, :platform_admin_required}
 
-  defp held_name(user_id) do
-    case Sanctum.Tenancy.Users.get(user_id) do
+  defp held_name(instance, user_id) do
+    case Sanctum.Tenancy.Users.get(instance, user_id) do
       {:ok, %{namespace: name}} when is_binary(name) and name != "" -> name
       _unnamed -> nil
     end
@@ -657,10 +667,12 @@ defmodule Sanctum.Pairing do
   defp install_path(_client), do: nil
 
   # What a protected device last reported of its disks within the last
-  # minute (`Sanctum.DeviceUnlock.storage/2`), unknown when it reported
+  # minute (`Sanctum.DeviceUnlock.storage/3`), unknown when it reported
   # nothing; a passkey reports nothing at all.
-  defp holder_storage(%{holder_kind: nil}), do: nil
-  defp holder_storage(row), do: Sanctum.DeviceUnlock.storage(row.athanor_id, row.id)
+  defp holder_storage(_instance, %{holder_kind: nil}), do: nil
+
+  defp holder_storage(instance, row),
+    do: Sanctum.DeviceUnlock.storage(instance, row.athanor_id, row.id)
 
   # ---------------------------------------------------------------------------
   # Proofs
@@ -718,8 +730,9 @@ defmodule Sanctum.Pairing do
   """
   @spec restore_checklist(Context.t()) ::
           {:ok, map() | nil} | {:error, :unauthenticated | :unavailable}
-  def restore_checklist(%Context{user_id: user_id}) when is_binary(user_id) and user_id != "" do
-    case Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(), user_id) do
+  def restore_checklist(%Context{instance: instance, user_id: user_id})
+      when is_binary(user_id) and user_id != "" do
+    case Arca.SecurityTransitions.restore_checklist(Prima.Actor.system(instance), user_id) do
       {:ok, %{api_keys: [], webhooks: []}} -> {:ok, nil}
       {:ok, list} -> {:ok, list}
       {:error, _unanswered} -> {:error, :unavailable}

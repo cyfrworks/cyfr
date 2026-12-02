@@ -86,15 +86,21 @@ defmodule Arca.FrameCredentials do
   """
   @spec mint(Prima.Actor.t(), map()) ::
           {:ok, row()}
-          | {:error, :no_athanor | :conflict | :not_owner | :database_error | {:invalid, map()}}
-  # arca:db-raise-ok the insert runs inside `owned/2`, which rescues around its transaction.
+          | {:error,
+             :no_athanor
+             | :conflict
+             | :not_owner
+             | :database_error
+             | :instance_closed
+             | {:invalid, map()}}
+  # arca:db-raise-ok the insert runs inside `owned/3`, which rescues around its transaction.
   def mint(%Prima.Actor{athanor_id: athanor_id} = actor, attrs)
       when is_binary(athanor_id) and athanor_id != "" and is_map(attrs) do
     changeset =
       changeset(QueryHelpers.stamp_tenant!(actor, Map.take(attrs, @required ++ @optional)))
 
     if changeset.valid? do
-      Arca.Repo.owned("Arca.FrameCredentials.mint", fn ->
+      Arca.Repo.owned(actor.instance, "Arca.FrameCredentials.mint", fn ->
         case Arca.Repo.insert(changeset) do
           {:ok, row} ->
             {:ok, row}
@@ -112,10 +118,10 @@ defmodule Arca.FrameCredentials do
 
   @doc "The row `id` in the actor's athanor, or `:not_found`."
   @spec get(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def get(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FrameCredentials.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FrameCredentials.get", fn ->
       case FrameCredential
            |> QueryHelpers.where_tenant(actor)
            |> where([f], f.id == ^id)
@@ -136,11 +142,11 @@ defmodule Arca.FrameCredentials do
   and an actor that names no person are each `:not_found`.
   """
   @spec get_by_frame_id(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def get_by_frame_id(%Prima.Actor{athanor_id: athanor_id, user_id: user_id} = actor, frame_id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(frame_id) do
     if is_binary(user_id) and user_id != "" do
-      Arca.Repo.Errors.with_db_rescue("Arca.FrameCredentials.get_by_frame_id", fn ->
+      Arca.Repo.Errors.on_file(actor, "Arca.FrameCredentials.get_by_frame_id", fn ->
         case FrameCredential
              |> QueryHelpers.where_tenant(actor)
              |> where([f], f.frame_id == ^frame_id and f.user_id == ^user_id)
@@ -165,10 +171,16 @@ defmodule Arca.FrameCredentials do
   """
   @spec suspend(Prima.Actor.t(), String.t()) ::
           {:ok, row()}
-          | {:error, :not_found | :revoked | :validation | :no_athanor | :database_error}
+          | {:error,
+             :not_found
+             | :revoked
+             | :validation
+             | :no_athanor
+             | :database_error
+             | :instance_closed}
   def suspend(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FrameCredentials.suspend", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FrameCredentials.suspend", fn ->
       Arca.Repo.locking_transaction(fn -> move(actor, id, "active", "suspended") end)
       |> unwrap()
     end)
@@ -197,10 +209,11 @@ defmodule Arca.FrameCredentials do
              | :validation
              | :not_owner
              | :no_athanor
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def resume(%Prima.Actor{athanor_id: athanor_id} = actor, id, %DateTime{} = deadline)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.owned("Arca.FrameCredentials.resume", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.FrameCredentials.resume", fn ->
       # The row and the clock are read once the transaction holds the write
       # lock, so a resume that waited behind another write judges the
       # deadline as it acts.
@@ -237,10 +250,11 @@ defmodule Arca.FrameCredentials do
              | :validation
              | :not_owner
              | :no_athanor
-             | :database_error}
+             | :database_error
+             | :instance_closed}
   def renew(%Prima.Actor{athanor_id: athanor_id} = actor, id, %DateTime{} = deadline)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.owned("Arca.FrameCredentials.renew", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.FrameCredentials.renew", fn ->
       row = locked_row(actor, id)
       now = Arca.ServerMetaStorage.now!()
 
@@ -258,10 +272,10 @@ defmodule Arca.FrameCredentials do
 
   @doc "Revoke a row, from any state; revoking a revoked row answers it as it is."
   @spec revoke(Prima.Actor.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error}
+          {:ok, row()} | {:error, :not_found | :no_athanor | :database_error | :instance_closed}
   def revoke(%Prima.Actor{athanor_id: athanor_id} = actor, id)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.FrameCredentials.revoke", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.FrameCredentials.revoke", fn ->
       Arca.Repo.locking_transaction(fn ->
         case locked_row(actor, id) do
           nil -> {:error, :not_found}
@@ -290,11 +304,12 @@ defmodule Arca.FrameCredentials do
   one with the right one.
   """
   @spec consume(Prima.Actor.t(), String.t(), String.t()) ::
-          {:ok, row()} | {:error, :not_live | :not_owner | :no_athanor | :database_error}
+          {:ok, row()}
+          | {:error, :not_live | :not_owner | :no_athanor | :database_error | :instance_closed}
   def consume(%Prima.Actor{athanor_id: athanor_id} = actor, frame_id, expected_digest)
       when is_binary(athanor_id) and athanor_id != "" and is_binary(frame_id) and
              is_binary(expected_digest) do
-    Arca.Repo.owned("Arca.FrameCredentials.consume", fn ->
+    Arca.Repo.owned(actor.instance, "Arca.FrameCredentials.consume", fn ->
       # The row and the clock are read once the transaction holds the write
       # lock, so a consume that waited behind another judges the deadline
       # as it acts.
@@ -312,12 +327,12 @@ defmodule Arca.FrameCredentials do
   @doc false
   # The retention kind's count: revoked rows of the athanor retired before
   # `cutoff`.
-  @spec count_revoked_before(DateTime.t(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def count_revoked_before(%DateTime{} = cutoff, opts) do
+  @spec count_revoked_before(Prima.Instance.t(), DateTime.t(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def count_revoked_before(%Prima.Instance{} = instance, %DateTime{} = cutoff, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.FrameCredentials.count_revoked_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.FrameCredentials.count_revoked_before", fn ->
       {:ok, cutoff |> retired(athanor_id) |> Arca.Repo.aggregate(:count)}
     end)
   end
@@ -326,12 +341,12 @@ defmodule Arca.FrameCredentials do
   # The retention kind's sweep: delete the athanor's revoked rows retired
   # before `cutoff`. An active or suspended row is never swept, whatever
   # its age: it is a standing, not a record.
-  @spec delete_revoked_before(DateTime.t(), keyword()) ::
-          {:ok, non_neg_integer()} | {:error, :database_error}
-  def delete_revoked_before(%DateTime{} = cutoff, opts) do
+  @spec delete_revoked_before(Prima.Instance.t(), DateTime.t(), keyword()) ::
+          {:ok, non_neg_integer()} | {:error, :database_error | :instance_closed}
+  def delete_revoked_before(%Prima.Instance{} = instance, %DateTime{} = cutoff, opts) do
     athanor_id = Keyword.fetch!(opts, :athanor_id)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.FrameCredentials.delete_revoked_before", fn ->
+    Arca.Repo.Errors.on_file(instance, "Arca.FrameCredentials.delete_revoked_before", fn ->
       {count, _} = cutoff |> retired(athanor_id) |> Arca.Repo.delete_all()
       {:ok, count}
     end)
@@ -447,6 +462,8 @@ defmodule Arca.FrameCredentials do
   # arca:unscoped-ok the caller's query carries its own scope: an athanor, a person or a source.
   # arca:db-raise-ok a transaction step: its callers rescue around it, so a raise rolls a transition back.
   def revoke_all(query) do
+    Arca.Repo.Errors.bound!()
+
     now = Arca.ServerMetaStorage.now!()
 
     {_count, ids} =

@@ -10,7 +10,7 @@ defmodule Arca.Retention.StagedRevisions do
 
   Collection deletes objects a successor opening may be staging against,
   so it runs only on an opening that holds the lease
-  (`Arca.ControlPlane.held?/0`): anywhere else it refuses as
+  (`Arca.ControlPlane.held?/1`): anywhere else it refuses as
   `{:error, :control_plane_lost}`. One sweep collects at most `limit/0`
   prefixes per athanor; the next takes up where it stopped.
   """
@@ -33,7 +33,7 @@ defmodule Arca.Retention.StagedRevisions do
 
   @impl true
   def prune(%Prima.Actor{} = actor, days, dry_run) do
-    with :ok <- held(),
+    with :ok <- held(actor.instance),
          {:ok, report} <-
            Arca.StorageGC.sweep(actor,
              grace_ms: days * 86_400_000,
@@ -47,7 +47,7 @@ defmodule Arca.Retention.StagedRevisions do
   # The collection is this server's only while it holds its slot; a server
   # that does not refuses rather than deleting objects a successor may be
   # staging against.
-  defp held do
-    if Arca.ControlPlane.held?(), do: :ok, else: {:error, :control_plane_lost}
+  defp held(instance) do
+    if Arca.ControlPlane.held?(instance), do: :ok, else: {:error, :control_plane_lost}
   end
 end

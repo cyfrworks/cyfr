@@ -73,7 +73,7 @@ defmodule Arca.AgentStorage do
     claim = Keyword.get(opts, :claim)
     rows = Enum.map(rows, &Arca.QueryHelpers.stamp_tenant!(actor, &1))
 
-    Arca.Repo.Errors.with_db_rescue("Arca.AgentStorage.replace_projection", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.AgentStorage.replace_projection", fn ->
       StorageProjectionChanges.replace(actor, "aqua", token, fn ->
         if holding?(actor, claim) do
           Arca.Repo.delete_all(from(a in Agent, where: a.athanor_id == ^athanor_id))
@@ -96,9 +96,9 @@ defmodule Arca.AgentStorage do
 
   @doc "The athanor's rows, by name."
   @spec list(Prima.Actor.t()) :: {:ok, [map()]} | {:error, term()}
-  def list(%Prima.Actor{athanor_id: athanor_id})
+  def list(%Prima.Actor{athanor_id: athanor_id} = actor)
       when is_binary(athanor_id) and athanor_id != "" do
-    Arca.Repo.Errors.with_db_rescue("Arca.AgentStorage.list", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.AgentStorage.list", fn ->
       {:ok,
        Arca.Repo.all(
          from(a in Agent, where: a.athanor_id == ^athanor_id, order_by: [asc: a.name])

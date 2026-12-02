@@ -102,7 +102,7 @@ defmodule Arca.Questions do
   """
   @spec admit(Prima.Actor.t(), map()) :: {:ok, row()} | {:error, term()}
   def admit(actor, question) when person(actor) and is_map(question) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.admit", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.admit", fn ->
       Arca.Repo.locking_transaction(fn ->
         now = Arca.ServerMetaStorage.now!()
 
@@ -202,7 +202,7 @@ defmodule Arca.Questions do
   @spec by_key(Prima.Actor.t(), String.t(), pos_integer()) :: {:ok, row()} | {:error, term()}
   def by_key(actor, attempt_id, ask_no)
       when person(actor) and is_binary(attempt_id) and is_integer(ask_no) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.by_key", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.by_key", fn ->
       keyed(actor.athanor_id, attempt_id, ask_no)
       |> where([q], q.user_id == ^actor.user_id)
       |> Arca.Repo.one()
@@ -217,7 +217,7 @@ defmodule Arca.Questions do
   @doc "The question `ref`: `{:ok, row}` or `{:error, :not_found}`."
   @spec get(Prima.Actor.t(), String.t()) :: {:ok, row()} | {:error, term()}
   def get(actor, ref) when person(actor) and is_binary(ref) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.get", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.get", fn ->
       actor |> own(ref) |> Arca.Repo.one() |> found()
     end)
     |> Arca.Data.project()
@@ -229,7 +229,7 @@ defmodule Arca.Questions do
   @doc "The person's open questions in the actor's athanor, soonest deadline first."
   @spec list_open(Prima.Actor.t(), String.t()) :: {:ok, [row()]} | {:error, term()}
   def list_open(actor, user_id) when person(actor) and is_binary(user_id) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.list_open", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.list_open", fn ->
       {:ok,
        Question
        |> QueryHelpers.where_tenant(actor)
@@ -266,7 +266,7 @@ defmodule Arca.Questions do
              (is_nil(standing) or is_map(standing)) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.answer", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.answer", fn ->
       Arca.Repo.locking_transaction(fn ->
         if standing, do: lock_standing!(actor, standing)
 
@@ -344,7 +344,7 @@ defmodule Arca.Questions do
   def callers(actor, user_id, publisher, kind, name)
       when person(actor) and is_binary(user_id) and is_binary(publisher) and is_binary(kind) and
              is_binary(name) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.callers", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.callers", fn ->
       rows =
         Question
         |> QueryHelpers.where_tenant(actor)
@@ -385,7 +385,7 @@ defmodule Arca.Questions do
   def standing(actor, user_id, publisher, kind, name)
       when person(actor) and is_binary(user_id) and is_binary(publisher) and is_binary(kind) and
              is_binary(name) do
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.standing", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.standing", fn ->
       {:ok,
        QuestionAnswer
        |> QueryHelpers.where_tenant(actor)
@@ -423,7 +423,7 @@ defmodule Arca.Questions do
       when person(actor) and is_map(standing) and is_list(opts) do
     verify = Keyword.fetch!(opts, :verify)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.put_standing", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.put_standing", fn ->
       Arca.Repo.locking_transaction(fn ->
         lock_standing!(actor, standing)
 
@@ -513,7 +513,7 @@ defmodule Arca.Questions do
       |> QueryHelpers.where_tenant(actor)
       |> where([a], a.id == ^id and a.user_id == ^actor.user_id)
 
-    Arca.Repo.Errors.with_db_rescue("Arca.Questions.delete_standing", fn ->
+    Arca.Repo.Errors.on_file(actor, "Arca.Questions.delete_standing", fn ->
       Arca.Repo.locking_transaction(fn ->
         # The row's entry names the lock; the deletion is made under it, so
         # a removal under way has taken the row first or finds it gone.
@@ -596,6 +596,8 @@ defmodule Arca.Questions do
   # arca:db-raise-ok inside the caller's transaction
   def delete_entry!(actor, publisher, kind, name)
       when athanor(actor) and is_binary(publisher) and is_binary(kind) and is_binary(name) do
+    Arca.Repo.Errors.bound!(actor)
+
     {count, _} = actor |> entry_answers(publisher, kind, name) |> Arca.Repo.delete_all()
     count
   end

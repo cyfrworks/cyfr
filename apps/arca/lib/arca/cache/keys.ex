@@ -198,23 +198,27 @@ defmodule Arca.Cache.Keys do
 
   @doc """
   An established caller memo — `Sanctum.Caller`'s short-TTL cache of one
-  finished Context, keyed by the session row hash and the focus coordinate.
+  finished Context, keyed by its CYFR, the session row hash and the focus
+  coordinate: a hash one CYFR's file holds never finds another's memo.
   """
-  def established(token_hash, focus_coord), do: {:established, token_hash, focus_coord}
+  def established(%Prima.Instance{id: id}, token_hash, focus_coord),
+    do: {:established, id, token_hash, focus_coord}
 
-  @doc "Match spec shape for every established memo of one session hash."
-  def match_established(token_hash), do: {:established, token_hash, :_}
+  @doc "Match spec shape for every established memo of one session hash of `instance`."
+  def match_established(%Prima.Instance{id: id}, token_hash),
+    do: {:established, id, token_hash, :_}
 
   @doc """
   An identity whose directory this server could not reach, or which timed
   out, when it last tried to refresh the identity's head: while the entry
   lives, `Sanctum.IdentityFreshness.fresh?/2` pauses that identity's work
-  without reading the directory again. Keyed by the person identifier,
-  which names no athanor: a person's identity is no tenant's row.
+  without reading the directory again. Keyed by its CYFR and the person
+  identifier, which names no athanor: a person's identity is no tenant's
+  row, and one CYFR's failed refresh pauses nothing of another's.
   """
-  def identity_unreachable(identifier) when is_binary(identifier),
-    do: {:identity_unreachable, identifier}
+  def identity_unreachable(%Prima.Instance{id: id}, identifier) when is_binary(identifier),
+    do: {:identity_unreachable, id, identifier}
 
-  @doc "Match spec shape for every unreachable-identity entry."
-  def match_identity_unreachable, do: {:identity_unreachable, :_}
+  @doc "Match spec shape for every unreachable-identity entry of `instance`."
+  def match_identity_unreachable(%Prima.Instance{id: id}), do: {:identity_unreachable, id, :_}
 end
