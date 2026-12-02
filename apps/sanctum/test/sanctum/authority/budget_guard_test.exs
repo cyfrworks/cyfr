@@ -38,7 +38,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     slots =
       for {^instance_id, id, key, holder, charge, ref} <- BudgetCounter.held(),
           id == budget.id,
-          do: {key, holder, charge, Map.get(refs, ref) == {instance_id, id, key}}
+          do: {key, holder, charge, Map.get(refs, ref) == {id, key}}
 
     %{in_flight: in_flight(budget), slots: slots}
   end
@@ -208,32 +208,26 @@ defmodule Sanctum.Authority.BudgetGuardTest do
     assert in_flight(budget) == 0
   end
 
-  test "a budget is one CYFR's: another CYFR's slots under the same budget id and key neither count nor go back here",
+  test "a slot answers only to its CYFR: another CYFR naming its budget id and key releases, takes over and takes again nothing",
        %{budget: budget} do
     other = %Prima.Instance{
       id: Prima.Instance.new_id(),
       activation: Prima.Instance.new_activation()
     }
 
-    elsewhere = fn -> Sanctum.TestContext.invoke_budget(other, budget).in_flight end
+    holder = holding!(budget, ["chg_a"])
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
 
-    _holder = holding!(budget, ["chg_a", "chg_b"])
-    assert in_flight(budget) == 2
-
-    # The other CYFR's budget of the same id is empty: it takes its own
-    # two slots, under the same keys, while this CYFR's are full.
-    assert :ok = BudgetGuard.acquire(other, budget, "chg_a", self())
-    assert :ok = BudgetGuard.acquire(other, budget, "chg_c", self())
-    assert elsewhere.() == 2
-    assert in_flight(budget) == 2
-
-    # A release in the other CYFR gives back only its own slot.
     :ok = BudgetGuard.release(other, budget.id, "chg_a")
-    assert elsewhere.() == 1
-    assert in_flight(budget) == 2
+    :ok = BudgetGuard.release_after_exit(other, budget.id, "chg_a", :shutdown)
+    assert :released = BudgetGuard.handover(other, budget, "chg_a", holder, self())
 
-    :ok = BudgetGuard.release(other, budget.id, "chg_c")
-    assert elsewhere.() == 0
+    assert {:error, :invoke_budget_exhausted} =
+             BudgetGuard.acquire(other, budget, "chg_a", self())
+
+    assert BudgetCounter.lookup(other.id, budget.id, "chg_a") == nil
+
+    assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
   end
 
   test "a key of no slot gives back nothing", %{budget: budget} do
@@ -400,7 +394,7 @@ defmodule Sanctum.Authority.BudgetGuardTest do
                  "chg_a",
                  {:timeout,
                   {GenServer, :call,
-                   [BudgetGuard, {:release, {SuiteBoot.instance_id(), budget.id, "chg_a"}}, 5000]}}
+                   [BudgetGuard, {:release, SuiteBoot.instance_id(), budget.id, "chg_a"}, 5000]}}
                )
 
       assert held(budget) == %{in_flight: 1, slots: [{"chg_a", holder, nil, true}]}
