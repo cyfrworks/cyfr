@@ -28,7 +28,7 @@ defmodule Sanctum.DeviceUnlockReview353RaceTest do
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
+    Cyfr.Test.SanctumValues.setup_token!(@token)
     Sanctum.Test.Newcomers.directory!()
     assert 0 == unboxed(fn -> Arca.Repo.aggregate(User, :count) end)
     device = unboxed(fn -> enrolled!(@token) end)

@@ -39,7 +39,7 @@ defmodule Sanctum.WebhookEntriesTest do
         created_by: ctx.user_id
       })
 
-    {:ok, row} = Arca.WebhookStorage.get_by_slug(slug)
+    {:ok, row} = Arca.WebhookStorage.get_by_slug(instance(), slug)
     %{slug: slug, secret: secret, id: row.id, name: name}
   end
 
@@ -48,16 +48,22 @@ defmodule Sanctum.WebhookEntriesTest do
 
   defp outage!, do: Arca.Repo.query!("ALTER TABLE webhooks RENAME TO webhooks_unavailable")
 
+  defp instance, do: Arca.Test.SuiteBoot.instance()
+
   # With no keyring, any decryption raises: a call that returns without one
-  # decrypted nothing.
+  # decrypted nothing. The keyring is the suite's opening's, so its values
+  # are taken back for the call (`Sanctum.close/1`) and handed over again
+  # after it, the restore registered before.
   defp without_keyring(fun) do
-    keyring = Application.fetch_env!(:sanctum, :crypto_keyring)
-    Application.delete_env(:sanctum, :crypto_keyring)
+    instance = instance()
+    values = Sanctum.Values.fetch!(instance)
+    on_exit(fn -> :ok = Sanctum.open(instance, values) end)
+    :ok = Sanctum.close(instance)
 
     try do
       fun.()
     after
-      Application.put_env(:sanctum, :crypto_keyring, keyring)
+      :ok = Sanctum.open(instance, values)
     end
   end
 
@@ -138,7 +144,7 @@ defmodule Sanctum.WebhookEntriesTest do
     test "an enabled hook carries its secret opened, and never printable", %{ctx: ctx} do
       %{slug: slug, secret: secret} = hook!(ctx, "opened")
 
-      assert {:ok, row} = Webhook.resolve_ingress(slug)
+      assert {:ok, row} = Webhook.resolve_ingress(instance(), slug)
       assert row.enabled == true
       assert row.athanor_id == ctx.athanor_id
       refute Map.has_key?(row, :secret_encrypted)
@@ -147,16 +153,16 @@ defmodule Sanctum.WebhookEntriesTest do
       assert %{current: ^secret, previous: nil} = row.signing_secrets.()
       refute inspect(row) =~ secret
 
-      assert :ok = Webhook.verify_with_grace(row, "{}", sign(secret, "{}"))
+      assert :ok = Webhook.verify_with_grace(instance(), row, "{}", sign(secret, "{}"))
 
       assert {:error, :signature_mismatch} =
-               Webhook.verify_with_grace(row, "{}", sign("whsec_wrong", "{}"))
+               Webhook.verify_with_grace(instance(), row, "{}", sign("whsec_wrong", "{}"))
     end
 
     test "nothing is decrypted at the lookup; the secrets open when called", %{ctx: ctx} do
       %{slug: slug, secret: secret} = hook!(ctx, "lazy")
 
-      assert {:ok, row} = without_keyring(fn -> Webhook.resolve_ingress(slug) end)
+      assert {:ok, row} = without_keyring(fn -> Webhook.resolve_ingress(instance(), slug) end)
       assert is_function(row.signing_secrets, 0)
 
       assert %{current: ^secret} = row.signing_secrets.()
@@ -166,13 +172,13 @@ defmodule Sanctum.WebhookEntriesTest do
       %{slug: slug} = hook!(ctx, "disabled")
       :ok = Arca.WebhookStorage.set_disabled(Sanctum.Context.actor(ctx), "disabled")
 
-      assert {:ok, %{enabled: false} = row} = Webhook.resolve_ingress(slug)
+      assert {:ok, %{enabled: false} = row} = Webhook.resolve_ingress(instance(), slug)
       refute Map.has_key?(row, :signing_secrets)
       refute Map.has_key?(row, :secret_encrypted)
     end
 
     test "an unknown slug is absent" do
-      assert {:error, :not_found} = Webhook.resolve_ingress("wh_nobody")
+      assert {:error, :not_found} = Webhook.resolve_ingress(instance(), "wh_nobody")
     end
 
     @tag :capture_log
@@ -180,7 +186,7 @@ defmodule Sanctum.WebhookEntriesTest do
       %{slug: slug} = hook!(ctx, "outage")
       outage!()
 
-      assert {:error, :unavailable} = Webhook.resolve_ingress(slug)
+      assert {:error, :unavailable} = Webhook.resolve_ingress(instance(), slug)
     end
 
     test "a secret that does not open is unreadable, not a signature failure", %{ctx: ctx} do
@@ -188,14 +194,15 @@ defmodule Sanctum.WebhookEntriesTest do
       foreign = elem(Sanctum.Cipher.encrypt("whsec_x", CipherAAD.webhook_secret("ath_b", "x")), 1)
       %{slug: slug} = hook!(ctx, "damaged", secret_encrypted: foreign)
 
-      assert {:ok, row} = Webhook.resolve_ingress(slug)
+      assert {:ok, row} = Webhook.resolve_ingress(instance(), slug)
       assert %{current: :unreadable} = row.signing_secrets.()
 
       assert {:error, :secret_unreadable} =
-               Webhook.verify_with_grace(row, "{}", sign("whsec_x", "{}"))
+               Webhook.verify_with_grace(instance(), row, "{}", sign("whsec_x", "{}"))
 
       # A delivery that is malformed is still reported as malformed.
-      assert {:error, :malformed_signature} = Webhook.verify_with_grace(row, "{}", "nope")
+      assert {:error, :malformed_signature} =
+               Webhook.verify_with_grace(instance(), row, "{}", "nope")
     end
 
     test "the outgoing secret verifies through its grace window and not after", %{ctx: ctx} do
@@ -211,10 +218,10 @@ defmodule Sanctum.WebhookEntriesTest do
           later
         )
 
-      assert {:ok, row} = Webhook.resolve_ingress(slug)
+      assert {:ok, row} = Webhook.resolve_ingress(instance(), slug)
       assert %{current: "whsec_new", previous: ^old} = row.signing_secrets.()
-      assert :ok = Webhook.verify_with_grace(row, "{}", sign("whsec_new", "{}"))
-      assert :ok = Webhook.verify_with_grace(row, "{}", sign(old, "{}"))
+      assert :ok = Webhook.verify_with_grace(instance(), row, "{}", sign("whsec_new", "{}"))
+      assert :ok = Webhook.verify_with_grace(instance(), row, "{}", sign(old, "{}"))
 
       earlier = DateTime.add(DateTime.utc_now(), -1, :second)
 
@@ -226,11 +233,11 @@ defmodule Sanctum.WebhookEntriesTest do
           earlier
         )
 
-      assert {:ok, row} = Webhook.resolve_ingress(slug)
+      assert {:ok, row} = Webhook.resolve_ingress(instance(), slug)
       assert %{current: "whsec_3", previous: nil} = row.signing_secrets.()
 
       assert {:error, :signature_mismatch} =
-               Webhook.verify_with_grace(row, "{}", sign("whsec_new", "{}"))
+               Webhook.verify_with_grace(instance(), row, "{}", sign("whsec_new", "{}"))
     end
   end
 
@@ -245,10 +252,10 @@ defmodule Sanctum.WebhookEntriesTest do
       assert {:ok, %{disabled: disabled}} = Webhook.disable_for_entry(ctx, @target)
       assert Enum.sort(disabled) == Enum.sort([pinned.id, versionless.id])
 
-      assert {:ok, %{enabled: false}} = Webhook.resolve_ingress(pinned.slug)
-      assert {:ok, %{enabled: false}} = Webhook.resolve_ingress(versionless.slug)
-      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(elsewhere.slug)
-      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(theirs.slug)
+      assert {:ok, %{enabled: false}} = Webhook.resolve_ingress(instance(), pinned.slug)
+      assert {:ok, %{enabled: false}} = Webhook.resolve_ingress(instance(), versionless.slug)
+      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(instance(), elsewhere.slug)
+      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(instance(), theirs.slug)
 
       # Already disabled: nothing left to disable.
       assert {:ok, %{disabled: []}} = Webhook.disable_for_entry(ctx, @target <> ":2.0.0")
@@ -262,8 +269,8 @@ defmodule Sanctum.WebhookEntriesTest do
 
       assert {:error, :unavailable} = Webhook.disable_for_entry(ctx, @target)
 
-      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(first.slug)
-      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(second.slug)
+      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(instance(), first.slug)
+      assert {:ok, %{enabled: true}} = Webhook.resolve_ingress(instance(), second.slug)
     end
 
     test "a ref that does not parse names no target", %{ctx: ctx} do

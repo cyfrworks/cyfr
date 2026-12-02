@@ -43,9 +43,8 @@ defmodule Sanctum.LinkPairingTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, @token)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Prima.Test.Env.put_app_env(:sanctum, :exposure, :public)
+    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token, exposure: :public})
     Arca.Repo.delete_all(User)
     Link.changed_all()
 
@@ -250,7 +249,11 @@ defmodule Sanctum.LinkPairingTest do
       {:ok, record} =
         Arca.PendingConfirmations.get(Context.actor(session_ctx), Prima.Confirmation.ref(id))
 
-      {:ok, home} = Prima.Identity.Encoding.canonical_home(Sanctum.private_address())
+      {:ok, home} =
+        Prima.Identity.Encoding.canonical_home(
+          Sanctum.private_address(Arca.Test.SuiteBoot.instance())
+        )
+
       {:ok, athanor} = Sanctum.Tenancy.Athanors.get(session_ctx.athanor_id)
 
       assert Jason.decode!(record.preview) == %{

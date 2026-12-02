@@ -265,7 +265,7 @@ defmodule Sanctum.WebhookTest do
     test "the URL is at the browser address when the server has one", %{ctx: ctx} do
       # A sender needs an absolute URL, at an address the settings name and
       # never a request's host.
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, "https://cyfr.example.com")
+      Cyfr.Test.SanctumValues.browser!({:domain, "https://cyfr.example.com"})
 
       assert {:ok, result} = create(ctx, %{name: "absolute", target_ref: "r:local.handler"})
       assert result.url == "https://cyfr.example.com/hooks/" <> result.slug
@@ -274,10 +274,10 @@ defmodule Sanctum.WebhookTest do
     test "the URL is at the private address when the server has no browser address", %{
       ctx: ctx
     } do
-      Prima.Test.Env.put_app_env(:sanctum, :browser_address, nil)
+      Cyfr.Test.SanctumValues.browser!(nil)
 
       assert {:ok, result} = create(ctx, %{name: "private", target_ref: "r:local.handler"})
-      assert result.url == Sanctum.private_address() <> "/hooks/" <> result.slug
+      assert result.url == Sanctum.private_address(ctx.instance) <> "/hooks/" <> result.slug
     end
 
     test "stores args_template and reads it back via get/2", %{ctx: ctx} do
