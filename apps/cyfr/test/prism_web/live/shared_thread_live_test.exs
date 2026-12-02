@@ -25,8 +25,18 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
     alice = test_user()
     bob = test_user()
-    {:ok, thread} = SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
-    {:ok, :added} = SharedThreads.add(alice.user_id, thread.id, user_id: bob.user_id)
+
+    {:ok, thread} =
+      SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
+    {:ok, :added} =
+      SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        user_id: bob.user_id
+      )
 
     {:ok, alice: alice, bob: bob, thread: thread}
   end
@@ -72,16 +82,22 @@ defmodule PrismWeb.SharedThreadLiveTest do
   test "the pane shows what was said, by whom, with its files, and a post reaches another person's open pane",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     {:ok, said} =
-      SharedThreads.post(bob.user_id, thread.id, "hello from bob", [
-        %{filename: "a.txt", media_type: "text/plain", bytes: "abc"}
-      ])
+      SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        bob.user_id,
+        thread.id,
+        "hello from bob",
+        [
+          %{filename: "a.txt", media_type: "text/plain", bytes: "abc"}
+        ]
+      )
 
     alice_pane = open!(conn, alice, thread.id)
     bob_pane = open!(build_conn(), bob, thread.id)
 
     html = render(alice_pane)
     assert html =~ "hello from bob"
-    assert html =~ Sanctum.Tenancy.Users.display_name(bob.user_id)
+    assert html =~ Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
 
     assert has_element?(
              alice_pane,
@@ -123,7 +139,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert [%{"filename" => "notes.txt", "stored_name" => stored}] = message.attachments
 
     assert {:ok, %{bytes: "file bytes"}} =
-             SharedThreads.attachment(bob.user_id, thread.id, message.id, stored)
+             SharedThreads.attachment(
+               Arca.Test.SuiteBoot.instance(),
+               bob.user_id,
+               thread.id,
+               message.id,
+               stored
+             )
 
     assert has_element?(pane, "a", "notes.txt")
 
@@ -234,10 +256,20 @@ defmodule PrismWeb.SharedThreadLiveTest do
     record_namespace!(carol)
     RegistryStub.handles!(%{carol.namespace => carol_identifier}, dir.url)
     waiting = identifier()
-    {:ok, :added} = SharedThreads.add(alice.user_id, thread.id, identifier: waiting)
+
+    {:ok, :added} =
+      SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        identifier: waiting
+      )
 
     {overlay, pane} = overlay!(conn, alice, thread.id)
-    assert has_element?(pane, "#shared-people", Sanctum.Tenancy.Users.display_name(bob.user_id))
+
+    assert has_element?(
+             pane,
+             "#shared-people",
+             Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+           )
+
     assert has_element?(pane, "#shared-people", waiting)
 
     pane |> form("#shared-add", %{"person" => "@#{carol.namespace}"}) |> render_submit()
@@ -293,7 +325,11 @@ defmodule PrismWeb.SharedThreadLiveTest do
     {:ok, pair} = SharedThreads.pair(alice.user_id, bob.user_id)
     {overlay, pane} = overlay!(conn, alice, pair.id)
 
-    assert has_element?(pane, "#shared-title", Sanctum.Tenancy.Users.display_name(bob.user_id))
+    assert has_element?(
+             pane,
+             "#shared-title",
+             Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
+           )
 
     assert has_element?(
              pane,
@@ -360,8 +396,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
 
   test "nothing runs in a shared thread: no agent, approval, grant or follow among its controls",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
-    {:ok, _} = SharedThreads.post(bob.user_id, thread.id, "hello")
-    {:ok, :added} = SharedThreads.add(alice.user_id, thread.id, identifier: identifier())
+    {:ok, _} = SharedThreads.post(Arca.Test.SuiteBoot.instance(), bob.user_id, thread.id, "hello")
+
+    {:ok, :added} =
+      SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        identifier: identifier()
+      )
+
     pane = open!(conn, alice, thread.id)
     pane |> element("#shared-rename") |> render_click()
     html = render(pane)
@@ -397,7 +438,13 @@ defmodule PrismWeb.SharedThreadLiveTest do
     assert_receive %SharedThreadChanged{kind: :changed, user_id: ^bob_id, thread_id: ^thread_id},
                    5_000
 
-    {:ok, _} = SharedThreads.post(alice.user_id, thread.id, "after you left")
+    {:ok, _} =
+      SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        thread.id,
+        "after you left"
+      )
 
     wait_until(
       fn -> render(pane) =~ "You are no longer in this thread." end,

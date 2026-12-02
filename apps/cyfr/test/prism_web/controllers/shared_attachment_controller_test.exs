@@ -22,11 +22,21 @@ defmodule PrismWeb.SharedAttachmentControllerTest do
 
     alice = test_user()
     bob = test_user()
-    {:ok, thread} = SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
-    {:ok, :added} = SharedThreads.add(alice.user_id, thread.id, user_id: bob.user_id)
+
+    {:ok, thread} =
+      SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
+    {:ok, :added} =
+      SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id,
+        user_id: bob.user_id
+      )
 
     {:ok, message} =
-      SharedThreads.post(alice.user_id, thread.id, "the plan", [
+      SharedThreads.post(Arca.Test.SuiteBoot.instance(), alice.user_id, thread.id, "the plan", [
         %{filename: "plan.txt", media_type: "text/plain", bytes: "step one"},
         %{filename: "page.html", media_type: "text/html", bytes: "<script></script>"}
       ])

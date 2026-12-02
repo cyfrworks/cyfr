@@ -1065,7 +1065,9 @@ defmodule PrismWeb.VaultLiveTest do
         })
 
       conn = log_in_user(build_conn(), user)
-      {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(user.user_id)
+
+      {:ok, own} =
+        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user.user_id)
 
       ctx =
         Sanctum.Context.build(
@@ -1086,10 +1088,18 @@ defmodule PrismWeb.VaultLiveTest do
     defp traders! do
       terry = named!("Terry")
       alice = named!("Alice")
-      {:ok, traders} = Sanctum.SharedThreads.create(terry.user.user_id, "Traders")
+
+      {:ok, traders} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          terry.user.user_id,
+          "Traders"
+        )
 
       {:ok, :added} =
-        Sanctum.SharedThreads.add(terry.user.user_id, traders.id, user_id: alice.user.user_id)
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), terry.user.user_id, traders.id,
+          user_id: alice.user.user_id
+        )
 
       %{terry: terry, alice: alice, traders: traders}
     end
@@ -1391,8 +1401,13 @@ defmodule PrismWeb.VaultLiveTest do
       # without a reload.
       bob = named!("Bob")
       bob_id = bob.user.user_id
-      {:ok, desk} = Sanctum.SharedThreads.create(bob_id, "Desk")
-      {:ok, :added} = Sanctum.SharedThreads.add(bob_id, desk.id, user_id: terry.user.user_id)
+      {:ok, desk} = Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), bob_id, "Desk")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), bob_id, desk.id,
+          user_id: terry.user.user_id
+        )
+
       joined = [hd(offered), {"shared_thread:#{desk.id}", "Desk"} | tl(offered)]
 
       wait_until(

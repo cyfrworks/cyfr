@@ -2859,7 +2859,7 @@ defmodule PrismWeb.ShellCanvasTest do
     test "an app the person's listing does not hold opens nothing: another person's, another publisher's, or none",
          %{conn: conn, ctx: ctx, user: user, athanor: athanor} do
       {:ok, other} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           name: "elsewhere",
           slug: "elsewhere-#{System.unique_integer([:positive])}",
           owner_user_id: "user_elsewhere",

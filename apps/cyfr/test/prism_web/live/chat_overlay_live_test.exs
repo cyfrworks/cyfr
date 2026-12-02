@@ -38,12 +38,36 @@ defmodule PrismWeb.ChatOverlayLiveTest do
        %{conn: conn, alice: alice} do
     bob = test_user()
     carol = test_user()
-    {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
-    {:ok, :added} = Sanctum.SharedThreads.add(alice.user_id, plans.id, user_id: bob.user_id)
+
+    {:ok, plans} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, plans.id,
+        user_id: bob.user_id
+      )
+
     {:ok, pair} = Sanctum.SharedThreads.pair(alice.user_id, bob.user_id)
-    {:ok, old} = Sanctum.SharedThreads.create(alice.user_id, "Old #{alice.namespace}")
+
+    {:ok, old} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Old #{alice.namespace}"
+      )
+
     {:ok, _} = Sanctum.SharedThreads.archive(alice.user_id, old.id)
-    {:ok, theirs} = Sanctum.SharedThreads.create(carol.user_id, "Theirs #{carol.namespace}")
+
+    {:ok, theirs} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        carol.user_id,
+        "Theirs #{carol.namespace}"
+      )
 
     {view, _feed} = mount_chat(conn)
     # Closed, the overlay is its control alone.
@@ -56,7 +80,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     assert has_element?(
              view,
              "#shared-thread-#{pair.id}",
-             Sanctum.Tenancy.Users.display_name(bob.user_id)
+             Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), bob.user_id)
            )
 
     refute has_element?(view, "#shared-thread-" <> old.id)
@@ -119,7 +143,10 @@ defmodule PrismWeb.ChatOverlayLiveTest do
 
     render_async(view, 5_000)
     refute_receive {:held, _second}, 500
-    assert {:ok, [slow]} = Sanctum.SharedThreads.list(alice.user_id)
+
+    assert {:ok, [slow]} =
+             Sanctum.SharedThreads.list(Arca.Test.SuiteBoot.instance(), alice.user_id)
+
     assert slow.title == "Slow"
     assert render(view) =~ "Not added: slow-name"
     refute render(view) =~ "Starting the thread…"
@@ -159,7 +186,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
       |> render_submit()
 
     assert html =~ "is not a name"
-    assert {:ok, []} = Sanctum.SharedThreads.list(alice.user_id)
+    assert {:ok, []} = Sanctum.SharedThreads.list(Arca.Test.SuiteBoot.instance(), alice.user_id)
 
     view
     |> form("#new-shared-thread", %{
@@ -169,7 +196,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     |> render_submit()
 
     render_async(view, 5_000)
-    {:ok, [garden]} = Sanctum.SharedThreads.list(alice.user_id)
+    {:ok, [garden]} = Sanctum.SharedThreads.list(Arca.Test.SuiteBoot.instance(), alice.user_id)
     assert garden.title == "Garden"
     assert find_live_child(view, "chat-thread-" <> garden.id)
     assert render(view) =~ "Not added: nobody-here"
@@ -184,8 +211,18 @@ defmodule PrismWeb.ChatOverlayLiveTest do
 
   test "a pair opens in place with someone you share a thread with", %{conn: conn, alice: alice} do
     bob = test_user()
-    {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
-    {:ok, :added} = Sanctum.SharedThreads.add(alice.user_id, plans.id, user_id: bob.user_id)
+
+    {:ok, plans} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, plans.id,
+        user_id: bob.user_id
+      )
 
     {view, _feed} = mount_chat(conn)
     open!(view)
@@ -194,7 +231,7 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     |> element(~s(#chat-people button[phx-value-user-id="#{bob.user_id}"]))
     |> render_click()
 
-    {:ok, threads} = Sanctum.SharedThreads.list(alice.user_id)
+    {:ok, threads} = Sanctum.SharedThreads.list(Arca.Test.SuiteBoot.instance(), alice.user_id)
     assert [pair] = for(%{kind: "pair"} = thread <- threads, do: thread)
     assert find_live_child(view, "chat-thread-" <> pair.id)
     assert has_element?(view, "#shared-thread-" <> pair.id)
@@ -216,10 +253,20 @@ defmodule PrismWeb.ChatOverlayLiveTest do
 
     alice_id = alice.user_id
 
-    {:ok, late} = Sanctum.SharedThreads.create(bob.user_id, "Late #{bob.namespace}")
+    {:ok, late} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        bob.user_id,
+        "Late #{bob.namespace}"
+      )
+
     late_id = late.id
     refute has_element?(view, "#shared-thread-" <> late.id)
-    {:ok, :added} = Sanctum.SharedThreads.add(bob.user_id, late.id, user_id: alice.user_id)
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), bob.user_id, late.id,
+        user_id: alice.user_id
+      )
 
     assert_receive %Cyfr.Bus.SharedThreadChanged{user_id: ^alice_id, thread_id: ^late_id}, 5_000
 
@@ -257,13 +304,29 @@ defmodule PrismWeb.ChatOverlayLiveTest do
   test "another person's message counts on the shelf until the overlay shows its thread, which moves the read mark",
        %{conn: conn, alice: alice} do
     bob = test_user()
-    {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
-    {:ok, :added} = Sanctum.SharedThreads.add(alice.user_id, plans.id, user_id: bob.user_id)
+
+    {:ok, plans} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, plans.id,
+        user_id: bob.user_id
+      )
 
     {view, _feed} = mount_chat(conn)
     refute has_element?(view, "#chat-unread")
 
-    {:ok, _said} = Sanctum.SharedThreads.post(bob.user_id, plans.id, "Hello Alice")
+    {:ok, _said} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        bob.user_id,
+        plans.id,
+        "Hello Alice"
+      )
 
     wait_until(
       fn -> has_element?(view, "#chat-unread", "1") end,
@@ -272,7 +335,14 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     )
 
     # Alice's own post is never unread to her.
-    {:ok, _said} = Sanctum.SharedThreads.post(alice.user_id, plans.id, "Hi Bob")
+    {:ok, _said} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        plans.id,
+        "Hi Bob"
+      )
+
     assert {:ok, [%{id: id, unread: 1}]} = listed(alice)
     assert id == plans.id
 
@@ -285,7 +355,13 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     refute has_element?(view, ~s(#shared-thread-#{plans.id} [data-unread]))
 
     # A message posted while the thread is shown is read as it lands.
-    {:ok, _said} = Sanctum.SharedThreads.post(bob.user_id, plans.id, "Still here")
+    {:ok, _said} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        bob.user_id,
+        plans.id,
+        "Still here"
+      )
 
     wait_until(
       fn -> render(find_live_child(view, "chat-thread-" <> plans.id)) =~ "Still here" end,
@@ -298,7 +374,15 @@ defmodule PrismWeb.ChatOverlayLiveTest do
 
     # Closed, the overlay shows nothing, and a new message counts again.
     view |> element("#chat-close") |> render_click()
-    {:ok, _said} = Sanctum.SharedThreads.post(bob.user_id, plans.id, "Are you there?")
+
+    {:ok, _said} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        bob.user_id,
+        plans.id,
+        "Are you there?"
+      )
+
     wait_until(fn -> has_element?(view, "#chat-unread", "1") end, 5_000, "counted again")
 
     Cyfr.Test.Sandbox.end_views()
@@ -306,7 +390,13 @@ defmodule PrismWeb.ChatOverlayLiveTest do
 
   test "the thread the overlay shows is told to Aqua by its id and title, and nothing once it closes",
        %{conn: conn, alice: alice} do
-    {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
+    {:ok, plans} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
     {view, feed} = mount_chat(conn)
     :ok = PrismWeb.RoomFeed.subscribe(feed)
 
@@ -332,9 +422,26 @@ defmodule PrismWeb.ChatOverlayLiveTest do
   test "the overlay is CYFR's own: no frame, and every sharing act in its own thread view",
        %{conn: conn, alice: alice} do
     bob = test_user()
-    {:ok, plans} = Sanctum.SharedThreads.create(alice.user_id, "Plans #{alice.namespace}")
-    {:ok, :added} = Sanctum.SharedThreads.add(alice.user_id, plans.id, user_id: bob.user_id)
-    {:ok, _said} = Sanctum.SharedThreads.post(bob.user_id, plans.id, "A body of words")
+
+    {:ok, plans} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        alice.user_id,
+        "Plans #{alice.namespace}"
+      )
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), alice.user_id, plans.id,
+        user_id: bob.user_id
+      )
+
+    {:ok, _said} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        bob.user_id,
+        plans.id,
+        "A body of words"
+      )
 
     {view, _feed} = mount_chat(conn)
     open!(view)
@@ -356,5 +463,6 @@ defmodule PrismWeb.ChatOverlayLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
-  defp listed(person), do: Sanctum.SharedThreads.listed(person.user_id)
+  defp listed(person),
+    do: Sanctum.SharedThreads.listed(Arca.Test.SuiteBoot.instance(), person.user_id)
 end

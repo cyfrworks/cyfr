@@ -836,11 +836,25 @@ defmodule PrismWeb.FilesLiveTest do
     test "the picker lists someone who shares only a thread with the person, and a copy reaches them",
          %{conn: conn, ctx: ctx} do
       rita = test_user(name: "Thread Rita")
-      {:ok, thread} = Sanctum.SharedThreads.create(ctx.user_id, "Plans")
-      {:ok, :added} = Sanctum.SharedThreads.add(ctx.user_id, thread.id, user_id: rita.user_id)
-      {:ok, gone} = Sanctum.SharedThreads.create(ctx.user_id, "Gone")
+
+      {:ok, thread} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), ctx.user_id, "Plans")
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, thread.id,
+          user_id: rita.user_id
+        )
+
+      {:ok, gone} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), ctx.user_id, "Gone")
+
       ola = test_user(name: "Archived Ola")
-      {:ok, :added} = Sanctum.SharedThreads.add(ctx.user_id, gone.id, user_id: ola.user_id)
+
+      {:ok, :added} =
+        Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, gone.id,
+          user_id: ola.user_id
+        )
+
       {:ok, _} = Sanctum.SharedThreads.archive(ctx.user_id, gone.id)
       :ok = Arca.put(actor(ctx), ["data", "a.txt"], "alpha")
 
@@ -898,8 +912,17 @@ defmodule PrismWeb.FilesLiveTest do
     person = test_user(attrs)
     own = Sanctum.Test.People.athanor!(person.user_id)
 
-    {:ok, thread} = Sanctum.SharedThreads.create(ctx.user_id, "Shared #{person.namespace}")
-    {:ok, :added} = Sanctum.SharedThreads.add(ctx.user_id, thread.id, user_id: person.user_id)
+    {:ok, thread} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        ctx.user_id,
+        "Shared #{person.namespace}"
+      )
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), ctx.user_id, thread.id,
+        user_id: person.user_id
+      )
 
     session =
       Sanctum.Context.build(

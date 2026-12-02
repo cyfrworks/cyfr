@@ -233,8 +233,11 @@ defmodule PrismWeb.TopbarLiveTest do
   test "a tincture's request in flight is badged as a tincture's", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
     {view, _html} = mount_athanor(conn, "")
     bar = topbar(view)
     wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
@@ -285,8 +288,11 @@ defmodule PrismWeb.TopbarLiveTest do
   test "Running follows Aqua's turn, whose root announces no execution", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
     {view, _html} = mount_athanor(conn, "")
     bar = topbar(view)
     wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
@@ -350,8 +356,11 @@ defmodule PrismWeb.TopbarLiveTest do
 
       # The live indicators are dev's; a person lands in lite unless they
       # chose dev.
-      {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-      {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+      {:ok, _} =
+        Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
       {view, _html} = mount_athanor(conn, "")
       bar = topbar(view)
       wait_until(fn -> Enum.empty?(pending(bar)) end, 2_000, "the mount's refresh to drain")
@@ -515,8 +524,18 @@ defmodule PrismWeb.TopbarLiveTest do
   # A shared thread seating `from` and `to`, where an offer between them
   # may be made.
   defp together!(from, to) do
-    {:ok, thread} = Sanctum.SharedThreads.create(from.user_id, "Plans #{from.namespace}")
-    {:ok, :added} = Sanctum.SharedThreads.add(from.user_id, thread.id, user_id: to.user_id)
+    {:ok, thread} =
+      Sanctum.SharedThreads.create(
+        Arca.Test.SuiteBoot.instance(),
+        from.user_id,
+        "Plans #{from.namespace}"
+      )
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), from.user_id, thread.id,
+        user_id: to.user_id
+      )
+
     thread
   end
 

@@ -30,8 +30,11 @@ defmodule PrismWeb.CommandPaletteTest do
     conn = log_in_user(conn, user)
 
     # The developer's lookups, entries among them, are offered in dev.
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -277,8 +280,11 @@ defmodule PrismWeb.CommandPaletteTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -330,8 +336,11 @@ defmodule PrismWeb.CommandPaletteTest do
   test "an entry whose publisher has dots is found by its whole reference", %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -358,8 +367,11 @@ defmodule PrismWeb.CommandPaletteTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 
@@ -388,8 +400,11 @@ defmodule PrismWeb.CommandPaletteTest do
        %{conn: conn} do
     user = test_user()
     conn = log_in_user(conn, user)
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
+
     athanor = seated_athanor()
     ctx = %{Sanctum.TestContext.local() | user_id: user.user_id, athanor_id: athanor.id}
 

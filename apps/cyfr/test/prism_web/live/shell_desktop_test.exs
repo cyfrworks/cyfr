@@ -1211,7 +1211,14 @@ defmodule PrismWeb.ShellDesktopTest do
     test "settings of aqua with a ref opens Aqua's panel at that thread of the person's own, and at today's otherwise",
          %{conn: conn, ctx: ctx, user: user} do
       {:ok, plans} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-      {:ok, theirs} = Sanctum.SharedThreads.create(user.user_id, "Shared, not Aqua's")
+
+      {:ok, theirs} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          user.user_id,
+          "Shared, not Aqua's"
+        )
+
       view = shell!(conn)
       main = canvas(view).id
       panel = find_live_child(view, "aqua-panel")
@@ -1271,7 +1278,9 @@ defmodule PrismWeb.ShellDesktopTest do
 
       assert_push_event(panel, "navigate", %{to: to})
 
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(ctx.athanor_id)
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), ctx.athanor_id)
+
       route = Sanctum.Tenancy.Athanors.route_slug(athanor)
       assert to == PrismWeb.WorkspaceLive.address(route, workspace.id)
 
@@ -1282,7 +1291,7 @@ defmodule PrismWeb.ShellDesktopTest do
     test "the desktop keeps the zone the browser reports as the person's, and one that is no zone leaves it",
          %{conn: conn, user: user} do
       zone = fn ->
-        {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+        {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
         Sanctum.Tenancy.Users.prefs(row)["time_zone"]
       end
 
@@ -1300,7 +1309,7 @@ defmodule PrismWeb.ShellDesktopTest do
     test "the desktop keeps the language the browser reports as the person's, and one that is no tag leaves it",
          %{conn: conn, user: user} do
       locale = fn ->
-        {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+        {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
         Sanctum.Tenancy.Users.prefs(row)["locale"]
       end
 
@@ -1317,9 +1326,22 @@ defmodule PrismWeb.ShellDesktopTest do
 
     test "settings of chat with a ref opens the chat at that shared thread, read under the person's seat",
          %{conn: conn, user: user} do
-      {:ok, plans} = Sanctum.SharedThreads.create(user.user_id, "Plans together")
+      {:ok, plans} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          user.user_id,
+          "Plans together"
+        )
+
       stranger = test_user()
-      {:ok, theirs} = Sanctum.SharedThreads.create(stranger.user_id, "Not yours")
+
+      {:ok, theirs} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          stranger.user_id,
+          "Not yours"
+        )
+
       view = shell!(conn)
       main = canvas(view).id
       chat = find_live_child(view, "chat-overlay")

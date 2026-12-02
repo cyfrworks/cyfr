@@ -976,7 +976,7 @@ defmodule PrismWeb.ThreadPaneLiveTest do
     again |> element(~s(button[phx-click="dismiss_reads_notice"])) |> render_click()
     refute has_element?(again, ~s([id$="-reads-notice"]))
 
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
     assert Sanctum.Tenancy.Users.prefs(row)["aqua_reads_threads_seen"] == true
 
     # Kept on the person's own row: no mount says it again.

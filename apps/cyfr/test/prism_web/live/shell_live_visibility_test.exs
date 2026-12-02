@@ -172,8 +172,10 @@ defmodule PrismWeb.ShellLiveVisibilityTest do
   # picker, and a tincture's grant.
   test "in lite the desktop's picker, its notices and a tincture's sheet say tincture, with its sentence",
        %{conn: conn, ctx: ctx, user: user} do
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "lite"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "lite"})
 
     Arca.Test.UnitFixtures.tenant_entry!(ctx, "t", "local", "visibility-two", "1.0.0",
       manifest: %{

@@ -76,7 +76,7 @@ defmodule PrismWeb.ShellSetupGrantTest do
              end)
 
     # The registry half failed where it pulls, and the athanor is not filled.
-    {:ok, row} = Athanors.get(athanor.id)
+    {:ok, row} = Athanors.get(Arca.Test.SuiteBoot.instance(), athanor.id)
     assert row.provisioned_at == nil
     assert %{step: "closure"} = Athanors.provisioning_failure(row)
 

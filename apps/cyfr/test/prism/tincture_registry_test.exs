@@ -250,7 +250,7 @@ defmodule Prism.TinctureRegistryTest do
     # An athanor-scoped reload must pick up its changes without reading other athanors.
     test "picks up one athanor's change and leaves the others alone" do
       {:ok, other} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           name: "Bystander",
           slug: "bystander",
@@ -317,7 +317,7 @@ defmodule Prism.TinctureRegistryTest do
   describe "athanor-scoped tincture loading" do
     test "discovers another athanor's tinctures under its own id" do
       {:ok, other} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           name: "Acme",
           slug: "acme",
@@ -355,7 +355,7 @@ defmodule Prism.TinctureRegistryTest do
 
     test "a tincture whose athanor row is missing or archived has no route" do
       {:ok, archived} =
-        Sanctum.Tenancy.Athanors.create(%{
+        Sanctum.Tenancy.Athanors.create(Arca.Test.SuiteBoot.instance(), %{
           owner_user_id: Prima.UUID7.generate_id(Prima.PersonId.prefix()),
           name: "Gone",
           slug: "gone",

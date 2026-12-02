@@ -61,9 +61,21 @@ defmodule PrismWeb.AquaPanelLiveTest do
     script_model!()
 
     # A shared thread the two talk in, which the panel reads beside it.
-    {:ok, team} = Sanctum.SharedThreads.create(user.user_id, "Plans #{n}")
-    {:ok, :added} = Sanctum.SharedThreads.add(user.user_id, team.id, user_id: other.user_id)
-    {:ok, _} = Sanctum.SharedThreads.post(other.user_id, team.id, "ship friday")
+    {:ok, team} =
+      Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Plans #{n}")
+
+    {:ok, :added} =
+      Sanctum.SharedThreads.add(Arca.Test.SuiteBoot.instance(), user.user_id, team.id,
+        user_id: other.user_id
+      )
+
+    {:ok, _} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        other.user_id,
+        team.id,
+        "ship friday"
+      )
 
     {:ok, conn: conn, user: user, other: other, mine: mine, me: me, team: team}
   end
@@ -221,10 +233,19 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "asked what is unread in a shared thread, a turn reads it with threads and answers, and the person's read mark stays",
        %{conn: conn, me: me, team: team, user: user, other: other} do
-    {:ok, _} = Sanctum.SharedThreads.post(user.user_id, team.id, "noted")
-    {:ok, _} = Sanctum.SharedThreads.post(other.user_id, team.id, "and bring the deck")
-    them = Sanctum.Tenancy.Users.display_name(other.user_id)
-    mine = Sanctum.Tenancy.Users.display_name(user.user_id)
+    {:ok, _} =
+      Sanctum.SharedThreads.post(Arca.Test.SuiteBoot.instance(), user.user_id, team.id, "noted")
+
+    {:ok, _} =
+      Sanctum.SharedThreads.post(
+        Arca.Test.SuiteBoot.instance(),
+        other.user_id,
+        team.id,
+        "and bring the deck"
+      )
+
+    them = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), other.user_id)
+    mine = Sanctum.Tenancy.Users.display_name(Arca.Test.SuiteBoot.instance(), user.user_id)
 
     {panel, _html} = open_panel(desktop!(conn))
     pane = child!(panel, "aqua-panel-pane")
@@ -256,7 +277,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
            )
 
     # Reading for the person is not the person reading: both stay unread.
-    {:ok, listed} = Sanctum.SharedThreads.listed(user.user_id)
+    {:ok, listed} = Sanctum.SharedThreads.listed(Arca.Test.SuiteBoot.instance(), user.user_id)
     assert %{unread: 2} = Enum.find(listed, &(&1.id == team.id))
 
     # What the read answered is kept as every tool result is: a row of the
@@ -332,7 +353,8 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "the pane's box names what the chat shows: another shared thread, and none once the chat closes",
        %{conn: conn, team: team, user: user} do
-    {:ok, second} = Sanctum.SharedThreads.create(user.user_id, "Second thread")
+    {:ok, second} =
+      Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Second thread")
 
     view = desktop!(conn)
     overlay = beside!(view, team)
@@ -495,8 +517,10 @@ defmodule PrismWeb.AquaPanelLiveTest do
   test "a navigate from the panel never moves the page: it is a link, nothing is pushed, and the panel keeps its thread",
        %{conn: conn, user: user, mine: mine, me: me, team: team} do
     # The page it points to is dev's, which a person chooses.
-    {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
-    {:ok, _} = Sanctum.Tenancy.Users.put_prefs(row, %{"mode" => "dev"})
+    {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
+
+    {:ok, _} =
+      Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), row, %{"mode" => "dev"})
 
     view = desktop!(conn)
     overlay = beside!(view, team)
@@ -1432,7 +1456,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     rendered = render(panel)
     assert rendered =~ "Still not set up"
     assert rendered =~ "last attempt failed at"
-    {:ok, row} = Athanors.get(own.id)
+    {:ok, row} = Athanors.get(Arca.Test.SuiteBoot.instance(), own.id)
     assert %{step: _} = Athanors.provisioning_failure(row)
 
     # The pane holds its composer while the athanor is being prepared, and
@@ -1496,7 +1520,7 @@ defmodule PrismWeb.AquaPanelLiveTest do
     # the athanor accepts the message once, and the turn runs.
     Cyfr.Test.ScriptedWorker.script([model_reply("Held, then heard")])
     ready_athanor!(own.id, person.user_id)
-    {:ok, row} = Athanors.get(own.id)
+    {:ok, row} = Athanors.get(Arca.Test.SuiteBoot.instance(), own.id)
     {:ok, filled} = Sanctum.TestContext.mark_provisioned(row)
     Sanctum.Notify.broadcast(own.id, :athanor_changed, %{name: filled.name})
 

@@ -269,7 +269,12 @@ defmodule PrismWeb.SystemLayerTest do
     answer = Authenticator.answer(authenticator, request, account.identifier)
 
     assert {:ok, %{purpose: :confirm, ref: ^ref}} =
-             Sanctum.SignIn.answer(answer, {:session, ctx.session_token_hash}, entry: :loopback)
+             Sanctum.SignIn.answer(
+               Arca.Test.SuiteBoot.instance(),
+               answer,
+               {:session, ctx.session_token_hash},
+               entry: :loopback
+             )
   end
 
   # Another session of the same person, in the same athanor.
@@ -277,7 +282,7 @@ defmodule PrismWeb.SystemLayerTest do
     {:ok, session} = Sanctum.TestContext.create_session(%{ctx | provider: "github"})
 
     {:ok, other} =
-      Sanctum.Caller.establish(session.token,
+      Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
         focus: ctx.athanor_id,
         refresh: false,
         entry: :loopback
@@ -5341,7 +5346,10 @@ defmodule PrismWeb.SystemLayerTest do
       answer = Authenticator.answer(stranger, request, account.identifier)
 
       assert {:error, :answer_refused} =
-               Sanctum.SignIn.answer(answer, {:session, held.session_token_hash},
+               Sanctum.SignIn.answer(
+                 Arca.Test.SuiteBoot.instance(),
+                 answer,
+                 {:session, held.session_token_hash},
                  entry: :loopback
                )
 
@@ -5639,7 +5647,7 @@ defmodule PrismWeb.SystemLayerTest do
       {:ok, session} = Sanctum.TestContext.create_session(%{built | provider: "github"})
 
       {:ok, ctx} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: athanor.id,
           refresh: false,
           entry: :loopback

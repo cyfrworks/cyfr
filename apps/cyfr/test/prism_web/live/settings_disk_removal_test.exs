@@ -29,7 +29,9 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(ops.user_id)
+
+    {:ok, own} =
+      Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), ops.user_id)
 
     admin =
       Sanctum.Context.build(
@@ -44,7 +46,7 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     mira = test_user()
     record_namespace!(mira)
-    {:ok, mira_row} = Users.get(mira.user_id)
+    {:ok, mira_row} = Users.get(Arca.Test.SuiteBoot.instance(), mira.user_id)
     {:ok, _} = Sanctum.Door.Store.deny("person", mira.user_id, ops.user_id)
     {:ok, _} = Users.deny(mira_row)
 
@@ -102,7 +104,9 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
 
     {:ok, _} = Sanctum.Door.Store.deny("identifier", nobody, ops.user_id)
     allowed = "per_" <> Prima.Digest.sha256_hex("allowed-#{System.unique_integer([:positive])}")
-    {:ok, _} = Sanctum.Door.Store.allow("identifier", allowed, ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "identifier", allowed, ops.user_id)
 
     view = mount!(setup)
 

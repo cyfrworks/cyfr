@@ -1003,6 +1003,7 @@ defmodule PrismWeb.EntryLiveTest do
 
       assert {:ok, %{purpose: :confirm}} =
                Sanctum.SignIn.answer(
+                 Arca.Test.SuiteBoot.instance(),
                  Authenticator.answer(authenticator, request, account.identifier),
                  {:session, ctx.session_token_hash},
                  entry: :loopback

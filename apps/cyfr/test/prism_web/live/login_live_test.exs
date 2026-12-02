@@ -52,12 +52,15 @@ defmodule PrismWeb.LoginLiveTest do
     binding = {:browser, "first-browser"}
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:sign_in, binding, admission: {:setup, @token}, entry: :loopback)
+      Sanctum.SignIn.request(Arca.Test.SuiteBoot.instance(), :sign_in, binding,
+        admission: {:setup, @token},
+        entry: :loopback
+      )
 
     answer = DirectoryServer.passkey_answer(request, account, hd(account.passkeys))
 
     {:ok, %{user: user, session_token: token}} =
-      Sanctum.SignIn.answer(answer, binding, entry: :loopback)
+      Sanctum.SignIn.answer(Arca.Test.SuiteBoot.instance(), answer, binding, entry: :loopback)
 
     %{account: account, user: user, session_token: token}
   end
@@ -208,7 +211,12 @@ defmodule PrismWeb.LoginLiveTest do
     # Past the bound the page says so, as it would for any account.
     for _n <- 1..(Sanctum.SignIn.max_waiting() - 1) do
       binding = {:browser, "csrf-#{System.unique_integer([:positive])}"}
-      {:ok, %{request: request}} = Sanctum.SignIn.request(:sign_in, binding, entry: :loopback)
+
+      {:ok, %{request: request}} =
+        Sanctum.SignIn.request(Arca.Test.SuiteBoot.instance(), :sign_in, binding,
+          entry: :loopback
+        )
+
       {pub, _priv} = :crypto.generate_key(:ecdh, :secp256r1)
 
       {:ok, key} =
@@ -220,7 +228,8 @@ defmodule PrismWeb.LoginLiveTest do
         key: key
       }
 
-      {:ok, %{waiting: _code}} = Sanctum.SignIn.answer(answer, binding, entry: :loopback)
+      {:ok, %{waiting: _code}} =
+        Sanctum.SignIn.answer(Arca.Test.SuiteBoot.instance(), answer, binding, entry: :loopback)
     end
 
     {:ok, view, _html} = live(conn, ~p"/login")
@@ -320,7 +329,9 @@ defmodule PrismWeb.LoginLiveTest do
     # page asks: the browser's conn, the request, and the account.
     defp asked!(conn, dir, args) do
       %{account: account, user: user} = first!(dir)
-      {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
+
+      {:ok, %{id: athanor_id}} =
+        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user.id)
 
       {:ok, session} =
         Sanctum.TestContext.create_session(
@@ -336,7 +347,7 @@ defmodule PrismWeb.LoginLiveTest do
         )
 
       {:ok, ctx} =
-        Sanctum.Caller.establish(session.token,
+        Sanctum.Caller.establish(Arca.Test.SuiteBoot.instance(), session.token,
           focus: athanor_id,
           refresh: false,
           entry: :loopback
@@ -500,7 +511,8 @@ defmodule PrismWeb.LoginLiveTest do
                  "page-person"
                )
 
-      assert {:ok, %{namespace: "page-person"}} = Sanctum.Tenancy.Users.get(asked.ctx.user_id)
+      assert {:ok, %{namespace: "page-person"}} =
+               Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), asked.ctx.user_id)
     end
 
     test "a sync signed while the session store could not answer the page's opening completes once it answers",
@@ -635,7 +647,8 @@ defmodule PrismWeb.LoginLiveTest do
         "the minted token to be stored"
       )
 
-      assert {:ok, %{namespace: "gone-person"}} = Sanctum.Tenancy.Users.get(asked.ctx.user_id)
+      assert {:ok, %{namespace: "gone-person"}} =
+               Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), asked.ctx.user_id)
     end
 
     test "a session revoked while the registry answers stores no namespace or token", %{
@@ -644,7 +657,7 @@ defmodule PrismWeb.LoginLiveTest do
     } do
       asked = asked!(conn, dir, %{"action" => "sync"})
       held_mint(asked.account, "revoked-person")
-      {:ok, before} = Sanctum.Tenancy.Users.get(asked.ctx.user_id)
+      {:ok, before} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), asked.ctx.user_id)
       {:ok, view, _html} = live(asked.conn, ~p"/login")
       assert is_binary(handed(view, signed_at_pages(asked)))
       assert_receive {:held, stub}, @answered_ms
@@ -661,7 +674,9 @@ defmodule PrismWeb.LoginLiveTest do
                  "revoked-person"
                )
 
-      assert {:ok, after_user} = Sanctum.Tenancy.Users.get(asked.ctx.user_id)
+      assert {:ok, after_user} =
+               Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), asked.ctx.user_id)
+
       assert after_user.namespace == before.namespace
     end
 
@@ -763,13 +778,17 @@ defmodule PrismWeb.LoginLiveTest do
     end
 
     defp seen(user_id) do
-      {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
+      {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
       Sanctum.Tenancy.Users.prefs(user)["registry_terms_seen"]
     end
 
     defp seen!(user_id, version) do
-      {:ok, user} = Sanctum.Tenancy.Users.get(user_id)
-      {:ok, _user} = Sanctum.Tenancy.Users.put_prefs(user, %{"registry_terms_seen" => version})
+      {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user_id)
+
+      {:ok, _user} =
+        Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), user, %{
+          "registry_terms_seen" => version
+        })
     end
 
     defp notice!(view) do
@@ -852,7 +871,10 @@ defmodule PrismWeb.LoginLiveTest do
       asked = asked!(conn, dir, %{"action" => "sync"})
       answers = answering(asked)
       seen!(asked.ctx.user_id, "2026-09")
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(asked.ctx.athanor_id)
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), asked.ctx.athanor_id)
+
       legal = "/a/" <> Sanctum.Tenancy.Athanors.route_slug(athanor) <> "/legal"
 
       view = synced!(asked)
@@ -996,7 +1018,9 @@ defmodule PrismWeb.LoginLiveTest do
       other = Sanctum.Test.RegistryStub.person!()
 
       {:ok, _other} =
-        Sanctum.Tenancy.Users.put_prefs(other, %{"registry_terms_seen" => "2026-01"})
+        Sanctum.Tenancy.Users.put_prefs(Arca.Test.SuiteBoot.instance(), other, %{
+          "registry_terms_seen" => "2026-01"
+        })
 
       answering(asked)
       seen!(asked.ctx.user_id, "2026-09")
@@ -1186,14 +1210,25 @@ defmodule PrismWeb.LoginLiveTest do
   test "a person let in and later denied reads the refusal a newcomer nobody listed reads",
        %{conn: conn, dir: dir} do
     %{user: first} = first!(dir)
-    {:ok, wildcard} = Sanctum.Door.Store.allow("wildcard", "*", first.id)
+
+    {:ok, wildcard} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", first.id)
+
     denied = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:sign_in, {:browser, "denied-browser"}, entry: :loopback)
+      Sanctum.SignIn.request(
+        Arca.Test.SuiteBoot.instance(),
+        :sign_in,
+        {:browser, "denied-browser"},
+        entry: :loopback
+      )
 
     {:ok, %{user: person}} =
-      Sanctum.SignIn.answer(answer_of(request, denied), {:browser, "denied-browser"},
+      Sanctum.SignIn.answer(
+        Arca.Test.SuiteBoot.instance(),
+        answer_of(request, denied),
+        {:browser, "denied-browser"},
         entry: :loopback
       )
 
@@ -1212,7 +1247,12 @@ defmodule PrismWeb.LoginLiveTest do
     %{account: account, session_token: token} = first!(dir)
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:sign_in, {:browser, "an-earlier-tab"}, entry: :loopback)
+      Sanctum.SignIn.request(
+        Arca.Test.SuiteBoot.instance(),
+        :sign_in,
+        {:browser, "an-earlier-tab"},
+        entry: :loopback
+      )
 
     {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
 
@@ -1227,7 +1267,10 @@ defmodule PrismWeb.LoginLiveTest do
   test "a confirmation that names no page to return to says it is done and closes its tab",
        %{conn: conn, dir: dir} do
     %{account: account, user: user, session_token: token} = first!(dir)
-    {:ok, %{id: athanor_id}} = Sanctum.Tenancy.Athanors.get_by_owner(user.id)
+
+    {:ok, %{id: athanor_id}} =
+      Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user.id)
+
     hash = Sanctum.Session.token_hash(token)
 
     ctx =
@@ -1265,7 +1308,11 @@ defmodule PrismWeb.LoginLiveTest do
       })
 
     {:ok, %{request: request}} =
-      Sanctum.SignIn.request(:confirm, {:session, hash}, ctx: ctx, ref: row.ref, entry: :loopback)
+      Sanctum.SignIn.request(Arca.Test.SuiteBoot.instance(), :confirm, {:session, hash},
+        ctx: ctx,
+        ref: row.ref,
+        entry: :loopback
+      )
 
     {:ok, view, _html} = conn |> with_session(token) |> live(~p"/login")
 

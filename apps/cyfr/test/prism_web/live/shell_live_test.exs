@@ -330,9 +330,18 @@ defmodule PrismWeb.ShellLiveTest.GrantTest do
            "panel, which reads it under the person's own athanor",
          %{conn: conn, ctx: ctx, user: user} do
       {:ok, plans} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
-      {:ok, team} = Sanctum.SharedThreads.create(user.user_id, "Team")
+
+      {:ok, team} =
+        Sanctum.SharedThreads.create(Arca.Test.SuiteBoot.instance(), user.user_id, "Team")
+
       stranger = test_user()
-      {:ok, theirs} = Sanctum.SharedThreads.create(stranger.user_id, "Not the person's")
+
+      {:ok, theirs} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          stranger.user_id,
+          "Not the person's"
+        )
 
       view = shell!(conn)
       {panel, chat} = overlays!(view)

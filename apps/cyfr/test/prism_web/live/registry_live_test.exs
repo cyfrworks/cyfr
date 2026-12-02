@@ -60,7 +60,9 @@ defmodule PrismWeb.RegistryLiveTest do
     {:ok, %Prima.SignIn{purpose: :registry, registry_request: registry}} =
       Prima.SignIn.decode(map)
 
-    assert {:ok, registry.identifier} == Sanctum.Tenancy.Users.identifier(user.user_id)
+    assert {:ok, registry.identifier} ==
+             Sanctum.Tenancy.Users.identifier(Arca.Test.SuiteBoot.instance(), user.user_id)
+
     registry
   end
 

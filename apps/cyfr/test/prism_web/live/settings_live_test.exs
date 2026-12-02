@@ -55,14 +55,17 @@ defmodule PrismWeb.SettingsLiveTest do
              ~s(button[phx-click="door_deny"][phx-value-door="#{identifier}"])
            )
 
-    assert {:error, :not_allowed} = Sanctum.Door.admit_identifier(identifier)
+    assert {:error, :not_allowed} =
+             Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
 
     admin_view
     |> element("button[phx-click=door_allow]")
     |> render_click()
 
     assert render(admin_view) =~ identifier
-    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(identifier)
+
+    assert {:ok, :allowed} =
+             Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
   end
 
   describe "invitation links" do
@@ -75,7 +78,13 @@ defmodule PrismWeb.SettingsLiveTest do
 
       # The administrator's invitation into a thread they sit in is listed
       # too, by the thread's title.
-      {:ok, thread} = Sanctum.SharedThreads.create(ops.user_id, "Settings thread")
+      {:ok, thread} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          ops.user_id,
+          "Settings thread"
+        )
+
       ctx = Sanctum.TestContext.session!(ops.user_id)
       {:ok, %{invitation: threaded}} = Sanctum.Invitations.create(ctx, thread.id)
 
@@ -105,7 +114,10 @@ defmodule PrismWeb.SettingsLiveTest do
         Arca.Repo.all(from(i in Arca.Schemas.Invitation, where: is_nil(i.thread_id)))
 
       assert issuer == ops.user_id
-      assert {:ok, %{name: "uj-wren"} = shown} = Sanctum.Invitations.lookup(code)
+
+      assert {:ok, %{name: "uj-wren"} = shown} =
+               Sanctum.Invitations.lookup(Arca.Test.SuiteBoot.instance(), code)
+
       refute Map.has_key?(shown, :thread)
 
       assert has_element?(view, ~s(#invite-cyfr tr), ~r/uj-wren\s*this CYFR\s*pending/)
@@ -122,7 +134,10 @@ defmodule PrismWeb.SettingsLiveTest do
       assert has_element?(again, ~s(#invite-cyfr tr), ~r/uj-wren\s*this CYFR\s*revoked/)
       refute has_element?(again, revoke)
       assert %DateTime{} = Arca.Repo.get!(Arca.Schemas.Invitation, id).revoked_at
-      assert {:error, :invitation_invalid} = Sanctum.Invitations.lookup(code)
+
+      assert {:error, :invitation_invalid} =
+               Sanctum.Invitations.lookup(Arca.Test.SuiteBoot.instance(), code)
+
       assert Arca.Repo.get!(Arca.Schemas.Invitation, threaded.id).revoked_at == nil
     end
 
@@ -133,7 +148,13 @@ defmodule PrismWeb.SettingsLiveTest do
       refute html =~ "Invitation links"
       refute has_element?(view, ~s([data-test="invite-cyfr"]))
 
-      {:ok, thread} = Sanctum.SharedThreads.create(person.user_id, "Crew thread")
+      {:ok, thread} =
+        Sanctum.SharedThreads.create(
+          Arca.Test.SuiteBoot.instance(),
+          person.user_id,
+          "Crew thread"
+        )
+
       ctx = Sanctum.TestContext.session!(person.user_id)
       {:ok, %{invitation: invitation}} = Sanctum.Invitations.create(ctx, thread.id, "uj-oren")
 
@@ -154,7 +175,7 @@ defmodule PrismWeb.SettingsLiveTest do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
     mira = test_user()
-    {:ok, mira_row} = Sanctum.Tenancy.Users.get(mira.user_id)
+    {:ok, mira_row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), mira.user_id)
 
     {view, _html} = conn |> log_in_user(mira) |> mount_athanor("/settings")
     refute has_element?(view, "#allowlist")
@@ -190,10 +211,12 @@ defmodule PrismWeb.SettingsLiveTest do
     |> render_change(%{"value" => identifier})
 
     view |> element("button[phx-click=door_allow]") |> render_click()
-    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(identifier)
+
+    assert {:ok, :allowed} =
+             Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), identifier)
 
     # The first administrator's mark comes off; the last one, Mira's, stays.
-    {:ok, ops_row} = Sanctum.Tenancy.Users.get(ops.user_id)
+    {:ok, ops_row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), ops.user_id)
     {:ok, _} = Sanctum.Tenancy.Users.clear_platform_admin(ops_row, mira.user_id)
 
     assert {:error, :last_admin} =
@@ -206,7 +229,10 @@ defmodule PrismWeb.SettingsLiveTest do
        %{conn: conn} do
     ops = test_user()
     {:ok, _} = Sanctum.TestContext.ensure_platform(ops.user_id)
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+
     {view, _html} = conn |> log_in_user(ops) |> mount_athanor("/settings")
 
     assert has_element?(view, "#mode-words", "Executions, where each run's failure says why")
@@ -368,12 +394,12 @@ defmodule PrismWeb.SettingsLiveTest do
     door_entry(view, "door_allow", "@alice")
     assert has_element?(view, "td", alice)
     assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@alice")
-    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(alice)
+    assert {:ok, :allowed} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), alice)
 
     door_entry(view, "door_deny", "@bob")
     assert has_element?(view, "td", bob)
     assert has_element?(view, ~s(td [data-test="door-entry-name"]), "@bob")
-    assert {:error, :denied} = Sanctum.Door.admit_identifier(bob)
+    assert {:error, :denied} = Sanctum.Door.admit_identifier(Arca.Test.SuiteBoot.instance(), bob)
 
     door_entry(view, "door_allow", "@nobody")
 
@@ -393,8 +419,13 @@ defmodule PrismWeb.SettingsLiveTest do
     record_namespace!(held)
     typed = "per_" <> Prima.Digest.sha256_hex("typed-#{n}")
     {:ok, _} = Sanctum.Door.Store.deny("person", held.user_id, ops.user_id)
-    {:ok, _} = Sanctum.Door.Store.allow("identifier", typed, ops.user_id)
-    {:ok, _} = Sanctum.Door.Store.allow("wildcard", "*", ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "identifier", typed, ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(Arca.Test.SuiteBoot.instance(), "wildcard", "*", ops.user_id)
+
     {view, _html} = build_conn() |> log_in_user(ops) |> mount_athanor("/settings")
 
     assert has_element?(view, "th", "Name")
@@ -448,7 +479,14 @@ defmodule PrismWeb.SettingsLiveTest do
     admin = Sanctum.TestContext.session!(ops.user_id) |> Map.put(:platform_admin, true)
     {:ok, %{code: code}} = Sanctum.Invitations.create(admin, nil)
     {:ok, hash} = Sanctum.Invitations.code_hash(code)
-    {:ok, _} = Sanctum.Door.Store.allow("identifier", allowed.identifier, ops.user_id)
+
+    {:ok, _} =
+      Sanctum.Door.Store.allow(
+        Arca.Test.SuiteBoot.instance(),
+        "identifier",
+        allowed.identifier,
+        ops.user_id
+      )
 
     {:ok, %{person: first}} = Sanctum.Newcomer.admit({:invitation, hash}, invited)
     {:ok, %{person: second}} = Sanctum.Newcomer.admit(:open, allowed)
@@ -483,7 +521,8 @@ defmodule PrismWeb.SettingsLiveTest do
 
     # Each one's athanor is at their name, as a public address reads it.
     for {person, name} <- [{first, mira}, {second, oren}] do
-      {:ok, %{id: athanor_id, slug: ^name}} = Sanctum.Tenancy.Athanors.get_by_owner(person.id)
+      {:ok, %{id: athanor_id, slug: ^name}} =
+        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), person.id)
 
       assert {:ok, %{athanor_id: ^athanor_id}} =
                Sanctum.TinctureAccess.public_context("@" <> name)
@@ -541,8 +580,16 @@ defmodule PrismWeb.SettingsLiveTest do
 
     # A write this card has not heard of since it listed refuses its next
     # change, and the card lists again, so the one after goes through.
-    {:ok, %{revision: revision}} = Arca.PlatformSettings.all()
-    {:ok, _} = Arca.PlatformSettings.put("device_label", "elsewhere", revision, "other")
+    {:ok, %{revision: revision}} = Arca.PlatformSettings.all(Arca.Test.SuiteBoot.instance())
+
+    {:ok, _} =
+      Arca.PlatformSettings.put(
+        Arca.Test.SuiteBoot.instance(),
+        "device_label",
+        "elsewhere",
+        revision,
+        "other"
+      )
 
     reset = "button[phx-click=setting_reset][phx-value-key=frame_invocation_max]"
     view |> element(reset) |> render_click()
@@ -552,7 +599,9 @@ defmodule PrismWeb.SettingsLiveTest do
              {:ok, 240}
 
     view |> element(reset) |> render_click()
-    assert Arca.PlatformSettings.get("frame_invocation_max") == {:error, :not_found}
+
+    assert Arca.PlatformSettings.get(Arca.Test.SuiteBoot.instance(), "frame_invocation_max") ==
+             {:error, :not_found}
   end
 
   test "the mode preference is written to the person's row", %{conn: conn} do
@@ -560,11 +609,11 @@ defmodule PrismWeb.SettingsLiveTest do
     {view, _} = conn |> log_in_user(person) |> mount_athanor("/settings")
 
     view |> element("button[phx-click=set_mode][phx-value-mode=lite]") |> render_click()
-    {:ok, user} = Sanctum.Tenancy.Users.get(person.user_id)
+    {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
     assert Sanctum.Tenancy.Users.prefs(user)["mode"] == "lite"
 
     view |> element("button[phx-click=set_mode][phx-value-mode=dev]") |> render_click()
-    {:ok, user} = Sanctum.Tenancy.Users.get(person.user_id)
+    {:ok, user} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
     assert Sanctum.Tenancy.Users.prefs(user)["mode"] == "dev"
   end
 
@@ -628,7 +677,9 @@ defmodule PrismWeb.SettingsLiveTest do
 
       assert view |> element(~s([data-test="identity-name"])) |> render() =~ "@mira"
       refute has_element?(view, ~s([data-test="identity-name-form"]))
-      assert {:ok, %{namespace: "mira"}} = Sanctum.Tenancy.Users.get(person.user_id)
+
+      assert {:ok, %{namespace: "mira"}} =
+               Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), person.user_id)
     end
   end
 
@@ -641,7 +692,9 @@ defmodule PrismWeb.SettingsLiveTest do
     defp keyed_session!(person, kid, user_agent) do
       token = Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
       hash = Sanctum.Session.token_hash(token)
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(person.user_id)
+
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), person.user_id)
 
       {:ok, %{head_hash: head}} =
         Arca.PersonIdentities.get(
@@ -670,13 +723,14 @@ defmodule PrismWeb.SettingsLiveTest do
           verify: fn _rows -> :ok end
         )
 
-      {:ok, rows} = Arca.SessionStorage.list_live(person.user_id)
+      {:ok, rows} = Arca.SessionStorage.list_live(Arca.Test.SuiteBoot.instance(), person.user_id)
       {token, Enum.find(rows, &(&1.token_hash == hash)).id}
     end
 
     # The terminal's client here, named as its hello named it.
     defp named_device!(person, {pub, _priv}, name) do
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get_by_owner(person.user_id)
+      {:ok, athanor} =
+        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), person.user_id)
 
       {:ok, %{head_hash: head}} =
         Arca.PersonIdentities.get(
@@ -785,7 +839,9 @@ defmodule PrismWeb.SettingsLiveTest do
     defp person!(admin?) do
       user = test_user()
       if admin?, do: {:ok, _} = Sanctum.TestContext.ensure_platform(user.user_id)
-      {:ok, own} = Sanctum.Tenancy.Athanors.get_by_owner(user.user_id)
+
+      {:ok, own} =
+        Sanctum.Tenancy.Athanors.get_by_owner(Arca.Test.SuiteBoot.instance(), user.user_id)
 
       ctx =
         Sanctum.Context.build(
@@ -824,7 +880,7 @@ defmodule PrismWeb.SettingsLiveTest do
     end
 
     defp seen(%{user: user}) do
-      {:ok, row} = Sanctum.Tenancy.Users.get(user.user_id)
+      {:ok, row} = Sanctum.Tenancy.Users.get(Arca.Test.SuiteBoot.instance(), user.user_id)
       Sanctum.Tenancy.Users.prefs(row)["admin_setup_seen"]
     end
 
@@ -1560,7 +1616,7 @@ defmodule PrismWeb.SettingsLiveTest do
     end
 
     defp ops_name(athanor_id) do
-      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(athanor_id)
+      {:ok, athanor} = Sanctum.Tenancy.Athanors.get(Arca.Test.SuiteBoot.instance(), athanor_id)
       athanor.slug
     end
 
