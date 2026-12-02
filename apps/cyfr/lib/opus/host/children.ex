@@ -18,7 +18,7 @@ defmodule Opus.Host.Children do
   the calling runner and live, with no cancel asked of it and its execution
   running (`Arca.ExecutionAttempts.live?/4`): a call on an attempt whose
   row another write ended under the caller's claim is `ended`
-  (`Opus.Attempt.ended?/1`), and any other is `lost`.
+  (`Opus.Attempt.ended?/2`), and any other is `lost`.
 
   ## A run that can read its credential
 
@@ -232,7 +232,7 @@ defmodule Opus.Host.Children do
   @spec call(Attempt.caller(), op()) :: {:ok, term()} | {:error, term()}
   def call(caller, {:admit_child, child}) do
     with {:ok, call} <- call_document(child),
-         {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain),
+         {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain),
          :ok <- not_holder(chain) do
       child = Map.put(child, :call, call)
 
@@ -245,7 +245,7 @@ defmodule Opus.Host.Children do
   end
 
   def call(caller, {:tool_call, tool}) do
-    case Attempt.call(caller.execution_id, caller, :chain) do
+    case Attempt.call(caller.instance, caller.execution_id, caller, :chain) do
       {:ok, chain} ->
         case not_holder(chain) do
           :ok -> call_tool(caller, chain, tool)
@@ -268,7 +268,7 @@ defmodule Opus.Host.Children do
   end
 
   def call(caller, {:release_child, child_key}) do
-    with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain) do
+    with {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain) do
       release(caller, chain, child_key)
     end
   end
@@ -329,7 +329,7 @@ defmodule Opus.Host.Children do
       case Arca.ExecutionAttempts.current(actor, child_id) do
         %{state: "running", claimed_by: runner, service_id: service, boot_id: boot}
         when runner == caller.runner and service == caller.service and boot == caller.boot ->
-          refuse_child(child_id, @not_started)
+          refuse_child(caller.instance, child_id, @not_started)
 
         %{state: state} when state in @terminal_attempt_states ->
           {:ok, true}
@@ -342,8 +342,8 @@ defmodule Opus.Host.Children do
     end
   end
 
-  defp refuse_child(child_id, sentence) do
-    case Attempt.whereis(child_id) do
+  defp refuse_child(instance, child_id, sentence) do
+    case Attempt.whereis(instance, child_id) do
       nil ->
         {:error, :lost}
 
@@ -401,7 +401,7 @@ defmodule Opus.Host.Children do
 
         # The child never reaches its runner: close it now rather than
         # leaving its slot, invoke slot and charge to the lease.
-        _ = refuse_child(claimed.attempt_keys.attempt.execution_id, @not_sealed)
+        _ = refuse_child(caller.instance, claimed.attempt_keys.attempt.execution_id, @not_sealed)
         {:error, :lost}
     end
   end

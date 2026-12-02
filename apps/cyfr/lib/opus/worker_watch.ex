@@ -50,7 +50,7 @@ defmodule Opus.WorkerWatch do
   the running attempts of the boot the claim records are lapsed
   (`Opus.Lapse.boot/3`), and the attempt process open for each
   is stopped without closing its run
-  (`Opus.Attempt.stop_unclosed/2`), so its waiter answers the
+  (`Opus.Attempt.stop_unclosed/3`), so its waiter answers the
   lapsed row. Further misses lapse nothing more until a status names a
   boot again. A status naming a boot other than the one the claim records
   means the service restarted: the old boot's running attempts are lapsed

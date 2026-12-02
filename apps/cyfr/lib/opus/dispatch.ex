@@ -171,7 +171,7 @@ defmodule Opus.Dispatch do
   its attempt takes a `:child` execution slot, waiting as `run/4` does; its
   assignment is signed; the attempt row is claimed for the runner
   (`Arca.ExecutionAttempts.claim/5`, under the run's grant) and what the
-  run's vault edge discloses is unsealed (`Opus.Attempt.attach/2`);
+  run's vault edge discloses is unsealed (`Opus.Attempt.attach/3`);
   and the attempt is handed to the
   runner (`Opus.Attempt.hand_over/1`). Answers
   `{:ok, claimed}` (`t:claimed/0`), or, when any step refuses, the refusal
@@ -288,7 +288,7 @@ defmodule Opus.Dispatch do
   release.
 
   The run's attempt is told, without waiting for it
-  (`Opus.Attempt.stop_ended/1`), and does the rest of a run it owns for
+  (`Opus.Attempt.stop_ended/2`), and does the rest of a run it owns for
   itself: it kills what runs the run through its worker service, counts
   that kill, gives back what the run held and answers its waiter as the
   row stands; its own check each second does the same for a closer that

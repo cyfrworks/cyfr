@@ -317,7 +317,7 @@ defmodule Opus.TurnRoot do
            grant: :stored,
            verify: &Sanctum.ExecutionStanding.stamp_only/1
          ) do
-      {:ok, ended} -> Opus.Dispatch.settled(ended.settled)
+      {:ok, ended} -> Opus.Dispatch.settled(ctx.instance, ended.settled)
       _not_ended -> :ok
     end
   end
@@ -383,7 +383,12 @@ defmodule Opus.TurnRoot do
   defp take_slot(ctx, execution_id, wait_ms) do
     case Slots.acquire(@slots, ctx.athanor_id, :root, wait_ms: wait_ms) do
       {:ok, ref} ->
-        {:ok, %{slot: ref, registered: register(execution_id), execution_id: execution_id}}
+        {:ok,
+         %{
+           slot: ref,
+           registered: register(ctx.instance, execution_id),
+           execution_id: execution_id
+         }}
 
       {:error, reason} ->
         {:error, Slots.refusal(reason)}
@@ -399,9 +404,10 @@ defmodule Opus.TurnRoot do
 
   # Register the holder for cancellation. An existing registration by the
   # same process (a background task that registered before it ran) is kept
-  # as that process's, and is not dropped with the slot.
-  defp register(execution_id) do
-    case Registry.register(Opus.Registry, execution_id, :running) do
+  # as that process's, and is not dropped with the slot. The entry's value
+  # carries the CYFR the run is in, so a stop answers only for its own.
+  defp register(instance, execution_id) do
+    case Registry.register(Opus.Registry, execution_id, {instance, :running}) do
       {:ok, _} -> true
       {:error, {:already_registered, _}} -> false
     end

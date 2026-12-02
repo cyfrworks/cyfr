@@ -43,8 +43,9 @@ defmodule Opus.Events do
   @doc """
   Publish a durable event after its row committed: `seq` is the row's
   number (`executions.event_seq` at the write), `ctx` anything carrying
-  the owning `athanor_id` — the execution record itself at a terminal
-  site. A terminal type retires the stream's delta counters.
+  the owning `instance` and `athanor_id` — a context, an actor, or the
+  `Opus.Record` itself at a terminal site. A terminal type retires the
+  stream's delta counters.
   """
   @spec publish(String.t(), term(), String.t(), non_neg_integer(), map()) ::
           :ok | {:error, :missing_athanor}
@@ -62,7 +63,14 @@ defmodule Opus.Events do
     }
 
     result = deliver(execution_id, ctx, event)
-    if type in @terminal, do: Sequence.forget(execution_id)
+
+    if type in @terminal do
+      case owner(ctx) do
+        {:ok, instance, _athanor_id} -> Sequence.forget(instance, execution_id)
+        :error -> :ok
+      end
+    end
+
     result
   end
 
@@ -87,8 +95,8 @@ defmodule Opus.Events do
   def push(execution_id, data, ctx, opts) do
     origin = Keyword.fetch!(opts, :origin)
 
-    with {:ok, athanor_id} <- athanor(execution_id, ctx, "emit"),
-         {:ok, {durable, n}} <- call_buffer(execution_id, athanor_id, :next_delta),
+    with {:ok, instance, athanor_id} <- athanor(execution_id, ctx, "emit"),
+         {:ok, {durable, n}} <- call_buffer(instance, execution_id, athanor_id, :next_delta),
          event =
            %{
              type: "emit",
@@ -101,8 +109,8 @@ defmodule Opus.Events do
              origin: origin
            }
            |> maybe_put_node(opts),
-         :ok <- call_buffer(execution_id, athanor_id, {:buffer, event}) do
-      broadcast(execution_id, athanor_id, event)
+         :ok <- call_buffer(instance, execution_id, athanor_id, {:buffer, event}) do
+      broadcast(instance, execution_id, athanor_id, event)
       {:ok, event.sequence}
     else
       {:error, :missing_athanor} -> {:error, :missing_athanor}
@@ -111,14 +119,14 @@ defmodule Opus.Events do
   end
 
   defp athanor(execution_id, ctx, type) do
-    case extract_athanor_id(ctx) do
-      {:ok, athanor_id} -> {:ok, athanor_id}
+    case owner(ctx) do
+      {:ok, instance, athanor_id} -> {:ok, instance, athanor_id}
       :error -> dropped(execution_id, type)
     end
   end
 
-  defp durable_seq(execution_id, athanor_id) do
-    case Arca.Execution.event_seq(Prima.Actor.in_athanor(athanor_id), execution_id) do
+  defp durable_seq(instance, execution_id, athanor_id) do
+    case Arca.Execution.event_seq(Prima.Actor.in_athanor(instance, athanor_id), execution_id) do
       {:ok, seq} when is_integer(seq) -> seq
       _ -> 0
     end
@@ -137,13 +145,13 @@ defmodule Opus.Events do
   # be reached, or a window that cannot be written, is logged and counted
   # and the event is still broadcast.
   defp deliver(execution_id, ctx, event) do
-    with {:ok, athanor_id} <- athanor(execution_id, ctx, event.type) do
-      case call_buffer(execution_id, athanor_id, {:buffer, event}) do
+    with {:ok, instance, athanor_id} <- athanor(execution_id, ctx, event.type) do
+      case call_buffer(instance, execution_id, athanor_id, {:buffer, event}) do
         :ok -> :ok
         {:error, reason} -> unavailable(execution_id, event.type, reason)
       end
 
-      broadcast(execution_id, athanor_id, event)
+      broadcast(instance, execution_id, athanor_id, event)
       :ok
     end
   end
@@ -181,8 +189,8 @@ defmodule Opus.Events do
   # The stream's own map goes on the bus as its struct; a subscriber that
   # needs the stream's fields reads them back with
   # `Cyfr.Bus.ExecutionEvent.event/1`, so live and replayed events agree.
-  defp broadcast(execution_id, athanor_id, event) do
-    actor = Prima.Actor.in_athanor(athanor_id)
+  defp broadcast(instance, execution_id, athanor_id, event) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
     payload = ExecutionEvent.new(actor, ExecutionEvent.kind(event), event)
 
     case Cyfr.Bus.broadcast(actor, Cyfr.Bus.execution_events(actor, execution_id), payload) do
@@ -205,21 +213,24 @@ defmodule Opus.Events do
   What a client at `{durable, n}` has yet to see, in order: the buffered
   deltas after `n` under `durable`, then each durable row of the
   execution after `durable` followed by the deltas still buffered under
-  it. The athanor is required: the rows and the buffer are keyed by it
-  and there is no default to read from.
+  it. The CYFR and the athanor are required: the rows and the buffer are
+  keyed by them and there is no default to read from.
   """
-  @spec since(String.t(), {non_neg_integer(), non_neg_integer()}, String.t()) :: [map()]
-  def since(execution_id, {durable, n}, athanor_id)
+  @spec since(Prima.Instance.t(), String.t(), {non_neg_integer(), non_neg_integer()}, String.t()) ::
+          [map()]
+  def since(%Prima.Instance{} = instance, execution_id, {durable, n}, athanor_id)
       when is_binary(athanor_id) and athanor_id != "" and is_integer(durable) and is_integer(n) do
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+
     rows =
-      case Arca.ExecutionEvents.since(Prima.Actor.in_athanor(athanor_id), execution_id, durable) do
+      case Arca.ExecutionEvents.since(actor, execution_id, durable) do
         {:ok, rows} -> Enum.map(rows, &row_event/1)
         {:error, _} -> []
       end
 
     deltas =
       execution_id
-      |> buffered(athanor_id)
+      |> buffered(actor)
       |> Enum.filter(&(&1.delta != nil))
       |> Enum.group_by(& &1.durable)
 
@@ -233,9 +244,9 @@ defmodule Opus.Events do
     under.(durable, n) ++ Enum.flat_map(rows, fn row -> [row | under.(row.durable, 0)] end)
   end
 
-  def since(_execution_id, _cursor, athanor_id) do
+  def since(_instance, _execution_id, _cursor, athanor_id) do
     raise ArgumentError,
-          "Opus.Events.since/3: a resolved athanor_id is required, " <>
+          "Opus.Events.since/4: a resolved athanor_id is required, " <>
             "got #{Prima.LoggerContext.shape(athanor_id)}"
   end
 
@@ -253,10 +264,8 @@ defmodule Opus.Events do
     }
   end
 
-  defp buffered(execution_id, athanor_id) do
-    case Arca.Cache.get(
-           Arca.Cache.Keys.exec_events(Prima.Actor.in_athanor(athanor_id), execution_id)
-         ) do
+  defp buffered(execution_id, actor) do
+    case Arca.Cache.get(Arca.Cache.Keys.exec_events(actor, execution_id)) do
       {:ok, events} -> events
       :miss -> []
     end
@@ -280,18 +289,18 @@ defmodule Opus.Events do
   end
 
   # The actor of the athanor owning the stream. `ctx` may be a full
-  # `Sanctum.Context` or anything carrying `:athanor_id` (an
-  # `Arca.Execution` record — the natural source at terminal-event sites).
-  # A caller without a resolved athanor raises: there is no default tenant
-  # to route to.
+  # `Sanctum.Context`, an actor, or anything carrying `:instance` and
+  # `:athanor_id` (an `Opus.Record` — the natural source at terminal-event
+  # sites). A caller without a resolved CYFR and athanor raises: there is
+  # no default to route to.
   defp actor!(_execution_id, ctx) do
-    case extract_athanor_id(ctx) do
-      {:ok, athanor_id} ->
-        Prima.Actor.in_athanor(athanor_id)
+    case owner(ctx) do
+      {:ok, instance, athanor_id} ->
+        Prima.Actor.in_athanor(instance, athanor_id)
 
       :error ->
         raise ArgumentError,
-              "Opus.Events: a resolved athanor_id is required, " <>
+              "Opus.Events: a resolved CYFR and athanor_id are required, " <>
                 "got #{Prima.LoggerContext.shape(ctx)}"
     end
   end
@@ -300,8 +309,10 @@ defmodule Opus.Events do
   # GenServer - Per-execution buffer serialization
   # ============================================================================
 
-  def start_link({execution_id, athanor_id}) do
-    GenServer.start_link(__MODULE__, {execution_id, athanor_id}, name: via(execution_id))
+  def start_link({instance, execution_id, athanor_id}) do
+    GenServer.start_link(__MODULE__, {instance, execution_id, athanor_id},
+      name: via(execution_id)
+    )
   end
 
   defp via(execution_id) do
@@ -309,20 +320,20 @@ defmodule Opus.Events do
   end
 
   @impl true
-  def init({execution_id, athanor_id}) do
+  def init({instance, execution_id, athanor_id}) do
     # Restore cached events after an idle restart so reconnecting clients
     # retain their replay window, and the durable prefix the stream is at:
     # the row's counter, or what the cache saw last.
+    actor = Prima.Actor.in_athanor(instance, athanor_id)
+
     events =
-      case Arca.Cache.get(
-             Arca.Cache.Keys.exec_events(Prima.Actor.in_athanor(athanor_id), execution_id)
-           ) do
+      case Arca.Cache.get(Arca.Cache.Keys.exec_events(actor, execution_id)) do
         {:ok, cached} -> cached
         :miss -> []
       end
 
     cached_durable = events |> Enum.map(& &1.durable) |> Enum.max(fn -> 0 end)
-    last_durable = max(cached_durable, durable_seq(execution_id, athanor_id))
+    last_durable = max(cached_durable, durable_seq(instance, execution_id, athanor_id))
 
     # If the counter table restarted while the cache survived, a fresh
     # counter would re-number under deltas already in the replay window.
@@ -333,10 +344,11 @@ defmodule Opus.Events do
       |> Enum.map(& &1.delta)
       |> Enum.max(fn -> 0 end)
 
-    if max_delta > 0, do: Sequence.reseed(execution_id, last_durable, max_delta)
+    if max_delta > 0, do: Sequence.reseed(instance, execution_id, last_durable, max_delta)
 
     {:ok,
      %{
+       actor: actor,
        execution_id: execution_id,
        athanor_id: athanor_id,
        events: events,
@@ -347,7 +359,8 @@ defmodule Opus.Events do
   @impl true
   def handle_call(:next_delta, _from, state) do
     durable = state.last_durable
-    {:reply, {:ok, {durable, Sequence.next(state.execution_id, durable)}}, state, @idle_timeout}
+    next = Sequence.next(state.actor.instance, state.execution_id, durable)
+    {:reply, {:ok, {durable, next}}, state, @idle_timeout}
   end
 
   # A call, not a cast: the producer broadcasts only after this returns, so
@@ -378,7 +391,7 @@ defmodule Opus.Events do
 
   defp write(state, events) do
     Arca.Cache.put(
-      Arca.Cache.Keys.exec_events(Prima.Actor.in_athanor(state.athanor_id), state.execution_id),
+      Arca.Cache.Keys.exec_events(state.actor, state.execution_id),
       events,
       @buffer_ttl_ms
     )
@@ -416,8 +429,8 @@ defmodule Opus.Events do
   # in the buffer's queue, so it is not repeated.
   @buffer_attempts 3
 
-  defp call_buffer(execution_id, athanor_id, request, attempt \\ 1) do
-    case ensure_buffer(execution_id, athanor_id) do
+  defp call_buffer(instance, execution_id, athanor_id, request, attempt \\ 1) do
+    case ensure_buffer(instance, execution_id, athanor_id) do
       {:ok, pid} ->
         try do
           GenServer.call(pid, request)
@@ -429,7 +442,7 @@ defmodule Opus.Events do
             {:error, {:exit, reason}}
 
           :exit, _gone ->
-            call_buffer(execution_id, athanor_id, request, attempt + 1)
+            call_buffer(instance, execution_id, athanor_id, request, attempt + 1)
         end
 
       {:error, reason} ->
@@ -437,7 +450,7 @@ defmodule Opus.Events do
     end
   end
 
-  defp ensure_buffer(execution_id, athanor_id) do
+  defp ensure_buffer(instance, execution_id, athanor_id) do
     case GenServer.whereis(via(execution_id)) do
       pid when is_pid(pid) ->
         {:ok, pid}
@@ -445,7 +458,7 @@ defmodule Opus.Events do
       nil ->
         case DynamicSupervisor.start_child(
                Opus.Events.Supervisor,
-               {__MODULE__, {execution_id, athanor_id}}
+               {__MODULE__, {instance, execution_id, athanor_id}}
              ) do
           {:ok, pid} -> {:ok, pid}
           {:error, {:already_started, pid}} -> {:ok, pid}
@@ -454,9 +467,11 @@ defmodule Opus.Events do
     end
   end
 
-  defp extract_athanor_id(%{athanor_id: athanor_id})
+  # The CYFR and athanor a stream's caller names: a context, an actor and
+  # an `Opus.Record` each carry both.
+  defp owner(%{instance: %Prima.Instance{} = instance, athanor_id: athanor_id})
        when is_binary(athanor_id) and athanor_id != "",
-       do: {:ok, athanor_id}
+       do: {:ok, instance, athanor_id}
 
-  defp extract_athanor_id(_), do: :error
+  defp owner(_), do: :error
 end

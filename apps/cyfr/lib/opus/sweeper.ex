@@ -13,7 +13,7 @@ defmodule Opus.Sweeper do
   renewed it — the runner or its worker service is gone, a partition
   outlasted the lease, or a boot restarted. Each such execution is lapsed
   (`Opus.Lapse`), wherever it was dispatched, and the attempt
-  process still open for it is stopped (`Opus.Attempt.stop_unclosed/2`),
+  process still open for it is stopped (`Opus.Attempt.stop_unclosed/3`),
   so its waiter answers the lapsed row.
 
   A tick sweeps only while an opening acts (`Arca.ControlPlane.owner/0`:

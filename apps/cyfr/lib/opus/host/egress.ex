@@ -12,7 +12,7 @@ defmodule Opus.Host.Egress do
   `Opus.Host` verifies the call and reads its args
   (`Prima.PinnedTarget.read_request/1`, `malformed` otherwise) before
   `pin/2` acts. The attempt must be held by the calling runner and live,
-  as for a child or a catalog tool (`Opus.Attempt.call/3` with
+  as for a child or a catalog tool (`Opus.Attempt.call/4` with
   `:chain`); otherwise the call is `lost` or `unavailable` and nothing is
   resolved. What decides the address is the run's admitted authority,
   never the runner's copy of it, in this order:
@@ -106,7 +106,7 @@ defmodule Opus.Host.Egress do
     resolver =
       Prima.TestSeam.value(:inet, fn -> Application.get_env(:cyfr, :egress_resolver, :inet) end)
 
-    with {:ok, chain} <- Attempt.call(caller.execution_id, caller, :chain) do
+    with {:ok, chain} <- Attempt.call(caller.instance, caller.execution_id, caller, :chain) do
       case decide(caller, request, chain, resolver, now) do
         {:ok, pin} ->
           remember(caller, pin, now)

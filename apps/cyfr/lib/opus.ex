@@ -470,7 +470,7 @@ defmodule Opus do
   # The child already admitted under the key, handed to its runner again:
   # its attempt answers what its assignment is signed from and its secrets
   # while the calling runner holds its claim and the row is live
-  # (`Opus.Attempt.admitted/2`), and the assignment is signed
+  # (`Opus.Attempt.admitted/3`), and the assignment is signed
   # afresh from that; its keys derive from the same attempt. A repeat
   # naming another connection than the child was admitted with by
   # `caller` is refused before its assignment is signed or anything of it
@@ -482,7 +482,10 @@ defmodule Opus do
       runner: Keyword.fetch!(opts, :runner)
     }
 
-    with {:ok, %{assignment: admitted, secrets: secrets}} <- Attempt.admitted(child_id, holder),
+    %Sanctum.Context{instance: instance} = Keyword.fetch!(opts, :ctx)
+
+    with {:ok, %{assignment: admitted, secrets: secrets}} <-
+           Attempt.admitted(instance, child_id, holder),
          :ok <- same_connection(caller, admitted.authority, Keyword.get(opts, :connection)),
          {:ok, issued} <- Assignments.issue(admitted) do
       {:ok,

@@ -25,8 +25,9 @@ defmodule Opus.Lapse do
   one of a report whose runner the kernel ended for memory says that, by
   the limit that ended it (`ended_for_memory/1`).
 
-  A boot that does not hold the control plane (`Arca.ControlPlane.held?/0`)
-  lapses nothing: the rows are the holder's to settle.
+  Each entry takes the CYFR whose file holds the rows. An opening that
+  does not act for that CYFR (`Arca.ControlPlane.owner/1`) lapses nothing:
+  the rows are the holder's to settle.
   """
 
   require Logger
@@ -36,18 +37,19 @@ defmodule Opus.Lapse do
   @message "Execution terminated: runner stopped without cleanup"
 
   @doc """
-  Lapse the execution of `record` — the row's map with its current
-  attempt's `attempt` and `lease_until` beside it
-  (`Arca.Execution.list_stale_running/2`). Answers whether it lapsed.
+  Lapse the execution of `record` in `instance` — the row's map with its
+  current attempt's `attempt` and `lease_until` beside it
+  (`Arca.Execution.list_stale_running/3`). Answers whether it lapsed.
   """
-  @spec lapse(map()) :: boolean()
-  def lapse(record), do: lapse(record, nil)
+  @spec lapse(Prima.Instance.t(), map()) :: boolean()
+  def lapse(%Prima.Instance{} = instance, record), do: lapse(instance, record, nil)
 
   # Its callers are timers (`Opus.Sweeper`): it lapses only while an
-  # opening acts, never for one that holds the lease before its checks
-  # pass.
-  defp lapse(record, memory) do
-    match?({:ok, _activation}, Arca.ControlPlane.owner()) and lapse_owned(record, memory)
+  # opening of `instance` acts, never for one that holds the lease before
+  # its checks pass.
+  defp lapse(instance, record, memory) do
+    match?({:ok, _activation}, Arca.ControlPlane.owner(instance)) and
+      lapse_owned(instance, record, memory)
   end
 
   @doc """
@@ -64,17 +66,17 @@ defmodule Opus.Lapse do
   defp message(nil), do: @message
   defp message(memory), do: ended_for_memory(memory)
 
-  defp lapse_owned(record, memory) do
+  defp lapse_owned(instance, record, memory) do
     now = DateTime.utc_now()
     duration_ms = DateTime.diff(now, record.started_at, :millisecond)
     message = message(memory)
 
-    case fail_row(record, memory, now, duration_ms) do
+    case fail_row(instance, record, memory, now, duration_ms) do
       {:ok, {0, _event_seq, _closed_questions, _settled}} ->
         false
 
       {:ok, {_count, event_seq, closed_questions, settled}} ->
-        lapsed(record, message, {event_seq, closed_questions, settled}, now, duration_ms)
+        lapsed(instance, record, message, {event_seq, closed_questions, settled}, now, duration_ms)
         true
 
       :error ->
@@ -85,9 +87,10 @@ defmodule Opus.Lapse do
   # A lapse retires work: it needs the attempt's stored stamp, never a
   # grant that still stands (`Cyfr.Boundaries.system_responsibilities/0`).
   # A failure here commits nothing, and the lapse did not happen.
-  defp fail_row(record, memory, now, duration_ms) do
+  defp fail_row(instance, record, memory, now, duration_ms) do
     failed =
       Arca.Execution.mark_failed_if_running(
+        instance,
         record.id,
         %{
           completed_at: now,
@@ -123,11 +126,11 @@ defmodule Opus.Lapse do
   # telemetry, its event and its descendants' stop each run whatever the
   # one before it did, so a publication that cannot be made never leaves a
   # descendant running.
-  defp lapsed(record, message, {event_seq, closed_questions, settled}, now, duration_ms) do
+  defp lapsed(instance, record, message, {event_seq, closed_questions, settled}, now, duration_ms) do
     Logger.info("[Opus.Lapse] #{record.id} lapsed after #{duration_ms}ms")
 
     after_commit(record, "questions", fn ->
-      Opus.Record.questions_ended(record.athanor_id, closed_questions)
+      Opus.Record.questions_ended(instance, record.athanor_id, closed_questions)
     end)
 
     after_commit(record, "telemetry", fn ->
@@ -140,13 +143,15 @@ defmodule Opus.Lapse do
     end)
 
     after_commit(record, "event", fn ->
-      Events.publish(record.id, record, "execution.lapsed", event_seq, %{
+      owner = Prima.Actor.in_athanor(instance, record.athanor_id)
+
+      Events.publish(record.id, owner, "execution.lapsed", event_seq, %{
         "status" => "failed",
         "error" => message
       })
     end)
 
-    after_commit(record, "descendants' stop", fn -> Dispatch.settled(settled) end)
+    after_commit(record, "descendants' stop", fn -> Dispatch.settled(instance, settled) end)
   end
 
   defp after_commit(record, what, fun) do
@@ -175,8 +180,8 @@ defmodule Opus.Lapse do
   end
 
   @doc """
-  Lapse each of `attempts` that was dispatched to the worker service
-  `service_id` (nil for one the control plane holds itself) on its boot
+  Lapse each of `instance`'s `attempts` that was dispatched to the worker
+  service `service_id` (nil for one the control plane holds itself) on its boot
   `boot_id`, is claimed by `runner` when one is given, and still owns its
   running execution, saying that it ran out of memory where `memory`, a
   report's, names the limit that ended its runner
@@ -185,41 +190,43 @@ defmodule Opus.Lapse do
   when the store cannot list them.
   """
   @spec dispatched(
+          Prima.Instance.t(),
           String.t() | nil,
           String.t(),
           String.t() | nil,
           [String.t()],
           Prima.HostAPI.memory_end()
         ) :: :ok | {:error, :unavailable}
-  def dispatched(service_id, boot_id, runner, attempts, memory \\ nil)
+  def dispatched(%Prima.Instance{} = instance, service_id, boot_id, runner, attempts, memory \\ nil)
       when is_binary(boot_id) and is_list(attempts) do
-    case listed(service_id, boot_id, runner, attempts, memory) do
+    case listed(instance, service_id, boot_id, runner, attempts, memory) do
       {:ok, _lapsed} -> :ok
       {:error, :unavailable} = unavailable -> unavailable
     end
   end
 
   @doc """
-  Lapse each of `attempts` that was dispatched to the worker service
-  `service_id` on its boot `boot_id`, whichever runner claimed it, and
+  Lapse each of `instance`'s `attempts` that was dispatched to the worker
+  service `service_id` on its boot `boot_id`, whichever runner claimed it, and
   still owns its running execution: what a boot that is gone means for
   them (`Opus.WorkerWatch`). Answers the records it lapsed, each
   as `Arca.Execution.list_running_dispatched/4` lists it, so the caller can
   stop the attempt process open for each; `{:error, :unavailable}` when the
   store cannot list them.
   """
-  @spec boot(String.t(), String.t(), [String.t()]) :: {:ok, [map()]} | {:error, :unavailable}
-  def boot(service_id, boot_id, attempts)
+  @spec boot(Prima.Instance.t(), String.t(), String.t(), [String.t()]) ::
+          {:ok, [map()]} | {:error, :unavailable}
+  def boot(%Prima.Instance{} = instance, service_id, boot_id, attempts)
       when is_binary(service_id) and is_binary(boot_id) and is_list(attempts) do
-    listed(service_id, boot_id, nil, attempts, nil)
+    listed(instance, service_id, boot_id, nil, attempts, nil)
   end
 
-  defp listed(_service_id, _boot_id, _runner, [], _memory), do: {:ok, []}
+  defp listed(_instance, _service_id, _boot_id, _runner, [], _memory), do: {:ok, []}
 
-  defp listed(service_id, boot_id, runner, attempts, memory) do
-    case Arca.Execution.list_running_dispatched(attempts, service_id, boot_id, runner) do
+  defp listed(instance, service_id, boot_id, runner, attempts, memory) do
+    case Arca.Execution.list_running_dispatched(instance, attempts, service_id, boot_id, runner) do
       records when is_list(records) ->
-        {:ok, Enum.filter(records, &lapse(&1, memory))}
+        {:ok, Enum.filter(records, &lapse(instance, &1, memory))}
 
       {:error, _reason} ->
         {:error, :unavailable}

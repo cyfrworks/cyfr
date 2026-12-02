@@ -11,9 +11,9 @@ defmodule Opus.Events.Sequence do
   durable prefix — and is never replayed after a restart. The counter
   is keyed by `{execution_id, durable}`: a prefix already emitted keeps
   its count whatever is published later for an older one, and every
-  emitter under one root shares the numbering. `next/2` is a single
-  atomic ETS increment; `forget/1` retires every prefix of a finished
-  stream.
+  emitter under one root shares the numbering. `next/3` is a single
+  atomic ETS increment; `forget/2` retires every prefix of a finished
+  stream. Each takes the CYFR the stream belongs to.
   """
 
   use GenServer
@@ -25,12 +25,14 @@ defmodule Opus.Events.Sequence do
   def start_link(_opts), do: GenServer.start_link(__MODULE__, :ok, name: __MODULE__)
 
   @doc """
-  The next delta number under `durable` for `execution_id`, starting at 1.
+  The next delta number under `durable` for `instance`'s `execution_id`,
+  starting at 1.
   Raises when the counter table is absent: a delta is never numbered
   outside the stream's one counter.
   """
-  @spec next(String.t(), non_neg_integer()) :: pos_integer()
-  def next(execution_id, durable) when is_binary(execution_id) and is_integer(durable) do
+  @spec next(Prima.Instance.t(), String.t(), non_neg_integer()) :: pos_integer()
+  def next(%Prima.Instance{}, execution_id, durable)
+      when is_binary(execution_id) and is_integer(durable) do
     case :ets.update_counter(
            @table,
            {execution_id, durable},
@@ -48,8 +50,8 @@ defmodule Opus.Events.Sequence do
   raises: a table that is absent, its owner restarting, holds no counters
   to drop, and the call logs that and answers `:ok`.
   """
-  @spec forget(String.t()) :: :ok
-  def forget(execution_id) when is_binary(execution_id) do
+  @spec forget(Prima.Instance.t(), String.t()) :: :ok
+  def forget(%Prima.Instance{}, execution_id) when is_binary(execution_id) do
     case :ets.whereis(@table) do
       :undefined -> absent(execution_id)
       table -> drop(table, execution_id)
@@ -84,8 +86,8 @@ defmodule Opus.Events.Sequence do
   last numbered, so a counter table that restarted mid-run does not
   re-number under deltas already in the replay window.
   """
-  @spec reseed(String.t(), non_neg_integer(), non_neg_integer()) :: :ok
-  def reseed(execution_id, durable, floor)
+  @spec reseed(Prima.Instance.t(), String.t(), non_neg_integer(), non_neg_integer()) :: :ok
+  def reseed(%Prima.Instance{}, execution_id, durable, floor)
       when is_binary(execution_id) and is_integer(durable) and is_integer(floor) and floor >= 0 do
     key = {execution_id, durable}
 
