@@ -89,19 +89,19 @@ defmodule Arca.TenantArgumentOrderTest do
                             "`prune/3` with the athanor the actor's head bound"
 
   @keyword_tenant_readers %{
-    "Arca.DecisionLog.count_before/2" => @from_prune,
-    "Arca.DecisionLog.delete_before/2" => @from_prune,
-    "Arca.Execution.count_older_than_days/2" => @from_prune,
-    "Arca.Execution.count_stale/2" => @from_prune,
-    "Arca.Execution.delete_ids/2" => @through_execution_rows,
-    "Arca.Execution.ids_older_than_days/2" => @from_prune,
-    "Arca.Execution.stale_ids/2" => @from_prune,
-    "Arca.ExecutionAttempts.count_intents_before/2" => @from_prune,
-    "Arca.ExecutionAttempts.delete_intents_before/2" => @from_prune,
-    "Arca.FrameCredentials.count_revoked_before/2" => @from_prune,
-    "Arca.FrameCredentials.delete_revoked_before/2" => @from_prune,
-    "Arca.McpLog.count_before/2" => @from_prune,
-    "Arca.McpLog.delete_before/2" => @from_prune
+    "Arca.DecisionLog.count_before/3" => @from_prune,
+    "Arca.DecisionLog.delete_before/3" => @from_prune,
+    "Arca.Execution.count_older_than_days/3" => @from_prune,
+    "Arca.Execution.count_stale/3" => @from_prune,
+    "Arca.Execution.delete_ids/3" => @through_execution_rows,
+    "Arca.Execution.ids_older_than_days/3" => @from_prune,
+    "Arca.Execution.stale_ids/3" => @from_prune,
+    "Arca.ExecutionAttempts.count_intents_before/3" => @from_prune,
+    "Arca.ExecutionAttempts.delete_intents_before/3" => @from_prune,
+    "Arca.FrameCredentials.count_revoked_before/3" => @from_prune,
+    "Arca.FrameCredentials.delete_revoked_before/3" => @from_prune,
+    "Arca.McpLog.count_before/3" => @from_prune,
+    "Arca.McpLog.delete_before/3" => @from_prune
   }
 
   @tenant_keys [:athanor_id, :actor, :tenant]

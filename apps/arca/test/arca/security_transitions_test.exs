@@ -98,6 +98,7 @@ defmodule Arca.SecurityTransitions.Fixtures do
 
     :ok =
       Arca.SessionStorage.create_session(
+        Arca.Test.SuiteBoot.instance(),
         hash,
         %{
           user_id: user_id,
@@ -118,6 +119,7 @@ defmodule Arca.SecurityTransitions.Fixtures do
 
     :ok =
       Arca.ApiKeyStorage.create_key(
+        Arca.Test.SuiteBoot.instance(),
         %{
           name: "k#{n}",
           key_hash: hash,
@@ -128,7 +130,7 @@ defmodule Arca.SecurityTransitions.Fixtures do
         Arca.Test.Actor.issuance(created_by)
       )
 
-    {:ok, %{id: id}} = Arca.ApiKeyStorage.get_key_by_hash(hash)
+    {:ok, %{id: id}} = Arca.ApiKeyStorage.get_key_by_hash(Arca.Test.SuiteBoot.instance(), hash)
     id
   end
 
@@ -649,7 +651,10 @@ defmodule Arca.SecurityTransitionsTest do
         user_id: peer.id
       }
 
-      on_exit(fn -> for a <- [own.id, peer_own.id], do: File.rm_rf(storage_root(a)) end)
+      # Resolved here, in the test's process bound to the suite's CYFR; the
+      # exit callback runs in another process.
+      roots = for a <- [own.id, peer_own.id], do: storage_root(a)
+      on_exit(fn -> Enum.each(roots, &File.rm_rf/1) end)
 
       :ok = Arca.put(mine, ["data", "out.txt"], "from the denied")
       :ok = Arca.put(theirs, ["data", "in.txt"], "to the denied")
@@ -1290,7 +1295,13 @@ defmodule Arca.SecurityTransitionsLockTest do
   alias Arca.SecurityTransitions
   alias Ecto.Adapters.SQL.Sandbox
 
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Unboxed on the suite's pool, the calling process (the test's or a
+  # task's) bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 
   setup do
     n = uniq()
@@ -1441,6 +1452,7 @@ defmodule Arca.SecurityTransitionsLockTest do
     :ok =
       unboxed(fn ->
         Arca.SessionStorage.create_session(
+          Arca.Test.SuiteBoot.instance(),
           hash,
           %{
             user_id: user_id,

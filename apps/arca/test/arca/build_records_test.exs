@@ -183,7 +183,10 @@ defmodule Arca.BuildRecordsTest do
     # refusal taken before the query, not a query that found nothing.
     @tag :no_connection
     test "an actor with no athanor is refused before any query runs" do
-      Ecto.Adapters.SQL.Sandbox.mode(Arca.Repo, :manual)
+      instance = Arca.Test.SuiteBoot.instance()
+      :ok = Arca.Instance.enter(instance)
+      {:ok, pool} = Arca.Instance.pool(instance)
+      Ecto.Adapters.SQL.Sandbox.mode(pool, :manual)
 
       assert_raise DBConnection.OwnershipError, fn ->
         Arca.Repo.aggregate(Arca.Schemas.BuildRecord, :count)

@@ -93,7 +93,7 @@ defmodule Arca.ConsentStorageTest do
           Map.put(consent_attrs(athanor, profile.id, 1), :blob_digest, carried[:blob_digest])
 
         assert_raise ArgumentError, ~r/require a blob_digest/, fn ->
-          ConsentStorage.insert_revision(attrs, [], nil)
+          ConsentStorage.insert_revision(Arca.Test.SuiteBoot.instance(), attrs, [], nil)
         end
       end
 
@@ -105,13 +105,14 @@ defmodule Arca.ConsentStorageTest do
     end
   end
 
-  describe "insert_revision/4" do
+  describe "insert_revision/5" do
     test "revision + refs + head advance commit together", %{athanor: athanor} do
       profile = profile!(athanor, "prof_multi_1")
       entry = entry!(athanor)
 
       assert {:ok, consent} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [ref(entry.id)],
                  nil
@@ -130,6 +131,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:error, :binding_went_stale} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [ref(entry.id)],
                  nil,
@@ -148,11 +150,21 @@ defmodule Arca.ConsentStorageTest do
       profile = profile!(athanor, "prof_multi_3")
 
       {:ok, first} =
-        ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 1), [], nil)
+        ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
+          consent_attrs(athanor, profile.id, 1),
+          [],
+          nil
+        )
 
       # Racing writer with a stale expectation (nil = "no head yet").
       assert {:error, :head_moved} =
-               ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 2), [], nil)
+               ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
+                 consent_attrs(athanor, profile.id, 2),
+                 [],
+                 nil
+               )
 
       {:ok, head, _refs} =
         ConsentStorage.get_head(Arca.Test.Actor.in_athanor(athanor), profile.id)
@@ -166,10 +178,20 @@ defmodule Arca.ConsentStorageTest do
       profile = profile!(athanor, "prof_multi_5")
 
       {:ok, first} =
-        ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 1), [], nil)
+        ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
+          consent_attrs(athanor, profile.id, 1),
+          [],
+          nil
+        )
 
       assert {:error, :head_moved} =
-               ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 1), [], nil)
+               ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
+                 consent_attrs(athanor, profile.id, 1),
+                 [],
+                 nil
+               )
 
       {:ok, head, _refs} =
         ConsentStorage.get_head(Arca.Test.Actor.in_athanor(athanor), profile.id)
@@ -184,6 +206,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:error, _} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [ref("vlt_never_existed")],
                  nil
@@ -217,7 +240,12 @@ defmodule Arca.ConsentStorageTest do
           })
 
         {:ok, first} =
-          ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 1), [], nil)
+          ConsentStorage.insert_revision(
+            Arca.Test.SuiteBoot.instance(),
+            consent_attrs(athanor, profile.id, 1),
+            [],
+            nil
+          )
 
         # The profile is minted active; it moves only to another status.
         case status do
@@ -228,6 +256,7 @@ defmodule Arca.ConsentStorageTest do
 
         assert {:ok, second} =
                  ConsentStorage.insert_revision(
+                   Arca.Test.SuiteBoot.instance(),
                    consent_attrs(athanor, profile.id, 2),
                    [],
                    first.id,
@@ -246,6 +275,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:error, :head_moved} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, refused.id, 3),
                  [],
                  "cons_not_the_head",
@@ -266,6 +296,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:ok, _} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [ref(active.id)],
                  nil
@@ -290,6 +321,7 @@ defmodule Arca.ConsentStorageTest do
           ] do
         assert {:error, ^refusal} =
                  ConsentStorage.insert_revision(
+                   Arca.Test.SuiteBoot.instance(),
                    consent_attrs(athanor, profile.id, 2),
                    [ref(id)],
                    head.id
@@ -300,6 +332,7 @@ defmodule Arca.ConsentStorageTest do
 
         assert {:error, ^refusal} =
                  ConsentStorage.mint_profile_with_revision(
+                   Arca.Test.SuiteBoot.instance(),
                    %{
                      id: minted,
                      athanor_id: athanor,
@@ -370,6 +403,7 @@ defmodule Arca.ConsentStorageTest do
 
         {:ok, _} =
           ConsentStorage.insert_revision(
+            Arca.Test.SuiteBoot.instance(),
             %{
               consent_attrs(athanor, profile.id, 1)
               | resolved_policy: policy,
@@ -476,7 +510,13 @@ defmodule Arca.ConsentStorageTest do
             1
           )
 
-      {profile, ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 1), refs, nil)}
+      {profile,
+       ConsentStorage.insert_revision(
+         Arca.Test.SuiteBoot.instance(),
+         consent_attrs(athanor, profile.id, 1),
+         refs,
+         nil
+       )}
     end
 
     test "a share-only binding is stored and read back under the share scope",
@@ -629,12 +669,18 @@ defmodule Arca.ConsentStorageTest do
       {profile, attrs} = granted(alice.athanor.id, bob.user.id)
       {:ok, _} = Writers.put_profile(profile)
 
-      assert {:error, :not_own_athanor} = ConsentStorage.insert_revision(attrs, [ref], nil)
+      assert {:error, :not_own_athanor} =
+               ConsentStorage.insert_revision(Arca.Test.SuiteBoot.instance(), attrs, [ref], nil)
 
       {minted, mint_attrs} = granted(alice.athanor.id, bob.user.id)
 
       assert {:error, :not_own_athanor} =
-               ConsentStorage.mint_profile_with_revision(minted, mint_attrs, [ref])
+               ConsentStorage.mint_profile_with_revision(
+                 Arca.Test.SuiteBoot.instance(),
+                 minted,
+                 mint_attrs,
+                 [ref]
+               )
 
       assert {:error, :not_found} = ProfileStorage.get(actor(alice.athanor.id), minted.id)
       assert Arca.Repo.aggregate(Arca.Schemas.Consent, :count) == 0
@@ -642,10 +688,20 @@ defmodule Arca.ConsentStorageTest do
       # Alice's own grant, and the bootstrap's with no person, bind.
       {profile, attrs} = granted(alice.athanor.id, alice.user.id)
       {:ok, _} = Writers.put_profile(profile)
-      assert {:ok, _} = ConsentStorage.insert_revision(attrs, [ref], nil)
+
+      assert {:ok, _} =
+               ConsentStorage.insert_revision(Arca.Test.SuiteBoot.instance(), attrs, [ref], nil)
 
       {minted, mint_attrs} = granted(alice.athanor.id, "system:bootstrap")
-      assert {:ok, _} = ConsentStorage.mint_profile_with_revision(minted, mint_attrs, [ref])
+
+      assert {:ok, _} =
+               ConsentStorage.mint_profile_with_revision(
+                 Arca.Test.SuiteBoot.instance(),
+                 minted,
+                 mint_attrs,
+                 [ref]
+               )
+
       assert Arca.Repo.aggregate(Arca.Schemas.Consent, :count) == 2
     end
   end
@@ -722,6 +778,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:ok, _consent} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [ref(entry.id, %{binding_key: key})],
                  nil
@@ -735,7 +792,7 @@ defmodule Arca.ConsentStorageTest do
     end
   end
 
-  describe "mint_profile_with_revision/4" do
+  describe "mint_profile_with_revision/5" do
     test "profile and first revision are one atom", %{athanor: athanor} do
       entry = entry!(athanor)
 
@@ -750,6 +807,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:ok, consent} =
                ConsentStorage.mint_profile_with_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  attrs,
                  consent_attrs(athanor, "prof_mint_1", 1),
                  [ref(entry.id)]
@@ -771,6 +829,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:error, :nope} =
                ConsentStorage.mint_profile_with_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  attrs,
                  consent_attrs(athanor, "prof_mint_2", 1),
                  [],
@@ -794,6 +853,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, _consent} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 1),
           [ref(entry.id)],
           nil
@@ -819,7 +879,12 @@ defmodule Arca.ConsentStorageTest do
       profile = profile!(athanor, "prof_no_athanor")
 
       {:ok, _consent} =
-        ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 1), [], nil)
+        ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
+          consent_attrs(athanor, profile.id, 1),
+          [],
+          nil
+        )
 
       nobody = %Prima.Actor{instance: Arca.Test.Actor.instance()}
 
@@ -863,7 +928,7 @@ defmodule Arca.ConsentStorageTest do
     end
   end
 
-  describe "mint_profile_with_revision/4 and a revocation" do
+  describe "mint_profile_with_revision/5 and a revocation" do
     test "never mints a profile revoked, nor one naming a cause", %{athanor: athanor} do
       for over <- [
             %{status: "revoked", revoked_by: "removal"},
@@ -888,6 +953,7 @@ defmodule Arca.ConsentStorageTest do
 
         assert {:error, _refused} =
                  ConsentStorage.mint_profile_with_revision(
+                   Arca.Test.SuiteBoot.instance(),
                    profile,
                    consent_attrs(athanor, id, 1),
                    []
@@ -1102,7 +1168,12 @@ defmodule Arca.ConsentStorageTest do
         })
 
       {:ok, consent} =
-        ConsentStorage.insert_revision(consent_attrs(athanor, id, 1), refs, nil)
+        ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
+          consent_attrs(athanor, id, 1),
+          refs,
+          nil
+        )
 
       case status do
         "active" ->
@@ -1151,6 +1222,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, second} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, "prof_heads_moved", 2),
           [ref(entry.id)],
           first.id
@@ -1258,6 +1330,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:ok, consent} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [
                    ref(entry.id),
@@ -1295,6 +1368,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:ok, _} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [
                    ref(entry.id, %{binding_key: "r:local.alice|supabase:x|default"}),
@@ -1319,6 +1393,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:ok, _} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [
                    ref(entry.id),
@@ -1345,6 +1420,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:error, {:invalid, %{vault_refs: ["names a binding key twice"]}}} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [ref(entry.id), ref(other.id)],
                  nil
@@ -1366,6 +1442,7 @@ defmodule Arca.ConsentStorageTest do
           ] do
         assert {:error, {:invalid, %{vault_refs: [_ | _]}}} =
                  ConsentStorage.insert_revision(
+                   Arca.Test.SuiteBoot.instance(),
                    consent_attrs(athanor, profile.id, 1),
                    [ref(entry.id, bad)],
                    nil
@@ -1389,6 +1466,7 @@ defmodule Arca.ConsentStorageTest do
           ] do
         assert {:error, {:invalid, %{vault_refs: [_ | _]}}} =
                  ConsentStorage.insert_revision(
+                   Arca.Test.SuiteBoot.instance(),
                    consent_attrs(athanor, profile.id, 1),
                    [bad],
                    nil
@@ -1404,7 +1482,12 @@ defmodule Arca.ConsentStorageTest do
       entry = entry!(athanor)
 
       {:ok, consent} =
-        ConsentStorage.insert_revision(consent_attrs(athanor, profile.id, 1), [], nil)
+        ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
+          consent_attrs(athanor, profile.id, 1),
+          [],
+          nil
+        )
 
       row = %{
         consent_id: consent.id,
@@ -1440,6 +1523,7 @@ defmodule Arca.ConsentStorageTest do
 
       assert {:ok, _} =
                ConsentStorage.insert_revision(
+                 Arca.Test.SuiteBoot.instance(),
                  consent_attrs(athanor, profile.id, 1),
                  [
                    %{
@@ -1480,6 +1564,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, _} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 1),
           [
             ref(entry.id),
@@ -1516,7 +1601,13 @@ defmodule Arca.ConsentStorageTest do
           status: "active"
         })
 
-      {:ok, consent} = ConsentStorage.insert_revision(consent_attrs(athanor, id, 1), refs, nil)
+      {:ok, consent} =
+        ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
+          consent_attrs(athanor, id, 1),
+          refs,
+          nil
+        )
 
       case status do
         "active" -> :ok
@@ -1555,6 +1646,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, _} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, "prof_uses_d", 2),
           [ref(second.id)],
           earlier.id
@@ -1650,6 +1742,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, consent} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 1),
           [
             ref(entry.id, %{lifetime_kind: "once"}),
@@ -1719,6 +1812,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, b} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 2),
           head.vault_refs,
           a.id
@@ -1764,6 +1858,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, b} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 2),
           [
             ref(entry.id, %{lifetime_kind: "once"}),
@@ -1782,6 +1877,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, b} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 2),
           [
             ref(entry.id, %{lifetime_kind: "once", renew: true}),
@@ -1814,6 +1910,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, b} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 2),
           [
             %{binding_key: @key, via_label: "default", lifetime_kind: "once"},
@@ -1844,6 +1941,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, a} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 1),
           [via.("default", nil)],
           nil
@@ -1853,6 +1951,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, b} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 2),
           [via.("work", nil)],
           a.id
@@ -1866,6 +1965,7 @@ defmodule Arca.ConsentStorageTest do
 
       {:ok, c} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           consent_attrs(athanor, profile.id, 3),
           [via.("work", nil)],
           b.id
@@ -1964,6 +2064,7 @@ defmodule Arca.ConsentStorageRaceTest do
             {:ok, head} = ConsentStorage.head_consent(actor(athanor), profile)
 
             ConsentStorage.insert_revision(
+              Arca.Test.SuiteBoot.instance(),
               attrs(athanor, profile, 2),
               head.vault_refs,
               a
@@ -2017,6 +2118,7 @@ defmodule Arca.ConsentStorageRaceTest do
 
       {:ok, consent} =
         ConsentStorage.insert_revision(
+          Arca.Test.SuiteBoot.instance(),
           attrs(athanor, profile, 1),
           [
             %{
@@ -2052,5 +2154,11 @@ defmodule Arca.ConsentStorageRaceTest do
   end
 
   defp actor(athanor), do: Arca.Test.Actor.in_athanor(athanor)
-  defp unboxed(fun), do: Sandbox.unboxed_run(Arca.Repo, fun)
+  # Unboxed on the suite's pool, the calling process (the test's or a
+  # task's) bound to the suite's CYFR for its length.
+  defp unboxed(fun) do
+    instance = Arca.Test.SuiteBoot.instance()
+    {:ok, pool} = Arca.Instance.pool(instance)
+    Arca.Instance.bind(instance, fn -> Sandbox.unboxed_run(pool, fun) end)
+  end
 end
