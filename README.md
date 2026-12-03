@@ -1087,14 +1087,17 @@ connected there is suspended and its certificate revoked, and comes back
 by connecting again as it did the first time; every grant of an entry asks
 for consent again; reagents' standing permissions, unused once-bindings and pending
 confirmations are dropped; every invitation link still open and every
-share are revoked; every stored credential is unusable until it is rotated
+share are revoked; the setup link is spent; every stored credential is unusable until it is rotated
 where it came from and entered again; and runs open at the backup end
 uncertain and none resumes. A program's own sign-in is the exception: no
 CYFR holds it, so none can suspend it, and it comes back live with its kept
 folder, one signed out since the backup included; where the backup's copy
 may be known, sign the program out at its provider and reset its folder
 (**Reset folder**), then sign it in again. No CYFR holds an account's keys, so people
-sign in again with their passkeys and devices.
+sign in again with their passkeys and devices. A CYFR restored with no one set up
+on it needs a new setup link: take `CYFR_SETUP_TOKEN` out of `.env`, run
+`cyfr init`, which writes a new one, then `cyfr down` and `cyfr up`, which
+prints its link.
 [identity-guide.md](identity-guide.md) has the person's side. The
 registry push tokens stay as the backup restored them. An object store (`CYFR_STORAGE=s3`) is
 outside the snapshot: objects written since it stay in the bucket.

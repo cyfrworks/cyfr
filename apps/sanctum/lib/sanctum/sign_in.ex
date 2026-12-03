@@ -29,8 +29,9 @@ defmodule Sanctum.SignIn do
   page (`url`), or for a new account the new page with the name a
   surface offers. What each purpose holds beside its request:
 
-    * `:sign_in` — the admission a new person comes in under, when the
-      surface that asked carries one: the setup token (`{:setup, token}`)
+    * `:sign_in` — the admission the person comes in under, when the
+      surface that asked carries one: the setup token (`{:setup, token}`,
+      held as its digest alone, `Sanctum.Newcomer.setup_digest/1`)
       or an invitation's code hash (`{:invitation, hash}`,
       `Sanctum.Invitations.code_hash/1`). Without one a new person is
       admitted only as the door admits their identifier. A channel's
@@ -89,7 +90,9 @@ defmodule Sanctum.SignIn do
     5. what the purpose does:
        * `:sign_in` asks about the identifier's person here. A person this
          CYFR holds is asked about by the door (`Sanctum.Door.sign_in/2`);
-         one an invitation came with redeems it first
+         one the setup token came with is made its administrator first
+         (`Sanctum.Newcomer.promote/3`), and is refused `:setup_closed`
+         when the token no longer admits; one an invitation came with redeems it first
          (`Sanctum.Invitations.redeem_for/5`), and an invitation that can
          no longer be used grants nothing: a person the door admits anyway
          is signed in, anyone else is refused `:invitation_invalid`. A new
@@ -190,9 +193,9 @@ defmodule Sanctum.SignIn do
   @type binding :: {:browser, String.t()} | {:session, binary()} | {:channel, String.t()}
 
   @typedoc """
-  The admission a new person comes in under at a sign-in: the setup token,
-  an invitation's code hash, or none (the door's verdict on the
-  identifier).
+  The admission a person comes in under at a sign-in: the setup token
+  (held as its digest), an invitation's code hash, or none (the door's
+  verdict on the identifier).
   """
   @type admission :: {:setup, String.t()} | {:invitation, String.t()} | nil
 
@@ -360,18 +363,16 @@ defmodule Sanctum.SignIn do
 
   # What each purpose holds beside its request.
   defp held(_instance, :sign_in, opts) do
-    if admission?(opts[:admission]) do
+    with {:ok, admission} <- admission(opts[:admission]) do
       {:ok,
        %{
-         admission: opts[:admission],
+         admission: admission,
          identifier: opts[:identifier],
          kid: opts[:kid],
          holder_kind: opts[:holder_kind],
          display_name: opts[:display_name],
          name: offered(opts[:page])
        }}
-    else
-      {:error, {:invalid_argument, "A sign-in comes in under the setup token or an invitation"}}
     end
   end
 
@@ -438,9 +439,18 @@ defmodule Sanctum.SignIn do
     end
   end
 
-  defp admission?(nil), do: true
-  defp admission?({kind, value}) when kind in [:setup, :invitation], do: is_binary(value)
-  defp admission?(_other), do: false
+  # The setup token is held as its digest: past this boundary the token
+  # itself is nowhere.
+  defp admission(nil), do: {:ok, nil}
+
+  defp admission({:setup, token}) do
+    with {:ok, digest} <- Sanctum.Newcomer.setup_digest(token), do: {:ok, {:setup, digest}}
+  end
+
+  defp admission({:invitation, hash} = admission) when is_binary(hash), do: {:ok, admission}
+
+  defp admission(_other),
+    do: {:error, {:invalid_argument, "A sign-in comes in under the setup token or an invitation"}}
 
   # A person signed in, in an athanor, off the guest plane.
   defp person(%Context{plane: plane, user_id: user_id, athanor_id: athanor_id} = ctx)
@@ -1193,6 +1203,15 @@ defmodule Sanctum.SignIn do
       {:error, _reason} ->
         {:error, :unavailable}
     end
+  end
+
+  # A person this CYFR holds who came with the setup token is made its
+  # administrator first, the token spent in that transaction; a token that
+  # no longer admits refuses the sign-in and grants nothing.
+  defp redeemed(instance, user, {:setup, digest}, also, _opts) do
+    with {:ok, _promoted} <- Sanctum.Newcomer.promote(instance, user, digest),
+         {:ok, user} <- admitted(instance, user, nil),
+         do: also(also, user)
   end
 
   defp redeemed(instance, user, admission, also, _opts) do

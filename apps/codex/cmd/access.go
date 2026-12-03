@@ -935,9 +935,11 @@ func browserClose(out io.Writer, addresses bool) func(stackEngine, accessChange,
 			values, _ := access.ReadEnvValues(".env")
 			switch {
 			case c.fresh:
-				fmt.Fprintln(out, upThenSetup(hyperlink(out, setupLink(p.NewWords.Shared(), values))))
+				if setup, ok := setupLink(p.NewWords.Shared(), values); ok {
+					fmt.Fprintln(out, upThenSetup(hyperlink(out, setup)))
+				}
 			case c.read == setUpNone:
-				setupNext(out, p.New, p.NewWords)
+				setupNext(out, p.New, p.NewWords, false)
 			}
 		}
 	}

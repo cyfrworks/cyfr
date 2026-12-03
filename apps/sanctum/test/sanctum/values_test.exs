@@ -28,8 +28,7 @@ defmodule Sanctum.ValuesTest do
       Sanctum.open(instance, %{
         addresses: %{private: "https://private.values.test", browser: nil},
         exposure: :private,
-        keyring: %{primary: "k1", keys: %{"k1" => key}},
-        setup_token: nil
+        keyring: %{primary: "k1", keys: %{"k1" => key}}
       })
 
     instance

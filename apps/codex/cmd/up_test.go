@@ -121,9 +121,10 @@ func TestUpSurfacesTheBootRefusal(t *testing.T) {
 // machine's screen when the cyfr-screen service runs, after a reboot when
 // it is enabled and not running, otherwise through the setup link, from a
 // phone or laptop with Tailscale on for a tailnet address, and with no
-// browser address on a machine with no display beside the ssh line. Any later
-// start, and a log that cannot be read, says the start and Prism's address
-// alone.
+// browser address on a machine with no display beside the ssh line. With
+// no setup token in .env there is no link to open: off the screen it says
+// nothing of setup. Any later start, and a log that cannot be read, says
+// the start and Prism's address alone.
 func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	const startedAt = "2026-10-28T00:01:02.123456789Z"
 	const line = "[Cyfr] Not set up: no one is set up on this CYFR yet. Its first person, who administers it, opens the setup link.\n"
@@ -143,6 +144,7 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 		enabled, active      bool
 		display              bool
 		container            bool
+		noToken              bool
 		after                string
 	}{
 		{name: "public", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true,
@@ -160,13 +162,22 @@ func TestUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			after: "\nNow run sudo reboot. This screen opens setup at power-on.\n"},
 		{name: "a screen that runs", env: local, log: line, exit: "0", container: true, enabled: true, active: true,
 			after: "\nSetup is on this screen (Ctrl+Alt+F1).\n"},
+		{name: "public with no setup token", env: scenarioEnv, log: "booting\n" + line, exit: "0", container: true, display: true, noToken: true},
+		{name: "tailnet with no setup token", env: tailnet, log: line, exit: "0", container: true, noToken: true},
+		{name: "local with no display and no setup token", env: local, log: line, exit: "0", container: true, noToken: true},
+		{name: "a screen that runs with no setup token", env: local, log: line, exit: "0", container: true, enabled: true, active: true, noToken: true,
+			after: "\nSetup is on this screen (Ctrl+Alt+F1).\n"},
 		{name: "a later start", env: scenarioEnv, log: "booting\n", exit: "0", container: true, enabled: true},
 		{name: "a log unread", env: scenarioEnv, log: line, exit: "1", container: true},
 		{name: "no cyfr container to read", env: scenarioEnv, log: line, exit: "0"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			s.edit(".env", c.env+"CYFR_SETUP_TOKEN="+token+"\n")
+			env := c.env
+			if !c.noToken {
+				env += "CYFR_SETUP_TOKEN=" + token + "\n"
+			}
+			s.edit(".env", env)
 			s.answer("logs.out", c.log)
 			s.answer("logs.exit", c.exit)
 			container := ""

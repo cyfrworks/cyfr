@@ -4,7 +4,7 @@
 defmodule Sanctum.Values do
   @moduledoc """
   The values each open CYFR handed Sanctum at its opening (`Sanctum.open/2`):
-  its addresses, its exposure, its keyring and its setup token, and the
+  its addresses, its exposure and its keyring, and the
   cipher keys derived from that keyring on first use.
 
   One row per CYFR, keyed by its id and holding the activation that handed
@@ -29,8 +29,7 @@ defmodule Sanctum.Values do
             browser: {:tailnet | :domain | :proxy, String.t()} | nil
           },
           exposure: :public | :private,
-          keyring: %{primary: String.t(), keys: %{String.t() => binary()}},
-          setup_token: String.t() | nil
+          keyring: %{primary: String.t(), keys: %{String.t() => binary()}}
         }
 
   @doc false

@@ -405,8 +405,8 @@ out="$(docker run --rm --name "$OTHER" --network none --user "$other_uid:$other_
 ok "a container of user $other_uid, not the image's user ($app_uid), with the socket's volume mounted: $out"
 
 step "provisional: while no person is set up, a new installation is served the setup surface alone"
-claim="$(field SETUP "$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("SETUP=" <> inspect(Arca.Instance.bind(instance, fn -> Arca.InstallationClaims.setup(Prima.Actor.system(instance)) end)))')")"
-[ "$claim" = "{:ok, :first}" ] || fail "the installation is not waiting for its first person: ${claim:-no answer}"
+claim="$(field SETUP "$(rpc '[instance] = Cyfr.Instances.open_instances(); IO.puts("SETUP=" <> inspect(Sanctum.Tenancy.Users.list_by_id(instance, limit: 1)))')")"
+[ "$claim" = "{:ok, []}" ] || fail "the installation is not waiting for its first person: ${claim:-no answer}"
 P="$(new_key provisional)"
 ask provisional name=provisional
 status="$(through_socket /setup "$P")" || fail "the tunnel listener's socket did not answer: $status"

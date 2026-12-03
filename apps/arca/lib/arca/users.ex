@@ -189,7 +189,11 @@ defmodule Arca.Users do
   `gone_at`): the record of a closure is taken under the same lock, so a
   change of the mark is decided before or after it, never beside it. `by:`
   (required) is the administrator who asks, read under that lock: one who
-  can no longer act is refused `:not_admin`. Only an active person is
+  can no longer act is refused `:not_admin`. Or it is `{:setup, digest}`,
+  a setup token's digest, which marks (never clears) the person in place of
+  an administrator's ask when the token admits, spending it in this
+  transaction (`Arca.InstallationClaims.spend!/1`), and is refused
+  `:setup_closed` otherwise. Only an active person is
   marked (`:not_active`); marking a marked person, or clearing an unmarked
   one, changes nothing. `also:`, a function of the person's row run last
   in the transaction, answers `:ok` or `{:error, reason}`, which rolls the
@@ -197,7 +201,14 @@ defmodule Arca.Users do
   """
   @spec set_platform_admin(Prima.Actor.t(), String.t(), boolean(), keyword()) ::
           {:ok, map()}
-          | {:error, :not_found | :not_active | :last_admin | :not_admin | :not_owner | term()}
+          | {:error,
+             :not_found
+             | :not_active
+             | :last_admin
+             | :not_admin
+             | :setup_closed
+             | :not_owner
+             | term()}
           | refusal()
   def set_platform_admin(actor, user_id, mark?, opts \\ [])
 
@@ -210,7 +221,7 @@ defmodule Arca.Users do
       :ok = lock_admins()
       marked = Arca.Repo.all(from(u in admins(), select: u.id))
 
-      with :ok <- acting(by, marked),
+      with :ok <- acting(by, mark?, marked),
            {:ok, user} <- found(Arca.Repo.get(User, user_id)),
            :ok <- markable(user, mark?, marked),
            {:ok, user} <- marked(user, mark?),
@@ -244,7 +255,11 @@ defmodule Arca.Users do
   # The administrator who asks is read under the lock the change holds, so
   # one whose mark was cleared, or whose account was read gone, since their
   # session last read it changes nothing.
-  defp acting(by, marked),
+  # A setup token in place of an administrator marks and never clears.
+  defp acting({:setup, digest}, true, _marked), do: Arca.InstallationClaims.spend!(digest)
+  defp acting({:setup, _digest}, false, _marked), do: {:error, :not_admin}
+
+  defp acting(by, _mark?, marked),
     do: if(by in standing(marked), do: :ok, else: {:error, :not_admin})
 
   defp markable(%User{status: "active"}, true, _marked), do: :ok
@@ -407,6 +422,8 @@ defmodule Arca.Users do
 
     * `admission:` (required) — how the person is made here
       (`Arca.Schemas.User.admissions/0`), recorded on their row.
+    * `setup:` — for the `setup` admission, the setup token's digest,
+      spent in this transaction (`Arca.InstallationClaims.spend!/1`).
     * `verify:` — the higher owner's check (`ARCHITECTURE.md` §4.4), run
       inside the transaction after the installation guard and before any
       row is written. A zero-arity function answering `:ok` or
@@ -428,11 +445,12 @@ defmodule Arca.Users do
       index then makes the person without it.
 
   The installation guard runs first, inside the same transaction
-  (`Arca.InstallationClaims.guard!/1`): the installation's first person is
-  made only by `setup`, and is written with the platform administrator's
-  mark (`users.platform_admin_at`) in this transaction; no other mint
-  writes it, and only `set_platform_admin/4` writes it afterwards. Every other admission onto an empty node is `:not_set_up`,
-  and a `setup` on a node that holds a person is `:setup_closed`.
+  (`Arca.InstallationClaims.guard!/2`): the installation's first person is
+  made only by `setup`; a `setup` mint spends its token and writes the
+  platform administrator's mark (`users.platform_admin_at`) in this
+  transaction, on the first person and on a later one alike; no other mint
+  writes it. Every other admission onto an empty file is `:not_set_up`,
+  and a `setup` whose token does not admit is `:setup_closed`.
   """
   @spec mint(Prima.Actor.t(), map(), keyword()) ::
           {:ok, map()}
@@ -464,11 +482,11 @@ defmodule Arca.Users do
     user_attrs = user_attrs |> Map.new() |> Map.put(:admission, admission)
 
     Arca.Repo.owned(actor.instance, "Arca.Users.mint", fn ->
-      case Arca.InstallationClaims.guard!(admission) do
+      case Arca.InstallationClaims.guard!(admission, opts[:setup]) do
         {:error, _reason} = refusal ->
           refusal
 
-        admitted when admitted in [:first, :ok] ->
+        admitted when admitted in [:first, :admin, :ok] ->
           with :ok <- also_ran(verify.()),
                {:ok, user} <-
                  person_row(admitted, free_namespace(user_attrs, opts[:namespace])),
@@ -483,7 +501,7 @@ defmodule Arca.Users do
         Arca.InstallationClaims.first_person_made()
         {:ok, user}
 
-      {:ok, {:ok, user}} ->
+      {:ok, {_admitted, user}} ->
         {:ok, user}
 
       {:error, _reason} = refusal ->
@@ -542,9 +560,12 @@ defmodule Arca.Users do
   # matches to it.
   defp namespace_taken, do: {:unsafe_fragment, "(namespace) WHERE namespace IS NOT NULL"}
 
-  # The installation's first person is born with the platform
-  # administrator's mark, on the row itself and past every changeset.
-  defp born(:first), do: %User{platform_admin_at: DateTime.utc_now()}
+  # A person setup admits, the installation's first or a later one, is born
+  # with the platform administrator's mark, on the row itself and past
+  # every changeset.
+  defp born(admitted) when admitted in [:first, :admin],
+    do: %User{platform_admin_at: DateTime.utc_now()}
+
   defp born(:ok), do: %User{}
 
   defp also_ran(:ok), do: :ok

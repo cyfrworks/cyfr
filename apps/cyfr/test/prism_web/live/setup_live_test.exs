@@ -4,11 +4,14 @@
 defmodule PrismWeb.SetupLiveTest do
   @moduledoc """
   `/setup`: the setup link's token, handed over from the fragment, opens
-  the page while no person is here: "Sign in with your account" and
-  "Create your account" each send the browser to the account pages with
-  a sign-in request holding the token. A token that is not this CYFR's,
-  or a CYFR set up already, goes to `/`. The page says none of the words
-  the vocabulary rule keeps from a person.
+  the page while it is the CYFR's current token and unspent, whether
+  people are here or not: "Sign in with your account" and "Create your
+  account" each send the browser to the account pages with a sign-in
+  request holding the token's digest, and a browser signed in here is
+  offered "Become this CYFR's administrator", which signs in the same
+  way. A token that is not this CYFR's current one, or one spent, goes to
+  `/`. The page says none of the words the vocabulary rule keeps from a
+  person.
   """
   use PrismWeb.ConnCase, async: false
 
@@ -31,8 +34,10 @@ defmodule PrismWeb.SetupLiveTest do
     {:ok, view, _html} = live(conn, ~p"/setup")
     html = render_hook(view, "account_token", %{"token" => @token})
 
+    assert html =~ "This link makes your account this CYFR&#39;s administrator."
     assert html =~ "Sign in with your account"
     assert html =~ "Create your account"
+    refute html =~ "Become this CYFR"
 
     assert view |> element(~s([data-test="account-host"])) |> render() =~
              "Your account lives at dir.example. These buttons take you there and bring you back here."
@@ -101,10 +106,33 @@ defmodule PrismWeb.SetupLiveTest do
     assert_redirect(view, ~p"/")
   end
 
-  test "a CYFR set up already goes to /", %{conn: conn} do
-    {_person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+  test "a spent token goes to /", %{conn: conn} do
+    {:ok, :ok} = Arca.Repo.transaction(fn -> Arca.InstallationClaims.spend_current!() end)
     {:ok, view, _html} = live(conn, ~p"/setup")
     render_hook(view, "account_token", %{"token" => @token})
     assert_redirect(view, ~p"/")
+  end
+
+  test "an unspent token opens the page on a CYFR that has people", %{conn: conn} do
+    {_person, _user} = Sanctum.TestContext.person!(Sanctum.TestContext.local())
+    {:ok, view, _html} = live(conn, ~p"/setup")
+    html = render_hook(view, "account_token", %{"token" => @token})
+    assert html =~ "Sign in with your account"
+    assert html =~ "Create your account"
+  end
+
+  test "a browser signed in here is offered the one step, which signs in under the token",
+       %{conn: conn} do
+    conn = log_in_user(conn, test_user())
+    {:ok, view, _html} = live(conn, ~p"/setup")
+    html = render_hook(view, "account_token", %{"token" => @token})
+
+    assert html =~ "Become this CYFR&#39;s administrator"
+    refute html =~ "Create your account"
+    refute_vocabulary(html)
+
+    view |> element(~s([data-test="setup-become"])) |> render_click()
+    assert_push_event(view, "account:hop", %{url: sign})
+    assert String.starts_with?(sign, "https://dir.example/account/sign#")
   end
 end

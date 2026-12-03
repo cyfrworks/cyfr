@@ -4,28 +4,31 @@
 defmodule PrismWeb.SetupLive do
   @moduledoc """
   `/setup`: the page the setup link opens (`<CYFR address>/setup#<token>`,
-  which `cyfr init` prints and the CYFR app opens on macOS and Windows). It sets
-  the CYFR up by admitting its first person, who administers it.
+  which `cyfr init` prints and the CYFR app opens on macOS and Windows). Its
+  holder, with a new account or an existing one, becomes the CYFR's
+  administrator, once: the first such opening sets the CYFR up.
 
   It is sessionless. The token travels in the address's fragment, which
   no server log records; the page's script hands it over
   (`system_layer/index.js`, the `SystemLayer` hook with
   `data-account="setup"`), and the page asks whether it opens setup
-  (`Sanctum.Newcomer.setup_open/1`) before it offers anything. A token
-  that is not this CYFR's, or a CYFR set up already, is one answer: the
+  (`Sanctum.Newcomer.setup_open/2`) before it offers anything. A token
+  that is not this CYFR's current one, or one spent, is one answer: the
   page goes to `/`, so the setup link can always be opened, whoever opens
-  it. A browser that already holds a session that stands goes into CYFR.
+  it.
 
-  Otherwise the person signs in with their account, or creates it: this
-  CYFR mints a sign-in request bound to this browser and holding the
-  setup token (`Sanctum.SignIn.request/3`), and the page sends the
-  browser to the account pages with it, the sign page or the new page.
-  The answer comes back to the sign-in page (`PrismWeb.LoginLive`), which
-  admits the account under the token (`Sanctum.Newcomer`) and signs them
-  in.
+  The person signs in with their account, or creates it; a browser that
+  holds a session that stands is offered "Become this CYFR's
+  administrator", which signs in the same way. This CYFR mints a sign-in
+  request bound to this browser and holding the setup token's digest
+  (`Sanctum.SignIn.request/3`), and the page sends the browser to the
+  account pages with it, the sign page or the new page. The answer comes
+  back to the sign-in page (`PrismWeb.LoginLive`), which admits the
+  account under the token, a new person (`Sanctum.Newcomer.admit/4`) or
+  one this CYFR holds (`Sanctum.Newcomer.promote/3`), and signs them in.
 
-  Its controls carry `data-test` names: `setup-sign-in`, `setup-create`
-  and `setup-error`.
+  Its controls carry `data-test` names: `setup-sign-in`, `setup-create`,
+  `setup-become` and `setup-error`.
   """
 
   use PrismWeb, :live_view
@@ -56,23 +59,22 @@ defmodule PrismWeb.SetupLive do
       |> assign(:directory_host, Sanctum.SignIn.directory_host())
       |> assign(:error, nil)
 
-    {:ok, signed_in(socket, params, session), layout: false}
+    {:ok, assign(socket, :signed_in, signed_in?(socket, params, session)), layout: false}
   end
 
-  # A browser that holds a session that stands is guarded as every console
-  # page is and goes into CYFR; a session that no longer stands leaves the
-  # sessionless step, so a stale cookie never keeps a person from setting
-  # up.
-  defp signed_in(socket, params, session) do
+  # A browser that holds a session that stands, guarded as every console
+  # page is, is offered the one step; a session that no longer stands is
+  # offered both, so a stale cookie never keeps a person from setting up.
+  defp signed_in?(socket, params, session) do
     case CyfrWeb.SessionCookie.token(session, socket.assigns.instance) do
       token when is_binary(token) and token != "" ->
-        case CyfrWeb.ContextGuard.on_mount(:protected, params, session, socket) do
-          {:cont, guarded} -> redirect(guarded, to: ~p"/")
-          {:halt, _refused} -> socket
-        end
+        match?(
+          {:cont, _guarded},
+          CyfrWeb.ContextGuard.on_mount(:protected, params, session, socket)
+        )
 
       _none ->
-        socket
+        false
     end
   end
 
@@ -145,12 +147,22 @@ defmodule PrismWeb.SetupLive do
           </p>
           <div :if={@step == :open} class="space-y-4">
             <p class="text-sm text-gray-300 leading-relaxed">
-              You are the first person on this CYFR, and you run it.
+              This link makes your account this CYFR's administrator.
             </p>
             <p data-test="account-host" class="text-sm text-gray-400 leading-relaxed">
               Your account lives at {@directory_host}. These buttons take you there and bring you back here.
             </p>
             <button
+              :if={@signed_in}
+              type="button"
+              phx-click="sign_in"
+              data-test="setup-become"
+              class="w-full px-4 py-3 bg-indigo-700 hover:bg-indigo-600 text-white rounded-lg transition-colors cursor-pointer"
+            >
+              Become this CYFR's administrator
+            </button>
+            <button
+              :if={!@signed_in}
               type="button"
               phx-click="sign_in"
               data-test="setup-sign-in"
@@ -159,6 +171,7 @@ defmodule PrismWeb.SetupLive do
               Sign in with your account
             </button>
             <button
+              :if={!@signed_in}
               type="button"
               phx-click="create"
               data-test="setup-create"

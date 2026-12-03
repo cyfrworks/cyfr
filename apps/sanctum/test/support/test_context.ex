@@ -58,8 +58,7 @@ defmodule Sanctum.TestContext do
           browser: browser
         },
         exposure: :private,
-        keyring: Application.fetch_env!(:sanctum, :crypto_keyring),
-        setup_token: Application.get_env(:sanctum, :setup_token)
+        keyring: Application.fetch_env!(:sanctum, :crypto_keyring)
       })
   end
 
@@ -97,6 +96,39 @@ defmodule Sanctum.TestContext do
     end)
 
     :ok = Sanctum.open(instance, change.(found))
+  end
+
+  @setup_keys ["setup_current", "setup_spent"]
+
+  @doc """
+  Make `token` (or nil, none) `instance`'s current setup token for the
+  calling test, as its file holds it (`Sanctum.Newcomer.put_setup_token/2`):
+  a token the file admits until it is spent. The setup rows it found
+  (`setup_current`, `setup_spent`) are put back when the test exits, so a
+  test outside the sandbox, or one that spends the token, leaves the file
+  as it was. An opening that ended meanwhile is left alone.
+  """
+  @spec setup_token!(Prima.Instance.t(), String.t() | nil) :: :ok
+  def setup_token!(%Prima.Instance{} = instance \\ SuiteBoot.instance(), token) do
+    import Ecto.Query, only: [from: 2]
+
+    found =
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.all(from(m in Arca.Schemas.ServerMeta, where: m.key in @setup_keys, select: m))
+      end)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.delete_all(from(m in Arca.Schemas.ServerMeta, where: m.key in @setup_keys))
+
+        Arca.Repo.insert_all(
+          Arca.Schemas.ServerMeta,
+          Enum.map(found, &Map.take(&1, [:key, :value, :updated_at]))
+        )
+      end)
+    end)
+
+    :ok = Sanctum.Newcomer.put_setup_token(instance, token)
   end
 
   @doc "Two contexts working in different athanors."

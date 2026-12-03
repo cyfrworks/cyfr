@@ -10,7 +10,8 @@
 #
 #   admit IDENTIFIER
 #       The account IDENTIFIER made this CYFR's first person under its own
-#       setup token, its head read at this CYFR's directory
+#       setup token (CYFR_SETUP_TOKEN, as the release read it), spending
+#       it, its head read at this CYFR's directory
 #       (`Sanctum.Newcomer.admit/4`, the one path that makes a person): a
 #       stand-in for an invitation, which the box's device then reaches by
 #       its own hello and the door's verdict. `{admitted}` or `{refused}`.
@@ -34,10 +35,11 @@ fn args ->
       ["admit", identifier] ->
         directory = Sanctum.directory_url()
 
-        with token when is_binary(token) <- Sanctum.setup_token(instance),
+        with token when is_binary(token) <- Application.get_env(:sanctum, :setup_token),
+             {:ok, digest} <- Sanctum.Newcomer.setup_digest(token),
              {:ok, head} <- Sanctum.IdentityFreshness.fresh!(instance, identifier, directory: directory),
              {:ok, %{person: person}} <-
-               Sanctum.Newcomer.admit(instance, {:setup, token}, %{
+               Sanctum.Newcomer.admit(instance, {:setup, digest}, %{
                  identifier: identifier,
                  directory_url: directory,
                  head_hash: head.head_hash

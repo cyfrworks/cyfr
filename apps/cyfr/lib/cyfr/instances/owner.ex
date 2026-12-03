@@ -20,8 +20,10 @@ defmodule Cyfr.Instances.Owner do
     2. the lease (`Cyfr.Instances.Lease`), taken under the activation;
     3. the keyring's fingerprint against the file (`Cyfr.KeyringFingerprint`);
     4. the CYFR's own values handed to Sanctum for the activation
-       (`Sanctum.open/2`): its addresses, exposure, keyring and setup
-       token, taken back at the opening's end (`Sanctum.close/1`);
+       (`Sanctum.open/2`): its addresses, exposure and keyring, taken back
+       at the opening's end (`Sanctum.close/1`); and its setup token's
+       digest written to its file (`Sanctum.Newcomer.put_setup_token/2`),
+       before a declared restore spends it;
     5. the CYFR's settings, read, an unreadable store refusing
        (`Cyfr.Platform.Settings`);
     6. the sessions and device certificates of an address the CYFR no
@@ -317,10 +319,16 @@ defmodule Cyfr.Instances.Owner do
 
   # The CYFR's own values, handed to Sanctum for this activation alone
   # (`Sanctum.open/2`) and taken back at every end of it (`terminate/2`,
-  # `init/1`'s refusal): its addresses, its exposure, its keyring and its
-  # setup token. A value Sanctum refuses names its field, never the value.
+  # `init/1`'s refusal): its addresses, its exposure and its keyring. A
+  # value Sanctum refuses names its field, never the value. Then its setup
+  # token, as its file's current one.
   defp values(instance, %Description{} = description) do
-    Sanctum.open(instance, Description.values(description))
+    with :ok <- Sanctum.open(instance, Description.values(description)) do
+      case Sanctum.Newcomer.put_setup_token(instance, description.setup_token) do
+        :ok -> :ok
+        {:error, _unwritten} -> {:error, "its setup token could not be written to its file"}
+      end
+    end
   end
 
   defp settings(instance), do: Cyfr.Platform.Settings.check_store!(instance)

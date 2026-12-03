@@ -119,6 +119,45 @@ defmodule Sanctum.TwoCyfrsTest do
     assert Link.path(b, peer) == nil
   end
 
+  describe "the setup token" do
+    @setup_token String.duplicate("5e", 32)
+    @b_token String.duplicate("6f", 32)
+
+    # A setup mint of the person `id` at `instance` under `digest`.
+    defp setup_mint(instance, id, digest) do
+      now = DateTime.utc_now()
+
+      Arca.Users.mint(
+        Prima.Actor.system(instance),
+        %{id: id, first_seen_at: now, last_seen_at: now, created_at: now, updated_at: now},
+        admission: "setup",
+        setup: digest
+      )
+    end
+
+    test "A's token admits nothing at B, and one token in both files is spent in each alone" do
+      a = Instances.a()
+      b = Instances.b()
+      {:ok, digest} = Sanctum.Newcomer.setup_digest(@setup_token)
+      id = Prima.UUID7.generate_id(Prima.PersonId.prefix())
+
+      :ok = Cyfr.Test.SanctumValues.setup_token!(a, @setup_token)
+      :ok = Cyfr.Test.SanctumValues.setup_token!(b, @b_token)
+      assert {:error, :setup_closed} = Sanctum.Newcomer.setup_open(b, @setup_token)
+      assert {:error, :setup_closed} = setup_mint(b, id, digest)
+      assert {:ok, :open} = Sanctum.Newcomer.setup_state(b)
+      assert :ok = Sanctum.Newcomer.setup_open(a, @setup_token)
+
+      # The same token in B's file: A's admission spends A's alone.
+      :ok = Cyfr.Test.SanctumValues.setup_token!(b, @setup_token)
+      assert {:ok, %{id: ^id}} = setup_mint(a, id, digest)
+      assert {:ok, :spent} = Sanctum.Newcomer.setup_state(a)
+      assert {:ok, :open} = Sanctum.Newcomer.setup_state(b)
+      assert {:ok, %{id: ^id}} = setup_mint(b, id, digest)
+      assert {:ok, :spent} = Sanctum.Newcomer.setup_state(b)
+    end
+  end
+
   describe "a frame's and an asset's credential" do
     @digest "sha256:" <> String.duplicate("c", 64)
     @tincture %{publisher: "acme", name: "dash", version: "1.0.0"}

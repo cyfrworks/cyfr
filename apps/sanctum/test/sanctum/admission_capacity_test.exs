@@ -28,7 +28,7 @@ defmodule Sanctum.AdmissionCapacityTest do
 
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
-    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token})
+    Sanctum.TestContext.setup_token!(@token)
     Sanctum.Test.Newcomers.directory!()
     Arca.Repo.delete_all(User)
     :ok
@@ -53,7 +53,8 @@ defmodule Sanctum.AdmissionCapacityTest do
 
   # The administrator, and the door open to anyone.
   defp set_up! do
-    {:ok, %{person: admin}} = Newcomer.admit(instance(), {:setup, @token}, account())
+    {:ok, %{person: admin}} =
+      Newcomer.admit(instance(), {:setup, Prima.Digest.sha256_hex(@token)}, account())
 
     {:ok, _} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", "ops")
     admin
@@ -99,7 +100,8 @@ defmodule Sanctum.AdmissionCapacityTest do
     mint_rate!(0)
 
     capture_log(fn ->
-      assert {:ok, %{person: admin}} = Newcomer.admit(instance(), {:setup, @token}, account())
+      assert {:ok, %{person: admin}} =
+               Newcomer.admit(instance(), {:setup, Prima.Digest.sha256_hex(@token)}, account())
 
       assert {:ok, %{status: "active"}} = Athanors.get_by_owner(instance(), admin.id)
     end)

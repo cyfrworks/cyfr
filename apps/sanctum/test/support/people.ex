@@ -90,7 +90,8 @@ defmodule Sanctum.Test.People do
 
   @doc """
   The installation's first person, its platform administrator, made by
-  the setup admission's mint with their account
+  the setup admission's mint, under a setup token made the file's current
+  one for it (`Sanctum.TestContext.setup_token!/2`), with their account
   (`Sanctum.TestContext.account!/1`) and their athanor. Raises unless the
   installation holds no person.
   """
@@ -111,9 +112,14 @@ defmodule Sanctum.Test.People do
         Map.take(attrs, [:email, :email_verified, :display_name])
       )
 
+    instance = Sanctum.TestContext.bound_instance()
+    token = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
+    :ok = Sanctum.TestContext.setup_token!(instance, token)
+
     {:ok, %{id: user_id}} =
-      Arca.Users.mint(Prima.Actor.system(Sanctum.TestContext.bound_instance()), user_attrs,
+      Arca.Users.mint(Prima.Actor.system(instance), user_attrs,
         admission: "setup",
+        setup: Prima.Digest.sha256_hex(token),
         also: fn person ->
           _account = Sanctum.TestContext.account!(person.id)
 

@@ -249,8 +249,13 @@ defmodule Sanctum.Link do
   defp invited(instance, nil, key), do: Sanctum.Invitations.redeemable_key(instance, key)
   defp invited(_instance, _install, _key), do: {:ok, false}
 
-  defp setup(instance, nil, false),
-    do: Arca.InstallationClaims.setup(Prima.Actor.system(instance))
+  defp setup(instance, nil, false) do
+    case Sanctum.Tenancy.Users.list_by_id(instance, limit: 1) do
+      {:ok, []} -> {:ok, :first}
+      {:ok, _people} -> {:ok, :closed}
+      unanswered -> unanswered
+    end
+  end
 
   defp setup(_instance, _install, _invited?), do: {:ok, :closed}
 

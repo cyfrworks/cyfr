@@ -437,8 +437,8 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.ApiKey Sanctum.Attach Sanctum.Authority Sanctum.Caller
         Sanctum.Catalog Sanctum.Cipher Sanctum.Consent Sanctum.Context Sanctum.Decisions
         Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate Sanctum.IdentityFreshness
-        Sanctum.Link Sanctum.Network Sanctum.Policy Sanctum.Provisioning Sanctum.Proxy
-        Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
+        Sanctum.Link Sanctum.Network Sanctum.Newcomer Sanctum.Policy Sanctum.Provisioning
+        Sanctum.Proxy Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
         Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Tenancy
         Sanctum.TinctureAccess Sanctum.Vault Sanctum.VaultReader
       ),
@@ -446,7 +446,9 @@ defmodule Cyfr.Boundaries do
         "the glue and application namespace: boot wiring, the operation table, " <>
           "admission, the invoke budget, the vault edge a run is attached with, and " <>
           "the policy record of every admission. A declared restore's commit ends what " <>
-          "the link held open (`Sanctum.Link.changed_all/1`). The programs controller " <>
+          "the link held open (`Sanctum.Link.changed_all/1`). An opening and " <>
+          "`Cyfr.Instances.put_setup_token/2` write the setup token's digest to the file, " <>
+          "and the boot's notice reads its state (`Sanctum.Newcomer`). The programs controller " <>
           "(`Opus.Programs`) posts to the backends service through `Sanctum.Egress` and " <>
           "checks a program's env templates from the vault's metadata " <>
           "(`Sanctum.Vault.disclosed?/2`) before it unseals any. " <>
@@ -640,9 +642,9 @@ defmodule Cyfr.Boundaries do
           "session (`redeem/2`), which " <>
           "decides in the issuance transaction. " <>
           "`Sanctum.Newcomer` is the setup page's read of whether the setup link's token " <>
-          "opens setup now (`setup_open/1`), before it offers anything. " <>
+          "opens setup now (`setup_open/2`), before it offers anything. " <>
           "`Sanctum.SignIn` is the sign-in, setup and invitation pages' request, bound to " <>
-          "the browser, holding the setup token or an invitation's hash (`request/2,3`), " <>
+          "the browser, holding the setup token's digest or an invitation's hash (`request/2,3`), " <>
           "and the sign-in page's answer to it (`answer/3`, with the browser's user agent " <>
           "the session records in words), which decides for itself and " <>
           "admits or signs in only under the door, the setup token or the invitation. " <>
@@ -1846,9 +1848,6 @@ defmodule Cyfr.Boundaries do
       # (`CyfrWeb.Plugs.PrivateName`).
       private_address: 1,
       registry_base_url: 1,
-      # The not-set-up notice asks whether the opening holds a setup token
-      # (`Cyfr.Application`).
-      setup_token: 1,
       # The one address a copied URL and the setup notice name.
       shared_address: 1,
       system_context: 1
@@ -2037,7 +2036,9 @@ defmodule Cyfr.Boundaries do
     "Sanctum.Namespace" => [lookup_status: 2],
     "Sanctum.Mount" => [granted_to: 3, orphaned_homes: 2],
     "Sanctum.Network" => [pin: 2, validate_redirect_url: 2],
-    "Sanctum.Newcomer" => [setup_open: 2],
+    # The setup page's and the not-set-up notice's reads of the setup token,
+    # and the opening's and an operator's write of it (`Cyfr.Instances`).
+    "Sanctum.Newcomer" => [put_setup_token: 2, setup_open: 2, setup_state: 1],
     "Sanctum.Pairing" => [actions: 0, can_confirm?: 1, restore_checklist: 1],
     "Sanctum.Policy.Enforcement" => [record: 1],
     "Sanctum.PolicyLog" => [list: 2],

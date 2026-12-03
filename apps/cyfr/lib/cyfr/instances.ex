@@ -70,6 +70,28 @@ defmodule Cyfr.Instances do
     |> Enum.sort_by(& &1.id)
   end
 
+  @doc """
+  Replace the setup token of the open CYFR `id` with `token`, at once
+  (`Sanctum.Newcomer.put_setup_token/2`): from the commit the old token
+  admits no one, a sign-in that read it is refused in its transaction,
+  and `token` makes the account that opens it an administrator, once. A
+  CYFR not open here is `:not_open`: its next opening writes the token
+  its description holds. The token is a credential, never printed;
+  `:invalid_token` names no value.
+  """
+  @spec put_setup_token(Instance.id(), String.t()) ::
+          :ok | {:error, :not_open | :invalid_token | :unavailable}
+  def put_setup_token(id, token) when is_binary(id) do
+    if Prima.Device.setup_token?(token) do
+      case fetch(id) do
+        {:ok, instance} -> Sanctum.Newcomer.put_setup_token(instance, token)
+        :error -> {:error, :not_open}
+      end
+    else
+      {:error, :invalid_token}
+    end
+  end
+
   @participants {__MODULE__, :participants}
 
   @doc """
