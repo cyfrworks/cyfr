@@ -472,6 +472,36 @@ defmodule Enterprise.Hosting.IndexTest do
              Index.transition(row.id, :removing, operation: manifest("remove"))
   end
 
+  test "a dead claimant holds no removal off while the registry has yet to forget it" do
+    row = row_in(:closed)
+    test = self()
+
+    claimant =
+      spawn(fn ->
+        {:ok, _row} = Index.claim_open(row.id)
+        send(test, :claimed)
+        receive do: (:never -> :ok)
+      end)
+
+    assert_receive :claimed
+
+    # The registry's partition, which forgets a dead process's entries,
+    # is held until the case ends.
+    partition = Enterprise.Hosting.Index.Claims.PIDPartition0
+    on_exit(fn -> :sys.resume(partition) end)
+    :ok = :sys.suspend(partition)
+
+    ref = Process.monitor(claimant)
+    Process.exit(claimant, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^claimant, :killed}
+    assert [{^claimant, _value}] = Registry.lookup(Enterprise.Hosting.Index.Claims, row.id)
+
+    assert Index.await_openings(row.id, 1_000) == :ok
+
+    assert {:ok, %Row{state: :removing}} =
+             Index.transition(row.id, :removing, operation: manifest("remove"))
+  end
+
   # ── the mirror and the file ──────────────────────────────────────────
 
   test "reads go through the mirror, never a call" do

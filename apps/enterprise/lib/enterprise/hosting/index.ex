@@ -583,7 +583,16 @@ defmodule Enterprise.Hosting.Index do
     {:noreply, state}
   end
 
-  defp claimants(id), do: for({claimant, _value} <- Registry.lookup(@claims, id), do: claimant)
+  # The live claimants of `id`: the registry forgets a dead claimant's
+  # entry in a process of its own, after the death, so its lookup may
+  # still list one.
+  defp claimants(id),
+    do:
+      for(
+        {claimant, _value} <- Registry.lookup(@claims, id),
+        Process.alive?(claimant),
+        do: claimant
+      )
 
   defp claimed?(id), do: claimants(id) != []
 
