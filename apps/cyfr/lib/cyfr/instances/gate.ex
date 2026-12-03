@@ -81,6 +81,25 @@ defmodule Cyfr.Instances.Gate do
   end
 
   @doc """
+  Run `fun` in the calling process under a ticket of `instance`'s
+  opening, returned once `fun` returns or raises: `{:ok, result}`, or the
+  refusal with `fun` not run. A ticket covers one piece of work: a
+  process that waits between pieces, as a timer's tick does, takes one
+  for each and holds none while it waits.
+  """
+  @spec held(Instance.t(), (-> result)) :: {:ok, result} | {:error, :closing | :closed}
+        when result: term()
+  def held(%Instance{} = instance, fun) when is_function(fun, 0) do
+    with {:ok, ticket} <- admit(instance) do
+      try do
+        {:ok, fun.()}
+      after
+        release(ticket)
+      end
+    end
+  end
+
+  @doc """
   Return `ticket`. Its holder's death returns it too; a ticket already
   returned, or of a gate that is gone, is `:ok` all the same.
   """

@@ -23,6 +23,29 @@ defmodule Cyfr.Instances.GateTest do
     assert Gate.tickets(instance) == 0
   end
 
+  describe "held/2" do
+    test "runs its work under a ticket, returned when the work returns or raises",
+         %{instance: instance} do
+      assert {:ok, 1} = Gate.held(instance, fn -> Gate.tickets(instance) end)
+      assert Gate.tickets(instance) == 0
+
+      assert_raise RuntimeError, fn -> Gate.held(instance, fn -> raise "the work failed" end) end
+      assert Gate.tickets(instance) == 0
+    end
+
+    test "a closing gate runs nothing and answers :closing; another activation's, :closed",
+         %{instance: %Instance{} = instance} do
+      test = self()
+      assert {:ok, 0} = Gate.begin_close(instance)
+      assert {:error, :closing} = Gate.held(instance, fn -> send(test, :ran) end)
+
+      other = %Instance{instance | activation: Instance.new_activation()}
+      assert {:error, :closed} = Gate.held(other, fn -> send(test, :ran) end)
+      refute_received :ran
+      assert Gate.tickets(instance) == 0
+    end
+  end
+
   test "another activation of the same CYFR is not this gate's",
        %{instance: %Instance{} = instance} do
     other = %Instance{instance | activation: Instance.new_activation()}
