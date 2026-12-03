@@ -306,7 +306,13 @@ defmodule Opus.WorkerWatchTest do
 
     stopper =
       spawn(fn ->
-        {:ok, _owner} = Registry.register(Opus.Attempt.Registry, execution, {instance, attempt})
+        {:ok, _owner} =
+          Registry.register(
+            Opus.Attempt.Registry,
+            Opus.Attempt.registry_key(instance, execution),
+            {instance, attempt}
+          )
+
         send(test, {:registered, self()})
 
         receive do
