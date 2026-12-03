@@ -49,10 +49,7 @@ defmodule Enterprise.Hosting.IdleTest do
     tick!(ticker)
     swept = Idle.sweep(System.monotonic_time(:millisecond) + @idle_ms)
 
-    assert Enum.sort(
-             Keyword.keys(swept |> Enum.map(fn {id, answer} -> {String.to_atom(id), answer} end))
-           ) ==
-             Enum.sort([String.to_atom(ticking.id), String.to_atom(working.id)])
+    assert Enum.sort(Enum.map(swept, &elem(&1, 0))) == Enum.sort([ticking.id, working.id])
 
     assert {:ok, %DateTime{} = wake_at} = List.keyfind(swept, ticking.id, 0) |> elem(1)
     assert List.keyfind(swept, working.id, 0) == {working.id, {:error, :busy}}

@@ -211,6 +211,7 @@ defmodule Cyfr.Instances.Owner do
   defp resolve([segment | rest], real, links) do
     here = real ++ [segment]
 
+    # arca:bypass-ok=B — a place's own folder, read before the CYFR opens.
     case :file.read_link(Path.join(here)) do
       {:ok, target} when links > 0 ->
         case Path.split(IO.chardata_to_string(target)) do
