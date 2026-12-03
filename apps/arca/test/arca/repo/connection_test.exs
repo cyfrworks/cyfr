@@ -275,11 +275,13 @@ defmodule Arca.Repo.ConnectionTest do
       on_exit(fn -> Enum.each([in_transaction, counting], &Process.exit(&1, :kill)) end)
       assert_receive :in_transaction
 
-      # The count is running once its process is inside SQLite's step.
+      # The count is running once its process is inside SQLite's step:
+      # exqlite's fetch_all steps through `multi_step/3`, a native function
+      # of its own, apart from the prepare, bind and columns before it.
       wait_until(
         fn ->
           match?(
-            {:current_function, {Exqlite.Sqlite3NIF, _, _}},
+            {:current_function, {Exqlite.Sqlite3NIF, :multi_step, 3}},
             Process.info(counting, :current_function)
           )
         end,
