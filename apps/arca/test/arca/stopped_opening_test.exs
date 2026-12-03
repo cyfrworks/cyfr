@@ -5,15 +5,15 @@ defmodule Arca.Test.StoppedOpeningTest do
   @moduledoc """
   The folder of an opening on the SQL sandbox's pool is removed whole as
   soon as the opening has stopped (`Arca.Test.StoppedOpening`), though the
-  pool's connections are still closing the file in it.
+  pool's connections are still opening and closing the file in it.
   """
   # The openings register in the BEAM's registry: one case at a time.
   use ExUnit.Case, async: false
 
   alias Arca.Test.StoppedOpening
 
-  # A removal at once fails in some rounds, not each: enough of them that
-  # one does.
+  # A removal at once is refused in some rounds, not each: enough of them
+  # that one is.
   @rounds 10
 
   setup do
@@ -38,18 +38,9 @@ defmodule Arca.Test.StoppedOpeningTest do
 
       {:ok, opening} = Arca.Instance.start_link({instance, target})
       Process.unlink(opening)
-      on_exit(fn -> if Process.alive?(opening), do: Supervisor.stop(opening) end)
 
-      Arca.Instance.bind(instance, fn ->
-        Arca.Repo.query!(
-          "INSERT INTO server_meta (key, value, updated_at) VALUES (?1, 'x', ?2)",
-          [
-            "stopped-opening-#{round}",
-            DateTime.to_iso8601(DateTime.utc_now())
-          ]
-        )
-      end)
-
+      # Stopped as soon as it has started, while its pool's connections are
+      # still opening the file.
       :ok = Supervisor.stop(opening)
 
       assert StoppedOpening.remove_folder!(folder) == :ok
