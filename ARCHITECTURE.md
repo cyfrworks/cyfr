@@ -28,6 +28,8 @@ CYFR is a home for a person's work with AI and a place to talk with other people
 ## 2. Layers
 
 ```
+    Hosting         Enterprise (many CYFRs); no layer names it
+
 L4  Trust island    Locus (the WASM runtime, builds, programs), under its keeper cyfr-locus
                     its Go and Rust depend on Prima's vector files alone;
                     reaches L1/L2 over signed, versioned protocols
@@ -130,7 +132,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 
 ### Apps and releases
 
-One release, `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`). Sanctum is an app apart because it holds authority and is checked alone; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations. The keeper, whose binary also runs every Locus role, its drivers and `codex` are Go modules, the CYFR app wrapping `codex`'s binary; the runner, `cyfr-runner`, is a Rust crate.
+Two releases: `cyfr` (`prima`, `arca`, `sanctum`, `cyfr`) and `cyfr_enterprise`, adding Fair Source `enterprise`. Sanctum is an app apart because it holds authority and is checked alone; `cyfr` hosts Host, the domains and the surfaces under Boundary declarations.
 
 ## 4. How modules talk
 
@@ -158,7 +160,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | Entry facts for consent and the gate's stream admission, and filling an athanor with its entries (`Sanctum.Consent.Entries`) | Sanctum | Compendium |
 | Proxied tool resolution (`Sanctum.Proxy`) | Sanctum | Emissary's external half |
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
-| Which CYFR a route reaches (`Cyfr.Instances.Resolver`) | Host | Its configured resolver |
+| Which CYFR a route reaches (`Cyfr.Instances.Resolver`) | Host | `Cyfr.Instances.Configured` or `Enterprise.Hosting.Resolver` |
 
 Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
 
@@ -191,6 +193,7 @@ The person decides; Sanctum validates, records and checks; and the place that re
 - A shared thread belongs to no athanor and holds no assistant or execution; every read and write checks the caller's seat (`Sanctum.SharedThreads`).
 - Outsiders learn nothing of an athanor's private resources: for those, anyone but its person gets the answer a missing athanor gets. What a person published is public.
 - Nothing lands in an athanor its person did not accept.
+- A hosting operator never reads a CYFR's content; a setup link is a credential.
 
 ### 5.2 Identity and standing
 

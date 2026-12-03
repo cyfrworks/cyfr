@@ -1130,6 +1130,63 @@ with the accounts they have, with new athanors there; their athanors and
 thread seats at every other CYFR stand. [identity-guide.md](identity-guide.md)
 says what each loss costs.
 
+### Hosting many CYFRs
+
+The hosting application runs many CYFRs in one server, each with a database
+file, a storage root and secrets of its own. It is Fair Source
+(FSL-1.1-Apache-2.0, `apps/enterprise/`) and ships only in the
+`cyfr_enterprise` release, which an operator builds from the full source
+tree (`MIX_ENV=prod mix release cyfr_enterprise`); the ordinary release and
+the public images carry none of it.
+
+Under the release's `CYFR_DATA_PATH`, each CYFR lies in `cyfrs/<id>/`:
+`cyfr.db`, `storage/` (or, with `CYFR_STORAGE=s3`, the bucket's prefix
+`<prefix>/<id>`) and `secrets/` (mode 0700: `keyring.json` and
+`setup_token`, each mode 0600). The list of the CYFRs this server holds,
+their addresses and states, is the index, `host/index.db`. A CYFR opens at
+its first request or its next due time and is closed once nobody has used
+it for 15 minutes; an opening that fails is asked again 5 seconds later,
+the wait doubling up to 5 minutes.
+
+The operator's commands run in the running release, each acting on one
+CYFR and leaving the others serving:
+
+```bash
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.create(%{address: "https://acme.example.com"}))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.setup_link("<id>"))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.open("<id>"))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.close("<id>"))'
+bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
+```
+
+- `create` answers the new CYFR's id and its setup link
+  (`https://<address>/setup#<token>`), opening it unless given
+  `open: false` as a second argument. Two CYFRs cannot share a host name.
+- **The setup link is a credential.** It is shown once, as the command's
+  answer, and nowhere else: never in a log line or an error. `setup_link`
+  issues a new one; from then on every older link admits no one.
+- `close` closes a CYFR as an operator's close, waiting up to 30 seconds
+  for its work; `{:error, :busy}` leaves it serving. A closed CYFR opens
+  again at its next request.
+- `remove` deletes a CYFR for good: its program disks, its folder (or its
+  S3 prefix) and its row. It is refused with `{:error, :pending_work}`
+  while the CYFR has work due now: the due opening finishes it, and the
+  removal is asked again.
+
+**Seeing and clearing a CYFR that failed.**
+`bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`
+lists every CYFR with its state and, while one is being made or removed,
+its `operation`. A CYFR whose database or description a start's
+recovery found broken is `failed` and answers no request; the log line
+`[Enterprise.Hosting.Recovery] CYFR <id> failed its recovery` names its
+id and the kind of fault, never a key or a path. Once the fault is
+mended, `open` turns it `closed` and opens it, running its checks again. A creation or a removal that a crash
+stopped is finished at the release's next start; one whose finishing
+fails keeps its state and its `operation`, is logged with its id, and is
+tried again at each start, so the operator mends the cause (a folder's
+permissions, the bucket's reach) and restarts the release, or asks
+`remove` again for a removal.
+
 ## CLI Reference
 
 Commands marked with `[i]` support interactive selection when run without arguments.
