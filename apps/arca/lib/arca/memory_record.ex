@@ -26,12 +26,14 @@ defmodule Arca.MemoryRecord do
   ## Storing a page
 
   `store/8` writes one page of one endpoint's report on a CYFR's file in
-  one locking transaction, under the server's slot and the poller's
-  claim: the slot verified live as every holder-only write is
+  one locking transaction, and `store_all/5` several pages, of one or
+  more endpoints, each after the one before, under the server's slot and
+  the poller's claim: the slot verified live as every holder-only write is
   (`Arca.Repo.owned/4`), then the claim held (`Arca.JobClaims.hold/2`)
   and judged on the clock read
   under the transaction's write lock. A lost claim or slot stores and
-  advances nothing. Then the endpoint's row:
+  advances nothing, and so does a page refused in `store_all/5`, for every
+  page. Then the endpoint's row:
 
     * A page asked after the row's own `after`, of the row's own boot, is
       stored. One asked after 0 is stored whatever boot the row names, and
@@ -166,12 +168,55 @@ defmodule Arca.MemoryRecord do
       )
       when is_binary(endpoint) and endpoint != "" and is_integer(after_rev) and after_rev >= 0 and
              is_binary(boot) and is_map(names) and is_integer(keep_days) and keep_days > 0 do
+    page = {endpoint, after_rev, report, names}
+
+    case owned_store(instance, "Arca.MemoryRecord.store", claim, slot, [page], keep_days) do
+      {:ok, [stored]} -> {:ok, stored}
+      refused -> refused
+    end
+  end
+
+  @doc """
+  Store `pages`, each `{endpoint, after, report, names}` as `store/8`
+  takes one, in order and in one transaction: each page after the one
+  before it, so every endpoint's cursor moves to its last page, or the
+  first page refused (a lost claim or slot, or `{:error, :moved}`) rolls
+  every page back and nothing is written. Answers the `after` each
+  endpoint's next ask follows.
+  """
+  @spec store_all(
+          Prima.Instance.t(),
+          Arca.JobClaims.held(),
+          map() | :none,
+          [{String.t(), non_neg_integer(), Prima.LocusPool.report(), names()}],
+          pos_integer()
+        ) ::
+          {:ok, %{String.t() => non_neg_integer()}}
+          | Arca.JobClaims.lost()
+          | {:error, :not_owner | :moved | :database_error | :instance_closed}
+  def store_all(%Prima.Instance{} = instance, %{} = claim, slot, pages, keep_days)
+      when is_list(pages) and is_integer(keep_days) and keep_days > 0 do
+    case owned_store(instance, "Arca.MemoryRecord.store_all", claim, slot, pages, keep_days) do
+      {:ok, stored} ->
+        afters =
+          pages
+          |> Enum.zip(stored)
+          |> Map.new(fn {{endpoint, _after, _report, _names}, %{after: next}} ->
+            {endpoint, next}
+          end)
+
+        {:ok, afters}
+
+      refused ->
+        refused
+    end
+  end
+
+  defp owned_store(instance, tag, claim, slot, pages, keep_days) do
     # The server's slot first, as every holder-only write is fenced
     # (`Arca.Repo.owned/4`), then the claim, judged on the clock read under
     # the transaction's write lock.
-    Arca.Repo.owned(instance, "Arca.MemoryRecord.store", slot, fn ->
-      store!(instance, claim, endpoint, after_rev, report, names, keep_days)
-    end)
+    Arca.Repo.owned(instance, tag, slot, fn -> store!(instance, claim, pages, keep_days) end)
     |> case do
       {:ok, stored} -> {:ok, stored}
       {:error, lost} when lost in [:taken, :lapsed] -> lost
@@ -180,28 +225,37 @@ defmodule Arca.MemoryRecord do
   end
 
   # arca:db-raise-ok a step inside the store's own transaction; a refusal rolls it back.
-  defp store!(instance, claim, endpoint, after_rev, report, names, keep_days) do
+  defp store!(instance, claim, pages, keep_days) do
     with {:ok, _held} <- Arca.JobClaims.hold(instance, claim) do
       now = Arca.ServerMetaStorage.now!()
       today = DateTime.to_date(now)
       window = Date.range(Date.add(today, -(keep_days - 1)), Date.add(today, 1))
 
-      case cursor(locked_endpoint(endpoint), report.boot, after_rev) do
-        :store ->
-          {stored, dropped} = put_counters!(endpoint, report, names, window)
-          next = report.counters |> Enum.map(& &1.rev) |> Enum.max(fn -> after_rev end)
-          put_endpoint!(endpoint, report, next, now)
-          {:ok, %{after: next, stored: stored, dropped: dropped}}
-
-        :new_boot ->
-          put_endpoint!(endpoint, report, 0, now)
-          {:ok, %{after: 0, boot: :new}}
-
-        :moved ->
-          {:error, :moved}
-      end
+      Enum.reduce_while(pages, {:ok, []}, fn page, {:ok, stored} ->
+        case store_page!(page, window, now) do
+          {:ok, one} -> {:cont, {:ok, stored ++ [one]}}
+          refused -> {:halt, refused}
+        end
+      end)
     else
       lost when lost in [:taken, :lapsed] -> {:error, lost}
+    end
+  end
+
+  defp store_page!({endpoint, after_rev, report, names}, window, now) do
+    case cursor(locked_endpoint(endpoint), report.boot, after_rev) do
+      :store ->
+        {stored, dropped} = put_counters!(endpoint, report, names, window)
+        next = report.counters |> Enum.map(& &1.rev) |> Enum.max(fn -> after_rev end)
+        put_endpoint!(endpoint, report, next, now)
+        {:ok, %{after: next, stored: stored, dropped: dropped}}
+
+      :new_boot ->
+        put_endpoint!(endpoint, report, 0, now)
+        {:ok, %{after: 0, boot: :new}}
+
+      :moved ->
+        {:error, :moved}
     end
   end
 

@@ -7,7 +7,10 @@ defmodule Opus.MemoryTwoCyfrsTest do
   hold the same athanor id, one report of the machine's use is kept per
   CYFR: each file stores the counters whose athanor names its CYFR
   (`Prima.Instance.Wire`) and none of the other's, and each file's cursor
-  moves past the whole report.
+  moves past the whole report. A's final read (`Opus.Memory.read_now/1`)
+  reads every report to its end at A's cursor and stores it whole, a
+  counter the keeper evicted before it simply absent, or stores nothing
+  and moves no cursor of A's.
   """
 
   use ExUnit.Case, async: false
@@ -18,6 +21,7 @@ defmodule Opus.MemoryTwoCyfrsTest do
 
   @athanor "ath_test"
   @endpoint "wrk_two_cyfrs"
+  @cut "wrk_cut"
 
   setup_all do
     {:ok, b: Instances.open_b!()}
@@ -53,13 +57,94 @@ defmodule Opus.MemoryTwoCyfrsTest do
     assert [%{athanor_id: @athanor, bytes: 900}] = stored(b)
   end
 
+  test "A's final read stores what the keeper still counts, a counter it evicted absent",
+       %{a: a, b: b} do
+    keeper = keeper([counter(1, a, 40), counter(2, b, 900)])
+    _poller = poller([endpoint(@endpoint, keeper)])
+    assert [%{rev: 1}] = stored(a)
+
+    # A's counter at rev 3 went at the keeper's capacity before the read.
+    counted = [counter(4, a, 70, "build"), counter(5, b, 950)]
+    Agent.update(keeper, fn _pages -> pages(counted) end)
+
+    assert :ok = Opus.Memory.read_now(a)
+    assert [%{kind: "build", rev: 4, bytes: 70}, %{kind: "run", rev: 1, bytes: 40}] = stored(a)
+    assert %{@endpoint => 5} = cursors(a)
+  end
+
+  test "a final read that cannot read a report to its end stores nothing and moves no cursor",
+       %{a: a, b: b} do
+    whole = keeper([counter(1, a, 40), counter(2, b, 900)])
+    cut = keeper([counter(1, a, 10), counter(2, b, 20)])
+    _poller = poller([endpoint(@endpoint, whole), endpoint(@cut, cut)])
+    before = cursors(a)
+    assert %{@endpoint => 2, @cut => 2} = before
+
+    Agent.update(whole, fn _pages -> pages([counter(3, a, 50)]) end)
+
+    # Its first page is answered, more follow, and the next ask fails.
+    Agent.update(cut, fn _pages ->
+      fn
+        2 -> {:ok, %{report([counter(3, a, 30)]) | next: 3}}
+        _after -> {:error, :unreachable}
+      end
+    end)
+
+    assert {:error, {:unasked, @cut, :unreachable}} = Opus.Memory.read_now(a)
+    assert cursors(a) == before
+    assert Enum.all?(stored(a) ++ stored(a, @cut), &(&1.rev == 1))
+  end
+
+  # A keeper's counters, answering each ask with those after the rev
+  # asked: a function the test may swap.
+  defp keeper(counters) do
+    id = {:keeper, System.unique_integer([:positive])}
+    start_supervised!(Supervisor.child_spec({Agent, fn -> pages(counters) end}, id: id))
+  end
+
+  defp pages(counters),
+    do: fn after_rev -> {:ok, report(Enum.filter(counters, &(&1.rev > after_rev)))} end
+
+  defp endpoint(name, keeper),
+    do: %{
+      name: name,
+      service: :runtime,
+      ask: fn after_rev -> Agent.get(keeper, & &1).(after_rev) end
+    }
+
+  # The poller under its own name, which `Opus.Memory.read_now/1` asks, once
+  # its first poll, sent at its start, has stored what each keeper counts.
+  defp poller(endpoints) do
+    poller = start_supervised!({Opus.Memory, endpoints: endpoints})
+    _state = :sys.get_state(poller)
+    poller
+  end
+
+  defp report(counters) do
+    %{
+      boot: String.duplicate("c", 32),
+      budget: 8_000_000,
+      work: 6_000_000,
+      floor: 40,
+      used: 2_000,
+      wall: :given,
+      counters: counters,
+      next: nil
+    }
+  end
+
+  defp cursors(instance) do
+    {:ok, rows} = Arca.MemoryRecord.endpoints(Prima.Actor.system(instance), 60_000)
+    Map.new(rows, &{&1.endpoint, &1.after})
+  end
+
   # A counter of `instance`'s athanor as the keeper reports it.
-  defp counter(rev, instance, bytes) do
+  defp counter(rev, instance, bytes, kind \\ "run") do
     %{
       rev: rev,
       day: Date.utc_today(),
       athanor: Wire.encode(instance, @athanor),
-      kind: "run",
+      kind: kind,
       subject: nil,
       bytes: bytes,
       mib_ms: 0,
@@ -71,8 +156,11 @@ defmodule Opus.MemoryTwoCyfrsTest do
     }
   end
 
-  defp stored(instance) do
+  defp stored(instance, endpoint \\ @endpoint) do
     {:ok, counters} = Arca.MemoryRecord.counters(Prima.Actor.system(instance))
-    Enum.filter(counters, &(&1.endpoint == @endpoint))
+
+    counters
+    |> Enum.filter(&(&1.endpoint == endpoint))
+    |> Enum.sort_by(&{&1.kind, &1.rev})
   end
 end

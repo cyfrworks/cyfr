@@ -216,6 +216,23 @@ defmodule Opus.Programs.Box do
   left, as it drains a lease no BEAM renews, and starts a key's next
   process only once the last one's place is back.
 
+  ## Draining a CYFR
+
+  A drain (`Opus.Programs.drain/2`), which a CYFR's close asks before its
+  final usage read, lets every owner of that CYFR go, whichever opening
+  held it, as a claim lost does: its holders told to stand down, the owner
+  released on the service, its lifetimes closes owed. Every close of the
+  CYFR's lifetimes still owed is sent at once, and the drain is answered
+  `:ok` only once the service has confirmed each of them, so once the box
+  holds no lifetime of the CYFR opening, given or unconfirmed; owners of
+  another CYFR are not touched. A release answered, or a status that names
+  the owner no more, is no evidence: the service drops an owner's route at
+  once while its sessions still hold their places. Any close of the CYFR's
+  answered otherwise, or not sent for want of a greeting, answers the
+  drain `{:error, :unanswered}` at once, and so does its wait running out;
+  the close stays owed and is sent again on every tick. The lifetimes a
+  box restarted inside one boot forgot are not waited for.
+
   ## A terminal's id
 
   A terminal is named by a handle of its lifetime (`terminal_id/4`): its
@@ -355,6 +372,9 @@ defmodule Opus.Programs.Box do
       open_tasks: %{},
       closing: %{},
       closed: %{},
+      # Each drain waiting for its CYFR's closes ("Draining a CYFR"):
+      # ref => %{instance, from, timer}.
+      drains: %{},
       # Lease maintenance, sent first; then syncs and status reads.
       urgent: :queue.new(),
       queue: :queue.new(),
@@ -634,6 +654,31 @@ defmodule Opus.Programs.Box do
     {:noreply, send_close(%{state | closing: closing}, lifetime)}
   end
 
+  # A drain of one CYFR ("Draining a CYFR"). It is recorded before its
+  # owners go, so a close that cannot even be sent fails it.
+  def handle_call({:drain, instance, wait_ms}, from, state) do
+    ref = make_ref()
+    timer = Process.send_after(self(), {:drain_over, ref}, wait_ms)
+    drain = %{instance: instance, from: from, timer: timer}
+    state = %{state | drains: Map.put(state.drains, ref, drain)}
+
+    keys =
+      for {key, %{instance: owner}} <- state.owners,
+          Prima.Instance.same_cyfr?(owner, instance),
+          do: key
+
+    state = Enum.reduce(keys, state, &let_go(&2, &1))
+
+    # The closes it owed before are sent now too, not at the next tick.
+    state =
+      state.closing
+      |> Map.keys()
+      |> Enum.filter(&of_cyfr?(&1, instance))
+      |> Enum.reduce(state, &send_close(&2, &1))
+
+    {:noreply, state |> settle_drains() |> dispatch()}
+  end
+
   def handle_call({:terminal_id, principal, owner, home_id}, from, state) do
     named = {principal, owner, home_id}
 
@@ -784,6 +829,15 @@ defmodule Opus.Programs.Box do
     do: {:noreply, open_deadline(state, ref)}
 
   def handle_info({:open_deadline, _ref}, state), do: {:noreply, state}
+
+  # A drain whose closes were not all confirmed within its wait.
+  def handle_info({:drain_over, ref}, state) when is_map_key(state.drains, ref) do
+    {drain, drains} = Map.pop(state.drains, ref)
+    GenServer.reply(drain.from, {:error, :unanswered})
+    {:noreply, %{state | drains: drains}}
+  end
+
+  def handle_info({:drain_over, _ref}, state), do: {:noreply, state}
 
   # A close answered lets a release it held back go.
   def handle_info({:session_closed, lifetime, result}, state),
@@ -1035,9 +1089,7 @@ defmodule Opus.Programs.Box do
   defp renew_claims(state), do: enqueue_front(state, {:claims})
 
   # The claim is no longer this opening's: its CYFR's lease went to a later
-  # opening, or the CYFR closed. The holders stand down and the owner is
-  # released on the service, whose one controller this box is; the claim's
-  # row is left as it is, the later opening's to take.
+  # opening, or the CYFR closed.
   defp stand_down(state, {_athanor, server} = key) do
     Logger.warning(
       "[Opus.Programs] the claim on #{server} is no longer this opening's; standing down"
@@ -1049,13 +1101,25 @@ defmodule Opus.Programs.Box do
           state
 
         entry ->
-          notify_holders(entry, key)
           Enum.each(entry.waiters, &GenServer.reply(&1, {:error, :claimed_elsewhere}))
+          put_owner(state, key, %{entry | waiters: []})
+      end
 
+    let_go(state, key)
+  end
+
+  # The holders stand down and the owner is released on the service, whose
+  # one controller this box is, its lifetimes left as closes owed; the
+  # claim's row is left as it is, the later opening's to take.
+  defp let_go(state, key) do
+    state =
+      case state.owners[key] do
+        nil ->
           state
-          |> put_owner(key, %{entry | waiters: []})
-          |> drop_owner(key)
-          |> pend_release(key, entry.epoch)
+
+        entry ->
+          notify_holders(entry, key)
+          state |> drop_owner(key) |> pend_release(key, entry.epoch)
       end
 
     state |> forget_claims([key]) |> enqueue_release()
@@ -2560,10 +2624,13 @@ defmodule Opus.Programs.Box do
     end
   end
 
+  # A close not confirmed: its waiters, and every drain of its CYFR, are
+  # answered so.
   defp unanswered(state, lifetime) do
     record = state.closing[lifetime]
     Enum.each(record.waiters, &GenServer.reply(&1, {:error, :unanswered}))
-    %{state | closing: Map.put(state.closing, lifetime, %{record | waiters: []})}
+    state = %{state | closing: Map.put(state.closing, lifetime, %{record | waiters: []})}
+    answer_drains(state, &of_cyfr?(lifetime, &1), {:error, :unanswered})
   end
 
   defp session_closed(state, lifetime, result) do
@@ -2577,7 +2644,7 @@ defmodule Opus.Programs.Box do
         if result == :ok do
           Enum.each(record.waiters, &GenServer.reply(&1, :ok))
           closed = Map.put(state.closed, lifetime, Process.monitor(record.holder))
-          %{state | closing: Map.delete(state.closing, lifetime), closed: closed}
+          settle_drains(%{state | closing: Map.delete(state.closing, lifetime), closed: closed})
         else
           closing = Map.put(state.closing, lifetime, %{record | inflight: nil})
           state = unanswered(%{state | closing: closing}, lifetime)
@@ -2602,6 +2669,31 @@ defmodule Opus.Programs.Box do
 
   defp retry_closing(state),
     do: Enum.reduce(Map.keys(state.closing), state, &send_close(&2, &1))
+
+  # A drain is answered `:ok` once the box holds no lifetime of its CYFR:
+  # none opening, given or still to be confirmed closed.
+  defp settle_drains(state) do
+    held =
+      Map.keys(state.sessions) ++
+        Map.keys(state.closing) ++ Enum.map(Map.values(state.opens), & &1.lifetime)
+
+    answer_drains(state, fn instance -> not Enum.any?(held, &of_cyfr?(&1, instance)) end, :ok)
+  end
+
+  defp answer_drains(state, answered?, answer) do
+    {done, drains} =
+      Map.split_with(state.drains, fn {_ref, drain} -> answered?.(drain.instance) end)
+
+    for {_ref, drain} <- done do
+      Process.cancel_timer(drain.timer)
+      GenServer.reply(drain.from, answer)
+    end
+
+    %{state | drains: drains}
+  end
+
+  defp of_cyfr?(%{athanor: athanor}, %Prima.Instance{id: id}),
+    do: match?({:ok, {^id, _athanor_id}}, Wire.decode(athanor))
 
   # ============================================================================
   # A terminal's id
