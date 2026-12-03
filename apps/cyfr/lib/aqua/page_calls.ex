@@ -21,8 +21,9 @@ defmodule Aqua.PageCalls do
   dependencies and an action among its actions, anything else refused
   as undeclared (`Prima.Refusal.undeclared/1`) before a step is recorded.
   A plain page has no manifest and so no declaration. Calls are charged
-  by the limiter a frame's are, with a frame's two settings, under a key
-  of the thread; one over it is refused `rate_limited`.
+  by the limiter a frame's are, with its CYFR's two settings for a
+  frame, under a key of the CYFR and the thread; one over it is refused
+  `rate_limited`.
 
   ## A call as a step
 
@@ -183,7 +184,7 @@ defmodule Aqua.PageCalls do
     {:ok, max} = Arca.PlatformSettings.effective(instance, "frame_invocation_max")
     {:ok, window} = Arca.PlatformSettings.effective(instance, "frame_invocation_window_ms")
 
-    case Prima.RateLimiter.check({:page_call, thread_id}, max, window) do
+    case Prima.RateLimiter.check({:page_call, instance.id, thread_id}, max, window) do
       :ok -> :ok
       {:deny, retry_after} -> {:error, Prima.Refusal.classify({:rate_limited, retry_after})}
     end

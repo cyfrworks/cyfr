@@ -64,7 +64,7 @@ defmodule Aqua.Supervisor do
         # turn at each opening (`Aqua.RunnerRecovery`), and again whenever
         # the group restarts over a fresh, empty runner supervisor. The
         # registry names each runner by its thread and each loop by the root
-        # turn it holds (`Aqua.Loop.holder/1`). Registry and the supervisor
+        # turn it holds (`Aqua.Loop.holder/2`). Registry and the supervisor
         # whose children register in it restart together; a runner's loop
         # dies with the runner.
         group(Aqua.RunnerTree, [

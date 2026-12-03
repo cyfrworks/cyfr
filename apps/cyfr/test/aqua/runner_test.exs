@@ -2206,7 +2206,7 @@ defmodule Aqua.RunnerTest do
           read,
           [:arca, :repo, :query],
           fn _event, _measured, %{source: source}, _config ->
-            if source == "turns" and Aqua.Loop.holder(id) == self() and
+            if source == "turns" and Aqua.Loop.holder(Instances.a(), id) == self() and
                  Process.put(read, true) == nil do
               send(test, {:read, self()})
               receive do: (:go -> :ok), after: (30_000 -> :ok)
@@ -2348,7 +2348,7 @@ defmodule Aqua.RunnerTest do
 
     holder = spawn(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
     assert_receive {:scripted_probe, call, _}, 60_000
-    assert Aqua.Loop.holder(turn.id) == holder
+    assert Aqua.Loop.holder(Instances.a(), turn.id) == holder
 
     {:ok, runner} = Runner.ensure(Instances.a(), thread.id, ctx.athanor_id)
 
@@ -2644,7 +2644,7 @@ defmodule Aqua.RunnerTest do
       :ok = Tape.join_threads(ctx, put, ["thr_read"])
       # It asks no model, so its brain is not described for it: with the
       # description the putting turn cached forgotten, none is asked.
-      Arca.Cache.delete_match({:model_caps, ctx.athanor_id, :_, :_, :_})
+      Arca.Cache.delete_match({ctx.instance.id, {:model_caps, ctx.athanor_id, :_, :_, :_}})
       described = Enum.count(ScriptedWorker.calls(), &(&1.input["function"] == @describe))
       call = page_call(ctx, put, "http.get", %{"url" => "https://example.test/x"})
       assert {:ok, runner} = Runner.page_call(Instances.a(), ws.id, ctx.athanor_id, call)

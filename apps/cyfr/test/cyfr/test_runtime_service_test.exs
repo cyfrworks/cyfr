@@ -182,14 +182,13 @@ defmodule Cyfr.Test.RuntimeServiceTest do
 
   # The role's own runner, ended through the route: once its process has
   # ended, the role sends it nothing, a signal asked of it says so, and the
-  # CONT registered for a test's end does nothing.
+  # CONT registered for a test's end does nothing. The runner is one at
+  # rest, fresh or kept idle: the pool stands a fresh one only on a free
+  # uid, and the tests before this one may have left every uid to a kept
+  # runner of theirs.
   test "a runner whose process has ended is sent nothing, and its CONT at a test's end does nothing" do
-    wait_until(fn ->
-      Enum.any?(RuntimeService.runners(), &(&1.state == :fresh and is_integer(&1.pid)))
-    end)
-
-    [%{id: id} | _] =
-      for %{state: :fresh, pid: pid} = r <- RuntimeService.runners(), is_integer(pid), do: r
+    wait_until(fn -> at_rest() != [] end)
+    [%{id: id} | _] = at_rest()
 
     test = self()
 
@@ -336,6 +335,14 @@ defmodule Cyfr.Test.RuntimeServiceTest do
           }
         ]
       })
+
+  # The pool's runners at rest whose process runs.
+  defp at_rest do
+    for %{state: state, pid: pid} = r <- RuntimeService.runners(),
+        state in [:fresh, :idle],
+        is_integer(pid),
+        do: r
+  end
 
   defp value(%{"route" => "runners", "value" => runners}) do
     for r <- runners do

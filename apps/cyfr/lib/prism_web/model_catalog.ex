@@ -11,11 +11,11 @@ defmodule PrismWeb.ModelCatalog do
   The catalogue is `Aqua.models/1`: each of Aqua's brains, the model
   reagents of its fixed list (`Aqua.Models`), asked for its models with
   the key the athanor bound on it. A pane asks for it on every mount — every thread
-  switch — so a run's answer is kept per athanor in `Arca.Cache` for a
+  switch — so a run's answer is kept per CYFR and athanor in `Arca.Cache` for a
   short while (`ttl_ms/0`): a hit is delivered to the caller's mailbox at
   once, with no run and no deadline armed, and a key bound or dropped in
-  the meantime is seen when the entry lapses or `forget/1` is called. A
-  run that began before a `forget/1` does not keep what it lists.
+  the meantime is seen when the entry lapses or `forget/2` is called. A
+  run that began before a `forget/2` does not keep what it lists.
   """
 
   # If a provider hangs, the picker settles on the stored model instead
@@ -24,7 +24,7 @@ defmodule PrismWeb.ModelCatalog do
 
   # Short: long enough that switching threads does not run the listing
   # again, short enough that a key bound on the Aqua page shows in the
-  # picker within the minute even where nothing calls `forget/1`.
+  # picker within the minute even where nothing calls `forget/2`.
   @ttl_ms :timer.minutes(1)
 
   # How long a forget is remembered: longer than any run of the listing
@@ -54,16 +54,17 @@ defmodule PrismWeb.ModelCatalog do
   @spec load(Sanctum.Context.t(), term()) :: :ok | :unavailable
   def load(ctx, ask \\ nil)
 
-  def load(%Sanctum.Context{athanor_id: athanor_id} = ctx, ask) when is_binary(athanor_id) do
+  def load(%Sanctum.Context{instance: instance, athanor_id: athanor_id} = ctx, ask)
+      when is_binary(athanor_id) do
     tag = CyfrWeb.ContextGuard.capture(ctx)
 
-    case Arca.Cache.get(key(athanor_id)) do
+    case Arca.Cache.get(key(instance, athanor_id)) do
       {:ok, result} ->
         send(self(), answer(tag, ask, {:ok, result}))
         :ok
 
       :miss ->
-        if Opus.available?(), do: run(ctx, athanor_id, tag, ask), else: :unavailable
+        if Opus.available?(), do: run(ctx, tag, ask), else: :unavailable
     end
   end
 
@@ -75,15 +76,15 @@ defmodule PrismWeb.ModelCatalog do
   defp answer(tag, nil, result), do: {:list_models_result, tag, result}
   defp answer(tag, ask, result), do: {:list_models_result, tag, ask, result}
 
-  defp run(ctx, athanor_id, tag, ask) do
+  defp run(%Sanctum.Context{instance: instance, athanor_id: athanor_id} = ctx, tag, ask) do
     lv = self()
     logger_metadata = Prima.LoggerContext.capture()
-    began = began(athanor_id)
+    began = began(instance, athanor_id)
 
     Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
       Prima.LoggerContext.restore(logger_metadata)
       result = Aqua.models(ctx)
-      with {:ok, catalogue} <- result, do: remember(athanor_id, catalogue, began)
+      with {:ok, catalogue} <- result, do: remember(instance, athanor_id, catalogue, began)
       send(lv, answer(tag, ask, result))
     end)
 
@@ -92,38 +93,43 @@ defmodule PrismWeb.ModelCatalog do
   end
 
   @doc """
-  What a run takes as it begins, for `remember/3`: the mark of the last
-  `forget/1` of `athanor_id`.
+  What a run takes as it begins, for `remember/4`: the mark of the last
+  `forget/2` of `instance`'s `athanor_id`.
   """
-  @spec began(String.t()) :: term()
-  def began(athanor_id) when is_binary(athanor_id), do: Arca.Cache.get(forgotten(athanor_id))
+  @spec began(Prima.Instance.t(), String.t()) :: term()
+  def began(%Prima.Instance{} = instance, athanor_id) when is_binary(athanor_id),
+    do: Arca.Cache.get(forgotten(instance, athanor_id))
 
   @doc """
-  Keep what a run answered for `athanor_id`, as the next `load/1` will
-  read it. With `began` (`began/1`, taken as the run began), it is kept
-  only when no `forget/1` came since: a key bound or replaced while the
-  run was out makes its listing the old key's.
+  Keep what a run answered for `instance`'s `athanor_id`, as the next
+  `load/1` will read it. With `began` (`began/2`, taken as the run
+  began), it is kept only when no `forget/2` came since: a key bound or
+  replaced while the run was out makes its listing the old key's.
   """
-  @spec remember(String.t(), term()) :: :ok
-  def remember(athanor_id, catalogue) when is_binary(athanor_id) do
-    Arca.Cache.put(key(athanor_id), catalogue, @ttl_ms)
+  @spec remember(Prima.Instance.t(), String.t(), term()) :: :ok
+  def remember(%Prima.Instance{} = instance, athanor_id, catalogue) when is_binary(athanor_id) do
+    Arca.Cache.put(key(instance, athanor_id), catalogue, @ttl_ms)
     :ok
   end
 
-  @spec remember(String.t(), term(), term()) :: :ok
-  def remember(athanor_id, catalogue, began) when is_binary(athanor_id) do
-    if began(athanor_id) == began, do: remember(athanor_id, catalogue), else: :ok
+  @spec remember(Prima.Instance.t(), String.t(), term(), term()) :: :ok
+  def remember(%Prima.Instance{} = instance, athanor_id, catalogue, began)
+      when is_binary(athanor_id) do
+    if began(instance, athanor_id) == began,
+      do: remember(instance, athanor_id, catalogue),
+      else: :ok
   end
 
   @doc """
-  Drop the kept catalogue — a key was bound, replaced or removed; the next
-  `load/1` runs, and a run already out does not keep what it lists
-  (`remember/3`).
+  Drop `instance`'s kept catalogue of `athanor_id` — a key was bound,
+  replaced or removed; the next `load/1` there runs, and a run already out
+  does not keep what it lists (`remember/4`).
   """
-  @spec forget(String.t()) :: :ok
-  def forget(athanor_id) when is_binary(athanor_id) do
-    Arca.Cache.put(forgotten(athanor_id), System.unique_integer([:monotonic]), @forgotten_ms)
-    Arca.Cache.invalidate(key(athanor_id))
+  @spec forget(Prima.Instance.t(), String.t()) :: :ok
+  def forget(%Prima.Instance{} = instance, athanor_id) when is_binary(athanor_id) do
+    mark = System.unique_integer([:monotonic])
+    Arca.Cache.put(forgotten(instance, athanor_id), mark, @forgotten_ms)
+    Arca.Cache.invalidate(key(instance, athanor_id))
     :ok
   end
 
@@ -160,6 +166,9 @@ defmodule PrismWeb.ModelCatalog do
 
   # Spelled here rather than in `Arca.Cache.Keys`: the entry is the
   # console's own read-through, nothing else reads or sweeps it by shape.
-  defp key(athanor_id), do: {:model_catalog, athanor_id}
-  defp forgotten(athanor_id), do: {:model_catalog_forgotten, athanor_id}
+  # Under the CYFR's id: two CYFRs hold athanors of one id.
+  defp key(%Prima.Instance{id: id}, athanor_id), do: {id, {:model_catalog, athanor_id}}
+
+  defp forgotten(%Prima.Instance{id: id}, athanor_id),
+    do: {id, {:model_catalog_forgotten, athanor_id}}
 end

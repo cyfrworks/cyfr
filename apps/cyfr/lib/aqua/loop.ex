@@ -85,7 +85,8 @@ defmodule Aqua.Loop do
   alias Aqua.{Reader, Tape}
   alias Sanctum.Context
 
-  # A root turn's holder on this boot registers here (`holder/1`).
+  # A root turn's holder on this boot registers here under its CYFR's id
+  # and the turn's (`holder/2`): two CYFRs' turns of one id are two holds.
   @holders Aqua.RunnerRegistry
   # The source every turn of the crew claims its root under, Aqua's and
   # each crew member's alike: the crew's one grant (`Compendium.AgentSource`).
@@ -156,7 +157,7 @@ defmodule Aqua.Loop do
   outcome but a pause: `{:unwritten, result}` is an end that could not be
   written, which its caller settles as a loop's that died. A turn another
   process on this boot holds is
-  refused `{:error, :held}` before anything is read (`holder/1`).
+  refused `{:error, :held}` before anything is read (`holder/2`).
   """
   @spec run(keyword()) :: result() | {:error, term()}
   def run(opts) do
@@ -358,7 +359,7 @@ defmodule Aqua.Loop do
   turn whose successor attempt a takeover already opened. `opts`: `:ctx`,
   `:turn_id`, `:mode`. Open steps are settled before the loop goes on. A
   turn another process on this boot holds is refused `{:error, :held}`
-  before anything is read (`holder/1`).
+  before anything is read (`holder/2`).
   """
   @spec run_nested(keyword()) :: result() | {:error, term()}
   def run_nested(opts) do
@@ -410,14 +411,15 @@ defmodule Aqua.Loop do
   end
 
   @doc """
-  The process on this boot that holds the root turn `turn_id`, or nil. A
+  The process on this boot that holds `instance`'s root turn `turn_id`,
+  or nil; a turn of the same id in another CYFR is never answered. A
   loop holds its turn from the moment `run/1` or `run_nested/1` is entered
   until it returns or its process ends; the pid answered may already be
   exiting, and a monitor on it says when it has.
   """
-  @spec holder(String.t()) :: pid() | nil
-  def holder(turn_id) when is_binary(turn_id) do
-    case Registry.lookup(@holders, {:turn, turn_id}) do
+  @spec holder(Prima.Instance.t(), String.t()) :: pid() | nil
+  def holder(%Prima.Instance{} = instance, turn_id) when is_binary(turn_id) do
+    case Registry.lookup(@holders, held(instance, turn_id)) do
       [{pid, _}] -> pid
       [] -> nil
     end
@@ -428,15 +430,15 @@ defmodule Aqua.Loop do
   # registration holds the turn's harness once one is open (`Aqua.Harness`),
   # which lives while this loop holds the turn: it is stopped before the
   # loop returns, and one whose loop died stops by itself.
-  defp hold(%Context{}, turn_id, fun) do
-    key = {:turn, turn_id}
+  defp hold(%Context{instance: instance}, turn_id, fun) do
+    key = held(instance, turn_id)
 
     case Registry.register(@holders, key, nil) do
       {:ok, _} ->
         try do
           fun.()
         after
-          :ok = stop_harness(turn_id)
+          :ok = stop_harness(instance, turn_id)
           Registry.unregister(@holders, key)
         end
 
@@ -445,9 +447,11 @@ defmodule Aqua.Loop do
     end
   end
 
+  defp held(%Prima.Instance{id: id}, turn_id), do: {:turn, id, turn_id}
+
   # The harness this process holds for `turn_id`, if one is open.
-  defp held_harness(turn_id) do
-    case Registry.lookup(@holders, {:turn, turn_id}) do
+  defp held_harness(instance, turn_id) do
+    case Registry.lookup(@holders, held(instance, turn_id)) do
       [{_pid, {module, handle}}] -> {module, handle}
       _none -> nil
     end
@@ -455,8 +459,8 @@ defmodule Aqua.Loop do
 
   # The turn's harness on this boot is stopped (`c:Aqua.Harness.stop/1`):
   # its session is closed, its writes first.
-  defp stop_harness(turn_id) do
-    case held_harness(turn_id) do
+  defp stop_harness(instance, turn_id) do
+    case held_harness(instance, turn_id) do
       {module, handle} -> module.stop(handle)
       nil -> :ok
     end
@@ -499,11 +503,11 @@ defmodule Aqua.Loop do
 
   def abort(%Context{} = ctx, turn, reason, stop, activation) when is_function(stop, 0) do
     guest = Context.enter_guest(ctx)
-    holder = holder(turn.id)
+    holder = holder(ctx.instance, turn.id)
 
     with :ok <- acting(ctx, activation),
          {:ok, superseded} <- Tape.supersede(guest, turn),
-         :ok <- stop_harness(turn.id),
+         :ok <- stop_harness(ctx.instance, turn.id),
          :ok <- stop_aborted(stop, holder),
          :ok <- acting(ctx, activation),
          :ok <- settle_aborted(ctx, superseded, reason, activation),
@@ -524,8 +528,8 @@ defmodule Aqua.Loop do
   @spec abort_ended(Context.t(), String.t(), [map()], (-> term())) :: :ok | {:error, term()}
   def abort_ended(%Context{} = ctx, turn_id, steps, stop \\ fn -> :ok end)
       when is_binary(turn_id) and is_list(steps) and is_function(stop, 0) do
-    with :ok <- stop_harness(turn_id),
-         :ok <- stop_aborted(stop, holder(turn_id)) do
+    with :ok <- stop_harness(ctx.instance, turn_id),
+         :ok <- stop_aborted(stop, holder(ctx.instance, turn_id)) do
       Enum.reduce(steps, :ok, fn step, result ->
         case cancel_dispatched(ctx, %{id: turn_id}, step) do
           :ok -> result
@@ -1058,7 +1062,11 @@ defmodule Aqua.Loop do
   @spec take_open(State.t(), module(), term()) ::
           {:ok, State.t()} | {:end, State.t(), Aqua.Harness.finish()} | {:error, term()}
   def take_open(%State{} = state, module, {:ok, handle, facts}) do
-    {_, _} = Registry.update_value(@holders, {:turn, state.turn.id}, fn _ -> {module, handle} end)
+    {_, _} =
+      Registry.update_value(@holders, held(ctx(state).instance, state.turn.id), fn _ ->
+        {module, handle}
+      end)
+
     {:ok, %{state | harness: {module, handle}, watch: Process.monitor(handle), facts: facts}}
   end
 
@@ -2143,7 +2151,7 @@ defmodule Aqua.Loop do
   # The turn's harness is stopped first: a call it runs is stopped and its
   # step closed before the pause is written (`c:Aqua.Harness.stop/1`).
   defp stop_uncertain(%State{} = state, step, reason, rest) do
-    :ok = stop_harness(state.turn.id)
+    :ok = stop_harness(ctx(state).instance, state.turn.id)
 
     case pause_uncertain(state, step, reason) do
       {:ok, state} ->
