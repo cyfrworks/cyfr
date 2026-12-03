@@ -203,7 +203,22 @@ defmodule Enterprise.Test.Hosting do
 
   # Every opening of a CYFR whose database lies under `data_root`, stopped
   # as the server's stop stops it.
+  # An opening the tree's Waker asked for just before the tree stopped is
+  # decided in the core's opener, outside the tree, and would start its
+  # owner after this list was read, making the file afresh in the folder
+  # being removed. Each decision under way is awaited first: it ends once
+  # its owner is registered, so the list below holds it.
   defp stop_openings(data_root) do
+    for {_id, {decision, _waiting}} <- :sys.get_state(Cyfr.Instances.Opener) do
+      ref = Process.monitor(decision)
+
+      receive do
+        {:DOWN, ^ref, :process, ^decision, _reason} -> :ok
+      after
+        30_000 -> raise "an opening decided at the test's exit did not end in 30 s"
+      end
+    end
+
     root = Path.split(Path.expand(data_root))
 
     for {_id, owner, %{places: places}} <- Cyfr.Instances.Registry.live(:owner),
