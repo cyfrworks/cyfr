@@ -1574,19 +1574,33 @@ defmodule Cyfr.InstancesCloseTest do
         # A caller with the default joins that opening and gets its answer.
         assert Instances.open(a_description) == {:ok, opened}
 
+        # The scheduler has armed this opening's timer: an opening killed
+        # while the shared scheduler still loads its schedules is another
+        # case than this one's.
+        Wait.wait_until(
+          fn -> match?({_timer, _armed_for, ^opened}, timer(ctx, opened)) end,
+          5_000,
+          "A's schedule armed for its opening"
+        )
+
         {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
         ref = Process.monitor(owner)
         Process.exit(owner, :kill)
         assert_receive {:DOWN, ^ref, :process, ^owner, :killed}, 5_000
 
+        # Its gate goes with the rest of its opening, a moment after.
         Wait.wait_until(
-          fn -> Openings.lookup({:owner, a.id}) == :error end,
+          fn -> Openings.lookup({:owner, a.id}) == :error and Instances.fetch(a.id) == :error end,
           5_000,
-          "A's ended owner gone from the registry"
+          "A's ended opening gone"
         )
-
-        assert Instances.fetch(a.id) == :error
       end
+
+      # Nothing opens A again by itself.
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      id = a.id
+      refute_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: %Instance{id: ^id}}, 1_000
+      assert Openings.lookup({:owner, a.id}) == :error
 
       assert DynamicSupervisor.which_children(owners)
              |> Enum.map(fn {_id, pid, _type, _modules} -> pid end)
