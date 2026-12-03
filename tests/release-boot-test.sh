@@ -5,7 +5,10 @@
 # The release proofs' shared plumbing, against stand-ins: no release is
 # built and no browser runs. The reuse of a built release
 # (tests/release-boot/release.sh `release_build`, RELEASE_BOOT_SKIP_BUILD=1)
-# against a git tree of the test's own; the readiness window of
+# against a git tree of the test's own; the inspection that a release
+# holds nothing of the hosting application (`release_zone_free`) against
+# a stand-in release, clean and with each kind of trace planted; the
+# readiness window of
 # `server_start` against a listener that accepts and never answers, and
 # the redaction of the boot log it prints; a cell's directory, which runs
 # while its server does; a cell's deployment file from
@@ -142,6 +145,7 @@ case "$1" in
   record) release_source >"$BUILD_PATH/release-source" ;;
   reuse) RELEASE_BOOT_SKIP_BUILD=1 release_build ;;
   build) PATH="$DRIVE_SCRATCH/bin:$PATH" release_build ;;
+  zone-free) release_zone_free "$2" ;;
   start)
     READY_TIMEOUT="$2"
     server_start "$DRIVE_SCRATCH/cell"
@@ -311,6 +315,57 @@ for f in "$static/robots.txt.gz" "$digested" "$digested.gz"; do [ -f "$tree/$f" 
 reused "the release whose build wrote its digested copies and .gz"
 unbuilt
 pass "a build that writes digested copies and .gz into the ignored paths is recorded and reused"
+
+# --- nothing of the hosting application in the release -----------------------
+
+# A release as `mix release cyfr` lays one out, in the parts the
+# inspection reads, and the time zone data, third-party text that names
+# a town called Enterprise.
+clean="$scratch/zone/clean"
+mkdir -p "$clean/bin" "$clean/releases/1.0.0" "$clean/lib/cyfr-1.0.0/priv/static/assets" \
+  "$clean/lib/arca-1.0.0/ebin" "$clean/lib/tz-0.28.4/priv/tzdata"
+printf '#!/bin/sh\nRELEASE_NAME=cyfr\n' >"$clean/bin/cyfr"
+printf '%s\n' '{release,{"cyfr","1.0.0"},{erts,"17.1.1"},[{kernel,"11.0.4",permanent},{cyfr,"1.0.0",permanent}]}.' \
+  >"$clean/releases/1.0.0/cyfr.rel"
+printf '%s\n' "[{elixir,[{config_provider_init,#{providers => [{'Elixir.Config.Reader',[]}]}}]}]." \
+  >"$clean/releases/1.0.0/sys.config"
+printf 'export RELEASE_NODE=cyfr\n' >"$clean/releases/1.0.0/env.sh"
+printf -- '-sname cyfr\n' >"$clean/releases/1.0.0/vm.args"
+printf 'console.log("cyfr")\n' >"$clean/lib/cyfr-1.0.0/priv/static/assets/app.js"
+printf 'Rule Enterprise 1943 only - Mar 1 0:00 1:00 D\n' >"$clean/lib/tz-0.28.4/priv/tzdata/northamerica"
+zone_free() { status_of drive zone-free "$1"; }
+
+[ "$(zone_free "$clean")" = 0 ] || { cat "$scratch/out" >&2; fail "a release holding nothing of the hosting application was refused"; }
+pass "a release with no word of the hosting application in its boot configuration or assets, the time zone data's town aside, holds nothing of it"
+
+# Each case: what is planted in a copy of the clean release (a path under
+# it and the line a file there gains, or none for a directory), then what
+# the refusal names.
+while IFS='|' read -r case path line named; do
+  planted="$scratch/zone/planted"
+  rm -rf "$planted"
+  cp -R "$clean" "$planted"
+  if [ -z "$line" ]; then mkdir -p "$planted/$path"; else printf '%s\n' "$line" >>"$planted/$path"; fi
+  [ "$(zone_free "$planted")" = 1 ] || { cat "$scratch/out" >&2; fail "the release with $case was not refused"; }
+  has "holds the hosting application's: $named $planted/$path" "the refusal of $case names it"
+  pass "a release with $case is refused, naming it"
+done <<'CASES'
+the hosting application's library|lib/enterprise-1.0.0||a library:
+its application in the .rel|releases/1.0.0/cyfr.rel|{enterprise,"1.0.0",permanent}|the boot configuration:
+its config provider in sys.config|releases/1.0.0/sys.config|%% 'Elixir.Enterprise.Hosting.ConfigProvider'|the boot configuration:
+its name in env.sh, in capitals|releases/1.0.0/env.sh|export RELEASE_NAME=CYFR_ENTERPRISE|the boot configuration:
+its name in the release's command|bin/cyfr|# cyfr_enterprise|the boot configuration:
+an asset of its name|lib/cyfr-1.0.0/priv/static/assets/enterprise-0123abcd.js|console.log("hosting")|an asset path:
+an asset built from its sources|lib/cyfr-1.0.0/priv/static/assets/app.js|//# sources: ../../../enterprise/assets/hosting.js|an asset:
+CASES
+
+planted="$scratch/zone/planted"
+rm -rf "$planted"
+cp -R "$clean" "$planted"
+rm -rf "$planted/lib/cyfr-1.0.0"
+[ "$(zone_free "$planted")" = 1 ] || { cat "$scratch/out" >&2; fail "a release with no core assets to read was not refused"; }
+has "holds no one lib/cyfr-*/priv/static" "the refusal of a release with no core assets names what it lacks"
+pass "a release whose core assets are not there is refused, not passed unread"
 
 # --- the readiness window ------------------------------------------------------
 

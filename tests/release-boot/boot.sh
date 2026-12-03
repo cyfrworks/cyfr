@@ -4,7 +4,10 @@
 #
 # The `cyfr` release, built as `Dockerfile` builds it (MIX_ENV=prod,
 # `mix release cyfr`), booted against a FRESH SQLite database file
-# (tests/release-boot/release.sh). Six cases, in order:
+# (tests/release-boot/release.sh). The built release first holds nothing
+# of the hosting application (release.sh `release_zone_free`); the
+# workflow builds it from a tree without apps/enterprise, as the public
+# image's build context is. Six cases, in order:
 #
 #   boots    the deployment file `cyfr init` writes, no browser address — the
 #            stack's keys, the empty CORS allowlist, authentication
@@ -289,6 +292,10 @@ log_tail() {
 }
 
 release_build
+
+step "the release holds nothing of the hosting application"
+release_zone_free "$REL"
+echo "no enterprise library, and the word in no boot configuration file and no asset of the core's"
 
 # ---------------------------------------------------------------------------
 # Case 1: a fresh database, migrated by the boot, answering its health check

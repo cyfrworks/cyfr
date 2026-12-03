@@ -108,17 +108,7 @@ release_build() {
     rm -f "$BUILD_PATH/release-source"
     before="$(release_source)" ||
       fail "the checkout's tree could not be read before the release built"
-    (
-      cd "$ROOT" || exit 1
-      export MIX_ENV=prod MIX_BUILD_PATH="$BUILD_PATH"
-      mix deps.get --only prod &&
-        scripts/fetch-prebuilt-binaries.sh &&
-        mix compile &&
-        scripts/fetch-prebuilt-binaries.sh --tailwind &&
-        mix assets.deploy &&
-        mix release cyfr --overwrite
-    ) || fail "the release did not build"
-    [ -x "$REL/bin/cyfr" ] || fail "no release at $REL/bin/cyfr"
+    release_assemble cyfr
     after="$(release_source)" ||
       fail "the checkout's tree could not be read after the release built"
     [ "$before" = "$after" ] ||
@@ -127,6 +117,56 @@ release_build() {
       mv "$BUILD_PATH/release-source.part" "$BUILD_PATH/release-source" ||
       fail "the release's source could not be recorded"
   fi
+}
+
+# Release `$1` of the root mix.exs, assembled into $BUILD_PATH/rel/$1 as
+# the image's builder stage assembles one: MIX_ENV=prod, the prod deps and
+# their prebuilt binaries, the compile, the digested assets, the release.
+release_assemble() {
+  local name="$1"
+  (
+    cd "$ROOT" || exit 1
+    export MIX_ENV=prod MIX_BUILD_PATH="$BUILD_PATH"
+    mix deps.get --only prod &&
+      scripts/fetch-prebuilt-binaries.sh &&
+      mix compile &&
+      scripts/fetch-prebuilt-binaries.sh --tailwind &&
+      mix assets.deploy &&
+      mix release "$name" --overwrite
+  ) || fail "the $name release did not build"
+  [ -x "$BUILD_PATH/rel/$name/bin/$name" ] || fail "no release at $BUILD_PATH/rel/$name/bin/$name"
+}
+
+# The release at `$1` holds nothing of the hosting application
+# (apps/enterprise, the source-available zone), which the public image's
+# release must not carry: no `enterprise-*` library under lib/, and the word
+# `enterprise`, in any case, in no text file of its boot configuration
+# (releases/ and bin/: the .rel, the boot scripts, sys.config with the
+# config providers Mix stores, vm.args, env.sh, runtime.exs) and in no
+# path or text file of the core's digested assets
+# (lib/cyfr-*/priv/static). Mix writes the boot configuration from the
+# release's definition and the core's config alone, and the assets are
+# the core's, so the word there is the zone's; the one third-party text a
+# release holds that names it, the time zone data, lies elsewhere. Each
+# finding is named.
+release_zone_free() {
+  local rel="$1" static found
+  local -a statics=()
+  [ -d "$rel/releases" ] && [ -d "$rel/bin" ] || fail "no release at $rel: it has no releases/ or bin/"
+  statics=("$rel"/lib/cyfr-*/priv/static)
+  [ "${#statics[@]}" -eq 1 ] && [ -d "${statics[0]}" ] ||
+    fail "the release at $rel holds no one lib/cyfr-*/priv/static, the core's assets"
+  static="${statics[0]}"
+  # grep answers 1 for no match, which is the clean release's answer, and
+  # 2 for a file it could not read.
+  found="$(
+    set -o pipefail
+    find "$rel/lib" -mindepth 1 -maxdepth 1 -iname 'enterprise-*' | sed 's/^/a library: /' &&
+      { grep -rIli enterprise "$rel/releases" "$rel/bin" || [ $? -eq 1 ]; } | sed 's/^/the boot configuration: /' &&
+      find "$static" -iname '*enterprise*' | sed 's/^/an asset path: /' &&
+      { grep -rIli enterprise "$static" || [ $? -eq 1 ]; } | sed 's/^/an asset: /'
+  )" || fail "the release at $rel could not be read"
+  [ -z "$found" ] || fail "the release at $rel holds the hosting application's: $(printf '%s\n' "$found" | sort -u | paste -sd ';' - | sed 's/;/; /g')"
 }
 
 # The tree the checkout holds, as two lines: `head=` the commit HEAD
