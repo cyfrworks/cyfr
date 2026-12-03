@@ -74,6 +74,15 @@ defmodule Compendium.Provisioning do
   manifest. A pull runs beside the attempt rather than inside it, so it is
   started and stopped by the athanor's claim
   (`Sanctum.Provisioning.bounded_work/3`) and never outlives it.
+
+  ## A close during a fill
+
+  A background fill holds a ticket of its opening for its whole attempt,
+  so an idle close of that opening answers busy while it runs. An
+  operator's close ends it (`quiesce/1`): each of that opening's fill
+  tasks is killed where it stands, its claim's keeper gives the athanor
+  back once the attempt's pull has stopped, and the next opening's first
+  need fills the athanor again.
   """
 
   use Prima.InstanceParticipant
@@ -153,12 +162,15 @@ defmodule Compendium.Provisioning do
   # (`Cyfr.Instances.Gate.held/2`). Elsewhere, or refused the ticket while
   # the CYFR closes, it does not run, and the next read on a holder asks
   # again. `not_started` runs when the work will not: what a caller took
-  # for it beforehand is given back.
+  # for it beforehand is given back. The task names its opening in its
+  # label before it asks for the ticket, so an operator's close finds
+  # every task that may hold one (`quiesce/1`).
   defp background(instance, fun, not_started \\ fn -> :ok end) do
     if Arca.ControlPlane.held?(instance) do
       logger_metadata = Prima.LoggerContext.capture()
 
       task_fun = fn ->
+        Process.set_label({__MODULE__, :fill, instance})
         Prima.LoggerContext.restore(logger_metadata)
 
         with {:error, _closing_or_closed} <- Cyfr.Instances.Gate.held(instance, fun),
@@ -190,6 +202,37 @@ defmodule Compendium.Provisioning do
     Task.Supervisor.start_child(Compendium.ProvisioningSupervisor, task_fun)
   catch
     :exit, reason -> {:error, {:supervisor_down, reason}}
+  end
+
+  @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), kill each of its background fill tasks
+  where it stands, and answer once every one has ended. Each ticket goes
+  back by its holder's exit; the claim's keeper stops the attempt's pull
+  and then gives the athanor back, which the close waits for as the
+  keeper's outstanding work (`Sanctum.Outstanding`). A fill of another
+  opening of the CYFR, or of another CYFR, runs on.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{} = instance) do
+    killed =
+      for pid <- fill_tasks(),
+          {__MODULE__, :fill, held} <- [:proc_lib.get_label(pid)],
+          Prima.Instance.same?(held, instance) do
+        ref = Process.monitor(pid)
+        Process.exit(pid, :kill)
+        {pid, ref}
+      end
+
+    for {pid, ref} <- killed, do: receive(do: ({:DOWN, ^ref, :process, ^pid, _} -> :ok))
+    :ok
+  end
+
+  defp fill_tasks do
+    Task.Supervisor.children(Compendium.ProvisioningSupervisor)
+  catch
+    # A supervisor not yet started or already gone runs no fill.
+    :exit, _reason -> []
   end
 
   @doc """
