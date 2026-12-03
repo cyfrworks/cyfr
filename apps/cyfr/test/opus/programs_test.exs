@@ -1087,7 +1087,7 @@ defmodule Opus.ProgramsTest do
         controller = supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
         await_idle(controller)
         for _ <- 1..3, do: tick(controller)
-        assert Programs.hold(owner) == {:error, :backends_unavailable}
+        assert named_hold(owner) == {:error, :backends_unavailable}
         assert %{boot: nil, generation_refused: true} = await_idle(controller)
         controller
       end)
@@ -1103,6 +1103,10 @@ defmodule Opus.ProgramsTest do
     assert_receive {:control, "hello", %{"g" => 1}, %{boot: "-"}}, 2_000
     assert %{boot: "bb_second", generation_refused: false} = await_idle(controller)
   end
+
+  # A hold's answer with its grant named, never shown: a grant carries
+  # the owner's key, which a failing assertion would print.
+  defp named_hold(owner), do: with({:ok, _grant} <- Programs.hold(owner), do: :granted)
 
   # The start options of every box in the boot's census.
   defp box_starts(census) do
@@ -1120,7 +1124,7 @@ defmodule Opus.ProgramsTest do
     Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
 
     answer =
-      Programs.hold(%{
+      named_hold(%{
         instance: ctx.instance,
         athanor_id: ctx.athanor_id,
         server_id: row.id,
