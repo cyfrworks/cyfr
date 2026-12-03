@@ -2263,7 +2263,7 @@ defmodule Opus.Programs.Box do
   defp settle_job(state, {:homes}, spec, result) do
     answer =
       case result do
-        {:http, 200, _boot, %{homes: homes}} -> {:ok, Enum.map(homes, & &1.home_id)}
+        {:http, 200, _boot, %{homes: homes}} -> {:ok, homes}
         _failed -> {:error, refusal(result)}
       end
 

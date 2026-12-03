@@ -25,10 +25,10 @@ defmodule Opus.Programs.RealRoleTest do
      it, the reconciler's sweep (`Emissary.External.Reconciler.sweep_homes/0`)
      leaves B's folder of the same local id, and its retire of A's folder
      records nothing in the host's ledger. That the retire lands is its
-     own case, skipped until the sweep names the athanor the keeper holds
-     the folder in: a row deleted through the product has its folder
-     retired at once under its own athanor, and the sweep is the backstop
-     for one whose retire never landed.
+     own case: the sweep retires the folder under the athanor the role
+     names for it, whose disk holds it. A row deleted through the product
+     has its folder retired at once under its own athanor, and the sweep
+     is the backstop for one whose retire never landed.
   4. Removal and the ledger: the host's ledger holds an entry for each
      CYFR's athanor once its owner is held; `remove_disk` of A's archived
      person, answered `removed` by the role, takes A's entry out and
@@ -293,11 +293,6 @@ defmodule Opus.Programs.RealRoleTest do
     assert written_since(host_state, a.instance, run_started) == []
   end
 
-  @tag skip:
-         "the sweep does not retire a kept folder whose retire at its row's deletion never landed: it names no athanor the keeper accepts",
-       owner: "moonmoon69",
-       expires: "2026-12-17",
-       covered_by: "apps/cyfr/test/opus/programs_mounts_test.exs"
   test "the sweep retires a kept folder whose row went with no word of it, and leaves the neighbour's of the same local id",
        ctx do
     %{a: a, b: b, url: url, host_state: host_state} = ctx
