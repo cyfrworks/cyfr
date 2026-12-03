@@ -38,11 +38,24 @@ defmodule Enterprise.Hosting.Index do
 
   ## Open claims
 
-  An opener claims a row before it opens it (`claim_open/1`), monitored,
-  and releases it after (`release_open/1`); its death releases it.
+  An opener claims a row before it opens it (`claim_open/1`) and releases
+  it after (`release_open/1`); its death releases it.
   `transition(id, :removing, _)` from any other state is refused
   `:opening` while a claim on the id is held, and `await_openings/2`
-  answers once every claim held at its call is released.
+  answers once every claim held at its call is released. A claim is the
+  claimant's entry in a registry the application starts outside the
+  hosting tree (`registries/0`), so it outlives a restart of the index:
+  an opening a request began under the index before is still held, and
+  waited for, under the index after.
+
+  ## Command claims
+
+  An operator's command holds its CYFR's command claim while it runs
+  (`claim_command/1`), the running process's entry in a registry of one
+  entry an id: one command of `Enterprise.Hosting.Operator` runs on a CYFR
+  at a time, and a second is refused `:command_under_way`. The claim
+  ends with its process, which the hosting tree owns
+  (`Enterprise.Hosting.Commands`).
 
   ## Published
 
@@ -62,6 +75,8 @@ defmodule Enterprise.Hosting.Index do
   @rows Enterprise.Hosting.Index.Rows
   @hosts Enterprise.Hosting.Index.Hosts
   @subscribers Enterprise.Hosting.Index.Subscribers
+  @claims Enterprise.Hosting.Index.Claims
+  @command_claims Enterprise.Hosting.Index.CommandClaims
 
   # The edges a caller asks for, each with the changes it forces over the
   # caller's.
@@ -106,13 +121,20 @@ defmodule Enterprise.Hosting.Index do
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @doc """
-  The child spec of the subscribers' registry (`subscribe/0`), started by
-  the application outside the hosting tree: a subscriber is linked to it,
-  and outlives every restart of the tree.
+  The child specs of the index's registries, started by the application
+  outside the hosting tree, so each outlives every restart of the tree:
+  the subscribers' (`subscribe/0`), the open claims' (`claim_open/1`) and
+  the command claims' (`claim_command/1`). An entry ends with its process.
   """
-  @spec subscribers_spec() :: Supervisor.child_spec()
-  def subscribers_spec,
-    do: Supervisor.child_spec({Registry, keys: :duplicate, name: @subscribers}, id: @subscribers)
+  @spec registries() :: [Supervisor.child_spec()]
+  def registries,
+    do: [
+      Supervisor.child_spec({Registry, keys: :duplicate, name: @subscribers}, id: @subscribers),
+      Supervisor.child_spec({Registry, keys: :duplicate, name: @claims}, id: @claims),
+      Supervisor.child_spec({Registry, keys: :unique, name: @command_claims},
+        id: @command_claims
+      )
+    ]
 
   # ── reads ────────────────────────────────────────────────────────────
 
@@ -245,16 +267,50 @@ defmodule Enterprise.Hosting.Index do
   def mark_recovered(id) when is_binary(id), do: GenServer.call(__MODULE__, {:mark_recovered, id})
 
   @doc """
-  Claim the row of `id` for an opening by the calling process, which is
-  monitored: `:unknown` with no row, `:unavailable` for a row in
-  `:creating`, `:removing` or `:failed` or not yet recovered.
+  Claim the row of `id` for an opening by the calling process, until it
+  releases the claim or exits: `:unknown` with no row, `:unavailable` for
+  a row in `:creating`, `:removing` or `:failed` or not yet recovered.
+
+  The claim is entered before the index judges the row, so a removal the
+  index commits after this call's judgement finds it held, and one it
+  committed before is the row this call judges.
   """
   @spec claim_open(Prima.Instance.id()) :: {:ok, Row.t()} | {:error, :unknown | :unavailable}
-  def claim_open(id) when is_binary(id), do: GenServer.call(__MODULE__, {:claim_open, id})
+  def claim_open(id) when is_binary(id) do
+    {:ok, _registry} = Registry.register(@claims, id, nil)
 
-  @doc "Release one claim on `id` the calling process holds."
+    case GenServer.call(__MODULE__, {:claim_open, id}) do
+      {:ok, row} ->
+        {:ok, row}
+
+      {:error, _refused} = refused ->
+        :ok = Registry.unregister(@claims, id)
+        refused
+    end
+  end
+
+  @doc """
+  Release the calling process's claim on `id`. The index has applied
+  every event published before this call when it answers, so an opening
+  that has returned finds its row as its events left it.
+  """
   @spec release_open(Prima.Instance.id()) :: :ok
-  def release_open(id) when is_binary(id), do: GenServer.call(__MODULE__, {:release_open, id})
+  def release_open(id) when is_binary(id) do
+    :ok = Registry.unregister(@claims, id)
+    GenServer.call(__MODULE__, {:released, id, self()})
+  end
+
+  @doc """
+  Hold the command claim of `id` for the calling process until it exits:
+  `{:error, :command_under_way}` while another process holds it.
+  """
+  @spec claim_command(Prima.Instance.id()) :: :ok | {:error, :command_under_way}
+  def claim_command(id) when is_binary(id) do
+    case Registry.register(@command_claims, id, nil) do
+      {:ok, _registry} -> :ok
+      {:error, {:already_registered, _holder}} -> {:error, :command_under_way}
+    end
+  end
 
   @doc "Answer once every claim on `id` held at this call is released, or after `timeout` ms."
   @spec await_openings(Prima.Instance.id(), non_neg_integer()) :: :ok | {:error, :timeout}
@@ -326,7 +382,7 @@ defmodule Enterprise.Hosting.Index do
 
     bring_to_live()
     :ets.insert(@rows, {:ready})
-    {:ok, %{claims: %{}, waiters: %{}}}
+    {:ok, %{waiters: %{}, watched: %{}}}
   end
 
   # An index that starts again while the BEAM runs has missed the events
@@ -419,7 +475,7 @@ defmodule Enterprise.Hosting.Index do
             not Map.has_key?(@asked, {from, to}) ->
               {:error, {:not_allowed, from, to}}
 
-            to == :removing and from != :removing and claimed?(state, id) ->
+            to == :removing and from != :removing and claimed?(id) ->
               {:error, :opening}
 
             true ->
@@ -461,7 +517,7 @@ defmodule Enterprise.Hosting.Index do
 
   def handle_call(:reconcile, _from, state), do: {:reply, bring_to_live(), state}
 
-  def handle_call({:claim_open, id}, {caller, _tag}, state) do
+  def handle_call({:claim_open, id}, _from, state) do
     case lookup(@rows, id) do
       [] ->
         {:reply, {:error, :unknown}, state}
@@ -471,32 +527,29 @@ defmodule Enterprise.Hosting.Index do
         {:reply, {:error, :unavailable}, state}
 
       [{^id, row, true}] ->
-        claim = Process.monitor(caller)
-        {:reply, {:ok, row}, put_in(state.claims[claim], {id, caller})}
+        {:reply, {:ok, row}, state}
     end
   end
 
-  def handle_call({:release_open, id}, {caller, _tag}, state) do
-    case Enum.find(state.claims, fn {_claim, held} -> held == {id, caller} end) do
-      {claim, _held} ->
-        Process.demonitor(claim, [:flush])
-        {:reply, :ok, released(state, claim)}
-
-      nil ->
-        {:reply, :ok, state}
-    end
-  end
-
+  # Each claimant of `id` at this call is watched until it releases its
+  # claim or exits.
   def handle_call({:await_openings, id, timeout}, from, state) do
-    pending = for {claim, {^id, _caller}} <- state.claims, into: MapSet.new(), do: claim
+    pending = id |> claimants() |> MapSet.new()
 
     if MapSet.size(pending) == 0 do
       {:reply, :ok, state}
     else
       waiter = make_ref()
       timer = Process.send_after(self(), {:await_timeout, waiter}, timeout)
-      {:noreply, put_in(state.waiters[waiter], {from, pending, timer})}
+      state = Enum.reduce(pending, state, &watch(&2, &1))
+      {:noreply, put_in(state.waiters[waiter], {from, id, pending, timer})}
     end
+  end
+
+  def handle_call({:released, id, claimant}, _from, state) do
+    if claimant in claimants(id),
+      do: {:reply, :ok, state},
+      else: {:reply, :ok, released(state, id, claimant)}
   end
 
   @impl true
@@ -509,15 +562,16 @@ defmodule Enterprise.Hosting.Index do
     {:noreply, state}
   end
 
-  def handle_info({:DOWN, claim, :process, _caller, _reason}, state) do
-    {:noreply, released(state, claim)}
+  def handle_info({:DOWN, _monitor, :process, claimant, _reason}, state) do
+    state = %{state | watched: Map.delete(state.watched, claimant)}
+    {:noreply, released(state, :any, claimant)}
   end
 
   def handle_info({:await_timeout, waiter}, state) do
     case Map.pop(state.waiters, waiter) do
-      {{from, _pending, _timer}, waiters} ->
+      {{from, _id, _pending, _timer}, waiters} ->
         GenServer.reply(from, {:error, :timeout})
-        {:noreply, %{state | waiters: waiters}}
+        {:noreply, unwatch_idle(%{state | waiters: waiters})}
 
       {nil, _waiters} ->
         {:noreply, state}
@@ -529,24 +583,42 @@ defmodule Enterprise.Hosting.Index do
     {:noreply, state}
   end
 
-  defp claimed?(state, id), do: Enum.any?(state.claims, &match?({_claim, {^id, _caller}}, &1))
+  defp claimants(id), do: for({claimant, _value} <- Registry.lookup(@claims, id), do: claimant)
 
-  # A claim gone: every waiter that waited for it and no other is answered.
-  defp released(state, claim) do
+  defp claimed?(id), do: claimants(id) != []
+
+  defp watch(state, claimant) do
+    if Map.has_key?(state.watched, claimant),
+      do: state,
+      else: put_in(state.watched[claimant], Process.monitor(claimant))
+  end
+
+  # A claimant no waiter waits for any more is no longer watched.
+  defp unwatch_idle(state) do
+    waited = for {_waiter, {_from, _id, pending, _timer}} <- state.waiters, c <- pending, do: c
+
+    {idle, watched} = Map.split(state.watched, Map.keys(state.watched) -- waited)
+    for {_claimant, monitor} <- idle, do: Process.demonitor(monitor, [:flush])
+    %{state | watched: watched}
+  end
+
+  # `claimant`'s claim on `id` (on every id, for `:any`) gone: every
+  # waiter that waited for it and no other is answered.
+  defp released(state, id, claimant) do
     waiters =
-      Enum.reduce(state.waiters, %{}, fn {waiter, {from, pending, timer}}, waiters ->
-        pending = MapSet.delete(pending, claim)
+      Enum.reduce(state.waiters, %{}, fn {waiter, {from, of, pending, timer}}, waiters ->
+        pending = if id in [:any, of], do: MapSet.delete(pending, claimant), else: pending
 
         if MapSet.size(pending) == 0 do
           Process.cancel_timer(timer)
           GenServer.reply(from, :ok)
           waiters
         else
-          Map.put(waiters, waiter, {from, pending, timer})
+          Map.put(waiters, waiter, {from, of, pending, timer})
         end
       end)
 
-    %{state | claims: Map.delete(state.claims, claim), waiters: waiters}
+    unwatch_idle(%{state | waiters: waiters})
   end
 
   # The row moved to `to` with `changes` over what it holds, committed,

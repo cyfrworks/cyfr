@@ -18,11 +18,20 @@ defmodule Enterprise.Hosting.Operator do
   argument list. The newest token admits once; an older one admits no
   one, across a close and an opening, since every opening reads the
   secrets folder afresh (`Enterprise.Hosting.Layout.description/1`).
+
+  **One command a CYFR at a time, in the hosting tree.** Each command runs
+  in the hosting tree and ends with it (`Enterprise.Hosting.Commands`),
+  holding its CYFR's command claim while it runs. Every command may also
+  answer `{:error, :command_under_way}`, when another command runs on the
+  same CYFR (ask again once that one has answered), or
+  `{:error, :ended}`, when the hosting tree restarted, or was not
+  running, before the command answered: its start's recovery finishes or
+  undoes what the command left, and the command is asked again.
   """
 
   require Logger
 
-  alias Enterprise.Hosting.{Index, Layout, Opener, Operations, Row, Step}
+  alias Enterprise.Hosting.{Commands, Index, Layout, Opener, Operations, Row, Step}
 
   # An opening that read the token before a new one was written is waited
   # out before the new one is handed to the CYFR (`setup_link/1`).
@@ -49,13 +58,15 @@ defmodule Enterprise.Hosting.Operator do
     opts = Keyword.validate!(opts, open: true)
     id = Prima.Instance.new_id()
 
-    manifest = Operations.manifest("create", id)
+    Commands.run(id, fn ->
+      manifest = Operations.manifest("create", id)
 
-    with {:ok, address} <- address(params[:address]),
-         {:ok, _row} <- Index.insert_creating(id, address, manifest) do
-      Step.reached(:create_row)
-      build(id, address, manifest["places"], opts[:open])
-    end
+      with {:ok, address} <- address(params[:address]),
+           {:ok, _row} <- Index.insert_creating(id, address, manifest) do
+        Step.reached(:create_row)
+        build(id, address, manifest["places"], opts[:open])
+      end
+    end)
   end
 
   defp address(address) when is_binary(address) do
@@ -123,11 +134,13 @@ defmodule Enterprise.Hosting.Operator do
   """
   @spec open(Prima.Instance.id()) :: :ok | {:error, term()}
   def open(id) when is_binary(id) do
-    with {:ok, row} <- fetch(id),
-         :ok <- unfail(row),
-         {:ok, _instance} <- Opener.open(id) do
-      :ok
-    end
+    Commands.run(id, fn ->
+      with {:ok, row} <- fetch(id),
+           :ok <- unfail(row),
+           {:ok, _instance} <- Opener.open(id) do
+        :ok
+      end
+    end)
   end
 
   defp unfail(%Row{id: id, state: :failed}) do
@@ -146,13 +159,15 @@ defmodule Enterprise.Hosting.Operator do
   """
   @spec close(Prima.Instance.id()) :: :ok | {:error, term()}
   def close(id) when is_binary(id) do
-    with {:ok, _row} <- fetch(id) do
-      case Cyfr.Instances.close(id, :operator, closing_persist(id)) do
-        {:ok, _wake_at} -> :ok
-        {:error, :not_open} -> :ok
-        {:error, _refused} = refused -> refused
+    Commands.run(id, fn ->
+      with {:ok, _row} <- fetch(id) do
+        case Cyfr.Instances.close(id, :operator, closing_persist(id)) do
+          {:ok, _wake_at} -> :ok
+          {:error, :not_open} -> :ok
+          {:error, _refused} = refused -> refused
+        end
       end
-    end
+    end)
   end
 
   defp closing_persist(id) do
@@ -174,14 +189,16 @@ defmodule Enterprise.Hosting.Operator do
   """
   @spec setup_link(Prima.Instance.id()) :: {:ok, String.t()} | {:error, term()}
   def setup_link(id) when is_binary(id) do
-    with {:ok, row} <- fetch(id),
-         :ok <- settled(row),
-         token = new_token(),
-         :ok <- Layout.write_setup_token(id, token),
-         :ok <- Index.await_openings(id, @openings_wait_ms),
-         :ok <- hand_over(id, token) do
-      {:ok, link(row.address, token)}
-    end
+    Commands.run(id, fn ->
+      with {:ok, row} <- fetch(id),
+           :ok <- settled(row),
+           token = new_token(),
+           :ok <- Layout.write_setup_token(id, token),
+           :ok <- Index.await_openings(id, @openings_wait_ms),
+           :ok <- hand_over(id, token) do
+        {:ok, link(row.address, token)}
+      end
+    end)
   end
 
   defp settled(%Row{state: state}) when state in [:creating, :removing],
@@ -211,11 +228,13 @@ defmodule Enterprise.Hosting.Operator do
   """
   @spec remove(Prima.Instance.id()) :: :ok | {:error, term()}
   def remove(id) when is_binary(id) do
-    with {:ok, row} <- fetch(id),
-         {:ok, manifest} <- begin_removal(row) do
-      Step.reached(:remove_row)
-      Operations.remove(id, manifest)
-    end
+    Commands.run(id, fn ->
+      with {:ok, row} <- fetch(id),
+           {:ok, manifest} <- begin_removal(row) do
+        Step.reached(:remove_row)
+        Operations.remove(id, manifest)
+      end
+    end)
   end
 
   defp begin_removal(%Row{state: :removing, operation: %{"kind" => "remove"} = manifest}),

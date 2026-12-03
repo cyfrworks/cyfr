@@ -393,6 +393,48 @@ defmodule Enterprise.Hosting.IndexTest do
     send(claimant, :stop)
   end
 
+  test "a claim held across a restart of the index still holds a removal off, and is " <>
+         "waited for" do
+    row = row_in(:closed)
+    :ok = Hosting.make_file!(row.id)
+    test = self()
+
+    # An opening a request began, outside the hosting tree.
+    claimant =
+      spawn_link(fn ->
+        {:ok, _row} = Index.claim_open(row.id)
+        send(test, :claimed)
+        receive do: (:release -> :ok = Index.release_open(row.id))
+        send(test, :released)
+        receive do: (:stop -> :ok)
+      end)
+
+    assert_receive :claimed
+    :ok = Hosting.restart!()
+    recovered!()
+
+    assert Index.transition(row.id, :removing, operation: manifest("remove")) ==
+             {:error, :opening}
+
+    waiter = Task.async(fn -> Index.await_openings(row.id, 60_000) end)
+
+    Prima.Test.Wait.wait_until(
+      fn -> map_size(:sys.get_state(Index).waiters) == 1 end,
+      5_000,
+      "the waiter is waiting"
+    )
+
+    assert Task.yield(waiter, 0) == nil
+    send(claimant, :release)
+    assert_receive :released
+    assert Task.await(waiter) == :ok
+
+    assert {:ok, %Row{state: :removing}} =
+             Index.transition(row.id, :removing, operation: manifest("remove"))
+
+    send(claimant, :stop)
+  end
+
   test "await_openings times out while a claim is held" do
     row = row_in(:closed)
     {:ok, _row} = Index.claim_open(row.id)

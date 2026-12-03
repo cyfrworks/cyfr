@@ -3,8 +3,8 @@
 
 defmodule Enterprise.Application do
   @moduledoc """
-  Starts the index's subscribers' registry, which outlives every restart
-  of the hosting tree, then the tree (`Enterprise.Hosting.Supervisor`)
+  Starts the index's registries (`Enterprise.Hosting.Index.registries/0`),
+  which outlive every restart of the hosting tree, then the tree (`Enterprise.Hosting.Supervisor`)
   when `:enterprise, :data_root` is set, which the hosting release's
   config provider always sets (`Enterprise.Hosting.ConfigProvider`).
   Where it is not set, the suite among them, the tree is not started: a
@@ -24,7 +24,7 @@ defmodule Enterprise.Application do
           [{Enterprise.Hosting.Supervisor, data_root: data_root, host_state: host_state!()}]
       end
 
-    children = [Enterprise.Hosting.Index.subscribers_spec() | tree]
+    children = Enterprise.Hosting.Index.registries() ++ tree
 
     Supervisor.start_link(children, strategy: :one_for_one, name: Enterprise.Supervisor)
   end

@@ -143,14 +143,14 @@ defmodule Enterprise.Hosting.OperatorTest do
   end
 
   describe "a create stopped part way" do
-    # The create runs in a process of its own, killed at `step`.
+    # The create's process, the hosting tree's, killed at `step`: its
+    # caller is answered that the command ended.
     defp killed_at!(step) do
       for other <- [:create_row, :create_secrets, :create_file],
           do: Hosting.step!(other, fn _step -> :ok end)
 
       Hosting.step!(step, fn _step -> Process.exit(self(), :kill) end)
-      {pid, ref} = spawn_monitor(fn -> Operator.create(%{address: "https://a.hosting.test"}) end)
-      assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 30_000
+      assert Operator.create(%{address: "https://a.hosting.test"}) == {:error, :ended}
       assert [%{state: :creating} = row] = Index.rows()
       row
     end
@@ -165,6 +165,33 @@ defmodule Enterprise.Hosting.OperatorTest do
         # Recovered twice, the second finds nothing to do.
         assert Operations.recover(row) == :ok
       end
+    end
+
+    test "a create running as the hosting tree restarts ends with it, and the start's " <>
+           "recovery leaves no row and nothing on disk" do
+      test = self()
+
+      Hosting.step!(:create_row, fn _step ->
+        send(test, {:held, self()})
+        receive do: (:go -> :ok)
+      end)
+
+      creator =
+        Task.async(fn -> Operator.create(%{address: "https://a.hosting.test"}, open: false) end)
+
+      assert_receive {:held, command}, 10_000
+      assert [%{id: id, state: :creating}] = Index.rows()
+      Hosting.step!(:create_row, fn _step -> :ok end)
+
+      :ok = Hosting.restart!()
+      outlived? = Process.alive?(command)
+      # A command that outlived the tree goes on from where it was held.
+      send(command, :go)
+      answer = Task.await(creator, 30_000)
+      wait_until(fn -> Index.fetch(id) == :error end, 10_000, "the create undone")
+
+      assert {outlived?, answer, File.exists?(Layout.places(id).folder)} ==
+               {false, {:error, :ended}, false}
     end
 
     test "after its file: recovery turns it closed, with its storage and its secrets" do
@@ -217,16 +244,108 @@ defmodule Enterprise.Hosting.OperatorTest do
     end
 
     test "is refused for a CYFR being made or removed, and names no token" do
+      test = self()
+
+      # While its create runs, the create holds the CYFR's command.
       Hosting.step!(:create_secrets, fn _step ->
         [%{id: id}] = Index.rows()
-        send(self(), {:refused, Operator.setup_link(id)})
+        send(test, {:refused, Operator.setup_link(id)})
       end)
 
       {:ok, %{id: id}} = Operator.create(%{address: "https://a.hosting.test"}, open: false)
-      assert_received {:refused, {:error, {:not_allowed, :creating}}}
+      assert_received {:refused, {:error, :command_under_way}}
       assert {:ok, %{state: :closed}} = Index.fetch(id)
 
+      # A row left `creating` with no command running, as a create whose
+      # recovery failed leaves one.
+      creating = Hosted.creating!("b")
+      assert Operator.setup_link(creating.id) == {:error, {:not_allowed, :creating}}
+      refute File.exists?(secrets(creating.id))
+
       assert Operator.setup_link(Prima.Instance.new_id()) == {:error, :not_found}
+    end
+
+    # The index's waiters: a re-issue waits there for the openings that
+    # read the token before it.
+    defp waiters, do: map_size(:sys.get_state(Index).waiters)
+
+    # A process holding an opening's claim on `id` until it is sent `:go`.
+    defp claim_held!(id) do
+      test = self()
+
+      claimant =
+        spawn_link(fn ->
+          {:ok, _row} = Index.claim_open(id)
+          send(test, :claimed)
+          receive do: (:go -> :ok = Index.release_open(id))
+          receive do: (:stop -> :ok)
+        end)
+
+      assert_receive :claimed
+      claimant
+    end
+
+    test "a second command while a re-issue runs is refused, and the link answered last is " <>
+           "the one the file holds and the CYFR admits, before and after a close and an opening" do
+      {:ok, %{id: id}} = Operator.create(%{address: "https://a.hosting.test"})
+      claimant = claim_held!(id)
+
+      first = Task.async(fn -> Operator.setup_link(id) end)
+      wait_until(fn -> waiters() == 1 end, 10_000, "the first re-issue waits")
+
+      second = Task.async(fn -> Operator.setup_link(id) end)
+      assert Task.yield(second, 5_000) == {:ok, {:error, :command_under_way}}
+      assert Operator.remove(id) == {:error, :command_under_way}
+
+      send(claimant, :go)
+      assert {:ok, first_link} = Task.await(first, 30_000)
+      assert {:ok, last_link} = Operator.setup_link(id)
+
+      file = digest(File.read!(Path.join(secrets(id), "setup_token")))
+      assert file == digest(token!(last_link))
+      assert [admits?(id, token!(first_link)), admits?(id, token!(last_link))] == [false, true]
+
+      assert :ok = Operator.close(id)
+      wait_until(fn -> match?({:ok, %{state: :closed}}, Index.fetch(id)) end, 5_000, "A closed")
+      assert :ok = Operator.open(id)
+      assert [admits?(id, token!(first_link)), admits?(id, token!(last_link))] == [false, true]
+      send(claimant, :stop)
+    end
+
+    test "a re-issue against a removal, in either order: the one asked second is refused, and " <>
+           "a removed CYFR is answered no link and gets no secrets folder again" do
+      test = self()
+
+      # The removal first: held once its row is `removing`.
+      %{id: a} = Hosted.closed!("a")
+
+      Hosting.step!(:remove_row, fn _step ->
+        send(test, {:removing, self()})
+        receive do: (:go -> :ok)
+      end)
+
+      remover = Task.async(fn -> Operator.remove(a) end)
+      assert_receive {:removing, command}, 10_000
+      assert Operator.setup_link(a) == {:error, :command_under_way}
+      send(command, :go)
+      assert Task.await(remover, 30_000) == :ok
+      Hosting.step!(:remove_row, fn _step -> :ok end)
+      assert Operator.setup_link(a) == {:error, :not_found}
+      refute File.exists?(Layout.places(a).folder)
+
+      # The re-issue first: held waiting for an opening's claim.
+      %{id: b} = Hosted.closed!("b")
+      claimant = claim_held!(b)
+      issuer = Task.async(fn -> Operator.setup_link(b) end)
+      wait_until(fn -> waiters() == 1 end, 10_000, "the re-issue waits")
+      assert Operator.remove(b) == {:error, :command_under_way}
+
+      send(claimant, :go)
+      assert {:ok, _link} = Task.await(issuer, 30_000)
+      send(claimant, :stop)
+      assert Operator.remove(b) == :ok
+      assert Index.fetch(b) == :error
+      refute File.exists?(Layout.places(b).folder)
     end
   end
 end

@@ -206,14 +206,41 @@ defmodule Enterprise.Hosting.RemovalTest do
     serves!(b)
   end
 
+  test "a removal running as the hosting tree restarts ends with it, and the start's " <>
+         "recovery finishes it",
+       %{host_state: host_state, a: a, b: b} do
+    :ok = Operator.open(a.id)
+    test = self()
+
+    Hosting.step!(:remove_disks, fn _step ->
+      send(test, {:held, self()})
+      receive do: (:go -> :ok)
+    end)
+
+    remover = Task.async(fn -> Operator.remove(a.id) end)
+    assert_receive {:held, command}, 30_000
+    Hosting.step!(:remove_disks, fn _step -> :ok end)
+
+    :ok = Hosting.restart!()
+    outlived? = Process.alive?(command)
+    # A command that outlived the tree goes on from where it was held.
+    send(command, :go)
+    answer = Task.await(remover, 30_000)
+    wait_until(fn -> Index.fetch(a.id) == :error end, 30_000, "the removal finished")
+
+    assert {outlived?, answer} == {false, {:error, :ended}}
+    assert ledger(host_state, a) == []
+    refute File.exists?(folder(a))
+    serves!(b)
+  end
+
   describe "a removal stopped part way" do
     for step <- [:remove_row, :remove_closed, :remove_disks, :remove_places] do
       test "at #{step} is finished by recovery, and recovered again changes nothing",
            %{host_state: host_state, a: a, b: b} do
         :ok = Operator.open(a.id)
         Hosting.step!(unquote(step), fn _step -> Process.exit(self(), :kill) end)
-        {pid, ref} = spawn_monitor(fn -> Operator.remove(a.id) end)
-        assert_receive {:DOWN, ^ref, :process, ^pid, :killed}, 30_000
+        assert Operator.remove(a.id) == {:error, :ended}
         Hosting.step!(unquote(step), fn _step -> :ok end)
 
         assert {:ok, %{state: :removing} = row} = Index.fetch(a.id)

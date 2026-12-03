@@ -17,7 +17,14 @@ defmodule Enterprise.Hosting.Supervisor do
   use Supervisor
 
   # The children after the index, in order: each reads the rows it loaded.
-  @acting [Enterprise.Hosting.Recovery, Enterprise.Hosting.Waker, Enterprise.Hosting.Idle]
+  # The operator's commands run under the first, so a restart of the
+  # index ends every command in flight before recovery reads a row.
+  @acting [
+    Enterprise.Hosting.Commands,
+    Enterprise.Hosting.Recovery,
+    Enterprise.Hosting.Waker,
+    Enterprise.Hosting.Idle
+  ]
 
   @doc false
   @spec start_link(keyword()) :: Supervisor.on_start()
