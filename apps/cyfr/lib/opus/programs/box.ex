@@ -147,11 +147,12 @@ defmodule Opus.Programs.Box do
   it cached for an ended one stand down, and the next sync takes the claim
   for the opening that acts.
 
-  Before a `sync` or a `home` names an athanor to the service, the box
-  records it in the host's athanor ledger (`Cyfr.HostState`), durably, so
-  every disk the keeper may hold for a CYFR is found there whatever state
-  the CYFR's file is in; a sync or home whose record fails sends nothing
-  and is refused `:backends_unavailable`. The entry goes once a
+  Before a `sync` or a `home` reset names an athanor to the service, the
+  box records it in the host's athanor ledger (`Cyfr.HostState`), durably,
+  so every disk the keeper may hold for a CYFR is found there whatever
+  state the CYFR's file is in; a sync or reset whose record fails sends
+  nothing and is refused `:backends_unavailable`. A retire makes no disk
+  and is sent unrecorded. The entry goes once a
   `remove_disk` is answered `removed`.
 
   A refusal is its code (`Prima.LocusBackends.classes/0`) as an atom, except
@@ -1553,6 +1554,11 @@ defmodule Opus.Programs.Box do
       refused -> refused
     end
   end
+
+  # A retire makes no disk (the keeper answers a folder no disk holds
+  # absent), so it is not recorded first.
+  defp do_perform(%{kind: :home, op: :retire} = spec, keys),
+    do: post(spec, keys.control, spec.body)
 
   defp do_perform(%{kind: :home} = spec, keys),
     do: ledgered(spec, fn -> post(spec, keys.control, spec.body) end)

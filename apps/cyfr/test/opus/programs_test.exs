@@ -274,6 +274,28 @@ defmodule Opus.ProgramsTest do
     assert File.read!(entry) == athanor
   end
 
+  # A retire makes no disk, so the athanor it names, which no sync named,
+  # is not recorded: a folder's retire under an athanor CYFR cannot name
+  # leaves no entry that no disk's removal would take out.
+  test "a kept folder's retire puts no athanor in the host's ledger", %{ctx: ctx, fake: fake} do
+    controller = start_controller(fake)
+    athanor = Wire.encode(ctx.instance, "ath_unsynced")
+    digest = Base.encode16(:crypto.hash(:sha256, athanor), case: :lower)
+
+    entry =
+      Path.join([
+        :sys.get_state(controller).host_state,
+        "controller",
+        "athanors",
+        ctx.instance.id,
+        digest
+      ])
+
+    assert :ok = Programs.home(ctx.instance, "ath_unsynced", "vlt_retired", :retire)
+    assert_receive {:control, "home", %{"op" => "retire", "athanor" => ^athanor}, _fields}, 2_000
+    refute File.exists?(entry)
+  end
+
   test "an mcp program syncs with its env sealed for its version and lifetime, and signs every request",
        %{ctx: ctx, fake: fake} do
     start_controller(fake)
