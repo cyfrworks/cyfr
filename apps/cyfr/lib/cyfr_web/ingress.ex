@@ -74,8 +74,8 @@ defmodule CyfrWeb.Ingress do
   request, a cookie among it, and before the origin check, the route (the listener, the request's host as its routing
   key and, on the tunnel, the peer, `Cyfr.Instances.Route`) is resolved
   through the port (`Cyfr.Instances.Resolver.acquire/1`), and the
-  request takes a ticket of that opening's gate
-  (`Cyfr.Instances.Gate.admit/1`), returned when the endpoint's call
+  request takes a request ticket of that opening's gate
+  (`Cyfr.Instances.Gate.admit/2`), returned when the endpoint's call
   returns and kept by an upgraded connection for its socket's life. A
   route no CYFR here answers to is refused 404 with a body that names
   nothing; one whose CYFR is closing 503 with `Retry-After: 5`, "This
@@ -503,7 +503,7 @@ defmodule CyfrWeb.Ingress do
          %URI{host: host} when is_binary(host) <- Map.get(connect_info, :uri),
          route = Route.new(entry, host, Sanctum.ClientIp.peer_from_connect_info(connect_info)),
          {:ok, instance} <- Resolver.acquire(route),
-         {:ok, ticket} <- Gate.admit(instance) do
+         {:ok, ticket} <- Gate.admit(instance, :request) do
       Process.put(@connect_ticket, ticket)
       {:ok, instance}
     else
@@ -519,7 +519,7 @@ defmodule CyfrWeb.Ingress do
   defp admitted(conn, route, serve) do
     case Resolver.acquire(route) do
       {:ok, instance} ->
-        case Gate.admit(instance) do
+        case Gate.admit(instance, :request) do
           {:ok, ticket} ->
             holding(put_instance(conn, instance), ticket, serve)
 

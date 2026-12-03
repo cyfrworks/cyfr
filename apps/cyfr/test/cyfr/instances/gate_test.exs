@@ -109,16 +109,16 @@ defmodule Cyfr.Instances.GateTest do
   end
 
   describe "idle_since" do
-    test "is the gate's start until a ticket is out, nil while one is, and the last return's " <>
-           "time after",
+    test "is the gate's start until a request ticket is out, nil while one is, and the last " <>
+           "request's return after",
          %{instance: instance} do
       started = Gate.idle_since(instance)
       assert is_integer(started)
       assert started <= System.monotonic_time(:millisecond)
 
-      assert {:ok, first} = Gate.admit(instance)
+      assert {:ok, first} = Gate.admit(instance, :request)
       assert Gate.idle_since(instance) == nil
-      {second, holder} = held_by_another(instance)
+      {second, holder} = held_by_another(instance, :request)
       assert Gate.idle_since(instance) == nil
 
       # One of two returned: one is still out.
@@ -140,19 +140,53 @@ defmodule Cyfr.Instances.GateTest do
       assert Gate.idle_since(instance) == returned
     end
 
+    test "is not moved by work: ticks taken and returned, or one held, leave it at the start, " <>
+           "and a request's ticket out stays nil through them",
+         %{instance: instance} do
+      started = Gate.idle_since(instance)
+
+      # A periodic writer's ticks, each a work ticket taken and returned.
+      for _tick <- 1..5 do
+        assert {:ok, ticket} = Gate.admit(instance)
+        assert Gate.idle_since(instance) == started
+        :ok = Gate.release(ticket)
+      end
+
+      {_work, worker} = held_by_another(instance, :work)
+      assert Gate.tickets(instance) == 1
+      assert Gate.idle_since(instance) == started
+
+      assert {:ok, request} = Gate.admit(instance, :request)
+      assert {:ok, tick} = Gate.admit(instance)
+      :ok = Gate.release(tick)
+      assert Gate.idle_since(instance) == nil
+
+      :ok = Gate.release(request)
+      returned = Gate.idle_since(instance)
+      assert is_integer(returned) and returned >= started
+
+      # The held work's end moves nothing.
+      ref = Process.monitor(worker)
+      send(worker, :stop)
+      assert_receive {:DOWN, ^ref, :process, ^worker, _reason}
+      assert Gate.tickets(instance) == 0
+      assert Gate.idle_since(instance) == returned
+    end
+
     test "of another activation is nil", %{instance: %Instance{} = instance} do
       other = %Instance{instance | activation: Instance.new_activation()}
       assert Gate.idle_since(other) == nil
     end
   end
 
-  # A ticket held by a process of its own, which lives until told `:stop`.
-  defp held_by_another(instance) do
+  # A ticket of `kind` held by a process of its own, which lives until
+  # told `:stop`.
+  defp held_by_another(instance, kind) do
     test = self()
 
     holder =
       spawn(fn ->
-        send(test, {:admitted, Gate.admit(instance)})
+        send(test, {:admitted, Gate.admit(instance, kind)})
 
         receive do
           :stop -> :ok
