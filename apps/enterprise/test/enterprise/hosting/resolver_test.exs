@@ -20,6 +20,19 @@ defmodule Enterprise.Hosting.ResolverTest do
 
   @moduletag :capture_log
 
+  defmodule Operations do
+    @moduledoc false
+    # The operations' recovery, standing in: it holds a start's recovery
+    # at its first row until the case lets it go.
+    def recover(_row) do
+      send(:persistent_term.get({__MODULE__, :case}), {:holding, self()})
+
+      receive do
+        :go -> :ok
+      end
+    end
+  end
+
   setup do
     Hosting.start!()
     :ok
@@ -126,12 +139,25 @@ defmodule Enterprise.Hosting.ResolverTest do
     test "for a row not yet recovered at this start, its opening live too, and before the " <>
            "index has loaded" do
       a = Hosted.opened!("alpha")
+
+      # Rows are recovered in their ids' order: one being made, first of
+      # all, holds the recovery before it reaches A's.
+      manifest = %{"kind" => "create", "places" => %{}, "started_at" => "2026-12-03T00:00:00Z"}
+
+      {:ok, _row} =
+        Index.insert_creating(String.duplicate("a", 16), "https://first.hosting.test", manifest)
+
+      Prima.Test.Env.put_app_env(:enterprise, :operations, Operations)
+      Prima.Test.Env.put_persistent_term({Operations, :case}, self())
+
       :ok = Hosting.restart!()
+      assert_receive {:holding, recovery}, 5_000
       refute Index.recovered?(a.id)
       assert Cyfr.Instances.fetch(a.id) == {:ok, a}
       assert Resolver.acquire(Hosting.route("alpha")) == {:error, :unavailable}
 
-      :ok = Index.mark_recovered(a.id)
+      send(recovery, :go)
+      Prima.Test.Wait.wait_until(fn -> Index.recovered?(a.id) end, 5_000, "A recovered")
       assert {:ok, ^a} = Resolver.acquire(Hosting.route("alpha"))
 
       :ok = stop_supervised!(Enterprise.Hosting.Supervisor)
