@@ -124,6 +124,31 @@ defmodule Arca.Instance.OfflineTest do
       assert meta(target, "offline-test") == {:ok, "written"}
     end
 
+    # The suite's seed, the athanor rows a test's fixtures name, writes
+    # through the file's own plain pool as through the suite's sandboxed
+    # one, and once.
+    test "the suite's seed writes its athanor rows into a held file, and a second seed adds none",
+         %{target: target, id: id} do
+      :ok = Offline.create(target, id)
+      assert athanors(target) == []
+
+      assert {:ok, :ok} =
+               Offline.with_file(target, id, fn instance, _slot ->
+                 Arca.Test.Actor.seed_athanors!(instance)
+               end)
+
+      seeded = athanors(target)
+      assert {"ath_test", "test", "Test test"} in seeded
+      assert Enum.all?(seeded, fn {_id, slug, name} -> name == "Test " <> slug end)
+
+      assert {:ok, :ok} =
+               Offline.with_file(target, id, fn instance, _slot ->
+                 Arca.Test.Actor.seed_athanors!(instance)
+               end)
+
+      assert athanors(target) == seeded
+    end
+
     # The renewer finds the row taken at its next renewal, 5 s on; the
     # callback answers well before it.
     test "a write after the row was taken over is refused, and the lease is not said released",
@@ -288,6 +313,16 @@ defmodule Arca.Instance.OfflineTest do
   defp recorded_id(target), do: meta(target, Arca.Instance.instance_key())
 
   defp meta(target, key), do: on_file(target, fn -> Arca.ServerMetaStorage.get(key) end)
+
+  # Every athanor row of the file, `{id, slug, name}`, by id.
+  defp athanors(target) do
+    on_file(target, fn ->
+      Arca.Schemas.Athanor
+      |> Arca.Repo.all()
+      |> Enum.map(&{&1.id, &1.slug, &1.name})
+      |> Enum.sort()
+    end)
+  end
 
   defp take(target, owner),
     do: on_file(target, fn -> Arca.ControlPlane.take_row("elsewhere@host", owner, 60_000) end)

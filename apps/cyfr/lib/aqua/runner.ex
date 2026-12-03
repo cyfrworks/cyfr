@@ -37,7 +37,10 @@ defmodule Aqua.Runner do
   outcome waits for what continues it — the tape tells the runner — and
   continues as the person who sent it
   (`Sanctum.Tenancy.continuation/4`), or ends uncertain when the athanor
-  is no longer that person's. A loop that dies without an answer is aborted
+  is no longer that person's. A runner whose one turn waits so on its
+  sender's line, with nothing else to do, stops on its idle clock as an
+  idle runner does, its ticket of the opening going back; the line starts
+  a runner again, which finds the turn on the tape. A loop that dies without an answer is aborted
   from here (`Aqua.Loop.abort/4`) and its turn ended uncertain, or
   cancelled when a cancel asked for it. A turn whose end could not be
   written is settled as a loop's that died: ended uncertain and, when
@@ -148,7 +151,8 @@ defmodule Aqua.Runner do
   @person Admission.person()
   # Turns waiting behind the running one; beyond it a sender is told `:busy`.
   @queue_max 8
-  # A runner with nothing to do for this long stops; the next send starts it again.
+  # A runner with nothing to do, or whose turn waits on its sender's line
+  # alone, for this long stops; the next send starts it again.
   @idle_ms :timer.minutes(15)
   # How long a runner asked to stop at a close (`quiesce/1`) may take to
   # stop its loop: the loop worker's own confirmed stop, and a margin.
@@ -423,16 +427,33 @@ defmodule Aqua.Runner do
   @doc """
   When the CYFR of the opening `instance` must open again for its turns
   (`Prima.InstanceParticipant`): now while its file holds a turn running,
-  paused or queued, which a close leaves for the next opening's recovery
-  (`Aqua.RunnerRecovery`), and nil when it holds none. A file that cannot
-  say is read as holding one: a wake that finds nothing costs an opening,
-  a missed one strands a turn.
+  paused or queued that moves without its sender, which a close leaves
+  for the next opening's recovery (`Aqua.RunnerRecovery`), and nil when
+  it holds none. A turn that waits on its sender's line alone
+  (`Aqua.Runner.RecoveryTable.waits_on_sender?/2`) asks no wake: that
+  line is a request, which opens the CYFR. A file that cannot say is read
+  as holding one: a wake that finds nothing costs an opening, a missed
+  one strands a turn.
   """
   @impl Prima.InstanceParticipant
   def wake_at(%Prima.Instance{} = instance) do
-    case Tape.open_turn?(instance) do
+    with {:ok, true} <- Tape.open_turn?(instance),
+         {:ok, threads} <- Tape.with_open_turns(instance) do
+      if Enum.any?(threads, &moves?(instance, &1)), do: DateTime.utc_now()
+    else
       {:ok, false} -> nil
-      _open_or_unread -> DateTime.utc_now()
+      {:error, :unavailable} -> DateTime.utc_now()
+    end
+  end
+
+  # Whether a thread holds an open turn that moves without its sender's
+  # line. One whose turns cannot be read is taken as one that does.
+  defp moves?(instance, {athanor_id, thread_id}) do
+    ctx = internal_context(instance, athanor_id)
+
+    case Tape.open_turns(ctx, thread_id) do
+      {:ok, turns} -> not Enum.all?(turns, &RecoveryTable.waits_on_sender?(ctx, &1))
+      {:error, _unread} -> true
     end
   end
 
@@ -629,8 +650,10 @@ defmodule Aqua.Runner do
     do: call(ctx, thread_id, {:restart_for_consent, ctx, result})
 
   @doc """
-  Start a runner for every thread holding an open turn, for `instance`'s
-  opening, while it is the one that acts (`Arca.ControlPlane.owner?/2`).
+  Start a runner for every thread holding an open turn that moves without
+  its sender's line, for `instance`'s opening, while it is the one that
+  acts (`Arca.ControlPlane.owner?/2`); a thread whose turns wait on their
+  sender alone gets its runner from that line.
   `:not_owner`, with nothing scanned, when it is not: an opening that has
   not yet won its lease or passed its checks, or one that has ended.
 
@@ -661,9 +684,9 @@ defmodule Aqua.Runner do
   defp recover_open(instance, backoff_ms, wait, attempt) do
     case Tape.with_open_turns(instance) do
       {:ok, threads} ->
-        Enum.each(threads, fn {athanor_id, thread_id} ->
-          ensure(instance, thread_id, athanor_id)
-        end)
+        for {athanor_id, thread_id} = thread <- threads,
+            moves?(instance, thread),
+            do: ensure(instance, thread_id, athanor_id)
 
       {:error, :unavailable} ->
         case backoff_ms do
@@ -1533,6 +1556,23 @@ defmodule Aqua.Runner do
 
   defp handle_owned_info(:idle, %{live: nil, paused: nil, queue: [], held: held} = state)
        when map_size(held) == 0,
+       do: {:stop, :normal, state}
+
+  # A turn paused on an unknown outcome waits for its sender's line alone:
+  # with nothing else here, the runner stops and its ticket goes back, and
+  # that line starts a runner that recovers the turn from its rows.
+  defp handle_owned_info(
+         :idle,
+         %{
+           live: nil,
+           paused: %{reason: :uncertain},
+           queue: [],
+           held: held,
+           pages: [],
+           answering: answering
+         } = state
+       )
+       when map_size(held) == 0 and map_size(answering) == 0,
        do: {:stop, :normal, state}
 
   defp handle_owned_info(:idle, state), do: {:noreply, touch(state)}

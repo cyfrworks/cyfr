@@ -75,6 +75,20 @@ defmodule Aqua.Runner.RecoveryTable do
     end
   end
 
+  @doc """
+  Whether nothing but its sender's next line can move `turn`: a turn
+  paused on a call whose outcome is unknown, with no line of its sender's
+  past its stop yet. Every other open turn moves without one: a queued
+  turn runs once the runner reaches it, a turn paused around a launch
+  continues or is stopped on it at recovery, a running turn is taken
+  over or set down, and a paused one with a steer pending continues.
+  """
+  @spec waits_on_sender?(Context.t(), Tape.turn()) :: boolean()
+  def waits_on_sender?(%Context{} = ctx, %{status: "paused", paused_reason: "uncertain"} = turn),
+    do: not Tape.steer_pending?(ctx, turn)
+
+  def waits_on_sender?(%Context{}, _turn), do: false
+
   defp action(ctx, turn) do
     case Aqua.Loop.holder(ctx.instance, turn.id) do
       nil -> classify(ctx, turn)
@@ -85,7 +99,7 @@ defmodule Aqua.Runner.RecoveryTable do
   defp classify(_ctx, %{status: "accepted"} = turn), do: {:queue, turn}
 
   defp classify(ctx, %{status: "paused", paused_reason: "uncertain"} = turn),
-    do: if(Tape.steer_pending?(ctx, turn), do: {:continue, turn}, else: {:wait, turn})
+    do: if(waits_on_sender?(ctx, turn), do: {:wait, turn}, else: {:continue, turn})
 
   defp classify(ctx, %{status: "paused", paused_reason: "launch"} = turn) do
     case turn.launch_step_id && Tape.step(ctx, turn.launch_step_id) do

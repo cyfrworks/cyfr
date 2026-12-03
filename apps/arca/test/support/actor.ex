@@ -161,22 +161,32 @@ defmodule Arca.Test.Actor do
   @doc """
   Insert the well-known test athanor rows into `instance`'s file
   (idempotent): the suite's seed (`Arca.Test.SuiteBoot.boot!/1`'s
-  `:seed`), called bound to `instance`, the suite's own CYFR or a second
-  one opened beside it.
+  `:seed`), called bound to `instance`, the suite's own CYFR, a second
+  one opened beside it, or a file held by
+  `Arca.Instance.Offline.with_file/3`.
   """
   @spec seed_athanors!(Prima.Instance.t()) :: :ok
   def seed_athanors!(%Prima.Instance{} = instance) do
-    # Outside the sandbox: the rows must be committed and visible to every
-    # test's connection, and the pool may already be in manual mode when a
-    # second app's helper runs in the same BEAM. Inside the binding,
-    # `Arca.Repo` is `instance`'s pool.
-    Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, fn ->
+    seed = fn ->
       for {id, slug} <- @well_known do
         ensure_athanor_row(id, name: "Test #{slug}", slug: slug, instance: instance)
       end
-    end)
+    end
+
+    # On a sandbox pool, outside the sandbox: the rows must be committed
+    # and visible to every test's connection, and the pool may already be
+    # in manual mode when a second app's helper runs in the same BEAM. A
+    # plain pool, the one `with_file/3` opens, commits each write as it
+    # is. Inside the binding, `Arca.Repo` is `instance`'s pool.
+    if sandbox_pool?(),
+      do: Ecto.Adapters.SQL.Sandbox.unboxed_run(Arca.Repo, seed),
+      else: seed.()
 
     :ok
+  end
+
+  defp sandbox_pool? do
+    Ecto.Adapter.lookup_meta(Arca.Repo.get_dynamic_repo()).opts[:pool] == DBConnection.Ownership
   end
 
   @owner_id "usr_00000000-0000-7000-8000-00000000a7e5"

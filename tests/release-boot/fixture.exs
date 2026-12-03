@@ -468,7 +468,7 @@ fn args ->
 
             client_id =
               if first? do
-                own = Application.get_env(:sanctum, :setup_token)
+                own = Cyfr.RuntimeConfig.instance_description().setup_token
 
                 if is_binary(own) and Sanctum.Newcomer.setup_open(instance, own) == :ok do
                   # The CYFR's own setup link, spent as a person's setup

@@ -147,7 +147,7 @@ defmodule Cyfr.ReleaseFixtureTest do
   test "person makes the first person under the CYFR's own setup link while it is open, and spends it as a person's setup does",
        %{fixture: fixture, instance: instance} do
     token = String.duplicate("7c", 32)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, token)
+    Prima.Test.Env.put_app_env(:cyfr, :instance_settings, %{"CYFR_SETUP_TOKEN" => token})
     :ok = Cyfr.Test.SanctumValues.setup_token!(instance, token)
 
     first = person!(fixture, "fixture-own")
@@ -159,7 +159,7 @@ defmodule Cyfr.ReleaseFixtureTest do
   test "person makes the first person under a token of its own when the CYFR's link was spent with no one set up, as a restore spends it, and leaves the file's setup rows as they were",
        %{fixture: fixture, instance: instance} do
     token = String.duplicate("8d", 32)
-    Prima.Test.Env.put_app_env(:sanctum, :setup_token, token)
+    Prima.Test.Env.put_app_env(:cyfr, :instance_settings, %{"CYFR_SETUP_TOKEN" => token})
     :ok = Cyfr.Test.SanctumValues.setup_token!(instance, token)
     {:ok, :ok} = Arca.Repo.transaction(fn -> Arca.InstallationClaims.spend_current!() end)
 

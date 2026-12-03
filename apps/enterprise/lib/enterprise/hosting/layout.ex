@@ -21,7 +21,7 @@ defmodule Enterprise.Hosting.Layout do
     * `…/secrets`, mode 0700, holding two files of mode 0600:
       `keyring.json`, the keyring in `CYFR_CRYPTO_KEYRING`'s JSON form
       `{"primary": label, "keys": {label: base64}}`, read by the same
-      reader (`Cyfr.RuntimeConfig.crypto_keyring/2`); and `setup_token`,
+      reader (`Cyfr.RuntimeConfig.crypto_keyring_json/1`); and `setup_token`,
       the newest setup token, 64 lowercase hexadecimal digits and nothing
       else.
 
@@ -126,12 +126,7 @@ defmodule Enterprise.Hosting.Layout do
   defp read_keyring(file) do
     case File.read(file) do
       {:ok, json} ->
-        getenv = fn
-          "CYFR_CRYPTO_KEYRING" -> json
-          _other -> nil
-        end
-
-        case Cyfr.RuntimeConfig.crypto_keyring(getenv, true) do
+        case Cyfr.RuntimeConfig.crypto_keyring_json(json) do
           {:ok, ring} ->
             {:ok, ring}
 
