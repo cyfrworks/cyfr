@@ -317,9 +317,11 @@ defmodule Compendium.Builds do
 
       {:error, reason} ->
         Logger.error("[Compendium.Builds] could not start build #{build_id}: #{inspect(reason)}")
-        {:error, "Could not start build #{build_id} — retry shortly"}
+        not_started(build_id)
     end
   end
+
+  defp not_started(build_id), do: {:error, "Could not start build #{build_id} — retry shortly"}
 
   # The watcher's answer: the build started, or why not. A watcher that
   # ends before it answers started nothing it still watches.
@@ -332,7 +334,7 @@ defmodule Compendium.Builds do
         answer
 
       {:DOWN, ^monitor, :process, ^watcher, _reason} ->
-        {:error, "Could not start build #{build_id} — retry shortly"}
+        not_started(build_id)
     end
   end
 
@@ -383,7 +385,7 @@ defmodule Compendium.Builds do
         "the build could not be started"
       )
 
-      {:error, "Could not start build #{build_id} — retry shortly"}
+      not_started(build_id)
     end
   end
 
