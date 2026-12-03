@@ -141,9 +141,9 @@ defmodule Enterprise.Hosting.ResolverTest do
       assert Cyfr.Instances.fetch(a.id) == {:ok, a}
       assert Resolver.acquire(Hosting.route("alpha")) == {:error, :unavailable}
 
-      :ok = Index.mark_recovered(a.id)
-      assert {:ok, ^a} = Resolver.acquire(Hosting.route("alpha"))
       send(recovery, :go)
+      Prima.Test.Wait.wait_until(fn -> Index.recovered?(a.id) end, 5_000, "A recovered")
+      assert {:ok, ^a} = Resolver.acquire(Hosting.route("alpha"))
 
       :ok = stop_supervised!(Enterprise.Hosting.Supervisor)
       refute Index.ready?()

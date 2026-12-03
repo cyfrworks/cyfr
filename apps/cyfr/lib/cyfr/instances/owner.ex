@@ -57,7 +57,8 @@ defmodule Cyfr.Instances.Owner do
   §6.9), run in the owner's own process with the closer monitored.
 
   Phase 1 can be undone: any failure in it opens the gate again and the
-  opening serves as before. The gate turns `:closing` and counts its
+  opening serves as before, unless the server is stopping, whose closing
+  stays (`Cyfr.Instances.Gate.stop/1`). The gate turns `:closing` and counts its
   tickets in one step (`Cyfr.Instances.Gate.begin_close/1`). An idle close
   answers `:busy` when a ticket is out or a participant has work
   outstanding (`Prima.InstanceParticipant`). An operator's close asks every
@@ -85,7 +86,9 @@ defmodule Cyfr.Instances.Owner do
 
   A piece's exit ends the opening: the lease lost, the file's supervisor
   gone. The opening's supervisor then stops every piece in reverse order,
-  every participant's `close/1` deletes what was that activation's,
+  every participant's `close/1` deletes what was that activation's and
+  can still reach (the job claims it took cannot be deleted once the
+  file's pools have stopped, and are left to lapse with their leases),
   `:closed` is published, and the owner exits, so its supervisor
   (`Cyfr.Instances.Supervisor`) starts a new opening with a new activation.
   Nothing serves the ended activation again. At the server's stop the
@@ -376,7 +379,8 @@ defmodule Cyfr.Instances.Owner do
         {:reply, {:error, :not_open}, state}
 
       {:error, refusal} ->
-        # Undone: the gate admits again and the opening serves as before.
+        # Undone: the gate admits again and the opening serves as before,
+        # unless the server is stopping, whose closing stays.
         _ = Gate.reopen(instance)
         {:reply, {:error, refusal}, state}
     end
