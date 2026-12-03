@@ -58,26 +58,11 @@ defmodule Cyfr.Test.Instances do
   """
   @spec open_b!(keyword()) :: Prima.Instance.t()
   def open_b!(opts \\ []) when is_list(opts) do
-    id = Prima.Instance.new_id()
-    folder = Path.join(Path.dirname(Arca.Test.SuiteBoot.storage_root()), "cyfr-b-" <> id)
-    addresses = Keyword.get(opts, :addresses, %{private: nil, browser: {:proxy, origin(:b)}})
-
-    {:ok, description} =
-      Description.new(%{
-        id: id,
-        database: Path.join(folder, "cyfr.db"),
-        storage: {:local, Path.join(folder, "data")},
-        keyring: %{
-          ring: %{primary: "b", keys: %{"b" => :crypto.strong_rand_bytes(32)}},
-          accept: nil
-        },
-        addresses: addresses,
-        link: :off
-      })
+    {description, folder} = description(:b, opts)
 
     # Registered before anything opens, so a refusal half-way still
     # closes what it opened and removes the folder.
-    on_exit(fn -> close_b!(id, folder) end)
+    on_exit(fn -> close!(description.id, folder) end)
 
     {:ok, b} = Cyfr.Instances.open(description)
     :ok = Arca.Test.SuiteBoot.seed!(b)
@@ -96,10 +81,52 @@ defmodule Cyfr.Test.Instances do
     end
   end
 
-  # B's owner stopped (its opening's pieces in reverse, its pools last),
-  # and its folder removed. Its owner is found by B's id: one that ended
-  # and opened again is still B's CYFR.
-  defp close_b!(id, folder) do
+  @doc """
+  The description of a CYFR of the test's own beside the suite's, and the
+  folder that holds its file and storage root, `cyfr-<name>-<id>` beside
+  the suite's storage: a new CYFR id, a keyring of its own (`keyring/1`),
+  and by default the proxy address `<name>.cyfr.test`, so no place of it
+  is an open CYFR's. Options: `:addresses`, `:keyring`. Nothing is opened
+  or made on disk.
+  """
+  @spec description(atom(), keyword()) :: {Description.t(), Path.t()}
+  def description(name, opts \\ []) when is_atom(name) and is_list(opts) do
+    id = Prima.Instance.new_id()
+    label = Atom.to_string(name)
+    folder = Path.join(Path.dirname(Arca.Test.SuiteBoot.storage_root()), "cyfr-#{label}-" <> id)
+
+    addresses =
+      Keyword.get(opts, :addresses, %{
+        private: nil,
+        browser: {:proxy, "https://#{label}.cyfr.test"}
+      })
+
+    {:ok, description} =
+      Description.new(%{
+        id: id,
+        database: Path.join(folder, "cyfr.db"),
+        storage: {:local, Path.join(folder, "data")},
+        keyring: Keyword.get(opts, :keyring, keyring(label)),
+        addresses: addresses,
+        link: :off
+      })
+
+    {description, folder}
+  end
+
+  @doc "A keyring of one new key under `label`, as a description holds it."
+  @spec keyring(String.t()) :: map()
+  def keyring(label) when is_binary(label),
+    do: %{ring: %{primary: label, keys: %{label => :crypto.strong_rand_bytes(32)}}, accept: nil}
+
+  @doc """
+  The opening of the CYFR `id` stopped, as the server's stop stops it (its
+  pieces in reverse, its pools last), if one runs, and `folder`, when
+  given, removed. Its owner is found by the id: one that ended and opened
+  again is still that CYFR's.
+  """
+  @spec close!(String.t(), Path.t() | nil) :: :ok
+  def close!(id, folder \\ nil) when is_binary(id) do
     case Cyfr.Instances.Registry.lookup({:owner, id}) do
       {:ok, owner, _footprint} ->
         :ok = DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
@@ -108,8 +135,109 @@ defmodule Cyfr.Test.Instances do
         :ok
     end
 
-    File.rm_rf!(folder)
+    if folder, do: File.rm_rf!(folder)
     :ok
+  end
+
+  @doc """
+  `statement` on the file `database` through a connection of its own,
+  with no opening of it running, as an operator's tool reaches it.
+  Answers the rows.
+  """
+  @spec sql!(Path.t(), String.t(), list()) :: [list()]
+  def sql!(database, statement, params \\ []) do
+    {:ok, conn} = Exqlite.Sqlite3.open(database)
+
+    try do
+      {:ok, prepared} = Exqlite.Sqlite3.prepare(conn, statement)
+      :ok = Exqlite.Sqlite3.bind(prepared, params)
+      {:ok, rows} = Exqlite.Sqlite3.fetch_all(conn, prepared)
+      :ok = Exqlite.Sqlite3.release(conn, prepared)
+      rows
+    after
+      Exqlite.Sqlite3.close(conn)
+    end
+  end
+
+  @doc """
+  `instance`'s file as a whole, read through its opening's pool (the
+  calling test's sandbox, so the test's own writes count): each table's
+  name and a digest of all its rows, in an order of their own. Two answers
+  are equal when no row of any table was written, added or removed between
+  them; `changed/2` names the tables that differ, never a value. `except`
+  names tables left out, each for a reason its caller states. SQLite's own
+  tables (`sqlite_*`) hold none of the CYFR's rows.
+  """
+  @spec file_digest(Prima.Instance.t(), [String.t()]) :: %{String.t() => binary()}
+  def file_digest(%Prima.Instance{} = instance, except \\ []) when is_list(except) do
+    Arca.Instance.bind(instance, fn ->
+      %{rows: tables} =
+        Arca.Repo.query!(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' " <>
+            "ORDER BY name"
+        )
+
+      for [table] <- tables, table not in except, into: %{} do
+        %{rows: rows} = Arca.Repo.query!(~s(SELECT * FROM "#{table}"))
+        {table, :crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(rows)))}
+      end
+    end)
+  end
+
+  @doc "The tables whose rows differ between two `file_digest/2` answers."
+  @spec changed(map(), map()) :: [String.t()]
+  def changed(before, now) when is_map(before) and is_map(now) do
+    (Map.keys(before) ++ Map.keys(now))
+    |> Enum.uniq()
+    |> Enum.filter(&(Map.get(before, &1) != Map.get(now, &1)))
+    |> Enum.sort()
+  end
+
+  @doc """
+  The test athanor's owner (`Arca.Test.Actor.owner_id/0`) in `instance`'s
+  file, with their account's identity row, as `Sanctum.TestContext.owner!/0`
+  makes them in the suite's: B is seeded with A's local ids, and a session
+  whose holder has no account is refused. `attrs` are fields of the row
+  when it is made here. Answers the row.
+  """
+  @spec owner!(Prima.Instance.t(), map()) :: map()
+  def owner!(%Prima.Instance{} = instance, attrs \\ %{}) when is_map(attrs) do
+    id = Arca.Test.Actor.owner_id()
+
+    person =
+      case Sanctum.Tenancy.Users.get(instance, id) do
+        {:ok, person} ->
+          person
+
+        {:error, :not_found} ->
+          now = DateTime.utc_now()
+
+          row =
+            Map.merge(
+              %{
+                id: id,
+                namespace: Sanctum.TestContext.local().namespace,
+                prefs: "{}",
+                first_seen_at: now,
+                last_seen_at: now,
+                created_at: now,
+                updated_at: now
+              },
+              attrs
+            )
+
+          {:ok, person} =
+            Arca.Instance.bind(instance, fn ->
+              Arca.Test.People.mint(Prima.Actor.system(instance), row)
+            end)
+
+          person
+      end
+
+    _account =
+      Arca.Instance.bind(instance, fn -> Sanctum.TestContext.account!(id, instance: instance) end)
+
+    person
   end
 
   @doc """

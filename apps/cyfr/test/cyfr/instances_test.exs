@@ -287,6 +287,8 @@ defmodule Cyfr.InstancesOpeningTest do
   # Stops the suite's opening, which every other case's pool is: alone.
   use ExUnit.Case, async: false
 
+  import Cyfr.Test.Instances, only: [close!: 1, keyring: 1, sql!: 2, sql!: 3]
+
   alias Arca.ControlPlane
   alias Cyfr.Instances
   alias Cyfr.Instances.{Description, Gate}
@@ -326,17 +328,6 @@ defmodule Cyfr.InstancesOpeningTest do
     Cyfr.Test.Settings.install!()
   end
 
-  # The opening of `id`, stopped as the server's stop stops it.
-  defp close!(id) do
-    case Openings.lookup({:owner, id}) do
-      {:ok, owner, _footprint} ->
-        :ok = DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
-
-      :error ->
-        :ok
-    end
-  end
-
   defp seams(opts) do
     Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, Keyword.fetch!(opts, :claim))
     Prima.Test.Env.put_app_env(:cyfr, :database_checks_enabled, Keyword.fetch!(opts, :checks))
@@ -359,10 +350,6 @@ defmodule Cyfr.InstancesOpeningTest do
       [id: Instance.new_id(), database: Path.join(dir, "cyfr.db"), storage: {:local, storage}] ++
         overrides
     )
-  end
-
-  defp keyring(label) do
-    %{ring: %{primary: label, keys: %{label => :crypto.strong_rand_bytes(32)}}, accept: nil}
   end
 
   # What a refused opening leaves: no opening of the CYFR, no owner, no
@@ -405,22 +392,6 @@ defmodule Cyfr.InstancesOpeningTest do
 
   # `fun` on `instance`'s file, through its opening's pool.
   defp on_file(instance, fun), do: Arca.Instance.bind(instance, fun)
-
-  # The file read and written on a connection of its own, with no opening
-  # of it running, as an operator's tool reaches it.
-  defp sql!(database, statement, params \\ []) do
-    {:ok, conn} = Exqlite.Sqlite3.open(database)
-
-    try do
-      {:ok, prepared} = Exqlite.Sqlite3.prepare(conn, statement)
-      :ok = Exqlite.Sqlite3.bind(prepared, params)
-      {:ok, rows} = Exqlite.Sqlite3.fetch_all(conn, prepared)
-      :ok = Exqlite.Sqlite3.release(conn, prepared)
-      rows
-    after
-      Exqlite.Sqlite3.close(conn)
-    end
-  end
 
   # The opening's lease process, as its owner's opening supervises it.
   defp lease_of(%Instance{id: id}) do
