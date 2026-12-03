@@ -124,7 +124,8 @@ def main():
 
         disk_uid = opens_on_the_disk(c, stack, uid, "under the one container", "")
         status, listed, _ = c.control({"type": "homes"})
-        expect(status == 200 and listed["homes"].count(HOME) == 1, "the row's home on its disk is listed once", listed)
+        expect(status == 200 and listed["homes"].count({"athanor": OWNER["athanor"], "home_id": HOME}) == 1,
+               "the row's home on its disk is listed once, under its athanor", listed)
         sh(c, OWNER, 'echo made-after > "$HOME/after.txt"', home_id=HOME)
         c.close(OWNER, c.mcp(OWNER, "probe", home_id=HOME).session)
 

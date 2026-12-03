@@ -7,7 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -130,7 +130,7 @@ type scriptKeeper struct {
 	held   map[string][]*heldAsk
 	spawns map[string]*scriptSpawn // by place, the session's id
 	order  []*scriptSpawn
-	made   map[string]bool
+	made   map[string]string
 
 	asked       int // spawns asked
 	placesHeld  map[string]bool
@@ -153,7 +153,7 @@ type keeperGiven map[string]json.RawMessage
 func newScriptKeeper(t *testing.T, given keeperGiven, pool json.RawMessage, room *protocol.Held, stderr int) *scriptKeeper {
 	k := &scriptKeeper{t: t, script: map[string][]json.RawMessage{}, homesKept: true, poolSize: 64, poolFree: 64,
 		room: room, stderr: stderr, held: map[string][]*heldAsk{}, spawns: map[string]*scriptSpawn{},
-		made: map[string]bool{}, placesHeld: map[string]bool{}}
+		made: map[string]string{}, placesHeld: map[string]bool{}}
 	for name, raw := range given {
 		switch name {
 		case "homes":
@@ -330,7 +330,7 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 		return protocol.NewPoolReply(req.ID, req.Pool, k.poolSize, k.poolFree, k.quarant), nil
 	case protocol.TypeHomeMake:
 		k.mu.Lock()
-		k.made[req.Home] = true
+		k.made[req.Home] = req.Athanor
 		k.mu.Unlock()
 		return protocol.NewHomeMade(req.ID, 20001), nil
 	case protocol.TypeHomeMeasure:
@@ -372,20 +372,20 @@ func (k *scriptKeeper) Ask(ctx context.Context, req protocol.Request) (any, erro
 		}
 		if raw != nil {
 			var page struct {
-				IDs  []string `json:"ids"`
-				Next string   `json:"next"`
+				Homes []protocol.KeptHome `json:"homes"`
+				Next  string              `json:"next"`
 			}
 			_ = json.Unmarshal(raw, &page)
-			return protocol.NewHomes(req.ID, page.IDs, page.Next), nil
+			return protocol.NewHomes(req.ID, page.Homes, page.Next), nil
 		}
 		k.mu.Lock()
 		defer k.mu.Unlock()
-		ids := make([]string, 0, len(k.made))
-		for id := range k.made {
-			ids = append(ids, id)
+		homes := make([]protocol.KeptHome, 0, len(k.made))
+		for id, athanor := range k.made {
+			homes = append(homes, protocol.KeptHome{Home: id, Athanor: athanor})
 		}
-		sort.Strings(ids)
-		return protocol.NewHomes(req.ID, ids, ""), nil
+		slices.SortFunc(homes, func(a, b protocol.KeptHome) int { return strings.Compare(a.Home, b.Home) })
+		return protocol.NewHomes(req.ID, homes, ""), nil
 	case protocol.TypeDiskRemove:
 		k.mu.Lock()
 		k.diskRemoves++

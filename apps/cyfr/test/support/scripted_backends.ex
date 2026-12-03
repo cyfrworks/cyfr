@@ -741,7 +741,8 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   defp handle(conn, agent, %{"type" => "homes"}, _fields) do
     st = Agent.get(agent, & &1)
-    control_answer(conn, st, %{"homes" => st.homes |> MapSet.to_list() |> Enum.sort()})
+    homes = for id <- Enum.sort(st.homes), do: %{"athanor" => "ath_scripted", "home_id" => id}
+    control_answer(conn, st, %{"homes" => homes})
   end
 
   # Two syncs define the same programs when they name the same programs in

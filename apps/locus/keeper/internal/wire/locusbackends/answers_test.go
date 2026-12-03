@@ -164,8 +164,8 @@ func TestACapacityForRoomCarriesWhatHoldsThePool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":9}` ||
-		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":9}` {
+	if string(none) != `{"error":"capacity","held":{"free":1,"mine":[{"bytes":1,"kind":"program"}],"need":2,"others_bytes":0},"version":10}` ||
+		string(empty) != `{"error":"capacity","held":{"free":1,"mine":[],"need":2,"others_bytes":3},"version":10}` {
 		t.Errorf("written as %s and %s", none, empty)
 	}
 }
@@ -284,8 +284,14 @@ func TestEachWriterRefusesWhatPrimasReaderRefusesWhereItRefusesIt(t *testing.T) 
 		}, ReadError{Kind: "invalid_field", Name: "renewed[0].state"}},
 		{"a home of no state", func() ([]byte, error) { return WriteHome(HomeAnswer{HomeID: "h", State: "made"}) },
 			ReadError{Kind: "invalid_field", Name: "state"}},
-		{"a home id that is a path", func() ([]byte, error) { return WriteHomes(HomesAnswer{Homes: []string{"h", "../x"}}) },
-			ReadError{Kind: "invalid_field", Name: "homes[1]"}},
+		{"a home id that is a path", func() ([]byte, error) {
+			return WriteHomes(HomesAnswer{Homes: []KeptHome{{Athanor: "a", HomeID: "h"}, {Athanor: "a", HomeID: "../x"}}})
+		}, ReadError{Kind: "invalid_field", Name: "homes[1].home_id"}},
+		{"a home of no athanor", func() ([]byte, error) { return WriteHomes(HomesAnswer{Homes: []KeptHome{{HomeID: "h"}}}) },
+			ReadError{Kind: "invalid_field", Name: "homes[0].athanor"}},
+		{"a home of an athanor with a space", func() ([]byte, error) {
+			return WriteHomes(HomesAnswer{Homes: []KeptHome{{Athanor: "ath a", HomeID: "h"}}})
+		}, ReadError{Kind: "invalid_field", Name: "homes[0].athanor"}},
 		{"a disk of no state", func() ([]byte, error) { return WriteRemoveDisk(RemoveDiskAnswer{Athanor: "a", State: "gone"}) },
 			ReadError{Kind: "invalid_field", Name: "state"}},
 		{"a session of no id", func() ([]byte, error) { return WriteOpen(OpenAnswer{Session: "ss_short"}) },

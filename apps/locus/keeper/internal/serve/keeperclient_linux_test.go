@@ -915,7 +915,7 @@ func TestAHomeIsMadeMeasuredListedResetAndRetiredByAsk(t *testing.T) {
 	if m, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeMeasure, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMeasured); !ok || m.Bytes < 1<<16 {
 		t.Fatalf("home_measure answered %+v", m)
 	}
-	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || !slices.Equal(l.IDs, []string{id}) || l.Next != "" {
+	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || !slices.Equal(l.Homes, []protocol.KeptHome{{Home: id, Athanor: ck.athanorOf(id)}}) || l.Next != "" {
 		t.Fatalf("home_list answered %+v", l)
 	}
 	if r, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeReset, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeMade); !ok || r.UID != testKeptFirst {
@@ -927,7 +927,7 @@ func TestAHomeIsMadeMeasuredListedResetAndRetiredByAsk(t *testing.T) {
 	if _, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeRetire, Home: id, Athanor: ck.athanorOf(id)}).(protocol.HomeRetired); !ok {
 		t.Fatal("home_retire was not answered home_retired")
 	}
-	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.IDs) != 0 {
+	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.Homes) != 0 {
 		t.Fatalf("after its retirement home_list answered %+v", l)
 	}
 }
@@ -981,7 +981,7 @@ func TestADiskIsRemovedByAskAndAnswersTheSameAgain(t *testing.T) {
 	if !gone(ck.s.cfg.Kept.DiskPath(athanor)) {
 		t.Fatal("the removed disk's folder is still there")
 	}
-	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.IDs) != 0 {
+	if l, ok := ck.ask(t, protocol.Request{Type: protocol.TypeHomeList}).(protocol.Homes); !ok || len(l.Homes) != 0 {
 		t.Fatalf("after the removal home_list answered %+v", l)
 	}
 }

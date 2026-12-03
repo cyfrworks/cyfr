@@ -152,17 +152,19 @@ func (t *table) changeHome(h *home, op string, gone []<-chan struct{}) answer {
 	return written(lb.WriteHome(lb.HomeAnswer{HomeID: h.id, State: "empty"}))
 }
 
-// homesList gathers every page of the keeper's list of kept homes.
+// homesList gathers every page of the keeper's list of kept homes, each
+// named with the athanor whose disk holds it: the keeper's records are the
+// authority for that, whatever this boot's table holds.
 func (t *table) homesList() answer {
-	ids, ok := t.listHomes()
+	homes, ok := t.listHomes()
 	if !ok {
 		return refuse("unavailable")
 	}
-	return written(lb.WriteHomes(lb.HomesAnswer{Homes: ids}))
+	return written(lb.WriteHomes(lb.HomesAnswer{Homes: homes}))
 }
 
-func (t *table) listHomes() ([]string, bool) {
-	ids := []string{}
+func (t *table) listHomes() ([]lb.KeptHome, bool) {
+	homes := []lb.KeptHome{}
 	var after *protocol.Cursor
 	for {
 		reply, err := t.keeper.Ask(t.ctx, protocol.Request{Type: protocol.TypeHomeList, After: after})
@@ -170,9 +172,11 @@ func (t *table) listHomes() ([]string, bool) {
 		if err != nil || !ok {
 			return nil, false
 		}
-		ids = append(ids, page.IDs...)
+		for _, h := range page.Homes {
+			homes = append(homes, lb.KeptHome{Athanor: h.Athanor, HomeID: h.Home})
+		}
 		if page.Next == "" {
-			return ids, true
+			return homes, true
 		}
 		after = protocol.AfterID(page.Next)
 	}
@@ -412,10 +416,10 @@ func (t *table) sweep() {
 				fx.run()
 			}
 		}
-		if ids, ok := t.listHomes(); ok {
-			listed := make(map[string]bool, len(ids))
-			for _, id := range ids {
-				listed[id] = true
+		if homes, ok := t.listHomes(); ok {
+			listed := make(map[string]bool, len(homes))
+			for _, h := range homes {
+				listed[h.HomeID] = true
 			}
 			var fx later
 			t.mu.Lock()

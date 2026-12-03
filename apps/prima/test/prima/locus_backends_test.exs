@@ -183,6 +183,51 @@ defmodule Prima.LocusBackendsTest do
       end
     end
 
+    test "a homes answer names each kept home with the athanor whose disk holds it" do
+      homes = @vectors["homes"]
+
+      gathered =
+        Enum.find(
+          @vectors["control_sequences"],
+          &(&1["name"] == "homes_gathers_every_page_of_the_keepers_list")
+        )
+
+      [listed] = for %{"answer" => answer} <- gathered["steps"], do: answer
+      a = "ath_01a09fee-045b-770b-b745-a62792bb8798"
+      b = "ath_01a09fee-1a2b-7c3d-8e4f-5a6b7c8d9e0f"
+
+      read = %{
+        homes: LocusBackends.read_answer(:homes, homes["answer"]),
+        listed: LocusBackends.read_answer(:homes, listed),
+        refused:
+          for %{"name" => name, "answer" => answer} <- homes["invalid_answers"] do
+            {:error, error} = LocusBackends.read_answer(:homes, answer)
+            {name, Atom.to_string(tag(error))}
+          end
+      }
+
+      assert read == %{
+               homes:
+                 {:ok,
+                  %{
+                    homes: [
+                      %{athanor: a, home_id: "vlt_01a09fee-2c3d-7e4f-8a5b-6c7d8e9f0a1b"},
+                      %{athanor: b, home_id: "vlt_01a09fee-3d4e-7f50-9b6c-7d8e9f0a1b2c"}
+                    ]
+                  }},
+               listed:
+                 {:ok,
+                  %{
+                    homes: [
+                      %{athanor: a, home_id: "vlt_a"},
+                      %{athanor: b, home_id: "vlt_b"},
+                      %{athanor: a, home_id: "vlt_c"}
+                    ]
+                  }},
+               refused: for(v <- homes["invalid_answers"], do: {v["name"], v["error"]})
+             }
+    end
+
     test "a packs hold, a put's part and an open naming its generation name one digest and one lifetime" do
       {:ok, hold} = LocusBackends.read_session(@vectors["packs_hold"]["body"])
       {:ok, put} = LocusBackends.read_session(@vectors["packs_put"]["body"])
@@ -750,11 +795,11 @@ defmodule Prima.LocusBackendsTest do
       assert {:error, {:version, 1}} = LocusBackends.read_control(~s({"version":1,"type":"nope"}))
       assert {:error, {:version, nil}} = LocusBackends.read_control(~s({"type":"hello"}))
       assert {:error, {:version, 1}} = LocusBackends.read_session(~s({"version":1,"type":"open"}))
-      assert {:protocol_mismatch, 9, 2} = LocusBackends.refusal_for({:version, 2})
-      assert {:protocol_mismatch, 9, nil} = LocusBackends.refusal_for({:version, "9"})
+      assert {:protocol_mismatch, 10, 2} = LocusBackends.refusal_for({:version, 2})
+      assert {:protocol_mismatch, 10, nil} = LocusBackends.refusal_for({:version, "10"})
 
-      assert LocusBackends.encode_refusal({:protocol_mismatch, 9, 2}) ==
-               ~s({"error":"version","version":9})
+      assert LocusBackends.encode_refusal({:protocol_mismatch, 10, 2}) ==
+               ~s({"error":"version","version":10})
 
       assert LocusBackends.status({:protocol_mismatch, 5, nil}) == 409
 

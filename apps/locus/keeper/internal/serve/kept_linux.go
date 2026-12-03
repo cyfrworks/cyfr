@@ -12,7 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1085,33 +1085,34 @@ func (s *server) endHomeSessions(id string) bool {
 	return ended
 }
 
-// handleHomeList answers a `home_list` with the page of kept home ids after
+// handleHomeList answers a `home_list` with the page of kept homes after
 // its `after`, at most protocol.MaxHomeListIDs, naming the last as `next`
-// when more follow: every home a disk's record holds, from the keeper's
-// index.
+// when more follow: every home a disk's record holds, with the athanor
+// whose disk holds it, from the keeper's index.
 func (s *server) handleHomeList(c *client, req *protocol.Request) {
 	if s.keepsNoHomes(c, req) {
 		return
 	}
 	s.mu.Lock()
 	s.keptMaps()
-	ids := make([]string, 0, len(s.homeDisk))
-	for id := range s.homeDisk {
-		ids = append(ids, id)
+	homes := make([]protocol.KeptHome, 0, len(s.homeDisk))
+	for id, athanor := range s.homeDisk {
+		homes = append(homes, protocol.KeptHome{Home: id, Athanor: athanor})
 	}
 	s.mu.Unlock()
-	sort.Strings(ids)
+	slices.SortFunc(homes, func(a, b protocol.KeptHome) int { return strings.Compare(a.Home, b.Home) })
 	after := req.After.ID()
-	ids = ids[sort.SearchStrings(ids, after):]
-	if len(ids) > 0 && ids[0] == after {
-		ids = ids[1:]
+	at, found := slices.BinarySearchFunc(homes, after, func(h protocol.KeptHome, id string) int { return strings.Compare(h.Home, id) })
+	if found {
+		at++
 	}
+	homes = homes[at:]
 	next := ""
-	if len(ids) > protocol.MaxHomeListIDs {
-		ids = ids[:protocol.MaxHomeListIDs]
-		next = ids[len(ids)-1]
+	if len(homes) > protocol.MaxHomeListIDs {
+		homes = homes[:protocol.MaxHomeListIDs]
+		next = homes[len(homes)-1].Home
 	}
-	s.send(c, protocol.NewHomes(req.ID, ids, next))
+	s.send(c, protocol.NewHomes(req.ID, homes, next))
 }
 
 // measureHome answers the bytes allocated under a kept home, measured as

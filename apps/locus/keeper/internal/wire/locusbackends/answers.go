@@ -121,9 +121,16 @@ type HomeAnswer struct {
 	State  string `json:"state"`
 }
 
-// HomesAnswer answers a homes: every kept home's id.
+// HomesAnswer answers a homes: every kept home, its id and the athanor
+// whose disk holds it.
 type HomesAnswer struct {
-	Homes []string `json:"homes"`
+	Homes []KeptHome `json:"homes"`
+}
+
+// KeptHome is one kept home of a homes answer.
+type KeptHome struct {
+	Athanor string `json:"athanor"`
+	HomeID  string `json:"home_id"`
 }
 
 // RemoveDiskAnswer answers a remove_disk: State is "removed" or
@@ -288,12 +295,12 @@ func WriteHome(a HomeAnswer) ([]byte, error) {
 // WriteHomes writes a homes's answer.
 func WriteHomes(a HomesAnswer) ([]byte, error) {
 	c := &checker{}
-	for i, id := range a.Homes {
-		c.homeID(id, at("homes", i))
-	}
-	homes := a.Homes
-	if homes == nil {
-		homes = []string{}
+	homes := make([]any, 0, len(a.Homes))
+	for i, h := range a.Homes {
+		p := at("homes", i) + "."
+		c.wantText(h.Athanor, p+"athanor")
+		c.homeID(h.HomeID, p+"home_id")
+		homes = append(homes, map[string]any{"athanor": h.Athanor, "home_id": h.HomeID})
 	}
 	return c.write(map[string]any{"homes": homes}, "answer", MaxControlBytes)
 }
@@ -491,7 +498,7 @@ func WriteClosed() []byte {
 }
 
 // WriteRefusal writes the body a refusal is answered with,
-// {"version": 9, "error": code}, at its status (Status). code is one of
+// {"version": 10, "error": code}, at its status (Status). code is one of
 // the wire's codes; another is a fault of its caller, which Prima's
 // code/1 refuses too.
 func WriteRefusal(code string) []byte {
@@ -522,7 +529,7 @@ func WriteCapacity(held protocol.Held) ([]byte, error) {
 	return b, nil
 }
 
-// WriteHealth writes the health probe's answer, {"version": 9}: the
+// WriteHealth writes the health probe's answer, {"version": 10}: the
 // service's answer carries nothing else.
 func WriteHealth() []byte {
 	return mustWrite(map[string]any{"version": Version})

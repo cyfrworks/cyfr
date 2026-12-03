@@ -475,7 +475,7 @@ func ReadClose(body []byte) (Close, *ReadError) {
 }
 
 // ReadHealth reads a health probe's body strictly, as Prima's
-// read_health/1: exactly {"version": 9}. Its size is its caller's bound.
+// read_health/1: exactly {"version": 10}. Its size is its caller's bound.
 func ReadHealth(body []byte) *ReadError {
 	wire, err := readObject(body)
 	if err != nil {
@@ -518,7 +518,7 @@ func (c *checker) failWhat(kind, what string) {
 
 func at(name string, index int) string { return name + "[" + strconv.Itoa(index) + "]" }
 
-// version is Prima's current_version/1: the integer 9, nothing else.
+// version is Prima's current_version/1: the integer 10, nothing else.
 func (c *checker) version(wire map[string]any) {
 	if wire["version"] != any(versionNumber) {
 		c.fail("version", "")
