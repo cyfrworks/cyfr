@@ -179,9 +179,11 @@ defmodule Opus.Brain do
   grant), when the service could
   not be read for a minute (`:unavailable`), and after a write whose
   answer did not come (`:interrupted`). Its attendant's exit
-  ends it too. However it ends, killed included, the box closes its
-  process's lifetime (`Opus.Programs.box_open/4`), and on its way out it
-  asks so itself.
+  ends it too, and so does an operator's close of its opening
+  (`quiesce/1`), which tells the attendant nothing: it hears the holder's
+  exit. However it ends, killed included, the box closes its process's
+  lifetime (`Opus.Programs.box_open/4`), and on its way out it asks so
+  itself.
 
   A holder of one command ends the same ways, on its caller's exit, and
   at the command's deadline, a minute from when its caller asked. The
@@ -213,6 +215,7 @@ defmodule Opus.Brain do
   """
 
   use GenServer, restart: :temporary
+  use Prima.InstanceParticipant
 
   import Opus.Attempt, only: [registry_key: 2]
 
@@ -415,11 +418,36 @@ defmodule Opus.Brain do
   lifetimes").
   """
   @spec close(brain()) :: :ok | {:error, :unanswered}
+  @spec close(Prima.Instance.t()) :: :ok
+  @impl Prima.InstanceParticipant
   def close({pid, ref}) when is_map(ref) do
     GenServer.call(pid, {:close, ref}, Programs.Box.close_timeout_ms() + @answer_margin_ms)
   catch
     :exit, {:timeout, _} -> {:error, :unanswered}
     :exit, _ended -> Programs.box_close(ref)
+  end
+
+  # An opening's committed close (`Prima.InstanceParticipant`) shares this
+  # name: nothing of the opening is kept here to delete.
+  def close(%Prima.Instance{}), do: :ok
+
+  @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop every brain holder of that opening
+  side by side (`Opus.Programs.stop_holders/2`): each closes its driver's
+  process and releases its owner as it ends, so its ticket goes back, and
+  its attendant hears it gone. The thread's native session stays, and its
+  next start after the opening resumes it. Another opening's of the CYFR,
+  and another CYFR's, run on.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{id: id} = instance) do
+    @registry
+    |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.flat_map(fn {pid, held} ->
+      if Prima.Instance.same?(held, instance), do: [pid], else: []
+    end)
+    |> Programs.stop_holders()
   end
 
   @doc """
