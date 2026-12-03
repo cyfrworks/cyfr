@@ -26,7 +26,7 @@ defmodule Arca.InstanceBindingTest do
         "arca-binding-" <> Integer.to_string(System.unique_integer([:positive]))
       )
 
-    on_exit(fn -> File.rm_rf!(root) end)
+    on_exit(fn -> Arca.Test.StoppedOpening.remove_folder!(root) end)
     %{root: root}
   end
 

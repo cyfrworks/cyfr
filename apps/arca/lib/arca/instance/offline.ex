@@ -7,7 +7,10 @@ defmodule Arca.Instance.Offline do
   (`Arca.Instance.Target`), with no opening of it running and no
   application started: each operation opens the file on a repo of its own
   (`Arca.Instance.on_own_repo/2`), under no name and reached by its pid
-  alone, and stops it before it returns. Three operations, kept apart:
+  alone, and stops it before it returns, every handle of this BEAM on the
+  file and its WAL closed with it (`Arca.Repo.Connection`), so the caller
+  may overwrite or delete the file as soon as it has its answer. Three
+  operations, kept apart:
 
     * `holders/1`, the inspection: who holds the file's lease now, read
       through a read-only connection. It takes no lease, so it never counts
