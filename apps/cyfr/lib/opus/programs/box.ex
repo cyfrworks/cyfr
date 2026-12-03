@@ -2485,7 +2485,7 @@ defmodule Opus.Programs.Box do
       %{epoch: ^epoch, live?: true} ->
         raised =
           if key in owed,
-            do: "its epoch is raised at a later renewal, once its CYFR serves again",
+            do: "its epoch waits to be raised while its CYFR closes",
             else: "its epoch was raised"
 
         Logger.warning(
