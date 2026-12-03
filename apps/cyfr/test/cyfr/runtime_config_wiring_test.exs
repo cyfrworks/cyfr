@@ -139,8 +139,10 @@ defmodule Cyfr.RuntimeConfigWiringTest do
     end
 
     test "and keeps the host's state in `host` under the data root" do
+      # Read with `Keyword.get/2`: a failure prints the one value, never the
+      # rest of the configuration, its generated secret among it.
       with_env(%{"CYFR_DATA_PATH" => "/srv/cyfr"}, fn ->
-        assert Keyword.fetch!(read_prod_config!()[:cyfr], :host_state_path) == "/srv/cyfr/host"
+        assert Keyword.get(read_prod_config!()[:cyfr], :host_state_path) == "/srv/cyfr/host"
       end)
     end
 
