@@ -602,6 +602,67 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
+    # The page's one task out starts a program's holder and can outlive the
+    # page, so it holds a ticket of the CYFR's opening, taken while the
+    # page waits; a closing CYFR refuses it with nothing run.
+    test "while the CYFR closes, Sign in opens no terminal, records no call and says the CYFR rests",
+         %{conn: conn, ctx: ctx} do
+      backends!()
+      brain_row!(ctx, "claude-code")
+      brain = "#aqua-setup-brain-claude-code"
+      step = "#aqua-setup-step-program-claude-code"
+      instance = ctx.instance
+
+      {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+      view |> element(brain <> " input") |> render_click()
+
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+      assert {:ok, out} = Cyfr.Instances.Gate.begin_close(instance)
+      view |> element(step <> ~s( [data-test="sign-in"])) |> render_click()
+
+      settled(
+        fn -> render(view) =~ "This CYFR is resting. Try again in a moment." end,
+        "the refusal"
+      )
+
+      refute_receive {:session, "open", _open, _fields}, 200
+      refute_received {:control, "sync", _message, _fields}
+      assert Cyfr.Instances.Gate.tickets(instance) == out
+
+      {:ok, decisions} = Arca.DecisionLog.list(Sanctum.Context.actor(ctx), tool: "mcp_servers")
+      refute Enum.any?(decisions, &(&1.action == "open"))
+
+      Cyfr.Test.Sandbox.end_views()
+    end
+
+    test "a Sign in the service has not answered holds the page task's ticket and its terminal's, " <>
+           "which a close counts",
+         %{conn: conn, ctx: ctx} do
+      fake = backends!()
+      brain_row!(ctx, "claude-code")
+      brain = "#aqua-setup-brain-claude-code"
+      step = "#aqua-setup-step-program-claude-code"
+      frame = ~s(#aqua-setup-step-brains [data-test="terminal"])
+      instance = ctx.instance
+
+      {view, _html} = mount_athanor(conn, "/aqua?setup=1")
+      view |> element(brain <> " input") |> render_click()
+      base = Cyfr.Instances.Gate.tickets(instance)
+
+      Cyfr.Test.ScriptedBackends.hold(fake, "sync")
+      view |> element(step <> ~s( [data-test="sign-in"])) |> render_click()
+      assert_receive {:held, "sync", service}, 5_000
+      assert Cyfr.Instances.Gate.tickets(instance) == base + 2
+
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+      assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 2}
+      :ok = Cyfr.Instances.Gate.reopen(instance)
+
+      send(service, :go)
+      settled(fn -> has_element?(view, frame) end, "the setup's terminal")
+      Cyfr.Test.Sandbox.end_views()
+    end
+
     # Sign in shows the person's running terminal of the row when one runs,
     # whichever open started it (the install's is the same open of the
     # same person's), so the kept folder never runs a second of the program

@@ -137,6 +137,54 @@ defmodule Opus.Brain.CleanupTest do
     assert outcome(actor, record) == {:ok, "applied"}
   end
 
+  # A drain is work of the CYFR's opening that no request carries: it
+  # takes a ticket of its own before it reads anything, which a close
+  # counts beside its holder's, and a closing opening refuses it.
+  test "a drain of a closing CYFR is refused :closing: it opens, claims and receipts nothing",
+       %{actor: actor, thread: thread, row: row} do
+    instance = actor.instance
+    record = owed!(actor, thread.id, row)
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    assert Cleanup.drain(instance, actor.athanor_id) == {:error, :closing}
+    assert Cleanup.drain_all(instance) == %{}
+
+    refute_receive {:control, "sync", _message, _fields}, 200
+    refute_received {:session, "open", _open, _fields}
+    assert Cyfr.Instances.Gate.tickets(instance) == out
+    assert pending(actor) == [record]
+    assert outcome(actor, record) == :none
+  end
+
+  test "a drain holds a ticket of its CYFR's opening beside its holder's, which a close counts",
+       %{fake: fake, actor: actor, thread: thread, row: row} do
+    instance = actor.instance
+    record = owed!(actor, thread.id, row)
+    base = Cyfr.Instances.Gate.tickets(instance)
+    Scripted.hold(fake, "sync")
+
+    drain = draining(actor)
+    assert_receive {:held, "sync", service}, 5_000
+    assert Cyfr.Instances.Gate.tickets(instance) == base + 2
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 2}
+    :ok = Cyfr.Instances.Gate.reopen(instance)
+
+    send(service, :go)
+    %{"t" => "forget", "id" => id, "session" => @session} = driver!(fake, row)
+    say(fake, row, %{"t" => "forgot", "id" => id, "session" => @session})
+    assert Task.await(drain, 10_000) == {:ok, %{"applied" => 1}}
+    assert outcome(actor, record) == {:ok, "applied"}
+
+    wait_until(
+      fn -> Cyfr.Instances.Gate.tickets(instance) == base end,
+      5_000,
+      "the drain's and its holder's tickets returned"
+    )
+  end
+
   defp set_config!(row, config_json),
     do:
       {1, _} =

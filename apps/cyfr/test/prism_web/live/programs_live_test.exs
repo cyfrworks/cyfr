@@ -65,8 +65,17 @@ defmodule PrismWeb.ProgramsLiveTest do
   # How long a test waits for a call's answer to reach the page.
   @answered_ms 5_000
 
-  # The page's answer to a call it makes off the event.
-  defp answered(view), do: render_async(view, @answered_ms)
+  # The page's answer to a call it makes off the event, rendered once it
+  # reached the page: the page says it works on nothing then.
+  defp answered(view) do
+    Prima.Test.Wait.wait_until(
+      fn -> :sys.get_state(view.pid).socket.assigns.working == nil end,
+      @answered_ms,
+      "the call's answer to reach the page"
+    )
+
+    render(view)
+  end
 
   # The browser gives up on a pushed event it waits on for 30 seconds and
   # reloads (the shipped script's push timeout); a test stands that wait
@@ -84,10 +93,14 @@ defmodule PrismWeb.ProgramsLiveTest do
     end
   end
 
-  # The calls the page has running off its events.
+  # The calls the page has running off its events: the held tasks it
+  # started (`Cyfr.HeldTask`), among its other tasks.
   defp running_calls(view) do
-    {:ok, pids} = Phoenix.LiveView.Channel.async_pids(view.pid)
-    pids
+    for pid <- Task.Supervisor.children(Prism.TaskSupervisor),
+        {:dictionary, dictionary} <- [Process.info(pid, :dictionary)],
+        view.pid in Keyword.get(dictionary, :"$callers", []),
+        match?({Cyfr.HeldTask, _fun, _arity}, Keyword.get(dictionary, :"$initial_call")),
+        do: pid
   end
 
   @root :crypto.strong_rand_bytes(32)
@@ -918,6 +931,60 @@ defmodule PrismWeb.ProgramsLiveTest do
   defp terminal_pid(session) do
     [{pid, _person}] = Registry.lookup(Opus.Programs.Registry, {:terminal, session})
     pid
+  end
+
+  # A row's call can start a program's holder and outlive the page, so its
+  # task holds a ticket of the CYFR's opening, taken while the page waits.
+  test "while the CYFR closes a row's call runs nothing: Open opens no terminal and Disable " <>
+         "leaves the row enabled, each said as resting",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    row = driven_row!(athanor)
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    view |> element("tr[phx-value-name=claude]") |> render_click()
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
+    answered(view)
+
+    assert flash(view, "error") ==
+             "Failed to open claude: This CYFR is resting. Try again in a moment."
+
+    render_click(view, "toggle_enabled", %{"name" => "claude", "enabled" => "true"})
+    answered(view)
+    assert flash(view, "error") == "Failed: This CYFR is resting. Try again in a moment."
+
+    refute_receive {:control, "sync", _message, _fields}, 200
+    refute_received {:session, "open", _message, _fields}
+    assert Cyfr.Instances.Gate.tickets(instance) == out
+    assert {:ok, %{enabled: true}} = Arca.McpServerStorage.get_by_id(ctx(athanor), row.id)
+  end
+
+  test "an Open the service has not answered holds the page call's ticket and its terminal's, " <>
+         "which a close counts",
+       %{conn: conn, athanor: athanor} do
+    fake = controller!()
+    driven_row!(athanor)
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    view |> element("tr[phx-value-name=claude]") |> render_click()
+    base = Cyfr.Instances.Gate.tickets(instance)
+
+    Scripted.hold(fake, "sync")
+    view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
+    assert_receive {:held, "sync", service}, 5_000
+    assert Cyfr.Instances.Gate.tickets(instance) == base + 2
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 2}
+    :ok = Cyfr.Instances.Gate.reopen(instance)
+
+    send(service, :go)
+    answered(view)
+    assert is_binary(opened_session(view))
   end
 
   # The browser behind the page names the delivery it drew by the token it
