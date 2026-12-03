@@ -437,8 +437,8 @@ defmodule Cyfr.Boundaries do
         Sanctum Sanctum.ApiKey Sanctum.Attach Sanctum.Authority Sanctum.Caller
         Sanctum.Catalog Sanctum.Cipher Sanctum.Consent Sanctum.Context Sanctum.Decisions
         Sanctum.Egress Sanctum.ExecutionStanding Sanctum.Gate Sanctum.IdentityFreshness
-        Sanctum.Link Sanctum.Network Sanctum.Policy Sanctum.Provisioning Sanctum.Proxy
-        Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
+        Sanctum.Link Sanctum.Network Sanctum.Newcomer Sanctum.Policy Sanctum.Provisioning
+        Sanctum.Proxy Sanctum.Questions Sanctum.Refusals Sanctum.RunningTasks
         Sanctum.Session Sanctum.Shares Sanctum.SharedThreads Sanctum.Tenancy
         Sanctum.TinctureAccess Sanctum.Vault Sanctum.VaultReader
       ),
@@ -446,7 +446,9 @@ defmodule Cyfr.Boundaries do
         "the glue and application namespace: boot wiring, the operation table, " <>
           "admission, the invoke budget, the vault edge a run is attached with, and " <>
           "the policy record of every admission. A declared restore's commit ends what " <>
-          "the link held open (`Sanctum.Link.changed_all/1`). The programs controller " <>
+          "the link held open (`Sanctum.Link.changed_all/1`). An opening and " <>
+          "`Cyfr.Instances.put_setup_token/2` write the setup token's digest to the file, " <>
+          "and the boot's notice reads its state (`Sanctum.Newcomer`). The programs controller " <>
           "(`Opus.Programs`) posts to the backends service through `Sanctum.Egress` and " <>
           "checks a program's env templates from the vault's metadata " <>
           "(`Sanctum.Vault.disclosed?/2`) before it unseals any. " <>

@@ -147,9 +147,7 @@ defmodule Cyfr.ReleaseFixtureTest do
   test "person makes the first person under the CYFR's own setup link while it is open, and spends it as a person's setup does",
        %{fixture: fixture, instance: instance} do
     token = String.duplicate("7c", 32)
-    configured = Application.get_env(:sanctum, :setup_token)
-    on_exit(fn -> Application.put_env(:sanctum, :setup_token, configured) end)
-    Application.put_env(:sanctum, :setup_token, token)
+    Prima.Test.Env.put_app_env(:sanctum, :setup_token, token)
     :ok = Cyfr.Test.SanctumValues.setup_token!(instance, token)
 
     first = person!(fixture, "fixture-own")
