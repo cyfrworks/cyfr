@@ -13,7 +13,9 @@ defmodule Opus.WorkerWatchTest do
   nothing; a status of another service, of another shape or none at all
   is a miss; and a CYFR whose opening does not act has nothing lapsed.
 
-  Its view is the worker service's, not a CYFR's. With two CYFRs open
+  Its view is the worker service's, not a CYFR's: a worker that stays
+  down across a reopening of its CYFR is lapsed at the miss it would have
+  been. With two CYFRs open
   holding the same local ids, one that opened after the boot was heard
   has its own attempt lapsed in its own file, as the other has, and
   neither CYFR's row of the other's lapsed id is touched. It writes no
@@ -605,6 +607,43 @@ defmodule Opus.WorkerWatchTest do
 
       assert %{status: "running"} = row(fixture)
       assert Process.alive?(fixture.pid)
+    end
+  end
+
+  describe "a reopening" do
+    # The CYFR's opening stops acting and acts again, as a reopening holds
+    # the lease before its checks pass and then declares itself open. The
+    # watch's view is none of it: the misses before, during and after it
+    # are one run, and the worker is lapsed at the miss it would have been.
+    test "a worker that stays down across it is lapsed when it would have been", %{ctx: ctx} do
+      fixture = attached!(ctx, "boot_1")
+      elsewhere = status("boot_1", [fixture.attempt], %{service: "wrk_elsewhere"})
+      miss = {:hold, elsewhere}
+      script = [status("boot_1", [fixture.attempt]), miss, miss, miss, miss, elsewhere]
+      watch = watch!(serve!(script))
+
+      # Each miss is a status the client takes, so one poll asks once, and
+      # it is answered here; the next poll is asked once it has landed.
+      assert_receive {:status_held, first}, @heard_ms
+      assert %{boot: "boot_1", misses: 0} = seen(watch)
+      send(first, :answer)
+
+      assert_receive {:status_held, second}, @heard_ms
+      Cyfr.Test.Lease.held_undeclared!()
+      assert Arca.ControlPlane.owner(instance()) == :none
+      send(second, :answer)
+
+      assert_receive {:status_held, third}, @heard_ms
+      assert :ok = Arca.ControlPlane.declare_open(instance())
+      assert %{misses: 2, lapsed: false} = seen(watch)
+      assert %{state: "running"} = attempt_row(fixture)
+      send(third, :answer)
+
+      assert_receive {:status_held, fourth}, @heard_ms
+      assert %{boot: "boot_1", misses: 3, lapsed: true} = seen(watch)
+      assert %{state: "lapsed", outcome: "uncertain", boot_id: "boot_1"} = attempt_row(fixture)
+      send(fourth, :answer)
+      assert {:error, {:uncertain, @lapsed}} = AttemptWaiter.await(fixture.pid, fixture.close)
     end
   end
 

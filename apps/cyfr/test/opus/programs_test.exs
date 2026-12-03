@@ -463,6 +463,18 @@ defmodule Opus.ProgramsTest do
       assert %{owner: @peer, fence: fence} = claim_row(ctx, row)
       assert fence == taken.fence
       assert :taken = JobClaims.release(SuiteBoot.instance(), held)
+
+      # Released once: a holder's release after the stand-down, as one
+      # that stops late sends it, sends the service nothing more.
+      assert :ok =
+               Programs.release(%{
+                 instance: ctx.instance,
+                 athanor_id: ctx.athanor_id,
+                 server_id: row.id,
+                 epoch: 1
+               })
+
+      refute_receive {:control, "release", _release, _fields}, 200
     end
 
     # The box lives across openings. What it cached for one that has ended
@@ -595,6 +607,12 @@ defmodule Opus.ProgramsTest do
       state = await_idle(controller)
       assert state.owners == %{}
       assert state.claims == %{}
+
+      # The release is all the service hears of the owner: no renewal
+      # before it, and nothing on the next tick.
+      refute_received {:control, _type, _message, _fields}
+      tick(controller)
+      refute_receive {:control, _type, _message, _fields}, 200
     end
 
     # The controller speaks to the service at its boot's generation, not
@@ -1101,13 +1119,17 @@ defmodule Opus.ProgramsTest do
     row = mcp_row(ctx, "headless", %{"NODE_ENV" => "production"})
     Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
 
-    assert {:error, :control_plane_lost} =
-             Programs.hold(%{
-               instance: ctx.instance,
-               athanor_id: ctx.athanor_id,
-               server_id: row.id,
-               epoch: 1
-             })
+    answer =
+      Programs.hold(%{
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: 1
+      })
+
+    # Refused before anything is taken: the hold opens no claim row.
+    claim = JobClaims.read(SuiteBoot.instance(), "mcp_backend", claim_key(ctx, row))
+    assert {answer, claim} == {{:error, :control_plane_lost}, {:error, :not_found}}
 
     tick(controller)
     refute_receive {:control, _type, _message, _fields}, 200
@@ -3221,6 +3243,37 @@ defmodule Opus.ProgramsTest do
 
       assert_receive {:session, "close", %{"session" => ^session},
                       %{generation: 1, epoch: 1, boot: "bb_second"}},
+                     3_000
+
+      eventually(fn -> :sys.get_state(controller).closing == %{} end, "the close to be confirmed")
+    end
+
+    # Until the service is greeted the box speaks to no boot: a close asked
+    # then is answered at once, sends nothing and stays owed, and is sent
+    # under the boot the greeting names.
+    test "a close asked before the service is greeted is answered unanswered at once, and sent once it is",
+         %{fake: fake, row: row} do
+      controller = start_controller(fake)
+      holder = box_holder(row)
+      assert {:ok, %{session: session}} = box_open(holder, "k")
+      flush_sessions()
+
+      # The service of a later lifetime, its greeting held.
+      Scripted.set(fake, :boot, "bb_second")
+      Scripted.set(fake, :hwm, {0, 0})
+      Scripted.hold(fake, "hello")
+      send(controller, :tick)
+      assert_receive {:held, "hello", hello}, 3_000
+      assert :sys.get_state(controller).boot == nil
+
+      send(holder, {:close, "k"})
+      assert_receive {:closed, ^holder, "k", {:error, :unanswered}}, 1_000
+      refute_received {:session, "close", _wire, _fields}
+      assert map_size(:sys.get_state(controller).closing) == 1
+
+      send(hello, :go)
+
+      assert_receive {:session, "close", %{"session" => ^session}, %{boot: "bb_second"}},
                      3_000
 
       eventually(fn -> :sys.get_state(controller).closing == %{} end, "the close to be confirmed")
