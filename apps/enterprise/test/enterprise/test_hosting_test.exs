@@ -17,16 +17,11 @@ defmodule Enterprise.Test.HostingTest do
   # row closed in the index.
   defp hosted!(label) do
     id = Prima.Instance.new_id()
-    places = Layout.places(id)
     manifest = %{"kind" => "create", "places" => %{}, "started_at" => "2026-12-03T00:00:00Z"}
     {:ok, _row} = Index.insert_creating(id, "https://#{label}.hosting.test", manifest)
     :ok = Layout.write_keyring(id, %{primary: "k", keys: %{"k" => :crypto.strong_rand_bytes(32)}})
 
-    :ok =
-      Arca.Instance.Offline.create(
-        %Arca.Instance.Target{database: places.database, storage: {:local, places.storage}},
-        id
-      )
+    :ok = Hosting.make_file!(id)
 
     {:ok, row} = Index.transition(id, :closed)
     row

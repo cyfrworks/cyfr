@@ -171,6 +171,22 @@ defmodule Enterprise.Test.Hosting do
   end
 
   @doc """
+  Make the CYFR `id`'s database at its place, built and recording its id,
+  as the operator's create makes it (`Arca.Instance.Offline.create/2`),
+  for a row a start's recovery must find healthy.
+  """
+  @spec make_file!(String.t()) :: :ok
+  def make_file!(id) when is_binary(id) do
+    places = Enterprise.Hosting.Layout.places(id)
+
+    :ok =
+      Arca.Instance.Offline.create(
+        %Arca.Instance.Target{database: places.database, storage: {:local, places.storage}},
+        id
+      )
+  end
+
+  @doc """
   Set `fun` to run when the code reaches `step` (`Enterprise.Hosting.Step`)
   for the calling test, cleared at its exit.
   """

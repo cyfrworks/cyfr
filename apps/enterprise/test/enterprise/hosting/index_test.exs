@@ -324,6 +324,7 @@ defmodule Enterprise.Hosting.IndexTest do
 
   test "a row loaded at a start is claimable once that start's recovery has run" do
     row = row_in(:closed)
+    :ok = Hosting.make_file!(row.id)
     :ok = Hosting.restart!()
     recovered!()
 
@@ -439,6 +440,7 @@ defmodule Enterprise.Hosting.IndexTest do
 
   test "without an index every read answers none, and a restart loads the rows from its file" do
     open = row_in(:open)
+    :ok = Hosting.make_file!(open.id)
     removing = row_in(:removing)
     :ok = ExUnit.Callbacks.stop_supervised!(Enterprise.Hosting.Supervisor)
 

@@ -38,10 +38,12 @@ defmodule Enterprise.Hosting.RecoveryTest do
 
   defp keyring, do: %{primary: "k", keys: %{"k" => :crypto.strong_rand_bytes(32)}}
 
-  # A closed row with its secrets, under `id` when given.
-  defp closed!(label, id \\ Prima.Instance.new_id()) do
+  # A closed row with its secrets and its built file, under `id` when
+  # given; with `file: false`, no file.
+  defp closed!(label, id \\ Prima.Instance.new_id(), opts \\ []) do
     {:ok, _row} = Index.insert_creating(id, "https://#{label}.hosting.test", manifest())
     :ok = Layout.write_keyring(id, keyring())
+    if Keyword.get(opts, :file, true), do: :ok = Hosting.make_file!(id)
     {:ok, row} = Index.transition(id, :closed)
     row
   end
@@ -84,6 +86,42 @@ defmodule Enterprise.Hosting.RecoveryTest do
     assert log =~ broken.id
     refute log =~ secret
     refute log =~ healthy.id
+  end
+
+  test "a row whose database holds no CYFR is marked failed, and a healthy one beside it serves" do
+    healthy = closed!("healthy")
+    garbage = closed!("garbage")
+    database = Layout.places(garbage.id).database
+    for path <- [database <> "-wal", database <> "-shm"], do: File.rm(path)
+    File.write!(database, :crypto.strong_rand_bytes(8192))
+
+    log =
+      capture_log(fn ->
+        :ok = Hosting.restart!()
+        recovered!([healthy.id, garbage.id])
+      end)
+
+    assert {:ok, %Row{state: :failed}} = Index.fetch(garbage.id)
+    assert Index.claim_open(garbage.id) == {:error, :unavailable}
+    assert Index.fetch(healthy.id) == {:ok, healthy}
+    assert Index.claim_open(healthy.id) == {:ok, healthy}
+
+    assert log =~ garbage.id
+    assert log =~ "its database"
+    refute log =~ database
+  end
+
+  test "a closed row with no database is marked failed" do
+    missing = closed!("missing", Prima.Instance.new_id(), file: false)
+
+    log =
+      capture_log(fn ->
+        :ok = Hosting.restart!()
+        recovered!([missing.id])
+      end)
+
+    assert {:ok, %Row{state: :failed}} = Index.fetch(missing.id)
+    assert log =~ "its database: missing"
   end
 
   test "a row with an operation is handed to the operations' recovery" do

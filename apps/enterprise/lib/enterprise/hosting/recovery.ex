@@ -14,7 +14,9 @@ defmodule Enterprise.Hosting.Recovery do
       or undoes it from its manifest;
     * a `closed` row whose description cannot be built
       (`Enterprise.Hosting.Layout.description/1`: an unreadable keyring,
-      a malformed token) is marked `failed`;
+      a malformed token), or whose database is not a built CYFR's file
+      (`Arca.Instance.built/1`, read-only: missing, unbuilt, half-made,
+      another schema's, unopenable), is marked `failed`;
     * any other row is left as it is: an `open` row has a live opening, a
       `closed` one is opened by its next request or due time, and a
       `failed` one waits for the operator.
@@ -70,12 +72,22 @@ defmodule Enterprise.Hosting.Recovery do
 
   defp recover(%Row{state: :closed} = row) do
     case Layout.description(row) do
-      {:ok, _description} -> :ok
+      {:ok, description} -> file(description.database)
       {:error, {field, _sentence}} -> {:error, {:description, field}}
     end
   end
 
   defp recover(%Row{}), do: :ok
+
+  # The file judged as its next opening would find it, writing nothing;
+  # a refusal names its kind alone, since its sentence names the path.
+  defp file(database) do
+    case Arca.Instance.built(database) do
+      :ok -> :ok
+      {:error, kind} when is_atom(kind) -> {:error, {:file, kind}}
+      {:error, {kind, _sentence}} -> {:error, {:file, kind}}
+    end
+  end
 
   # The operations' module, which a test build can stand in
   # (`:enterprise, :operations`); a release reads nothing.
@@ -90,15 +102,21 @@ defmodule Enterprise.Hosting.Recovery do
       {:ok, _row} ->
         Logger.error(
           "[Enterprise.Hosting.Recovery] CYFR #{id} failed its recovery and is marked failed " <>
-            "(#{Prima.LoggerContext.shape(reason)}); the others go on"
+            "(#{why(reason)}); the others go on"
         )
 
       {:error, refused} ->
         Logger.error(
           "[Enterprise.Hosting.Recovery] CYFR #{id} failed its recovery " <>
-            "(#{Prima.LoggerContext.shape(reason)}) and stays as it is " <>
+            "(#{why(reason)}) and stays as it is " <>
             "(#{Prima.LoggerContext.shape(refused)}); the others go on"
         )
     end
   end
+
+  # The refusals recovery makes itself carry no secret and are named;
+  # any other reason is logged by its shape.
+  defp why({:file, kind}), do: "its database: #{kind}"
+  defp why({:description, field}), do: "its description: #{field}"
+  defp why(reason), do: Prima.LoggerContext.shape(reason)
 end
