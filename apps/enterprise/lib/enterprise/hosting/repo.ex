@@ -13,9 +13,18 @@ defmodule Enterprise.Hosting.Repo do
 
   @doc """
   The options of the repository on `database`: one connection, in WAL
-  mode, with foreign keys enforced so an address goes with its row.
+  mode, with foreign keys enforced so an address goes with its row, and
+  each commit synced (`synchronous: :full`): a create's row is on the disk
+  before its secrets are written, so no loss of power leaves a CYFR's
+  folder with no row.
   """
   @spec options(Path.t()) :: keyword()
   def options(database) when is_binary(database),
-    do: [database: database, pool_size: 1, journal_mode: :wal, foreign_keys: :on]
+    do: [
+      database: database,
+      pool_size: 1,
+      journal_mode: :wal,
+      synchronous: :full,
+      foreign_keys: :on
+    ]
 end

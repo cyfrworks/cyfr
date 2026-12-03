@@ -125,6 +125,11 @@ defmodule Enterprise.Hosting.IndexTest do
     assert Index.ready?()
   end
 
+  test "each commit of the index is synced before it answers: synchronous is FULL" do
+    # SQLite's `PRAGMA synchronous`: 0 OFF, 1 NORMAL, 2 FULL, 3 EXTRA.
+    assert %{rows: [[2]]} = Enterprise.Hosting.Repo.query!("PRAGMA synchronous")
+  end
+
   test "an id held is refused :exists" do
     row = creating!()
 
