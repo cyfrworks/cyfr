@@ -29,7 +29,7 @@ defmodule Enterprise.Hosting.CrashTest do
   alias Cyfr.Bus.InstanceEvent
   alias Cyfr.HostState
   alias Cyfr.Test.ScriptedBackends, as: Scripted
-  alias Enterprise.Hosting.{Index, Layout, Operator, Resolver, Step}
+  alias Enterprise.Hosting.{Index, Layout, Operator, Resolver, Step, Waker}
   alias Enterprise.Test.Hosting
 
   @moduletag :capture_log
@@ -263,6 +263,40 @@ defmodule Enterprise.Hosting.CrashTest do
 
       assert %{state: :open, operation: nil, wake_at: nil} = row(a)
       assert serves!("a") == instance
+      serves!("b")
+    end
+  end
+
+  describe "a server stopped dead while A was open" do
+    setup do
+      {:ok, %{id: a}} = Operator.create(%{address: "https://a.hosting.test"}, open: true)
+      %{a: a}
+    end
+
+    # The next start finds A's row open and no opening: closed and due
+    # now. The waker asks for it at once, before recovery has reached it,
+    # and is refused; once recovered, it opens A with no request.
+    test "leaves, at the next start, A due now and opened by the waker only after recovery",
+         %{a: a} = ctx do
+      wait_until(fn -> match?(%{state: :open}, row(a)) end, 10_000, "A's row open")
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+
+      recovery = crash!(ctx, [])
+
+      assert %{state: :closed, wake_at: %DateTime{} = due} = row(a)
+      assert DateTime.compare(due, DateTime.utc_now()) != :gt
+
+      wait_until(
+        fn -> Map.has_key?(:sys.get_state(Waker).retry, a) end,
+        10_000,
+        "the waker's opening of A refused"
+      )
+
+      assert Cyfr.Instances.fetch(a) == :error
+      recover!(recovery, ["a", "b"])
+
+      assert_receive %InstanceEvent{kind: :opened, instance: %Prima.Instance{id: ^a}}, 30_000
+      assert %Prima.Instance{id: ^a} = serves!("a")
       serves!("b")
     end
   end
