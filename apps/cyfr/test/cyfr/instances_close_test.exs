@@ -546,6 +546,38 @@ defmodule Cyfr.InstancesCloseTest do
     end)
   end
 
+  # A host call's header of an attempt of `instance`'s opening, as its
+  # runner signs one: with the call key derived from that opening's keys
+  # (`Opus.Keys.attempt_keys/2`), at `standing`'s generation and member.
+  defp callback_header(instance, %{generation: generation, member: member}) do
+    attempt = %{
+      athanor_id: "ath_close",
+      execution_id: "exec_close",
+      attempt: "att_close",
+      fence: 1,
+      generation: generation,
+      service: "wrk_close"
+    }
+
+    {:ok, %{call: key}} = Opus.Keys.attempt_keys(instance, attempt)
+
+    fields =
+      instance
+      |> Opus.Keys.wire_attempt(attempt)
+      |> Map.merge(%{
+        boot: "boot_close",
+        runner: "run_close",
+        member: member,
+        ts: now_ms(),
+        nonce: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
+      })
+
+    {:ok, header} = Prima.WorkerAuth.host_call_header(key, fields, "{}")
+    header
+  end
+
+  defp now_ms, do: System.system_time(:millisecond)
+
   defp lease_row!(instance),
     do: on_file(instance, fn -> Arca.Repo.one!(Arca.Schemas.Lease) end)
 
@@ -1485,9 +1517,94 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
-  describe "a request in flight during an operator's close" do
-    test "finishes its read before phase 2 stops the pools", %{a: a} = ctx do
+  describe "a worker callback of A's ended activation" do
+    test "is refused after A opened again, by its opening's keys and by its member, while a " <>
+           "callback of the next opening verifies, and B served throughout",
+         %{a: a} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      {:ok, ended} = Opus.Keys.standing(a)
+      late = callback_header(a, ended)
+      assert {:ok, ^a, _fields, _hash} = Opus.Host.opening(late, now_ms())
+
+      assert {:ok, _wake_at} = Instances.close(a.id, :idle, persist())
+      b_serves!(ctx)
+      next = request!(:a)
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^next}, 10_000
+      {:ok, standing} = Opus.Keys.standing(next)
+
+      # Signed with the ended opening's keys, which derive from its
+      # activation: it fails the MAC under the next opening's.
+      assert Opus.Host.opening(late, now_ms()) == {:error, :bad_mac}
+
+      # Under the next opening's keys, naming the ended activation as its
+      # member: refused for the member.
+      assert Opus.Host.opening(
+               callback_header(next, %{standing | member: ended.member}),
+               now_ms()
+             ) == {:error, :member_mismatch}
+
+      assert {:ok, ^next, _fields, _hash} =
+               Opus.Host.opening(callback_header(next, standing), now_ms())
+
+      b_serves!(ctx)
+    end
+  end
+
+  # What a lease's expiry can delete is what the opening's participants
+  # hold here: the job claims it took lie in A's file, whose pools have
+  # stopped by then, so they lapse with their own leases
+  # (`Cyfr.Instances.Owner`'s "The end").
+  describe "an expired lease of A" do
+    test "ends the opening, its close deleting the ended activation's cache rows before the " <>
+           "next opening starts; a late close of it leaves the next opening's, and B's stay",
+         %{a: a, b: b} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
       test = self()
+      key = fn instance -> Arca.Cache.Keys.identity_unreachable(instance, "close-probe") end
+      :ok = Arca.Cache.put(key.(a), :paused)
+      :ok = Arca.Cache.put(key.(b), :paused)
+
+      # This participant closes after every real one, in the ended
+      # opening's owner, before the owner exits and the next opening starts.
+      Participant.plan!(a, %{
+        close: fn instance ->
+          send(test, {:closing_read, instance, Arca.Cache.get(key.(instance))})
+          :ok
+        end
+      })
+
+      lease = lease_of(a)
+      past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+
+      {1, _} =
+        on_file(a, fn ->
+          Arca.Repo.update_all(Arca.Schemas.Lease, set: [lease_until: past])
+        end)
+
+      send(lease, :renew)
+
+      assert_receive {:closing_read, ^a, read}, 10_000
+      assert read == :miss
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^a}, 5_000
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 15_000
+      assert next.id == a.id
+      refute next.activation == a.activation
+
+      :ok = Arca.Cache.put(key.(next), :next)
+      assert Arca.Cache.close(a) == :ok
+      assert Arca.Cache.get(key.(next)) == {:ok, :next}
+      assert Arca.Cache.get(key.(b)) == {:ok, :paused}
+      serves!(next)
+      b_serves!(ctx)
+    end
+  end
+
+  describe "a request in flight during an operator's close" do
+    test "holds the close in its wait by its ticket alone, nothing outstanding: no participant " <>
+           "flushes until its read is done and its ticket back",
+         %{a: a} = ctx do
+      test = self()
+      Participant.plan!(a, %{quiesce: told(test, :asked), flush: told(test, :flushed)})
 
       request =
         spawn(fn ->
@@ -1507,12 +1624,22 @@ defmodule Cyfr.InstancesCloseTest do
 
       persist = persist()
       closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
-      Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
+
+      # The wait's first round asked every participant to quiesce, and no
+      # participant has work outstanding: the request's ticket is all that
+      # is out, and rounds go by with no participant flushing.
+      assert_receive :asked, 5_000
+      assert Gate.state(a) == :closing
+      assert Enum.flat_map(Instances.participants(), &List.wrap(&1.outstanding(a))) == []
+      refute_receive :flushed, 1_000
+      assert_received :asked
+      assert Gate.tickets(a) == 1
       assert Process.alive?(request)
       send(request, :go)
 
       assert_receive {:read, ^request, read}, 5_000
       assert read == [["in flight"]]
+      assert_receive :flushed, 5_000
       assert {:ok, %DateTime{}} = Task.await(closing, 15_000)
       b_serves!(ctx)
     end
@@ -1986,6 +2113,9 @@ defmodule Cyfr.InstancesCloseTest do
 
   describe "the server's stop" do
     setup do
+      # A stop keeps every gate of this BEAM from opening again
+      # (`Gate.stop/1`); the suite's gates open again after the case.
+      Prima.Test.Env.erase_persistent_term({Gate, :stopping})
       Prima.Test.Env.put_app_env(:sanctum, :proxy_trust, {:cidrs, ["127.0.0.1"]})
 
       Prima.Test.Env.put_app_env(:cyfr, Endpoint,
@@ -2028,6 +2158,26 @@ defmodule Cyfr.InstancesCloseTest do
 
         assert {"retry-after", "5"} in headers
       end
+    end
+
+    test "a close of A that fails after the stop began leaves A's gate closing, as the stop " <>
+           "turned it",
+         %{a: a, b: b} do
+      Participant.plan!(a, %{flush: pause(:flush, fn -> {:error, :refused} end)})
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+
+      # The close turned A's gate closing before the stop reached it.
+      owner = paused!(:flush)
+      assert Gate.state(a) == :closing
+      assert Cyfr.Application.prep_stop(:state) == :state
+      go(owner, :flush)
+
+      assert {:error, {:failed, :flush, {Participant, :refused}}} = Task.await(closing, 15_000)
+      refute_received {:persisted, _state}
+      assert Gate.state(a) == :closing
+      assert {:error, :closing} = Gate.admit(a)
+      assert Gate.state(b) == :closing
     end
   end
 end

@@ -40,6 +40,9 @@ defmodule Cyfr.GracefulStopTest do
     instance = CyfrWeb.ServedInstance.serve()
     live = Cyfr.Instances.open_instances()
     on_exit(fn -> Enum.each(live, &Gate.reopen/1) end)
+    # A stop also keeps every gate from opening again (`Gate.stop/1`):
+    # registered after the gates' reopen, this restore runs before it.
+    Prima.Test.Env.erase_persistent_term({Gate, :stopping})
     {:ok, instance: instance}
   end
 

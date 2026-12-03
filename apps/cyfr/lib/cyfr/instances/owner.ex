@@ -57,7 +57,8 @@ defmodule Cyfr.Instances.Owner do
   §6.9), run in the owner's own process with the closer monitored.
 
   Phase 1 can be undone: any failure in it opens the gate again and the
-  opening serves as before. The gate turns `:closing` and counts its
+  opening serves as before, unless the server is stopping, whose closing
+  stays (`Cyfr.Instances.Gate.stop/1`). The gate turns `:closing` and counts its
   tickets in one step (`Cyfr.Instances.Gate.begin_close/1`). An idle close
   answers `:busy` when a ticket is out or a participant has work
   outstanding (`Prima.InstanceParticipant`). An operator's close asks every
@@ -320,7 +321,8 @@ defmodule Cyfr.Instances.Owner do
         {:reply, {:error, :not_open}, state}
 
       {:error, refusal} ->
-        # Undone: the gate admits again and the opening serves as before.
+        # Undone: the gate admits again and the opening serves as before,
+        # unless the server is stopping, whose closing stays.
         _ = Gate.reopen(instance)
         {:reply, {:error, refusal}, state}
     end

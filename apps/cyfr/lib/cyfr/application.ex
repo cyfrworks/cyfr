@@ -199,11 +199,12 @@ defmodule Cyfr.Application do
     state
   end
 
-  # Each open CYFR's gate turned closing (`Cyfr.Instances.Gate.begin_close/1`):
-  # the server is stopping, and nothing opens the gates again. A tree that
-  # already died holds no openings' registry, and admits nothing.
+  # Each open CYFR's gate turned closing (`Cyfr.Instances.Gate.stop/1`):
+  # the server is stopping, and nothing opens the gates again, a failed
+  # close's among them. A tree that already died holds no openings'
+  # registry, and admits nothing.
   defp close_gates do
-    Enum.each(Cyfr.Instances.open_instances(), &Cyfr.Instances.Gate.begin_close/1)
+    Cyfr.Instances.Gate.stop(Cyfr.Instances.open_instances())
   rescue
     ArgumentError -> :ok
   end
