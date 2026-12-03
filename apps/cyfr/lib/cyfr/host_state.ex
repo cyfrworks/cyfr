@@ -128,6 +128,83 @@ defmodule Cyfr.HostState do
     end
   end
 
+  @doc """
+  The athanors `root`'s ledger holds for the CYFR `instance_id`, each as
+  it was recorded: every disk the keeper may hold for that CYFR, read
+  whatever state its file is in. A temporary file of a write that never
+  landed is no entry. An entry whose name is not the digest of an athanor
+  of that CYFR is refused, never skipped: a removal that went on past it
+  could leave its disk.
+  """
+  @spec athanors(Path.t(), String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def athanors(root, instance_id) when is_binary(root) and is_binary(instance_id) do
+    with {:ok, folder} <- cyfr_folder(root, instance_id) do
+      case File.ls(folder) do
+        {:ok, names} ->
+          names
+          |> Enum.reject(&String.ends_with?(&1, ".tmp"))
+          |> Enum.sort()
+          |> Enum.reduce_while({:ok, []}, fn name, {:ok, acc} ->
+            case read_entry(folder, name, instance_id) do
+              {:ok, athanor} -> {:cont, {:ok, [athanor | acc]}}
+              {:error, _reason} = refused -> {:halt, refused}
+            end
+          end)
+          |> then(fn
+            {:ok, athanors} -> {:ok, Enum.reverse(athanors)}
+            refused -> refused
+          end)
+
+        {:error, :enoent} ->
+          {:ok, []}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  @doc """
+  Delete the CYFR `instance_id`'s ledger folder once it holds no entry,
+  with any temporary file of a write that never landed: the CYFR is
+  removed and every disk of it retired. A folder that still holds an
+  entry is refused `:not_empty` and left as it is; one that is not there
+  is already gone.
+  """
+  @spec forget_cyfr(Path.t(), String.t()) :: :ok | {:error, term()}
+  def forget_cyfr(root, instance_id) when is_binary(root) and is_binary(instance_id) do
+    with {:ok, folder} <- cyfr_folder(root, instance_id),
+         {:ok, []} <- athanors(root, instance_id) do
+      case File.rm_rf(folder) do
+        {:ok, _removed} -> sync_folder(Path.dirname(folder))
+        {:error, reason, _file} -> {:error, reason}
+      end
+    else
+      {:ok, [_ | _]} -> {:error, :not_empty}
+      {:error, _reason} = refused -> refused
+    end
+  end
+
+  defp cyfr_folder(root, instance_id) do
+    if Prima.Instance.valid_id?(instance_id),
+      do: {:ok, Path.join([root | @ledger] ++ [instance_id])},
+      else: {:error, :not_an_instance}
+  end
+
+  defp read_entry(folder, name, instance_id) do
+    with {:ok, athanor} <- File.read(Path.join(folder, name)) do
+      case Wire.decode(athanor) do
+        {:ok, {^instance_id, _local}} ->
+          if Prima.Digest.sha256_hex(athanor) == name,
+            do: {:ok, athanor},
+            else: {:error, {:malformed_entry, name}}
+
+        _other ->
+          {:error, {:malformed_entry, name}}
+      end
+    end
+  end
+
   # An athanor that names no CYFR has no place in the ledger.
   defp ledger_file(root, athanor) do
     case Wire.decode(athanor) do

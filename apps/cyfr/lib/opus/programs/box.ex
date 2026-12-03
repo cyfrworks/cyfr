@@ -126,6 +126,13 @@ defmodule Opus.Programs.Box do
       that stopped waiting stops nothing; and every owner of the athanor
       is revoked, so a holder granted before the removal opens nothing
       after it;
+    * a `remove_disk` for the operator's retirement of one entry of the
+      host's athanor ledger (`Opus.Programs.retire_disk/1`), sent beside
+      in the same way, once for each ask, under no opening and reading no
+      archive: the controller's own authority over its workers, used by
+      the removal of a whole CYFR. Only `removed` deletes the entry, and
+      every owner of the athanor is revoked on any answer that may have
+      removed the disk;
     * `status` for `mcp_servers.get`, naming one owner, refused as
       `{:error, :too_many_owners}` or `{:error, :status_too_large}` past the
       wire's bounds, never cut.
@@ -156,7 +163,8 @@ defmodule Opus.Programs.Box do
   state the CYFR's file is in; a sync or reset whose record fails sends
   nothing and is refused `:backends_unavailable`. A retire makes no disk
   and is sent unrecorded. The entry goes once a
-  `remove_disk` is answered `removed`.
+  `remove_disk`, an administrator's or the operator's, is answered
+  `removed`.
 
   A refusal is its code (`Prima.LocusBackends.classes/0`) as an atom, except
   that a bad signature is `:backends_refused_signature`, an unavailable
@@ -793,6 +801,11 @@ defmodule Opus.Programs.Box do
       else: {:reply, {:error, :control_plane_lost}, state}
   end
 
+  # The operator's retirement of a ledger entry's disk: no opening need
+  # act, since it is the controller's own authority over its workers.
+  def handle_call({:retire_disk, athanor}, from, state),
+    do: {:noreply, state |> enqueue({:retire, athanor, from}) |> dispatch()}
+
   def handle_call({:release_referencing, instance, athanor_id, names}, _from, state) do
     athanor = Wire.encode(instance, athanor_id)
 
@@ -1299,7 +1312,7 @@ defmodule Opus.Programs.Box do
 
   # The calls whose work on the service may take minutes, sent beside the
   # one call the box waits on ("Messages").
-  defp beside?(job), do: elem(job, 0) in [:home, :homes, :disk]
+  defp beside?(job), do: elem(job, 0) in [:home, :homes, :disk, :retire]
 
   defp out_beside?(state, job),
     do: Enum.any?(state.beside, &match?({_pid, {^job, _spec, _monitor}}, &1))
@@ -1341,6 +1354,11 @@ defmodule Opus.Programs.Box do
   defp refuse(state, {:home, hkey}, reason), do: home_failed(state, hkey, reason)
 
   defp refuse(state, {:disk, _instance, _athanor, _pointers, from}, reason) do
+    GenServer.reply(from, {:error, reason})
+    state
+  end
+
+  defp refuse(state, {:retire, _athanor, from}, reason) do
     GenServer.reply(from, {:error, reason})
     state
   end
@@ -1513,6 +1531,11 @@ defmodule Opus.Programs.Box do
 
     body = %{type: :remove_disk, athanor: Wire.encode(instance, athanor)}
     {:send, Map.put(spec, :body, body)}
+  end
+
+  defp prepare({:retire, athanor, _from}, state) do
+    spec = Map.put(base_spec(state, :retire_disk), :wait_ms, state.disk_wait_ms)
+    {:send, Map.put(spec, :body, %{type: :remove_disk, athanor: athanor})}
   end
 
   defp prepare({:homes}, state) do
@@ -1984,8 +2007,9 @@ defmodule Opus.Programs.Box do
   # longer runs is sent again, after the box greets the boot the answer
   # names: a restart of the service fails none of them, and the boot that
   # answered never refuses the same call twice.
-  defp resent?(job, spec, boot, result) when elem(job, 0) in [:home, :homes, :disk, :status],
-    do: stale_boot?(spec.boot, boot) and refusal(result) == :stale_boot
+  defp resent?(job, spec, boot, result)
+       when elem(job, 0) in [:home, :homes, :disk, :retire, :status],
+       do: stale_boot?(spec.boot, boot) and refusal(result) == :stale_boot
 
   defp resent?(_job, _spec, _boot, _result), do: false
 
@@ -2258,6 +2282,34 @@ defmodule Opus.Programs.Box do
     end
   end
 
+  # The operator's retirement forgets the ledger entry only once the
+  # service answered its disk removed; every owner of the athanor is
+  # revoked on any answer that may have removed it.
+  defp settle_job(
+         state,
+         {:retire, athanor, from},
+         _spec,
+         {:http, 200, _boot, %{athanor: athanor, state: disk}}
+       ) do
+    answer = if disk == :removed, do: forget_retired(state, athanor), else: {:error, :removing}
+
+    GenServer.reply(from, answer)
+    revoke_encoded(state, athanor)
+  end
+
+  defp settle_job(state, {:retire, athanor, from}, _spec, result) do
+    case refusal(result) do
+      :conflict ->
+        GenServer.reply(from, {:error, :conflict})
+        state
+
+      reason ->
+        log_failure("retire_disk", result)
+        GenServer.reply(from, {:error, reason})
+        revoke_encoded(state, athanor)
+    end
+  end
+
   # The homes' list, the same way: one out at a time, answering those that
   # waited when it was sent; a later caller's is sent next.
   defp settle_job(state, {:homes}, spec, result) do
@@ -2305,6 +2357,26 @@ defmodule Opus.Programs.Box do
           Prima.Instance.same?(entry.instance, instance),
           do: key
 
+    keys |> Enum.reduce(state, &revoke(&2, &1)) |> enqueue_release()
+  end
+
+  defp forget_retired(state, athanor) do
+    case Cyfr.HostState.forget_athanor(state.host_state, athanor) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "[Opus.Programs] a retired disk's ledger entry could not be deleted: " <>
+            inspect(reason)
+        )
+
+        {:error, :ledger_unwritten}
+    end
+  end
+
+  defp revoke_encoded(state, athanor) do
+    keys = for {{^athanor, _server} = key, _entry} <- state.owners, do: key
     keys |> Enum.reduce(state, &revoke(&2, &1)) |> enqueue_release()
   end
 
