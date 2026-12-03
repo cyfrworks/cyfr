@@ -13,10 +13,18 @@ defmodule Enterprise.Hosting.IndexTest do
   use ExUnit.Case, async: false
 
   alias Cyfr.Bus.InstanceEvent
-  alias Enterprise.Hosting.{Index, Row}
+  alias Enterprise.Hosting.{Index, Layout, Row}
   alias Enterprise.Test.Hosting
 
+  defmodule Operations do
+    @moduledoc false
+    # The operations' recovery a start runs on a row with an operation,
+    # standing in: it leaves the row as it is.
+    def recover(_row), do: :ok
+  end
+
   setup do
+    Prima.Test.Env.put_app_env(:enterprise, :operations, Operations)
     paths = Hosting.start!()
     :ok = Index.subscribe()
     {:ok, paths}
@@ -36,7 +44,18 @@ defmodule Enterprise.Hosting.IndexTest do
     label = label || "c" <> String.downcase(id)
     {:ok, row} = Index.insert_creating(id, "https://#{label}.hosting.test", manifest("create"))
     assert_receive {Index, :changed, %Row{id: ^id, state: :creating}}
+    # Its secrets, so a start's recovery builds its description.
+    :ok = Layout.write_keyring(id, %{primary: "k", keys: %{"k" => :crypto.strong_rand_bytes(32)}})
     row
+  end
+
+  # The recovery of the start that has just run has recovered every row.
+  defp recovered! do
+    Prima.Test.Wait.wait_until(
+      fn -> Enum.all?(Index.rows(), &Index.recovered?(&1.id)) end,
+      5_000,
+      "every row recovered"
+    )
   end
 
   # A row brought to `state` along allowed edges, each change heard.
@@ -303,14 +322,11 @@ defmodule Enterprise.Hosting.IndexTest do
     assert Index.release_open(closed.id) == :ok
   end
 
-  test "a row loaded at a start is unavailable to a claim until it is recovered" do
+  test "a row loaded at a start is claimable once that start's recovery has run" do
     row = row_in(:closed)
     :ok = Hosting.restart!()
+    recovered!()
 
-    refute Index.recovered?(row.id)
-    assert Index.claim_open(row.id) == {:error, :unavailable}
-
-    assert Index.mark_recovered(row.id) == :ok
     assert Index.recovered?(row.id)
     assert Index.claim_open(row.id) == {:ok, row}
   end
@@ -439,6 +455,7 @@ defmodule Enterprise.Hosting.IndexTest do
       )
 
     assert Index.ready?()
+    recovered!()
     # The open row's opening is not live: it ended unheard, and is due now.
     assert {:ok, %Row{state: :closed, wake_at: %DateTime{} = due} = closed} = Index.fetch(open.id)
     assert DateTime.compare(due, DateTime.utc_now()) != :gt
@@ -453,6 +470,7 @@ defmodule Enterprise.Hosting.IndexTest do
     {:ok, _row} = Index.insert_creating(id, "https://live.hosting.test", manifest("create"))
     {:ok, _row} = Index.transition(id, :closed)
     :ok = Hosting.restart!()
+    recovered!()
 
     assert {:ok, %Row{state: :open, wake_at: nil}} = Index.fetch(id)
   end
