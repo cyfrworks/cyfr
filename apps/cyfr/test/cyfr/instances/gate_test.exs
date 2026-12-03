@@ -219,4 +219,35 @@ defmodule Cyfr.Instances.GateTest do
     assert_receive {:admitted, {:ok, ticket}}
     {ticket, holder}
   end
+
+  describe "stop/1" do
+    test "a stopped gate stays closing: reopen/1 is refused, a close's earlier turn included",
+         %{instance: instance} do
+      assert :ok = Gate.stop([instance])
+      assert Gate.state(instance) == :closing
+      assert {:error, :closing} = Gate.reopen(instance)
+      assert Gate.state(instance) == :closing
+      assert {:error, :closing} = Gate.admit(instance)
+
+      closed_first = %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
+      start_supervised!(Supervisor.child_spec({Gate, {closed_first, []}}, id: :closed_first))
+      assert {:ok, 0} = Gate.begin_close(closed_first)
+      assert :ok = Gate.stop([closed_first])
+      assert {:error, :closing} = Gate.reopen(closed_first)
+      assert Gate.state(closed_first) == :closing
+    end
+
+    test "passes over a gate that has ended and still stops the others",
+         %{instance: %Instance{} = instance} do
+      :ok = stop_supervised(Gate)
+
+      live = %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
+      start_supervised!(Supervisor.child_spec({Gate, {live, []}}, id: :live))
+      ended_activation = %Instance{live | activation: Instance.new_activation()}
+
+      assert :ok = Gate.stop([instance, ended_activation, live])
+      assert Gate.state(live) == :closing
+      assert {:error, :closing} = Gate.reopen(live)
+    end
+  end
 end

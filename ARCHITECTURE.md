@@ -263,7 +263,7 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 - Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. An update is refused before anything stops unless its schema fingerprint is the running server's. Each refuses while a lease outside the stack stands, whatever its release.
 - A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
-- A CYFR closes apart from its neighbours (`Cyfr.Instances.close/3`): its gate stops admitting; failing before storing its wake time, it serves on; after, its opening ends.
+- A CYFR closes apart from its neighbours (`Cyfr.Instances.close/3`): failing before storing its wake time, it serves on unless the machine stops; after, its opening ends.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads, the operations declared `reduces_authority` and the confirmations they need, and the server's renewal and shutdown never refuse.
 - Startup and shutdown run in dependency order; the proof that measures a latency budget states it.
 
