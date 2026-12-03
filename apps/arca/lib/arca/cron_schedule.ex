@@ -473,10 +473,10 @@ defmodule Arca.CronSchedule do
   end
 
   # arca:db-raise-ok inside store_missing_cursors/2's transaction
-  defp store_cursor(%{id: id, athanor_id: athanor_id}, at) do
+  defp store_cursor(row, at) do
     {stored, _rows} =
       from(s in Row,
-        where: s.id == ^id and s.athanor_id == ^athanor_id,
+        where: s.id == ^row.id and s.athanor_id == ^row.athanor_id,
         where: s.status == "active" and s.once == false and is_nil(s.next_run_at)
       )
       |> Arca.Repo.update_all(set: [next_run_at: at])

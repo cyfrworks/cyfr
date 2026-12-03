@@ -2304,6 +2304,9 @@ defmodule Opus.Schedules.SchedulerTest do
       script!([%{"ran" => true}])
       schedule = create_schedule(ctx)
       scheduler = scheduler!()
+      # Its start's passes are done before the row is made due: the timer
+      # they armed stays an hour away, and only the case's own messages fire.
+      _ = :sys.get_state(scheduler)
       due!(schedule)
 
       ended = %{instance() | activation: Prima.Instance.new_activation()}
@@ -2328,6 +2331,8 @@ defmodule Opus.Schedules.SchedulerTest do
       script!([%{"ran" => true}])
       schedule = create_schedule(ctx)
       scheduler = scheduler!()
+      # Its start's passes are done before the row is made due (as above).
+      _ = :sys.get_state(scheduler)
       due = due!(schedule).next_run_at
       gate = gate!(:closing)
 
