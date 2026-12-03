@@ -32,7 +32,8 @@ defmodule Cyfr.GenServerCatchallTest do
     {Opus.Slots, "Slots"},
     {Opus.Events.Sequence, "Events.Sequence"},
     {Compendium.ProjectionReconciler, "ProjectionReconciler"},
-    {Cyfr.ReleaseChannel, "ReleaseChannel"}
+    {Cyfr.ReleaseChannel, "ReleaseChannel"},
+    {Sanctum.Outstanding, "Outstanding"}
   ]
 
   # Named adopters not probed live, each with the reason it cannot be:

@@ -90,6 +90,7 @@ defmodule Aqua.Nudge do
   alias Aqua.Tape
   alias Arca.JobClaims
   alias Arca.TurnStorage
+  alias Cyfr.Instances.Gate
 
   # The quiet period: of a working thread before its nudge, and of a
   # waiting one before its first reminder.
@@ -151,7 +152,10 @@ defmodule Aqua.Nudge do
 
   @impl true
   def handle_info(:tick, state) do
-    Enum.each(Cyfr.Instances.open_instances(), &tick/1)
+    Enum.each(Cyfr.Instances.open_instances(), fn instance ->
+      Gate.held(instance, fn -> tick(instance) end)
+    end)
+
     Process.send_after(self(), :tick, state.tick_ms)
     {:noreply, state}
   end
@@ -163,7 +167,10 @@ defmodule Aqua.Nudge do
 
   @doc """
   One tick of `instance`'s CYFR: each page of candidates in turn, each
-  athanor of it under its claim. Answers what each athanor's work
+  athanor of it under its claim. The process's tick runs it under a
+  ticket of the CYFR's opening (`Cyfr.Instances.Gate.held/2`), and
+  refused, while the CYFR closes or once it has, skips the CYFR until the
+  next. Answers what each athanor's work
   landed, by athanor. Never raises.
   """
   @spec tick(Prima.Instance.t()) :: %{String.t() => map() | :busy | {:stopped, term()}}

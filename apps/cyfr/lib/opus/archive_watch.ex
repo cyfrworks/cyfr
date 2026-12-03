@@ -70,14 +70,17 @@ defmodule Opus.ArchiveWatch do
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   # The archive's CYFR is the message's; an opening that no longer acts
-  # for it cancels nothing (the rows are its successor's).
+  # for it cancels nothing (the rows are its successor's), and nor does
+  # one whose gate refuses the cancel a ticket while the CYFR closes: its
+  # runs end on their own lease, or by the sweep's retired scan
+  # (`Opus.Sweeper`) at its next opening.
   def handle_info(
         %Cyfr.Bus.AthanorArchived{instance: %Prima.Instance{} = instance, athanor_id: athanor_id},
         state
       )
       when is_binary(athanor_id) and athanor_id != "" do
     if match?({:ok, _activation}, Arca.ControlPlane.owner(instance)),
-      do: cancel_running(instance, athanor_id)
+      do: Cyfr.Instances.Gate.held(instance, fn -> cancel_running(instance, athanor_id) end)
 
     {:noreply, state}
   end

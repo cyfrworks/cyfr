@@ -21,7 +21,10 @@ defmodule Opus.Sweeper do
   passed its checks), and each step of that CYFR's sweep only while that
   same opening still acts (`Arca.ControlPlane.owner?/2`), so a reopening
   that holds the lease before its checks pass sweeps nothing, and a sweep
-  that spans a reopening stops. The process starts only when
+  that spans a reopening stops. Each CYFR's sweep runs under a ticket of
+  its opening (`Cyfr.Instances.Gate.held/2`): refused, while the CYFR
+  closes or once it has, the CYFR is not swept until the next tick. The
+  process starts only when
   `config :cyfr, :execution_sweeper_enabled` is true (the default).
 
   The sweep needs no claim of its own. Its authority is the attempt row:
@@ -119,8 +122,11 @@ defmodule Opus.Sweeper do
   def sweep do
     Enum.each(Cyfr.Instances.open_instances(), fn instance ->
       case Arca.ControlPlane.owner(instance) do
-        {:ok, activation} -> sweep(instance, activation)
-        :none -> :ok
+        {:ok, activation} ->
+          Cyfr.Instances.Gate.held(instance, fn -> sweep(instance, activation) end)
+
+        :none ->
+          :ok
       end
     end)
   end

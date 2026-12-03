@@ -25,7 +25,10 @@ defmodule Opus.Memory do
   Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint for
   each open CYFR whose opening acts (`Arca.ControlPlane.owner/1`) and
   holds that CYFR's `memory` claim (`Arca.JobClaims`), leased for three
-  polls, and stores what it hears in that CYFR's file. It
+  polls, and stores what it hears in that CYFR's file. Each CYFR's poll
+  runs under a ticket of its opening (`Cyfr.Instances.Gate.held/2`):
+  refused, while the CYFR closes or once it has, the CYFR is not polled,
+  so nothing is stored after its close's final read. It
   asks after the rev the endpoint's row last stored and pages by rev, at
   most `Prima.LocusPool.max_counters/0` counters of one endpoint in one
   poll, and stores each page under the claim and its slot
@@ -519,10 +522,14 @@ defmodule Opus.Memory do
   # A clean stop gives the claim up, so a successor takes it at once. A
   # stop while an ask is open waits for it no longer than the supervisor's
   # bound: past it the poller is killed without this, and the claim waits
-  # out its lease of three polls.
+  # out its lease of three polls. A CYFR that closes meanwhile refuses the
+  # give-back's ticket, and its close deletes the claim with its others.
   @impl true
   def terminate(_reason, %{claims: claims}) do
-    Enum.each(claims, fn {_id, {instance, claim}} -> _ = JobClaims.release(instance, claim) end)
+    Enum.each(claims, fn {_id, {instance, claim}} ->
+      Cyfr.Instances.Gate.held(instance, fn -> JobClaims.release(instance, claim) end)
+    end)
+
     :ok
   end
 
@@ -533,6 +540,13 @@ defmodule Opus.Memory do
   end
 
   defp tick(state, instance) do
+    case Cyfr.Instances.Gate.held(instance, fn -> polled(state, instance) end) do
+      {:ok, state} -> state
+      {:error, _closing_or_closed} -> state
+    end
+  end
+
+  defp polled(state, instance) do
     with {:ok, claim, slot} <- held(state, instance) do
       outcomes = poll(instance, state.endpoints, claim, slot)
 

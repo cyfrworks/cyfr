@@ -47,7 +47,10 @@ defmodule Aqua.Crew do
   (`Cyfr.Bus.crew_deliveries/0`), at each opening, and on a tick that also
   reaches the work a dead member's claim left once its lease lapsed, so a
   record whose source committed and died before it broadcast is still
-  delivered. Each delivery is a send through the thread's runner
+  delivered. Each of those drains runs under a ticket of its CYFR's
+  opening (`Cyfr.Instances.Gate.held/2`): refused, while the CYFR closes
+  or once it has, it writes nothing, and the next tick, wake-up or opening
+  drains. Each delivery is a send through the thread's runner
   (`Aqua.Runner.send_message/4`) as the person the record names
   (`Sanctum.Tenancy.continuation/4`, from the record's person, athanor
   and origin), and carries the consumer's receipt into the acceptance's
@@ -110,6 +113,7 @@ defmodule Aqua.Crew do
   alias Aqua.Tape
   alias Arca.JobClaims
   alias Cyfr.Bus.CrewPending
+  alias Cyfr.Instances.Gate
   alias Sanctum.Context
 
   @consumer "crew_delivery"
@@ -691,13 +695,13 @@ defmodule Aqua.Crew do
         %CrewPending{instance: %Prima.Instance{} = instance, athanor_id: athanor_id},
         state
       ) do
-    _ = drain(instance, athanor_id)
+    _ = Gate.held(instance, fn -> drain(instance, athanor_id) end)
     {:noreply, state}
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
     :ok = subscribe(instance)
-    _ = drain_all(instance)
+    _ = Gate.held(instance, fn -> drain_all(instance) end)
     {:noreply, state}
   end
 
@@ -709,7 +713,10 @@ defmodule Aqua.Crew do
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain_all, state) do
-    Enum.each(Cyfr.Instances.open_instances(), &drain_all/1)
+    Enum.each(Cyfr.Instances.open_instances(), fn instance ->
+      Gate.held(instance, fn -> drain_all(instance) end)
+    end)
+
     Process.send_after(self(), :drain_all, state.tick_ms)
     {:noreply, state}
   end
