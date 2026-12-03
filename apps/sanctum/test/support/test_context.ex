@@ -37,8 +37,8 @@ defmodule Sanctum.TestContext do
   @doc """
   Hand Sanctum `instance`'s values (`Sanctum.open/2`) from the suite's
   configuration, as an owner hands them at opening: the private address
-  the umbrella's suite gives its CYFR (the development key's, the first
-  tunnel key of tests/fixtures/link.json's, on port 4002), the browser
+  the umbrella's suite gives its CYFR (the development tunnel key's, on
+  port 4002, `Cyfr.RuntimeConfig.resolve_link/3`), the browser
   address (`{kind, origin}` from `:browser` and `:browser_address`, `nil`
   when either names none), the private exposure, the keyring and the
   setup token.
