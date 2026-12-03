@@ -1030,7 +1030,9 @@ defmodule Opus.ProgramsTest do
 
     Scripted.set(fake, :hwm, {2, 1_000_000_000_000_000})
     Arca.ControlPlane.record(SuiteBoot.instance(), :lost)
-    controller = supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000, generation: 3)
+
+    controller =
+      supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000, generation: 3)
 
     assert_receive {:control, "hello", %{"g" => 3}, %{generation: 3}}, 2_000
     assert_receive {:control, "reconcile", %{"keep" => []}, %{generation: 3}}, 2_000
@@ -1045,6 +1047,38 @@ defmodule Opus.ProgramsTest do
 
     assert [opts] = box_starts(Cyfr.Application.tiers())
     assert {opts[:generation], opts[:host_state]} == {7, Cyfr.HostState.root()}
+  end
+
+  # The host's state lost while the service ran: the service holds a later
+  # generation than this boot's and refuses every hello until it restarts.
+  # The box says so once, naming the cause and its end, runs nothing
+  # meanwhile, and greets the service once it has restarted.
+  test "a service holding a later generation than the boot's is logged once while it refuses every hello, and runs nothing until it restarts",
+       %{ctx: ctx, fake: fake} do
+    Scripted.set(fake, :hwm, {2, 0})
+    row = driven_row(ctx, "refused-generation")
+    owner = %{instance: ctx.instance, athanor_id: ctx.athanor_id, server_id: row.id, epoch: 1}
+
+    {controller, log} =
+      with_log(fn ->
+        controller = supervise_controller(url: fake.url, root: @root, tick_ms: 3_600_000)
+        await_idle(controller)
+        for _ <- 1..3, do: tick(controller)
+        assert Programs.hold(owner) == {:error, :backends_unavailable}
+        assert %{boot: nil, generation_refused: true} = await_idle(controller)
+        controller
+      end)
+
+    said =
+      ~r/the backends role holds a later generation than this boot's \(1\) and refuses every control message: no program runs here until the backends role restarts/
+
+    assert {length(Regex.scan(said, log)), log =~ "hello failed"} == {1, false}
+    refute_received {:control, _type, _message, _fields}
+
+    Scripted.restart(fake, "bb_second")
+    tick(controller)
+    assert_receive {:control, "hello", %{"g" => 1}, %{boot: "-"}}, 2_000
+    assert %{boot: "bb_second", generation_refused: false} = await_idle(controller)
   end
 
   # The start options of every box in the boot's census.

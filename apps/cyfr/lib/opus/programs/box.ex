@@ -17,7 +17,10 @@ defmodule Opus.Programs.Box do
   whose sessions the box records and closes should the holder die). The service
   runs an owner's programs at a version `(g, e)`: `g` is this boot's
   generation (`Cyfr.HostState`), above every earlier boot's and the same
-  for a box its supervisor restarts, and `e` is the row's epoch. An owner
+  for a box its supervisor restarts, and `e` is the row's epoch. A service
+  that holds a later generation (the host's state lost while it ran)
+  refuses every control message until it restarts: the box logs that
+  once and runs no program meanwhile. An owner
   is one CYFR's (`instance` on the owner its holder names, the opening it
   was held under) and lives while one of its holders does; the last one's
   stop or exit releases it.
@@ -344,6 +347,9 @@ defmodule Opus.Programs.Box do
       :generation,
       :host_state,
       :inflight,
+      # Whether the service's refusal of this boot's generation was said:
+      # it is said once, not at every hello it refuses.
+      generation_refused: false,
       lease_ms: 30_000,
       idle_ms: 900_000,
       athanor_memory_bytes: nil,
@@ -2001,7 +2007,7 @@ defmodule Opus.Programs.Box do
       "[Opus.Programs] greeted the backends service #{boot} under generation #{spec.generation}"
     )
 
-    state = %{state | boot: boot, generation: spec.generation}
+    state = %{state | boot: boot, generation: spec.generation, generation_refused: false}
 
     resyncs = for {key, %{live?: false}} <- state.owners, do: {:sync, key}
 
@@ -2012,9 +2018,10 @@ defmodule Opus.Programs.Box do
     |> retry_closing()
   end
 
-  defp settle_job(state, {:hello}, _spec, result) do
-    log_failure("hello", result)
-    refuse_queued(state, :backends_unavailable)
+  defp settle_job(state, {:hello}, spec, result) do
+    state
+    |> hello_refused(spec, refusal(result), result)
+    |> refuse_queued(:backends_unavailable)
   end
 
   defp settle_job(state, {:reconcile}, _spec, {:http, 200, _boot, %{released: released}}) do
@@ -2861,6 +2868,29 @@ defmodule Opus.Programs.Box do
           ),
         tick_ms: Keyword.get(fixed, :tick_ms, div(lease_ms, 3))
     }
+  end
+
+  # A hello refused `stale_control` means the service holds a later
+  # generation than this boot's (the host's state was lost while it ran):
+  # it refuses every control message, and no program runs, until it
+  # restarts. That is said once; the ticks that greet it meanwhile say
+  # nothing more.
+  defp hello_refused(%State{generation_refused: true} = state, _spec, :stale_control, _result),
+    do: state
+
+  defp hello_refused(state, spec, :stale_control, _result) do
+    Logger.error(
+      "[Opus.Programs] the backends role holds a later generation than this boot's " <>
+        "(#{spec.generation}) and refuses every control message: no program runs here " <>
+        "until the backends role restarts"
+    )
+
+    %{state | generation_refused: true}
+  end
+
+  defp hello_refused(state, _spec, _reason, result) do
+    log_failure("hello", result)
+    state
   end
 
   defp log_failure(what, result) do

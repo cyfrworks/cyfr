@@ -227,11 +227,11 @@ defmodule Opus.Programs.RealRoleTest do
       end)
 
     say(
-      "step 2, a box at generation #{g1}: boot #{inspect(stale.boot)}; its log: #{inspect(lines(log, "hello"))}"
+      "step 2, a box at generation #{g1}: boot #{inspect(stale.boot)}; its log: #{inspect(lines(log, "later generation"))}"
     )
 
     assert stale.boot == nil
-    assert log =~ "hello failed: :stale_control"
+    assert log =~ "the backends role holds a later generation than this boot's (#{g1})"
     # The refused hello moved no mark: the next boot's box is answered still.
     assert Programs.status(b.instance, b.athanor_id, server) == {:ok, nil}
 
