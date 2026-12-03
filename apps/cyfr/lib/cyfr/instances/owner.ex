@@ -435,15 +435,18 @@ defmodule Cyfr.Instances.Owner do
     end)
   end
 
+  # The earliest work due, never later than the fallback; work already
+  # overdue (a cursor in the past) is due now, never at a past time.
   defp wake_at(instance) do
-    fallback = DateTime.add(DateTime.utc_now(), @fallback_wake_s, :second)
+    now = DateTime.utc_now()
+    fallback = DateTime.add(now, @fallback_wake_s, :second)
 
     due =
       for participant <- Cyfr.Instances.participants(),
           %DateTime{} = at <- [call(participant, :wake_at, instance)],
           do: at
 
-    Enum.min([fallback | due], DateTime)
+    Enum.max([now, Enum.min([fallback | due], DateTime)], DateTime)
   end
 
   defp persisted(persist, wake_at) do
