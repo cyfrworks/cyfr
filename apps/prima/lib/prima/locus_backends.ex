@@ -24,7 +24,7 @@ defmodule Prima.LocusBackends do
 
   | Operation | Route | Body | Answer |
   |---|---|---|---|
-  | `:health` | `/locus/v1/backends/health` | `{"version": 9}` | unauthenticated |
+  | `:health` | `/locus/v1/backends/health` | `{"version": 10}` | unauthenticated |
   | `:control` | `/locus/v1/backends/control` | a control message | its answer, or a refusal |
   | `:session` | `/locus/v1/backends/session` | a session message | its answer, or a refusal |
   | `:close` | `/locus/v1/backends/close` | a close | `status` `closed`, or a refusal |
@@ -76,7 +76,7 @@ defmodule Prima.LocusBackends do
   header (`bad_request`). It asks nothing of the owner's standing ("A
   close").
 
-  A health body is exactly `{"version": 9}`, answered `{"version": 9}` with no
+  A health body is exactly `{"version": 10}`, answered `{"version": 10}` with no
   authentication; another version, or none, is refused `version`, and
   anything else `bad_request`.
 
@@ -110,7 +110,7 @@ defmodule Prima.LocusBackends do
   | `release` | `owners[{athanor, server, e}]` | `released[{athanor, server, g, e}]` |
   | `status` | `owners[{athanor, server}]` | `owners[{athanor, server, g, e, state, lease_ms_left, programs[]}]` |
   | `home` | `op`, `athanor`, `home_id` | `home_id`, `state` |
-  | `homes` | none | `homes[]` |
+  | `homes` | none | `homes[{athanor, home_id}]` |
   | `remove_disk` | `athanor` | `athanor`, `state` |
 
   A sync's program is `{name, command, env_names, home, home_max_bytes?,
@@ -154,9 +154,10 @@ defmodule Prima.LocusBackends do
   or one never measured), whether one of them is over its cap, and its running
   sessions.
 
-  A `homes` message names nothing and is answered with the id of every
-  kept home the box holds (`homes[]`), so the controller can retire the
-  homes whose program row no longer exists.
+  A `homes` message names nothing and is answered with every kept home the
+  box holds (`homes[]`), each its id and the athanor whose disk holds it,
+  as the keeper's records say, so the controller can retire, under that
+  athanor, the homes whose program row no longer exists.
 
   A `home` message acts on one kept home of one athanor: `op` `reset` ends
   every session in the home `home_id` names and makes it again empty
@@ -579,7 +580,7 @@ defmodule Prima.LocusBackends do
   ## Refusals
 
   A refusal is answered at its code's HTTP status (`status/1`) as
-  `{"version": 9, "error": <code>}` (`encode_refusal/1`), and a session's
+  `{"version": 10, "error": <code>}` (`encode_refusal/1`), and a session's
   `capacity` for room with `held` beside them.
 
   ## Authentication
@@ -627,7 +628,7 @@ defmodule Prima.LocusBackends do
 
   alias Prima.{KeeperProtocol, MacEnvelope, VaultRef}
 
-  @version 9
+  @version 10
   @domain MacEnvelope.domain()
   @service MacEnvelope.service(:backends)
   @label MacEnvelope.label(:backends)
@@ -1010,7 +1011,7 @@ defmodule Prima.LocusBackends do
             }
           | %{owners: [owner_report()]}
           | %{home_id: String.t(), state: home_state()}
-          | %{homes: [String.t()]}
+          | %{homes: [%{athanor: String.t(), home_id: String.t()}]}
           | %{athanor: String.t(), state: disk_state()}
 
   @typedoc "A session message by its `type`."
@@ -1905,8 +1906,8 @@ defmodule Prima.LocusBackends do
       list when is_list(list) ->
         list
         |> Enum.with_index()
-        |> reduce_ok(nil, fn {id, index}, nil ->
-          if home_id?(id), do: {:ok, id, nil}, else: {:error, {:invalid_field, "homes[#{index}]"}}
+        |> reduce_ok(nil, fn {entry, index}, nil ->
+          with {:ok, home} <- kept_home(entry, "homes[#{index}]"), do: {:ok, home, nil}
         end)
         |> case do
           {:ok, homes} -> {:ok, %{homes: homes}}
@@ -1931,6 +1932,15 @@ defmodule Prima.LocusBackends do
       {:ok, %{athanor: athanor, state: state}}
     end
   end
+
+  defp kept_home(%{} = wire, at) do
+    with :ok <- exact(wire, ~w(athanor home_id), at <> "."),
+         {:ok, athanor} <- field_text(wire, "athanor", at <> "."),
+         {:ok, home_id} <- home_id_member(wire, "home_id", at <> "."),
+         do: {:ok, %{athanor: athanor, home_id: home_id}}
+  end
+
+  defp kept_home(_wire, at), do: {:error, {:invalid_field, at}}
 
   defp pool(%{} = wire) do
     with :ok <- exact(wire, ~w(size free), "pool."),

@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 12` and a `type`.
+// one JSON object per line, each carrying `"v": 13` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,44 +15,44 @@
 //
 // Client to keeper:
 //
-//	{"v":12,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":12,"type":"drop","place":…}
-//	{"v":12,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":12,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":12,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":12,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":12,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":12,"type":"measure","id":…,"place":…}
-//	{"v":12,"type":"pool","id":…,"pool":…}
-//	{"v":12,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":12,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":12,"type":"home_reset","id":…,"home":…,"athanor":…}
-//	{"v":12,"type":"home_retire","id":…,"home":…,"athanor":…}
-//	{"v":12,"type":"home_list","id":…,"after":…}
-//	{"v":12,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":12,"type":"report","id":…,"after":…}
-//	{"v":12,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":12,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":13,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":13,"type":"drop","place":…}
+//	{"v":13,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":13,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":13,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":13,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":13,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":13,"type":"measure","id":…,"place":…}
+//	{"v":13,"type":"pool","id":…,"pool":…}
+//	{"v":13,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":13,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":13,"type":"home_reset","id":…,"home":…,"athanor":…}
+//	{"v":13,"type":"home_retire","id":…,"home":…,"athanor":…}
+//	{"v":13,"type":"home_list","id":…,"after":…}
+//	{"v":13,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":13,"type":"report","id":…,"after":…}
+//	{"v":13,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":13,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
 //
 // Keeper to client:
 //
-//	{"v":12,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":12,"type":"assigned","id":…}
-//	{"v":12,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":12,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":12,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":12,"type":"give_way","place":…}
-//	{"v":12,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":12,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
-//	{"v":12,"type":"released","spawn_id":…}
-//	{"v":12,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":12,"type":"home_made","id":…,"uid":…}
-//	{"v":12,"type":"home_measured","id":…,"bytes":…}
-//	{"v":12,"type":"home_retired","id":…}
-//	{"v":12,"type":"homes","id":…,"ids":[…],"next":…}
-//	{"v":12,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":12,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":12,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":13,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":13,"type":"assigned","id":…}
+//	{"v":13,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":13,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":13,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":13,"type":"give_way","place":…}
+//	{"v":13,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":13,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"age_ms":…}
+//	{"v":13,"type":"released","spawn_id":…}
+//	{"v":13,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":13,"type":"home_made","id":…,"uid":…}
+//	{"v":13,"type":"home_measured","id":…,"bytes":…}
+//	{"v":13,"type":"home_retired","id":…}
+//	{"v":13,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":13,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":13,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":13,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -249,10 +249,11 @@
 // `home_retire` ends them and removes the home from its disk, answered
 // `home_retired`. Neither touches the disk's other homes, its work folder
 // or its uid, and each answers `home_retired` for a home no disk holds.
-// `home_list` answers `homes`: the ids of the homes the disks hold after
-// its `after` (every home without one), in byte order, at most
-// MaxHomeListIDs of them, with `next`, the last of them, when more follow,
-// which the next `home_list` names as its `after`.
+// `home_list` answers `homes`: the homes the disks hold after its `after`
+// (every home without one), in byte order of their ids, at most
+// MaxHomeListIDs of them, each its id (`home`) and the `athanor` whose disk
+// holds it, with `next`, the last id, when more follow, which the next
+// `home_list` names as its `after`.
 //
 // A `disk_remove` removes the disk of its `athanor` whole: every home on it,
 // its work folder or its image, the keeper's copy of the person's packs,
@@ -360,7 +361,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 12
+const Version = 13
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -545,9 +546,10 @@ const (
 	// MaxPtySize is the most rows, and the most columns, a pseudo-terminal
 	// may have.
 	MaxPtySize = 1000
-	// MaxHomeListIDs is the most ids one `homes` reply carries: a page of
-	// the longest ids fits one frame's payload (frame.MaxPayload).
-	MaxHomeListIDs = 512
+	// MaxHomeListIDs is the most homes one `homes` reply carries: a page of
+	// the longest ids, each with the longest athanor, fits one frame's
+	// payload (frame.MaxPayload).
+	MaxHomeListIDs = 128
 	// MaxPackPartBytes is the most one packs_put part carries, before its
 	// base64: a part's line stays within MaxLineBytes.
 	MaxPackPartBytes = 512 << 10
@@ -1542,22 +1544,29 @@ func NewHomeRetired(id string) HomeRetired {
 	return HomeRetired{V: Version, Type: TypeHomeRetired, ID: id}
 }
 
-// Homes answers a `home_list` with one page of kept home ids, and Next, the
-// last of them, when more follow.
+// Homes answers a `home_list` with one page of kept homes, and Next, the
+// last one's id, when more follow.
 type Homes struct {
-	V    int      `json:"v"`
-	Type string   `json:"type"`
-	ID   string   `json:"id"`
-	IDs  []string `json:"ids"`
-	Next string   `json:"next,omitempty"`
+	V     int        `json:"v"`
+	Type  string     `json:"type"`
+	ID    string     `json:"id"`
+	Homes []KeptHome `json:"homes"`
+	Next  string     `json:"next,omitempty"`
 }
 
-// NewHomes builds a `homes` reply; no ids are an empty list.
-func NewHomes(id string, ids []string, next string) Homes {
-	if ids == nil {
-		ids = []string{}
+// KeptHome is a kept home of a `homes` page: its id and the athanor whose
+// disk holds it.
+type KeptHome struct {
+	Home    string `json:"home"`
+	Athanor string `json:"athanor"`
+}
+
+// NewHomes builds a `homes` reply; no homes are an empty list.
+func NewHomes(id string, homes []KeptHome, next string) Homes {
+	if homes == nil {
+		homes = []KeptHome{}
 	}
-	return Homes{V: Version, Type: TypeHomes, ID: id, IDs: ids, Next: next}
+	return Homes{V: Version, Type: TypeHomes, ID: id, Homes: homes, Next: next}
 }
 
 // Reported answers a `report` with the asking role's page of counters.

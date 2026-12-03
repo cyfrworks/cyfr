@@ -356,8 +356,9 @@ func TestAKeptHomeTakesTheLowestFreeUID(t *testing.T) {
 		t.Fatalf("home_make on the disk of a retired home: %v", made)
 	}
 	list := k.homeRequest(t, protocol.TypeHomeList, "l", "", 0)
-	if ids, _ := json.Marshal(list["ids"]); list["type"] != protocol.TypeHomes || list["next"] != nil ||
-		string(ids) != `["vlt_back","vlt_n39102","vlt_n39104","vlt_second"]` {
+	if homes, _ := json.Marshal(list["homes"]); list["type"] != protocol.TypeHomes || list["next"] != nil ||
+		string(homes) != `[{"athanor":"ath_vlt_n39103","home":"vlt_back"},{"athanor":"ath_vlt_n39102","home":"vlt_n39102"},`+
+			`{"athanor":"ath_vlt_n39104","home":"vlt_n39104"},{"athanor":"ath_vlt_n39103","home":"vlt_second"}]` {
 		t.Fatalf("home_list: %v", list)
 	}
 	if info, err := os.Lstat(old); err != nil || info.Sys().(*syscall.Stat_t).Uid != testKeptFirst {
@@ -523,7 +524,7 @@ func TestAResizeReachesAPtySpawnsTerminal(t *testing.T) {
 	spawnID := spawned["spawn_id"].(string)
 	rc := k.accept(t)
 	rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "24 80") })
-	resize, rerr := protocol.ParseRequest([]byte(`{"v":12,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
+	resize, rerr := protocol.ParseRequest([]byte(`{"v":13,"type":"resize","spawn_id":"` + spawnID + `","rows":50,"cols":132}`))
 	if rerr != nil {
 		t.Fatal(rerr.Detail)
 	}
@@ -833,7 +834,7 @@ func TestADiskAtItsMostHomesRefusesAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"v":12,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
+	if want := `{"v":13,"type":"error","id":"m","code":"capacity"}`; string(line) != want {
 		t.Fatalf("a make past the disk's most homes answered %s", line)
 	}
 	s.mu.Lock()
@@ -845,8 +846,8 @@ func TestADiskAtItsMostHomesRefusesAnother(t *testing.T) {
 }
 
 // A home_list pages every home the disks' records hold in byte order,
-// whichever disk holds it; a folder under the root no record holds is no
-// home and is not listed. None needs root.
+// each named with the athanor whose disk holds it; a folder under the root
+// no record holds is no home and is not listed. None needs root.
 func TestHomeListPagesTheHomesInOrder(t *testing.T) {
 	me := os.Getuid()
 	kept := &home.Kept{Root: t.TempDir(), First: me, Last: me + 1}
@@ -854,11 +855,11 @@ func TestHomeListPagesTheHomesInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, c, replies := channelServer(t, kept)
-	var want []string
+	var want []protocol.KeptHome
 	disks := [2]home.Disk{{Athanor: "ath_a", Form: home.FormDirectory, UID: me}, {Athanor: "ath_b", Form: home.FormDirectory, UID: me + 1}}
 	for i := 0; i < protocol.MaxHomeListIDs+3; i++ {
 		id := fmt.Sprintf("vlt_%04d", i)
-		want = append(want, id)
+		want = append(want, protocol.KeptHome{Home: id, Athanor: disks[i%2].Athanor})
 		disks[i%2] = disks[i%2].With(id)
 	}
 	for _, d := range disks {
@@ -883,14 +884,14 @@ func TestHomeListPagesTheHomesInOrder(t *testing.T) {
 		return page
 	}
 	first := list("")
-	if !reflect.DeepEqual(first.IDs, want[:protocol.MaxHomeListIDs]) || first.Next != want[protocol.MaxHomeListIDs-1] {
-		t.Fatalf("the first page: %d ids, next %q", len(first.IDs), first.Next)
+	if !reflect.DeepEqual(first.Homes, want[:protocol.MaxHomeListIDs]) || first.Next != want[protocol.MaxHomeListIDs-1].Home {
+		t.Fatalf("the first page: %d homes, next %q", len(first.Homes), first.Next)
 	}
 	second := list(first.Next)
-	if !reflect.DeepEqual(second.IDs, want[protocol.MaxHomeListIDs:]) || second.Next != "" {
-		t.Fatalf("the second page: %v, next %q", second.IDs, second.Next)
+	if !reflect.DeepEqual(second.Homes, want[protocol.MaxHomeListIDs:]) || second.Next != "" {
+		t.Fatalf("the second page: %v, next %q", second.Homes, second.Next)
 	}
-	if last := list(want[len(want)-1]); len(last.IDs) != 0 || last.Next != "" {
+	if last := list(want[len(want)-1].Home); len(last.Homes) != 0 || last.Next != "" {
 		t.Fatalf("the page after the last home: %+v", last)
 	}
 }
@@ -938,7 +939,7 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 		return string(line)
 	}
 	s.handle(c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: "vlt_a", Athanor: "ath_1"})
-	if got, want := next(), fmt.Sprintf(`{"v":12,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
+	if got, want := next(), fmt.Sprintf(`{"v":13,"type":"home_made","id":"m1","uid":%d}`, free); got != want {
 		t.Fatalf("the first make answered %s, want %s", got, want)
 	}
 	if d := recorded(); d.Form != home.FormImage || !d.Holds("vlt_a") {
@@ -967,7 +968,7 @@ func TestAnImageDiskIsRecordedAndMadeWithNoFolder(t *testing.T) {
 	}
 	for _, typ := range []string{protocol.TypeHomeMeasure, protocol.TypeHomeReset, protocol.TypeHomeRetire} {
 		s.handle(c, &protocol.Request{V: protocol.Version, Type: typ, ID: "r", Home: "vlt_a", Athanor: "ath_1"})
-		if got := next(); got != `{"v":12,"type":"error","id":"r","code":"unavailable"}` {
+		if got := next(); got != `{"v":13,"type":"error","id":"r","code":"unavailable"}` {
 			t.Errorf("a %s of an image's home with no VM answered %s", typ, got)
 		}
 	}
@@ -1028,7 +1029,7 @@ func TestAnImagesMakerIsTheKeepersOwnChild(t *testing.T) {
 	if !ours {
 		t.Fatalf("the image's maker %d is no child the keeper's reaper hands its end to", pid)
 	}
-	if want := fmt.Sprintf(`{"v":12,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
+	if want := fmt.Sprintf(`{"v":13,"type":"home_made","id":"m1","uid":%d}`, me); string(line) != want {
 		t.Fatalf("the make answered %s, want %s", line, want)
 	}
 	if _, err := os.Lstat(kept.ImagePath("ath_1")); err != nil {

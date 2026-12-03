@@ -47,9 +47,10 @@ defmodule Emissary.External.Reconciler do
   retired (`Opus.Programs.home/4`). The programs controller sends a retire
   again on every tick until the backends service acknowledges it. That
   path is not the only one: the periodic sweep asks the backends service
-  which kept homes it holds (`Opus.Programs.homes/0`) and retires every
-  one that no kept program row holds any more
-  (`Sanctum.Mount.orphaned_homes/2`), so a deletion whose word was lost
+  which kept homes it holds, each with the athanor whose disk holds it
+  (`Opus.Programs.homes/0`), and retires every one that no kept program
+  row holds any more (`Sanctum.Mount.orphaned_homes/2`) under that
+  athanor, so a deletion whose word was lost
   delays a home's retirement by a sweep and never loses it, and a store
   that cannot answer retires nothing. The box's homes are the machine's,
   each naming its CYFR (`Prima.Instance.Wire`): each open CYFR judges its
@@ -360,13 +361,12 @@ defmodule Emissary.External.Reconciler do
 
   defp schedule_sweep, do: Process.send_after(self(), :sweep, @sweep_interval_ms)
 
-  # Each open CYFR that acts judges the kept homes the box holds that name
-  # it: one whose row in its file is gone or no longer keeps a home is
-  # retired, under the athanor its row was in (a home whose row is gone has
-  # no athanor to name: "-", which holds no session). A home naming another
-  # CYFR, open or closed, or naming none, is no CYFR's to judge here. A box
-  # or store that cannot answer, or a CYFR that does not act, retires
-  # nothing this sweep.
+  # Each open CYFR that acts judges the kept homes the box holds whose id
+  # and athanor both name it: one whose row in its file is gone or no longer
+  # keeps a home is retired under the athanor the box names, whose disk
+  # holds it. A home whose id or athanor names another CYFR, open or
+  # closed, or names none, is no CYFR's to judge here. A box or store that
+  # cannot answer, or a CYFR that does not act, retires nothing this sweep.
   @doc false
   @spec sweep_homes() :: :ok
   def sweep_homes do
@@ -379,23 +379,26 @@ defmodule Emissary.External.Reconciler do
   end
 
   defp sweep_homes(instance, homes) do
-    with [_ | _] = own <- own_homes(instance, homes),
-         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, own) do
-      orphans
-      |> Enum.group_by(fn {_home, athanor} -> athanor || "-" end, &elem(&1, 0))
+    with own when map_size(own) > 0 <- own_homes(instance, homes),
+         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, Map.keys(own)) do
+      own
+      |> Map.take(orphans)
+      |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
       |> Enum.each(fn {athanor, ids} -> retire_homes(instance, athanor, ids) end)
     end
   end
 
-  # The box lists every kept home on the machine as Locus holds it, each
-  # naming its CYFR (`Prima.Instance.Wire`): `instance` judges its own,
-  # by their local ids, and none of another's.
+  # The box lists every kept home on the machine as Locus holds it, its id
+  # and its athanor each naming its CYFR (`Prima.Instance.Wire`):
+  # `instance` judges its own, by their local ids, under their local
+  # athanors, and none whose id or athanor is another's.
   defp own_homes(%Prima.Instance{id: id}, homes),
     do:
-      for(
-        home <- homes,
-        {:ok, {^id, local}} <- [Prima.Instance.Wire.decode_home(home)],
-        do: local
+      Map.new(
+        for %{home_id: home, athanor: athanor} <- homes,
+            {:ok, {^id, local}} <- [Prima.Instance.Wire.decode_home(home)],
+            {:ok, {^id, athanor_id}} <- [Prima.Instance.Wire.decode(athanor)],
+            do: {local, athanor_id}
       )
 
   # The revision pass over `instance`'s servers, one athanor at a time. A

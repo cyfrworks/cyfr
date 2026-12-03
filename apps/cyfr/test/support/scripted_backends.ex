@@ -89,8 +89,12 @@ defmodule Cyfr.Test.ScriptedBackends do
   session message of its type, and `"opened"` holds an open's answer
   once its session stands.
 
-  A `homes` message answers the kept homes the script holds (`homes`, a
-  set: each an open names, until its retire; `set(fake, :homes, …)`).
+  A `homes` message answers the kept homes the script holds, each with the
+  athanor that holds it (`homes`, a map of home id to athanor: each an open
+  names, under the athanor of the first open to name it, until its retire;
+  `set(fake, :homes, %{id => athanor})`). As Locus does, a `home` message
+  naming a home another athanor holds is refused `conflict`, changing
+  nothing.
   A `remove_disk` ends every session of the athanor's owners, as Locus
   does first, and answers `state` `removed`, or what
   `set(fake, :disk, "removing")` names.
@@ -150,7 +154,7 @@ defmodule Cyfr.Test.ScriptedBackends do
              hold: [],
              pool: 32,
              stderr_bytes: 0,
-             homes: MapSet.new(),
+             homes: %{},
              idle_ms: nil,
              silent: [],
              answer_version: LocusBackends.version(),
@@ -394,6 +398,9 @@ defmodule Cyfr.Test.ScriptedBackends do
   """
   def generations(%{agent: agent}, athanor),
     do: Agent.get(agent, &Map.get(&1.packs, athanor, %{}))
+
+  @doc "The kept homes the script holds, each id with the athanor that holds it."
+  def homes(%{agent: agent}), do: Agent.get(agent, & &1.homes)
 
   @doc "Write `line` into every running session of `server`, as its program would."
   def write(fake, server, line), do: write_lines(fake, server, [line])
@@ -725,28 +732,18 @@ defmodule Cyfr.Test.ScriptedBackends do
     do: status(conn, agent, named)
 
   # As Locus does, a reset or a retire ends every session of the home among
-  # the athanor's owners first.
+  # the athanor's owners first, and a home another athanor holds is refused.
   defp handle(
          conn,
          agent,
          %{"type" => "home", "op" => op, "athanor" => athanor, "home_id" => home_id},
          _fields
        ) do
-    Agent.update(agent, fn st ->
-      sessions =
-        Map.new(st.sessions, fn {id, s} ->
-          if s.home_id == home_id and elem(s.owner, 0) == athanor,
-            do: {id, %{s | running: false}},
-            else: {id, s}
-        end)
-
-      homes = if op == "retire", do: MapSet.delete(st.homes, home_id), else: st.homes
-      %{st | sessions: sessions, homes: homes}
-    end)
-
     st = Agent.get(agent, & &1)
-    state = if op == "reset", do: "empty", else: "absent"
-    control_answer(conn, st, %{"home_id" => home_id, "state" => state})
+
+    if Map.get(st.homes, home_id, athanor) == athanor,
+      do: change_home(conn, agent, op, athanor, home_id),
+      else: refuse(conn, st, :conflict)
   end
 
   # A disk's removal retires its athanor's owners, as Locus does, lapsed or
@@ -769,7 +766,29 @@ defmodule Cyfr.Test.ScriptedBackends do
 
   defp handle(conn, agent, %{"type" => "homes"}, _fields) do
     st = Agent.get(agent, & &1)
-    control_answer(conn, st, %{"homes" => st.homes |> MapSet.to_list() |> Enum.sort()})
+
+    homes =
+      for {id, athanor} <- Enum.sort(st.homes), do: %{"athanor" => athanor, "home_id" => id}
+
+    control_answer(conn, st, %{"homes" => homes})
+  end
+
+  defp change_home(conn, agent, op, athanor, home_id) do
+    Agent.update(agent, fn st ->
+      sessions =
+        Map.new(st.sessions, fn {id, s} ->
+          if s.home_id == home_id and elem(s.owner, 0) == athanor,
+            do: {id, %{s | running: false}},
+            else: {id, s}
+        end)
+
+      homes = if op == "retire", do: Map.delete(st.homes, home_id), else: st.homes
+      %{st | sessions: sessions, homes: homes}
+    end)
+
+    st = Agent.get(agent, & &1)
+    state = if op == "reset", do: "empty", else: "absent"
+    control_answer(conn, st, %{"home_id" => home_id, "state" => state})
   end
 
   # Two syncs define the same programs when they name the same programs in
@@ -1408,7 +1427,7 @@ defmodule Cyfr.Test.ScriptedBackends do
 
     st =
       if message.home_id,
-        do: %{st | homes: MapSet.put(st.homes, message.home_id)},
+        do: %{st | homes: Map.put_new(st.homes, message.home_id, elem(named.owner, 0))},
         else: st
 
     if message.mode == :terminal and is_pid(Map.get(st, :terminal)),

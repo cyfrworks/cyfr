@@ -40,7 +40,7 @@ const (
 	kKind
 	kBool
 	kHomeID
-	kHomeIDs
+	kKeptHomes
 	kPacksState
 	kDiskState
 	kPool
@@ -74,7 +74,7 @@ var replyMembers = map[string][]replyMember{
 	TypeHomeMade:     {{name: "id", kind: kID}, {name: "uid", kind: kCount}},
 	TypeHomeMeasured: {{name: "id", kind: kID}, {name: "bytes", kind: kMeasuredBytes}},
 	TypeHomeRetired:  {{name: "id", kind: kID}},
-	TypeHomes:        {{name: "id", kind: kID}, {name: "ids", kind: kHomeIDs}, {name: "next", kind: kHomeID, optional: true}},
+	TypeHomes:        {{name: "id", kind: kID}, {name: "homes", kind: kKeptHomes}, {name: "next", kind: kHomeID, optional: true}},
 	TypePacks:        {{name: "id", kind: kID}, {name: "state", kind: kPacksState}},
 	TypeDisk:         {{name: "id", kind: kID}, {name: "state", kind: kDiskState}},
 	TypeReported:     {{name: "id", kind: kID}, {name: "report", kind: kReport}},
@@ -198,20 +198,22 @@ func readValue(kind valueKind, v any) (any, bool) {
 		// A spawn that is held uses memory, so none is no reading.
 		n, ok := wirejson.Uint(v, maxMeasuredBytes)
 		return n, ok && n > 0
-	case kHomeIDs:
+	case kKeptHomes:
 		list, isList := v.([]any)
 		if !isList {
 			return nil, false
 		}
-		ids := make([]string, 0, len(list))
+		homes := make([]KeptHome, 0, len(list))
 		for _, item := range list {
-			id, isID := item.(string)
-			if !isID || !home.ValidID(id) {
+			o, isObject := item.(map[string]any)
+			id, isID := o["home"].(string)
+			athanor, isAthanor := o["athanor"].(string)
+			if !isObject || len(o) != 2 || !isID || !home.ValidID(id) || !isAthanor || !athanorPattern.MatchString(athanor) {
 				return nil, false
 			}
-			ids = append(ids, id)
+			homes = append(homes, KeptHome{Home: id, Athanor: athanor})
 		}
-		return ids, true
+		return homes, true
 	case kReport:
 		r, err := locuspool.ReadReport(v)
 		return r, err == nil
@@ -363,8 +365,8 @@ func reply(typ string, read map[string]any) (any, error) {
 	case TypeHomeRetired:
 		return NewHomeRetired(text("id")), nil
 	case TypeHomes:
-		ids, _ := read["ids"].([]string)
-		return NewHomes(text("id"), ids, text("next")), nil
+		homes, _ := read["homes"].([]KeptHome)
+		return NewHomes(text("id"), homes, text("next")), nil
 	case TypePacks:
 		return NewPacksReply(text("id"), text("state")), nil
 	case TypeDisk:

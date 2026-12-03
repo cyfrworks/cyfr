@@ -559,7 +559,7 @@ defmodule Arca.McpServerStorageTest do
   end
 
   describe "standing/2" do
-    test "names each id's athanor and whether it keeps a home, across athanors, an archived one's alike" do
+    test "names the ids that keep a home, across athanors, an archived one's alike" do
       actor_a = Arca.Test.Actor.local(athanor_id: "ath_a", user_id: "user_a")
       actor_b = Arca.Test.Actor.local(athanor_id: "ath_b", user_id: "user_b")
 
@@ -588,15 +588,9 @@ defmodule Arca.McpServerStorageTest do
 
       ids = [kept.id, scratch.id, http.id, archived.id, "mcp_no-such-row"]
       assert {:ok, standing} = McpServerStorage.standing(instance(), ids)
+      assert Enum.sort(standing) == Enum.sort([kept.id, archived.id])
 
-      assert standing == %{
-               kept.id => %{athanor_id: "ath_a", kept: true},
-               scratch.id => %{athanor_id: "ath_a", kept: false},
-               http.id => %{athanor_id: "ath_a", kept: false},
-               archived.id => %{athanor_id: "ath_b", kept: true}
-             }
-
-      assert {:ok, %{}} = McpServerStorage.standing(instance(), [])
+      assert {:ok, []} = McpServerStorage.standing(instance(), [])
     end
   end
 

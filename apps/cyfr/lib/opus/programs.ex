@@ -532,8 +532,12 @@ defmodule Opus.Programs do
 
   def clear_pointers(%Prima.Instance{}, _athanor_id, :unread), do: :unforgotten
 
-  @doc "The ids of every kept home the box holds, as its `homes` answer names them."
-  @spec homes() :: {:ok, [String.t()]} | {:error, term()}
+  @doc """
+  Every kept home the box holds, its id and the athanor whose disk holds
+  it, as the `homes` answer names them (each naming its CYFR,
+  `Prima.Instance.Wire`).
+  """
+  @spec homes() :: {:ok, [%{athanor: String.t(), home_id: String.t()}]} | {:error, term()}
   def homes, do: call(@local, :homes, Box.control_timeout_ms())
 
   defp call(box, message, timeout) do

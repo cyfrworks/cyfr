@@ -63,8 +63,7 @@ defmodule Sanctum.Mount do
 
   @doc """
   Which of the kept homes `home_ids` (a box's) no program row keeps any
-  more, with the athanor each was its row's (nil for a row that is gone):
-  its row deleted, or no longer a program with a kept home. The positive
+  more: its row deleted, or no longer a program with a kept home. The positive
   evidence the programs controller retires a home on; a home whose kept
   row stands is not named, its athanor archived or not, since an archive
   can be undone. `{:error, :unavailable}` when
@@ -72,26 +71,14 @@ defmodule Sanctum.Mount do
   later.
   """
   @spec orphaned_homes(Prima.Instance.t(), [home_id()]) ::
-          {:ok, [{home_id(), String.t() | nil}]} | {:error, :unavailable}
+          {:ok, [home_id()]} | {:error, :unavailable}
   def orphaned_homes(instance, home_ids) when is_list(home_ids) do
     case Arca.McpServerStorage.standing(instance, home_ids) do
-      {:ok, standing} ->
-        orphans =
-          Enum.flat_map(home_ids, fn id ->
-            case orphaned(Map.get(standing, id)) do
-              :stands -> []
-              athanor_id -> [{id, athanor_id}]
-            end
-          end)
-
-        {:ok, orphans}
+      {:ok, kept} ->
+        {:ok, Enum.reject(home_ids, &(&1 in kept))}
 
       {:error, _unanswered} ->
         {:error, :unavailable}
     end
   end
-
-  defp orphaned(nil), do: nil
-  defp orphaned(%{kept: true}), do: :stands
-  defp orphaned(%{athanor_id: athanor_id}), do: athanor_id
 end

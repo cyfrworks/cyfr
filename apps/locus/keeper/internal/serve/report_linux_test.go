@@ -41,7 +41,7 @@ func (r *poolRole) spawnIn(t *testing.T, s *server, id string) *spawn {
 // answers the `reported`, which must be nothing more.
 func (r *poolRole) report(t *testing.T, after uint64) protocol.Reported {
 	t.Helper()
-	r.write(t, fmt.Sprintf(`{"v":12,"type":"report","id":"rp","after":%d}`, after))
+	r.write(t, fmt.Sprintf(`{"v":13,"type":"report","id":"rp","after":%d}`, after))
 	line, _, err := r.channel.Next()
 	if err != nil {
 		t.Fatalf("role %s's report: %v", r.c.role.spec.Name, err)
@@ -264,7 +264,7 @@ func TestAReportCountsEachPersonsComputerUnderThemAlone(t *testing.T) {
 	}
 	k.s.read()()
 	k.s.read()()
-	req, perr := protocol.ParseRequest([]byte(`{"v":12,"type":"report","id":"r1","after":0}`))
+	req, perr := protocol.ParseRequest([]byte(`{"v":13,"type":"report","id":"r1","after":0}`))
 	if perr != nil {
 		t.Fatal(perr.Detail)
 	}

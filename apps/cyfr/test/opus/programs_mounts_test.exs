@@ -321,7 +321,8 @@ defmodule Opus.ProgramsMountsTest do
       [kept_home, scratch_home, gone_home] =
         for row <- [kept, scratch, gone], do: Wire.encode_home(ctx.instance, row.id)
 
-      Scripted.set(fake, :homes, MapSet.new([kept_home, scratch_home, gone_home]))
+      athanor = Wire.encode(ctx.instance, ctx.athanor_id)
+      Scripted.set(fake, :homes, Map.new([kept_home, scratch_home, gone_home], &{&1, athanor}))
 
       assert :ok = Emissary.External.Reconciler.sweep_homes()
 
@@ -333,33 +334,36 @@ defmodule Opus.ProgramsMountsTest do
           {id, message["athanor"]}
         end
 
-      assert Enum.sort(retired) ==
-               Enum.sort([
-                 {scratch_home, Wire.encode(ctx.instance, ctx.athanor_id)},
-                 {gone_home, Wire.encode(ctx.instance, "-")}
-               ])
-
+      assert Enum.sort(retired) == Enum.sort([{scratch_home, athanor}, {gone_home, athanor}])
       refute_receive {:control, "home", %{"home_id" => ^kept_home}, _fields}, 200
+
+      # The scripted role, as Locus, retires a folder only under the athanor
+      # whose disk holds it: the deleted row's is gone with the row.
+      assert Scripted.homes(fake) == %{kept_home => athanor}
     end
 
     # A database that ran an adapter reagent is recreated, not
     # cleaned: the box still holds the homes its rows kept, a reagent's
     # sessions and its sign-in among them, under ids and an athanor this
     # database never had. The periodic sweep, run while the reconciler
-    # holds the control plane, retires each such home whole, under no
-    # athanor ("-"), and keeps the home of the new row the recreated
-    # install made under the same name.
-    test "the periodic sweep retires a recreated database's old home under no athanor, and " <>
-           "keeps the new row's of the same name",
+    # holds the control plane, retires each such home whole, under the
+    # athanor the box names for it, and keeps the home of the new row the
+    # recreated install made under the same name.
+    test "the periodic sweep retires a recreated database's old home under the athanor the box " <>
+           "names, and keeps the new row's of the same name",
          %{ctx: ctx, fake: fake} do
       old_home = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
-      assert {:ok, [{^old_home, nil}]} = Sanctum.Mount.orphaned_homes(ctx.instance, [old_home])
+      assert {:ok, [^old_home]} = Sanctum.Mount.orphaned_homes(ctx.instance, [old_home])
       live = driven_row(ctx, "claude")
 
       [old_kept, live_kept] =
         for id <- [old_home, live.id], do: Wire.encode_home(ctx.instance, id)
 
-      Scripted.set(fake, :homes, MapSet.new([old_kept, live_kept]))
+      old_athanor =
+        Wire.encode(ctx.instance, "ath_" <> Base.encode16(:crypto.strong_rand_bytes(8)))
+
+      live_athanor = Wire.encode(ctx.instance, ctx.athanor_id)
+      Scripted.set(fake, :homes, %{old_kept => old_athanor, live_kept => live_athanor})
       assert Arca.ControlPlane.held?(ctx.instance)
 
       reconciler = start_reconciler()
@@ -368,7 +372,7 @@ defmodule Opus.ProgramsMountsTest do
       assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^old_kept} = retire, _},
                      3_000
 
-      assert retire["athanor"] == Wire.encode(ctx.instance, "-")
+      assert retire["athanor"] == old_athanor
       live_id = live.id
       refute_receive {:control, "home", %{"home_id" => ^live_kept}, _fields}, 300
 
@@ -394,14 +398,18 @@ defmodule Opus.ProgramsMountsTest do
       unheld = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       c_home = Wire.encode_home(closed, unheld)
 
-      Scripted.set(fake, :homes, MapSet.new([a_home, b_home, c_home]))
+      Scripted.set(fake, :homes, %{
+        a_home => Wire.encode(ctx.instance, ctx.athanor_id),
+        b_home => Wire.encode(b, ctx.athanor_id),
+        c_home => Wire.encode(closed, ctx.athanor_id)
+      })
 
       assert :ok = Emissary.External.Reconciler.sweep_homes()
 
       assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^b_home} = retire, _},
                      3_000
 
-      assert retire["athanor"] == Wire.encode(b, "-")
+      assert retire["athanor"] == Wire.encode(b, ctx.athanor_id)
 
       # No other folder is retired, and B's once.
       later = retired_homes()
@@ -409,8 +417,51 @@ defmodule Opus.ProgramsMountsTest do
       assert later == []
     end
 
+    # B's file holds no row of these ids, so each folder would be B's to
+    # retire, but only the one the box names under B's own athanor is: one
+    # named under A's athanor, or under an athanor that names no CYFR, is
+    # judged by no CYFR, and nothing of it reaches the log.
+    test "a folder the box names under another CYFR's athanor, or none, is not acted on",
+         %{ctx: ctx, fake: fake} do
+      b = Cyfr.Test.Instances.open_b!()
+      _owner = Arca.Test.Sandbox.owner!(b, %{})
+      :ok = Cyfr.Test.Lease.keep!(b)
+
+      [own, as_a, as_none] =
+        for _ <- 1..3,
+            do:
+              Wire.encode_home(
+                b,
+                "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+              )
+
+      unnamed = "ath_unnamed_" <> Base.encode16(:crypto.strong_rand_bytes(4))
+
+      Scripted.set(fake, :homes, %{
+        own => Wire.encode(b, ctx.athanor_id),
+        as_a => Wire.encode(ctx.instance, ctx.athanor_id),
+        as_none => unnamed
+      })
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Emissary.External.Reconciler.sweep_homes()
+
+          assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^own}, _fields},
+                         3_000
+
+          assert retired_homes() == []
+        end)
+
+      refute log =~ as_a or log =~ as_none or log =~ unnamed
+      assert Map.keys(Scripted.homes(fake)) |> Enum.sort() == Enum.sort([as_a, as_none])
+    end
+
     test "a store that cannot answer retires nothing", %{ctx: ctx, fake: fake} do
-      Scripted.set(fake, :homes, MapSet.new([Wire.encode_home(ctx.instance, "mcp_no-row-left")]))
+      Scripted.set(fake, :homes, %{
+        Wire.encode_home(ctx.instance, "mcp_no-row-left") =>
+          Wire.encode(ctx.instance, ctx.athanor_id)
+      })
 
       # The programs' table cannot be read: renamed inside the sandbox's
       # transaction, which rolls it back.
