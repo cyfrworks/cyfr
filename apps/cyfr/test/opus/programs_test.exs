@@ -13,12 +13,17 @@ defmodule Opus.ProgramsTest do
   key; a session is read only while a call is outstanding, so one left
   alone is ended by idle and the next call opens and initializes it again,
   and one that ends fails the call awaiting it; one opening of the CYFR
-  holds each owner's claim, a BEAM that loses it tells its holders to
-  stand down without revoking what another BEAM now runs, and a claim that only
+  holds each owner's claim, an opening that loses it or no longer acts
+  tells its holders to stand down and releases the owner at the service,
+  leaving the row to the opening that took it, and a claim that only
   lapsed is asked for again; every stop path releases the owner; renewal
-  fences each owner against its row; a restarted service and a new
-  generation are greeted and live owners synced again; nothing is sent
-  without the control plane; refusals are answered as their kind requires;
+  fences each owner against its row; a restarted service is greeted and
+  live owners synced again; a box restarted inside one boot greets at the
+  boot's generation, the next boot's box greets at the generation the
+  boot minted, above the earlier boot's mark with no CYFR acting, and
+  retires the owners that boot left, and a service that holds a later
+  generation is logged once and runs nothing until it restarts; nothing
+  is sent without the control plane; refusals are answered as their kind requires;
   a status names no more owners than the service answers for and is read
   no further than the answer bound; a driven program syncs with its program
   settings; a kept mcp program runs in its row's own home; a terminal
