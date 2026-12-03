@@ -182,9 +182,9 @@ defmodule Enterprise.Hosting.ResolverTest do
   end
 
   defp athanors(instance, id) do
-    Arca.Instance.bind(instance, fn ->
-      %{rows: [[count]]} = Arca.Repo.query!("SELECT count(*) FROM athanors WHERE id = ?1", [id])
-      count
-    end)
+    case Arca.Athanors.get(Prima.Actor.system(instance), id) do
+      {:ok, _row} -> 1
+      {:error, :not_found} -> 0
+    end
   end
 end

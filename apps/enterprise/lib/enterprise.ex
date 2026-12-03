@@ -14,5 +14,5 @@ defmodule Enterprise do
   application names it.
   """
 
-  use Boundary, deps: [Cyfr, Arca], exports: []
+  use Boundary, deps: [Arca, Cyfr, Opus], exports: []
 end

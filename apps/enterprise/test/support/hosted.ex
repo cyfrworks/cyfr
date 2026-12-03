@@ -59,25 +59,16 @@ defmodule Enterprise.Test.Hosted do
   @doc "`instance`'s file's value under `key` in `server_meta`, through its pool."
   @spec meta(Prima.Instance.t(), String.t()) :: String.t() | nil
   def meta(instance, key) do
-    Arca.Instance.bind(instance, fn ->
-      case Arca.Repo.query!("SELECT value FROM server_meta WHERE key = ?1", [key]) do
-        %{rows: [[value]]} -> value
-        %{rows: []} -> nil
-      end
-    end)
+    case Arca.ServerMetaStorage.get(instance, key) do
+      {:ok, value} -> value
+      {:error, :not_found} -> nil
+    end
   end
 
-  @doc "`value` written under `key` in `instance`'s file's `server_meta`."
+  @doc "`value` written under `key`, a key not yet written, in `instance`'s file's `server_meta`."
   @spec put_meta!(Prima.Instance.t(), String.t(), String.t()) :: :ok
   def put_meta!(instance, key, value) do
-    Arca.Instance.bind(instance, fn ->
-      Arca.Repo.query!(
-        "INSERT INTO server_meta (key, value, updated_at) VALUES (?1, ?2, ?3) " <>
-          "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [key, value, DateTime.to_iso8601(DateTime.utc_now())]
-      )
-    end)
-
+    {:ok, :recorded} = Arca.ServerMetaStorage.put_new(instance, key, value)
     :ok
   end
 
