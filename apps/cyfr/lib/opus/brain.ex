@@ -215,7 +215,6 @@ defmodule Opus.Brain do
   """
 
   use GenServer, restart: :temporary
-  use Prima.InstanceParticipant
 
   import Opus.Attempt, only: [registry_key: 2]
 
@@ -418,8 +417,6 @@ defmodule Opus.Brain do
   lifetimes").
   """
   @spec close(brain()) :: :ok | {:error, :unanswered}
-  @spec close(Prima.Instance.t()) :: :ok
-  @impl Prima.InstanceParticipant
   def close({pid, ref}) when is_map(ref) do
     GenServer.call(pid, {:close, ref}, Programs.Box.close_timeout_ms() + @answer_margin_ms)
   catch
@@ -427,20 +424,16 @@ defmodule Opus.Brain do
     :exit, _ended -> Programs.box_close(ref)
   end
 
-  # An opening's committed close (`Prima.InstanceParticipant`) shares this
-  # name: nothing of the opening is kept here to delete.
-  def close(%Prima.Instance{}), do: :ok
-
   @doc """
-  At an operator's close of the opening `instance`
-  (`Prima.InstanceParticipant`), stop every brain holder of that opening
+  At an operator's close of the opening `instance` (`Opus.Programs`'s
+  `quiesce/1`), stop every brain holder of that opening
   side by side (`Opus.Programs.stop_holders/2`): each closes its driver's
   process and releases its owner as it ends, so its ticket goes back, and
   its attendant hears it gone. The thread's native session stays, and its
   next start after the opening resumes it. Another opening's of the CYFR,
   and another CYFR's, run on.
   """
-  @impl Prima.InstanceParticipant
+  @spec quiesce(Prima.Instance.t()) :: :ok
   def quiesce(%Prima.Instance{id: id} = instance) do
     @registry
     |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])

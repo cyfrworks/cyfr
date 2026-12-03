@@ -33,7 +33,8 @@ defmodule Opus.Programs do
   closed. An operator's close of an opening first stops that opening's
   holders, each by its own participant's `quiesce/1` through
   `stop_holders/2`: its servers (`Emissary.External.ServerSupervisor`),
-  terminals (`Opus.Programs.Terminal`), brains (`Opus.Brain`) and browsers
+  terminals (`Opus.Programs.Terminal`), brains (this module's, through
+  `Opus.Brain.quiesce/1`) and browsers
   (`Opus.Browser`), so their tickets are back before the close waits on
   them.
 
@@ -260,6 +261,15 @@ defmodule Opus.Programs do
     _ = call(box_of(owner.athanor_id), {:release, owner}, Box.release_timeout_ms())
     return_ticket(owner)
   end
+
+  @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop its brain holders
+  (`Opus.Brain.quiesce/1`); its terminals, browsers and servers are their
+  own participants'.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{} = instance), do: Opus.Brain.quiesce(instance)
 
   @doc """
   Stop the holders `pids`, an operator's close's quiesce of one opening

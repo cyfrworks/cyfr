@@ -204,7 +204,7 @@ defmodule Opus.TwoCyfrsTest do
     in_b = stand_ins.(b, "twin")
 
     for participant <- [
-          Opus.Brain,
+          Opus.Programs,
           Opus.Browser,
           Opus.Programs.Terminal,
           Emissary.External.ServerSupervisor
