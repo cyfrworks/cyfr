@@ -46,7 +46,10 @@ defmodule Cyfr.HeldTask do
         end
       end)
 
-    with {:ok, pid} <- started, do: admitted(pid, tag)
+    case started do
+      {:ok, pid} -> admitted(pid, tag)
+      {:error, _reason} = refused -> refused
+    end
   end
 
   defp admitted(pid, tag) do
