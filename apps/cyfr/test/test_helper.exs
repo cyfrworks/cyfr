@@ -33,9 +33,12 @@ end
 # :long is a test that must outlast a clock of minutes to fail on it
 # (`Aqua.Loop.ModelWaitTest`'s hand consented past five minutes); the
 # nightly includes it (`.github/workflows/test.yml`).
+# :real_backends_role runs the program box against a Locus stack of its
+# own that the run's environment names (`Opus.Programs.RealRoleTest`).
 ExUnit.configure(
   exclude:
-    [:s3_integration, :public_dns, :benchmark, :boundary_plant, :long] ++ toolchain_excludes
+    [:s3_integration, :public_dns, :benchmark, :boundary_plant, :long, :real_backends_role] ++
+      toolchain_excludes
 )
 
 # The runtime role runs beside CYFR, the test build of `cyfr-locus role
