@@ -183,7 +183,10 @@ defmodule PrismWeb.CompendiumLive do
 
     logger_metadata = Prima.LoggerContext.capture()
 
-    case Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+    # A pull, like a registration and a push, writes and can outlive this
+    # page, so its task holds a ticket of the CYFR's opening, taken before
+    # this socket's ends; a closing CYFR refuses it and nothing runs.
+    case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
            Prima.LoggerContext.restore(logger_metadata)
 
            result =
@@ -246,7 +249,7 @@ defmodule PrismWeb.CompendiumLive do
 
     logger_metadata = Prima.LoggerContext.capture()
 
-    case Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+    case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
            Prima.LoggerContext.restore(logger_metadata)
 
            result =
@@ -327,7 +330,7 @@ defmodule PrismWeb.CompendiumLive do
 
     logger_metadata = Prima.LoggerContext.capture()
 
-    case Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
+    case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
            Prima.LoggerContext.restore(logger_metadata)
 
            result =

@@ -138,6 +138,7 @@ defmodule Aqua.Runner do
   alias Aqua.Runner.{Admission, RecoveryTable}
   alias Aqua.Tape
   alias Cyfr.Bus.{Notify, ThreadEvent}
+  alias Cyfr.Instances.Gate
   alias Sanctum.Context
   alias Sanctum.Tenancy.{Athanors, Users}
 
@@ -185,7 +186,8 @@ defmodule Aqua.Runner do
 
   @doc """
   The runner for a thread of `instance`'s CYFR, started if it is not
-  running. With `instance`'s opening not acting none starts (`{:error, :control_plane_lost}`), and neither does
+  running. With `instance`'s opening not acting none starts (`{:error, :control_plane_lost}`), nor
+  with it closing, its gate refusing the runner a ticket (`{:error, :closing}`), and neither does
   one whose thread row says another live opening is running a turn there
   (`{:error, :held_elsewhere}`). A runner of an ended opening is stopped,
   never answered: the one started in its place takes the thread's turns
@@ -271,8 +273,9 @@ defmodule Aqua.Runner do
         scope: :athanor
       )
 
-  # A runner that declines to start answers why: its opening ended in
-  # between, or the thread is not an active athanor's.
+  # A runner that declines to start answers why: its opening is closing
+  # (`:closing`) or ended in between, or the thread is not an active
+  # athanor's.
   defp start_runner(instance, thread_id, athanor_id) do
     case DynamicSupervisor.start_child(
            @supervisor,
@@ -280,8 +283,16 @@ defmodule Aqua.Runner do
          ) do
       {:ok, pid} -> {:ok, pid}
       {:error, {:already_started, pid}} -> {:ok, pid}
-      :ignore -> with :ok <- acting(instance), do: {:error, :not_found}
+      :ignore -> declined(instance)
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp declined(instance) do
+    case Gate.state(instance) do
+      :closing -> {:error, :closing}
+      :closed -> {:error, :control_plane_lost}
+      :open -> with :ok <- acting(instance), do: {:error, :not_found}
     end
   end
 
@@ -320,36 +331,109 @@ defmodule Aqua.Runner do
   @doc """
   At an operator's close of the opening `instance`
   (`Prima.InstanceParticipant`), stop every runner of that opening, and
-  of no other opening of its CYFR, and answer once each has ended. A runner stops as one whose opening no longer acts does: its
-  loop is stopped and confirmed gone, and nothing is written, so its
-  turns stay on the tape as they stand, running, paused or queued, and
-  the next opening's recovery takes them up (`Aqua.RunnerRecovery`). A
-  runner that has not ended within ten seconds of the ask is ended by
-  its supervisor, which does not start it again.
+  of no other opening of its CYFR, and answer once each has ended. A
+  runner stops as one whose opening no longer acts does: its loop is
+  stopped and confirmed gone, and nothing is written, so its turns stay
+  on the tape as they stand, running, paused or queued, and the next
+  opening's recovery takes them up (`Aqua.RunnerRecovery`). Every runner
+  is asked at once, and every one that has not ended within ten seconds
+  of the ask is ended through its supervisor, killed outright and not
+  started again, so many stragglers take that one deadline, not one each.
   """
   @impl Prima.InstanceParticipant
-  def quiesce(%Prima.Instance{id: id} = instance) do
-    deadline = System.monotonic_time(:millisecond) + @quiesce_ms
+  def quiesce(%Prima.Instance{} = instance), do: quiesce(instance, @quiesce_ms)
 
-    @registry
-    |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
-    |> Enum.flat_map(fn {pid, held} ->
-      if Prima.Instance.same?(held, instance), do: [pid], else: []
-    end)
-    |> Enum.map(fn pid ->
-      ref = Process.monitor(pid)
-      send(pid, :quiesce)
-      {pid, ref}
-    end)
-    |> Enum.each(fn {pid, ref} ->
-      receive do
-        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
-      after
-        max(deadline - System.monotonic_time(:millisecond), 0) ->
-          _ = DynamicSupervisor.terminate_child(@supervisor, pid)
-          receive do: ({:DOWN, ^ref, :process, ^pid, _reason} -> :ok)
-      end
-    end)
+  @doc false
+  # `quiesce/1` with the stragglers' deadline `wait_ms`, for a test.
+  @spec quiesce(Prima.Instance.t(), non_neg_integer()) :: :ok
+  def quiesce(%Prima.Instance{id: id} = instance, wait_ms) do
+    deadline = now() + wait_ms
+
+    asked =
+      @registry
+      |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
+      |> Enum.flat_map(fn {pid, held} ->
+        if Prima.Instance.same?(held, instance), do: [pid], else: []
+      end)
+      |> Enum.map(fn pid ->
+        ref = Process.monitor(pid)
+        send(pid, :quiesce)
+        {pid, ref}
+      end)
+
+    stragglers = Enum.reject(asked, fn {pid, ref} -> ended?(pid, ref, deadline) end)
+
+    # The supervisor stops its children one call at a time, each given its
+    # graceful stop's whole timeout, and a runner killed while it is still
+    # linked to its supervisor is started again. So each straggler is put
+    # to its supervisor at once and killed as soon as the supervisor has
+    # let go of its link to stop it: the supervisor counts it stopped, and
+    # the next one's stop starts.
+    supervisor = Process.whereis(@supervisor)
+
+    stops =
+      for {pid, _ref} <- stragglers,
+          do: Task.async(fn -> DynamicSupervisor.terminate_child(@supervisor, pid) end)
+
+    :ok = kill_released(stragglers, supervisor)
+    Enum.each(stops, &Task.await(&1, :infinity))
+  end
+
+  defp kill_released(stragglers, supervisor) do
+    case Enum.reject(stragglers, fn {pid, ref} -> ended?(pid, ref, now()) end) do
+      [] ->
+        :ok
+
+      left ->
+        for {pid, _ref} <- left, not linked?(pid, supervisor), do: Process.exit(pid, :kill)
+
+        # sleep-ok: the supervisor lets go of a straggler's link in its own turn, announced to no one
+        Process.sleep(10)
+        kill_released(left, supervisor)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp linked?(pid, supervisor) do
+    case Process.info(pid, :links) do
+      {:links, links} -> supervisor in links
+      nil -> false
+    end
+  end
+
+  # Whether the runner ended by `deadline`, its monitor's message taken.
+  defp ended?(pid, ref, deadline) do
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> true
+    after
+      max(deadline - now(), 0) -> false
+    end
+  end
+
+  @doc """
+  At the committed end of a close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop every runner of that opening still
+  running, an idle one's included, as `quiesce/1` stops them: nothing is
+  written, and no runner of another opening or CYFR is touched.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{} = instance), do: quiesce(instance)
+
+  @doc """
+  When the CYFR of the opening `instance` must open again for its turns
+  (`Prima.InstanceParticipant`): now while its file holds a turn running,
+  paused or queued, which a close leaves for the next opening's recovery
+  (`Aqua.RunnerRecovery`), and nil when it holds none. A file that cannot
+  say is read as holding one: a wake that finds nothing costs an opening,
+  a missed one strands a turn.
+  """
+  @impl Prima.InstanceParticipant
+  def wake_at(%Prima.Instance{} = instance) do
+    case Tape.open_turn?(instance) do
+      {:ok, false} -> nil
+      _open_or_unread -> DateTime.utc_now()
+    end
   end
 
   @doc "Subscribe the calling process to a thread's broadcasts."
@@ -625,14 +709,19 @@ defmodule Aqua.Runner do
 
   # A runner of an opening that no longer acts does not start, a restart
   # after a crash included: it recovers nothing, and the supervisor drops
-  # the child rather than retrying it.
+  # the child rather than retrying it. Nor does one its opening's gate
+  # refuses a ticket (`Cyfr.Instances.Gate`), which a runner holds for its
+  # whole life, an idle one's included: it is taken here, first, before
+  # `start_child/2` answers the caller, whose own ticket is still out, so
+  # no close counts the opening's tickets between the two.
   @impl true
   def init({instance, thread_id, athanor_id}) do
     Process.flag(:trap_exit, true)
 
     ctx = internal_context(instance, athanor_id)
 
-    with :ok <- acting(instance),
+    with {:ok, _ticket} <- Gate.admit(instance),
+         :ok <- acting(instance),
          {:ok, thread} <- Tape.thread(ctx, thread_id),
          {:ok, %{status: "active"}} <- Athanors.get(instance, athanor_id) do
       actor = Prima.Actor.in_athanor(instance, athanor_id)
