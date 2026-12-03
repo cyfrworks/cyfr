@@ -1090,6 +1090,9 @@ defmodule Opus.Programs.Box do
     end)
   end
 
+  # The claims pass goes to the front of the queue, ahead of the tick's
+  # renew: a renew names every live owner, so an owner whose CYFR no longer
+  # acts must be stood down before the renew is built, never renewed.
   defp renew_claims(%State{claims: claims} = state) when claims == %{}, do: state
   defp renew_claims(state), do: enqueue_front(state, {:claims})
 

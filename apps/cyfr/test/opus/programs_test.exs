@@ -1067,9 +1067,10 @@ defmodule Opus.ProgramsTest do
   # read from the child specs the boot starts.
   test "the application starts the local box at this boot's generation, with the host's state" do
     Prima.Test.Env.put_persistent_term({Cyfr.HostState, :generation}, 7)
+    Prima.Test.Env.put_app_env(:cyfr, :host_state_path, "/a/host")
 
     assert [opts] = box_starts(Cyfr.Application.tiers())
-    assert {opts[:generation], opts[:host_state]} == {7, Cyfr.HostState.root()}
+    assert {opts[:generation], opts[:host_state]} == {7, "/a/host"}
   end
 
   # The host's state lost while the service ran: the service holds a later
