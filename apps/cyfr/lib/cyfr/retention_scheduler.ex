@@ -164,6 +164,24 @@ defmodule Cyfr.RetentionScheduler do
     end
   end
 
+  @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`): end that opening's running cycle, and no
+  other opening's, so its ticket returns. The cycle is retention's own
+  and resumes whole at the next opening, which runs one; its claim is
+  ended with the opening's (`Arca.JobClaims`' `close/1`), so that cycle
+  does not wait out the lease of this one.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{} = instance) do
+    case GenServer.whereis(__MODULE__) do
+      nil -> :ok
+      scheduler -> GenServer.call(scheduler, {:quiesce, instance}, 15_000)
+    end
+  catch
+    :exit, _gone -> :ok
+  end
+
   @impl true
   def init(_opts) do
     # A cycle's crash ends that cycle alone, never this process: a restart
@@ -181,6 +199,20 @@ defmodule Cyfr.RetentionScheduler do
     state = tick(state)
     schedule(state.interval)
     {:noreply, state}
+  end
+
+  @impl true
+  def handle_call({:quiesce, %Prima.Instance{id: id, activation: activation}}, _from, state) do
+    case Map.get(state.running, id) do
+      {^activation, task} ->
+        ref = Process.monitor(task)
+        Process.exit(task, :kill)
+        receive do: ({:DOWN, ^ref, :process, ^task, _reason} -> :ok)
+        {:reply, :ok, %{state | running: Map.delete(state.running, id)}}
+
+      _none_or_another ->
+        {:reply, :ok, state}
+    end
   end
 
   @impl true

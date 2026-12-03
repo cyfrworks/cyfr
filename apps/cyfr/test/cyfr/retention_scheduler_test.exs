@@ -205,15 +205,15 @@ defmodule Cyfr.RetentionSchedulerTest do
     } do
       hash = expired_session!(instance)
 
-      gate_state!(instance, :closing)
-      on_exit(fn -> gate_state!(instance, :open) end)
+      {:ok, _tickets} = Cyfr.Instances.Gate.begin_close(instance)
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
 
       assert {:error, :closing} = RetentionScheduler.cycle(instance, key: key, owner: "member-a")
       assert {:error, :not_found} = JobClaims.read(instance, @kind, key)
       assert sessions(hash) == 1
 
       # The control: open again, the same cycle sweeps the session.
-      gate_state!(instance, :open)
+      :ok = Cyfr.Instances.Gate.reopen(instance)
       assert {:ok, _summary} = RetentionScheduler.cycle(instance, key: key, owner: "member-a")
       assert sessions(hash) == 0
     end
@@ -784,25 +784,6 @@ defmodule Cyfr.RetentionSchedulerTest do
   defp rows(bucket),
     do:
       Arca.Repo.aggregate(from(w in Arca.Schemas.RateWindow, where: w.bucket == ^bucket), :count)
-
-  # The gate of `instance`'s opening put in `state`, from inside its own
-  # process, which alone may change the value it registers. The gate has
-  # no call that turns it `:closing` and back (the close's own is not
-  # built here).
-  defp gate_state!(%Prima.Instance{id: id, activation: activation}, state) do
-    {:ok, pid, _value} = Cyfr.Instances.Registry.lookup({:gate, id})
-
-    :sys.replace_state(pid, fn gate ->
-      {_new, _old} =
-        Registry.update_value(Cyfr.Instances.Registry, {:gate, id}, fn _ ->
-          {activation, state}
-        end)
-
-      %{gate | state: state}
-    end)
-
-    :ok
-  end
 
   # An expired session of the suite's CYFR, which the cycle's `sessions`
   # step sweeps. Answers its token's hash.
