@@ -176,6 +176,8 @@ defmodule Cyfr.HostState do
     with {:ok, folder} <- cyfr_folder(root, instance_id),
          {:ok, []} <- athanors(root, instance_id) do
       case File.rm_rf(folder) do
+        # A host whose ledger was never written has no folder to sync.
+        {:ok, []} -> :ok
         {:ok, _removed} -> sync_folder(Path.dirname(folder))
         {:error, reason, _file} -> {:error, reason}
       end

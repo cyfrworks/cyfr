@@ -159,6 +159,13 @@ defmodule Cyfr.HostStateTest do
       assert {:ok, [_b]} = HostState.athanors(root, b)
     end
 
+    test "forgets a CYFR on a host whose ledger was never written", %{root: root} do
+      refute File.exists?(Path.join([root, "controller", "athanors"]))
+      a = Prima.Instance.new_id()
+      assert HostState.athanors(root, a) == {:ok, []}
+      assert HostState.forget_cyfr(root, a) == :ok
+    end
+
     test "has no entry for an id that names no CYFR", %{root: root} do
       for id <- ["ath_bare", "x/ath_short", ""] do
         assert HostState.record_athanor(root, id) == {:error, :not_an_athanor}
