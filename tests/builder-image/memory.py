@@ -1056,10 +1056,14 @@ def test_pool_report(stack):
             break
         # sleep-ok: the keeper counts a place at its readings, once a second
         time.sleep(0.5)
-    expect(len(mine) == 1 and mine[0]["kind"] == "build" and "subject" not in mine[0] and mine[0]["bytes"] == 0
-           and mine[0]["peak_bytes"] >= 64 * MIB and mine[0]["measured_ms"] > 0 and mine[0]["mib_ms"] > 0,
-           "the build is counted once under its athanor, with no subject, its 64 MiB at its peak and its time measured, "
-           "its bytes 0 once it ended", mine)
+    # A counter is a day's (UTC): a build running through midnight is counted in both days, once in each, which
+    # the report's own check holds (imagesuite.pool_reports refuses a day's counter reported twice).
+    expect(1 <= len(mine) <= 2
+           and all(c["kind"] == "build" and "subject" not in c and c["bytes"] == 0 and c["measured_ms"] > 0
+                   and c["mib_ms"] > 0 for c in mine)
+           and max(c["peak_bytes"] for c in mine) >= 64 * MIB,
+           "the build is counted once a day under its athanor, with no subject, its 64 MiB at its peak and its time "
+           "measured, its bytes 0 once it ended", mine)
     imagesuite.pool_refuses_others(stack.base, "builds", key)
     print("ok: the builds service reports its builds alone, each once, under its own pool key alone", flush=True)
 

@@ -13,13 +13,13 @@ defmodule Aqua.Runner.RecoveryTable do
   other running turn is taken over (its predecessor's attempt retired, a
   successor opened) and adopted, or ended uncertain past the recovery cap.
 
-  A turn another process on this boot holds (`Aqua.Loop.holder/1`) is
+  A turn another process on this boot holds (`Aqua.Loop.holder/2`) is
   none of these: it is answered held, and nothing is written for it. Every
   take is made from the fence the turn was read with; a turn whose fence
   moved, or which left the state it was read in, belongs to whoever moved
   it and has no action.
 
-  A take whose own transaction finds this member's slot lost
+  A take whose own transaction finds this opening's slot lost
   (`:not_owner`) wrote nothing, and the plan is refused
   `{:error, :control_plane_lost}` with nothing taken after it: the
   thread's turns are the slot holder's to recover, and a runner that
@@ -27,8 +27,8 @@ defmodule Aqua.Runner.RecoveryTable do
 
   Every take here goes through the thread's claim, in the transaction
   that counts the recovery (`Aqua.Tape.bump_recovery/2`,
-  `pause_recovered/3`), so a member that did not take the claim cannot
-  spend a recovery against a turn a live peer is running.
+  `pause_recovered/3`), so an opening that did not take the claim cannot
+  spend a recovery against a turn another live opening is running.
   """
 
   alias Aqua.Tape
@@ -48,7 +48,7 @@ defmodule Aqua.Runner.RecoveryTable do
   @doc """
   The action for every open root turn of the thread, oldest first.
   A store that cannot answer refuses: no plan is not an empty plan. A
-  take that finds this member's slot lost refuses
+  take that finds this opening's slot lost refuses
   `{:error, :control_plane_lost}`.
   """
   @spec plan(Context.t(), String.t()) :: {:ok, [action()]} | {:error, term()}
@@ -76,7 +76,7 @@ defmodule Aqua.Runner.RecoveryTable do
   end
 
   defp action(ctx, turn) do
-    case Aqua.Loop.holder(turn.id) do
+    case Aqua.Loop.holder(ctx.instance, turn.id) do
       nil -> classify(ctx, turn)
       holder -> {:held, turn, holder}
     end

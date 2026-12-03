@@ -22,10 +22,13 @@ defmodule Aqua.Status do
   ## The watch
 
   One process per server, holding the athanors whose status a refresh
-  read (`watch/2`): for each, the latest opening context, an expiry the
+  read (`watch/2`), each by its CYFR's id and its own, so two CYFRs'
+  athanors of one id are watched apart: for each, the latest opening
+  context, an expiry the
   stream's deadline bound after that opening, and the status last told.
   It hears the athanor's vault entries and its entries, which move a
-  brain's readiness, and reads the status again a second after a burst of
+  brain's readiness, each settling only the athanor of the CYFR the
+  message names, and reads the status again a second after a burst of
   them settles; it reads every watched athanor's status again on a
   minute's tick, after the kept context is established again
   (`Sanctum.Tenancy.revalidate/1`): a context that no longer stands, or
@@ -127,7 +130,8 @@ defmodule Aqua.Status do
   end
 
   @impl true
-  def handle_cast({:watch, %Context{athanor_id: id} = ctx, status}, state) do
+  def handle_cast({:watch, %Context{} = ctx, status}, state) do
+    id = watched(ctx.instance, ctx.athanor_id)
     expires = now() + state.bound_ms
 
     watched =
@@ -159,8 +163,11 @@ defmodule Aqua.Status do
     {:noreply, %{state | tick: Process.send_after(self(), :tick, @tick_ms)}}
   end
 
-  def handle_info(%VaultEntry{athanor_id: id}, state), do: {:noreply, settle(state, id)}
-  def handle_info(%Entries{athanor_id: id}, state), do: {:noreply, settle(state, id)}
+  def handle_info(%VaultEntry{instance: %Prima.Instance{} = instance, athanor_id: id}, state),
+    do: {:noreply, settle(state, watched(instance, id))}
+
+  def handle_info(%Entries{instance: %Prima.Instance{} = instance, athanor_id: id}, state),
+    do: {:noreply, settle(state, watched(instance, id))}
 
   def handle_info({:settled, id}, state) do
     state = %{state | settling: MapSet.delete(state.settling, id)}
@@ -202,8 +209,10 @@ defmodule Aqua.Status do
         Process.demonitor(ref, [:flush])
         _ = Task.Supervisor.terminate_child(Aqua.TaskSupervisor, pid)
 
+        {_cyfr, athanor_id} = id
+
         Logger.info(
-          "[Aqua.Status] a status read of #{id} outran #{@read_ms} ms and was abandoned"
+          "[Aqua.Status] a status read of #{athanor_id} outran #{@read_ms} ms and was abandoned"
         )
 
         {:noreply, %{state | reading: Map.delete(state.reading, id)}}
@@ -217,6 +226,9 @@ defmodule Aqua.Status do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
   end
+
+  # What the watch keeps an athanor by: its CYFR's id beside its own.
+  defp watched(%Prima.Instance{id: cyfr}, athanor_id), do: {cyfr, athanor_id}
 
   # A burst of changes is read once, a second after its first message.
   defp settle(state, id) do
@@ -245,6 +257,8 @@ defmodule Aqua.Status do
   # longer stands in its athanor drops it, and a store that cannot say
   # reads nothing this round.
   defp reread(%Context{athanor_id: id} = ctx) do
+    # Revalidated in its own CYFR: `Sanctum.Tenancy.revalidate/1` reads the
+    # context's instance, so the athanor it answers is that CYFR's.
     case Sanctum.Tenancy.revalidate(ctx) do
       {:ok, %Context{authenticated: true, athanor_id: ^id} = current} -> {:read, read(current)}
       {:ok, _fallen} -> :fallen

@@ -19,6 +19,10 @@ defmodule Aqua.ChildReadThreadsTest do
   A scripted child stops at `{:probe, self()}`, so the test can grow its
   read threads in its own attempt (`Arca.Execution.join_threads/3`, as a
   read of another thread's posts would) before it answers.
+
+  A loop holds its root turn in its own CYFR: while it holds one, a loop
+  of another CYFR open beside it (`Cyfr.Test.Instances`) is not refused
+  a turn of the same id.
   """
 
   use ExUnit.Case, async: false
@@ -44,8 +48,17 @@ defmodule Aqua.ChildReadThreadsTest do
   # The thread whose posts a probed child reads in its own attempt.
   @read "thr_read_by_child"
 
+  setup_all do
+    Instances.open_b!()
+    :ok
+  end
+
   setup do
     Arca.Cache.init()
+    # B's file is read by what reads every open CYFR's (a runner's exit
+    # report) under every test of this module: its owner is started before
+    # the sandbox's, whose sweep spares what the test started before it.
+    _owner = Arca.Test.Sandbox.owner!(Instances.b())
     Cyfr.Test.Sandbox.setup!()
 
     # The test's storage is the tree of an athanor minted for it alone; it
@@ -137,6 +150,24 @@ defmodule Aqua.ChildReadThreadsTest do
       assert Sanctum.TestContext.invoke_budget(budget).in_flight == 0
     end
 
+    test "a loop holding A's turn leaves B's turn of the same id to B's loop", %{
+      ctx: ctx,
+      thread: thread
+    } do
+      script!([reply("done")], describe: {:hold, self()})
+      turn = accept!(ctx, thread, "@aqua hello")
+      task = Task.async(fn -> Aqua.Loop.run(ctx: ctx, turn_id: turn.id) end)
+      assert_receive {:scripted_probe, runner, _probe}, 30_000
+
+      # B's file holds no turn of that id: its loop reads for it and finds
+      # none, where a hold of A's would refuse it before any read.
+      b = %{ctx | instance: Instances.b()}
+      assert {:error, :not_found} = Aqua.Loop.run(ctx: b, turn_id: turn.id)
+
+      send(runner, :continue)
+      assert :completed = Task.await(task, 60_000)
+    end
+
     test "the capability probe, under no step, is seeded with every turn on the root",
          %{ctx: ctx, thread: thread, actor: actor} do
       # The second read's child dies before it answers: the turn stops on
@@ -157,7 +188,7 @@ defmodule Aqua.ChildReadThreadsTest do
 
       # The model's description is asked again when the turn resumes, as a
       # child of the root under no step.
-      :ok = Arca.Cache.delete_match({:model_caps, ctx.athanor_id, :_, :_, :_})
+      :ok = Arca.Cache.delete_match({ctx.instance.id, {:model_caps, ctx.athanor_id, :_, :_, :_}})
       assert :completed = resume!(ctx, turn)
 
       %{execution_id: probe} =

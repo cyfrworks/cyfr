@@ -1098,7 +1098,7 @@ defmodule Aqua.LoopTest do
   end
 
   defp report_unended(ctx, turn_id) do
-    holder = live_pid(Aqua.Loop.holder(turn_id))
+    holder = live_pid(Aqua.Loop.holder(Instances.a(), turn_id))
 
     snapshot =
       case Tape.turn(ctx, turn_id) do
@@ -1986,7 +1986,7 @@ defmodule Aqua.LoopTest do
       # end as the runner's stop killed it, and one killed in a read or a
       # write takes the test's one shared connection with it.
       runner = Aqua.Runner.whereis(Instances.a(), thread.id)
-      loop = Aqua.Loop.holder(turn_id)
+      loop = Aqua.Loop.holder(Instances.a(), turn_id)
       idle!(loop)
       serving!(runner)
       loop_ref = Process.monitor(loop)
@@ -3310,7 +3310,7 @@ defmodule Aqua.LoopTest do
 
       proposal = Aqua.PageCalls.proposal(running, Aqua.PageCalls.row(call))
       {:ok, step} = Tape.propose_call(ctx, running, proposal)
-      if notify, do: send(Aqua.Loop.holder(turn.id), {:moved, turn.id})
+      if notify, do: send(Aqua.Loop.holder(Instances.a(), turn.id), {:moved, turn.id})
       step
     end
 

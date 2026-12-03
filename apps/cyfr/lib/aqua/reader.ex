@@ -103,39 +103,39 @@ defmodule Aqua.Reader do
 
   @doc """
   The mark of `instance`'s thread, `cyfr-` and 16 base32 characters:
-  HMAC-SHA256 of the thread's id under a key derived from the server's
-  secret under a label of its own. The same thread has the same mark for
-  as long as the secret stands, with nothing stored.
+  HMAC-SHA256 of the CYFR's id and the thread's under a key derived from
+  the server's secret under a label of its own. The same thread has the
+  same mark for as long as the secret stands, with nothing stored, and
+  another CYFR's thread of the same id has another.
   """
   @spec mark(Prima.Instance.t(), String.t()) :: String.t()
-  def mark(%Prima.Instance{}, thread_id) when is_binary(thread_id) do
+  def mark(%Prima.Instance{id: cyfr}, thread_id) when is_binary(thread_id) do
     key = :crypto.hash(:sha256, @mark_key <> key_base())
-    tag = :crypto.mac(:hmac, :sha256, key, thread_id) |> binary_part(0, 10)
+    tag = :crypto.mac(:hmac, :sha256, key, named(cyfr, thread_id)) |> binary_part(0, 10)
     "cyfr-" <> Base.encode32(tag, padding: false)
   end
 
   @doc """
-  The stand-in the engine writes its frames and the rule with until
-  `deliver/3` makes each the mark: derived from the server's secret and
-  this node's own start, so it differs at every boot and no stored or
-  outside text can hold it. Nothing that holds it is stored or handed on
-  but through `deliver/3`.
+  The stand-in the engine writes `instance`'s CYFR's frames and the rule
+  with until `deliver/3` makes each the mark: derived from the server's
+  secret, this node's own start and the CYFR's id, so it differs at every
+  boot and from every other CYFR's, and no stored or outside text can
+  hold it. Nothing that holds it is stored or handed on but through
+  `deliver/3`.
   """
   @spec token(Prima.Instance.t()) :: String.t()
-  def token(%Prima.Instance{}) do
-    case :persistent_term.get({__MODULE__, :token}, nil) do
-      nil ->
-        boot = "#{node()}|#{System.pid()}|#{:erlang.system_info(:start_time)}"
-        key = :crypto.hash(:sha256, @token_key <> key_base())
-        tag = :crypto.mac(:hmac, :sha256, key, boot) |> binary_part(0, 15)
-        token = "cyfr-frame-" <> Base.encode32(tag, padding: false)
-        :persistent_term.put({__MODULE__, :token}, token)
-        token
-
-      token ->
-        token
-    end
+  def token(%Prima.Instance{id: cyfr}) do
+    key = :crypto.hash(:sha256, @token_key <> key_base())
+    tag = :crypto.mac(:hmac, :sha256, key, named(boot(), cyfr)) |> binary_part(0, 15)
+    "cyfr-frame-" <> Base.encode32(tag, padding: false)
   end
+
+  # This node's own start: the same for as long as it runs.
+  defp boot, do: "#{node()}|#{System.pid()}|#{:erlang.system_info(:start_time)}"
+
+  # Two texts joined so that no other two join to the same bytes: the
+  # first one's length leads.
+  defp named(first, second), do: <<byte_size(first)::32, first::binary, second::binary>>
 
   defp key_base, do: Application.fetch_env!(:sanctum, :secret_key_base)
 

@@ -25,7 +25,7 @@ defmodule PrismWeb.ModelCatalogTest do
   test "a caller's number for a load comes back with its answer" do
     id = athanor()
     ctx = %{Sanctum.TestContext.local() | athanor_id: id}
-    :ok = PrismWeb.ModelCatalog.remember(id, %{"models" => %{"m" => ["one"]}})
+    :ok = PrismWeb.ModelCatalog.remember(ctx.instance, id, %{"models" => %{"m" => ["one"]}})
 
     assert :ok = PrismWeb.ModelCatalog.load(ctx, 7)
     assert_received {:list_models_result, _tag, 7, {:ok, %{"models" => %{"m" => ["one"]}}}}
@@ -38,15 +38,16 @@ defmodule PrismWeb.ModelCatalogTest do
   # after: a page opened then asks again and does not read A's list.
   test "a listing whose run began before a forget is not kept; one begun after is" do
     id = athanor()
-    kept = fn -> Arca.Cache.get({:model_catalog, id}) end
+    a = Cyfr.Test.Instances.a()
+    kept = fn -> Arca.Cache.get({a.id, {:model_catalog, id}}) end
 
-    began = PrismWeb.ModelCatalog.began(id)
-    :ok = PrismWeb.ModelCatalog.forget(id)
-    :ok = PrismWeb.ModelCatalog.remember(id, %{"models" => %{"m" => ["old key's"]}}, began)
+    began = PrismWeb.ModelCatalog.began(a, id)
+    :ok = PrismWeb.ModelCatalog.forget(a, id)
+    :ok = PrismWeb.ModelCatalog.remember(a, id, %{"models" => %{"m" => ["old key's"]}}, began)
     assert kept.() == :miss
 
-    began = PrismWeb.ModelCatalog.began(id)
-    :ok = PrismWeb.ModelCatalog.remember(id, %{"models" => %{"m" => ["new key's"]}}, began)
+    began = PrismWeb.ModelCatalog.began(a, id)
+    :ok = PrismWeb.ModelCatalog.remember(a, id, %{"models" => %{"m" => ["new key's"]}}, began)
     assert kept.() == {:ok, %{"models" => %{"m" => ["new key's"]}}}
   end
 end

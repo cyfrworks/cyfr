@@ -398,10 +398,10 @@ defmodule Aqua.Attachments do
   caller names, so no one removes another session's files; a message
   already sent keeps its files (`:message_sent`).
 
-  The memory is the node's (`Arca.Cache`, for a day): it only narrows
-  what a discard reaches, so a session whose memory is gone, or that
-  stored on another node, removes nothing and its files stay counted
-  against the athanor's storage. Answers the names removed.
+  The memory is the CYFR's, in the server's cache (`Arca.Cache`, for a
+  day): it only narrows what a discard reaches, so a session whose memory
+  is gone removes nothing and its files stay counted against the
+  athanor's storage. Answers the names removed.
   """
   @spec discard_unsent(Context.t(), String.t(), String.t()) ::
           {:ok, [String.t()]} | {:error, :message_sent | :database_error}
@@ -467,19 +467,22 @@ defmodule Aqua.Attachments do
   end
 
   # The session a call came from: its session, its key or its paired
-  # client, with its person and athanor. A context with none of them
-  # stores no memory and discards nothing.
-  defp holder(%Context{user_id: user_id, athanor_id: athanor_id} = ctx)
-       when is_binary(user_id) and is_binary(athanor_id) do
+  # client, with its person and athanor, under its CYFR's id — two CYFRs
+  # hold credentials, people and athanors of one id. A context with none
+  # of them stores no memory and discards nothing.
+  defp holder(%Context{instance: %Prima.Instance{id: cyfr}, user_id: user_id} = ctx)
+       when is_binary(user_id) and is_binary(ctx.athanor_id) do
     case ctx.session_token_hash || ctx.api_key_id || ctx.client_id do
       nil -> nil
-      credential -> {athanor_id, user_id, credential}
+      credential -> {cyfr, {ctx.athanor_id, user_id, credential}}
     end
   end
 
   defp holder(_ctx), do: nil
 
-  defp unsent_key(holder, message_id), do: {:aqua_unsent_attachments, holder, message_id}
+  # Under the CYFR's id first, as every cache key of a CYFR's thing is.
+  defp unsent_key({cyfr, holder}, message_id),
+    do: {cyfr, {:aqua_unsent_attachments, holder, message_id}}
 
   defp stored_name(file, index), do: "#{index}-#{safe_filename(file["filename"])}"
 

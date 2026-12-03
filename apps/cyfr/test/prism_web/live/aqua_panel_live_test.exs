@@ -454,8 +454,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
 
   test "the thread's menu carries the model override, the soul or crew member and the counts, and a model chosen there is the one the next send asks",
        %{conn: conn, mine: mine, me: me} do
-    :ok = PrismWeb.ModelCatalog.remember(mine.id, %{"models" => %{"kept" => ["kept-model-1"]}})
-    on_exit(fn -> PrismWeb.ModelCatalog.forget(mine.id) end)
+    :ok =
+      PrismWeb.ModelCatalog.remember(Cyfr.Test.Instances.a(), mine.id, %{
+        "models" => %{"kept" => ["kept-model-1"]}
+      })
+
+    on_exit(fn -> PrismWeb.ModelCatalog.forget(Cyfr.Test.Instances.a(), mine.id) end)
 
     {panel, _html} = open_panel(desktop!(conn))
     # The header's toggle opens the pane's menu, an element of the panel
@@ -1892,8 +1896,12 @@ defmodule PrismWeb.AquaPanelLiveTest do
          %{conn: conn, me: me, mine: mine} do
       # The catalogue held, so the pane lists its models with no run that
       # could outlive the test.
-      :ok = PrismWeb.ModelCatalog.remember(mine.id, %{"models" => %{"kept" => ["kept-model-1"]}})
-      on_exit(fn -> PrismWeb.ModelCatalog.forget(mine.id) end)
+      :ok =
+        PrismWeb.ModelCatalog.remember(Cyfr.Test.Instances.a(), mine.id, %{
+          "models" => %{"kept" => ["kept-model-1"]}
+        })
+
+      on_exit(fn -> PrismWeb.ModelCatalog.forget(Cyfr.Test.Instances.a(), mine.id) end)
 
       shell = desktop!(conn)
       topic = :sys.get_state(shell.pid).socket.assigns.aqua_ask
