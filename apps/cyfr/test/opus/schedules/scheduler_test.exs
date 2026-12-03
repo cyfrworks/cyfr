@@ -2170,6 +2170,237 @@ defmodule Opus.Schedules.SchedulerTest do
     assert log =~ "execution failed: {:function_clause, [{Opus.Schedules.Scheduler, :run, 6,"
   end
 
+  describe "a CYFR's close" do
+    # A row that holds no cursor, whose timer the scheduler derived from
+    # the expression (`{:derived, time}`).
+    defp uncursored!(ctx, attrs \\ %{}) do
+      create_schedule(ctx, Map.merge(%{cron_expression: hourly_away(), next_run_at: nil}, attrs))
+    end
+
+    defp cursor(schedule) do
+      {:ok, row} = CronSchedule.get_for_daemon(instance(), schedule.id)
+      row.next_run_at
+    end
+
+    # The timer of `schedule` replaced by one that stands for `at`, derived
+    # for the row's missing cursor, as one armed a while before `at` would,
+    # and that fires in `fire_in_ms`.
+    defp derived_at!(scheduler, schedule, at, fire_in_ms) do
+      :sys.replace_state(scheduler, fn state ->
+        {old, _armed_for, by} = state.timers[own(schedule.id)]
+        Process.cancel_timer(old)
+        ref = Process.send_after(scheduler, {:fire, by, schedule.id}, fire_in_ms)
+        %{state | timers: Map.put(state.timers, own(schedule.id), {ref, {:derived, at}, by})}
+      end)
+    end
+
+    # The suite's gate turned `gate_state` in its own state, as a close
+    # leaves it (`:closing` first, `:closed` once it ends) while the
+    # opening's file is still open, and turned back `:open` when the test
+    # ends.
+    defp gate!(gate_state) do
+      {:ok, gate, _value} = Cyfr.Instances.Registry.lookup({:gate, instance().id})
+      on_exit(fn -> :sys.replace_state(gate, &%{&1 | state: :open}) end)
+      :sys.replace_state(gate, &%{&1 | state: gate_state})
+      gate
+    end
+
+    test "a recurring schedule with no cursor has the time its timer stands for stored, and the wake time is it",
+         %{ctx: ctx} do
+      schedule = uncursored!(ctx)
+      scheduler = scheduler!()
+
+      assert {armed, {:derived, due}, _by} = timer(scheduler, schedule.id)
+      assert cursor(schedule) == nil
+      assert Scheduler.wake_at(instance()) == nil
+
+      assert :ok = Scheduler.flush(instance())
+      assert DateTime.compare(cursor(schedule), due) == :eq
+      assert DateTime.compare(Scheduler.wake_at(instance()), due) == :eq
+
+      # The timer is held to the stored cursor: the pass keeps it.
+      send(scheduler, :standing_pass)
+      assert {^armed, {:derived, ^due}, _by} = timer(scheduler, schedule.id)
+      assert is_integer(Process.read_timer(armed))
+    end
+
+    test "the stored occurrence fires once at the next opening, never the one after its later now",
+         %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      schedule = uncursored!(ctx)
+      scheduler = scheduler!()
+
+      # Its timer was derived for a time just passed, its jitter still to run.
+      due = DateTime.add(DateTime.utc_now(), -2, :second)
+      derived_at!(scheduler, schedule, due, 3_600_000)
+
+      assert :ok = Scheduler.flush(instance())
+      assert :ok = Scheduler.close(instance())
+      assert timer(scheduler, schedule.id) == nil
+
+      # The opening at it arms from the rows.
+      send(scheduler, %Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance()})
+      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
+      assert [%{scheduled_for: fired}] = occurrences(ctx, schedule)
+      assert DateTime.compare(fired, due) == :eq
+
+      send(scheduler, :standing_pass)
+      _ = :sys.get_state(scheduler)
+      assert [_once] = occurrences(ctx, schedule)
+      assert DateTime.compare(cursor(schedule), DateTime.utc_now()) == :gt
+    end
+
+    test "a one-shot that fired keeps no cursor, a paused row none either, and nothing is due",
+         %{ctx: ctx} do
+      fired = create_schedule(ctx, %{once: true, next_run_at: nil})
+      paused = create_schedule(ctx, %{status: "paused"})
+      scheduler!()
+
+      assert :ok = Scheduler.flush(instance())
+      assert cursor(fired) == nil
+      assert Scheduler.wake_at(instance()) == nil
+      assert {:ok, %{status: "paused"}} = CronSchedule.get_for_daemon(instance(), paused.id)
+    end
+
+    test "a schedule's stored cursor is its due occurrence, and the earliest is the wake time, overdue as it stands",
+         %{ctx: ctx} do
+      later = create_schedule(ctx)
+      overdue = DateTime.add(DateTime.utc_now(), -7_200, :second)
+      park!(later)
+      earlier = create_schedule(ctx, %{next_run_at: overdue})
+
+      assert :ok = Scheduler.flush(instance())
+      assert DateTime.compare(cursor(earlier), overdue) == :eq
+      assert DateTime.compare(Scheduler.wake_at(instance()), overdue) == :eq
+    end
+
+    test "after a flush with no close, the armed timer fires its occurrence once", %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      schedule = uncursored!(ctx)
+      scheduler = scheduler!()
+
+      due = DateTime.add(DateTime.utc_now(), -1, :second)
+      derived_at!(scheduler, schedule, due, 3_600_000)
+      assert :ok = Scheduler.flush(instance())
+
+      # The close turned back: the timer this opening armed is still the
+      # one it holds, and it fires.
+      send(scheduler, :standing_pass)
+      assert {armed, {:derived, ^due}, by} = timer(scheduler, schedule.id)
+      assert is_integer(Process.read_timer(armed))
+      send(scheduler, {:fire, by, schedule.id})
+
+      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
+      assert [%{scheduled_for: fired}] = occurrences(ctx, schedule)
+      assert DateTime.compare(fired, due) == :eq
+
+      send(scheduler, :standing_pass)
+      _ = :sys.get_state(scheduler)
+      assert [_once] = occurrences(ctx, schedule)
+    end
+
+    test "a late timer of an ended opening fires nothing, and the live opening's fires",
+         %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      schedule = create_schedule(ctx)
+      scheduler = scheduler!()
+      # Its start's passes are done before the row is made due: the timer
+      # they armed stays an hour away, and only the case's own messages fire.
+      _ = :sys.get_state(scheduler)
+      due!(schedule)
+
+      ended = %{instance() | activation: Prima.Instance.new_activation()}
+      send(scheduler, {:fire, ended, schedule.id})
+      _ = :sys.get_state(scheduler)
+      assert occurrences(ctx, schedule) == []
+
+      # This opening's own timer, come after its close ended the gate and
+      # before its file is closed.
+      gate = gate!(:closed)
+      send(scheduler, {:fire, instance(), schedule.id})
+      _ = :sys.get_state(scheduler)
+      assert occurrences(ctx, schedule) == []
+
+      :sys.replace_state(gate, &%{&1 | state: :open})
+      send(scheduler, {:fire, instance(), schedule.id})
+      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
+    end
+
+    test "a fire its closing gate refuses writes nothing and keeps its cursor, and fires once the gate opens again",
+         %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      schedule = create_schedule(ctx)
+      scheduler = scheduler!()
+      # Its start's passes are done before the row is made due (as above).
+      _ = :sys.get_state(scheduler)
+      due = due!(schedule).next_run_at
+      gate = gate!(:closing)
+
+      send(scheduler, {:fire, instance(), schedule.id})
+      _ = :sys.get_state(scheduler)
+      assert occurrences(ctx, schedule) == []
+      assert DateTime.compare(cursor(schedule), due) == :eq
+      assert ScriptedWorker.calls() == []
+      assert {_ref, :retry, _by} = timer(scheduler, schedule.id)
+
+      :sys.replace_state(gate, &%{&1 | state: :open})
+      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
+      assert [%{scheduled_for: fired}] = occurrences(ctx, schedule)
+      assert DateTime.compare(fired, due) == :eq
+    end
+
+    test "a run in flight is named outstanding and holds a ticket, which its death returns",
+         %{ctx: ctx} do
+      script!([:hang])
+      before = Cyfr.Instances.Gate.tickets(instance())
+      schedule = due!(create_schedule(ctx))
+      scheduler = scheduler!()
+
+      wait_until(fn -> map_size(:sys.get_state(scheduler).tasks) == 1 end)
+      # Killed only once it hangs in its worker: a run killed mid-query
+      # would take its CYFR's lent connection with it.
+      wait_until(fn -> match?([_], ScriptedWorker.calls()) end)
+      assert [%{id: occurrence}] = occurrences(ctx, schedule)
+      assert Scheduler.outstanding(instance()) == [{:schedule_run, schedule.id, occurrence}]
+      assert Cyfr.Instances.Gate.tickets(instance()) == before + 1
+
+      ended = %{instance() | activation: Prima.Instance.new_activation()}
+      assert Scheduler.outstanding(ended) == []
+
+      Process.exit(running_task(), :kill)
+      wait_until(fn -> Cyfr.Instances.Gate.tickets(instance()) == before end)
+      wait_until(fn -> Scheduler.outstanding(instance()) == [] end)
+    end
+
+    test "a finished run returns its ticket, and so does a fire that runs nothing", %{ctx: ctx} do
+      script!([%{"ran" => true}])
+      before = Cyfr.Instances.Gate.tickets(instance())
+      schedule = due!(create_schedule(ctx))
+      scheduler = scheduler!()
+
+      wait_until(fn -> match?([%{state: "completed"}], occurrences(ctx, schedule)) end)
+      wait_until(fn -> Cyfr.Instances.Gate.tickets(instance()) == before end)
+
+      # Not due: the fire reads the row, claims nothing and is done.
+      park!(schedule)
+      send(scheduler, {:fire, instance(), schedule.id})
+      _ = :sys.get_state(scheduler)
+      wait_until(fn -> Cyfr.Instances.Gate.tickets(instance()) == before end)
+      assert Scheduler.outstanding(instance()) == []
+    end
+
+    test "with no scheduler running, a flush stores the expression's next time and nothing is outstanding",
+         %{ctx: ctx} do
+      schedule = uncursored!(ctx)
+      refute Process.whereis(Scheduler)
+
+      assert :ok = Scheduler.flush(instance())
+      assert DateTime.compare(cursor(schedule), DateTime.utc_now()) == :gt
+      assert Scheduler.outstanding(instance()) == []
+      assert :ok = Scheduler.close(instance())
+    end
+  end
+
   test "the scheduler survives an unexpected message" do
     pid = scheduler!()
 

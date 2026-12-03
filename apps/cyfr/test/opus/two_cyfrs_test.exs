@@ -555,5 +555,67 @@ defmodule Opus.TwoCyfrsTest do
                  Arca.Repo.get!(Arca.Schemas.ScheduleOccurrence, occurrence)
                end)
     end
+
+    test "a close of one CYFR cancels its opening's timers and drops its sightings, and leaves the other's of the same ids",
+         %{a: a, b: b, schedule: schedule, scheduler: scheduler} do
+      occurrence = "occ_two_cyfrs_#{System.unique_integer([:positive])}"
+      seen_at = System.monotonic_time(:millisecond)
+
+      :sys.replace_state(scheduler, fn state ->
+        seen = %{{a.id, occurrence} => seen_at, {b.id, occurrence} => seen_at}
+        %{state | lapsed_seen: Map.merge(state.lapsed_seen, seen)}
+      end)
+
+      assert {in_a, _armed_for, ^a} = timer(scheduler, a, schedule)
+      assert {in_b, armed_for_b, ^b} = timer(scheduler, b, schedule)
+
+      # A close naming an ended opening of A touches nothing of A's live one.
+      ended = %{a | activation: Prima.Instance.new_activation()}
+      assert :ok = Scheduler.close(ended)
+      assert {^in_a, _armed_for, ^a} = timer(scheduler, a, schedule)
+      assert is_integer(Process.read_timer(in_a))
+      assert :sys.get_state(scheduler).lapsed_seen[{a.id, occurrence}] == seen_at
+
+      assert :ok = Scheduler.close(a)
+      assert timer(scheduler, a, schedule) == nil
+      assert Process.read_timer(in_a) == false
+
+      assert {^in_b, ^armed_for_b, ^b} = timer(scheduler, b, schedule)
+      assert is_integer(Process.read_timer(in_b))
+
+      %{lapsed_seen: seen} = :sys.get_state(scheduler)
+      refute Map.has_key?(seen, {a.id, occurrence})
+      assert seen[{b.id, occurrence}] == seen_at
+    end
+
+    test "a flush stores one CYFR's cursors alone, and each CYFR's wake time is its own",
+         %{a: a, b: b, schedule: schedule} do
+      cursor_of = fn instance ->
+        Arca.Instance.bind(instance, fn ->
+          Arca.Repo.query!("SELECT next_run_at FROM cron_schedules WHERE id = ?", [schedule]).rows
+        end)
+      end
+
+      for instance <- [a, b] do
+        Arca.Instance.bind(instance, fn ->
+          Arca.Repo.query!("UPDATE cron_schedules SET next_run_at = NULL WHERE id = ?", [schedule])
+        end)
+      end
+
+      assert Scheduler.wake_at(a) == nil
+      assert Scheduler.wake_at(b) == nil
+
+      assert :ok = Scheduler.flush(a)
+      assert [[stored]] = cursor_of.(a)
+      assert stored != nil
+      assert cursor_of.(b) == [[nil]]
+
+      assert %DateTime{} = wake = Scheduler.wake_at(a)
+      assert DateTime.compare(wake, DateTime.utc_now()) == :gt
+      assert Scheduler.wake_at(b) == nil
+
+      assert Scheduler.outstanding(a) == []
+      assert Scheduler.outstanding(b) == []
+    end
   end
 end
