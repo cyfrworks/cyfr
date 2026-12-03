@@ -255,7 +255,7 @@ defmodule PrismWeb.ChatOverlayLive do
         &{:noreply, created(&1, made)}
       )
 
-  # Only the server stopping ends it (`run_to_end/1`).
+  # Only the server stopping ends it (`run_to_end/2`).
   def handle_async(:create, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # The thread and its people, off the event and run to its end: a thread
@@ -267,7 +267,9 @@ defmodule PrismWeb.ChatOverlayLive do
     socket
     |> assign(:creating?, true)
     |> assign(:error, nil)
-    |> start_async(:create, fn -> {tag, run_to_end(fn -> made(ctx, title, names) end)} end,
+    |> start_async(
+      :create,
+      fn -> {tag, run_to_end(ctx.instance, fn -> made(ctx, title, names) end)} end,
       supervisor: Prism.TaskSupervisor
     )
   end

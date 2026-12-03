@@ -113,7 +113,7 @@ defmodule PrismWeb.ProgramsLive do
   minute, and the browser gives up on an event it waits on for 30
   seconds. The page says what it is doing until the answer comes, takes
   no other of these meanwhile, and the call runs to its end if the person
-  leaves (`PrismWeb.Ops.run_to_end/1`), holding a ticket of its CYFR's
+  leaves (`PrismWeb.Ops.run_to_end/2`), holding a ticket of its CYFR's
   opening throughout (`Cyfr.HeldTask`): a CYFR that is closing refuses it
   before anything runs, and the page says so. A program's Close waits off the
   page's process too, until its place is back or the close is unanswered.
@@ -473,7 +473,7 @@ defmodule PrismWeb.ProgramsLive do
   end
 
   # A row's call answered (`call/5`). Only the node's shutdown stops one
-  # (`run_to_end/1`).
+  # (`run_to_end/2`).
   def handle_info({:call, tag, call, outcome}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
@@ -507,7 +507,7 @@ defmodule PrismWeb.ProgramsLive do
 
     case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
            outcome =
-             run_to_end(fn ->
+             run_to_end(ctx.instance, fn ->
                result = call_tool(ctx, tool, args, repeat)
                {result, servers(ctx), expand && detail(ctx, expand)}
              end)

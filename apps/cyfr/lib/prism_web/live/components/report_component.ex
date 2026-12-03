@@ -158,7 +158,7 @@ defmodule PrismWeb.ReportComponent do
   # Only the node's shutdown stops the task (`send_report/2`).
   def handle_async(:report, {:exit, _reason}, socket), do: {:noreply, socket}
 
-  # The registry call, off the event, run to its end (`run_to_end/1`): a
+  # The registry call, off the event, run to its end (`run_to_end/2`): a
   # report stopped in flight may have reached the registry, and a person
   # left not knowing would send it again.
   defp send_report(socket, args) do
@@ -168,7 +168,7 @@ defmodule PrismWeb.ReportComponent do
     start_async(
       socket,
       :report,
-      fn -> {tag, run_to_end(fn -> call_tool(ctx, "registry", args) end)} end,
+      fn -> {tag, run_to_end(ctx.instance, fn -> call_tool(ctx, "registry", args) end)} end,
       supervisor: Prism.TaskSupervisor
     )
   end

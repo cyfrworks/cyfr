@@ -5,7 +5,9 @@ defmodule PrismWeb.OpsTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query, only: [from: 2]
+  import Prima.Test.Wait
 
+  alias Cyfr.Instances.Gate
   alias Sanctum.Catalog
   alias Sanctum.Gate.Probe
   alias PrismWeb.Ops
@@ -78,6 +80,59 @@ defmodule PrismWeb.OpsTest do
   test "error_message passes refusal sentences and hides raw terms" do
     assert Ops.error_message("Unauthorized: nope") == "Unauthorized: nope"
     assert Ops.error_message({:weird, :term}) == "The outcome could not be confirmed."
+  end
+
+  # A page's call that runs to its end is work of its CYFR's opening: it
+  # holds a ticket of the opening's gate while it runs, and a closing or
+  # ended opening runs none of it.
+  describe "run_to_end/2" do
+    test "of a closing CYFR runs nothing and answers the refusal; of an ended opening, the lost control plane" do
+      instance = Arca.Test.SuiteBoot.instance()
+      test = self()
+
+      # The gate is the suite's opening's: it admits again after the test.
+      on_exit(fn -> Gate.reopen(instance) end)
+      assert {:ok, _out} = Gate.begin_close(instance)
+
+      assert Ops.run_to_end(instance, fn -> send(test, :ran) end) == {:error, :closing}
+      assert Ops.error_message(:closing) == "This CYFR is resting. Try again in a moment."
+
+      :ok = Gate.reopen(instance)
+      ended = %{instance | activation: String.duplicate("0", 16)}
+      assert Ops.run_to_end(ended, fn -> send(test, :ran) end) == {:error, :control_plane_lost}
+
+      refute_received :ran
+    end
+
+    test "of an open CYFR holds a ticket until it returns, counted by an idle close as busy" do
+      instance = Arca.Test.SuiteBoot.instance()
+      test = self()
+      base = Gate.tickets(instance)
+
+      task =
+        Task.async(fn ->
+          Ops.run_to_end(instance, fn ->
+            send(test, :running)
+
+            receive do
+              :finish -> :finished
+            end
+          end)
+        end)
+
+      assert_receive :running, 5_000
+      assert Gate.tickets(instance) == base + 1
+
+      # The count an idle close reads: a close that finds it above zero
+      # answers busy and opens the gate again.
+      on_exit(fn -> Gate.reopen(instance) end)
+      assert Gate.begin_close(instance) == {:ok, base + 1}
+      :ok = Gate.reopen(instance)
+
+      send(task.pid, :finish)
+      assert Task.await(task, 5_000) == :finished
+      wait_until(fn -> Gate.tickets(instance) == base end, 5_000, "the call's ticket")
+    end
   end
 
   # A console call is recorded as one admission decision: by the gate when

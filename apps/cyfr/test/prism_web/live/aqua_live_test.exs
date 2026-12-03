@@ -635,7 +635,7 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.Sandbox.end_views()
     end
 
-    test "a Sign in the service has not answered holds the page task's ticket and its terminal's, " <>
+    test "a Sign in the service has not answered holds the page task's tickets and its terminal's, " <>
            "which a close counts",
          %{conn: conn, ctx: ctx} do
       fake = backends!()
@@ -652,10 +652,12 @@ defmodule PrismWeb.AquaLiveTest do
       Cyfr.Test.ScriptedBackends.hold(fake, "sync")
       view |> element(step <> ~s( [data-test="sign-in"])) |> render_click()
       assert_receive {:held, "sync", service}, 5_000
-      assert Cyfr.Instances.Gate.tickets(instance) == base + 2
+      # The task's ticket (`Cyfr.HeldTask`), its call's (`PrismWeb.Ops.run_to_end/2`)
+      # and the terminal's.
+      assert Cyfr.Instances.Gate.tickets(instance) == base + 3
 
       on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
-      assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 2}
+      assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 3}
       :ok = Cyfr.Instances.Gate.reopen(instance)
 
       send(service, :go)

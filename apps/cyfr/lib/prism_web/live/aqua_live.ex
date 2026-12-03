@@ -664,7 +664,7 @@ defmodule PrismWeb.AquaLive do
     start(socket, :sign_in, fn ctx, _page, tag ->
       opened =
         running_terminal(ctx, program) ||
-          run_to_end(fn ->
+          run_to_end(ctx.instance, fn ->
             PrismWeb.Ops.call_tool(ctx, "mcp_servers/open", %{
               "name" => program,
               "rows" => 24,

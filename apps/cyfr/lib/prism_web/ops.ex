@@ -151,21 +151,44 @@ defmodule PrismWeb.Ops do
   removed meanwhile, since a call stopped in flight may already have done
   what it asked. Its supervisor stops it with the node. A raise is logged
   and answered `{:error, :unavailable}`, so the page never stays waiting.
+
+  The call is work of `instance`'s opening: the task takes a ticket of its
+  gate (`Cyfr.Instances.Gate`) before `fun` and holds it until `fun`
+  returns, so a close counts it as busy after the page's own socket, and
+  that socket's ticket, are gone. A refused admission runs nothing and is
+  the call's answer: `{:error, :closing}` while the opening closes, and
+  `{:error, :control_plane_lost}` once it has ended or no longer acts, as
+  every admission of an opening that does not act answers.
   """
-  @spec run_to_end((-> result)) :: result | {:error, :unavailable} when result: term()
-  def run_to_end(fun) when is_function(fun, 0) do
+  @spec run_to_end(Prima.Instance.t(), (-> result)) ::
+          result | {:error, :unavailable | :closing | :control_plane_lost}
+        when result: term()
+  def run_to_end(%Prima.Instance{} = instance, fun) when is_function(fun, 0) do
+    # Before the admission: a page that exits while the gate answers must
+    # not end the task its ticket is then issued to.
     Process.flag(:trap_exit, true)
 
-    try do
-      fun.()
-    catch
-      kind, reason ->
-        Logger.error(
-          "[PrismWeb.Ops] a page's call crashed: " <>
-            Prima.LogFilter.format_exception(kind, reason, __STACKTRACE__)
-        )
+    case Cyfr.Instances.Gate.admit(instance) do
+      {:ok, ticket} ->
+        try do
+          fun.()
+        catch
+          kind, reason ->
+            Logger.error(
+              "[PrismWeb.Ops] a page's call crashed: " <>
+                Prima.LogFilter.format_exception(kind, reason, __STACKTRACE__)
+            )
 
-        {:error, :unavailable}
+            {:error, :unavailable}
+        after
+          Cyfr.Instances.Gate.release(ticket)
+        end
+
+      {:error, :closing} = closing ->
+        closing
+
+      {:error, :closed} ->
+        {:error, :control_plane_lost}
     end
   end
 
