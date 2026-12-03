@@ -1902,8 +1902,9 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
-  describe "an idle close of A whose one runner holds a paused turn" do
-    test "passes; the next opening recovers the turn paused, waiting for its sender",
+  describe "a turn of A waiting on its sender's line alone" do
+    test "lets A close idle once its runner's idle clock ran out, asks no wake, and gets no " <>
+           "runner at A's next opening until a line reaches it",
          %{a: a, a_person: person} = ctx do
       person = %{person | origin: :interactive}
       turn = paused_turn!(person)
@@ -1913,26 +1914,60 @@ defmodule Cyfr.InstancesCloseTest do
                Aqua.Runner.state(a, turn.thread_id, person.athanor_id)
 
       assert Gate.tickets(a) == 1
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+
+      # The runner's idle clock runs out: it stops, its ticket back.
       runner_ref = Process.monitor(runner)
+      send(runner, :idle)
+      assert_receive {:DOWN, ^runner_ref, :process, ^runner, :normal}, 5_000
+      assert Gate.tickets(a) == 0
 
-      Wait.wait_until(
-        fn -> match?({:ok, _wake_at}, Instances.close(a.id, :idle, persist())) end,
-        10_000,
-        "an idle close of A passed"
-      )
-
-      assert_received {:persisted, %{state: :closing}}
-      assert_receive {:DOWN, ^runner_ref, :process, ^runner, _stopped}, 5_000
+      # Its turn asks no wake: A's wake is its schedule's, an hour away.
+      soon = DateTime.add(DateTime.utc_now(), 600, :second)
+      assert {:ok, wake_at} = Instances.close(a.id, :idle, persist())
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      assert DateTime.compare(wake_at, soon) == :gt
       b_serves!(ctx)
 
       next = request!(:a)
+      assert Aqua.Runner.recover_all(next) == :ok
+      assert Aqua.Runner.whereis(next, turn.thread_id) == nil
+
       person = %{person!(next) | origin: :interactive}
 
       assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
                Aqua.Tape.turn(person, turn.id)
 
+      # A call reaching the thread starts its runner, which finds the turn.
       assert %{running: false, paused: true, paused_reason: :uncertain} =
                Aqua.Runner.state(next, turn.thread_id, person.athanor_id)
+
+      :ok = Aqua.Runner.quiesce(next)
+      b_serves!(ctx)
+    end
+  end
+
+  describe "a turn of A paused around a dispatched launch" do
+    test "still wakes A at its close, and A's next opening starts its runner, which stops it " <>
+           "on the launch",
+         %{a: a, a_person: person} = ctx do
+      person = %{person | origin: :interactive}
+      turn = paused_turn!(person)
+
+      before = DateTime.utc_now()
+      assert {:ok, wake_at} = Instances.close(a.id, :idle, persist())
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      assert DateTime.compare(wake_at, before) != :lt
+      assert DateTime.compare(wake_at, DateTime.utc_now()) != :gt
+      b_serves!(ctx)
+
+      next = request!(:a)
+      assert Aqua.Runner.recover_all(next) == :ok
+      assert is_pid(Aqua.Runner.whereis(next, turn.thread_id))
+
+      assert {:ok, %{status: "paused", paused_reason: "uncertain"}} =
+               Aqua.Tape.turn(%{person!(next) | origin: :interactive}, turn.id)
 
       :ok = Aqua.Runner.quiesce(next)
       b_serves!(ctx)
@@ -1949,9 +1984,10 @@ defmodule Cyfr.InstancesCloseTest do
     grant
   end
 
-  # A turn of `ctx`'s person in its CYFR's file, paused uncertain as a
-  # server stopped while its launch was dispatched leaves it once a runner
-  # recovers it (`Aqua.Runner.RecoveryTable`): waiting for its sender.
+  # A turn of `ctx`'s person in its CYFR's file, paused around a launch
+  # already dispatched, as a server stopped mid-launch leaves it: the
+  # runner that recovers it stops it on the launch, an unknown outcome
+  # (`Aqua.Runner.RecoveryTable`), and it then waits for its sender.
   defp paused_turn!(ctx) do
     {:ok, thread} = Arca.Test.Days.thread(Sanctum.Context.actor(ctx))
 
