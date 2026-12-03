@@ -481,30 +481,23 @@ defmodule Arca.McpServerStorage do
   end
 
   @doc """
-  Where the rows `ids` of `instance`'s file stand, whatever athanor holds each, for the
-  programs controller's sweep of the kept homes a box holds: each id that
-  names a row maps to its athanor and whether it is a program with a kept
-  home. An id that names no row is absent. Nothing of a row's definition
-  is read.
+  Which of the rows `ids` of `instance`'s file stand as programs with a
+  kept home, whatever athanor holds each, for the programs controller's
+  sweep of the kept homes a box holds. An id that names no row, or a row
+  that keeps no home, is absent. Nothing of a row's definition is read.
   """
   @spec standing(Prima.Instance.t(), [String.t()]) ::
-          {:ok, %{String.t() => %{athanor_id: String.t(), kept: boolean()}}}
-          | {:error, :database_error | :instance_closed}
-  # arca:unscoped-ok a box names its kept homes by row id alone, so the sweep reads each id's own athanor back and answers no definition.
+          {:ok, [String.t()]} | {:error, :database_error | :instance_closed}
+  # arca:unscoped-ok a box names its kept homes by row id alone, across the file's athanors, and the sweep is answered no more than which of those ids still keep a home.
   def standing(%Prima.Instance{} = instance, ids) when is_list(ids) do
     Arca.Repo.Errors.on_file(instance, "Arca.McpServerStorage.standing", fn ->
-      rows =
-        Arca.Repo.all(
-          from(s in McpServer,
-            where: s.id in ^Enum.uniq(ids),
-            select: {s.id, s.athanor_id, s.transport, s.home}
-          )
-        )
-
       {:ok,
-       Map.new(rows, fn {id, athanor_id, transport, home} ->
-         {id, %{athanor_id: athanor_id, kept: transport == "program" and home == "kept"}}
-       end)}
+       Arca.Repo.all(
+         from(s in McpServer,
+           where: s.id in ^Enum.uniq(ids) and s.transport == "program" and s.home == "kept",
+           select: s.id
+         )
+       )}
     end)
   end
 

@@ -74,8 +74,8 @@ defmodule Sanctum.Mount do
           {:ok, [home_id()]} | {:error, :unavailable}
   def orphaned_homes(instance, home_ids) when is_list(home_ids) do
     case Arca.McpServerStorage.standing(instance, home_ids) do
-      {:ok, standing} ->
-        {:ok, Enum.reject(home_ids, &match?(%{kept: true}, Map.get(standing, &1)))}
+      {:ok, kept} ->
+        {:ok, Enum.reject(home_ids, &(&1 in kept))}
 
       {:error, _unanswered} ->
         {:error, :unavailable}
