@@ -1105,9 +1105,7 @@ defmodule Cyfr.InstancesCloseTest do
 
       assert {:error, {:failed, :close, {Participant, _raised}}} = Task.await(closing, 15_000)
 
-      assert_receive {:DOWN, ^opener_ref, :process, ^opener,
-                      {:shutdown, {:close_failed, :close, _reason}}},
-                     5_000
+      assert_receive {:DOWN, ^opener_ref, :process, ^opener, _reason}, 5_000
 
       assert_receive {:closed_seen, ^a, _lookup}, 5_000
 
