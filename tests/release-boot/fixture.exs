@@ -440,8 +440,8 @@ fn args ->
     # A person this CYFR holds already is not admitted again. A new one is:
     # the installation's first person (no person yet) under the CYFR's own
     # setup token while it is open, which the hello spends, and otherwise
-    # under one made current for this call alone; every later one by the
-    # door.
+    # under one made current for this call alone, the file's setup rows
+    # read after it as before; every later one by the door.
     admitted = fn sub ->
       system = Prima.Actor.system(instance)
 
@@ -476,22 +476,36 @@ fn args ->
                   hello.(account, seed, {:setup, own})
                 else
                   # None open: a token of this hello's own made the file's
-                  # current one, then the digest it held put back whatever
-                  # the hello did.
+                  # current one, then the file's two setup rows put back as
+                  # they were whatever the hello did, so a link spent before
+                  # stays spent.
                   token = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
+                  require Ecto.Query
+                  keys = ["setup_current", "setup_spent"]
 
                   held =
-                    case Arca.ServerMetaStorage.get(instance, "setup_current") do
-                      {:ok, digest} -> digest
-                      {:error, :not_found} -> nil
-                    end
+                    Arca.Repo.all(
+                      Ecto.Query.from(m in Arca.Schemas.ServerMeta, where: m.key in ^keys)
+                    )
 
                   :ok = Sanctum.Newcomer.put_setup_token(instance, token)
 
                   try do
                     hello.(account, seed, {:setup, token})
                   after
-                    :ok = Arca.InstallationClaims.put_current(system, held)
+                    {:ok, :restored} =
+                      Arca.Repo.owned(instance, "release fixture setup rows", fn ->
+                        Arca.Repo.delete_all(
+                          Ecto.Query.from(m in Arca.Schemas.ServerMeta, where: m.key in ^keys)
+                        )
+
+                        Arca.Repo.insert_all(
+                          Arca.Schemas.ServerMeta,
+                          Enum.map(held, &Map.take(&1, [:key, :value, :updated_at]))
+                        )
+
+                        {:ok, :restored}
+                      end)
                   end
                 end
               else

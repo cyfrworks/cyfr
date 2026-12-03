@@ -177,7 +177,7 @@ defmodule Sanctum.Newcomer do
 
   @doc """
   Whether `token` opens setup now: its digest is the CYFR's current one
-  and not spent (`Arca.InstallationClaims.setup/2`). The setup page and a
+  and not spent (`Arca.InstallationClaims.admits/2`). The setup page and a
   device's hello ask before they start anything; the admission decides
   again in its transaction. One refusal for every token that does not
   admit, so a guesser learns nothing from it.
@@ -188,9 +188,9 @@ defmodule Sanctum.Newcomer do
   end
 
   defp open_digest(instance, digest) do
-    case Arca.InstallationClaims.setup(Prima.Actor.system(instance), digest) do
-      {:ok, :open} -> :ok
-      {:ok, :closed} -> {:error, :setup_closed}
+    case Arca.InstallationClaims.admits(Prima.Actor.system(instance), digest) do
+      {:ok, true} -> :ok
+      {:ok, false} -> {:error, :setup_closed}
       {:error, _unanswered} -> {:error, :unavailable}
     end
   end
@@ -198,11 +198,11 @@ defmodule Sanctum.Newcomer do
   @doc """
   The CYFR's setup token as its file holds it: `:open` while its current
   token is unspent, `:spent` once it is spent, `:none` with none
-  (`Arca.InstallationClaims.setup/2`).
+  (`Arca.InstallationClaims.state/1`).
   """
   @spec setup_state(Prima.Instance.t()) :: {:ok, :open | :spent | :none} | {:error, :unavailable}
   def setup_state(%Prima.Instance{} = instance) do
-    case Arca.InstallationClaims.setup(Prima.Actor.system(instance)) do
+    case Arca.InstallationClaims.state(Prima.Actor.system(instance)) do
       {:ok, state} -> {:ok, state}
       {:error, _unanswered} -> {:error, :unavailable}
     end

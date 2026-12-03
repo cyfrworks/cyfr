@@ -165,34 +165,41 @@ defmodule Arca.InstallationClaims do
   end
 
   @doc """
-  What a setup with `digest` would be answered now: `:open` when it
-  admits, `:closed` otherwise. With no digest, the CYFR's own state:
-  `:open` while its current token is unspent, `:spent` once it is spent,
-  `:none` with no current token. Read outside any transaction and without
-  its locks, for a surface that says setup is closed before it starts.
-  The admission decides again in its transaction, so this answer is
-  advice and never authority.
+  Whether a setup with `digest` would be admitted now: `true` when it is
+  the current token's digest and not the one spent. Read outside any
+  transaction and without its locks, for a surface that says setup is
+  closed before it starts; the admission decides again in its
+  transaction, so this answer is advice and never authority.
   """
-  @spec setup(Prima.Actor.t(), digest() | nil) ::
-          {:ok, :open | :closed | :spent | :none}
+  @spec admits(Prima.Actor.t(), digest()) ::
+          {:ok, boolean()} | {:error, :cross_tenant | :database_error | :instance_closed}
+  def admits(%Prima.Actor{scope: :platform} = actor, digest) when is_binary(digest) do
+    Arca.Repo.Errors.on_file(actor, "Arca.InstallationClaims.admits", fn ->
+      {:ok, admits?(digest, meta(@current), meta(@spent))}
+    end)
+  end
+
+  def admits(%Prima.Actor{}, _digest), do: {:error, :cross_tenant}
+
+  @doc """
+  The CYFR's own setup token as its file holds it: `:open` while its
+  current token is unspent, `:spent` once it is spent, `:none` with no
+  current token. Read outside any transaction and without its locks.
+  """
+  @spec state(Prima.Actor.t()) ::
+          {:ok, :open | :spent | :none}
           | {:error, :cross_tenant | :database_error | :instance_closed}
-  def setup(actor, digest \\ nil)
-
-  def setup(%Prima.Actor{scope: :platform} = actor, digest) do
-    Arca.Repo.Errors.on_file(actor, "Arca.InstallationClaims.setup", fn ->
-      current = meta(@current)
-      spent = meta(@spent)
-
-      cond do
-        is_binary(digest) -> {:ok, if(admits?(digest, current, spent), do: :open, else: :closed)}
-        is_nil(current) -> {:ok, :none}
-        current == spent -> {:ok, :spent}
-        true -> {:ok, :open}
+  def state(%Prima.Actor{scope: :platform} = actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.InstallationClaims.state", fn ->
+      case {meta(@current), meta(@spent)} do
+        {nil, _spent} -> {:ok, :none}
+        {current, current} -> {:ok, :spent}
+        _unspent -> {:ok, :open}
       end
     end)
   end
 
-  def setup(%Prima.Actor{}, _digest), do: {:error, :cross_tenant}
+  def state(%Prima.Actor{}), do: {:error, :cross_tenant}
 
   # A presented digest admits when it is the current one, compared in
   # constant time since its holder chose it, and not the one last spent.

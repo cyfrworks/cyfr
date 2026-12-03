@@ -102,8 +102,8 @@ defmodule Arca.InstallationClaimsTest do
     do: Arca.Repo.aggregate(from(u in User, where: not is_nil(u.platform_admin_at)), :count)
 
   defp people, do: Arca.Repo.aggregate(User, :count)
-  defp state, do: InstallationClaims.setup(server())
-  defp open?(digest \\ @digest), do: InstallationClaims.setup(server(), digest)
+  defp state, do: InstallationClaims.state(server())
+  defp admits(digest \\ @digest), do: InstallationClaims.admits(server(), digest)
 
   # The setup rows as the file holds them: digests alone.
   defp setup_rows,
@@ -193,7 +193,7 @@ defmodule Arca.InstallationClaimsTest do
 
       assert people() == 0
       assert administrators() == 0
-      assert {:ok, :open} = open?()
+      assert {:ok, true} = admits()
     end
   end
 
@@ -244,7 +244,7 @@ defmodule Arca.InstallationClaimsTest do
       :ok = InstallationClaims.put_current(server(), @other)
 
       assert {:error, :setup_closed} = mint()
-      assert {:ok, :closed} = open?(@digest)
+      assert {:ok, false} = admits(@digest)
       assert {:ok, %{id: id}} = mint(setup: @other)
       assert administrator?(id)
     end
@@ -291,7 +291,7 @@ defmodule Arca.InstallationClaimsTest do
       assert {:error, :keys_unavailable} =
                promoted(first, @other, also: fn _ -> {:error, :keys_unavailable} end)
 
-      assert {:ok, :open} = open?(@other)
+      assert {:ok, true} = admits(@other)
       refute administrator?(held)
     end
 
@@ -305,26 +305,27 @@ defmodule Arca.InstallationClaimsTest do
     end
   end
 
-  describe "setup/2, the token's answer read without its locks" do
+  describe "admits/2 and state/1, the token's answers read without its locks" do
     test "answers what an admission would: open, then closed once spent" do
-      assert {:ok, :open} = open?()
+      assert {:ok, true} = admits()
       assert {:ok, :open} = state()
       {:ok, _first} = mint()
-      assert {:ok, :closed} = open?()
+      assert {:ok, false} = admits()
       assert {:ok, :spent} = state()
       assert {:error, :setup_closed} = mint()
     end
 
     test "is refused to any actor but the platform's" do
       actor = %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: "per_x"}
-      assert {:error, :cross_tenant} = InstallationClaims.setup(actor)
+      assert {:error, :cross_tenant} = InstallationClaims.admits(actor, @digest)
+      assert {:error, :cross_tenant} = InstallationClaims.state(actor)
       assert {:error, :cross_tenant} = InstallationClaims.put_current(actor, @other)
     end
 
     test "reads and writes nothing it holds: no row is added" do
       before = {people(), setup_rows()}
-      assert {:ok, :open} = open?()
-      assert {:ok, :closed} = open?(@other)
+      assert {:ok, true} = admits()
+      assert {:ok, false} = admits(@other)
       assert {people(), setup_rows()} == before
     end
   end

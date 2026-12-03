@@ -156,6 +156,30 @@ defmodule Cyfr.ReleaseFixtureTest do
     assert Sanctum.Newcomer.setup_open(instance, token) == {:error, :setup_closed}
   end
 
+  test "person makes the first person under a token of its own when the CYFR's link was spent with no one set up, as a restore spends it, and leaves the file's setup rows as they were",
+       %{fixture: fixture, instance: instance} do
+    token = String.duplicate("8d", 32)
+    Prima.Test.Env.put_app_env(:sanctum, :setup_token, token)
+    :ok = Cyfr.Test.SanctumValues.setup_token!(instance, token)
+    {:ok, :ok} = Arca.Repo.transaction(fn -> Arca.InstallationClaims.spend_current!() end)
+
+    rows = fn ->
+      from(m in Arca.Schemas.ServerMeta,
+        where: m.key in ["setup_current", "setup_spent"],
+        select: {m.key, m.value}
+      )
+      |> Arca.Repo.all()
+      |> Enum.sort()
+    end
+
+    before = rows.()
+    first = person!(fixture, "fixture-restored")
+
+    assert Sanctum.Tenancy.platform_admin?(instance, first["user_id"])
+    assert rows.() == before
+    assert Sanctum.Newcomer.setup_open(instance, token) == {:error, :setup_closed}
+  end
+
   test "person makes the first person by their device's hello under the setup token, and a later one by the door, each with a paired device whose record it keeps",
        %{fixture: fixture, dir: dir, instance: instance} do
     configured = Arca.ServerMetaStorage.get(instance, "setup_current")
