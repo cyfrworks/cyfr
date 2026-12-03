@@ -24,6 +24,7 @@ defmodule Arca.Repo.ConnectionTest do
   # their own: one case at a time.
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
   import Prima.Test.Wait
 
   alias Arca.Instance.{Offline, Target}
@@ -203,6 +204,25 @@ defmodule Arca.Repo.ConnectionTest do
 
       assert descriptors(target.database) == []
       assert overwritten_and_read_back(target.database, statements)
+    end
+
+    @tag :linux
+    test "has closed the file when it returns, though the caller keeps a stream suspended in a transaction that has ended",
+         %{instance: instance, target: target} do
+      :ok = Offline.create(target, instance.id)
+      names = from(m in "sqlite_master", select: m.name)
+
+      {:ok, {:ok, {:suspended, [_first], continuation}}} =
+        Offline.with_file(target, instance.id, fn _bound, _slot ->
+          Arca.Repo.read_transaction(fn ->
+            Arca.Repo.stream(names, max_rows: 1)
+            |> Enumerable.reduce({:cont, []}, fn name, read -> {:suspend, [name | read]} end)
+          end)
+        end)
+
+      assert descriptors(target.database) == []
+      # The stream is kept to this point.
+      assert is_function(continuation, 1)
     end
   end
 

@@ -27,10 +27,15 @@ defmodule Arca.Repo.Connection do
       exits; the pool waits for that exit before its stop returns;
     * a statement is released as soon as the callback that prepared it
       has answered; a stream's statement is released when the stream
-      ends, and `disconnect/2` releases those of streams still open;
-    * a query that fails, one the stop cut short among them, leaves its
-      statement in its caller's memory alone: the caller collects its
-      garbage before the failure is answered.
+      ends, or at the latest when the transaction it was read in ends,
+      though the stream's caller keeps it; so `disconnect/2` has nothing
+      to release but the streams of a transaction still open when the
+      pool stops;
+    * a query that fails after its statement was made, one the stop cut
+      short among them, leaves that statement in its caller's memory
+      alone, where only a collection finalizes it: the caller collects its
+      garbage before the failure is answered. One that fails in its
+      prepare made none and collects nothing.
 
   It leans on three things of the libraries (db_connection 2.10.3,
   ecto_sqlite3 0.26.0 and exqlite 0.43.0), any of which an upgrade can
@@ -44,9 +49,12 @@ defmodule Arca.Repo.Connection do
     * ecto_sqlite3's pool child spec names `Exqlite.Connection` once in
       its start arguments, where `Arca.Repo.Adapter` puts this module, an
       internal shape;
-    * exqlite prepares a new statement at every execute and never steps
-      one it answered before, so a statement may be released once its
-      callback has answered, an internal behaviour.
+    * exqlite prepares a new statement at every execute and declare,
+      never steps one it answered before, answers a stream's statement as
+      its cursor, and refuses every prepare on a closed connection with
+      `:connection_closed`, so a statement may be released once its
+      callback has answered and a stream's at its transaction's end, an
+      internal behaviour.
 
   `Arca.Repo.ConnectionTest` is what catches an upgrade that reopens the
   gap.
@@ -59,7 +67,7 @@ defmodule Arca.Repo.Connection do
   @enforce_keys [:sqlite]
   defstruct [:sqlite, cursors: []]
 
-  @typedoc "Exqlite's state, and the statements of the streams still open."
+  @typedoc "Exqlite's state, and the statements of the streams opened since a transaction last ended."
   @type t :: %__MODULE__{sqlite: Sqlite.t(), cursors: [reference()]}
 
   @impl true
@@ -85,10 +93,18 @@ defmodule Arca.Repo.Connection do
   def handle_begin(options, state), do: inner(state, &Sqlite.handle_begin(options, &1))
 
   @impl true
-  def handle_commit(options, state), do: inner(state, &Sqlite.handle_commit(options, &1))
+  def handle_commit(options, state) do
+    state
+    |> inner(&Sqlite.handle_commit(options, &1))
+    |> ended()
+  end
 
   @impl true
-  def handle_rollback(options, state), do: inner(state, &Sqlite.handle_rollback(options, &1))
+  def handle_rollback(options, state) do
+    state
+    |> inner(&Sqlite.handle_rollback(options, &1))
+    |> ended()
+  end
 
   @impl true
   def handle_status(options, state), do: inner(state, &Sqlite.handle_status(options, &1))
@@ -105,7 +121,7 @@ defmodule Arca.Repo.Connection do
     state
     |> inner(&Sqlite.handle_execute(query, params, options, &1))
     |> released()
-    |> collected()
+    |> collected(query)
   end
 
   @impl true
@@ -119,7 +135,7 @@ defmodule Arca.Repo.Connection do
         {:ok, query, cursor, %{state | cursors: [cursor | state.cursors]}}
 
       other ->
-        collected(other)
+        collected(other, query)
     end
   end
 
@@ -160,14 +176,55 @@ defmodule Arca.Repo.Connection do
 
   defp released(answer), do: answer
 
+  # Once no transaction is open, every stream statement opened in one is
+  # released, though a stream's caller keeps it: a stream is read in its
+  # transaction, and a savepoint's end leaves the transaction's streams.
+  defp ended(answer) do
+    last = tuple_size(answer) - 1
+
+    case elem(answer, last) do
+      %__MODULE__{sqlite: %{transaction_status: :idle} = sqlite, cursors: [_ | _] = cursors} =
+          state ->
+        Enum.each(cursors, &Exqlite.Sqlite3.release(sqlite.db, &1))
+        put_elem(answer, last, %{state | cursors: []})
+
+      _state ->
+        answer
+    end
+  end
+
   # A statement exqlite prepared and then failed on (a query the close cut
   # short among them) is answered to no one and held only by this, the
   # caller's, process: collected now, so it is finalized now and a close
-  # deferred on it completes.
-  defp collected({:ok, _query, _result, _state} = answer), do: answer
+  # deferred on it completes. A failed prepare made no statement.
+  defp collected({:ok, _prepared, _result, _state} = answer, _query), do: answer
 
-  defp collected(answer) do
-    :erlang.garbage_collect()
+  defp collected(answer, query) do
+    if made?(answer, query), do: :erlang.garbage_collect()
     answer
   end
+
+  # Whether the failed callback had made its statement. SQLite refuses a
+  # statement it cannot compile with the same error every time, so one
+  # that prepares now, or is refused otherwise, was made before the
+  # failure; a closed connection refuses every prepare, so it says
+  # nothing of the one that failed.
+  defp made?(
+         {:error, %Exqlite.Error{message: message}, %__MODULE__{sqlite: sqlite}},
+         %Exqlite.Query{statement: statement}
+       ) do
+    case Exqlite.Sqlite3.prepare(sqlite.db, IO.iodata_to_binary(statement)) do
+      {:ok, ref} ->
+        :ok = Exqlite.Sqlite3.release(sqlite.db, ref)
+        true
+
+      {:error, :connection_closed} ->
+        true
+
+      {:error, reason} ->
+        to_string(reason) != message
+    end
+  end
+
+  defp made?(_answer, _query), do: true
 end
