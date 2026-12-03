@@ -2,7 +2,10 @@
 # Copyright 2026 CYFR Works Inc.
 
 # MinIO backs the :s3_integration suites; each runs only when selected.
-ExUnit.configure(exclude: [:s3_integration])
+# A case tagged :linux reads this OS process's descriptors from /proc.
+ExUnit.configure(
+  exclude: [:s3_integration] ++ if(:os.type() == {:unix, :linux}, do: [], else: [:linux])
+)
 
 # The cap port every capped write asks. Nothing above this app implements
 # it here, so the suite installs its own admitting double — the ceilings

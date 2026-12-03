@@ -33,7 +33,7 @@ defmodule Arca.Repo do
 
   use Ecto.Repo,
     otp_app: :arca,
-    adapter: Ecto.Adapters.SQLite3,
+    adapter: Arca.Repo.Adapter,
     default_dynamic_repo: :arca_unbound
 
   # The writes a caller can run outside a transaction, each redefined below
@@ -90,14 +90,33 @@ defmodule Arca.Repo do
   end
 
   # The pool's `:before_disconnect` hook is for the pool's connections: this
-  # one closes before any of them opens.
+  # one closes before any of them opens. It runs in a process of its own:
+  # exqlite's connect reads pragmas through statements it leaves to the
+  # garbage collector, so the handle's close completes only when they are
+  # collected, which a process's exit does at once and the repo's
+  # supervisor, idle for the pool's life, would not.
   defp initialized!(config) do
-    case config |> Keyword.delete(:before_disconnect) |> Exqlite.Connection.connect() do
-      {:ok, connection} ->
-        :ok = Exqlite.Connection.disconnect(:normal, connection)
+    {pid, ref} =
+      spawn_monitor(fn ->
+        case config |> Keyword.delete(:before_disconnect) |> Exqlite.Connection.connect() do
+          {:ok, connection} ->
+            :ok = Exqlite.Connection.disconnect(:normal, connection)
+            exit({:initialized, :ok})
 
-      {:error, %Exqlite.Error{message: message}} ->
+          {:error, %Exqlite.Error{message: message}} ->
+            exit({:initialized, {:error, message}})
+        end
+      end)
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:initialized, :ok}} ->
+        :ok
+
+      {:DOWN, ^ref, :process, ^pid, {:initialized, {:error, message}}} ->
         raise "[Arca] Cannot open the database #{config[:database]}: #{message}"
+
+      {:DOWN, ^ref, :process, ^pid, reason} ->
+        exit(reason)
     end
   end
 
