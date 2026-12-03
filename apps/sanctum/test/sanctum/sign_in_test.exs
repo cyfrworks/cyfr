@@ -47,12 +47,10 @@ defmodule Sanctum.SignInTest do
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
 
     Sanctum.TestContext.change_values!(
-      &%{
-        put_in(&1.addresses.browser, {:domain, @origin})
-        | setup_token: @token,
-          exposure: :public
-      }
+      &%{put_in(&1.addresses.browser, {:domain, @origin}) | exposure: :public}
     )
+
+    Sanctum.TestContext.setup_token!(@token)
 
     # The installation holds no person inside this test's transaction: the
     # first person is setup's question.
@@ -318,6 +316,98 @@ defmodule Sanctum.SignInTest do
       {request, _url} = minted(:sign_in, @browser, admission: {:setup, @token})
 
       assert {:error, :setup_closed} = answered(answer(request, stranger), @browser)
+    end
+  end
+
+  # A token re-issued once people exist (`Sanctum.Newcomer.put_setup_token/2`):
+  # the account that opens it becomes the CYFR's administrator, once, an
+  # account the CYFR holds and a new one alike.
+  describe "a setup token re-issued" do
+    @reissued String.duplicate("6f", 32)
+    @replacement String.duplicate("7a", 32)
+
+    setup %{dir: dir, account: account} do
+      first = first!(account)
+      {:ok, _entry} = Sanctum.Door.Store.allow(instance(), "wildcard", "*", first.id)
+      held = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+      {request, _url} = minted(:sign_in, @browser)
+      {:ok, %{user: person}} = answered(answer(request, held), @browser)
+      refute person.platform_admin_at
+      :ok = Sanctum.Newcomer.put_setup_token(instance(), @reissued)
+      %{held: held, person: person}
+    end
+
+    defp admin?(user_id), do: not is_nil(Arca.Repo.get!(User, user_id).platform_admin_at)
+
+    test "makes an account this CYFR holds its administrator as it signs in, once", %{
+      dir: dir,
+      held: held,
+      person: person
+    } do
+      {request, _url} = minted(:sign_in, @browser, admission: {:setup, @reissued})
+
+      assert {:ok, %{user: %{id: id}, session_token: token}} =
+               answered(answer(request, held), @browser)
+
+      assert id == person.id
+      assert is_binary(token)
+      assert admin?(person.id)
+
+      # Spent: the same link refuses an account held and a new one, and
+      # signs no one in by it.
+      another = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+
+      for account <- [held, another] do
+        {request, _url} = minted(:sign_in, @browser, admission: {:setup, @reissued})
+        assert {:error, :setup_closed} = answered(answer(request, account), @browser)
+      end
+
+      assert {:error, :not_found} = Users.get_by_identifier(instance(), another.identifier)
+    end
+
+    test "makes a new account the administrator of a CYFR that has people, once", %{dir: dir} do
+      newcomer = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+      {request, _url} = minted(:sign_in, @browser, admission: {:setup, @reissued})
+
+      assert {:ok, %{user: %{id: id, admission: "setup"}}} =
+               answered(answer(request, newcomer), @browser)
+
+      assert admin?(id)
+
+      later = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+      {request, _url} = minted(:sign_in, @browser, admission: {:setup, @reissued})
+      assert {:error, :setup_closed} = answered(answer(request, later), @browser)
+    end
+
+    test "a sign-in that read the token before its replacement is refused after it, and grants no role",
+         %{dir: dir, held: held, person: person} do
+      {in_flight, _url} = minted(:sign_in, @browser, admission: {:setup, @reissued})
+      newcomer = dir.dir |> DirectoryServer.account!(dir.url) |> passkey!(dir)
+      {in_flight_new, _url} = minted(:sign_in, @browser, admission: {:setup, @reissued})
+
+      :ok = Sanctum.Newcomer.put_setup_token(instance(), @replacement)
+
+      assert {:error, :setup_closed} = answered(answer(in_flight, held), @browser)
+      refute admin?(person.id)
+      assert {:error, :setup_closed} = answered(answer(in_flight_new, newcomer), @browser)
+      assert {:error, :not_found} = Users.get_by_identifier(instance(), newcomer.identifier)
+
+      # The replacement admits in its new form.
+      assert :ok = Sanctum.Newcomer.setup_open(instance(), @replacement)
+      {request, _url} = minted(:sign_in, @browser, admission: {:setup, @replacement})
+      assert {:ok, %{user: %{id: id}}} = answered(answer(request, held), @browser)
+      assert id == person.id
+      assert admin?(person.id)
+    end
+
+    test "the request holds the token's digest, never the token" do
+      {request, _url} = minted(:sign_in, @browser, admission: {:setup, @reissued})
+      {:ok, digest} = Sanctum.Newcomer.setup_digest(@reissued)
+
+      assert {:ok, %{admission: {:setup, ^digest}} = held} =
+               Sanctum.CyfrCache.get(instance(), {:sign_in_request, request.challenge})
+
+      refute inspect(held, limit: :infinity, printable_limit: :infinity) =~ @reissued
     end
   end
 

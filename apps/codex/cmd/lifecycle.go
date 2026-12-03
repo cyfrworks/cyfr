@@ -614,7 +614,12 @@ func initEnding(out io.Writer, screen bool) {
 		fmt.Fprintln(out, "At power-on this screen opens CYFR's setup page, which makes its first person's account with this box as its first device.")
 		return
 	}
-	fmt.Fprintf(out, "Next: cyfr up. Then open %s to set up its first person.\n", hyperlink(out, setupLink(address, values)))
+	setup, ok := setupLink(address, values)
+	if !ok {
+		fmt.Fprintln(out, "Next: cyfr up.")
+		return
+	}
+	fmt.Fprintf(out, "Next: cyfr up. Then open %s to set up its first person.\n", hyperlink(out, setup))
 	if !hasDisplay() {
 		fmt.Fprintln(out, sshTunnel(port, true))
 	}
@@ -851,9 +856,13 @@ func projectNamed(dir string) error {
 // setupLink is the link that sets up the first person of the CYFR at
 // address with the setup token .env's values hold: its setup page, the
 // token in the fragment, which no request carries and so no server log
-// records.
-func setupLink(address string, values map[string]string) string {
-	return address + "/setup#" + strings.TrimSpace(values[setupTokenVar])
+// records. With no token in .env there is no such link, and ok is false.
+func setupLink(address string, values map[string]string) (link string, ok bool) {
+	token := strings.TrimSpace(values[setupTokenVar])
+	if token == "" {
+		return "", false
+	}
+	return address + "/setup#" + token, true
 }
 
 // existingAccess is the kind of browser address the existing .env at path
@@ -1152,8 +1161,7 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink boo
 		fmt.Fprintln(out, "  Prism in a browser:     "+hyperlink(out, words.Browser+"/"))
 	}
 	if firstStart {
-		fmt.Fprintln(out, "")
-		setupNext(out, head, words)
+		setupNext(out, head, words, true)
 	}
 	if !withLink || !head.Link() {
 		return nil
@@ -1178,11 +1186,21 @@ func upWith(ctx context.Context, opened stackEngine, out io.Writer, withLink boo
 // reboot away when it is enabled and has not started or whether it runs
 // went unread; otherwise through the setup link at the address it gives
 // out, which a CYFR with no browser address on a machine with no display
-// reaches through sshTunnel's line.
-func setupNext(out io.Writer, head access.Head, words access.Words) {
+// reaches through sshTunnel's line. With no setup token in .env there is
+// no link to open, so off the screen nothing is said. Apart, what it says
+// follows an empty line.
+func setupNext(out io.Writer, head access.Head, words access.Words, apart bool) {
 	values, _ := access.ReadEnvValues(".env")
-	opens := hyperlink(out, setupLink(words.Shared(), values))
-	switch enabled, active, _ := machine.screenService(); {
+	setup, ok := setupLink(words.Shared(), values)
+	enabled, active, _ := machine.screenService()
+	if !ok && !enabled && !active {
+		return
+	}
+	if apart {
+		fmt.Fprintln(out, "")
+	}
+	opens := hyperlink(out, setup)
+	switch {
 	case active:
 		fmt.Fprintln(out, "Setup is on this screen (Ctrl+Alt+F1).")
 	case enabled:
@@ -1235,7 +1253,8 @@ func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
 }
 
 // notSetUpMarker begins the line the boot of a CYFR with no person yet
-// logs (Cyfr.Application.not_set_up_marker/0); setUpMarker begins the line
+// logs (Cyfr.Application.not_set_up_marker/0), unless its setup link is
+// spent, whose line begins otherwise; setUpMarker begins the line
 // CYFR logs once it gains its first person
 // (Arca.InstallationClaims.set_up_marker/0), after which the boot's line no
 // longer stands.

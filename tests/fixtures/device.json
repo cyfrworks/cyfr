@@ -398,7 +398,7 @@
       "message": {
         "error": {
           "class": "unauthenticated",
-          "message": "This CYFR is set up. Sign in with your passkey, a device you connected, or a sign-in method you linked."
+          "message": "This setup link no longer works. Sign in with your passkey, a device you connected, or a sign-in method you linked."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"
@@ -1259,7 +1259,7 @@
       "message": {
         "error": {
           "class": "unauthenticated",
-          "message": "This CYFR is set up. Sign in with your passkey, a device you connected, or a sign-in method you linked."
+          "message": "This setup link no longer works. Sign in with your passkey, a device you connected, or a sign-in method you linked."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"
@@ -1281,7 +1281,7 @@
       "error": "invalid_field",
       "field": "error",
       "message": {
-        "error": "This CYFR is set up. Sign in with your passkey, a device you connected, or a sign-in method you linked.",
+        "error": "This setup link no longer works. Sign in with your passkey, a device you connected, or a sign-in method you linked.",
         "protocol": "cyfr-device/v1",
         "type": "refused"
       },
@@ -1308,7 +1308,7 @@
         "code": 4401,
         "error": {
           "class": "unauthenticated",
-          "message": "This CYFR is set up. Sign in with your passkey, a device you connected, or a sign-in method you linked."
+          "message": "This setup link no longer works. Sign in with your passkey, a device you connected, or a sign-in method you linked."
         },
         "protocol": "cyfr-device/v1",
         "type": "refused"

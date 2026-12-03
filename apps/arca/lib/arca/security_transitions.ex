@@ -728,7 +728,8 @@ defmodule Arca.SecurityTransitions do
   allow (`question_answers` rows of effect `allow`, answered in
   `dropped_question_answer_ids`; denies stay);
   drops every unconsumed once binding by consuming it under the restore
-  (`consumed_by_root` `restore:<restore id>`); and settles every open run
+  (`consumed_by_root` `restore:<restore id>`); spends the current setup
+  token (`Arca.InstallationClaims.spend_current!/0`); and settles every open run
   terminal under
   `Prima.ExecutionState` and `Prima.TurnState`: an execution `failed`,
   its attempt `lapsed` with outcome `uncertain` and the attempt's pending
@@ -889,6 +890,11 @@ defmodule Arca.SecurityTransitions do
 
     runs = settle_runs(now)
 
+    # The setup token current at the restore is spent: a token spent after
+    # the snapshot was taken admits nothing after it, and a new one is
+    # issued for the restored file.
+    :ok = Arca.InstallationClaims.spend_current!()
+
     {1, _} =
       Arca.Repo.delete_all(
         from(m in ServerMeta, where: m.key == ^@restore_marker and m.value == ^restore_id)
@@ -1024,9 +1030,10 @@ defmodule Arca.SecurityTransitions do
       from(m in ServerMeta, where: m.key == ^@restore_marker)
     ]
 
-    if Enum.any?(survivors, &Arca.Repo.exists?/1),
-      do: {:error, :postcondition_failed},
-      else: :ok
+    if Enum.any?(survivors, &Arca.Repo.exists?/1) or
+         not Arca.InstallationClaims.spent_current?(),
+       do: {:error, :postcondition_failed},
+       else: :ok
   end
 
   # arca:unscoped-ok one person's checklist, across their own athanor and what they made.

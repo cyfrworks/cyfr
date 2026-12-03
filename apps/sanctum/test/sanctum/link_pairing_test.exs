@@ -46,7 +46,8 @@ defmodule Sanctum.LinkPairingTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token, exposure: :public})
+    Sanctum.TestContext.change_values!(&%{&1 | exposure: :public})
+    Sanctum.TestContext.setup_token!(@token)
     Arca.Repo.delete_all(User)
     Link.changed_all(instance())
 

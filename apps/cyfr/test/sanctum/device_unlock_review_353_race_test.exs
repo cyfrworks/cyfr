@@ -34,7 +34,29 @@ defmodule Sanctum.DeviceUnlockReview353RaceTest do
     Arca.Cache.init()
     Prima.Test.RateLimiter.reset!()
     on_exit(fn -> Prima.Test.RateLimiter.reset!() end)
-    Cyfr.Test.SanctumValues.setup_token!(@token)
+    # The setup rows the suite's file held, put back after the case: the
+    # token is written, and spent, on a real connection.
+    setup_keys = ["setup_current", "setup_spent"]
+
+    found =
+      unboxed(fn ->
+        Arca.Repo.all(from(m in Arca.Schemas.ServerMeta, where: m.key in ^setup_keys))
+      end)
+
+    on_exit(fn ->
+      unboxed(fn ->
+        Arca.Repo.delete_all(from(m in Arca.Schemas.ServerMeta, where: m.key in ^setup_keys))
+
+        Arca.Repo.insert_all(
+          Arca.Schemas.ServerMeta,
+          Enum.map(found, &Map.take(&1, [:key, :value, :updated_at]))
+        )
+      end)
+    end)
+
+    :ok =
+      unboxed(fn -> Sanctum.Newcomer.put_setup_token(Arca.Test.SuiteBoot.instance(), @token) end)
+
     Sanctum.Test.Newcomers.directory!()
     assert 0 == unboxed(fn -> Arca.Repo.aggregate(User, :count) end)
     device = unboxed(fn -> enrolled!(@token) end)

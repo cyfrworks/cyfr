@@ -51,9 +51,13 @@ defmodule Sanctum.DoorPlacementTest do
            "#{@sign_in} makes a person outside the admission"
 
     # The admission mints a newcomer only past the door's verdict on the
-    # identifier, or the setup token, compared in constant time.
+    # identifier, or the setup token's digest, which the mint compares
+    # with the file's in constant time inside its transaction.
     newcomer = source(@newcomer)
     assert newcomer =~ "Sanctum.Door.sign_in_identifier(instance, identifier, name)"
-    assert newcomer =~ "Plug.Crypto.secure_compare(configured, token)"
+    assert newcomer =~ "[setup: digest]"
+
+    assert source("apps/arca/lib/arca/installation_claims.ex") =~
+             "Plug.Crypto.secure_compare(digest, current)"
   end
 end

@@ -438,10 +438,10 @@ fn args ->
     # The person of the account SUB names (the `person` command above), and
     # the account: the head this CYFR holds and the one device key it lists.
     # A person this CYFR holds already is not admitted again. A new one is:
-    # the installation's first person (`Arca.InstallationClaims.setup/1`
-    # says whether this is it) under a setup token put for this call alone,
-    # the installation's own, if it has one, put back however the hello
-    # ends; every later one by the door.
+    # the installation's first person (no person yet) under the CYFR's own
+    # setup token while it is open, which the hello spends, and otherwise
+    # under one made current for this call alone, the file's setup rows
+    # read after it as before; every later one by the door.
     admitted = fn sub ->
       system = Prima.Actor.system(instance)
 
@@ -456,7 +456,7 @@ fn args ->
             person
 
           {:error, :not_found} ->
-            first? = Arca.InstallationClaims.setup(system) == {:ok, :first}
+            first? = Sanctum.Tenancy.Users.list_by_id(instance, limit: 1) == {:ok, []}
 
             seed =
               kept_seed.(identifier) ||
@@ -468,17 +468,45 @@ fn args ->
 
             client_id =
               if first? do
-                token = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
-                # The opening's own setup token for this one hello: the
-                # values the CYFR handed Sanctum, the token alone replaced,
-                # then put back whatever the hello did.
-                {:ok, opened} = Sanctum.Values.fetch(instance)
-                :ok = Sanctum.open(instance, %{opened | setup_token: token})
+                own = Application.get_env(:sanctum, :setup_token)
 
-                try do
-                  hello.(account, seed, {:setup, token})
-                after
-                  :ok = Sanctum.open(instance, opened)
+                if is_binary(own) and Sanctum.Newcomer.setup_open(instance, own) == :ok do
+                  # The CYFR's own setup link, spent as a person's setup
+                  # spends it.
+                  hello.(account, seed, {:setup, own})
+                else
+                  # None open: a token of this hello's own made the file's
+                  # current one, then the file's two setup rows put back as
+                  # they were whatever the hello did, so a link spent before
+                  # stays spent.
+                  token = Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
+                  require Ecto.Query
+                  keys = ["setup_current", "setup_spent"]
+
+                  held =
+                    Arca.Repo.all(
+                      Ecto.Query.from(m in Arca.Schemas.ServerMeta, where: m.key in ^keys)
+                    )
+
+                  :ok = Sanctum.Newcomer.put_setup_token(instance, token)
+
+                  try do
+                    hello.(account, seed, {:setup, token})
+                  after
+                    {:ok, :restored} =
+                      Arca.Repo.owned(instance, "release fixture setup rows", fn ->
+                        Arca.Repo.delete_all(
+                          Ecto.Query.from(m in Arca.Schemas.ServerMeta, where: m.key in ^keys)
+                        )
+
+                        Arca.Repo.insert_all(
+                          Arca.Schemas.ServerMeta,
+                          Enum.map(held, &Map.take(&1, [:key, :value, :updated_at]))
+                        )
+
+                        {:ok, :restored}
+                      end)
+                  end
                 end
               else
                 hello.(account, seed, nil)

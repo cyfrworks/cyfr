@@ -21,7 +21,7 @@ defmodule Sanctum.DeviceUnlock do
   it holds (`kid`), the account it is a key of (`identifier`), what holds
   the key (`holder_kind`) and the name it shows (`display_name`), each in
   `Prima.Device`'s grammar, and, when it comes with one, the capability
-  that admits a new person: the setup token, or an invitation's code,
+  that admits it: the setup token, held as its digest, or an invitation's code,
   taken only on the tunnel entry through a peer, held as its hash
   (`Sanctum.Invitations.code_hash/1`) and redeemed at the answer through
   that peer, as a browser's redemption is: a private invitation through
@@ -32,8 +32,9 @@ defmodule Sanctum.DeviceUnlock do
   `hello/5` answers a `sign_in` request (`Prima.SignIn`) bound to the
   channel that asked, by the client id it reserved for the device, and
   held for the key, holder and name the hello named, at the channel's
-  entry (`Sanctum.SignIn.request/4`); a setup token that is not this
-  CYFR's is refused before anything is held.
+  entry (`Sanctum.SignIn.request/4`); a setup token that does not open
+  setup now (`Sanctum.Newcomer.setup_open/2`) is refused before anything
+  is held.
   The device signs the request's digest after its local unlock, and
   `admit/3` takes the answer at the same entry: `Sanctum.SignIn.answer/4` spends the request
   and verifies the answer against the account's log, by the key the hello
@@ -147,8 +148,8 @@ defmodule Sanctum.DeviceUnlock do
   Answer a device's hello on the channel that reserved `client_id` for it,
   at the channel's `entry`, through its tunnel `peer` there or none, with
   a `sign_in` request held for that channel and the hello's key (the
-  module doc). Refusals: `:setup_closed` (a setup token that is not this
-  CYFR's), `:invitation_invalid` (an invitation's code off the tunnel or
+  module doc). Refusals: `:setup_closed` (a setup token that does not open
+  setup now), `:invitation_invalid` (an invitation's code off the tunnel or
   with no peer), `{:invalid_argument, sentence}`, `:unavailable`.
   """
   @spec hello(
@@ -200,9 +201,7 @@ defmodule Sanctum.DeviceUnlock do
   defp admission(_instance, nil, _entry, _peer), do: {:ok, nil}
 
   defp admission(instance, {:setup, token} = admission, _entry, _peer) do
-    if Sanctum.Newcomer.setup_token?(instance, token),
-      do: {:ok, admission},
-      else: {:error, :setup_closed}
+    with :ok <- Sanctum.Newcomer.setup_open(instance, token), do: {:ok, admission}
   end
 
   # An invitation comes to a device only through its installation, so its

@@ -1017,7 +1017,7 @@ defmodule Prima.RefusalTest do
 
     test "a closed setup token and an unlinked sign-in method say what to do instead" do
       assert %Refusal{class: :forbidden, message: closed} = Refusal.classify(:setup_closed)
-      assert closed =~ "is set up"
+      assert closed =~ "setup link no longer works"
 
       assert %Refusal{class: :setup_required, message: unset} = Refusal.classify(:not_set_up)
       assert unset =~ "setup link"

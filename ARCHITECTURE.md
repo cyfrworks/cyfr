@@ -109,8 +109,8 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 ### Prism: the screen
 
 - The system layer, the frame manager, the shell, the desktop and its pages (§7), and browser sign-in.
-- Beside the gate it calls a domain or Sanctum only through the modules a roster names, each with its reason (`Cyfr.Boundaries`). Its sign-in pages decide through Sanctum (§5.3).
-- Its setup page admits an installation's first person and changes nothing on the machine.
+- Beside the gate it calls a domain or Sanctum only through modules a roster names, each with its reason (`Cyfr.Boundaries`). Its sign-in pages decide through Sanctum (§5.3).
+- Its setup page makes the current setup link's holder administrator, once, never touching the machine.
 
 ### Codex: the command line and the CYFR app
 

@@ -183,6 +183,30 @@ func TestAccessListsNoConsequenceWhenNoOneIsSetUp(t *testing.T) {
 	}
 }
 
+// With no setup token in .env there is no setup link: on a CYFR that never
+// booted the change ends with no setup step.
+func TestAccessSaysNoSetupLinkWithoutASetupToken(t *testing.T) {
+	s := newAccessProject(t)
+	s.addressChanges = []string{"Every browser signs in again."}
+	env := regexp.MustCompile(`(?m)^CYFR_SETUP_TOKEN=.*\n`).ReplaceAllString(read(t, ".env"), "")
+	if err := os.WriteFile(".env", []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	askTerminal = func() bool { return true }
+	askInput = strings.NewReader("yes\n")
+	var out bytes.Buffer
+	if err := runAccess(context.Background(), access.BrowserDomain, accessOptions{domain: "cyfr.example.com"}, false, &out); err != nil {
+		t.Fatalf("cyfr access browser domain: %v\n%s", err, out.String())
+	}
+	want := "CYFR will be reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
+		"Make this change? (yes/no) [no]: " +
+		"Done. CYFR is reached by anyone on the internet, who still has to sign in, at https://cyfr.example.com, through ports 80 and 443 on this machine.\n" +
+		addressShown(t, "https://cyfr.example.com")
+	if out.String() != want {
+		t.Errorf("cyfr access printed:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
 // Unconfirmed, nothing changes: an answer other than yes, which says so
 // and is no failure, and no terminal to ask on without --yes, which
 // refuses before the lock.
@@ -964,16 +988,21 @@ func TestAccessReadsWhetherAnyoneIsSetUpFromTheLog(t *testing.T) {
 	list := "The address changes, so:\n  1. Every browser signs in again.\n" + access.AccountsUnchanged + "\n"
 	done := "Done. CYFR is reached from this computer at " + testPrivate + ".\n" + "CYFR's address on this computer: " + testPrivate + "\n"
 	for _, c := range []struct {
-		name, log, exit, want string
+		name, log, exit, setup, want string
 	}{
-		{"no one set up", "booting\n" + notSetUp, "0", lead + done + "Open " + testPrivate + "/setup#" + token + " to set up its first person.\n"},
-		{"set up since the boot", notSetUp + setUp, "0", lead + list + done},
-		{"set up at the boot", "booting\n", "0", lead + list + done},
-		{"a log unread", notSetUp, "1", lead + list + done},
+		{"no one set up", "booting\n" + notSetUp, "0", token, lead + done + "Open " + testPrivate + "/setup#" + token + " to set up its first person.\n"},
+		{"no one set up and no setup token", "booting\n" + notSetUp, "0", "", lead + done},
+		{"set up since the boot", notSetUp + setUp, "0", token, lead + list + done},
+		{"set up at the boot", "booting\n", "0", token, lead + list + done},
+		{"a log unread", notSetUp, "1", token, lead + list + done},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
-			s.edit(".env", scenarioEnv+"CYFR_SETUP_TOKEN="+token+"\n")
+			env := scenarioEnv
+			if c.setup != "" {
+				env += "CYFR_SETUP_TOKEN=" + c.setup + "\n"
+			}
+			s.edit(".env", env)
 			s.engine.addressChanges = []string{"Every browser signs in again."}
 			s.answer("ps.out", "c0ffee\n")
 			s.answer("inspect.out", startedAt+"\n")

@@ -3,13 +3,14 @@
 
 defmodule Arca.InstallationClaimsTest do
   @moduledoc """
-  Who may mint the installation's first person, decided inside every
-  person mint by its admission. Only setup makes the first person, who is
-  written with the platform administrator's mark
-  (`users.platform_admin_at`) in the mint's own transaction; every other
-  admission onto an empty node is refused. Setup binds the installation
-  to its first person and then opens nothing: once any person exists it
-  is refused, whatever they hold, and its closure never runs.
+  Who may mint the installation's first person, and what the setup token
+  admits, decided inside every person mint by its admission. Only setup
+  makes the first person; every other admission onto an empty file is
+  refused. A setup token admits when its digest is the file's current one
+  and not spent, read and spent in the admitting transaction: a new person
+  (`Arca.Users.mint/3`) or a person the file holds
+  (`Arca.Users.set_platform_admin/4`), each marked the platform
+  administrator, once, whether people exist or not.
   """
 
   # Takes the lease row; each case restores it.
@@ -20,6 +21,9 @@ defmodule Arca.InstallationClaimsTest do
   alias Arca.{ControlPlane, InstallationClaims, Users}
   alias Arca.Schemas.{Lease, ServerMeta, User}
 
+  @digest Prima.Digest.sha256_hex(String.duplicate("5e", 32))
+  @other Prima.Digest.sha256_hex(String.duplicate("6f", 32))
+
   setup tags do
     Arca.Test.Sandbox.setup!(tags)
     slot = hold_slot!()
@@ -27,6 +31,8 @@ defmodule Arca.InstallationClaimsTest do
     # The node is empty inside this test's transaction, whatever another
     # suite committed: the guard's question is about this node's people.
     Arca.Repo.delete_all(User)
+    Arca.Repo.delete_all(from(m in ServerMeta, where: m.key in ["setup_current", "setup_spent"]))
+    :ok = InstallationClaims.put_current(server(), @digest)
     {:ok, slot: slot}
   end
 
@@ -68,15 +74,23 @@ defmodule Arca.InstallationClaimsTest do
     }
   end
 
-  # A setup mint.
+  # A setup mint with the current token, or the digest `opts[:setup]` names.
   defp mint(opts \\ []) do
-    Users.mint(server(), person_attrs(), Keyword.merge([admission: "setup"], opts))
+    Users.mint(
+      server(),
+      person_attrs(),
+      Keyword.merge([admission: "setup", setup: @digest], opts)
+    )
   end
 
   # A mint under `admission`.
   defp admitted(admission, opts \\ []) do
     Users.mint(server(), person_attrs(), [admission: admission] ++ opts)
   end
+
+  # The person `user_id` marked under the setup token `digest`.
+  defp promoted(user_id, digest, opts \\ []),
+    do: Users.set_platform_admin(server(), user_id, true, [by: {:setup, digest}] ++ opts)
 
   defp administrator?(user_id),
     do:
@@ -88,7 +102,20 @@ defmodule Arca.InstallationClaimsTest do
     do: Arca.Repo.aggregate(from(u in User, where: not is_nil(u.platform_admin_at)), :count)
 
   defp people, do: Arca.Repo.aggregate(User, :count)
-  defp open?, do: InstallationClaims.setup(server())
+  defp state, do: InstallationClaims.state(server())
+  defp admits(digest \\ @digest), do: InstallationClaims.admits(server(), digest)
+
+  # The setup rows as the file holds them: digests alone.
+  defp setup_rows,
+    do:
+      Map.new(
+        Arca.Repo.all(
+          from(m in ServerMeta,
+            where: m.key in ["setup_current", "setup_spent"],
+            select: {m.key, m.value}
+          )
+        )
+      )
 
   describe "the first person" do
     test "is made by setup, and holds the administrator's mark from the mint's transaction" do
@@ -117,9 +144,10 @@ defmodule Arca.InstallationClaimsTest do
 
       assert people() == 0
       assert administrators() == 0
+      assert {:ok, :open} = state()
     end
 
-    test "is the only one marked: a later person holds no mark" do
+    test "is the only one marked of those setup did not admit" do
       assert {:ok, %{id: first}} = mint()
       assert {:ok, %{id: second, admission: "open"}} = admitted("open")
       assert {:ok, %{id: third}} = admitted("remote")
@@ -147,22 +175,30 @@ defmodule Arca.InstallationClaimsTest do
       made = ExUnit.CaptureLog.capture_log(fn -> assert {:ok, _first} = mint() end)
       assert [_one] = String.split(made, marker) |> tl()
 
-      # A later person is not the first.
-      later = ExUnit.CaptureLog.capture_log(fn -> assert {:ok, _} = admitted("open") end)
+      # A later person, setup's included, is not the first.
+      :ok = InstallationClaims.put_current(server(), @other)
+
+      later =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, _} = admitted("open")
+          assert {:ok, _} = mint(setup: @other)
+        end)
+
       refute later =~ marker
     end
 
-    test "a refusal of the mint's closure takes the mark back with the person" do
+    test "a refusal of the mint's closure takes the mark back with the person, the token unspent" do
       assert {:error, :keys_unavailable} =
                mint(also: fn _person -> {:error, :keys_unavailable} end)
 
       assert people() == 0
       assert administrators() == 0
+      assert {:ok, true} = admits()
     end
   end
 
-  describe "setup once a person exists" do
-    test "opens nothing, whatever that person holds, and runs no closure" do
+  describe "the setup token" do
+    test "admits once: a second setup with it is closed and runs no closure" do
       me = self()
       {:ok, %{id: first}} = mint()
 
@@ -175,37 +211,122 @@ defmodule Arca.InstallationClaimsTest do
                )
 
       refute_received :also
-
-      # A person setup did not make closes it the same.
-      {:ok, _other} = admitted("open")
-      assert {:error, :setup_closed} = mint()
-
-      assert people() == 2
-      assert administrator?(first)
+      assert people() == 1
       assert administrators() == 1
+      assert administrator?(first)
+      assert setup_rows() == %{"setup_current" => @digest, "setup_spent" => @digest}
+    end
+
+    test "a new token makes a new person the administrator of a file that has people, once" do
+      {:ok, _first} = mint()
+      {:ok, _other} = admitted("open")
+      :ok = InstallationClaims.put_current(server(), @other)
+
+      assert {:ok, %{id: id, admission: "setup"}} = mint(setup: @other)
+      assert administrator?(id)
+      assert administrators() == 2
+      assert {:error, :setup_closed} = mint(setup: @other)
+      assert people() == 3
+    end
+
+    test "a new token makes a person the file holds the administrator, once" do
+      {:ok, _first} = mint()
+      {:ok, %{id: held}} = admitted("open")
+      :ok = InstallationClaims.put_current(server(), @other)
+
+      assert {:ok, %{id: ^held}} = promoted(held, @other)
+      assert administrator?(held)
+      assert {:error, :setup_closed} = promoted(held, @other)
+      assert {:ok, :spent} = state()
+    end
+
+    test "a token replaced is refused in its old form and admits in its new" do
+      :ok = InstallationClaims.put_current(server(), @other)
+
+      assert {:error, :setup_closed} = mint()
+      assert {:ok, false} = admits(@digest)
+      assert {:ok, %{id: id}} = mint(setup: @other)
+      assert administrator?(id)
+    end
+
+    test "a token that is not the current one, none current, or none given, opens nothing" do
+      assert {:error, :setup_closed} = mint(setup: @other)
+      assert {:error, :setup_closed} = mint(setup: nil)
+      assert {:error, :setup_closed} = mint(setup: String.upcase(@digest))
+
+      :ok = InstallationClaims.put_current(server(), nil)
+      assert {:ok, :none} = state()
+      assert {:error, :setup_closed} = mint()
+      assert people() == 0
+    end
+
+    test "a spent token written current again stays spent" do
+      {:ok, _first} = mint()
+      :ok = InstallationClaims.put_current(server(), @other)
+      :ok = InstallationClaims.put_current(server(), @digest)
+
+      assert {:ok, :spent} = state()
+      assert {:error, :setup_closed} = mint()
+    end
+
+    test "an administrator's opening spends it: the mark stays and the token admits no one after" do
+      {:ok, %{id: first}} = mint()
+      :ok = InstallationClaims.put_current(server(), @other)
+
+      assert {:ok, %{id: ^first}} = promoted(first, @other)
+      assert administrator?(first)
+      assert {:error, :setup_closed} = mint(setup: @other)
+    end
+
+    test "marks only an active person, and a refusal leaves the token unspent" do
+      {:ok, %{id: first}} = mint()
+      {:ok, %{id: held}} = admitted("open")
+      :ok = InstallationClaims.put_current(server(), @other)
+
+      {1, _} =
+        Arca.Repo.update_all(from(u in User, where: u.id == ^held), set: [status: "denied"])
+
+      assert {:error, :not_active} = promoted(held, @other)
+
+      assert {:error, :keys_unavailable} =
+               promoted(first, @other, also: fn _ -> {:error, :keys_unavailable} end)
+
+      assert {:ok, true} = admits(@other)
+      refute administrator?(held)
+    end
+
+    test "clears no mark" do
+      {:ok, %{id: first}} = mint()
+
+      assert {:error, :not_admin} =
+               Users.set_platform_admin(server(), first, false, by: {:setup, @digest})
+
+      assert administrator?(first)
     end
   end
 
-  describe "setup/1, the guard's answer read without its locks" do
-    test "answers what a setup's mint would: the first person, then closed" do
-      assert {:ok, :first} = open?()
+  describe "admits/2 and state/1, the token's answers read without its locks" do
+    test "answers what an admission would: open, then closed once spent" do
+      assert {:ok, true} = admits()
+      assert {:ok, :open} = state()
       {:ok, _first} = mint()
-      assert {:ok, :closed} = open?()
+      assert {:ok, false} = admits()
+      assert {:ok, :spent} = state()
       assert {:error, :setup_closed} = mint()
     end
 
     test "is refused to any actor but the platform's" do
-      assert {:error, :cross_tenant} =
-               InstallationClaims.setup(%Prima.Actor{
-                 instance: Arca.Test.Actor.instance(),
-                 user_id: "per_x"
-               })
+      actor = %Prima.Actor{instance: Arca.Test.Actor.instance(), user_id: "per_x"}
+      assert {:error, :cross_tenant} = InstallationClaims.admits(actor, @digest)
+      assert {:error, :cross_tenant} = InstallationClaims.state(actor)
+      assert {:error, :cross_tenant} = InstallationClaims.put_current(actor, @other)
     end
 
     test "reads and writes nothing it holds: no row is added" do
-      before = people()
-      assert {:ok, :first} = open?()
-      assert people() == before
+      before = {people(), setup_rows()}
+      assert {:ok, true} = admits()
+      assert {:ok, false} = admits(@other)
+      assert {people(), setup_rows()} == before
     end
   end
 
@@ -220,34 +341,42 @@ defmodule Arca.InstallationClaimsTest do
   end
 
   describe "the member fence" do
-    test "a stale owner mints no first person and marks no one", %{slot: slot} do
+    test "a stale owner mints no first person, marks no one and spends nothing", %{slot: slot} do
       {1, _} =
         Arca.Repo.update_all(from(l in Lease, where: l.node == ^slot.node),
           set: [owner: "someone-else", generation: slot.generation + 1]
         )
 
       assert {:error, :not_owner} = mint()
+      assert {:error, :not_owner} = InstallationClaims.put_current(server(), @other)
       assert people() == 0
       assert administrators() == 0
+      assert setup_rows() == %{"setup_current" => @digest}
     end
   end
 end
 
 defmodule Arca.InstallationClaimsRaceTest do
   @moduledoc """
-  Two setups at once, on two real connections outside the sandbox. Both
-  decide after locking one row, the schema fingerprint's, so the one that
-  waits reads what the other committed: a second setup behind the first
-  is closed. The waiter blocks at the lock its transaction takes at entry.
+  Two writers of the setup token at once, on two real connections outside
+  the sandbox. Each decides inside its own locking transaction, so the one
+  that waits reads what the other committed: of two holders of one token
+  one is admitted, and a replacement waits behind an admission in flight,
+  which commits under the token it read. The waiter blocks at the lock its
+  transaction takes at entry.
   """
 
   use ExUnit.Case, async: false
 
   import Ecto.Query
 
-  alias Arca.{ControlPlane, Users}
-  alias Arca.Schemas.{Lease, User}
+  alias Arca.{ControlPlane, InstallationClaims, Users}
+  alias Arca.Schemas.{Lease, ServerMeta, User}
   alias Ecto.Adapters.SQL.Sandbox
+
+  @digest Prima.Digest.sha256_hex(String.duplicate("5e", 32))
+  @other Prima.Digest.sha256_hex(String.duplicate("6f", 32))
+  @setup_keys ["setup_current", "setup_spent"]
 
   defp unboxed(fun) do
     instance = Arca.Test.SuiteBoot.instance()
@@ -262,17 +391,29 @@ defmodule Arca.InstallationClaimsRaceTest do
     door_id = Prima.UUID7.generate_id(Prima.PersonId.prefix())
     second_id = Prima.UUID7.generate_id(Prima.PersonId.prefix())
 
+    # The setup rows the suite's file held, put back after the case.
+    found =
+      unboxed(fn -> Arca.Repo.all(from(m in ServerMeta, where: m.key in @setup_keys)) end)
+
     on_exit(fn ->
       unboxed(fn ->
         for id <- [door_id, second_id] do
           Arca.Repo.delete_all(where(User, id: ^id))
         end
+
+        Arca.Repo.delete_all(from(m in ServerMeta, where: m.key in @setup_keys))
+
+        Arca.Repo.insert_all(
+          ServerMeta,
+          Enum.map(found, &Map.take(&1, [:key, :value, :updated_at]))
+        )
       end)
     end)
 
     # The race is over an empty node: nothing committed may hold a person
     # when it starts.
     assert 0 == unboxed(fn -> Arca.Repo.aggregate(User, :count) end)
+    :ok = unboxed(fn -> InstallationClaims.put_current(server(), @digest) end)
 
     {:ok, door_id: door_id, second_id: second_id}
   end
@@ -334,9 +475,19 @@ defmodule Arca.InstallationClaimsRaceTest do
         created_at: now,
         updated_at: now
       },
-      [admission: "setup"] ++ opts
+      Keyword.merge([admission: "setup", setup: @digest], opts)
     )
   end
+
+  defp setup_rows,
+    do:
+      unboxed(fn ->
+        Map.new(
+          Arca.Repo.all(
+            from(m in ServerMeta, where: m.key in @setup_keys, select: {m.key, m.value})
+          )
+        )
+      end)
 
   test "a second setup waits behind the first and is closed", %{
     door_id: id,
@@ -371,5 +522,33 @@ defmodule Arca.InstallationClaimsRaceTest do
                   :count
                 )}
              end)
+  end
+
+  test "a replacement waits behind an admission in flight, which commits under the token it read",
+       %{door_id: id, second_id: second_id} do
+    test = self()
+
+    first = Task.async(fn -> unboxed(fn -> door(id, also: pause(test, :door)) end) end)
+    assert_receive {:door, :holds}, 5_000
+
+    replacement =
+      Task.async(fn ->
+        unboxed(fn ->
+          send(test, :replacing)
+          InstallationClaims.put_current(server(), @other)
+        end)
+      end)
+
+    assert_receive :replacing, 5_000
+    assert_waits_on_order!(replacement)
+
+    send(first.pid, :go)
+    assert {:ok, %{id: ^id}} = Task.await(first, 25_000)
+    assert :ok = Task.await(replacement, 25_000)
+    assert setup_rows() == %{"setup_current" => @other, "setup_spent" => @digest}
+
+    # The new token admits, once; the old one admits no one.
+    assert {:error, :setup_closed} = unboxed(fn -> door(second_id, []) end)
+    assert {:ok, %{id: ^second_id}} = unboxed(fn -> door(second_id, setup: @other) end)
   end
 end

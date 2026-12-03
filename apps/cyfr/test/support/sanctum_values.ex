@@ -4,8 +4,8 @@
 defmodule Cyfr.Test.SanctumValues do
   @moduledoc """
   A test's change to the values an open CYFR handed Sanctum at its opening
-  (`Sanctum.open/2`): its addresses, exposure, keyring and setup token,
-  which a release takes from the CYFR's description and no application
+  (`Sanctum.open/2`): its addresses, exposure and keyring, and its setup
+  token as its file holds it, which a release takes from the CYFR's description and no application
   environment reaches.
 
   `change!/2` hands the opening's values, `change` applied, to Sanctum
@@ -50,8 +50,11 @@ defmodule Cyfr.Test.SanctumValues do
   def exposure!(%Prima.Instance{} = instance \\ Arca.Test.SuiteBoot.instance(), exposure),
     do: change!(instance, &%{&1 | exposure: exposure})
 
-  @doc "`instance`'s opening with `token` (or nil) as its setup token."
+  @doc """
+  `instance`'s file with `token` (or nil) as its current setup token, a
+  token it admits until it is spent (`Sanctum.TestContext.setup_token!/2`).
+  """
   @spec setup_token!(Prima.Instance.t(), String.t() | nil) :: :ok
   def setup_token!(%Prima.Instance{} = instance \\ Arca.Test.SuiteBoot.instance(), token),
-    do: change!(instance, &%{&1 | setup_token: token})
+    do: Sanctum.TestContext.setup_token!(instance, token)
 end

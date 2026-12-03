@@ -1486,13 +1486,13 @@ defmodule Prima.Refusal do
   defp row(:answer_refused),
     do: {:unauthenticated, "That sign-in answer was not accepted. Sign in again."}
 
-  # The setup token past its person's first sign-in method: it opens
-  # nothing, whoever presents it.
+  # A setup token that is not the CYFR's current one, or one spent: it
+  # opens nothing, whoever presents it.
   defp row(:setup_closed),
     do:
       {:forbidden,
-       "This CYFR is set up. Sign in with your passkey, a device you connected, or a " <>
-         "sign-in method you linked."}
+       "This setup link no longer works. Sign in with your passkey, a device you " <>
+         "connected, or a sign-in method you linked."}
 
   # A device's hello at a CYFR its person removed it from: it stays out
   # until they allow it again there (`Sanctum.Pairing.allow_again/2`).
