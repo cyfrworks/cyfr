@@ -73,8 +73,9 @@ defmodule Arca.Repo.Connection do
       `:connection_closed`, so a statement may be released once its
       callback has answered and a stream's at its transaction's end, an
       internal behaviour;
-    * exqlite's disconnect interrupts the handle (`Exqlite.Sqlite3.cancel/1`)
-      before it closes it; SQLite's checkpoint stops on an interrupt and
+    * exqlite's disconnect runs its `:before_disconnect` hook, then
+      interrupts the handle (`Exqlite.Sqlite3.cancel/1`) before it closes
+      it; SQLite's checkpoint stops on an interrupt and
       skips its copy when the log is folded already, and a statement
       prepared while no other of the handle runs clears an earlier
       interrupt, internal behaviours.
@@ -103,13 +104,16 @@ defmodule Arca.Repo.Connection do
   @impl true
   def disconnect(error, %__MODULE__{sqlite: sqlite, cursors: cursors}) do
     Enum.each(cursors, &Exqlite.Sqlite3.release(sqlite.db, &1))
-    # The log folded in before exqlite's disconnect interrupts the handle
-    # and closes it, after a cancel that wakes a client's running query
-    # (the moduledoc says why); the checkpoint's statement clears that
-    # interrupt when no other statement of the handle is part-way through.
+    # Exqlite's order kept: its `:before_disconnect` hook runs first, run
+    # here and not again. Then the log is folded in before exqlite's
+    # disconnect interrupts the handle and closes it, after a cancel that
+    # wakes a client's running query (the moduledoc says why); the
+    # checkpoint's statement clears that interrupt when no other statement
+    # of the handle is part-way through.
+    if sqlite.before_disconnect, do: apply(sqlite.before_disconnect, [error, sqlite])
     :ok = Exqlite.Sqlite3.cancel(sqlite.db)
     _ = Exqlite.Sqlite3.execute(sqlite.db, "PRAGMA wal_checkpoint(PASSIVE)")
-    Sqlite.disconnect(error, sqlite)
+    Sqlite.disconnect(error, %{sqlite | before_disconnect: nil})
   end
 
   @impl true
