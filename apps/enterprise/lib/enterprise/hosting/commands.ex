@@ -7,8 +7,11 @@ defmodule Enterprise.Hosting.Commands do
   task supervisor in the hosting tree, after the index and before the
   start's recovery (`Enterprise.Hosting.Supervisor`). A command is the
   tree's: it runs in a task this supervisor owns and ends with it, so a
-  restart of the tree ends every command in flight before its recovery
-  reads a row, and recovery alone finishes or undoes what a command left.
+  restart of the tree ends every command in flight. Commands and the
+  start's recovery (`Enterprise.Hosting.Recovery`) exclude each other by
+  the CYFR's command claim, a row at a time: recovery takes a row's claim
+  before it finishes or undoes what an ended command left, and leaves a
+  row whose claim a running command holds to that command.
 
   `run/2` runs one command on one CYFR, holding that CYFR's command claim
   (`Enterprise.Hosting.Index.claim_command/1`) for as long as it runs: a

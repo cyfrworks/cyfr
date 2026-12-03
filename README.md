@@ -1161,7 +1161,10 @@ bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
 
 - `create` answers the new CYFR's id and its setup link
   (`https://<address>/setup#<token>`), opening it unless given
-  `open: false` as a second argument. Two CYFRs cannot share a host name.
+  `open: false` as a second argument. Two CYFRs cannot share a host name:
+  a `create` asked again is refused `{:address_taken, host}`, and the
+  operator finds the id in the index's rows (below) and asks
+  `setup_link(id)` for a link.
 - **The setup link is a credential.** It is shown once, as the command's
   answer, and nowhere else: never in a log line or an error. `setup_link`
   issues a new one; from then on every older link admits no one.
@@ -1173,11 +1176,14 @@ bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Operator.remove("<id>"))'
   while the CYFR has work due now: the due opening finishes it, and the
   removal is asked again.
 - One command runs on a CYFR at a time: a second command on a CYFR whose
-  command is still under way is refused with
-  `{:error, :command_under_way}`, and is asked again once the first has
-  answered. A command the release's restart ended answers
-  `{:error, :ended}` and no link; the start finishes or undoes what it
-  left.
+  command, or whose recovery at a start, is still under way is refused
+  with `{:error, :command_under_way}`, and is asked again once the first
+  has answered. A command answers `{:error, :ended}` and no link when a
+  restart of the release, or of its hosting tree inside a running release,
+  ended it, or when it crashed. After a restart, the start finishes or
+  undoes what it left; after a crash nothing does until the release's
+  next start (a create's address stays taken until then), so the
+  operator asks again.
 
 **Seeing and clearing a CYFR that failed.**
 `bin/cyfr_enterprise rpc 'IO.inspect(Enterprise.Hosting.Index.rows())'`

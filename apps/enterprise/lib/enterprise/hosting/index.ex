@@ -312,6 +312,10 @@ defmodule Enterprise.Hosting.Index do
     end
   end
 
+  @doc "Give back the calling process's command claim of `id`, held or not."
+  @spec release_command(Prima.Instance.id()) :: :ok
+  def release_command(id) when is_binary(id), do: Registry.unregister(@command_claims, id)
+
   @doc "Answer once every claim on `id` held at this call is released, or after `timeout` ms."
   @spec await_openings(Prima.Instance.id(), non_neg_integer()) :: :ok | {:error, :timeout}
   def await_openings(id, timeout) when is_binary(id) and is_integer(timeout) and timeout >= 0,

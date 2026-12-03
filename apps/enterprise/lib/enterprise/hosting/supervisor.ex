@@ -18,7 +18,8 @@ defmodule Enterprise.Hosting.Supervisor do
 
   # The children after the index, in order: each reads the rows it loaded.
   # The operator's commands run under the first, so a restart of the
-  # index ends every command in flight before recovery reads a row.
+  # index ends every command in flight. Commands and recovery exclude each
+  # other by the CYFR's command claim, a row at a time (Recovery).
   @acting [
     Enterprise.Hosting.Commands,
     Enterprise.Hosting.Recovery,

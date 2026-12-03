@@ -22,11 +22,13 @@ defmodule Enterprise.Hosting.Operator do
   **One command a CYFR at a time, in the hosting tree.** Each command runs
   in the hosting tree and ends with it (`Enterprise.Hosting.Commands`),
   holding its CYFR's command claim while it runs. Every command may also
-  answer `{:error, :command_under_way}`, when another command runs on the
-  same CYFR (ask again once that one has answered), or
-  `{:error, :ended}`, when the hosting tree restarted, or was not
-  running, before the command answered: its start's recovery finishes or
-  undoes what the command left, and the command is asked again.
+  answer `{:error, :command_under_way}`, when another command or the
+  start's recovery holds the same CYFR (ask again once that one has
+  answered), or `{:error, :ended}`, when the command crashed, or the
+  hosting tree restarted, or was not running, before it answered. After a
+  restart the start's recovery finishes or undoes what the command left;
+  after a crash nothing does until the release's next start. Either way
+  the command is asked again.
   """
 
   require Logger

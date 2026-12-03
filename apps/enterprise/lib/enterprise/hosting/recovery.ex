@@ -7,7 +7,18 @@ defmodule Enterprise.Hosting.Recovery do
   task after the index (`Enterprise.Hosting.Supervisor`): it runs once
   and ends, and runs again whenever the index starts again.
 
-  Each row is recovered on its own:
+  Each row is recovered on its own, under its command claim
+  (`Enterprise.Hosting.Index.claim_command/1`), the one an operator's
+  command holds while it runs (`Enterprise.Hosting.Commands`): recovery
+  takes a row's claim before it recovers the row and gives it back once
+  the row is done, one row at a time, so a command asked meanwhile on
+  that CYFR is refused `:command_under_way`. Under the claim it reads the
+  row again and acts on that reading, never on the list it read at its
+  start, in which a command since ended may have left the row stale. A
+  row whose claim a running command holds is left to that command:
+  recovery neither finishes nor undoes it, and marks it recovered, so a
+  request reaches it once the command has ended. A recovered row is
+  judged as follows:
 
     * a row with an operation in progress is handed to the operations'
       recovery (`Enterprise.Hosting.Operations.recover/1`), which finishes
@@ -45,16 +56,32 @@ defmodule Enterprise.Hosting.Recovery do
   @doc "Recover every row of the index, each on its own."
   @spec run() :: :ok
   def run do
-    Enum.each(Index.rows(), fn %Row{id: id} = row ->
+    Enum.each(Index.rows(), fn %Row{id: id} ->
       :ok = Enterprise.Hosting.Step.reached(:recover_row)
-
-      case recovered(row) do
-        :ok -> :ok
-        {:error, reason} -> failed(row, reason)
-      end
-
+      _recovered_or_left = claimed(id)
       :ok = Index.mark_recovered(id)
     end)
+  end
+
+  # The row recovered under its command claim, as it reads now (one that
+  # has gone is not); one whose claim a running command holds is left.
+  @spec claimed(Prima.Instance.id()) :: :recovered | :left
+  defp claimed(id) do
+    case Index.claim_command(id) do
+      :ok ->
+        try do
+          with {:ok, row} <- Index.fetch(id),
+               {:error, reason} <- recovered(row),
+               do: failed(row, reason)
+
+          :recovered
+        after
+          :ok = Index.release_command(id)
+        end
+
+      {:error, :command_under_way} ->
+        :left
+    end
   end
 
   defp recovered(row) do
