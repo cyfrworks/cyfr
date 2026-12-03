@@ -10,8 +10,9 @@ defmodule Enterprise do
 
   It sits above every layer of the core and reaches it through the
   host's public modules (`Cyfr.Instances`, its resolver port and the
-  bus); no core application names it.
+  bus) and Arca's judgement of a file (`Arca.Instance`); no core
+  application names it.
   """
 
-  use Boundary, deps: [Cyfr], exports: []
+  use Boundary, deps: [Cyfr, Arca], exports: []
 end

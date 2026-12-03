@@ -17,16 +17,11 @@ defmodule Enterprise.Test.HostingTest do
   # row closed in the index.
   defp hosted!(label) do
     id = Prima.Instance.new_id()
-    places = Layout.places(id)
     manifest = %{"kind" => "create", "places" => %{}, "started_at" => "2026-12-03T00:00:00Z"}
     {:ok, _row} = Index.insert_creating(id, "https://#{label}.hosting.test", manifest)
     :ok = Layout.write_keyring(id, %{primary: "k", keys: %{"k" => :crypto.strong_rand_bytes(32)}})
 
-    :ok =
-      Arca.Instance.Offline.create(
-        %Arca.Instance.Target{database: places.database, storage: {:local, places.storage}},
-        id
-      )
+    :ok = Hosting.make_file!(id)
 
     {:ok, row} = Index.transition(id, :closed)
     row
@@ -39,23 +34,17 @@ defmodule Enterprise.Test.HostingTest do
     instance
   end
 
+  # Through Arca's own functions on the opening's pool, each process taking
+  # a connection of its own.
   defp count_meta(instance, key) do
-    Arca.Instance.bind(instance, fn ->
-      %{rows: [[count]]} =
-        Arca.Repo.query!("SELECT count(*) FROM server_meta WHERE key = ?1", [key])
-
-      count
-    end)
+    case Arca.ServerMetaStorage.get(instance, key) do
+      {:ok, _value} -> 1
+      {:error, :not_found} -> 0
+    end
   end
 
-  defp put_meta!(instance, key) do
-    Arca.Instance.bind(instance, fn ->
-      Arca.Repo.query!(
-        "INSERT INTO server_meta (key, value, updated_at) VALUES (?1, 'v', ?2)",
-        [key, DateTime.to_iso8601(DateTime.utc_now())]
-      )
-    end)
-  end
+  defp put_meta!(instance, key),
+    do: {:ok, :recorded} = Arca.ServerMetaStorage.put_new(instance, key, "v")
 
   test "start! answers the test's folders and starts the tree on them" do
     %{data_root: data_root, host_state: host_state} = Hosting.start!()
