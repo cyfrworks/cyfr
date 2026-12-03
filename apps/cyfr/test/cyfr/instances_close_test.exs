@@ -1,0 +1,1056 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+defmodule Cyfr.InstancesCloseTest do
+  @moduledoc """
+  A CYFR's close (`Cyfr.Instances.close/3`, `Cyfr.Instances.Owner`'s "The
+  close") while another CYFR serves beside it.
+
+  Each case stops the suite's opening, as `Cyfr.InstancesOpeningTest`
+  does, and opens two CYFRs of its own from descriptions in its folder, A
+  and B, each holding its file's lease, both seeded by the suite's seed so
+  they hold identical local ids. A resolver of this file's own routes
+  `a.cyfr.test` to A, opening A from its description when no opening of
+  it is live, as a request wakes a closed CYFR, and `b.cyfr.test` to B. A
+  participant of this file's own, installed after every real one, lets a
+  case pause A's close at a step, fail it, report work outstanding or a
+  wake time, for A's opening alone.
+
+  B serves throughout: before, during and after A's close it answers a
+  read and a write through its pool, its connected socket stays with its
+  ticket, and its schedule's timer stays armed.
+  """
+
+  # Stops the suite's opening, which every other case's pool is: alone.
+  use ExUnit.Case, async: false
+
+  alias Arca.CronSchedule
+  alias Cyfr.Instances
+  alias Cyfr.Instances.{Description, Gate, Route}
+  alias Cyfr.Instances.Registry, as: Openings
+  alias Cyfr.InstancesCloseTest.{Participant, Resolver}
+  alias CyfrWeb.LiveSocket
+  alias Prima.Instance
+  alias Prima.Test.Wait
+
+  @moduletag :tmp_dir
+  @moduletag :capture_log
+
+  @hosts %{a: "a.cyfr.test", b: "b.cyfr.test"}
+  @probe "close_test_probe"
+
+  defmodule Participant do
+    @moduledoc false
+    # What a case plans for one opening, A's: each callback named answers
+    # its function of the instance; every other opening, and every
+    # callback not named, answers the behaviour's empty default.
+    use Prima.InstanceParticipant
+
+    @plan {__MODULE__, :plan}
+
+    def plan_key, do: @plan
+
+    def plan!(%Prima.Instance{} = instance, callbacks) when is_map(callbacks),
+      do: :persistent_term.put(@plan, {instance, callbacks})
+
+    @impl Prima.InstanceParticipant
+    def outstanding(instance), do: run(instance, :outstanding, [])
+
+    @impl Prima.InstanceParticipant
+    def quiesce(instance), do: run(instance, :quiesce, :ok)
+
+    @impl Prima.InstanceParticipant
+    def flush(instance), do: run(instance, :flush, :ok)
+
+    @impl Prima.InstanceParticipant
+    def close(instance), do: run(instance, :close, :ok)
+
+    @impl Prima.InstanceParticipant
+    def wake_at(instance), do: run(instance, :wake_at, nil)
+
+    defp run(instance, callback, default) do
+      case :persistent_term.get(@plan, nil) do
+        {^instance, %{^callback => answer}} -> answer.(instance)
+        _other -> default
+      end
+    end
+  end
+
+  defmodule Resolver do
+    @moduledoc false
+    # `a.cyfr.test` is A's live opening, or A opened from its description
+    # when none is live (`Cyfr.Instances.open/1`, joining an opening under
+    # way); `:closing` while A's gate closes. `b.cyfr.test` is B's live
+    # opening. Every other route is `:unknown`.
+    @behaviour Cyfr.Instances.Resolver
+
+    @routes {__MODULE__, :routes}
+
+    def routes_key, do: @routes
+
+    @impl true
+    def boot, do: []
+
+    @impl true
+    def held, do: []
+
+    @impl true
+    def acquire(%Route{entry: :proxy, host: host}) do
+      case Map.fetch(:persistent_term.get(@routes, %{}), host) do
+        {:ok, {:wakes, description}} -> waking(description)
+        {:ok, {:serves, id}} -> live(id)
+        :error -> {:error, :unknown}
+      end
+    end
+
+    def acquire(%Route{}), do: {:error, :unknown}
+
+    defp waking(%Cyfr.Instances.Description{id: id} = description) do
+      with {:error, :unavailable} <- live(id) do
+        case Cyfr.Instances.open(description) do
+          {:ok, instance} -> {:ok, instance}
+          {:error, _refused} -> {:error, :unavailable}
+        end
+      end
+    end
+
+    defp live(id) do
+      with {:ok, instance} <- Cyfr.Instances.fetch(id) do
+        case Cyfr.Instances.Gate.state(instance) do
+          :open -> {:ok, instance}
+          :closing -> {:error, :closing}
+          _ended -> {:error, :unavailable}
+        end
+      else
+        :error -> {:error, :unavailable}
+      end
+    end
+  end
+
+  defmodule Endpoint do
+    @moduledoc false
+    use Phoenix.Endpoint, otp_app: :cyfr
+
+    plug :answer
+
+    def answer(conn, _opts), do: Plug.Conn.send_resp(conn, 200, "served")
+  end
+
+  setup %{tmp_dir: dir} do
+    suite = Cyfr.RuntimeConfig.instance_description()
+    # Registered first, so it runs last: every setting and term a case
+    # changes is put back first.
+    on_exit(fn -> reopen!(suite) end)
+    :ok = close!(suite.id)
+
+    Prima.Test.Env.put_app_env(:arca, :control_plane_claim_enabled, true)
+    Prima.Test.Env.put_app_env(:cyfr, :database_checks_enabled, false)
+    Prima.Test.Env.put_app_env(:cyfr, :provisioning_boot_enabled, false)
+    Prima.Test.Env.put_app_env(:cyfr, :cron_scheduler_enabled, true)
+
+    participants = Instances.participants()
+    on_exit(fn -> Instances.install_participants!(participants) end)
+    :ok = Instances.install_participants!(participants ++ [Participant])
+    Prima.Test.Env.put_persistent_term(Participant.plan_key(), nil)
+
+    a_description = description(dir, :a)
+    b_description = description(dir, :b)
+    assert {:ok, a} = Instances.open(a_description)
+    assert {:ok, b} = Instances.open(b_description)
+    :ok = Arca.Test.SuiteBoot.seed!(a)
+    :ok = Arca.Test.SuiteBoot.seed!(b)
+
+    route!(%{@hosts.a => {:wakes, a_description}, @hosts.b => {:serves, b.id}})
+    Arca.Cache.init()
+
+    # The same schedule, its person and athanor, in each CYFR's file, armed
+    # by the scheduler for each opening.
+    schedule = "sched_close_#{System.unique_integer([:positive])}"
+    Enum.each([a, b], &schedule!(&1, schedule))
+    scheduler = start_supervised!(Opus.Schedules.Scheduler)
+    _ = :sys.get_state(scheduler)
+    ctx = %{scheduler: scheduler, schedule: schedule}
+    assert {a_timer, _armed_for, ^a} = timer(ctx, a)
+    assert {b_timer, _armed_for, ^b} = timer(ctx, b)
+
+    {{:ok, _socket}, b_socket} = socket!(:b)
+
+    {:ok,
+     Map.merge(ctx, %{
+       a: a,
+       b: b,
+       a_description: a_description,
+       a_timer: a_timer,
+       b_timer: b_timer,
+       b_socket: b_socket
+     })}
+  end
+
+  # ── the fixtures ─────────────────────────────────────────────────────
+
+  defp reopen!(suite) do
+    for {_id, owner, _type, _modules} <- DynamicSupervisor.which_children(Instances.Supervisor),
+        is_pid(owner),
+        do: DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
+
+    {:ok, instance} = Instances.open(suite)
+    :ok = Arca.Test.SuiteBoot.manual!(instance)
+    Arca.PlatformSettings.invalidate(instance, :all)
+    Cyfr.Test.Settings.install!()
+  end
+
+  defp close!(id) do
+    case Openings.lookup({:owner, id}) do
+      {:ok, owner, _footprint} ->
+        :ok = DynamicSupervisor.terminate_child(Instances.Supervisor, owner)
+
+      :error ->
+        :ok
+    end
+  end
+
+  # A CYFR of the case's own: a file, a storage root and a keyring of its
+  # own, at its proxy address.
+  defp description(dir, side) do
+    folder = Path.join(dir, Atom.to_string(side))
+    File.mkdir_p!(Path.join(folder, "data"))
+
+    {:ok, description} =
+      Description.new(%{
+        id: Instance.new_id(),
+        database: Path.join(folder, "cyfr.db"),
+        storage: {:local, Path.join(folder, "data")},
+        keyring: %{
+          ring: %{primary: "k", keys: %{"k" => :crypto.strong_rand_bytes(32)}},
+          accept: nil
+        },
+        addresses: %{private: nil, browser: {:proxy, "https://" <> @hosts[side]}},
+        link: :off
+      })
+
+    description
+  end
+
+  defp route!(routes) do
+    previous = :persistent_term.get({Cyfr.Instances.Resolver, :impl}, :not_installed)
+
+    on_exit(fn ->
+      case previous do
+        :not_installed -> Cyfr.Instances.Resolver.reset()
+        module -> Cyfr.Instances.Resolver.install!(module)
+      end
+    end)
+
+    Prima.Test.Env.put_persistent_term(Resolver.routes_key(), routes)
+    _installed = Cyfr.Instances.Resolver.install!(Resolver)
+    :ok
+  end
+
+  defp schedule!(instance, schedule) do
+    Arca.Instance.bind(instance, fn ->
+      # The suite's test context (`Sanctum.TestContext.local/0`) at
+      # `instance`: the suite's own opening is stopped here.
+      {ctx, _person} =
+        Sanctum.TestContext.person!(
+          Sanctum.Context.build(
+            instance: instance,
+            user_id: "local|local|testns",
+            provider: "local",
+            namespace: "testns",
+            athanor_id: Sanctum.TestContext.athanor_id(),
+            permissions: Sanctum.Context.person_permissions(),
+            scope: :athanor,
+            auth_method: :session,
+            authenticated: true
+          )
+        )
+
+      {:ok, _row} =
+        CronSchedule.create(Sanctum.Context.actor(ctx), %{
+          id: schedule,
+          user_id: ctx.user_id,
+          athanor_id: ctx.athanor_id,
+          name: "close-" <> schedule,
+          cron_expression: Cyfr.Test.Cron.hourly_away(),
+          reference: "r:local.test:1.0.0",
+          resolved_reference: "r:local.test:1.0.0",
+          input: Jason.encode!(%{"function" => "api#run", "args" => %{}}),
+          profile_id: "prof_test",
+          next_run_at: DateTime.add(DateTime.utc_now(), 3600, :second),
+          cap: 1_000
+        })
+    end)
+  end
+
+  defp timer(%{scheduler: scheduler, schedule: schedule}, instance),
+    do: :sys.get_state(scheduler).timers[{instance.id, schedule}]
+
+  defp on_file(instance, fun), do: Arca.Instance.bind(instance, fun)
+
+  # A write and a read of it, through `instance`'s pool.
+  defp write_read!(instance, value) do
+    on_file(instance, fn ->
+      Arca.Repo.query!(
+        "INSERT INTO server_meta (key, value, updated_at) VALUES (?1, ?2, ?3) " <>
+          "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [@probe, value, DateTime.to_iso8601(DateTime.utc_now())]
+      )
+
+      probe(instance)
+    end)
+  end
+
+  defp probe(instance) do
+    with %{rows: rows} <-
+           on_file(instance, fn ->
+             Arca.Repo.query!("SELECT value FROM server_meta WHERE key = ?1", [@probe])
+           end),
+         do: rows
+  end
+
+  # `instance` serves: it is the live opening of its CYFR, its gate admits,
+  # and its file answers a read and a write through its pool.
+  defp serves!(%Instance{id: id} = instance) do
+    assert Instances.fetch(id) == {:ok, instance}
+    assert Gate.state(instance) == :open
+    assert {:ok, ticket} = Gate.admit(instance)
+    :ok = Gate.release(ticket)
+
+    assert %{rows: [[^id]]} =
+             on_file(instance, fn ->
+               Arca.Repo.query!("SELECT value FROM server_meta WHERE key = ?1", [
+                 Arca.Instance.instance_key()
+               ])
+             end)
+
+    value = "v#{System.unique_integer([:positive])}"
+    assert write_read!(instance, value) == [[value]]
+  end
+
+  # B serves, and what it held stands: its socket connected with its
+  # ticket (B's one ticket out), its schedule's timer armed.
+  defp b_serves!(%{b: b, b_socket: socket, b_timer: armed} = ctx) do
+    serves!(b)
+    assert Process.alive?(socket)
+    assert CyfrWeb.LiveInstances.pids(:socket, b) == [socket]
+    assert Gate.tickets(b) == 1
+    assert {^armed, _armed_for, ^b} = timer(ctx, b)
+    assert is_integer(Process.read_timer(armed))
+  end
+
+  # A's opening serves as before its close began: the same activation, a
+  # read, a write, a socket admitted, and its schedule's timer still the
+  # one armed then.
+  defp a_serves_as_before!(%{a: a, a_timer: armed} = ctx) do
+    serves!(a)
+    {connected, socket} = socket!(:a)
+    assert {:ok, %Phoenix.Socket{assigns: %{instance: ^a}}} = connected
+    Process.exit(socket, :kill)
+    assert {^armed, _armed_for, ^a} = timer(ctx, a)
+    assert is_integer(Process.read_timer(armed))
+  end
+
+  # A request to `side`'s host as the ingress admits it: the route
+  # resolved, a ticket of its gate, a write and a read through its pool.
+  # Answers the opening that served it.
+  defp request!(side) do
+    assert {:ok, instance} =
+             Cyfr.Instances.Resolver.acquire(%Route{entry: :proxy, host: @hosts[side]})
+
+    assert {:ok, ticket} = Gate.admit(instance)
+
+    try do
+      value = "r#{System.unique_integer([:positive])}"
+      assert write_read!(instance, value) == [[value]]
+      instance
+    after
+      Gate.release(ticket)
+    end
+  end
+
+  # A connect as the proxy listener's upgrade carries it, at `side`'s host.
+  defp connect_info(side) do
+    %{
+      peer_data: %{address: {127, 0, 0, 1}, port: 50_000, ssl_cert: nil},
+      x_headers: [{"x-cyfr-ingress", "proxy"}],
+      uri: URI.parse("https://#{@hosts[side]}/live/websocket")
+    }
+  end
+
+  # A socket's process at `side`: it connects, tells the test, then handles
+  # what it receives as Phoenix's socket does, ending on a stop. Killed
+  # when the test ends.
+  defp socket!(side) do
+    test = self()
+
+    pid =
+      spawn(fn ->
+        send(
+          test,
+          {:connected, self(), LiveSocket.connect(%{}, %Phoenix.Socket{}, connect_info(side))}
+        )
+
+        serve()
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    assert_receive {:connected, ^pid, result}, 5_000
+    {result, pid}
+  end
+
+  defp serve do
+    receive do
+      message ->
+        case Phoenix.Socket.__info__(message, :state) do
+          {:stop, reason, _state} -> exit(reason)
+          _otherwise -> serve()
+        end
+    end
+  end
+
+  # A process holding a ticket of `instance`'s gate until told `:let_go`.
+  defp hold!(instance) do
+    test = self()
+
+    pid =
+      spawn(fn ->
+        send(test, {:holding, self(), Gate.admit(instance)})
+
+        receive do
+          :let_go -> :ok
+        end
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    assert_receive {:holding, ^pid, {:ok, _ticket}}, 5_000
+    pid
+  end
+
+  # The caller's `persist`: it tells the test what it was asked to store.
+  defp persist do
+    test = self()
+
+    fn state ->
+      send(test, {:persisted, state})
+      :ok
+    end
+  end
+
+  # A participant's callback that tells the test it reached `stage`, in
+  # the owner's process, and waits there for the test's word; then answers
+  # `answer.()`.
+  defp pause(stage, answer \\ fn -> :ok end) do
+    test = self()
+
+    fn _instance ->
+      send(test, {:paused, stage, self()})
+
+      receive do
+        {:go, ^stage} -> answer.()
+      after
+        30_000 -> {:error, {:never_released, stage}}
+      end
+    end
+  end
+
+  defp paused!(stage) do
+    assert_receive {:paused, ^stage, owner}, 10_000
+    owner
+  end
+
+  defp go(owner, stage), do: send(owner, {:go, stage})
+
+  # A participant's callback that tells the test `message` and answers `:ok`.
+  defp told(test, message) do
+    fn _instance ->
+      send(test, message)
+      :ok
+    end
+  end
+
+  # A subscriber of the host topic that, as each `:closed` of the CYFR `id`
+  # arrives, reads at once whether that CYFR's file is open here.
+  defp watch_closed!(id) do
+    test = self()
+
+    pid =
+      spawn_link(fn ->
+        :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+        send(test, {:watching, self()})
+        watch(test, id)
+      end)
+
+    assert_receive {:watching, ^pid}, 5_000
+    :ok
+  end
+
+  defp watch(test, id) do
+    receive do
+      %Cyfr.Bus.InstanceEvent{kind: :closed, instance: %Instance{id: ^id} = instance} ->
+        send(test, {:closed_seen, instance, Arca.Instance.lookup(id)})
+        watch(test, id)
+
+      _other ->
+        watch(test, id)
+    end
+  end
+
+  defp lease_of(%Instance{id: id}) do
+    {:ok, owner, _footprint} = Openings.lookup({:owner, id})
+    %{opening: opening} = :sys.get_state(owner)
+
+    Enum.find_value(Supervisor.which_children(opening), fn
+      {Cyfr.Instances.Lease, pid, _type, _modules} when is_pid(pid) -> pid
+      _other -> nil
+    end)
+  end
+
+  defp lease_row!(instance),
+    do: on_file(instance, fn -> Arca.Repo.one!(Arca.Schemas.Lease) end)
+
+  # Each round, 16 admitters and the count are let go at once, in a
+  # shuffled order, at a barrier; each admitter keeps what it got until
+  # the round is checked. A ticket issued after the count would be one
+  # more than the count.
+  @admitters 16
+
+  defp race(instance, close) do
+    test = self()
+
+    admitters =
+      for _ <- 1..@admitters do
+        spawn_link(fn ->
+          receive do
+            :go -> send(test, {:admitted, self(), Gate.admit(instance)})
+          end
+
+          receive do
+            :let_go -> :ok
+          end
+        end)
+      end
+
+    closer =
+      spawn_link(fn ->
+        receive do
+          :go -> send(test, {:counted, close.()})
+        end
+      end)
+
+    Enum.each(Enum.shuffle([closer | admitters]), &send(&1, :go))
+
+    results =
+      for pid <- admitters do
+        assert_receive {:admitted, ^pid, result}, 10_000
+        result
+      end
+
+    assert_receive {:counted, counted}, 10_000
+
+    for result <- results do
+      assert match?({:ok, _ticket}, result) or result == {:error, :closing},
+             "an admission answered #{inspect(result)}"
+    end
+
+    {admitters, Enum.count(results, &match?({:ok, _ticket}, &1)), counted}
+  end
+
+  defp end_round(instance, admitters) do
+    Enum.each(admitters, &send(&1, :let_go))
+    Wait.wait_until(fn -> Gate.tickets(instance) == 0 end, 5_000, "the round's tickets returned")
+  end
+
+  # A request to the proxy listener on `port` for `host`: its status line,
+  # headers and body.
+  defp answer(port, host) do
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 2_000)
+    :ok = :gen_tcp.send(socket, "GET / HTTP/1.1\r\nhost: #{host}\r\nconnection: close\r\n\r\n")
+    [head, body] = socket |> read_to_close("") |> String.split("\r\n\r\n", parts: 2)
+    [status | lines] = String.split(head, "\r\n")
+
+    {status,
+     for line <- lines do
+       [name, value] = String.split(line, ":", parts: 2)
+       {String.downcase(name), String.trim(value)}
+     end, body}
+  end
+
+  defp read_to_close(socket, acc) do
+    case :gen_tcp.recv(socket, 0, 5_000) do
+      {:ok, bytes} -> read_to_close(socket, acc <> bytes)
+      {:error, :closed} -> acc
+    end
+  end
+
+  # ── idle and operator's closes ───────────────────────────────────────
+
+  describe "an idle close" do
+    test "answers :busy while a ticket is held or a participant has work outstanding, and A " <>
+           "serves as before",
+         %{a: a} = ctx do
+      test = self()
+      flushed = told(test, :flushed)
+
+      Participant.plan!(a, %{flush: flushed})
+      holder = hold!(a)
+
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      assert Gate.tickets(a) == 1
+      a_serves_as_before!(ctx)
+
+      send(holder, :let_go)
+      Wait.wait_until(fn -> Gate.tickets(a) == 0 end, 5_000, "the held ticket returned")
+
+      Participant.plan!(a, %{flush: flushed, outstanding: fn _instance -> [:queued_turn] end})
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+
+      refute_received :flushed
+      refute_received {:persisted, _state}
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
+  describe "an operator's close" do
+    test "ends A's connected socket and leaves B's, then closes A", %{a: a} = ctx do
+      {{:ok, _socket}, a_socket} = socket!(:a)
+      socket_ref = Process.monitor(a_socket)
+      Participant.plan!(a, %{flush: pause(:flush), close: pause(:close)})
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+
+      # Phase 1, flushing: the socket was told to go, its ticket returned.
+      owner = paused!(:flush)
+      assert_receive {:DOWN, ^socket_ref, :process, ^a_socket, {:shutdown, :disconnected}}, 5_000
+      assert CyfrWeb.LiveInstances.pids(:socket, a) == []
+      assert Gate.state(a) == :closing
+      assert {:error, :closing} = Gate.admit(a)
+      b_serves!(ctx)
+      go(owner, :flush)
+
+      # Phase 2.
+      owner = paused!(:close)
+      assert Gate.state(a) == :closed
+      b_serves!(ctx)
+      go(owner, :close)
+
+      assert {:ok, %DateTime{} = wake_at} = Task.await(closing, 15_000)
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      b_serves!(ctx)
+    end
+
+    # The 30 s are the production constant (`Cyfr.Instances.Owner`'s
+    # operator wait), waited out whole.
+    @tag timeout: 120_000
+    test "whose ticket never returns answers :busy after its 30 s wait, and A serves as before",
+         %{a: a} = ctx do
+      holder = hold!(a)
+      started = System.monotonic_time(:millisecond)
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+
+      Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
+      b_serves!(ctx)
+
+      assert Task.await(closing, 60_000) == {:error, :busy}
+      assert System.monotonic_time(:millisecond) - started >= 30_000
+      assert Process.alive?(holder)
+      assert Gate.tickets(a) == 1
+      refute_received {:persisted, _state}
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
+  # ── the count ────────────────────────────────────────────────────────
+
+  describe "an admission racing the close's count" do
+    test "either got a ticket the count holds or was refused :closing, never admitted after it",
+         %{a: a} = ctx do
+      rounds =
+        for _round <- 1..200 do
+          {admitters, admitted, counted} = race(a, fn -> Gate.begin_close(a) end)
+          assert counted == {:ok, admitted}
+          assert Gate.tickets(a) == admitted
+          :ok = Gate.reopen(a)
+          end_round(a, admitters)
+          admitted
+        end
+
+      # The race was run: some rounds counted admissions on both sides of
+      # the count.
+      assert Enum.any?(rounds, &(&1 in 1..(@admitters - 1))), "no round split: #{inspect(rounds)}"
+
+      # Through the close: an idle close answers :busy for any ticket the
+      # count holds and goes on to flush only with none (where this
+      # participant's flush undoes it).
+      Participant.plan!(a, %{flush: fn _instance -> {:error, :undone} end})
+
+      for _round <- 1..30 do
+        {admitters, admitted, counted} =
+          race(a, fn -> Instances.close(a.id, :idle, fn _state -> :ok end) end)
+
+        if admitted > 0,
+          do: assert(counted == {:error, :busy}),
+          else: assert(counted == {:error, {:failed, :flush, {Participant, :undone}}})
+
+        assert Gate.state(a) == :open
+        end_round(a, admitters)
+      end
+
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
+  # ── phase 1 undone ───────────────────────────────────────────────────
+
+  describe "a close that fails before it commits" do
+    test "at a flush after the other participants flushed: the gate opens again and A serves " <>
+           "as before",
+         %{a: a} = ctx do
+      test = self()
+
+      Participant.plan!(a, %{
+        flush: fn _instance -> {:error, :disk_full} end,
+        close: told(test, :closed_rows)
+      })
+
+      assert Instances.close(a.id, :idle, persist()) ==
+               {:error, {:failed, :flush, {Participant, :disk_full}}}
+
+      refute_received {:persisted, _state}
+      refute_received :closed_rows
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+
+    test "at persist, after every participant flushed: the gate opens again and A serves as before",
+         %{a: a} = ctx do
+      test = self()
+
+      Participant.plan!(a, %{
+        flush: told(test, :flushed),
+        close: told(test, :closed_rows)
+      })
+
+      unwritten = fn %{state: :closing} -> {:error, :index_unwritten} end
+
+      assert Instances.close(a.id, :idle, unwritten) ==
+               {:error, {:failed, :persist, :index_unwritten}}
+
+      assert_received :flushed
+      refute_received :closed_rows
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
+  # ── phase 2 ──────────────────────────────────────────────────────────
+
+  describe "a failure after the close committed" do
+    test "ends the opening; a request during it is served by the next opening, under a new " <>
+           "activation",
+         %{a: a} = ctx do
+      test = self()
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      watch_closed!(a.id)
+
+      Participant.plan!(a, %{
+        close: pause(:close, fn -> raise "this participant could not close" end)
+      })
+
+      # `persist` reads the lease while it runs: still this activation's.
+      persist = fn state ->
+        send(test, {:persisted, state, lease_row!(a).owner})
+        :ok
+      end
+
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+      owner = paused!(:close)
+      activation = a.activation
+      assert_received {:persisted, %{state: :closing}, ^activation}
+
+      assert Gate.state(a) == :closed
+      assert Instances.fetch(a.id) == :error
+      b_serves!(ctx)
+
+      # A request arrives during phase 2 and waits for the next opening.
+      request = Task.async(fn -> request!(:a) end)
+
+      Wait.wait_until(
+        fn -> Process.info(request.pid, :status) == {:status, :waiting} end,
+        5_000,
+        "the request waiting"
+      )
+
+      go(owner, :close)
+
+      assert {:error, {:failed, :close, {Participant, _raised}}} = Task.await(closing, 15_000)
+      assert_receive {:closed_seen, ^a, lookup}, 5_000
+      refute lookup == {:ok, a}
+
+      next = Task.await(request, 30_000)
+      assert next.id == a.id
+      refute next.activation == a.activation
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^next}, 10_000
+      serves!(next)
+      assert {:error, :closed} = Gate.admit(a)
+      b_serves!(ctx)
+    end
+  end
+
+  # ── a close that succeeds ────────────────────────────────────────────
+
+  describe "a close that succeeds" do
+    test "answers the earliest wake time; the owner exits for good, :closed comes after the " <>
+           "pools stopped, and a request opens A anew",
+         %{a: a} = ctx do
+      watch_closed!(a.id)
+      {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
+      owner_ref = Process.monitor(owner)
+      # Sooner than the schedule's cursor, an hour away.
+      due = DateTime.add(DateTime.utc_now(), 600, :second)
+
+      Participant.plan!(a, %{
+        wake_at: fn _instance -> due end,
+        flush: pause(:flush),
+        close: pause(:close)
+      })
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+      flushing = paused!(:flush)
+      b_serves!(ctx)
+      go(flushing, :flush)
+      committed = paused!(:close)
+      b_serves!(ctx)
+      go(committed, :close)
+
+      assert Task.await(closing, 15_000) == {:ok, due}
+      assert_received {:persisted, %{state: :closing, wake_at: ^due}}
+      assert_receive {:DOWN, ^owner_ref, :process, ^owner, {:shutdown, :closed}}, 5_000
+      assert_receive {:closed_seen, ^a, :none}, 5_000
+
+      assert Openings.lookup({:owner, a.id}) == :error
+      assert Instances.fetch(a.id) == :error
+      assert Arca.Instance.lookup(a.id) == :none
+      assert Gate.state(a) == :closed
+      b_serves!(ctx)
+
+      next = request!(:a)
+      assert next.id == a.id
+      refute next.activation == a.activation
+      serves!(next)
+      b_serves!(ctx)
+    end
+
+    test "with no participant's wake time answers 24 hours from now", %{a: a} = ctx do
+      # A's schedule's cursor would be the earliest wake time: its row goes.
+      on_file(a, fn ->
+        Arca.Repo.query!("DELETE FROM cron_schedules WHERE id = ?1", [ctx.schedule])
+      end)
+
+      before = DateTime.utc_now()
+      assert {:ok, wake_at} = Instances.close(a.id, :idle, persist())
+      later = DateTime.utc_now()
+
+      assert DateTime.compare(wake_at, DateTime.add(before, 24 * 3600, :second)) != :lt
+      assert DateTime.compare(wake_at, DateTime.add(later, 24 * 3600, :second)) != :gt
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      b_serves!(ctx)
+    end
+  end
+
+  # ── every exit ───────────────────────────────────────────────────────
+
+  describe "a close's exit paths leave no gate closing" do
+    test "the closer dying in phase 1 opens the gate again, and A serves as before",
+         %{a: a} = ctx do
+      _holder = hold!(a)
+      test = self()
+      persist = persist()
+
+      closer =
+        spawn(fn -> send(test, {:answered, Instances.close(a.id, :operator, persist)}) end)
+
+      Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
+      Process.exit(closer, :kill)
+
+      Wait.wait_until(fn -> Gate.state(a) == :open end, 5_000, "A's gate open again")
+      refute_received {:persisted, _state}
+      a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+
+    test "the owner dying in phase 1 takes the gate with it; the next opening is another " <>
+           "activation, open",
+         %{a: a} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      _holder = hold!(a)
+      {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+
+      Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
+      Process.exit(owner, :kill)
+
+      assert Task.await(closing, 10_000) == {:error, :not_open}
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 10_000
+      assert next.id == a.id
+      refute next.activation == a.activation
+      assert Gate.state(a) == :closed
+      assert {:ok, _gate, {_activation, :open}} = Openings.lookup({:gate, a.id})
+      serves!(next)
+      b_serves!(ctx)
+    end
+
+    test "the lease lost during an operator's wait answers :not_open, ends the opening, and A " <>
+           "opens again",
+         %{a: a} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      _holder = hold!(a)
+      lease = lease_of(a)
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+      Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
+
+      past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+
+      {1, _} =
+        on_file(a, fn ->
+          Arca.Repo.update_all(Arca.Schemas.Lease, set: [lease_until: past])
+        end)
+
+      send(lease, :renew)
+
+      assert Task.await(closing, 10_000) == {:error, :not_open}
+      refute_received {:persisted, _state}
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :closed, instance: ^a}, 5_000
+      assert Gate.state(a) == :closed
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 15_000
+      assert next.id == a.id
+      refute next.activation == a.activation
+      serves!(next)
+      b_serves!(ctx)
+    end
+  end
+
+  # ── what an ended activation reaches ─────────────────────────────────
+
+  describe "after A closed and opened again" do
+    test "a ticket, a write and a timer of the ended activation are refused, and B served " <>
+           "throughout",
+         %{a: a, scheduler: scheduler, schedule: schedule} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      assert {:ok, _wake_at} = Instances.close(a.id, :idle, persist())
+      b_serves!(ctx)
+
+      next = request!(:a)
+      refute next.activation == a.activation
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: ^next}, 10_000
+
+      assert {:error, :closed} = Gate.admit(a)
+      assert {:error, :instance_closed} = write_read!(a, "late")
+      refute probe(next) == [["late"]]
+
+      # The timer A's ended opening armed, fired: nothing runs.
+      send(scheduler, {:fire, a, schedule})
+      assert {current, _armed_for, ^next} = timer(ctx, next)
+      assert is_integer(Process.read_timer(current))
+
+      assert %{rows: []} =
+               on_file(next, fn ->
+                 Arca.Repo.query!(
+                   "SELECT id FROM schedule_occurrences WHERE schedule_id = ?1",
+                   [schedule]
+                 )
+               end)
+
+      b_serves!(ctx)
+    end
+  end
+
+  describe "a request in flight during an operator's close" do
+    test "finishes its read before phase 2 stops the pools", %{a: a} = ctx do
+      test = self()
+
+      request =
+        spawn(fn ->
+          {:ok, ticket} = Gate.admit(a)
+          send(test, {:admitted, self()})
+
+          receive do
+            :go -> :ok
+          end
+
+          send(test, {:read, self(), write_read!(a, "in flight")})
+          Gate.release(ticket)
+        end)
+
+      on_exit(fn -> Process.exit(request, :kill) end)
+      assert_receive {:admitted, ^request}, 5_000
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+      Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
+      assert Process.alive?(request)
+      send(request, :go)
+
+      assert_receive {:read, ^request, read}, 5_000
+      assert read == [["in flight"]]
+      assert {:ok, %DateTime{}} = Task.await(closing, 15_000)
+      b_serves!(ctx)
+    end
+  end
+
+  # ── the server's stop ────────────────────────────────────────────────
+
+  describe "the server's stop" do
+    setup do
+      Prima.Test.Env.put_app_env(:sanctum, :proxy_trust, {:cidrs, ["127.0.0.1"]})
+
+      Prima.Test.Env.put_app_env(:cyfr, Endpoint,
+        adapter: CyfrWeb.Ingress,
+        http: [ip: {127, 0, 0, 1}, port: 0, startup_log: false],
+        proxy: [ip: {127, 0, 0, 1}, port: 0],
+        secret_key_base: String.duplicate("instances-close-", 4),
+        pubsub_server: Cyfr.PubSub,
+        check_origin: false,
+        server: true
+      )
+
+      start_supervised!(Endpoint)
+
+      {_, proxy, _, _} =
+        List.keyfind(Supervisor.which_children(Endpoint), CyfrWeb.Ingress.Proxy, 0)
+
+      [{_, server, _, _}] = Supervisor.which_children(proxy)
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
+      {:ok, proxy_port: port}
+    end
+
+    test "turns every gate closing: a LiveView connect is refused and a request answers 503 " <>
+           "with Retry-After: 5",
+         %{a: a, b: b, proxy_port: port} do
+      assert {"HTTP/1.1 200 OK", _headers, "served"} = answer(port, @hosts.a)
+      {connected, socket} = socket!(:a)
+      assert {:ok, %Phoenix.Socket{}} = connected
+      Process.exit(socket, :kill)
+
+      assert Cyfr.Application.prep_stop(:state) == :state
+
+      assert Gate.state(a) == :closing
+      assert Gate.state(b) == :closing
+      assert :error = LiveSocket.connect(%{}, %Phoenix.Socket{}, connect_info(:a))
+
+      for host <- [@hosts.a, @hosts.b] do
+        assert {"HTTP/1.1 503 Service Unavailable", headers,
+                "This CYFR is resting. Try again in a moment."} = answer(port, host)
+
+        assert {"retry-after", "5"} in headers
+      end
+    end
+  end
+end
