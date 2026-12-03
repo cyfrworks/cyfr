@@ -474,7 +474,7 @@ defmodule PrismWeb.ProgramsLive do
 
   # A row's call answered (`call/5`). Only the node's shutdown stops one
   # (`run_to_end/1`).
-  def handle_info({:called, tag, call, outcome}, socket),
+  def handle_info({:call, tag, call, outcome}, socket),
     do:
       CyfrWeb.ContextGuard.deliver(
         assign(socket, :working, nil),
@@ -512,7 +512,7 @@ defmodule PrismWeb.ProgramsLive do
                {result, servers(ctx), expand && detail(ctx, expand)}
              end)
 
-           send(page, {:called, tag, call, outcome})
+           send(page, {:call, tag, call, outcome})
          end) do
       {:ok, _task} -> assign(socket, :working, working)
       {:error, reason} -> called(socket, call, {:error, reason})
