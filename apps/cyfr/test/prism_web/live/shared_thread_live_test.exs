@@ -253,6 +253,34 @@ defmodule PrismWeb.SharedThreadLiveTest do
     Cyfr.Test.Sandbox.end_views()
   end
 
+  # The add runs to its end past its pane, as work of the CYFR's opening:
+  # while the CYFR closes it runs nothing, and the pane says why.
+  test "adding someone while the CYFR closes asks nothing and says the CYFR is resting",
+       %{conn: conn, alice: alice, thread: thread} do
+    test = self()
+
+    RegistryStub.start!(fn %{method: "GET", path: "/v1/handles/" <> _} ->
+      send(test, :asked)
+      RegistryStub.refusal(:handle_not_found)
+    end)
+
+    pane = open!(conn, alice, thread.id)
+    instance = Arca.Test.SuiteBoot.instance()
+
+    # The gate is the suite's opening's: it admits again after the test.
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    pane |> form("#shared-add", %{"person" => "@resting-name"}) |> render_submit()
+    render_async(pane, 5_000)
+
+    assert :sys.get_state(pane.pid).socket.assigns.flash["error"] ==
+             "This CYFR is resting. Try again in a moment."
+
+    refute_received :asked
+    Cyfr.Test.Sandbox.end_views()
+  end
+
   test "the header lists the people and invitations, and any of them adds by name, removes, withdraws, renames and makes an invitation link",
        %{conn: conn, alice: alice, bob: bob, thread: thread} do
     carol = test_user()

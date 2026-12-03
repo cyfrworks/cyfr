@@ -318,7 +318,7 @@ defmodule PrismWeb.EntryLive do
 
   def handle_async(:run, {:ok, _let_go}, socket), do: {:noreply, socket}
 
-  # Only the node's shutdown stops a run (`run_to_end/1`).
+  # Only the node's shutdown stops a run (`run_to_end/2`).
   def handle_async(:run, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # The run, off the event and run to its end: the task is the run's
@@ -335,7 +335,9 @@ defmodule PrismWeb.EntryLive do
     |> assign(running: true, run_for: run_for, run: nil, run_error: nil)
     |> start_async(
       :run,
-      fn -> {tag, run_for, run_to_end(fn -> call_tool(ctx, "execution/run", args) end)} end,
+      fn ->
+        {tag, run_for, run_to_end(ctx.instance, fn -> call_tool(ctx, "execution/run", args) end)}
+      end,
       supervisor: Prism.TaskSupervisor
     )
   end

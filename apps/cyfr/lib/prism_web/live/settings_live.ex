@@ -550,7 +550,7 @@ defmodule PrismWeb.SettingsLive do
         Prima.LoggerContext.restore(logger_metadata)
 
         result =
-          PrismWeb.Ops.run_to_end(fn ->
+          PrismWeb.Ops.run_to_end(ctx.instance, fn ->
             call_tool(ctx, "mcp_servers/remove_disk", args, repeat)
           end)
 

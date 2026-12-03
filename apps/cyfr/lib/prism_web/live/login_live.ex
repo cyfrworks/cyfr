@@ -269,7 +269,7 @@ defmodule PrismWeb.LoginLive do
   def handle_async(:answer, {:ok, outcome}, socket),
     do: {:noreply, socket |> assign(:checking, false) |> answered(outcome)}
 
-  # Only the server stopping ends it (`run_to_end/1`).
+  # Only the server stopping ends it (`run_to_end/2`).
   def handle_async(:answer, {:exit, reason}, socket) do
     Logger.warning("[LoginLive] an answer's check exited: " <> Prima.LoggerContext.shape(reason))
     {:noreply, socket |> assign(:checking, false) |> assign(:error, @unavailable)}
@@ -282,7 +282,7 @@ defmodule PrismWeb.LoginLive do
   # check begins, is bound to this browser and names whose answer it must
   # be. A registry signature it carries is completed in the same call
   # (`registered/2`), under the session the request was bound to. It runs
-  # to its end whether or not the page is still there (`run_to_end/1`):
+  # to its end whether or not the page is still there (`run_to_end/2`):
   # the request is spent when the check begins, so everything it asked
   # for is done here or not at all. Stopped in flight, a mint the registry
   # made would be a live token this CYFR never stored, which the registry
@@ -297,7 +297,9 @@ defmodule PrismWeb.LoginLive do
       socket,
       :answer,
       fn ->
-        run_to_end(fn -> checked(instance, answer, bindings, user_agent, entry, peer) end)
+        run_to_end(instance, fn ->
+          checked(instance, answer, bindings, user_agent, entry, peer)
+        end)
       end,
       supervisor: Prism.TaskSupervisor
     )

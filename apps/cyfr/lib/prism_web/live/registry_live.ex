@@ -39,7 +39,7 @@ defmodule PrismWeb.RegistryLive do
   read is one per namespace, and the browser gives up on an event it
   waits on for 30 seconds. A change is sent once, its button says so
   until the registry answers, and it runs to its end if the person
-  leaves (`PrismWeb.Ops.run_to_end/1`); a read in flight is replaced by
+  leaves (`PrismWeb.Ops.run_to_end/2`); a read in flight is replaced by
   the next.
   """
 
@@ -346,7 +346,7 @@ defmodule PrismWeb.RegistryLive do
   def handle_async(:managed, {:ok, {tag, slug, managed}}, socket),
     do: CyfrWeb.ContextGuard.deliver(socket, tag, &{:noreply, managed(&1, slug, managed)})
 
-  # Only the node's shutdown stops an act (`run_to_end/1`); a read is
+  # Only the node's shutdown stops an act (`run_to_end/2`); a read is
   # stopped only by the next one.
   def handle_async(_name, {:exit, _reason}, socket), do: {:noreply, socket}
 
@@ -359,7 +359,9 @@ defmodule PrismWeb.RegistryLive do
     |> assign(:acting, reference)
     |> start_async(
       :act,
-      fn -> {tag, act, reference, run_to_end(fn -> call_tool(ctx, tool, args) end)} end,
+      fn ->
+        {tag, act, reference, run_to_end(ctx.instance, fn -> call_tool(ctx, tool, args) end)}
+      end,
       supervisor: Prism.TaskSupervisor
     )
   end

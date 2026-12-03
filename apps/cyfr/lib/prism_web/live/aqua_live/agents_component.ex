@@ -181,7 +181,8 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
 
   # Installing a model reagent is an OCI fetch that can take seconds, so it
   # runs as a supervised task and answers into the page's mailbox — never
-  # inline in the click, which would hold the LiveView.
+  # inline in the click, which would hold the LiveView. It runs to its end
+  # (`PrismWeb.Ops.run_to_end/2`).
   def handle_event("install_brain", %{"ref" => ref}, socket) when is_binary(ref) do
     CyfrWeb.ContextGuard.guard(socket, fn socket ->
       ctx = socket.assigns.context
@@ -193,7 +194,9 @@ defmodule PrismWeb.AquaLive.AgentsComponent do
         Prima.LoggerContext.restore(logger_metadata)
 
         result =
-          PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => ref})
+          PrismWeb.Ops.run_to_end(ctx.instance, fn ->
+            PrismWeb.Ops.call_tool(ctx, "entry/pull", %{"reference" => ref})
+          end)
 
         send(lv, {:brain_installed, tag, ref, result})
       end)
