@@ -8,8 +8,9 @@ defmodule Cyfr.Instances.Gate do
   piece of work the opening serves.
 
   A gate is `:open` from its start, once every check of its opening has
-  passed, and `:closing` while a close waits for its tickets. `:closed` is
-  final: the opening has ended, and the next opening of the same CYFR has
+  passed, and `:closing` while a close waits for its tickets
+  (`begin_close/1`): a close that fails before it commits opens it again
+  (`reopen/1`). `:closed` is final: the opening has ended, and the next opening of the same CYFR has
   a gate of its own under a new activation. A gate that is gone is closed
   too, and its opening stops it before any other piece. Its state is the
   value it registers beside its key (`Cyfr.Instances.Registry`), so
@@ -116,6 +117,35 @@ defmodule Cyfr.Instances.Gate do
     :exit, _gone -> :ok
   end
 
+  @doc """
+  Turn `instance`'s gate `:closing` and answer how many tickets it has out
+  at that turn. The turn and the count are one step of the gate's own
+  process, so no ticket is issued after the count: an admission that
+  reached the gate first is counted, any later one is refused `:closing`.
+  A gate already closing answers `{:error, :closing}`; one shut, gone or
+  of another activation `{:error, :closed}`.
+  """
+  @spec begin_close(Instance.t()) :: {:ok, non_neg_integer()} | {:error, :closing | :closed}
+  def begin_close(%Instance{} = instance), do: control(instance, :begin_close)
+
+  @doc """
+  Open `instance`'s closing gate again: the close failed before it
+  committed, and the opening serves as before. A gate that was shut, or is
+  gone, stays closed (`{:error, :closed}`); one already open is `:ok`.
+  """
+  @spec reopen(Instance.t()) :: :ok | {:error, :closed}
+  def reopen(%Instance{} = instance), do: control(instance, :reopen)
+
+  # No deadline, as `shut/1`: the answer reports the gate's own state.
+  defp control(instance, request) do
+    case gate(instance) do
+      {:ok, pid, _state} -> GenServer.call(pid, request, :infinity)
+      :error -> {:error, :closed}
+    end
+  catch
+    :exit, _gone -> {:error, :closed}
+  end
+
   @doc "How many tickets `instance`'s gate has out."
   @spec tickets(Instance.t()) :: non_neg_integer()
   def tickets(%Instance{} = instance) do
@@ -176,6 +206,20 @@ defmodule Cyfr.Instances.Gate do
   def handle_call(:tickets, _from, state), do: {:reply, map_size(state.tickets), state}
 
   def handle_call(:shut, _from, state), do: {:reply, :ok, put_state(state, :closed)}
+
+  def handle_call(:begin_close, _from, %{state: :open} = state),
+    do: {:reply, {:ok, map_size(state.tickets)}, put_state(state, :closing)}
+
+  def handle_call(:begin_close, _from, %{state: :closing} = state),
+    do: {:reply, {:error, :closing}, state}
+
+  def handle_call(:begin_close, _from, state), do: {:reply, {:error, :closed}, state}
+
+  def handle_call(:reopen, _from, %{state: :closing} = state),
+    do: {:reply, :ok, put_state(state, :open)}
+
+  def handle_call(:reopen, _from, %{state: :open} = state), do: {:reply, :ok, state}
+  def handle_call(:reopen, _from, state), do: {:reply, {:error, :closed}, state}
 
   @impl true
   def handle_cast({:release, ref}, state) do
