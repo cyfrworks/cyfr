@@ -139,6 +139,7 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
 
       render_hook(login_a, "account_answer", %{"answer" => answer})
       assert {"/auth/passkey/complete/" <> _ticket, _flash} = assert_redirect(login_a, 5_000)
+      settled!()
     end
   end
 
@@ -867,6 +868,26 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
     after
       0 -> ids
     end
+  end
+
+  # No athanor of A's or B's is being filled. Each person admitted here
+  # asks for their own athanor's fill; its local half runs in the request
+  # and fails there in a suite with no seed bundle, starting nothing more,
+  # but a fill that did go on would outlive the case and write into B's
+  # folder and file under the next test.
+  defp settled! do
+    Prima.Test.Wait.wait_until(fn -> filling() == [] end, 5_000, "no athanor of A or B filling")
+  end
+
+  defp filling do
+    for instance <- [Instances.a(), Instances.b()],
+        id <-
+          Arca.Instance.bind(instance, fn ->
+            Arca.Repo.all(from(a in Arca.Schemas.Athanor, select: a.id))
+          end),
+        ctx = %{Sanctum.TestContext.local() | instance: instance, athanor_id: id},
+        Sanctum.Provisioning.status(ctx) == :filling,
+        do: id
   end
 
   # The test athanor marked provisioned in `instance`'s file.
