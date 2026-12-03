@@ -1424,6 +1424,28 @@ defmodule Cyfr.BoundariesTest do
       end
     end
 
+    test "a core mix.exs that declares the FSL zone in any other form is reported" do
+      zone = Boundaries.fsl_zone()
+
+      for row <- Boundaries.applications(),
+          form <- [
+            ~s({:#{zone.app}, path: "../#{zone.app}"}),
+            ~s({ :#{zone.app}, path: "../#{zone.app}", only: :prod }),
+            ~s({:#{zone.app}, git: "https://example.test/#{zone.app}.git"}),
+            ~s({:#{zone.app}, "~> 1.0"})
+          ] do
+        source = root() |> Path.join("apps/#{row.app}/mix.exs") |> mix_source()
+        planted = Regex.replace(~r/defp deps do\s*\[/, source, "\\0#{form},", global: false)
+
+        refute planted == source, "the plant found no deps list in apps/#{row.app}/mix.exs"
+
+        assert Boundaries.declaration_violations(row.app, planted) == [
+                 "apps/#{row.app}/mix.exs declares :enterprise, which the catalog's row does not"
+               ],
+               "#{form} in apps/#{row.app}/mix.exs passed"
+      end
+    end
+
     test "a surface that widens is reported against its row" do
       row =
         Enum.find(

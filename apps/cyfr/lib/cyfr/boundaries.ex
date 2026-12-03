@@ -272,15 +272,23 @@ defmodule Cyfr.Boundaries do
   @doc """
   The umbrella dependencies `source`, the text of `app`'s `mix.exs`,
   declares against the catalog's row, each one more or one less rendered
-  as a violation naming `app`.
+  as a violation naming `app`. The FSL zone's application counts as
+  declared whatever its options say (`in_umbrella:`, `path:` or any
+  other), so no form of the dependency reaches the core.
   """
   @spec declaration_violations(atom(), String.t()) :: [String.t()]
   def declaration_violations(app, source) when is_binary(source) do
-    declared =
+    zone = Atom.to_string(fsl_zone().app)
+
+    umbrella =
       ~r/\{:([a-z_0-9]+), in_umbrella: true/
       |> Regex.scan(source, capture: :all_but_first)
       |> List.flatten()
-      |> Enum.uniq()
+
+    declared =
+      if Regex.match?(~r/\{\s*:#{zone}\s*,/, source),
+        do: Enum.uniq([zone | umbrella]),
+        else: Enum.uniq(umbrella)
 
     expected = Enum.map(application!(app).umbrella_deps, &Atom.to_string/1)
 
