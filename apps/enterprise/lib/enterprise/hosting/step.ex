@@ -13,7 +13,8 @@ defmodule Enterprise.Hosting.Step do
   every other build, a release among them, reads nothing and does nothing.
 
   Steps: `:create_row`, `:create_secrets`, `:create_file`, `:remove_row`,
-  `:remove_closed`, `:remove_disks`, `:remove_places`, `:close_persisted`.
+  `:remove_closed`, `:remove_disks`, `:remove_places`, `:close_persisted`,
+  and `:recover_row`, reached by recovery before each row it recovers.
   """
 
   require Prima.TestSeam
@@ -26,7 +27,8 @@ defmodule Enterprise.Hosting.Step do
     :remove_closed,
     :remove_disks,
     :remove_places,
-    :close_persisted
+    :close_persisted,
+    :recover_row
   ]
 
   @type step ::
@@ -38,6 +40,7 @@ defmodule Enterprise.Hosting.Step do
           | :remove_disks
           | :remove_places
           | :close_persisted
+          | :recover_row
 
   # The test's functions by step, a test-run key of no CYFR.
   @key {__MODULE__, :hook}

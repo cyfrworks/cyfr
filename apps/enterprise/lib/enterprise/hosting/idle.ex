@@ -35,6 +35,10 @@ defmodule Enterprise.Hosting.Idle do
   """
   @spec sweep(integer()) :: [{Prima.Instance.id(), term()}]
   def sweep(now_ms) when is_integer(now_ms) do
+    # First an ended opening the index never heard of: its row turns
+    # `closed` and due, so the Waker opens it again.
+    :ok = Index.reconcile()
+
     for %Row{id: id, state: :open} <- Index.rows(),
         {:ok, instance} <- [Cyfr.Instances.fetch(id)],
         since <- [Gate.idle_since(instance)],

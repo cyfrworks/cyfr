@@ -127,4 +127,32 @@ defmodule Enterprise.Hosting.IdleTest do
     assert_receive {:connected, {:ok, %Prima.Instance{}}}, 5_000
     pid
   end
+
+  test "an opening whose owner was killed outright is closed and due within a tick" do
+    :ok = Index.subscribe()
+    killed = Hosted.opened!("alpha")
+    id = killed.id
+    {:ok, owner, _footprint} = Cyfr.Instances.Registry.lookup({:owner, id})
+    ref = Process.monitor(owner)
+    Process.exit(owner, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^owner, :killed}, 5_000
+
+    Prima.Test.Wait.wait_until(
+      fn -> Cyfr.Instances.fetch(id) == :error end,
+      10_000,
+      "the killed owner's opening gone"
+    )
+
+    # No `:closed` was published: the row still says open.
+    assert {:ok, %Row{state: :open}} = Index.fetch(id)
+
+    before = DateTime.utc_now()
+    assert Idle.sweep(System.monotonic_time(:millisecond)) == []
+
+    assert_receive {Index, :changed, %Row{id: ^id, state: :closed, wake_at: %DateTime{} = due}},
+                   5_000
+
+    assert DateTime.compare(due, before) != :lt
+    assert DateTime.compare(due, DateTime.utc_now()) != :gt
+  end
 end

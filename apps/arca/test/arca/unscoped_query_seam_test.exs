@@ -882,9 +882,11 @@ defmodule Arca.UnscopedQuerySeamTest do
         "issuer; it names at most a shared thread, which no athanor holds"
   }
 
+  # The core's tables are Arca's schemas; an application outside the core
+  # that keeps a store of its own classifies its schemas itself.
   test "every schema without an athanor column is classified" do
     schemas =
-      for path <- sources(),
+      for path <- Prima.Test.SourceTree.files!(Path.join([@root, "apps/arca/lib", "**/*.ex"])),
           source = Prima.Test.SourceTree.read(path),
           source =~ ~r/^\s*schema "/m,
           not (source =~ ~r/^\s*(field :athanor_id|belongs_to :athanor)\b/m),

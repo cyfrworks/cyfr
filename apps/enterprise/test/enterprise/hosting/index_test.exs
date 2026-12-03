@@ -322,13 +322,16 @@ defmodule Enterprise.Hosting.IndexTest do
     assert Index.release_open(closed.id) == :ok
   end
 
-  test "a row loaded at a start is claimable once that start's recovery has run" do
+  test "a row loaded at a start is claimable once that start's recovery has run, and its " <>
+         "recovery is published" do
     row = row_in(:closed)
     :ok = Hosting.make_file!(row.id)
     :ok = Hosting.restart!()
     recovered!()
 
     assert Index.recovered?(row.id)
+    # Heard as a change, so the Waker opens a row that was due while held.
+    assert_receive {Index, :changed, ^row}, 5_000
     assert Index.claim_open(row.id) == {:ok, row}
   end
 

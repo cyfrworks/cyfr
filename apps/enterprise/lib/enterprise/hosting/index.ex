@@ -218,7 +218,9 @@ defmodule Enterprise.Hosting.Index do
           {:ok, Row.t()}
           | {:error, :not_found | {:not_allowed, Row.state(), Row.state()} | :opening}
   def transition(id, to, changes \\ []) when is_binary(id) and is_list(changes) do
-    unless to in Row.states(), do: raise(ArgumentError, "#{inspect(to)} is not a row's state")
+    unless to in Row.states(),
+      do: raise(ArgumentError, "#{Prima.LoggerContext.shape(to)} is not a row's state")
+
     GenServer.call(__MODULE__, {:transition, id, to, changes(changes)})
   end
 
@@ -226,7 +228,19 @@ defmodule Enterprise.Hosting.Index do
   @spec delete(Prima.Instance.id()) :: :ok | {:error, :not_found | {:not_allowed, Row.state()}}
   def delete(id) when is_binary(id), do: GenServer.call(__MODULE__, {:delete, id})
 
-  @doc "Record that the row of `id` has been through recovery at this start."
+  @doc """
+  Bring every row to the live openings, as the index's start does: an
+  opening that ended with no `:closed` heard (its owner killed outright)
+  leaves its row `open`, and this turns it `closed` and due now.
+  `Enterprise.Hosting.Idle` asks it at each tick.
+  """
+  @spec reconcile() :: :ok
+  def reconcile, do: GenServer.call(__MODULE__, :reconcile)
+
+  @doc """
+  Record that the row of `id` has been through recovery at this start,
+  published as a change so the Waker opens a row that is due.
+  """
   @spec mark_recovered(Prima.Instance.id()) :: :ok
   def mark_recovered(id) when is_binary(id), do: GenServer.call(__MODULE__, {:mark_recovered, id})
 
@@ -283,7 +297,8 @@ defmodule Enterprise.Hosting.Index do
         {:operation, operation}
 
       other ->
-        raise ArgumentError, "not a change a transition takes: #{inspect(other)}"
+        raise ArgumentError,
+              "not a change a transition takes: #{Prima.LoggerContext.shape(other)}"
     end)
   end
 
@@ -309,20 +324,21 @@ defmodule Enterprise.Hosting.Index do
     for [host, id] <- Repo.query!("SELECT host, cyfr_id FROM addresses").rows,
         do: :ets.insert(@hosts, {host, id})
 
-    reconcile()
+    bring_to_live()
     :ets.insert(@rows, {:ready})
     {:ok, %{claims: %{}, waiters: %{}}}
   end
 
   # An index that starts again while the BEAM runs has missed the events
-  # of its downtime, so the rows are first brought to the live openings as
-  # those events would have brought them: a live CYFR's `closed` or
-  # `closing` row whose gate is open is `open`, an `open` row with no live
-  # opening ended on its own and is due now, and a `closing` row with none
-  # closed with the wake its `persist` stored. A close still under way is
-  # left to its own events. Events queued since the subscription are
-  # applied after this, along the same edges.
-  defp reconcile do
+  # of its downtime, and an owner killed outright publishes no `:closed`,
+  # so the rows are brought to the live openings, at the start and at
+  # each of Idle's ticks, as those events would have brought them: a live
+  # CYFR's `closed` or `closing` row whose gate is open is `open`, an
+  # `open` row with no live opening ended on its own and is due now, and a
+  # `closing` row with none closed with the wake its `persist` stored. A
+  # close still under way is left to its own events. Events queued since
+  # the subscription are applied after this, along the same edges.
+  defp bring_to_live do
     gates = Map.new(Cyfr.Instances.open_instances(), &{&1.id, Cyfr.Instances.Gate.state(&1)})
 
     for {id, %Row{state: from} = row, _recovered?} <- :ets.tab2list(@rows),
@@ -436,12 +452,14 @@ defmodule Enterprise.Hosting.Index do
 
   def handle_call({:mark_recovered, id}, _from, state) do
     case lookup(@rows, id) do
-      [{^id, row, _recovered?}] -> :ets.insert(@rows, {id, row, true})
+      [{^id, row, _recovered?}] -> put(row, true)
       [] -> :ok
     end
 
     {:reply, :ok, state}
   end
+
+  def handle_call(:reconcile, _from, state), do: {:reply, bring_to_live(), state}
 
   def handle_call({:claim_open, id}, {caller, _tag}, state) do
     case lookup(@rows, id) do

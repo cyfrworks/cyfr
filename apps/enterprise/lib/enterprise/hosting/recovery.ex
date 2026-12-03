@@ -46,6 +46,8 @@ defmodule Enterprise.Hosting.Recovery do
   @spec run() :: :ok
   def run do
     Enum.each(Index.rows(), fn %Row{id: id} = row ->
+      :ok = Enterprise.Hosting.Step.reached(:recover_row)
+
       case recovered(row) do
         :ok -> :ok
         {:error, reason} -> failed(row, reason)

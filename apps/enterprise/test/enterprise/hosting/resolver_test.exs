@@ -126,13 +126,24 @@ defmodule Enterprise.Hosting.ResolverTest do
     test "for a row not yet recovered at this start, its opening live too, and before the " <>
            "index has loaded" do
       a = Hosted.opened!("alpha")
+      test = self()
+
+      # Recovery held at its first row until the test has asked.
+      :ok =
+        Hosting.step!(:recover_row, fn _step ->
+          send(test, {:recovering, self()})
+          receive do: (:go -> :ok)
+        end)
+
       :ok = Hosting.restart!()
+      assert_receive {:recovering, recovery}, 5_000
       refute Index.recovered?(a.id)
       assert Cyfr.Instances.fetch(a.id) == {:ok, a}
       assert Resolver.acquire(Hosting.route("alpha")) == {:error, :unavailable}
 
       :ok = Index.mark_recovered(a.id)
       assert {:ok, ^a} = Resolver.acquire(Hosting.route("alpha"))
+      send(recovery, :go)
 
       :ok = stop_supervised!(Enterprise.Hosting.Supervisor)
       refute Index.ready?()
