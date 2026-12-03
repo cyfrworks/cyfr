@@ -460,13 +460,15 @@ def cyfr_controller(image):
         expect(canary not in stack.logs(), "the canary is not in Locus's log")
         expect(canary not in stack.cyfr_logs(), "the canary is not in cyfr's log")
 
-        # The owner as the service holds it, read before the controller dies.
+        # The owner as the service holds it (its athanor named under its
+        # CYFR, as cyfr sends it), read before the controller dies.
         server = json.loads([x for x in stack.rpc(
             '[instance] = Cyfr.Instances.open_instances(); '
             '%{rows: [[id, athanor, epoch]]} = Arca.Instance.bind(instance, fn -> Arca.Repo.query!('
             '"SELECT id, athanor_id, epoch FROM mcp_servers WHERE name = \'e2e-probe\'") end); '
             '{:ok, g} = with(:none <- Arca.ControlPlane.generation(instance), do: {:ok, 1}); '
-            'IO.puts("OWNER=" <> Jason.encode!(%{server: id, athanor: athanor, e: epoch, g: g}))'
+            'IO.puts("OWNER=" <> Jason.encode!(%{server: id, athanor: Prima.Instance.Wire.encode(instance, athanor), '
+            'e: epoch, g: g}))'
         ).splitlines() if x.startswith("OWNER=")][-1][len("OWNER="):])
         owner = {"athanor": server["athanor"], "server": server["server"], "e": server["e"]}
         _status, _health, boot = post(stack.base + ROUTES["health"], {"content-type": "application/json"},
