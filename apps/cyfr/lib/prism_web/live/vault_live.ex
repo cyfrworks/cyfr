@@ -347,8 +347,9 @@ defmodule PrismWeb.VaultLive do
         {:ok, _, socket} ->
           # What a brain listed under the old value says nothing of the
           # new one: the next page that shows the catalogue asks again.
-          with %{athanor_id: athanor_id} when is_binary(athanor_id) <- socket.assigns[:context],
-               do: PrismWeb.ModelCatalog.forget(athanor_id)
+          with %{instance: instance, athanor_id: athanor_id} when is_binary(athanor_id) <-
+                 socket.assigns[:context],
+               do: PrismWeb.ModelCatalog.forget(instance, athanor_id)
 
           {:noreply,
            socket

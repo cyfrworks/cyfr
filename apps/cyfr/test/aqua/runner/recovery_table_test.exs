@@ -241,7 +241,7 @@ defmodule Aqua.Runner.RecoveryTableTest do
     turn_id = turn.id
     me = self()
 
-    {:ok, _} = Registry.register(Aqua.RunnerRegistry, {:turn, turn_id}, nil)
+    {:ok, _} = Registry.register(Aqua.RunnerRegistry, {:turn, Instances.a().id, turn_id}, nil)
 
     assert {:ok, [{:held, %{id: ^turn_id}, ^me}]} = RecoveryTable.plan(ctx, turn.thread_id)
     assert {:ok, %{dispatch_state: "dispatched"}} = Tape.step(ctx, launch.id)

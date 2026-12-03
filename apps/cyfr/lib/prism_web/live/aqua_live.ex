@@ -366,7 +366,10 @@ defmodule PrismWeb.AquaLive do
   # again, which would ask the same brain a second time. A source was
   # consented.
   defp granted(socket, ref, source?) do
-    PrismWeb.ModelCatalog.forget(socket.assigns.context.athanor_id)
+    PrismWeb.ModelCatalog.forget(
+      socket.assigns.context.instance,
+      socket.assigns.context.athanor_id
+    )
 
     socket =
       if source?,
@@ -552,7 +555,11 @@ defmodule PrismWeb.AquaLive do
     socket =
       case result do
         {:ok, _} ->
-          PrismWeb.ModelCatalog.forget(socket.assigns.context.athanor_id)
+          PrismWeb.ModelCatalog.forget(
+            socket.assigns.context.instance,
+            socket.assigns.context.athanor_id
+          )
+
           put_flash(socket, :info, "Installed #{ref}.")
 
         {:error, reason} ->

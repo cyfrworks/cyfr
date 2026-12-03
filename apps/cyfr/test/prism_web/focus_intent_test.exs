@@ -50,8 +50,8 @@ defmodule PrismWeb.FocusIntentTest do
 
     # A kept catalogue: the pane must not spawn a model-listing run whose
     # writes outlive this test and lock the next one's setup out of SQLite.
-    :ok = PrismWeb.ModelCatalog.remember(athanor.id, %{"models" => %{}})
-    on_exit(fn -> PrismWeb.ModelCatalog.forget(athanor.id) end)
+    :ok = PrismWeb.ModelCatalog.remember(ctx.instance, athanor.id, %{"models" => %{}})
+    on_exit(fn -> PrismWeb.ModelCatalog.forget(ctx.instance, athanor.id) end)
 
     {:ok, pane, _} =
       live_isolated(conn, PrismWeb.ThreadPaneLive,
