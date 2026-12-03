@@ -121,25 +121,6 @@ defmodule Enterprise.Test.Hosting do
   defp tree_spec(data_root, host_state),
     do: {@tree, data_root: data_root, host_state: host_state}
 
-  @doc """
-  Create a hosted CYFR at `https://<label>.hosting.test` through the
-  operator's command (`Enterprise.Hosting.Operator.create/2`), closed
-  unless `opts` says `open: true`. Its setup link is not answered.
-  """
-  @spec create!(String.t(), keyword()) :: %{id: String.t(), host: String.t(), origin: String.t()}
-  def create!(label, opts \\ []) when is_binary(label) and is_list(opts) do
-    host = host(label)
-    origin = "https://" <> host
-
-    {:ok, %{id: id}} =
-      apply(Enterprise.Hosting.Operator, :create, [
-        %{address: origin},
-        Keyword.put_new(opts, :open, false)
-      ])
-
-    %{id: id, host: host, origin: origin}
-  end
-
   @doc "The proxy listener's route to `https://<label>.hosting.test`."
   @spec route(String.t()) :: Route.t()
   def route(label) when is_binary(label), do: Route.new(:proxy, host(label))

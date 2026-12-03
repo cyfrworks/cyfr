@@ -20,7 +20,7 @@ defmodule Enterprise.Hosting.OperatorTest do
   import Prima.Test.Wait
 
   alias Enterprise.Hosting.{Index, Layout, Operations, Operator}
-  alias Enterprise.Test.Hosting
+  alias Enterprise.Test.{Hosted, Hosting}
 
   setup do
     Hosting.start!()
@@ -106,14 +106,14 @@ defmodule Enterprise.Hosting.OperatorTest do
     end
 
     test "refuses a second address of one host, ports apart or not, making nothing" do
-      %{id: _a} = Hosting.create!("a")
+      %{id: _a} = Hosted.closed!("a")
 
       for address <- ["https://a.hosting.test", "https://a.hosting.test:8443"] do
         assert Operator.create(%{address: address}, open: false) ==
                  {:error, {:address_taken, "a.hosting.test"}}
       end
 
-      %{id: _b} = Hosting.create!("b")
+      %{id: _b} = Hosted.closed!("b")
 
       assert Operator.create(%{address: "https://b.hosting.test:8443"}, open: false) ==
                {:error, {:address_taken, "b.hosting.test"}}

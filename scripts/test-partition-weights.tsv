@@ -692,6 +692,7 @@
 3.1	apps/cyfr/test/sanctum/webhook_test.exs
 0.0	apps/cyfr/test/sanctum_test.exs
 0.0	apps/enterprise/test/enterprise/hosting/config_provider_test.exs
+30.6	apps/enterprise/test/enterprise/hosting/crash_test.exs
 1.7	apps/enterprise/test/enterprise/hosting/idle_test.exs
 1.6	apps/enterprise/test/enterprise/hosting/index_test.exs
 0.0	apps/enterprise/test/enterprise/hosting/layout_test.exs
@@ -700,6 +701,7 @@
 2.6	apps/enterprise/test/enterprise/hosting/recovery_test.exs
 37.1	apps/enterprise/test/enterprise/hosting/removal_test.exs
 4.9	apps/enterprise/test/enterprise/hosting/resolver_test.exs
+1.0	apps/enterprise/test/enterprise/hosting/two_cyfrs_test.exs
 18.3	apps/enterprise/test/enterprise/hosting/waker_test.exs
 1.1	apps/enterprise/test/enterprise/test_hosting_test.exs
 0.0	apps/prima/test/prima/actor_test.exs

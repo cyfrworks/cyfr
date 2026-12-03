@@ -19,7 +19,7 @@ defmodule Enterprise.Hosting.RemovalTest do
   alias Cyfr.HostState
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Enterprise.Hosting.{Index, Layout, Operations, Operator}
-  alias Enterprise.Test.Hosting
+  alias Enterprise.Test.{Hosted, Hosting}
   alias Prima.Instance.Wire
 
   @root :crypto.strong_rand_bytes(32)
@@ -39,8 +39,8 @@ defmodule Enterprise.Hosting.RemovalTest do
     assert_receive {:control, "hello", _hello, %{boot: "-"}}, 2_000
     assert_receive {:control, "reconcile", %{"keep" => []}, _fields}, 2_000
 
-    a = Hosting.create!("a")
-    b = Hosting.create!("b")
+    a = Hosted.closed!("a")
+    b = Hosted.closed!("b")
 
     # The same local athanors in both ledgers; A's second names a person
     # whose row A's file does not hold.
