@@ -25,8 +25,14 @@ defmodule Opus.TwoCyfrsTest do
     {:ok, b: Instances.open_b!()}
   end
 
-  setup %{b: b} do
+  setup %{b: b} = context do
     Arca.Cache.init()
+
+    # Registered before the owners, so it runs once `checkout!/1`'s stop of
+    # the test's work has run: no run a scheduler started is left.
+    if context[:runs_checked],
+      do: on_exit(fn -> assert Task.Supervisor.children(Opus.Schedules.TaskSupervisor) == [] end)
+
     _owners = Instances.checkout!()
     {:ok, a: Instances.a(), b: b}
   end
@@ -461,15 +467,13 @@ defmodule Opus.TwoCyfrsTest do
       assert is_integer(Process.read_timer(current))
     end
 
-    # B's scheduler holds a run in flight of occurrence X; A's own X was
-    # claimed by an opening long gone and never invoked.
-    @tag capture_log: true
-    test "a run in flight of the other CYFR's occurrence leaves this CYFR's of the same id to its pass",
-         %{a: a, b: b, schedule: schedule, scheduler: scheduler} do
+    # An occurrence of `schedule` in `instance`'s file, claimed by an
+    # opening long gone and never invoked: a recovery pass re-runs it.
+    defp abandoned!(instance, schedule) do
       occurrence = "occ_two_cyfrs_#{System.unique_integer([:positive])}"
 
-      Arca.Instance.bind(a, fn ->
-        {:ok, row} = CronSchedule.get_for_daemon(a, schedule)
+      Arca.Instance.bind(instance, fn ->
+        {:ok, row} = CronSchedule.get_for_daemon(instance, schedule)
 
         Arca.Repo.insert!(%Arca.Schemas.ScheduleOccurrence{
           id: occurrence,
@@ -481,6 +485,16 @@ defmodule Opus.TwoCyfrsTest do
           claimed_at: Arca.ServerMetaStorage.now!()
         })
       end)
+
+      occurrence
+    end
+
+    # B's scheduler holds a run in flight of occurrence X; A's own X was
+    # claimed by an opening long gone and never invoked.
+    @tag capture_log: true
+    test "a run in flight of the other CYFR's occurrence leaves this CYFR's of the same id to its pass",
+         %{a: a, b: b, schedule: schedule, scheduler: scheduler} do
+      occurrence = abandoned!(a, schedule)
 
       in_b = %{
         schedule_id: schedule,
@@ -503,6 +517,38 @@ defmodule Opus.TwoCyfrsTest do
                Arca.Instance.bind(a, fn ->
                  Arca.Repo.get!(Arca.Schemas.ScheduleOccurrence, occurrence)
                end)
+    end
+
+    # The re-run of A's abandoned occurrence is held as it fires, inside its
+    # own process, and never let go: it is still running when the case ends.
+    @tag capture_log: true
+    @tag :runs_checked
+    test "a re-run still running as its case ends is stopped before the CYFRs' owners go",
+         %{a: a, schedule: schedule, scheduler: scheduler} do
+      occurrence = abandoned!(a, schedule)
+      test = self()
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:cyfr, :schedules, :fired],
+          fn _event, _measurements, metadata, _config ->
+            if metadata.occurrence_id == occurrence do
+              send(test, {:held, self()})
+              receive do: (:never -> :ok)
+            end
+          end,
+          nil
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      :sys.replace_state(scheduler, &%{&1 | recovery_for: MapSet.new([a.id])})
+      send(scheduler, :recover_occurrences)
+
+      assert_receive {:held, run}, 10_000
+      assert run in Task.Supervisor.children(Opus.Schedules.TaskSupervisor)
     end
 
     # B's started occurrence X was first seen lapsed long ago; A's X of the

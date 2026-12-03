@@ -207,12 +207,16 @@ defmodule Cyfr.Test.Sandbox do
 
   @doc """
   Register, as the next `on_exit` to run, the stop of every child of the
-  supervisors a test's work runs on. For sync tests only.
+  supervisors a test's work runs on. For sync tests only. `spare` names
+  processes the test started that are not its work and must outlive the
+  stop, beside what `setup!/1` spares: the sandbox owners a test of two
+  CYFRs checks out (`Cyfr.Test.Instances.checkout!/1`, which registers
+  this for them).
   """
-  @spec stop_work_on_exit() :: :ok
-  def stop_work_on_exit do
+  @spec stop_work_on_exit([pid()]) :: :ok
+  def stop_work_on_exit(spare \\ []) when is_list(spare) do
     test = self()
-    spared = Process.get(@spared, [])
+    spared = Process.get(@spared, []) ++ spare
     ExUnit.Callbacks.on_exit(fn -> stop_work(test, spared) end)
   end
 

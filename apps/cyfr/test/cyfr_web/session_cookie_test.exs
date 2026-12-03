@@ -29,7 +29,7 @@ defmodule CyfrWeb.SessionCookieTest do
 
     # B's own person and their session at B's browser address: the token
     # whose hash B holds.
-    person = person!(b)
+    person = Instances.owner!(b)
 
     ctx =
       Sanctum.Context.build(
@@ -73,40 +73,6 @@ defmodule CyfrWeb.SessionCookieTest do
 
     assert {:ok, %Sanctum.Context{}} =
              Sanctum.Session.load_by_hash(b, Sanctum.Session.token_hash(token))
-  end
-
-  # The test athanor's owner in B's own file (B is seeded with A's local
-  # ids), with their account's identity row, as `Sanctum.TestContext.owner!/0`
-  # makes them in A: a session whose holder has none is refused.
-  defp person!(b) do
-    id = Arca.Test.Actor.owner_id()
-
-    person =
-      case Sanctum.Tenancy.Users.get(b, id) do
-        {:ok, person} ->
-          person
-
-        {:error, :not_found} ->
-          now = DateTime.utc_now()
-
-          {:ok, person} =
-            Arca.Instance.bind(b, fn ->
-              Arca.Test.People.mint(Prima.Actor.system(b), %{
-                id: id,
-                namespace: Sanctum.TestContext.local().namespace,
-                prefs: "{}",
-                first_seen_at: now,
-                last_seen_at: now,
-                created_at: now,
-                updated_at: now
-              })
-            end)
-
-          person
-      end
-
-    _account = Arca.Instance.bind(b, fn -> Sanctum.TestContext.account!(id, instance: b) end)
-    person
   end
 
   # The session cookie `instance`'s sign-in writes for `token`, signed as
