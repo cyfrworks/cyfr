@@ -1684,6 +1684,86 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "an opening ended while the scheduler loads it" do
+    # The scheduler every CYFR shares reads an opening's rows when it
+    # opens; an opening that ends part-way through that read is that
+    # opening closed, and the scheduler goes on.
+    test "leaves the scheduler the same process and B's timers as they were, and A's next " <>
+           "opening loads its schedules",
+         %{a: a, b: b, a_description: a_description, scheduler: scheduler} = ctx do
+      :ok = close!(a.id)
+      b_timers = timers_of(scheduler, b)
+
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_during_load/4, %{
+          handler: handler,
+          scheduler: scheduler,
+          id: a.id,
+          test: self()
+        })
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert {:ok, opened} = Instances.open(a_description, restart: :temporary)
+      assert_receive {:ended_during_load, ^opened}, 10_000
+
+      # The scheduler has handled the opening past its ended read.
+      _ = :sys.get_state(scheduler)
+      assert Process.whereis(Scheduler) == scheduler
+      assert timers_of(scheduler, b) == b_timers
+
+      assert {:ok, next} = Instances.open(a_description, restart: :temporary)
+
+      Wait.wait_until(
+        fn -> match?({_timer, _armed_for, ^next}, timer(ctx, next)) end,
+        5_000,
+        "A's schedule armed for its next opening"
+      )
+
+      assert Process.whereis(Scheduler) == scheduler
+      assert timers_of(scheduler, b) == b_timers
+      b_serves!(ctx)
+    end
+  end
+
+  # Every timer the scheduler holds for `instance`'s CYFR, whole.
+  defp timers_of(scheduler, %Instance{id: id}),
+    do: Map.filter(:sys.get_state(scheduler).timers, fn {{cyfr, _id}, _timer} -> cyfr == id end)
+
+  @doc false
+  # In the scheduler, at its first read of A's occurrences under an
+  # opening of A: that opening's owner is killed and its pools are gone
+  # before the read returns, so the same recovery's next read meets an
+  # ended opening's pool.
+  def end_during_load(_event, _measurements, %{source: "schedule_occurrences"}, config) do
+    with true <- self() == config.scheduler,
+         {:ok, %Instance{id: id} = instance, _role} when id == config.id <-
+           Arca.Instance.binding() do
+      :telemetry.detach(config.handler)
+      {:ok, owner, _footprint} = Openings.lookup({:owner, id})
+      ref = Process.monitor(owner)
+      Process.exit(owner, :kill)
+
+      receive do
+        {:DOWN, ^ref, :process, ^owner, _reason} -> :ok
+      end
+
+      Wait.wait_until(
+        fn -> not Arca.Instance.open?(instance) end,
+        5_000,
+        "A's pools gone"
+      )
+
+      send(config.test, {:ended_during_load, instance})
+    end
+
+    :ok
+  end
+
+  def end_during_load(_event, _measurements, _metadata, _config), do: :ok
+
   describe "an opening with restart: :temporary" do
     # A hosting application's opening: the owners' supervisor never opens
     # it again, so a CYFR whose opening keeps ending spends none of the
@@ -1700,15 +1780,6 @@ defmodule Cyfr.InstancesCloseTest do
         refute opened.activation == a.activation
         # A caller with the default joins that opening and gets its answer.
         assert Instances.open(a_description) == {:ok, opened}
-
-        # The scheduler has armed this opening's timer: an opening killed
-        # while the shared scheduler still loads its schedules is another
-        # case than this one's.
-        Wait.wait_until(
-          fn -> match?({_timer, _armed_for, ^opened}, timer(ctx, opened)) end,
-          5_000,
-          "A's schedule armed for its opening"
-        )
 
         {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
         ref = Process.monitor(owner)

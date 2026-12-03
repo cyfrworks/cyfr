@@ -731,6 +731,9 @@ defmodule Opus.Schedules.Scheduler do
   rescue
     e in @db_errors ->
       {:error, Exception.message(e), :error}
+
+    e ->
+      ended_under(instance, e, __STACKTRACE__, {:ok, state})
   catch
     :exit, reason ->
       {:error, Prima.LogFilter.format_exception(:exit, reason), :warning}
@@ -776,6 +779,9 @@ defmodule Opus.Schedules.Scheduler do
       )
 
       state
+
+    e ->
+      ended_under(instance, e, __STACKTRACE__, state)
   catch
     :exit, reason ->
       Logger.warning(
@@ -783,6 +789,16 @@ defmodule Opus.Schedules.Scheduler do
       )
 
       state
+  end
+
+  # A raise from a read of an opening that ended under it (its pool, and
+  # the tables the read needs, gone part-way) is that opening closed, as
+  # `{:error, :instance_closed}` is before any checkout: `closed` is
+  # answered, nothing more of it is done here, and its next opening loads
+  # and recovers it. A raise while the opening is still open is the
+  # scheduler's own, raised again.
+  defp ended_under(instance, exception, stacktrace, closed) do
+    if Arca.Instance.open?(instance), do: reraise(exception, stacktrace), else: closed
   end
 
   # A timer holds its row only when this opening armed it: one an ended
@@ -1092,6 +1108,9 @@ defmodule Opus.Schedules.Scheduler do
 
       # Part-way through, perhaps after a take that committed.
       left_open(state, instance)
+
+    e ->
+      ended_under(instance, e, __STACKTRACE__, state)
   catch
     :exit, reason ->
       Logger.warning(
