@@ -28,6 +28,9 @@ defmodule Opus.Programs do
   `{Opus.Programs, :stand_down, {athanor_id, server_id}}` when the owner is
   not its to use any more (the claim moved to another BEAM, the row changed,
   the service forgot it): it stops using the grant and stops itself.
+  `drain/2` lets every owner of one CYFR go at once, for its close, and
+  answers once the service has confirmed every session the box gave them
+  closed.
 
   ## Kept homes
 
@@ -119,8 +122,11 @@ defmodule Opus.Programs do
 
   @doc """
   Start the controller. Options, from the composition root: `:url` and
-  `:root` (the local box's service URL and 32-byte key). With either of the first two absent or invalid the local
-  box's start answers `:ignore` and there is no box. The registry comes
+  `:root` (the local box's service URL and 32-byte key), `:generation`
+  (this boot's, `Cyfr.HostState.generation/0`) and `:host_state` (the
+  host's state folder, which holds the athanor ledger). With either of the
+  first two absent or invalid the local box's start answers `:ignore` and
+  there is no box. The registry comes
   first, then the supervisor of terminals, then the box: a box that dies restarts
   alone, and its holders, refused by the service once its lease lapses,
   hold their owners again.
@@ -133,7 +139,7 @@ defmodule Opus.Programs do
       [
         {Registry, keys: :unique, name: @registry},
         {DynamicSupervisor, name: @relays, strategy: :one_for_one},
-        box_child(box: @local, url: Keyword.get(opts, :url), root: Keyword.get(opts, :root))
+        box_child([box: @local] ++ Keyword.take(opts, [:url, :root, :generation, :host_state]))
       ],
       strategy: :rest_for_one,
       max_restarts: 10,
@@ -193,6 +199,27 @@ defmodule Opus.Programs do
   def release(owner) do
     _ = call(box_of(owner.athanor_id), {:release, owner}, Box.release_timeout_ms())
     :ok
+  end
+
+  @doc """
+  Let every owner of `instance`'s CYFR go, whichever opening held it, as
+  its close asks before the final usage read (`Opus.Memory.read_now/1`):
+  its holders are told to stand down and it is released on the service.
+  Answers `:ok` once the service has answered `closed` for every lifetime
+  the box gave that CYFR's owners, and `{:error, :unanswered}` as soon as
+  one of those closes is answered otherwise, or when they are not all
+  confirmed within `wait_ms`; neither a release answered nor an empty
+  status is taken for one (`Opus.Programs.Box`, "Draining a CYFR"). The
+  closes stay owed either way. With no box there is no lifetime to wait
+  for, and the answer is `:ok`.
+  """
+  @spec drain(Prima.Instance.t(), pos_integer()) :: :ok | {:error, :unanswered}
+  def drain(%Prima.Instance{} = instance, wait_ms) when is_integer(wait_ms) and wait_ms > 0 do
+    case call(@local, {:drain, instance, wait_ms}, wait_ms + @answer_margin_ms) do
+      {:error, :backends_not_configured} -> :ok
+      {:error, _unconfirmed} -> {:error, :unanswered}
+      :ok -> :ok
+    end
   end
 
   @doc """

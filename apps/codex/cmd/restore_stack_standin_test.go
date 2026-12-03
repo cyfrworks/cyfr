@@ -25,11 +25,12 @@ import (
 // standInStackWrite answers a write through the stack as its container
 // would, through the scenario's binds, each written only where it is
 // mounted writable: xargs -0 -r rm -rf -- on the list on stdin, rm -f --
-// on its operands, tar -x -f - -C DIR of the archive on stdin (an
-// existing directory kept, any other entry replaced, a name that is
-// absolute or climbs refused, as GNU tar refuses it), dd of=FILE of stdin
-// in place, sync -- on its operands, and mv -f -T -- A B (a rename, never
-// over a mount's target); the clear's list is kept, appended, in
+// and rm -rf -- on its operands, mkdir -m 0700 -- DIR, tar -x -f - -C DIR
+// of the archive on stdin (an existing directory kept, any other entry
+// replaced, a name that is absolute or climbs refused, as GNU tar refuses
+// it), dd of=FILE of stdin in place, sync -- on its operands, and
+// mv -f -T -- A B (a rename, never over a mount's target); the clear's
+// list is kept, appended, in
 // clear.list. The scenario's write.kill, "N K", ends the N-th write
 // (counted in write.count) as a killed container does, with status 137,
 // once it has written K entries (a list's names, an archive's entries, a
@@ -108,13 +109,20 @@ func standInStackWrite(ctx context.Context, c access.Call, v containerView, prog
 				}
 			}
 		}
-	case program == "rm" && len(args) > 2 && args[0] == "-f" && args[1] == "--":
+	case program == "rm" && len(args) > 2 && (args[0] == "-f" || args[0] == "-rf") && args[1] == "--":
 		for _, p := range args[2:] {
 			if err = spend(); err == nil {
-				err = v.remove(p, false)
+				err = v.remove(p, args[0] == "-rf")
 			}
 			if err != nil {
 				break
+			}
+		}
+	case program == "mkdir" && len(args) == 4 && slices.Equal(args[:3], []string{"-m", "0700", "--"}):
+		if err = spend(); err == nil {
+			var h string
+			if h, err = v.writable(args[3], true); err == nil {
+				err = os.Mkdir(h, 0o700)
 			}
 		}
 	case program == "tar" && len(args) == 7 && slices.Equal(args[:4], []string{"-x", "-f", "-", "-C"}) && slices.Equal(args[5:], []string{"--no-same-owner", "--no-overwrite-dir"}):

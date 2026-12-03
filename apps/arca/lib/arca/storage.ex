@@ -32,7 +32,7 @@ defmodule Arca.Storage do
   | A | Inside the adapter itself | The adapter IS the layer that translates segments to bytes. | `Arca.Adapters.Local`, any configured object-store adapter |
   | B | Pre-Arca bootstrap | Code runs before `Arca.Repo` / config is up; chicken-and-egg. | `Arca.Instance`'s directory and writability probe before it opens a file, `Arca.Instance.Offline`'s exclusive creation of one, `Cyfr.EnvFiles` reading the operator's `.env` |
   | C | Compile-time embedded resources | Module attribute `@external_resource` — not runtime I/O. | `@sdk_source`, `@reagent_guide`, `@wit_files_*` |
-  | D | Local-only sandbox / OS toolchain / user-import boundary | Tar extraction tmp dirs, cargo build sandbox, user-supplied filesystem paths during publish. After validation, content rejoins Arca. | `Compendium.Registry.extract_and_store_tincture` |
+  | D | Local-only sandbox / OS toolchain / user-import boundary / the host's own files | Tar extraction tmp dirs, cargo build sandbox, user-supplied filesystem paths during publish. After validation, content rejoins Arca. The host's state and the storage reserve's file lie outside every athanor's tree and every adapter. | `Compendium.Registry.extract_and_store_tincture`, `Cyfr.HostState`, `Cyfr.StorageReserve` |
   | E | Repo-local code generation | The output is a source file under version control, never an athanor's tree; there is no tenant, adapter or context in reach. | `Mix.Tasks.Ops.Gen.Cli` |
 
   Any code that doesn't fit one of these groups must use `Arca` (which dispatches

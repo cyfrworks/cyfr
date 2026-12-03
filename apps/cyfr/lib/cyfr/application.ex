@@ -112,6 +112,12 @@ defmodule Cyfr.Application do
     Prima.Boot.mint()
     Opus.Keys.mint()
 
+    # This boot's generation for the programs controller, above every
+    # earlier boot's (`Cyfr.HostState`): minted once, before the
+    # controller's first hello, so a controller its supervisor restarts
+    # speaks the same one.
+    Cyfr.HostState.mint_generation()
+
     # OpenTelemetry instrumentation for Phoenix and Bandit, once the SDK is
     # known to export through the configured exporter.
     if Application.get_env(:cyfr, :opentelemetry_enabled, false) do
@@ -687,7 +693,8 @@ defmodule Cyfr.Application do
       # listener's drain is the time an open host call has to finish once
       # it stops accepting. The programs controller's local box is the
       # backends service `.env` names (`CYFR_LOCUS_BACKENDS_URL`,
-      # `CYFR_LOCUS_BACKENDS_KEY`).
+      # `CYFR_LOCUS_BACKENDS_KEY`), spoken to at this boot's generation,
+      # with the host's state holding its athanor ledger.
       {Opus.Supervisor,
        slot_caps: Cyfr.RuntimeConfig.execution_slots(),
        bind: Cyfr.RuntimeConfig.host_api_bind(),
@@ -695,7 +702,9 @@ defmodule Cyfr.Application do
        drain_ms: 5_000,
        programs: [
          url: Application.get_env(:cyfr, :locus_backends_url),
-         root: Application.get_env(:cyfr, :locus_backends_key)
+         root: Application.get_env(:cyfr, :locus_backends_key),
+         generation: Cyfr.HostState.generation(),
+         host_state: Cyfr.HostState.root()
        ]},
       # Off in the test env: suites drive runners directly, and start the
       # status watch they read.

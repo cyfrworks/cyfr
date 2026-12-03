@@ -38,10 +38,17 @@ defmodule Opus.KeysTest do
     root = :crypto.strong_rand_bytes(32)
     Application.put_env(:cyfr, :locus_runtime_root, root)
 
-    assert Keys.mint() == root
-    assert Keys.root() == root
-    assert Keys.assign_key() == WorkerAuth.assign_key(root)
-    assert Keys.locus_runtime_key("wrk_1") == WorkerAuth.worker_key(root, "wrk_1")
+    # Keys are compared into booleans first: a failure prints whether two
+    # matched, never a key.
+    minted? = Keys.mint() == root
+    kept? = Keys.root() == root
+    assign_derived? = Keys.assign_key() == WorkerAuth.assign_key(root)
+    worker_derived? = Keys.locus_runtime_key("wrk_1") == WorkerAuth.worker_key(root, "wrk_1")
+
+    assert minted?
+    assert kept?
+    assert assign_derived?
+    assert worker_derived?
   end
 
   test "the generation is the claim's, 1 without a claim, and refused when it is unknown" do
@@ -161,8 +168,11 @@ defmodule Opus.KeysTest do
     first = Keys.mint()
     second = Keys.mint()
 
-    assert byte_size(first) == 32 and byte_size(second) == 32
-    refute first == second
-    assert Keys.root() == second
+    same? = first == second
+    kept? = Keys.root() == second
+
+    assert {byte_size(first), byte_size(second)} == {32, 32}
+    refute same?
+    assert kept?
   end
 end

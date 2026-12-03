@@ -385,6 +385,58 @@ defmodule Emissary.TwoCyfrsTest do
       assert {:ok, %{epoch: 1}} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx_a), "twinsrv")
     end
+
+    # The periodic pass walks every open CYFR: B's credential rotated with
+    # no announcement restarts B's server, and A's of the same name and
+    # athanor, whose credential stands, serves on.
+    test "the periodic pass restarts a server whose credential moved unannounced in its own CYFR alone" do
+      ctx_a = Sanctum.TestContext.local()
+      ctx_b = %{ctx_a | instance: Instances.b()}
+
+      [{pid_a, _entry_a}, {pid_b, entry_b}] =
+        for ctx <- [ctx_a, ctx_b] do
+          entry = Arca.Instance.bind(ctx.instance, fn -> twin_server!(ctx) end)
+          {resolved!(ctx), entry}
+        end
+
+      watched_a = Process.monitor(pid_a)
+      watched_b = Process.monitor(pid_b)
+
+      actor_b = Sanctum.Context.actor(ctx_b)
+      {:ok, row} = Arca.VaultStorage.get(actor_b, entry_b.id)
+      {payload_rev, _digest} = :sys.get_state(pid_b).vault_revisions["twin-token"]
+      :ok = Arca.VaultStorage.rotate_payload(actor_b, entry_b.id, payload_rev, row.sealed_payload)
+
+      send(Reconciler, :sweep)
+      _ = :sys.get_state(Reconciler)
+
+      assert_receive {:DOWN, ^watched_b, :process, ^pid_b, _reason}, 2_000
+      assert_receive {:reconciled, %{server: "twinsrv", entry_id: nil}}, 2_000
+      refute_receive {:DOWN, ^watched_a, :process, ^pid_a, _reason}, 200
+      assert {:ok, %{epoch: 2}} = Arca.McpServerStorage.get(actor_b, "twinsrv")
+
+      assert {:ok, %{epoch: 1}} =
+               Arca.McpServerStorage.get(Sanctum.Context.actor(ctx_a), "twinsrv")
+    end
+  end
+
+  # `ctx`'s "twinsrv" process, connected and resolved against its entry's
+  # revision token, as a connect records it.
+  defp resolved!(ctx) do
+    {:ok, pid} =
+      ServerSupervisor.ensure_started(
+        name: "twinsrv",
+        url: "https://127.0.0.1:9/mcp",
+        headers: %{"authorization" => "vault:twin-token"},
+        instance: ctx.instance,
+        athanor_id: ctx.athanor_id
+      )
+
+    {:ok, %{"twin-token" => revision}} =
+      Sanctum.VaultReader.revisions(ctx.instance, ctx.athanor_id, ["twin-token"])
+
+    :sys.replace_state(pid, &%{&1 | status: :ready, vault_revisions: %{"twin-token" => revision}})
+    pid
   end
 
   # A vault entry "twin-token" and a server "twinsrv" whose header names

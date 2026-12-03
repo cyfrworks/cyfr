@@ -130,10 +130,11 @@ func (r *restorer) haveImage() error {
 }
 
 // writableMounts are the binds the put-back writes: storage, the one the
-// storage root lies on and each under it, for local storage; database,
-// those the SQLite database, its write-ahead log and its shared-memory
-// index lie on (the database's unresolved path before it is placed).
-// Each write through the stack is given only its own as writable.
+// storage root lies on and each under it, for local storage, and the one
+// the host's state lies on, for S3 storage; database, those the SQLite
+// database, its write-ahead log and its shared-memory index lie on (the
+// database's unresolved path before it is placed). Each write through the
+// stack is given only its own as writable.
 func (c *stackConfig) writableMounts() (storage, database []composeMount) {
 	add := func(mounts []composeMount, m composeMount) []composeMount {
 		if slices.ContainsFunc(mounts, func(o composeMount) bool { return path.Clean(o.Target) == path.Clean(m.Target) }) {
@@ -149,6 +150,11 @@ func (c *stackConfig) writableMounts() (storage, database []composeMount) {
 			if !c.notStorage(path.Clean(n.mount.Target)) {
 				storage = add(storage, n.mount)
 			}
+		}
+	}
+	if c.hostState != "" {
+		if m, _, ok := holdingMount(c.mounts, c.hostState); ok {
+			storage = add(storage, m)
 		}
 	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {
@@ -438,15 +444,45 @@ func (r *restorer) writeStorage() error {
 	return nil
 }
 
-// storageArchive writes into out the archive the storage's put-back
-// extracts at the storage root, built by cyfr from the snapshot's
-// storage/ (walkStorage), which the person may have edited, so nothing it
-// holds lands anywhere but in the storage root: each name relative and
-// clean, under a directory the archive holds before it (or one the root
-// holds already, a wall), never under a link; directories 0700, regular
-// files 0600, links as the links they are, owned by root; a mount that is
-// one file is left out and named in inPlace; anything else is skipped and
-// said, as the copy before it did.
+// writeHostState puts the snapshot's host's state back in place of the
+// folder c.hostState, through the stack as the storage root is: the folder
+// removed whole and made again, empty, then the archive of the part
+// (storageArchive) extracted in it.
+func (r *restorer) writeHostState() error {
+	c, w := r.config, r.write
+	free := context.WithoutCancel(r.ctx)
+	run := func(stdin io.Reader, program string, args ...string) error {
+		return r.runStack(free, stackCall{stdin: stdin, writable: w.storageWritable}, program, args...)
+	}
+	if err := run(nil, "rm", "-rf", "--", c.hostState); err != nil {
+		return err
+	}
+	if err := run(nil, "mkdir", "-m", "0700", "--", c.hostState); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(r.snap.path(hostPart))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	pr, pw := io.Pipe()
+	go func() {
+		pw.CloseWithError(w.storageArchive(pw, root, c.hostState, r.out, new([]string)))
+	}()
+	err = run(pr, "tar", "-x", "-f", "-", "-C", c.hostState, "--no-same-owner", "--no-overwrite-dir")
+	pr.CloseWithError(errors.New("the write ended"))
+	return err
+}
+
+// storageArchive writes into out the archive a put-back extracts at the
+// folder dataPath, built by cyfr from the snapshot's part root (storage/,
+// or host/ for the host's state) through walkStorage, which the person may
+// have edited, so nothing it holds lands anywhere but in that folder: each
+// name relative and clean, under a directory the archive holds before it
+// (or one the root holds already, a wall), never under a link; directories
+// 0700, regular files 0600, links as the links they are, owned by root; a
+// mount that is one file is left out and named in inPlace; anything else
+// is skipped and said, as the copy before it did.
 func (w *restoreWrite) storageArchive(out io.Writer, root *os.Root, dataPath string, said io.Writer, inPlace *[]string) error {
 	tw := tar.NewWriter(out)
 	err := w.walkStorage(root, dataPath, func(rel, p string, d fs.DirEntry) error {
@@ -474,7 +510,7 @@ func (w *restoreWrite) storageArchive(out io.Writer, root *os.Root, dataPath str
 			}
 			h.Typeflag, h.Mode, h.Size = tar.TypeReg, 0o600, info.Size()
 		default:
-			fmt.Fprintf(said, "Skipped %s, neither a file, a directory nor a link.\n", path.Join("storage", rel))
+			fmt.Fprintf(said, "Skipped %s, neither a file, a directory nor a link.\n", path.Join(filepath.Base(root.Name()), rel))
 			return nil
 		}
 		if err := tw.WriteHeader(h); err != nil {
