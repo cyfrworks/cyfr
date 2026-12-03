@@ -268,37 +268,38 @@ defmodule Arca.Repo.ConnectionTest do
       {:ok, state} = Arca.Repo.Connection.connect(database: target.database, journal_mode: :wal)
       test = self()
 
+      # A client whose heap is large from its start, so it collects
+      # nothing by chance.
       client =
-        spawn(fn ->
-          # A client whose heap does not fill, so it collects nothing by
-          # chance.
-          Process.flag(:min_heap_size, 1_000_000)
+        :erlang.spawn_opt(
+          fn ->
+            rows =
+              "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000)"
 
-          rows =
-            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000)"
+            # A stream part-way through: SQLite clears an interrupt only once
+            # no statement of the handle runs, so it is still set when the
+            # count's failure prepares the count again.
+            stream = Exqlite.Query.build(statement: rows <> " SELECT x FROM c")
 
-          # A stream part-way through: SQLite clears an interrupt only once
-          # no statement of the handle runs, so it is still set when the
-          # count's failure prepares the count again.
-          stream = Exqlite.Query.build(statement: rows <> " SELECT x FROM c")
+            {:ok, stream, cursor, state} =
+              Arca.Repo.Connection.handle_declare(stream, [], [], state)
 
-          {:ok, stream, cursor, state} =
-            Arca.Repo.Connection.handle_declare(stream, [], [], state)
+            {:cont, _rows, state} =
+              Arca.Repo.Connection.handle_fetch(stream, cursor, [max_rows: 1], state)
 
-          {:cont, _rows, state} =
-            Arca.Repo.Connection.handle_fetch(stream, cursor, [max_rows: 1], state)
+            send(test, :counting)
+            count = Exqlite.Query.build(statement: rows <> " SELECT count(*) FROM c")
+            {:error, error, state} = Arca.Repo.Connection.handle_execute(count, [], [], state)
 
-          send(test, :counting)
-          count = Exqlite.Query.build(statement: rows <> " SELECT count(*) FROM c")
-          {:error, error, state} = Arca.Repo.Connection.handle_execute(count, [], [], state)
+            {:ok, _result, state} =
+              Arca.Repo.Connection.handle_deallocate(stream, cursor, [], state)
 
-          {:ok, _result, state} =
-            Arca.Repo.Connection.handle_deallocate(stream, cursor, [], state)
-
-          :ok = Arca.Repo.Connection.disconnect(error, state)
-          send(test, {:counted, error})
-          receive do: (:never -> :ok)
-        end)
+            :ok = Arca.Repo.Connection.disconnect(error, state)
+            send(test, {:counted, error})
+            receive do: (:never -> :ok)
+          end,
+          min_heap_size: 1_000_000
+        )
 
       on_exit(fn -> Process.exit(client, :kill) end)
       assert_receive :counting
