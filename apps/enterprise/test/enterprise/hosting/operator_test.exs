@@ -45,17 +45,8 @@ defmodule Enterprise.Hosting.OperatorTest do
   # What `fun` answers and everything logged while it runs, at every
   # level: the suite's own level is `:warning`, and a secret must appear in
   # no line at all.
-  defp logged(fun) do
-    level = Logger.level()
-    on_exit(fn -> Logger.configure(level: level) end)
-    Logger.configure(level: :debug)
-
-    try do
-      with_log([level: :debug], fun)
-    after
-      Logger.configure(level: level)
-    end
-  end
+  defp logged(fun),
+    do: Prima.Test.Env.with_logger([level: :debug], fn -> with_log([level: :debug], fun) end)
 
   # Whether any of `secrets` appears in `text`: answered as a boolean, so a
   # failing assertion prints no secret.
