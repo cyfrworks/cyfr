@@ -88,21 +88,18 @@ defmodule Cyfr.Instances.TwoCyfrsTest do
   end
 
   describe "setup and sign-in" do
-    # Neither file holds a person, so each CYFR's setup is open to its own
-    # setup token alone; each signs in through the scripted directory.
+    # Each file holds a setup token of its own, and each CYFR's setup is
+    # open to its own unspent token alone; each signs in through the
+    # scripted directory.
     setup %{a: a, b: b, tls: tls} do
       DirectoryServer.listen!()
       DirectoryServer.seam!(tls)
       dir = DirectoryServer.start!(tls)
       Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-      # The CYFR's setup token is its opening's (`Sanctum.open/2`): the
-      # suite's way to give it one is the values' seam.
+      # The CYFR's setup token is held in its own file
+      # (`Arca.InstallationClaims`).
       :ok = Cyfr.Test.SanctumValues.setup_token!(a, @token_a)
       :ok = Cyfr.Test.SanctumValues.setup_token!(b, @token_b)
-
-      for instance <- [a, b],
-          do: Arca.Instance.bind(instance, fn -> Arca.Repo.delete_all(Arca.Schemas.User) end)
-
       %{dir: dir}
     end
 
