@@ -48,21 +48,9 @@ defmodule Cyfr.HostStateTest do
 
     test "is minted once for the boot from the configured folder, and refuses the boot when it cannot be",
          %{root: root, generation_file: file} do
-      previous = Application.fetch_env(:cyfr, :host_state_path)
-      minted = HostState.generation()
-
-      on_exit(fn ->
-        case previous do
-          {:ok, path} -> Application.put_env(:cyfr, :host_state_path, path)
-          :error -> Application.delete_env(:cyfr, :host_state_path)
-        end
-
-        if minted,
-          do: :persistent_term.put({HostState, :generation}, minted),
-          else: :persistent_term.erase({HostState, :generation})
-      end)
-
-      Application.put_env(:cyfr, :host_state_path, root)
+      # The boot's generation and the folder come back as they were.
+      Prima.Test.Env.put_persistent_term({HostState, :generation}, HostState.generation())
+      Prima.Test.Env.put_app_env(:cyfr, :host_state_path, root)
       File.mkdir_p!(root)
       File.write!(file, "6")
 

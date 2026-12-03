@@ -56,7 +56,7 @@ defmodule Cyfr.HostState do
 
             {:error, reason} ->
               raise "the programs controller's generation could not be minted in " <>
-                      "#{Path.join(root, @generation_file)}: #{inspect(reason)}"
+                      "#{Path.join(root, @generation_file)}: #{Prima.LoggerContext.shape(reason)}"
           end
 
         :persistent_term.put({__MODULE__, :generation}, generation)
