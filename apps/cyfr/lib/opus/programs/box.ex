@@ -1564,16 +1564,9 @@ defmodule Opus.Programs.Box do
   end
 
   defp do_perform(%{kind: :sync} = spec, keys) do
-    held = fn ->
-      case claim_owner(spec, claim_owner_of(spec.instance)) do
-        {:ok, claim} -> {:claimed, claim, ledgered(spec, fn -> sync_claimed(spec, keys) end)}
-        refused -> refused
-      end
-    end
-
-    case Gate.held(spec.instance, held) do
-      {:ok, synced} -> synced
-      {:error, _closing_or_closed} -> {:error, :claim_unavailable}
+    case claim_owner(spec, claim_owner_of(spec.instance)) do
+      {:ok, claim} -> {:claimed, claim, ledgered(spec, fn -> sync_claimed(spec, keys) end)}
+      refused -> refused
     end
   end
 
@@ -1689,13 +1682,20 @@ defmodule Opus.Programs.Box do
   defp claim_owner(_spec, nil), do: {:error, :claim_unavailable}
 
   defp claim_owner(spec, acting) do
-    case JobClaims.claim(
-           spec.instance,
-           @claim_kind,
-           claim_key({spec.athanor, spec.server_id}),
-           acting,
-           spec.claim_lease_ms
-         ) do
+    claimed =
+      with {:ok, answer} <-
+             Gate.held(spec.instance, fn ->
+               JobClaims.claim(
+                 spec.instance,
+                 @claim_kind,
+                 claim_key({spec.athanor, spec.server_id}),
+                 acting,
+                 spec.claim_lease_ms
+               )
+             end),
+           do: answer
+
+    case claimed do
       {:ok, claim} -> {:ok, claim}
       {:busy, _peers} -> {:error, :claimed_elsewhere}
       # The owner read for this job no longer acts: as with no owner.
@@ -1703,6 +1703,8 @@ defmodule Opus.Programs.Box do
       # Closed since its owner was read: as with no owner.
       {:error, :instance_closed} -> {:error, :claim_unavailable}
       {:error, :database_error} -> {:error, :claim_unavailable}
+      # Its gate refused the claim a ticket: the CYFR closes, or has closed.
+      {:error, refused} when refused in [:closing, :closed] -> {:error, :claim_unavailable}
     end
   end
 
