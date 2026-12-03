@@ -35,7 +35,15 @@ defmodule Cyfr.Test.ScriptedBackends do
   lifetime it names, opened or not, and is answered `closed`, since a
   scripted session's place is back as soon as it ends; it is reported,
   held and refused as a session message of type `close`, with the
-  `session` its lifetime opened beside its members, where one was. Every answer carries `x-cyfr-boot`, and every refusal
+  `session` its lifetime opened beside its members, where one was.
+  `set(fake, :places_held, true)` holds the place of every session that
+  ended or ends, as Locus's role does while the keeper's release of it is
+  still being written: a release drops the owner's route at once, and a
+  status names it no more, while its sessions' places stay held. A close
+  of a lifetime whose session took one then ends the lifetime all the
+  same and is refused `unavailable` at once, as the role refuses it at
+  its bound; set false, every place is back, and the same close sent
+  again is answered `closed`. Every answer carries `x-cyfr-boot`, and every refusal
   is `encode_refusal/1` at its code's status. Each accepted control message
   is reported to the test as `{:control, type, message, fields}`, the
   message as its JSON; each session message as `{:session, type, message,
@@ -149,6 +157,7 @@ defmodule Cyfr.Test.ScriptedBackends do
              refuse: %{},
              reset_send: false,
              lose_close: false,
+             places_held: false,
              packs: %{},
              puts: %{},
              put_idle_ms: nil,
@@ -445,10 +454,29 @@ defmodule Cyfr.Test.ScriptedBackends do
   nothing left to send.
   """
   def supervise_controller(opts) do
-    opts = Keyword.merge([box: Opus.Programs.local(), name: Opus.Programs.via("local")], opts)
+    opts = Keyword.merge(controller_defaults(), opts)
     controller = ExUnit.Callbacks.start_supervised!({Opus.Programs.Box, opts})
     ExUnit.Callbacks.start_supervised!({Teardown, &quiesce/0}, shutdown: 10_000)
     controller
+  end
+
+  @doc """
+  The options a test's controller starts with unless it names its own: the
+  local box, generation 1 and a host's state folder of the test's own,
+  removed when the test ends.
+  """
+  def controller_defaults do
+    host_state =
+      Path.join(System.tmp_dir!(), "cyfr_box_host_#{System.unique_integer([:positive])}")
+
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(host_state) end)
+
+    [
+      box: Opus.Programs.local(),
+      name: Opus.Programs.via("local"),
+      generation: 1,
+      host_state: host_state
+    ]
   end
 
   defp quiesce(deadline \\ System.monotonic_time(:millisecond) + 3_000) do
@@ -1038,8 +1066,11 @@ defmodule Cyfr.Test.ScriptedBackends do
 
         case pop_refusal(agent, "close") do
           nil ->
-            if closed(agent, named), do: Process.exit(self(), :kill)
-            session_answer(conn, Agent.get(agent, & &1), %{"status" => "closed"})
+            case closed(agent, named) do
+              :held -> refuse(conn, Agent.get(agent, & &1), :unavailable)
+              :lost -> Process.exit(self(), :kill)
+              :closed -> session_answer(conn, Agent.get(agent, & &1), %{"status" => "closed"})
+            end
 
           {{:capacity, _held} = refusal, status} ->
             answer(conn, Agent.get(agent, & &1), status, LocusBackends.encode_refusal(refusal))
@@ -1072,17 +1103,25 @@ defmodule Cyfr.Test.ScriptedBackends do
     end)
   end
 
-  # The close carried out; answers whether its answer is to be lost.
+  # The close carried out: `:held` while the place its session took is
+  # held, which ends the lifetime and confirms nothing; `:lost` when its
+  # answer is to be lost; `:closed` otherwise.
   defp closed(agent, named) do
     Agent.get_and_update(agent, fn st ->
+      took? = Enum.any?(st.sessions, fn {_id, s} -> s.named == named end)
+
       sessions =
         Map.new(st.sessions, fn {id, s} ->
           if s.named == named, do: {id, %{s | running: false}}, else: {id, s}
         end)
 
-      spent = MapSet.put(st.spent, named)
-      closed = MapSet.put(st.closed, named)
-      {st.lose_close, %{st | sessions: sessions, spent: spent, closed: closed, lose_close: false}}
+      st = %{st | sessions: sessions, spent: MapSet.put(st.spent, named)}
+
+      cond do
+        st.places_held and took? -> {:held, st}
+        st.lose_close -> {:lost, %{st | closed: MapSet.put(st.closed, named), lose_close: false}}
+        true -> {:closed, %{st | closed: MapSet.put(st.closed, named)}}
+      end
     end)
   end
 

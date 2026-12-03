@@ -46,7 +46,7 @@ var restoreCmd = &cobra.Command{
 3. Bar CYFR from starting: set CYFR_RESTORE_INCOMPLETE=<snapshot> in .env, synced, and remove the stopped cyfr container, so every start of the cyfr service until the restore is declared is a new container that reads the setting and refuses (the image's entrypoint), and 'cyfr up' and 'cyfr update' refuse it too.
 4. Put the snapshot's .env (with the setting) back and its docker-compose.yml beside the project's, and read the configuration they give cyfr: the setting must reach the cyfr service, the database, the storage root and every bind mounted under it must be where the snapshot can be put back, the keyring must be the snapshot's, and the snapshot must hold the folders programs keep exactly where its Locus service mounts them: a snapshot taken before a snapshot held them is refused here, since putting it back would leave every program's folder and its sign-in as they are now. Only then does the snapshot's docker-compose.yml replace the project's, the seccomp profiles the snapshot holds with it, since its services name them, so the compose file in place delivers the setting at every step and each one-off container it runs has its profile. A refusal here puts those files back as they were, which lifts the bar.
 5. Read the database's live slots offline, in the snapshot's image: a live server on any host refuses, whatever its release, since it could write the database being put back.
-6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source, then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file), then the relay region the link ran on, when the snapshot holds one, in place of this machine's, so every link an installation saved stays good. The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. The relay region is written by a one-off container of the snapshot's link service, as that service's user, in the volume it alone mounts. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
+6. Put the scaffold files back as they stood before the update (the seccomp profiles among them), then the storage root, each bind mounted under it at its own source (on S3 storage, the host's state in data/host, which the storage root holds otherwise), then the folders programs keep and every person's /work (the homes volume emptied, then written back whole, its owners, modes and links as they were), then the database (the SQLite file), then the relay region the link ran on, when the snapshot holds one, in place of this machine's, so every link an installation saved stays good. The storage root, the folders programs keep and the SQLite file are written through the stack, as the snapshot read them: one-off containers of the snapshot's image (pulled first when this machine has none), the binds they replace writable and every other mount of the cyfr service read only, with no network, from what cyfr streams them of the snapshot; the declaration's run hands them to the image's user, as every start does. The relay region is written by a one-off container of the snapshot's link service, as that service's user, in the volume it alone mounts. cyfr itself runs as you, so the restore needs no sudo where the server's container owns ./data.
 7. Declare the restore: bin/cyfr eval 'IO.puts("CYFR_RESTORE_ID=" <> Cyfr.Release.mark_restore())' in the snapshot's image, then take CYFR_RESTORE_INCOMPLETE out of .env. A restore that is not declared never starts.
 8. Forget the record of the machine's last tailnet join, since the snapshot's .env names its own tailnet machine, then start the stack as every cyfr start runs, waiting for cyfr's health, unless --no-start.
 
@@ -92,7 +92,7 @@ const (
 // restored home's node is validated against its .env before Serve opens.
 // The link's relay region is held (linkRegionPart): it is part of the link
 // every installation saved, as the tunnel key in .env is.
-var snapshotParts = []string{"database", "database-wal", "storage", "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}
+var snapshotParts = []string{"database", "database-wal", "storage", hostPart, "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}
 
 // restoredSignIns is the declared restore's one exception, said once: a
 // program's own sign-in is no credential CYFR holds, so the restore cannot
@@ -123,7 +123,7 @@ func (s *snapshotFiles) path(part string) string { return filepath.Join(s.dir, p
 // readSnapshot reads the snapshot at dir and refuses one it cannot put
 // back: no snapshot.json or one not complete, a part listed twice, unknown
 // or missing, an entry no part names, a database that is not a SQLite
-// file, storage/ against the storage adapter, scaffold files
+// file, storage/ or host/ against the storage adapter, scaffold files
 // snapshot.json does not list as managed ones, a keyring file with no
 // key, a link-region the link service would not start on (link.ReadRegion)
 // or one beside a compose file that declares no link service, or a .env
@@ -173,8 +173,10 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 			return nil, refuse("snapshot.json does not list the part %s", part)
 		}
 	}
-	if s.parts["storage"] != (m.StorageAdapter == "local") {
-		return nil, refuse("its storage adapter is %s, but snapshot.json lists storage %v", m.StorageAdapter, s.parts["storage"])
+	for _, p := range []struct{ part, adapter string }{{"storage", "local"}, {hostPart, "s3"}} {
+		if s.parts[p.part] != (m.StorageAdapter == p.adapter) {
+			return nil, refuse("its storage adapter is %s, but snapshot.json lists %s %v", m.StorageAdapter, p.part, s.parts[p.part])
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -187,12 +189,13 @@ func readSnapshot(dir string) (*snapshotFiles, error) {
 	}
 	for part := range s.parts {
 		info, err := os.Lstat(s.path(part))
+		dir := part == "storage" || part == hostPart || part == "scaffold"
 		switch {
 		case err != nil:
 			return nil, refuse("snapshot.json lists %s, which is not there", part)
-		case (part == "storage" || part == "scaffold") && !info.IsDir():
+		case dir && !info.IsDir():
 			return nil, refuse("%s is not a directory", part)
-		case part != "storage" && part != "scaffold" && !info.Mode().IsRegular():
+		case !dir && !info.Mode().IsRegular():
 			return nil, refuse("%s is not a regular file", part)
 		}
 	}
@@ -955,6 +958,8 @@ func (r *restorer) readRestoredConfig() error {
 	}
 	if c.storage == "local" {
 		c.dataPath = dataPath
+	} else {
+		c.hostState = path.Join(dataPath, hostPart)
 	}
 	r.declared = mounts
 
@@ -973,7 +978,8 @@ func (r *restorer) readRestoredConfig() error {
 // checkLayout refuses, once the database's place is read
 // (placeRestoredDatabase), as the backup's read reads it before it reads
 // the storage, a snapshot whose storage does not fit the restored
-// configuration's mounts under the storage root (storageMountsAt), and a
+// configuration's mounts under the storage root (storageMountsAt), a
+// host's state on no bind mount, as the storage root's is refused, and a
 // bind the put-back writes whose bytes it cannot replace whole: the
 // storage's, holding the project or the snapshot or lying inside the
 // snapshot, and the database's, holding the snapshot or lying inside it.
@@ -1002,6 +1008,11 @@ func (r *restorer) checkLayout() error {
 			if within(project, m.host) || within(snapshot, m.host) || within(m.host, snapshot) {
 				return refuse("the storage root or a mount under it is on the host %s, which holds the project or the snapshot, so its bytes cannot be replaced", m.host)
 			}
+		}
+	}
+	if c.hostState != "" {
+		if _, ok := mountedHost(r.declared, c.hostState); !ok {
+			return refuse("the host's state %s is on no bind mount of the cyfr service", c.hostState)
 		}
 	}
 	_, database := c.writableMounts()
@@ -1204,9 +1215,10 @@ func (r *restorer) refuseLiveMembers() error {
 }
 
 // putParts puts the scaffold files back, then the storage root, each mount
-// under it at its own source, then the database, then the link's relay
-// region when the snapshot holds one. Each part is replaced whole, so a
-// restore run again after a failure puts every part back from the start.
+// under it at its own source, or on S3 storage the host's state, then the
+// folders programs keep, then the database, then the link's relay region
+// when the snapshot holds one. Each part is replaced whole, so a restore
+// run again after a failure puts every part back from the start.
 func (r *restorer) putParts() error {
 	c := r.config
 	fmt.Fprintln(r.out, "Putting the scaffold files back...")
@@ -1216,6 +1228,12 @@ func (r *restorer) putParts() error {
 	if c.storage == "local" {
 		fmt.Fprintln(r.out, "Putting the storage root back...")
 		if err := r.writeStorage(); err != nil {
+			return err
+		}
+	}
+	if c.hostState != "" {
+		fmt.Fprintln(r.out, "Putting the host's state back...")
+		if err := r.writeHostState(); err != nil {
 			return err
 		}
 	}

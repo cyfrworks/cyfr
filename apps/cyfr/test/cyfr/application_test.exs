@@ -455,7 +455,6 @@ defmodule Cyfr.ApplicationTest do
 
       for {path, id} <- [
             {[], Cyfr.RetentionScheduler},
-            {[Opus.Supervisor], Opus.WorkerWatch},
             {[Opus.Supervisor], Opus.Memory},
             {[Opus.Supervisor, Opus.Programs], {Opus.Programs.Box, "local"}}
           ] do

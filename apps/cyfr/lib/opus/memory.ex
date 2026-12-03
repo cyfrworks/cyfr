@@ -40,6 +40,20 @@ defmodule Opus.Memory do
   forgets the endpoints it no longer asks (`Arca.MemoryRecord.forget/4`),
   so one taken out of the configuration is no machine of the read.
 
+  ## The final read
+
+  `read_now/1` is a CYFR's close's last read of its use, made once the
+  backends service has confirmed closed every session the CYFR's owners
+  were given (`Opus.Programs.drain/2`). The poller makes it between its
+  polls, under the same claim and slot: every endpoint's report is read
+  from the CYFR's cursor to its end, held in hand, then stored in one
+  transaction (`Arca.MemoryRecord.store_all/5`), so either every endpoint's
+  cursor moves to its report's end or none moves. A report it cannot read
+  to its end (an ask that fails, or one still running on past the poll's
+  page bound) answers an error and stores nothing, and the close fails.
+  A counter the keeper evicted at its capacity before the read is not in
+  the report, and the read succeeds without it.
+
   Before a page is stored the names of its programs and terminals are
   read from their rows, each in its own athanor's scope
   (`Arca.McpServerStorage.list/1` under `Prima.Actor.in_athanor/2`): a
@@ -333,6 +347,28 @@ defmodule Opus.Memory do
   # ---------------------------------------------------------------------------
 
   @doc """
+  The final read of `instance` (see the moduledoc): `:ok` once every
+  endpoint's report was read from its cursor to its end and stored whole.
+  `{:error, reason}` stores nothing: `{:unasked, endpoint, why}` for an
+  ask that failed, `{:unfinished, endpoint}` for a report still running
+  on past the page bound, `:unanswered` when the poller does not answer,
+  or why the claim, the slot or the store refused. With no poller on a
+  boot whose record is off there is nothing to read, and the answer is
+  `:ok`. It waits for a poll in progress, then for its own asks, each
+  bounded by `Prima.LocusPool.ask_ms/0`.
+  """
+  @spec read_now(Prima.Instance.t()) :: :ok | {:error, term()}
+  def read_now(%Prima.Instance{} = instance) do
+    case GenServer.whereis(__MODULE__) do
+      nil -> if enabled?(), do: {:error, :unanswered}, else: :ok
+      # Each of its asks is bounded, and so is the number of pages it asks of an endpoint.
+      poller -> GenServer.call(poller, {:read_now, instance}, :infinity)
+    end
+  catch
+    :exit, _gone -> {:error, :unanswered}
+  end
+
+  @doc """
   Start the poller. `opts`: `:programs` (`Opus.Programs.start_link/1`'s
   options, whose local box's URL and key it asks), `:endpoints` (the endpoints a test asks instead of the
   configured ones), `:owner` (the claim's owner; by default the activation
@@ -435,6 +471,10 @@ defmodule Opus.Memory do
   end
 
   @impl true
+  def handle_call({:read_now, instance}, _from, state),
+    do: {:reply, read_to_end(state, instance), state}
+
+  @impl true
   def handle_info(:poll, state) do
     state = tick(state)
     Process.send_after(self(), :poll, Prima.LocusPool.poll_ms())
@@ -460,10 +500,7 @@ defmodule Opus.Memory do
   end
 
   defp tick(state, instance) do
-    with {:ok, _acting} <- Arca.ControlPlane.owner(instance),
-         {:ok, owner} <- owner(state, instance),
-         {:ok, claim} <- claim(instance, owner),
-         {:ok, slot} <- Arca.ControlPlane.member_slot(instance) do
+    with {:ok, claim, slot} <- held(state, instance) do
       outcomes = poll(instance, state.endpoints, claim, slot)
 
       %{
@@ -472,8 +509,17 @@ defmodule Opus.Memory do
           failing: failing(outcomes, state.failing)
       }
     else
-      _not_this_member -> state
+      _not_held -> state
     end
+  end
+
+  # The CYFR's claim and the BEAM's slot, while its opening acts.
+  defp held(state, instance) do
+    with {:ok, _acting} <- Arca.ControlPlane.owner(instance),
+         {:ok, owner} <- owner(state, instance),
+         {:ok, claim} <- claim(instance, owner),
+         {:ok, slot} <- Arca.ControlPlane.member_slot(instance),
+         do: {:ok, claim, slot}
   end
 
   # An endpoint that stops answering is logged once, by its name and the
@@ -507,15 +553,17 @@ defmodule Opus.Memory do
   end
 
   defp poll_endpoint(instance, endpoint, claim, slot, keep_days) do
-    after_rev = stored_after(instance, endpoint.name)
-    pages = div(Prima.LocusPool.max_counters(), Prima.LocusPool.report_counters())
+    {_boot, after_rev} = stored_cursor(instance, endpoint.name)
 
     page(
       %{instance: instance, endpoint: endpoint, claim: claim, slot: slot, keep_days: keep_days},
       after_rev,
-      pages
+      pages()
     )
   end
+
+  # The most pages of one endpoint one poll, or the final read, asks for.
+  defp pages, do: div(Prima.LocusPool.max_counters(), Prima.LocusPool.report_counters())
 
   defp page(_poll, after_rev, 0), do: {:ok, after_rev}
 
@@ -576,13 +624,73 @@ defmodule Opus.Memory do
     %{report | counters: counters}
   end
 
-  defp stored_after(instance, name) do
+  # The boot and rev the endpoint's row last stored; none, read from 0.
+  defp stored_cursor(instance, name) do
     with {:ok, rows} <-
            MemoryRecord.endpoints(Prima.Actor.system(instance), Prima.LocusPool.fresh_ms()),
-         %{after: after_rev} <- Enum.find(rows, &(&1.endpoint == name)) do
-      after_rev
+         %{boot: boot, after: after_rev} <- Enum.find(rows, &(&1.endpoint == name)) do
+      {boot, after_rev}
     else
-      _none -> 0
+      _none -> {nil, 0}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # The final read
+  # ---------------------------------------------------------------------------
+
+  defp read_to_end(state, instance) do
+    with {:ok, claim, slot} <- held(state, instance),
+         keep_days = retention_days(instance),
+         {:ok, pages} <- read_all(instance, state.endpoints),
+         {:ok, _afters} <- MemoryRecord.store_all(instance, claim, slot, pages, keep_days) do
+      :ok
+    else
+      :none -> {:error, :control_plane_lost}
+      {:busy, _claim} -> {:error, :claimed_elsewhere}
+      lost when lost in [:taken, :lapsed] -> {:error, lost}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp read_all(instance, endpoints) do
+    Enum.reduce_while(endpoints, {:ok, []}, fn endpoint, {:ok, read} ->
+      cursor = stored_cursor(instance, endpoint.name)
+
+      case read_endpoint(instance, endpoint, cursor, pages(), []) do
+        {:ok, pages} -> {:cont, {:ok, read ++ pages}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  # Each page as the store will take it after the one before, so the
+  # next ask is the one the store's cursor will then name: a page of
+  # another boot asked after a rev of the old one starts that boot again
+  # from 0 (`Arca.MemoryRecord`, "Storing a page").
+  defp read_endpoint(_instance, endpoint, _cursor, 0, _read),
+    do: {:error, {:unfinished, endpoint.name}}
+
+  defp read_endpoint(instance, endpoint, {boot, after_rev}, left, read) do
+    case endpoint.ask.(after_rev) do
+      {:ok, report} ->
+        report = own(report, instance)
+        read = [{endpoint.name, after_rev, report, names(instance, report)} | read]
+        last = report.counters |> Enum.map(& &1.rev) |> Enum.max(fn -> after_rev end)
+
+        cond do
+          after_rev != 0 and report.boot != boot ->
+            read_endpoint(instance, endpoint, {report.boot, 0}, left - 1, read)
+
+          report.next != nil ->
+            read_endpoint(instance, endpoint, {report.boot, last}, left - 1, read)
+
+          true ->
+            {:ok, Enum.reverse(read)}
+        end
+
+      {:error, reason} ->
+        {:error, {:unasked, endpoint.name, reason}}
     end
   end
 

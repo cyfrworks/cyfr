@@ -1555,6 +1555,10 @@ type stackConfig struct {
 	dbPath, dbReal, dataPath string
 	state                    []string
 	storage                  string // local | s3
+	// hostState is the host's state's container path on S3 storage,
+	// <data path>/host, a part of the snapshot of its own (readHostState);
+	// empty on local storage, whose storage root holds it.
+	hostState string
 	// keyring is the snapshot's keyring file, dotenv lines.
 	keyring string
 	// kept is the Locus service's kept-homes mount, nil where the
@@ -1783,7 +1787,10 @@ func (u *updater) readConfig() error {
 			fmt.Fprintf(u.out, "  %s is %s on the host.\n", path.Join(dataPath, n.rel), n.host)
 		}
 	case "s3":
-		c.storage = "s3"
+		c.storage, c.hostState = "s3", path.Join(dataPath, hostPart)
+		if _, ok := containerToHost(c.hostState); !ok {
+			return fmt.Errorf("The host's state %s is on no bind mount of the cyfr service, so cyfr %s cannot snapshot it; nothing was changed", c.hostState, u.command)
+		}
 	default:
 		return fmt.Errorf("CYFR_STORAGE=%s is neither local nor s3; nothing was changed", storage)
 	}

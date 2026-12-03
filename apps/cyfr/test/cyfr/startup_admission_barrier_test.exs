@@ -234,7 +234,6 @@ defmodule Cyfr.StartupAdmissionBarrierTest do
     Cyfr.SeedOffer,
     Cyfr.Instances.Supervisor,
     Cyfr.RetentionScheduler,
-    Opus.WorkerWatch,
     Opus.Memory,
     {Opus.Programs.Box, "local"}
   ]

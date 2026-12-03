@@ -15,9 +15,8 @@ defmodule Arca.Schemas.JobClaim do
   no athanor at all, and a claim is not the thing tenancy is decided by.
 
   `detail` carries the job's own progress under the holder's fence, so a
-  takeover inherits what its predecessor had learned — the worker watch's
-  consecutive misses and the worker boot it last heard — instead of
-  starting the count again and never reaching its threshold.
+  takeover inherits what its predecessor had learned instead of starting
+  again.
   """
 
   use Ecto.Schema

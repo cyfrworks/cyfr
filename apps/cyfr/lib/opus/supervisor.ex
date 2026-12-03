@@ -78,7 +78,7 @@ defmodule Opus.Supervisor do
         # Hears from each configured worker service every poll interval and
         # lapses what a boot it stopped hearing from, or saw replaced, was
         # running; started only when `:worker_watch_enabled` (default
-        # true). 5 s: its terminate releasing the claims it holds.
+        # true). 5 s: its stop, which holds no work in flight.
         Supervisor.child_spec(Opus.WorkerWatch, shutdown: 5_000),
         # The node's table of the pins its attempts were answered
         # (`Opus.Host.Egress`), which a redirect is checked against. Before

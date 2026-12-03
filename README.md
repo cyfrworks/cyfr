@@ -1010,7 +1010,7 @@ What to back up depends on the backends you configured:
 | Backend | What holds state | Backup |
 |---|---|---|
 | SQLite (default) | `./data` (database, encrypted secrets, every athanor's entries and files, caches) | `cyfr backup`, which stops a running stack for the snapshot and starts it again. Copying `./data` while the stack runs risks a torn SQLite snapshot. |
-| S3 | the bucket + the database | enable bucket versioning/replication; `cyfr backup` holds the database but not the bucket |
+| S3 | the bucket, the database and the host's state (`./data/host`) | enable bucket versioning/replication; `cyfr backup` holds the database and the host's state (`./data/host`) but not the bucket |
 
 A restore needs the **same `CYFR_CRYPTO_KEYRING`** — secrets are encrypted
 under it, so a restored data directory is unreadable under another keyring.

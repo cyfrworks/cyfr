@@ -813,8 +813,10 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	}
 
 	// The roster is this snapshot's parts and the link's region, which a
-	// server whose link has started holds too (TestBackupHoldsTheLinksRegion).
-	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}) {
+	// server whose link has started holds too (TestBackupHoldsTheLinksRegion),
+	// and the host's state, which a snapshot of S3 storage holds where this
+	// one holds the storage root (TestBackupOnS3HoldsTheHostsState).
+	if !slices.Equal(snapshotParts, []string{"database", "database-wal", "storage", hostPart, "homes", linkRegionPart, "scaffold", "keyring", ".env", "compose"}) {
 		t.Errorf("snapshotParts %v is not the roster this snapshot was taken with", snapshotParts)
 	}
 	// The update names the root with its links resolved: macOS's temporary
@@ -836,7 +838,8 @@ func TestUpdateRunsTheCeremonyInOrder(t *testing.T) {
 	}
 }
 
-// With an S3 store the snapshot holds no storage/ and says why.
+// With an S3 store the snapshot holds no storage/ and says why; the
+// host's state is a part of its own.
 func TestUpdateSnapshotsWithoutTheS3Store(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), map[string]string{"CYFR_STORAGE": "s3"})
 	out, err := s.run(context.Background())
@@ -851,7 +854,7 @@ func TestUpdateSnapshotsWithoutTheS3Store(t *testing.T) {
 	}
 	var snapshot snapshotManifest
 	data, _ := os.ReadFile(filepath.Join(s.snapshotDir(), "snapshot.json"))
-	if json.Unmarshal(data, &snapshot) != nil || snapshot.StorageAdapter != "s3" || !slices.Equal(snapshot.Parts, []string{"database", "database-wal", "scaffold", "keyring", ".env", "compose"}) {
+	if json.Unmarshal(data, &snapshot) != nil || snapshot.StorageAdapter != "s3" || !slices.Equal(snapshot.Parts, []string{"database", "database-wal", hostPart, "scaffold", "keyring", ".env", "compose"}) {
 		t.Errorf("snapshot.json is %s", data)
 	}
 }

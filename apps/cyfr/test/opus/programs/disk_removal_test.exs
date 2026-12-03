@@ -370,6 +370,25 @@ defmodule Opus.Programs.DiskRemovalTest do
       assert kept_session(theirs) == "claude-session-nell"
     end
 
+    # The ledger lists the disks the keeper may hold: an athanor leaves it
+    # once the service says its disk is removed, never while it is still
+    # being removed.
+    test "takes the athanor out of the host's ledger once its disk is removed, and not before",
+         %{admin: admin, mira: mira, fake: fake, controller: controller, wire: wire} do
+      host_state = :sys.get_state(controller).host_state
+      :ok = Cyfr.HostState.record_athanor(host_state, wire)
+      [entry] = Path.wildcard(Path.join([host_state, "controller", "athanors", "*", "*"]))
+      deny!(mira)
+
+      Scripted.set(fake, :disk, "removing")
+      assert {:ok, %{disk: "removing"}} = confirmed_removal(admin, mira.id)
+      assert File.read!(entry) == wire
+
+      Scripted.set(fake, :disk, "removed")
+      assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
+      refute File.exists?(entry)
+    end
+
     test "a removal still finishing is said as one",
          %{admin: admin, mira: mira, fake: fake, who: who} do
       deny!(mira)

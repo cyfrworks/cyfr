@@ -472,6 +472,10 @@ if config_env() != :test do
   # which its opening hands to Arca.
   config :cyfr, :database, paths.database_path
 
+  # The host's state (`Cyfr.HostState`): `host` under the data root, which
+  # no CYFR's file holds and the machine's backup carries.
+  config :cyfr, :host_state_path, Path.join(paths.base_path, "host")
+
   # The database file and its pool. SQLite's busy timeout is config.exs's:
   # it is the pool's lock-wait deadline (`Arca.Repo.busy_timeout_ms/0`),
   # not a deployment setting.
