@@ -59,6 +59,30 @@ defmodule Cyfr.RetentionSchedulerTwoCyfrsTest do
     assert sessions(b, hash) == 1
   end
 
+  # Retention has no wake of its own: a closed CYFR's rows that passed
+  # their keep go in the cycle its next opening runs. The opening here is
+  # its announcement, as its owner makes it; the close and the opening
+  # again are the close's own cases.
+  test "rows past their keep go in the cycle the opening runs; the neighbour's wait for its own",
+       %{a: a, b: b} do
+    scheduler = start_supervised!(Cyfr.RetentionScheduler)
+    idle!(scheduler)
+
+    # The same row, past the kind's keep, in each CYFR's file.
+    past = DateTime.add(DateTime.utc_now(), -(Arca.Retention.McpLogs.default() + 1) * 86_400)
+    id = "mcp_past_keep_#{System.unique_integer([:positive])}"
+    :ok = mcp_log!(a, id, past)
+    :ok = mcp_log!(b, id, past)
+
+    :ok = Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), InstanceEvent.new(:opened, a))
+    Prima.Test.Wait.wait_until(fn -> mcp_logs(a, id) == 0 end, 5_000, "A's row gone")
+    idle!(scheduler)
+    assert mcp_logs(b, id) == 1
+
+    :ok = Cyfr.Bus.broadcast_host(Cyfr.Bus.instances(), InstanceEvent.new(:opened, b))
+    Prima.Test.Wait.wait_until(fn -> mcp_logs(b, id) == 0 end, 5_000, "B's row gone")
+  end
+
   # Every cycle the scheduler started has ended.
   defp idle!(scheduler) do
     Prima.Test.Wait.wait_until(
@@ -85,6 +109,23 @@ defmodule Cyfr.RetentionSchedulerTwoCyfrsTest do
       },
       Arca.Test.Actor.issuance("user_1")
     )
+  end
+
+  defp mcp_log!(instance, id, timestamp) do
+    {1, _} =
+      Arca.Instance.bind(instance, fn ->
+        Arca.Repo.insert_all(Arca.Schemas.McpLog, [
+          %{id: id, athanor_id: "ath_test", timestamp: timestamp, status: "success"}
+        ])
+      end)
+
+    :ok
+  end
+
+  defp mcp_logs(instance, id) do
+    Arca.Instance.bind(instance, fn ->
+      Arca.Repo.aggregate(from(l in Arca.Schemas.McpLog, where: l.id == ^id), :count)
+    end)
   end
 
   defp sessions(instance, hash) do
