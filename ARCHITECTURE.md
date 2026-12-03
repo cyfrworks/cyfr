@@ -44,7 +44,7 @@ L1  Foundations     Cyfr (Host)  >  Sanctum  >  Arca
 L0  Prima           types, wire shapes, behaviours, pure primitives, the actor
 ```
 
-The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, to wire them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges; Emissary is the one surface that also implements a port (§4.2). A new concern goes in the lowest layer whose neighbours do not need it.
+The order describes dependencies, not a request's path. Codex shares no code with the control plane. Only Host's composition modules (`Cyfr.Application`, `CyfrWeb.Endpoint`, `CyfrWeb.Router`) name the layers above them, beside the boundary catalog (`Cyfr.Boundaries`), which names every module it judges; Emissary is the one surface that also implements a port (§4.2). A new concern goes in the lowest layer whose neighbours do not need it.
 
 **Why.** Each layer can be understood knowing only what is below it, and builds and scans, not review, keep it so.
 
@@ -160,7 +160,7 @@ Telemetry becomes a bus message only through Host's bridge.
 | Where a storage unit's bytes live (`Arca.Storage.UnitLocator`) | Arca | Compendium's entry and Aqua path grammars |
 | Which CYFR a route reaches (`Cyfr.Instances.Resolver`) | Host | Its configured resolver |
 
-Host installs each implementation at boot, and the declaring module fails closed when none is installed. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
+Host installs each at boot; the declaring module fails closed without one. **Why:** each port is a need a lower layer cannot meet without naming a higher one.
 
 ### 4.3 Events
 
@@ -198,11 +198,11 @@ Identity and standing are established at the authentication boundary (`Sanctum.C
 
 ### 5.3 One gate
 
-The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain. Some requests are decided before, or instead of, the gate. Host rosters those entries (`Cyfr.Boundaries.admission_entries/0`). Sanctum itself decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
+The screen, the command line, the wire and the assistant share one operation declaration and one gate, on two planes: external callers and calls inside a running chain. Host rosters the requests decided before or instead of the gate (`Cyfr.Boundaries.admission_entries/0`). Sanctum itself decides a sign-in's answer (`Sanctum.SignIn`), outside that roster.
 
 ### 5.4 Consent
 
-A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, and neither does what a turn is offered or a harness's access setting: the gate admits every call under the authority as it stands when the call is made. The one consent no person gives is provisioning's, for the shipped seed entries, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their protected device after its unlock, signing at either address the home's request that names the stored record.
+A consent binds to the exact action and resources its preview showed. Who may consent follows how the caller authenticated, never what it holds. Human approval unblocks an action already authorized and grants nothing more, nor does what a turn is offered or a harness's access setting: the gate admits every call under the authority standing when it is made. The one consent no person gives is provisioning's, for the shipped seed entries, revoked like any other (`Sanctum.Consent.Bootstrap`). A fresh confirmation is a held key's: the person's passkey at the account pages or their protected device after its unlock, signing at either address the home's request that names the stored record.
 
 ### 5.5 Credentials
 
@@ -230,11 +230,11 @@ A file has one lease row, held by one activation of one CYFR; another claimant i
 
 ### 6.2 Boot and standing transitions
 
-Only Sanctum reads security rows, and only Sanctum and Arca name the stores that hold them. The exception is the declared restore (§6.9), which Host's release task and composition root run through `Arca.SecurityTransitions`. A standing transition retires everything it ends in the same transaction.
+Only Sanctum reads security rows, and only Sanctum and Arca name their stores, but for the declared restore (§6.9), which Host runs through `Arca.SecurityTransitions`. A standing transition retires everything it ends in the same transaction.
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying its CYFR's slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are kept apart.
+A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, verified in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are kept apart.
 
 ### 6.4 Decision audit
 
@@ -258,10 +258,11 @@ Configuration is parsed explicitly, an invalid security-relevant value refused. 
 
 ### 6.9 Backup, runtime and budgets
 
-- Update, backup and restore are the machine's `cyfr` commands, and each stops this host's stack. An update is refused before anything stops when its schema fingerprint is not the running server's. Each refuses while a lease outside the stack stands, whatever its release.
-- A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, so restored authority never re-enables itself, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
+- Update, backup and restore are the machine's `cyfr` commands; each stops this host's stack, carrying every CYFR. An update is refused before anything stops unless its schema fingerprint is the running server's. Each refuses while a lease outside the stack stands, whatever its release.
+- A restore is declared: an opening consumes its marker under its lease before its gate opens, and its one transition retires or suspends every authority the backup carried, but for a program's own sign-in, which comes back live with its kept folder. *Not built yet:* an outside rollback floor against an undeclared restore.
+- A CYFR closes apart from its neighbours (`Cyfr.Instances.close/3`), its gate counting tickets as it stops admitting: until the wake time is stored a failure leaves it serving; after, the opening ends.
 - A storage reserve keeps headroom to take authority away (`Cyfr.StorageReserve`): below it the gate admits only reads, the operations declared `reduces_authority` and the confirmations they need, and the server's renewal and shutdown never refuse.
-- Startup and shutdown run in dependency order, and a latency budget is stated by the proof that measures it.
+- Startup and shutdown run in dependency order; the proof that measures a latency budget states it.
 
 **Why.** Correctness rests on the lease verified where the write happens, never on a server's belief that it still owns.
 
@@ -278,7 +279,7 @@ Prism is one screen in two layers: the canvas and the other tinctures, in frames
 
 ## 8. Homes, glasses and hubs
 
-- A home is the one installation that decides for an athanor, and every athanor has one, served by one opening of its file (§6.1); a node is the home of every athanor its store holds.
+- A home is the one installation that decides for an athanor, and every athanor has one, served by one opening of its file (§6.1), and a closed one is data; a node is the home of every athanor its store holds.
 - The glass is the client: display, input and one key of its person's account that it never exports.
 - A hub is the always-on home of shared threads, and a door is a home's own rule for whom it admits (`Sanctum.Door`).
 - Home, glass, hub, node and door are this document's words, a home is an instance in code, and nothing a person reads uses them (`scripts/ci/vocabulary.sh`).
@@ -291,7 +292,7 @@ Prism is one screen in two layers: the canvas and the other tinctures, in frames
 
 ### 9.1 Identity
 
-A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory outside every home (`Prima.Identity`), cyfr.run's by default or one an operator runs, with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, and no home holds a key of anyone's. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. It reads and verifies an account's log itself, fresh within a bound (`Sanctum.IdentityFreshness`). *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
+A person has one account: an identifier and a log of public keys that only the account's own keys extend, ordered by one directory outside every home (`Prima.Identity`), cyfr.run's by default or an operator's, with its name registry and account pages. Every key lives only on the person's devices and in their recovery codes, and no home holds a key of anyone's. A home admits accounts by identifier, where a name is optional, and holds its own membership, never written at the directory. It reads and verifies an account's log itself, fresh within a bound (`Sanctum.IdentityFreshness`). *Not built yet:* delegated work between homes, and the mail transport an emailed invitation needs.
 
 ### 9.2 Joining a home that is not your own
 
