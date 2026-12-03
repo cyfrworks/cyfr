@@ -33,7 +33,7 @@ defmodule Opus.Host.ChildrenTest do
   alias Prima.Authority
   alias Prima.Authority.Blob
   alias Opus.Attempt
-  alias Cyfr.Test.{AttemptFixtures, ScriptedWorker}
+  alias Cyfr.Test.{AttemptFixtures, HostCaller, ScriptedWorker}
   alias Prima.Test.AuthorityFixtures, as: Graph
 
   defmodule ActThenRaise do
@@ -198,20 +198,10 @@ defmodule Opus.Host.ChildrenTest do
   # document it runs, decoded, and a fixture its host calls are signed
   # with.
   defp child!(fixture, answer) do
-    assert %{"assignment" => token, "attempt_keys" => sealed, "input" => input} = answer
-    {:ok, keys} = Prima.WorkerAuth.open_attempt_keys(fixture.keys.seal, sealed)
-    {:ok, assignment} = Prima.Assignment.read(token)
-    assert Prima.Digest.sha256(input) == assignment.input_digest
-
-    keys.attempt
-    |> Map.merge(%{
-      boot: fixture.boot,
-      runner: fixture.runner,
-      member: assignment.member,
-      keys: keys,
-      call_key: keys.call
-    })
-    |> Map.merge(%{assignment: assignment, input: Jason.decode!(input)})
+    child = HostCaller.child(fixture, answer)
+    assert Prima.Digest.sha256(answer["input"]) == child.assignment.input_digest
+    assert child.assignment.member == child.member
+    child
   end
 
   defp fail!(child, error) do
@@ -252,8 +242,9 @@ defmodule Opus.Host.ChildrenTest do
       assert child.service == fixture.service
       assert child.assignment.service == fixture.service
       assert child.assignment.boot == fixture.boot
-      assert child.assignment.parent_execution_id == fixture.execution_id
-      assert child.assignment.root_execution_id == fixture.execution_id
+      sent = AttemptFixtures.wire(fixture, fixture.execution_id)
+      assert child.assignment.parent_execution_id == sent
+      assert child.assignment.root_execution_id == sent
 
       assert %{state: "running", claimed_by: claimed_by, service_id: service_id, boot_id: boot_id} =
                Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), child.execution_id)

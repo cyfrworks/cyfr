@@ -108,7 +108,8 @@ defmodule Cyfr.ChainTest do
           fields: %{execution_id: ^parent_id},
           answer: %{"ok" => %{"assignment" => token}}
         } <- TwoServices.calls(),
-        {:ok, %{execution_id: id}} <- [Prima.Assignment.read(token)],
+        {:ok, %{execution_id: sent}} <- [Prima.Assignment.read(token)],
+        {:ok, {_cyfr, id}} <- [Prima.Instance.Wire.decode(sent)],
         do: id
   end
 

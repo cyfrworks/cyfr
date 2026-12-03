@@ -110,11 +110,12 @@ defmodule Compendium.Builds.ClientTest do
                  deadline: deadline
                )
 
-      # Verified and read by the builder with `Prima.BuilderProtocol`.
+      # Verified and read by the builder with `Prima.BuilderProtocol`: the
+      # athanor named under its CYFR.
       assert [read] = ScriptedBuilder.requests()
 
       assert read == %{
-               athanor_id: @athanor,
+               athanor_id: Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), @athanor),
                language: :rust,
                target_type: :reagent,
                resolve: true,
@@ -145,8 +146,13 @@ defmodule Compendium.Builds.ClientTest do
                )
 
       # The builder verified the header with the vectors' own request key,
-      # which this client can only have derived from the service key.
-      assert ScriptedBuilder.bodies() == [vector["body"]]
+      # which this client can only have derived from the service key. The
+      # body is the vectors', its athanor named under the CYFR it is of
+      # (`Prima.Instance.Wire`), which the vectors' bare id stands for.
+      athanor = fields["athanor_id"]
+      sent = Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), athanor)
+      body = String.replace(vector["body"], Jason.encode!(athanor), Jason.encode!(sent))
+      assert ScriptedBuilder.bodies() == [body]
     end
 
     test "a tincture is asked for as javascript" do

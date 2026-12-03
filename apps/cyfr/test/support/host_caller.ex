@@ -27,15 +27,18 @@ defmodule Cyfr.Test.HostCaller do
   fresh headers, as a retried call is posted: an `admit_child` sent twice
   carries the same `child_key`.
 
-  An attempt is a map naming its `athanor_id`, `execution_id`, `attempt`,
-  `fence`, `generation` and `service`, the `boot`, `runner` and `member`
-  its calls present, and its `keys` (`t:Prima.WorkerAuth.attempt_keys/0`):
+  An attempt is a map naming its `athanor_id`, `execution_id`, `attempt`
+  (the ids its CYFR's file holds, sent as the worker is sent them,
+  `Prima.Instance.Wire`), the `instance` of that CYFR, its `fence`,
+  `generation` and `service`, the `boot`, `runner` and `member` its calls
+  present, and its `keys` (`t:Prima.WorkerAuth.attempt_keys/0`):
   `Cyfr.Test.AttemptFixtures.attached!/1` answers one, and `child/2` one
   for a child CYFR admitted. It names no runtime module, so it serves the
   core's tests whichever runner the runtime runs.
   """
 
   alias Prima.{Assignment, HostAPI, WorkerAuth, WorkerWire}
+  alias Prima.Instance.Wire
 
   @type answer ::
           {:ok, term()}
@@ -85,7 +88,16 @@ defmodule Cyfr.Test.HostCaller do
     {:ok, keys} = WorkerAuth.open_attempt_keys(parent.keys.seal, sealed)
     {:ok, assignment} = Assignment.read(token)
 
-    Map.merge(keys.attempt, %{
+    local =
+      Map.new([:athanor_id, :execution_id, :attempt], fn field ->
+        {:ok, {_id, id}} = Wire.decode(Map.fetch!(keys.attempt, field))
+        {field, id}
+      end)
+
+    keys.attempt
+    |> Map.merge(local)
+    |> Map.merge(%{
+      instance: parent.instance,
       keys: keys,
       call_key: keys.call,
       boot: parent.boot,
@@ -110,6 +122,9 @@ defmodule Cyfr.Test.HostCaller do
       :member
     ])
     |> Map.merge(%{
+      athanor_id: Wire.encode(attempt.instance, attempt.athanor_id),
+      execution_id: Wire.encode(attempt.instance, attempt.execution_id),
+      attempt: Wire.encode(attempt.instance, attempt.attempt),
       ts: System.system_time(:millisecond),
       nonce: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
     })

@@ -10,13 +10,13 @@ defmodule Opus.WorkerWatchTest do
   more until a status names a boot again; a status naming a new boot
   lapses the old boot's attempts once; a status heard between misses
   lapses nothing; a status of another service, of another shape or none
-  at all is a miss; and a member that holds no slot polls
+  at all is a miss; and a BEAM that holds no slot polls
   nothing.
 
   Writing is claimed and reading is free. A miss records its count under
-  the claim's fence and renews nothing, so a member that stops hearing a
+  the claim's fence and renews nothing, so a BEAM that stops hearing a
   service loses the watch within one lease and what it wrote is inherited
-  at the next fence. A service no member has ever heard opens no claim at
+  at the next fence. A service no BEAM has ever heard opens no claim at
   all.
 
   Two terminal writers for one attempt leave one terminal row and give
@@ -148,13 +148,15 @@ defmodule Opus.WorkerWatchTest do
 
   defp claim_detail(%{detail: detail}), do: Jason.decode!(detail)
 
+  # A status as the worker service sends it, its attempts (the suite's
+  # CYFR's local ids) named as the worker was sent them.
   defp status(boot, attempts \\ [], overrides \\ %{}) do
     Map.merge(
       %{
         service: @service,
         boot: boot,
         runners: %{fresh: 0, idle: 0, busy: length(attempts), tainted: 0},
-        attempts: attempts,
+        attempts: Enum.map(attempts, &Prima.Instance.Wire.encode(instance(), &1)),
         memory_bytes: nil,
         refusal: nil
       },
@@ -380,9 +382,9 @@ defmodule Opus.WorkerWatchTest do
       endpoint = %{id: id, url: "http://127.0.0.1:19", reagents: nil}
       watch = watch!(endpoint, misses: 2)
 
-      # This member's own unheard answers rise; the store's count does not,
+      # This BEAM's own unheard answers rise; the store's count does not,
       # because a miss never takes a watch. There is no boot to lapse and
-      # no member that ever heard one, so no row is opened at all — the
+      # no BEAM that ever heard one, so no row is opened at all — the
       # key is this test's own, so what is measured is this test's run.
       wait_until(
         fn -> match?(%{unheard: unheard} when unheard >= 4, seen(watch, id)) end,
@@ -479,7 +481,7 @@ defmodule Opus.WorkerWatchTest do
         @heard_ms
       )
 
-      # From here this member hears nothing from the service. The first
+      # From here this BEAM hears nothing from the service. The first
       # unheard request is held: the watch polls one request at a time, so
       # every status it heard is written, renewal and all, and nothing of
       # the miss is, while the request waits.
@@ -500,11 +502,11 @@ defmodule Opus.WorkerWatchTest do
       assert claim_detail(missed)["boot"] == "boot_1"
 
       # The whole mechanism: the write landed and the lease did not move,
-      # so the watch runs out under a member that cannot hear the service.
+      # so the watch runs out under a BEAM that cannot hear the service.
       assert DateTime.compare(missed.lease_until, held.lease_until) == :eq
 
       # A clean stop gives the row up with its evidence intact, and the
-      # next member takes it over at the next fence reading the same
+      # next BEAM takes it over at the next fence reading the same
       # count — the inheritance a partitioned successor depends on.
       :ok = stop_supervised(watch)
       released = claim_row()

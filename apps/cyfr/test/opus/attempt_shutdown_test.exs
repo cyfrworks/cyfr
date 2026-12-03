@@ -113,7 +113,8 @@ defmodule Opus.AttemptShutdownTest do
     :ok = DynamicSupervisor.terminate_child(Attempt.Supervisor, fixture.pid)
 
     id = fixture.execution_id
-    assert_receive {:killed, ^id}, 5_000
+    sent = AttemptFixtures.wire(fixture, id)
+    assert_receive {:killed, ^sent}, 5_000
     refute Process.alive?(fixture.pid)
     assert %{status: "failed", error_message: @lapsed} = row(fixture)
 

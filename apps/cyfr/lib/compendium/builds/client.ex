@@ -160,7 +160,7 @@ defmodule Compendium.Builds.Client do
   """
   @spec build(Prima.Instance.t(), request(), keyword()) :: {:ok, built()} | {:error, outcome()}
   def build(
-        %Prima.Instance{} = _instance,
+        %Prima.Instance{} = instance,
         %{athanor_id: _, target_type: target_type, resolve: _, sources: _} = request,
         opts
       )
@@ -173,6 +173,8 @@ defmodule Compendium.Builds.Client do
     wire =
       request
       |> Map.take([:athanor_id, :target_type, :resolve, :sources, :libraries])
+      # The builder keys its work by the athanor, named under its CYFR.
+      |> Map.update!(:athanor_id, &Prima.Instance.Wire.encode(instance, &1))
       |> Map.merge(%{language: BuilderProtocol.language_for(target_type), deadline: deadline})
 
     with {:ok, service} <- service(),

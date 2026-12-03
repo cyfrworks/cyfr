@@ -9799,7 +9799,7 @@ defmodule Aqua.ProgramTest do
   # The turn's program opens, is handed its post and answers it.
   defp answered!(ctx, thread, row, fake, turn_id, boot) do
     assert_receive {:session, "open", %{"mode" => "run", "home_id" => home}, _fields}, 30_000
-    assert home == row.id
+    assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
 
     Prima.Test.Wait.wait_until(
       fn -> running_sessions(fake, row) != [] end,
@@ -10549,7 +10549,7 @@ defmodule Aqua.ProgramTest do
   defp opened!(fake, row, boot) do
     assert_receive {:session, "open", %{"mode" => "run"} = open, _fields}, 10_000
     assert %{"home_id" => home, "lifetime" => lifetime} = open
-    assert home == row.id
+    assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
 
     Prima.Test.Wait.wait_until(
       fn ->

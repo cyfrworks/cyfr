@@ -57,6 +57,26 @@ defmodule Arca.ExecutionAttemptsTest do
     assert a == attempt.attempt
   end
 
+  # The longest local id the worker wire carries under its CYFR's id
+  # (`Prima.Instance.Wire`), whose encoding is the wire's 256 bytes.
+  test "a supplied attempt id the worker wire cannot carry is refused before any write",
+       %{actor: actor} do
+    {execution, _attempt} = admit!(actor)
+
+    opts =
+      Arca.Test.Actor.standing(actor.athanor_id) ++
+        [boot_id: "boot_bound", lease_until: ExecutionAttempts.lease_until(actor.instance)]
+
+    for refused <- ["att_" <> String.duplicate("x", 236), "att x"] do
+      assert_raise ArgumentError, ~r/^attempt is no id/, fn ->
+        ExecutionAttempts.open!(actor, execution.id, [{:attempt, refused} | opts])
+      end
+    end
+
+    assert %{attempt: a} = ExecutionAttempts.current(actor, execution.id)
+    assert a == reload(execution.id).current_attempt
+  end
+
   test "renewal answers only the owner", %{actor: actor} do
     {_execution, attempt} = admit!(actor)
     until = DateTime.add(DateTime.utc_now(), 300, :second)

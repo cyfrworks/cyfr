@@ -487,7 +487,7 @@ defmodule Opus.Host.AttachedFetch do
   # ---------------------------------------------------------------------------
 
   defp transfer(caller, chain, request, admitted, emit) do
-    {:ok, seal} = WorkerAuth.attempt_seal_key(Keys.root(), caller)
+    {:ok, seal} = Keys.attempt_seal_key(caller.instance, caller)
     deadline = deadline(chain)
 
     stream = %{

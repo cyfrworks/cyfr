@@ -1,0 +1,167 @@
+{
+  "comment": "Prima.Instance.Wire's vectors (apps/prima/lib/prima/instance/wire.ex): the ids the BEAM sends Locus, each naming its CYFR. encode and encode_home decode back to their instance and local id and are taken by every Locus reader (the keeper's athanor check and home.ValidID, the runner's assignment id check); over_bound and home_over_bound are refused by every reader; decode_refused and decode_home_refused are refused by Prima alone, since Locus learns of no CYFR. assignments: one_cyfr's ids decode to one CYFR; two_cyfrs names two and is refused by Prima, while Locus takes each id as text.",
+  "instances": [
+    "abcdefghijklmnop",
+    "qrstuvwxyz234567"
+  ],
+  "encode": [
+    {
+      "name": "an athanor",
+      "instance": "abcdefghijklmnop",
+      "local": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+      "wire": "abcdefghijklmnop/ath_01a09fee-045b-770b-b745-a62792bb8798"
+    },
+    {
+      "name": "the same athanor of another CYFR",
+      "instance": "qrstuvwxyz234567",
+      "local": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+      "wire": "qrstuvwxyz234567/ath_01a09fee-045b-770b-b745-a62792bb8798"
+    },
+    {
+      "name": "an execution",
+      "instance": "abcdefghijklmnop",
+      "local": "exec_01a09fee-0a11-7c3e-9d0f-6b2d1e8a4c55",
+      "wire": "abcdefghijklmnop/exec_01a09fee-0a11-7c3e-9d0f-6b2d1e8a4c55"
+    },
+    {
+      "name": "an attempt",
+      "instance": "abcdefghijklmnop",
+      "local": "att_01a09fee-0b22-7d4f-ae10-7c3e2f9b5d66",
+      "wire": "abcdefghijklmnop/att_01a09fee-0b22-7d4f-ae10-7c3e2f9b5d66"
+    },
+    {
+      "name": "a local id of one byte",
+      "instance": "abcdefghijklmnop",
+      "local": "a",
+      "wire": "abcdefghijklmnop/a"
+    },
+    {
+      "name": "a local id of 239 bytes encodes to 256",
+      "instance": "abcdefghijklmnop",
+      "local": "ath_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "wire": "abcdefghijklmnop/ath_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  ],
+  "encode_home": [
+    {
+      "name": "a kept folder",
+      "instance": "abcdefghijklmnop",
+      "local": "mcp_01a09fee-07cc-791f-a598-e7f90608c9e2",
+      "wire": "abcdefghijklmnop-mcp_01a09fee-07cc-791f-a598-e7f90608c9e2"
+    },
+    {
+      "name": "the same kept folder of another CYFR",
+      "instance": "qrstuvwxyz234567",
+      "local": "mcp_01a09fee-07cc-791f-a598-e7f90608c9e2",
+      "wire": "qrstuvwxyz234567-mcp_01a09fee-07cc-791f-a598-e7f90608c9e2"
+    }
+  ],
+  "over_bound": [
+    {
+      "name": "a local id of 240 bytes encodes to 257",
+      "wire": "abcdefghijklmnop/ath_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  ],
+  "home_over_bound": [
+    {
+      "name": "a kept folder of 65 bytes",
+      "wire": "abcdefghijklmnop-mcp_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+  ],
+  "decode_refused": [
+    {
+      "name": "an empty local id",
+      "wire": "abcdefghijklmnop/"
+    },
+    {
+      "name": "a space in the local id",
+      "wire": "abcdefghijklmnop/ath x"
+    },
+    {
+      "name": "a newline ending the local id",
+      "wire": "abcdefghijklmnop/ath_x\n"
+    },
+    {
+      "name": "a CYFR id in capitals",
+      "wire": "ABCDEFGHIJKLMNOP/ath_01a09fee-045b-770b-b745-a62792bb8798"
+    },
+    {
+      "name": "a CYFR id with a character outside base32",
+      "wire": "abcdefghijklmno1/ath_01a09fee-045b-770b-b745-a62792bb8798"
+    },
+    {
+      "name": "a CYFR id of 15 characters",
+      "wire": "abcdefghijklmno/ath_01a09fee-045b-770b-b745-a62792bb8798"
+    },
+    {
+      "name": "the kept folder's separator",
+      "wire": "abcdefghijklmnop-ath_01a09fee-045b-770b-b745-a62792bb8798"
+    },
+    {
+      "name": "no CYFR",
+      "wire": "ath_01a09fee-045b-770b-b745-a62792bb8798"
+    },
+    {
+      "name": "nothing",
+      "wire": ""
+    },
+    {
+      "name": "a local id of 240 bytes encodes to 257",
+      "wire": "abcdefghijklmnop/ath_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  ],
+  "decode_home_refused": [
+    {
+      "name": "an empty home id",
+      "wire": "abcdefghijklmnop-"
+    },
+    {
+      "name": "the first form's separator",
+      "wire": "abcdefghijklmnop/mcp_01a09fee-07cc-791f-a598-e7f90608c9e2"
+    },
+    {
+      "name": "a character outside the kept folder's grammar",
+      "wire": "abcdefghijklmnop-mcp.x"
+    },
+    {
+      "name": "a CYFR id in capitals",
+      "wire": "ABCDEFGHIJKLMNOP-mcp_01a09fee-07cc-791f-a598-e7f90608c9e2"
+    },
+    {
+      "name": "no CYFR",
+      "wire": "mcp_01a09fee-07cc-791f-a598-e7f90608c9e2"
+    },
+    {
+      "name": "a kept folder of 65 bytes",
+      "wire": "abcdefghijklmnop-mcp_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    }
+  ],
+  "assignments": {
+    "one_cyfr": {
+      "instance": "abcdefghijklmnop",
+      "ids": {
+        "athanor_id": "abcdefghijklmnop/ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "execution_id": "abcdefghijklmnop/exec_01a09fee-0a11-7c3e-9d0f-6b2d1e8a4c55",
+        "attempt": "abcdefghijklmnop/att_01a09fee-0b22-7d4f-ae10-7c3e2f9b5d66",
+        "parent_execution_id": "abcdefghijklmnop/exec_01a09fee-0a10-7b2d-8c9e-5a1c0d7f3b44",
+        "root_execution_id": "abcdefghijklmnop/exec_01a09fee-0a0f-7a1c-8b8d-490bfc6e2a33"
+      },
+      "locals": {
+        "athanor_id": "ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "execution_id": "exec_01a09fee-0a11-7c3e-9d0f-6b2d1e8a4c55",
+        "attempt": "att_01a09fee-0b22-7d4f-ae10-7c3e2f9b5d66",
+        "parent_execution_id": "exec_01a09fee-0a10-7b2d-8c9e-5a1c0d7f3b44",
+        "root_execution_id": "exec_01a09fee-0a0f-7a1c-8b8d-490bfc6e2a33"
+      }
+    },
+    "two_cyfrs": {
+      "ids": {
+        "athanor_id": "abcdefghijklmnop/ath_01a09fee-045b-770b-b745-a62792bb8798",
+        "execution_id": "abcdefghijklmnop/exec_01a09fee-0a11-7c3e-9d0f-6b2d1e8a4c55",
+        "attempt": "qrstuvwxyz234567/att_01a09fee-0b22-7d4f-ae10-7c3e2f9b5d66",
+        "parent_execution_id": "abcdefghijklmnop/exec_01a09fee-0a10-7b2d-8c9e-5a1c0d7f3b44",
+        "root_execution_id": "abcdefghijklmnop/exec_01a09fee-0a0f-7a1c-8b8d-490bfc6e2a33"
+      }
+    }
+  }
+}

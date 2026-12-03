@@ -131,9 +131,9 @@ defmodule Opus.HostListenerTest do
   # as `Cyfr.Test.AttemptFixtures.header/3` takes them.
   defp fields(fixture, opts) do
     %{
-      athanor_id: fixture.athanor_id,
-      execution_id: fixture.execution_id,
-      attempt: fixture.attempt,
+      athanor_id: AttemptFixtures.wire(fixture, fixture.athanor_id),
+      execution_id: AttemptFixtures.wire(fixture, fixture.execution_id),
+      attempt: AttemptFixtures.wire(fixture, fixture.attempt),
       fence: Keyword.get(opts, :fence, fixture.fence),
       generation: Keyword.get(opts, :generation, fixture.generation),
       service: Keyword.get(opts, :service, fixture.service),
@@ -143,6 +143,70 @@ defmodule Opus.HostListenerTest do
       ts: Keyword.get_lazy(opts, :ts, &now/0),
       nonce: Keyword.get_lazy(opts, :nonce, fn -> "n_#{System.unique_integer([:positive])}" end)
     }
+  end
+
+  describe "the CYFR a header names" do
+    # B, beside the suite's CYFR, for these tests alone: it holds its
+    # lease while the suite's is lost (`Cyfr.Test.Instances`).
+    setup do
+      :ok = Cyfr.Test.Lease.keep!()
+      b = Cyfr.Test.Instances.open_b!()
+      _owner = Arca.Test.Sandbox.owner!(b, %{})
+      {:ok, b: b}
+    end
+
+    # The header names the athanor of a CYFR no opening here holds, under
+    # the keys that CYFR's opening would have: it is answered, and logged,
+    # as a header whose MAC fails is, and nothing names that CYFR.
+    test "a header naming no open CYFR is refused as a bad MAC is", %{url: url} do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
+      unopened = %{fixture.instance | id: Prima.Instance.new_id()}
+      elsewhere = %{fixture | instance: unopened}
+      keys = AttemptFixtures.attempt_keys(elsewhere)
+
+      {bad_mac, bad_mac_log} =
+        with_log(fn -> attach(url, fixture, call_key: :crypto.strong_rand_bytes(32)) end)
+
+      {none, none_log} =
+        with_log(fn -> attach(url, elsewhere, call_key: keys.call, seal_key: keys.seal) end)
+
+      assert {401, _lost} = bad_mac
+      assert none == bad_mac
+      assert bad_mac_log =~ "attach refused: bad_mac"
+      assert none_log =~ "attach refused: bad_mac"
+      refute none_log =~ unopened.id
+    end
+
+    # The suite's CYFR has lost its lease while B holds its own. Its
+    # header is verified before its lease is read: a bad MAC is refused
+    # as one (401), and the lease answers only a header that verified
+    # (503).
+    @tag :capture_log
+    test "a header is verified under its opening's keys before the opening's lease is read",
+         %{url: url, b: b} do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
+      Arca.ControlPlane.record(fixture.instance, :lost)
+      assert Arca.ControlPlane.held?(b)
+
+      assert {401, _lost} = attach(url, fixture, call_key: :crypto.strong_rand_bytes(32))
+      assert {503, _lost} = attach(url, fixture)
+    end
+
+    # The suite's CYFR opened again: a callback made under its ended
+    # opening's keys, naming that opening's member, is refused as a bad
+    # MAC is, before its attempt is read; the opening that holds the
+    # attempt then attaches it, untouched by the refused call.
+    @tag :capture_log
+    test "a callback of an ended opening of an open CYFR is refused before its attempt is read",
+         %{url: url} do
+      fixture = AttemptFixtures.attached!(ctx: Sanctum.TestContext.local(:api), attach: false)
+      ended = %{fixture.instance | activation: Prima.Instance.new_activation()}
+      before = %{fixture | instance: ended, member: Opus.Keys.member(ended)}
+      keys = AttemptFixtures.attempt_keys(before)
+
+      assert {401, _lost} = attach(url, before, call_key: keys.call, seal_key: keys.seal)
+      assert {200, %{"ok" => _secrets}} = attach(url, fixture)
+    end
   end
 
   defp attach(url, fixture, opts \\ []),
@@ -161,7 +225,14 @@ defmodule Opus.HostListenerTest do
   end
 
   defp renew(url, fixture, opts \\ []),
-    do: call(url, fixture, "renew", %{"attempts" => [fixture.attempt]}, opts)
+    do:
+      call(
+        url,
+        fixture,
+        "renew",
+        %{"attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]},
+        opts
+      )
 
   # A report of the exit of `fixture`'s runner, signed with the dispatch
   # key of the service it names, or of `:signer`.
@@ -170,7 +241,7 @@ defmodule Opus.HostListenerTest do
       AttemptFixtures.body("runner_exited", %{
         "member" => fixture.member,
         "runner" => fixture.runner,
-        "attempts" => [fixture.attempt]
+        "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
       })
 
     fields = %{
@@ -239,7 +310,7 @@ defmodule Opus.HostListenerTest do
       assert claimed_by(fixture) == fixture.runner
 
       assert {200, %{"ok" => %{} = renewals}} = renew(url, fixture)
-      assert %{"lease_until" => _} = renewals[fixture.attempt]
+      assert %{"lease_until" => _} = renewals[AttemptFixtures.wire(fixture, fixture.attempt)]
 
       assert {200, %{"ok" => [_reply]}} = push(url, fixture, "over the wire")
       assert [%{type: "emit", data: %{"text" => "over the wire"}}] = live_events()
@@ -261,7 +332,7 @@ defmodule Opus.HostListenerTest do
           service_id: @service
         )
 
-      {:ok, other} = Keys.attempt_keys(%{fixture.keys.attempt | service: "wrk_other"})
+      other = AttemptFixtures.attempt_keys(fixture, %{service: "wrk_other"})
 
       # The boot is signed beside the service but is no key input: the
       # header verifies, and the row's boot is what refuses it, in Host. A
@@ -372,10 +443,10 @@ defmodule Opus.HostListenerTest do
           service_id: @service
         )
 
-      {:ok, other} = Keys.attempt_keys(%{fixture.keys.attempt | service: "wrk_other"})
+      other = AttemptFixtures.attempt_keys(fixture, %{service: "wrk_other"})
 
-      {:ok, stale} =
-        Keys.attempt_keys(%{fixture.keys.attempt | generation: fixture.generation + 1})
+      stale =
+        AttemptFixtures.attempt_keys(fixture, %{generation: fixture.generation + 1})
 
       log =
         capture_log(fn ->
@@ -458,7 +529,7 @@ defmodule Opus.HostListenerTest do
         AttemptFixtures.body("runner_exited", %{
           "member" => fixture.member,
           "runner" => fixture.runner,
-          "attempts" => [fixture.attempt]
+          "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
         })
 
       fields = %{service: @service, boot: fixture.boot, ts: now(), nonce: "n_forged"}
@@ -536,7 +607,7 @@ defmodule Opus.HostListenerTest do
 
       # The claiming runner's calls go on.
       assert {200, %{"ok" => %{} = renewals}} = renew(url, fixture)
-      assert %{"lease_until" => _} = renewals[fixture.attempt]
+      assert %{"lease_until" => _} = renewals[AttemptFixtures.wire(fixture, fixture.attempt)]
       assert claimed_by(fixture) == fixture.runner
       assert Process.alive?(fixture.pid)
     end
@@ -678,7 +749,7 @@ defmodule Opus.HostListenerTest do
       assert {fence, runner} == {child.fence, child.runner}
 
       port = HostListener.port(listener)
-      {:ok, refenced} = Keys.attempt_keys(%{child.keys.attempt | fence: child.fence + 1})
+      refenced = AttemptFixtures.attempt_keys(child, %{fence: child.fence + 1})
       rowless = rowless(child)
 
       log =
@@ -729,7 +800,7 @@ defmodule Opus.HostListenerTest do
       wait_until(fn -> Attempt.whereis(instance(), child.execution_id) == nil end)
       ended = ended_row(child)
 
-      {:ok, refenced} = Keys.attempt_keys(%{child.keys.attempt | fence: child.fence + 1})
+      refenced = AttemptFixtures.attempt_keys(child, %{fence: child.fence + 1})
       rowless = rowless(child)
       late = %{"outcome" => AttemptFixtures.outcome(child, "completed", %{"output" => %{}})}
 
@@ -792,7 +863,7 @@ defmodule Opus.HostListenerTest do
         reservation: true
       )
 
-    assert %{"ok" => %{"assignment" => token, "attempt_keys" => sealed}} =
+    assert %{"ok" => admitted} =
              AttemptFixtures.call(parent, "admit_child", %{
                "reference" => target <> ":1.0.0",
                "function" => "api#run",
@@ -800,26 +871,14 @@ defmodule Opus.HostListenerTest do
                "child_key" => "ck_ended_#{System.unique_integer([:positive])}"
              })
 
-    {:ok, keys} = WorkerAuth.open_attempt_keys(parent.keys.seal, sealed)
-    {:ok, assignment} = Prima.Assignment.read(token)
-
-    child =
-      Map.merge(keys.attempt, %{
-        boot: parent.boot,
-        runner: parent.runner,
-        member: assignment.member,
-        keys: keys,
-        call_key: keys.call
-      })
-
-    %{parent: parent, child: child}
+    %{parent: parent, child: Cyfr.Test.HostCaller.child(parent, admitted)}
   end
 
   # `fixture`'s execution named under an attempt no row holds, with the
   # keys CYFR derives for that attempt.
   defp rowless(fixture) do
     attempt = Prima.UUID7.generate_id("att")
-    {:ok, keys} = Keys.attempt_keys(%{fixture.keys.attempt | attempt: attempt})
+    keys = AttemptFixtures.attempt_keys(fixture, %{attempt: attempt})
     %{fixture | attempt: attempt, keys: keys, call_key: keys.call}
   end
 
@@ -1349,8 +1408,8 @@ defmodule Opus.HostListenerTest do
       port = HostListener.port(listener)
       renew = WorkerWire.host_route(:renew)
 
-      {:ok, stale} =
-        Keys.attempt_keys(%{fixture.keys.attempt | generation: fixture.generation + 1})
+      stale =
+        AttemptFixtures.attempt_keys(fixture, %{generation: fixture.generation + 1})
 
       bad_key = :crypto.strong_rand_bytes(32)
 
@@ -1408,7 +1467,7 @@ defmodule Opus.HostListenerTest do
                )
 
       # The member before the nonce: a call presented with a nonce already
-      # seen, to another member, is refused as misrouted.
+      # seen, to another opening, is refused as misrouted.
       storage = WorkerWire.host_route(:storage)
       {header, body} = storage_call(fixture, nonce: "n_order")
       assert {200, _sealed} = post(url, storage, [header], body, raw: true)
@@ -1461,7 +1520,10 @@ defmodule Opus.HostListenerTest do
       fields = fields(fixture, [])
 
       json =
-        WorkerWire.request_body(:renew, %{"attempts" => [fixture.attempt]}) |> Jason.encode!()
+        WorkerWire.request_body(:renew, %{
+          "attempts" => [AttemptFixtures.wire(fixture, fixture.attempt)]
+        })
+        |> Jason.encode!()
 
       {:ok, sealed} = WorkerAuth.seal_call(fixture.keys.seal, :body, fields, json)
       {:ok, header} = WorkerAuth.host_call_header(fixture.call_key, fields, sealed)
@@ -1629,7 +1691,7 @@ defmodule Opus.HostListenerTest do
     do: [live_header(fixture, call_key: :crypto.strong_rand_bytes(32))]
 
   defp pre_body_header(%{"error" => "generation_mismatch"}, fixture, _url) do
-    {:ok, keys} = Keys.attempt_keys(%{fixture.keys.attempt | generation: fixture.generation + 1})
+    keys = AttemptFixtures.attempt_keys(fixture, %{generation: fixture.generation + 1})
     [live_header(fixture, generation: fixture.generation + 1, call_key: keys.call)]
   end
 

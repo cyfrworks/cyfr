@@ -2085,7 +2085,13 @@ defmodule Opus.Schedules.SchedulerTest do
       if @held, do: :ok = :sys.suspend(pid)
 
       :ok =
-        Opus.Host.runner_exited(%{service: service, boot: boot}, runner, [attempt], nil, :machine)
+        Opus.Host.runner_exited(
+          %{service: service, boot: boot},
+          runner,
+          [Prima.Instance.Wire.encode(ctx.instance, attempt)],
+          nil,
+          :machine
+        )
 
       wait_until(fn ->
         match?(%{status: "failed"}, Arca.Execution.get_tenant(actor, run))

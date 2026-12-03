@@ -139,7 +139,7 @@ defmodule Aqua.ProgramNameTest do
   # and answers it with an idle: the turn completes.
   defp completed!(fake, row, turn, loop, boot) do
     assert_receive {:session, "open", %{"mode" => "run", "home_id" => home}, _fields}, 10_000
-    assert home == row.id
+    assert home == Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), row.id)
 
     Prima.Test.Wait.wait_until(
       fn -> Enum.any?(Scripted.sessions(fake, row.id), fn {_id, s} -> s.running end) end,

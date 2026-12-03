@@ -166,7 +166,8 @@ defmodule PrismWeb.SettingsDiskRemovalTest do
     )
 
     refute has_element?(view, ~s([data-test="door-remove-disk"]))
-    assert_received {:control, "remove_disk", %{"athanor" => ^athanor}, _fields}
+    wire = Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), athanor)
+    assert_received {:control, "remove_disk", %{"athanor" => ^wire}, _fields}
 
     send(handler, :go)
     settled(view)

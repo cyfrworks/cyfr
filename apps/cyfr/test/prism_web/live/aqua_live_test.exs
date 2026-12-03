@@ -530,6 +530,7 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = member!(ctx, "claude-code")
       row = brain_row!(ctx, "claude-code")
       home = row.id
+      kept = Prima.Instance.Wire.encode_home(ctx.instance, home)
       fake = backends!()
       card = "#aqua-card-claude-code"
       sign_in = card <> ~s( [data-test="sign-in"])
@@ -546,7 +547,7 @@ defmodule PrismWeb.AquaLiveTest do
       view |> element(sign_in) |> render_click()
 
       assert_receive {:session, "open",
-                      %{"home_id" => ^home, "argv" => [], "rows" => 24, "cols" => 80}, _fields},
+                      %{"home_id" => ^kept, "argv" => [], "rows" => 24, "cols" => 80}, _fields},
                      5_000
 
       # Both stand on this page: the editor and the terminal, which is
@@ -3950,7 +3951,7 @@ defmodule PrismWeb.AquaLiveTest do
          %{conn: conn, ctx: ctx} do
       fake = backends!()
       row = brain_row!(ctx, "claude-code")
-      home = row.id
+      home = Prima.Instance.Wire.encode_home(ctx.instance, row.id)
       :ok = member!(ctx, "claude-code")
       card = "#aqua-card-claude-code"
 
@@ -4337,13 +4338,14 @@ defmodule PrismWeb.AquaLiveTest do
       :ok = member!(ctx, "openai-codex")
       card = "#aqua-card-claude-code"
       home = claude.id
+      kept = Prima.Instance.Wire.encode_home(ctx.instance, home)
       key = Arca.Cache.Keys.brain_known(Sanctum.Context.actor(ctx), home, claude.epoch, :account)
       :ok = Arca.Cache.put(key, :signed_out, 600_000)
 
       {view, _html} = mount_athanor(conn, "/aqua")
       settled(fn -> has_element?(view, card <> " [data-test=sign-in]") end, "signed out")
       edit!(view, "claude-code")
-      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^home}, _fields}, 5_000
+      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
 
       view |> element(card <> " [data-test=sign-in]") |> render_click()
       refute_receive {:session, "open", %{"mode" => "terminal"}, _fields}, 500
@@ -4384,7 +4386,8 @@ defmodule PrismWeb.AquaLiveTest do
       before = Process.list()
       edit!(view, "claude-code")
       home = row.id
-      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^home}, _fields}, 5_000
+      kept = Prima.Instance.Wire.encode_home(ctx.instance, home)
+      assert_receive {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields}, 5_000
 
       assert [task] =
                for(
@@ -4409,7 +4412,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       # The lost caller's holder ends with it and closes its session, which
       # no driver answered: the retry's is then the row's one session.
-      assert_receive {:session, "close", %{"home_id" => ^home}, _fields}, 5_000
+      assert_receive {:session, "close", %{"home_id" => ^kept}, _fields}, 5_000
 
       over = fn ->
         not Enum.any?(Cyfr.Test.ScriptedBackends.sessions(fake, home), fn {_id, session} ->
@@ -5601,8 +5604,10 @@ defmodule PrismWeb.AquaLiveTest do
   # The terminal sessions opened in `home`'s folder so far, by their key,
   # each once.
   defp opened(home, keys \\ []) do
+    kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), home)
+
     receive do
-      {:session, "open", %{"home_id" => ^home, "mode" => "terminal", "key" => key}, _fields} ->
+      {:session, "open", %{"home_id" => ^kept, "mode" => "terminal", "key" => key}, _fields} ->
         opened(home, keys ++ [key])
     after
       500 -> Enum.uniq(keys)
@@ -5863,6 +5868,7 @@ defmodule PrismWeb.AquaLiveTest do
 
   defp lists!(fake, row, shown, listing, deadline) do
     home = row.id
+    kept = Prima.Instance.Wire.encode_home(Arca.Test.SuiteBoot.instance(), home)
 
     cond do
       shown.() ->
@@ -5873,7 +5879,7 @@ defmodule PrismWeb.AquaLiveTest do
 
       true ->
         receive do
-          {:session, "open", %{"mode" => "run", "home_id" => ^home}, _fields} ->
+          {:session, "open", %{"mode" => "run", "home_id" => ^kept}, _fields} ->
             :ok
 
           {:session, "recv", %{"after" => 0, "session" => session}, _fields} ->

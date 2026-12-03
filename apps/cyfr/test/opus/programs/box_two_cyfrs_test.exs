@@ -6,10 +6,13 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
   With two CYFRs open in one BEAM (`Cyfr.Test.Instances`), the one program
   box (`Opus.Programs.Box`) renews the owners of each CYFR whose store
   answers, against the scripted backends service
-  (`Cyfr.Test.ScriptedBackends`): one CYFR's failing store holds back its
-  own owners alone.
+  (`Cyfr.Test.ScriptedBackends`): the same athanor and row held in each
+  CYFR are two owners on the service, each named under its own CYFR; one
+  CYFR's failing store holds back its own owners alone.
   """
   use ExUnit.Case, async: false
+
+  import Ecto.Query
 
   alias Cyfr.Test.Instances
   alias Cyfr.Test.ScriptedBackends, as: Scripted
@@ -59,8 +62,9 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
   end
 
   # An owner the test process holds in `ctx`'s CYFR: a scratch program with
-  # no vault entry.
-  defp held_owner(ctx, name) do
+  # no vault entry, its row under `id` when one is given. Its sync names
+  # the athanor under the CYFR.
+  defp held_owner(ctx, name, id \\ nil) do
     {:ok, row} =
       Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
         cap: 0,
@@ -71,6 +75,8 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
         config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
       })
 
+    row = if id, do: renumbered!(ctx, row, id), else: row
+
     {:ok, _grant} =
       Programs.hold(%{
         instance: ctx.instance,
@@ -79,8 +85,25 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
         epoch: row.epoch
       })
 
-    assert_receive {:control, "sync", _sync, _fields}, 2_000
+    athanor = Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id)
+    server = row.id
+
+    assert_receive {:control, "sync", %{"owner" => %{"athanor" => ^athanor, "server" => ^server}},
+                    _fields},
+                   2_000
+
     row
+  end
+
+  defp renumbered!(ctx, row, id) do
+    Arca.Instance.bind(ctx.instance, fn ->
+      {1, _} =
+        Arca.Repo.update_all(from(r in Arca.Schemas.McpServer, where: r.id == ^row.id),
+          set: [id: id]
+        )
+    end)
+
+    %{row | id: id}
   end
 
   defp flush_control do
@@ -89,6 +112,35 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
     after
       0 -> :ok
     end
+  end
+
+  test "the same athanor and row held in each CYFR are two owners, each under its own CYFR",
+       %{a: a, b: b, controller: controller} do
+    a_row = held_owner(a, "same-row")
+    flush_control()
+
+    # B's sync is its own, though its local athanor and row are A's.
+    b_row = held_owner(b, "same-row", a_row.id)
+    assert b.athanor_id == a.athanor_id and b_row.id == a_row.id
+    await_idle(controller)
+    flush_control()
+
+    send(controller, :tick)
+    assert_receive {:control, "renew", %{"owners" => owners}, _fields}, 2_000
+
+    assert Enum.sort(owners) ==
+             Enum.sort([
+               %{
+                 "athanor" => Prima.Instance.Wire.encode(a.instance, a.athanor_id),
+                 "server" => a_row.id,
+                 "e" => a_row.epoch
+               },
+               %{
+                 "athanor" => Prima.Instance.Wire.encode(b.instance, b.athanor_id),
+                 "server" => b_row.id,
+                 "e" => b_row.epoch
+               }
+             ])
   end
 
   # B's programs table is renamed in the test's transaction, so B's fence
@@ -107,6 +159,7 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
     send(controller, :tick)
 
     assert_receive {:control, "renew", %{"owners" => owners}, _fields}, 2_000
-    assert owners == [%{"athanor" => a.athanor_id, "server" => a_row.id, "e" => a_row.epoch}]
+    athanor = Prima.Instance.Wire.encode(a.instance, a.athanor_id)
+    assert owners == [%{"athanor" => athanor, "server" => a_row.id, "e" => a_row.epoch}]
   end
 end

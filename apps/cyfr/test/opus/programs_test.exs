@@ -13,8 +13,8 @@ defmodule Opus.ProgramsTest do
   key; a session is read only while a call is outstanding, so one left
   alone is ended by idle and the next call opens and initializes it again,
   and one that ends fails the call awaiting it; one opening of the CYFR
-  holds each owner's claim, a member that loses it tells its holders to
-  stand down without revoking what a peer now runs, and a claim that only
+  holds each owner's claim, a BEAM that loses it tells its holders to
+  stand down without revoking what another BEAM now runs, and a claim that only
   lapsed is asked for again; every stop path releases the owner; renewal
   fences each owner against its row; a restarted service and a new
   generation are greeted and live owners synced again; nothing is sent
@@ -41,6 +41,7 @@ defmodule Opus.ProgramsTest do
   alias Opus.Programs
   alias Emissary.External.Servers
   alias Emissary.External.Provider
+  alias Prima.Instance.Wire
   alias Prima.LocusBackends
 
   @root :crypto.strong_rand_bytes(32)
@@ -250,7 +251,7 @@ defmodule Opus.ProgramsTest do
              ]
            } = sync
 
-    assert {athanor, server} == {ctx.athanor_id, row.id}
+    assert {athanor, server} == {Wire.encode(ctx.instance, ctx.athanor_id), row.id}
     # No ceiling is set: the athanor has none but the machine's memory.
     refute Map.has_key?(sync, "athanor_memory_bytes")
     refute Map.has_key?(hd(sync["programs"]), "env")
@@ -298,14 +299,14 @@ defmodule Opus.ProgramsTest do
                })
 
       # Nothing was sent, and nothing read: the row comes before the store
-      # and before the vault, so a member that holds no claim resolves no
+      # and before the vault, so a BEAM that holds no claim resolves no
       # env template.
       refute_receive {:control, "sync", _sync, _fields}, 200
       refute_received {:sealed_env, _server, _env}
       assert %{owner: @peer, fence: fence} = claim_row(ctx, row)
       assert fence == peer.fence
 
-      # The peer gives it up and this member takes it: one backend, one row.
+      # The other BEAM gives it up and this BEAM takes it: one backend, one row.
       assert :ok = JobClaims.release(SuiteBoot.instance(), peer)
 
       assert {:ok, %{epoch: 1}} =
@@ -322,7 +323,7 @@ defmodule Opus.ProgramsTest do
       assert JobClaims.live?(SuiteBoot.instance(), taken)
 
       # And giving the owner up here gives the row up with it, lease run
-      # out, so the next member takes the backend at once.
+      # out, so the next BEAM takes the backend at once.
       Programs.release(%{
         instance: ctx.instance,
         athanor_id: ctx.athanor_id,
@@ -368,8 +369,8 @@ defmodule Opus.ProgramsTest do
       watched = Process.monitor(pid)
       held = claim_row(ctx, row)
 
-      # The lease runs out where this member cannot renew it, and a peer
-      # takes the row over at a fence this member has never read.
+      # The lease runs out where this BEAM cannot renew it, and another BEAM
+      # takes the row over at a fence this BEAM has never read.
       eventually(
         fn -> not JobClaims.live?(SuiteBoot.instance(), held) end,
         "the backend claim to run out"
@@ -386,8 +387,8 @@ defmodule Opus.ProgramsTest do
       assert state.claims == %{}
       assert state.releases == %{}
 
-      # The peer's row is untouched by the member that stood down, and what
-      # that member still holds writes nothing: the fence refuses it.
+      # The other BEAM's row is untouched by the BEAM that stood down, and what
+      # that BEAM still holds writes nothing: the fence refuses it.
       assert %{owner: @peer, fence: fence} = claim_row(ctx, row)
       assert fence == peer.fence
       assert :taken = JobClaims.release(SuiteBoot.instance(), held)
@@ -405,7 +406,7 @@ defmodule Opus.ProgramsTest do
       pid = connect(ctx, row)
       assert_receive {:control, "sync", _sync, _fields}, 2_000
       watched = Process.monitor(pid)
-      key = {ctx.athanor_id, row.id}
+      key = {Wire.encode(ctx.instance, ctx.athanor_id), row.id}
 
       # The claim as an ended opening's box held it: the row taken under
       # that activation, live, and cached here for it.
@@ -435,7 +436,7 @@ defmodule Opus.ProgramsTest do
       assert state.claims == %{}
     end
 
-    # Only the claim lapses: its row's lease is run out here, as a member
+    # Only the claim lapses: its row's lease is run out here, as a BEAM
     # that could not write its renewal leaves it, while the service still
     # holds the owner under the lease its sync set. A wait for the claim's
     # own lease would run the service's lease out with it (they are one
@@ -580,7 +581,7 @@ defmodule Opus.ProgramsTest do
       assert_receive {:control, "sync", %{"e" => 1}, %{generation: 2}}, 2_000
       await_grant(pid, &(&1.generation == 2))
 
-      # The claim is the member's and not the generation's: the same member
+      # The claim is the BEAM's and not the generation's: the same BEAM
       # goes on holding the backend across its own generation change.
       after_change = claim_row(ctx, row)
       assert after_change.owner == before.owner
@@ -757,7 +758,7 @@ defmodule Opus.ProgramsTest do
       Process.exit(pid, :kill)
       assert_released(row, 1)
       assert %{releases: pending} = :sys.get_state(controller)
-      assert pending == %{{ctx.athanor_id, row.id} => 1}
+      assert pending == %{{Wire.encode(ctx.instance, ctx.athanor_id), row.id} => 1}
 
       connect(ctx, row)
       assert_receive {:control, "sync", %{"e" => 1}, _fields}, 2_000
@@ -1939,7 +1940,7 @@ defmodule Opus.ProgramsTest do
             Jason.encode!(%{"command" => "gh mcp", "env" => %{"NODE_ENV" => "production"}})
         })
 
-      home = row.id
+      home = Wire.encode_home(ctx.instance, row.id)
       assert {:ok, [%{"name" => "search"}]} = Servers.ensure_started(row, ctx)
       assert_receive {:session, "open", %{"home_id" => ^home, "mode" => "run"}, _}, 2_000
     end
@@ -2362,7 +2363,7 @@ defmodule Opus.ProgramsTest do
       assert folder == row.id
 
       Sanctum.TestContext.prove!(person, id)
-      home = row.id
+      home = Wire.encode_home(ctx.instance, row.id)
 
       assert {:ok, _} = update.(%{person | confirmation_id: id}, row.epoch, elsewhere)
 
@@ -2667,7 +2668,7 @@ defmodule Opus.ProgramsTest do
                  "name" => "claude"
                })
 
-      home = row.id
+      home = Wire.encode_home(admin.instance, row.id)
 
       assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home, "athanor" => _},
                       _},
@@ -2731,10 +2732,11 @@ defmodule Opus.ProgramsTest do
 
       assert_receive {:control, "home", %{"op" => "retire"}, _fields}, 2_000
       assert %{homes: homes} = await_idle(controller)
-      assert %{op: :retire} = homes[{ctx.athanor_id, "vlt_gone"}]
+      gone = Wire.encode_home(ctx.instance, "vlt_gone")
+      assert %{op: :retire} = homes[{Wire.encode(ctx.instance, ctx.athanor_id), gone}]
 
       tick(controller)
-      assert_receive {:control, "home", %{"op" => "retire", "home_id" => "vlt_gone"}, _}, 2_000
+      assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^gone}, _}, 2_000
       assert %{homes: homes} = await_idle(controller)
       assert homes == %{}
     end
@@ -2882,7 +2884,7 @@ defmodule Opus.ProgramsTest do
   describe "a holder's sessions" do
     setup %{ctx: ctx} do
       row = driven_row(ctx, "claude")
-      {:ok, row: row, home: row.id}
+      {:ok, row: row, home: Wire.encode_home(ctx.instance, row.id)}
     end
 
     test "a second open of the same lifetime answers its session, and one that ended starts again as another",
@@ -3368,7 +3370,7 @@ defmodule Opus.ProgramsTest do
       unknown =
         Programs.lifetime(
           %{
-            athanor: row.athanor_id,
+            athanor: Wire.encode(SuiteBoot.instance(), row.athanor_id),
             server: row.id,
             generation: 1,
             epoch: row.epoch,
@@ -3518,7 +3520,7 @@ defmodule Opus.ProgramsTest do
         epoch: row.epoch
       }
 
-      key = {row.athanor_id, row.id}
+      key = {Wire.encode(owner.instance, row.athanor_id), row.id}
       test = self()
 
       asker =
@@ -3850,9 +3852,9 @@ defmodule Opus.ProgramsTest do
   end
 
   # The open opening takes its lease row twice, the second time once the
-  # first ran out, so it holds a slot at generation 2: a member that won its
+  # first ran out, so it holds a slot at generation 2: a BEAM that won its
   # slot back. The generation is the slot's, and only the open opening's
-  # slot is a member's, so a generation with no slot behind it names none.
+  # slot is a BEAM's, so a generation with no slot behind it names none.
   # The opening's cached lease state's restore is registered before it
   # changes.
   defp next_generation! do

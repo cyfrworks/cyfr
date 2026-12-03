@@ -919,7 +919,8 @@ defmodule Opus.AdmissionTest do
       assert %{"ok" => %{"assignment" => token}} = answer
       {:ok, admitted} = Prima.Assignment.read(token)
       {:ok, child} = Authority.from_wire(admitted.authority)
-      {admitted.execution_id, child}
+      {:ok, {_cyfr, id}} = Prima.Instance.Wire.decode(admitted.execution_id)
+      {id, child}
     end
 
     defp children_of(fixture) do
@@ -1059,7 +1060,8 @@ defmodule Opus.AdmissionTest do
 
       with %{"ok" => %{"assignment" => token}} <- answer do
         {:ok, admitted} = Prima.Assignment.read(token)
-        {answer, Cyfr.Test.AttemptFixtures.current!(caller.athanor_id, admitted.execution_id)}
+        {:ok, {_cyfr, id}} = Prima.Instance.Wire.decode(admitted.execution_id)
+        {answer, Cyfr.Test.AttemptFixtures.current!(caller.athanor_id, id)}
       end
     end
 

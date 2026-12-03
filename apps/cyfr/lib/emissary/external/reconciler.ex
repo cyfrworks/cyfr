@@ -24,13 +24,13 @@ defmodule Emissary.External.Reconciler do
        fresh, or fails closed if the credential is gone.
 
   Raising an epoch is a host-owned write: `Arca.McpServerStorage.bump_epoch/2`
-  reads the row and publishes the raise under this member's live
+  reads the row and publishes the raise under this BEAM's live
   ownership of its slot and the revision it read
   (`Arca.FencedPublication`). A raise racing another write to the row —
   a second rotation's reconcile, an edit — is refused `:stale` and the
-  reconcile is retried whole, reading the rows again; a member that lost
+  reconcile is retried whole, reading the rows again; a BEAM that lost
   its slot writes nothing and leaves the reconcile pending for whichever
-  member holds one.
+  BEAM holds one.
 
   A rename belongs in that set even though it touches no material: header
   templates reference an entry by NAME and resolve at request time, so moving
@@ -52,9 +52,8 @@ defmodule Emissary.External.Reconciler do
   (`Sanctum.Mount.orphaned_homes/2`), so a deletion whose word was lost
   delays a home's retirement by a sweep and never loses it, and a store
   that cannot answer retires nothing. The box's homes are the machine's,
-  not yet keyed by their CYFR (S3 keys them), so this sweep does not run
-  while more than one CYFR is open: one CYFR's sweep never retires a home
-  another CYFR's row keeps.
+  each naming its CYFR (`Prima.Instance.Wire`): each open CYFR judges its
+  own, so one CYFR's sweep never retires a home another CYFR's row keeps.
 
   Each CYFR is reconciled apart. A signal acts under the CYFR its message
   names (`Cyfr.Bus` sets it), a pending reconcile is its CYFR's activation's
@@ -68,9 +67,9 @@ defmodule Emissary.External.Reconciler do
   retried (fast retries, then a periodic sweep), because dropping one would
   leave a revoked credential flowing until the server process restarts.
 
-  A signal can also be lost — delivered to a member that was restarting,
+  A signal can also be lost — delivered to a BEAM that was restarting,
   or dropped by the PubSub itself. The periodic sweep therefore also walks
-  every live server process on this member
+  every live server process on this BEAM
   (`Emissary.External.ServerSupervisor.live/1`), rereads the revision
   tokens of the entries it resolved against
   (`Emissary.External.Server.vault_revisions/1`,
@@ -346,7 +345,7 @@ defmodule Emissary.External.Reconciler do
     if affected != [], do: Emissary.External.Proxy.invalidate_external_tools_cache(ctx)
 
     # A slot lost mid-reconcile is not a failure to report: the reconcile
-    # stays pending, and a member that holds its slot does it.
+    # stays pending, and a BEAM that holds its slot does it.
     cond do
       {:error, :not_owner} in results ->
         :not_owner
@@ -361,30 +360,43 @@ defmodule Emissary.External.Reconciler do
 
   defp schedule_sweep, do: Process.send_after(self(), :sweep, @sweep_interval_ms)
 
-  # Every kept home the box holds whose row is gone or no longer keeps a
-  # home is retired, under the athanor its row was in (a home whose row is
-  # gone has no athanor to name: "-", which holds no session). A box or
-  # store that cannot answer, or a CYFR that does not act, retires nothing
-  # this sweep. The box's homes are the machine's until S3 keys them by
-  # their CYFR, so the sweep runs only while exactly one CYFR is open.
+  # Each open CYFR that acts judges the kept homes the box holds that name
+  # it: one whose row in its file is gone or no longer keeps a home is
+  # retired, under the athanor its row was in (a home whose row is gone has
+  # no athanor to name: "-", which holds no session). A home naming another
+  # CYFR, open or closed, or naming none, is no CYFR's to judge here. A box
+  # or store that cannot answer, or a CYFR that does not act, retires
+  # nothing this sweep.
   @doc false
   @spec sweep_homes() :: :ok
   def sweep_homes do
-    with [instance] <- Cyfr.Instances.open_instances() do
-      while_acting(instance, fn -> sweep_homes(instance) end)
+    with {:ok, [_ | _] = homes} <- Opus.Programs.homes() do
+      for instance <- Cyfr.Instances.open_instances(),
+          do: while_acting(instance, fn -> sweep_homes(instance, homes) end)
     end
 
     :ok
   end
 
-  defp sweep_homes(instance) do
-    with {:ok, [_ | _] = homes} <- Opus.Programs.homes(),
-         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, homes) do
+  defp sweep_homes(instance, homes) do
+    with [_ | _] = own <- own_homes(instance, homes),
+         {:ok, orphans} <- Sanctum.Mount.orphaned_homes(instance, own) do
       orphans
       |> Enum.group_by(fn {_home, athanor} -> athanor || "-" end, &elem(&1, 0))
       |> Enum.each(fn {athanor, ids} -> retire_homes(instance, athanor, ids) end)
     end
   end
+
+  # The box lists every kept home on the machine as Locus holds it, each
+  # naming its CYFR (`Prima.Instance.Wire`): `instance` judges its own,
+  # by their local ids, and none of another's.
+  defp own_homes(%Prima.Instance{id: id}, homes),
+    do:
+      for(
+        home <- homes,
+        {:ok, {^id, local}} <- [Prima.Instance.Wire.decode_home(home)],
+        do: local
+      )
 
   # The revision pass over `instance`'s servers, one athanor at a time. A
   # server that is not connected resolved nothing and is skipped; an

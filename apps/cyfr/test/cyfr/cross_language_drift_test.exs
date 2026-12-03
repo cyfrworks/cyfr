@@ -594,6 +594,14 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(chains directory entries identifiers keys kinds kits max_entry_bytes max_keys max_recovery prefix protocol user_ids webauthn)},
       {"tests/registry-stand-in/standin_test.py", ~w(chains directory entries)}
     ],
+    "instance_wire.json" => [
+      {"apps/locus/keeper/internal/home/instance_wire_test.go",
+       ~w(encode encode_home home_over_bound)},
+      {"apps/locus/keeper/internal/protocol/instance_wire_test.go", ~w(encode over_bound)},
+      {"apps/locus/runner/tests/instance_wire.rs", ~w(assignments encode over_bound)},
+      {"apps/prima/test/prima/instance_wire_test.exs",
+       ~w(assignments decode_home_refused decode_refused encode encode_home home_over_bound instances over_bound)}
+    ],
     "json_form.json" => [
       {"apps/codex/cmd/run_test.go", ~w(types)},
       {"apps/cyfr/assets/test/sdk/client.test.mjs", ~w(types)},
@@ -877,6 +885,7 @@ defmodule Cyfr.CrossLanguageDriftTest do
        ~w(attempt boot call keys member sealed_attempt_keys sealed_call)},
       {"apps/locus/keeper/internal/wire/workerauth/workerauth_test.go",
        ~w(attempt boot body_checks call headers keys member open_attempt_keys open_call report request root_hex root_text sealed_attempt_keys sealed_call service verify)},
+      {"apps/locus/runner/tests/instance_wire.rs", ~w(assignment)},
       {"apps/locus/runner/tests/vectors.rs",
        ~w(assignment assignment_reads attempt boot call host_url keys member sealed_attempt_keys sealed_call)},
       {"apps/prima/test/prima/runner_control_test.exs",

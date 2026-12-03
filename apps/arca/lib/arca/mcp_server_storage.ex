@@ -208,7 +208,10 @@ defmodule Arca.McpServerStorage do
       row =
         attrs
         |> Map.delete(:cap)
-        |> Map.put_new(:id, Prima.UUID7.generate_id("mcp"))
+        # Always minted: the id names the row's kept folder to Locus under
+        # its CYFR's id (`Prima.Instance.Wire.encode_home/2`), whose
+        # grammar a minted id always fits.
+        |> Map.put(:id, Prima.UUID7.generate_id("mcp"))
         |> Map.put_new(:transport, "http")
         |> Map.put_new(:enabled, true)
         |> Map.put_new(:config_json, "{}")

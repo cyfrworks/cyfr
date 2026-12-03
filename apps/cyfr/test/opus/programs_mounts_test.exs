@@ -11,13 +11,15 @@ defmodule Opus.ProgramsMountsTest do
   program and shows none of its output in its status; and the periodic
   sweep retires every kept home the box holds that no kept row holds,
   an archived athanor's row among those that do, while a store that
-  cannot answer retires nothing.
+  cannot answer retires nothing; with two CYFRs open each judges only the
+  homes that name it.
   """
   use ExUnit.Case, async: false
 
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Emissary.External.{Provider, Servers}
   alias Opus.Programs
+  alias Prima.Instance.Wire
 
   @root :crypto.strong_rand_bytes(32)
 
@@ -121,7 +123,7 @@ defmodule Opus.ProgramsMountsTest do
       row = kept_mcp_row(ctx)
       assert {:ok, [%{"name" => "search"}]} = Servers.ensure_started(row, ctx)
 
-      home_id = row.id
+      home_id = Wire.encode_home(ctx.instance, row.id)
 
       assert_receive {:session, "open", %{"home_id" => ^home_id, "mode" => "run"} = open, _},
                      2_000
@@ -136,7 +138,7 @@ defmodule Opus.ProgramsMountsTest do
       row = driven_row(ctx)
       session = open!(ctx, row)
 
-      home_id = row.id
+      home_id = Wire.encode_home(ctx.instance, row.id)
 
       assert_receive {:session, "open", %{"home_id" => ^home_id, "mode" => "terminal"}, _fields},
                      2_000
@@ -154,7 +156,7 @@ defmodule Opus.ProgramsMountsTest do
                  "name" => "claude"
                })
 
-      home_id = row.id
+      home_id = Wire.encode_home(ctx.instance, row.id)
       assert_receive {:control, "home", %{"op" => "reset", "home_id" => ^home_id}, _fields}, 2_000
     end
 
@@ -187,12 +189,12 @@ defmodule Opus.ProgramsMountsTest do
                end)
 
       assert_receive {Opus.Programs, ^session, {:ended, :row_changed}}, 3_000
-      home_id = row.id
+      home_id = Wire.encode_home(ctx.instance, row.id)
 
       assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^home_id} = retire, _},
                      3_000
 
-      assert retire["athanor"] == ctx.athanor_id
+      assert retire["athanor"] == Wire.encode(ctx.instance, ctx.athanor_id)
     end
 
     # A confirmed change to a program's definition ends what runs under
@@ -220,7 +222,7 @@ defmodule Opus.ProgramsMountsTest do
                end)
 
       assert_receive {Opus.Programs, ^session, {:ended, :row_changed}}, 3_000
-      home_id = row.id
+      home_id = Wire.encode_home(ctx.instance, row.id)
       refute_receive {:control, "home", %{"op" => "retire", "home_id" => ^home_id}, _}, 300
     end
 
@@ -315,7 +317,11 @@ defmodule Opus.ProgramsMountsTest do
       scratch = driven_row(ctx, "scratchy", "scratch")
       gone = driven_row(ctx, "gone")
       {:ok, _} = Arca.McpServerStorage.delete(Sanctum.Context.actor(ctx), "gone")
-      Scripted.set(fake, :homes, MapSet.new([kept.id, scratch.id, gone.id]))
+
+      [kept_home, scratch_home, gone_home] =
+        for row <- [kept, scratch, gone], do: Wire.encode_home(ctx.instance, row.id)
+
+      Scripted.set(fake, :homes, MapSet.new([kept_home, scratch_home, gone_home]))
 
       assert :ok = Emissary.External.Reconciler.sweep_homes()
 
@@ -327,9 +333,13 @@ defmodule Opus.ProgramsMountsTest do
           {id, message["athanor"]}
         end
 
-      assert Enum.sort(retired) == Enum.sort([{scratch.id, ctx.athanor_id}, {gone.id, "-"}])
-      kept_id = kept.id
-      refute_receive {:control, "home", %{"home_id" => ^kept_id}, _fields}, 200
+      assert Enum.sort(retired) ==
+               Enum.sort([
+                 {scratch_home, Wire.encode(ctx.instance, ctx.athanor_id)},
+                 {gone_home, Wire.encode(ctx.instance, "-")}
+               ])
+
+      refute_receive {:control, "home", %{"home_id" => ^kept_home}, _fields}, 200
     end
 
     # A database that ran an adapter reagent is recreated, not
@@ -345,25 +355,62 @@ defmodule Opus.ProgramsMountsTest do
       old_home = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
       assert {:ok, [{^old_home, nil}]} = Sanctum.Mount.orphaned_homes(ctx.instance, [old_home])
       live = driven_row(ctx, "claude")
-      Scripted.set(fake, :homes, MapSet.new([old_home, live.id]))
+
+      [old_kept, live_kept] =
+        for id <- [old_home, live.id], do: Wire.encode_home(ctx.instance, id)
+
+      Scripted.set(fake, :homes, MapSet.new([old_kept, live_kept]))
       assert Arca.ControlPlane.held?(ctx.instance)
 
       reconciler = start_reconciler()
       send(reconciler, :sweep)
 
-      assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^old_home} = retire, _},
+      assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^old_kept} = retire, _},
                      3_000
 
-      assert retire["athanor"] == "-"
+      assert retire["athanor"] == Wire.encode(ctx.instance, "-")
       live_id = live.id
-      refute_receive {:control, "home", %{"home_id" => ^live_id}, _fields}, 300
+      refute_receive {:control, "home", %{"home_id" => ^live_kept}, _fields}, 300
 
       assert {:ok, %{id: ^live_id, home: "kept"}} =
                Arca.McpServerStorage.get(Sanctum.Context.actor(ctx), "claude")
     end
 
-    test "a store that cannot answer retires nothing", %{fake: fake} do
-      Scripted.set(fake, :homes, MapSet.new(["mcp_no-row-left"]))
+    # A and B open with identical local ids: the box holds a folder of
+    # that id for each, and one for C, a CYFR no opening here holds, of a
+    # local id no file holds a row of. A's row stands, B's file has none:
+    # B's folder alone is retired, under B's CYFR. C's folder is no open
+    # CYFR's to judge: read by its local id alone, it would be A's and B's
+    # to retire.
+    test "with two CYFRs open, each retires only its own homes whose rows are gone",
+         %{ctx: ctx, fake: fake} do
+      b = Cyfr.Test.Instances.open_b!()
+      _owner = Arca.Test.Sandbox.owner!(b, %{})
+      :ok = Cyfr.Test.Lease.keep!(b)
+      closed = Prima.Instance.new_id()
+
+      id = driven_row(ctx).id
+      [a_home, b_home] = for cyfr <- [ctx.instance, b], do: Wire.encode_home(cyfr, id)
+      unheld = "mcp_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+      c_home = Wire.encode_home(closed, unheld)
+
+      Scripted.set(fake, :homes, MapSet.new([a_home, b_home, c_home]))
+
+      assert :ok = Emissary.External.Reconciler.sweep_homes()
+
+      assert_receive {:control, "home", %{"op" => "retire", "home_id" => ^b_home} = retire, _},
+                     3_000
+
+      assert retire["athanor"] == Wire.encode(b, "-")
+
+      # No other folder is retired, and B's once.
+      later = retired_homes()
+      assert Enum.reject(later, &(&1 == b_home)) == []
+      assert later == []
+    end
+
+    test "a store that cannot answer retires nothing", %{ctx: ctx, fake: fake} do
+      Scripted.set(fake, :homes, MapSet.new([Wire.encode_home(ctx.instance, "mcp_no-row-left")]))
 
       # The programs' table cannot be read: renamed inside the sandbox's
       # transaction, which rolls it back.
@@ -371,6 +418,17 @@ defmodule Opus.ProgramsMountsTest do
       assert :ok = Emissary.External.Reconciler.sweep_homes()
 
       refute_receive {:control, "home", _message, _fields}, 300
+    end
+  end
+
+  # The folders of the retires that reach the test, each within 300 ms of
+  # the one before.
+  defp retired_homes do
+    receive do
+      {:control, "home", %{"op" => "retire", "home_id" => home}, _fields} ->
+        [home | retired_homes()]
+    after
+      300 -> []
     end
   end
 end

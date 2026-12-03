@@ -604,7 +604,7 @@ defmodule Arca.Storage do
   # the ALL-athanors root; `".."`, slashes and percent-encodings are refused
   # by the same stroke. `Arca.Schemas.Athanor` enforces the same shape on
   # the row.
-  @athanor_id_format ~r/^[A-Za-z0-9_-]+$/
+  @athanor_id_format ~r/\A[A-Za-z0-9_-]+\z/
 
   @doc "The athanor-id grammar shared with `Arca.Schemas.Athanor`."
   @spec athanor_id_format() :: Regex.t()

@@ -109,14 +109,16 @@ defmodule Cyfr.RunnerEventsTest do
     assert Enum.all?(result.output, &match?(%{"err" => %{"refused" => _}}, &1))
 
     # Every operator event of this VM reaches the handler: this run's are
-    # told apart by the execution that made the call.
+    # told apart by the execution that made the call, as the runner names
+    # it: the events stay the host's.
+    sent = Prima.Instance.Wire.encode(ctx.instance, execution_id)
+
     for _call <- names do
-      assert_receive {:tool_event, %{duration_ms: ms},
-                      %{parent_execution_id: ^execution_id} = metadata},
+      assert_receive {:tool_event, %{duration_ms: ms}, %{parent_execution_id: ^sent} = metadata},
                      10_000
 
       assert is_integer(ms)
-      assert metadata == %{parent_execution_id: execution_id}
+      assert metadata == %{parent_execution_id: sent}
     end
 
     # The runner was never retired for what its guest named: it completed

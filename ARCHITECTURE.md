@@ -125,7 +125,7 @@ The order describes dependencies, not a request's path. Codex shares no code wit
 - The keeper, `cyfr-locus`, which starts every child under a pooled uid or its person's disk's, and the egress guard (§5.7).
 - Each person's Arca packs, read only, in their sessions.
 - A program's driver, between the program's own protocol and Opus's wire.
-- Opus, Compendium and Emissary decide what runs; Locus only runs it.
+- Opus, Compendium and Emissary decide what runs; Locus only runs it, for one caller, the BEAM.
 - *Not built yet:* a computer per athanor, and perception bodies with their display and pointer-input contracts.
 
 ### Apps and releases
@@ -185,7 +185,7 @@ The person decides; Sanctum validates, records and checks; and the place that re
 ### 5.1 Tenancy
 
 - The athanor is the one tenancy unit, one person's own, and every person admitted to a CYFR has one there.
-- Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events and cache keys; a session cookie counts only where issued.
+- Tenant identity, its CYFR included, comes from the authenticated actor and the admitted route, never a guest's argument, and travels with rows, blobs, events, cache keys and ids sent to Locus; a session cookie counts only where issued.
 - Two widenings cross athanors: a share of a vault entry, which its audience uses only through their own consent and never sees the material of (`Sanctum.Shares`); and the record of memory use (`Opus.Memory`), where the platform administrator reads use by person, kind, program name and day, never a thread or content, and a person reads others' use as one sum.
 - A platform administrator holds a capability over one CYFR, not a wider scope: of another athanor they read only that record, and remove an archived person's disk unread.
 - A shared thread belongs to no athanor and holds no assistant or execution; every read and write checks the caller's seat (`Sanctum.SharedThreads`).
@@ -226,7 +226,7 @@ Resource limits, platform ceilings, capacity ceilings, depth caps and invocation
 
 ### 6.1 The lease
 
-A file has one lease row, held by one activation of one CYFR; another claimant is refused meanwhile. Losing it ends that activation's authority whatever the BEAM's health, and the next opening, a new activation, takes the row once it lapses. Host calls bind to the boot that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, verified live in the writing transaction: a take-over, a release and a renewal each wait for a write that verified its slot to commit.
+A file has one lease row, held by one activation of one CYFR; another claimant is refused meanwhile. Losing it ends that activation's authority whatever the BEAM's health; the next opening, a new activation, takes the lapsed row. Host calls bind to the activation that issued them. **A stale owner admits no work, dispenses no credential, emits no result and overwrites no successor's state**, verified live in the writing transaction: a take-over, release or renewal waits for each write that verified its slot to commit.
 
 ### 6.2 Boot and standing transitions
 
@@ -234,7 +234,7 @@ Only Sanctum reads security rows, and only Sanctum and Arca name the stores that
 
 ### 6.3 Publication
 
-A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying its own CYFR's slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are three numbers kept apart.
+A row or document the host owns publishes fenced: staged immutable, and committed only while the writer's live ownership and the revision it read still hold, each writer verifying its CYFR's slot in its writing transaction. The resource revision, the lease generation and the lease row's **fence**, its write token and never a publication's identity, are kept apart.
 
 ### 6.4 Decision audit
 

@@ -148,7 +148,8 @@ defmodule Cyfr.MemoryBoundTest do
       )
 
     attempt = Arca.ExecutionAttempts.current(Sanctum.Context.actor(ctx), id)
-    wait_until(fn -> attempt.attempt not in RuntimeService.status().attempts end, 10_000)
+    wire = Prima.Instance.Wire.encode(Arca.Test.SuiteBoot.instance(), attempt.attempt)
+    wait_until(fn -> wire not in RuntimeService.status().attempts end, 10_000)
     {result, Arca.Repo.get!(Arca.Schemas.Execution, id), attempt.claimed_by}
   end
 

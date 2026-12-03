@@ -17,8 +17,9 @@ on:
       - 'apps/locus/keeper/**'
       # The keeper-protocol, pool, browser-framing and brain-wire vectors
       # the suite reproduces, the worker protocol's (internal/wire), a Go
-      # role's settings (internal/role), and the residue canary, which the
-      # gofmt step checks with them.
+      # role's settings (internal/role), the ids CYFR sends naming their
+      # CYFR (internal/protocol, internal/home), and the residue canary,
+      # which the gofmt step checks with them.
       - 'tests/fixtures/keeper_protocol.json'
       - 'tests/fixtures/locus_pool.json'
       - 'tests/fixtures/browser_frames.json'
@@ -34,6 +35,7 @@ on:
       - 'tests/fixtures/locus_settings.json'
       - 'tests/fixtures/runner_control.json'
       - 'tests/fixtures/runner_relay.json'
+      - 'tests/fixtures/instance_wire.json'
       - 'tests/fixtures/residue-canary.go'
       - '.github/workflows/keeper-ci.yml'
   pull_request:
@@ -54,6 +56,7 @@ on:
       - 'tests/fixtures/locus_settings.json'
       - 'tests/fixtures/runner_control.json'
       - 'tests/fixtures/runner_relay.json'
+      - 'tests/fixtures/instance_wire.json'
       - 'tests/fixtures/residue-canary.go'
       - '.github/workflows/keeper-ci.yml'
   workflow_call:

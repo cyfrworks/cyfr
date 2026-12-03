@@ -855,19 +855,7 @@ defmodule Cyfr.AdmissionOriginTest do
 
   # The admitted child as its runner holds it: its keys, opened with the
   # calling attempt's seal key.
-  defp child!(fixture, answer) do
-    assert %{"assignment" => token, "attempt_keys" => sealed} = answer
-    {:ok, keys} = Prima.WorkerAuth.open_attempt_keys(fixture.keys.seal, sealed)
-    {:ok, assignment} = Prima.Assignment.read(token)
-
-    Map.merge(keys.attempt, %{
-      boot: fixture.boot,
-      runner: fixture.runner,
-      member: assignment.member,
-      keys: keys,
-      call_key: keys.call
-    })
-  end
+  defp child!(fixture, answer), do: Cyfr.Test.HostCaller.child(fixture, answer)
 
   defp fail!(child, error) do
     AttemptFixtures.call(child, "fail", %{

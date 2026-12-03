@@ -22,6 +22,7 @@ defmodule Opus.Programs.DiskRemovalTest do
   alias Arca.Test.SuiteBoot
   alias Cyfr.Test.ScriptedBackends, as: Scripted
   alias Emissary.External.Provider
+  alias Prima.Instance.Wire
   alias Sanctum.Tenancy.Users
 
   @root :crypto.strong_rand_bytes(32)
@@ -39,13 +40,16 @@ defmodule Opus.Programs.DiskRemovalTest do
     Cyfr.Test.Lease.keep!(SuiteBoot.instance())
     fake = Scripted.start(self(), @root)
     controller = start_controller(fake, Map.get(tags, :disk_wait_ms))
+    athanor = Sanctum.Test.People.athanor!(mira).id
 
     %{
       admin: admin,
       ops: ops,
       mira: mira,
       nell: nell,
-      athanor: Sanctum.Test.People.athanor!(mira).id,
+      athanor: athanor,
+      # Mira's athanor as the box sends it the service.
+      wire: Wire.encode(SuiteBoot.instance(), athanor),
       fake: fake,
       controller: controller,
       who: "@mira-#{n}"
@@ -348,7 +352,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
   describe "confirmed" do
     test "removes the archived person's disk alone, and forgets their threads' kept sessions, no one else's",
-         %{admin: admin, mira: mira, nell: nell, athanor: athanor, who: who} do
+         %{admin: admin, mira: mira, nell: nell, wire: wire, who: who} do
       mine = kept_session!(mira, "claude-session-mira")
       theirs = kept_session!(nell, "claude-session-nell")
       deny!(mira)
@@ -358,7 +362,7 @@ defmodule Opus.Programs.DiskRemovalTest do
 
       assert person == mira.id
       assert message == "#{who}'s disk is removed."
-      assert_receive {:control, "remove_disk", %{"athanor" => ^athanor} = sent, _fields}, 2_000
+      assert_receive {:control, "remove_disk", %{"athanor" => ^wire} = sent, _fields}, 2_000
       assert Map.keys(sent) == ~w(athanor type version)
       refute_receive {:control, "remove_disk", _message, _fields}, 300
 
@@ -706,10 +710,10 @@ defmodule Opus.Programs.DiskRemovalTest do
     for {outcome, refusal} <- [removed: nil, unknown: "unavailable", conflict: "conflict"] do
       @tag outcome: outcome, refusal: refusal
       test "opens #{if outcome == :conflict, do: "as before", else: "nothing"} once the removal is #{outcome}, and a neighbour's opens as before",
-           %{admin: admin, mira: mira, nell: nell, athanor: athanor, fake: fake} = context do
+           %{admin: admin, mira: mira, nell: nell, wire: wire, fake: fake} = context do
         mine = held_program!(mira)
         theirs = held_program!(nell)
-        neighbour = Sanctum.Test.People.athanor!(nell).id
+        neighbour = Wire.encode(SuiteBoot.instance(), Sanctum.Test.People.athanor!(nell).id)
         deny!(mira)
         if context.refusal, do: Scripted.refuse_once(fake, "remove_disk", context.refusal)
         answer = confirmed_removal(admin, mira.id)
@@ -723,13 +727,11 @@ defmodule Opus.Programs.DiskRemovalTest do
         if context.outcome == :conflict do
           assert {:ok, _session} = opened(mine)
 
-          assert_receive {:session, "open", %{"owner" => %{"athanor" => ^athanor}}, _fields},
-                         2_000
+          assert_receive {:session, "open", %{"owner" => %{"athanor" => ^wire}}, _fields}, 2_000
         else
           assert {:error, :not_held} = opened(mine)
 
-          refute_receive {:session, "open", %{"owner" => %{"athanor" => ^athanor}}, _fields},
-                         300
+          refute_receive {:session, "open", %{"owner" => %{"athanor" => ^wire}}, _fields}, 300
         end
 
         assert {:ok, _session} = opened(theirs)
@@ -799,15 +801,13 @@ defmodule Opus.Programs.DiskRemovalTest do
 
   describe "a resend after a restart of the service" do
     test "is sent under the new boot while the athanor is archived",
-         %{admin: admin, mira: mira, fake: fake, athanor: athanor} do
+         %{admin: admin, mira: mira, fake: fake, wire: wire} do
       deny!(mira)
       Scripted.restart(fake, "bb_second")
 
       assert {:ok, %{disk: "removed"}} = confirmed_removal(admin, mira.id)
       assert_receive {:control, "hello", _hello, %{boot: "-"}}, 2_000
-
-      assert_receive {:control, "remove_disk", %{"athanor" => ^athanor}, %{boot: "bb_second"}},
-                     2_000
+      assert_receive {:control, "remove_disk", %{"athanor" => ^wire}, %{boot: "bb_second"}}, 2_000
     end
 
     test "reads the athanor again, and sends nothing once it is reopened",

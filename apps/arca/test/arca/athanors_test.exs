@@ -209,6 +209,33 @@ defmodule Arca.AthanorsTest do
       assert %{owner_user_id: [_ | _], slug: [_ | _]} = errors
       refute match?(%Ecto.Changeset{}, errors)
     end
+
+    test "an id ending in a newline is refused where a character outside the grammar is" do
+      for id <- ["ath.x", "ath_x\n"] do
+        assert {:error, {:invalid, %{id: [_ | _]}}} = Athanors.insert(server(), attrs(id)),
+               inspect(id)
+
+        refute Arca.Storage.athanor_ready?(in_athanor(id)), inspect(id)
+
+        assert_raise ArgumentError, fn -> Arca.Storage.tenant_segments(in_athanor(id)) end
+      end
+    end
+
+    # The longest local id the worker wire carries under its CYFR's id
+    # (`Prima.Instance.Wire`), whose encoding is the wire's 256 bytes.
+    test "an id of 239 bytes is taken and one of 240 refused" do
+      longest = "ath_" <> String.duplicate("x", 235)
+
+      assert {:ok, %{id: ^longest}} = Athanors.insert(server(), attrs(longest))
+
+      assert {:error, {:invalid, %{id: [_ | _]}}} =
+               Athanors.insert(server(), attrs(longest <> "y"))
+    end
+  end
+
+  defp attrs(id) do
+    n = System.unique_integer([:positive])
+    %{id: id, name: "Id #{n}", slug: "id-#{n}", owner_user_id: owner_id(), created_by: "system"}
   end
 
   describe "mint/2 is one transaction" do
