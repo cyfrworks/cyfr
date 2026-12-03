@@ -1697,8 +1697,9 @@ defmodule Cyfr.InstancesCloseTest do
       handler = {__MODULE__, make_ref()}
 
       :ok =
-        :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_during_load/4, %{
+        :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_during_read/4, %{
           handler: handler,
+          read: :occurrences,
           scheduler: scheduler,
           id: a.id,
           test: self()
@@ -1707,7 +1708,7 @@ defmodule Cyfr.InstancesCloseTest do
       on_exit(fn -> :telemetry.detach(handler) end)
 
       assert {:ok, opened} = Instances.open(a_description, restart: :temporary)
-      assert_receive {:ended_during_load, ^opened}, 10_000
+      assert_receive {:ended_during_read, ^opened}, 10_000
 
       # The scheduler has handled the opening past its ended read.
       _ = :sys.get_state(scheduler)
@@ -1726,6 +1727,42 @@ defmodule Cyfr.InstancesCloseTest do
       assert timers_of(scheduler, b) == b_timers
       b_serves!(ctx)
     end
+
+    test "or fires its schedule leaves the scheduler the same process and B's timers as they were",
+         %{a: a, b: b, a_description: a_description, scheduler: scheduler, schedule: schedule} =
+           ctx do
+      :ok = close!(a.id)
+      assert {:ok, opened} = Instances.open(a_description, restart: :temporary)
+
+      Wait.wait_until(
+        fn -> match?({_timer, _armed_for, ^opened}, timer(ctx, opened)) end,
+        5_000,
+        "A's schedule armed for its opening"
+      )
+
+      b_timers = timers_of(scheduler, b)
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(handler, [:arca, :repo, :query], &__MODULE__.end_during_read/4, %{
+          handler: handler,
+          read: :claim,
+          scheduler: scheduler,
+          id: a.id,
+          test: self()
+        })
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      # A's timer, come due: the fire claims the schedule's occurrence.
+      send(scheduler, {:fire, opened, schedule})
+      assert_receive {:ended_during_read, ^opened}, 10_000
+
+      _ = :sys.get_state(scheduler)
+      assert Process.whereis(Scheduler) == scheduler
+      assert timers_of(scheduler, b) == b_timers
+      b_serves!(ctx)
+    end
   end
 
   # Every timer the scheduler holds for `instance`'s CYFR, whole.
@@ -1733,12 +1770,14 @@ defmodule Cyfr.InstancesCloseTest do
     do: Map.filter(:sys.get_state(scheduler).timers, fn {{cyfr, _id}, _timer} -> cyfr == id end)
 
   @doc false
-  # In the scheduler, at its first read of A's occurrences under an
-  # opening of A: that opening's owner is killed and its pools are gone
-  # before the read returns, so the same recovery's next read meets an
-  # ended opening's pool.
-  def end_during_load(_event, _measurements, %{source: "schedule_occurrences"}, config) do
+  # In the scheduler, at its first read of A's file under an opening of A
+  # that is `config.read`'s (`:occurrences`, a recovery's read of the
+  # occurrences; `:claim`, a fire's claim of one): that opening's owner is
+  # killed and its pools are gone before the read returns, so the same
+  # work's next read meets an ended opening's pool.
+  def end_during_read(_event, _measurements, metadata, config) do
     with true <- self() == config.scheduler,
+         true <- reading?(config.read, metadata),
          {:ok, %Instance{id: id} = instance, _role} when id == config.id <-
            Arca.Instance.binding() do
       :telemetry.detach(config.handler)
@@ -1756,13 +1795,21 @@ defmodule Cyfr.InstancesCloseTest do
         "A's pools gone"
       )
 
-      send(config.test, {:ended_during_load, instance})
+      send(config.test, {:ended_during_read, instance})
     end
 
     :ok
   end
 
-  def end_during_load(_event, _measurements, _metadata, _config), do: :ok
+  defp reading?(:occurrences, metadata), do: metadata[:source] == "schedule_occurrences"
+
+  defp reading?(:claim, _metadata) do
+    {:current_stacktrace, frames} = Process.info(self(), :current_stacktrace)
+
+    Enum.any?(frames, fn {module, function, _arity, _location} ->
+      module == Arca.ScheduleOccurrences and String.contains?(Atom.to_string(function), "claim")
+    end)
+  end
 
   describe "an opening with restart: :temporary" do
     # A hosting application's opening: the owners' supervisor never opens
