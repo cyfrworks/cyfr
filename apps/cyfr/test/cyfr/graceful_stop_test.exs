@@ -719,7 +719,13 @@ defmodule Cyfr.GracefulStopTest do
           config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
         })
 
-      owner = %{instance: instance, athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch}
+      owner = %{
+        instance: instance,
+        athanor_id: ctx.athanor_id,
+        server_id: row.id,
+        epoch: row.epoch
+      }
+
       assert {:ok, _grant} = Opus.Programs.hold(owner)
       poller = start_supervised!({Opus.Memory, endpoints: []})
       # Its first poll, sent at its start, has run once its state reads.

@@ -2319,6 +2319,74 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "an epoch raise of A's refused while A's close is paused" do
+    # The service no longer runs A's owner: the renewal answers it
+    # unknown, and A's closing gate refuses the raise its ticket. The
+    # owner, revoked in the box, is named in the next renewal, which
+    # raises the epoch once the close has failed and A serves again.
+    test "is made at the next renewal after the close failed, so A's row carries it",
+         %{a: a, a_person: person} = ctx do
+      root = :crypto.strong_rand_bytes(32)
+      fake = Scripted.start(self(), root)
+      box = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
+      assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
+      actor = Sanctum.Context.actor(person)
+
+      {:ok, row} =
+        Arca.McpServerStorage.insert(actor, %{
+          cap: 0,
+          name: "close-raised",
+          transport: "program",
+          mark: "mcp",
+          url: nil,
+          config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+        })
+
+      owner = %{instance: a, athanor_id: person.athanor_id, server_id: row.id, epoch: row.epoch}
+      holder = program_holder!(owner)
+      server = row.id
+      epoch = fn -> elem(Arca.McpServerStorage.get(actor, row.name), 1).epoch end
+
+      Participant.plan!(a, %{
+        quiesce: pause(:quiesce),
+        flush: fn _instance -> {:error, :disk_full} end
+      })
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+      paused = paused!(:quiesce)
+      assert Gate.state(a) == :closing
+
+      Scripted.set(fake, :owners, %{})
+      send(box, :tick)
+
+      assert_receive {:control, "renew", %{"owners" => [%{"server" => ^server, "e" => 1}]},
+                      _fields},
+                     2_000
+
+      # The round has settled once the box has revoked the owner.
+      Wait.wait_until(
+        fn -> box |> :sys.get_state() |> then(&(&1.inflight == nil and &1.owners == %{})) end,
+        5_000,
+        "the box to settle the renewal"
+      )
+
+      assert epoch.() == 1
+
+      send(holder, :let_go)
+      assert_receive {:released, ^holder, :ok}, 5_000
+      go(paused, :quiesce)
+
+      assert Task.await(closing, 60_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
+      refute_received {:persisted, _state}
+      assert Gate.state(a) == :open
+
+      send(box, :tick)
+      Wait.wait_until(fn -> epoch.() == 2 end, 5_000, "the owed raise to land at the renewal")
+      b_serves!(ctx)
+    end
+  end
+
   # ── the server's stop ────────────────────────────────────────────────
 
   describe "the server's stop" do
