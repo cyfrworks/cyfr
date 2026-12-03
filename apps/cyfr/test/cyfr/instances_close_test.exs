@@ -908,10 +908,13 @@ defmodule Cyfr.InstancesCloseTest do
 
   # The scripted backends service and the local box over it, which A's and
   # B's programs share; the box's teardown stops every holder left.
-  defp backends! do
+  defp backends!(opts \\ []) do
     root = :crypto.strong_rand_bytes(32)
     fake = Scripted.start(self(), root)
-    _box = Scripted.supervise_controller(url: fake.url, root: root, tick_ms: 3_600_000)
+
+    _box =
+      Scripted.supervise_controller([url: fake.url, root: root, tick_ms: 3_600_000] ++ opts)
+
     assert_receive {:control, "hello", %{"g" => _generation}, _fields}, 2_000
     fake
   end
@@ -924,17 +927,7 @@ defmodule Cyfr.InstancesCloseTest do
   defp program_holders!(instance, person) do
     person = %{person | origin: :interactive}
     actor = Sanctum.Context.actor(person)
-    command = fn command -> Jason.encode!(%{"command" => command, "env" => %{}}) end
-
-    {:ok, served} =
-      Arca.McpServerStorage.insert(actor, %{
-        cap: 0,
-        name: "close-served",
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: command.("npx -y @modelcontextprotocol/server-github")
-      })
+    {server, _row} = program_server!(instance, person)
 
     {:ok, driven} =
       Arca.McpServerStorage.insert(actor, %{
@@ -945,12 +938,8 @@ defmodule Cyfr.InstancesCloseTest do
         url: nil,
         home: "kept",
         home_max_bytes: 2_147_483_648,
-        config_json: command.("npx -y @anthropic-ai/claude-code")
+        config_json: command("npx -y @anthropic-ai/claude-code")
       })
-
-    assert {:ok, _tools} = Emissary.External.Servers.ensure_started(served, person)
-    server = Emissary.External.Server.key(instance, served.name, person.athanor_id)
-    [{server, _registration}] = Registry.lookup(Emissary.External.ServerRegistry, server)
 
     assert {:ok, session} =
              Opus.Programs.start(person, driven.id, %{args: [], rows: 24, cols: 80})
@@ -982,6 +971,30 @@ defmodule Cyfr.InstancesCloseTest do
     on_exit(fn -> Process.exit(brain, :kill) end)
     %{server: server, terminal: terminal, browser: browser, brain: brain}
   end
+
+  # `person`'s program server in `instance`, connected through the box:
+  # its owner held, its session open and its tools listed. Answers the
+  # server's process and its row's id.
+  defp program_server!(instance, person) do
+    person = %{person | origin: :interactive}
+
+    {:ok, served} =
+      Arca.McpServerStorage.insert(Sanctum.Context.actor(person), %{
+        cap: 0,
+        name: "close-served",
+        transport: "program",
+        mark: "mcp",
+        url: nil,
+        config_json: command("npx -y @modelcontextprotocol/server-github")
+      })
+
+    assert {:ok, _tools} = Emissary.External.Servers.ensure_started(served, person)
+    server = Emissary.External.Server.key(instance, served.name, person.athanor_id)
+    [{server, _registration}] = Registry.lookup(Emissary.External.ServerRegistry, server)
+    {server, served.id}
+  end
+
+  defp command(command), do: Jason.encode!(%{"command" => command, "env" => %{}})
 
   # ── idle and operator's closes ───────────────────────────────────────
 
@@ -1978,6 +1991,66 @@ defmodule Cyfr.InstancesCloseTest do
       assert Enum.all?(in_a, fn {_kind, pid} -> Process.alive?(pid) end)
       assert Gate.tickets(a) == 4
       a_serves_as_before!(ctx)
+      b_serves!(ctx)
+    end
+  end
+
+  describe "A's program server" do
+    # The owner's idle period, the box's and the service's alike: no call
+    # within it ends the program's session.
+    @idle_ms 1_000
+
+    test "holds a ticket while its session is live and gives it back once the session ended " <>
+           "idle: an idle close of A answers :busy, then passes; a call takes the ticket again",
+         %{a: a, a_person: a_person} = ctx do
+      fake = backends!(idle_ms: @idle_ms)
+      Scripted.set(fake, :idle_ms, @idle_ms)
+      {server, row} = program_server!(a, a_person)
+
+      # Connected: its session live, its ticket held.
+      assert Gate.tickets(a) == 1
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+
+      Wait.wait_until(
+        fn -> Gate.tickets(a) == 0 end,
+        10 * @idle_ms,
+        "the server's ticket back once its session ended idle"
+      )
+
+      assert [%{running: false}] = Map.values(Scripted.sessions(fake, row))
+      assert Process.alive?(server)
+
+      # The next call takes a ticket again, and holds it while the session
+      # it opened is live.
+      assert {:ok, %{"content" => [%{"text" => "found"}]}} =
+               Emissary.External.Server.call_tool(server, "search", %{})
+
+      assert [true, false] =
+               fake
+               |> Scripted.sessions(row)
+               |> Map.values()
+               |> Enum.map(& &1.running)
+               |> Enum.sort(:desc)
+
+      assert Gate.tickets(a) == 1
+      assert Instances.close(a.id, :idle, persist()) == {:error, :busy}
+      refute_received {:persisted, _state}
+      a_serves_as_before!(ctx)
+
+      Wait.wait_until(
+        fn -> Gate.tickets(a) == 0 end,
+        10 * @idle_ms,
+        "the server's ticket back once its second session ended idle"
+      )
+
+      assert [false, false] =
+               for(%{running: r} <- Map.values(Scripted.sessions(fake, row)), do: r)
+
+      server_ref = Process.monitor(server)
+      assert {:ok, %DateTime{} = wake_at} = Instances.close(a.id, :idle, persist())
+      assert_received {:persisted, %{state: :closing, wake_at: ^wake_at}}
+      assert_receive {:DOWN, ^server_ref, :process, ^server, _stopped}, 5_000
       b_serves!(ctx)
     end
   end
