@@ -582,21 +582,48 @@ defmodule Arca.Adapters.S3 do
           :ok
 
         {:ok, keys} ->
-          # DeleteObjects (POST ?delete) takes up to 1000 keys per request —
-          # one round-trip per batch instead of one per key.
-          keys
-          |> Enum.chunk_every(1000)
-          |> Enum.reduce_while(:ok, fn batch, _acc ->
-            case delete_objects_batch(batch) do
-              :ok -> {:cont, :ok}
-              {:error, _} = err -> {:halt, err}
-            end
-          end)
+          delete_keys(keys)
 
         {:error, reason} ->
           log_and_error("delete_tree", reason)
       end
     end
+  end
+
+  @offline_options {__MODULE__, :offline_options}
+
+  @doc false
+  # `Arca.Instance.Offline.delete_storage/2`'s, for a CYFR no opening
+  # holds, which checks the prefix first: every object under `options`'
+  # prefix deleted by this adapter's own listing and batch delete, the
+  # options standing in for a bound CYFR's storage for this call alone.
+  @spec delete_prefix(keyword()) :: :ok | {:error, term()}
+  def delete_prefix(options) when is_list(options) do
+    previous = Process.put(@offline_options, options)
+
+    try do
+      case list_keys(String.trim(config!(:prefix), "/")) do
+        {:ok, keys} -> delete_keys(keys)
+        {:error, reason} -> log_and_error("delete_prefix", reason)
+      end
+    after
+      if previous,
+        do: Process.put(@offline_options, previous),
+        else: Process.delete(@offline_options)
+    end
+  end
+
+  # DeleteObjects (POST ?delete) takes up to 1000 keys per request — one
+  # round-trip per batch instead of one per key.
+  defp delete_keys(keys) do
+    keys
+    |> Enum.chunk_every(1000)
+    |> Enum.reduce_while(:ok, fn batch, _acc ->
+      case delete_objects_batch(batch) do
+        :ok -> {:cont, :ok}
+        {:error, _} = err -> {:halt, err}
+      end
+    end)
   end
 
   defp delete_objects_batch(keys) do
@@ -985,9 +1012,11 @@ defmodule Arca.Adapters.S3 do
   defp method_string(:delete), do: "DELETE"
   defp method_string(:head), do: "HEAD"
 
-  # The bound CYFR's object-store options (`Arca.Storage.storage!/0`).
+  # The bound CYFR's object-store options (`Arca.Storage.storage!/0`), or
+  # those `delete_prefix/1` was handed.
   defp config(key) do
-    case Arca.Storage.storage!() do
+    case Process.get(@offline_options) || Arca.Storage.storage!() do
+      options when is_list(options) -> options[key]
       {:s3, options} -> options[key]
       {:local, _root} -> raise ArgumentError, "the bound CYFR's storage is not the object store"
     end

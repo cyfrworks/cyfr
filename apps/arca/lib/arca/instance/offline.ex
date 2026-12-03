@@ -27,6 +27,9 @@ defmodule Arca.Instance.Offline do
 
   Its slot is no opening's: no claim is written under it, and it is never
   declared open (`Arca.ControlPlane.declare_open/1`).
+
+  Beside them, `delete_storage/2` deletes a closed CYFR's storage, its
+  local root or its object-store prefix, once no one holds its file.
   """
 
   alias Arca.Instance.Target
@@ -98,6 +101,62 @@ defmodule Arca.Instance.Offline do
       lease_until: row.lease_until,
       release: row.release
     }
+  end
+
+  @doc """
+  Delete the storage of the CYFR `instance_id`, `target.storage`, for good:
+  its local root, or every object under its object-store prefix (by the
+  adapter's own listing and batch delete, `Arca.Adapters.S3`). The CYFR is
+  being removed and no opening of it runs.
+
+  Refused, deleting nothing: `:not_its_place` unless the place ends in
+  the CYFR's own id (a local root `…/<id>/storage`, a prefix `…/<id>`), so
+  a wrong or empty place can never reach a bucket's root or another
+  CYFR's objects; `:held_elsewhere` while the file's lease is held
+  (`holders/1`), and `holders/1`'s own refusals. A file that no longer
+  exists is held by no one. Safe to run twice: storage already gone is
+  `:ok`.
+  """
+  @spec delete_storage(Target.t(), Prima.Instance.id()) ::
+          :ok | {:error, :not_its_place | :held_elsewhere | unbuilt() | :database_error | term()}
+  def delete_storage(%Target{storage: storage} = target, instance_id)
+      when is_binary(instance_id) do
+    with {:ok, place} <- own_place(storage, instance_id),
+         {:ok, []} <- holders(target) do
+      delete_place(place)
+    else
+      {:ok, [_holder | _]} -> {:error, :held_elsewhere}
+      {:error, _refused} = refused -> refused
+    end
+  end
+
+  defp own_place({:local, root}, id) when is_binary(root) do
+    root = Path.expand(root)
+
+    if Prima.Instance.valid_id?(id) and Enum.take(Path.split(root), -2) == [id, "storage"],
+      do: {:ok, {:local, root}},
+      else: {:error, :not_its_place}
+  end
+
+  defp own_place({:s3, options}, id) do
+    prefix = String.trim(to_string(options[:prefix]), "/")
+
+    if Prima.Instance.valid_id?(id) and List.last(String.split(prefix, "/")) == id,
+      do: {:ok, {:s3, Keyword.put(options, :prefix, prefix)}},
+      else: {:error, :not_its_place}
+  end
+
+  defp own_place(_storage, _id), do: {:error, :not_its_place}
+
+  defp delete_place({:s3, options}), do: Arca.Adapters.S3.delete_prefix(options)
+
+  defp delete_place({:local, root}) do
+    # arca:bypass-ok=B — a closed CYFR's whole storage root, with no repo
+    # open on it and no CYFR bound.
+    case File.rm_rf(root) do
+      {:ok, _removed} -> :ok
+      {:error, reason, _file} -> {:error, reason}
+    end
   end
 
   @doc """
