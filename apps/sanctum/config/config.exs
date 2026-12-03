@@ -10,12 +10,6 @@ import Config
 
 import_config "../../arca/config/config.exs"
 
-# The server's private address (`Sanctum.private_address/0`), the first
-# tunnel key of tests/fixtures/link.json's, as the umbrella's suite names
-# it (`config/test.exs`); an umbrella boot resolves its own from
-# `CYFR_LINK_PUBLIC` (`config/runtime.exs`).
-config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4000"
-
 # The two ports this domain declares — the entry facts a consent rests
 # on (`Sanctum.Consent.Entries`) and proxied tool resolution
 # (`Sanctum.Proxy`) — are not configuration: the umbrella's boot installs
@@ -28,8 +22,6 @@ config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4000"
 config :sanctum, ecto_repos: [Arca.Repo]
 
 if config_env() == :test do
-  config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4002"
-
   # At-rest encryption needs a keyring before any row is sealed. A build
   # with no host resolves none, so the suite carries one of its own.
   config :sanctum, :crypto_keyring, %{

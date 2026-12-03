@@ -34,11 +34,9 @@ config :arca, decision_log_budget_ms: 5_000
 # The loopback listener's port, the endpoint's above, which the suite's
 # CYFR's private address carries: its description resolves it with the
 # development key, the first tunnel key of tests/fixtures/link.json's
-# (`Cyfr.RuntimeConfig.resolve_link/3`), and Sanctum's suite hands Sanctum
-# the same address (`Sanctum.TestContext.open_values!/1`). No browser
-# address: a test that needs one sets `:browser_address`.
+# (`Cyfr.RuntimeConfig.resolve_link/3`). No browser address: a test that
+# needs one sets `:browser_address`.
 config :cyfr, :loopback_port, 4002
-config :sanctum, :private_address, "http://h-xeypbemm44chehc5.localhost:4002"
 
 # The MCP Origin check's extras beside the entry's own address
 # (`CyfrWeb.Plugs.MCPOrigin`): none.
