@@ -59,12 +59,13 @@ defmodule Enterprise.Hosting.ConfigProviderTest do
     assert options[:secret_access_key] == @secret
   end
 
-  test "a refused setting stops the boot naming the setting, never its value" do
+  test "a refused setting stops the boot naming the setting and its rule, never its value" do
     cases = [
-      {%{"CYFR_DATA_PATH" => "  "}, "CYFR_DATA_PATH", "  "},
-      {%{"CYFR_STORAGE" => "tape-library"}, "CYFR_STORAGE", "tape-library"},
+      {%{"CYFR_DATA_PATH" => "  "}, "CYFR_DATA_PATH", "  ", "blank"},
+      {%{"CYFR_STORAGE" => "tape-library"}, "CYFR_STORAGE", "tape-library",
+       ~s(expected "local" or "s3")},
       {%{"CYFR_STORAGE" => "s3", "CYFR_S3_SECRET_ACCESS_KEY" => @secret}, "CYFR_S3_BUCKET",
-       @secret},
+       @secret, "requires"},
       {%{
          "CYFR_STORAGE" => "s3",
          "CYFR_S3_BUCKET" => "cyfrs",
@@ -72,12 +73,13 @@ defmodule Enterprise.Hosting.ConfigProviderTest do
          "CYFR_S3_ACCESS_KEY_ID" => "AKIA",
          "CYFR_S3_SECRET_ACCESS_KEY" => @secret,
          "CYFR_S3_RECEIVE_TIMEOUT_MS" => "soon"
-       }, "CYFR_S3_RECEIVE_TIMEOUT_MS", "soon"}
+       }, "CYFR_S3_RECEIVE_TIMEOUT_MS", "soon", "must be a positive integer"}
     ]
 
-    for {env, setting, value} <- cases do
+    for {env, setting, value, rule} <- cases do
       error = assert_raise RuntimeError, fn -> load(env) end
       assert error.message =~ setting
+      assert error.message =~ rule
       refute error.message =~ value
       refute error.message =~ @secret
     end
