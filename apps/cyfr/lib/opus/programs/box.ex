@@ -387,15 +387,14 @@ defmodule Opus.Programs.Box do
       homes: %{},
       # What the box routes, none of it evidence of a release ("Sessions"):
       # each lifetime a holder was given, lifetime => %{instance, holder, ended};
-      # each open in flight, ref => its record; the monitor of each open's
-      # process, monitor => ref; each close still to be made,
+      # each open in flight, ref => its record, its process the record's
+      # worker, monitored; each close still to be made,
       # lifetime => %{inflight, waiters, holder}, inflight the monitor of
       # the process sending it; and each close confirmed, lifetime => the
       # monitor of that holder, whose end drops it. That monitor is its
       # own: an owner let go is watched no more while its holder still runs.
       sessions: %{},
       opens: %{},
-      open_tasks: %{},
       closing: %{},
       closed: %{},
       # Each drain waiting for its CYFR's closes ("Draining a CYFR"):
@@ -875,18 +874,6 @@ defmodule Opus.Programs.Box do
   def handle_info({:session_closed, lifetime, result}, state),
     do: {:noreply, state |> session_closed(lifetime, result) |> enqueue_release() |> dispatch()}
 
-  # An open's process that died before it answered: its open is settled
-  # as one the box could not make.
-  def handle_info({:DOWN, mref, :process, _pid, reason}, state)
-      when is_map_key(state.open_tasks, mref) do
-    {ref, tasks} = Map.pop(state.open_tasks, mref)
-    state = %{state | open_tasks: tasks}
-
-    if reason == :normal or not Map.has_key?(state.opens, ref),
-      do: {:noreply, state},
-      else: {:noreply, session_opened(state, ref, {:error, :backends_unavailable})}
-  end
-
   def handle_info({:beside_done, pid, result}, state) when is_map_key(state.beside, pid) do
     {{job, spec, monitor}, beside} = Map.pop(state.beside, pid)
     Process.demonitor(monitor, [:flush])
@@ -915,17 +902,21 @@ defmodule Opus.Programs.Box do
     {:noreply, %{state | inflight: nil} |> settle(job, spec, result) |> dispatch()}
   end
 
-  # A close's process that died before it answered left the close owed.
-  # Any other exit watched here is a holder's.
-  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
-    case Enum.find(state.closing, &match?({_lifetime, %{inflight: ^ref}}, &1)) do
-      {lifetime, _record} ->
-        state = session_closed(state, lifetime, {:error, :backends_unavailable})
-        {:noreply, state |> enqueue_release() |> dispatch()}
+  # An open's process that died before it answered: its open is settled
+  # as one the box could not make; one that ended normally has sent its
+  # answer, which settles it. A close's process that died before it
+  # answered left the close owed. Any other exit watched here is a
+  # holder's, or an open's process whose open had already settled.
+  def handle_info({:DOWN, ref, :process, pid, reason}, state) do
+    case Enum.find(state.opens, &match?({_ref, %{worker: ^pid}}, &1)) do
+      {open, _record} when reason != :normal ->
+        {:noreply, session_opened(state, open, {:error, :backends_unavailable})}
+
+      {_open, _record} ->
+        {:noreply, state}
 
       nil ->
-        closed = Map.reject(state.closed, &match?({_lifetime, ^ref}, &1))
-        {:noreply, holder_down(%{state | closed: closed}, ref, pid)}
+        {:noreply, down(state, ref, pid)}
     end
   end
 
@@ -938,6 +929,20 @@ defmodule Opus.Programs.Box do
   def handle_info(message, state) do
     Prima.LoggerContext.unexpected(__MODULE__, message)
     {:noreply, state}
+  end
+
+  defp down(state, ref, pid) do
+    case Enum.find(state.closing, &match?({_lifetime, %{inflight: ^ref}}, &1)) do
+      {lifetime, _record} ->
+        state
+        |> session_closed(lifetime, {:error, :backends_unavailable})
+        |> enqueue_release()
+        |> dispatch()
+
+      nil ->
+        closed = Map.reject(state.closed, &match?({_lifetime, ^ref}, &1))
+        holder_down(%{state | closed: closed}, ref, pid)
+    end
   end
 
   # The server's stop, which stops the box after every holder and before
@@ -2558,7 +2563,7 @@ defmodule Opus.Programs.Box do
         timer = Process.send_after(self(), {:open_deadline, ref}, left)
         instance = state.owners[owner_of(lifetime)].instance
 
-        {worker, mref} =
+        {worker, _monitor} =
           spawn_monitor(fn ->
             send(box, {:session_opened, ref, Session.open(instance, grant, params)})
           end)
@@ -2567,8 +2572,7 @@ defmodule Opus.Programs.Box do
 
         %{
           state
-          | opens: Map.put(state.opens, ref, %{open | timer: timer, worker: worker}),
-            open_tasks: Map.put(state.open_tasks, mref, ref)
+          | opens: Map.put(state.opens, ref, %{open | timer: timer, worker: worker})
         }
     end
   end
