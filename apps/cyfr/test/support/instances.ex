@@ -140,6 +140,22 @@ defmodule Cyfr.Test.Instances do
   end
 
   @doc """
+  The suite's CYFR opened anew, its opening stopped first if one runs, as
+  a restarted server opens it: a gate the server's stop turned closing
+  never opens again (`Cyfr.Instances.Gate.stop/1`). Its settings are read
+  again from the new opening.
+  """
+  @spec reopen_suite!() :: :ok
+  def reopen_suite! do
+    suite = Cyfr.RuntimeConfig.instance_description()
+    :ok = close!(suite.id)
+    {:ok, instance} = Cyfr.Instances.open(suite)
+    :ok = Arca.Test.SuiteBoot.manual!(instance)
+    Arca.PlatformSettings.invalidate(instance, :all)
+    Cyfr.Test.Settings.install!()
+  end
+
+  @doc """
   `statement` on the file `database` through a connection of its own,
   with no opening of it running, as an operator's tool reaches it.
   Answers the rows.

@@ -28,6 +28,10 @@ defmodule Sanctum.Supervisor do
       [
         # Advisory counters also serve identity flows before Host starts.
         Prima.RateLimiter,
+        # The work of an opening that runs past its caller's ticket, which
+        # its close waits for (`Sanctum.Outstanding`): before every process
+        # that starts such work, so it outlives them all.
+        Sanctum.Outstanding,
         # Holds every invoke-budget slot under its key, and gives each back
         # once: by its key, or when its holder dies without running its
         # `after` (the brutal-kill cancel/timeout paths). A restart watches

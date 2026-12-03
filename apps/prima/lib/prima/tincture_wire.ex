@@ -97,10 +97,12 @@ defmodule Prima.TinctureWire do
   older. The connection closes (WebSocket close codes, `close_code/1`)
   on a message that does not read as the wire's (`unreadable`, 4400), on
   one over `max_message_bytes/0` (`too_big`, 1009, the protocol's own),
-  when replaced (`replaced`, 4409), and when it has held no subscription
-  for `idle_ms/0` (`idle`, 1000); every subscription it carried ends
-  with it, and a reconnect is a new connection whose subscriptions are
-  new opens under the gate.
+  when replaced (`replaced`, 4409), when it has held no subscription
+  for `idle_ms/0` (`idle`, 1000), and when its CYFR's opening is closing
+  (`closing`, 1001, the protocol's going-away): the frame connects again,
+  and that CYFR's gate admits or refuses it. Every subscription it
+  carried ends with it, and a reconnect is a new connection whose
+  subscriptions are new opens under the gate.
 
   The frame's document is sandboxed without `allow-same-origin`, so its
   origin is `null` and every request is cross-origin to the endpoint.
@@ -255,7 +257,7 @@ defmodule Prima.TinctureWire do
   @max_subscriptions 32
   @max_message_bytes 4_096
   @idle_ms 60_000
-  @close_codes %{unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000}
+  @close_codes %{unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000, closing: 1001}
 
   @verbs ~w(open close title ready credential press failed grant prefs ask settings request)a
   @canvas_verbs ~w(press failed grant prefs ask settings)a
@@ -316,6 +318,8 @@ defmodule Prima.TinctureWire do
 
   @typedoc "A request the frame makes of the endpoint."
   @type kind :: :invoke | :action
+  @typedoc "Why a stream connection ends (`close_code/1`)."
+  @type close_reason :: :unreadable | :too_big | :replaced | :idle | :closing
 
   @typedoc "A message the frame sends the shell."
   @type verb ::
@@ -819,11 +823,15 @@ defmodule Prima.TinctureWire do
   The WebSocket close code a stream connection ends with: `unreadable`
   (a message that does not read as the wire's), `too_big` (a message
   over `max_message_bytes/0`), `replaced` (a newer connection of the same
-  frame) or `idle`.
+  frame), `idle` or `closing` (its CYFR's opening is closing).
   """
-  @spec close_code(:unreadable | :too_big | :replaced | :idle) :: pos_integer()
+  @spec close_code(close_reason()) :: pos_integer()
   def close_code(reason) when is_map_key(@close_codes, reason),
     do: Map.fetch!(@close_codes, reason)
+
+  @doc "Every close code a stream connection ends with, by its reason."
+  @spec close_codes() :: %{close_reason() => pos_integer()}
+  def close_codes, do: @close_codes
 
   @doc "Whether `sub` is a subscription's number: a whole number from 1 to 2,147,483,647."
   @spec subscription?(term()) :: boolean()

@@ -25,7 +25,10 @@ defmodule Opus.Memory do
   Every `Prima.LocusPool.poll_ms/0` the server asks every endpoint for
   each open CYFR whose opening acts (`Arca.ControlPlane.owner/1`) and
   holds that CYFR's `memory` claim (`Arca.JobClaims`), leased for three
-  polls, and stores what it hears in that CYFR's file. It
+  polls, and stores what it hears in that CYFR's file. Each CYFR's poll
+  runs under a ticket of its opening (`Cyfr.Instances.Gate.held/2`):
+  refused, while the CYFR closes or once it has, the CYFR is not polled,
+  so nothing is stored after its close's final read. It
   asks after the rev the endpoint's row last stored and pages by rev, at
   most `Prima.LocusPool.max_counters/0` counters of one endpoint in one
   poll, and stores each page under the claim and its slot
@@ -42,7 +45,7 @@ defmodule Opus.Memory do
 
   ## The final read
 
-  `read_now/1` is a CYFR's close's last read of its use, made once the
+  `read_now/2` is a CYFR's close's last read of its use, made once the
   backends service has confirmed closed every session the CYFR's owners
   were given (`Opus.Programs.drain/2`). The poller makes it between its
   polls, under the same claim and slot: every endpoint's report is read
@@ -105,6 +108,10 @@ defmodule Opus.Memory do
 
   @kind "memory"
   @lease_ms Prima.LocusPool.fresh_ms()
+
+  # The close's whole wait for its final read (`flush/1`): the backends
+  # service's confirmed closes, then the read.
+  @final_read_ms 60_000
   @kinds %{
     "run" => :run,
     "build" => :build,
@@ -349,23 +356,52 @@ defmodule Opus.Memory do
   @doc """
   The final read of `instance` (see the moduledoc): `:ok` once every
   endpoint's report was read from its cursor to its end and stored whole.
-  `{:error, reason}` stores nothing: `{:unasked, endpoint, why}` for an
-  ask that failed, `{:unfinished, endpoint}` for a report still running
-  on past the page bound, `:unanswered` when the poller does not answer,
-  or why the claim, the slot or the store refused. With no poller on a
-  boot whose record is off there is nothing to read, and the answer is
-  `:ok`. It waits for a poll in progress, then for its own asks, each
+  `{:error, reason}`: `{:unasked, endpoint, why}` for an ask that failed,
+  `{:unfinished, endpoint}` for a report still running on past the page
+  bound, or why the claim, the slot or the store refused, each having
+  stored nothing; `:unanswered` when the poller is gone, or has not
+  answered within `deadline_ms` milliseconds. With no poller on a boot
+  whose record is off there is nothing to read, and the answer is `:ok`.
+  The poller makes the read after a poll in progress, its asks each
   bounded by `Prima.LocusPool.ask_ms/0`.
+
+  A read the deadline passed is not stopped: the poller makes it to its
+  end and stores every report whole or none, as any read, under the
+  claim and slot of the opening that still acts, and its answer goes to
+  no one. Its caller's close has failed and the opening serves on, so
+  the stored cursors are that opening's own, and the next poll reads on
+  from them.
   """
-  @spec read_now(Prima.Instance.t()) :: :ok | {:error, term()}
-  def read_now(%Prima.Instance{} = instance) do
+  @spec read_now(Prima.Instance.t(), timeout()) :: :ok | {:error, term()}
+  def read_now(%Prima.Instance{} = instance, deadline_ms)
+      when is_integer(deadline_ms) and deadline_ms >= 0 do
     case GenServer.whereis(__MODULE__) do
       nil -> if enabled?(), do: {:error, :unanswered}, else: :ok
-      # Each of its asks is bounded, and so is the number of pages it asks of an endpoint.
-      poller -> GenServer.call(poller, {:read_now, instance}, :infinity)
+      poller -> GenServer.call(poller, {:read_now, instance}, deadline_ms)
     end
   catch
-    :exit, _gone -> {:error, :unanswered}
+    :exit, _gone_or_late -> {:error, :unanswered}
+  end
+
+  @doc """
+  The close's final usage read of `instance` (the moduledoc's "The final
+  read"), within one budget of #{@final_read_ms} ms: every owner of the
+  CYFR let go and each of its sessions confirmed closed by the backends
+  service (`Opus.Programs.drain/2`), then `read_now/2` with what is left.
+  `:ok`, or the first error: the drain's `{:error, :unanswered}`, which
+  starts no read, or the read's, which stored nothing. Either fails the
+  close's first phase, and the CYFR serves on.
+  """
+  @impl Prima.InstanceParticipant
+  def flush(%Prima.Instance{} = instance) do
+    began = System.monotonic_time(:millisecond)
+
+    with :ok <- Opus.Programs.drain(instance, @final_read_ms) do
+      case @final_read_ms - (System.monotonic_time(:millisecond) - began) do
+        left when left > 0 -> read_now(instance, left)
+        _spent -> {:error, :unanswered}
+      end
+    end
   end
 
   @doc """
@@ -486,7 +522,11 @@ defmodule Opus.Memory do
   # A clean stop gives the claim up, so a successor takes it at once. A
   # stop while an ask is open waits for it no longer than the supervisor's
   # bound: past it the poller is killed without this, and the claim waits
-  # out its lease of three polls.
+  # out its lease of three polls. The give-back takes no ticket, which the
+  # server's stop, having turned every gate closing, would refuse: the tree
+  # stops the poller before any opening, so each CYFR's file is still open.
+  # A CYFR whose close has committed deleted the claim with its others
+  # (`Arca.JobClaims.close/1`), and the give-back finds none.
   @impl true
   def terminate(_reason, %{claims: claims}) do
     Enum.each(claims, fn {_id, {instance, claim}} -> _ = JobClaims.release(instance, claim) end)
@@ -500,6 +540,13 @@ defmodule Opus.Memory do
   end
 
   defp tick(state, instance) do
+    case Cyfr.Instances.Gate.held(instance, fn -> polled(state, instance) end) do
+      {:ok, state} -> state
+      {:error, _closing_or_closed} -> state
+    end
+  end
+
+  defp polled(state, instance) do
     with {:ok, claim, slot} <- held(state, instance) do
       outcomes = poll(instance, state.endpoints, claim, slot)
 

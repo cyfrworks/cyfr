@@ -409,6 +409,82 @@ defmodule Arca.CronSchedule do
   end
 
   @doc """
+  The earliest cursor (`next_run_at`) of `instance`'s active rows,
+  schedules and feeds alike, or nil when no active row holds one: a
+  paused or deleted row fires nothing, and a `once` row with no cursor
+  has fired. A cursor in the past is answered as it stands: overdue.
+  """
+  @spec earliest_cursor(Prima.Instance.t()) ::
+          {:ok, DateTime.t() | nil} | {:error, :database_error | :instance_closed}
+  # arca:unscoped-ok a closing CYFR's wake time is the earliest due row of
+  # its own file, whichever athanor holds it; nothing of the row leaves.
+  def earliest_cursor(%Prima.Instance{} = instance) do
+    Errors.on_file(instance, "CronSchedule.earliest_cursor", fn ->
+      earliest =
+        from(s in Row,
+          where: s.status == "active" and not is_nil(s.next_run_at),
+          order_by: [asc: s.next_run_at],
+          limit: 1,
+          select: s.next_run_at
+        )
+        |> Arca.Repo.one()
+
+      {:ok, earliest}
+    end)
+  end
+
+  @doc """
+  Store a cursor on each active recurring row of `instance`'s file that
+  holds none: `cursor_of` answers, for the row's `id` and
+  `cron_expression`, the time it is due (`{:ok, time}`), or `:none` for an
+  expression that names none, which is left without. A `once` row with no
+  cursor has fired, and is left as it is. Each row is written only while
+  it is still active, recurring and without a cursor, so a writer that set
+  one meanwhile keeps its own. One write of the slot's holder
+  (`Arca.Repo.owned/3`): an opening that lost its slot stores nothing and
+  is answered `:not_owner`. Answers how many cursors it stored.
+  """
+  @spec store_missing_cursors(
+          Prima.Instance.t(),
+          (%{id: String.t(), cron_expression: String.t()} -> {:ok, DateTime.t()} | :none)
+        ) ::
+          {:ok, non_neg_integer()}
+          | {:error, :not_owner | :database_error | :instance_closed}
+  # arca:unscoped-ok a closing CYFR stores the cursors of its own file's
+  # rows, every athanor's; each write names its row's own athanor.
+  def store_missing_cursors(%Prima.Instance{} = instance, cursor_of)
+      when is_function(cursor_of, 1) do
+    Arca.Repo.owned(instance, "CronSchedule.store_missing_cursors", fn ->
+      stored =
+        from(s in Row,
+          where: s.status == "active" and s.once == false and is_nil(s.next_run_at),
+          select: map(s, [:id, :athanor_id, :cron_expression])
+        )
+        |> Arca.Repo.all()
+        |> Enum.count(fn row ->
+          case cursor_of.(Map.take(row, [:id, :cron_expression])) do
+            {:ok, %DateTime{} = at} -> store_cursor(row, at)
+            :none -> false
+          end
+        end)
+
+      {:ok, stored}
+    end)
+  end
+
+  # arca:db-raise-ok inside store_missing_cursors/2's transaction
+  defp store_cursor(row, at) do
+    {stored, _rows} =
+      from(s in Row,
+        where: s.id == ^row.id and s.athanor_id == ^row.athanor_id,
+        where: s.status == "active" and s.once == false and is_nil(s.next_run_at)
+      )
+      |> Arca.Repo.update_all(set: [next_run_at: at])
+
+    stored == 1
+  end
+
+  @doc """
   Records a successful run with tenant-scoped lookup: its run is the last
   one, and the last failure's reason is cleared. When `occurrence_id`
   started, was claimed as the schedule's one fire and is still its last

@@ -179,9 +179,11 @@ defmodule Opus.Brain do
   grant), when the service could
   not be read for a minute (`:unavailable`), and after a write whose
   answer did not come (`:interrupted`). Its attendant's exit
-  ends it too. However it ends, killed included, the box closes its
-  process's lifetime (`Opus.Programs.box_open/4`), and on its way out it
-  asks so itself.
+  ends it too, and so does an operator's close of its opening
+  (`quiesce/1`), which tells the attendant nothing: it hears the holder's
+  exit. However it ends, killed included, the box closes its process's
+  lifetime (`Opus.Programs.box_open/4`), and on its way out it asks so
+  itself.
 
   A holder of one command ends the same ways, on its caller's exit, and
   at the command's deadline, a minute from when its caller asked. The
@@ -420,6 +422,25 @@ defmodule Opus.Brain do
   catch
     :exit, {:timeout, _} -> {:error, :unanswered}
     :exit, _ended -> Programs.box_close(ref)
+  end
+
+  @doc """
+  At an operator's close of the opening `instance` (`Opus.Programs`'s
+  `quiesce/1`), stop every brain holder of that opening
+  side by side (`Opus.Programs.stop_holders/2`): each closes its driver's
+  process and releases its owner as it ends, so its ticket goes back, and
+  its attendant hears it gone. The thread's native session stays, and its
+  next start after the opening resumes it. Another opening's of the CYFR,
+  and another CYFR's, run on.
+  """
+  @spec quiesce(Prima.Instance.t()) :: :ok
+  def quiesce(%Prima.Instance{id: id} = instance) do
+    @registry
+    |> Registry.select([{{{id, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.flat_map(fn {pid, held} ->
+      if Prima.Instance.same?(held, instance), do: [pid], else: []
+    end)
+    |> Programs.stop_holders()
   end
 
   @doc """

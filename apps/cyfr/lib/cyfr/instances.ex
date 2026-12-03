@@ -43,8 +43,42 @@ defmodule Cyfr.Instances do
     # One that finds none asks the opener, which answers it with the
     # decision of that id under way, if one is.
     case Openings.lookup({:owner, id}) do
-      {:ok, owner, _footprint} -> Owner.instance(owner)
+      {:ok, owner, _footprint} -> joined(owner, description)
       :error -> Opener.open(description)
+    end
+  end
+
+  # An owner that ends while its caller waits (it closed, or its opening
+  # ended) answers that caller nothing: the caller asks again and meets
+  # the next opening, which a close's second phase never lets it join.
+  defp joined(owner, description) do
+    case Owner.instance(owner) do
+      :ended -> open(description)
+      answer -> answer
+    end
+  end
+
+  @doc """
+  Close the open CYFR `id` (`ARCHITECTURE.md` §6.9): `:idle` only when
+  nothing of its opening is under way, `:operator` ending what resumes at
+  its next opening and waiting up to 30 s for the rest. Before it commits
+  it calls `persist` with the state it is leaving the CYFR in and the time
+  the CYFR must open again, the earliest any participant has work due and
+  never later than 24 hours from now; a `persist` that fails undoes the
+  close. Answers that wake time once the opening has ended, `:busy` while
+  it has work it cannot end or wait out, `:not_open` when no opening of
+  `id` is open, or `{:failed, step, reason}`: before the commit the
+  CYFR serves on as before; after it the opening ended all the same, and
+  the next request or its due time opens it (`Cyfr.Instances.Owner`, "The
+  close").
+  """
+  @spec close(Instance.id(), :idle | :operator, Owner.persist()) ::
+          {:ok, DateTime.t()} | {:error, :busy | :not_open | {:failed, atom(), term()}}
+  def close(id, kind, persist)
+      when is_binary(id) and kind in [:idle, :operator] and is_function(persist, 1) do
+    case Openings.lookup({:owner, id}) do
+      {:ok, owner, _footprint} -> Owner.close(owner, kind, persist)
+      :error -> {:error, :not_open}
     end
   end
 

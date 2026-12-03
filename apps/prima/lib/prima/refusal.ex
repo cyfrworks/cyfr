@@ -715,6 +715,10 @@ defmodule Prima.Refusal do
   defp row(:not_owner),
     do: {:not_owner, "This server does not currently own its control plane — retry shortly"}
 
+  # The CYFR is closing: its opening admits no new work, and the next
+  # request opens it again.
+  defp row(:closing), do: {:unavailable, "This CYFR is resting. Try again in a moment."}
+
   defp row(:slot_not_held),
     do: {:not_owner, "This server does not hold its slot on its database — retry shortly"}
 

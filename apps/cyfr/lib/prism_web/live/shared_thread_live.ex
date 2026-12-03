@@ -316,7 +316,7 @@ defmodule PrismWeb.SharedThreadLive do
         &{:noreply, added(&1, result)}
       )
 
-  # Only the node's shutdown stops it (`run_to_end/1`).
+  # Only the node's shutdown stops it (`run_to_end/2`).
   def handle_async(:add, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # The add, off the event and run to its end: a person added stays added
@@ -330,7 +330,9 @@ defmodule PrismWeb.SharedThreadLive do
     |> assign(:adding?, true)
     |> start_async(
       :add,
-      fn -> {tag, run_to_end(fn -> call_tool(ctx, "shared_thread/add", args) end)} end,
+      fn ->
+        {tag, run_to_end(ctx.instance, fn -> call_tool(ctx, "shared_thread/add", args) end)}
+      end,
       supervisor: Prism.TaskSupervisor
     )
   end

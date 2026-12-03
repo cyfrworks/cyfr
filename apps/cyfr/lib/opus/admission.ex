@@ -318,7 +318,9 @@ defmodule Opus.Admission do
 
   In order: this opening must believe it holds the lease, from its
   cached standing alone (`Arca.ControlPlane.held?/0`, a fast path that
-  refuses `{:error, :control_plane_lost}` with no query); the input must
+  refuses `{:error, :control_plane_lost}` with no query) and must not be
+  closing (`Cyfr.Instances.Gate.state/1`, refused `{:error, :closing}`
+  with nothing written); the input must
   be a call document, exactly `function`, a canonical function name, and
   `args`, an object, refused `{:invalid_argument, sentence}` with no row;
   it must nest no deeper than `Prima.RunnerControl.max_input_depth/0`, the
@@ -387,23 +389,30 @@ defmodule Opus.Admission do
     # here, so a member that holds no slot admits nothing. This
     # term read is the fast path only: the admitting transaction verifies
     # the slot on the database and refuses `:not_owner` as a barrier.
-    if Arca.ControlPlane.held?(ctx.instance) do
-      ctx = if ctx.request_id, do: ctx, else: %{ctx | request_id: Prima.UUID7.request_id()}
-      # A launch's entry was compared where its root was loaded;
-      # the context the run carries on (its row, its close, its attempt and
-      # so its chain, its children and its calls) holds none, so nothing
-      # later in the run compares against it.
-      #
-      # A launch's stamp seeds the root's row and is cleared the
-      # same way: it reaches the record as an option taken off the
-      # context here alone, never from the caller's options.
-      launch = if is_nil(opts[:parent_execution_id]), do: ctx.launch
-      ctx = %{ctx | approved_entry: nil, launch: nil}
-      opts = opts |> Keyword.delete(:launch) |> launch_opts(launch)
-      admit_owned(ctx, reference, input, opts)
-    else
-      {:error, :control_plane_lost}
+    #
+    # A closing opening admits nothing either, with nothing written: the
+    # attempt a run opens would be refused its ticket (`Opus.Attempt`).
+    cond do
+      not Arca.ControlPlane.held?(ctx.instance) -> {:error, :control_plane_lost}
+      Cyfr.Instances.Gate.state(ctx.instance) == :closing -> {:error, :closing}
+      true -> admit_held(ctx, reference, input, opts)
     end
+  end
+
+  defp admit_held(ctx, reference, input, opts) do
+    ctx = if ctx.request_id, do: ctx, else: %{ctx | request_id: Prima.UUID7.request_id()}
+    # A launch's entry was compared where its root was loaded;
+    # the context the run carries on (its row, its close, its attempt and
+    # so its chain, its children and its calls) holds none, so nothing
+    # later in the run compares against it.
+    #
+    # A launch's stamp seeds the root's row and is cleared the
+    # same way: it reaches the record as an option taken off the
+    # context here alone, never from the caller's options.
+    launch = if is_nil(opts[:parent_execution_id]), do: ctx.launch
+    ctx = %{ctx | approved_entry: nil, launch: nil}
+    opts = opts |> Keyword.delete(:launch) |> launch_opts(launch)
+    admit_owned(ctx, reference, input, opts)
   end
 
   defp admit_owned(ctx, reference, input, opts) do
@@ -1085,7 +1094,11 @@ defmodule Opus.Admission do
       {:error, reason} ->
         Logger.error("[Opus.Admission] attempt of #{record.id} did not open: #{inspect(reason)}")
 
-        {:error, if(reason == :outcome_unknown, do: :outcome_unknown, else: :unavailable)}
+        {:error,
+         if(reason in [:outcome_unknown, :closing, :control_plane_lost],
+           do: reason,
+           else: :unavailable
+         )}
     end
   end
 

@@ -375,6 +375,68 @@ defmodule Arca.JobClaimsTest do
       end
     end
   end
+
+  describe "an opening's close" do
+    # A, the suite's CYFR, and B, one opened beside it on a file of its
+    # own, each holding the same three claims: two owned by B's opening,
+    # its activation and a name under it, and one by another owner.
+    # The earlier opening's close is refused by its binding, and says so.
+    @tag :capture_log
+    test "deletes the claims B's opening owns in B's file alone", %{key: key} do
+      b = open_b!()
+      stale = %{b | activation: Prima.Instance.new_activation()}
+
+      owners = %{
+        "#{key}-own" => b.activation,
+        "#{key}-under" => b.activation <> "/sub",
+        "#{key}-other" => "boot_other"
+      }
+
+      for instance <- [inst(), b],
+          {k, owner} <- owners,
+          do: {:ok, _claim} = JobClaims.claim(instance, "worker_watch", k, owner, @lease_ms)
+
+      kept = fn instance ->
+        for {k, _owner} <- owners,
+            match?({:ok, _}, JobClaims.read(instance, "worker_watch", k)),
+            into: MapSet.new(),
+            do: k
+      end
+
+      every = MapSet.new(Map.keys(owners))
+
+      # An earlier opening of B, which is not open here, deletes nothing.
+      assert :ok = JobClaims.close(stale)
+      assert {kept.(inst()), kept.(b)} == {every, every}
+
+      assert :ok = JobClaims.close(b)
+      assert {kept.(inst()), kept.(b)} == {every, MapSet.new(["#{key}-other"])}
+    end
+  end
+
+  # B: a CYFR opened beside the suite's, on a file of its own, for the
+  # calling test.
+  defp open_b! do
+    root =
+      Path.join(
+        System.tmp_dir!(),
+        "arca-claims-b-" <> Integer.to_string(System.unique_integer([:positive]))
+      )
+
+    on_exit(fn -> File.rm_rf!(root) end)
+    b = %Prima.Instance{id: Prima.Instance.new_id(), activation: Prima.Instance.new_activation()}
+
+    target = %Arca.Instance.Target{
+      database: Path.join(root, "cyfr.db"),
+      storage: {:local, Path.join(root, "data")}
+    }
+
+    start_supervised!(
+      Supervisor.child_spec({Arca.Instance, {b, target}}, id: {Arca.Instance, b.id})
+    )
+
+    b
+  end
 end
 
 defmodule Arca.JobClaimsLockTest do

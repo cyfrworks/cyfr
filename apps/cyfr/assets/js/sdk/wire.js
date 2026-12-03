@@ -304,7 +304,13 @@ export const SOCKET_PATH = "/_f/v1/socket"
 
 // The WebSocket close codes a stream connection ends with
 // (`Prima.TinctureWire.close_code/1`).
-export const CLOSE_CODES = Object.freeze({unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000})
+export const CLOSE_CODES = Object.freeze({unreadable: 4400, too_big: 1009, replaced: 4409, idle: 1000, closing: 1001})
+
+// The closes after which a frame opens nothing again: the endpoint closed
+// the connection for what this frame sent or for a newer connection of the
+// same frame, which opening again would only repeat. After any other close
+// a canvas's streams open again.
+export const FINAL_CLOSE_CODES = Object.freeze([CLOSE_CODES.unreadable, CLOSE_CODES.too_big, CLOSE_CODES.replaced])
 
 // The name of the last event an open stream's handler hears when the
 // endpoint ended it with a refusal, its data the refusal's projection.

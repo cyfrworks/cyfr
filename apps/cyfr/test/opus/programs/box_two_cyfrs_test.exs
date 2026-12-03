@@ -73,25 +73,10 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
   # no vault entry, its row under `id` when one is given, and its grant.
   # Its sync names the athanor under the CYFR.
   defp held(ctx, name, id) do
-    {:ok, row} =
-      Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
-        cap: 0,
-        name: name,
-        transport: "program",
-        mark: "mcp",
-        url: nil,
-        config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
-      })
-
+    {:ok, row} = program_row(ctx, name)
     row = if id, do: renumbered!(ctx, row, id), else: row
 
-    {:ok, grant} =
-      Programs.hold(%{
-        instance: ctx.instance,
-        athanor_id: ctx.athanor_id,
-        server_id: row.id,
-        epoch: row.epoch
-      })
+    {:ok, grant} = Programs.hold(owner(ctx, row))
 
     athanor = Prima.Instance.Wire.encode(ctx.instance, ctx.athanor_id)
     server = row.id
@@ -101,6 +86,18 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
                    2_000
 
     %{row: row, grant: grant}
+  end
+
+  # A scratch program row with no vault entry in `ctx`'s athanor.
+  defp program_row(ctx, name) do
+    Arca.McpServerStorage.insert(Sanctum.Context.actor(ctx), %{
+      cap: 0,
+      name: name,
+      transport: "program",
+      mark: "mcp",
+      url: nil,
+      config_json: Jason.encode!(%{"command" => "npx -y @modelcontextprotocol/server-github"})
+    })
   end
 
   defp renumbered!(ctx, row, id) do
@@ -150,6 +147,41 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
                }
              ])
   end
+
+  # A program's holder holds a ticket of its owner's opening while it holds
+  # the owner, so a close's count includes it: an idle close is busy.
+  test "a program held in B is a ticket of B's opening a close counts, given back at its release",
+       %{b: b} do
+    base = Cyfr.Instances.Gate.tickets(b.instance)
+    %{row: row} = held(b, "counted", nil)
+    assert Cyfr.Instances.Gate.tickets(b.instance) == base + 1
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(b.instance) end)
+    assert {:ok, out} = Cyfr.Instances.Gate.begin_close(b.instance)
+    assert out == base + 1
+    :ok = Cyfr.Instances.Gate.reopen(b.instance)
+
+    :ok = Programs.release(owner(b, row))
+    assert Cyfr.Instances.Gate.tickets(b.instance) == base
+  end
+
+  test "a hold in a closing CYFR is refused :closing and never reaches the box, while A's holds",
+       %{a: a, b: b} do
+    {:ok, row} = program_row(b, "refused")
+    flush_control()
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(b.instance) end)
+    assert {:ok, out} = Cyfr.Instances.Gate.begin_close(b.instance)
+
+    assert Programs.hold(owner(b, row)) == {:error, :closing}
+    refute_receive {:control, "sync", _message, _fields}, 200
+    assert Cyfr.Instances.Gate.tickets(b.instance) == out
+
+    assert %{grant: _grant} = held(a, "holds", nil)
+  end
+
+  defp owner(ctx, row),
+    do: %{instance: ctx.instance, athanor_id: ctx.athanor_id, server_id: row.id, epoch: row.epoch}
 
   # A's lease lost, A's opening no longer acts: its owner is released at
   # the service, which this box alone controls, and its claim renewed no
@@ -257,10 +289,36 @@ defmodule Opus.Programs.BoxTwoCyfrsTest do
     Agent.update(usage, &(&1 ++ [used(3, a, server, 0, 900)]))
     assert :ok = Programs.drain(a.instance, 5_000)
     assert Scripted.closed?(fake, a_lifetime)
-    assert :ok = Opus.Memory.read_now(a.instance)
+    assert :ok = Opus.Memory.read_now(a.instance, 30_000)
 
     assert [%{rev: 3, bytes: 0, mib_ms: 900}] = stored(a.instance)
     assert [%{rev: 2, bytes: 2_048}] = stored(b.instance)
+  end
+
+  # The close's final read is Opus.Memory's flush: it fails while the
+  # service has not confirmed A's session closed, and reads nothing then;
+  # once the service confirms it, the read carries the session's last
+  # counter.
+  test "the close's flush reads A's use only once every session A was given is confirmed closed",
+       %{a: a, b: b, controller: controller, fake: fake} do
+    a_held = held(a, "flushed", nil)
+    server = a_held.row.id
+    a_lifetime = opened(a_held.grant)
+    usage = usage(a, b, server)
+    await_idle(controller)
+    flush_control()
+
+    Scripted.set(fake, :places_held, true)
+    Agent.update(usage, &(&1 ++ [used(3, a, server, 0, 900)]))
+
+    assert {:error, :unanswered} = Opus.Memory.flush(a.instance)
+    refute Scripted.closed?(fake, a_lifetime)
+    assert [%{rev: 1}] = stored(a.instance)
+
+    Scripted.set(fake, :places_held, false)
+    assert :ok = Opus.Memory.flush(a.instance)
+    assert Scripted.closed?(fake, a_lifetime)
+    assert [%{rev: 3, bytes: 0, mib_ms: 900}] = stored(a.instance)
   end
 
   # A session the box gives the test process under `grant`.

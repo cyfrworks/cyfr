@@ -1,5 +1,37 @@
 {
-  "comment": "The vectors pinning Prima.Device, the device protocol: every side reads each message as its sender sent it and writes it back to the same map, and refuses each refusal with the named reason. A refusal that names a field carries it as field, as each side's typed result does; an unknown type and a type the other side sends name the message's type. Certificates, challenges and proofs are tests/fixtures/device_cert.json's, and sign-in requests and device answers tests/fixtures/sign_in.json's. A device's first connection is hello, sign_in_request, sign_in_answer and admitted: the hello names device_1's kid and the certificate's account, the request is sign_in.json's sign_in request, the answer is device_1's Ed25519 signature over that request's digest, which every side re-signs from keys.device_1's seed, and admitted carries the certificate issued for that kid and the standing message's fields. A hello's admission is {\"setup\": the setup token, 64 lowercase hexadecimal characters}, or {\"invitation\": an invitation's code, 32 bytes of unpadded base64url in its one spelling}, never both, or absent; its holder_kind is chip or software, and its display_name non-empty UTF-8 of at most 64 bytes with no control character. A hello or a sign_in_answer the home refuses is answered refused right before the close: its error is exactly class and message, the refusal's class and its sentence (Prima.Refusal), as an answer's error carries one; the vectors are a hello refused for a setup token that is not this CYFR's, and a sign_in_answer refused for a device its person removed from this CYFR, which stays out there until they allow it again. An intent is one discrete operation; one carrying a stream, frames, chunks, samples or a continuous field is refused by its shape. The too_large case is the valid intent with args {\"blob\": args_filler_length 'a' characters}.",
+  "comment": "The vectors pinning Prima.Device, the device protocol: every side reads each message as its sender sent it and writes it back to the same map, and refuses each refusal with the named reason. A refusal that names a field carries it as field, as each side's typed result does; an unknown type and a type the other side sends name the message's type. Certificates, challenges and proofs are tests/fixtures/device_cert.json's, and sign-in requests and device answers tests/fixtures/sign_in.json's. A device's first connection is hello, sign_in_request, sign_in_answer and admitted: the hello names device_1's kid and the certificate's account, the request is sign_in.json's sign_in request, the answer is device_1's Ed25519 signature over that request's digest, which every side re-signs from keys.device_1's seed, and admitted carries the certificate issued for that kid and the standing message's fields. A hello's admission is {\"setup\": the setup token, 64 lowercase hexadecimal characters}, or {\"invitation\": an invitation's code, 32 bytes of unpadded base64url in its one spelling}, never both, or absent; its holder_kind is chip or software, and its display_name non-empty UTF-8 of at most 64 bytes with no control character. A hello or a sign_in_answer the home refuses is answered refused right before the close: its error is exactly class and message, the refusal's class and its sentence (Prima.Refusal), as an answer's error carries one; the vectors are a hello refused for a setup token that is not this CYFR's, and a sign_in_answer refused for a device its person removed from this CYFR, which stays out there until they allow it again. An intent is one discrete operation; one carrying a stream, frames, chunks, samples or a continuous field is refused by its shape. The too_large case is the valid intent with args {\"blob\": args_filler_length 'a' characters}. close_codes are every WebSocket close code the home closes the channel with (Prima.Device.close_code/1), each by its name and what the glass does after it: refused (its proof or frame refused), revoked (its pairing ended), renew (it renews its certificate), retry_later (it tries again later, after the retry_after_s the close reason names when it names one) or connect_again (its CYFR's opening closed: it connects again as after a broken connection, and that CYFR's gate admits or refuses it); a glass reads any other close as retry_later. Prima's device test reads them as its table, the channel's test (apps/cyfr/test/emissary/web/device_channel_test.exs) closes with closing's code on its opening's close, and the Go shell's test (apps/codex/internal/shell/close_reason_test.go) reads each close as what the glass does after it.",
+  "close_codes": [
+    {
+      "name": "malformed",
+      "code": 4400,
+      "glass": "refused"
+    },
+    {
+      "name": "unproven",
+      "code": 4401,
+      "glass": "refused"
+    },
+    {
+      "name": "standing_ended",
+      "code": 4403,
+      "glass": "revoked"
+    },
+    {
+      "name": "renew",
+      "code": 4408,
+      "glass": "renew"
+    },
+    {
+      "name": "try_again",
+      "code": 1013,
+      "glass": "retry_later"
+    },
+    {
+      "name": "closing",
+      "code": 1001,
+      "glass": "connect_again"
+    }
+  ],
   "continuous_fields": [
     "stream",
     "frames",

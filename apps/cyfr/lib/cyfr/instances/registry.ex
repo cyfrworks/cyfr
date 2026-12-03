@@ -46,17 +46,4 @@ defmodule Cyfr.Instances.Registry do
     # Not started yet, or stopped with the tree: no opening is live.
     ArgumentError -> []
   end
-
-  @doc """
-  Put `value` under `key` in the registry's own table, beside the
-  openings: a mark that lives as long as this server's registry, such as
-  a CYFR's drain (`CyfrWeb.LiveSocket.drain/1`), whose key names the
-  CYFR's id and whose value its activation.
-  """
-  @spec put_meta(term(), term()) :: :ok
-  def put_meta(key, value), do: Registry.put_meta(__MODULE__, key, value)
-
-  @doc "The mark `put_meta/2` left under `key`, or `:error`."
-  @spec meta(term()) :: {:ok, term()} | :error
-  def meta(key), do: Registry.meta(__MODULE__, key)
 end

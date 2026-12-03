@@ -920,6 +920,61 @@ defmodule PrismWeb.ProgramsLiveTest do
     pid
   end
 
+  # A row's call can start a program's holder and outlive the page, so it
+  # holds a ticket of the CYFR's opening throughout (`PrismWeb.Ops.run_to_end/2`).
+  test "while the CYFR closes a row's call runs nothing: Open opens no terminal and Disable " <>
+         "leaves the row enabled, each said as resting",
+       %{conn: conn, athanor: athanor} do
+    controller!()
+    row = driven_row!(athanor)
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    view |> element("tr[phx-value-name=claude]") |> render_click()
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert {:ok, out} = Cyfr.Instances.Gate.begin_close(instance)
+
+    view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
+    answered(view)
+
+    assert flash(view, "error") ==
+             "Failed to open claude: This CYFR is resting. Try again in a moment."
+
+    render_click(view, "toggle_enabled", %{"name" => "claude", "enabled" => "true"})
+    answered(view)
+    assert flash(view, "error") == "Failed: This CYFR is resting. Try again in a moment."
+
+    refute_receive {:control, "sync", _message, _fields}, 200
+    refute_received {:session, "open", _message, _fields}
+    assert Cyfr.Instances.Gate.tickets(instance) == out
+    assert {:ok, %{enabled: true}} = Arca.McpServerStorage.get_by_id(ctx(athanor), row.id)
+  end
+
+  test "an Open the service has not answered holds the page call's ticket and its terminal's, " <>
+         "which a close counts",
+       %{conn: conn, athanor: athanor} do
+    fake = controller!()
+    driven_row!(athanor)
+    instance = Arca.Test.SuiteBoot.instance()
+    {view, _html} = mount_athanor(conn, "/programs", athanor)
+    view |> element("tr[phx-value-name=claude]") |> render_click()
+    base = Cyfr.Instances.Gate.tickets(instance)
+
+    Scripted.hold(fake, "sync")
+    view |> form("form#open-claude", %{"terminal_args" => ""}) |> render_submit()
+    assert_receive {:held, "sync", service}, 5_000
+    # The call's ticket (`PrismWeb.Ops.run_to_end/2`) and the terminal's.
+    assert Cyfr.Instances.Gate.tickets(instance) == base + 2
+
+    on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+    assert Cyfr.Instances.Gate.begin_close(instance) == {:ok, base + 2}
+    :ok = Cyfr.Instances.Gate.reopen(instance)
+
+    send(service, :go)
+    answered(view)
+    assert is_binary(opened_session(view))
+  end
+
   # The browser behind the page names the delivery it drew by the token it
   # was handed with it: only the token of the delivery pushed last hands
   # the page what came since.

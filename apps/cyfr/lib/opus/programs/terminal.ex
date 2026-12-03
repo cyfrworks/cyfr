@@ -66,6 +66,10 @@ defmodule Opus.Programs.Terminal do
       cannot answer ends nothing, and a sign-out of a browser leaves the
       person standing.
 
+  An operator's close of its opening also stops it (`quiesce/1`), with no
+  ending said: what attaches to it is that opening's, ended by the same
+  close.
+
   However it ends, killed included, the box closes its lifetime; on the
   way out it asks so itself, which is the fast path.
 
@@ -123,6 +127,23 @@ defmodule Opus.Programs.Terminal do
   @doc false
   def start_link(args),
     do: GenServer.start_link(__MODULE__, args, name: Keyword.fetch!(args, :name))
+
+  @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop every terminal session of that
+  opening side by side (`Opus.Programs.stop_holders/2`): each closes its
+  session and releases its owner as it ends, so its ticket goes back.
+  Another opening's of the CYFR, and another CYFR's, run on.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{} = instance) do
+    Opus.Programs.Registry
+    |> Registry.select([{{{:terminal, :_}, :"$1", {:"$2", :_}}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.flat_map(fn {pid, held} ->
+      if Prima.Instance.same?(held, instance), do: [pid], else: []
+    end)
+    |> Opus.Programs.stop_holders()
+  end
 
   @impl true
   def init(args) do

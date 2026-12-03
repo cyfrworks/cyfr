@@ -246,6 +246,66 @@ defmodule Compendium.BuildsTest do
       ScriptedBuilder.await_builds()
     end
 
+    test "of a closing CYFR is refused :closing, with no row, no process and no request",
+         %{ctx: ctx} do
+      instance = ctx.instance
+      on_exit(fn -> Cyfr.Instances.Gate.reopen(instance) end)
+      assert {:ok, _out} = Cyfr.Instances.Gate.begin_close(instance)
+
+      assert {:error, :closing} = compile(ctx, %{"async" => true, "build_id" => "build_closing"})
+
+      assert {:error, {:not_found, "Build", "build_closing"}} = status(ctx, "build_closing")
+      assert Task.Supervisor.children(Compendium.Builds.TaskSupervisor) == []
+      assert ScriptedBuilder.requests() == []
+    end
+
+    test "holds a ticket of its CYFR's opening while it runs, given back when it ends or is killed",
+         %{ctx: ctx} do
+      base = Cyfr.Instances.Gate.tickets(ctx.instance)
+      test = self()
+
+      ScriptedBuilder.script([
+        {:stream, [{:hold, test}, {:result, reagent()}]},
+        {:stream, [{:progress, :compiling, "…"}, {:hold, test}]}
+      ])
+
+      assert {:ok, %{status: "started"}} =
+               compile(ctx, %{"async" => true, "build_id" => "build_finishes"})
+
+      assert_receive {:scripted_builder, :holding, handler}, 5_000
+      assert Cyfr.Instances.Gate.tickets(ctx.instance) >= base + 1
+      send(handler, :continue)
+
+      wait_until(
+        fn -> Cyfr.Instances.Gate.tickets(ctx.instance) <= base end,
+        10_000,
+        "the finished build's ticket"
+      )
+
+      assert {:ok, %{"status" => "compiled"}} = status(ctx, "build_finishes")
+
+      assert {:ok, %{status: "started"}} =
+               compile(ctx, %{"async" => true, "build_id" => "build_killed_ticket"})
+
+      assert_receive {:scripted_builder, :holding, _handler}, 5_000
+      assert Cyfr.Instances.Gate.tickets(ctx.instance) >= base + 1
+      Process.exit(runner!(), :kill)
+
+      wait_until(
+        fn -> match?({:ok, %{"status" => "failed"}}, status(ctx, "build_killed_ticket")) end,
+        10_000,
+        "the killed build's row to be closed"
+      )
+
+      wait_until(
+        fn -> Cyfr.Instances.Gate.tickets(ctx.instance) <= base end,
+        10_000,
+        "the killed build's ticket"
+      )
+
+      ScriptedBuilder.await_builds()
+    end
+
     test "that the builder refuses carries the refusal on its row", %{ctx: ctx} do
       ScriptedBuilder.script([{:refuse, {:failed, {:status, 101}}, ["output: error[E0425]"]}])
 
@@ -293,14 +353,14 @@ defmodule Compendium.BuildsTest do
   end
 
   # The started build's process: the one the request's process names as its
-  # caller.
+  # caller, which names the build's watcher as its own.
   defp runner! do
     children = Task.Supervisor.children(Compendium.Builds.TaskSupervisor)
 
     Enum.find_value(children, fn pid ->
       with {:dictionary, dictionary} <- Process.info(pid, :dictionary),
-           [caller | _] <- dictionary[:"$callers"],
-           true <- caller in children do
+           [caller, watcher | _] <- dictionary[:"$callers"],
+           true <- caller in children and watcher in children do
         caller
       else
         _ -> nil

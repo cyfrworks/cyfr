@@ -30,7 +30,13 @@ defmodule Opus.Programs do
   the service forgot it): it stops using the grant and stops itself.
   `drain/2` lets every owner of one CYFR go at once, for its close, and
   answers once the service has confirmed every session the box gave them
-  closed.
+  closed. An operator's close of an opening first stops that opening's
+  holders, each by its own participant's `quiesce/1` through
+  `stop_holders/2`: its servers (`Emissary.External.ServerSupervisor`),
+  terminals (`Opus.Programs.Terminal`), brains (this module's, through
+  `Opus.Brain.quiesce/1`) and browsers
+  (`Opus.Browser`), so their tickets are back before the close waits on
+  them.
 
   ## Kept homes
 
@@ -110,6 +116,9 @@ defmodule Opus.Programs do
   @start_ms 60_000
   # The most sessions one turn holds at once.
   @turn_sessions 4
+  # How long a holder asked to stop at a close (`stop_holders/2`) may take
+  # before it is killed: the graceful stop its supervisor gives it.
+  @stop_holders_ms 5_000
   @local "local"
   @browser_row {:invalid_argument,
                 "This program is Aqua's browser, which runs only for Aqua; turn it on or off on the Aqua page."}
@@ -184,26 +193,135 @@ defmodule Opus.Programs do
   passes the fence, an env template does not resolve or names an
   attach-only entry (`:disclosure_refused`), no opening acts
   (`Arca.ControlPlane.owner/1`, `:control_plane_lost`), or the service
-  cannot be reached.
+  cannot be reached. The holder holds a ticket of the owner's opening
+  while it holds the owner, so a close counts it; a closing opening
+  refuses the hold `{:error, :closing}` before the box is asked.
   """
   @spec hold(owner(), pos_integer()) :: {:ok, grant()} | {:error, term()}
-  def hold(owner, timeout_ms \\ Box.hold_timeout_ms()),
-    do: call(box_of(owner.athanor_id), {:hold, owner, self()}, timeout_ms)
+  def hold(owner, timeout_ms \\ Box.hold_timeout_ms()) do
+    with {:ok, taken?} <- hold_ticket(owner) do
+      case call(box_of(owner.athanor_id), {:hold, owner, self()}, timeout_ms) do
+        {:error, reason} = refused when taken? and reason != :backends_unavailable ->
+          return_ticket(owner)
+          refused
+
+        answer ->
+          answer
+      end
+    end
+  end
+
+  # A holder holds a ticket of its owner's opening (`Cyfr.Instances.Gate`)
+  # while it holds the owner: taken in the holder's own process at its
+  # first hold, before the box is asked, and returned by `release/1` or
+  # the holder's exit. A closing opening refuses it `:closing`, and the box
+  # is not asked. A hold the box refused returns the ticket it took; one
+  # the box did not answer keeps it, since the box may register the holder
+  # late, and the holder's release or exit returns it then.
+  defp hold_ticket(owner) do
+    key = ticket_key(owner)
+
+    if Process.get(key) do
+      {:ok, false}
+    else
+      case Cyfr.Instances.Gate.admit(owner.instance) do
+        {:ok, ticket} ->
+          Process.put(key, ticket)
+          {:ok, true}
+
+        {:error, :closing} = closing ->
+          closing
+
+        # An opening that has ended, or no longer acts, is refused as the
+        # box refuses one (`:control_plane_lost`).
+        {:error, :closed} ->
+          {:error, :control_plane_lost}
+      end
+    end
+  end
+
+  defp return_ticket(owner) do
+    case Process.delete(ticket_key(owner)) do
+      nil -> :ok
+      ticket -> Cyfr.Instances.Gate.release(ticket)
+    end
+  end
+
+  defp ticket_key(owner),
+    do: {__MODULE__, :ticket, owner.instance.id, owner.athanor_id, owner.server_id}
 
   @doc """
   The calling holder holds `owner` no more; the last holder's release
-  releases it on the service. Answers once the service acknowledged it or
-  the attempt failed, within 3 s either way.
+  releases it on the service, and the holder's ticket of the owner's
+  opening goes back. Answers once the service acknowledged it or the
+  attempt failed, within 3 s either way.
   """
   @spec release(owner()) :: :ok
   def release(owner) do
     _ = call(box_of(owner.athanor_id), {:release, owner}, Box.release_timeout_ms())
+    return_ticket(owner)
+  end
+
+  @doc """
+  At an operator's close of the opening `instance`
+  (`Prima.InstanceParticipant`), stop its brain holders
+  (`Opus.Brain.quiesce/1`); its terminals, browsers and servers are their
+  own participants'.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{} = instance), do: Opus.Brain.quiesce(instance)
+
+  @doc """
+  Stop the holders `pids`, an operator's close's quiesce of one opening
+  (`Prima.InstanceParticipant`), and answer once every one has ended.
+  Each is stopped side by side as its supervisor's shutdown stops it, by
+  its own `terminate/2`: whatever its session it closes, its owner it
+  releases, so its ticket goes back by its exit. One not ended
+  #{@stop_holders_ms} ms after the ask is killed, so many stragglers take
+  that one deadline, not one each; the box then closes what it left, as
+  it does for any holder killed. Every holder is temporary, so none is
+  started again; one already gone is passed over.
+  """
+  @spec stop_holders([pid()], non_neg_integer()) :: :ok
+  def stop_holders(pids, wait_ms \\ @stop_holders_ms) when is_list(pids) do
+    deadline = System.monotonic_time(:millisecond) + wait_ms
+
+    asked =
+      for pid <- pids do
+        ref = Process.monitor(pid)
+        # The stop waits for the holder's `terminate/2`, which may wait on
+        # the service, so it is asked from a process of its own: the
+        # holders end side by side, and a straggler's stop ends when it is
+        # killed.
+        spawn(fn -> stop_holder(pid) end)
+        {pid, ref}
+      end
+
+    for {pid, ref} <- asked, not ended?(pid, ref, deadline) do
+      Process.exit(pid, :kill)
+      receive do: ({:DOWN, ^ref, :process, ^pid, _killed} -> :ok)
+    end
+
     :ok
+  end
+
+  defp stop_holder(pid) do
+    GenServer.stop(pid, :shutdown, :infinity)
+  catch
+    :exit, _gone_or_killed -> :ok
+  end
+
+  defp ended?(pid, ref, deadline) do
+    receive do
+      {:DOWN, ^ref, :process, ^pid, _reason} -> true
+    after
+      max(deadline - System.monotonic_time(:millisecond), 0) -> false
+    end
   end
 
   @doc """
   Let every owner of `instance`'s CYFR go, whichever opening held it, as
-  its close asks before the final usage read (`Opus.Memory.read_now/1`):
+  its close asks before the final usage read (`Opus.Memory.read_now/2`):
   its holders are told to stand down and it is released on the service.
   Answers `:ok` once the service has answered `closed` for every lifetime
   the box gave that CYFR's owners, and `{:error, :unanswered}` as soon as

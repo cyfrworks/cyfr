@@ -23,6 +23,29 @@ defmodule Cyfr.Instances.GateTest do
     assert Gate.tickets(instance) == 0
   end
 
+  describe "held/2" do
+    test "runs its work under a ticket, returned when the work returns or raises",
+         %{instance: instance} do
+      assert {:ok, 1} = Gate.held(instance, fn -> Gate.tickets(instance) end)
+      assert Gate.tickets(instance) == 0
+
+      assert_raise RuntimeError, fn -> Gate.held(instance, fn -> raise "the work failed" end) end
+      assert Gate.tickets(instance) == 0
+    end
+
+    test "a closing gate runs nothing and answers :closing; another activation's, :closed",
+         %{instance: %Instance{} = instance} do
+      test = self()
+      assert {:ok, 0} = Gate.begin_close(instance)
+      assert {:error, :closing} = Gate.held(instance, fn -> send(test, :ran) end)
+
+      other = %Instance{instance | activation: Instance.new_activation()}
+      assert {:error, :closed} = Gate.held(other, fn -> send(test, :ran) end)
+      refute_received :ran
+      assert Gate.tickets(instance) == 0
+    end
+  end
+
   test "another activation of the same CYFR is not this gate's",
        %{instance: %Instance{} = instance} do
     other = %Instance{instance | activation: Instance.new_activation()}
@@ -105,5 +128,36 @@ defmodule Cyfr.Instances.GateTest do
     assert {:error, :closed} = Gate.admit(instance)
     assert Gate.state(instance) == :closed
     assert Gate.tickets(instance) == 0
+  end
+
+  describe "stop/1" do
+    test "a stopped gate stays closing: reopen/1 is refused, a close's earlier turn included",
+         %{instance: instance} do
+      assert :ok = Gate.stop([instance])
+      assert Gate.state(instance) == :closing
+      assert {:error, :closing} = Gate.reopen(instance)
+      assert Gate.state(instance) == :closing
+      assert {:error, :closing} = Gate.admit(instance)
+
+      closed_first = %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
+      start_supervised!(Supervisor.child_spec({Gate, {closed_first, []}}, id: :closed_first))
+      assert {:ok, 0} = Gate.begin_close(closed_first)
+      assert :ok = Gate.stop([closed_first])
+      assert {:error, :closing} = Gate.reopen(closed_first)
+      assert Gate.state(closed_first) == :closing
+    end
+
+    test "passes over a gate that has ended and still stops the others",
+         %{instance: %Instance{} = instance} do
+      :ok = stop_supervised(Gate)
+
+      live = %Instance{id: Instance.new_id(), activation: Instance.new_activation()}
+      start_supervised!(Supervisor.child_spec({Gate, {live, []}}, id: :live))
+      ended_activation = %Instance{live | activation: Instance.new_activation()}
+
+      assert :ok = Gate.stop([instance, ended_activation, live])
+      assert Gate.state(live) == :closing
+      assert {:error, :closing} = Gate.reopen(live)
+    end
   end
 end

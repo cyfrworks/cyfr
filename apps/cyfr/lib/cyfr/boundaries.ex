@@ -1160,7 +1160,7 @@ defmodule Cyfr.Boundaries do
       depth: 3,
       allow: ~w(
         CyfrWeb.ApiError CyfrWeb.ContextGuard CyfrWeb.ErrorRenderer CyfrWeb.Ingress
-        CyfrWeb.MinimalPage CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
+        CyfrWeb.LiveInstances CyfrWeb.MinimalPage CyfrWeb.Plugs.ApiSecurityHeaders CyfrWeb.Plugs.AuthRateLimit
         CyfrWeb.Plugs.Authenticate CyfrWeb.Plugs.CORS CyfrWeb.Plugs.CallIdentity
         CyfrWeb.Plugs.FrameRequest CyfrWeb.Plugs.MCPOrigin CyfrWeb.Plugs.MCPRateLimit
         CyfrWeb.Plugs.ParserErrors CyfrWeb.Plugs.RawBodyReader
@@ -1174,7 +1174,9 @@ defmodule Cyfr.Boundaries do
           "(`CyfrWeb.ApiError`) and the OAuth grant callback its no-session page " <>
           "(`CyfrWeb.MinimalPage`). The device channel's connect asks the ingress which " <>
           "CYFR its upgrade reached and takes its gate's ticket " <>
-          "(`CyfrWeb.Ingress.admit_connect/1`), as every socket connect is admitted. The MCP pipeline parses its body behind the transport's " <>
+          "(`CyfrWeb.Ingress.admit_connect/1`), as every socket connect is admitted, and the " <>
+          "device channel and a frame's stream connection register under the opening they " <>
+          "serve (`CyfrWeb.LiveInstances`), so its close ends them. The MCP pipeline parses its body behind the transport's " <>
           "rate limit and authentication with the host's one parser definition " <>
           "(`CyfrWeb.Plugs.ParserErrors` under `CyfrWeb.Plugs.RawBodyReader`'s options and " <>
           "caps), which the endpoint parses every other body with. " <>

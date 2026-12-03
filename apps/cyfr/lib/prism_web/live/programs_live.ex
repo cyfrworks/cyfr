@@ -113,7 +113,9 @@ defmodule PrismWeb.ProgramsLive do
   minute, and the browser gives up on an event it waits on for 30
   seconds. The page says what it is doing until the answer comes, takes
   no other of these meanwhile, and the call runs to its end if the person
-  leaves (`PrismWeb.Ops.run_to_end/1`). A program's Close waits off the
+  leaves (`PrismWeb.Ops.run_to_end/2`), holding a ticket of its CYFR's
+  opening throughout: a CYFR that is closing refuses it before anything
+  runs, and the page says so. A program's Close waits off the
   page's process too, until its place is back or the close is unanswered.
   """
 
@@ -484,7 +486,7 @@ defmodule PrismWeb.ProgramsLive do
         &{:noreply, called(&1, call, outcome)}
       )
 
-  # Only the node's shutdown stops a call (`run_to_end/1`).
+  # Only the node's shutdown stops a call (`run_to_end/2`).
   def handle_async(:call, {:exit, _reason}, socket), do: {:noreply, socket}
 
   # ————— a row's call —————
@@ -506,7 +508,7 @@ defmodule PrismWeb.ProgramsLive do
       :call,
       fn ->
         outcome =
-          run_to_end(fn ->
+          run_to_end(ctx.instance, fn ->
             result = call_tool(ctx, tool, args, repeat)
             {result, servers(ctx), expand && detail(ctx, expand)}
           end)

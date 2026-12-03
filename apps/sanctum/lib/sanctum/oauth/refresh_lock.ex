@@ -123,6 +123,11 @@ defmodule Sanctum.OAuth.RefreshLock do
         contend(instance, key, refresh_fun, recheck_fun, timeout_ms)
       end)
 
+    # The refresh runs on if its caller stops waiting, and writes the
+    # bundle when it lands: its opening's close waits for it
+    # (`Sanctum.Outstanding`).
+    :ok = Sanctum.Outstanding.report(instance, :oauth_refresh, task.pid)
+
     # Allow time for the provider response, CAS write and conflict merge before
     # terminating the task; a rotated token must be persisted.
     case Task.yield(task, timeout_ms + 15_000) || Task.shutdown(task, :brutal_kill) do

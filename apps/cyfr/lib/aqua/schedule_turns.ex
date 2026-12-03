@@ -22,7 +22,10 @@ defmodule Aqua.ScheduleTurns do
 
   ## Starting a fire's turn
 
-  On a wake-up, at each opening and on a tick, this consumer reads the
+  On a wake-up, at each opening and on a tick, under a ticket of the
+  CYFR's opening (`Cyfr.Instances.Gate.held/2`; refused, while the CYFR
+  closes or once it has, it does nothing until the next), this consumer
+  reads the
   occurrences of Aqua lines the open activation holds still `claimed`
   (`Arca.CronSchedule.aqua_claims/2`): only the activation that holds a
   claim starts its turn, so the root's admission, which starts the
@@ -101,6 +104,7 @@ defmodule Aqua.ScheduleTurns do
 
   alias Aqua.{Runner, Tape}
   alias Cyfr.Bus.ScheduleTurnDue
+  alias Cyfr.Instances.Gate
 
   @tick_ms 30_000
   @terminal ~w(completed failed cancelled uncertain)
@@ -145,13 +149,13 @@ defmodule Aqua.ScheduleTurns do
 
   @impl true
   def handle_info(%ScheduleTurnDue{instance: %Prima.Instance{} = instance}, state) do
-    _ = drain(instance)
+    _ = Gate.held(instance, fn -> drain(instance) end)
     {:noreply, state}
   end
 
   def handle_info(%Cyfr.Bus.InstanceEvent{kind: :opened, instance: instance}, state) do
     :ok = subscribe(instance)
-    _ = drain(instance)
+    _ = Gate.held(instance, fn -> drain(instance) end)
     {:noreply, state}
   end
 
@@ -163,7 +167,10 @@ defmodule Aqua.ScheduleTurns do
   def handle_info(%Cyfr.Bus.InstanceEvent{}, state), do: {:noreply, state}
 
   def handle_info(:drain, state) do
-    Enum.each(Cyfr.Instances.open_instances(), &drain/1)
+    Enum.each(Cyfr.Instances.open_instances(), fn instance ->
+      Gate.held(instance, fn -> drain(instance) end)
+    end)
+
     Process.send_after(self(), :drain, state.tick_ms)
     {:noreply, state}
   end

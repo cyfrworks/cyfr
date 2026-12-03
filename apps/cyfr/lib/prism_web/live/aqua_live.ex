@@ -664,7 +664,7 @@ defmodule PrismWeb.AquaLive do
     start(socket, :sign_in, fn ctx, _page, tag ->
       opened =
         running_terminal(ctx, program) ||
-          run_to_end(fn ->
+          run_to_end(ctx.instance, fn ->
             PrismWeb.Ops.call_tool(ctx, "mcp_servers/open", %{
               "name" => program,
               "rows" => 24,
@@ -693,19 +693,30 @@ defmodule PrismWeb.AquaLive do
   end
 
   # The one task out, off the page's process and watched, so a lost one
-  # ends what it was doing.
+  # ends what it was doing. It starts a program's holder and can outlive
+  # the page, so it holds a ticket of the CYFR's opening, taken before
+  # this socket's ends (`Cyfr.HeldTask`); a closing CYFR refuses it, and
+  # what it was to do is refused with nothing started.
   defp start(socket, doing, work) do
     ctx = socket.assigns.context
     tag = CyfrWeb.ContextGuard.capture(ctx)
     page = self()
 
-    {:ok, task} =
-      Task.Supervisor.start_child(Prism.TaskSupervisor, fn ->
-        send(page, work.(ctx, page, tag))
-      end)
-
-    assign(socket, :out, %{task: Process.monitor(task), doing: doing})
+    case Cyfr.HeldTask.start_child(Prism.TaskSupervisor, ctx.instance, fn ->
+           send(page, work.(ctx, page, tag))
+         end) do
+      {:ok, task} -> assign(socket, :out, %{task: Process.monitor(task), doing: doing})
+      {:error, reason} -> refused(socket, doing, reason)
+    end
   end
+
+  defp refused(socket, {:ask, names}, reason) do
+    names
+    |> Enum.reduce(socket, fn name, acc -> listed(acc, name, {:error, reason}) end)
+    |> next()
+  end
+
+  defp refused(socket, :sign_in, reason), do: no_terminal(socket, error_message(reason))
 
   # `fun`, ended with a page that goes as a link would end it: a page that
   # stops normally lets it finish, so no query is cut short there. The
@@ -817,6 +828,8 @@ defmodule PrismWeb.AquaLive do
 
   defp unlisted_words(_socket, {:refused, sentence}, _title) when is_binary(sentence),
     do: sentence
+
+  defp unlisted_words(_socket, :closing, _title), do: Prima.Refusal.message(:closing)
 
   # No room: what holds the memory, the person's own programs by name.
   defp unlisted_words(socket, {:refused, {:capacity, held}, _boot}, title),

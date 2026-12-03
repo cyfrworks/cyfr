@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,5 +108,57 @@ func TestReview_CloseDuringReportPreservesReason(t *testing.T) {
 				t.Errorf("%d of 500 closes with code %d lost %v; first error = %v", wrong, tc.code, tc.want, first)
 			}
 		})
+	}
+}
+
+// Every close code device.json names is read as what the glass does after
+// it: refused, revoked, renew, connect_again (the CYFR's opening closed:
+// connect again as after a broken connection) and retry_later, which
+// waits the retry_after_s its reason names when it names one; any other
+// close is read as retry_later.
+func TestCloseReason_EveryCloseCodeOfTheProtocol(t *testing.T) {
+	var v struct {
+		CloseCodes []struct {
+			Name  string `json:"name"`
+			Code  int    `json:"code"`
+			Glass string `json:"glass"`
+		} `json:"close_codes"`
+	}
+	fixture(t, "device.json", &v)
+	read := func(code int, reason string) error {
+		return closeReason(fmt.Errorf("read: %w", websocket.CloseError{Code: websocket.StatusCode(code), Reason: reason}))
+	}
+	unavailable := func(err error) bool {
+		var refusing *RefusingError
+		return errors.Is(err, ErrUnavailable) && !errors.As(err, &refusing)
+	}
+	if len(v.CloseCodes) == 0 {
+		t.Fatal("device.json names no close code")
+	}
+	for _, c := range v.CloseCodes {
+		got := read(c.Code, c.Name)
+		ok := false
+		switch c.Glass {
+		case "refused":
+			ok = errors.Is(got, ErrRefused)
+		case "revoked":
+			ok = errors.Is(got, ErrRevoked)
+		case "renew":
+			ok = errors.Is(got, ErrRenew)
+		case "connect_again":
+			ok = unavailable(got)
+		case "retry_later":
+			var refusing *RefusingError
+			ok = unavailable(got) && errors.As(read(c.Code, "rate_limited; retry_after_s=7"), &refusing) && refusing.Seconds == 7
+		default:
+			t.Errorf("%s (%d): a glass outcome this test does not know: %q", c.Name, c.Code, c.Glass)
+			continue
+		}
+		if !ok {
+			t.Errorf("%s (%d) is read as %v, not %s", c.Name, c.Code, got, c.Glass)
+		}
+	}
+	if got := read(4999, "unnamed"); !unavailable(got) {
+		t.Errorf("a close the protocol does not name is read as %v, not retry_later", got)
 	}
 }

@@ -9,7 +9,10 @@ defmodule Emissary.External.ServerSupervisor do
   on-demand when `tools/list` is called or a tool is invoked — no
   eager startup loading — and are never restarted by this supervisor: one
   that stops is started again by its next use, so no server's failures
-  spend the restart intensity every other server's life depends on.
+  spend the restart intensity every other server's life depends on. An
+  operator's close of an opening stops that opening's servers as it
+  quiesces (`quiesce/1`), and its committed close stops any left
+  (`close/1`).
   """
 
   use Prima.InstanceParticipant
@@ -149,6 +152,35 @@ defmodule Emissary.External.ServerSupervisor do
     Emissary.External.ServerRegistry
     |> Registry.select([{{{id, :_, athanor_id}, :"$1", :_}, [], [:"$1"]}])
     |> Enum.each(&DynamicSupervisor.terminate_child(__MODULE__, &1))
+  end
+
+  @doc """
+  At an operator's close of `instance`'s opening, stop every external
+  server process that opening started, side by side
+  (`Opus.Programs.stop_holders/2`): a program's server releases its owner
+  and returns its ticket as it ends, and the next use after the opening
+  starts it again. Another opening's of the CYFR, and another CYFR's,
+  run on.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{} = instance), do: Opus.Programs.stop_holders(of_opening(instance))
+
+  @doc """
+  The close of `instance`'s opening: every external server process that
+  opening started (its registration's activation, `registration/1`) is
+  stopped; another opening's of the CYFR, and another CYFR's, run on.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{} = instance) do
+    instance
+    |> of_opening()
+    |> Enum.each(&DynamicSupervisor.terminate_child(__MODULE__, &1))
+  end
+
+  defp of_opening(%Prima.Instance{id: id, activation: activation}) do
+    Registry.select(Emissary.External.ServerRegistry, [
+      {{{id, :_, :_}, :"$1", {activation, :_}}, [], [:"$1"]}
+    ])
   end
 
   @doc """

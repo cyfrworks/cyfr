@@ -71,6 +71,29 @@ defmodule Prima.Device do
   `decode/2` reads a message arriving from one side and refuses a type the
   other side sends. Timestamps are Unix milliseconds; binary values are
   unpadded base64url (`Prima.Identity.Encoding`).
+
+  ## Closes
+
+  The home closes the channel with a WebSocket close code
+  (`close_code/1`), each telling the glass what to do; when the channel
+  sends each is `Emissary.Web.DeviceChannel`'s:
+
+    * `malformed`, 4400 — a frame refused by its shape: the glass is
+      refused.
+    * `unproven`, 4401 — a connection that has not proven its key: the
+      glass is refused.
+    * `standing_ended`, 4403 — the client's standing ended: the glass's
+      pairing is revoked.
+    * `renew`, 4408 — the certificate must be renewed: the glass renews.
+    * `try_again`, 1013 — the home could not check the connection now:
+      the glass retries later, after the `retry_after_s` the close reason
+      names when it names one.
+    * `closing`, 1001 (WebSocket's going-away) — the opening of this CYFR
+      that admitted the channel is closing: the glass connects again, and
+      that CYFR's gate admits or refuses it.
+
+  The glass reads any other close as one it cannot reach the home by,
+  and retries later.
   """
 
   alias Prima.DeviceCert
@@ -89,6 +112,14 @@ defmodule Prima.Device do
   @max_display_name 64
   @setup_token ~r/\A[0-9a-f]{64}\z/
   @standing [client_id: :id, athanor: :id, expires_at: :ms]
+  @close_codes %{
+    malformed: 4400,
+    unproven: 4401,
+    standing_ended: 4403,
+    renew: 4408,
+    try_again: 1013,
+    closing: 1001
+  }
 
   # type => {sender, required fields, optional fields}, each field with its codec
   @types %{
@@ -141,6 +172,7 @@ defmodule Prima.Device do
           | :event
           | :revoke
   @type message :: {type(), map()}
+  @type close_reason :: :malformed | :unproven | :standing_ended | :renew | :try_again | :closing
   @type reason ::
           Encoding.reason()
           | :wrong_protocol
@@ -152,6 +184,15 @@ defmodule Prima.Device do
   @doc "The protocol string every message carries."
   @spec protocol() :: String.t()
   def protocol, do: @protocol
+
+  @doc "The WebSocket close code the home closes the channel with for `reason` (Closes)."
+  @spec close_code(close_reason()) :: pos_integer()
+  def close_code(reason) when is_map_key(@close_codes, reason),
+    do: Map.fetch!(@close_codes, reason)
+
+  @doc "Every close code the home closes the channel with, by its reason."
+  @spec close_codes() :: %{close_reason() => pos_integer()}
+  def close_codes, do: @close_codes
 
   @doc "The message types `sender` sends."
   @spec types(sender()) :: [type()]

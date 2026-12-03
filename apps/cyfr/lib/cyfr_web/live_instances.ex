@@ -3,22 +3,32 @@
 
 defmodule CyfrWeb.LiveInstances do
   @moduledoc """
-  Which CYFR, and which opening of it, each live console process serves:
-  every `/live` socket's transport process (`CyfrWeb.LiveSocket.connect/3`)
-  and every connected LiveView (`CyfrWeb.ContextGuard`'s mount hooks)
-  registers here under its CYFR's id, holding its kind and the opening's
-  activation. An entry ends with its process.
+  Which CYFR, and which opening of it, each live connection's process
+  serves: every `/live` socket's transport process
+  (`CyfrWeb.LiveSocket.connect/3`), every connected LiveView
+  (`CyfrWeb.ContextGuard`'s mount hooks), every device channel
+  (`Emissary.Web.DeviceChannel`) and every frame's stream connection
+  (`Emissary.Web.FrameSocket`) registers here under its CYFR's id,
+  holding its kind and the opening's activation. An entry ends with its
+  process.
 
   Two readers. The upload channel (`CyfrWeb.UploadChannel`) admits a join
   only for a LiveView registered under the CYFR and activation its own
   socket was admitted for, so an upload token one CYFR's page signed
   registers nothing at another's, whose endpoint secret is the same. And
   `CyfrWeb.LiveSocket.disconnect/1` ends every socket one opening holds,
-  and no other's: the sockets carry no id a broadcast could reach.
+  and no other's: the sockets carry no id a broadcast could reach. The
+  opening's close ends its device channels and frame connections the same
+  way, by their kinds here.
   """
 
-  @typedoc "What a registered process is: a socket's transport, or a LiveView."
-  @type kind :: :socket | :view
+  @typedoc """
+  What a registered process is: a `/live` socket's transport, a LiveView,
+  a device channel or a frame's stream connection.
+  """
+  @type kind :: :socket | :view | :device | :frame
+
+  @kinds [:socket, :view, :device, :frame]
 
   @doc false
   def child_spec(_arg), do: Registry.child_spec(keys: :duplicate, name: __MODULE__)
@@ -29,7 +39,7 @@ defmodule CyfrWeb.LiveInstances do
   """
   @spec register(kind(), Prima.Instance.t()) :: :ok
   def register(kind, %Prima.Instance{id: id, activation: activation} = instance)
-      when kind in [:socket, :view] do
+      when kind in @kinds do
     unless registered?(self(), kind, instance) do
       {:ok, _owner} = Registry.register(__MODULE__, id, {kind, activation})
     end
