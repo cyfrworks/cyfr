@@ -144,17 +144,32 @@ defmodule Cyfr.ReleaseFixtureTest do
     state
   end
 
+  test "person makes the first person under the CYFR's own setup link while it is open, and spends it as a person's setup does",
+       %{fixture: fixture, instance: instance} do
+    token = String.duplicate("7c", 32)
+    configured = Application.get_env(:sanctum, :setup_token)
+    on_exit(fn -> Application.put_env(:sanctum, :setup_token, configured) end)
+    Application.put_env(:sanctum, :setup_token, token)
+    :ok = Cyfr.Test.SanctumValues.setup_token!(instance, token)
+
+    first = person!(fixture, "fixture-own")
+
+    assert Sanctum.Tenancy.platform_admin?(instance, first["user_id"])
+    assert Sanctum.Newcomer.setup_open(instance, token) == {:error, :setup_closed}
+  end
+
   test "person makes the first person by their device's hello under the setup token, and a later one by the door, each with a paired device whose record it keeps",
        %{fixture: fixture, dir: dir, instance: instance} do
-    configured = Sanctum.setup_token(instance)
+    configured = Arca.ServerMetaStorage.get(instance, "setup_current")
     first = person!(fixture, "fixture-first")
 
     assert {:ok, %{admission: "setup", email: nil, display_name: nil}} =
              Sanctum.Tenancy.Users.get(instance, first["user_id"])
 
     assert Sanctum.Tenancy.platform_admin?(instance, first["user_id"])
-    # The token put for the call is taken away after it.
-    assert Sanctum.setup_token(instance) == configured
+    # The token put for the call is taken away after it: the file's own
+    # current token is the one it held.
+    assert Arca.ServerMetaStorage.get(instance, "setup_current") == configured
 
     # A later person is refused while the door's `*` admits no newcomer.
     assert_raise RuntimeError, ~r/the door admitted no per_/, fn ->

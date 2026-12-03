@@ -119,19 +119,18 @@ defmodule Sanctum do
   @doc """
   Hand Sanctum the values of a CYFR its owner is opening: its addresses
   (`%{private: origin | nil, browser: {kind, origin} | nil}`, at least
-  one), its exposure (`:public` or `:private`), its keyring (the parsed
-  ring, `%{primary: label, keys: %{label => master}}`) and its setup token
-  (64 lowercase hexadecimal characters, or `nil` for none). Held for that
+  one), its exposure (`:public` or `:private`) and its keyring (the parsed
+  ring, `%{primary: label, keys: %{label => master}}`). Held for that
   activation alone (`Sanctum.Values`) until `close/1`; a new activation of
   the same CYFR replaces them. A malformed value is refused naming its
-  field and never the value: a keyring and a token are secrets.
+  field and never the value: a keyring is a secret. The setup token is
+  the file's (`Sanctum.Newcomer.put_setup_token/2`).
   """
   @spec open(Prima.Instance.t(), map()) :: :ok | {:error, {atom(), String.t()}}
   def open(%Prima.Instance{} = instance, values) when is_map(values) do
     with {:ok, addresses} <- opened_addresses(Map.get(values, :addresses)),
          {:ok, exposure} <- opened_exposure(Map.get(values, :exposure)),
-         {:ok, keyring} <- opened_keyring(Map.get(values, :keyring)),
-         {:ok, token} <- opened_setup_token(Map.get(values, :setup_token)) do
+         {:ok, keyring} <- opened_keyring(Map.get(values, :keyring)) do
       # An offline command opens a CYFR with no application started
       # (`Cyfr.Release`): the tables are then its own process's.
       Sanctum.Values.ensure_tables()
@@ -139,8 +138,7 @@ defmodule Sanctum do
       Sanctum.Values.put(instance, %{
         addresses: addresses,
         exposure: exposure,
-        keyring: keyring,
-        setup_token: token
+        keyring: keyring
       })
     end
   end
@@ -193,14 +191,6 @@ defmodule Sanctum do
   end
 
   defp opened_keyring(_other), do: {:error, {:keyring, "is not a parsed keyring"}}
-
-  defp opened_setup_token(nil), do: {:ok, nil}
-
-  defp opened_setup_token(token) do
-    if Prima.Device.setup_token?(token),
-      do: {:ok, token},
-      else: {:error, {:setup_token, "must be exactly 64 lowercase hexadecimal characters"}}
-  end
 
   @doc """
   The CYFR's private address, `http://<private name>.localhost:<port>`:
@@ -304,18 +294,6 @@ defmodule Sanctum do
   """
   @spec exposure(Prima.Instance.t()) :: :public | :private
   def exposure(%Prima.Instance{} = instance), do: Sanctum.Values.fetch!(instance).exposure
-
-  @doc """
-  The setup token `instance`'s opening handed over, or `nil` for none
-  (`Sanctum.Newcomer`). A secret: never printed.
-  """
-  @spec setup_token(Prima.Instance.t()) :: String.t() | nil
-  def setup_token(%Prima.Instance{} = instance) do
-    case Sanctum.Values.fetch(instance) do
-      {:ok, %{setup_token: token}} -> token
-      :error -> nil
-    end
-  end
 
   @doc """
   Every module of Sanctum that holds work or state of a CYFR's opening in

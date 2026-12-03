@@ -1235,7 +1235,8 @@ func bootFatal(ctx context.Context, e stackEngine, head access.Head) string {
 }
 
 // notSetUpMarker begins the line the boot of a CYFR with no person yet
-// logs (Cyfr.Application.not_set_up_marker/0); setUpMarker begins the line
+// logs (Cyfr.Application.not_set_up_marker/0), unless its setup link is
+// spent, whose line begins otherwise; setUpMarker begins the line
 // CYFR logs once it gains its first person
 // (Arca.InstallationClaims.set_up_marker/0), after which the boot's line no
 // longer stands.

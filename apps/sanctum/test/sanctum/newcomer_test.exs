@@ -6,8 +6,10 @@ defmodule Sanctum.NewcomerTest do
   A person is made here only by an admission of an account by its
   identifier (`Sanctum.Newcomer.admit/4`), with the account's identity
   row (identifier, directory, head, no key) and an athanor in one
-  transaction. Setup makes the installation's first person, its platform
-  administrator, writes their identifier's allow, and then opens nothing.
+  transaction. The setup token, current and unspent, makes the account
+  that opens it the CYFR's administrator, once, a new person or one the
+  CYFR holds, and writes their identifier's allow; the first such opening
+  makes the installation's first person.
   An invitation admits without the door's allow rule, unless a deny names
   the identifier, redeeming the invitation and writing the identifier's
   allow in the admission's transaction. The open door admits an
@@ -25,6 +27,8 @@ defmodule Sanctum.NewcomerTest do
   alias Sanctum.Test.{DirectoryServer, RegistryStub}
 
   @token String.duplicate("5e", 32)
+  @digest Prima.Digest.sha256_hex(String.duplicate("5e", 32))
+  @reissued String.duplicate("6f", 32)
 
   defp instance, do: Arca.Test.SuiteBoot.instance()
 
@@ -37,7 +41,7 @@ defmodule Sanctum.NewcomerTest do
     DirectoryServer.listen!()
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
-    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token})
+    Sanctum.TestContext.setup_token!(@token)
 
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
@@ -56,12 +60,12 @@ defmodule Sanctum.NewcomerTest do
 
   defp first!(dir) do
     account = account!(dir)
-    {:ok, %{person: person}} = Newcomer.admit(instance(), {:setup, @token}, account)
+    {:ok, %{person: person}} = Newcomer.admit(instance(), {:setup, @digest}, account)
     {person, account}
   end
 
   describe "setup" do
-    test "makes the first person, their account's row, athanor and allow, and then opens nothing",
+    test "makes the first person, their account's row, athanor and allow, and then admits no one",
          %{dir: dir} do
       assert :ok = Newcomer.setup_open(instance(), @token)
       {person, account} = first!(dir)
@@ -80,7 +84,10 @@ defmodule Sanctum.NewcomerTest do
       assert {:ok, true} = Store.allowed(instance(), "identifier", identifier)
 
       assert {:error, :setup_closed} = Newcomer.setup_open(instance(), @token)
-      assert {:error, :setup_closed} = Newcomer.admit(instance(), {:setup, @token}, account!(dir))
+
+      assert {:error, :setup_closed} =
+               Newcomer.admit(instance(), {:setup, @digest}, account!(dir))
+
       assert people() == 1
     end
 
@@ -91,10 +98,66 @@ defmodule Sanctum.NewcomerTest do
                Newcomer.admit(instance(), {:setup, String.duplicate("00", 32)}, account!(dir))
 
       assert {:error, :setup_closed} = Newcomer.setup_open(instance(), "short")
-      Sanctum.TestContext.change_values!(&%{&1 | setup_token: nil})
-      assert {:error, :setup_closed} = Newcomer.admit(instance(), {:setup, @token}, account!(dir))
-      refute Newcomer.setup_token?(instance(), @token)
+      assert {:error, :setup_closed} = Newcomer.setup_digest(String.upcase(@token))
+      Sanctum.TestContext.setup_token!(nil)
+
+      assert {:error, :setup_closed} =
+               Newcomer.admit(instance(), {:setup, @digest}, account!(dir))
+
+      assert {:error, :setup_closed} = Newcomer.setup_open(instance(), @token)
       assert people() == 0
+    end
+
+    test "a token re-issued makes a new account the administrator of a CYFR that has people, once",
+         %{dir: dir} do
+      {first, _account} = first!(dir)
+      :ok = Newcomer.put_setup_token(instance(), @reissued)
+      {:ok, reissued} = Newcomer.setup_digest(@reissued)
+
+      account = account!(dir)
+      assert {:ok, %{person: person}} = Newcomer.admit(instance(), {:setup, reissued}, account)
+      assert person.admission == "setup"
+      assert person.platform_admin_at
+      assert {:ok, true} = Store.allowed(instance(), "identifier", account.identifier)
+
+      assert {:error, :setup_closed} =
+               Newcomer.admit(instance(), {:setup, reissued}, account!(dir))
+
+      assert people() == 2
+      assert Arca.Repo.get!(User, first.id).platform_admin_at
+    end
+
+    test "a token re-issued makes a person the CYFR holds its administrator, once, and allows them",
+         %{dir: dir} do
+      {first, _account} = first!(dir)
+      account = account!(dir)
+      {:ok, _} = Store.allow(instance(), "identifier", account.identifier, first.id)
+      {:ok, %{person: held}} = Newcomer.admit(instance(), :open, account)
+      refute held.platform_admin_at
+      :ok = Newcomer.put_setup_token(instance(), @reissued)
+      {:ok, reissued} = Newcomer.setup_digest(@reissued)
+
+      assert {:ok, %{id: id, platform_admin_at: %DateTime{}}} =
+               Newcomer.promote(instance(), held, reissued)
+
+      assert id == held.id
+      assert Arca.Repo.get!(User, held.id).platform_admin_at
+      assert {:error, :setup_closed} = Newcomer.promote(instance(), held, reissued)
+      assert {:error, :setup_closed} = Newcomer.setup_open(instance(), @reissued)
+    end
+
+    test "a person the door denies is not promoted, and the token stays unspent", %{dir: dir} do
+      {first, _account} = first!(dir)
+      account = account!(dir)
+      {:ok, _} = Store.allow(instance(), "identifier", account.identifier, first.id)
+      {:ok, %{person: held}} = Newcomer.admit(instance(), :open, account)
+      {:ok, _deny} = Store.deny(instance(), "identifier", account.identifier, first.id)
+      :ok = Newcomer.put_setup_token(instance(), @reissued)
+      {:ok, reissued} = Newcomer.setup_digest(@reissued)
+
+      assert {:error, {:door, :denied}} = Newcomer.promote(instance(), held, reissued)
+      refute Arca.Repo.get!(User, held.id).platform_admin_at
+      assert :ok = Newcomer.setup_open(instance(), @reissued)
     end
   end
 
@@ -196,7 +259,7 @@ defmodule Sanctum.NewcomerTest do
       account = account!(dir)
       named!(%{"mira" => account.identifier}, dir)
 
-      {:ok, %{person: person}} = Newcomer.admit(instance(), {:setup, @token}, account)
+      {:ok, %{person: person}} = Newcomer.admit(instance(), {:setup, @digest}, account)
 
       assert %{namespace: "mira"} = person
       assert slug(person.id) == {"mira", "mira"}
@@ -409,7 +472,7 @@ defmodule Sanctum.NewcomerTest do
           %{}
         ] do
       assert {:error, {:invalid_argument, _}} =
-               Newcomer.admit(instance(), {:setup, @token}, account)
+               Newcomer.admit(instance(), {:setup, @digest}, account)
     end
 
     assert people() == 0

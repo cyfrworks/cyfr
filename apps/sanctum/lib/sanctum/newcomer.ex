@@ -13,18 +13,19 @@ defmodule Sanctum.Newcomer do
 
   | Admission | Checked | Makes |
   |---|---|---|
-  | `{:setup, token}` | the token equals the configured setup token (constant-time); in the mint's transaction, under the installation claims' order row, no person exists | the person, their athanor, the platform administrator's mark, and their identifier's allow |
+  | `{:setup, digest}` | in the mint's transaction, the token's digest is the CYFR's current one and not spent (`Arca.InstallationClaims`) | the person, their athanor, the platform administrator's mark, the token spent, and their identifier's allow |
   | `{:invitation, hash}` | the invitation the code hash names (`Sanctum.Invitations.code_hash/1`) is redeemable, before the transaction and again inside it, no deny names the identifier, then the mint rate and the athanor cap | the person, their athanor, the invitation redeemed, the seat it names and their identifier's allow (`Sanctum.Invitations.redeem_hash/3`) |
   | `:open` | the door admits the identifier (`Sanctum.Door.sign_in_identifier/1`: `*` or an allow naming it, and no deny), then the mint rate and the athanor cap in the mint's transaction | the person and their athanor |
 
-  The installation's first person is its platform administrator: the mint
+  A person setup admits is the CYFR's platform administrator: the mint
   that writes them writes the mark on their row (`users.platform_admin_at`),
   under the order row and the member slot (`Arca.Users.mint/3`), and no
   other admission writes it; the mark is audited once it commits (`[:cyfr,
-  :sanctum, :tenancy, :platform_admin_bootstrap]`). Later an administrator
-  marks another person (`Sanctum.Tenancy.Users.mark_platform_admin/3`). Only setup makes the
-  first person; any other admission onto an empty installation is refused
-  `:not_set_up`.
+  :sanctum, :tenancy, :platform_admin_bootstrap]`). An administrator marks
+  another person (`Sanctum.Tenancy.Users.mark_platform_admin/3`), and the
+  setup token marks a person this CYFR already holds (`promote/3`). Only
+  setup makes the first person; any other admission onto an empty
+  installation is refused `:not_set_up`.
 
   ## The name
 
@@ -41,12 +42,17 @@ defmodule Sanctum.Newcomer do
 
   ## The setup token
 
-  The setup token binds the installation to the first account and then
-  opens nothing: once any person exists here it is `:setup_closed`,
-  whoever presents it. Setup writes the first account's identifier as an
-  allow, as an invitation's redemption does, so the door admits them at
-  every later sign-in. A token that is not the configured one, a missing
-  one, or a CYFR with none configured, opens nothing either.
+  A CYFR has one current setup token, and a valid unspent token makes the
+  account that opens it an administrator, once: a new account by this
+  admission, one this CYFR holds by `promote/3`. The first such opening
+  sets the CYFR up. The token is a credential: from its first boundary
+  (`setup_digest/1`) only its digest travels, and the CYFR's file keeps
+  the current token's digest and the last spent one's
+  (`Arca.InstallationClaims`), read and spent inside the admission's own
+  transaction. Setup writes the account's identifier as an allow, as an
+  invitation's redemption does, so the door admits them at every later
+  sign-in. A token that is not the current one, a spent one, or a CYFR with
+  none, opens nothing: `:setup_closed`.
 
   ## The invitation
 
@@ -100,6 +106,9 @@ defmodule Sanctum.Newcomer do
   or the door's verdict on the identifier.
   """
   @type admission :: {:setup, String.t()} | {:invitation, String.t()} | :open
+
+  @typedoc "A setup token's digest (`setup_digest/1`): 64 lowercase hexadecimal digits."
+  @type digest :: String.t()
 
   @typedoc "The admitted person."
   @type admitted :: %{required(:person) => Users.user()}
@@ -155,41 +164,143 @@ defmodule Sanctum.Newcomer do
   end
 
   @doc """
-  Whether `token` opens setup now: it is the CYFR's setup token and
-  this CYFR holds no person yet (`Arca.InstallationClaims.setup/1`). The
-  setup page asks before it sends the browser to the account pages, so a
-  link that is not valid, or a CYFR set up already, starts nothing; the
-  admission decides again in its transaction. One refusal for both, as
-  the admission answers, so a guesser learns nothing from it.
+  The digest of `token` when it is spelled as a setup token is
+  (`Prima.Device.setup_token?/1`): the one form of a setup token past the
+  boundary that receives it. A token spelled otherwise opens nothing.
+  """
+  @spec setup_digest(term()) :: {:ok, digest()} | {:error, :setup_closed}
+  def setup_digest(token) do
+    if Prima.Device.setup_token?(token),
+      do: {:ok, Prima.Digest.sha256_hex(token)},
+      else: {:error, :setup_closed}
+  end
+
+  @doc """
+  Whether `token` opens setup now: its digest is the CYFR's current one
+  and not spent (`Arca.InstallationClaims.setup/2`). The setup page and a
+  device's hello ask before they start anything; the admission decides
+  again in its transaction. One refusal for every token that does not
+  admit, so a guesser learns nothing from it.
   """
   @spec setup_open(Prima.Instance.t(), term()) :: :ok | {:error, :setup_closed | :unavailable}
-  def setup_open(instance, token) when is_binary(token) do
-    with :ok <- admissible(instance, {:setup, token}, :none, nil, nil) do
-      case Arca.InstallationClaims.setup(Prima.Actor.system(instance)) do
-        {:ok, :first} -> :ok
-        {:ok, :closed} -> {:error, :setup_closed}
-        {:error, _unanswered} -> {:error, :unavailable}
+  def setup_open(%Prima.Instance{} = instance, token) do
+    with {:ok, digest} <- setup_digest(token), do: open_digest(instance, digest)
+  end
+
+  defp open_digest(instance, digest) do
+    case Arca.InstallationClaims.setup(Prima.Actor.system(instance), digest) do
+      {:ok, :open} -> :ok
+      {:ok, :closed} -> {:error, :setup_closed}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  The CYFR's setup token as its file holds it: `:open` while its current
+  token is unspent, `:spent` once it is spent, `:none` with none
+  (`Arca.InstallationClaims.setup/2`).
+  """
+  @spec setup_state(Prima.Instance.t()) :: {:ok, :open | :spent | :none} | {:error, :unavailable}
+  def setup_state(%Prima.Instance{} = instance) do
+    case Arca.InstallationClaims.setup(Prima.Actor.system(instance)) do
+      {:ok, state} -> {:ok, state}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
+  @doc """
+  Make `token` the CYFR's current setup token, at once, or with `nil`
+  leave it none (`Arca.InstallationClaims.put_current/2`): a token
+  replaced admits nothing from the replacement's commit, and a sign-in
+  that read it before then is refused in its transaction. The opening
+  writes its description's token (`Cyfr.Instances.Owner`), and an operator
+  a new one (`Cyfr.Instances.put_setup_token/2`). A token not spelled as
+  one is refused naming no value.
+  """
+  @spec put_setup_token(Prima.Instance.t(), String.t() | nil) ::
+          :ok | {:error, :invalid_token | :unavailable}
+  def put_setup_token(%Prima.Instance{} = instance, token) do
+    with {:ok, digest} <- put_digest(token) do
+      case Arca.InstallationClaims.put_current(Prima.Actor.system(instance), digest) do
+        :ok -> :ok
+        {:error, _unwritten} -> {:error, :unavailable}
       end
     end
   end
 
-  def setup_open(_instance, _token), do: {:error, :setup_closed}
+  defp put_digest(nil), do: {:ok, nil}
+
+  defp put_digest(token) do
+    case setup_digest(token) do
+      {:ok, digest} -> {:ok, digest}
+      {:error, :setup_closed} -> {:error, :invalid_token}
+    end
+  end
 
   @doc """
-  Whether `token` is spelled as a setup token is
-  (`Prima.Device.setup_token?/1`) and is the one the CYFR's opening
-  handed over (`Sanctum.open/2`), compared in
-  constant time, whether or not setup is still open.
+  Make the active person `user`, whom this CYFR holds, its platform
+  administrator under the setup token whose digest is `digest`, once
+  (the module doc): in one transaction the token is spent, the mark
+  written (a mark the person holds already stays) and their identifier
+  allowed (`Arca.Users.set_platform_admin/4`), audited once it commits.
+  Refusals: `:setup_closed` for a token that does not admit, `{:door,
+  :denied}` for a person this CYFR no longer admits or a deny of their
+  identifier, `:unavailable`.
   """
-  @spec setup_token?(Prima.Instance.t(), term()) :: boolean()
-  def setup_token?(instance, token),
-    do:
-      Prima.Device.setup_token?(token) and
-        admissible(instance, {:setup, token}, :none, nil, nil) == :ok
+  @spec promote(Prima.Instance.t(), Users.user(), digest()) ::
+          {:ok, Users.user()} | {:error, term()}
+  def promote(%Prima.Instance{} = instance, %{id: user_id}, digest) when is_binary(digest) do
+    with {:ok, identifier} <- identifier(instance, user_id),
+         {:ok, user} <-
+           Arca.Users.set_platform_admin(Prima.Actor.system(instance), user_id, true,
+             by: {:setup, digest},
+             also: &setup_allowed(instance, &1, identifier)
+           )
+           |> promoted() do
+      Sanctum.Link.changed_all(instance)
+      granted(instance, {:setup, digest}, user)
+      {:ok, user}
+    end
+  end
+
+  defp identifier(instance, user_id) do
+    case Users.identifier(instance, user_id) do
+      {:ok, identifier} -> {:ok, identifier}
+      {:error, :not_found} -> {:error, {:door, :denied}}
+      {:error, _unanswered} -> {:error, :unavailable}
+    end
+  end
+
+  defp promoted({:ok, user}), do: {:ok, user}
+  defp promoted({:error, :setup_closed}), do: {:error, :setup_closed}
+  defp promoted({:error, {:door, _reason} = refused}), do: {:error, refused}
+
+  defp promoted({:error, reason}) when reason in [:not_active, :not_found],
+    do: {:error, {:door, :denied}}
+
+  defp promoted({:error, _unwritten}), do: {:error, :unavailable}
+
+  # The promoted person's identifier is allowed where no deny stands, as
+  # setup allows a new person's; a deny of the person or the identifier
+  # refuses the promotion.
+  defp setup_allowed(instance, %{id: user_id} = user, identifier) do
+    with {:ok, false} <- Sanctum.Door.Store.denied(instance, user_id, nil),
+         {:ok, _entry} <-
+           Sanctum.Door.Store.allow_unless_denied(instance, "identifier", identifier, user_id,
+             note: "setup",
+             label: user[:namespace]
+           ) do
+      :ok
+    else
+      {:ok, true} -> {:error, {:door, :denied}}
+      {:error, :denied} -> {:error, {:door, :denied}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
   # ---- before the transaction ----------------------------------------------
 
-  defp taken({:setup, token}, account) when is_binary(token), do: account(account)
+  defp taken({:setup, digest}, account) when is_binary(digest), do: account(account)
   defp taken({:setup, _token}, _account), do: {:error, :setup_closed}
   defp taken({:invitation, hash}, account) when is_binary(hash), do: account(account)
   defp taken({:invitation, _hash}, _account), do: {:error, :invitation_invalid}
@@ -222,15 +333,8 @@ defmodule Sanctum.Newcomer do
     end
   end
 
-  defp admissible(instance, {:setup, token}, _account, _name, _peer) do
-    case Sanctum.setup_token(instance) do
-      configured when is_binary(configured) and byte_size(configured) == byte_size(token) ->
-        if Plug.Crypto.secure_compare(configured, token), do: :ok, else: {:error, :setup_closed}
-
-      _none_or_other ->
-        {:error, :setup_closed}
-    end
-  end
+  defp admissible(instance, {:setup, digest}, _account, _name, _peer),
+    do: open_digest(instance, digest)
 
   # A deny outranks the invitation, as it outranks every allow; the
   # invitation that admits no one starts nothing.
@@ -282,8 +386,7 @@ defmodule Sanctum.Newcomer do
   defp kind(:open), do: "open"
 
   # Inside the mint's transaction, before the person's row: the caps, and
-  # an invitation's own check before them. The installation's first
-  # person is minted past them.
+  # an invitation's own check before them.
   defp verify(instance, :open, _peer),
     do: [verify: fn -> Sanctum.Provisioning.personal_admissible(instance) end]
 
@@ -295,7 +398,9 @@ defmodule Sanctum.Newcomer do
       end
     ]
 
-  defp verify(_instance, _admission, _peer), do: []
+  # A setup mint spends its token in the guard (`Arca.Users.mint/3`'s
+  # `setup:`), past the caps.
+  defp verify(_instance, {:setup, digest}, _peer), do: [setup: digest]
 
   # Inside the mint's transaction, after the person's row and the first
   # person's grant: the account's identity row and the athanor, then what
@@ -393,8 +498,8 @@ defmodule Sanctum.Newcomer do
   defp unlinked(instance, {:invitation, _hash}), do: Sanctum.Link.changed(instance, [])
   defp unlinked(_instance, :open), do: :ok
 
-  # The widest grant in the system, written once: audited when it is.
-  defp granted(instance, {:setup, _token}, %{id: user_id}) do
+  # The widest grant in the system: audited each time setup writes it.
+  defp granted(instance, {:setup, _digest}, %{id: user_id}) do
     :telemetry.execute([:cyfr, :sanctum, :tenancy, :platform_admin_bootstrap], %{count: 1}, %{
       instance: instance,
       user_id: user_id,

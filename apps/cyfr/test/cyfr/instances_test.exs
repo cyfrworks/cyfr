@@ -898,6 +898,84 @@ defmodule Cyfr.InstancesOpeningTest do
     end
   end
 
+  describe "the setup token" do
+    @token String.duplicate("5e", 32)
+    @replaced String.duplicate("6f", 32)
+
+    # The file's setup rows, read on a connection of their own: digests
+    # alone, never a token.
+    defp setup_rows(database),
+      do:
+        Map.new(
+          sql!(
+            database,
+            "SELECT key, value FROM server_meta WHERE key IN ('setup_current', 'setup_spent')"
+          ),
+          fn [key, value] -> {key, value} end
+        )
+
+    test "the opening writes its description's token as the file's current one, and none leaves none",
+         %{dir: dir, suite: suite} do
+      description = description(suite, Path.join(dir, "c"), setup_token: @token)
+      assert {:ok, instance} = Instances.open(description)
+      assert :ok = Sanctum.Newcomer.setup_open(instance, @token)
+      :ok = close!(description.id)
+
+      assert setup_rows(description.database) == %{
+               "setup_current" => Prima.Digest.sha256_hex(@token)
+             }
+
+      assert {:ok, instance} = Instances.open(%{description | setup_token: nil})
+      assert {:ok, :none} = Sanctum.Newcomer.setup_state(instance)
+      assert {:error, :setup_closed} = Sanctum.Newcomer.setup_open(instance, @token)
+    end
+
+    test "a declared restore spends the token current at the opening, the description's own",
+         %{dir: dir, suite: suite} do
+      seams(claim: true, checks: false, boot_work: true)
+      description = description(suite, Path.join(dir, "c"), setup_token: @token)
+      assert {:ok, _built} = Instances.open(description)
+      :ok = close!(description.id)
+
+      # `cyfr restore` put back a file whose token was unspent, and
+      # declared it.
+      sql!(
+        description.database,
+        "INSERT INTO server_meta (key, value, updated_at) VALUES " <>
+          "('restore_pending', 'rst_declared', '2026-12-01T00:00:00Z')"
+      )
+
+      assert {:ok, instance} =
+               ExUnit.CaptureLog.with_log(fn -> Instances.open(description) end) |> elem(0)
+
+      assert {:error, :setup_closed} = Sanctum.Newcomer.setup_open(instance, @token)
+      assert {:ok, :spent} = Sanctum.Newcomer.setup_state(instance)
+      digest = Prima.Digest.sha256_hex(@token)
+
+      assert setup_rows(description.database) == %{
+               "setup_current" => digest,
+               "setup_spent" => digest
+             }
+    end
+
+    test "put_setup_token/2 replaces an open CYFR's token at once; a CYFR not open is refused",
+         %{dir: dir, suite: suite} do
+      description = description(suite, Path.join(dir, "c"), setup_token: @token)
+      assert {:ok, instance} = Instances.open(description)
+
+      assert :ok = Instances.put_setup_token(description.id, @replaced)
+      assert {:error, :setup_closed} = Sanctum.Newcomer.setup_open(instance, @token)
+      assert :ok = Sanctum.Newcomer.setup_open(instance, @replaced)
+
+      assert {:error, :invalid_token} = Instances.put_setup_token(description.id, "not-a-token")
+      assert {:error, :invalid_token} = Instances.put_setup_token(description.id, nil)
+      assert :ok = Sanctum.Newcomer.setup_open(instance, @replaced)
+
+      :ok = close!(description.id)
+      assert {:error, :not_open} = Instances.put_setup_token(description.id, @token)
+    end
+  end
+
   describe "the opening's addresses" do
     test "an opening on other addresses retires the sessions of the old and keeps the new's",
          %{dir: dir, suite: suite} do

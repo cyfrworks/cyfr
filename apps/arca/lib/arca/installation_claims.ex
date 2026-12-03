@@ -3,19 +3,35 @@
 
 defmodule Arca.InstallationClaims do
   @moduledoc """
-  Who may mint this installation's first person.
+  Who may mint this installation's first person, and what the CYFR's
+  setup token admits.
+
+  ## The setup token
+
+  A CYFR has one current setup token. Its file keeps the token's digest
+  alone (`Prima.Digest.sha256_hex/1`, computed by the caller at its first
+  boundary): `server_meta`'s `setup_current`, written by the opening from
+  its description and by a replacement while it is open (`put_current/2`),
+  and `setup_spent`, the digest of the token last spent. A token admits
+  when its digest is `setup_current` and not `setup_spent`, read inside
+  the admission's own transaction, which writes `setup_spent` with the
+  administrator's mark (`spend!/1`). The file's one writer orders that
+  transaction against a replacement's and against another admission's, so
+  a token admits once, a sign-in that read a token before its replacement
+  and reaches its transaction after it is refused, and of two holders at
+  once one is admitted. A declared restore spends the current token
+  (`spend_current!/0`).
 
   ## The guard
 
-  `guard!/1` is the check every person mint runs inside its own
-  transaction (`Arca.Users.mint/3`), naming the mint's admission. The
-  installation's first person is made only by `setup`, and is its
-  platform administrator: every other admission needs an existing
-  person's act, so on a node with no person it is refused `:not_set_up`.
-  A `setup` mint is admitted on a node with no person, and refused
-  `:setup_closed` on one that holds a person, whoever made them: the
-  setup token binds the installation to its first account and then opens
-  nothing.
+  `guard!/2` is the check every person mint runs inside its own
+  transaction (`Arca.Users.mint/3`), naming the mint's admission. A
+  `setup` mint spends the token it is handed and is answered `:first` on a
+  file with no person, the installation's first person, or `:admin` on one
+  that holds people; both are born the platform administrator. A token
+  that does not admit is `:setup_closed`. Every other admission needs an
+  existing person's act, so on a file with no person it is refused
+  `:not_set_up`.
 
   ## One order
 
@@ -32,50 +48,173 @@ defmodule Arca.InstallationClaims do
 
   alias Arca.Schemas.{ServerMeta, User}
 
+  @current "setup_current"
+  @spent "setup_spent"
+
   @typedoc """
-  What the guard admits: `:first`, the installation's first person, who
-  is its platform administrator, or `:ok`, another person.
+  What the guard admits: `:first`, the installation's first person, and
+  `:admin`, a person a setup token admits once people exist, each the
+  platform administrator; or `:ok`, another person.
   """
-  @type admitted :: :first | :ok
+  @type admitted :: :first | :admin | :ok
+
+  @typedoc "A setup token's digest: 64 lowercase hexadecimal digits."
+  @type digest :: String.t()
 
   @doc false
-  @spec guard!(String.t()) :: admitted() | {:error, :not_set_up | :setup_closed}
+  @spec guard!(String.t(), digest() | nil) ::
+          admitted() | {:error, :not_set_up | :setup_closed}
   # The first-person guard, inside the caller's locking transaction
-  # (`Arca.Users.mint/3`): the mint's admission. Answers what it admits or
-  # the refusal the caller rolls back with.
+  # (`Arca.Users.mint/3`): the mint's admission and, for `setup`, the
+  # token's digest. Answers what it admits or the refusal the caller rolls
+  # back with.
   # arca:db-raise-ok a transaction step: the mint that runs it rescues around its transaction.
-  def guard!(admission) when is_binary(admission) do
+  def guard!(admission, digest) when is_binary(admission) do
     lock_order!()
-    decide(admission)
+
+    cond do
+      admission == "setup" ->
+        with :ok <- spend!(digest), do: if(empty?(), do: :first, else: :admin)
+
+      empty?() ->
+        {:error, :not_set_up}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc false
+  @spec spend!(digest() | nil) :: :ok | {:error, :setup_closed}
+  # Inside the caller's locking transaction: whether `digest` admits (it is
+  # `setup_current` and not `setup_spent`, compared in constant time), and
+  # if it does `setup_spent` written with it. Rolled back with the
+  # caller's transaction, so a refused admission spends nothing.
+  # arca:db-raise-ok a transaction step: its caller rescues around its transaction.
+  def spend!(digest) do
+    Arca.Repo.Errors.bound!()
+
+    if admits?(digest, meta(@current), meta(@spent)) do
+      put!(@spent, digest)
+      :ok
+    else
+      {:error, :setup_closed}
+    end
+  end
+
+  @doc false
+  @spec spend_current!() :: :ok
+  # Inside the declared restore's transaction (`Arca.SecurityTransitions`):
+  # the current token, if any, is spent, so a token spent after the
+  # snapshot was taken admits nothing after its restore.
+  # arca:db-raise-ok a transaction step: the restore rescues around its transaction.
+  def spend_current! do
+    case meta(@current) do
+      nil -> :ok
+      current -> put!(@spent, current)
+    end
+  end
+
+  @doc false
+  @spec spent_current?() :: boolean()
+  # Whether the current token, if any, is spent: the declared restore's
+  # postcondition, read in its transaction.
+  # arca:db-raise-ok a transaction step: the restore rescues around its transaction.
+  def spent_current? do
+    case meta(@current) do
+      nil -> true
+      current -> meta(@spent) == current
+    end
   end
 
   @doc """
-  What a `setup` would be answered now: `:first` or `:closed`. The guard's
-  own decision (`guard!/1`) read outside any transaction and without its
-  locks, for a surface that says setup is closed before it starts. The
-  mint decides again under the order row, so this answer is advice and
-  never authority.
+  Make `digest` the current setup token's digest, or, with `nil`, leave
+  the CYFR none, in one transaction only the file's holder runs
+  (`Arca.Repo.owned/3`). The token last spent stays spent, so writing a
+  spent digest again opens nothing. Writes nothing when the file already
+  reads so.
   """
-  @spec setup(Prima.Actor.t()) ::
-          {:ok, :first | :closed} | {:error, :cross_tenant | :database_error | :instance_closed}
-  def setup(%Prima.Actor{scope: :platform} = actor) do
+  @spec put_current(Prima.Actor.t(), digest() | nil) ::
+          :ok | {:error, :cross_tenant | :not_owner | :database_error | :instance_closed}
+  def put_current(%Prima.Actor{scope: :platform} = actor, digest)
+      when is_nil(digest) or is_binary(digest) do
+    if current(actor) == {:ok, digest} do
+      :ok
+    else
+      Arca.Repo.owned(actor.instance, "Arca.InstallationClaims.put_current", fn ->
+        case digest do
+          nil -> Arca.Repo.delete_all(from(m in ServerMeta, where: m.key == ^@current))
+          digest -> put!(@current, digest)
+        end
+
+        {:ok, :written}
+      end)
+      |> case do
+        {:ok, :written} -> :ok
+        {:error, _unwritten} = refusal -> refusal
+      end
+    end
+  end
+
+  def put_current(%Prima.Actor{}, _digest), do: {:error, :cross_tenant}
+
+  defp current(actor) do
+    Arca.Repo.Errors.on_file(actor, "Arca.InstallationClaims.put_current", fn ->
+      {:ok, meta(@current)}
+    end)
+  end
+
+  @doc """
+  What a setup with `digest` would be answered now: `:open` when it
+  admits, `:closed` otherwise. With no digest, the CYFR's own state:
+  `:open` while its current token is unspent, `:spent` once it is spent,
+  `:none` with no current token. Read outside any transaction and without
+  its locks, for a surface that says setup is closed before it starts.
+  The admission decides again in its transaction, so this answer is
+  advice and never authority.
+  """
+  @spec setup(Prima.Actor.t(), digest() | nil) ::
+          {:ok, :open | :closed | :spent | :none}
+          | {:error, :cross_tenant | :database_error | :instance_closed}
+  def setup(actor, digest \\ nil)
+
+  def setup(%Prima.Actor{scope: :platform} = actor, digest) do
     Arca.Repo.Errors.on_file(actor, "Arca.InstallationClaims.setup", fn ->
-      case decide("setup") do
-        :first -> {:ok, :first}
-        {:error, _closed} -> {:ok, :closed}
+      current = meta(@current)
+      spent = meta(@spent)
+
+      cond do
+        is_binary(digest) -> {:ok, if(admits?(digest, current, spent), do: :open, else: :closed)}
+        is_nil(current) -> {:ok, :none}
+        current == spent -> {:ok, :spent}
+        true -> {:ok, :open}
       end
     end)
   end
 
-  def setup(%Prima.Actor{}), do: {:error, :cross_tenant}
+  def setup(%Prima.Actor{}, _digest), do: {:error, :cross_tenant}
 
-  defp decide(admission) do
-    cond do
-      empty?() and admission == "setup" -> :first
-      empty?() -> {:error, :not_set_up}
-      admission == "setup" -> {:error, :setup_closed}
-      true -> :ok
-    end
+  # A presented digest admits when it is the current one, compared in
+  # constant time since its holder chose it, and not the one last spent.
+  defp admits?(digest, current, spent)
+       when is_binary(digest) and is_binary(current) and byte_size(digest) == byte_size(current),
+       do: Plug.Crypto.secure_compare(digest, current) and current != spent
+
+  defp admits?(_digest, _current, _spent), do: false
+
+  defp meta(key) do
+    from(m in ServerMeta, where: m.key == ^key, select: m.value) |> Arca.Repo.one()
+  end
+
+  defp put!(key, value) do
+    Arca.Repo.insert_all(
+      ServerMeta,
+      [%{key: key, value: value, updated_at: DateTime.utc_now()}],
+      on_conflict: {:replace, [:value, :updated_at]},
+      conflict_target: :key
+    )
+
+    :ok
   end
 
   @doc """

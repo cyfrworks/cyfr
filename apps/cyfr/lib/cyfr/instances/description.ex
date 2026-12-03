@@ -23,8 +23,10 @@ defmodule Cyfr.Instances.Description do
     * `link` — `{:on, public_key}` while the link is on, the tunnel key's
       public half as 64 lowercase hexadecimal digits, and `:off` otherwise,
       even when a key exists.
-    * `setup_token` — the token that admits its first person, 64
-      lowercase hexadecimal digits, or `nil`, which opens no setup.
+    * `setup_token` — the CYFR's setup token, which makes the account that
+      opens it an administrator once, 64 lowercase hexadecimal digits, or
+      `nil`, which leaves it none. Its opening writes the token's digest to
+      the file (`Sanctum.Newcomer.put_setup_token/2`).
 
   The host's configuration is no CYFR's: listeners, proxy trust, the
   endpoint's secret and salts, the workers, the host API, the storage
@@ -122,20 +124,18 @@ defmodule Cyfr.Instances.Description do
 
   @doc """
   The CYFR's own values its opening hands Sanctum for the activation
-  (`Sanctum.open/2`): its addresses, exposure, keyring and setup token.
+  (`Sanctum.open/2`): its addresses, exposure and keyring.
   """
   @spec values(t()) :: %{
           addresses: addresses(),
           exposure: :public | :private,
-          keyring: %{primary: String.t(), keys: %{String.t() => binary()}},
-          setup_token: String.t() | nil
+          keyring: %{primary: String.t(), keys: %{String.t() => binary()}}
         }
   def values(%__MODULE__{} = description) do
     %{
       addresses: description.addresses,
       exposure: exposure(description),
-      keyring: description.keyring.ring,
-      setup_token: description.setup_token
+      keyring: description.keyring.ring
     }
   end
 

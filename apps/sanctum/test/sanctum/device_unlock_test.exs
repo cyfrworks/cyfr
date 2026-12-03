@@ -44,7 +44,8 @@ defmodule Sanctum.DeviceUnlockTest do
     DirectoryServer.seam!(tls)
     dir = DirectoryServer.start!(tls)
     Prima.Test.Env.put_app_env(:sanctum, :directory_url, dir.url)
-    Sanctum.TestContext.change_values!(&%{&1 | setup_token: @token, exposure: :public})
+    Sanctum.TestContext.change_values!(&%{&1 | exposure: :public})
+    Sanctum.TestContext.setup_token!(@token)
     # The installation holds no person inside this test's transaction.
     Arca.Repo.delete_all(User)
     %{dir: dir}

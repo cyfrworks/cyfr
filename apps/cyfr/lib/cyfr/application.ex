@@ -958,7 +958,7 @@ defmodule Cyfr.Application do
   defp notice_if_no_person(instance) do
     if boot_work?() do
       case Sanctum.Tenancy.Users.list_by_id(instance, limit: 1) do
-        {:ok, []} -> Logger.warning(not_set_up_marker() <> " " <> not_set_up_notice(instance))
+        {:ok, []} -> Logger.warning(not_set_up_notice(instance))
         _people_or_unanswered -> :ok
       end
     end
@@ -975,16 +975,30 @@ defmodule Cyfr.Application do
   @spec not_set_up_marker() :: String.t()
   def not_set_up_marker, do: "[Cyfr] Not set up:"
 
-  @doc false
+  @doc """
+  The boot's line for a CYFR with no person yet. While its setup link can
+  set it up, or no token is set, it begins with `not_set_up_marker/0`; a
+  spent link's line begins otherwise, so `cyfr` offers no link that no
+  longer works. It never carries the token.
+  """
   @spec not_set_up_notice(Prima.Instance.t()) :: String.t()
   def not_set_up_notice(%Prima.Instance{} = instance) do
-    if is_nil(Sanctum.setup_token(instance)) do
-      "no one is set up on this CYFR yet, and CYFR_SETUP_TOKEN is unset, so no one can " <>
-        "set it up: `cyfr init` writes one into .env."
-    else
-      "no one is set up on this CYFR yet. Its first person, who administers it, opens " <>
-        "the setup link `cyfr init` printed (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
-        "in the CYFR app that set it up."
+    case Sanctum.Newcomer.setup_state(instance) do
+      {:ok, :none} ->
+        not_set_up_marker() <>
+          " no one is set up on this CYFR yet, and CYFR_SETUP_TOKEN is unset, so no one can " <>
+          "set it up: `cyfr init` writes one into .env."
+
+      {:ok, :spent} ->
+        "[Cyfr] Setup link spent: no one is set up on this CYFR yet, and its setup link is " <>
+          "spent (a restore spends it), so no one can set it up with it: take CYFR_SETUP_TOKEN " <>
+          "out of .env, run `cyfr init`, which writes a new one, then `cyfr down` and `cyfr up`."
+
+      _open_or_unanswered ->
+        not_set_up_marker() <>
+          " no one is set up on this CYFR yet. Its first person, who administers it, opens " <>
+          "the setup link `cyfr init` printed (#{Sanctum.shared_address(instance)}/setup#…), or presses Open CYFR " <>
+          "in the CYFR app that set it up."
     end
   end
 
