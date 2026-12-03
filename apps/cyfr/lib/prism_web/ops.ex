@@ -168,28 +168,23 @@ defmodule PrismWeb.Ops do
     # not end the task its ticket is then issued to.
     Process.flag(:trap_exit, true)
 
-    case Cyfr.Instances.Gate.admit(instance) do
-      {:ok, ticket} ->
-        try do
-          fun.()
-        catch
-          kind, reason ->
-            Logger.error(
-              "[PrismWeb.Ops] a page's call crashed: " <>
-                Prima.LogFilter.format_exception(kind, reason, __STACKTRACE__)
-            )
-
-            {:error, :unavailable}
-        after
-          Cyfr.Instances.Gate.release(ticket)
-        end
-
-      {:error, :closing} = closing ->
-        closing
-
-      {:error, :closed} ->
-        {:error, :control_plane_lost}
+    case Cyfr.Instances.Gate.held(instance, fn -> answered(fun) end) do
+      {:ok, result} -> result
+      {:error, :closing} = closing -> closing
+      {:error, :closed} -> {:error, :control_plane_lost}
     end
+  end
+
+  defp answered(fun) do
+    fun.()
+  catch
+    kind, reason ->
+      Logger.error(
+        "[PrismWeb.Ops] a page's call crashed: " <>
+          Prima.LogFilter.format_exception(kind, reason, __STACKTRACE__)
+      )
+
+      {:error, :unavailable}
   end
 
   @doc """

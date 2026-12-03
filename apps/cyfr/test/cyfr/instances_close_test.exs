@@ -1834,6 +1834,72 @@ defmodule Cyfr.InstancesCloseTest do
     end
   end
 
+  describe "a schedule of A with no cursor falling due while A's gate closes" do
+    test "is fired once by the opening after the close commits", %{a: a} = ctx do
+      Participant.plan!(a, %{outstanding: pause(:outstanding, fn -> [] end)})
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+      owner = paused!(:outstanding)
+
+      due = DateTime.add(DateTime.utc_now(), 1, :second)
+      id = uncursored!(ctx, due, 200)
+
+      t0 = System.monotonic_time(:millisecond)
+
+      Wait.wait_until(
+        fn ->
+          System.monotonic_time(:millisecond) - t0 >= 600 and
+            match?({_ref, _armed_for, ^a}, timer(ctx.scheduler, a, id))
+        end,
+        5_000,
+        "the refused fire asked again"
+      )
+
+      assert occurrences(ctx, a, id) == []
+      go(owner, :outstanding)
+      assert {:ok, _wake_at} = Task.await(closing, 15_000)
+
+      Wait.wait_until(
+        fn -> DateTime.compare(DateTime.utc_now(), due) != :lt end,
+        5_000,
+        "the due time reached"
+      )
+
+      next = request!(:a)
+      fired_once!(ctx, next, id, due)
+    end
+
+    test "is fired once by A's opening after the close fails at a later flush", %{a: a} = ctx do
+      Participant.plan!(a, %{
+        outstanding: pause(:outstanding, fn -> [] end),
+        flush: fn _instance -> {:error, :disk_full} end
+      })
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :idle, persist) end)
+      owner = paused!(:outstanding)
+
+      due = DateTime.add(DateTime.utc_now(), 1, :second)
+      id = uncursored!(ctx, due, 200)
+
+      t0 = System.monotonic_time(:millisecond)
+
+      Wait.wait_until(
+        fn ->
+          System.monotonic_time(:millisecond) - t0 >= 600 and
+            match?({_ref, _armed_for, ^a}, timer(ctx.scheduler, a, id))
+        end,
+        5_000,
+        "the refused fire asked again"
+      )
+
+      go(owner, :outstanding)
+      assert Task.await(closing, 15_000) == {:error, {:failed, :flush, {Participant, :disk_full}}}
+      assert Gate.state(a) == :open
+      fired_once!(ctx, a, id, due)
+    end
+  end
+
   # ── runners and programs ─────────────────────────────────────────────
 
   describe "an operator's close of A's runner" do

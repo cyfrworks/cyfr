@@ -272,17 +272,7 @@ defmodule Cyfr.RetentionScheduler do
           | {:stopped, stopped(), summary()}
           | {:error, :database_error | :not_owner | :instance_closed | :closing | :closed}
   def cycle(%Prima.Instance{} = instance, opts \\ []) when is_list(opts) do
-    case Gate.admit(instance) do
-      {:ok, ticket} ->
-        try do
-          claimed(instance, opts)
-        after
-          Gate.release(ticket)
-        end
-
-      {:error, _refused} = refused ->
-        refused
-    end
+    with {:ok, cycled} <- Gate.held(instance, fn -> claimed(instance, opts) end), do: cycled
   end
 
   defp claimed(instance, opts) do
