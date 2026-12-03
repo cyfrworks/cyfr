@@ -117,6 +117,7 @@ try do
   )
 
   check.(Arca.ControlPlane.own_pool?(), "read :control_plane_pool: no pool of its own")
+
   check.(
     Arca.ControlPlane.children(instance) != [],
     "would start the control plane without its pool"
@@ -139,14 +140,12 @@ try do
 
   check.(Arca.WriteTurn.enabled?(), "read :write_turn: its writers take no turns")
 
-  if Arca.Repo.__adapter__() == Ecto.Adapters.SQLite3 do
-    turn =
-      Arca.Instance.bind(instance, fn ->
-        Arca.Repo.locking_transaction(fn -> Arca.WriteTurn.holding?() end, write_turn: :audit)
-      end)
+  turn =
+    Arca.Instance.bind(instance, fn ->
+      Arca.Repo.locking_transaction(fn -> Arca.WriteTurn.holding?() end, write_turn: :audit)
+    end)
 
-    check.(turn == {:ok, true}, "wrote without a write turn: #{inspect(turn)}")
-  end
+  check.(turn == {:ok, true}, "wrote without a write turn: #{inspect(turn)}")
 
   check.(Arca.DecisionLog.budget_ms() == 500, "read :decision_log_budget_ms")
 
@@ -162,8 +161,12 @@ try do
 
     try do
       {:message_queue_len, waiting} = Process.info(sink, :message_queue_len)
+
       :ok =
-        Arca.RecordSink.enqueue(instance, {:vault_touch, "ath_release_proof", "ent_release_proof"})
+        Arca.RecordSink.enqueue(
+          instance,
+          {:vault_touch, "ath_release_proof", "ent_release_proof"}
+        )
 
       check.(
         Process.info(sink, :message_queue_len) == {:message_queue_len, waiting + 1},
