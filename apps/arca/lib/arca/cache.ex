@@ -253,6 +253,31 @@ defmodule Arca.Cache do
       :ok
   end
 
+  @doc """
+  Delete every row of `instance`'s CYFR (`Arca.Cache.Keys.match_instance/1`),
+  whichever opening of it wrote the row; another CYFR's rows and rows of
+  verified content, which name no CYFR, stay. A row of a CYFR holds no
+  activation, so an opening forgets what an earlier one cached before it
+  serves, and reads nothing that opening knew.
+  """
+  @spec forget(Prima.Instance.t()) :: :ok
+  def forget(%Prima.Instance{} = instance),
+    do: Enum.each(Arca.Cache.Keys.match_instance(instance), &delete_match/1)
+
+  @doc """
+  The close of `instance`'s opening: its CYFR's rows are forgotten
+  (`forget/1`), unless another opening of the CYFR is open here
+  (`Arca.Instance.lookup/1`), whose rows they now are.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{id: id, activation: activation} = instance) do
+    case Arca.Instance.lookup(id) do
+      {:ok, %Prima.Instance{activation: ^activation}} -> forget(instance)
+      {:ok, %Prima.Instance{}} -> :ok
+      :none -> forget(instance)
+    end
+  end
+
   @doc false
   def table_name, do: @table_name
 

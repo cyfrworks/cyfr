@@ -81,6 +81,13 @@ defmodule Arca.JobClaims do
   row is written only while it reads the owner and fence the caller
   names.
 
+  ## At the opening's close
+
+  `close/1` deletes every claim the closing opening owns, its activation
+  or `activation/…`, in the same locking transaction behind the slot as a
+  take, while the opening still holds the lease: a claim it took is not
+  left for its successor to wait out, and no other opening's is touched.
+
   ## Authority and evidence
 
   Renewing is an act of authority, so it lands only while the authority
@@ -104,8 +111,11 @@ defmodule Arca.JobClaims do
   clock.
   """
 
+  use Prima.InstanceParticipant
+
   import Ecto.Query
 
+  require Logger
   require Prima.TestSeam
 
   alias Arca.Schemas.JobClaim
@@ -341,6 +351,43 @@ defmodule Arca.JobClaims do
   end
 
   # ---- internal --------------------------------------------------------------
+
+  @doc """
+  The close of `instance`'s opening: every claim whose owner is its
+  activation, or `activation/…`, deleted while it holds the lease (the
+  moduledoc's "At the opening's close"). Always `:ok`: a delete that does
+  not land is logged, and the claims are left to their leases.
+  """
+  @impl Prima.InstanceParticipant
+  def close(%Prima.Instance{activation: activation} = instance) do
+    # An activation is lowercase base32 (`Prima.Instance.new_activation/0`),
+    # so a prefix compared byte for byte names its claims and no other's.
+    prefix = activation <> "/"
+
+    mine =
+      from(c in JobClaim,
+        where:
+          c.owner == ^activation or
+            fragment("substr(?, 1, ?) = ?", c.owner, ^byte_size(prefix), ^prefix)
+      )
+
+    case Arca.Repo.Errors.on_file(instance, "Arca.JobClaims.close", fn ->
+           under_slot(instance, activation, fn -> Arca.Repo.delete_all(mine) end)
+         end) do
+      {:ok, {_deleted, _}} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Arca.JobClaims] the claims of the closing opening were not deleted " <>
+            "(#{Prima.LoggerContext.shape(reason)}); they are left to their leases"
+        )
+    end
+  catch
+    kind, _reason ->
+      Logger.error("[Arca.JobClaims] the close's delete of its claims failed: #{kind}")
+      :ok
+  end
 
   defp unexpired?(%JobClaim{lease_until: until}, now), do: DateTime.compare(until, now) == :gt
 

@@ -147,6 +147,32 @@ defmodule Arca.OutboxTest do
     end
   end
 
+  describe "the CYFR's wake time" do
+    test "is now while a record is pending for a consumer, and none once every one receipted it",
+         %{athanor: athanor} do
+      instance = Arca.Test.SuiteBoot.instance()
+      assert Outbox.wake_at(instance) == nil
+
+      record = record(athanor)
+      :ok = Outbox.put!(actor(athanor), record)
+
+      before = DateTime.utc_now()
+      assert %DateTime{} = woken = Outbox.wake_at(instance)
+      assert DateTime.compare(woken, before) != :lt
+      assert DateTime.compare(woken, DateTime.utc_now()) != :gt
+
+      :ok =
+        ConsumerReceipts.record(
+          actor(athanor),
+          claim!(athanor),
+          :none,
+          receipt(record, "applied")
+        )
+
+      assert Outbox.wake_at(instance) == nil
+    end
+  end
+
   describe "the consumers" do
     test "are schedule_notes, crew_delivery and brain_cleanup" do
       assert Enum.sort(Outbox.all_consumers()) ==

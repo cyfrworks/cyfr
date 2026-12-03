@@ -266,9 +266,10 @@ defmodule Arca.Instance do
 
   @doc """
   The opening of the CYFR `id` that is open here, or `:none`. For a
-  caller that names a CYFR and holds no opening of it: a test, and the
-  suite's boot. Work never takes the opening it acts for from here: it
-  carries the one it started or claimed under.
+  caller that names a CYFR and holds no opening of it: a test, the
+  suite's boot, and a close asking whether a later opening holds the CYFR
+  (`Arca.Cache.close/1`). Work never takes the opening it acts for from
+  here: it carries the one it started or claimed under.
   """
   @spec lookup(Prima.Instance.id()) :: {:ok, Prima.Instance.t()} | :none
   def lookup(id) when is_binary(id) do

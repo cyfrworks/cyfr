@@ -7,7 +7,7 @@ defmodule Opus.MemoryTwoCyfrsTest do
   hold the same athanor id, one report of the machine's use is kept per
   CYFR: each file stores the counters whose athanor names its CYFR
   (`Prima.Instance.Wire`) and none of the other's, and each file's cursor
-  moves past the whole report. A's final read (`Opus.Memory.read_now/1`)
+  moves past the whole report. A's final read (`Opus.Memory.read_now/2`)
   reads every report to its end at A's cursor and stores it whole, a
   counter the keeper evicted before it simply absent, or stores nothing
   and moves no cursor of A's.
@@ -67,7 +67,7 @@ defmodule Opus.MemoryTwoCyfrsTest do
     counted = [counter(4, a, 70, "build"), counter(5, b, 950)]
     Agent.update(keeper, fn _pages -> pages(counted) end)
 
-    assert :ok = Opus.Memory.read_now(a)
+    assert :ok = Opus.Memory.read_now(a, 30_000)
     assert [%{kind: "build", rev: 4, bytes: 70}, %{kind: "run", rev: 1, bytes: 40}] = stored(a)
     assert %{@endpoint => 5} = cursors(a)
   end
@@ -90,9 +90,50 @@ defmodule Opus.MemoryTwoCyfrsTest do
       end
     end)
 
-    assert {:error, {:unasked, @cut, :unreachable}} = Opus.Memory.read_now(a)
+    assert {:error, {:unasked, @cut, :unreachable}} = Opus.Memory.read_now(a, 30_000)
     assert cursors(a) == before
     assert Enum.all?(stored(a) ++ stored(a, @cut), &(&1.rev == 1))
+  end
+
+  # The close waits for its final read no longer than its deadline. The
+  # read the poller had begun goes on to its end and stores the report
+  # whole, so nothing is left half moved.
+  test "a final read the poller has not answered within its deadline is unanswered within it",
+       %{a: a, b: b} do
+    keeper = keeper([counter(1, a, 40), counter(2, b, 900)])
+    _poller = poller([endpoint(@endpoint, keeper)])
+    assert %{@endpoint => 2} = cursors(a)
+    test = self()
+    counted = [counter(3, a, 50)]
+
+    # The next ask is answered only once the test says so.
+    Agent.update(keeper, fn _pages ->
+      fn after_rev ->
+        send(test, {:asked, self()})
+
+        receive do
+          :answer -> pages(counted).(after_rev)
+        end
+      end
+    end)
+
+    began = System.monotonic_time(:millisecond)
+    assert {:error, :unanswered} = Opus.Memory.read_now(a, 500)
+    waited = System.monotonic_time(:millisecond) - began
+    assert waited >= 500 and waited < 1_500
+    assert_received {:asked, asking}
+    assert %{@endpoint => 2} = cursors(a)
+
+    Agent.update(keeper, fn _blocked -> pages(counted) end)
+    send(asking, :answer)
+
+    Prima.Test.Wait.wait_until(
+      fn -> cursors(a) == %{@endpoint => 3} end,
+      5_000,
+      "the read under way to store its report whole"
+    )
+
+    assert [%{rev: 3, bytes: 50}] = stored(a)
   end
 
   # A keeper's counters, answering each ask with those after the rev
@@ -112,7 +153,7 @@ defmodule Opus.MemoryTwoCyfrsTest do
       ask: fn after_rev -> Agent.get(keeper, & &1).(after_rev) end
     }
 
-  # The poller under its own name, which `Opus.Memory.read_now/1` asks, once
+  # The poller under its own name, which `Opus.Memory.read_now/2` asks, once
   # its first poll, sent at its start, has stored what each keeper counts.
   defp poller(endpoints) do
     poller = start_supervised!({Opus.Memory, endpoints: endpoints})

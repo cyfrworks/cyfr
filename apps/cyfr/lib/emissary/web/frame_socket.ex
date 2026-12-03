@@ -28,7 +28,11 @@ defmodule Emissary.Web.FrameSocket do
   has held no subscription for `Prima.TinctureWire.idle_ms/0` closes
   (`idle`). The endpoint pings it every 15 seconds, so a quiet connection
   never looks idle to an intermediary, and one that answers nothing for a
-  minute is closed.
+  minute is closed. A connection registers under the opening its upgrade
+  was admitted for (`CyfrWeb.LiveInstances`, kind `:frame`), and that
+  opening's close ends it (`quiesce/1`) with WebSocket's going-away code,
+  1001, a close the frame's client opens again after as after a broken
+  connection, where the CYFR's gate admits or refuses it.
 
   ## A subscription
 
@@ -147,6 +151,10 @@ defmodule Emissary.Web.FrameSocket do
 
   @keep_alive_ms 15_000
 
+  # WebSocket's own code for an endpoint going away: the close of the
+  # opening the connection serves.
+  @going_away 1001
+
   # A connection's read timeout: above the ping's interval, whose pong a
   # browser answers on its own.
   @timeout_ms 60_000
@@ -225,6 +233,17 @@ defmodule Emissary.Web.FrameSocket do
     |> Plug.Conn.halt()
   end
 
+  @doc """
+  At `instance`'s opening's close, end every stream connection that
+  opening admitted, bound to a frame or not; another opening's, of the
+  CYFR or of another, stay. Each is told to close and closes as it reads
+  the message, so asking again while the close waits only repeats it.
+  """
+  @impl Prima.InstanceParticipant
+  def quiesce(%Prima.Instance{} = instance) do
+    Enum.each(CyfrWeb.LiveInstances.pids(:frame, instance), &send(&1, {__MODULE__, :closing}))
+  end
+
   @doc "The refusal every subscription of a connection that fell too far behind ends with."
   @spec overflow() :: Prima.Refusal.t()
   def overflow do
@@ -242,6 +261,7 @@ defmodule Emissary.Web.FrameSocket do
   @impl WebSock
   def init(state) do
     if state.request_id, do: Prima.LoggerContext.set_request_id(state.request_id)
+    :ok = CyfrWeb.LiveInstances.register(:frame, state.instance)
 
     state =
       Map.merge(state, %{
@@ -350,6 +370,9 @@ defmodule Emissary.Web.FrameSocket do
 
   def handle_info({__MODULE__, :replaced}, state),
     do: {:stop, :normal, {TinctureWire.close_code(:replaced), "replaced"}, state}
+
+  def handle_info({__MODULE__, :closing}, state),
+    do: {:stop, :normal, {@going_away, "closing"}, state}
 
   def handle_info(message, %{caller: %{ctx: ctx}} = state)
       when is_struct(message, Session) or is_struct(message, CallerInvalidated) or
