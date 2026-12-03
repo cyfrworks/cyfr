@@ -935,6 +935,70 @@ defmodule Cyfr.InstancesCloseTest do
       serves!(next)
       b_serves!(ctx)
     end
+
+    # The same loss, with the wait's next round reached while the ending
+    # opening has stopped its gate and not yet the rest of its pieces: the
+    # round asks the participants to quiesce, and this participant holds
+    # that round until A's gate is gone, as a round's timer can fire then.
+    test "the lease lost during an operator's wait answers :not_open when a round meets the " <>
+           "gate already gone",
+         %{a: a} = ctx do
+      :ok = Cyfr.Bus.subscribe_host(Cyfr.Bus.instances())
+      _holder = hold!(a)
+      lease = lease_of(a)
+      {:ok, owner, _footprint} = Openings.lookup({:owner, a.id})
+      test = self()
+
+      Participant.plan!(a, %{
+        quiesce: fn instance ->
+          receive do
+            :hold_round ->
+              send(test, :round_held)
+
+              receive do
+                :lease_lost -> :ok
+              end
+
+              Wait.wait_until(
+                fn -> not match?({:ok, _gate, {_, _}}, Openings.lookup({:gate, instance.id})) end,
+                5_000,
+                "A's gate gone"
+              )
+
+              send(test, {:round_met, Arca.Instance.lookup(instance.id)})
+          after
+            0 -> :ok
+          end
+
+          :ok
+        end
+      })
+
+      persist = persist()
+      closing = Task.async(fn -> Instances.close(a.id, :operator, persist) end)
+      Wait.wait_until(fn -> Gate.state(a) == :closing end, 5_000, "A's gate closing")
+      send(owner, :hold_round)
+      assert_receive :round_held, 5_000
+
+      past = DateTime.add(Arca.ServerMetaStorage.now!(), -1_000, :millisecond)
+
+      {1, _} =
+        on_file(a, fn ->
+          Arca.Repo.update_all(Arca.Schemas.Lease, set: [lease_until: past])
+        end)
+
+      send(lease, :renew)
+      send(owner, :lease_lost)
+
+      assert_receive {:round_met, _pools}, 10_000
+      assert Task.await(closing, 10_000) == {:error, :not_open}
+      refute_received {:persisted, _state}
+      assert_receive %Cyfr.Bus.InstanceEvent{kind: :opened, instance: next}, 15_000
+      assert next.id == a.id
+      refute next.activation == a.activation
+      serves!(next)
+      b_serves!(ctx)
+    end
   end
 
   # ── what an ended activation reaches ─────────────────────────────────
