@@ -4,7 +4,7 @@
 defmodule Cyfr.Instances.Opener do
   @moduledoc """
   Where an opening is decided, in the infrastructure tier:
-  `Cyfr.Instances.open/1` asks here for a CYFR no owner is registered for.
+  `Cyfr.Instances.open/2` asks here for a CYFR no owner is registered for.
 
   One decision of an id runs at a time, in a process of its own that
   starts the owner under `Cyfr.Instances.Supervisor` and waits for its
@@ -25,12 +25,14 @@ defmodule Cyfr.Instances.Opener do
   def start_link(_arg), do: GenServer.start_link(__MODULE__, :ok, name: __MODULE__)
 
   @doc """
-  The answer of the decision of `description`'s opening: a new one, or
-  the one of its id under way.
+  The answer of the decision of `description`'s opening: a new one, its
+  owner started with `restart` (`Cyfr.Instances.open/2`), or the one of
+  its id under way, whatever that one's `restart`.
   """
-  @spec open(Description.t()) :: {:ok, Prima.Instance.t()} | {:error, term()}
-  def open(%Description{} = description),
-    do: GenServer.call(__MODULE__, {:open, description}, :infinity)
+  @spec open(Description.t(), :transient | :temporary) ::
+          {:ok, Prima.Instance.t()} | {:error, term()}
+  def open(%Description{} = description, restart) when restart in [:transient, :temporary],
+    do: GenServer.call(__MODULE__, {:open, description, restart}, :infinity)
 
   # Each id under decision: its decision's process and the callers that
   # wait for its answer.
@@ -38,7 +40,7 @@ defmodule Cyfr.Instances.Opener do
   def init(:ok), do: {:ok, %{}}
 
   @impl true
-  def handle_call({:open, %Description{id: id} = description}, from, deciding) do
+  def handle_call({:open, %Description{id: id} = description, restart}, from, deciding) do
     case deciding do
       %{^id => {decision, waiting}} ->
         {:noreply, %{deciding | id => {decision, [from | waiting]}}}
@@ -47,7 +49,7 @@ defmodule Cyfr.Instances.Opener do
         # The answer is the decision's exit reason, read from its monitor
         # as `:erpc` reads a call's: a decision that crashes answers its
         # crash, and none outlives its answer.
-        {decision, _monitor} = spawn_monitor(__MODULE__, :decided, [description])
+        {decision, _monitor} = spawn_monitor(__MODULE__, :decided, [description, restart])
         {:noreply, Map.put(deciding, id, {decision, [from]})}
     end
   end
@@ -76,11 +78,13 @@ defmodule Cyfr.Instances.Opener do
 
   # A decision's process: it ends with its answer as its exit reason.
   @doc false
-  @spec decided(Description.t()) :: no_return()
-  def decided(description), do: exit({:decided, decide(description)})
+  @spec decided(Description.t(), :transient | :temporary) :: no_return()
+  def decided(description, restart), do: exit({:decided, decide(description, restart)})
 
-  defp decide(description) do
-    case DynamicSupervisor.start_child(Cyfr.Instances.Supervisor, {Owner, description}) do
+  defp decide(description, restart) do
+    owner = Supervisor.child_spec({Owner, description}, restart: restart)
+
+    case DynamicSupervisor.start_child(Cyfr.Instances.Supervisor, owner) do
       {:ok, owner} -> Owner.instance(owner)
       {:error, {:already_started, owner}} -> Owner.instance(owner)
       {:error, reason} -> {:error, reason}

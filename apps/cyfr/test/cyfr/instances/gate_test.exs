@@ -105,5 +105,61 @@ defmodule Cyfr.Instances.GateTest do
     assert {:error, :closed} = Gate.admit(instance)
     assert Gate.state(instance) == :closed
     assert Gate.tickets(instance) == 0
+    assert Gate.idle_since(instance) == nil
+  end
+
+  describe "idle_since" do
+    test "is the gate's start until a ticket is out, nil while one is, and the last return's " <>
+           "time after",
+         %{instance: instance} do
+      started = Gate.idle_since(instance)
+      assert is_integer(started)
+      assert started <= System.monotonic_time(:millisecond)
+
+      assert {:ok, first} = Gate.admit(instance)
+      assert Gate.idle_since(instance) == nil
+      {second, holder} = held_by_another(instance)
+      assert Gate.idle_since(instance) == nil
+
+      # One of two returned: one is still out.
+      :ok = Gate.release(first)
+      assert Gate.tickets(instance) == 1
+      assert Gate.idle_since(instance) == nil
+
+      # The last returned by its holder's death.
+      before = System.monotonic_time(:millisecond)
+      ref = Process.monitor(holder)
+      send(holder, :stop)
+      assert_receive {:DOWN, ^ref, :process, ^holder, _reason}
+      assert Gate.tickets(instance) == 0
+      returned = Gate.idle_since(instance)
+      assert is_integer(returned) and returned >= before and returned >= started
+
+      # A release of the ticket already returned moves nothing.
+      :ok = Gate.release(second)
+      assert Gate.idle_since(instance) == returned
+    end
+
+    test "of another activation is nil", %{instance: %Instance{} = instance} do
+      other = %Instance{instance | activation: Instance.new_activation()}
+      assert Gate.idle_since(other) == nil
+    end
+  end
+
+  # A ticket held by a process of its own, which lives until told `:stop`.
+  defp held_by_another(instance) do
+    test = self()
+
+    holder =
+      spawn(fn ->
+        send(test, {:admitted, Gate.admit(instance)})
+
+        receive do
+          :stop -> :ok
+        end
+      end)
+
+    assert_receive {:admitted, {:ok, ticket}}
+    {ticket, holder}
   end
 end

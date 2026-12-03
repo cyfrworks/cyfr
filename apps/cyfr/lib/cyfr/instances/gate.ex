@@ -26,7 +26,8 @@ defmodule Cyfr.Instances.Gate do
 
   A ticket's holder is monitored, so its death returns the ticket; a
   holder that lives on, a keep-alive connection's process between two
-  requests, returns it with `release/1`.
+  requests, returns it with `release/1`. `idle_since/1` answers when the
+  last ticket was returned, for a closer of idle openings.
   """
 
   use GenServer
@@ -146,6 +147,22 @@ defmodule Cyfr.Instances.Gate do
     :exit, _gone -> {:error, :closed}
   end
 
+  @doc """
+  The monotonic millisecond (`System.monotonic_time(:millisecond)`) at
+  which `instance`'s gate last had no ticket out, from its start or the
+  last ticket's return; `nil` while one is out, and for a gate that is
+  gone or of another activation.
+  """
+  @spec idle_since(Instance.t()) :: integer() | nil
+  def idle_since(%Instance{} = instance) do
+    case gate(instance) do
+      {:ok, pid, _state} -> GenServer.call(pid, :idle_since)
+      :error -> nil
+    end
+  catch
+    :exit, _gone -> nil
+  end
+
   @doc "How many tickets `instance`'s gate has out."
   @spec tickets(Instance.t()) :: non_neg_integer()
   def tickets(%Instance{} = instance) do
@@ -178,7 +195,9 @@ defmodule Cyfr.Instances.Gate do
          end),
        # ticket reference => holder's monitor; monitor => ticket reference
        tickets: %{},
-       holders: %{}
+       holders: %{},
+       # when the tickets last reached none; nil while one is out
+       idle_since: System.monotonic_time(:millisecond)
      }}
   end
 
@@ -191,7 +210,8 @@ defmodule Cyfr.Instances.Gate do
        %{
          state
          | tickets: Map.put(state.tickets, ref, monitor),
-           holders: Map.put(state.holders, monitor, ref)
+           holders: Map.put(state.holders, monitor, ref),
+           idle_since: nil
        }}
     else
       {:reply, {:error, :closed}, state}
@@ -204,6 +224,7 @@ defmodule Cyfr.Instances.Gate do
   def handle_call({:admit, _holder, _ref}, _from, state), do: {:reply, {:error, :closed}, state}
 
   def handle_call(:tickets, _from, state), do: {:reply, map_size(state.tickets), state}
+  def handle_call(:idle_since, _from, state), do: {:reply, state.idle_since, state}
 
   def handle_call(:shut, _from, state), do: {:reply, :ok, put_state(state, :closed)}
 
@@ -229,7 +250,7 @@ defmodule Cyfr.Instances.Gate do
 
       {monitor, tickets} ->
         Process.demonitor(monitor, [:flush])
-        {:noreply, %{state | tickets: tickets, holders: Map.delete(state.holders, monitor)}}
+        {:noreply, returned(state, tickets, Map.delete(state.holders, monitor))}
     end
   end
 
@@ -240,7 +261,7 @@ defmodule Cyfr.Instances.Gate do
         {:noreply, state}
 
       {ref, holders} ->
-        {:noreply, %{state | holders: holders, tickets: Map.delete(state.tickets, ref)}}
+        {:noreply, returned(state, Map.delete(state.tickets, ref), holders)}
     end
   end
 
@@ -248,6 +269,17 @@ defmodule Cyfr.Instances.Gate do
     Prima.LoggerContext.unexpected(__MODULE__, msg)
     {:noreply, state}
   end
+
+  # The tickets after one returned: none out marks the gate idle from now.
+  defp returned(state, tickets, holders) when map_size(tickets) == 0,
+    do: %{
+      state
+      | tickets: tickets,
+        holders: holders,
+        idle_since: System.monotonic_time(:millisecond)
+    }
+
+  defp returned(state, tickets, holders), do: %{state | tickets: tickets, holders: holders}
 
   defp put_state(%{instance: %Instance{id: id, activation: activation}} = state, next) do
     {_new, _old} = Registry.update_value(Openings, {:gate, id}, fn _ -> {activation, next} end)
