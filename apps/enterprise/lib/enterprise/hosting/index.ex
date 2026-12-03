@@ -309,9 +309,38 @@ defmodule Enterprise.Hosting.Index do
     for [host, id] <- Repo.query!("SELECT host, cyfr_id FROM addresses").rows,
         do: :ets.insert(@hosts, {host, id})
 
+    reconcile()
     :ets.insert(@rows, {:ready})
     {:ok, %{claims: %{}, waiters: %{}}}
   end
+
+  # An index that starts again while the BEAM runs has missed the events
+  # of its downtime, so the rows are first brought to the live openings as
+  # those events would have brought them: a live CYFR's `closed` or
+  # `closing` row whose gate is open is `open`, an `open` row with no live
+  # opening ended on its own and is due now, and a `closing` row with none
+  # closed with the wake its `persist` stored. A close still under way is
+  # left to its own events. Events queued since the subscription are
+  # applied after this, along the same edges.
+  defp reconcile do
+    gates = Map.new(Cyfr.Instances.open_instances(), &{&1.id, Cyfr.Instances.Gate.state(&1)})
+
+    for {id, %Row{state: from} = row, _recovered?} <- :ets.tab2list(@rows),
+        kind = heard_now(Map.get(gates, id)),
+        {:ok, {to, wake}} <- [Map.fetch(@heard, {kind, from})] do
+      write!(row, to, %{wake_at: wake_at(wake, row)})
+    end
+
+    :ok
+  end
+
+  defp heard_now(:open), do: :opened
+  defp heard_now(nil), do: :closed
+  defp heard_now(_closing_or_ended), do: :under_way
+
+  defp wake_at(nil, _row), do: nil
+  defp wake_at(:now, _row), do: now()
+  defp wake_at(:keep, row), do: row.wake_at
 
   # The migration's file is compiled at every start; its module from the
   # start before is the same source.
@@ -456,14 +485,7 @@ defmodule Enterprise.Hosting.Index do
   def handle_info(%InstanceEvent{kind: kind, instance: %Prima.Instance{id: id}}, state) do
     with [{^id, %Row{state: from} = row, _recovered?}] <- lookup(@rows, id),
          {:ok, {to, wake}} <- Map.fetch(@heard, {kind, from}) do
-      wake_at =
-        case wake do
-          nil -> nil
-          :now -> now()
-          :keep -> row.wake_at
-        end
-
-      _row = write!(row, to, %{wake_at: wake_at})
+      _row = write!(row, to, %{wake_at: wake_at(wake, row)})
     end
 
     {:noreply, state}

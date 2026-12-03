@@ -439,8 +439,22 @@ defmodule Enterprise.Hosting.IndexTest do
       )
 
     assert Index.ready?()
-    assert Index.rows() == Enum.sort_by([open, removing], & &1.id)
+    # The open row's opening is not live: it ended unheard, and is due now.
+    assert {:ok, %Row{state: :closed, wake_at: %DateTime{} = due} = closed} = Index.fetch(open.id)
+    assert DateTime.compare(due, DateTime.utc_now()) != :gt
+    assert Index.rows() == Enum.sort_by([closed, removing], & &1.id)
     assert Index.by_host(URI.parse(removing.address).host) == {:ok, removing}
+  end
+
+  test "a start brings the rows to the live openings: one whose CYFR opened unheard is open" do
+    # The suite's own CYFR is live, so a row of its id is one whose
+    # opening the index did not hear; its wake time goes as an opening's.
+    id = Cyfr.Test.Instances.a().id
+    {:ok, _row} = Index.insert_creating(id, "https://live.hosting.test", manifest("create"))
+    {:ok, _row} = Index.transition(id, :closed)
+    :ok = Hosting.restart!()
+
+    assert {:ok, %Row{state: :open, wake_at: nil}} = Index.fetch(id)
   end
 
   test "rows_from_file reads the rows cold, starting no index and writing nothing", ctx do
