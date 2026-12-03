@@ -176,14 +176,26 @@ defmodule Enterprise.Test.Hosting do
   for a row a start's recovery must find healthy.
   """
   @spec make_file!(String.t()) :: :ok
-  def make_file!(id) when is_binary(id) do
-    places = Enterprise.Hosting.Layout.places(id)
+  def make_file!(id) when is_binary(id), do: :ok = Arca.Instance.Offline.create(target(id), id)
 
-    :ok =
-      Arca.Instance.Offline.create(
-        %Arca.Instance.Target{database: places.database, storage: {:local, places.storage}},
-        id
-      )
+  @doc """
+  Seed the closed CYFR `id`'s file with the suite's athanors
+  (`Sanctum.TestContext.seed_athanors!/1`), written through
+  `Arca.Instance.Offline.with_file/3` as a closed file is written offline.
+  """
+  @spec seed!(String.t()) :: :ok
+  def seed!(id) when is_binary(id) do
+    {:ok, :ok} =
+      Arca.Instance.Offline.with_file(target(id), id, fn instance, _slot ->
+        Sanctum.TestContext.seed_athanors!(instance)
+      end)
+
+    :ok
+  end
+
+  defp target(id) do
+    places = Enterprise.Hosting.Layout.places(id)
+    %Arca.Instance.Target{database: places.database, storage: {:local, places.storage}}
   end
 
   @doc """
