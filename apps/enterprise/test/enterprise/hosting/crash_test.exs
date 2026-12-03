@@ -145,12 +145,15 @@ defmodule Enterprise.Hosting.CrashTest do
   defp row(id), do: Enum.find(rows(), &(&1.id == id))
 
   # Every file and folder under the data root, relative, with each file's
-  # digest: a failure prints no key.
+  # digest: a failure prints no key. A closed file's rows may lie in its
+  # write-ahead log, which is compared with it; an empty log is no rows,
+  # and a read-only check makes one where none was, so it counts as none.
+  # The shared-memory index and a rollback journal hold no rows.
   defp files(%{data_root: data_root}) do
     data_root
     |> Path.join("**")
     |> Path.wildcard(match_dot: true)
-    |> Enum.reject(&String.ends_with?(&1, ["-wal", "-shm", "-journal"]))
+    |> Enum.reject(&(String.ends_with?(&1, ["-shm", "-journal"]) or empty_log?(&1)))
     |> Map.new(fn path ->
       content = if File.dir?(path), do: :folder, else: Prima.Digest.sha256_hex(File.read!(path))
       {Path.relative_to(path, data_root), content}
@@ -168,7 +171,12 @@ defmodule Enterprise.Hosting.CrashTest do
     path == folder or String.starts_with?(path, folder <> "/")
   end
 
-  defp names(files, id), do: files |> of(id) |> Map.keys() |> Enum.sort()
+  defp empty_log?(path), do: String.ends_with?(path, "-wal") and File.stat!(path).size == 0
+
+  # The names of the entries under the CYFR `id`'s folder, whether its rows
+  # lie in a write-ahead log or in the file alone.
+  defp names(files, id),
+    do: files |> of(id) |> Map.keys() |> Enum.reject(&String.ends_with?(&1, "-wal")) |> Enum.sort()
 
   # The file names of a finished create of `to`, as `from`'s are.
   defp names_like(files, from, to),

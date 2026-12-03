@@ -217,9 +217,18 @@ defmodule Enterprise.Test.Hosting do
     for {_id, owner, %{places: places}} <- Cyfr.Instances.Registry.live(:owner),
         {:local, segments} = Keyword.fetch!(places, :database),
         List.starts_with?(segments, root) do
+      opening = Cyfr.Instances.Owner.instance(owner)
       DynamicSupervisor.terminate_child(Cyfr.Instances.Supervisor, owner)
+      end_fills(opening)
     end
 
     :ok
   end
+
+  # A background fill of a stopped opening runs on under the core's
+  # supervisor and writes into the CYFR's folder (an athanor's staging),
+  # so the folder is removed only once each has ended, as an operator's
+  # close ends them. Stopped first, the opening starts no fill after this.
+  defp end_fills({:ok, opening}), do: Compendium.Provisioning.quiesce(opening)
+  defp end_fills(_not_served), do: :ok
 end
